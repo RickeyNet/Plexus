@@ -87,3 +87,4 @@
 - `0231_upgrade_device_pairs.py`: Migration 0231: which pair an upgrade device belongs to.
 - `0232_nxos_image_platform.py`: Migration 0232: stored NX-OS images get their own platform.
 - `0233_upgrade_epld_step.py`: Migration 0233: the upgrade campaign's Upgrade EPLD step (Cisco NX-OS).
+- `0236_software_versions_hardware_eox.py`: Migration 0236: tracked devices, the vendor's hardware end-of-life status.

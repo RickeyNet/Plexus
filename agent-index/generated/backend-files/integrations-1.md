@@ -124,22 +124,31 @@
 - `collector.py`: Meraki organization collector - gathers every payload a topology build needs.
 - `compliance.py` **[large: ~2k lines]**: Meraki security compliance - check catalog, lean collector and evaluator.
 - `compliance_report.py`: The Meraki compliance export: what a set of scanned organizations needs changed to pass their profiles, as a workbook or a CSV.
+- `device_diagnostics.py`: Diagnostics for a Meraki alert about a device family with no own reading.
 - `dhcp_subnets.py`: Meraki appliance DHCP subnets: which appliances are read, and their subnets as DHCP pools (``netcontrol.dhcp_pools``).
 - `enrich.py`: Attach Plexus inventory data to Meraki topology nodes.
+- `eox.py`: Meraki hardware end of life: the end-of-sale and end-of-support status the Dashboard reports per device, with no I/O.
 - `firmware.py`: Meraki firmware status: what a network's devices run, what the Dashboard offers and what is scheduled, with no I/O.
 - `floor_plans.py`: Meraki floor plans, AP positions and radio state for the AP planner import (``netcontrol/ap_planner.py``).
 - `forwarding.py`: The ``forwarding`` block of a snapshot node, and the Meraki side of it.
 - `html_export.py`: Render a topology snapshot as one self-contained interactive HTML file.
+- `incident_detail.py`: The full incident detail of one Meraki alert, for the Monitoring alert page.
+- `incident_match.py`: Which Meraki alerts explain a topology availability alert.
 - `normalize.py` **[large: ~1k lines]**: Turn raw Meraki payloads into a positioned, self-describing topology snapshot.
+- `notice.py`: The observations a Meraki alert notification carries after its headline.
 - `payload_cache.py`: Dashboard API payloads a topology collection read, kept for a compliance scan.
 - `radios.py`: What the Meraki wireless reads share: the numbers, bands and rows of their answers, and the radios of an access point that are off.
 - `sample.py`: Deterministic sample organization in raw-collector shape.
+- `sensor_diagnostics.py`: Sensor diagnostics for a Meraki MT alert.
 - `subnets.py`: Subnet index of a topology snapshot: which device owns which subnet.
+- `switch_diagnostics.py`: Switch diagnostics for a Meraki MS (Dashboard-managed switch) alert.
 - `unified.py`: Join Meraki snapshots with the Plexus topology graph.
 - `uplink_metrics.py`: Meraki MX uplink loss and latency as bucketed link samples.
 - `vpn_reach.py`: Whether a Meraki appliance's VPN carries traffic for a subnet behind it.
 - `vpn_stats.py`: Meraki AutoVPN peer loss, latency, jitter and traffic as bucketed link samples.
+- `wan_diagnostics.py`: WAN diagnostics for a Meraki MX, Z (teleworker) or MG alert.
 - `wireless.py`: Meraki MR access points: the organization-wide wireless reads of a collection and the snapshot's ``wireless`` section built from them.
+- `wireless_diagnostics.py`: Wireless diagnostics for a Meraki MR link or power alert.
 
 ## netcontrol/integrations/opnsense/
 

@@ -41,17 +41,19 @@ Tables from m to o (part 2 of 4). Per table, what a change to it moves, first or
 ## `meraki_alerts`
 
 - Created in: 0081_add_meraki_alerts
-- Queries (10):
-  - `routes/db/meraki_alerts.py`: `_resolve_where`, `apply_meraki_alert_events`, `count_meraki_alerts`, `list_meraki_alert_sources`, `list_meraki_alerts`, `meraki_device_down_alerted`, `purge_meraki_alerts`, `resolve_missing_meraki_alerts`, `set_meraki_alert_raised`
+- Queries (12):
+  - `routes/db/meraki_alerts.py`: `_resolve_where`, `apply_meraki_alert_events`, `count_meraki_alerts`, `get_meraki_alert`, `list_meraki_alert_sources`, `list_meraki_alerts`, `list_meraki_alerts_active_since`, `meraki_device_down_alerted`, `purge_meraki_alerts`, `resolve_missing_meraki_alerts`, `set_meraki_alert_raised`
   - `routes/db/monitoring.py`: `_entity_alerts_condition`
-- Callers (6):
+- Callers (8):
   - `netcontrol/mcp/tools/monitoring.py:list_alerts` uses `list_meraki_alerts`
   - `netcontrol/routes/meraki_alerts.py:ingest` uses `apply_meraki_alert_events`, `resolve_missing_meraki_alerts`, `set_meraki_alert_raised`
   - `netcontrol/routes/meraki_alerts.py:list_meraki_alerts_api` uses `count_meraki_alerts`, `list_meraki_alert_sources`, `list_meraki_alerts` · `GET /api/monitoring/meraki-alerts` ← `api/merakiAlerts.ts:useMerakiAlerts` (used by `pages/Monitoring/MerakiAlertsPanel.tsx`)
+  - `netcontrol/routes/meraki_incident_evidence.py:load_rows` uses `list_meraki_alerts_active_since`
+  - `netcontrol/routes/meraki_incident_evidence.py:vendor_alert_evidence` uses `get_meraki_alert`
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_meraki_alerts`
   - `netcontrol/routes/topology_availability.py:_meraki_alert_already_raised` uses `meraki_device_down_alerted`
   - `netcontrol/routes/topology_availability.py:mute_entities` uses `list_meraki_alerts`, `set_meraki_alert_raised`
-- Candidate tests: `tests/test_meraki_alerts.py`, `tests/test_alert_subject_filter.py`, `tests/test_mcp_tools_monitoring_topology.py`
+- Candidate tests: `tests/test_meraki_alerts.py`, `tests/test_meraki_incident_evidence.py`, `tests/test_alert_subject_filter.py`, `tests/test_mcp_tools_monitoring_topology.py`, `tests/test_meraki_incident_detail.py`
 
 ## `meraki_clients`
 
@@ -110,17 +112,17 @@ Tables from m to o (part 2 of 4). Per table, what a change to it moves, first or
   - `routes/db/meraki_compliance.py` (6): `get_meraki_compliance_assignment`, `get_meraki_compliance_assignments_due`, `get_meraki_compliance_result` (+3)
   - `routes/db/geo_aps.py` (4): `get_geo_ap_source`, `get_geo_ap_source_by_network`, `list_geo_ap_sources` (+1)
   - `routes/db/topology_availability.py`: `_add_read_times`
-- Callers (55 in 15 files):
+- Callers (59 in 18 files):
   - `netcontrol/routes/meraki_topology.py` (19): `_build_appgate_sample`, `_build_cato_sample`, `_build_fmc_sample` (+16)
   - `netcontrol/routes/meraki_compliance.py` (14): `_get_org_or_404`, `_run_due_org`, `delete_meraki_assignment_api` (+11)
   - `netcontrol/routes/geo_aps.py` (4): `_importable_org`, `_require_source`, `list_meraki_floor_networks_api` (+1)
   - `netcontrol/routes/opnsense_health.py` (4): `_host_sources`, `add_to_poll`, `inventory_hosts` (+1)
   - `netcontrol/ap_planner.py`: `auto_sync_source`, `import_meraki_network`
-  - `netcontrol/routes/opnsense_ids.py`: `_source_host`, `read_source_now`
-  - (+9 files)
+  - `netcontrol/routes/meraki_wireless_diagnostics.py`: `_access_points`, `_fetch`
+  - (+12 files)
 - Routes (21): `GET /api/compliance/meraki/assignments`, `DELETE /api/compliance/meraki/assignments/{assignment_id}`, `PUT /api/compliance/meraki/assignments/{assignment_id}`, `POST /api/compliance/meraki/assignments/{assignment_id}/scan-now`, `GET /api/compliance/meraki/export`, `GET /api/compliance/meraki/orgs` (+15)
 - Requested by (22): `api/apPlanner.ts:apPlannerApi.merakiNetworks`, `api/apPlanner.ts:useMerakiFloorNetworks`, `api/compliance.ts:merakiExportUrl`, `api/compliance.ts:useDeleteMerakiAssignment`, `api/compliance.ts:useDeleteMerakiResult`, `api/compliance.ts:useMerakiAssignments` (+16)
-- Candidate tests: `tests/test_meraki_compliance.py`, `tests/test_fmc_topology.py`, `tests/test_meraki_topology.py`, `tests/test_source_schedule.py`, `tests/test_ap_planner.py`, `tests/test_aws_topology.py` (+40)
+- Candidate tests: `tests/test_meraki_compliance.py`, `tests/test_fmc_topology.py`, `tests/test_meraki_topology.py`, `tests/test_source_schedule.py`, `tests/test_ap_planner.py`, `tests/test_aws_topology.py` (+44)
 
 ## `meraki_topology_snapshots`
 
@@ -128,12 +130,15 @@ Tables from m to o (part 2 of 4). Per table, what a change to it moves, first or
 - Queries (11):
   - `routes/db/geo_aps.py`: `get_latest_wireless_sections`, `list_meraki_snapshot_networks`
   - `routes/db/meraki.py` (9): `create_meraki_snapshot`, `delete_meraki_org`, `delete_meraki_snapshot` (+6)
-- Callers (24 in 11 files):
+- Callers (27 in 14 files):
   - `netcontrol/routes/cato_alerts.py`: `cato_sources`
   - `netcontrol/routes/geo_aps.py`: `_live_state`, `list_meraki_floor_networks_api`
   - `netcontrol/routes/meraki_alerts.py`: `meraki_sources`
   - `netcontrol/routes/meraki_compliance.py`: `list_meraki_compliance_orgs_api`
+  - `netcontrol/routes/meraki_switch_diagnostics.py`: `_switch_tables`
   - `netcontrol/routes/meraki_topology.py` (11): `_get_snapshot_or_404`, `_latest_entries`, `_store_snapshot` (+8)
+  - `netcontrol/routes/meraki_wan_diagnostics.py`: `_wan_views`
+  - `netcontrol/routes/meraki_wireless_diagnostics.py`: `_access_points`
   - `netcontrol/routes/opnsense_health.py`: `_host_sources`, `inventory_hosts`, `source_of_host`
   - `netcontrol/routes/opnsense_ids.py`: `_source_host`
   - `netcontrol/routes/opnsense_rules.py`: `rule_stats_for_host`
@@ -142,7 +147,7 @@ Tables from m to o (part 2 of 4). Per table, what a change to it moves, first or
   - `netcontrol/source_recollect.py`: `build_source_map`
 - Routes (7): `GET /api/compliance/meraki/orgs`, `GET /api/geo/meraki/networks`, `GET /api/sources`, `GET /api/sources/snapshots`, `DELETE /api/sources/snapshots/{snapshot_id}`, `DELETE /api/sources/{org_ref}` (+1)
 - Requested by (8): `api/apPlanner.ts:apPlannerApi.merakiNetworks`, `api/apPlanner.ts:useMerakiFloorNetworks`, `api/compliance.ts:useMerakiComplianceOrgs`, `api/meraki.ts:useDeleteMerakiOrg`, `api/meraki.ts:useDeleteMerakiSnapshot`, `api/meraki.ts:useMerakiOrgs` (+2)
-- Candidate tests: `tests/test_aws_topology.py`, `tests/test_fmc_topology.py`, `tests/test_meraki_topology.py`, `tests/test_source_status_read.py`, `tests/test_ap_planner.py`, `tests/test_appgate_topology.py` (+33)
+- Candidate tests: `tests/test_aws_topology.py`, `tests/test_fmc_topology.py`, `tests/test_meraki_topology.py`, `tests/test_source_status_read.py`, `tests/test_ap_planner.py`, `tests/test_appgate_topology.py` (+37)
 
 ## `metric_baselines`
 

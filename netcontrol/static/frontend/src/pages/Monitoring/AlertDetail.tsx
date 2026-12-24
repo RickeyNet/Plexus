@@ -58,6 +58,8 @@ import {
 } from './helpers';
 import { RouteSnapshotsModal } from './RouteSnapshotsModal';
 import { incidentCounts, incidentLink } from './incidents';
+import { BackupFailure, BACKUP_SUGGESTION_NOTE } from './BackupFailure';
+import { VendorEvidence } from './VendorEvidence';
 import { WhatToCheck } from './WhatToCheck';
 import { CreateSuppressionModal } from './SuppressionsTab';
 import { DeviceLink } from '@/components/DeviceLink';
@@ -234,7 +236,15 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
         </p>
       </section>
 
-      <WhatToCheck guidance={detail.guidance} hostId={alert.host_id} />
+      <VendorEvidence evidence={detail.vendor_evidence} />
+
+      <BackupFailure failure={detail.backup_failure} />
+
+      <WhatToCheck
+        guidance={detail.guidance}
+        hostId={alert.host_id}
+        suggestionNote={detail.backup_failure ? BACKUP_SUGGESTION_NOTE : undefined}
+      />
 
       {host && alert.host_id != null && canUseFeature('jobs', authStatus) && (
         <AlertCommands alertId={alert.id} deviceName={hostName} canRun={canWriteFeature('jobs', authStatus)} />

@@ -66,9 +66,18 @@ Vendor integrations, path trace, software and CVEs, MCP, ChatOps, sync, federati
 - `test_meraki_advisories.py`: Meraki advisories: affected-version specifications from invented CSAF documents.
 - `test_meraki_alerts.py`: Near-real-time Meraki alerts: the normaliser (``netcontrol.integrations.meraki.alerts``), the pipeline, the poll and the webhook receiver (…
 - `test_meraki_compliance.py`: Tests for Meraki security compliance.
+- `test_meraki_device_diagnostics.py`: Camera and generic diagnostics of a Meraki alert (invented data only).
+- `test_meraki_eox.py`: Meraki hardware end of life: the end-of-sale / end-of-support status of the organization inventory read by the collector, stored on the dev…
 - `test_meraki_firmware.py`: Meraki firmware status findings: read from the firmware upgrade endpoints, turned into software alerts (behind the latest stable release, a…
+- `test_meraki_incident_detail.py`: Full incident detail of a Meraki alert on the Monitoring alert page.
+- `test_meraki_incident_evidence.py`: Meraki's own alerts explaining a topology availability alert.
+- `test_meraki_notice.py`: The reason in a Meraki notification: what Meraki reports, the resource it is about, then labelled readings with units and when it started.
 - `test_meraki_nvd.py`: NVD as the second source of Meraki version ranges.
+- `test_meraki_sensor_diagnostics.py`: Sensor diagnostics of a Meraki MT alert (invented data only).
+- `test_meraki_switch_diagnostics.py`: Switch diagnostics of a Meraki MS port alert (invented data only).
 - `test_meraki_topology.py` **[large: ~2k lines]**: Tests for the Meraki topology integration.
+- `test_meraki_wan_diagnostics.py`: WAN diagnostics of Meraki MX, Z and MG alerts (invented data only).
+- `test_meraki_wireless_diagnostics.py`: Wireless diagnostics of a Meraki MR link or power alert (invented data only).
 - `test_netgear_drivers.py`: Netgear support: the managed switch driver (SSH) and the SNMP-only smart switch and access point types.
 - `test_opnsense_alias_tables.py`: OPNsense alias tables: the pf tables behind the aliases config.xml cannot resolve, read by the collection and used by the path trace.
 - `test_opnsense_backup_encryption.py`: OPNsense config backups are encrypted at rest (``netcontrol.routes.opnsense_backup_encryption``): ``config_backups.config_text`` holds the…
@@ -111,12 +120,4 @@ Vendor integrations, path trace, software and CVEs, MCP, ChatOps, sync, federati
 - `test_remote_pollers.py`: Tests for remote polling agents (``netcontrol.remote_pollers``, ``netcontrol.routes.remote_pollers``, ``netcontrol.remote_poller``, ``netco…
 - `test_server_agents.py`: Fleet agent parsers use sample outputs; enrollment and alerts use test PostgreSQL.
 - `test_siem_forwarder.py`: Tests for the SIEM audit-event forwarder (netcontrol.routes.siem_forwarder).
-- `test_software.py`: Tests for the software version tracker and vulnerability alerts.
-- `test_software_connectivity.py`: Tests for the advisory feed connectivity check of the software tracker (``netcontrol/routes/software_connectivity.py``, ``POST /api/softwar…
-- `test_software_lifecycle.py`: Tests for the software end of life per release series.
-- `test_software_meraki_advisories.py`: Meraki advisories in the Cisco PSIRT sync: stored by advisory ID, matched against Meraki firmware, unconfirmed matches shown but not sent,…
-- `test_source_import.py`: Tests for importing a topology source's devices into the inventory (``netcontrol.routes.source_import``).
-- `test_source_schedule.py`: Tests for scheduled collection of the integration sources.
-- `test_source_status_read.py`: Status-only reads of the topology sources (netcontrol/routes/source_status.py).
-- `test_sync_framework.py`: Sync framework: value normalisation and mappings, the diff engine, the plan for every direction and conflict policy, the NetBox / Nautobot…
-- `test_synology_nas.py`: Synology NAS (DSM) support: the SNMP-only ``synology_dsm`` device type, its detection by Synology's enterprise subtree, the software platfo…
+- `test_software.py` **[large: ~1k lines]**: Tests for the software version tracker and vulnerability alerts.

@@ -52,6 +52,7 @@ MODULES = (
     "netcontrol/integrations/link_metrics.py",
     "netcontrol/integrations/meraki/__init__.py",
     "netcontrol/integrations/meraki/dhcp_subnets.py",
+    "netcontrol/integrations/meraki/eox.py",
     "netcontrol/integrations/meraki/firmware.py",
     "netcontrol/integrations/meraki/forwarding.py",
     "netcontrol/integrations/meraki/normalize.py",

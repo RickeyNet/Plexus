@@ -561,6 +561,44 @@ async def test_entity_of_an_inventory_host_raises_a_monitoring_alert(notificatio
     assert await db_module.get_monitoring_alerts(dedup_key=f"topo:meraki:13:device:{node['id'][:-1]}") == []
 
 
+async def test_recovery_of_an_inventory_host_entity_resolves_its_alert_with_a_notice(notifications, monkeypatch):
+    db = await db_module.get_db()
+    try:
+        await db.execute("INSERT INTO inventory_groups (id, name) VALUES (932, 'Edge')")
+        await db.execute(
+            "INSERT INTO hosts (id, group_id, hostname, ip_address, device_type) "
+            "VALUES (9321, 932, 'branch-mx.example.com', '192.0.2.32', 'meraki')"
+        )
+        await db.commit()
+    finally:
+        await db.close()
+    resolved: list[dict] = []
+
+    async def _capture_resolved(event: dict) -> None:
+        resolved.append(event)
+
+    from routes.db import monitoring as db_monitoring
+
+    monkeypatch.setattr(db_monitoring, "_alert_resolved_hook", _capture_resolved)
+    base = SNAPSHOTS["meraki"]()
+    node = next(n for n in base["nodes"] if n["id"] == "d:Q2MX-0000-0001")
+    node["inventory"] = {"host_id": 9321}
+    await tracking.record_snapshot_states("meraki", 14, base, now=T0)
+    down = copy.deepcopy(base)
+    next(n for n in down["nodes"] if n["id"] == node["id"])["status"] = "offline"
+    await tracking.record_snapshot_states("meraki", 14, down, now=T1)
+    (alert,) = await db_module.get_monitoring_alerts(host_id=9321)
+    assert not alert["acknowledged"]
+    result = await tracking.record_snapshot_states("meraki", 14, base, now=T2)
+    assert [t["entity_id"] for t in result["recoveries"]] == [node["id"]]
+    (alert,) = await db_module.get_monitoring_alerts(host_id=9321)
+    assert alert["acknowledged"] and alert["acknowledged_by"] == "auto-resolved"
+    assert len(resolved) == 1  # the recovery notice
+    # Down again: a new alert, not the held old one.
+    await tracking.record_snapshot_states("meraki", 14, down, now=T3)
+    assert len([a for a in await db_module.get_monitoring_alerts(host_id=9321) if not a["acknowledged"]]) == 1
+
+
 async def test_summary_says_what_a_down_entity_is_behind(notifications):
     base = SNAPSHOTS["cato"]()
     await tracking.record_snapshot_states("cato", 14, base, now=T0)

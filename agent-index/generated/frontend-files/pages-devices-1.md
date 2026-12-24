@@ -2,7 +2,7 @@
 
 # Frontend files: pages-devices
 
-Inventory, device detail, hardware, software, upgrade, DCIM, circuit and cloud pages. One line per source file under `netcontrol/static/frontend/src/` (its leading comment, else the first documented export, else its exports). Tests are in `test-files/`.
+Inventory, device detail, hardware, software, upgrade, DCIM, circuit and cloud pages (part 1 of 2). One line per source file under `netcontrol/static/frontend/src/` (its leading comment, else the first documented export, else its exports). Tests are in `test-files/`.
 
 ## netcontrol/static/frontend/src/pages/Circuits/
 
@@ -121,11 +121,16 @@ Inventory, device detail, hardware, software, upgrade, DCIM, circuit and cloud p
 
 ## netcontrol/static/frontend/src/pages/Software/
 
+- `AdvisoryCoverage.tsx`: Above the Devices table, once per platform nothing checks: a dash in the Alerts column of its devices is not a clean result.
 - `AdvisoryModal.tsx`: exports AdvisoryModal
+- `AlertParts.tsx`: The markers and the row of one software alert, shared by the Software Alerts card, the Advisories card and a device's advisories dialog.
 - `ConnectivityModal.tsx`: exports TraceResults, StageDetail, SourceRow, ConnectivityResults, ConnectivityModal
+- `DeviceAdvisoriesModal.tsx`: Every advisory, field notice and firmware status finding one tracked device has an open alert for, with the device's version and lifecycle.
 - `DeviceHistoryModal.tsx`: exports DeviceHistoryModal
 - `DeviceLifecycle.tsx`: The device page's hardware lifecycle section (anchored `#lifecycle`): the device's stage, end of sale and support, the notices that apply a…
+- `DevicesCard.tsx`: The tracked devices: a row's name and Alerts cell open its advisories, History its versions.
 - `EntryIds.tsx`: A row's Cisco bug IDs, each a link to the Bug Search Tool.
+- `HardwareEox.tsx`: The hardware status the vendor reports for a device: end of sale, end of support or near end of support.
 - `ImportAdvisoriesModal.tsx`: exports ImportAdvisoriesModal
 - `LifecycleModals.tsx`: Adds (`notice` null) or edits an end-of-life notice.
 - `LifecycleParts.tsx`: Badges the Lifecycle tab and the device page share.
@@ -134,7 +139,8 @@ Inventory, device detail, hardware, software, upgrade, DCIM, circuit and cloud p
 - `Software.tsx`: exports Software
 - `SoftwareEol.tsx`: Software end of life per release series (not the hardware lifecycle of the Lifecycle tab): the chip of a device's series status, and the ca…
 - `connectivity.ts`: Helpers of the feed connectivity check dialog (ConnectivityModal.tsx).
-- `helpers.ts`: exports severityLabel, sourceLabel, knownExploitedTitle, severitySourceLabel, cveRunSummary, isFieldNotice, advisoryKindLabel, AdvisoryKindFilter, ADVISORY_KIND_FILTERS, matchesAdvisoryKind (+29)
+- `coverage.ts`: What the overview's advisory coverage says in words: what checks a platform's devices for advisories, or why nothing does.
+- `helpers.ts`: exports severityLabel, sourceLabel, knownExploitedTitle, severitySourceLabel, cveRunSummary, isFieldNotice, advisoryKindLabel, AdvisoryKindFilter, ADVISORY_KIND_FILTERS, matchesAdvisoryKind (+30)
 
 ## netcontrol/static/frontend/src/pages/Upgrades/
 
@@ -150,14 +156,3 @@ Inventory, device detail, hardware, software, upgrade, DCIM, circuit and cloud p
 - `UpgradeStateSection.tsx`: What a device held before the reload and holds after it, and what it lost.
 - `Upgrades.tsx`: exports UpgradesContent
 - `helpers.ts`: exports LiveStreamState, liveStreamStatus, holdBeforeCommit, formatBytes, bootModeDisplay, isUpsFirmwareFile, isUpsCampaign, campaignShowsCpld, campaignShowsEpld, UpgradeStepCopy (+29)
-
-## netcontrol/static/frontend/src/pages/Virtualization/
-
-- `CatalogTab.tsx`: The Cluster types (`kind` type) or Cluster groups tab.
-- `ClustersTab.tsx`: The Clusters tab: the clusters, and the selected one's hosts, VMs and changes.
-- `HostClusters.tsx`: "Hypervisor of cluster ..." for a host that is a member of clusters; nothing otherwise or without the feature.
-- `VirtualMachinesTab.tsx`: The Virtual machines tab: the filtered VM list and the selected VM's details.
-- `Virtualization.tsx`: Virtualization: virtual machines, clusters with their hypervisors, cluster types and groups.
-- `VirtualizationModals.tsx`: exports CatalogModal, ClusterModal, AddClusterHostModal, VmModal, VmInterfaceModal
-- `VirtualizationParts.tsx`: Pieces the Virtualization tabs share (hooks: `virtualizationHooks.ts`).
-- `virtualizationHooks.ts`: Whether the user may change virtualization records (admin or `virtualization.write`).

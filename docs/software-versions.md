@@ -460,6 +460,49 @@ device table shows a count per device with its worst severity, and the
 open. **Acknowledge** marks an alert as seen (it stays open until the
 device no longer matches). Deleting an advisory removes its alerts.
 
+**One device's advisories.** Click a device's name, or its **Alerts**
+count, in the device table (both are buttons, so Tab and Enter work too)
+to open a dialog with everything that device has an open alert for. It
+shows the device's version and its end-of-life chip (and, for a Meraki
+device the Dashboard reports as end of sale or end of support, its
+[hardware status](#meraki-hardware-end-of-life) with the dates), then **Advisories and
+field notices** and, for a Meraki device, its **Firmware status**
+findings, each as the **Software Alerts** list shows it: severity and
+CVSS score, the **Field notice**, **Unconfirmed**, **Firmware** and
+**Known exploited** markers, the link to the advisory, the fixed versions,
+CVEs and bug IDs, and who acknowledged it. **Acknowledge** is there for
+users with Modify on Software. Resolved alerts are not listed. A device
+with no open alert shows *No open alerts*: no enabled advisory or field
+notice names its version. **History** on the row still opens the version
+history.
+
+**Is the device checked at all?** A dash in the **Alerts** column means no
+open alert, which is only a clean result when something checks the device's
+platform. Under the device's header the dialog has one line saying so, for
+example *Meraki MX is checked against entered advisories, Cisco PSIRT
+(Meraki family search) (last synced 3 Feb 2026 04:05). 4 advisories concern
+this platform (2 unconfirmed).* A source whose sync is now off but whose
+advisories are still stored reads *not syncing now*.
+
+When nothing checks the platform, the line is a warning, *Meraki MX is not
+checked for advisories*, with the reason, and the same warning stands once
+above the device table for each such platform among the listed devices
+(*Meraki MX: not checked for advisories (2 devices)*). The reasons:
+
+| The warning says | What to do |
+|------------------|------------|
+| "Check Meraki devices against Cisco advisories" is off in **Settings → Meraki advisories** | Turn it on (see [Meraki advisories in Settings](#meraki-advisories-in-settings)) |
+| "Sync Cisco PSIRT on a schedule" is off in **Settings → Cisco PSIRT openVuln** | Turn it on |
+| The Cisco PSIRT Client ID and Client secret are not set in **Settings → Cisco PSIRT openVuln** | Enter them (see [Cisco PSIRT openVuln](#cisco-psirt-openvuln)); the Meraki check uses the same credentials |
+| "Sync the GitHub advisories on a schedule" is off in **Settings → GitHub security advisories** | Turn it on |
+| The sync is on but has not completed a run yet | Wait for its schedule, or start it from **Sync ▾** |
+| No advisory sync covers this platform and no enabled advisory names it | Add or import advisories for the platform |
+
+An administrator gets an **Open settings** button on the warning; other
+users see the reason only. The page reads this from the overview's
+[advisory coverage](#advisory-coverage); with a Plexus server from before
+that list existed, the line and the warnings are not shown.
+
 A new or reopened alert at or above the severity floor in **Settings**
 (default: high) is sent to the notification channels configured under
 **Settings → Notifications**, like a monitoring alert: critical and high
@@ -610,11 +653,47 @@ longer holds, as an end-of-life alert does. A key that may not read firmware
 status gives one informational collection warning; the topology is still
 collected and no firmware alerts are raised.
 
+### Meraki hardware end of life
+
+Each Meraki collection also reads the end-of-sale and end-of-support status
+the Dashboard holds for the organization's devices
+(`GET /organizations/{organizationId}/inventory/devices` with the
+`eoxStatuses` filter, one paginated call that returns only devices with a
+status). Only each device's serial, status and two dates are kept from the
+answer. A device with a status shows a badge under its model in the device
+table, and in its advisories dialog with the dates:
+
+| Badge | The Dashboard's status | Meaning |
+|---|---|---|
+| **Hardware: end of sale** | `endOfSale` | The model is no longer sold; it is still supported. |
+| **Hardware: near end of support** | `nearEndOfSupport` | Support for the model ends soon. |
+| **Hardware: end of support** | `endOfSupport` | The model is no longer supported. |
+
+The badge's tooltip gives the end-of-sale and end-of-support dates when the
+Dashboard states them. The device's detail page in the topology has a
+**Hardware end of life** section with the same values. A device the
+Dashboard reports no status for shows no badge; so does every device until
+the first collection and software refresh after the update, because stored
+collections made before it do not hold the status. The status is the
+Dashboard's own, as of the last collection: Plexus does not work it out from
+the dates. It is shown only: it raises no alert and is not part of the
+[software end-of-life](#software-end-of-life) status, which is about the
+release series, not the hardware.
+
+A key that may not read the organization inventory gives one informational
+collection warning; the topology and the firmware status are still collected
+and no badge is shown. In `GET /api/software/overview` each device carries
+`eox_status` (`end_of_sale`, `end_of_support`, `near_end_of_support` or
+empty), `eox_end_of_sale` and `eox_end_of_support` (`YYYY-MM-DD` or empty).
+The response layout was read from Meraki's published Dashboard API v1
+OpenAPI specification (version 1.77.0, on 2026-12-22), not from a live
+organization.
+
 ## API reference
 
 | Method | Path | Notes |
 |---|---|---|
-| `GET` | `/api/software/overview` | `summary` (`advisories` counts the whole catalogue, `field_notices` the field notices in it), `platforms` (the spread), `platform_catalog`, `devices`, open `alerts`, `advisories`, `advisories_total` (the catalogue's size before a search), recent `changes`, `settings` (no secrets). Query `platform` and `source` (`inventory`, `meraki`, `cato`, `fmc`, `probe`) narrow `devices` only. `search` narrows `devices` (name, model, serial, site, organization, version, or the ID, a CVE or a bug ID of an advisory the device has an open alert for), `alerts` (those of the devices found) and `advisories` (those whose ID, title, CVE or bug ID it names, and those with an alert on a device found); see [Bug IDs and search](#bug-ids-and-search). A device of an application probe whose application reports a newer release has `update_available` (that version) |
+| `GET` | `/api/software/overview` | `summary` (`advisories` counts the whole catalogue, `field_notices` the field notices in it), `platforms` (the spread), `platform_catalog`, `devices`, open `alerts`, `advisories`, `advisories_total` (the catalogue's size before a search), recent `changes`, `settings` (no secrets), `advisory_coverage` (what checks each platform; see [Advisory coverage](#advisory-coverage)). Query `platform` and `source` (`inventory`, `meraki`, `cato`, `fmc`, `probe`) narrow `devices` only. `search` narrows `devices` (name, model, serial, site, organization, version, or the ID, a CVE or a bug ID of an advisory the device has an open alert for), `alerts` (those of the devices found) and `advisories` (those whose ID, title, CVE or bug ID it names, and those with an alert on a device found); see [Bug IDs and search](#bug-ids-and-search). A device of an application probe whose application reports a newer release has `update_available` (that version) |
 | `POST` | `/api/software/refresh` | Rebuild the tracked set and re-match; returns counts and the version changes (`software.write`) |
 | `GET` | `/api/software/history?device_key=` | Every version one device was seen on, with `seen_from` / `seen_until` |
 | `GET` | `/api/software/advisories?kind=&search=` | All advisories and field notices, each with `kind` and `bug_ids`. `kind` (`advisory` or `field-notice`, else 400) keeps one kind; `search` keeps the entries whose ID, title, CVE or bug ID contains it |
@@ -622,7 +701,7 @@ collected and no firmware alerts are raised.
 | `PUT` | `/api/software/advisories/{id}` | Replace an advisory (same body); a body without `kind` or `bug_ids` keeps the stored ones |
 | `DELETE` | `/api/software/advisories/{id}` | Delete it and its alerts |
 | `POST` | `/api/software/advisories/import` | `{"advisories": [...]}`, up to 1000; replaces by ID |
-| `GET` | `/api/software/alerts?include_resolved=` | Alerts with their advisory (including its `kind` and `bug_ids`) and device |
+| `GET` | `/api/software/alerts?include_resolved=&device_key=` | Alerts with their advisory (including its `kind` and `bug_ids`) and device. `device_key` (a tracked device's key, as the overview lists it; URL-encode it) keeps that device's alerts only, each with the advisory's severity, `cvss`, `cves`, `fixed_versions`, `url`, `match_confidence` (`unconfirmed` when the advisory names no affected version) and `known_exploited`. A device with no alerts, an unknown key, or a device outside the caller's inventory groups gives an empty list |
 | `POST` | `/api/software/alerts/{id}/acknowledge` | Mark an open alert as seen |
 | `GET` | `/api/software/settings` | Refresh interval, notification floor, PSIRT settings and last sync, CVE enrichment settings and last run (`cve_*`, `nvd_base_url`, `kev_url`), the GitHub advisory sync (`ghsa_enabled`, `ghsa_repositories`, `ghsa_last_sync_*`), the connectivity check's `connectivity_source_address` and `connectivity_source_user`; `has_psirt_secret` and `has_nvd_api_key` instead of the secrets (admin) |
 | `PUT` | `/api/software/settings` | Any of the fields; `psirt_client_secret` and `nvd_api_key` are write-only, `""` clears them; `connectivity_source_address` must be one IP address and `connectivity_source_user` at most 128 characters without control characters (400 otherwise) (admin) |
@@ -645,6 +724,45 @@ Every write is recorded in the audit log under category `software`. Tables:
 the advisories' severity source and KEV columns (migration 0129), `software_eol_entries`
 and `software_versions.major_upgrade` (migration 0130), the advisories' `kind` and
 `bug_ids_json` (migration 0185).
+
+### Advisory coverage
+
+The overview's `advisory_coverage` lists, for each platform with a tracked
+device the caller may read, what checks it for advisories. A caller limited to
+some inventory groups gets only the platforms of the hosts in those groups,
+counted over those hosts. No credential is in it.
+
+| Field | Meaning |
+|-------|---------|
+| `platform`, `label` | The platform key and its name |
+| `devices` | Tracked devices of the platform |
+| `advisories` | Enabled advisories and field notices that concern the platform: those naming it, entered or imported ones naming no platform, and synced ones naming no platform when their source covers the platform (a Cisco PSIRT advisory answered for several Cisco platforms is counted for the Cisco platforms only, never for a Meraki platform). One found on given devices is counted only for the platforms of those devices. Counted from the sources below only; firmware status, audit and end-of-life findings are not counted |
+| `unconfirmed` | How many of those name no affected version (see [Meraki advisories in Settings](#meraki-advisories-in-settings)) |
+| `sources` | One entry per source that feeds the platform or has an advisory counted for it: `source`, `advisories`, `status` and `last_sync_at` |
+| `reason` | Empty when an advisory concerns the platform or one of its sources has run. Otherwise why nothing checks it |
+
+The sources are `manual` (entered on the Advisories tab), `import`,
+`cisco-psirt` (the Cisco version sync, for the platforms in
+`settings.psirt_platforms`), `cisco-psirt-meraki` (the Meraki family search,
+for the Meraki platforms) and `github-ghsa` (Home Assistant and Jellyfin).
+`last_sync_at` is the UTC start time of the source's last sync that was
+answered (a sync that failed, or whose every query failed, leaves it as it
+was); it is empty for `manual` and `import`, and for a source that has not run.
+
+A source's `status` is `ok`, or one of the codes below. A platform's `reason`
+is the code of its own feed, or `no_advisory_source`.
+
+| Code | Meaning |
+|------|---------|
+| `meraki_advisories_off` | **Check Meraki devices against Cisco advisories** is off |
+| `psirt_sync_off` | The Cisco PSIRT sync is off |
+| `github_sync_off` | The GitHub advisory sync is off |
+| `psirt_credentials_missing` | The sync is on but no Cisco PSIRT client ID and secret are stored |
+| `no_sync_yet` | The sync is on and can run, but has not completed a run yet |
+| `no_advisory_source` | No sync covers the platform and no enabled advisory concerns it |
+
+After an update, a Meraki source that synced before reads `ok` with an empty
+`last_sync_at` while its advisories are stored, until its next sync.
 
 ## Limits
 

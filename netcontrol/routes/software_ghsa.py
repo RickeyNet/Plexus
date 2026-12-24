@@ -56,6 +56,24 @@ def public_settings(raw: dict[str, str]) -> dict[str, Any]:
     }
 
 
+ADVISORY_SOURCE = ghsa.ADVISORY_SOURCE
+LAST_SUCCESS = "ghsa_last_success_at"
+
+
+def platforms() -> frozenset[str]:
+    """The tracker platforms the listed repositories feed."""
+    return frozenset(platform for repo in ghsa.repositories() for platform in ghsa.platforms_of(repo))
+
+
+def last_success_at(raw: dict[str, str]) -> str:
+    """When the last sync that listed a repository started, or ``""``. A
+    sync stored before that time was kept counts when it did not fail."""
+    if raw.get(LAST_SUCCESS):
+        return raw[LAST_SUCCESS]
+    listed = raw.get("ghsa_last_sync_status") in ("completed", "partial")
+    return (raw.get("ghsa_last_sync_at") or "") if listed else ""
+
+
 def settings_update(enabled: bool | None) -> dict[str, str]:
     return {} if enabled is None else {"ghsa_enabled": "true" if enabled else "false"}
 
@@ -124,7 +142,12 @@ async def sync(evaluate: Evaluate) -> dict[str, Any]:
         if errors:
             message += "; " + "; ".join(errors[:3])
         await db.set_software_settings(
-            {"ghsa_last_sync_at": started, "ghsa_last_sync_status": status, "ghsa_last_sync_message": message[:500]}
+            {
+                "ghsa_last_sync_at": started,
+                "ghsa_last_sync_status": status,
+                "ghsa_last_sync_message": message[:500],
+                **({LAST_SUCCESS: started} if status != "failed" else {}),
+            }
         )
         if errors:
             LOGGER.warning("software: GitHub advisory sync %s: %s", status, "; ".join(errors[:3]))
