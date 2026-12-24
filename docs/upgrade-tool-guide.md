@@ -887,7 +887,10 @@ Prestage, Transfer and Activate check these before they change anything. No camp
 - GRES, nonstop routing or nonstop bridging in the configuration, also inside a configuration group. A deactivated line does not count.
 - Two routing engines, an SRX chassis cluster, a Virtual Chassis of anything but EX or QFX, QFabric and Junos Fusion.
 - A Virtual Chassis member that is not present.
-- Junos OS Evolved, and VM host platforms and packages.
+- Junos OS Evolved, and VM host packages.
+- VM host platforms, which need the vendor's own VM host install command:
+  - always: ACX5448, MX204, MX301, MX304, MX2008, MX10003, MX10004, MX10008, MX10016, NFX series, PTX1000, PTX10001-20C, PTX10002-60C, PTX10008, PTX10016, QFX10002-60C, SRX1600, SRX2300, SRX4120, SRX4300 and SRX4700.
+  - by the routing engine fitted: MX240, MX480, MX960, MX2010, MX2020, EX9204, EX9208, EX9214, PTX3000, PTX5000, SRX5400, SRX5600 and SRX5800. The refusal names the engine, such as `RE-S-2X00x6`. With an older engine, such as `RE-S-1800x4`, the device is accepted.
 - The **ISSU** option: in-service upgrades are not supported.
 - A downgrade, or two releases Plexus cannot put in order.
 - A package that does not fit the model, or whose name gives no single release.

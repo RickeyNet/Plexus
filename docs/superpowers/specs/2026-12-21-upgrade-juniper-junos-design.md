@@ -40,7 +40,7 @@ of `issu=True`.
 | QFX switches, standalone or Virtual Chassis | `jinstall`, `junos-install` (exact QFX prefixes **unconfirmed**) | Supported |
 | MX and other routers with one routing engine | `jinstall`, `junos-install` | Supported |
 | SRX firewalls, not clustered | `junos-srxsme` (23.4R1 and earlier), `junos-install-srsxme` (24.4R1 and later, spelled so on the vendor page), `junos-install` | Supported; SRX300 series to 24.4R1 has its own rule |
-| VM host platforms | `junos-vmhost-install` | Refused (needs `request vmhost software add`) |
+| VM host platforms | `junos-vmhost-install` | Refused (needs `request vmhost software add`), by model, or by routing engine where a chassis takes either kind |
 | Junos OS Evolved | `junos-evo-install-...-EVO` | Refused |
 
 **Release format.** The vendor writes releases as `m.nZb.s`: main release,
@@ -434,11 +434,15 @@ unless a full path is given.
   `request-system-software-validate.html`, `request-system-reboot.html`,
   `request-system-storage-cleanup.html`, `show-system-storage.html`,
   `request-vmhost-software-add.html`, `show-version.html`,
+  `show-chassis-hardware.html`, `show-chassis-routing-engine.html`,
   `show-virtual-chassis.html`, `show-poe-interface.html`
 - `cli-reference/other-topics/other-command/request-system-software-rollback-security.html`
 - `junos-install-upgrade/topics/topic-map/`: `install-software-on-routing-engines.html`,
   `software-install-and-upgrade-overview.html`, `backing-up-install-using-snapshot.html`,
-  `upgrading-and-downgrading-to-upgraded-bsd.html`, `install-software-on-qfx.html`
+  `upgrading-and-downgrading-to-upgraded-bsd.html`, `install-software-on-qfx.html`,
+  `vm-host-overview.html`
+- `junos-install-upgrade/junos-install-upgrade.pdf`
+- `https://networkingdocs.hpe.com/documentation/us/en/hardware/mx960/mx240/topics/concept/routing-engine-m-mx-t-series-support-by-chassis.html`
 - `junos-install-upgrade-evo/topics/topic-map/evo-install-software.html`,
   `junos-install-upgrade-evo/topics/task/evo-rollback-software.html`
 - `high-availability/topics/topic-map/issu-performing.html`,

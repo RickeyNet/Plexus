@@ -169,8 +169,22 @@ _MODEL_FAMILY = re.compile(r"V?(EX|QFX|SRX|MX|[A-Z]+)(?=\d|$)", re.IGNORECASE)
 _ARM_32_MODELS = re.compile(r"EX(?:2300|3400)(?!\d)", re.IGNORECASE)
 # EX models built on QFX hardware.
 _EX_ON_QFX = re.compile(r"EX46\d\d", re.IGNORECASE)
-# Models that always run Junos as a guest of a VM host.
-_VMHOST_MODELS = re.compile(r"MX204|MX10003|MX100(?:08|16)|QFX10002-60C", re.IGNORECASE)
+# Models that always run Junos as a guest of a VM host, from the vendor's "VM
+# Host Overview", ``request vmhost software add`` and the Software Installation
+# and Upgrade Guide. QFX10008, QFX10016 and ACX710 are not among them: the
+# vendor upgrades those with ``request system software add``.
+_VMHOST_MODELS = re.compile(
+    r"(?:ACX5448|MX(?:204|301|304|2008|10003|10004|10008|10016)|NFX\d+|"
+    r"PTX(?:1000|10001-20C|10002-60C|10008|10016)|QFX10002-60C|SRX(?:1600|2300|4120|4300|4700))(?!\d)",
+    re.IGNORECASE,
+)
+# Chassis that take either kind of routing engine, and the names the VM host
+# ones have in ``show chassis routing-engine`` ("Supported Routing Engines by
+# Router") or as a part number.
+_VMHOST_BY_ENGINE = re.compile(
+    r"(?:MX(?:240|480|960|2010|2020)|EX92(?:04|08|14)|PTX[35]000|SRX5[468]00)(?!\d)", re.IGNORECASE
+)
+_VMHOST_ENGINE = re.compile(r"2X00x[68]|RE-2000x6|RE-S-1600x8|X[68]-\d+G|SRX5K-RE3|EX9200-RE2", re.IGNORECASE)
 _MODULAR_EX = re.compile(r"EX(?:62|82|92)\d\d", re.IGNORECASE)
 
 
@@ -243,6 +257,7 @@ def _free_bytes(part: str) -> int | None:
 # ``show chassis routing-engine``: one heading per chassis, ``Slot N:`` per engine.
 _ENGINE_STATUS = re.compile(r"Routing Engine status", re.IGNORECASE)
 _ENGINE_SLOT = re.compile(r"^\s*Slot (\d+):", re.IGNORECASE | re.MULTILINE)
+_ENGINE_MODEL = re.compile(r"^[ \t]*Model[ \t]+(\S.*?)[ \t\r]*$", re.IGNORECASE | re.MULTILINE)
 
 _CLEANUP_NOISE = re.compile(
     r"currently rotating log files.*|this operation can take up to.*|size\s+date\s+name|\{\S+\}", re.IGNORECASE
@@ -509,15 +524,17 @@ class JuniperJunosDriver(Driver):
         problems: list[str] = []
         if _EVOLVED.search(version):
             problems.append("Junos OS Evolved is not supported")
-        if _VMHOST.search(version) or _VMHOST_MODELS.match(model or ""):
-            problems.append("VM host platforms are not supported")
+        engines = outputs.get("show chassis routing-engine") or ""
+        problem = self._vmhost_problem(version, engines, model or "")
+        if problem:
+            problems.append(problem)
         if (model or "").upper().startswith("QFX3000"):
             problems.append("QFabric is not supported")
 
         members, problem = self._members(outputs.get("show virtual-chassis") or "", family)
         if problem:
             problems.append(problem)
-        problem = self._engine_problem(outputs.get("show chassis routing-engine") or "", model or "", members)
+        problem = self._engine_problem(engines, model or "", members)
         if problem:
             problems.append(problem)
         if family == "SRX":
@@ -553,6 +570,19 @@ class JuniperJunosDriver(Driver):
             family not in ("EX", "QFX") and re.search(r"not running|not (?:enabled|configured|supported)", output)
         )
         return members, "" if states or none else "The Virtual Chassis state could not be read"
+
+    @staticmethod
+    def _vmhost_problem(version: str, engines: str, model: str) -> str:
+        if _VMHOST.search(version) or _VMHOST_MODELS.match(model):
+            return "VM host platforms are not supported"
+        names = _ENGINE_MODEL.findall(engines)
+        for name in names:
+            if _VMHOST_ENGINE.search(name):
+                return f"VM host platforms are not supported (routing engine {name})"
+        # A reply that is no engine status at all is refused by _engine_problem().
+        if not names and _VMHOST_BY_ENGINE.match(model) and _ENGINE_STATUS.search(engines):
+            return "The routing engine model could not be read, so a VM host is not ruled out"
+        return ""
 
     @staticmethod
     def _engine_problem(output: str, model: str, members: list[str]) -> str:
