@@ -73,7 +73,8 @@ _MODEL_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
     "cisco_ios": (_MODEL_NUMBER, _PROCESSOR_MODEL),
     "cisco_xr": (_PROCESSOR_MODEL,),
     "cisco_nxos": (
-        re.compile(r"^\s*cisco\s+Nexus\S*\s+(C\S+)\s+[Cc]hassis", re.MULTILINE),
+        # A modular one says its size: "cisco Nexus9000 C9508 (8 Slot) Chassis".
+        re.compile(r"^\s*cisco\s+Nexus\S*\s+(C\S+)\s+(?:\([^)\n]*\)\s+)?[Cc]hassis", re.MULTILINE),
         re.compile(r"^\s*cisco\s+(Nexus\s*\S+)\s+[Cc]hassis", re.MULTILINE),
     ),
     "cisco_asa": (re.compile(r"^\s*Hardware:\s+([^,\s]+)", re.MULTILINE),),

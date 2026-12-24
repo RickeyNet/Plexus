@@ -48,6 +48,7 @@ Modules imported mostly by `pages-devices` files (part 3 of 4). Each exported `s
 
 - `useSoftwareOverview`: `GET /api/software/overview` → `netcontrol/routes/software.py:software_overview_api` · used by `pages/Software/Software.tsx`
 - `useSoftwareHistory`: `GET /api/software/history` → `netcontrol/routes/software.py:software_history_api` · used by `pages/Software/DeviceHistoryModal.tsx`
+- `useSoftwareDeviceAlerts`: `GET /api/software/alerts` → `netcontrol/routes/software.py:list_alerts_api` · used by `pages/Software/DeviceAdvisoriesModal.tsx`
 - `useSoftwareSettings`: `GET /api/software/settings` → `netcontrol/routes/software.py:get_settings_api` · used by `pages/Software/ConnectivityModal.tsx`
 - `usePsirtSyncJob`: `GET /api/software/psirt/jobs/{jobId}` → `netcontrol/routes/software.py:get_psirt_job_api` · used by `pages/Software/Software.tsx`
 - `useCveEnrichmentJob`: `GET /api/software/cve-enrichment/jobs/{jobId}` → `netcontrol/routes/software.py:get_cve_enrichment_job_api` · used by `pages/Software/SettingsModal.tsx`, `pages/Software/Software.tsx`

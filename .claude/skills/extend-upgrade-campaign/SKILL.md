@@ -5,7 +5,7 @@ description: Use when changing the Plexus firmware upgrade tool (IOS-XE upgrade 
 
 # Extend an upgrade campaign
 
-A mistake here reloads a real switch. Refuse rather than guess.
+A mistake here reloads a real switch. Refuse, never guess.
 
 ## Inputs
 
@@ -16,32 +16,34 @@ A mistake here reloads a real switch. Refuse rather than guess.
 - Folder rules: `netcontrol/drivers/CLAUDE.md`, `netcontrol/routes/CLAUDE.md`.
 - Code: `netcontrol/routes/upgrades.py` (outline it), `netcontrol/drivers/base.py`,
   `netcontrol/drivers/cisco_xe.py`, frontend `src/pages/Upgrades/`.
-- Driver work: the `add-playbook-or-driver` skill.
-- Upgradable: `upgrade_steps`.
+- Drivers: `add-playbook-or-driver` skill; `upgrade_steps`.
 
 ## Steps
 
 1. Phases run from `_run_phase`: `_device_prestage`, `_device_transfer`,
    `_device_verify_prestage` (Check status), `_device_activate`,
-   `_device_verify`, and the optional `_device_cpld` (Firmware (CPLD), after
-   Verify; Catalyst 9400 supervisor CPLD, `cpld_status`, a device it does not
-   apply to is `skipped`; it never sends the switchover).
+   `_device_verify`. Optional after it (else `skipped`): `_device_cpld`
+   (Catalyst 9400; never sends the switchover), `_device_epld` (NX-OS,
+   reloads; `_epld_pair_gate`).
 2. Device commands and parsers live in the driver (`upgrade_*_show_command`,
    `parse_*`). The base class raises `DriverCapabilityError`; the gate then
-   skips. A parser returns an empty result on unrecognised text, never a guess.
-   `_package_driver`: Junos installs from the file; no commit.
+   skips; `driver.implements(...)` picks a path after
+   `_package_driver` (Junos). If unsure, parse to empty.
 3. A gate reads through `_read_upgrade_show` and runs before any config,
    install or reload command. An unreadable reply logs "skipped ... - continuing";
-   only a positive bad reading blocks. A new gate that cannot tell must refuse.
+   only a positive bad reading blocks. A new gate in doubt refuses.
 4. Overrides: `allow_degraded_chassis` lifts a cold standby and module
-   problems, never with ISSU. `skip_health_check` skips only the Prestage
+   problems, not with ISSU. `skip_health_check` skips only the Prestage
    health check. Nothing lifts `_boot_vars_gate`. After the reload
    `_post_reload_chassis_gate` withholds `install commit` until the chassis is whole.
+   `_finish_on_target` compares first.
+   A typed address: `_upgrade_device_type` runs right after the connect and
+   refuses all but IOS XE.
 5. Access: `_require_campaign` with `write=True` for edit, run, cancel, delete
    (creator or admin); the team reads. Keep `can_manage` and
    `AUTHORIZATION_MATRIX.md` in step.
 6. Scheduled phases go through `_start_scheduled_phase`, which resolves the
-   credential when the time comes. Keep that for any new unattended path.
+   credential at run time. New unattended paths too.
 7. A new gate or message changes the guide too: the Step 3 list, the
    Appendix E troubleshooting row, and the campaign form option.
 8. Tests: parsers in `tests/test_cisco_xe_chassis_parsers.py`; gates in
@@ -51,4 +53,4 @@ A mistake here reloads a real switch. Refuse rather than guess.
 9. CHANGELOG under Unreleased: "Upgrade campaigns: ...", the operator-visible
    message and what lifts it.
 
-Finish: `python tools/verify.py` (it rebuilds the agent index).
+Finish: `python tools/verify.py` (rebuilds the index).

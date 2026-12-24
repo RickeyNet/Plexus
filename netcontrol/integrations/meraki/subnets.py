@@ -82,6 +82,24 @@ def _named(row: list[str], columns: dict[str, int], name: str) -> str:
     return _cell(row, columns[name]) if name in columns else ""
 
 
+# What the entry of a remote user's address says of the user (``_remote_user``).
+REMOTE_USER_FIELDS = ("name", "email", "device")
+
+
+def _remote_user(node: dict[str, Any]) -> dict[str, str]:
+    """Who the user of a remote access client is, to be found by: the user's
+    name (the map may add the device to it, for one with several), the
+    e-mail address and the name of the device, each ``""`` when the source
+    does not say."""
+    sections = node.get("sections") or []
+    facts = {_cell(row, 0): _cell(row, 1) for title in ("Device", "Remote user") for row in _rows(sections, title)}
+    return {
+        "name": facts.get("User") or str(node.get("label") or ""),
+        "email": facts.get("Email", ""),
+        "device": str(node.get("device_name") or facts.get("Device") or facts.get("Hostname") or ""),
+    }
+
+
 def _vpn_off(sections: list[dict]) -> bool:
     """Whether a site's site-to-site VPN settings were read and turn the VPN
     off: its "Site-to-site VPN" section's Mode reads none. A snapshot from
@@ -195,7 +213,8 @@ def subnet_index(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     name of the account its network was discovered in (``""`` when the
     snapshot does not say). A VLAN has ``vpn_nat_subnet``: the range it
     is advertised into the VPN as under Meraki VPN subnet translation
-    (``""`` when none).
+    (``""`` when none). A remote user has ``user``: its ``name``, ``email``
+    and ``device`` (``_remote_user``).
     """
     nodes = [n for n in snapshot.get("nodes") or [] if isinstance(n, dict)]
     gateways = site_gateways(nodes)
@@ -402,14 +421,12 @@ def subnet_index(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     for node in nodes:
         if node.get("kind") != "user" or not node.get("site"):
             continue
-        add(
-            _cidr(node.get("ip")),
-            node["id"],
-            node["site"],
-            "user",
-            f"{node.get('model') or 'Remote user'} {node.get('label') or ''}",
-            None,
-        )
+        cidr = _cidr(node.get("ip"))
+        name = f"{node.get('model') or 'Remote user'} {node.get('label') or ''}"
+        add(cidr, node["id"], node["site"], "user", name, None)
+        entry = entries.get((cidr, node["id"]))
+        if entry is not None:
+            entry["user"] = _remote_user(node)
 
     def order(entry: dict[str, Any]) -> tuple:
         network = ipaddress.ip_network(entry["cidr"])

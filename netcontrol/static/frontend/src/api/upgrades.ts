@@ -225,7 +225,8 @@ export type UpgradePhase =
   | 'activate'
   | 'verify'
   | 'verify_prestage'
-  | 'cpld';
+  | 'cpld'
+  | 'epld';
 
 export interface UpgradeCampaignSummary {
   id: number;
@@ -265,6 +266,8 @@ export interface UpgradeDevice {
   // False when the CPLD step does not apply to the device; absent from
   // older servers.
   cpld_applies?: boolean | null;
+  // Upgrade EPLD step (NX-OS): 'held' while it waits for the vPC pair.
+  epld_status?: string | null;
   // The campaign steps this device's type supports.
   upgrade_steps?: string[];
   error_message?: string | null;
@@ -282,6 +285,8 @@ export interface UpgradeDevice {
   // When the held switch rolls back on its own, and when the device was held.
   commit_deadline?: string | null;
   held_at?: string | null;
+  // 'waiting': a vPC pair's second switch, not upgraded until someone confirms.
+  pair_state?: string | null;
   commit_override_by?: string | null;
   commit_override_reason?: string | null;
 }
@@ -316,8 +321,13 @@ export interface UpgradeCampaignOptions {
   skip_health_check?: boolean;
   // Wait for an operator's Commit after the reload and every check pass.
   hold_before_commit?: boolean;
-  // In-service upgrade (install activate issu) - dual-sup chassis / SVL only.
+  // In-service upgrade: IOS-XE dual-sup chassis / SVL (install activate issu),
+  // NX-OS where the switch's own impact check allows it (non-disruptive).
   issu?: boolean;
+  // NX-OS: leave the EPLD images as they are (install all ... skip-epld).
+  skip_epld?: boolean;
+  // NX-OS up to 10.5(2): model pattern -> the EPLD image Upgrade EPLD installs.
+  epld_image_map?: Record<string, string>;
   // Run install commit first when the running version was activated but
   // never committed (IOS-XE install mode); otherwise activate is refused.
   commit_pending_install?: boolean;

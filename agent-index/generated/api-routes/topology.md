@@ -62,6 +62,7 @@ Topology, path tests, MAC tracking, firewall objects and rules, wireless. Built-
 - `GET /api/sources` → `list_meraki_orgs_api` · deps: `require_auth`, `require_feature_method('topology')`
 - `GET /api/topology/export.html` → `export_topology_html_api` · deps: `require_auth`, `require_feature_method('topology')`
 - `GET /api/topology/path/apps` → `topology_path_apps_api` · deps: `require_auth`, `require_feature_method('topology')`
+- `GET /api/topology/path/users` → `topology_path_users_api` · deps: `require_auth`, `require_feature_method('topology')`
 - `GET /api/topology/path` → `topology_path_api` · deps: `require_auth`, `require_feature_method('topology')`
 - `GET /api/topology/reachability` → `topology_reachability_api` · deps: `require_auth`, `require_feature_method('topology')`
 - `GET /api/topology/search/deep` → `topology_deep_search_api` · deps: `require_auth`, `require_feature_method('topology')`

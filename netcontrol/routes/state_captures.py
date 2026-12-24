@@ -34,8 +34,8 @@ from netcontrol.device_state import (
     BASE_AREAS,
     compare_states,
     first_commands,
+    follow_up_commands,
     parse_state,
-    route_commands,
     summarise,
 )
 from netcontrol.drivers import get_driver
@@ -87,9 +87,7 @@ def _read_plan(
     areas = tuple(areas)
 
     def then(outputs: dict[str, tuple[str, str]]) -> tuple[str, ...]:
-        if "routes" not in areas:
-            return ()
-        return tuple(command for command in route_commands(device_type, outputs) if allowed.allows(command))
+        return tuple(c for c in follow_up_commands(device_type, outputs, areas) if allowed.allows(c))
 
     return tuple(command for command in first_commands(device_type, areas) if allowed.allows(command)), then
 

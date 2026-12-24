@@ -2988,6 +2988,8 @@ CREATE TABLE IF NOT EXISTS upgrade_devices (
     activate_status TEXT    NOT NULL DEFAULT 'pending',
     verify_status   TEXT    NOT NULL DEFAULT 'pending',
     cpld_status     TEXT    NOT NULL DEFAULT 'pending',
+    epld_status     TEXT    NOT NULL DEFAULT 'pending',
+    epld_state      TEXT    NOT NULL DEFAULT '{}',
     error_message   TEXT    NOT NULL DEFAULT '',
     state_verdict   TEXT    NOT NULL DEFAULT '',
     state_reasons   TEXT    NOT NULL DEFAULT '[]',
@@ -2995,6 +2997,8 @@ CREATE TABLE IF NOT EXISTS upgrade_devices (
     held_at         TEXT,
     commit_override_by     TEXT NOT NULL DEFAULT '',
     commit_override_reason TEXT NOT NULL DEFAULT '',
+    pair_key        TEXT    NOT NULL DEFAULT '',
+    pair_state      TEXT    NOT NULL DEFAULT '',
     started_at      TEXT,
     completed_at    TEXT,
     created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
@@ -4961,6 +4965,7 @@ from routes.db.saved_paths import *  # noqa: E402,F403
 from routes.db.secrets_providers import *  # noqa: E402,F403
 from routes.db.security_events import *  # noqa: E402,F403
 from routes.db.services import *  # noqa: E402,F403
+from routes.db.session_locks import *  # noqa: E402,F403
 from routes.db.software import *  # noqa: E402,F403
 from routes.db.software_eol import *  # noqa: E402,F403
 from routes.db.source_status import *  # noqa: E402,F403

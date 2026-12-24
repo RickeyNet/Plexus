@@ -21,6 +21,7 @@
 ## routes/db/
 
 - `__init__.py`: Domain modules split from routes/database.py.
+- `alert_evidence.py`: Merge the evidence two deliveries of one alert carry.
 - `alert_tickets.py`: The tickets ticketing notification channels open for alerts (migration 0208).
 - `audit.py`: Audit persistence helpers.
 - `baselines.py`: Baselines persistence helpers.
@@ -100,6 +101,7 @@
 - `security_events.py`: Security events: storage only.
 - `server_agents.py`: Linux agent enrollment, single-snapshot storage, and atomic metric ingestion.
 - `services.py`: Services: storage only (the status rule is ``netcontrol.service_status``; the evaluation, alerts and API are ``netcontrol.routes.services``…
+- `session_locks.py`: A named lock that every Plexus process on this database respects.
 - `snmp_engine.py`: The SNMP trap receiver's own SNMPv3 engine (engine ID, engine boots) and its SNMPv3 replay record: storage only (the protocol is ``netcontr…
 - `software.py`: Software version tracking persistence helpers.
 - `software_eol.py`: Software end-of-life entries: the end-of-life date of a release series.

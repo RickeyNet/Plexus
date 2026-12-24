@@ -136,10 +136,13 @@ def interface(
     vrf: str = "",
     enabled: bool = True,
     behind_ip: str = "",
+    of: str = "",
 ) -> dict[str, Any]:
     """``behind_ip``: the public address of the device or NAT the
     interface's network sits behind, for an interface whose own network is
-    not collected (kept only when it is a public address)."""
+    not collected (kept only when it is a public address). ``of``: the
+    interface a further address (secondary, or shared as HSRP, VRRP and CARP
+    share one) is configured on: what is bound to that one is bound to it."""
     found = {
         "name": name,
         "kind": kind,
@@ -151,6 +154,8 @@ def interface(
     }
     if is_public_address(behind_ip):
         found["behind_ip"] = str(behind_ip).strip()
+    if of:
+        found["of"] = of
     return found
 
 
@@ -232,6 +237,9 @@ def rule(
     src_names: list[dict] | None = None,
     src_cidrs: list[str] | None = None,
     src_users: list[dict] | None = None,
+    conditions: list[dict] | None = None,
+    exceptions: list[dict] | None = None,
+    opaque: bool = False,
 ) -> dict[str, Any]:
     """A rule. ``established`` (a TCP access list entry) matches only
     packets of a connection already open: the replies, never a request.
@@ -249,7 +257,21 @@ def rule(
     source names only users with no address now, so only a trace that asks
     about one of them can match it. ``src_users`` is a user field matched
     beside ``src`` rather than instead of it (PAN-OS ``source-user``), any
-    of whose criteria matches, each also in ``unresolved``."""
+    of whose criteria matches, each also in ``unresolved``.
+
+    ``conditions`` (``pathtrace.identity.condition``) are what the rule
+    matches on of the connection the flow comes in by (its origin, the
+    device's OS, the country), all of which must hold; the ``unresolved``
+    entries of one that is not decided keep the rule from being. Of
+    ``exceptions`` (``exception``) any that matches takes the flow out of
+    the rule, and evaluation goes on with the next rule. Each one's ``text``
+    is also in ``unresolved``, for a trace that does not evaluate it.
+
+    ``opaque``: what the rule does with the traffic it decides is not known,
+    whatever its ``action`` says (it hands it to a rule set that is not
+    read, or to another routing instance), and ``unresolved`` says why. An
+    ``unresolved`` entry of any other rule is something the rule matches on,
+    so the rules after it count where it does not apply."""
     extra: dict[str, Any] = {}
     if dst_names:
         extra["dst_names"] = list(dst_names)
@@ -261,6 +283,12 @@ def rule(
         extra["src_cidrs"] = list(src_cidrs or [])
     if src_users:
         extra["src_users"] = list(src_users)
+    if conditions:
+        extra["conditions"] = list(conditions)
+    if exceptions:
+        extra["exceptions"] = list(exceptions)
+    if opaque:
+        extra["opaque"] = True
     return {
         "index": index,
         "name": name,
@@ -278,6 +306,16 @@ def rule(
         "established": bool(established),
         **extra,
     }
+
+
+def exception(name: str, text: str, services: list[tuple[str, str]] | None, matches: dict[str, Any]) -> dict[str, Any]:
+    """An exception of a rule: traffic the rule does not apply to. ``text``
+    is the rule's ``unresolved`` entry for it, ``services`` the
+    ``[protocol, port expression]`` pairs it covers (none: every one) and
+    ``matches`` what it matches on, as the arguments of ``rule`` say it:
+    ``src``, ``dst`` and ``unresolved``, and any name criteria and conditions."""
+    named = {key: value for key, value in matches.items() if value or key in ("src", "dst", "unresolved")}
+    return {"name": name, "text": text, "services": [list(s) for s in services or [(ANY, ANY)]], **named}
 
 
 def nat(
@@ -395,7 +433,7 @@ def meraki_protocol(raw: Any) -> tuple[str, list[str]]:
 def _field(raw: Any, vlans: dict[str, str]) -> tuple[list[str], list[str]]:
     """An address field of a rule. A field Plexus cannot resolve in full is
     treated as matching every address, with the names kept as unresolved,
-    so a flow it might cover is reported as unknown, never as allowed."""
+    so whether the rule applies to a flow it might cover stays open."""
     cidrs, unresolved = meraki_addresses(raw, vlans)
     if unresolved:
         return [ANY], unresolved

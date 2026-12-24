@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { suppressionStatus } from './helpers';
+import { resolvedByText, suppressionStatus } from './helpers';
 
 describe('suppressionStatus', () => {
   it('reads a repeating suppression from the server and never expires it', () => {
@@ -44,5 +44,14 @@ describe('suppressionStatus', () => {
 
   it('is not Active when a time cannot be read', () => {
     expect(suppressionStatus({ starts_at: '2026-01-05 11:00:00', ends_at: 'soon' }, now).label).toBe('Scheduled');
+  });
+});
+
+describe('resolvedByText', () => {
+  it('names Plexus, not the source, when Plexus closed the alert', () => {
+    expect(resolvedByText('auto-resolved')).toBe('its source');
+    expect(resolvedByText('auto-resolved (expired)')).toBe('Plexus (it expired)');
+    expect(resolvedByText('auto-resolved (source no longer polled)')).toBe('Plexus (its source is no longer polled)');
+    expect(resolvedByText('muted')).toBe('muted');
   });
 });

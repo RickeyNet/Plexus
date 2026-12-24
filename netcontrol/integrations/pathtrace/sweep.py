@@ -17,7 +17,8 @@ keeps the networks they match and ``sweep`` traces each one with the
 finding of its own: every verdict, summary, deciding item and port set is
 the tracer's. With a ``source_user`` every request is traced as that user,
 so rules that name users or users groups are decided for them, as in Path
-Mode.
+Mode; without one, a request from a connected Cato user's address is that
+user's (``Tracer.trace``).
 
 Pure (no I/O): the API handler loads the subnets and builds the tracer.
 """
@@ -32,7 +33,7 @@ from typing import Any
 from routes.user_regex import UserRegex, compile_user_regex
 
 from netcontrol.csv_cells import csv_text_cell
-from netcontrol.integrations.pathtrace.engine import PROTOCOLS, Tracer
+from netcontrol.integrations.pathtrace.engine import PROTOCOLS, UNKNOWN_USER_NOTE, Tracer
 from netcontrol.integrations.pathtrace.model import (
     ALLOWED,
     BLOCKED,
@@ -357,13 +358,21 @@ def _deciding(result: dict[str, Any]) -> tuple[str, str]:
     return "", ""
 
 
+def _user_notes(trace: dict[str, Any]) -> list[str]:
+    """What a trace says of the user asked about, which is as true of the
+    sweep: an account on the way does not have them."""
+    return [note for note in trace.get("notes") or [] if note.startswith(UNKNOWN_USER_NOTE)]
+
+
 def _notes(result: dict[str, Any]) -> list[str]:
     """What a trace says about how its ends and next hops were placed, for a
     result row: the notes of the result (an end placed only because it was
-    picked, a device not on the map, a remote user not found, ...), then the
-    text of each next hop of the request and reply that was matched to a
-    device by its address only. Each text once, in that order."""
-    notes = [str(note) for note in result.get("notes") or []]
+    picked, a device not on the map, ...) but those the sweep says once
+    (``_user_notes``), then the text of each next hop of the request and
+    reply that was matched to a device by its address only. Each text once,
+    in that order."""
+    said = _user_notes(result)
+    notes = [str(note) for note in result.get("notes") or [] if note not in said]
     for walk in (result.get("request"), result.get("reply")):
         for hop in (walk or {}).get("hops") or []:
             notes.extend(
@@ -528,13 +537,24 @@ def _result_row(
 
 
 def _report(
-    results: list[dict[str, Any]], traffic: str, end: dict[str, Any] | None, start: dict[str, Any] | None
+    results: list[dict[str, Any]],
+    traffic: str,
+    end: dict[str, Any] | None,
+    start: dict[str, Any] | None,
+    notes: Iterable[str],
 ) -> dict[str, Any]:
     results.sort(key=_sort_key)
     counts = {verdict: 0 for verdict in VERDICTS}
     for each in results:
         counts[each["verdict"]] = counts.get(each["verdict"], 0) + 1
-    return {"source": start, "destination": end, "traffic": traffic, "rows": results, "counts": counts}
+    return {
+        "source": start,
+        "destination": end,
+        "traffic": traffic,
+        "rows": results,
+        "counts": counts,
+        "notes": list(dict.fromkeys(notes)),
+    }
 
 
 def _typed_start(start: dict[str, Any] | None, row: dict[str, Any], result: dict[str, Any]) -> dict[str, Any] | None:
@@ -555,9 +575,10 @@ def run(
     """Trace ``protocol``/``port`` from each of ``rows`` (as ``select_rows``
     keeps them, or the one ``typed_row``) to ``destination``: the result
     rows, the counts by verdict, the traffic, the destination end of the
-    first trace and, of a typed row, its source end (``None`` otherwise).
+    first trace, of a typed row its source end (``None`` otherwise) and the
+    notes on the user (``_user_notes``).
     ``source_user`` (cleaned by ``source_user.clean_source_user``) is the
-    user every request is traced as; ``None`` or ``""`` asks about none.
+    user every request is traced as; ``None`` or ``""`` names none.
     Only the rows that hold that user's VPN address start at the user's own
     node (``_users_row``); the others are traced from their own network."""
     protocol = _protocol(protocol)
@@ -566,6 +587,7 @@ def run(
     end: dict[str, Any] | None = None
     results: list[dict[str, Any]] = []
     place = tracer.user_place(source_user)
+    notes: list[str] = []
     for row in rows:
         result, trace = _result_row(
             tracer, row, destination, destination_node, None, protocol, port, traffic, source_user, place
@@ -573,7 +595,8 @@ def run(
         start = _typed_start(start, row, trace)
         end = end or trace.get("destination")
         results.append(result)
-    return _report(results, traffic, end, start)
+        notes += _user_notes(trace)
+    return _report(results, traffic, end, start, notes)
 
 
 def run_matrix(
@@ -587,21 +610,23 @@ def run_matrix(
     """Trace ``protocol``/``port`` for each ``(source row, destination row)``
     of ``matrix`` (as ``pairs`` builds it), from the source network to the
     whole destination network at its owner, as ``source_user`` (see
-    ``run``): the result rows, the counts by verdict and the traffic
-    (``destination`` is ``None``; ``source`` is the first trace's source end
-    when the source rows are one ``typed_row``)."""
+    ``run``): the result rows, the counts by verdict, the traffic and the
+    notes (``destination`` is ``None``; ``source`` is the first trace's
+    source end when the source rows are one ``typed_row``)."""
     protocol = _protocol(protocol)
     traffic = traffic_text(protocol, port)
     start: dict[str, Any] | None = None
     results: list[dict[str, Any]] = []
     place = tracer.user_place(source_user)
+    notes: list[str] = []
     for row, target in matrix:
         result, trace = _result_row(
             tracer, row, target["cidr"], _node_of(tracer, target), target, protocol, port, traffic, source_user, place
         )
         start = _typed_start(start, row, trace)
         results.append(result)
-    return _report(results, traffic, None, start)
+        notes += _user_notes(trace)
+    return _report(results, traffic, None, start, notes)
 
 
 def sweep(
@@ -659,11 +684,12 @@ VERDICT_WORDS = {
 SUMMARY_COLUMNS = ("Verdict", "Networks", "Share")
 
 
-def summary_rows(counts: Mapping[str, int]) -> list[list[Any]]:
+def summary_rows(counts: Mapping[str, int], notes: Iterable[str] = ()) -> list[list[Any]]:
     """The summary of a sweep as the rows of ``SUMMARY_COLUMNS``: how many
     networks got each verdict, in ``VERDICTS`` order (a verdict with none has
     its row too), each one's share of the total as ``42%``, then a **Total**
-    row. ``counts`` is the sweep's ``counts`` (see ``run``)."""
+    row and one per note. ``counts`` and ``notes`` are the sweep's (see
+    ``run``)."""
     total = sum(int(counts.get(verdict) or 0) for verdict in VERDICTS)
 
     def share(count: int) -> str:
@@ -674,7 +700,7 @@ def summary_rows(counts: Mapping[str, int]) -> list[list[Any]]:
         for verdict in VERDICTS
     ]
     rows.append(["Total", total, share(total)])
-    return rows
+    return rows + [[note, "", ""] for note in notes]
 
 
 def sheet_row(row: dict[str, Any], columns: tuple[str, ...] = CSV_COLUMNS) -> list[Any]:

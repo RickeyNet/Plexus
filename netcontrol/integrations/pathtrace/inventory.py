@@ -134,6 +134,7 @@ def _rules(entries: list, *, src_zones: list[str] | None = None, dst_zones: list
             established=entry.established,
             app_names=entry.app_names,
             src_users=entry.src_users,
+            opaque=entry.opaque,
             src_zones=src_zones if src_zones is not None else (entry.src_zones or None),
             dst_zones=dst_zones if dst_zones is not None else (entry.dst_zones or None),
         )
@@ -170,7 +171,7 @@ def _acl_policies(config: RunningConfig, names: dict[str, str]) -> list[dict[str
                         label,
                         "acl",
                         ANY,
-                        [rule(1, "allow", unresolved=[missing], src_zones=src_zones, dst_zones=dst_zones)],
+                        [rule(1, "allow", unresolved=[missing], src_zones=src_zones, dst_zones=dst_zones, opaque=True)],
                         stateful=stateful,
                         default="unknown",
                         interface=name,
@@ -244,12 +245,14 @@ def _configured_interfaces(
     name: str, conf: ConfigInterface, kind: str, vrf: str, up: bool, zone: str
 ) -> list[dict[str, Any]]:
     """The secondary addresses and the HSRP / VRRP / GLBP addresses of a
-    configured interface, each an interface entry in the zone of the real
-    one, so the flows sent to them arrive on it."""
+    configured interface, each an interface entry ``of`` the real one and in
+    its zone, so the flows sent to them arrive on it."""
     extra: list[dict[str, Any]] = []
     for address, cidr in conf.addresses[1:]:
         extra.append(
-            interface(f"{name} (secondary {address})", kind, ip=address, cidr=cidr, zone=zone, vrf=vrf, enabled=up)
+            interface(
+                f"{name} (secondary {address})", kind, ip=address, cidr=cidr, zone=zone, vrf=vrf, enabled=up, of=name
+            )
         )
     for virtual in conf.virtual:
         parsed = ipaddress.ip_address(virtual.address)
@@ -263,6 +266,7 @@ def _configured_interfaces(
                 zone=zone,
                 vrf=vrf,
                 enabled=up,
+                of=name,
             )
         )
     if conf.description:
@@ -402,7 +406,8 @@ def forwarding_for_host(
     block["routes"] = routes
 
     # The host's own addresses: on the interface whose network holds them
-    # when that interface has no address yet, else an interface of their own.
+    # when that interface has no address yet, else an entry of their own, a
+    # further address of that interface when it is the only one.
     for address in [str(host.get("ip_address") or "").strip(), *(str(a or "").strip() for a in aliases)]:
         if not is_address(address) or any(i["ip"] == address for i in block["interfaces"]):
             continue
@@ -411,8 +416,12 @@ def forwarding_for_host(
         if len(holders) == 1 and not holders[0]["ip"]:
             holders[0]["ip"] = address
             continue
-        covering = holders[0]["cidr"] if holders else ""
-        block["interfaces"].append(interface(address, "", ip=address, cidr=covering))
+        entry = interface(address, "", ip=address, cidr=holders[0]["cidr"] if holders else "")
+        if len({i.get("of") or i["name"] for i in holders}) == 1:
+            real = holders[0]
+            entry.update({key: real[key] for key in ("kind", "zone", "vrf", "enabled")})
+            entry["of"] = real.get("of") or real["name"]
+        block["interfaces"].append(entry)
 
     if config is None:
         note(block, ACCESS_LISTS)

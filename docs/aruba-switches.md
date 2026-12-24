@@ -73,6 +73,7 @@ Commands Plexus sends over SSH:
 | Neighbors | `show lldp neighbor-info detail` |
 | MAC addresses | `show mac-address-table` |
 | Version, serial | `show version`, `show system` |
+| [State capture](deployments.md#state-before-and-after) | Also `show spanning-tree`, `show lacp interfaces`, `show module`, `show vsf`, `show vsx status`, `show vsx brief`, `show environment power-supply`, `show environment fan`, `show lldp neighbor-info`, `show cdp neighbor-info`, `show vrrp brief`, `show power-over-ethernet brief` |
 
 A VLAN shut down in the configuration is stored as suspended; one that is
 down only because no port is up is stored as active. AOS-CX has no route

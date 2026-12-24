@@ -218,7 +218,8 @@ export function ConnectivityModal({ onClose }: Props) {
           />
           <div id={`${formId}-user-help`} className="form-help">
             The identity the network knows the server&apos;s traffic by (a user&apos;s name or email as the firewalls know it, such as a Cato user or a User-ID name). Rules that
-            name users or user groups are decided for it; empty decides them by address only.
+            name users or user groups are decided for it. Empty: the address of a connected Cato user is traced as that
+            user, any other by address only.
           </div>
           <FieldError>{touched ? userError : null}</FieldError>
         </div>

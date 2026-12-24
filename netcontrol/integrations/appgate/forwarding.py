@@ -73,6 +73,18 @@ UNRESOLVED_USERS = "users granted by policy"
 _DEFAULT_ROUTES = ("0.0.0.0/0", "::/0")
 _PROTOCOLS = {"tcp": "tcp", "udp": "udp", "icmp": "icmp", "icmpv6": "icmpv6", "ah": "ah", "esp": "esp", "gre": "gre"}
 _ACTIONS = {"allow": "allow", "block": "deny", "alert": "allow"}
+# The ICMP type a trace's ``icmp`` stands for: an echo request.
+_PING_TYPES = {"icmp": 8, "icmpv6": 128}
+
+
+def _ping_among(types: list[str], protocol: str) -> bool:
+    """Whether the ICMP types of an action (``8``, ``0-255``) have a ping's."""
+    for each in types:
+        low, _sep, high = each.replace(" ", "").partition("-")
+        high = high or low
+        if low.isdigit() and high.isdigit() and int(low) <= _PING_TYPES.get(protocol, -1) <= int(high):
+            return True
+    return False
 
 
 def pool_networks(builder: _Builder) -> tuple[list[str], list[str]]:
@@ -246,9 +258,10 @@ class _ApplianceForwarding:
             protocol = base
         else:
             protocol = _PROTOCOLS.get(base, base or ANY)
-            types = ", ".join(_text(t) for t in _list(action.get("types")) if _text(t))
+            types = [_text(t) for t in _list(action.get("types")) if _text(t)]
             if base.startswith("icmp") and types:
-                comments.append(f"ICMP types {types}")
+                # Whether an action for other types covers the flow is not known.
+                (comments if _ping_among(types, protocol) else unresolved).append(f"ICMP types {', '.join(types)}")
             ports = ""
         src, dst = users, hosts
         if direction == "down":

@@ -4,8 +4,8 @@
 
 Each heading with its first line, its length in lines (subsections included) and its size. Read one section with offset (the line) and limit (the lines).
 
-- Vendor integrations (`netcontrol/integrations/`): line 1, 140 lines, 13.2 KB
-- Key files: line 11, 19 lines, 2.5 KB
+- Vendor integrations (`netcontrol/integrations/`): line 1, 140 lines, 14.3 KB
+- Key files: line 11, 19 lines, 3.6 KB
 - Package shape (verified): line 30, 20 lines, 2.3 KB
 - Data flow: one collection: line 50, 31 lines, 2.1 KB
 - Software tracking: line 81, 12 lines, 1.5 KB

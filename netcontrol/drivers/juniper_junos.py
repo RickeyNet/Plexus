@@ -404,7 +404,7 @@ class JuniperJunosDriver(Driver):
 
     # Releases and packages
 
-    def parse_image_version(self, filename: str) -> str | None:
+    def upgrade_image_version(self, filename: str) -> str | None:
         if not _PACKAGE_NAME.fullmatch(filename):
             return None
         releases = {match.group(0).upper() for match in _RELEASE.finditer(filename)}
@@ -431,7 +431,7 @@ class JuniperJunosDriver(Driver):
         prefix = _PACKAGE_PREFIX.match(filename)
         if not prefix:
             return f"{filename} is not a Junos install package (junos-install, junos-srxsme or jinstall)"
-        if not self.parse_image_version(filename):
+        if not self.upgrade_image_version(filename):
             return f"No single Junos release can be read from the image name {filename}: pick the right image"
         family = _model_family(model)
         if not family:
@@ -607,7 +607,7 @@ class JuniperJunosDriver(Driver):
 
     # Storage check
 
-    def upgrade_storage_commands(self, *, members: int = 1) -> list[str]:
+    def upgrade_storage_commands(self, *, dual_supervisor: bool = False, members: int = 1) -> list[str]:
         # ``all-members`` is documented for EX4200 and MX only; the plain
         # command counts when its reply has a part for every member.
         plain = "show system storage"
@@ -673,8 +673,8 @@ class JuniperJunosDriver(Driver):
         ]
         memory = [int(value) for value in re.findall(r"Memory utilization\s+(\d+)\s*percent", output or "")]
         return {
-            "cpu_pct": float(100 - min(idle)) if idle else None,
-            "memory_pct": float(max(memory)) if memory else None,
+            "cpu_pct": 100 - min(idle) if idle else None,
+            "memory_pct": max(memory) if memory else None,
         }
 
     def upgrade_environment_show_commands(self) -> list[str]:
@@ -783,7 +783,7 @@ class JuniperJunosDriver(Driver):
         commands = self.upgrade_activate_commands(image_path, issu=issu)
         path = self._package_path(image_path)
         name = path[len(PACKAGE_DIR) :]
-        target = self.parse_image_version(name)
+        target = self.upgrade_image_version(name)
         problem = self.upgrade_image_problem(name, model) or self.upgrade_release_problem(running, target, model=model)
         now, then = _parsed(running or ""), _parsed(target or "")
         srx300_move = now is not None and then is not None and _is_srx300_move(now, then, model)

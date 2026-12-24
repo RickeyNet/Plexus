@@ -57,7 +57,7 @@ def test_release_is_read_whole_or_not_at_all(text, release):
     ],
 )
 def test_release_from_the_image_name(name, release):
-    assert JUNOS.parse_image_version(name) == release
+    assert JUNOS.upgrade_image_version(name) == release
 
 
 def test_running_release_from_show_version():
@@ -75,7 +75,7 @@ def test_members_on_different_releases_have_no_running_release():
 
 
 def test_a_service_release_is_another_release():
-    assert JUNOS.upgrade_running_version(show_version("23.4R2-S4.11")) != JUNOS.parse_image_version(
+    assert JUNOS.upgrade_running_version(show_version("23.4R2-S4.11")) != JUNOS.upgrade_image_version(
         "junos-install-ex-x86-64-23.4R2.tgz"
     )
 

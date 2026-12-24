@@ -560,8 +560,28 @@ def test_forwarding_for_host_with_a_configuration_backup():
     missing = policies["ACL MISSING in on Vlan30"]
     assert missing["default"] == "unknown"
     assert missing["rules"][0]["unresolved"] == ["access list MISSING (not in the configuration)"]
+    # Only that one says nothing of what it does with the traffic.
+    assert [p["name"] for p in policies.values() if any(r.get("opaque") for r in p["rules"])] == [missing["name"]]
     # The access lists were read: only what the configuration uses and is not read is noted.
     assert block["not_collected"] == [IPV6_ACCESS_LISTS]
+
+
+def test_an_address_the_configuration_does_not_hold_is_one_of_the_interface_whose_network_holds_it():
+    host = {"id": 7, "ip_address": "10.0.0.2", "device_type": "cisco_ios"}
+    held, elsewhere = "10.1.10.77", "192.0.2.77"
+    block = forwarding_for_host(host, [held, elsewhere], None, [], config_backup=_backup())
+    by_name = {i["name"]: i for i in block["interfaces"]}
+    vlan10, found = by_name["Vlan10"], by_name[held]
+    # What is bound to the interface decides the flows sent to that address too.
+    assert (found["of"], found["zone"], found["cidr"]) == ("Vlan10", vlan10["zone"], vlan10["cidr"])
+    assert (found["kind"], found["vrf"], found["enabled"]) == (vlan10["kind"], vlan10["vrf"], True)
+    assert by_name[elsewhere]["cidr"] == "" and "of" not in by_name[elsewhere]
+    # On which of two interfaces an address of both their networks is, is not known.
+    config = (
+        "interface Vlan1\n ip address 10.0.0.2 255.255.255.0\n!\ninterface Vlan2\n ip address 10.0.0.3 255.255.0.0\n!\n"
+    )
+    block = forwarding_for_host(host, ["10.0.0.9"], None, [], config_backup=_backup(config))
+    assert "of" not in next(i for i in block["interfaces"] if i["name"] == "10.0.0.9")
 
 
 def test_forwarding_for_host_from_a_configuration_alone():

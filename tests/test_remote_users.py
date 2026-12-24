@@ -13,6 +13,7 @@ from netcontrol.integrations.remote_users import (
     SECTION_TITLE,
     apply_user_directory,
     directory_entry,
+    find_users,
     merge_users,
     user_key,
 )
@@ -78,6 +79,48 @@ def test_history_expires():
     assert merge_users([], old, now=NOW) == []
     recent = [{**old[0], "last_seen": (NOW - timedelta(days=HISTORY_DAYS - 1)).isoformat()}]
     assert len(merge_users([], recent, now=NOW)) == 1
+
+
+def test_users_are_found_by_name_email_or_device_connected_ones_first():
+    # The last address of a user who is not connected may be another user's now.
+    lee = _entry(
+        "Lee Park",
+        connected=False,
+        email="lee.park@example.com",
+        last_seen="2026-11-01T08:00:00Z",
+        address="192.0.2.14",
+    )
+    kylee = _entry("Kylee Stone", connected=True, address="192.0.2.15", device="LT-KYLEE")
+    ann = _entry("Ann Lee", connected=True, email="ann@example.com")
+    nameless = directory_entry(email="leeds.kiosk@example.com", connected=True, source="session")
+    snapshots = [
+        (3, {"provider": "cato", "org": {"name": "Acme"}, DIRECTORY_KEY: {"node_id": "u", "users": [ann, lee]}}),
+        (4, {"provider": "appgate", DIRECTORY_KEY: {"node_id": "u", "users": [kylee, nameless, "not an entry"]}}),
+        (5, {"provider": "meraki"}),
+    ]
+
+    found = find_users(snapshots, " LEE ", 10)
+    # Names and e-mails that start with the text, then those that hold it; connected ones first in each.
+    assert [u["name"] for u in found] == ["leeds.kiosk@example.com", "Lee Park", "Ann Lee", "Kylee Stone"]
+    assert found[1] == {
+        "name": "Lee Park",
+        "email": "lee.park@example.com",
+        "device": "",
+        "connected": False,
+        "address": "",
+        "last_seen": "2026-11-01T08:00:00Z",
+        "org_ref": 3,
+        "org_name": "Acme",
+        "provider": "cato",
+    }
+    assert found[3]["address"] == "192.0.2.15"
+    assert [u["name"] for u in find_users(snapshots, "lt-ky", 10)] == ["Kylee Stone"]
+    assert [u["name"] for u in find_users(snapshots, "lee", 1)] == ["leeds.kiosk@example.com"]
+    assert len(find_users(snapshots, "", 10)) == 4 and find_users(snapshots, "morgan", 10) == []
+    # The domain everyone's e-mail has finds nobody before an "@" is typed.
+    assert find_users(snapshots, "example", 10) == []
+    assert [u["name"] for u in find_users(snapshots, "park@exam", 10)] == ["Lee Park"]
+    assert len(find_users(snapshots, "@example.com", 10)) == 3
 
 
 def test_apply_writes_the_table_on_the_directory_node():

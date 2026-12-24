@@ -77,3 +77,4 @@ Database layer, app, wiki, tooling and test helpers. Backend tests (`tests/`, py
 - `test_week2_app.py`: defines DummyRequest, test_validate_startup_config_requires_token, test_extract_api_token_prefers_x_api_token_header, test_extract_api_token_uses_bearer_fallback
 - `test_week3_release.py`: defines test_fastapi_metadata_uses_shared_app_version
 - `test_week5_reliability.py`: Week 5 - Reliability and Observability tests.
+- `viewer_harness.py`: Runs the scripts of an exported topology file (the offline viewer) in Node against a stand-in page (``viewer_harness.js``, which lists the…

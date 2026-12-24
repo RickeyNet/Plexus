@@ -44,6 +44,12 @@ class UpgradeAnswer(NamedTuple):
     reason: str = ""
 
 
+def flash_free_bytes(output: str | None) -> int | None:
+    """The ``N bytes free`` figure of a Cisco ``dir`` reply."""
+    match = re.search(r"(\d+)\s+bytes\s+free", output or "")
+    return int(match.group(1)) if match else None
+
+
 # An interface name as a driver puts it into a command: letters, digits and
 # ``/ . : _ , -`` in words with one space between them (``GigabitEthernet 0/1``,
 # ``range Gi1/0/1 - 4``). Nothing a device reads as a second line, a help
@@ -663,6 +669,13 @@ class Driver:
     upgrade_as: str = ""
     # The software image platform this driver's upgrades take.
     image_platform: str = "iosxe"
+    # The filesystem an image is copied to.
+    image_filesystem: str = "flash:"
+
+    def implements(self, method: str) -> bool:
+        """Whether this driver has its own ``method``, so that a caller can
+        branch on what the platform can do instead of on its name."""
+        return getattr(type(self), method) is not getattr(Driver, method)
 
     def upgrade_has_discrete_prestage(self) -> bool:
         """Return True if the platform has a separate "stage image" step.
@@ -910,6 +923,8 @@ class Driver:
         the format has no status column), ``supervisor`` (bool) and
         ``role`` (``"active"``, ``"standby"``, another lower-cased role,
         or None).  An empty dict means the output was not recognised.
+        A driver with ``upgrade_running_version`` writes ``sw`` the same
+        way, None when it is not a release: the target must equal it.
         """
         raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_module_state()")
 
@@ -946,33 +961,250 @@ class Driver:
         """
         raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_commit_command()")
 
-    # ── Checks of a platform that installs from the package file ──
+    # ── Checks and answers of a platform that installs from the file ──
     #
-    # A platform whose install command checks, installs and reloads in one
-    # go (Junos) implements these; its device text stays in the driver. A
-    # method named ``*_problem`` returns the reason to stop, or ``""``.
-    # ``members`` is the number of stack (Virtual Chassis) members.
+    # NX-OS checks an image itself and asks before it reloads. A platform
+    # that works that way implements these; its device text stays in the
+    # driver. A method named ``*_problem`` returns the reason to stop, or
+    # ``""``.
 
-    def parse_image_version(self, filename: str) -> str | None:
-        """The release an image file name carries, or None when it carries none."""
-        raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_image_version()")
+    def upgrade_claims_file(self, filename: str) -> bool:
+        """Whether an uploaded file's name says it is this platform's, an
+        image that cannot be installed included. The platform then judges it
+        (``upgrade_image_problem``) and names its release."""
+        return False
+
+    def upgrade_image_version(self, filename: str) -> str | None:
+        """The release an image file name carries, written as ``show version``
+        writes it, or None when the name is not one of this platform's."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_image_version()")
 
     def upgrade_running_version(self, output: str) -> str | None:
         """The release in ``show_version_command()`` output, written as
-        ``parse_image_version`` writes it, or None when it is not shown or
-        the members run different ones. The two are compared for equality,
-        never as text within text."""
+        ``upgrade_image_version`` writes it, or None when it is not shown or
+        the members of a stack run different ones. The two are compared for equality, never as text within text."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_running_version()")
 
     def upgrade_image_problem(self, filename: str, model: str | None = None) -> str:
-        """Why ``filename`` cannot be installed on ``model``, or ``""``."""
+        """Why ``filename`` cannot be installed on ``model``, or ``""``. A
+        model the driver does not know is not a problem."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_image_problem()")
 
     def upgrade_release_problem(
         self, running: str | None, target: str | None, *, issu: bool = False, model: str | None = None
     ) -> str:
-        """Why ``model`` may not go from ``running`` to ``target``, or ``""``."""
+        """Why ``model`` may not go from ``running`` to ``target`` in one
+        step, or ``""``."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_release_problem()")
+
+    def upgrade_storage_commands(self, *, dual_supervisor: bool = False, members: int = 1) -> list[str]:
+        """The commands whose replies hold the free space an install needs,
+        on a chassis with two supervisors or a stack of ``members``."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_storage_commands()")
+
+    def upgrade_storage_problem(self, outputs: dict[str, str], needed_bytes: int, *, members: int = 1) -> str:
+        """Why the replies of ``upgrade_storage_commands()`` do not show room
+        for ``needed_bytes`` on every filesystem and member, or ``""``. A figure that
+        cannot be read is a problem."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_storage_problem()")
+
+    def parse_image_size(self, output: str, filename: str) -> int | None:
+        """The size in bytes of ``filename`` in a ``dir`` reply, or None when
+        the reply does not list it."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_image_size()")
+
+    def upgrade_transfer_show_command(self) -> str:
+        """The command that shows whether the device accepts an SCP copy."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_transfer_show_command()")
+
+    def parse_transfer_problem(self, output: str) -> str:
+        """Why the device does not accept an SCP copy, with the command that
+        changes it, or ``""``. Plexus never sends that command."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_transfer_problem()")
+
+    def upgrade_checksum_show_command(self, image_path: str) -> str:
+        """The command that computes the MD5 of the image on the device."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_checksum_show_command()")
+
+    def parse_checksum(self, output: str) -> str | None:
+        """The lower-case MD5 in ``upgrade_checksum_show_command()`` output,
+        None when it shows none."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_checksum()")
+
+    def upgrade_resources_show_command(self) -> str:
+        """The command that shows CPU and memory use."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_resources_show_command()")
+
+    def parse_resources(self, output: str) -> dict[str, float | None]:
+        """``{"cpu_pct", "memory_pct"}`` in use, None for one not shown."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_resources()")
+
+    def upgrade_session_show_command(self) -> str:
+        """The command that lists open configuration sessions."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_session_show_command()")
+
+    def parse_session_problem(self, output: str) -> str:
+        """Why the reply does not show that no session is open, or ``""``."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_session_problem()")
+
+    def parse_save_problem(self, output: str) -> str:
+        """Why the reply of ``save_config_commands()`` does not show the
+        configuration was saved, or ``""``."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_save_problem()")
+
+    def upgrade_compatibility_show_command(self, image_path: str) -> str:
+        """The command that lists configuration the image does not support."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_compatibility_show_command()")
+
+    def parse_compatibility_problem(self, output: str) -> str:
+        """What the image does not support, in the device's words, or ``""``."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_compatibility_problem()")
+
+    def upgrade_impact_show_command(self, image_path: str, *, issu: bool = False) -> str:
+        """The command that says what an install would do, changing nothing."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_impact_show_command()")
+
+    def parse_upgrade_impact(self, output: str) -> dict:
+        """``{"modules": [{"module", "bootable", "impact", "install_type",
+        "reason"}], "unread": [...]}`` from the last compatibility table;
+        ``unread`` holds the lines of it that could not be read."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_upgrade_impact()")
+
+    def upgrade_impact_problem(self, output: str, *, issu: bool = False) -> str:
+        """Why the reply does not allow the install, or ``""``. With ``issu``
+        every module must be upgraded without disruption."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_impact_problem()")
+
+    def upgrade_issu_show_commands(self) -> list[str]:
+        """What is read before an in-service upgrade, to show the operator."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_issu_show_commands()")
+
+    def parse_issu_problems(self, outputs: dict[str, str]) -> list[str]:
+        """What in the replies of ``upgrade_issu_show_commands()`` rules an
+        in-service upgrade out. A reply that decides and cannot be read is a
+        problem too."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_issu_problems()")
+
+    def upgrade_activate_prompt(self, output: str, *, issu: bool = False) -> UpgradeAnswer | None:
+        """What to answer the question that ends ``output``, everything read
+        since the activate command was sent. None while none is waiting. Ask
+        once the output has stopped: a line still being printed can look
+        like a question."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_activate_prompt()")
+
+    def upgrade_activate_failure(self, output: str) -> str:
+        """The line of an activate's output that says it failed, or ``""``."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_activate_failure()")
+
+    def upgrade_install_status_show_command(self) -> str:
+        """The command that shows a running install, or how the last one
+        ended. It is read after a reload or a restart of Plexus."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_install_status_show_command()")
+
+    def parse_install_status(self, output: str) -> str:
+        """``"running"``, ``"success"``, ``"failed"`` or ``""`` when the reply
+        says none of them."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_install_status()")
+
+    def upgrade_reload_still_needed(self, target: str | None, *, skip_epld: bool = False) -> str:
+        """After an in-service upgrade to ``target``: why the device still
+        needs a reload, or ``""``."""
+        return ""
+
+    def upgrade_unsettled_advice(self, running_version: str, timer: str) -> str:
+        """What to tell the operator of a device that runs the new release
+        but did not come back healthy. ``timer`` is the state of its
+        auto-abort timer."""
+        return (
+            f"install commit was NOT sent ({timer}). Check the chassis, then either run 'install commit' "
+            f"on the switch to keep {running_version}, or run 'install abort' (or let an active auto-abort "
+            "timer expire) to roll back to the previous release."
+        )
+
+    # ── Pairs: two devices that carry each other's traffic (NX-OS vPC) ──
+
+    def upgrade_pair_show_commands(self) -> list[str]:
+        """The commands that show whether the device is one of a pair, which
+        role it has and how the pair is. Only a platform whose pairs are
+        upgraded one device at a time implements this."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_pair_show_commands()")
+
+    def parse_pair_state(self, outputs: dict[str, str]) -> dict:
+        """Parse the replies of ``upgrade_pair_show_commands()``.
+
+        ``on``: whether the device is set up for a pair (None: not
+        readable). ``group``: the text both peers show for their pair, empty
+        when not readable. ``local`` and ``peer``: what tells the two apart,
+        empty when not shown; another pair may show the same ``group``.
+        ``primary``: whether it is upgraded first (None: not readable).
+        ``problems``: what keeps the pair from being healthy. ``up``: the
+        names of the shared links that are up on this device.
+        """
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_pair_state()")
+
+    # ── EPLD (the separate step after the release is verified) ──
+
+    # ``upgrade_images.platform`` of a file that holds EPLDs only.
+    epld_image_platform: str = ""
+
+    def upgrade_epld_image_version(self, filename: str) -> str | None:
+        """The release of a file that holds EPLDs only, None for any other
+        file."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_epld_image_version()")
+
+    def upgrade_image_holds_epld(self, filename: str) -> bool:
+        """Whether the software image ``filename`` holds the EPLDs too, so
+        that the EPLD step installs from it."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_image_holds_epld()")
+
+    def upgrade_epld_checksum_show_command(self, file_path: str) -> str:
+        """``upgrade_checksum_show_command`` for a file EPLDs are installed
+        from."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_epld_checksum_show_command()")
+
+    def upgrade_epld_impact_show_command(self, file_path: str) -> str:
+        """The command that says which EPLDs ``file_path`` would upgrade."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_epld_impact_show_command()")
+
+    def upgrade_epld_command(self, file_path: str) -> str:
+        """The command that upgrades the EPLDs and reloads the device."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_epld_command()")
+
+    def parse_epld_impact(self, output: str) -> dict:
+        """``{"modules": [{"module", "type", "upgradable", "impact",
+        "reason"}], "versions": [{"module", "type", "epld", "running", "new",
+        "required"}], "unread": [...]}`` from the last pair of tables."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_epld_impact()")
+
+    def upgrade_epld_problem(self, output: str) -> str:
+        """Why the EPLDs in these tables must not be upgraded, or ``""``."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_epld_problem()")
+
+    def upgrade_epld_prompt(self, output: str) -> UpgradeAnswer | None:
+        """What to answer the question that ends the EPLD command's output.
+        None while none is waiting."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_epld_prompt()")
+
+    def parse_epld_result_problem(self, output: str) -> str:
+        """Which modules the EPLD command's output does not show as done, or
+        ``""``, also when the session closed before it showed any result: the
+        versions read afterwards decide."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_epld_result_problem()")
+
+    def upgrade_epld_version_show_command(self, module: int) -> str:
+        """The command that shows the EPLD versions of one module."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_epld_version_show_command()")
+
+    def parse_epld_versions(self, output: str) -> dict[str, str]:
+        """EPLD name -> running version of one module."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_epld_versions()")
+
+    # ── Checks of a platform that installs from the package file ──
+    #
+    # A platform whose install command checks, installs and reloads in one
+    # go (Junos) implements these too. ``upgrade_refusal_commands`` marks it:
+    # the upgrade route then takes the package checks, not the ones above.
+    # ``members`` is the number of stack (Virtual Chassis) members.
 
     def upgrade_unvalidated_reason(self, running: str | None, target: str | None, model: str | None = None) -> str:
         """Why the device cannot check its configuration against ``target``,
@@ -1006,20 +1238,10 @@ class Driver:
         be read is a problem."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_members_problem()")
 
-    def upgrade_storage_commands(self, *, members: int = 1) -> list[str]:
-        """The commands whose replies hold the free space an install needs."""
-        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_storage_commands()")
-
     def upgrade_storage_needed(self, image_size: int, *, on_device: bool = False) -> int:
         """The free bytes an image of ``image_size`` needs; less when the
         file is already ``on_device``."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_storage_needed()")
-
-    def upgrade_storage_problem(self, outputs: dict[str, str], needed_bytes: int, *, members: int = 1) -> str:
-        """Why the replies of ``upgrade_storage_commands()`` do not show
-        ``needed_bytes`` free on every member, or ``""``. A figure that
-        cannot be read is a problem."""
-        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_storage_problem()")
 
     def upgrade_default_dest_path(self) -> str:
         """The folder on the device an image is copied to; put before the
@@ -1030,15 +1252,6 @@ class Driver:
         """Why an image may not be copied to ``dest_path``, or ``""``."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_dest_path_problem()")
 
-    def upgrade_checksum_show_command(self, image_path: str) -> str:
-        """The command that computes the MD5 of the image on the device."""
-        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_checksum_show_command()")
-
-    def parse_checksum(self, output: str) -> str | None:
-        """The lower-case MD5 in ``upgrade_checksum_show_command()`` output,
-        None when it shows none (the file is not there)."""
-        raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_checksum()")
-
     def upgrade_validate_command(self, image_path: str) -> str:
         """The command that checks the configuration against the image,
         installing nothing."""
@@ -1048,14 +1261,6 @@ class Driver:
         """What ``upgrade_validate_command()`` found wrong, in the device's
         words, or ``""``."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_validate_problem()")
-
-    def upgrade_resources_show_command(self) -> str:
-        """The command that shows CPU and memory use."""
-        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_resources_show_command()")
-
-    def parse_resources(self, output: str) -> dict[str, float | None]:
-        """``{"cpu_pct", "memory_pct"}`` in use, None for one not shown."""
-        raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_resources()")
 
     def upgrade_cleanup_preview_command(self) -> str:
         """The command that lists what ``upgrade_cleanup_command()`` would delete."""
@@ -1094,18 +1299,6 @@ class Driver:
         and model are known, on a platform where they change the command.
         Raises ``DriverInputError`` for a move that is refused."""
         return self.upgrade_activate_commands(image_path, issu=issu)
-
-    def upgrade_activate_prompt(self, output: str, *, issu: bool = False) -> UpgradeAnswer | None:
-        """What to answer the question that ends ``output``, everything read
-        since the activate command was sent. None while none is waiting. Ask
-        once the output has stopped: a line still being printed can look
-        like a question."""
-        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_activate_prompt()")
-
-    def upgrade_activate_failure(self, output: str) -> str:
-        """The line of an activate's output that says it failed, or ``""``.
-        A device that never goes offline has failed whatever its output says."""
-        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_activate_failure()")
 
     def upgrade_reboot_wait(self, *, members: int = 1) -> int:
         """Seconds to wait for SSH to answer after the activate, by default."""
@@ -1285,7 +1478,8 @@ def _upgrade_driver(device_type: str | None) -> Driver:
 def upgrade_steps(device_type: str | None) -> frozenset[str]:
     """The upgrade campaign steps a ``device_type`` supports, read from the
     ``upgrade_*`` methods of its driver: ``prestage``, ``transfer``,
-    ``activate``, ``verify``, ``commit``, ``rollback`` and ``issu``.
+    ``activate``, ``verify``, ``commit``, ``rollback``, ``issu`` and
+    ``epld``.
 
     A driver that cannot activate an image supports none of them. ``commit``
     needs a commit command of its own, ``rollback`` a release that stays
@@ -1301,6 +1495,8 @@ def upgrade_steps(device_type: str | None) -> frozenset[str]:
         steps.add("rollback")
     if driver.upgrade_supports_issu():
         steps.add("issu")
+    if driver.implements("upgrade_epld_command"):
+        steps.add("epld")
     return frozenset(steps)
 
 
@@ -1320,6 +1516,13 @@ def upgrade_image_platform(device_type: str | None) -> str:
 def image_fits_device(image_platform: str | None, device_type: str | None) -> bool:
     """Whether an image recorded as ``image_platform`` is for a ``device_type``."""
     return (image_platform or DEFAULT_IMAGE_PLATFORM) == upgrade_image_platform(device_type)
+
+
+def image_file_driver(filename: str) -> Driver | None:
+    """The driver whose platform an uploaded file belongs to by its name
+    (``Driver.upgrade_claims_file``), or None when no platform claims it."""
+    drivers = (cls() for cls in dict.fromkeys(_REGISTRY.values()))
+    return next((driver for driver in drivers if driver.upgrade_claims_file(filename)), None)
 
 
 def registered_device_types() -> tuple[str, ...]:
