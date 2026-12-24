@@ -183,7 +183,8 @@ register(
             "rule that drops the flow, or the point where the path is not known. Nothing is sent on the "
             "network; the answer is as current as the stored data. protocol is tcp, udp or icmp; port "
             "is the destination port. source_user names the user the flow is from (a name or an "
-            "e-mail): firewall rules that name users or user groups are then decided for that user."
+            "e-mail): firewall rules that name users or user groups are then decided for that user. "
+            "Without it, a flow from the address of a user connected to Cato is traced as that user."
         ),
         category="topology",
         input_schema=schema(

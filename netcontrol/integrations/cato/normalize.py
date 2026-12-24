@@ -62,13 +62,18 @@ members were read in full and are all such objects) are resolved; the rest
 the rule's ``unresolved`` list, so a flow such a rule may cover is reported
 as unknown. A rule whose source or destination names only objects with no
 address (a users group none of whose members is connected) matches no flow.
-The users and users groups a rule's source names (firewall and network
-rules) are also kept as identity criteria (``src_names``, ``IdentityIndex``):
-a trace asked about a user decides them for that user, by the id, name and
+The users, users groups and system groups a rule's source names (firewall
+and network rules) are also kept as identity criteria (``src_names``,
+``IdentityIndex``): a trace from a connected user's address, or one asked
+about a user, decides them for that user, by the id, name and
 e-mail of the user or of the group's members, rather than by the VPN
 addresses they hold now; a users group whose members were not read stays
-undecided. A policy that was not collected is a note on the PoPs and the
-Cloud instead.
+undecided. A user's node says who it is and how it is connected
+(``identity``), which also decides what a firewall rule matches on of the
+connection (its origin, the device's OS and country: ``conditions``). A
+firewall rule's exceptions are kept as rules of their own (``exceptions``):
+one that matches a flow takes it out of the rule. A policy that was not
+collected is a note on the PoPs and the Cloud instead.
 
 Every other policy Cato's API has (Socket LAN, TLS inspection, client
 connectivity, IP allocation... ``collector.POLICIES``) is listed, not
@@ -101,12 +106,21 @@ apply has that mode. A report never overrides a rule decided from the
 configuration; one that disagrees is a plain note. "Route all
 to Cato except" keeps the default route into the PoP and sends the
 exceptions' global IP ranges out directly; "route only selected" sends
-those ranges to the PoP and the default route out directly. What routes
+those ranges to the PoP and the default route out directly (a destination
+names addresses only as global IP ranges: Cato's schema gives it no address,
+subnet or IP range of its own). What routes
 cannot say (domain, FQDN and application destinations, web-only coverage, a
 user-defined file, an undetermined rule, the policy not collected) is a
 "Route table (...)" note, so a lookup only the default route answers is
 unknown. A user in Office Mode is behind its site: the policy does not
-apply, and a plain note says so.
+apply, and a plain note says so. The policy as a whole is also the Cloud's
+``split_tunnel`` list (``split_tunnel_of``): each enabled rule in order with
+its mode, who it applies to, its destination CIDRs and the destinations that
+are no address or did not resolve; empty when the policy is disabled, and
+absent with a plain "Split Tunnel policy" note in the Cloud's
+``not_collected`` when it was not read. Path tracing reads the list only for
+a request that starts at the Cloud from a remote user address pool with no
+user named (``Tracer._split_tunnel_note``).
 """
 
 from __future__ import annotations
@@ -114,7 +128,7 @@ from __future__ import annotations
 import copy
 import ipaddress
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime
 from typing import Any
 
@@ -128,6 +142,7 @@ from netcontrol.integrations.link_metrics import latest_text
 from netcontrol.integrations.meraki.forwarding import (
     ANY,
     canonical,
+    exception,
     interface,
     nat,
     new_block,
@@ -148,7 +163,7 @@ from netcontrol.integrations.meraki.normalize import (
     table_section,
 )
 from netcontrol.integrations.meraki.subnets import _cidr
-from netcontrol.integrations.pathtrace import apps as trace_apps
+from netcontrol.integrations.pathtrace import apps as trace_apps, identity as trace_identity
 from netcontrol.integrations.remote_users import DIRECTORY_KEY, directory_entry
 
 CLOUD_SITE_ID = "__cato_cloud__"
@@ -315,12 +330,19 @@ def user_directory(raw: dict) -> list[dict[str, Any]]:
     no tunnel now."""
     found: list[dict[str, Any]] = []
     seen: set[str] = set()
+    # The e-mail addresses of the snapshot's users, by name.
+    named: dict[str, list[str]] = {}
     registry_ids: set[str] = set()
 
     def keys(entry: dict[str, Any]) -> set[str]:
+        return {f"{field}:{entry[field].lower()}" for field in ("user_id", "email") if entry[field]}
+
+    def listed(entry: dict[str, Any]) -> bool:
         # Any of ID, email or name: the registry may not spell a user's
-        # identity the way the snapshot does.
-        return {f"{field}:{entry[field].lower()}" for field in ("user_id", "email", "name") if entry[field]}
+        # identity the way the snapshot does. Two e-mail addresses are two
+        # people of one name.
+        emails = named.get(entry["name"].lower())
+        return bool(keys(entry) & seen) or (emails is not None and not (entry["email"] and all(emails)))
 
     for user in raw.get("users") or []:
         if not isinstance(user, dict):
@@ -341,6 +363,8 @@ def user_directory(raw: dict) -> list[dict[str, Any]]:
         if entry is not None:
             found.append(entry)
             seen |= keys(entry)
+            if entry["name"]:
+                named.setdefault(entry["name"].lower(), []).append(entry["email"])
     details = {_text(d.get("id")): d for d in raw.get("vpn_user_details") or [] if isinstance(d, dict)}
     for item in raw.get("vpn_users") or []:
         if not isinstance(item, dict):
@@ -360,7 +384,7 @@ def user_directory(raw: dict) -> list[dict[str, Any]]:
             last_seen=detail.get("lastConnected") or helper.get("lastConnected"),
         )
         # Two registry users may share a name: only their IDs tell them apart.
-        if entry is None or keys(entry) & seen or (entry["user_id"] and entry["user_id"] in registry_ids):
+        if entry is None or listed(entry) or (entry["user_id"] and entry["user_id"] in registry_ids):
             continue
         found.append(entry)
         registry_ids.add(entry["user_id"])
@@ -383,6 +407,29 @@ USER_COLUMNS = ["User", "Email", "Device", "VPN IP", "Public IP", "Location", "I
 def _public_ip(user: dict) -> str:
     """The address the user's Cato Client connects from, as Cato sees it."""
     return _text(user.get("remoteIP")) or _text(_obj(user.get("remoteIPInfo")).get("ip"))
+
+
+def _connection(user: dict) -> dict[str, Any]:
+    """Who a connected user is and how the connection comes in, for a path
+    trace from its address (``pathtrace.identity.Directory.connected``). In
+    Office Mode the Client sets up no tunnel: Cato sees traffic of the site,
+    whose policy it enforces, and nothing of the device is said of it. A
+    Client connected through a site without Office Mode is a remote one."""
+    found: dict[str, Any] = {
+        "id": _text(user.get("id")),
+        "name": _text(_user_name(user)),
+        "email": _text(_obj(user.get("info")).get("email")),
+    }
+    if user.get("connectedInOffice"):
+        return {**found, "origin": trace_identity.SITE}
+    remote = _obj(user.get("remoteIPInfo"))
+    return {
+        **found,
+        # The browser extension and the browser portal report no Client version.
+        "origin": trace_identity.REMOTE_CLIENT if _text(user.get("version")) else trace_identity.REMOTE,
+        "os": _os_key(user.get("osType")),
+        "country": {"id": _text(remote.get("countryCode")), "name": _text(remote.get("countryName"))},
+    }
 
 
 def _user_row(user: dict) -> list[Any]:
@@ -483,6 +530,7 @@ _RESOLVABLE = (
     "group",
     "usersGroup",
     "ipAddressRangeContainer",
+    "systemGroup",
 )
 # A group's member types (``GroupMemberRefType``) that are book entries.
 _GROUP_MEMBER_FIELDS = {
@@ -543,6 +591,22 @@ def _ref_name(ref: Any) -> str:
     return _text(ref.get("name") or ref.get("id")) if isinstance(ref, dict) else _text(ref)
 
 
+def _fewest(cidrs: Iterable[str]) -> list[str]:
+    """The fewest networks that hold exactly the addresses of ``cidrs``.
+    Every rule that names a group keeps its own list of them, and a large
+    account has thousands of connected users."""
+    networks = [ipaddress.ip_network(cidr) for cidr in set(cidrs)]
+    versions = ([n for n in networks if n.version == version] for version in (4, 6))
+    return [str(n) for version in versions for n in ipaddress.collapse_addresses(version)]  # type: ignore[type-var]
+
+
+def _at(book: AddressBook, end: str) -> AddressBook:
+    """The address book for the ``end`` of a flow a rule names (``source`` or
+    ``destination``): a system group of users is other addresses where a
+    flow starts than where it ends (``_Builder._system_groups``)."""
+    return {**book, "systemGroup": book.get(f"systemGroup {end}") or {}}
+
+
 def _resolve(book: AddressBook, field: str, ref: Any) -> list[str] | None:
     """The CIDRs of one object a rule names, by id and then by name;
     ``None`` when the object is not known (or its name is shared)."""
@@ -578,6 +642,30 @@ def _global_range_cidrs(item: dict) -> list[str]:
 
 # An unresolved entry of a rule's field: (field, value, text).
 _Unresolved = tuple[str, Any, str]
+# The fields of an end of a rule that its other end, or the application field
+# of a WAN firewall rule, can name the same object with.
+_PLACE_FIELDS = (
+    "ip",
+    "ipRange",
+    "site",
+    "siteNetworkSubnet",
+    "networkInterface",
+    "floatingSubnet",
+    "user",
+    "host",
+    "usersGroup",
+    "group",
+    "systemGroup",
+    "globalIpRange",
+)
+
+
+def _said_of(part: str, unresolved: list[_Unresolved]) -> list[_Unresolved]:
+    """``unresolved`` with each object another part of the rule can name too
+    said of ``part`` (``destination host printer``). A trace that decides a
+    criterion takes the entry with its text out of the rule's
+    ``unresolved``, which must not be the entry of another part."""
+    return [(field, value, f"{part} {text}" if field in _PLACE_FIELDS else text) for field, value, text in unresolved]
 
 
 def _endpoint_parts(endpoint: Any, book: AddressBook) -> tuple[list[str], list[_Unresolved], bool]:
@@ -618,18 +706,19 @@ def _endpoint_parts(endpoint: Any, book: AddressBook) -> tuple[list[str], list[_
     return cidrs, unresolved, named
 
 
-def _rule_addresses(endpoint: Any, book: AddressBook) -> tuple[list[str], list[str]]:
-    """``(cidrs, unresolved)`` of a rule's source or destination.
+def _rule_addresses(endpoint: Any, book: AddressBook, part: str = "") -> tuple[list[str], list[str]]:
+    """``(cidrs, unresolved)`` of a rule's source or destination, the
+    objects in ``unresolved`` said of ``part`` when given (``_said_of``).
 
     Cato matches a flow when any object listed matches, and an empty one is
     any address. As in ``forwarding._field``, a field Plexus cannot resolve
     in full is treated as any address with the names kept as unresolved, so
-    a flow it might cover is reported as unknown, never as allowed. A field
+    whether the rule applies to a flow it might cover stays open. A field
     that names only objects with no address (a group none of whose members
     has one now) is ``([], [])``: no address at all."""
     cidrs, unresolved, named = _endpoint_parts(endpoint, book)
     if unresolved:
-        return [ANY], [text for _field, _value, text in unresolved]
+        return [ANY], [text for _field, _value, text in (_said_of(part, unresolved) if part else unresolved)]
     if named and not cidrs:
         return [], []
     return list(dict.fromkeys(cidrs)) or [ANY], []
@@ -709,26 +798,30 @@ def _destination_names(endpoint: Any, book: AddressBook, custom_apps: Any) -> tu
     cidrs, unresolved, _named = _endpoint_parts(endpoint, book)
     if not any(field in _NAME_KINDS for field, _value, _text_ in unresolved):
         return [], []
-    return _name_criteria(unresolved, custom_apps), list(dict.fromkeys(cidrs))
+    return _name_criteria(_said_of("destination", unresolved), custom_apps), list(dict.fromkeys(cidrs))
 
 
 # The fields of a rule's source that name who a flow is from.
-_IDENTITY_FIELDS = ("user", "usersGroup")
+_IDENTITY_FIELDS = ("user", "usersGroup", "systemGroup")
 
 
 def _identity_names(endpoint: Any, book: AddressBook, identities: IdentityIndex | None) -> tuple[list[dict], list[str]]:
-    """The users and users groups a rule's source names, as identity
-    criteria (``pathtrace.apps``) a trace asked about a user decides, with
-    what else it names that cannot be resolved (a host, a system group:
+    """The users, users groups and system groups a rule's source names, as
+    identity criteria (``pathtrace.apps``) a trace from a user decides, with
+    what else it names that cannot be resolved (a host:
     criteria that may match), and the addresses its other objects list
     beside them, any of which matches; ``([], [])`` when it names no user
-    or users group (or no ``identities`` are given)."""
+    or such group (or no ``identities`` are given)."""
     endpoint = _obj(endpoint)
     named = [(field, ref) for field in _IDENTITY_FIELDS for ref in _items_of(endpoint.get(field))]
     if identities is None or not named:
         return [], []
     others = {field: value for field, value in endpoint.items() if field not in _IDENTITY_FIELDS}
     cidrs, unresolved, _named = _endpoint_parts(others, book)
+    for field, ref in named:
+        if field == "systemGroup" and trace_identity.is_all_sites(_ref_name(ref)):
+            # Not who a flow is from, but the ranges it comes from.
+            cidrs += _resolve(book, field, ref) or []
     criteria = [identities.criterion(field, ref) for field, ref in named]
     return criteria + _name_criteria(unresolved, None), list(dict.fromkeys(cidrs))
 
@@ -776,7 +869,7 @@ def _application_criteria(item: dict, custom_apps: Any = None) -> list[dict]:
     unresolved: list[_Unresolved] = []
     for field, word in {**_OBJECT_WORDS, **_TEXT_WORDS}.items():
         unresolved += [(field, v, f"{word} {_ref_name(v)}") for v in _items_of(application.get(field))]
-    found = _name_criteria(unresolved, custom_apps)
+    found = _name_criteria(_said_of("application", unresolved), custom_apps)
     for field in ("ip", "subnet"):
         for value in _items_of(application.get(field)):
             text = f"application address {_text(value)}"
@@ -798,24 +891,78 @@ def _application_criteria(item: dict, custom_apps: Any = None) -> list[dict]:
     return found
 
 
+def _origins(item: dict) -> list[str]:
+    """The connection origins a rule applies to (``pathtrace.identity.ORIGINS``),
+    ``[]`` for any: its ``connectionsOriginList``, else the ``connectionOrigin``
+    that list replaces, whose ``REMOTE`` is every remote kind."""
+    for field in ("connectionsOriginList", "connectionOrigin"):
+        listed = [_text(v).upper() for v in _items_of(item.get(field)) if _text(v)]
+        if listed:
+            break
+    remote = trace_identity.REMOTE_KINDS
+    kinds = dict.fromkeys(k for o in listed for k in (remote if o == trace_identity.REMOTE else (o,)))
+    return [] if ANY.upper() in kinds or kinds.keys() >= set(trace_identity.ORIGINS) else list(kinds)
+
+
+def _origin_words(origins: list[str]) -> list[str]:
+    """Connection origins as a text names them: every remote kind is ``remote``."""
+    remote = trace_identity.REMOTE_KINDS
+    if set(remote) <= set(origins):
+        origins = ["REMOTE", *(o for o in origins if o not in remote)]
+    return [o.lower().replace("_", " ") for o in origins]
+
+
+def _rule_conditions(item: dict) -> tuple[list[dict], list[str]]:
+    """``(conditions, unresolved)``: what a rule matches on of the connection
+    a flow comes in by, as conditions a trace that knows it decides
+    (``pathtrace.identity.condition``), and the ``unresolved`` entries they
+    stand for: the connection's origin, the country it comes from and the
+    device's OS. Device postures and attributes are entries only: Cato
+    reports neither for a user."""
+    conditions: list[dict] = []
+    unresolved: list[str] = []
+    origins = _origins(item)
+    if origins:
+        texts = [f"connection origin {' or '.join(_origin_words(origins))}"]
+        conditions.append(trace_identity.condition(trace_identity.ORIGIN, origins, texts))
+        unresolved += texts
+    countries = _items_of(item.get("country"))
+    if countries:
+        # Not the country an Internet firewall rule's destination can name.
+        texts = [f"connection country {_ref_name(c)}" for c in countries]
+        pairs = [[_text(_obj(c).get("id")), _ref_name(c)] for c in countries]
+        conditions.append(trace_identity.condition(trace_identity.COUNTRY, pairs, texts))
+        unresolved += texts
+    unresolved += [f"device posture {_ref_name(d)}" for d in _items_of(item.get("device"))]
+    systems = _items_of(item.get("deviceOS"))
+    if systems:
+        texts = [f"device OS {_text(o)}" for o in systems]
+        keys = [_os_key(o) for o in systems]
+        if all(keys):
+            conditions.append(trace_identity.condition(trace_identity.OS, keys, texts))
+        unresolved += texts
+    for field, values in _obj(item.get("deviceAttributes")).items():
+        unresolved += [f"device {_DEVICE_ATTRIBUTE_WORDS.get(field, field)} {_text(v)}" for v in _items_of(values)]
+    return conditions, unresolved
+
+
+def _exception_text(item: Any) -> str:
+    """The ``unresolved`` entry of a rule that an exception of it is."""
+    return f"exception {_ref_name(item)}".strip()
+
+
 def _rule_context(item: dict) -> list[str]:
-    """What a rule matches on besides addresses and services."""
+    """What a rule matches on besides addresses and services, as its
+    ``unresolved`` entries."""
     # The WAN firewall's application field: any of it is something Plexus
     # does not evaluate for a flow that names no application.
     unresolved: list[str] = [c["text"] for c in _application_criteria(item)]
-    origin = _text(item.get("connectionOrigin")).upper()
-    if origin and origin != "ANY":
-        unresolved.append(f"connection origin {origin.lower()}")
-    unresolved += [f"country {_ref_name(c)}" for c in _items_of(item.get("country"))]
-    unresolved += [f"device posture {_ref_name(d)}" for d in _items_of(item.get("device"))]
-    unresolved += [f"device OS {_text(o)}" for o in _items_of(item.get("deviceOS"))]
-    for field, values in _obj(item.get("deviceAttributes")).items():
-        unresolved += [f"device {_DEVICE_ATTRIBUTE_WORDS.get(field, field)} {_text(v)}" for v in _items_of(values)]
+    unresolved += _rule_conditions(item)[1]
     schedule = item.get("schedule")
     active = _text(schedule.get("activeOn")) if isinstance(schedule, dict) else ""
     if active and active.upper() != "ALWAYS":
         unresolved.append(f"schedule {active.lower().replace('_', ' ')}")
-    unresolved += [f"exception {_ref_name(e)}" for e in _items_of(item.get("exceptions"))]
+    unresolved += [_exception_text(e) for e in _items_of(item.get("exceptions"))]
     return unresolved
 
 
@@ -861,6 +1008,14 @@ def _ordered_rules(payload: dict) -> list[tuple[int, dict]]:
     ]
 
 
+# The fields the flows a rule matches start and end at, by its direction.
+_WAYS = {
+    "TO": [("source", "destination")],
+    "FROM": [("destination", "source")],
+    "BOTH": [("source", "destination"), ("destination", "source")],
+}
+
+
 def _firewall_rules(
     payload: dict,
     book: AddressBook,
@@ -884,43 +1039,75 @@ def _firewall_rules(
     (``pathtrace.apps``): a trace that asks about an application decides
     them. ``custom_apps`` is the collected custom application list.
 
-    The users and users groups the end a rule applies from names are its
+    The users and groups the end a rule applies from names are its
     ``src_names`` beside the addresses of that end's other objects
-    (``src_cidrs``, ``_identity_names`` with ``identities``): a trace that
-    asks about a user decides them. An end that names only objects with no
+    (``src_cidrs``, ``_identity_names`` with ``identities``): a trace from
+    a user decides them. An end that names only objects with no
     address now matches no flow, unless it names users a trace can ask
-    about (its ``src`` is then empty)."""
+    about (its ``src`` is then empty). What the rule matches on of the
+    connection is its ``conditions``, and its exceptions, compiled the same
+    way, one per direction, are its ``exceptions``."""
     found: list[dict] = []
     now = datetime.now(UTC)
+    starts, ends = _at(book, "source"), _at(book, "destination")
+
+    def matched(item: dict, start: str, end: str) -> dict[str, Any]:
+        """What a rule or an exception matches on, for the flows from the
+        end the field ``start`` names to the one ``end`` does, as the
+        arguments of ``forwarding.rule``."""
+        src, src_unresolved = _rule_addresses(item.get(start), starts)
+        dst, dst_unresolved = _rule_addresses(item.get(end), ends, "destination")
+        named = src_unresolved + dst_unresolved if start == "source" else dst_unresolved + src_unresolved
+        src_names, src_cidrs = _identity_names(item.get(start), starts, identities)
+        # Names are what a flow is for: they stay with the rule's own destination.
+        dst_names, dst_cidrs = (
+            _destination_names(item.get(end), ends, custom_apps) if end == "destination" else ([], [])
+        )
+        return {
+            "src": src,
+            "dst": dst,
+            "unresolved": named + _rule_service(item.get("service"))[1] + _rule_context(item),
+            "src_names": src_names,
+            "src_cidrs": src_cidrs,
+            "dst_names": dst_names,
+            "dst_cidrs": dst_cidrs,
+            "app_names": _application_criteria(item, custom_apps),
+            "conditions": _rule_conditions(item)[0],
+        }
+
+    def ways(item: dict, default: str = "TO") -> list[tuple[str, str]]:
+        direction = _text(item.get("direction")).upper() if directional else ""
+        return _WAYS.get(direction or default, _WAYS["TO"])
+
+    def exceptions(item: dict) -> list[dict]:
+        left = []
+        for each in map(_obj, _items_of(item.get("exceptions"))):
+            services = _rule_service(each.get("service"))[0]
+            for start, end in ways(each, _text(item.get("direction")).upper()):
+                matches = matched(each, start, end)
+                if matches == matched({}, start, end) and not services:
+                    # Nothing to tell it by: an exception of everything is no exception.
+                    matches["unresolved"] = [_REDUCED]
+                left.append(exception(_ref_name(each), _exception_text(each), services, matches))
+        return left
+
     for index, item in _ordered_rules(payload):
-        src, unresolved_src = _rule_addresses(item.get("source"), book)
-        dst, unresolved_dst = _rule_addresses(item.get("destination"), book)
-        services, unresolved_service = _rule_service(item.get("service"))
+        services = _rule_service(item.get("service"))[0]
         active, unresolved_period = _active_period(item, now)
-        unresolved = unresolved_src + unresolved_dst + unresolved_service + _rule_context(item) + unresolved_period
-        dst_names, dst_cidrs = _destination_names(item.get("destination"), book, custom_apps)
-        app_names = _application_criteria(item, custom_apps)
-        # Who a flow is from, by the end it starts at (a reverse rule's is the destination).
-        from_source = _identity_names(item.get("source"), book, identities)
-        from_destination = _identity_names(item.get("destination"), book, identities)
-        if payload.get("reduced"):
-            src, dst, unresolved = [ANY], [ANY], [*unresolved, _REDUCED]
-            dst_names, dst_cidrs, app_names = [], [], []
-            from_source = from_destination = ([], [])
         raw_action = _text(item.get("action")).upper()
         action = _ACTIONS.get(raw_action, raw_action.lower() or "unknown")
         comment = "Remote browser isolation" if raw_action == "RBI" else _text(item.get("description"))
-        direction = _text(item.get("direction")).upper() if directional else "TO"
-        ends = {
-            "FROM": [(dst, src, from_destination, "")],
-            "BOTH": [(src, dst, from_source, ""), (dst, src, from_destination, " (two-way rule, reverse direction)")],
-        }.get(direction, [(src, dst, from_source, "")])
-        for rule_src, rule_dst, (src_names, src_cidrs), suffix in ends:
-            # Names are what a flow is for: they stay with the rule's own destination.
-            names = dst_names if rule_dst is dst else []
-            if not rule_dst or not (rule_src or src_names):
+        directions = ways(item)
+        left = exceptions(item)
+        for start, end in directions:
+            matches = matched(item, start, end)
+            matches["unresolved"] += unresolved_period
+            if payload.get("reduced"):
+                matches = {"src": [ANY], "dst": [ANY], "unresolved": [*matches["unresolved"], _REDUCED]}
+            if not matches["dst"] or not (matches["src"] or matches.get("src_names")):
                 # It names only objects with no address now: it matches no flow.
                 continue
+            suffix = " (two-way rule, reverse direction)" if len(directions) > 1 and start == "destination" else ""
             for protocol, ports in services or [(ANY, ANY)]:
                 found.append(
                     rule(
@@ -929,16 +1116,10 @@ def _firewall_rules(
                         name=_text(item.get("name")) + suffix,
                         enabled=active and item.get("enabled", True) is not False,
                         protocol=protocol,
-                        src=rule_src,
-                        dst=rule_dst,
                         dst_ports=ports,
                         comment=comment,
-                        unresolved=unresolved,
-                        dst_names=names,
-                        dst_cidrs=dst_cidrs,
-                        app_names=app_names,
-                        src_names=src_names,
-                        src_cidrs=src_cidrs,
+                        exceptions=left,
+                        **matches,
                     )
                 )
     return found
@@ -1049,7 +1230,7 @@ def network_rule_policy_of(
     """The INTERNET rules of the Network Rules policy (``wan_network``) as
     ``network_rules.evaluate`` reads them, in Cato's order: sources and
     destinations as CIDRs (``_rule_addresses``, as the firewall rules), the
-    users and users groups a source names as identity criteria beside the
+    users and groups a source names as identity criteria beside the
     addresses of its other objects (``src_names``, ``src_cidrs``:
     ``_identity_names`` with ``identities``), the application field as
     criteria (``_app_criteria``), the exceptions the same way, the route
@@ -1057,11 +1238,12 @@ def network_rule_policy_of(
     IPs (``allocated``: ``None`` when not collected)."""
     if not isinstance(payload, dict):
         return network_rules.not_collected()
+    starts, ends = _at(book, "source"), _at(book, "destination")
 
     def matched(entry: dict) -> dict:
-        src, src_unresolved = _rule_addresses(entry.get("source"), book)
-        dst, dst_unresolved = _rule_addresses(entry.get("destination"), book)
-        src_names, src_cidrs = _identity_names(entry.get("source"), book, identities)
+        src, src_unresolved = _rule_addresses(entry.get("source"), starts)
+        dst, dst_unresolved = _rule_addresses(entry.get("destination"), ends)
+        src_names, src_cidrs = _identity_names(entry.get("source"), starts, identities)
         found = {
             "src": src,
             "src_unresolved": src_unresolved,
@@ -1132,9 +1314,6 @@ class GroupIndex:
     def __init__(self, raw: Any) -> None:
         self.read = isinstance(raw, list)
         self._by_key: dict[str, dict | None] = {}
-        # The identities of each group's members, by the group's id(), once
-        # asked for: a users group is matched against every connected user.
-        self._keys: dict[int, set[str]] = {}
         for group in raw if isinstance(raw, list) else []:
             if not isinstance(group, dict):
                 continue
@@ -1165,65 +1344,93 @@ class GroupIndex:
         members = (self.find(ref) or {}).get("members")
         return [m for m in members if isinstance(m, dict)] if isinstance(members, list) else None
 
-    def member_keys(self, ref: Any) -> set[str] | None:
-        """The identities (``_identity_keys``) of the members of the users
-        group ``ref`` names, or ``None`` when they are not known in full."""
-        group = self.find(ref)
-        if group is None:
-            return None
-        keys = self._keys.get(id(group))
-        if keys is None:
-            members = self.members(group)
-            if members is None:
-                return None
-            keys = {key for member in members for key in _identity_keys(member)}
-            self._keys[id(group)] = keys
-        return keys
 
-
-def _identity_keys(member: dict) -> set[str]:
-    """What identifies a users group member (``{id displayName email
-    userId}``): its id, e-mail and lower-cased name, each tagged."""
+def _identity_keys(person: dict) -> set[str]:
+    """What identifies a user, a users group member (``{id displayName
+    email userId}``) among them: the id, the e-mail and the lower-cased
+    name, each tagged."""
     keys = {
-        f"id:{_text(member.get('id'))}",
-        f"email:{_text(member.get('email')).lower()}",
-        f"name:{_text(member.get('displayName') or member.get('name')).lower()}",
+        f"id:{_text(person.get('id'))}",
+        f"email:{_text(person.get('email')).lower()}",
+        f"name:{_text(person.get('displayName') or person.get('name')).lower()}",
     }
     return {k for k in keys if not k.endswith(":")}
 
 
-def _user_keys(user: dict) -> set[str]:
-    """What identifies a remote user of the account snapshot, as
-    ``_identity_keys`` tags it: id, e-mail, name."""
-    return _identity_keys(
-        {"id": user.get("id"), "email": (user.get("info") or {}).get("email"), "name": _user_name(user)}
-    )
-
-
-def _member_of(groups: GroupIndex, ref: Any, user: dict) -> bool | None:
-    """Whether ``user`` is a member of the users group ``ref`` names (by id,
-    e-mail or name); ``None`` when its members are not known in full."""
-    keys = groups.member_keys(ref)
-    if keys is None:
-        return None
-    return bool(keys & _user_keys(user))
+# The ids Cato gives the groups it builds in (``11S``).
+_SYSTEM_ID = re.compile(r"^\d+S$", re.IGNORECASE)
 
 
 class IdentityIndex:
-    """Who the users and users groups a rule's source names are, for a path
-    trace asked about a user (``pathtrace.apps`` identity criteria): a user
-    by the id, name and e-mail the collected user list (``user_directory``)
-    gives it, else by the id and name the rule's reference carries (its
-    e-mail then not known); a users group by its members' identities
-    (``GroupIndex.member_keys``), not known when they were not read."""
+    """Who the users and groups the account's policies name are.
+
+    For a path trace from a user (``criterion``, a ``pathtrace.apps``
+    identity criterion): a user by the id, name and e-mail the collected
+    user list (``user_directory``) gives it, else by the id and name the
+    rule's reference carries (its e-mail then not known); a users group by
+    its members' identities, not known when they were not read; a system
+    group by its name (``pathtrace.identity.system_group``).
+
+    For a remote user of the account snapshot: whether a policy ``names``
+    the user, and whether a users group holds them (``member``). A user is
+    known by id, e-mail or name, and not by a name that is someone else's
+    too (``pathtrace.identity.Directory.own_name``)."""
 
     def __init__(self, directory: list[dict], groups: GroupIndex) -> None:
         self.groups = groups
+        self._listed = trace_identity.Directory(directory)
+        # The identities of each group's members and of each user, by the
+        # id() of the group or user, once asked for: a users group is
+        # matched against every connected user. One person is in many groups.
+        self._members: dict[int, set[str] | None] = {}
+        self._own: dict[int, set[str]] = {}
+        self._people: dict[tuple[str, str, str], set[str]] = {}
         self._users: dict[str, dict | None] = {}
         for entry in directory:
             for key in _identity_keys({"id": entry.get("user_id"), "name": entry.get("name")}):
                 # A name several users share finds none of them.
                 self._users[key] = None if key in self._users else entry
+
+    def _identity(self, ident: Any, email: Any, name: Any) -> set[str]:
+        person = _text(ident), _text(email), _text(name)
+        if person not in self._people:
+            own = self._listed.own_name(name, ident, email)
+            self._people[person] = _identity_keys({"id": ident, "email": email, "name": own})
+        return self._people[person]
+
+    def user_keys(self, user: dict) -> set[str]:
+        """What identifies a user of the account snapshot (``_identity_keys``)."""
+        keys = self._own.get(id(user))
+        if keys is None:
+            keys = self._identity(user.get("id"), _obj(user.get("info")).get("email"), _user_name(user))
+            self._own[id(user)] = keys
+        return keys
+
+    def member_keys(self, ref: Any) -> set[str] | None:
+        """The identities of the members of the users group ``ref`` names,
+        or ``None`` when they are not known in full."""
+        group = self.groups.find(ref)
+        if group is None:
+            return None
+        if id(group) not in self._members:
+            members = self.groups.members(group)
+            each = [
+                self._identity(m.get("id"), m.get("email"), m.get("displayName") or m.get("name"))
+                for m in members or []
+            ]
+            self._members[id(group)] = None if members is None else set().union(*each)
+        return self._members[id(group)]
+
+    def names(self, ref: Any, user: dict) -> bool:
+        """Whether the user a policy names is ``user``, by id or name."""
+        ref = ref if isinstance(ref, dict) else {"name": ref}
+        return bool(_identity_keys({"id": ref.get("id"), "name": ref.get("name")}) & self.user_keys(user))
+
+    def member(self, ref: Any, user: dict) -> bool | None:
+        """Whether ``user`` is a member of the users group ``ref`` names;
+        ``None`` when its members are not known in full."""
+        keys = self.member_keys(ref)
+        return None if keys is None else bool(keys & self.user_keys(user))
 
     def _user(self, ref: Any) -> dict | None:
         ref = ref if isinstance(ref, dict) else {"name": ref}
@@ -1234,12 +1441,17 @@ class IdentityIndex:
         return None
 
     def criterion(self, field: str, ref: Any) -> dict[str, Any]:
-        """The identity criterion of one ``user`` or ``usersGroup`` a rule
+        """The identity criterion of one object of an ``_IDENTITY_FIELDS`` a rule
         names, with the text of its ``unresolved`` entry (``_endpoint_parts``)."""
         name = _ref_name(ref)
         text = f"{_OBJECT_WORDS[field]} {name}"
+        if field == "systemGroup":
+            return trace_apps.criterion(trace_apps.SYSTEM_GROUP, name, text)
         if field == "usersGroup":
-            members = self.groups.member_keys(ref)
+            members = self.member_keys(ref)
+            if members is None and _SYSTEM_ID.match(_text(_obj(ref).get("id"))) and trace_identity.is_user_group(name):
+                # A built-in group listed among the users groups.
+                return trace_apps.criterion(trace_apps.SYSTEM_GROUP, name, text)
             keys = None if members is None else [key.split(":", 1)[1] for key in members]
             return trace_apps.criterion(trace_apps.USERS_GROUP, name, text, keys=keys)
         entry = self._user(ref) or {}
@@ -1282,6 +1494,9 @@ DIRECT_INTERFACE = "Local network (direct)"
 SPLIT_TUNNEL_NOTE = "Route table (Split Tunnel policy)"
 _SPLIT_USER_DEFINED_NOTE = "Route table (Split Tunnel user-defined routing file)"
 _SPLIT_WEB_ONLY_NOTE = "Route table (Split Tunnel web-only coverage: non-web traffic leaves the device directly)"
+# On the Cloud's block, whose ``split_tunnel`` list is then absent. A plain
+# note: the Cloud's own routes do not rest on the policy.
+SPLIT_POLICY_NOTE = "Split Tunnel policy"
 # Plain notes on the user's hop.
 SPLIT_OFFICE_NOTE = "Split Tunnel policy does not apply in Office Mode: the site's configuration steers the traffic"
 _SPLIT_LAN_NOTE = "Traffic to the device's local subnet stays on the LAN (the subnet is not collected)"
@@ -1353,7 +1568,7 @@ def _managed_unknown(missing: str = NOT_COLLECTED) -> str:
 
 
 def _split_match(
-    item: dict, user: dict, *, reduced: bool, groups: GroupIndex | None = None, managed: str = ""
+    item: dict, user: dict, identities: IdentityIndex, *, reduced: bool, managed: str = ""
 ) -> tuple[str, str]:
     """Whether a Split Tunnel rule applies to a connected user, from what was
     collected: ``("yes", "")``, ``("no", "")`` or ``("maybe", why)``. A
@@ -1363,18 +1578,16 @@ def _split_match(
     one is any. ``managed`` is the why for a source network criterion
     (``_managed_unknown``)."""
     why: list[str] = []
-    groups = groups or GroupIndex(None)
     source = _obj(item.get("source"))
     users = [u for u in _items_of(source.get("user")) if isinstance(u, dict)]
     named_groups = _items_of(source.get("usersGroup"))
     if users or named_groups:
-        ident, name = _text(user.get("id")), _text(_user_name(user)).lower()
-        named = any(_names_object(u, ident, name) for u in users)
-        member = [_member_of(groups, g, user) for g in named_groups]
+        named = any(identities.names(u, user) for u in users)
+        member = [identities.member(g, user) for g in named_groups]
         if not named and True not in member:
             if all(m is False for m in member):
                 return "no", ""
-            if not groups.read:
+            if not identities.groups.read:
                 why.append("users groups are not collected")
             else:
                 unknown = [_ref_name(g) for g, m in zip(named_groups, member, strict=True) if m is None]
@@ -1425,7 +1638,7 @@ def _rule_label(index: int, item: dict) -> str:
 def _split_choice(
     policy: dict,
     user: dict,
-    groups: GroupIndex | None = None,
+    identities: IdentityIndex,
     report: dict | None = None,
     missing: str = NOT_COLLECTED,
 ) -> tuple[str, int, dict | None, str]:
@@ -1450,7 +1663,7 @@ def _split_choice(
     for index, item in _ordered_rules(policy):
         if item.get("enabled", True) is False:
             continue
-        state, why = _split_match(item, user, reduced=bool(policy.get("reduced")), groups=groups, managed=managed)
+        state, why = _split_match(item, user, identities, reduced=bool(policy.get("reduced")), managed=managed)
         if state != "no":
             found.append((index, item, state, why))
         if state == "yes":
@@ -1491,11 +1704,12 @@ def _report_disagrees(report: dict | None, item: dict) -> bool:
 
 def _split_destinations(item: dict, book: AddressBook) -> tuple[list[tuple[str, list[str]]], list[str], list[str]]:
     """``(ranges, unresolved, other)`` of a Split Tunnel rule's destinations:
-    its global IP ranges with their CIDRs, the names of those Plexus cannot
-    resolve (not collected, or a name several share), and what is no
-    address (applications, domains, FQDNs)."""
+    its global IP ranges with their CIDRs; those Plexus cannot resolve, as
+    text (not collected, or a name several share); and what is no address
+    (applications, domains, FQDNs)."""
     destination = _obj(item.get("destination"))
-    ranges, unresolved = _global_ranges(destination.get("globalIpRange"), book)
+    ranges, missing = _global_ranges(destination.get("globalIpRange"), book)
+    unresolved = [f"global IP range {name}" for name in missing]
     other = [f"application {_ref_name(a)}" for a in _items_of(destination.get("application"))]
     other += [f"domain {_text(d)}" for d in _items_of(destination.get("domain")) if _text(d)]
     other += [f"FQDN {_text(f)}" for f in _items_of(destination.get("fqdn")) if _text(f)]
@@ -1545,6 +1759,57 @@ def shared_hosts_of(payload: Any, book: AddressBook) -> dict | None:
         "reduced": bool(payload.get("reduced")),
         "rules": rules,
     }
+
+
+def _split_applies_to(item: dict) -> str:
+    """Who a Split Tunnel rule applies to, as one text: its users and users
+    groups, then each other criterion it sets (platform, country, source
+    network)."""
+    users = _rule_users(item)
+    parts = [users if isinstance(users, str) else ", ".join(users)]
+    platforms = _cap(_names(item.get("platform")))
+    if platforms:
+        parts.append(f"platform {', '.join(platforms)}")
+    countries = _cap(_names(item.get("country")))
+    if countries:
+        parts.append(f"country {', '.join(countries)}")
+    network = _text(_obj(item.get("sourceNetwork")).get("sourceNetworkType")).upper()
+    if network not in ("", "ANY"):
+        parts.append(f"source network {network.replace('_', ' ').lower()}")
+    return "; ".join(parts)
+
+
+def split_tunnel_of(payload: Any, book: AddressBook) -> list[dict] | None:
+    """The Split Tunnel policy as the Cloud's ``split_tunnel`` list: one entry
+    per enabled rule, in the order Cato checks them. ``mode`` is ``except``
+    (route all to Cato except the destinations), ``only`` (route only the
+    destinations to Cato), ``off``, ``user`` (a file the user uploads) or
+    ``""`` for an action Plexus does not know; ``applies_to`` is who the rule
+    is for, as text; ``cidrs`` are the destinations that resolved to
+    addresses; ``unresolved`` names the destinations that are no address
+    (application, domain, FQDN) or a global IP range that did not resolve
+    (empty: the CIDRs are all of them). ``[]`` when the policy is disabled or
+    has no enabled rule; ``None`` when it was not read."""
+    if not isinstance(payload, dict):
+        return None
+    if payload.get("enabled", True) is False:
+        return []
+    rules = []
+    for index, item in _ordered_rules(payload):
+        if item.get("enabled", True) is False:
+            continue
+        ranges, unresolved, other = _split_destinations(item, book)
+        rules.append(
+            {
+                "index": index,
+                "name": _text(item.get("name")) or f"Rule {index}",
+                "mode": _split_mode(item),
+                "applies_to": _split_applies_to(item),
+                "cidrs": list(dict.fromkeys(c for _name, found in ranges for c in found)),
+                "unresolved": unresolved + other,
+            }
+        )
+    return rules
 
 
 def _global_range_texts(refs: Any, book: AddressBook) -> list[str]:
@@ -1647,6 +1912,11 @@ def _rule_users(item: dict) -> list[str] | str:
     return _any(texts + _names(source.get("systemGroup"), "system group"), "Any user")
 
 
+def _origin_texts(item: dict) -> list[str]:
+    """The connection origins a rule of a client policy names."""
+    return _names(item.get("connectionsOriginList")) or _names(item.get("connectionOrigin"))
+
+
 def _rule_sites(item: dict) -> list[str] | str:
     site = _obj(item.get("site"))
     return _any(_names(site.get("site")) + _names(site.get("group"), "group"), "All sites")
@@ -1732,7 +2002,7 @@ POLICY_COLUMNS: dict[str, list[Column]] = {
         *_CLIENT_COLUMNS,
         ("Device posture", lambda r, _c: _cap(_names(r.get("device")))),
         ("Source ranges", lambda r, c: _cap(_global_range_texts(_obj(r.get("sourceRange")).get("globalIpRange"), c))),
-        ("Origin", lambda r, _c: _cap(_names(r.get("connectionOrigin")))),
+        ("Origin", lambda r, _c: _cap(_origin_texts(r))),
         ("Confidence", lambda r, _c: r.get("confidenceLevel")),
         ("Action", lambda r, _c: r.get("action")),
     ],
@@ -1745,7 +2015,7 @@ POLICY_COLUMNS: dict[str, list[Column]] = {
         *_CLIENT_COLUMNS,
         ("Applications", lambda r, _c: _any(_names(_obj(r.get("applications")).get("application")))),
         ("Device posture", lambda r, _c: _cap(_names(r.get("device")))),
-        ("Origin", lambda r, _c: _cap(_names(r.get("connectionOrigin")))),
+        ("Origin", lambda r, _c: _cap(_origin_texts(r))),
         ("Schedule", lambda r, _c: _obj(r.get("schedule")).get("activeOn")),
         ("Action", lambda r, _c: _obj(r.get("action")).get("action")),
     ],
@@ -1946,7 +2216,7 @@ def _site_applies(key: str, item: dict, groups: GroupIndex, site_id: str, site_n
     return found
 
 
-def _user_applies(item: dict, user: dict, groups: GroupIndex) -> str:
+def _user_applies(item: dict, user: dict, identities: IdentityIndex) -> str:
     """Why a rule of a client policy applies to a remote user ("This user",
     "All users", "Group X", "Group X: may apply ..."), or ``""``."""
     source = _obj(item.get("source"))
@@ -1954,17 +2224,23 @@ def _user_applies(item: dict, user: dict, groups: GroupIndex) -> str:
     named_groups, system_groups = _items_of(source.get("usersGroup")), _items_of(source.get("systemGroup"))
     if not users and not named_groups and not system_groups:
         return "All users"
-    if any(_names_object(u, _text(user.get("id")), _text(_user_name(user))) for u in users):
+    if any(identities.names(u, user) for u in users):
         return "This user"
     found = ""
     for group in named_groups:
-        member = _member_of(groups, group, user)
+        member = identities.member(group, user)
         if member:
             return f"Group {_ref_name(group)}"
         if member is None and not found:
             found = f"Group {_ref_name(group)}: may apply (its members were not read)"
-    if not found and system_groups:
-        found = f"System group {_ref_name(system_groups[0])}: may apply (system groups are not collected)"
+    who = trace_identity.Directory(None).connected(_connection(user))
+    for group in system_groups:
+        held, why = trace_identity.system_group(_ref_name(group), who)
+        if held and not why:
+            return f"System group {_ref_name(group)}"
+        if held and not found:
+            why = why.removeprefix("and ").replace("whose ", "its ", 1)
+            found = f"System group {_ref_name(group)}: may apply ({why})"
     return found
 
 
@@ -2007,7 +2283,7 @@ class _Builder:
         # The groups and users groups rules name, with their members.
         self.groups = GroupIndex(raw.get("groups"))
         self.users_groups = GroupIndex(raw.get("user_groups"))
-        # Who the users and users groups rules name are, for a trace asked about a user.
+        # Who the users and users groups the rules and policies name are.
         self.identities = IdentityIndex(self.directory, self.users_groups)
         # The Client Connectivity Policy reports of the users' devices.
         self.client_reports = ClientReports(raw.get("client_reports"))
@@ -2538,7 +2814,7 @@ class _Builder:
             table_section("Sites without a PoP", ["Site", "Device", "State"], self._cloud_sites),
         )
         self._policy_tables(cloud["sections"], include_users)
-        pool_rows = self._vpn_pool_rows()
+        pool_rows = self._vpn_pool_rows(self._address_book())
         _add(cloud["sections"], table_section(VPN_POOL_TITLE, VPN_POOL_COLUMNS, pool_rows))
         if self._users_read():
             outside = unpooled_users(self.raw, [row[0] for row in pool_rows])
@@ -2560,9 +2836,9 @@ class _Builder:
         # The account and its DHCP and DNS configuration, when collected.
         cloud["sections"].extend(account_config_sections(self.raw.get("site_config")))
 
-    def _vpn_pool_rows(self) -> list[list[str]]:
+    def _vpn_pool_rows(self, book: AddressBook) -> list[list[str]]:
         """The address pools Cato hands remote users: the networks of the
-        global IP ranges the enabled rules of an enabled dynamic IP
+        global IP ranges (of ``book``) the enabled rules of an enabled dynamic IP
         allocation policy allocate from (a range whose networks are not
         known is left out), then the account's default range
         (``default_user_pools``), which exists whether or not the policy was
@@ -2570,7 +2846,6 @@ class _Builder:
         rows: dict[str, list[str]] = {}
         payload = self.raw.get("dynamic_ip_allocation")
         if isinstance(payload, dict) and payload.get("enabled", True) is not False:
-            book = self._address_book()
             for _index, item in _ordered_rules(payload):
                 if item.get("enabled", True) is False:
                     continue
@@ -2717,6 +2992,15 @@ class _Builder:
             # The name the device reports, which the path trace looks up in
             # the client tables of the network behind its public address.
             device_name=_text(user.get("deviceName")),
+            # Who the user is, for a path trace asked about a user by name:
+            # it starts at this node (``pathtrace.engine`` ``_user_start``).
+            # The name is one of them even when another user has it as well:
+            # the trace then says that several do.
+            user_keys=sorted(
+                _identity_keys({"id": user.get("id"), "email": info.get("email"), "name": _user_name(user)})
+            ),
+            # Who a path trace from this address is from.
+            identity=_connection(user),
         )
         _add(
             node["sections"],
@@ -2906,6 +3190,16 @@ class _Builder:
         shared_hosts = shared_hosts_of(self.raw.get("terminal_server"), book)
         if shared_hosts is not None:
             cloud["shared_hosts"] = shared_hosts
+        # The Split Tunnel policy as a whole (listed, not traced: each
+        # connected user's own block carries the rule that applies to it).
+        # It is read with the users, so an account without them has no key.
+        split_missing = False
+        if self.include_users:
+            split_tunnel = split_tunnel_of(self.raw.get("split_tunnel"), book)
+            if split_tunnel is None:
+                split_missing = True
+            else:
+                cloud["split_tunnel"] = split_tunnel
         self.nodes[CLOUD_NODE_ID]["forwarding"] = cloud
 
         # Cato enforces the account's policy at the PoP a flow enters by: the
@@ -2919,6 +3213,8 @@ class _Builder:
                 block["policies"] = copy.deepcopy(policies)
                 for name in missing:
                     note(block, name)
+        if split_missing:
+            note(cloud, SPLIT_POLICY_NOTE)
 
     def _user_forwarding(self, node: dict, book: AddressBook) -> dict:
         """A remote user's block: its VPN address, and where the Cato Client
@@ -2948,9 +3244,7 @@ class _Builder:
             # Only a report for the device connected now speaks for this connection.
             report, current = self.client_reports.for_user(user.get("id"), user.get("deviceName"))
             report = report if current else None
-            state, index, item, why = _split_choice(
-                policy, user, self.users_groups, report, self.client_reports.missing
-            )
+            state, index, item, why = _split_choice(policy, user, self.identities, report, self.client_reports.missing)
             name = _text((item or {}).get("name")) or f"Rule {index}"
             if state == "off":
                 rows.append(("Rule", "Policy disabled: all traffic to Cato"))
@@ -3036,8 +3330,8 @@ class _Builder:
         ]
         if other:
             note(block, f"Route table (Split Tunnel {word} by domain, FQDN or application)")
-        for range_name in unresolved:
-            note(block, f"Route table (Split Tunnel {word}: global IP range {range_name})")
+        for text in unresolved:
+            note(block, f"Route table (Split Tunnel {word}: {text})")
         if coverage == "WEB_ONLY":
             note(block, _SPLIT_WEB_ONLY_NOTE)
         cidrs = list(dict.fromkeys(c for _n, found in ranges for c in found))
@@ -3144,7 +3438,8 @@ class _Builder:
         connected = _connected_users(self.raw)
         for user in connected:
             address = canonical(user.get("internalIP"))
-            add("user", [_text(user.get("id")), _text(_user_name(user)).lower()], [address] if address else [])
+            named = [key.partition(":") for key in self.identities.user_keys(user)]
+            add("user", [key for tag, _sep, key in named if tag != "email"], [address] if address else [])
         # None when not collected: a rule naming one stays unresolved.
         for item in self.raw.get("global_ip_ranges") or []:
             if isinstance(item, dict):
@@ -3168,11 +3463,11 @@ class _Builder:
         # A users group is the VPN addresses of its members that are
         # connected, when the users were read and so were its members.
         if self._users_read():
-            addressed = [(canonical(u.get("internalIP")), _user_keys(u)) for u in connected]
+            addressed = [(canonical(u.get("internalIP")), self.identities.user_keys(u)) for u in connected]
             for group in self.users_groups:
-                keys = self.users_groups.member_keys(group)
-                if keys is not None:
-                    found = [address for address, user_keys in addressed if address and keys & user_keys]
+                held = self.identities.member_keys(group)
+                if held is not None:
+                    found = [address for address, keys in addressed if address and keys & held]
                     add("usersGroup", _keys(group), list(dict.fromkeys(found)), empty=True)
         # Cato hands out a container's contents only as a file: one whose
         # ``members`` (CIDRs or ranges) are known resolves, the rest stays
@@ -3183,8 +3478,36 @@ class _Builder:
                 parsed = [_global_range_cidrs({"ipRange": _span(m) if isinstance(m, dict) else m}) for m in members]
                 if all(parsed):
                     add("ipAddressRangeContainer", _keys(container), [c for p in parsed for c in p], empty=True)
+        self._system_groups(book)
         self._book = book
         return book
+
+    def _system_groups(self, book: AddressBook) -> None:
+        """The groups Cato builds in, by name, as the addresses they are at
+        each end of a flow (``_at``). "All Sites" is every site's ranges,
+        when they are known in full: every site and range was read, and no
+        site learns routes of a BGP peer. Where a flow ends, a group of users
+        is the addresses remote users have (Cato matches no user behind a
+        site as a destination): those they hold now and the pools they are
+        given, except one that is only assumed. Where a flow starts, "All
+        Remote Users" is that too; the other groups also hold users at a
+        site, whose address does not say who they are: they stay unresolved."""
+        starts: dict[str, list[str] | None] = {}
+        ends: dict[str, list[str] | None] = {}
+        ranges = _fewest(row[0] for rows in self._ranges.values() for row in rows)
+        limited = _text((self.raw.get("options") or {}).get("site_name_contains"))
+        if ranges and not limited and not any(self._routing_notes()) and not self.raw.get("bgp_peers"):
+            starts["all sites"] = ends["all sites"] = ranges
+        if self._users_read():
+            held = [
+                canonical(u.get("internalIP")) for u in _connected_users(self.raw) if not u.get("connectedInOffice")
+            ]
+            pools = [row[0] for row in self._vpn_pool_rows(book) if row[1] != ASSUMED_POOL_NAME]
+            remote = _fewest(a for a in [*held, *pools] if a)
+            starts["all remote users"] = remote
+            for name in ("all remote users", "all users", "all sdp users", "all vpn users"):
+                ends[name] = remote
+        book["systemGroup source"], book["systemGroup destination"] = starts, ends
 
     def _users_read(self) -> bool:
         """Whether the remote users were collected (asked for and read)."""
@@ -3220,7 +3543,7 @@ class _Builder:
                     continue
                 names = [name for name, _fn in POLICY_COLUMNS[key] if name != "Users"]
                 for index, item in _ordered_rules(payload):
-                    applies = _user_applies(item, user, self.users_groups)
+                    applies = _user_applies(item, user, self.identities)
                     if applies:
                         cells = dict(zip(_policy_columns(key), _policy_row(key, index, item, book), strict=True))
                         settings = [f"{name}: {_s(cells[name])}" for name in names if _s(cells[name])]

@@ -158,10 +158,12 @@ A `config_check` rule names a ready-made check instead of a pattern:
 | `ospf_authentication` | Every interface in OSPF (version 2), and every virtual link | `ip ospf authentication` on the interface, or `area N authentication` in its process (for a virtual link: its own, or that of area 0). A key alone does not turn authentication on, and `authentication null` turns it off. | Loopbacks, and interfaces that are shut down or passive |
 | `eigrp_authentication` | Every interface in EIGRP | An MD5 mode and a key chain, both for the AS of the interface; or in named mode HMAC-SHA-256 | Loopbacks, and interfaces that are shut down or passive |
 | `snmp_community_acl` | Every SNMP community | An access list: `RO 10`, or on NX-OS `use-acl` | None |
+| `vty_access_class` | Every `line vty` block | `access-class <name> in` (or `ipv6 access-class <name> in`) naming an access list defined in the config | None |
 
-The five built-in rules **BGP neighbor password set**, **Prefix lists or route
+The six built-in rules **BGP neighbor password set**, **Prefix lists or route
 maps on BGP**, **OSPF authentication configured**, **EIGRP authentication
-configured** and **SNMP community with ACL restriction** use them.
+configured**, **SNMP community with ACL restriction** and **VTY access-class
+applied** use them.
 
 - They read Cisco IOS and IOS-XE, NX-OS, IOS-XR and ASA, and Arista EOS
   (IOS-XR EIGRP is not read). What a check cannot read fails.
@@ -283,7 +285,12 @@ before an upgrade keep their old text until the next scan. A rule about a
 feature the device does not use shows **N/A** (see `applies_if`).
 
 **VTY requires SSH** passes when every `line vty` block has `transport input
-ssh` (or `transport input none`). **SHA-256 or higher hash** and **DH group 14
+ssh` (or `transport input none`). **VTY access-class applied** passes when every
+`line vty` block has `access-class <name> in` (or `ipv6 access-class <name> in`)
+and that access list is defined in the config (the finding names a missing one);
+it has no fix, as the access list name differs on every network. **Control-plane
+policing applied** passes when the `control-plane` block has `service-policy
+input <name>`; it has no fix, as the policy differs on every network. **SHA-256 or higher hash** and **DH group 14
 or higher** pass when every IKE policy (`crypto isakmp policy`, `crypto ikev1
 policy`, `crypto ikev2 policy` and `crypto ikev2 proposal`) lists only strong
 choices: `group 14 2` fails, and so does a policy with no such line.

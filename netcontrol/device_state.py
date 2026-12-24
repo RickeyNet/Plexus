@@ -34,6 +34,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from netcontrol.drivers import DriverCapabilityError, RouteTableCommands, get_driver
 from netcontrol.drivers.cisco_xe import parse_stack_members
+from netcontrol.drivers.nxos_tables import nxos_environment, nxos_modules, nxos_stack
 from netcontrol.drivers.show_commands import command_rejected
 from netcontrol.integrations.pathtrace.inventory import parse_route_table
 from netcontrol.integrations.pathtrace.route_tables import route_entry
@@ -526,7 +527,7 @@ def _tables(read: str, reads: dict[str, tuple[str, ...]], outputs: dict[str, tup
 
 _STP_ROOT = re.compile(
     r"^(?P<vlan>(?:VLAN|MST)\d+)\s+(?P<prio>\d+)\s+(?P<mac>[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4})"
-    r"(?:\s+\d+){4}(?:\s+(?P<port>\S+))?\s*$",
+    r"(?:\s+\d+){4}(?:\s+(?:This bridge is root|(?P<port>\S+)))?\s*$",
     re.IGNORECASE,
 )
 _STP_HEADING = re.compile(r"^(?P<vlan>(?:VLAN|MST)\d+)\s*$", re.IGNORECASE)
@@ -579,14 +580,21 @@ _TRUNK_HEADS = {
     "Vlans allowed on trunk": "allowed",
     "Vlans allowed and active": "active",
     "Vlans in spanning tree forwarding": "fwd",
+    # NX-OS
+    "Native": "native",
+    "Vlans Allowed on Trunk": "allowed",
+    "STP Forwarding": "fwd",
 }
 
 
 def _trunks(text: str) -> dict[str, str]:
-    """The trunks of ``show interfaces trunk``: its four tables joined per
-    port. The encapsulation column is left out. A long VLAN list continues
-    on the next line."""
+    """The trunks of ``show interfaces trunk`` (NX-OS: ``show interface
+    trunk``): its tables joined per port. The encapsulation and port-channel
+    columns are left out; of an NX-OS trunk, the status, native VLAN and
+    forwarding VLANs are kept. A long VLAN list continues on the next
+    line."""
     tables: dict[str, dict[str, str]] = {"modes": {}, "allowed": {}, "active": {}, "fwd": {}}
+    native: dict[str, str] = {}  # NX-OS: port -> its status and native VLAN
     table, port = "", ""
     for line in text.splitlines():
         words = line.split()
@@ -599,6 +607,9 @@ def _trunks(text: str) -> dict[str, str]:
             port = ""
         elif not table:
             continue
+        elif table == "native":
+            if len(words) >= 3 and words[1].isdigit():
+                native[words[0]] = f"{words[2]} native {words[1]}"
         elif line[0].isspace() and port and table != "modes":
             tables[table][port] += "," + "".join(words)
         elif table == "modes" and len(words) >= 5:
@@ -611,15 +622,16 @@ def _trunks(text: str) -> dict[str, str]:
         name: f"{mode} allowed {_vlan_ranges(tables['allowed'].get(name, ''))}"
         f" active {_vlan_ranges(tables['active'].get(name, ''))} fwd {_vlan_ranges(tables['fwd'].get(name, ''))}"
         for name, mode in tables["modes"].items()
-    }
+    } | {name: f"{mode} fwd {_vlan_ranges(tables['fwd'].get(name, ''))}" for name, mode in native.items()}
 
 
-_CHANNEL = re.compile(r"^\s*\d+\s+(?P<name>Po\d+)\((?P<flags>\w+)\)\s*(?P<rest>.*)$", re.IGNORECASE)
+_CHANNEL = re.compile(r"^\s*\d+\s+(?P<name>Po\d+)\((?P<flags>\w+)\)\s*(?:Eth\s+)?(?P<rest>.*)$", re.IGNORECASE)
 _MEMBER = re.compile(r"(\S+)\((\w+)\)")
 
 
 def _port_channels(text: str) -> dict[str, str]:
-    """The port-channels of ``show etherchannel summary``: bundle flags,
+    """The port-channels of ``show etherchannel summary`` (NX-OS: ``show
+    port-channel summary``): bundle flags,
     protocol and each member with its flags. The group number is left out;
     a long member list continues on the next line."""
     items: dict[str, tuple[str, str, list[str]]] = {}
@@ -707,7 +719,7 @@ def _short_name(name: str) -> str:
 
 def _layer2_neighbors(text: str) -> dict[str, str]:
     """The neighbors of ``show cdp neighbors`` and ``show lldp neighbors``:
-    the neighbor's device ID (without its domain) and port for each local
+    the neighbor's device ID (without its domain or serial number) and port for each local
     port. Holdtimes, capabilities and the neighbor's platform are left out;
     a device ID too long for its column is printed alone on the line before."""
     protocol = "cdp" if "Local Intrfce" in text else "lldp" if "Local Intf" in text else ""
@@ -732,23 +744,28 @@ def _layer2_neighbors(text: str) -> dict[str, str]:
         tail = [t for t in tokens[at + 1 :] if not _CAPABILITIES.match(t)]
         if name and tail:
             found.setdefault(f"{protocol} {_short_name(tokens[at - 1])}", []).append(
-                f"{name.split('.')[0].lower()} {_short_name(tail[-1])}"
+                f"{name.split('(')[0].split('.')[0].lower()} {_short_name(tail[-1])}"
             )
     return {key: ", ".join(sorted(values)) for key, values in found.items()}
 
 
-_HSRP_STATES = ("Active", "Standby", "Init", "Listen", "Speak", "Learn", "Disabled", "Master", "Backup")
+_HSRP_STATES = ("Active", "Standby", "Init", "Initial", "Listen", "Speak", "Learn", "Disabled", "Master", "Backup")
 _FHRP_WORDS = frozenset(state.lower() for state in _HSRP_STATES)
 
 
 def _fhrp(text: str) -> dict[str, str]:
-    """The groups of ``show standby brief`` (HSRP) and ``show vrrp brief``:
+    """The groups of ``show standby brief`` or NX-OS ``show hsrp brief``
+    (HSRP) and ``show vrrp brief`` or NX-OS ``show vrrp``:
     state and virtual IP. Priorities, the preempt flag, timers and the
     active and standby router addresses are left out."""
-    protocol = "hsrp" if "Virtual IP" in text else "vrrp" if "Group addr" in text or "Master addr" in text else ""
+    protocol = ""
+    if "Virtual IP" in text or "Standby addr" in text:
+        protocol = "hsrp"
+    elif any(head in text for head in ("Group addr", "Master addr", "VR IP addr")):
+        protocol = "vrrp"
     items: dict[str, str] = {}
     for line in text.splitlines():
-        tokens = line.split()
+        tokens = [token for token in line.split() if token not in ("(conf)", "(cfg)")]  # how NX-OS got the IP
         if not protocol or len(tokens) < 5 or not tokens[1].isdigit() or tokens[0] == "Interface":
             continue
         state = next((t for t in tokens[2:] if t.lower() in _FHRP_WORDS), "")
@@ -1080,6 +1097,30 @@ def _ng_err_disabled(text: str) -> dict[str, str]:
     return {m["port"]: m["reason"].lower() for m in rows if m}
 
 
+# ── Cisco NX-OS tables that are laid out unlike IOS ─────────────────────────
+
+
+_NXOS_PORT_ROW = re.compile(r"^(?P<port>(?:Eth|Po|port-channel|mgmt)\d[\d/.]*)\s+(?P<rest>\S.*?)\s*$", re.IGNORECASE)
+# Everything up to the status word, for a row where one space sets it off from the reason.
+_NXOS_THROUGH_STATUS = re.compile(r"^.*(?<!\S)(?:down|err-?disabled|\w+err)\s+(?=\S)", re.IGNORECASE)
+
+
+def _nxos_err_disabled(text: str) -> dict[str, str]:
+    """The ports of ``show interface status err-disabled`` and why: the last
+    column. Every port row counts, whatever its status word, which may name
+    the cause (``linkFlapErr``)."""
+    rows = (_NXOS_PORT_ROW.match(line) for line in text.splitlines())
+    return {m["port"]: _NXOS_THROUGH_STATUS.sub("", re.split(r"\s{2,}", m["rest"])[-1]).lower() for m in rows if m}
+
+
+_NXOS_READERS: dict[str, Callable[[str], dict[str, str]]] = {
+    "modules": nxos_modules,
+    "stack": nxos_stack,
+    "environment": nxos_environment,
+    "err_disabled": _nxos_err_disabled,
+}
+
+
 # Device type -> area -> the reader that replaces the common one.
 _PLATFORM_READERS: dict[str, dict[str, Callable[[str], dict[str, str]]]] = {
     "netgear_prosafe": {
@@ -1093,7 +1134,9 @@ _PLATFORM_READERS: dict[str, dict[str, Callable[[str], dict[str, str]]]] = {
         "vlans": _ng_vlans,
         "poe": _ng_poe,
         "err_disabled": _ng_err_disabled,
-    }
+    },
+    "cisco_nxos": _NXOS_READERS,
+    "cisco_nxos_ssh": _NXOS_READERS,
 }
 
 
@@ -1167,13 +1210,13 @@ def _trunk_worse(before: str, after: str | None) -> bool:
     if after is None:
         return True
     old, new = before.split(), after.split()
-    if old[0] == "trunking":  # Netgear: "trunking native 1 allowed 1-4093"
-        return old[2] != new[2] or bool(_vlan_set(old[-1]) - _vlan_set(new[-1]))
-    if len(old) < 10 or len(new) < 10:
+    if "native" not in old or "native" not in new:
         return False
+    was, now = old.index("native"), new.index("native")
+    trunking = ("trunking", "trnk-bndl")  # NX-OS: a port-channel's member
     return (
-        (old[1] == "trunking" and new[1] != "trunking")
-        or old[3] != new[3]
+        (old[was - 1] in trunking and new[now - 1] not in trunking)
+        or old[was + 1] != new[now + 1]
         or bool(_vlan_set(old[-1]) - _vlan_set(new[-1]))
     )
 
@@ -1192,30 +1235,44 @@ def _channel_worse(before: str, after: str | None) -> bool:
 
 def _module_healthy(value: str) -> bool:
     """The upgrade route's rule on a ``model status [role]`` value: ``ok``,
-    or ``Provisioned`` on an in-chassis standby supervisor."""
+    or     ``Provisioned`` on an in-chassis standby supervisor; on NX-OS also
+    ``active``, ``standby`` and ``ha-standby``, which the supervisors and
+    system controllers trade on a reload."""
     from netcontrol.routes.upgrades import _module_status_ok
 
     parts = value.split()
     role = parts.pop() if len(parts) > 2 and parts[-1].startswith("inchassis") else None
-    return _module_status_ok({"status": " ".join(parts[1:]), "role": role})
+    status = " ".join(parts[1:])
+    return status in ("active", "standby", "ha-standby") or _module_status_ok({"status": status, "role": role})
 
 
 def _module_worse(before: str, after: str | None) -> bool:
     """A module that was healthy (``ok``, or an in-chassis standby idling as
-    ``Provisioned``) and is gone or not; one still ``booting`` is settling."""
+    ``Provisioned``) and is gone or not; one still ``booting`` (NX-OS:
+    ``initializing`` or ``testing``) is settling."""
     if not _module_healthy(before):
         return False
-    return after is None or not (_module_healthy(after) or "booting" in after.split())
+    return after is None or not (
+        _module_healthy(after) or bool({"booting", "initializing", "testing"} & set(after.split()))
+    )
 
 
 def _stack_worse(before: str, after: str | None) -> bool:
     """A member that was ``Ready`` and is gone or not (``Progressing`` and
     ``Syncing`` are settling); the redundancy mode that fell from SSO or a
     peer that is no longer ``STANDBY HOT`` (``STANDBY COLD`` is still
-    syncing). A Netgear unit that was ``OK`` and is gone or not
-    (``Updating Code`` is settling)."""
+    syncing). On NX-OS: an HA standby supervisor, the vPC peer or a vPC
+    that was up and no longer is. A Netgear unit that was ``OK`` and is
+    gone or not (``Updating Code`` is settling)."""
     if before == "OK":
         return after not in ("OK", "Updating Code")
+    if before.startswith("mode "):
+        if after is None:
+            return True
+        settling = any(word in after.lower() for word in ("sync", "initializ"))
+        return before.endswith("standby HA standby") and after != before and not settling
+    if before.startswith(("peer ", "vpc ")):
+        return before in ("peer adjacency formed ok, peer is alive", "vpc up") and after != before
     if " " in before and before.split()[0].islower():  # "sso STANDBY HOT"
         mode, _, peer = before.partition(" ")
         if after is None:
@@ -1250,7 +1307,10 @@ def _fhrp_worse(before: str, after: str | None) -> bool:
         return False
     if after is None:
         return True
-    return after.split()[0] in ("Init", "Listen", "Speak", "Disabled") or after.split()[-1] != before.split()[-1]
+    return (
+        after.split()[0] in ("Init", "Initial", "Listen", "Speak", "Disabled")
+        or after.split()[-1] != before.split()[-1]
+    )
 
 
 def _vlan_lost(before: str, after: str | None) -> bool:
@@ -1345,6 +1405,17 @@ def compare_states(before: dict[str, dict] | None, after: dict[str, dict] | None
         if changes:
             row["result"] = "changed"
     return rows
+
+
+def without_peer(state: dict[str, dict] | None) -> dict[str, dict]:
+    """The part of a state that does not depend on the device's vPC peer:
+    modules, supervisor redundancy, power supplies and fans."""
+    own = {area: read for area, read in (state or {}).items() if area in ("modules", "stack", "environment")}
+    stack = own.get("stack")
+    if stack and stack["items"]:
+        items = {name: text for name, text in stack["items"].items() if not name.startswith("vpc ")}
+        own["stack"] = {**stack, "items": items, "count": len(items)}
+    return own
 
 
 def _named(row: dict[str, Any], most: int = 3) -> str:

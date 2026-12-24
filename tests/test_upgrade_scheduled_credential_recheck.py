@@ -30,6 +30,10 @@ from mcp_helpers import admin_client
 AD_HOC_IP = "203.0.113.84"
 IMAGE_MAP = {"C9200": "cat9k_iosxe.17.15.05.SPA.bin"}
 OWNER = "sched-owner"
+# How far ahead a phase is scheduled before the restart is resumed. A time
+# already past when the resume reads it is recorded as missed, so this has to
+# outlast the resume's database work on a loaded runner.
+RESUME_LEAD = timedelta(seconds=5)
 
 
 @pytest.fixture
@@ -231,7 +235,7 @@ async def test_activate_resumed_after_a_restart_is_refused_when_the_owner_was_di
     await db.init_db()
     env = await _seed()
     await _scheduled_operation(env.cid)
-    soon = (datetime.now(UTC) + timedelta(milliseconds=400)).isoformat()
+    soon = (datetime.now(UTC) + RESUME_LEAD).isoformat()
     await db.update_upgrade_campaign(env.cid, status="scheduled_activate", scheduled_at=soon)
 
     await upgrades.rehydrate_scheduled_upgrades()
@@ -256,7 +260,7 @@ async def test_activate_of_a_token_campaign_resumed_after_a_restart(runs, monkey
     cid = await db.create_upgrade_campaign("c-token-sched", "", IMAGE_MAP, env.options, "unknown")
     await db.add_upgrade_device(cid, None, AD_HOC_IP, "")
     await db.create_upgrade_operation(cid, "activate", "scheduled", requested_by=requested_by, device_count=1)
-    soon = (datetime.now(UTC) + timedelta(milliseconds=300)).isoformat()
+    soon = (datetime.now(UTC) + RESUME_LEAD).isoformat()
     await db.update_upgrade_campaign(cid, status="scheduled_activate", scheduled_at=soon)
 
     await upgrades.rehydrate_scheduled_upgrades()

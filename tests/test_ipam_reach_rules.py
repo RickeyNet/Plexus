@@ -1,7 +1,8 @@
 """IPAM reach rules (migration 0182, ``routes.db.ipam_reach``, the
 ``/api/ipam/reach-rules`` routes of ``netcontrol.routes.ipam_model``): the
 CRUD round trip and audit, canonical subnets, validation, one rule per
-subnet and site, the sites a rule may name, and access (the ``ipam``
+subnet and site, the sites and cloud networks a rule may name (and what a
+cloud network's rule does to an overlap), and access (the ``ipam``
 feature to read, admin to write, object scope). How a rule matches a range
 is ``tests/test_ipam_reach.py``."""
 
@@ -10,6 +11,7 @@ from __future__ import annotations
 import asyncio
 
 import netcontrol.app as app_module
+import netcontrol.routes.ipam as ipam_routes
 import netcontrol.routes.ipam_model as ipam_model_routes
 import pytest
 import routes.database as db
@@ -159,7 +161,7 @@ def test_refuses_a_bad_subnet_or_reach_naming_the_field(admin, topology, body, f
 @pytest.mark.parametrize(
     "extra",
     [
-        {"site_key": "k" * 201},
+        {"site_key": "k" * 513},
         {"site_label": "n" * 201, "site_key": SITE_7},
         {"note": "x" * 501},
         {"subnet": "1" * 201},
@@ -173,9 +175,9 @@ def test_refuses_over_long_strings_and_unknown_fields(admin, topology, extra):
 
 
 def test_takes_strings_at_their_limits(admin, topology):
-    body = {"subnet": "192.0.2.0/24", "site_key": "k" * 200, "site_label": "n" * 200, "reach": "local"}
+    body = {"subnet": "192.0.2.0/24", "site_key": "k" * 512, "site_label": "n" * 200, "reach": "local"}
     rule = _ok(admin.post(API, json={**body, "note": "x" * 500}), 201)
-    assert (len(rule["site_key"]), len(rule["site_label"]), len(rule["note"])) == (200, 200, 500)
+    assert (len(rule["site_key"]), len(rule["site_label"]), len(rule["note"])) == (512, 200, 500)
 
 
 def test_one_rule_per_subnet_and_site(admin, topology):
@@ -266,3 +268,95 @@ def test_a_scoped_user_reads_only_the_rules_for_every_site(admin, topology):
     scoped = user_client(admin, "scoped-ipam", features=["ipam"], read_groups=[])
     assert [r["id"] for r in _ok(scoped.get(API))["rules"]] == [every["id"]]
     assert _ok(scoped.get(f"{API}/sites")) == {"sites": []}
+
+
+# ── Cloud networks ───────────────────────────────────────────────────────────
+
+
+def _cloud(provider: str, resources: list[dict]) -> None:
+    async def _go():
+        account = await db.create_cloud_account(provider, f"{provider} example")
+        await db.replace_cloud_discovery_snapshot(account["id"], resources=resources)
+
+    asyncio.run(_go())
+
+
+def _resource(kind: str, uid: str, name: str, cidr: str, **metadata) -> dict:
+    return {"resource_type": kind, "resource_uid": uid, "name": name, "cidr": cidr, "metadata": metadata}
+
+
+def test_the_sites_hold_the_cloud_networks_and_a_long_key_is_accepted(admin, topology):
+    topology.append(_row("N_7", "Branch 7", "192.0.2.0/24"))
+    # An Azure VNet's key passes 200 characters.
+    vnet = f"azure:vnet:{'0' * 36}:{'g' * 90}:{'n' * 80}"
+    _cloud(
+        "azure",
+        [
+            _resource("vnet", vnet, "hub", "198.51.100.0/24"),
+            _resource("subnet", "azure:subnet:app", "app", "198.51.100.0/26", vnet_id=vnet[len("azure:vnet:") :]),
+            _resource("route", "azure:route:r", "a route", "203.0.113.0/24"),
+        ],
+    )
+    # A GCP network has no range of its own: its subnets name it.
+    _cloud(
+        "gcp",
+        [
+            _resource("subnet", f"gcp:subnet:{n}", n, f"203.0.113.{i}/26", network_id="core", network_name="core-net")
+            for n, i in (("app", 0), ("db", 64))
+        ],
+    )
+
+    sites = _ok(admin.get(f"{API}/sites"))["sites"]
+    assert [(s["site_key"], s["label"], s["provider"], s["org_name"]) for s in sites] == [
+        (SITE_7, "Branch 7", "meraki", "Example Org"),
+        ("cloud:gcp:gcp:vpc:core", "core-net", "gcp", "gcp example"),
+        (f"cloud:azure:{vnet}", "hub", "azure", "azure example"),
+    ]
+    key = sites[2]["site_key"]
+    assert len(key) > 200
+    rule = _ok(admin.post(API, json={"subnet": "198.51.100.0/24", "site_key": key, "reach": "local"}), 201)
+    assert (rule["site_key"], rule["site_label"]) == (key, "hub")
+
+    scoped = user_client(admin, "scoped-ipam", features=["ipam"], read_groups=[])
+    assert _ok(scoped.get(f"{API}/sites")) == {"sites": []}
+    assert _ok(scoped.get(API)) == {"rules": []}
+
+
+def test_a_rule_naming_a_cloud_network_settles_its_overlap(admin, topology, monkeypatch):
+    # A second LAN outside the VPC: the branch does not sit in that network.
+    rows = [
+        {**_row("N_7", "Branch 7", ""), "cidr": cidr, "name": name, "in_vpn": False}
+        for cidr, name in (("192.0.2.0/26", "Data"), ("198.51.100.0/26", "Voice"))
+    ]
+
+    async def fake() -> list[dict]:
+        return rows
+
+    monkeypatch.setattr(ipam_routes, "topology_subnets", fake)
+    topology.extend(rows)
+    _cloud(
+        "aws",
+        [
+            _resource("vpc", "aws:vpc:vpc-1", "shared", "192.0.2.0/24"),
+            _resource("subnet", "aws:subnet:subnet-1", "app", "192.0.2.0/26", vpc_id="vpc-1"),
+        ],
+    )
+    [vpc] = [s for s in _ok(admin.get(f"{API}/sites"))["sites"] if s["site_key"].startswith("cloud:")]
+
+    def kinds() -> list[str]:
+        body = _ok(admin.get("/api/ipam/overview"))
+        return [found["kind"] for found in (*body["range_groups"], *body["overlaps"])]
+
+    # Cloud Visibility reports no VPN participation: the VPC's reach is unknown.
+    assert kinds() == ["overlap"]
+    rule = _ok(admin.post(API, json={"subnet": "192.0.2.0/24", "site_key": vpc["site_key"], "reach": "routed"}), 201)
+    # The VPC is reached across the network, the branch keeps its range local.
+    assert kinds() == ["shadowed"]
+    rows[0]["in_vpn"] = True
+    assert kinds() == ["vpn_conflict"]
+    rows[0]["in_vpn"] = False
+    _ok(
+        admin.put(f"{API}/{rule['id']}", json={"subnet": "192.0.2.0/24", "site_key": vpc["site_key"], "reach": "local"})
+    )
+    # Local on both sides: no finding.
+    assert kinds() == []

@@ -23,8 +23,8 @@ host needs and the route table capture does not give:
   evaluates the policies. What cannot be turned into those (an FQDN,
   geography or dynamic address, a negated field, an Internet Service, a
   schedule other than ``always``, an ICMP type, an IPsec action) is kept in
-  the entry's ``unresolved`` list, so a flow it matches is unknown rather
-  than decided. A policy's users, user groups and FSSO groups are a
+  the entry's ``unresolved`` list, so whether the entry applies to a flow
+  stays open (for the IPsec action, what it does: ``opaque``). A policy's users, user groups and FSSO groups are a
   condition beside its source addresses (the entry's ``src_users``, also
   unresolved): a trace from a user decides them, a local user by its name
   and e-mail (``config user local``), a firewall user group whose members
@@ -744,6 +744,8 @@ class _Policy:
     pools: list[str] = field(default_factory=list)
     # Its users and groups (``_Users.of``), each also unresolved.
     src_users: list[dict] = field(default_factory=list)
+    # What becomes of the traffic it matches is not known (``AclEntry.opaque``).
+    opaque: bool = False
 
 
 def _read_policy(key: str, node: _Node, objects: _Objects, users: _Users, ngfw: bool) -> _Policy | None:
@@ -800,6 +802,7 @@ def _read_policy(key: str, node: _Node, objects: _Objects, users: _Users, ngfw: 
         nat=action != "deny" and node.on("nat"),
         pools=pools,
         src_users=src_users,
+        opaque=ngfw or action == "ipsec",
     )
 
 
@@ -820,6 +823,7 @@ def _entries(policy: _Policy, comment: str) -> list[AclEntry]:
             dst_zones=policy.dst_zones,
             enabled=policy.enabled,
             src_users=list(policy.src_users),
+            opaque=policy.opaque,
         )
         for service in _service_entries(policy.services)
     ]

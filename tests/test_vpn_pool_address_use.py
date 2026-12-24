@@ -484,8 +484,8 @@ def test_a_collection_that_did_not_read_the_users_keeps_the_stored_leases(feed_d
         assert result == {"leases_stored": None, "scopes_stored": None, "dhcp_server_id": None}
         assert _section(snapshot["nodes"], FMC_NODE_ID)["IPAM DHCP server"] == "Not stored: the collection names no FMC"
 
-        # A provider without a feed (an OPNsense firewall stores its own leases).
-        await lease_feed.after_collection("opnsense", {}, {}, {"id": 1, "name": "fw"})
+        # A provider without a feed.
+        await lease_feed.after_collection("netbox", {}, {}, {"id": 1, "name": "fw"})
         assert {s["provider"] for s in await db_module.list_dhcp_servers()} == {"appgate"}
 
     asyncio.run(_go())

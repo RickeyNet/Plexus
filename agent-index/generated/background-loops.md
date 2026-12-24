@@ -11,7 +11,7 @@ One row per long-running background coroutine under `netcontrol/` and `routes/`:
 - `_cloud_discovery_sync_loop`: Periodically refresh live cloud topology snapshots for enabled accounts. · started: `netcontrol/app.py:lifespan` · sleeps: `interval`
 - `_cloud_flow_sync_loop`: Periodically pull cloud flow logs for all enabled accounts. · started: `netcontrol/app.py:lifespan` · sleeps: `interval`
 - `_cloud_traffic_metric_sync_loop`: Periodically pull cloud traffic metrics for all enabled accounts. · started: `netcontrol/app.py:lifespan` · sleeps: `interval`
-- `_dhcp_sync_loop`: Periodically pull scope/lease snapshots for all enabled DHCP servers. · started: `netcontrol/app.py:lifespan` · sleeps: `interval`
+- `_dhcp_sync_loop`: Pull scope/lease snapshots of all enabled DHCP servers every ``interval_seconds`` of ``state.DHCP_S… · started: `netcontrol/app.py:lifespan` · sleeps: —
 - `_idle_accounts_loop`: Disable the external accounts not used for ``external_idle_days`` (``netcontrol.idle_accounts``), o… · started: `netcontrol/app.py:lifespan` · sleeps: `idle_accounts.INTERVAL_SECONDS`
 - `_ipam_sync_loop`: Sync all enabled external IPAM sources every ``interval_seconds`` of ``state.IPAM_SYNC_CONFIG``. · started: `netcontrol/app.py:lifespan` · sleeps: —
 - `_job_retention_cleanup_loop` · started: `netcontrol/app.py:lifespan` · sleeps: `JOB_RETENTION_CLEANUP_INTERVAL_SECONDS`

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -179,6 +180,7 @@ async def test_scheduled_execute_failure_is_recorded(monkeypatch: pytest.MonkeyP
     campaign_updates: list[dict] = []
     operation_updates: list[dict] = []
     emitted: list[tuple] = []
+    failed = asyncio.Event()
 
     async def fake_get_upgrade_campaign(_campaign_id):
         return {
@@ -207,6 +209,8 @@ async def test_scheduled_execute_failure_is_recorded(monkeypatch: pytest.MonkeyP
 
     async def fake_emit(*args, **_kwargs):
         emitted.append(args)
+        if args[2] == "error":
+            failed.set()
 
     async def fake_audit(*_args, **_kwargs):
         return None
@@ -231,7 +235,8 @@ async def test_scheduled_execute_failure_is_recorded(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(upgrades, "_running_campaigns", {})
     monkeypatch.setattr(upgrades, "_running_campaign_operations", {})
 
-    scheduled_at = datetime.now(UTC) + timedelta(milliseconds=5)
+    # Far enough ahead that a slow machine still asks before the time has come.
+    scheduled_at = datetime.now(UTC) + timedelta(seconds=1)
     result = await upgrades.execute_phase(
         5,
         upgrades.CampaignPhaseRequest(phase="activate", scheduled_at=scheduled_at),
@@ -239,7 +244,7 @@ async def test_scheduled_execute_failure_is_recorded(monkeypatch: pytest.MonkeyP
     )
     assert result["scheduled"] is True
 
-    await __import__("asyncio").sleep(0.05)
+    await asyncio.wait_for(failed.wait(), timeout=15)
 
     assert campaign_updates[0]["status"] == "scheduled_activate"
     assert campaign_updates[1]["status"] == "running_activate"
@@ -424,6 +429,10 @@ async def test_campaign_device_counts_treat_every_successful_ending_as_done() ->
             "cpld_status": "running",
             "phase": "verified",
         },
+        # The same for Upgrade EPLD, which can also wait for the vPC peer.
+        "epld-failed-sw": {"verify_status": "completed", "epld_status": "failed", "phase": "failed"},
+        "epld-held-sw": {"verify_status": "completed", "epld_status": "held", "phase": "epld_waiting"},
+        "epld-done-sw": {"verify_status": "completed", "epld_status": "completed", "phase": "epld_done"},
     }
     for i, (name, fields) in enumerate(endings.items(), start=1):
         dev_id = await db_module.add_upgrade_device(campaign, None, f"192.0.2.{i}", name)
@@ -431,4 +440,4 @@ async def test_campaign_device_counts_treat_every_successful_ending_as_done() ->
 
     counts = (await db_module.get_upgrade_device_counts())[campaign]
 
-    assert counts == {"device_count": 6, "devices_completed": 3, "devices_failed": 2}
+    assert counts == {"device_count": 9, "devices_completed": 4, "devices_failed": 3}

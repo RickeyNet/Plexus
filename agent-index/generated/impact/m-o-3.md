@@ -38,7 +38,7 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - (+6 files)
 - Routes (6): `GET /api/dashboard/top-interface-errors`, `GET /api/interfaces/{host_id}/errors`, `GET /api/interfaces/{host_id}/port/{if_index}/errors`, `GET /api/metrics/query`, `GET /api/monitoring/hosts/{host_id}/qos/history`, `POST /api/server-agent/v1/report`
 - Requested by (9): `api/dashboard.ts:useExtraMetricsQueries`, `api/dashboard.ts:useMetricsQuery`, `api/dashboard.ts:useTopInterfaceErrors`, `api/deviceDetail.ts:useInterfaceErrorDetail`, `api/deviceDetail.ts:useInterfaceErrorSummary`, `api/deviceDetail.ts:useMetricQuery` (+3)
-- Candidate tests: `tests/test_poll_write_volume.py`, `tests/test_sample_timestamptz.py`, `tests/test_interface_errors.py`, `tests/test_custom_time_window.py`, `tests/test_dashboard_top_interface_errors.py`, `tests/test_sql_scope_paging.py` (+28)
+- Candidate tests: `tests/test_poll_write_volume.py`, `tests/test_sample_timestamptz.py`, `tests/test_interface_errors.py`, `tests/test_custom_time_window.py`, `tests/test_dashboard_top_interface_errors.py`, `tests/test_sql_scope_paging.py` (+29)
 
 ## `modules`
 
@@ -55,7 +55,7 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/ipam_model.py` (21): `_aggregate_values`, `_next_prefix_target`, `_require_group` (+18)
 - Routes (24): `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/hosts/{host_id}`, `GET /api/dcim/racks/{rack_id}/power` (+18)
 - Requested by (8): `api/dcim.ts:useDcimList`, `api/dcim.ts:useDcimRecord`, `api/dcim.ts:useDeleteDcimRecord`, `api/dcim.ts:useHostDcim`, `api/dcim.ts:useRackPower`, `api/dcim.ts:useSaveDcimRecord` (+2)
-- Candidate tests: `tests/test_object_scope_features.py`, `tests/test_csrf_session_binding.py`, `tests/test_git_sources.py`, `tests/test_opnsense_carp.py`, `tests/test_os_cves.py`, `tests/test_requirements_lock.py` (+4)
+- Candidate tests: `tests/test_object_scope_features.py`, `tests/test_csrf_session_binding.py`, `tests/test_git_sources.py`, `tests/test_ipam_conflict_alerts.py`, `tests/test_ipam_reclaimable.py`, `tests/test_opnsense_carp.py` (+6)
 
 ## `monitoring_alert_notes`
 
@@ -68,7 +68,7 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/monitoring.py:add_alert_note_endpoint` uses `add_alert_note` · `POST /api/monitoring/alerts/{alert_id}/notes` ← `api/monitoring.ts:useAddAlertNote` (used by `pages/Monitoring/AlertLifecyclePanel.tsx`)
   - `netcontrol/routes/monitoring.py:get_alert_detail` uses `list_alert_notes` · `GET /api/monitoring/alerts/{alert_id}` ← `api/monitoring.ts:useMonitoringAlert` (used by `pages/Monitoring/AlertDetail.tsx`)
   - `netcontrol/routes/monitoring.py:list_alert_notes_endpoint` uses `list_alert_notes` · `GET /api/monitoring/alerts/{alert_id}/notes`
-- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py`, `tests/test_alert_subject_filter.py`, `tests/test_alert_tickets.py`, `tests/test_escalation_policies.py` (+5)
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py`, `tests/test_alert_subject_filter.py`, `tests/test_alert_tickets.py`, `tests/test_escalation_policies.py` (+7)
 
 ## `monitoring_alert_notifications`
 
@@ -77,7 +77,7 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - `routes/db/monitoring.py`: `list_alert_notifications`, `record_alert_notification`
 - Callers (1):
   - `netcontrol/routes/monitoring.py:get_alert_detail` uses `list_alert_notifications` · `GET /api/monitoring/alerts/{alert_id}` ← `api/monitoring.ts:useMonitoringAlert` (used by `pages/Monitoring/AlertDetail.tsx`)
-- Candidate tests: `tests/test_alert_one_list.py`, `tests/test_escalation_policies.py`, `tests/test_alert_escalation_notice.py`, `tests/test_alert_subject_filter.py`, `tests/test_global_search.py`, `tests/test_host_health.py` (+5)
+- Candidate tests: `tests/test_alert_one_list.py`, `tests/test_escalation_policies.py`, `tests/test_alert_escalation_notice.py`, `tests/test_alert_subject_filter.py`, `tests/test_global_search.py`, `tests/test_host_health.py` (+7)
 
 ## `monitoring_alert_reopens`
 
@@ -99,17 +99,17 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - `routes/db/alert_tickets.py`: `get_unresolved_alert_by_dedup_key`
   - `routes/db/host_dependencies.py`: `list_open_monitoring_alert_metrics`
   - (+4 files)
-- Callers (78 in 36 files):
+- Callers (79 in 37 files):
   - `netcontrol/routes/monitoring.py` (31): `_claimed_escalation_pass`, `_evaluate_alerts_for_poll`, `_evaluate_host_reachability` (+28)
   - `netcontrol/routes/host_monitor.py`: `apply_conditions`, `evaluate_host_monitor`, `update_host_monitor_settings`
   - `netcontrol/escalation_policies.py`: `_send_step`, `run_policy_pass`
   - `netcontrol/event_alerts.py`: `attach_alerts`, `attach_security_alerts`
   - `netcontrol/incidents.py`: `_down_subject`, `close_finished`
   - `netcontrol/mcp/tools/monitoring.py`: `get_sla_status`, `list_alerts`
-  - (+30 files)
+  - (+31 files)
 - Routes (24): `PUT /api/admin/host-monitor/settings`, `GET /api/availability/topology/entity`, `GET /api/dashboard/top-device-alerts`, `GET /api/deployments/{deployment_id}/correlation`, `GET /api/monitoring/alert-counts/by-rule`, `GET /api/monitoring/alerts` (+18)
 - Requested by (24): `api/dashboard.ts:hostAlertMarksQuery`, `api/dashboard.ts:useHostAlertMarks`, `api/dashboard.ts:useTopDeviceAlerts`, `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useDeploymentCorrelation`, `api/deviceDetail.ts:useMonitoringAlerts` (+18)
-- Candidate tests: `tests/test_hostless_alerts.py`, `tests/test_monitoring_api.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py`, `tests/test_monitoring_list_paging.py`, `tests/test_alert_subject_filter.py` (+78)
+- Candidate tests: `tests/test_hostless_alerts.py`, `tests/test_monitoring_api.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py`, `tests/test_monitoring_list_paging.py`, `tests/test_alert_subject_filter.py` (+82)
 
 ## `monitoring_incidents`
 
@@ -152,7 +152,7 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - (+6 files)
 - Routes (7): `GET /api/geo/overview`, `GET /api/geo/sites/{site_id}/flagged-hosts`, `GET /api/monitoring/polls/{host_id}/history`, `GET /api/monitoring/summary`, `GET /api/reports/export/availability`, `GET /api/sla/summary` (+1)
 - Requested by (7): `api/deviceDetail.ts:useMonitoringPollHistory`, `api/floorPlan.ts:useGeoOverview`, `api/floorPlan.ts:useGeoSiteFlagged`, `api/monitoring.ts:slaExportPath`, `api/monitoring.ts:useMonitoringPollHistory`, `api/monitoring.ts:useMonitoringSummary` (+1)
-- Candidate tests: `tests/test_sla_evaluation.py`, `tests/test_availability_sla_export.py`, `tests/test_geolocation.py`, `tests/test_health_history.py`, `tests/test_monitoring_mode.py`, `tests/test_poll_staleness.py` (+39)
+- Candidate tests: `tests/test_sla_evaluation.py`, `tests/test_availability_sla_export.py`, `tests/test_geolocation.py`, `tests/test_health_history.py`, `tests/test_monitoring_mode.py`, `tests/test_poll_staleness.py` (+40)
 
 ## `notification_outbox`
 

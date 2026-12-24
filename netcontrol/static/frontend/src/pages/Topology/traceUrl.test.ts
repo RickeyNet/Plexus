@@ -4,7 +4,7 @@ import type { MerakiSubnet } from '@/api/meraki';
 import type { TopologyNode } from '@/api/topology';
 
 import { pathTraceQuery, uncheckedTraceNote } from './pathTrace';
-import { addressPick, appPick, connectPicks, isAddress, parseTraffic, subnetOptionLabel } from './paths';
+import { addressPick, appPick, connectPicks, isAddress, ownedSubnetPick, parseTraffic, subnetKey, subnetOptionLabel } from './paths';
 import { openTrace, traceUrlOf, type TraceMap } from './traceUrl';
 
 const subnet = (cidr: string, node: string, over: Partial<MerakiSubnet> = {}): MerakiSubnet => ({
@@ -19,7 +19,7 @@ const subnets = [
 ];
 const map: TraceMap = {
   subnets,
-  owners: new Map(subnets.map((s) => [subnetOptionLabel(s), s.node_id])),
+  owners: new Map(subnets.map((s) => [subnetKey(s), s.node_id])),
   nodes: [{ id: 9, label: 'edge-9', ip: '203.0.113.200', in_inventory: true } as TopologyNode],
 };
 const open = (src: string, dst: string) => openTrace({ src, dst, traffic: '' }, map);
@@ -67,6 +67,30 @@ describe('a trace opened from its URL', () => {
     expect([both.picks, both.input, both.next]).toEqual([[], '203.0.113.9', '203.0.113.10']);
   });
 
+  it('sends the owner of each of two subnets that read alike in the picker', () => {
+    // Two sources with a site and a VLAN named alike: only the owner differs.
+    const first = subnet('192.0.2.128/25', 'e', { site_name: 'Branch' });
+    const second = subnet('192.0.2.128/25', 'f', { org_ref: 2, site_name: 'Branch' });
+    const other = subnets[1];
+    expect(subnetOptionLabel(first)).toBe(subnetOptionLabel(second));
+    const all = [...subnets, first, second];
+    const twins: TraceMap = { ...map, subnets: all, owners: new Map(all.map((s) => [subnetKey(s), s.node_id])) };
+
+    // The entry both spell out is asked about, not given to the first of them.
+    const opened = openTrace({ src: '198.51.100.7', dst: subnetOptionLabel(first), traffic: '' }, twins);
+    expect(opened.choices).toEqual([first, second]);
+    expect(openTrace({ src: '198.51.100.7', dst: '192.0.2.130', traffic: '' }, twins).choices).toEqual([first, second]);
+
+    const at = ownedSubnetPick(other, twins.owners, '')!;
+    for (const [twin, node] of [[first, 'e'], [second, 'f']] as const) {
+      const pick = ownedSubnetPick(twin, twins.owners, '192.0.2.130')!;
+      expect(pick.node).toBe(node);
+      expect(pathTraceQuery(at, pick, { protocol: '' })).toMatchObject({ source_node: 'b', destination_node: node, destination: '192.0.2.130' });
+      expect(pathTraceQuery(pick, at, { protocol: '' })).toMatchObject({ source_node: node, destination_node: 'b' });
+    }
+    expect(ownedSubnetPick(subnet('192.0.2.128/25', 'g'), twins.owners, '')).toBeNull();
+  });
+
   it('says when both ends are the same', () => {
     const same = open('192.0.2.5', '192.0.2.5');
     expect(same.picks).toHaveLength(1);
@@ -103,4 +127,16 @@ describe('the URL of the open trace', () => {
 it('tells IPv6 addresses from names', () => {
   expect(['2001:db8::1', '::1', '192.0.2.1', '2001:db8::/32'].every(isAddress)).toBe(true);
   expect(['example.com', 'host:80', 'cafe'].some(isAddress)).toBe(false);
+});
+
+it('opens a trace from a connected user named in the URL as that user', () => {
+  const user = subnet('10.88.0.14/32', 'u', {
+    kind: 'user', name: 'Cato Client Lee Park', user: { name: 'Lee Park', email: 'lee.park@example.com', device: '' },
+  });
+  const opened = openTrace(
+    { src: 'lee.park@example.com', dst: '198.51.100.7', traffic: '' },
+    { ...map, subnets: [...subnets, user], owners: new Map([...map.owners, [subnetKey(user), 'u']]) },
+  );
+  expect(opened.picks[0]).toMatchObject({ address: '10.88.0.14', node: 'u', label: 'Lee Park (10.88.0.14) · Site u' });
+  expect(traceUrlOf(opened.picks, { protocol: '' }, '')?.src).toBe('10.88.0.14');
 });

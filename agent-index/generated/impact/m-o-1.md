@@ -25,7 +25,7 @@ Tables from m to o (part 1 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/wireless.py`: `wireless_clients`
 - Routes (10): `GET /api/mac-tracking/by-host`, `POST /api/mac-tracking/cleanup`, `GET /api/mac-tracking/host/{host_id}`, `GET /api/mac-tracking/port/{host_id}/{port_name:path}`, `GET /api/mac-tracking/search`, `GET /api/mac-tracking/stats` (+4)
 - Requested by (7): `api/host-details.ts:useHostMacArp`, `api/networkTools.ts:useMacSearch`, `api/networkTools.ts:useMacTrackingByHost`, `api/networkTools.ts:useMacTrackingStats`, `api/search.ts:useGlobalSearch`, `api/wireless.ts:useWirelessClients` (+1)
-- Candidate tests: `tests/test_mac_tracking.py`, `tests/test_meraki_topology.py`, `tests/test_opnsense_clients.py`, `tests/test_global_search.py`, `tests/test_hot_handler_json_path.py`, `tests/test_object_scope_features.py` (+12)
+- Candidate tests: `tests/test_mac_tracking.py`, `tests/test_meraki_topology.py`, `tests/test_opnsense_clients.py`, `tests/test_global_search.py`, `tests/test_hot_handler_json_path.py`, `tests/test_object_scope_features.py` (+14)
 
 ## `mac_known_addresses`
 

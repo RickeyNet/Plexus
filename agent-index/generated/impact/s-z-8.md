@@ -4,27 +4,53 @@
 
 Tables from s to z (part 8 of 8). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `vm_interfaces`
+
+- Created in: 0100_add_virtualization
+- Queries (9):
+  - `routes/db/ipam.py`: `list_reclaimable_allocations`
+  - `routes/db/virtualization.py` (8): `create_vm_interface`, `delete_vm_interface`, `get_virtual_machine` (+5)
+- Callers (14 in 4 files):
+  - `netcontrol/graphql_api/context.py`: `(module)`, `GraphQLContext._load_vm_interfaces`
+  - `netcontrol/routes/custom_fields.py`: `_scope_rows`
+  - `netcontrol/routes/ipam.py`: `ipam_reclaimable_api`
+  - `netcontrol/routes/virtualization.py` (10): `_require_vm`, `_sync_interfaces`, `_vm_interface` (+7)
+- Routes (8): `GET /api/ipam/reclaimable`, `GET /api/virtualization/clusters/{cluster_id}`, `GET /api/virtualization/virtual-machines`, `GET /api/virtualization/virtual-machines/{vm_id}`, `GET /api/virtualization/virtual-machines/{vm_id}/interfaces`, `POST /api/virtualization/virtual-machines/{vm_id}/interfaces` (+2)
+- Requested by (6): `api/ipam.ts:useIpamReclaimable`, `api/virtualization.ts:useCluster`, `api/virtualization.ts:useDeleteVmInterface`, `api/virtualization.ts:useSaveVmInterface`, `api/virtualization.ts:useVirtualMachine`, `api/virtualization.ts:useVirtualMachines`
+- Candidate tests: `tests/test_virtualization.py`, `tests/test_graphql_models.py`, `tests/test_ipam_reclaimable.py`
+
+## `vrf_route_targets`
+
+- Created in: 0110_add_ipam_and_device_model_gaps
+- Queries (3):
+  - `routes/db/ipam_model.py`: `get_route_targets_by_vrf_ids`, `list_route_target_vrfs`, `set_vrf_route_targets`
+- Callers (3):
+  - `netcontrol/graphql_api/context.py:GraphQLContext.vrf_route_targets` uses `get_route_targets_by_vrf_ids`
+  - `netcontrol/routes/ipam_model.py:get_route_target` uses `list_route_target_vrfs` · `GET /api/ipam/route-targets/{rt_id}` ← `api/dcim.ts:useDcimRecord` (used by `pages/Ipam/IpamRecordsTabs.tsx`)
+  - `netcontrol/routes/ipam_model.py:set_vrf_route_targets` uses `set_vrf_route_targets` · `PUT /api/ipam/vrfs/{vrf_id}/route-targets` ← `api/networkObjects.ts:useSetVrfRouteTargets` (used by `pages/Ipam/VrfRouteTargetsModal.tsx`)
+- Candidate tests: `tests/test_graphql_models.py`
+
 ## `vrfs`
 
 - Created in: 0086_add_vrfs_vlans_interface_addresses
-- Queries (18):
+- Queries (19):
   - `routes/db/network_objects.py` (8): `_insert_vrfs`, `create_vrf`, `delete_vrf` (+5)
   - `routes/db/ipam_model.py`: `get_namespace_detail`, `list_route_target_vrfs`, `vrf_namespace_id`
   - `routes/db/virtualization.py`: `get_vm_interface`, `list_vm_interfaces`, `list_vm_interfaces_by_vm_ids`
+  - `routes/db/ipam.py`: `list_ipam_known_subnets`, `list_reclaimable_allocations`
   - `routes/db/routing.py`: `get_routing_instance`, `list_routing_instances`
   - `routes/db/intended_config.py`: `get_vrfs_for_hosts`
-  - `routes/db/ipam.py`: `list_ipam_known_subnets`
-- Callers (41 in 9 files):
+- Callers (43 in 11 files):
   - `netcontrol/routes/routing.py` (11): `_instance_for_write`, `_instance_values`, `_require_instance_write` (+8)
   - `netcontrol/routes/ipam_model.py` (8): `get_namespace`, `get_route_target`, `get_vrf_route_targets` (+5)
   - `netcontrol/bulk_import.py` (5): `AddressAdapter.load`, `HostAdapter.load`, `PrefixAdapter.load` (+2)
   - `netcontrol/routes/network_objects.py` (5): `create_vrf`, `delete_vrf`, `host_interface_addresses` (+2)
   - `netcontrol/graphql_api/context.py` (4): `(module)`, `GraphQLContext._load_addresses`, `GraphQLContext._load_vm_interfaces` (+1)
   - `netcontrol/routes/virtualization.py` (4): `_sync_interfaces`, `_vm_interface`, `get_virtual_machine` (+1)
-  - (+3 files)
-- Routes (18): `GET /api/hosts/{host_id}/interface-addresses`, `GET /api/ipam/namespaces/{namespace_id}`, `PUT /api/ipam/prefixes/{prefix_id}/namespace`, `GET /api/ipam/route-targets/{rt_id}`, `GET /api/ipam/vrfs`, `POST /api/ipam/vrfs` (+12)
-- Requested by (16): `api/dcim.ts:useDcimRecord`, `api/networkObjects.ts:useCreateVrf`, `api/networkObjects.ts:useDeleteVrf`, `api/networkObjects.ts:useHostInterfaceAddresses`, `api/networkObjects.ts:useSetVrfRouteTargets`, `api/networkObjects.ts:useUpdateVrf` (+10)
-- Candidate tests: `tests/test_network_objects_db.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_network_objects_api.py`, `tests/test_virtualization.py` (+14)
+  - (+5 files)
+- Routes (19): `GET /api/hosts/{host_id}/interface-addresses`, `GET /api/ipam/namespaces/{namespace_id}`, `PUT /api/ipam/prefixes/{prefix_id}/namespace`, `GET /api/ipam/reclaimable`, `GET /api/ipam/route-targets/{rt_id}`, `GET /api/ipam/vrfs` (+13)
+- Requested by (17): `api/dcim.ts:useDcimRecord`, `api/ipam.ts:useIpamReclaimable`, `api/networkObjects.ts:useCreateVrf`, `api/networkObjects.ts:useDeleteVrf`, `api/networkObjects.ts:useHostInterfaceAddresses`, `api/networkObjects.ts:useSetVrfRouteTargets` (+11)
+- Candidate tests: `tests/test_network_objects_db.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_ipam_reclaimable.py`, `tests/test_network_objects_api.py` (+15)
 
 ## `webhook_deliveries`
 

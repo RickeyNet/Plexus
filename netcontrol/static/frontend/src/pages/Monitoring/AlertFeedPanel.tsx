@@ -211,6 +211,7 @@ export function AlertFeedPanel({
                       {a.message && a.message !== a.title && (
                         <div className="text-muted" style={{ fontSize: '0.85em' }}>{a.message}</div>
                       )}
+                      {a.note && <div style={{ fontSize: '0.85em' }}>{a.note}</div>}
                     </td>
                     <td>
                       {/* The inventory device the entry was matched to opens its page; else the entity it is about its detail. */}

@@ -84,7 +84,8 @@ The dedupe key is `meraki:<source id>:<subject>:<condition>`:
   ("went down", "came up", "down", "up", "offline", "online", "recovered",
   "cleared" and similar) and known equivalents merged. Today one equivalence
   is known: the device-down family (`unreachable` from the poll,
-  `stopped_reporting` from the "APs went down" webhook, and the
+  `stopped_reporting` from the "APs went down" webhook, `started_reporting`
+  from the "APs came up" webhook, and the
   "<devices> went down" / "<devices> came up" webhook types) is `device_down`.
 
 So an AP that goes down is one alert whether the webhook or the poll reports
@@ -112,6 +113,14 @@ open alert (again only if the severity gets worse):
   device's name (listed under **Monitoring > Alerts** for users not limited
   to inventory groups; see
   [alert-notification-channels.md](alert-notification-channels.md));
+- the notification leads with what Meraki reports and the device it is about,
+  then labelled observations Meraki sent with the alert (the devices an
+  incident affects, readings with their units such as `Packet loss pct: 12.5%`, and
+  `Since:` the UTC time it started). An alert Meraki sent with no such detail
+  is just the headline. The text is fixed when the alert is raised, so detail
+  that arrives later never sends another notification, and the recovery notice
+  repeats it. Values Meraki sends inside a list (an MT sensor's
+  `triggerData`) are not in the notification; the alert detail shows them;
 - when the alert resolves, its monitoring alert is acknowledged as
   `auto-resolved` and the channels get a recovery notice;
 - an alert whose device or network is muted
@@ -155,6 +164,228 @@ Uplink and tunnel alerts have no such link: a WAN uplink failure can be
 notified once by a Meraki alert (when Meraki sends one) and once by the next
 collection. The two alert types are distinct (`meraki_alert` and
 `topology_availability`), so notification channel rules can tell them apart.
+
+The same holds for every Meraki alert that is not about the device being
+down. When Meraki reports a reduced link speed, CRC errors or high loss on
+a device and the next collection sees that device degraded, the channels
+get two notices: one for the Meraki alert, and one for the degraded
+availability alert, whose message names the Meraki alert.
+
+### What Meraki reports about an availability alert
+
+A `topology_availability` alert only says that a Meraki device, uplink or
+tunnel is degraded or down. When Meraki itself has an open alert about the
+same thing, the availability alert names it:
+
+- **The message.** The alert's message ends with what Meraki reports, for
+  example "Device lobby-ap at Branch (Meraki Example) is degraded (was up).
+  Meraki reports: High packet loss on the wireless uplink". It is the message
+  the notification channels send.
+- **The alert detail.** **Monitoring > Alerts**, then the alert, shows a
+  **What Meraki reports** section: each matching Meraki alert with its
+  description, severity, whether it is open or resolved, when it started and
+  resolved, the devices it affects and the path that reported it (poll,
+  webhook). An alert Plexus heard of only after the availability alert was
+  raised is marked **Reported after this alert**; a Meraki alert that
+  resolves later shows as resolved.
+
+- **The incident detail.** Each Meraki alert in that section, and the section
+  of a Meraki alert's own page, also shows its source (the Meraki organization
+  and whether a poll or a webhook delivered it), when it was first and last
+  seen and the times Meraki sent, every affected device with its model, the
+  readings Meraki sent and an **Open this alert in the Meraki Dashboard** link.
+  A link is shown only when it is an https address on a Meraki domain; any
+  other is dropped. A person limited to some devices sees only the affected
+  devices they can access: the rest are counted ("2 you cannot view") and not
+  named, and the free-form readings are withheld while any device is hidden.
+  An older alert whose stored detail is small or was cut shows what is left.
+
+A Meraki alert matches when it is of the same organization, about the same
+resource and open while the availability alert was (or resolved at most 15
+minutes before it was raised):
+
+| The availability alert is about | Meraki alerts that match, best first |
+|---|---|
+| A device (any product type: appliance, switch, wireless, camera, cellular gateway, sensor) | an alert about that device (its serial); an alert about several devices that lists it; a network-wide alert of its network of the same product type, or of none |
+| An uplink or tunnel | an alert about, or listing, a device at either end |
+| A site | a network-wide alert of that network; an alert about one of its devices |
+
+When more than one Meraki alert matches equally well, none is called the
+cause: the message says "Meraki reports 2 alerts that may explain it" and
+names up to three, and the detail lists them all (up to ten). When none
+matches, the message is unchanged.
+
+The match changes nothing else: the alert keeps its key, so it is
+deduplicated and resolved as before, a muted device or network raises
+nothing, and no extra notification is sent when a Meraki alert arrives
+later (the detail shows it). An alert that matches no inventory host goes
+only to the notification channels, so its message is all it carries. A
+user limited to some devices sees only the Meraki alerts raised on devices
+they can read.
+
+**Recovery.** When Meraki resolves its alert (a recovery webhook, or a
+poll that no longer reports it), the Meraki alert's own monitoring alert is
+resolved as `auto-resolved` with a recovery notice, and the availability
+alert's detail shows the Meraki alert as **Resolved**. The availability
+alert itself is closed as `auto-resolved`, with a recovery notice, when a
+later collection sees the device up again.
+
+#### Access point diagnostics
+
+A matched alert about an MR access point adds what the access point shows:
+
+- **Link or power alerts** (the Meraki text names a link, port, Ethernet,
+  speed, duplex, PoE or power) add the Ethernet reading from
+  `GET /organizations/{organizationId}/wireless/devices/ethernet/statuses`
+  (scope `wireless:telemetry:read`): each port's negotiated speed and duplex,
+  for example "Port 1: 100 Mbps full duplex", the time Plexus read it, and
+  the power Meraki reports: the PoE power mode (`full` or `low`) and whether
+  PoE and AC power are connected, for example "Power: FULL (PoE connected,
+  AC not connected)". A port at 100 Mbps or less is flagged as a reduced link, but
+  the reading is **context**: it says "Meraki does not say this speed caused
+  the problem" unless Meraki's own alert is about speed, duplex or
+  negotiation, when it says Meraki reports it as a cause.
+- **Other wireless alerts** add the access point's state, client count and
+  radios turned off from the last topology collection, with its time. No
+  extra Meraki call.
+
+The Ethernet read is one paged call (1000 rows a page, following the
+`Link` header) per source, shared by every alert and kept for 5 minutes; it
+uses the source's rate limit and honors `Retry-After`. If Meraki refuses it
+(a key without the scope), the access point is not listed, or the call
+fails, the alert detail still shows the Meraki alert and says the reading was
+not readable or missing; a failed call is not retried for a minute. After a
+failed refresh the last reading is shown marked out of date, for up to 24
+hours.
+
+#### Switch port diagnostics
+
+A matched alert about a port of an MS switch adds that port's readings from the
+last topology collection, with its time. No extra Meraki call. The port comes
+from the alert's own data (`portNum`, `portId` or `port`) or a "port 12" in
+its text; an alert that names no port shows no port readings, and the
+switch's other ports are never listed. Only the readings that bear on the
+alert are shown:
+
+- **CRC, FCS, error or discard alerts**: the port's errors.
+- **Port up/down or link alerts**: whether the port is enabled and its link
+  status.
+- **Speed, duplex or negotiation alerts**: the port's speed, duplex and
+  configured negotiation.
+- **PoE or power alerts**: whether PoE is enabled on the port.
+
+The live columns (link, speed, duplex, errors) exist only when the source
+collects port statuses (`GET /devices/{serial}/switch/ports/statuses`, one call
+per switch, off by default); without them only the port settings are shown and
+the detail says so.
+
+#### Sensor diagnostics
+
+A matched alert about an MT sensor adds what **the Meraki alert itself**
+carries about the sensor: its name and serial, the metric (temperature,
+humidity, water, door and so on), the reading that tripped it, its unit, the
+threshold and the time Meraki observed it. No extra Meraki call.
+
+- The **threshold** is shown only when the alert's condition states one for
+  that metric; Plexus never works one out, so otherwise it reads "threshold
+  not reported".
+- A reading always shows its observation time and is never called the current
+  value. It is marked as possibly out of date when the Meraki alert has since
+  resolved, when Meraki sent no observation time, or when the reading is more
+  than an hour older than the later of the time you view the alert and the
+  last time Plexus saw it (an open alert that no new event has refreshed
+  therefore ages while you watch).
+- An **offline** sensor shows no reading at all (its last value says nothing
+  about now); the detail gives the time the Meraki alert started.
+- A value, unit or time the alert does not carry reads as not reported, never
+  zero.
+
+#### Camera and other device diagnostics
+
+A matched alert about an MV camera, a Systems Manager device or a product
+type Plexus does not know yet adds what **the Meraki alert itself** carries:
+the device's model, LAN address, MAC address and firmware when the alert's
+device row has them, and the plain values of the alert's own data (a webhook's
+`alertData`, or an assurance alert's extra fields), for example a motion
+zone or a reason. No extra Meraki call. An unknown product type gets the same
+generic readings plus its product type as Meraki reports it; it is never
+treated as a camera or any other family. The family comes from the product
+type Meraki sends; when that is one Plexus does not know, it comes from the
+model, so an unknown type whose model starts like a known family's (a `Z`
+model reads as an appliance) gets that family's section instead.
+
+- Links (a snapshot link is a credential), secrets, lists and values nested
+  more than two levels deep are not shown, and at most eight readings are.
+- An alert whose data carries nothing says so ("carries nothing about what
+  happened") and points to Dashboard; a value the alert lacks is left out,
+  never shown as zero.
+
+**Dashboard details with no API equivalent.** Meraki documents no call that
+explains why a camera alert fired, so Plexus cannot show these Dashboard
+details: the camera's live view and snapshot, motion and people-count
+history, the recorded video around the event, the camera's uplink and
+connection quality, and its recent event log. The same holds for the details
+of a Systems Manager device and of any type Plexus does not know. Open the
+alert's Dashboard link for them. Switch, access point, appliance, cellular
+gateway and sensor alerts have their own sections above and the same limit:
+only what the documented calls and the alert carry is shown.
+
+#### WAN diagnostics
+
+A matched alert about the WAN of an MX, a Z teleworker gateway or an MG
+cellular gateway adds the readings of **the uplink or tunnel the alert names**
+from the last topology collection, with its time. No extra Meraki call. The
+uplink comes from the alert's own data (`uplink`, `interface` or `wan`) or
+"WAN 2" or "cellular" in its text; the VPN peer only from its data
+(`peerNetworkId`, `peerNetworkName`, `peerName`). An alert that names no
+uplink or peer shows no WAN readings, and an uplink or peer the collection
+does not hold is said to be missing: another uplink or peer is never shown in
+its place. Only the readings that bear on the alert are shown:
+
+- **Uplink down, up or connectivity alerts**: the uplink's status and address.
+- **Failover alerts**: the uplink's status and which uplink carries traffic now.
+- **Loss or latency alerts**: the uplink's newest five-minute loss and latency.
+- **Signal alerts (MG)**: the cellular uplink's RSRP, RSRQ, signal type and provider.
+- **VPN tunnel alerts**: the named peer's reachability and, for a Meraki
+  peer, its newest loss and latency. A non-Meraki peer has no statistics.
+
+A value Meraki did not report reads "not reported", never zero. Loss and
+latency exist only when the source collects them (off by default).
+
+#### Checked end to end
+
+The whole path was run in the app on invented data, with a stand-in for the
+Meraki API: an alert arriving by poll and by webhook, the degraded
+availability alert the next collection raises, its message and
+notification, the alert detail, and the recovery. What it showed:
+
+- **Access point at 100 Mbps full duplex.** A webhook (sent twice, as a
+  retry would be) and a poll both reporting "Ethernet speed degraded" are
+  one Meraki alert, seen by both paths, notified once. The degraded alert's
+  message ends "Meraki reports: ... Speed: 100 Mbps", and its detail shows
+  "Ethernet 0: 100 Mbps full duplex. Meraki reports this link speed as a
+  cause.", the read time and the power.
+- **Switch port CRC errors (polled).** The degraded alert names the Meraki
+  alert; the detail shows port 12, and says that live port status is not
+  collected for the source when port statuses are off.
+- **Every product family.** Access point, switch, appliance (WAN 2 loss and
+  latency), cellular gateway, camera and sensor alerts each matched the
+  degraded alert of their device and added their own section; a Systems
+  Manager device and a type Plexus does not know got the generic readings on
+  the Meraki alert's own page.
+- **Unavailable readings.** A key without `wireless:telemetry:read` showed
+  "not readable with this source's API key"; an access point missing from
+  Meraki's Ethernet list showed "did not list this access point"; a
+  cellular gateway with no collected uplink reading said so. The rest of the
+  detail still showed.
+- **Duplicates and recovery.** A wrong shared secret was refused (401). A
+  repeated webhook or poll sent nothing more. "APs came up" closed the
+  "APs went down" alert with a recovery notice, and a late retry of the
+  down event did not reopen it. A poll that no longer reported the incidents
+  resolved them with recovery notices.
+
+Not checked against a live organization: the field names and type IDs come
+from Meraki's API reference and webhook sample alerts.
 
 ## Scenario A: internal-only deployment (polling only)
 
@@ -602,7 +833,16 @@ NTP.
 - **One subject per alert.** An assurance alert that names several devices is
   recorded against the first one (lowest `order`); the count is kept in the
   record's detail.
+- **Evidence is kept across deliveries.** While an alert stays open, what the poll
+  and the webhook each know is merged into its detail: an update that leaves a
+  field empty never erases it, a repeated delivery changes nothing, and each
+  further affected device is added. A reopened alert starts again from its own
+  delivery and keeps nothing of the earlier one. When both paths report a
+  different value for one field, the latest delivery's value is shown.
 - **Info alerts are not notified.** They are listed only.
+- **Two notices for one problem.** Apart from the device-down family, a
+  Meraki alert and the degraded availability alert of the same device are
+  both notified (see [Overlap](#overlap-with-the-hourly-availability-alerts)).
 - **Fast removal needs an alert.** Only a removed device that had an open
   alert the poll reported is removed within a minute; any other removed
   device, network or tunnel is removed at the next collection.

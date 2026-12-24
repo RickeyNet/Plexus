@@ -32,7 +32,7 @@ import re
 from datetime import UTC, datetime
 from typing import Any
 
-from netcontrol.integrations.meraki import firmware as meraki_firmware
+from netcontrol.integrations.meraki import eox as meraki_eox, firmware as meraki_firmware
 from netcontrol.integrations.meraki.dhcp_subnets import snapshot_pools as dhcp_snapshot_pools
 from netcontrol.integrations.meraki.forwarding import appliance_block, canonical, peer_block, share, switch_block
 from netcontrol.integrations.meraki.wireless import access_points as wireless_access_points
@@ -416,6 +416,8 @@ class _Builder:
         self.external_by_key: dict[tuple[str, str], str] = {}
         self.appliance_by_net: dict[str, str] = {}
 
+        # Hardware end of sale / end of support per serial (``meraki.eox``).
+        self.eox_by_serial = meraki_eox.by_serial(self.org_data.get(meraki_eox.ORG_KEY))
         self.status_by_serial = {
             s.get("serial"): s for s in self.org_data.get("device_statuses") or [] if isinstance(s, dict)
         }
@@ -696,6 +698,9 @@ class _Builder:
                             ("IP assigned by", uplink.get("ipAssignedBy")),
                             ("Provider", uplink.get("provider")),
                             ("Signal type", uplink.get("signalType")),
+                            ("Connection type", uplink.get("connectionType")),
+                            ("RSRP (dBm)", (uplink.get("signalStat") or {}).get("rsrp")),
+                            ("RSRQ (dB)", (uplink.get("signalStat") or {}).get("rsrq")),
                             ("Loss / latency", latest_text(samples)),
                         ],
                     ),
@@ -819,6 +824,27 @@ class _Builder:
             ),
         )
 
+    def _hardware_eox(self, node: dict, sections: list[dict]) -> None:
+        """The end-of-sale and end-of-support status the Dashboard reports
+        for a device (see ``meraki.eox``): a node field for the software
+        tracker and a "Hardware end of life" section. Nothing when the
+        Dashboard gave no status."""
+        eox = self.eox_by_serial.get(str(node.get("serial") or ""))
+        if not eox:
+            return
+        node["hardware_eox"] = dict(eox)
+        _add(
+            sections,
+            kv_section(
+                "Hardware end of life",
+                [
+                    ("Status", meraki_eox.LABELS[eox["status"]]),
+                    ("End of sale", eox["end_of_sale"]),
+                    ("End of support", eox["end_of_support"]),
+                ],
+            ),
+        )
+
     def build_device_sections(self) -> None:
         devices = {d.get("serial"): d for d in self.raw.get("devices") or []}
         for node in self.nodes.values():
@@ -865,6 +891,7 @@ class _Builder:
                 ),
             )
             self._firmware_status(node, sections)
+            self._hardware_eox(node, sections)
             _add(
                 sections,
                 table_section(
