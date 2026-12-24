@@ -104,7 +104,7 @@ def test_a_link_value_under_a_plain_key_is_left_out_on_its_own():
     out = dd.diagnosis(_match(data), SERIAL, "camera")
     labels = {r["label"]: r["value"] for r in out["readings"]}
     assert labels["Zone"] == "Dock"
-    assert not any("example.com" in v for v in labels.values()) and "example.com" not in out["text"]
+    assert [v.count("example.com") for v in (*labels.values(), out["text"])] == [0] * (len(labels) + 1)
 
 
 def test_attach_adds_device_only_to_camera_matches_and_never_raises():

@@ -73,7 +73,7 @@ describe('VendorEvidence', () => {
     expect(html).toContain('Context only');
     expect(html).toContain('Power: POE (PoE connected, AC not connected)');
     // One sentence each: the read time ends its own, the power source ends with one full stop.
-    const text = html.replace(/<[^>]+>/g, '');
+    const text = html.split(/<[^>]+>/).join('');
     expect(text).toMatch(/Read \S.*?\. Power: POE \(PoE connected, AC not connected\)\.(?!\.)/);
   });
 
