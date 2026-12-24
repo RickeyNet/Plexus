@@ -35,6 +35,8 @@ def test_allow_lists_hold_only_read_commands(device_type):
     for command in allowed.allowed:
         assert command.split()[0] in ("show", "get"), command
         assert command == normalise_command(command) and len(command.split()) >= 2
+        if command == "show configuration session summary":
+            continue  # names the open sessions, prints none of their configuration
         # Whole configurations are Config Backups' job, with its own masking.
         assert not any(word in command for word in ("config", "tech", "diag", "debug")), command
     for key, commands in allowed.sets.items():
@@ -101,6 +103,13 @@ def test_arguments_spacing_and_case_are_accepted():
     assert allowed.allows("show ip route vrf BLUE 192.0.2.0")
     assert allowed.allows("  Show   Interfaces  GigabitEthernet1/0/1 ")
     assert normalise_command("  show   version ") == "show version"
+    # A ``*`` stands for one word, so ``show file`` prints no file.
+    nxos = get_driver("cisco_nxos").show_commands
+    assert nxos.allows("show file bootflash:nxos64-cs.10.6.2.F.bin md5sum")
+    assert not nxos.allows("show file bootflash:backup.cfg")
+    assert not nxos.allows("show file bootflash:backup.cfg bootflash:other.cfg md5sum")
+    assert not nxos.allows("show file")
+    assert not nxos.allows("show configuration session")
     # An allowed command is matched by whole words.
     assert not allowed.allows("show versions")
 

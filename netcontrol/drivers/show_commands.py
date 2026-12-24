@@ -99,7 +99,8 @@ _WORD = re.compile(r"[A-Za-z0-9*][A-Za-z0-9._:/,@+*-]*")
 @dataclass(frozen=True)
 class ShowCommands:
     """``allowed``: the commands a platform accepts (arguments may follow
-    each); ``sets``: set key -> the commands it runs, each one allowed;
+    each; a ``*`` in one stands for any one word); ``sets``: set key -> the
+    commands it runs, each one allowed;
     ``topics``: topic (``TOPICS``) -> the commands that show it, run for an
     alert (``netcontrol/alert_commands.py``). A topic command may name the
     alert's interface: ``{interface}`` (the command is left out when the
@@ -117,7 +118,10 @@ class ShowCommands:
         if words is None:
             return False
         lowered = [word.lower() for word in words]
-        return any(lowered[: len(entry)] == entry for entry in (item.lower().split() for item in self.allowed))
+        return any(
+            len(lowered) >= len(entry) and all(want in ("*", word) for want, word in zip(entry, lowered, strict=False))
+            for entry in (item.lower().split() for item in self.allowed)
+        )
 
 
 def command_words(command: str) -> list[str] | None:
@@ -329,6 +333,19 @@ CISCO_NXOS = ShowCommands(
         "show environment",
         "show ntp peer-status",
         "show logging",
+        "show system redundancy",
+        "show power inline",
+        # The upgrade tool's reads (``CiscoNXOSDriver``). ``show file`` alone
+        # would print any file, a saved configuration included, so only its
+        # checksum form is listed; the session summary names open sessions.
+        "show boot",
+        "show feature",
+        "show file * md5sum",
+        "show configuration session summary",
+        "show incompatibility-all nxos",
+        "show install all impact",
+        "show install all status",
+        "show install all failure-reason",
     ),
     {
         "system": ("show version", "show inventory", "show module", "show system resources"),
@@ -375,6 +392,17 @@ CISCO_NXOS = ShowCommands(
         "interfaces": ("show interface status",),
         "mac": ("show mac address-table",),
         "arp": ("show ip arp vrf all",),
+        "stp": ("show spanning-tree root", "show spanning-tree"),
+        "trunks": ("show interface trunk",),
+        "port_channels": ("show port-channel summary",),
+        "modules": ("show module",),
+        "stack": ("show system redundancy status", "show vpc brief"),
+        "environment": ("show environment",),
+        "cdp_lldp": ("show cdp neighbors", "show lldp neighbors"),
+        "fhrp": ("show hsrp brief", "show vrrp"),
+        "vlans": ("show vlan brief",),
+        "poe": ("show power inline",),
+        "err_disabled": ("show interface status err-disabled",),
     },
 )
 

@@ -34,12 +34,13 @@ Auto abort timer: active on install_activate, time before rollback - 01:10:00
 class _Switch:
     def __init__(self, summary: str = _SUMMARY) -> None:
         self.summary = summary
+        self.version = "Cisco IOS XE Software, Version 17.15.05"
         self.commands: list[str] = []
         self.closed = False
 
     def send_command(self, command: str, **_: object) -> str:
         self.commands.append(command)
-        return self.summary
+        return self.version if command == "show version" else self.summary
 
     def disconnect(self) -> None:
         self.closed = True
@@ -145,7 +146,7 @@ def test_read_timer_stores_the_deadline(env):
     left = datetime.fromisoformat(device["commit_deadline"]) - datetime.fromisoformat(device["held_at"])
     assert left.total_seconds() == 4200
     assert device["phase"] == "awaiting_commit"
-    assert env["switch"].commands == ["show install summary"] and env["switch"].closed
+    assert env["switch"].commands == ["show version", "show install summary"] and env["switch"].closed
 
 
 def test_read_timer_is_gated_like_commit(env):
@@ -162,6 +163,15 @@ def test_read_timer_that_cannot_be_read_keeps_what_was_stored(env):
     assert env["alice"].post(f"{env['base']}/install-state").status_code == 502
     assert _device(env["did"])["held_at"] == "2000-01-01T00:00:00+00:00"
     assert env["switch"].closed
+
+
+def test_read_timer_asks_a_typed_address_what_it_runs(env):
+    _hold(env["did"])
+    env["switch"].version = "Cisco Nexus Operating System (NX-OS) Software"
+    resp = env["alice"].post(f"{env['base']}/install-state")
+    assert resp.status_code == 409 and "does not report IOS XE" in resp.text
+    assert env["switch"].commands == ["show version"] and env["switch"].closed
+    assert _device(env["did"])["held_at"] == "2000-01-01T00:00:00+00:00"
 
 
 def test_read_timer_does_not_overwrite_a_commit_that_started(env, monkeypatch):
