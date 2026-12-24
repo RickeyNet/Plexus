@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -206,6 +206,23 @@ def route_commands(device_type: str | None, outputs: dict[str, tuple[str, str]])
     if table is None or (_summary_count(table, outputs) or 0) > MAX_ROUTES:
         return ()
     return (table.table, table.all_vrfs) if table.all_vrfs else (table.table,)
+
+
+def follow_up_commands(
+    device_type: str | None, outputs: dict[str, tuple[str, str]], areas: Iterable[str] = ALL_AREAS
+) -> tuple[str, ...]:
+    """Every command of a capture of ``areas`` that depends on what the first
+    ones answered: the route table (``route_commands``) and a Netgear
+    switch's per-VLAN spanning tree."""
+    wanted = set(areas)
+    commands = route_commands(device_type, outputs) if "routes" in wanted else ()
+    if device_type == "netgear_prosafe" and "stp" in wanted:
+        stp, vlans = (
+            "\n".join(outputs.get(c, ("", ""))[0] for c in get_driver(device_type).show_commands.state[read])
+            for read in ("stp", "vlans")
+        )
+        commands = (*commands, *_ng_vlan_stp_commands(stp.replace("\r", ""), vlans.replace("\r", "")))
+    return commands
 
 
 def _summary_count(table: RouteTableCommands, outputs: dict[str, tuple[str, str]]) -> int | None:
@@ -895,6 +912,295 @@ def _xr_environment(text: str) -> dict[str, str]:
     return items
 
 
+# ── Netgear managed switches ─────────────────────────────────────────────────
+#
+# Their tables as the M4250 / M4350 and M4300 CLI manuals print them. A layout
+# the manuals do not print (the LAG summary) is read by its ruler of dashes.
+
+_PORT = r"(?:lag \d+|\d+(?:/\d+){1,2})"
+_PORT_NAMES = re.compile(_PORT, re.IGNORECASE)
+
+
+def _ruled(text: str, columns: int) -> list[list[str]]:
+    """The rows under a ruler of ``columns`` groups of dashes, cut at its
+    columns, up to the first empty line."""
+    rows: list[list[str]] = []
+    starts: list[int] = []
+    for line in text.splitlines():
+        dashes = [m.start() for m in re.finditer(r"-+", line)]
+        if len(dashes) == columns and not line.replace("-", "").strip():
+            starts = dashes
+        elif not line.strip():
+            starts = []
+        elif starts:
+            ends = [*starts[1:], None]
+            rows.append([line[start:end].strip() for start, end in zip([0, *starts[1:]], ends)])
+    return rows
+
+
+_NG_STP_HEADING = re.compile(r"^(?:VLAN\s+(\d+)(?:\s+Priority\s+(\d+))?|#+\s*MST\s+(\d+)\b.*)$", re.IGNORECASE)
+_NG_STP_ROLE = r"(Root|Designated|Desg|Alternate|Altn|Backup|Back|Master|Mstr|Disabled)"
+_NG_STP_STATE = r"(Forwarding|Discarding|Blocking|Learning|Listening|Disabled)"
+# "show spanning-tree active": admin state, priority, cost, then state and role.
+_NG_STP_ACTIVE = re.compile(
+    rf"^(?P<name>{_PORT})\s+(?:Enabled|Disabled)\s+\d+\.\d+\s+\d+\s+(?P<state>{_NG_STP_STATE})\s+"
+    rf"(?P<role>{_NG_STP_ROLE})\b",
+    re.IGNORECASE,
+)
+# "show spanning-tree vlan": role and state, then cost and priority.
+_NG_STP_VLAN = re.compile(
+    rf"^(?P<name>{_PORT})\s+(?P<role>{_NG_STP_ROLE})\s+(?P<state>{_NG_STP_STATE})\s+\d+\s+\d+\.\d+",
+    re.IGNORECASE,
+)
+# The device's words as the IOS table abbreviates them, so one rule judges both.
+_NG_STP_WORDS = {
+    "designated": "Desg",
+    "alternate": "Altn",
+    "backup": "Back",
+    "master": "Mstr",
+    "disabled": "Dis",
+    "forwarding": "FWD",
+    "discarding": "BLK",
+    "blocking": "BLK",
+    "learning": "LRN",
+    "listening": "LIS",
+}
+_NG_STP_STATES = {**_NG_STP_WORDS, "disabled": "DIS"}
+_NG_PER_VLAN = re.compile(r"(?:enabled protocol|Mode:)\s*r?pvst", re.IGNORECASE)
+
+
+def _ng_stp(text: str) -> dict[str, str]:
+    """The root (priority, address, root port) of each VLAN or MST instance
+    and the role and state of each port, as ``_stp`` spells them. Costs,
+    timers and the switch's own bridge ID are left out."""
+    items: dict[str, str] = {}
+    name = header_priority = ""
+    root: dict[str, str] = {}
+    in_root = False
+
+    def close() -> None:
+        if name and root.get("mac"):
+            items[f"{name} root"] = (
+                f"{root.get('prio') or header_priority or '-'} {root['mac']} via {root.get('port', '-')}"
+            )
+
+    for raw in text.splitlines():
+        line = raw.strip()
+        heading = _NG_STP_HEADING.match(line)
+        if heading:
+            close()
+            name = f"VLAN{int(heading[1]):04d}" if heading[1] else f"MST{heading[3]}"
+            header_priority, root, in_root = heading[2] or "", {}, False
+            continue
+        started = re.match(r"^Root\s?ID\b\s*(.*)$", line, re.IGNORECASE)
+        if started:
+            in_root, line = True, started[1]
+        elif re.match(r"^(?:Bridge\s?ID|Interface|Name)\b", line, re.IGNORECASE):
+            in_root = False
+        if in_root:
+            if found := re.match(r"^Priority\s+(\d+)", line, re.IGNORECASE):
+                root["prio"] = found[1]
+            elif found := re.match(r"^Address\s+([0-9A-Fa-f:.]+)$", line, re.IGNORECASE):
+                root["mac"] = found[1].lower()
+            elif found := re.match(r"^Port\s+(.+)$", line, re.IGNORECASE):
+                port = _PORT_NAMES.search(found[1])
+                root["port"] = port[0] if port else "-"
+            continue
+        row = _NG_STP_ACTIVE.match(line) or _NG_STP_VLAN.match(line)
+        if row and name:
+            role = row["role"].lower()
+            state = row["state"].lower()
+            items[f"{name} {row['name']}"] = (
+                f"{_NG_STP_WORDS.get(role, role.capitalize())} {_NG_STP_STATES.get(state, state.upper())}"
+            )
+    close()
+    return items
+
+
+def _ng_vlan_stp_commands(stp: str, vlans: str) -> tuple[str, ...]:
+    """The per-VLAN spanning tree reads, when the switch says it runs one:
+    every VLAN of the VLAN read, as few commands as their length allows."""
+    if not _NG_PER_VLAN.search(stp):
+        return ()
+    ids = _vlan_ranges(",".join(_ng_vlans(vlans)))
+    if ids == "none":
+        return ()
+    lists = [""]
+    for part in ids.split(","):
+        if lists[-1] and len(lists[-1]) + len(part) > 160:
+            lists.append("")
+        lists[-1] += f",{part}" if lists[-1] else part
+    return tuple(f"{_NG_VLAN_STP} {vlan_list}" for vlan_list in lists)
+
+
+_NG_VLAN_STP = "show spanning-tree vlan"
+_NG_TRUNK = re.compile(rf"^(?P<name>{_PORT})\s+(?P<pvid>\d+)\s+(?P<allowed>All|None|\d[\d,-]*)(?:\s+(?:Yes|No))?$")
+
+
+def _ng_trunks(text: str) -> dict[str, str]:
+    """The ports of ``show interfaces switchport trunk``: native VLAN and
+    allowed list. A long list continues on the next line."""
+    ports: dict[str, list[str]] = {}
+    current = ""
+    for line in text.splitlines():
+        found = _NG_TRUNK.match(line.strip())
+        if found:
+            current = found["name"]
+            allowed = "1-4093" if found["allowed"] == "All" else found["allowed"]
+            ports[current] = [found["pvid"], allowed]
+        elif current and line[:1].isspace() and re.fullmatch(r"[\d,-]+", line.strip()):
+            ports[current][1] += "," + line.strip()
+        else:
+            current = ""
+    return {name: f"trunking native {pvid} allowed {_vlan_ranges(allowed)}" for name, (pvid, allowed) in ports.items()}
+
+
+def _ng_port_channels(text: str) -> dict[str, str]:
+    """The LAGs of ``show port-channel brief``, spelled as ``_port_channels``
+    spells them: up (``SU``) or down, the type, and each member bundled
+    (``P``) when it is among the active ports."""
+    lags: dict[str, tuple[str, str, list[str], set[str]]] = {}
+    current = ""
+    for cells in _ruled(text, 7):
+        name, _, link, _, kind, members, active = cells
+        if _PORT_NAMES.fullmatch(name):
+            current = name
+            lags[current] = ("SU" if link.lower() == "up" else "SD", kind or "-", [], set())
+        if current:
+            lags[current][2].extend(_PORT_NAMES.findall(members))
+            lags[current][3].update(_PORT_NAMES.findall(active))
+    return {
+        name: " ".join((flags, kind, *sorted(f"{port}({'P' if port in active else 'D'})" for port in members)))
+        for name, (flags, kind, members, active) in lags.items()
+    }
+
+
+_NG_SWITCH = re.compile(
+    r"^\s*(?P<unit>\d+)\s+.*?\b(?P<status>OK|Unsupported|Code Mismatch|Config Mismatch|SDM Mismatch|STM Mismatch"
+    r"|Not Present|Updating Code)\b"
+)
+
+
+def _ng_stack(text: str) -> dict[str, str]:
+    """The status of each unit of ``show switch``. Which unit manages the
+    stack moves on a reload and is left out."""
+    return {f"switch {m['unit']}": m["status"] for line in text.splitlines() if (m := _NG_SWITCH.match(line))}
+
+
+_NG_UNIT_ROW = re.compile(
+    r"^(?P<unit>\d+)\s+\d+\s+(?P<name>.+?)\s+(?:Fixed|Removable)\s+(?:(?:\d+%?|N/A|--)\s+){0,2}(?P<state>[A-Za-z].*)$"
+)
+
+
+def _ng_environment(text: str) -> dict[str, str]:
+    """The fans and power modules of ``show environment``, per unit.
+    Temperatures, speeds and duty levels are left out."""
+    items: dict[str, str] = {}
+    kind = ""
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.endswith(":"):
+            heading = line.lower()
+            kind = "fan" if heading.startswith("fans") else "power" if heading.startswith("power ") else ""
+        elif kind and (row := _NG_UNIT_ROW.match(line)):
+            items[f"unit {row['unit']} {kind} {row['name']}"] = row["state"].capitalize()
+    return items
+
+
+_NG_ISDP = re.compile(rf"^(?P<device>\S+)?\s*\b(?P<local>{_PORT})\s+\d+\s+.*\s(?P<port>\S+)$")
+
+
+def _ng_layer2_neighbors(text: str) -> dict[str, str]:
+    """The neighbors of ``show isdp neighbors`` (stored as CDP) and ``show
+    lldp remote-device all``: name (without its domain) and port for each
+    local port. An LLDP neighbor that sends no name keeps its chassis ID."""
+    found: dict[str, list[str]] = {}
+
+    def add(protocol: str, local: str, name: str, port: str) -> None:
+        found.setdefault(f"{protocol} {local}", []).append(f"{name.split('.')[0].lower()} {_short_name(port)}")
+
+    if "Holdtime" in text:
+        alone = ""
+        for raw in text.splitlines():
+            line = raw.strip()
+            row = _NG_ISDP.match(line)
+            if row and (row["device"] or alone):
+                add("cdp", row["local"], row["device"] or alone, row["port"])
+            alone = line if len(line.split()) == 1 and line.strip("-") else ""
+    elif "RemID" in text:
+        for local, remote, chassis, port, name in _ruled(text, 5):
+            if _PORT_NAMES.fullmatch(local) and remote and (name or chassis):
+                add("lldp", local, name or chassis, port or "-")
+    return {key: ", ".join(sorted(values)) for key, values in found.items()}
+
+
+_NG_VRRP = re.compile(
+    r"^(?P<iface>(?:vlan\s*)?\d+(?:/\d+)*)\s+(?P<vrid>\d+)\s+(?P<ip>[\d.]+)\s+(?P<mode>Enabled?|Disabled?)\s+"
+    r"(?P<state>[A-Za-z]+)$",
+    re.IGNORECASE,
+)
+_NG_VRRP3 = re.compile(
+    r"^(?P<iface>(?:vlan\s*)?\d+(?:/\d+)*)\s+(?P<vrid>\d+)\s+(?P<family>IPv[46])\s+\d+\s+\S+\s+[YN]\s+[YN]\s+"
+    r"(?P<state>[A-Za-z]+)\s+(?P<ip>[0-9A-Fa-f:.]+)$",
+    re.IGNORECASE,
+)
+# The M4350 manual's words for the states the M4300 one calls master and backup,
+# and the long forms of Init the M4300 one prints.
+_NG_VRRP_STATES = {"primary": "Master", "secondary": "Backup", "initialize": "Init", "initialized": "Init"}
+
+
+def _ng_fhrp(text: str) -> dict[str, str]:
+    """The groups of ``show ip vrrp interface brief`` (``vrrp``) and ``show
+    vrrp brief`` (``vrrp3``): state, ``Disabled`` for a group turned off, and
+    virtual address."""
+    items: dict[str, str] = {}
+    for raw in text.splitlines():
+        line = raw.strip()
+        if row := _NG_VRRP.match(line):
+            key = f"vrrp {row['iface']} {row['vrid']}"
+            state = "Disabled" if row["mode"].lower().startswith("disable") else row["state"]
+        elif row := _NG_VRRP3.match(line):
+            key = f"vrrp3 {row['iface']} {row['vrid']} {row['family'].lower()}"
+            state = row["state"]
+        else:
+            continue
+        items[key] = f"{_NG_VRRP_STATES.get(state.lower(), state.capitalize())} {row['ip'].lower()}"
+    return items
+
+
+_NG_VLAN = re.compile(r"^(?P<id>\d+)\s+(?:(?P<name>\S.*?)\s+)?(?:Default|Static|Dynamic\b.*)$")
+
+
+def _ng_vlans(text: str) -> dict[str, str]:
+    """The VLANs of ``show vlan brief``: name. A VLAN listed exists, so each
+    is ``active``; the column after the name is how it was made."""
+    rows = (_NG_VLAN.match(line.strip()) for line in text.splitlines())
+    return {m["id"]: f"{m['name'] or '-'} active" for m in rows if m}
+
+
+_NG_POE = re.compile(
+    rf"^(?P<port>{_PORT})\s+(?:Yes|No)\s+\d+\s+(?P<class>\d+|Unknown)\s+(?:\d+\s+){{3}}"
+    r"(?P<status>Delivering Power|Searching|Disabled|Other Fault|Fault|Test)\b"
+)
+
+
+def _ng_poe(text: str) -> dict[str, str]:
+    """The ports of ``show poe port info all``: status and class. Watts,
+    current, voltage and the error column are left out."""
+    rows = (_NG_POE.match(line.strip()) for line in text.splitlines())
+    return {m["port"]: f"{m['status']} {m['class']}" for m in rows if m}
+
+
+_NG_ERR_DISABLED = re.compile(rf"^(?P<port>{_PORT})\s+(?P<reason>[A-Za-z]\S*(?: [A-Za-z]\S*)*?)(?:\s+\d+)?$")
+
+
+def _ng_err_disabled(text: str) -> dict[str, str]:
+    """The ports of ``show interfaces status err-disabled`` and why, without
+    the seconds left until recovery."""
+    rows = (_NG_ERR_DISABLED.match(line.strip()) for line in text.splitlines())
+    return {m["port"]: m["reason"].lower() for m in rows if m}
+
+
 # ── Cisco NX-OS tables that are laid out unlike IOS ─────────────────────────
 
 
@@ -911,33 +1217,36 @@ def _nxos_err_disabled(text: str) -> dict[str, str]:
     return {m["port"]: _NXOS_THROUGH_STATUS.sub("", re.split(r"\s{2,}", m["rest"])[-1]).lower() for m in rows if m}
 
 
-# Start of a device type -> the areas it reads with its own reader.
-_OWN_READERS = {
+_NXOS_READERS: dict[str, Callable[[str], dict[str, str]]] = {
+    "modules": nxos_modules,
+    "stack": nxos_stack,
+    "environment": nxos_environment,
+    "err_disabled": _nxos_err_disabled,
+}
+
+
+# Device type -> area -> the reader that replaces the common one.
+_PLATFORM_READERS: dict[str, dict[str, Callable[[str], dict[str, str]]]] = {
+    "netgear_prosafe": {
+        "stp": _ng_stp,
+        "trunks": _ng_trunks,
+        "port_channels": _ng_port_channels,
+        "stack": _ng_stack,
+        "environment": _ng_environment,
+        "cdp_lldp": _ng_layer2_neighbors,
+        "fhrp": _ng_fhrp,
+        "vlans": _ng_vlans,
+        "poe": _ng_poe,
+        "err_disabled": _ng_err_disabled,
+    },
     "cisco_xr": {
         "port_channels": _xr_bundles,
         "modules": _xr_modules,
         "stack": _xr_redundancy,
         "environment": _xr_environment,
     },
-    "cisco_nxos": {
-        "modules": nxos_modules,
-        "stack": nxos_stack,
-        "environment": nxos_environment,
-        "err_disabled": _nxos_err_disabled,
-    },
-}
-_TABLE_READERS = {
-    "stp": _stp,
-    "trunks": _trunks,
-    "port_channels": _port_channels,
-    "modules": _modules,
-    "stack": _stack,
-    "environment": _environment,
-    "cdp_lldp": _layer2_neighbors,
-    "fhrp": _fhrp,
-    "vlans": _vlans,
-    "poe": _poe,
-    "err_disabled": _err_disabled,
+    "cisco_nxos": _NXOS_READERS,
+    "cisco_nxos_ssh": _NXOS_READERS,
 }
 
 
@@ -948,15 +1257,31 @@ def parse_state(
     ``areas`` asked for only (the others are left out, not ``absent``)."""
     reads = get_driver(device_type).show_commands.state
     plain = {command: (text.replace("\r", "").replace("\x00", ""), error) for command, (text, error) in outputs.items()}
-    own = (table for start, table in _OWN_READERS.items() if str(device_type or "").startswith(start))
-    readers = {**_TABLE_READERS, **next(own, {})}
+    own = _PLATFORM_READERS.get(str(device_type or ""), {})
+    if "stp" in own:  # the per-VLAN reads follow_up_commands added
+        more = tuple(sorted(c for c in plain if c.startswith(f"{_NG_VLAN_STP} ")))
+        reads = {**reads, "stp": (*reads["stp"], *more)}
+
+    def tables(area: str, common: Callable[[str], dict[str, str]]) -> dict[str, Any]:
+        return _tables(area, reads, plain, own.get(area, common))
+
     state = {
         "routes": _routes(str(device_type or ""), plain),
         "neighbors": _neighbors(reads, plain),
         "interfaces": _interfaces(reads, plain),
         "mac": _entries("mac", reads, plain),
         "arp": _entries("arp", reads, plain),
-        **{area: _tables(area, reads, plain, parse) for area, parse in readers.items()},
+        "stp": tables("stp", _stp),
+        "trunks": tables("trunks", _trunks),
+        "port_channels": tables("port_channels", _port_channels),
+        "modules": tables("modules", _modules),
+        "stack": tables("stack", _stack),
+        "environment": tables("environment", _environment),
+        "cdp_lldp": tables("cdp_lldp", _layer2_neighbors),
+        "fhrp": tables("fhrp", _fhrp),
+        "vlans": tables("vlans", _vlans),
+        "poe": tables("poe", _poe),
+        "err_disabled": tables("err_disabled", _err_disabled),
     }
     wanted = set(areas)
     return {area: read for area, read in state.items() if area in wanted}
@@ -1056,7 +1381,10 @@ def _stack_worse(before: str, after: str | None) -> bool:
     ``Syncing`` are settling); the redundancy mode that fell from SSO or a
     peer that is no longer ``STANDBY HOT`` (``STANDBY COLD`` is still
     syncing). On NX-OS: an HA standby supervisor, the vPC peer or a vPC
-    that was up and no longer is."""
+    that was up and no longer is. A Netgear unit that was ``OK`` and is
+    gone or not (``Updating Code`` is settling)."""
+    if before == "OK":
+        return after not in ("OK", "Updating Code")
     if before.startswith("mode "):
         if after is None:
             return True
@@ -1080,6 +1408,8 @@ _GOOD_POWER = ("good", "ok", "active")
 
 def _environment_worse(before: str, after: str | None) -> bool:
     """A power supply or fan that was good and is gone or not."""
+    if before == "Operational":  # Netgear; "Not operational" ends in the same word
+        return after != before
     return before.split()[-1] in _GOOD_POWER and (after is None or after.split()[-1] not in _GOOD_POWER)
 
 
@@ -1107,7 +1437,10 @@ def _vlan_lost(before: str, after: str | None) -> bool:
 
 
 def _poe_worse(before: str, after: str | None) -> bool:
-    """A port that was ``on`` is not (``searching`` is settling)."""
+    """A port that was ``on`` (Netgear: ``Delivering Power``) is not
+    (``searching`` is settling)."""
+    if before.startswith("Delivering Power "):
+        return after is None or not after.startswith(("Delivering Power ", "Searching "))
     return before.startswith("on ") and (after is None or after.split()[0] not in ("on", "searching"))
 
 
