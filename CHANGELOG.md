@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- State captures: HPE Aruba AOS-CX switches now include spanning tree, trunks, LAGs, modules, VSF and VSX, power supplies and fans, CDP and LLDP neighbors, VRRP, VLANs and PoE, not only routes, routing neighbors, interfaces, MAC and ARP entries.
 - Fixed: State captures on Cisco IOS-XR routers: a fan with no speed reading (`-`) now counts as stopped, fixed power supplies that print no volts or amps are now listed, a standby route processor written `(Ready, ...)` is now read, and a long HSRP or VRRP row that wraps onto more lines keeps its virtual address.
 - State captures: Cisco IOS-XR routers now also report bundles, nodes, route processor redundancy, power supplies and fans, CDP and LLDP neighbors, and HSRP and VRRP, so a before and after comparison shows what did not come back.
 - State captures: on Netgear managed switches (M4250, M4300, M4350) Plexus now also records spanning tree, trunks, LAGs, stack units, power and fans, CDP and LLDP neighbors, VRRP, VLANs, PoE and err-disabled ports, and shows what changed between two captures. Modules and BGP peers are not compared. Not yet checked against a switch.

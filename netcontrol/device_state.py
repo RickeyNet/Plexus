@@ -33,6 +33,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from netcontrol.drivers import DriverCapabilityError, RouteTableCommands, get_driver
+from netcontrol.drivers.base import vlan_csv
 from netcontrol.drivers.cisco_xe import parse_stack_members
 from netcontrol.drivers.nxos_tables import nxos_environment, nxos_modules, nxos_stack
 from netcontrol.drivers.show_commands import command_rejected
@@ -764,21 +765,26 @@ def _fhrp(text: str) -> dict[str, str]:
     Priorities, the preempt flag, timers and the active and standby router
     addresses are left out. IOS-XR lists IPv6 groups, which reuse the
     numbers, under their own heading, and wraps a long row: the addresses
-    that did not fit follow, one per line."""
+    that did not fit follow, one per line. AOS-CX names the family in the
+    row, and a VRRP group address printed alone under it is the virtual IP."""
     protocol = ""
     if "Virtual IP" in text or "Standby addr" in text:
         protocol = "hsrp"
-    elif any(head in text for head in ("Group addr", "Master addr", "VR IP addr")):
+    elif re.search(r"(group|master|VR IP)[ -]addr", text, re.IGNORECASE):
         protocol = "vrrp"
     items: dict[str, str] = {}
     family = ""
     rows: list[list[str]] = []
+    below_row = False  # the line right under a row
     for line in text.splitlines():
         tokens = [token for token in line.split() if token not in ("(conf)", "(cfg)")]  # how NX-OS got the IP
-        if rows and len(tokens) == 1 and _FHRP_WRAPPED.match(line):
+        alone = len(tokens) == 1 and bool(rows)
+        if alone and (_FHRP_WRAPPED.match(line) or (below_row and protocol == "vrrp" and _address(tokens[0]))):
             rows[-1] += tokens
+            below_row = False
         else:
             rows.append(tokens)
+            below_row = True
     for tokens in rows:
         if tokens and tokens[0] in ("IPv4", "IPv6"):
             family = " ipv6" if tokens[0] == "IPv6" else ""
@@ -786,7 +792,8 @@ def _fhrp(text: str) -> dict[str, str]:
             continue
         state = next((t for t in tokens[2:] if t.lower() in _FHRP_WORDS), "")
         if state:
-            items[f"{protocol} {tokens[0]} {tokens[1]}{family}"] = f"{state.capitalize()} {tokens[-1].lower()}"
+            own = family or (" ipv6" if "ipv6" in (t.lower() for t in tokens) else "")  # AOS-CX: one VRID per family
+            items[f"{protocol} {tokens[0]} {tokens[1]}{own}"] = f"{state.capitalize()} {tokens[-1].lower()}"
     return items
 
 
@@ -1225,8 +1232,293 @@ _NXOS_READERS: dict[str, Callable[[str], dict[str, str]]] = {
 }
 
 
+# ── HPE Aruba AOS-CX ─────────────────────────────────────────────────────────
+# Its layouts differ from the ones above. A line a reader does not know is
+# left out. ``show vrrp brief`` is read by ``_fhrp``.
+
+_CX_STP_HEADING = re.compile(r"^(MST\d+|VLAN\d+)\s*$", re.IGNORECASE)
+_CX_STP_PORT = re.compile(
+    r"^(?P<name>\S+)\s+(?P<role>Root|Designated|Alternate|Backup|Master|Disabled)\s+"
+    r"(?P<state>Forwarding|Blocking|Learning|Listening|Disabled|Down)\b",
+    re.IGNORECASE,
+)
+_CX_STP_ROLES = {"designated": "Desg", "alternate": "Altn", "backup": "Back", "master": "Mstr", "disabled": "Disa"}
+_CX_STP_STATES = {"forwarding": "FWD", "blocking": "BLK", "learning": "LRN", "listening": "LIS"}
+
+
+def _cx_stp(text: str) -> dict[str, str]:
+    """The root of each instance or VLAN of ``show spanning-tree`` and the
+    role and state of each port. The bridge's own ID, costs and BPDU counts
+    are left out."""
+    items: dict[str, str] = {}
+    roots: dict[str, dict[str, str]] = {}
+    instance, in_root = "", False
+    for line in text.splitlines():
+        heading = _CX_STP_HEADING.match(line.strip())
+        if heading:
+            instance, in_root = heading[1].upper(), False
+            continue
+        if not instance:
+            continue
+        label = line.strip().lower()
+        if label.startswith(("root id", "regional root")):
+            in_root = True
+            roots[instance] = {"priority": "-", "mac": "-", "port": "-"}
+        elif label.startswith("bridge id"):
+            in_root = False
+        if in_root:
+            priority = re.search(r"Priority\s*:\s*(\d+)", line, re.IGNORECASE)
+            mac = _MAC.search(line)
+            if priority:
+                roots[instance]["priority"] = priority[1]
+            if mac:
+                roots[instance]["mac"] = mac[0].lower()
+        port = _CX_STP_PORT.match(line)
+        if port:
+            in_root = False
+            role = port["role"].lower()
+            state = _CX_STP_STATES.get(port["state"].lower(), "DIS")
+            items[f"{instance} {port['name']}"] = f"{_CX_STP_ROLES.get(role, 'Root')} {state}"
+            if role == "root" and instance in roots:
+                roots[instance]["port"] = port["name"]
+    for name, root in roots.items():
+        items[f"{name} root"] = f"{root['priority']} {root['mac']} via {root['port']}"
+    return items
+
+
+_CX_INTERFACE = re.compile(r"^\s*(?:Interface|Aggregate)\s+(?P<name>\S+)\s+is\s+\S+")
+_CX_VLAN_FIELD = re.compile(r"^\s*(?P<key>VLAN Mode|Native VLAN|Allowed VLAN List)\s*:\s*(?P<value>.*?)\s*$")
+
+
+def _cx_trunks(text: str) -> dict[str, str]:
+    """The trunk ports of ``show interface``: mode, native VLAN and allowed
+    VLANs. The switch does not say which VLANs are forwarding."""
+    ports: dict[str, dict[str, str]] = {}
+    name = last = ""
+    for line in text.splitlines():
+        block = _CX_INTERFACE.match(line)
+        if block:
+            name, last = block["name"], ""
+            continue
+        field = _CX_VLAN_FIELD.match(line)
+        if field and name:
+            last = field["key"]
+            ports.setdefault(name, {})[last] = field["value"]
+        elif last == "Allowed VLAN List" and re.fullmatch(r"\s*[\d,\- ]+", line):  # a wrapped list
+            ports[name][last] += "," + line.strip()
+        else:
+            last = ""
+    items: dict[str, str] = {}
+    for port, fields in ports.items():
+        mode = fields.get("VLAN Mode", "").lower()
+        if mode.startswith("native") or "trunk" in mode:
+            allowed = _vlan_ranges(vlan_csv(fields.get("Allowed VLAN List", "")))
+            items[port] = f"{mode} trunking native {fields.get('Native VLAN') or '-'} allowed {allowed}"
+    return items
+
+
+_CX_LAG_PORT = re.compile(r"^(?P<port>\d+/\d+/\d+)\s+(?P<lag>lag\d+)\b(?P<rest>.*)$")
+
+
+def _cx_port_channels(text: str) -> dict[str, str]:
+    """The LACP LAGs of ``show lacp interfaces``: each local member, bundled
+    (``P``) or down (``D``). The partner table, port IDs and keys are left
+    out."""
+    lags: dict[str, dict[str, str]] = {}
+    for line in text.splitlines():
+        if line.lstrip().lower().startswith("partner"):
+            break
+        found = _CX_LAG_PORT.match(line)
+        if not found:
+            continue
+        words = found["rest"].split()
+        flags = next((w for w in words if re.fullmatch(r"[APFISLNOCDXE]{3,}", w)), "")
+        if words and not words[-1].isdigit():  # the forwarding state column
+            bundled = words[-1].lower() == "up"
+        else:
+            bundled = "C" in flags and "D" in flags
+        lags.setdefault(found["lag"], {})[found["port"]] = "P" if bundled else "D"
+    return {
+        lag: " ".join(
+            ("U" if "P" in members.values() else "D", "LACP", *sorted(f"{p}({f})" for p, f in members.items()))
+        )
+        for lag, members in lags.items()
+    }
+
+
+_CX_MODULE = re.compile(
+    r"^\s*(?P<slot>\d+/\d+)\s+(?P<model>\S+)\s+.*?\S\s+"
+    r"(?P<status>Ready|Active|Standby|Booting|Initializing|Present|Down|Failed|Faulty|Offline|Unsupported"
+    r"|Diagnostic[ -]?\w*|Deinitializing|Empty)\b[^\n]*$",
+    re.IGNORECASE,
+)
+
+
+def _cx_modules(text: str) -> dict[str, str]:
+    """The modules of ``show module``: model and status per slot. A ready
+    line module and an active or standby management module are all ``ok``:
+    which one is active moves on a reload."""
+    items: dict[str, str] = {}
+    for line in text.splitlines():
+        found = _CX_MODULE.match(line)
+        if not found or found["status"].lower() == "empty":
+            continue
+        status = found["status"].lower()
+        if status in ("ready", "active", "standby"):
+            status = "ok"
+        elif status in ("booting", "initializing"):
+            status = "booting"
+        items[f"slot {found['slot']}"] = f"{found['model']} {status}"
+    return items
+
+
+# A member that is not there has no MAC address.
+_CX_VSF_MEMBER = re.compile(r"^(?P<id>\d+)\s+(?:(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\s+)?(?P<rest>[A-Za-z].*?)\s*$")
+_CX_VSX = (
+    ("vsx isl", re.compile(r"^\s*ISL (?:channel|State)\s*:\s*(\S+)", re.IGNORECASE)),
+    ("vsx keepalive", re.compile(r"^\s*Keepalive State\s*:\s*(\S+)", re.IGNORECASE)),
+)
+
+
+def _cx_stack(text: str) -> dict[str, str]:
+    """The members of ``show vsf`` (``Ready`` whatever their role: which one
+    is conductor moves on a reload) and the ISL and keepalive state of
+    ``show vsx status`` and ``show vsx brief``."""
+    items: dict[str, str] = {}
+    for line in text.splitlines():
+        member = _CX_VSF_MEMBER.match(line)
+        if member:
+            status = re.split(r"\s{2,}", member["rest"])[-1]
+            role = status.split()[-1].lower()
+            if role in ("conductor", "commander", "master", "standby", "member"):
+                status = "Ready"
+            elif role == "booting":
+                status = "Progressing"
+            items[f"member {member['id']}"] = status
+        for name, pattern in _CX_VSX:
+            found = pattern.match(line)
+            if found:
+                items[name] = found[1]
+    return items
+
+
+# A supply or fan is ``1/1`` or ``1/1/1``, and on some models a fan is
+# ``System-1/1/1`` or ``LC1-1L``.
+_CX_POWER_ROW = re.compile(r"^\s*(?P<unit>(?:[A-Za-z]+-?)?\d+(?:[/-]\d+[LR]?)+)\s+(?P<rest>.+)$")
+_CX_POWER_STATUS = re.compile(
+    r"(?<![\w-])(ok|ready|absent|empty|not present|input fault|output fault|fault(?:y|ed)?|fail(?:ed|ure)?"
+    r"|warning|unsupported|uninitialized|unknown)(?![\w-])",
+    re.IGNORECASE,
+)
+
+
+def _cx_environment(text: str) -> dict[str, str]:
+    """The power supplies of ``show environment power-supply`` and the fans
+    of ``show environment fan``: a status each. Speeds, RPM, watts and serial
+    numbers are left out."""
+    kind = "PS" if "PSU" in text else "fan"
+    items: dict[str, str] = {}
+    for line in text.splitlines():
+        row = _CX_POWER_ROW.match(line)
+        status = _CX_POWER_STATUS.search(row["rest"]) if row else None
+        if row and status:
+            word = status[1].lower()
+            items[f"{kind} {row['unit']}"] = "ok" if word == "ready" else word
+    return items
+
+
+_CX_PORT_ROW = re.compile(r"^(?P<port>\d+/\d+/\d+)\s+(?P<rest>.+)$")
+_CX_LLDP_ROW = re.compile(r"^(?P<port>\d+/\d+/\d+|mgmt)\s+(?P<chassis>\S+)\s+(?P<remote>\S+)")
+
+
+def _cx_device(name: str) -> str:
+    """A neighbor's name without its domain; an address stays whole."""
+    return name.lower() if _address(name) or _MAC.fullmatch(name) else name.split(".")[0].lower()
+
+
+def _cx_neighbors(text: str) -> dict[str, str]:
+    """The neighbors of ``show lldp neighbor-info`` and ``show cdp
+    neighbor-info``: name (else chassis ID) and port for each local port.
+    TTLs, descriptions, platforms and capabilities are left out. The LLDP
+    system name and the CDP columns are found by their headings."""
+    found: dict[str, list[str]] = {}
+    lldp = "CHASSIS-ID" in text.upper()
+    name_at = device_at = port_at = -1
+    for line in text.splitlines():
+        if lldp:
+            if "SYS-NAME" in line.upper():
+                name_at = line.upper().index("SYS-NAME")
+                continue
+            row = _CX_LLDP_ROW.match(line)
+            if row:
+                # The system name may hold anything, so it is what is in its
+                # column, after the TTL. A row whose columns do not line up is
+                # kept under its chassis ID.
+                aligned = name_at > 0 and re.search(r"\s\d+\s+$", line[:name_at])
+                name = _cx_device((aligned and line[name_at:].strip()) or row["chassis"])
+                found.setdefault(f"lldp {row['port']}", []).append(f"{name} {row['remote']}")
+            continue
+        heading = re.search(r"Device[ -]?ID", line, re.IGNORECASE)
+        if heading and "port" in line.lower():
+            device_at = heading.start()
+            remote = re.search(r"(?:Port[ -]?ID|Remote[ -]Port)", line, re.IGNORECASE)
+            port_at = remote.start() if remote else -1
+            continue
+        row = _CX_PORT_ROW.match(line)
+        if row and device_at >= 0 and line[device_at:].split():
+            value = _cx_device(line[device_at:].split()[0])
+            if port_at >= 0 and line[port_at:].split():
+                value += f" {line[port_at:].split()[0]}"
+            found.setdefault(f"cdp {row['port']}", []).append(value)
+    return {key: ", ".join(sorted(values)) for key, values in found.items()}
+
+
+_CX_VLAN_ROW = re.compile(r"^(?P<id>\d+)\s+(?P<name>\S.*?)\s+(?:up|down)\s+(?P<reason>\S+)(?:\s|$)")
+
+
+def _cx_vlans(text: str) -> dict[str, str]:
+    """The VLANs of ``show vlan``: name, and ``suspended`` when shut down by
+    the configuration, else ``active`` (the status column only says whether a
+    port is up; ``ArubaAOSCXDriver.parse_vlans`` reads it so too)."""
+    return {
+        m["id"]: f"{m['name']} {'suspended' if m['reason'].lower() == 'admin_down' else 'active'}"
+        for line in text.splitlines()
+        if (m := _CX_VLAN_ROW.match(line))
+    }
+
+
+_CX_POE_STATUS = re.compile(r"\b(delivering|searching|disabled|denied|fault\w*|test|other)\b", re.IGNORECASE)
+
+
+def _cx_poe(text: str) -> dict[str, str]:
+    """The ports of ``show power-over-ethernet brief``: ``on`` when power is
+    delivered, else the status, and the class. Watts and priorities are left
+    out."""
+    items: dict[str, str] = {}
+    for line in text.splitlines():
+        row = _CX_PORT_ROW.match(line)
+        status = _CX_POE_STATUS.search(row["rest"]) if row else None
+        if row and status:
+            word = status[1].lower()
+            after = row["rest"][status.end() :].split()
+            power_class = after[0] if after and re.fullmatch(r"[0-8]", after[0]) else "n/a"
+            items[row["port"]] = f"{'on' if word == 'delivering' else word} {power_class}"
+    return items
+
+
 # Device type -> area -> the reader that replaces the common one.
 _PLATFORM_READERS: dict[str, dict[str, Callable[[str], dict[str, str]]]] = {
+    "aruba_aoscx": {
+        "stp": _cx_stp,
+        "trunks": _cx_trunks,
+        "port_channels": _cx_port_channels,
+        "modules": _cx_modules,
+        "stack": _cx_stack,
+        "environment": _cx_environment,
+        "cdp_lldp": _cx_neighbors,
+        "vlans": _cx_vlans,
+        "poe": _cx_poe,
+    },
     "netgear_prosafe": {
         "stp": _ng_stp,
         "trunks": _ng_trunks,
@@ -1248,6 +1540,20 @@ _PLATFORM_READERS: dict[str, dict[str, Callable[[str], dict[str, str]]]] = {
     "cisco_nxos": _NXOS_READERS,
     "cisco_nxos_ssh": _NXOS_READERS,
 }
+# Area -> the reader of the platforms that share the common layout.
+_TABLE_READERS: dict[str, Callable[[str], dict[str, str]]] = {
+    "stp": _stp,
+    "trunks": _trunks,
+    "port_channels": _port_channels,
+    "modules": _modules,
+    "stack": _stack,
+    "environment": _environment,
+    "cdp_lldp": _layer2_neighbors,
+    "fhrp": _fhrp,
+    "vlans": _vlans,
+    "poe": _poe,
+    "err_disabled": _err_disabled,
+}
 
 
 def parse_state(
@@ -1257,31 +1563,18 @@ def parse_state(
     ``areas`` asked for only (the others are left out, not ``absent``)."""
     reads = get_driver(device_type).show_commands.state
     plain = {command: (text.replace("\r", "").replace("\x00", ""), error) for command, (text, error) in outputs.items()}
-    own = _PLATFORM_READERS.get(str(device_type or ""), {})
+    own = _PLATFORM_READERS.get(str(device_type or "").lower(), {})
     if "stp" in own:  # the per-VLAN reads follow_up_commands added
         more = tuple(sorted(c for c in plain if c.startswith(f"{_NG_VLAN_STP} ")))
         reads = {**reads, "stp": (*reads["stp"], *more)}
-
-    def tables(area: str, common: Callable[[str], dict[str, str]]) -> dict[str, Any]:
-        return _tables(area, reads, plain, own.get(area, common))
-
+    readers = {**_TABLE_READERS, **own}
     state = {
         "routes": _routes(str(device_type or ""), plain),
         "neighbors": _neighbors(reads, plain),
         "interfaces": _interfaces(reads, plain),
         "mac": _entries("mac", reads, plain),
         "arp": _entries("arp", reads, plain),
-        "stp": tables("stp", _stp),
-        "trunks": tables("trunks", _trunks),
-        "port_channels": tables("port_channels", _port_channels),
-        "modules": tables("modules", _modules),
-        "stack": tables("stack", _stack),
-        "environment": tables("environment", _environment),
-        "cdp_lldp": tables("cdp_lldp", _layer2_neighbors),
-        "fhrp": tables("fhrp", _fhrp),
-        "vlans": tables("vlans", _vlans),
-        "poe": tables("poe", _poe),
-        "err_disabled": tables("err_disabled", _err_disabled),
+        **{area: _tables(area, reads, plain, parse) for area, parse in readers.items()},
     }
     wanted = set(areas)
     return {area: read for area, read in state.items() if area in wanted}
@@ -1376,13 +1669,17 @@ def _module_worse(before: str, after: str | None) -> bool:
     )
 
 
+# A healthy stack member, and a healthy VSX ISL and keepalive.
+_STACK_GOOD = ("Ready", "In-Sync", "Keepalive-Established")
+
+
 def _stack_worse(before: str, after: str | None) -> bool:
-    """A member that was ``Ready`` and is gone or not (``Progressing`` and
-    ``Syncing`` are settling); the redundancy mode that fell from SSO or a
-    peer that is no longer ``STANDBY HOT`` (``STANDBY COLD`` is still
-    syncing). On NX-OS: an HA standby supervisor, the vPC peer or a vPC
-    that was up and no longer is. A Netgear unit that was ``OK`` and is
-    gone or not (``Updating Code`` is settling)."""
+    """A member that was ``Ready`` (or a VSX link that was up) and is gone or
+    not (``Progressing`` and ``Syncing`` are settling); the redundancy mode
+    that fell from SSO or a peer that is no longer ``STANDBY HOT`` (``STANDBY
+    COLD`` is still syncing). On NX-OS: an HA standby supervisor, the vPC
+    peer or a vPC that was up and no longer is. A Netgear unit that was
+    ``OK`` and is gone or not (``Updating Code`` is settling)."""
     if before == "OK":
         return after not in ("OK", "Updating Code")
     if before.startswith("mode "):
@@ -1400,7 +1697,7 @@ def _stack_worse(before: str, after: str | None) -> bool:
         return (mode == "sso" and now_mode != "sso") or (
             peer == "STANDBY HOT" and now_peer != "STANDBY HOT" and not now_peer.startswith("STANDBY COLD")
         )
-    return before == "Ready" and (after is None or after not in ("Ready", "Progressing", "Syncing"))
+    return before in _STACK_GOOD and (after is None or after not in (*_STACK_GOOD, "Progressing", "Syncing"))
 
 
 _GOOD_POWER = ("good", "ok", "active")

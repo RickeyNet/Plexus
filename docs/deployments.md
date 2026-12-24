@@ -142,6 +142,8 @@ One capture is one SSH session per device with read-only commands:
 
 On Cisco IOS, IOS-XE and NX-OS the capture also reads the switching state: spanning tree, trunks, port-channels, modules, stack and redundancy, power supplies and fans, CDP and LLDP neighbors, HSRP and VRRP, VLANs, PoE and err-disabled ports (NX-OS: supervisor redundancy and vPC in place of the stack; a feature the switch does not have is left out). Each item is compared (a spanning-tree root, a trunk's allowed VLANs, a neighbor on a port) and shown under **State Before and After**, with the noise such as timers, costs and watts left out. The deployment limits do not cover these areas, so they are shown but never fail a deployment. Upgrade campaigns judge the same areas; see [the upgrade guide](upgrade-tool-guide.md#state-checks-around-the-upgrade).
 
+On HPE Aruba AOS-CX the capture reads the same areas but for err-disabled ports, which are shown as not there. Three things differ: trunks are compared by their native and allowed VLANs (the switch does not say which are forwarding), only LACP LAGs are listed, and stack and redundancy means the VSF members and the VSX link and keepalive. An area whose command the model does not have is shown as not there.
+
 On Netgear managed switches the capture reads most of the same areas with their own commands; see [the Netgear guide](netgear.md#state-captures).
 
 ### The limits
