@@ -12,6 +12,7 @@ privately.
 
 | Area | Issue | Where |
 |------|-------|-------|
+| Netgear | The route table reader keeps no port for a `directly connected, 0/11` route (the manual's form), nor for `via <address>, 0/1`, so a state capture does not show a route moving to another port | `netcontrol/integrations/pathtrace/route_tables.py` |
 | Upgrades | An NX-OS switch in ACI mode is not recognised as such. Texts marked Unconfirmed in `docs/superpowers/specs/2026-12-21-upgrade-cisco-nxos-design.md` were not checked on a lab switch. | `netcontrol/routes/upgrades.py`, `netcontrol/drivers/cisco_nxos.py` |
 | Software/CVE | `AGENTS.md` names native cloud findings feeds (AWS Inspector, Security Hub, Azure Defender for Cloud) as advisory sources; none is implemented. The coverage matrix lists the gap. | `docs/vendor-monitoring-coverage.md` |
 | Settings | A non-admin who holds `credentials` sees the Secret variables section under Authentication, but its list call is admin only, so it shows "Failed to load secret variables: 403 Admin access required". The section should be hidden for non-admins. | `netcontrol/static/frontend/src/pages/Settings/DeviceCredentialsSections.tsx`, `netcontrol/routes/secret_variables.py` |
