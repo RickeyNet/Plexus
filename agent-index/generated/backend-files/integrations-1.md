@@ -127,6 +127,7 @@
 - `device_diagnostics.py`: Diagnostics for a Meraki alert about a device family with no own reading.
 - `dhcp_subnets.py`: Meraki appliance DHCP subnets: which appliances are read, and their subnets as DHCP pools (``netcontrol.dhcp_pools``).
 - `enrich.py`: Attach Plexus inventory data to Meraki topology nodes.
+- `eox.py`: Meraki hardware end of life: the end-of-sale and end-of-support status the Dashboard reports per device, with no I/O.
 - `firmware.py`: Meraki firmware status: what a network's devices run, what the Dashboard offers and what is scheduled, with no I/O.
 - `floor_plans.py`: Meraki floor plans, AP positions and radio state for the AP planner import (``netcontrol/ap_planner.py``).
 - `forwarding.py`: The ``forwarding`` block of a snapshot node, and the Meraki side of it.
