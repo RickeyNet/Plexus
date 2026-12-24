@@ -44,7 +44,17 @@ export interface SoftwareDevice {
   worst_severity?: string;
   /** End-of-life status of the release series the device runs. */
   lifecycle?: SoftwareEolStatus | null;
+  /**
+   * The hardware status the vendor reports (Meraki): '' when none, absent
+   * from an older server.
+   */
+  eox_status?: string;
+  /** `YYYY-MM-DD`, '' when the vendor gave none. */
+  eox_end_of_sale?: string;
+  eox_end_of_support?: string;
 }
+
+export type HardwareEoxStatus = 'end_of_sale' | 'end_of_support' | 'near_end_of_support';
 
 export interface SoftwareVersionCount {
   version: string;
@@ -290,6 +300,29 @@ export interface SoftwarePlatformInfo {
   psirt: boolean;
 }
 
+/** One advisory source of a platform's coverage. */
+export interface SoftwareCoverageSource {
+  /** `manual`, `import`, `cisco-psirt`, `cisco-psirt-meraki` or `github-ghsa`. */
+  source: string;
+  advisories: number;
+  /** `ok`, or the reason code of a source that is not checking. */
+  status: string;
+  /** UTC start of the last answered sync; empty for entered sources and before a first run. */
+  last_sync_at: string;
+}
+
+/** What checks one platform's tracked devices for advisories. */
+export interface SoftwareAdvisoryCoverage {
+  platform: string;
+  label: string;
+  devices: number;
+  advisories: number;
+  unconfirmed: number;
+  sources: SoftwareCoverageSource[];
+  /** Empty when the platform is checked, else why nothing checks it (a code). */
+  reason: string;
+}
+
 export interface SoftwareOverview {
   summary: SoftwareSummary;
   platforms: SoftwarePlatformSpread[];
@@ -305,6 +338,8 @@ export interface SoftwareOverview {
   advisories_total: number;
   changes: SoftwareVersionChange[];
   settings: SoftwareSettings;
+  /** One entry per platform with a tracked device. Absent from a server older than the field. */
+  advisory_coverage?: SoftwareAdvisoryCoverage[];
 }
 
 export interface SoftwareRefreshResult {
@@ -352,6 +387,7 @@ export const KEYS = {
   overview: (platform: string, source: string, search: string) =>
     ['software-overview', platform, source, search] as const,
   history: (deviceKey: string) => ['software-history', deviceKey] as const,
+  deviceAlerts: (deviceKey: string) => ['software-device-alerts', deviceKey] as const,
   settings: ['software-settings'] as const,
   psirtJob: (jobId: string | null) => ['software-psirt-job', jobId] as const,
   cveJob: (jobId: string | null) => ['software-cve-job', jobId] as const,
@@ -360,6 +396,7 @@ export const KEYS = {
 function invalidateAll(qc: ReturnType<typeof useQueryClient>) {
   qc.invalidateQueries({ queryKey: ['software-overview'] });
   qc.invalidateQueries({ queryKey: ['software-settings'] });
+  qc.invalidateQueries({ queryKey: ['software-device-alerts'] });
 }
 
 // ── Queries ────────────────────────────────────────────────────────────────
@@ -382,6 +419,15 @@ export function useSoftwareHistory(deviceKey: string | null) {
   return useQuery<{ device_key: string; history: SoftwareHistoryEntry[] }>({
     queryKey: KEYS.history(deviceKey ?? ''),
     queryFn: ({ signal }) => apiRequest(`/software/history?device_key=${encodeURIComponent(deviceKey!)}`, { signal }),
+    enabled: !!deviceKey,
+  });
+}
+
+/** One tracked device's open alerts, each with its advisory's fields, most severe first. */
+export function useSoftwareDeviceAlerts(deviceKey: string | null) {
+  return useQuery<{ alerts: SoftwareAlert[] }>({
+    queryKey: KEYS.deviceAlerts(deviceKey ?? ''),
+    queryFn: ({ signal }) => apiRequest(`/software/alerts?device_key=${encodeURIComponent(deviceKey!)}`, { signal }),
     enabled: !!deviceKey,
   });
 }

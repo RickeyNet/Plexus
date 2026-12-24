@@ -109,7 +109,7 @@ Its other addresses (`/jobs`, `/approvals`, `/show-commands`, `/tasks`, `/instru
 - [x] action: Export Report, on Scan Results and Host Status
 - [x] dialog: Export Host Compliance (Profile, Inventory group, Format, Also list the rules that pass)
 - [x] link: Meraki view switch (Assignments, Target Status, Scan Results)
-- [x] action: Meraki Export Report, Assign to Organizations, Scan Now, View findings and Show all (Show all seen with the scan-progress poll patched locally: the stock banner never settles, see known-issues.md)
+- [x] action: Meraki Export Report, Assign to Organizations, Scan Now, View findings and Show all
 - [x] dialog: Export Meraki Compliance (Organization, Profile, Topic, Format, Also list the checks that pass), and Meraki findings
 - [x] action: CIS Audit Run audit now, shown with modify access to `reports`
 - [x] link: CIS Audit recent runs, and findings of the chosen run with severity and category filters

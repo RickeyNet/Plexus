@@ -415,11 +415,15 @@ async def test_trace_as_a_user(monkeypatch):
     async def fake_run_tool(_user, name, args):
         asked.append({"name": name, **args})
         user = str(args.get("source_user") or "").strip()
-        return {"verdict": "allowed", "traffic": "tcp/443", **({"source_user": user} if user else {})}
+        notes = [f"No user is called {user}."] if user else []
+        return {"verdict": "allowed", "traffic": "tcp/443", "notes": notes, **({"source_user": user} if user else {})}
 
     monkeypatch.setattr(commands, "run_tool", fake_run_tool)
     reply = await dispatcher.handle(admin, 'trace 192.0.2.10 198.51.100.20 tcp 443 as "Dana Reyes"', ALL)
     assert reply.ok and ("User", "Dana Reyes") in reply.fields
+    # What the trace says beside its result comes with it.
+    stored = "From stored data; nothing was sent on the network."
+    assert reply.note == f"No user is called Dana Reyes. {stored}"
     # Everything after "as" is the user, quoted or not; protocol and port stay optional.
     await dispatcher.handle(admin, "trace 192.0.2.10 198.51.100.20 as Dana Reyes", ALL)
     await dispatcher.handle(admin, "trace 192.0.2.10 198.51.100.20 udp AS alice@example.com", ALL)
@@ -430,7 +434,7 @@ async def test_trace_as_a_user(monkeypatch):
         {**ends, "protocol": "udp", "source_user": "alice@example.com"},
     ]
     plain = await dispatcher.handle(admin, "trace 192.0.2.10 198.51.100.20", ALL)
-    assert plain.ok and all(name != "User" for name, _value in plain.fields)
+    assert plain.ok and all(name != "User" for name, _value in plain.fields) and plain.note == stored
     reply = await dispatcher.handle(admin, "trace 192.0.2.10 198.51.100.20 tcp as", ALL)
     assert reply.ok is False and "Name the user after 'as'" in reply.text
     assert len(asked) == 4

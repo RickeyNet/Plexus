@@ -62,6 +62,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 - `AristaEOSDriver.mac_table_show_command`: Arista's EOS CLI is deliberately IOS-flavoured (see module docstring); `show mac address-table` returns the same column layout the cisco-style normaliser already handles.
 - `AristaEOSDriver`: `upgrade_install_add_command` intentionally still raises `DriverCapabilityError` as defense-in-depth: the route should consult `upgrade_has_discrete_prestage()` and skip the prestage call entirely, but if a future caller bypasses the gate the raise surfaces the bug instead of silently shipping IO...
 
+## netcontrol/drivers/base.py
+
+- `Driver.upgrade_epld_problem`: Why the EPLDs in these tables must not be upgraded, or `""`.
+
 ## netcontrol/drivers/cisco_ftd.py
 
 - `(module)`: For that reason this driver intentionally leaves `capture_running_config_command` at the base `DriverCapabilityError` - same line we hold for Fortinet and Palo Alto. NetFlow build, save, and the upgrade verbs intentionally remain at the base `DriverCapabilityError`.
@@ -77,6 +81,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 ## netcontrol/integrations/cato/events_feed.py
 
 - `(module)`: Sub-types not mapped, on purpose: `Passive Connected` / `Passive Disconnected` and `BGP Session` (their meaning and direction are not documented), every other Security sub-type (firewall, anti-malware and DNS events are traffic logs, not alerts), System, Routing, Sockets Management, Detection and...
+
+## netcontrol/integrations/cato/normalize.py
+
+- `_said_of`: `unresolved` with each object another part of the rule can name too said of `part` (`destination host printer`). A trace that decides a criterion takes the entry with its text out of the rule's `unresolved`, which must not be the entry of another part.
 
 ## netcontrol/integrations/cato/sample.py
 
@@ -301,8 +309,12 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `(module)`: Stored filenames must stay safe for IOS-XE CLI interpolation (_SAFE_IMAGE_NAME_RE).
 - `_share_running_version`: Best effort: the upgrade is already recorded and must not fail here.
+- `_run_phase._sign_in_refusal`: Why the credential must not go to the device's address, or `""`.
 - `(module)`: After the switchover `install commit` must not run until the former active is back as STANDBY HOT - committing mid-ISSU aborts the operation and the chassis rolls back.
 - `_probe_redundancy`: Best-effort `show redundancy` read for the transfer phase. Returns the parsed dict, or `None` when the platform has no redundancy concept *or* the read failed - a flaky `show redundancy` must never block a transfer on its own. Callers use it to widen timeouts and to run `_transfer_standby_gate`.
+- `_image_refusal`: Why this image must not be copied to or installed on this device, or `""`: its name, the model, the release step or the filesystem.
+- `_device_verify`: Only an install that was sent went wrong. A switch Activate never touched, or one moved back since, must not count as its pair's failed first switch.
+- `_epld_pair_gate`: Whether this switch of a pair may be reloaded for its EPLDs now. Returns `(refusal, lacks, up)`: why not, what the pair still lacks, and the vPCs that are up now, as `epld_state` stores them. The peer is read too when this campaign holds it; `sign_in_refusal` says why Plexus must not sign in to it.
 
 ## netcontrol/routes/vendor_alerts.py
 
@@ -373,6 +385,8 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 ## routes/db/ipam.py
 
 - `create_local_ipam_allocation`: An ignored insert (address already allocated for this source in this VRF) must not record history. rowcount is 0 for it on both engines; lastrowid is None on Postgres but stale (the connection's previous insert) on SQLite, so it can't be trusted alone.
+- `list_reclaimable_allocations`: They are judged by every device and sighting, in scope or not: an address in use elsewhere must not look free.
+- `_interface_addresses_in`: The addresses of `net` a device interface has (an SVI, a routed port: `interface_addresses`) in `vrf` (`_in_vrf`; `None` every VRF), of every device, in scope or not: next-IP must not hand one out, whether or not a host or allocation records it.
 - `record_ip_release`: recorded_by is intentionally not stored on release - it's an event, not a new assignment. Caller can pass via note if needed.
 
 ## routes/db/jobs.py
@@ -388,6 +402,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `create_monitoring_alert`: Notification delivery must never break alert ingestion.
 - `_notify_escalated`: Hand an escalated alert to the alert-created hook as an `escalated` notice. Never raises: a notice must never break an escalation.
+
+## routes/db/session_locks.py
+
+- `SessionLock`: Ask `held()` right before a step that must not run without it.
 
 ## routes/db/webhooks.py
 
@@ -416,6 +434,14 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 ## routes/migrations/0139_add_snmp_engine_state.py
 
 - `(module)`: An SNMPv3 inform is authenticated against this engine ID, so it must not change.
+
+## routes/migrations/0232_nxos_image_platform.py
+
+- `(module)`: The name rules are written out here, not taken from the NX-OS driver: a later change to the driver must not change what this migration does.
+
+## routes/migrations/0233_upgrade_epld_step.py
+
+- `(module)`: The name rules are written out here, not taken from the NX-OS driver: a later change to the driver must not change what this migration does.
 
 ## routes/runner.py
 
@@ -494,6 +520,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `statusCounts`: Status badge counts for the whole device. Pass every interface, not the rows a search left: the badges describe the device, so a search that hides a down critical interface must not hide its badge.
 
+## netcontrol/static/frontend/src/pages/Ipam/PrefixEditForm.tsx
+
+- `PrefixEditForm`: The values the form opened with: a reload of the record must not turn an untouched box into a change.
+
 ## netcontrol/static/frontend/src/pages/Jobs/jobInputs.ts
 
 - `validateInputValue`: The `regex` pattern is checked by the server only: a pattern written by whoever edits the playbook must not be able to freeze the browser of the person launching it. A mismatch comes back as a 422 field error.
@@ -532,7 +562,7 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 ## netcontrol/static/frontend/src/pages/Topology/HostSuggestions.tsx
 
-- `HostSuggestions`: mousedown, not click: the input must not lose focus (and the list close) first.
+- `HostSuggestions`: The input must not lose the focus, and the list close, before a row is picked or while it is scrolled.
 
 ## netcontrol/static/frontend/src/pages/Topology/Topology.tsx
 

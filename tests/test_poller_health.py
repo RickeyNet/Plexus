@@ -184,6 +184,7 @@ def test_every_loop_that_reports_passes_is_declared_at_start():
     source = inspect.getsource(app_module.lifespan)
     for heartbeat in ("LOOP_POLL", "LOOP_WATCHDOG", "LOOP_RETENTION", "LOOP_BASELINE", "LOOP_ESCALATION", "LOOP_SLA"):
         assert heartbeat in source
+    assert "_DHCP_SYNC_LOOP_NAME" in source
     assert "_IPAM_SYNC_LOOP_NAME" in source and "ipam_snapshot_loop_name" in source
 
 

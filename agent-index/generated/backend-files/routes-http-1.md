@@ -16,6 +16,7 @@
 - `auth.py` **[large: ~2k lines]**: auth.py -- Authentication routes: login, register, logout, status, profile, change-password.
 - `aws_alerts.py`: AWS as a vendor alert feed provider (current state, polled).
 - `azure_alerts.py`: Azure as a vendor alert feed provider (current state, polled).
+- `azure_backup_evidence.py`: What an Azure Backup failure alert says, for the alert page (``backup_failure`` of ``GET /api/monitoring/alerts/{id}``): the stored vendor…
 - `background_jobs.py`: background_jobs.py - in-memory registry for fire-and-forget API jobs.
 - `baseline_alerting.py`: baseline_alerting.py -- Statistical baseline deviation alerting
 - `billing.py`: billing.py -- Bandwidth billing and 95th percentile reports.
@@ -91,7 +92,13 @@
 - `mcp_tokens.py`: Admin API for AI access: the ``/mcp`` endpoint settings and its tokens.
 - `meraki_alerts.py`: Near-real-time Meraki alerts: a short poll and an optional webhook receiver.
 - `meraki_compliance.py`: meraki_compliance.py -- Compliance scans of Meraki organizations.
+- `meraki_device_diagnostics.py`: Camera and generic diagnostics added to the Meraki evidence of an alert.
+- `meraki_incident_evidence.py`: Meraki's own description and evidence for a topology availability alert.
+- `meraki_sensor_diagnostics.py`: Sensor diagnostics added to the Meraki evidence of an availability alert.
+- `meraki_switch_diagnostics.py`: Switch diagnostics added to the Meraki evidence of an availability alert.
 - `meraki_topology.py` **[large: ~3k lines]**: meraki_topology.py -- Meraki support for the Topology feature.
+- `meraki_wan_diagnostics.py`: WAN diagnostics added to the Meraki evidence of an availability alert.
+- `meraki_wireless_diagnostics.py`: Wireless diagnostics added to the Meraki evidence of an availability alert.
 - `metrics_engine.py` **[large: ~3k lines]**: metrics_engine.py -- Prometheus-style metrics infrastructure: - Data downsampling (raw → hourly → daily rollups) - Multi-vendor OID registr…
 - `monitoring.py` **[large: ~6k lines]**: monitoring.py -- Real-time device monitoring, alerting, SLA dashboards, and background poll/escalation loops.
 - `net_guard.py`: net_guard.py -- Outbound-request (SSRF) validation for admin-configurable URLs.
@@ -134,10 +141,3 @@
 - `services.py`: Services: the API, the evaluation loop, the status alerts and the SLA (docs/service-monitoring.md).
 - `shared.py`: shared.py -- Cross-domain helper functions used by multiple route modules.
 - `siem_forwarder.py`: siem_forwarder.py -- Audit-event and alert forwarding to external SIEM systems.
-- `snmp.py` **[large: ~1k lines]**: snmp.py -- Shared SNMP infrastructure (no routes).
-- `software.py` **[large: ~1k lines]**: software.py -- Software version tracker and vulnerability alerts.
-- `software_connectivity.py`: software_connectivity.py -- Whether the advisory feeds of the software tracker can be reached from the Plexus server, and if not, why (docs…
-- `software_cve.py`: software_cve.py -- NVD and CISA KEV enrichment of the software advisories.
-- `software_eol.py`: software_eol.py -- Software end of life per release series.
-- `software_firmware.py`: Firmware status findings of the software tracker.
-- `software_ghsa.py`: The GitHub security advisory sync of the software tracker (docs/software-versions.md, docs/app-monitoring.md).

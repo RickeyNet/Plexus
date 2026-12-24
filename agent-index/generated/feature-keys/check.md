@@ -6,4 +6,5 @@ Mismatches between the registry and the places that check it. What each feature 
 
 ## Check
 
-No mismatches found.
+- `enabled` is checked in `netcontrol/drivers/cisco_nxos.py` (CiscoNXOSDriver.parse_issu_problems) but is not in `FEATURE_FLAGS`.
+- `enabled` is checked in `netcontrol/drivers/cisco_nxos.py` (CiscoNXOSDriver.parse_pair_state) but is not in `FEATURE_FLAGS`.

@@ -40,9 +40,11 @@ Jobs, playbooks, templates, config backups and drift, deployments, upgrades, mai
 - `DELETE /api/upgrades/images/{image_id}` → `delete_image` · deps: `require_auth`, `require_feature_method('upgrades')`
 - `GET /api/upgrades/backups/{filename}` → `download_backup` · deps: `require_auth`, `require_feature_method('upgrades')`
 - `GET /api/upgrades/backups` → `list_backups` · deps: `require_auth`, `require_feature_method('upgrades')`
+- `GET /api/upgrades/campaigns/{campaign_id}/devices/{device_id}/state` → `get_device_state` · deps: `require_auth`, `require_feature_method('upgrades')`
 - `GET /api/upgrades/campaigns/{campaign_id}/events` → `get_campaign_events` · deps: `require_auth`, `require_feature_method('upgrades')`
 - `GET /api/upgrades/campaigns/{campaign_id}` → `get_campaign` · deps: `require_auth`, `require_feature_method('upgrades')`
 - `GET /api/upgrades/campaigns` → `list_campaigns` · deps: `require_auth`, `require_feature_method('upgrades')`
+- `GET /api/upgrades/device-types` → `list_upgrade_device_types` · deps: `require_auth`, `require_feature_method('upgrades')`
 - `GET /api/upgrades/images/{image_id}` → `get_image` · deps: `require_auth`, `require_feature_method('upgrades')`
 - `GET /api/upgrades/images` → `list_images` · deps: `require_auth`, `require_feature_method('upgrades')`
 - `PATCH /api/upgrades/campaigns/{campaign_id}` → `update_campaign` · deps: `require_auth`, `require_feature_method('upgrades')`
@@ -50,6 +52,7 @@ Jobs, playbooks, templates, config backups and drift, deployments, upgrades, mai
 - `POST /api/upgrades/campaigns/{campaign_id}/cancel` → `cancel_campaign` · deps: `require_auth`, `require_feature_method('upgrades')`
 - `POST /api/upgrades/campaigns/{campaign_id}/commit` → `commit_devices` · deps: `require_auth`, `require_feature_method('upgrades')`
 - `POST /api/upgrades/campaigns/{campaign_id}/devices/cancel` → `cancel_campaign_devices` · deps: `require_auth`, `require_feature_method('upgrades')`
+- `POST /api/upgrades/campaigns/{campaign_id}/devices/{device_id}/install-state` → `read_device_install_state` · deps: `require_auth`, `require_feature_method('upgrades')`
 - `POST /api/upgrades/campaigns/{campaign_id}/devices/{device_id}/logic-reset-confirm` → `confirm_device_logic_reset` · deps: `require_auth`, `require_feature_method('upgrades')`
 - `POST /api/upgrades/campaigns/{campaign_id}/execute` → `execute_phase` · deps: `require_auth`, `require_feature_method('upgrades')`
 - `POST /api/upgrades/campaigns` → `create_campaign` · deps: `require_auth`, `require_feature_method('upgrades')`

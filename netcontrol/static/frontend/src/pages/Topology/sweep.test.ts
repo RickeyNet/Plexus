@@ -8,9 +8,11 @@ import type {
   TopologySource,
 } from "@/api/meraki";
 
+import { subnetKey, subnetOptionLabel } from "./paths";
 import {
   activeFilterCount,
   endOwners,
+  listedEndPatch,
   namedEndError,
   pickedOwnerPatch,
   buildListQuery,
@@ -29,6 +31,7 @@ import {
   MATRIX_NARROW_ERROR,
   withSingleOwners,
   pairRollup,
+  rowNotes,
   rowsWithVerdict,
   rowTraceQuery,
   siteRollup,
@@ -59,6 +62,7 @@ function row(fields: Partial<ReachabilityRow>): ReachabilityRow {
     traffic: "tcp/445",
     decided_at: "",
     decided_by: "",
+    notes: [],
     dst_cidr: "10.0.10.20",
     dst_name: "",
     dst_site_name: "Hub",
@@ -756,6 +760,44 @@ describe("typed source", () => {
     });
   });
 
+  it("leaves a picked suggestion that two sources spell out alike without an owner", () => {
+    const vlan = (cidr: string, orgRef: number, nodeId: string): MerakiSubnet => ({
+      org_ref: orgRef,
+      provider: "meraki",
+      cidr,
+      name: "VLAN 10",
+      kind: "vlan",
+      site_id: "S",
+      site_name: "Site",
+      node_id: nodeId,
+      in_vpn: true,
+    });
+    const lone = vlan("192.0.2.0/24", 1, "d:A");
+    const east = vlan("198.51.100.0/24", 1, "d:B");
+    const west = vlan("198.51.100.0/24", 2, "d:C");
+    const all = [lone, east, west];
+    // One subnet reads so: its range, at its owner.
+    expect(listedEndPatch("destination", ` ${subnetOptionLabel(lone)} `, all)).toEqual({
+      patch: { destination: "192.0.2.0/24", destinationOrgRef: 1, destinationNodeId: "d:A" },
+      picked: subnetKey(lone),
+    });
+    // Two read alike: the range with no owner, and "is at" offers both.
+    expect(subnetOptionLabel(east)).toBe(subnetOptionLabel(west));
+    const twin = listedEndPatch("source", subnetOptionLabel(west), all);
+    expect(twin).toEqual({
+      patch: { source: "198.51.100.0/24", sourceOrgRef: undefined, sourceNodeId: undefined },
+      picked: "",
+    });
+    expect(endOwners(twin.patch.source ?? "", all)).toEqual([east, west]);
+    // The second of the two can then be picked, and is not placed at the first.
+    expect(pickedOwnerPatch("source", "198.51.100.0/24", west)).toEqual({ sourceOrgRef: 2, sourceNodeId: "d:C" });
+    // Text that is no list entry stays as typed, with any earlier owner cleared.
+    expect(listedEndPatch("source", "198.51.100.7", all)).toEqual({
+      patch: { source: "198.51.100.7", sourceOrgRef: undefined, sourceNodeId: undefined },
+      picked: "",
+    });
+  });
+
   it("places each typed end that one subnet holds at its owner", () => {
     const subnet = (
       cidr: string,
@@ -1012,6 +1054,14 @@ describe("list networks", () => {
   });
 });
 
+describe("rowNotes", () => {
+  it("is the notes of the row, and none for a row kept from before rows carried them", () => {
+    const note = "Next hop 198.51.100.2 was matched to Core 01 by its address only: no link on the map joins them.";
+    expect(rowNotes(row({ notes: [note] }))).toEqual([note]);
+    expect(rowNotes(row({ notes: undefined }))).toEqual([]);
+  });
+});
+
 describe("activeFilterCount", () => {
   it("is zero for the default filters", () => {
     expect(activeFilterCount(emptyFilters())).toBe(0);
@@ -1034,5 +1084,27 @@ describe("activeFilterCount", () => {
   it("counts the kinds only when they differ from the defaults", () => {
     expect(activeFilterCount({ ...emptyFilters(), kinds: [...DEFAULT_SWEEP_KINDS].reverse() })).toBe(0);
     expect(activeFilterCount({ ...emptyFilters(), kinds: ["vlan"] })).toBe(1);
+  });
+});
+
+describe("a remote user as an end of a sweep", () => {
+  const user = (cidr: string, node_id: string): MerakiSubnet => ({
+    org_ref: 4, cidr, name: "Cato Client Lee Park", kind: "user", site_id: "pop", site_name: "PoP New York",
+    node_id, in_vpn: null, user: { name: "Lee Park", email: "lee.park@example.com", device: "" },
+  });
+  const one = user("10.88.0.14/32", "cato:user:9004");
+  const two = user("10.88.0.15/32", "cato:user:9005");
+
+  it("is traced from the user's own address and node", () => {
+    expect(endOwners("lee.park@example.com", [one])).toEqual([one]);
+    const placed = withSingleOwners({ ...emptyForm(), source: "Lee Park", destination: "198.51.100.20" }, [one]);
+    expect([placed.source, placed.sourceOrgRef, placed.sourceNodeId]).toEqual(["10.88.0.14", 4, "cato:user:9004"]);
+    expect(pickedOwnerPatch("destination", "lee park", one)).toMatchObject({ destination: "10.88.0.14" });
+  });
+
+  it("asks which address of a user with several", () => {
+    const form = { ...emptyForm(), source: "lee park", destination: "198.51.100.20" };
+    expect(withSingleOwners(form, [one, two])).toEqual(form);
+    expect(namedEndError(form, [one, two])).toBe('Source: lee park has 2 addresses - pick the one to trace in "Source is at".');
   });
 });

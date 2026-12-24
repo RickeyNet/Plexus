@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes, matchRoutes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '@/api/client';
+import { formatBackendDateTime } from '@/lib/datetime';
 import type { AlertHostContext, MonitoringAlertDetail } from '@/api/monitoring';
 
 import { AlertDetail } from './AlertDetail';
@@ -233,6 +234,73 @@ describe('AlertDetail', () => {
     const html = render();
     expect(html).toContain('What to check: A probe is failing');
     expect(html).not.toContain('Open the Overview tab');
+  });
+
+  it('labels what Azure reported of a failed backup apart from the rule text and Plexus suggestions', () => {
+    state.result = ok({
+      ...DETAIL,
+      guidance: { key: 'type:vendor_alert', title: 'A vendor feed raised an alert', description: 'd', causes: ['The condition.'], checks: ['Check the vendor console.'], tab: 'overview' },
+      backup_failure: {
+        source: 'azure',
+        kind: 'backup_failure',
+        fields: [
+          { label: 'Vault', value: 'example-vault', source: 'Azure' },
+          { label: 'Backup item', value: 'app-vm-01', source: 'Azure Backup job', is_time: false },
+          { label: 'Job ID', value: '2026-11-20 nightly', source: 'Azure Backup job', is_time: false },
+          { label: 'Job started', value: '2026-11-20 08:00:00', source: 'Azure Backup job', is_time: true },
+        ],
+        error: { code: '400042', title: 'VM agent', message: 'The VM agent is not responding', source: 'Azure Backup job' },
+        recommendations: ['Restart the VM agent service.'],
+        rule_description: 'Fires when a scheduled backup fails',
+        has_reason: true,
+        jobs_hint: '',
+      },
+    });
+    const html = render();
+    expect(html).toContain('aria-label="What Azure reported"');
+    expect(html).toContain('app-vm-01');
+    // The label does not claim UTC: the value is shown in the viewer's time zone, as the rest of the page.
+    expect(html).toContain('Job started');
+    expect(html).not.toContain('(UTC)');
+    expect(html).toContain(formatBackendDateTime('2026-11-20 08:00:00'));
+    // A name that looks like a date is shown as sent; only a field the server marks as a time is reformatted.
+    expect(html).toContain('2026-11-20 nightly');
+    expect(html).toContain('Error reported by Azure');
+    expect(html).toContain('400042: VM agent: The VM agent is not responding');
+    expect(html).toContain('Recommendations from Azure');
+    expect(html).toContain('<li>Restart the VM agent service.</li>');
+    expect(html).toContain('not why this job failed): Fires when a scheduled backup fails');
+    expect(html).not.toContain('No specific reason');
+    // The general suggestions are Plexus's, and not a finding.
+    expect(html).toContain('not from Azure and not a confirmed cause of this failure');
+    expect(html.indexOf('What Azure reported')).toBeLessThan(html.indexOf('What to check: A vendor feed'));
+  });
+
+  it('says no specific reason was reported and points to the vault Backup Jobs view', () => {
+    state.result = ok({
+      ...DETAIL,
+      backup_failure: {
+        source: 'azure',
+        kind: 'backup_failure',
+        fields: [{ label: 'Vault', value: 'example-vault', source: 'Azure' }],
+        error: null,
+        recommendations: [],
+        rule_description: 'Fires when a scheduled backup fails',
+        has_reason: false,
+        jobs_hint: "Open the vault's Backup Jobs view in the Azure portal and open the failed job.",
+      },
+    });
+    const html = render();
+    expect(html).toContain('No specific reason was reported.');
+    expect(html).toContain('Backup Jobs view');
+    expect(html).not.toContain('Error reported by Azure');
+    expect(html).not.toContain('Recommendations from Azure');
+  });
+
+  it('shows no Azure section, and no suggestion note, for an ordinary alert', () => {
+    const html = render();
+    expect(html).not.toContain('What Azure reported');
+    expect(html).not.toContain('not a confirmed cause');
   });
 
   it('offers the show commands of the alert and lists the runs kept with it', () => {

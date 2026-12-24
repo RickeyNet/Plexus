@@ -12,9 +12,9 @@ NX-OS). The parsers of the other platforms live beside their configuration
 readers (see ``platforms``); ``parse_route_table`` wraps any of them with
 the empty, unrecognised and truncated checks.
 
-``route_entry`` builds one route, ``interface_key`` matches interface names
-across the abbreviations the platforms print, ``vrf_name`` drops the names
-of the global table.
+``route_entry`` builds one route, ``vrf_name`` drops the names of the global
+table; ``interface_key`` (``model``) matches interface names across the
+abbreviations the platforms print.
 
 Pure (no I/O).
 """
@@ -28,6 +28,7 @@ from typing import Any
 
 from netcontrol.integrations.meraki.forwarding import canonical, is_address
 from netcontrol.integrations.pathtrace.ios_config import mask_length
+from netcontrol.integrations.pathtrace.model import interface_key
 
 RouteParser = Callable[[list[str]], list[dict]]
 
@@ -112,58 +113,8 @@ _SUB_CODES = {
 LOCAL = "Local address"
 _DEFAULTS = ("0.0.0.0/0", "::/0")
 
-# Interface name prefixes and their long form, so "Eth1/1" in a route table
-# and "Ethernet1/1" from SNMP are the same interface.
-_ABBREVIATIONS = {
-    "e": "ethernet",
-    "et": "ethernet",
-    "eth": "ethernet",
-    "ethernet": "ethernet",
-    "fa": "fastethernet",
-    "fastethernet": "fastethernet",
-    "gi": "gigabitethernet",
-    "gig": "gigabitethernet",
-    "gigabitethernet": "gigabitethernet",
-    "te": "tengigabitethernet",
-    "ten": "tengigabitethernet",
-    "tengigabitethernet": "tengigabitethernet",
-    "twe": "twentyfivegige",
-    "twentyfivegige": "twentyfivegige",
-    "fo": "fortygigabitethernet",
-    "fortygigabitethernet": "fortygigabitethernet",
-    "hu": "hundredgige",
-    "hundredgige": "hundredgige",
-    "po": "port-channel",
-    "port-channel": "port-channel",
-    "portchannel": "port-channel",
-    "vl": "vlan",
-    "vlan": "vlan",
-    "lo": "loopback",
-    "loopback": "loopback",
-    "tu": "tunnel",
-    "tunnel": "tunnel",
-    "mgmt": "management",
-    "ma": "management",
-    "management": "management",
-    # IOS-XR.
-    "mg": "management",
-    "mgmteth": "management",
-    "tengige": "tengigabitethernet",
-    "fortygige": "fortygigabitethernet",
-    "be": "bundle-ether",
-    "bundle-ether": "bundle-ether",
-}
 # The interfaces a route to nowhere names: IOS Null0, Aruba blackhole / reject.
 _DISCARD = ("blackhole", "reject")
-
-
-def interface_key(name: str) -> str:
-    """A loose key for an interface name: lower-case, abbreviations expanded."""
-    text = str(name or "").strip().lower().replace(" ", "")
-    match = re.match(r"^([a-z-]+)(.*)$", text)
-    if not match:
-        return text
-    return _ABBREVIATIONS.get(match.group(1), match.group(1)) + match.group(2)
 
 
 def route_entry(

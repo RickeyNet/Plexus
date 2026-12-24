@@ -115,6 +115,11 @@ export function campaignShowsCpld(
   return devices.some((d) => d.cpld_applies !== false);
 }
 
+/** Whether a device of the campaign has the Upgrade EPLD step (NX-OS). */
+export function campaignShowsEpld(devices: { upgrade_steps?: string[] }[]): boolean {
+  return devices.some((d) => d.upgrade_steps?.includes('epld'));
+}
+
 export interface UpgradeStepCopy {
   prestage: string;
   transfer: string;
@@ -122,6 +127,7 @@ export interface UpgradeStepCopy {
   activateNow: string;
   verify: string;
   cpld: string;
+  epld: string;
 }
 
 // What each campaign step does, for a switch campaign or a UPS campaign.
@@ -136,6 +142,7 @@ export function upgradeStepCopy(ups: boolean): UpgradeStepCopy {
       activateNow: 'Install now',
       verify: 'Reconnect and confirm each UPS reports the target firmware.',
       cpld: 'Not used for a UPS.',
+      epld: 'Not used for a UPS.',
     };
   }
   return {
@@ -146,6 +153,8 @@ export function upgradeStepCopy(ups: boolean): UpgradeStepCopy {
     verify: 'Reconnect and confirm each device is running the target version.',
     cpld:
       'Optional, after Verify: bring Catalyst 9400 supervisor CPLD up to the version the release lists. The standby reloads (a lone supervisor takes the chassis down); other devices are skipped.',
+    epld:
+      'Optional, after Verify, NX-OS only: upgrade the EPLDs the release left behind. The switch reloads where one needs it; vPC peers go one at a time.',
   };
 }
 
@@ -168,6 +177,7 @@ export type UpgradePhase =
   | 'verify'
   | 'verify_prestage'
   | 'cpld'
+  | 'epld'
   | 'commit';
 
 export function phaseLabel(phase: UpgradePhase | string): string {
@@ -179,6 +189,7 @@ export function phaseLabel(phase: UpgradePhase | string): string {
     // Phase key kept for stored history; it is the read-only status check.
     verify_prestage: 'Check Status',
     cpld: 'Firmware (CPLD)',
+    epld: 'Upgrade EPLD',
     commit: 'Commit',
   };
   return (
@@ -217,6 +228,9 @@ const STATUS_LABELS: Record<string, string> = {
   running_cpld: 'Upgrading supervisor CPLD…',
   cpld_complete: 'CPLD done',
   cpld_partial: 'CPLD partly done',
+  running_epld: 'Upgrading EPLDs…',
+  epld_complete: 'EPLDs done',
+  epld_partial: 'EPLDs partly done',
   prestage_complete: 'Prestage complete',
   transfer_complete: 'Transfer complete',
   activate_complete: 'Activated',
@@ -268,6 +282,7 @@ const PHASE_COLUMN_LABELS: Record<string, string> = {
   activate: 'Activate',
   verify: 'Verify',
   cpld: 'CPLD',
+  epld: 'EPLD',
 };
 
 export function phaseColumnLabel(phase: string): string {
@@ -291,6 +306,42 @@ export function phaseStatusDone(status: string | null | undefined): boolean {
 /** A device Activate held: reloaded and checked, waiting for an operator's Commit. */
 export function isAwaitingCommit(device: { phase?: string | null }): boolean {
   return device.phase === 'awaiting_commit';
+}
+
+/** A vPC pair's second switch, not upgraded yet: Commit of it upgrades and reloads it. */
+export function waitsForPeer(device: { phase?: string | null; pair_state?: string | null }): boolean {
+  return isAwaitingCommit(device) && device.pair_state === 'waiting';
+}
+
+/** What the row says about where the device is, in words where the stored phase is only a key. */
+export function devicePhaseText(device: { phase?: string | null; phase_detail?: string | null }): string {
+  if (device.phase === 'epld_done') return 'EPLDs up to date';
+  const worded = device.phase === 'pair_check_pending' || device.phase === 'not_compared';
+  return (worded && device.phase_detail) || device.phase || 'pending';
+}
+
+/** A device a campaign edit cannot remove: a phase is running on it, or it
+ *  is waiting for Commit or being committed. The server keeps these rows. */
+export function isLockedInEdit(device: {
+  phase?: string | null;
+  prestage_status?: string | null;
+  transfer_status?: string | null;
+  activate_status?: string | null;
+  verify_status?: string | null;
+  epld_status?: string | null;
+}): boolean {
+  return (
+    isAwaitingCommit(device) ||
+    device.phase === 'committing' ||
+    [
+      device.phase,
+      device.prestage_status,
+      device.transfer_status,
+      device.activate_status,
+      device.verify_status,
+      device.epld_status,
+    ].includes('running')
+  );
 }
 
 /** Why a device's state comparison did not pass (stored as JSON text or a list). */
@@ -328,24 +379,36 @@ export interface CommitPlan {
   failed: { id: number; reasons: string[] }[];
   /** The dialog asks for a reason and its button reads "Commit anyway". */
   needsOverride: boolean;
+  /** The device is a vPC pair's second switch: the dialog confirms its upgrade, not a commit. */
+  secondPeer: boolean;
 }
 
-/** What a Commit click covers: the given devices, or every device waiting, keeping only those still waiting. */
+/**
+ * What a Commit click covers: the given devices, or every device waiting,
+ * keeping only those still waiting. A vPC pair's second switch is only
+ * covered when it is given: confirming it reloads it.
+ */
 export function planCommit(
   devices: {
     id: number;
     phase?: string | null;
+    pair_state?: string | null;
     state_verdict?: string | null;
     state_reasons?: string[] | string | null;
   }[],
   onlyIds?: number[],
 ): CommitPlan {
   const wanted = onlyIds ? new Set(onlyIds) : null;
-  const waiting = devices.filter((d) => isAwaitingCommit(d) && (!wanted || wanted.has(d.id)));
+  const waiting = devices.filter((d) => isAwaitingCommit(d) && (wanted ? wanted.has(d.id) : !waitsForPeer(d)));
   const failed = waiting
     .filter(commitNeedsOverride)
     .map((d) => ({ id: d.id, reasons: stateReasons(d.state_reasons) }));
-  return { ids: waiting.map((d) => d.id), failed, needsOverride: failed.length > 0 };
+  return {
+    ids: waiting.map((d) => d.id),
+    failed,
+    needsOverride: failed.length > 0,
+    secondPeer: waiting.some(waitsForPeer),
+  };
 }
 
 export interface CommitWait {
@@ -395,4 +458,56 @@ export function commitWaitText(
     text: `Rolls back at ${clock(end)} (in ${formatTimeLeft(left)})${read ? `, read at ${clock(read)}` : ''}`,
     tone: left < WARN_WITHIN_MS ? 'warning' : 'neutral',
   };
+}
+
+// ── What a device type can do (the server reads it from the drivers) ───────
+
+interface DeviceSupport {
+  steps: string[];
+  image_platform: string;
+  refusal: string;
+}
+
+export interface DeviceTypeSupport {
+  default_device_type: string;
+  device_types: Record<string, DeviceSupport>;
+}
+
+/** A host's support; a type with no driver has none. Null while not loaded. */
+export function deviceSupport(
+  deviceType: string | null | undefined,
+  support: DeviceTypeSupport | undefined,
+): DeviceSupport | null {
+  if (!support) return null;
+  return (
+    support.device_types[deviceType || support.default_device_type] || {
+      steps: [],
+      image_platform: '',
+      refusal: 'Activate not supported on this platform',
+    }
+  );
+}
+
+/** The images that fit at least one of the chosen devices; all of them when none is known. */
+export function imagesForDevices<T extends { platform?: string | null }>(
+  images: T[],
+  deviceTypes: (string | null | undefined)[],
+  support: DeviceTypeSupport | undefined,
+): T[] {
+  const wanted = new Set(
+    deviceTypes.map((t) => deviceSupport(t, support)).flatMap((s) => (s?.steps.length ? [s.image_platform] : [])),
+  );
+  return wanted.size ? images.filter((img) => wanted.has(img.platform || 'iosxe')) : images;
+}
+
+/** A file that holds NX-OS EPLDs only: no switch runs it, so it is never offered as its image. */
+export function isEpldImage(image: { platform?: string | null }): boolean {
+  return image.platform === 'nxos_epld';
+}
+
+/** Whether a campaign step applies to any of the devices. A server that does
+ * not report the steps keeps every button. */
+export function campaignSupportsStep(devices: { upgrade_steps?: string[] }[], step: string): boolean {
+  if (!devices.some((d) => d.upgrade_steps)) return true;
+  return devices.some((d) => !d.upgrade_steps || d.upgrade_steps.includes(step));
 }

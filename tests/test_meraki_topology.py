@@ -18,6 +18,7 @@ import json
 import re
 import time
 from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
 
 import httpx
 import netcontrol.app as app_module
@@ -41,8 +42,10 @@ from netcontrol.integrations.meraki.unified import (
     node_details,
     search_index,
 )
+from netcontrol.integrations.remote_users import directory_entry, directory_section
 
 import pg_raw
+from viewer_harness import run_viewer
 
 # ── Client ───────────────────────────────────────────────────────────────────
 
@@ -1034,6 +1037,250 @@ def test_export_escapes_markup_in_device_names():
     assert '<script>alert("x")' not in html
     assert "<title>&lt;b&gt;Org &amp; Co&lt;/b&gt; - Network Topology</title>" in html
     assert html.count("</script>") == 3  # data block, layout and viewer only
+
+
+# Path Mode of the file for a remote user, run in Node (viewer_harness.py).
+
+
+def _user_snapshot() -> dict:
+    def node(node_id: str, kind: str, label: str, site: str, x: int, **fields) -> dict:
+        return {"id": node_id, "kind": kind, "label": label, "site": site, "x": x, "y": 0, "status": "online", **fields}
+
+    def user(node_id: str, label: str, ip: str, email: str, device: str) -> dict:
+        facts = {"title": "Remote user", "kind": "kv", "rows": [["Email", email]]}
+        return node(node_id, "user", label, "pop", 300, ip=ip, device_name=device, sections=[facts])
+
+    vlans = {
+        "title": "VLANs",
+        "kind": "table",
+        "columns": ["ID", "Name", "Subnet"],
+        "rows": [["1", "Lee lab", "10.1.1.0/24"]],
+    }
+
+    # The users the source knows, as its collection lists them on the map.
+    known = directory_section(
+        [
+            directory_entry(name="Lee Park", email="lee.park@example.com", connected=True, source="session"),
+            directory_entry(name="Morgan Ellis", device="LT-MORGAN", connected=False, source="registry"),
+            # A VPN gateway's user, who has an address and no node.
+            directory_entry(name="Ana Ruiz", connected=True, source="session", address="10.95.0.7"),
+        ]
+    )
+
+    def site(site_id: str, name: str, x: int, sections: list[dict]) -> dict:
+        box = {"x": x, "y": 0, "w": 100, "h": 100, "status": "online", "device_count": 1, "vpn_mode": "none"}
+        return {"id": site_id, "name": name, "sections": sections, **box}
+
+    return {
+        "org": {"name": "Example"},
+        "generated_at": "2026-01-01T00:00:00+00:00",
+        "sites": [site("hq", "Head office", 0, [vlans]), site("pop", "PoP New York", 300, [])],
+        "nodes": [
+            node("mx", "appliance", "hq-mx", "hq", 0, sections=[known]),
+            user("u1", "Lee Park", "10.88.0.14", "lee.park@example.com", "LT-LEE"),
+            user("u2", "Sam Okafor", "10.88.0.15", "sam.okafor@example.com", "LT-SAM"),
+            user("u3", "Sam Okafor", "10.88.0.16", "", "PHONE-SAM"),
+        ],
+        "edges": [],
+    }
+
+
+def _run_viewer(
+    tmp_path, steps: list[dict], *, tracer: bool = True, path: dict | None = None, data: dict | None = None
+) -> dict:
+    # A tracer with nothing in it: the harness answers in its place.
+    payload = {"version": "0", "files": {}, "modules": "", "inputs": ""} if tracer else None
+    html = render_topology_html(data or _user_snapshot(), tracer=payload, path=path)
+    return run_viewer(html, tmp_path, steps, {"10.88.0.14": "Lee Park"})
+
+
+def _picked(seen: dict) -> list[str]:
+    """The first column of the panel's "Picked" table."""
+    return [row[0] for row in seen["rows"] if len(row) == 3 and row != ["Pick", "Device", "Site"]]
+
+
+def test_export_viewer_finds_a_remote_user_by_every_way_as_one_pick(tmp_path):
+    lee = "Lee Park (10.88.0.14) - PoP New York - lee.park@example.com"
+    ways = [
+        {"pick": lee},
+        *({"pick": text, "enter": text} for text in ("10.88.0.14", "lee park", "LEE.PARK@example.com", "lt-lee")),
+    ]
+    steps = [{"look": True}]
+    for way in ways:
+        # Clicking the user on the map removes the pick only if it is the same one.
+        steps += [{**way, "look": True}, {"device": "Lee Park", "look": True}]
+    seen = _run_viewer(tmp_path, steps)["seen"]
+
+    start = seen[0]
+    assert "remote user" in start["placeholder"]
+    assert lee in start["options"]
+    # No e-mail address, none in the label.
+    assert "Sam Okafor (10.88.0.16) - PoP New York" in start["options"]
+    # A row that is no user keeps its label.
+    assert any(o.startswith("10.1.1.0/24 - Head office - ") for o in start["options"])
+    for picked, clicked in zip(seen[1::2], seen[2::2]):
+        assert _picked(picked) == ["10.88.0.14 (Remote user Lee Park)"]
+        assert _picked(clicked) == []
+
+
+def test_export_viewer_offers_users_for_part_of_a_name_and_every_exact_match(tmp_path):
+    result = _run_viewer(
+        tmp_path,
+        [
+            {"pick": "park", "enter": "park", "look": True},
+            {"click": 0, "look": True},
+            {"pick": "Sam Okafor", "enter": "Sam Okafor", "look": True},
+            {"pick": "pop new", "look": True},
+        ],
+    )
+    part, offered, both, place = result["seen"]
+    assert part["offered"] == [
+        ["Lee Park · 10.88.0.14", "lee.park@example.com · LT-LEE · PoP New York"],
+        ["Application or domain: park", "Traced to the internet as typed"],
+    ]
+    assert part["offered_tags"] == ["BUTTON", "BUTTON"]
+    assert 'names holding "park" - pick one below the box, or the name as typed at the end of the list' in part["text"]
+    assert _picked(part) == [] and "Internet application" not in part["text"]
+    assert _picked(offered) == ["10.88.0.14 (Remote user Lee Park)"]
+    assert "Sam Okafor is connected at 2 addresses (10.88.0.15, 10.88.0.16)" in both["text"]
+    assert both["offered_tags"] == ["BUTTON", "BUTTON"]
+    # Told apart by the e-mail address and the device, as while the name is typed.
+    assert both["offered"] == [
+        ["Sam Okafor · 10.88.0.15", "sam.okafor@example.com · LT-SAM · PoP New York"],
+        ["Sam Okafor · 10.88.0.16", "PHONE-SAM · PoP New York"],
+    ]
+    # No host or user holds the text: the subnet list is left to show its own entries.
+    assert place["offered"] == []
+
+
+def test_export_viewer_lists_other_subnets_after_users_and_still_takes_applications(tmp_path):
+    offered, app = _run_viewer(
+        tmp_path,
+        [{"pick": "ee", "look": True}, {"pick": "zoom", "enter": "zoom", "look": True}],
+    )["seen"]
+    # "ee" is in Lee Park's name and in the VLAN's: the user first, then the subnet.
+    assert [row[0] for row in offered["offered"]] == ["Lee Park · 10.88.0.14", "10.1.1.0/24 · VLAN 1 Lee lab"]
+    assert ["Internet application: zoom", "Internet (not on the map)", ""] in app["rows"]
+
+
+def test_export_viewer_names_the_device_of_subnets_that_read_alike(tmp_path):
+    data = _user_snapshot()
+    data["sites"].append({**data["sites"][0], "id": "hq2", "x": 600})
+    data["nodes"].append({**data["nodes"][0], "id": "mx2", "label": "hq2-mx", "site": "hq2", "x": 600, "sections": []})
+    offered, picked = _run_viewer(tmp_path, [{"pick": "ee", "look": True}, {"click": 2, "look": True}], data=data)[
+        "seen"
+    ]
+    assert offered["offered"][:3] == [
+        ["Lee Park · 10.88.0.14", "lee.park@example.com · LT-LEE · PoP New York"],
+        ["10.1.1.0/24 · VLAN 1 Lee lab", "Head office · hq-mx"],
+        ["10.1.1.0/24 · VLAN 1 Lee lab", "Head office · hq2-mx"],
+    ]
+    # Each row is picked at its own device.
+    assert picked["rows"] == [["Pick", "Device", "Site"], ["10.1.1.0/24 (VLAN 1 Lee lab)", "hq2-mx", "Head office"]]
+
+
+def test_export_viewer_leaves_the_subnets_room_and_says_how_many_more_there_are(tmp_path):
+    data = _user_snapshot()
+    [vlans] = data["sites"][0]["sections"]
+    vlans["rows"] = [[str(n), f"Park {n}", f"10.1.{n}.0/24"] for n in range(1, 56)]
+    lee = next(n for n in data["nodes"] if n["id"] == "u1")
+    data["nodes"] += [{**lee, "id": f"p{n}", "label": f"Parker {n}", "ip": f"10.88.1.{n}"} for n in range(1, 14)]
+    [seen] = _run_viewer(tmp_path, [{"pick": "park", "look": True}], data=data)["seen"]
+    titles = [row[0] for row in seen["offered"]]
+    assert sum(" · 10.88." in title for title in titles) == 12
+    assert sum(title.startswith("10.1.") for title in titles) == 50
+    # 14 users and 55 subnets match.
+    assert titles[62:] == ["7 more - type more of the name to narrow the list"]
+
+
+@pytest.mark.parametrize("tracer", [True, False])
+def test_export_viewer_says_a_known_user_was_not_connected(tmp_path, tracer):
+    steps = [
+        {"pick": "morgan ellis", "enter": "morgan ellis", "look": True},
+        {"pick": "lt-morgan", "enter": "lt-morgan"},
+    ]
+    result = _run_viewer(tmp_path, [*steps, {"look": True}], tracer=tracer)
+    for seen in result["seen"]:
+        # Not an internet application of that name.
+        assert "Morgan Ellis was not connected when this file was exported" in seen["text"]
+        assert _picked(seen) == [] and "Internet application" not in seen["text"]
+        assert ("Pick another address as the source and type the name in the user box" in seen["text"]) is tracer
+    assert result["asked"] == []
+
+
+@pytest.mark.parametrize("tracer", [True, False])
+def test_export_viewer_lists_a_known_user_who_was_not_connected_by_part_of_the_name(tmp_path, tracer):
+    result = _run_viewer(
+        tmp_path,
+        [{"pick": "morg", "look": True}, {"enter": "morg", "look": True}, {"click": 0, "look": True}],
+        tracer=tracer,
+    )
+    [typed, entered, clicked] = result["seen"]
+    absent = ["Morgan Ellis · not connected", "No address to trace from: not connected when this file was exported"]
+    app = ["Application or domain: morg", "Traced to the internet as typed"]
+    assert typed["offered"] == ([absent, app] if tracer else [absent])
+    # Listed to say why the user is not found, not to be picked.
+    assert typed["offered_tags"] == (["DIV", "BUTTON"] if tracer else ["DIV"])
+    # Enter does not make an internet application of the name either.
+    assert 'not connected when this file was exported have names holding "morg"' in entered["text"]
+    assert ("pick it at the end of the list" in entered["text"]) is tracer
+    assert _picked(entered) == _picked(clicked) == [] and result["asked"] == []
+
+
+def test_export_viewer_gives_the_address_of_a_connected_user_who_is_not_on_the_map(tmp_path):
+    [seen] = _run_viewer(tmp_path, [{"pick": "Ana Ruiz", "enter": "Ana Ruiz", "look": True}])["seen"]
+    assert "Ana Ruiz was connected with the address 10.95.0.7 when this file was exported" in seen["text"]
+    assert "Pick that address as the source" in seen["text"] and _picked(seen) == []
+
+
+@pytest.mark.parametrize("tracer", [True, False])
+def test_export_viewer_still_traces_to_a_domain_the_users_emails_hold(tmp_path, tracer):
+    [picked, emails] = _run_viewer(
+        tmp_path,
+        [{"pick": "example.com", "enter": "example.com", "look": True}, {"pick": "@example.com", "look": True}],
+        tracer=tracer,
+    )["seen"]
+    # The domain of everyone's e-mail address is no reason to offer everyone.
+    assert picked["offered"] == []
+    # Without the tracer the file cannot trace an application, so none is picked.
+    assert ("Internet application: example.com" in picked["text"]) is tracer
+    # With an "@" it is part of an e-mail address.
+    assert [row[0] for row in emails["offered"]][:2] == ["Lee Park · 10.88.0.14", "Sam Okafor · 10.88.0.15"]
+
+
+@pytest.mark.parametrize("tracer", [True, False])
+def test_export_viewer_names_the_user_of_a_leg_and_traces_from_the_address(tmp_path, tracer):
+    result = _run_viewer(
+        tmp_path,
+        [{"pick": "Lee Park", "enter": "Lee Park"}, {"pick": "10.1.1.9", "enter": "10.1.1.9", "look": True}],
+        tracer=tracer,
+    )
+    [seen] = result["seen"]
+    assert any(h.startswith("Lee Park (10.88.0.14)  →  10.1.1.9") for h in seen["headings"]), seen["headings"]
+    assert ("A connected Cato user" in seen["text"]) is tracer
+    if tracer:
+        assert result["asked"][0]["source"] == "10.88.0.14" and result["asked"][0]["source_user"] == ""
+        assert result["asked"][1]["destination"] == "10.88.0.14"
+        assert "Request, Lee Park (10.88.0.14) → 10.1.1.9 as user Lee Park" in seen["text"]
+
+
+def test_export_viewer_keys_an_embedded_user_pick_as_its_own(tmp_path):
+    data = _user_snapshot()
+    row = next(s for s in subnet_index(data) if s["node_id"] == "u1")
+    pick = {
+        "key": "s:10.88.0.14:u1",
+        "node": "u1",
+        "label": "Lee Park (10.88.0.14) · PoP New York",
+        "subnet": row,
+        "address": "10.88.0.14",
+    }
+    path = {"traffic": {"protocol": "", "port": None}, "source_user": "", "picks": [pick], "legs": []}
+    seen = _run_viewer(
+        tmp_path,
+        [{"look": True}, {"pick": "Lee Park", "enter": "Lee Park", "look": True}, {"device": "Lee Park", "look": True}],
+        path=path,
+    )["seen"]
+    assert [_picked(s) for s in seen] == [["10.88.0.14 (Remote user Lee Park)"]] * 2 + [[]]
 
 
 # ── Merge into the Topology graph ────────────────────────────────────────────

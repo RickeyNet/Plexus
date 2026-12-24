@@ -24,7 +24,7 @@
 - `client.ts`: Thin fetch wrapper around the Plexus FastAPI backend.
 - `cloud.ts`: Cloud Visibility (AWS / Azure / GCP) API hooks.
 - `commandRuns.ts`: The command runner (`/api/command-runs`): read-only show commands run on devices, the output kept per device, two runs compared.
-- `compliance.ts`: exports ComplianceSummary, ComplianceProfile, ComplianceAssignment, ComplianceScanResult, ComplianceHostStatus, ComplianceFinding, Credential, RunScanResult, ScanJobStart, ScanJobStatus (+80)
+- `compliance.ts`: exports ComplianceSummary, ComplianceProfile, ComplianceAssignment, ComplianceScanResult, ComplianceHostStatus, ComplianceFinding, Credential, RunScanResult, ScanJobStart, ScanJobStatus (+81)
 - `complianceRemediation.ts`: Fixing failed host compliance rules on devices (netcontrol/routes/compliance_remediation.py).
 - `configuration.ts`: exports ConfigDriftSummary, ConfigDriftEvent, ConfigDriftEventHistoryEntry, ConfigSnapshot, ConfigBackupSummary, ConfigBackupPolicy, ConfigBackup, ConfigBackupDetail, ConfigBackupDiff, ConfigBackupSearchMatch (+36)
 - `customData.ts`: Custom fields and tags: admin-defined fields and tags on every object type of the server's registry (hosts, groups, prefixes, VRFs, VLANs,…
@@ -59,7 +59,7 @@
 - `lab.ts`: exports LabEnvironment, LabDeviceSummary, LabDevice, LabRuntimeStatus, LabRuntimeEvent, DeployRuntimeResult, SimulateLiveResult, LabRunSummary, LabRunDetail, SimulateResult (+38)
 - `lifecycle.ts`: Hardware lifecycle under /api/lifecycle: end-of-life notices (on a device type or a part number), support contracts with the devices they c…
 - `maintenanceWindows.ts`: exports WindowRecurrence, WindowPolicy, MaintenanceWindowScope, MaintenanceWindow, MaintenanceWindowPayload, GateVerdict, useMaintenanceWindows, useMaintenanceWindow, useCreateMaintenanceWindow, useUpdateMaintenanceWindow (+6)
-- `meraki.ts`: exports MerakiBuildOptions, CloudProvider, CloudAccountProvider, ORG_PROVIDERS, CLOUD_ACCOUNT_PROVIDERS, isCloudAccountProvider, CatoBuildOptions, FmcBuildOptions, PanoramaBuildOptions, AppgateBuildOptions (+80)
+- `meraki.ts`: exports MerakiBuildOptions, CloudProvider, CloudAccountProvider, ORG_PROVIDERS, CLOUD_ACCOUNT_PROVIDERS, isCloudAccountProvider, CatoBuildOptions, FmcBuildOptions, PanoramaBuildOptions, AppgateBuildOptions (+83)
 - `merakiAlerts.ts`: Near-real-time Meraki alerts: the alert list (monitoring access) and the admin-only settings of the assurance-alert poll and the webhook re…
 - `metricCompare.ts`: What each series of the comparison page reads, in the order of `series`: a device metric from `/metrics/query`, an interface from the host'…
 - `monitoring.ts` **[large: ~2k lines]**: Monitoring, SLA, availability, capacity-planning, event-log and OID-profile API hooks.
@@ -95,7 +95,7 @@
 - `systemHealth.ts`: exports PollLoopState, PollSweep, LoopHeartbeat, ReceiverCounters, DeliveryQueue, SystemHealth, useSystemHealth
 - `toolHistory.ts`: exports ToolKind, ToolHistoryEntry, useToolHistory, useRecordToolHistory, useDeleteToolHistory
 - `topology.ts`: Topology API hooks - graph data, positions, discovery, STP, changes, util.
-- `upgrades.ts`: exports applyCampaignCacheEvent, ConfigBackup, useUpgradeBackups, useDeleteUpgradeBackup, upgradeBackupDownloadUrl, UpgradeImage, UpgradeImageUpdate, UploadImageResult, useUpgradeImages, uploadUpgradeImage (+27)
+- `upgrades.ts`: exports applyCampaignCacheEvent, ConfigBackup, useUpgradeBackups, useDeleteUpgradeBackup, upgradeBackupDownloadUrl, UpgradeImage, UpgradeImageUpdate, UploadImageResult, UpgradeDeviceSupport, UpgradeDeviceTypes (+30)
 - `validationRules.ts`: Data validation rules (admin only): checks the server runs on host, group, IPAM prefix and address, VLAN and VRF writes.
 - `vendorAlerts.ts`: Vendor alert feeds (the Cato events feed, AWS, Azure): the alert list (monitoring access) and the admin-only settings and Poll Now of each…
 - `virtualization.ts`: Virtualization under /api/virtualization (docs/virtualization.md): cluster types, cluster groups, clusters with their hypervisor hosts, vir…

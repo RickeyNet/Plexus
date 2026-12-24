@@ -750,6 +750,32 @@ def build_sample_raw(branches: int = 10, *, now: datetime | None = None) -> dict
         "devices": devices,
         "org": {
             "device_statuses": statuses,
+            # Hardware end of sale / end of support (``meraki.eox``): invented
+            # dates for the first three devices, none for the rest.
+            "inventory_eox": [
+                {"serial": d["serial"], "eox": eox}
+                for d, eox in zip(
+                    devices,
+                    (
+                        {
+                            "status": "endOfSale",
+                            "endOfSaleAt": "2026-03-31T00:00:00Z",
+                            "endOfSupportAt": "2031-03-31T00:00:00Z",
+                        },
+                        {
+                            "status": "nearEndOfSupport",
+                            "endOfSaleAt": "2022-06-30T00:00:00Z",
+                            "endOfSupportAt": "2027-06-30T00:00:00Z",
+                        },
+                        {
+                            "status": "endOfSupport",
+                            "endOfSaleAt": "2020-01-31T00:00:00Z",
+                            "endOfSupportAt": "2025-01-31T00:00:00Z",
+                        },
+                    ),
+                    strict=False,
+                )
+            ],
             **_sample_wireless_reads(devices, {s["serial"] for s in statuses if s["status"] != "offline"}),
             "uplink_statuses": uplinks,
             "uplink_loss_latency": uplink_loss_latency(uplinks),

@@ -79,6 +79,8 @@ starts with `=`, `+`, `-` or `@` is saved with a leading apostrophe.
 
 ## The panels, top to bottom
 
+In the new interface, on a screen wider than 900 pixels, some panels sit side by side in pairs: **Site Health** beside **Device Type Health**, **Availability** beside **Average Response Time**, **Busiest Interfaces** beside **Top Talkers**, and **Backup Status** beside **Recent Events**. When one panel of a pair is not shown, the other takes the whole width. On a phone every panel takes the full width, one under another.
+
 | Panel | What it shows | Data source |
 |---|---|---|
 | **Needs attention** / **All clear** | Every current problem, critical first. Each row counts what is wrong (the count opens the panel or page with the list), names the first few affected things, each a link to its own detail (a device to its device page, an interface to its detail on the device page, an alert to its alert page, a site, uplink or tunnel to its view under **Availability & SLA > Integrations**), and says on one line why the first is listed: the device's worst reason (what was measured, against what, since when, what raised it), "Last poll failed", "CPU 97% (critical from 90%)", the backup error, what the integration reports and since when. For devices that are down it names the cause first, with the number of devices behind it. Its device, interface and integration rows are repeated as **Right now** on **Monitoring > Alerts** | Device polls, open alerts, latest backups, topology sources, integration availability, AP Planner access points |

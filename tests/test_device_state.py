@@ -900,3 +900,310 @@ def test_ios_xr_a_wrapped_hsrp_row_keeps_the_virtual_address():
     assert before["fhrp"]["items"][key] == "Standby 2001:db8::1"
     for after in (rows("2001:db8:0:1::bbbb"), rows("2001:db8:0:1::aaaa", " ")):
         assert _xr(show_hsrp_brief=after)["fhrp"]["items"][key] == "Standby 2001:db8::1"
+
+
+# ── Cisco NX-OS switching areas (all output invented) ────────────────────────
+
+NXOS_REFUSED = "% Invalid command at '^' marker."
+
+NXOS_OUTPUT = {
+    "show spanning-tree root": (
+        "                                        Root Hello Max Fwd\n"
+        "Vlan                   Root ID          Cost  Time  Age Dly  Root Port\n"
+        "---------------- -------------------- ------- ----- --- ---  ----------------\n"
+        "VLAN0001          32769 0000.5e00.5301       0    2   20  15  This bridge is root\n"
+        "VLAN0010          24586 0000.5e00.5302       4    2   20  15  port-channel1\n"
+    ),
+    "show spanning-tree": (
+        "VLAN0010\n  Spanning tree enabled protocol rstp\n\n"
+        "Interface        Role Sts Cost      Prio.Nbr Type\n"
+        "---------------- ---- --- --------- -------- --------------------------------\n"
+        "Po1              Root FWD 1         128.4096 (vPC peer-link) Network P2p\n"
+        "Eth1/1           Desg FWD 4         128.1    P2p\n"
+    ),
+    "show interface trunk": (
+        "--------------------------------------------------------------------------------\n"
+        "Port          Native  Status        Port\n"
+        "              Vlan                  Channel\n"
+        "--------------------------------------------------------------------------------\n"
+        "Eth1/1        1       trunking      --\n"
+        "Eth1/47       1       trnk-bndl     Po1\n"
+        "Po1           1       trunking      --\n\n"
+        "--------------------------------------------------------------------------------\n"
+        "Port          Vlans Allowed on Trunk\n"
+        "--------------------------------------------------------------------------------\n"
+        "Eth1/1        1-4094\nEth1/47       1,10\nPo1           1,10\n\n"
+        "--------------------------------------------------------------------------------\n"
+        "Port          Vlans Err-disabled on Trunk\n"
+        "--------------------------------------------------------------------------------\n"
+        "Eth1/1        none\n\n"
+        "--------------------------------------------------------------------------------\n"
+        "Port          STP Forwarding\n"
+        "--------------------------------------------------------------------------------\n"
+        "Eth1/1        1,10,\n              20\nEth1/47       none\nPo1           1,10\n"
+    ),
+    "show port-channel summary": (
+        "Flags:  D - Down        P - Up in port-channel (members)\n"
+        "--------------------------------------------------------------------------------\n"
+        "Group Port-       Type     Protocol  Member Ports\n"
+        "      Channel\n"
+        "--------------------------------------------------------------------------------\n"
+        "1     Po1(SU)     Eth      LACP      Eth1/47(P)   Eth1/48(P)\n"
+    ),
+    "show module": (
+        "Mod Ports             Module-Type                       Model          Status\n"
+        "--- ----- ------------------------------------- --------------------- ---------\n"
+        "1    48   48x10G Ethernet Module                N9K-X9748            ok\n"
+        "27   0    Supervisor Module                     N9K-SUP-A            active *\n"
+        "28   0    Supervisor Module                     N9K-SUP-A            ha-standby\n\n"
+        "Mod  Sw                       Hw    Slot\n"
+        "---  ----------------------  ------ ----\n"
+        "1    10.3(4)                  1.0    LC1\n\n"
+        "Mod  Online Diag Status\n---  ------------------\n1    Pass\n\n"
+        "Xbar Ports             Module-Type                       Model          Status\n"
+        "---- ----- ------------------------------------- --------------------- ---------\n"
+        "22   0    Fabric Module                         N9K-C9504-FM         ok\n"
+    ),
+    "show system redundancy status": (
+        "Redundancy mode\n---------------\n      administrative:   HA\n         operational:   HA\n\n"
+        "This supervisor (sup-1)\n-----------------------\n    Redundancy state:   Active\n"
+        "    Supervisor state:   Active\n      Internal state:   Active with HA standby\n\n"
+        "Other supervisor (sup-2)\n------------------------\n    Redundancy state:   Standby\n"
+        "    Supervisor state:   HA standby\n      Internal state:   HA standby\n"
+    ),
+    "show vpc brief": (
+        "vPC domain id                     : 10\n"
+        "Peer status                       : peer adjacency formed ok\n"
+        "vPC keep-alive status             : peer is alive\n"
+        "Configuration consistency status  : success\n\n"
+        "vPC Peer-link status\n---------------------------------------------------------------------\n"
+        "id    Port   Status Active vlans\n--    ----   ------ ------------\n1     Po1    up     1,10\n\n"
+        "vPC status\n----------------------------------------------------------------------------\n"
+        "Id    Port          Status Consistency Reason                Active vlans\n"
+        "--    ------------  ------ ----------- ------                ---------------\n"
+        "50    Po50          up     success     success               1,10\n"
+        "51    Po51          down*  success     success               -\n"
+    ),
+    "show environment": (
+        "Fan:\n---------------------------------------------------------------------------\n"
+        "Fan             Model                Hw     Direction       Status\n"
+        "---------------------------------------------------------------------------\n"
+        "Fan1(sys_fan1)  NXA-FAN-30CFM-F      --     front-to-back   Ok\n"
+        "Fan2(sys_fan2)  NXA-FAN-30CFM-F      --     front-to-back   Not Ok\n"
+        "Fan Zone Speed: Zone 1: 0x80\nFan Air Filter : Absent\n\n"
+        "Power Supply:\nVoltage: 12 Volts\n"
+        "PS  Model                Input       Output      Capacity    Status\n"
+        "--  -------------------  ----------  ----------  ----------  ----------\n"
+        "1   NXA-PAC-650W-PI         85 W        70 W       650 W     Ok\n"
+        "2   NXA-PAC-650W-PI          0 W         0 W       650 W     Shutdown\n\n"
+        "Power Usage Summary:\nPower Supply redundancy mode (configured)   PS-Redundant\n\n"
+        "Temperature:\nModule   Sensor   MajorThresh  MinorThres  CurTemp  Status\n"
+        "1        FRONT    70           42          30       Ok\n"
+    ),
+    "show cdp neighbors": (
+        "Capability Codes: R - Router, T - Trans-Bridge, B - Source-Route-Bridge\n"
+        "                  S - Switch, H - Host, I - IGMP, r - Repeater,\n\n"
+        "Device-ID          Local Intrfce  Hldtme Capability  Platform      Port ID\n"
+        "lab-nx-02(FDO00000001)\n"
+        "                    Eth1/47        170    R S I s   N9K-C93180    Eth1/47\n\n"
+        "Total entries displayed: 1\n"
+    ),
+    "show lldp neighbors": (
+        "Capability codes:\n  (R) Router, (B) Bridge, (T) Telephone\n"
+        "Device ID            Local Intf      Hold-time  Capability  Port ID\n"
+        "lab-sw.example.com   Eth1/1          120        BR          Ethernet1/9\n"
+        "Total entries displayed: 1\n"
+    ),
+    "show hsrp brief": (
+        "*:IPv6 group   #:group belongs to a bundle\n"
+        "                     P indicates configured to preempt.\n"
+        " Interface   Grp  Prio P State    Active addr      Standby addr     Group addr\n"
+        "  Vlan10      10   110  P Active   local            192.0.2.3        192.0.2.1       (conf)\n"
+    ),
+    "show vrrp": (
+        "      Interface  VR IpAddress        Pri Time Pre State   VR IP addr\n"
+        "---------------------------------------------------------------\n"
+        "         Vlan20  20 192.0.2.2        100  1 s    Y  Master  192.0.2.129\n"
+    ),
+    "show vlan brief": (
+        "VLAN Name                             Status    Ports\n"
+        "---- -------------------------------- --------- -------------------------------\n"
+        "10   users                            active    Po1, Eth1/1\n"
+    ),
+    "show power inline": (
+        "Interface  Admin  Oper    Power   Device              Class  Max\n"
+        "                          (Watts)\n"
+        "Eth1/1     auto   on      15.4    IP Phone            3      30.0\n"
+    ),
+    "show interface status err-disabled": (
+        "--------------------------------------------------------------------------------\n"
+        "Port          Name               Status    Reason\n"
+        "--------------------------------------------------------------------------------\n"
+        "Eth1/5        link to the lab    down      BPDUGuard errDisable\n"
+    ),
+}
+
+NXOS_ITEMS = {
+    "stp": {
+        "VLAN0001 root": "32769 0000.5e00.5301 via -",
+        "VLAN0010 root": "24586 0000.5e00.5302 via port-channel1",
+        "VLAN0010 Po1": "Root FWD",
+        "VLAN0010 Eth1/1": "Desg FWD",
+    },
+    "trunks": {
+        "Eth1/1": "trunking native 1 fwd 1,10,20",
+        "Eth1/47": "trnk-bndl native 1 fwd none",
+        "Po1": "trunking native 1 fwd 1,10",
+    },
+    "port_channels": {"Po1": "SU LACP Eth1/47(P) Eth1/48(P)"},
+    "modules": {
+        "slot 1": "N9K-X9748 ok",
+        "slot 27": "N9K-SUP-A active",
+        "slot 28": "N9K-SUP-A ha-standby",
+        "xbar 22": "N9K-C9504-FM ok",
+    },
+    "stack": {
+        "redundancy": "mode HA standby HA standby",
+        "vpc peer": "peer adjacency formed ok, peer is alive",
+        "vpc 50": "vpc up",
+        "vpc 51": "vpc down",
+    },
+    "environment": {
+        "fan Fan1(sys_fan1)": "ok",
+        "fan Fan2(sys_fan2)": "not-ok",
+        "PS 1": "ok",
+        "PS 2": "shutdown",
+    },
+    "cdp_lldp": {"cdp Et1/47": "lab-nx-02 Et1/47", "lldp Et1/1": "lab-sw Et1/9"},
+    "fhrp": {"hsrp Vlan10 10": "Active 192.0.2.1", "vrrp Vlan20 20": "Master 192.0.2.129"},
+    "vlans": {"10": "users active"},
+    "poe": {"Eth1/1": "on 3"},
+    "err_disabled": {"Eth1/5": "bpduguard errdisable"},
+}
+
+
+def _nxos(area: str, text: str | None = None) -> dict:
+    commands = get_driver("cisco_nxos").show_commands.state[area]
+    outputs = {c: (NXOS_OUTPUT[c] if text is None else text, "") for c in commands}
+    return ds.parse_state("cisco_nxos", outputs, (area,))[area]
+
+
+@pytest.mark.parametrize("device_type", ["cisco_nxos", "cisco_nxos_ssh"])
+def test_nxos_reads_every_area_with_allowed_commands(device_type):
+    shown = get_driver(device_type).show_commands
+    assert all(shown.allows(c) for c in ds.first_commands(device_type))
+    assert set(NXOS_ITEMS) == set(ds.UPGRADE_AREAS)
+    assert set(NXOS_OUTPUT) == {c for area in NXOS_ITEMS for c in shown.state[area]}
+
+
+@pytest.mark.parametrize("area", NXOS_ITEMS)
+def test_nxos_area_keeps_the_comparable_fields(area):
+    assert _nxos(area) == {"status": "ok", "error": "", "count": len(NXOS_ITEMS[area]), "items": NXOS_ITEMS[area]}
+
+
+@pytest.mark.parametrize("area", NXOS_ITEMS)
+def test_nxos_area_with_an_empty_or_refused_answer(area):
+    assert _nxos(area, "")["items"] == {}
+    assert _nxos(area, NXOS_REFUSED)["status"] == "absent"
+
+
+def test_nxos_module_with_a_blank_model_takes_no_word_of_its_type():
+    text = (
+        "Mod Ports             Module-Type                       Model          Status\n"
+        "--- ----- ------------------------------------- --------------------- ---------\n"
+        "1    0    Supervisor Module                                           ok\n"
+        "2    48   Example module type filling the whole                       ok\n"
+        "3    0    Module present                                              powered-dn\n"
+        "4    48   48x10G Ethernet Module                N9K-X9748             ok\n"
+    )
+    items = ds.parse_state("cisco_nxos", {"show module": (text, "")}, ("modules",))["modules"]["items"]
+    assert items == {"slot 1": "- ok", "slot 2": "- ok", "slot 3": "- powered-dn", "slot 4": "N9K-X9748 ok"}
+    assert ds._worse("modules", items["slot 1"], "- powered-dn") is True
+    assert ds._worse("modules", items["slot 1"], items["slot 1"]) is False
+    # A capture stored with the type's word as the model still compares.
+    assert ds._worse("modules", "Module ok", items["slot 1"]) is False
+
+
+def test_nxos_single_supervisor_without_vpc_has_no_redundancy_item():
+    single = (
+        "Redundancy mode\n      administrative:   HA\n         operational:   None\n\n"
+        "This supervisor (sup-1)\n    Supervisor state:   Active\n\n"
+        "Other supervisor (sup-2)\n    Redundancy state:   Not present\n"
+    )
+    outputs = {"show system redundancy status": (single, ""), "show vpc brief": (NXOS_REFUSED, "")}
+    assert ds.parse_state("cisco_nxos", outputs, ("stack",))["stack"]["items"] == {}
+
+
+@pytest.mark.parametrize(
+    ("area", "before", "after", "lost"),
+    [
+        ("trunks", "trunking native 1 fwd 1,10", "trunking native 1 fwd 1", True),
+        ("trunks", "trunking native 1 fwd 1", "not-trunking native 1 fwd 1", True),
+        ("trunks", "trunking native 1 fwd 1", "trunking native 9 fwd 1", True),
+        ("trunks", "trunking native 1 fwd 1", "trunking native 1 fwd 1,10", False),
+        ("modules", "N9K-SUP-A active", "N9K-SUP-A ha-standby", False),
+        ("modules", "N9K-SC-A active", "N9K-SC-A standby", False),
+        ("modules", "N9K-SC-A standby", "N9K-SC-A active", False),
+        ("modules", "N9K-SC-A standby", "N9K-SC-A powered-dn", True),
+        ("modules", "N9K-SC-A standby", None, True),
+        ("modules", "N9K-X9748 ok", "N9K-X9748 powered-dn", True),
+        ("modules", "N9K-X9748 ok", "N9K-X9748 initializing", False),
+        ("stack", "mode HA standby HA standby", "mode None standby Offline", True),
+        ("stack", "mode HA standby HA standby", None, True),
+        ("stack", "mode HA standby HA standby", "mode HA standby HA synchronization in progress", False),
+        ("stack", "peer adjacency formed ok, peer is alive", "peer link is down, peer is alive", True),
+        ("stack", "vpc up", "vpc down", True),
+        ("stack", "vpc down", "vpc up", False),
+        ("environment", "ok", "not-ok", True),
+        ("fhrp", "Active 192.0.2.1", "Initial 192.0.2.1", True),
+    ],
+)
+def test_nxos_losses(area, before, after, lost):
+    assert ds._worse(area, before, after) is lost
+
+
+def test_nxos_err_disabled_keeps_a_port_whose_status_names_the_cause():
+    text = (
+        "Port          Name               Status    Reason\n"
+        "Eth1/2        --                 linkFlapErr        linkFlapErrDisabled\n"
+        "Eth1/3        uplink to the lab  linkFlapErr        linkFlapErrDisabled\n"
+        "Po7           --                 err-disabled       BPDUGuard errDisable\n"
+    )
+    assert _nxos("err_disabled", text)["items"] == {
+        "Eth1/2": "linkflaperrdisabled",
+        "Eth1/3": "linkflaperrdisabled",
+        "Po7": "bpduguard errdisable",
+    }
+
+
+@pytest.mark.parametrize(
+    ("row", "reason"),
+    [
+        ("Eth1/2        --                 linkFlapErr linkFlapErrDisabled", "linkflaperrdisabled"),
+        ("Eth1/2        uplink to the lab down BPDUGuard errDisable", "bpduguard errdisable"),
+        ("Eth1/2        --                 err-disabled BPDUGuard errDisable", "bpduguard errdisable"),
+        ("Eth1/2 link down to lab down BPDUGuard errDisable", "bpduguard errdisable"),
+    ],
+)
+def test_nxos_err_disabled_reason_leaves_out_a_status_one_space_away(row, reason):
+    assert _nxos("err_disabled", row + "\n")["items"] == {"Eth1/2": reason}
+
+
+def test_nxos_per_module_power_does_not_overwrite_the_supplies():
+    text = (
+        "Power Supply:\nVoltage: 50 Volts\n"
+        "1        N7K-AC-6.0KW            600 W       6000 W    Ok\n"
+        "2        N7K-AC-6.0KW              0 W       6000 W    Shutdown\n"
+        "Module   Model               Draw    Allocated    Status\n"
+        "1        N7K-SUP2E           125 W       265 W    Powered-Up\n"
+        "3        N7K-F348XP-25       300 W       450 W    Powered-Up\n"
+    )
+    assert _nxos("environment", text)["items"] == {"PS 1": "ok", "PS 2": "shutdown"}
+
+
+def test_nxos_state_stored_with_five_areas_still_compares():
+    stored = ds.parse_state("cisco_nxos", {}, ds.BASE_AREAS)
+    now = ds.parse_state("cisco_nxos", {c: (t, "") for c, t in NXOS_OUTPUT.items()})
+    rows = {row["area"]: row for row in ds.compare_states(stored, now)}
+    assert rows["trunks"]["result"] == "not_compared"
+    assert ds.judge([rows["trunks"]], ds.UPGRADE_STATE_RULE) == []

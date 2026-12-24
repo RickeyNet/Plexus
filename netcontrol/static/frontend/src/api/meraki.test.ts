@@ -1,8 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { PathPick } from '@/pages/Topology/paths';
 
-import { pathTraceSearch, reachabilityFileUrl, reachabilitySearch, topologyExportUrl, type MerakiSubnet } from './meraki';
+import { pathTraceSearch, pathUserSuggestionsQuery, reachabilityFileUrl, reachabilitySearch, topologyExportUrl, type MerakiSubnet } from './meraki';
 
 const subnet: MerakiSubnet = {
   org_ref: 1,
@@ -116,6 +116,22 @@ describe('reachabilitySearch', () => {
     for (const source_user of [undefined, '', '   ']) {
       expect(new URLSearchParams(reachabilitySearch({ ...sweep, source_user })).has('source_user')).toBe(false);
       expect(query(reachabilityFileUrl({ ...sweep, source_user }, 'csv')).has('source_user')).toBe(false);
+    }
+  });
+});
+
+describe('pathUserSuggestionsQuery', () => {
+  it('asks for the users holding the text, from two characters on', async () => {
+    expect(pathUserSuggestionsQuery('l').enabled).toBe(false);
+    const lookup = pathUserSuggestionsQuery(' lee park ');
+    expect(lookup.enabled).toBe(true);
+    const fetched = vi.fn(async () => new Response('{"items":[]}', { headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetched);
+    try {
+      await (lookup.queryFn as (context: { signal?: AbortSignal }) => Promise<unknown>)({});
+      expect(String((fetched.mock.calls[0] as unknown[])[0])).toBe('/api/topology/path/users?q=lee%20park&limit=8');
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 });

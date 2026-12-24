@@ -57,7 +57,7 @@ Tables from a to c (part 6 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/ipam_model.py` (21): `_aggregate_values`, `_next_prefix_target`, `_require_group` (+18)
 - Routes (21): `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/racks/{rack_id}/power`, `DELETE /api/ipam/aggregates/{aggregate_id}` (+15)
 - Requested by (5): `api/dcim.ts:useDcimList`, `api/dcim.ts:useDcimRecord`, `api/dcim.ts:useDeleteDcimRecord`, `api/dcim.ts:useRackPower`, `api/dcim.ts:useSaveDcimRecord`
-- Candidate tests: `tests/test_csrf_session_binding.py`, `tests/test_git_sources.py`, `tests/test_opnsense_carp.py`, `tests/test_os_cves.py`, `tests/test_requirements_lock.py`, `tests/test_software.py` (+3)
+- Candidate tests: `tests/test_csrf_session_binding.py`, `tests/test_git_sources.py`, `tests/test_ipam_conflict_alerts.py`, `tests/test_ipam_reclaimable.py`, `tests/test_opnsense_carp.py`, `tests/test_os_cves.py` (+5)
 
 ## `credentials`
 
@@ -78,7 +78,7 @@ Tables from a to c (part 6 of 6). Per table, what a change to it moves, first or
   - (+7 files)
 - Routes (24): `POST /api/admin/users`, `DELETE /api/admin/users/{user_id}`, `POST /api/credentials`, `GET /api/credentials/secrets-providers`, `POST /api/credentials/service`, `DELETE /api/credentials/service/{cred_id}` (+18)
 - Requested by (20): `api/gitSources.ts:useDeleteGitSource`, `api/gitSources.ts:useGitSources`, `api/gitSources.ts:useUpdateGitSource`, `api/inventory.ts:useDiscoverySshDefaults`, `api/jobs.ts:useCreateCredential`, `api/jobs.ts:useCredentialUsage` (+14)
-- Candidate tests: `tests/test_deployment_credentials_reach_device_login.py`, `tests/test_credential_usage.py`, `tests/test_secrets_providers.py`, `tests/test_inventory_collection.py`, `tests/test_week6_api_token_integration.py`, `tests/test_authz_cache.py` (+85)
+- Candidate tests: `tests/test_deployment_credentials_reach_device_login.py`, `tests/test_credential_usage.py`, `tests/test_secrets_providers.py`, `tests/test_inventory_collection.py`, `tests/test_week6_api_token_integration.py`, `tests/test_authz_cache.py` (+88)
 
 ## `critical_interfaces`
 

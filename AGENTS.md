@@ -102,4 +102,4 @@ vendors are Cisco, Cato, AWS and Azure; a gap there is a bug, not a backlog item
 - After adding, renaming or removing a file, route, table or skill, or editing an indexed guide or skill trigger, run `python tools/build_agent_index.py` (CI runs `--check`); fix a hand-written guide in the same change when the change makes it wrong
 
 ## File Size Warning
-- `routes/database.py` is ~4,000 lines (most of it the base `SCHEMA`; queries live in `routes/db/*.py`) - use offset/limit when reading; `agent-index/generated/backend-files/` flags the other large files
+- `routes/database.py` is ~5,000 lines (most of it the base `SCHEMA`; queries live in `routes/db/*.py`) - use offset/limit when reading; `agent-index/generated/backend-files/` flags the other large files

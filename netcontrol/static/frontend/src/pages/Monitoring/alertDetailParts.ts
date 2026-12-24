@@ -11,6 +11,7 @@ import { sampleValue } from '@/pages/Dashboard/helpers';
 import { flowTalkersPath, parseFlowWindow } from '@/pages/DeviceDetail/flowView';
 
 import { baselineMetricOfAlert } from './baselineRules';
+import { plexusClosedReason } from './helpers';
 
 /**
  * The stored sample (``metric_samples``, written per poll by
@@ -200,7 +201,12 @@ export function alertTimeline(
     // An operator resolved it (its cleared time is that moment, not its source's).
     push(alert.resolved_at ?? alert.cleared_at, 'resolved', `Resolved by ${resolvedBy}`);
   } else if (alert.cleared_at) {
-    push(alert.cleared_at, 'cleared', 'Cleared: its source saw the condition gone');
+    const why = plexusClosedReason(resolvedBy);
+    push(
+      alert.cleared_at,
+      'cleared',
+      why ? `Closed by Plexus: ${why}` : 'Cleared: its source saw the condition gone',
+    );
   } else if (alert.acknowledged && alert.acknowledged_by === AUTO_RESOLVED) {
     push(alert.acknowledged_at, 'cleared', 'Cleared: its source resolved it');
   }

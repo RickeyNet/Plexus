@@ -1,10 +1,10 @@
-import { FormEvent, type ReactNode, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useMemo, useRef, useState } from 'react';
 import { type UseQueryResult, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
+import { useIsAdmin } from '@/api/auth';
 import { groupLabel } from '@/api/inventory';
-import { Badge, StatusBadge } from '@/components/Badge';
-import { BusyButton } from '@/components/BusyButton';
+import { Badge } from '@/components/Badge';
 import { CustomDataFilter } from '@/components/CustomDataFilter';
 import { EmptyState } from '@/components/EmptyState';
 import { ExportTemplatesMenu } from '@/components/ExportTemplatesMenu';
@@ -18,8 +18,6 @@ import { SortableTh } from '@/components/SortableTh';
 import { StatGrid, StatTile } from '@/components/StatTile';
 import { QueryError } from '@/components/QueryError';
 import { TabBar } from '@/components/TabBar';
-import { useDialogs } from '@/components/DialogProvider-context';
-import { KebabMenu, MenuItem, MenuSeparator } from '@/components/Menu';
 import { TagChips } from '@/components/TagChips';
 import { WidenToggle } from '@/components/WidenToggle';
 import { type CustomDataFilterValue, EMPTY_CUSTOM_DATA_FILTER, isEmptyFilter } from '@/lib/customData';
@@ -28,7 +26,6 @@ import { compareIpText } from '@/lib/ipNetwork';
 import { utilizationTone } from '@/lib/severity';
 import { useShowMore } from '@/lib/useShowMore';
 import { type Comparator, compareNumber, compareText, useTableSort } from '@/lib/useTableSort';
-import { usePendingKeys } from '@/lib/usePendingKeys';
 import { usePathTab } from '@/lib/usePathTab';
 import { bringIntoView, splitGridStyle, useWideDetail } from '@/lib/wideDetail';
 
@@ -37,11 +34,7 @@ import {
   type IpamReach,
   type IpamSource,
   type IpamSubnet,
-  type IpamSyncConfig,
-  type ReconcileDiff,
   ipamExportUrl,
-  useDeleteDhcpServer,
-  useDeleteIpamSource,
   useDhcpCorrelation,
   useDhcpExhaustion,
   useDhcpServers,
@@ -51,36 +44,29 @@ import {
   useIpamSyncConfig,
   useReconcileDiffs,
   useReconcileRuns,
-  useResolveDiff,
-  useRunReconcile,
-  useSyncDhcpServer,
-  useSyncIpamSource,
-  useUpdateIpamSource,
-  useUpdateIpamSyncConfig,
 } from '@/api/ipam';
 import { useInventoryGroups } from '@/api/compliance';
-import { formatBackendDateTime } from '@/lib/datetime';
 
 import { DefineSubnetModal } from './DefineSubnetModal';
+import { DhcpCard } from './DhcpCard';
 import { DhcpServerModal } from './DhcpServerModal';
 import { AggregatesTab, NamespacesTab, RouteTargetsTab, VlanGroupsTab } from './IpamRecordsTabs';
 import { IpamSourceModal } from './IpamSourceModal';
+import { LiveConflicts } from './LiveConflicts';
+import { PossiblyUnused } from './PossiblyUnused';
 import { OverlapsCard } from './OverlapsCard';
 import { ReachRulesTab } from './ReachRulesTab';
-import { SnapshotScheduleBar } from './SnapshotScheduleBar';
+import { ReconcileCard } from './ReconcileCard';
+import { SourcesCard } from './SourcesCard';
 import { SubnetDrilldown } from './SubnetDrilldown';
 import { VlansTab } from './VlansTab';
 import { VrfsTab } from './VrfsTab';
 import {
-  driftBadgeClass,
-  driftLabel,
   filterSubnetsByCustomData,
   filterSubnetsByKind,
   filterSubnetsByReach,
   filterSubnetsBySource,
   formatSubnetPreview,
-  isCollectionFed,
-  providerLabel,
   REACH_FILTER_ORDER,
   REACH_LABELS,
   REACH_TITLES,
@@ -96,10 +82,6 @@ import {
   usedByCounts,
   vlanLink,
 } from './helpers';
-
-type DiffResolution = 'accept_plexus' | 'accept_ipam' | 'ignored';
-
-const DIFF_RESOLUTIONS: DiffResolution[] = ['accept_plexus', 'accept_ipam', 'ignored'];
 
 type ModalState =
   | { kind: 'none' }
@@ -170,6 +152,7 @@ export function Ipam() {
 
 function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
   const qc = useQueryClient();
+  const isAdmin = useIsAdmin();
   const navigate = useNavigate();
   const [groupId, setGroupId] = useState<number | null>(null);
   const [includeCloud, setIncludeCloud] = useState(true);
@@ -300,10 +283,12 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
     // no-op'd the reconcile and DHCP panels.
     qc.invalidateQueries({ queryKey: ['ipam-overview'] });
     qc.invalidateQueries({ queryKey: ['ipam-subnet-detail'] });
+    qc.invalidateQueries({ queryKey: ['ipam-live-conflicts'] });
     qc.invalidateQueries({ queryKey: ['ipam-sources'] });
     qc.invalidateQueries({ queryKey: ['ipam-reconcile-runs'] });
     qc.invalidateQueries({ queryKey: ['ipam-reconcile-diffs'] });
     qc.invalidateQueries({ queryKey: ['dhcp-servers'] });
+    qc.invalidateQueries({ queryKey: ['dhcp-sync-config'] });
     qc.invalidateQueries({ queryKey: ['dhcp-exhaustion'] });
     qc.invalidateQueries({ queryKey: ['dhcp-correlation'] });
   };
@@ -363,7 +348,7 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
   return (
     <div>
       <PageHeader title="IP Address Management">
-        <label title="Show and export the subnets of one inventory group, or those one source holds: the on-prem inventory, a cloud, a topology vendor (Meraki, Cato...), Plexus or an external IPAM system">
+        <label className="ipam-source-filter" title="Show and export the subnets of one inventory group, or those one source holds: the on-prem inventory, a cloud, a topology vendor (Meraki, Cato...), Plexus or an external IPAM system">
           Source{' '}
           <select
             className="form-select"
@@ -476,7 +461,7 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
         </div>
       )}
 
-      <div style={splitGridStyle(wide)}>
+      <div className="ipam-split" style={splitGridStyle(wide)}>
         <div className="card" ref={listRef} style={{ overflow: 'auto', scrollMarginTop: 'var(--space-4)' }}>
           <div
             style={{
@@ -545,21 +530,36 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
                 onChange={(e) => setSearch(e.target.value)}
                 style={{ width: 280, maxWidth: '100%' }}
               />
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => setModal({ kind: 'define-subnet' })}
-              >
-                + Define Subnet
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => setModal({ kind: 'import' })}
-                title="Add or update prefixes, IP addresses, VLANs and VRFs from a CSV, YAML or JSON file (administrators)"
-              >
-                Import
-              </button>
+              {/* The same dialog: without the admin role it only shows the free blocks of a range. */}
+              {!isAdmin && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setModal({ kind: 'define-subnet' })}
+                  title="See the next free blocks of a range"
+                >
+                  Next Free Block
+                </button>
+              )}
+              {isAdmin && (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => setModal({ kind: 'define-subnet' })}
+                  >
+                    + Define Subnet
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => setModal({ kind: 'import' })}
+                    title="Add or update prefixes, IP addresses, VLANs and VRFs from a CSV, YAML or JSON file"
+                  >
+                    Import
+                  </button>
+                </>
+              )}
             </div>
           </div>
           {overviewError ? (
@@ -955,8 +955,11 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
                   </div>
                 ))
               )}
+              <LiveConflicts />
             </div>
           )}
+
+          <PossiblyUnused />
 
           <div className="card">
             <h3 style={{ margin: '0 0 0.75rem' }}>Scope Notes</h3>
@@ -1021,784 +1024,6 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
           onClose={() => setModal({ kind: 'none' })}
         />
       )}
-    </div>
-  );
-}
-
-function SyncScheduleBar({ config }: { config: IpamSyncConfig }) {
-  const { alert } = useDialogs();
-  const update = useUpdateIpamSyncConfig();
-  const savedMin = Math.max(5, Math.round(config.interval_seconds / 60));
-  const [enabled, setEnabled] = useState(config.enabled);
-  const [intervalMin, setIntervalMin] = useState(savedMin);
-  const isDirty = enabled !== config.enabled || intervalMin !== savedMin;
-
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    update.mutate(
-      { enabled, interval_seconds: Math.max(300, intervalMin * 60) },
-      {
-        onError: (err) => {
-          void alert({ message: (err as Error).message, variant: 'error' });
-        },
-      },
-    );
-  };
-
-  return (
-    <form
-      onSubmit={submit}
-      className="toolbar"
-      style={{
-        padding: 'var(--space-2) var(--space-3)',
-        background: 'rgba(from var(--text) r g b / 0.04)',
-        borderRadius: 'var(--radius-lg)',
-      }}
-    >
-      <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-        <input
-          type="checkbox"
-          checked={enabled}
-          onChange={(e) => setEnabled(e.target.checked)}
-        />
-        Scheduled auto-sync
-      </label>
-      <label
-        className="text-muted"
-        style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.9em' }}
-      >
-        Every
-        <input
-          className="form-input form-input-sm"
-          type="number"
-          min={5}
-          max={1440}
-          value={intervalMin}
-          onChange={(e) => setIntervalMin(Number(e.target.value || 30))}
-          style={{ width: 80 }}
-          aria-label="Sync interval in minutes"
-        />
-        min
-      </label>
-      <button
-        type="submit"
-        className="btn btn-sm btn-primary"
-        style={{ marginLeft: 'auto' }}
-        disabled={!isDirty || update.isPending}
-      >
-        {update.isPending ? 'Saving…' : 'Save'}
-      </button>
-    </form>
-  );
-}
-
-interface SourcesCardProps {
-  sources: IpamSource[];
-  syncConfig: IpamSyncConfig;
-  sourcesError: ReactNode;
-  syncConfigError: ReactNode;
-  onAddSource: () => void;
-  onEditSource: (s: IpamSource) => void;
-}
-
-function SourcesCard({
-  sources,
-  syncConfig,
-  sourcesError,
-  syncConfigError,
-  onAddSource,
-  onEditSource,
-}: SourcesCardProps) {
-  const { confirm, alert } = useDialogs();
-  const sync = useSyncIpamSource();
-  const reconcile = useRunReconcile();
-  const remove = useDeleteIpamSource();
-  const update = useUpdateIpamSource();
-  const syncing = usePendingKeys<number>();
-  const reconciling = usePendingKeys<number>();
-
-  // A collection-fed source has no connection to edit: only its switch.
-  const handleToggle = (src: IpamSource) =>
-    update.mutate(
-      { id: src.id, payload: { enabled: !src.enabled } },
-      {
-        onError: (e) => {
-          void alert({ message: (e as Error).message, variant: 'error' });
-        },
-      },
-    );
-
-  const handleSync = (id: number) =>
-    syncing.run(id, async () => {
-      try {
-        await sync.mutateAsync(id);
-      } catch (e) {
-        void alert({ message: `Sync failed: ${(e as Error).message}`, variant: 'error' });
-      }
-    });
-
-  const handleReconcile = (id: number) =>
-    reconciling.run(id, async () => {
-      try {
-        const result = await reconcile.mutateAsync(id);
-        const count = Number(result?.summary?.diff_count ?? 0);
-        void alert(
-          count
-            ? `Reconciliation complete - ${count} drift${count === 1 ? '' : 's'} detected.`
-            : 'Reconciliation complete - no drift detected.',
-        );
-      } catch (e) {
-        void alert({
-          message: `Reconciliation failed: ${(e as Error).message}`,
-          variant: 'error',
-        });
-      }
-    });
-
-  const handleDelete = async (id: number, name: string) => {
-    if (
-      !(await confirm({
-        title: 'Delete IPAM source',
-        message: `Delete IPAM source "${name}"? This also removes all synced prefixes and allocations.`,
-        confirmLabel: 'Delete',
-      }))
-    )
-      return;
-    remove.mutate(id, {
-      onError: (e) => {
-        void alert({ message: (e as Error).message, variant: 'error' });
-      },
-    });
-  };
-
-  return (
-    <div className="card">
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          gap: '0.75rem',
-          marginBottom: '0.75rem',
-          flexWrap: 'wrap',
-        }}
-      >
-        <h3 style={{ margin: 0 }}>External IPAM Sources</h3>
-        <button type="button" className="btn btn-secondary btn-sm" onClick={onAddSource}>
-          + Add Source
-        </button>
-      </div>
-      {syncConfigError || (
-        <SyncScheduleBar
-          key={`${syncConfig.enabled}-${syncConfig.interval_seconds}`}
-          config={syncConfig}
-        />
-      )}
-      <SnapshotScheduleBar />
-      {sourcesError ? (
-        sourcesError
-      ) : sources.length === 0 ? (
-        <p className="text-muted" style={{ margin: 0 }}>
-          No external IPAM sources configured. Add one to start syncing
-          subnets and allocations.
-        </p>
-      ) : (
-        sources.map((src) => (
-          <div
-            key={src.id}
-            style={{
-              padding: '0.75rem 0',
-              borderBottom: '1px solid var(--border)',
-            }}
-          >
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                gap: '0.75rem',
-                alignItems: 'flex-start',
-                flexWrap: 'wrap',
-              }}
-            >
-              <div>
-                <div style={{ fontWeight: 600 }}>{src.name}</div>
-                <div className="text-muted" style={{ fontSize: '0.85em' }}>
-                  {isCollectionFed(src.provider)
-                    ? `${providerLabel(src.provider)} names and DHCP reservations · ${src.base_url}`
-                    : `${src.provider} · ${src.base_url}`}
-                </div>
-              </div>
-              <div
-                style={{
-                  display: 'flex',
-                  gap: '0.4rem',
-                  flexWrap: 'wrap',
-                  alignItems: 'center',
-                }}
-              >
-                <StatusBadge status={src.last_sync_status || 'never'} />
-                {!src.enabled && (
-                  <span className="badge badge-secondary">Disabled</span>
-                )}
-                {src.push_enabled && (
-                  <span className="badge badge-success">Push on</span>
-                )}
-              </div>
-            </div>
-            <div
-              className="text-muted"
-              style={{ fontSize: '0.82em', margin: '0.3rem 0' }}
-            >
-              {formatBackendDateTime(src.last_sync_at, 'Never')}
-              {src.last_sync_message ? ` · ${src.last_sync_message}` : ''}
-            </div>
-            <div
-              style={{ fontSize: '0.82em', color: 'var(--text-muted)' }}
-            >
-              {src.prefix_count ?? 0} subnets · {src.allocation_count ?? 0}{' '}
-              allocations
-            </div>
-            <div
-              style={{
-                display: 'flex',
-                gap: '0.5rem',
-                marginTop: '0.5rem',
-                flexWrap: 'wrap',
-              }}
-            >
-              {isCollectionFed(src.provider) ? (
-                <span className="text-muted" style={{ fontSize: '0.85em', alignSelf: 'center' }}>
-                  Updated by its Map source
-                </span>
-              ) : (
-                <BusyButton
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => void handleSync(src.id)}
-                  busy={syncing.isPending(src.id)}
-                  busyLabel="Syncing…"
-                >
-                  Sync Now
-                </BusyButton>
-              )}
-              <KebabMenu label={`Actions for ${src.name}`}>
-                {isCollectionFed(src.provider) ? (
-                  <MenuItem onSelect={() => handleToggle(src)} disabled={update.isPending}>
-                    {src.enabled ? 'Disable' : 'Enable'}
-                  </MenuItem>
-                ) : (
-                  <>
-                    <MenuItem
-                      onSelect={() => void handleReconcile(src.id)}
-                      disabled={reconciling.isPending(src.id)}
-                    >
-                      Reconcile
-                    </MenuItem>
-                    <MenuItem onSelect={() => onEditSource(src)}>Edit</MenuItem>
-                  </>
-                )}
-                <MenuSeparator />
-                <MenuItem danger onSelect={() => handleDelete(src.id, src.name)}>
-                  Delete
-                </MenuItem>
-              </KebabMenu>
-            </div>
-          </div>
-        ))
-      )}
-    </div>
-  );
-}
-
-interface ReconcileCardProps {
-  runs: ReturnType<typeof useReconcileRuns>['data'] extends infer T
-    ? T extends { runs: infer R }
-      ? R
-      : never
-    : never;
-  diffs: ReturnType<typeof useReconcileDiffs>['data'] extends infer T
-    ? T extends { diffs: infer R }
-      ? R
-      : never
-    : never;
-  sources: IpamSource[];
-  runsError: ReactNode;
-  diffsError: ReactNode;
-}
-
-function ReconcileCard({ runs, diffs, sources, runsError, diffsError }: ReconcileCardProps) {
-  const { confirm, alert } = useDialogs();
-  const resolve = useResolveDiff();
-  const resolving = usePendingKeys<string>();
-  const sourceById = new Map(sources.map((s) => [s.id, s]));
-  const recentRuns = runs.slice(0, 5);
-
-  const handleResolve = (diffId: number, resolution: DiffResolution) =>
-    resolving.run(`${diffId}:${resolution}`, async () => {
-      try {
-        await resolve.mutateAsync({ diffId, resolution });
-      } catch (e) {
-        void alert({
-          message: `Failed to resolve drift: ${(e as Error).message}`,
-          variant: 'error',
-        });
-      }
-    });
-
-  const handlePush = async (diff: ReconcileDiff, sourceName: string) => {
-    const hostname = diff.plexus_state?.hostname || '';
-    const overwrites = diff.drift_type !== 'missing_in_ipam';
-    if (
-      !(await confirm({
-        title: 'Push to IPAM',
-        message:
-          `Push the Plexus record for ${diff.address}${hostname ? ` (hostname "${hostname}")` : ''} ` +
-          `to the external IPAM source "${sourceName}"?` +
-          (overwrites
-            ? ' This overwrites the DNS name that source holds for this address.'
-            : ' This creates the allocation in that source.'),
-        confirmLabel: 'Push',
-        confirmVariant: overwrites ? 'danger' : 'primary',
-      }))
-    )
-      return;
-    await handleResolve(diff.id, 'accept_plexus');
-  };
-
-  return (
-    <div className="card">
-      <div style={{ marginBottom: '0.75rem' }}>
-        <h3 style={{ margin: 0 }}>Reconciliation</h3>
-        <div
-          className="text-muted"
-          style={{ fontSize: '0.85em', marginTop: '0.2rem' }}
-        >
-          Detects drift between Plexus inventory and external IPAM allocations.
-        </div>
-      </div>
-
-      <div style={{ marginBottom: '0.75rem' }}>
-        {runsError ? (
-          runsError
-        ) : recentRuns.length === 0 ? (
-          <div className="text-muted" style={{ fontSize: '0.85em' }}>
-            No reconciliation runs yet. Click "Reconcile" on a source to start.
-          </div>
-        ) : (
-          <>
-            <div
-              style={{
-                fontWeight: 600,
-                marginBottom: '0.4rem',
-                fontSize: '0.9em',
-              }}
-            >
-              Recent Runs
-            </div>
-            <table className="data-table table-sm">
-              <thead>
-                <tr>
-                  <th>Source</th>
-                  <th>Started</th>
-                  <th>Status</th>
-                  <th>Drifts</th>
-                  <th>Resolved</th>
-                </tr>
-              </thead>
-              <tbody>
-                {recentRuns.map((run) => {
-                  const src = sourceById.get(run.source_id);
-                  return (
-                    <tr key={run.id}>
-                      <td>{src ? src.name : `Source #${run.source_id}`}</td>
-                      <td>{formatBackendDateTime(run.started_at, 'Never')}</td>
-                      <td>
-                        <StatusBadge status={run.status} />
-                      </td>
-                      <td>{run.diff_count ?? 0}</td>
-                      <td>{run.resolved_count ?? 0}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </>
-        )}
-      </div>
-
-      {diffsError ? (
-        diffsError
-      ) : diffs.length === 0 ? (
-        <div className="text-muted" style={{ fontSize: '0.85em' }}>
-          No open drifts.
-        </div>
-      ) : (
-        <>
-          <div
-            style={{
-              fontWeight: 600,
-              marginBottom: '0.4rem',
-              fontSize: '0.9em',
-            }}
-          >
-            Open Drifts ({diffs.length})
-          </div>
-          <table className="data-table table-sm">
-            <thead>
-              <tr>
-                <th>Address</th>
-                <th>Drift</th>
-                <th>Source</th>
-                <th>Plexus</th>
-                <th>IPAM</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {diffs.map((diff) => {
-                const src = sourceById.get(diff.source_id);
-                const plexusHost = diff.plexus_state?.hostname || '';
-                const ipamHost = diff.ipam_state?.dns_name || '';
-                const ipamStatus = diff.ipam_state?.status || '';
-                const pushAvailable =
-                  src?.push_enabled && diff.drift_type !== 'missing_in_plexus';
-                const isResolving = (r: DiffResolution) => resolving.isPending(`${diff.id}:${r}`);
-                const rowBusy = DIFF_RESOLUTIONS.some(isResolving);
-                return (
-                  <tr key={diff.id}>
-                    <td>
-                      <code>{diff.address}</code>
-                    </td>
-                    <td>
-                      <span
-                        className={`badge ${driftBadgeClass(diff.drift_type)}`}
-                      >
-                        {driftLabel(diff.drift_type)}
-                      </span>
-                    </td>
-                    <td>{src ? src.name : `Source #${diff.source_id}`}</td>
-                    <td>{plexusHost || '-'}</td>
-                    <td>
-                      {ipamHost || '-'}
-                      {ipamStatus && (
-                        <span className="text-muted"> ({ipamStatus})</span>
-                      )}
-                    </td>
-                    <td>
-                      <div className="table-actions">
-                        {pushAvailable && src && (
-                          <BusyButton
-                            className="btn btn-secondary btn-sm"
-                            busy={isResolving('accept_plexus')}
-                            disabled={rowBusy}
-                            onClick={() => void handlePush(diff, src.name)}
-                          >
-                            Push to IPAM
-                          </BusyButton>
-                        )}
-                        <BusyButton
-                          className="btn btn-secondary btn-sm"
-                          busy={isResolving('accept_ipam')}
-                          disabled={rowBusy}
-                          onClick={() => void handleResolve(diff.id, 'accept_ipam')}
-                        >
-                          Accept IPAM
-                        </BusyButton>
-                        <BusyButton
-                          className="btn btn-secondary btn-sm"
-                          busy={isResolving('ignored')}
-                          disabled={rowBusy}
-                          onClick={() => void handleResolve(diff.id, 'ignored')}
-                        >
-                          Ignore
-                        </BusyButton>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </>
-      )}
-    </div>
-  );
-}
-
-interface DhcpCardProps {
-  servers: DhcpServer[];
-  serversError: ReactNode;
-  exhaustionError: ReactNode;
-  correlationError: ReactNode;
-  exhaustion: NonNullable<ReturnType<typeof useDhcpExhaustion>['data']>;
-  correlation: NonNullable<ReturnType<typeof useDhcpCorrelation>['data']>;
-  onAdd: () => void;
-  onEdit: (s: DhcpServer) => void;
-}
-
-function DhcpCard({
-  servers,
-  serversError,
-  exhaustionError,
-  correlationError,
-  exhaustion,
-  correlation,
-  onAdd,
-  onEdit,
-}: DhcpCardProps) {
-  const { confirm, alert } = useDialogs();
-  const sync = useSyncDhcpServer();
-  const remove = useDeleteDhcpServer();
-  const syncing = usePendingKeys<number>();
-
-  const handleSync = (id: number) =>
-    syncing.run(id, async () => {
-      try {
-        await sync.mutateAsync(id);
-      } catch (e) {
-        void alert({
-          message: `DHCP sync failed: ${(e as Error).message}`,
-          variant: 'error',
-        });
-      }
-    });
-
-  const handleDelete = async (id: number, name: string) => {
-    if (
-      !(await confirm({
-        title: 'Delete DHCP server',
-        message: `Delete DHCP server "${name}" and all cached scope/lease data?`,
-        confirmLabel: 'Delete',
-      }))
-    )
-      return;
-    remove.mutate(id, {
-      onError: (e) => {
-        void alert({ message: (e as Error).message, variant: 'error' });
-      },
-    });
-  };
-
-  const exhaustedRows = [...exhaustion.exhausted, ...exhaustion.near_exhaustion];
-  const unknown = correlation.unknown ?? [];
-
-  return (
-    <div className="card">
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          gap: '0.75rem',
-          marginBottom: '0.75rem',
-          flexWrap: 'wrap',
-        }}
-      >
-        <div>
-          <h3 style={{ margin: 0 }}>DHCP Servers</h3>
-          <div
-            className="text-muted"
-            style={{ fontSize: '0.85em', marginTop: '0.2rem' }}
-          >
-            Pull scope utilization and active leases from Kea, Windows DHCP, or
-            Infoblox. OPNsense firewalls, Cato accounts, and the remote access
-            VPNs of Appgate, Cisco FMC, Palo Alto Panorama and Meraki sources
-            add the addresses in use with every collection of their Map source.
-          </div>
-        </div>
-        <button type="button" className="btn btn-secondary btn-sm" onClick={onAdd}>
-          + Add DHCP Server
-        </button>
-      </div>
-
-      <div style={{ marginBottom: '0.75rem' }}>
-        {serversError ? (
-          serversError
-        ) : servers.length === 0 ? (
-          <div className="text-muted" style={{ fontSize: '0.9em' }}>
-            No DHCP servers configured. Add one to begin pulling scope
-            utilization and lease data.
-          </div>
-        ) : (
-          <table className="data-table" style={{ margin: 0 }}>
-            <thead>
-              <tr>
-                <th>Provider</th>
-                <th>Name</th>
-                <th>Status</th>
-                <th>Scopes</th>
-                <th>Leases</th>
-                <th>Last Sync</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {servers.map((s) => (
-                <tr key={s.id}>
-                  <td>{providerLabel(s.provider)}</td>
-                  <td>
-                    {s.name}
-                    {!s.enabled && (
-                      <span
-                        className="badge badge-warning"
-                        style={{ marginLeft: '0.4rem' }}
-                      >
-                        disabled
-                      </span>
-                    )}
-                  </td>
-                  <td>
-                    <StatusBadge status={s.last_sync_status || 'never'} />
-                    {s.last_sync_message && (
-                      <div className="text-muted" style={{ fontSize: '0.8em' }}>
-                        {s.last_sync_message}
-                      </div>
-                    )}
-                  </td>
-                  <td>{s.scope_count ?? 0}</td>
-                  <td>{s.lease_count ?? 0}</td>
-                  <td>{formatBackendDateTime(s.last_sync_at, 'Never')}</td>
-                  <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                    {isCollectionFed(s.provider) ? (
-                      <span className="text-muted" style={{ fontSize: '0.85em' }}>
-                        Updated by its Map source
-                      </span>
-                    ) : (
-                      <BusyButton
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => void handleSync(s.id)}
-                        busy={syncing.isPending(s.id)}
-                      >
-                        Sync
-                      </BusyButton>
-                    )}
-                    <span style={{ marginLeft: '0.3rem' }}>
-                      <KebabMenu label={`Actions for ${s.name}`}>
-                        <MenuItem onSelect={() => onEdit(s)}>Edit</MenuItem>
-                        <MenuSeparator />
-                        <MenuItem danger onSelect={() => handleDelete(s.id, s.name)}>
-                          Delete
-                        </MenuItem>
-                      </KebabMenu>
-                    </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
-
-      {exhaustionError && <div style={{ marginBottom: '0.75rem' }}>{exhaustionError}</div>}
-      {exhaustedRows.length > 0 && (
-        <div style={{ marginBottom: '0.75rem' }}>
-          <div style={{ fontWeight: 600, marginBottom: '0.4rem' }}>
-            Scope Utilization Alerts
-          </div>
-          <table className="data-table" style={{ margin: 0 }}>
-            <thead>
-              <tr>
-                <th>Subnet</th>
-                <th>Name</th>
-                <th>Used</th>
-                <th>Utilization</th>
-              </tr>
-            </thead>
-            <tbody>
-              {exhaustedRows.map((s) => (
-                <tr key={`${s.subnet}-${s.name ?? ''}`}>
-                  <td>{s.subnet}</td>
-                  <td>{s.name || ''}</td>
-                  <td>
-                    {s.used_addresses}/{s.total_addresses}
-                  </td>
-                  <td>
-                    <span
-                      style={{
-                        color: s.exhausted
-                          ? 'var(--danger)'
-                          : 'var(--warning)',
-                        fontWeight: 600,
-                      }}
-                    >
-                      {s.utilization_pct}%
-                    </span>{' '}
-                    {s.exhausted ? (
-                      <span
-                        className="badge badge-danger"
-                        style={{ marginLeft: '0.4rem' }}
-                      >
-                        EXHAUSTED
-                      </span>
-                    ) : (
-                      <span
-                        className="badge badge-warning"
-                        style={{ marginLeft: '0.4rem' }}
-                      >
-                        near
-                      </span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      <div>
-        <div style={{ fontWeight: 600, marginBottom: '0.4rem' }}>
-          Lease Correlation
-        </div>
-        {correlationError || (
-          <div
-            className="text-muted"
-            style={{ fontSize: '0.88em', marginBottom: '0.5rem' }}
-          >
-            {correlation.totals.known} known / {correlation.totals.unknown}{' '}
-            unknown leases against discovered inventory.
-          </div>
-        )}
-        {correlationError ? null : unknown.length === 0 ? (
-          <div className="text-muted" style={{ fontSize: '0.85em' }}>
-            All leases match a discovered inventory host.
-          </div>
-        ) : (
-          <>
-            <table className="data-table" style={{ margin: 0 }}>
-              <thead>
-                <tr>
-                  <th>Address</th>
-                  <th>MAC</th>
-                  <th>Hostname</th>
-                  <th>Scope</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                {unknown.slice(0, 25).map((lease, i) => (
-                  <tr key={`${lease.address}-${i}`}>
-                    <td>{lease.address}</td>
-                    <td>{lease.mac_address || ''}</td>
-                    <td>{lease.hostname || ''}</td>
-                    <td>{lease.scope_subnet || ''}</td>
-                    <td>
-                      <span className="badge badge-warning">unknown</span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            {unknown.length > 25 && (
-              <div
-                className="text-muted"
-                style={{ fontSize: '0.8em', marginTop: '0.4rem' }}
-              >
-                …and {unknown.length - 25} more.
-              </div>
-            )}
-          </>
-        )}
-      </div>
     </div>
   );
 }

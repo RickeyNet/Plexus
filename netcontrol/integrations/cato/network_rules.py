@@ -34,8 +34,9 @@ something else does not, one that needs what was not collected may apply.
 When its address is not known (``dst_unknown``), a rule that names
 internet addresses may match part of it.
 
-Asked about a user (``user``, a ``pathtrace.apps.user_key``), the users and
-users groups a rule's source names (``src_names``) are decided for that
+Asked about a user (``user``: a name or e-mail, or all that is known of who
+the flow is from, a ``pathtrace.identity.Who``), the users, users groups
+and system groups a rule's source names (``src_names``) are decided for that
 user, beside the addresses of its other source objects (``src_cidrs``),
 rather than by the VPN addresses those users hold now: this is how Cato
 picks a user's egress wherever the user connects from. A users group whose
@@ -61,6 +62,7 @@ import re
 from typing import Any
 
 from netcontrol.integrations.pathtrace import apps as trace_apps
+from netcontrol.integrations.pathtrace.identity import Who, who_of
 from netcontrol.integrations.pathtrace.model import (
     FULL,
     INFO,
@@ -205,10 +207,10 @@ class _Asked:
         ports: tuple[int, int] | None,
         app: trace_apps.Target | None,
         dst_unknown: bool,
-        user: str = "",
+        user: str | Who = "",
     ) -> None:
         self.src, self.dst, self.protocol, self.ports = src, dst, protocol, ports
-        self.app, self.dst_unknown, self.user = app, dst_unknown, trace_apps.user_key(user)
+        self.app, self.dst_unknown, self.user = app, dst_unknown, who_of(user)
 
     def dst_cover(self, cidrs: list[str] | None) -> int:
         return dst_cover(cidrs, self.dst, self.dst_unknown)
@@ -267,12 +269,12 @@ def _application(criteria: list[dict], asked: _Asked) -> tuple[str, list[str]]:
 
 def _source(entry: dict, asked: _Asked) -> tuple[int, list[str], set[str]]:
     """How a rule's (or an exception's) source covers the flow: its
-    ``src``; asked about a user, the users and users groups it names
+    ``src``; asked about a user, the users and groups it names
     (``src_names``) decided for that user beside the addresses of its other
     objects (``apps.source_cover``). ``(cover, reasons, consumed)``: why an
     identity may match, and the ``src_unresolved`` entries they stand for."""
     names = entry.get("src_names")
-    if not asked.user or not isinstance(names, list) or not names:
+    if not trace_apps.decides_source(names, asked.user):
         return cover(entry.get("src"), asked.src), [], set()
     found, reasons, _matched, consumed = trace_apps.source_cover(
         names, asked.user, cover(entry.get("src_cidrs") or [], asked.src)
@@ -285,7 +287,7 @@ def _doubts(asked: _Asked, who: list[str], names: list[str]) -> list[str]:
     match (``who``, a clause each) and the ``names`` Plexus cannot resolve.
     Asked about a user and no application, every detail is a clause (the
     names one together): ``trace_egress`` then says them as they are."""
-    if asked.app is not None or not asked.user or not names:
+    if asked.app is not None or not asked.user.known or not names:
         return who + names
     return [*who, f"{', '.join(names)} cannot be resolved to addresses"]
 
@@ -318,13 +320,13 @@ def evaluate(
     *,
     app: trace_apps.Target | None = None,
     dst_unknown: bool = False,
-    user: str = "",
+    user: str | Who = "",
 ) -> dict[str, Any]:
     """The network rule that routes a flow from ``src`` to ``dst`` to the
     internet, for a connection made to the bare IP ``dst``, or to the
     application or domain ``app`` (whose address ``dst`` is not known when
-    ``dst_unknown``), from the user ``user`` when one is asked about (the
-    users and users groups rules name are then decided for that user).
+    ``dst_unknown``), from the user ``user`` when one is known (the
+    users and groups rules name are then decided for that user).
 
     Returns ``state``: ``not_collected``, ``reduced`` (read with the reduced
     query, the match fields missing), ``disabled``, ``matched`` (``rule``
@@ -513,7 +515,7 @@ def trace_egress(
     *,
     app: trace_apps.Target | None = None,
     dst_unknown: bool = False,
-    user: str = "",
+    user: str | Who = "",
 ) -> dict[str, Any]:
     """``evaluate`` as path trace items at the hop where the flow leaves
     Cato: ``items`` (``(stage, status, where, text, rule index)``), the
@@ -595,7 +597,7 @@ def trace_egress(
             )
         else:
             # Asked about an application or a user, the details say why in a sentence each (``_doubts``).
-            clauses = app is not None or bool(asked.user)
+            clauses = app is not None or asked.user.known
             why = "; ".join(candidate["detail"]) if clauses else f"{detail} cannot be resolved to addresses"
             items.append(
                 (
