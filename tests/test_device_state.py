@@ -634,6 +634,315 @@ def test_a_state_stored_with_five_areas_still_compares():
     assert mixed["stp"] == "not_compared"
 
 
+# ── Netgear managed switches ─────────────────────────────────────────────────
+
+NETGEAR = "netgear_prosafe"
+
+NETGEAR_ANSWERS = {
+    "show ip route": "C        192.0.2.0/24 [0/1] directly connected, 0/1\n",
+    "show ip ospf neighbor": (
+        "Router ID        Priority   IP Address      Interface   State        Dead Time\n"
+        "---------------- -------- --------------- ----------- ------------ ---------\n"
+        "198.51.100.1     1          192.0.2.9       0/1         Full/DR      34\n"
+    ),
+    "show port all": "0/1              Enable    Auto       1000 Full  Up     Enable  Enable long\n",
+    "show mac-addr-table": "10       00:00:5E:00:53:A1     1/0/1       1        Learned\n",
+    "show arp": "192.0.2.10        00:00:5E:00:53:A1   1/0/1      Dynamic   0h 1m 2s\n",
+    "show spanning-tree active": """
+Spanning Tree: Enabled (BPDU Flooding: Disabled) Portfast BPDU Filtering: Disabled
+Mode: rstp
+CST Regional Root:  80:00:00:00:5E:00:53:01
+Regional Root Path Cost: 2000
+
+###### MST 0 Vlan Mapped: 3
+ROOT ID
+             Priority  32768
+             Address   00:00:5E:00:53:01
+             Cost      2000
+             Port      49(0/49 )
+             Hello Time: 2s Max Age: 20s Forward Delay: 15s
+
+Interfaces
+
+Name      State    Prio.Nbr  Cost      Sts           Role  RestrictedPort
+--------- -------- --------- --------- ------------- ----- --------------
+0/49      Enabled  128.49    2000      Forwarding    Root  No
+3/1       Enabled  96.66     5000      Discarding    Altn  No
+""",
+    "show interfaces switchport trunk": """
+Global Auto-Trunk Mode : Enabled
+
+Intf      PVID  Allowed Vlans List   Auto-Trunk
+--------- ----- -------------------- ----------
+1/0/3     1     All                  Yes
+1/0/15    10    10,20,30             No
+                40-42
+""",
+    "show port-channel brief": """
+Logical    Port-Channel    Link    Trap
+Interface  Name            State   Flag     Type      Mbr Ports  Active Ports
+---------- --------------- ------- -------- --------- ---------- ------------
+lag 1      uplink          Up      Enabled  Dynamic   0/1,       0/1
+                                                      0/2
+lag 2      spare           Down    Enabled  Static
+""",
+    "show switch": """
+     Management Standby   Preconfig     Plugged-in    Switch        Code
+SW   Switch     Status    Model ID      Model ID      Status        Version
+---  ---------- --------- ------------- ------------- ------------- -----------
+1    Mgmt Sw              M4300-52G     M4300-52G     OK            12.0.19.24
+2    Stack Mbr  Oper Stby M4300-52G     M4300-52G     OK            12.0.19.24
+""",
+    "show environment": """
+Temp (C)....................................... 30
+Temperature traps range: 0 to 90 degrees (Celsius)
+
+Temperature Sensors:
+Unit     Sensor  Description       Temp (C)    State           Max_Temp (C)
+----     ------  ----------------  ----------  --------------  --------------
+1        1       System            30          Normal          31
+
+Fans:
+Unit Fan Description    Type      Speed         Duty level    State
+---- --- -------------- --------- ------------- ------------- --------------
+1    1   FAN-1          Fixed     2500          25%           Operational
+1    2   FAN-2          Fixed     2500          25%           Not operational
+
+Power Modules:
+Unit     Power supply  Description       Type          State
+----     ------------  ----------------  ----------    --------------
+1        1             PS-1              Fixed         Operational
+1        2             AC-2              Removable     Not present
+""",
+    "show isdp neighbors": """
+Capability Codes: R - Router, T - Trans Bridge, B - Source Route Bridge,
+                  S - Switch, H - Host, I - IGMP, r - Repeater
+
+Device ID                Intf      Holdtime  Capability Platform         Port ID
+------------------------ --------- --------- ---------- ---------------- ---------
+core-sw-01.example.com   0/49      150       S I        cisco WS-C3750X  GigabitEthernet1/0/24
+""",
+    "show lldp remote-device all": """
+LLDP Remote Device Summary
+
+Local
+Interface RemID   Chassis ID            Port ID            System Name
+--------- ------- --------------------  ------------------ ------------------
+0/1       3       00:00:5E:00:53:10     Gi1/0/1            dist-sw-02.example.com
+0/2
+0/3       5       00:00:5E:00:53:20     00:00:5E:00:53:21
+""",
+    "show ip vrrp interface brief": (
+        "Interface  VRID  IP Address       Mode     State\n"
+        "---------- ----- ---------------- -------- --------\n"
+        "vlan 10    10    192.0.2.1        Enable   Master\n"
+        "vlan 20    20    198.51.100.1     Enable   backup\n"
+    ),
+    "show vrrp brief": (
+        "Interface   VRID A-F  Pri AdvIntvl Pre Acc State  VR IP Address\n"
+        "----------- ---- ---- --- -------- --- --- ------ -------------\n"
+        "0/5         7    IPv6 100 200s     Y   Y   Backup 2001:db8::1\n"
+    ),
+    "show vlan brief": (
+        "VLAN ID VLAN Name                        VLAN Type\n"
+        "------- -------------------------------- -------------------\n"
+        "1       default                          Default\n"
+        "10      USERS                            Static\n"
+        "11      LAB PRINTERS                     Static\n"
+    ),
+    "show poe port info all": """
+                High    Max              Output  Output
+                                                 Current Voltage
+Intf    Power   Power   Class   Power    (mA)    (V)     Status           Fault
+                (mW)                     (mW)                             Status
+------  ------- ------- ------- -------  ------- ------- ---------------- --------
+0/1     Yes     32000   Unknown 0        0       0       Searching        No Error
+0/2     Yes     32000   4       4000     74      54      Delivering Power No Error
+""",
+    "show interfaces status err-disabled": (
+        "Interface   Errdisable Reason  Auto-Recovery Time Left(sec)\n"
+        "----------  -----------------  ------------------\n"
+        "0/7         bpduguard          285\n"
+    ),
+}
+
+NETGEAR_ITEMS = {
+    "routes": {"192.0.2.0/24": "Connected via connected"},
+    "neighbors": {"OSPF 198.51.100.1 / 192.0.2.9": "Full"},
+    "interfaces": {"0/1": "up"},
+    "stp": {"MST0 root": "32768 00:00:5e:00:53:01 via 0/49", "MST0 0/49": "Root FWD", "MST0 3/1": "Altn BLK"},
+    "trunks": {
+        "1/0/3": "trunking native 1 allowed 1-4093",
+        "1/0/15": "trunking native 10 allowed 10,20,30,40-42",
+    },
+    "port_channels": {"lag 1": "SU Dynamic 0/1(P) 0/2(D)", "lag 2": "SD Static"},
+    "stack": {"switch 1": "OK", "switch 2": "OK"},
+    "environment": {
+        "unit 1 fan FAN-1": "Operational",
+        "unit 1 fan FAN-2": "Not operational",
+        "unit 1 power PS-1": "Operational",
+        "unit 1 power AC-2": "Not present",
+    },
+    "cdp_lldp": {
+        "cdp 0/49": "core-sw-01 Gi1/0/24",
+        "lldp 0/1": "dist-sw-02 Gi1/0/1",
+        "lldp 0/3": "00:00:5e:00:53:20 00:00:5E:00:53:21",
+    },
+    "fhrp": {
+        "vrrp vlan 10 10": "Master 192.0.2.1",
+        "vrrp vlan 20 20": "Backup 198.51.100.1",
+        "vrrp3 0/5 7 ipv6": "Backup 2001:db8::1",
+    },
+    "vlans": {"1": "default active", "10": "USERS active", "11": "LAB PRINTERS active"},
+    "poe": {"0/1": "Searching Unknown", "0/2": "Delivering Power 4"},
+    "err_disabled": {"0/7": "bpduguard"},
+}
+NETGEAR_REJECTED = "                        ^\n% Invalid input detected at '^' marker.\n"
+NETGEAR_PER_VLAN = """
+VLAN 10
+  Spanning-tree enabled protocol rpvst
+  RootID    Priority   32778
+            Address    00:00:5E:00:53:02
+            Cost       0
+            Port       This switch is the root
+            Hello Time 2 Sec Max Age 20 sec Forward Delay 15 sec
+  BridgeID  Priority   32778 (priority 32768 sys-id-ext 10)
+            Address    00:00:5E:00:53:02
+
+Interface Role       Sts           Cost      Prio.Nbr
+--------- ---------- ------------- --------- --------
+1/0/1     Designated Forwarding    3000      128.1
+1/0/3     Disabled   Disabled      3000      128.3
+"""
+
+
+def _netgear(**changed: str) -> dict:
+    answers = {**NETGEAR_ANSWERS, **{command.replace("_", " "): text for command, text in changed.items()}}
+    return ds.parse_state(NETGEAR, _read(answers))
+
+
+def test_every_netgear_command_is_allowed_and_sent():
+    allowed = get_driver(NETGEAR).show_commands
+    sent = ds.first_commands(NETGEAR)
+    assert {c for commands in allowed.state.values() for c in commands} <= set(sent)
+    assert all(allowed.allows(command) for command in sent)
+    assert set(sent) | {"show ip route"} == set(NETGEAR_ANSWERS)
+
+
+def test_each_netgear_area_is_read():
+    state = _netgear()
+    assert {a: r["status"] for a, r in state.items()} == {a: "absent" if a == "modules" else "ok" for a in ds.AREAS}
+    assert {a: state[a]["items"] for a in NETGEAR_ITEMS} == NETGEAR_ITEMS
+    assert (state["mac"]["count"], state["arp"]["count"]) == (1, 1)
+
+
+def test_netgear_empty_answers():
+    state = ds.parse_state(NETGEAR, _read(dict.fromkeys(NETGEAR_ANSWERS, "")))
+    # A switch always has ports and a route table: nothing of either is a failed read.
+    assert {a for a, r in state.items() if r["status"] == "failed"} == {"routes", "interfaces"}
+    assert state["modules"]["status"] == "absent"
+    assert all(r["count"] == 0 for a, r in state.items() if r["status"] == "ok")
+
+
+def test_netgear_rejected_commands_are_not_compared():
+    state = ds.parse_state(NETGEAR, _read(dict.fromkeys(NETGEAR_ANSWERS, NETGEAR_REJECTED)))
+    for area in ("modules", "mac", "arp", *(a for a in ds.UPGRADE_AREAS)):
+        assert state[area]["status"] == "absent", area
+    assert (state["routes"]["status"], state["interfaces"]["status"]) == ("failed", "failed")
+    assert state["neighbors"]["items"] == {}
+
+
+def test_netgear_vrrp_with_one_command_rejected():
+    only_v2 = _netgear(show_vrrp_brief=NETGEAR_REJECTED)["fhrp"]["items"]
+    assert list(only_v2) == ["vrrp vlan 10 10", "vrrp vlan 20 20"]
+    only_v3 = _netgear(show_ip_vrrp_interface_brief=NETGEAR_REJECTED)["fhrp"]["items"]
+    assert list(only_v3) == ["vrrp3 0/5 7 ipv6"]
+
+
+def test_netgear_vrrp_state_spellings():
+    newer = NETGEAR_ANSWERS["show ip vrrp interface brief"].replace("Master", "primary").replace("backup", "Backup")
+    assert _netgear(**{"show_ip_vrrp_interface_brief": newer})["fhrp"] == _netgear()["fhrp"]
+
+
+@pytest.mark.parametrize(
+    ("command", "old", "new", "area", "lost"),
+    [
+        ("show spanning-tree active", "Forwarding    Root", "Discarding    Root", "stp", 1),
+        ("show spanning-tree active", "49(0/49 )", "3(0/3 )", "stp", 1),
+        ("show spanning-tree active", "Discarding    Altn", "Learning      Desg", "stp", 0),
+        ("show interfaces switchport trunk", "40-42", "40-41", "trunks", 1),
+        ("show interfaces switchport trunk", "1     All", "1     1-100", "trunks", 1),
+        ("show port-channel brief", "Dynamic   0/1,       0/1", "Dynamic   0/1,", "port_channels", 1),
+        ("show switch", "OK            12.0.19.24\n2", "Code Mismatch 12.0.19.24\n2", "stack", 1),
+        ("show switch", "OK            12.0.19.24\n2", "Updating Code 12.0.19.24\n2", "stack", 0),
+        ("show environment", "25%           Operational", "25%           Not operational", "environment", 1),
+        ("show environment", "2500          25%", "9000          90%", "environment", 0),
+        ("show isdp neighbors", "core-sw-01", "other-sw-09", "cdp_lldp", 1),
+        ("show ip vrrp interface brief", "Enable   Master", "Enable   Initialize", "fhrp", 1),
+        ("show ip vrrp interface brief", "Enable   Master", "Enable   Initialized", "fhrp", 1),
+        ("show vrrp brief", "Backup 2001", "Initialize 2001", "fhrp", 1),
+        ("show vrrp brief", "Backup 2001", "Initialized 2001", "fhrp", 1),
+        ("show ip vrrp interface brief", "Enable   Master", "Enable   Init", "fhrp", 1),
+        ("show ip vrrp interface brief", "Enable   Master", "Disable  Master", "fhrp", 1),
+        ("show ip vrrp interface brief", "Enable   Master", "Enable   Backup", "fhrp", 0),
+        ("show ip vrrp interface brief", "192.0.2.1 ", "192.0.2.3 ", "fhrp", 1),
+        ("show vlan brief", "10      USERS ", "12      USERS ", "vlans", 1),
+        ("show poe port info all", "Delivering Power", "Fault           ", "poe", 1),
+        ("show poe port info all", "Delivering Power", "Searching       ", "poe", 0),
+        ("show poe port info all", "74      54", "90      53", "poe", 0),
+        ("show interfaces status err-disabled", "285\n", "12\n0/8         udld               9\n", "err_disabled", 1),
+    ],
+)
+def test_netgear_losses_and_settling(command, old, new, area, lost):
+    text = NETGEAR_ANSWERS[command]
+    assert old in text
+    rows = _rows(_netgear(), ds.parse_state(NETGEAR, _read({**NETGEAR_ANSWERS, command: text.replace(old, new, 1)})))
+    assert rows[area]["lost"] == lost, rows[area]["items"]
+
+
+def test_netgear_per_vlan_spanning_tree_is_read_after_the_vlan_list():
+    from netcontrol.routes.state_captures import read_on_session
+
+    active = "Spanning-tree enabled protocol rpvst\n"
+    per_vlan = "show spanning-tree vlan 1,10-11"
+    answers = {**NETGEAR_ANSWERS, "show spanning-tree active": active, per_vlan: NETGEAR_PER_VLAN}
+    sent: list[str] = []
+
+    class Conn:
+        def send_command(self, command, **_):
+            sent.append(command)
+            return answers[command].replace("\n", "\r\n")
+
+    outputs = read_on_session(Conn(), NETGEAR)
+    assert sent[-1] == per_vlan
+    assert ds.parse_state(NETGEAR, outputs)["stp"]["items"] == {
+        "VLAN0010 root": "32778 00:00:5e:00:53:02 via -",
+        "VLAN0010 1/0/1": "Desg FWD",
+        "VLAN0010 1/0/3": "Dis DIS",
+    }
+    # Not under per-VLAN spanning tree, without the area, or without a VLAN list: not sent.
+    assert ds.follow_up_commands(NETGEAR, _read(NETGEAR_ANSWERS)) == ("show ip route",)
+    assert ds.follow_up_commands(NETGEAR, _read(answers), ("routes",)) == ("show ip route",)
+    no_vlans = _read({**answers, "show vlan brief": NETGEAR_REJECTED})
+    assert ds.follow_up_commands(NETGEAR, no_vlans) == ("show ip route",)
+
+
+def test_a_long_netgear_vlan_list_is_split_into_allowed_commands():
+    vlans = "".join(f"{n}  V{n}  Static\n" for n in range(2, 400, 2))
+    outputs = _read({"show spanning-tree active": "Mode: rpvst\n", "show vlan brief": vlans})
+    commands = ds.follow_up_commands(NETGEAR, outputs, ("stp",))
+    assert len(commands) > 1 and all(get_driver(NETGEAR).show_commands.allows(c) for c in commands)
+    assert ",".join(c.split()[-1] for c in commands) == ",".join(str(n) for n in range(2, 400, 2))
+
+
+def test_a_netgear_state_stored_without_the_switching_areas_is_not_judged():
+    new = _netgear()
+    old = {a: (r if a in ds.BASE_AREAS else ds._area("absent")) for a, r in new.items()}
+    rows = ds.compare_states(old, new)
+    assert {r["result"] for r in rows if r["area"] in ds.UPGRADE_AREAS} == {"not_compared"}
+    assert ds.judge(rows, ds.UPGRADE_STATE_RULE) == []
+
+
 # ── Cisco NX-OS switching areas (all output invented) ────────────────────────
 
 NXOS_REFUSED = "% Invalid command at '^' marker."

@@ -144,6 +144,8 @@ On Cisco IOS, IOS-XE and NX-OS the capture also reads the switching state: spann
 
 On HPE Aruba AOS-CX the capture reads the same areas but for err-disabled ports, which are shown as not there. Three things differ: trunks are compared by their native and allowed VLANs (the switch does not say which are forwarding), only LACP LAGs are listed, and stack and redundancy means the VSF members and the VSX link and keepalive. An area whose command the model does not have is shown as not there.
 
+On Netgear managed switches the capture reads most of the same areas with their own commands; see [the Netgear guide](netgear.md#state-captures).
+
 ### The limits
 
 The verification fails when a device loses more than its deployment allows.

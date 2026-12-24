@@ -51,14 +51,6 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `(module)`: The five areas every capture reads, and the eleven only a capture on demand or an upgrade's snapshot reads: a deployment's capture keeps the five, so its timing and its stored rule do not change.
 
-## netcontrol/device_state.py
-
-- `(module)`: The five areas every capture reads, and the eleven only a capture on demand or an upgrade's snapshot reads: a deployment's capture keeps the five, so its timing and its stored rule do not change.
-
-## netcontrol/device_state.py
-
-- `(module)`: The five areas every capture reads, and the eleven only a capture on demand or an upgrade's snapshot reads: a deployment's capture keeps the five, so its timing and its stored rule do not change.
-
 ## netcontrol/docs_catalog.py
 
 - `(module)`: Documents under docs/ that are deliberately not pages. Every other file in docs/ must be in PAGES, so a new document cannot be forgotten.
