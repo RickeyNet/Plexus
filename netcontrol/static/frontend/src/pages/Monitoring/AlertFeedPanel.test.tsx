@@ -81,6 +81,16 @@ describe('AlertFeedPanel', () => {
     expect(html).not.toContain('Open in Alerts');
   });
 
+  it('shows what Azure reported of a failed backup under the rule description, or that it gave no reason', () => {
+    const base = { ...row('Backup failure', 'Example Azure'), message: 'Fires when a scheduled backup fails' };
+    let html = render([{ ...base, note: 'Item: app-vm-01 · Azure reported: 400042 The VM agent is not responding' }]);
+    expect(html).toContain('Fires when a scheduled backup fails');
+    expect(html).toContain('Azure reported: 400042 The VM agent is not responding');
+    html = render([{ ...base, note: "Azure gave no specific reason; see the vault's Backup Jobs view" }]);
+    expect(html).toContain('Azure gave no specific reason; see the vault&#x27;s Backup Jobs view');
+    expect(render([base])).not.toContain('Azure reported');
+  });
+
   it('links an entry about a tracked entity to its detail view, not its Source', () => {
     const entity = { ...row('Site down', 'Example Org A'), subject: 'Branch One', entityKey: 'cato:1:site:s-9' };
     let html = render([entity]);

@@ -41,6 +41,7 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 - `TopologyEntitiesView.test.tsx`: Tests of the integrations Entities sub-tab: the checkbox column, the selection bar, the bulk unmute and who is shown them, rendered without…
 - `TopologyEntityDetail.test.tsx`: Tests of the integration entity detail view, rendered without a DOM: the same parts for a Meraki tunnel, a Cato site and an AWS VPN connect…
 - `TopologyOutagesTable.test.tsx`: Tests of the integrations Outages table: the Site column, the Muted badge and the name that opens the entity's detail.
+- `VendorEvidence.test.tsx`: The "What Meraki reports" section of the alert detail page, rendered without a DOM; invented data only.
 - `WirelessClientsTab.test.tsx`
 - `WirelessTab.test.tsx`
 - `alertDetailParts.test.ts`: The alert page's worked-out parts: which stored series charts an alert's value, over what range, and the alert's own timeline.

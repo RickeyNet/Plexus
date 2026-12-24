@@ -20,6 +20,7 @@ import {
   filterFeedRows,
   merakiAlertRow,
   pollSummary,
+  backupFailureNote,
   vendorAlertRow,
   type AlertFeedRow,
 } from './alertFeed';
@@ -53,6 +54,34 @@ const cato: VendorAlert = {
   alert_via: 'notification',
   muted: false,
 };
+
+describe('Azure backup failure notes', () => {
+  const azure: VendorAlert = { ...cato, provider: 'azure', title: 'Backup failure', message: 'Fires when a scheduled backup fails' };
+  it('says what failed and what Azure reported, apart from the rule description', () => {
+    const detail = {
+      backup_vault: 'example-vault',
+      backup_item: 'app-vm-01',
+      backup_operation: 'Backup',
+      backup_job_id: 'job-1',
+      backup_error_code: '400042',
+      backup_error_message: 'The VM agent is not responding',
+      rule_description: 'Fires when a scheduled backup fails',
+    };
+    const row = vendorAlertRow({ ...azure, detail });
+    expect(row.note).toBe('Item: app-vm-01 · Operation: Backup · Job: job-1 · Azure reported: 400042 The VM agent is not responding');
+    expect(row.message).toBe('Fires when a scheduled backup fails');
+    expect(row.note).not.toContain('Fires when');
+  });
+
+  it('says Azure gave no reason for a sparse alert, and adds nothing to any other alert', () => {
+    expect(backupFailureNote({ backup_vault: 'example-vault', rule_description: 'x' })).toBe(
+      "Azure gave no specific reason; see the vault's Backup Jobs view",
+    );
+    expect(backupFailureNote({ rule_description: 'x' })).toBe('');
+    expect(backupFailureNote(undefined)).toBe('');
+    expect(vendorAlertRow(cato).note).toBe('');
+  });
+});
 
 describe('alert feed rows', () => {
   it('maps a vendor alert to a table row', () => {

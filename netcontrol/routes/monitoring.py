@@ -98,7 +98,9 @@ from netcontrol.object_scope import (
 )
 from netcontrol.payload_cache import PayloadCache
 from netcontrol.routes import (
+    azure_backup_evidence,
     entity_root_cause,
+    meraki_incident_evidence,
     opnsense_health as opnsense_health_poll,
     topology_availability as topology_tracking,
 )
@@ -4187,7 +4189,9 @@ async def get_alert_detail(alert_id: int, request: Request):
     (``guidance``, ``netcontrol.alert_guidance``), the incident it is
     grouped into (``incident``, ``netcontrol.incidents``; None) and the
     interface a per-interface alert is about (``interface``, its name from
-    the dedup key; None for any other): the alert detail page. An alert of
+    the dedup key; None for any other) and, for a Meraki topology
+    availability alert, the Meraki alerts that explain it
+    (``vendor_evidence``; None for any other), or the stored Meraki alert a Meraki vendor alert was raised for (also ``vendor_evidence``): the alert detail page. An alert of
     a host the caller cannot read is a 404, as an unknown one."""
     alert = await db.get_monitoring_alert(alert_id)
     if not alert:
@@ -4211,6 +4215,12 @@ async def get_alert_detail(alert_id: int, request: Request):
         "guidance": alert_guidance.alert_guidance(alert),
         "interface": if_name,
         "interface_index": await _alert_interface_index(alert, if_name),
+        # What Meraki reported while a Meraki topology availability alert was
+        # open (netcontrol.routes.meraki_incident_evidence), or None.
+        "vendor_evidence": await meraki_incident_evidence.alert_evidence(alert, await readable_host_ids(request))
+        or await meraki_incident_evidence.vendor_alert_evidence(alert, await readable_host_ids(request)),
+        # What Azure reported of a failed Azure Backup job, or None.
+        "backup_failure": await azure_backup_evidence.alert_evidence(alert, await readable_host_ids(request)),
         # The incident it is grouped into (netcontrol.incidents), or None.
         "incident": (
             await db.get_incident(int(alert["incident_id"]), **await group_filter(request))
