@@ -9,34 +9,26 @@ Tables from s to z (part 3 of 8). Per table, what a change to it moves, first or
 - Created in: base schema, 0218_state_captures
 - Queries (8):
   - `routes/db/state_captures.py` (8): `_captures`, `create_state_capture`, `finish_state_capture` (+5)
-- Callers (15 in 3 files):
+- Callers (18 in 3 files):
   - `netcontrol/routes/deployments.py`: `_verify_state`, `get_deployment_state`
   - `netcontrol/routes/state_captures.py` (7): `_require_capture`, `capture_for_deployment`, `capture_for_upgrade` (+4)
-  - `netcontrol/routes/upgrades.py` (6): `_activate_image_file`, `_device_commit`, `_uncompared_upgrade` (+3)
+  - `netcontrol/routes/upgrades.py` (9): `_activate_image_file`, `_device_activate`, `_device_commit` (+6)
 - Routes (5): `GET /api/deployments/{deployment_id}/state`, `POST /api/state-captures`, `GET /api/state-captures/{capture_id}/compare/{other_id}`, `GET /api/state-captures/{capture_id}/hosts/{host_id}`, `GET /api/upgrades/campaigns/{campaign_id}/devices/{device_id}/state`
 - Requested by (4): `api/stateCaptures.ts:useCompareStateCaptures`, `api/stateCaptures.ts:useDeploymentState`, `api/stateCaptures.ts:useStartStateCapture`, `api/upgrades.ts:useUpgradeDeviceState`
-- Candidate tests: `tests/test_state_capture_upgrade_links.py`, `tests/test_state_captures.py`, `tests/test_upgrades_state_view.py`, `tests/test_upgrades_hold_commit.py`, `tests/test_upgrades_activate_commit.py`, `tests/test_upgrades_cisco_ios.py`
+- Candidate tests: `tests/test_state_capture_upgrade_links.py`, `tests/test_state_captures.py`, `tests/test_upgrades_state_view.py`, `tests/test_upgrades_hold_commit.py`, `tests/test_upgrades_activate_commit.py`, `tests/test_upgrades_cisco_ios.py` (+2)
 
 ## `state_captures`
 
 - Created in: base schema, 0218_state_captures
 - Queries (9):
-  - `routes/db/state_captures.py`: `_captures`, `count_active_state_captures`, `create_state_capture`, `delete_expired_state_captures`, `delete_upgrade_state_capture`, `finish_state_capture`, `get_state_capture`, `get_upgrade_before_state`, `touch_state_capture`
-- Callers (13):
-  - `netcontrol/app.py:_cleanup_expired_jobs` uses `delete_expired_state_captures`
-  - `netcontrol/routes/state_captures.py:_heartbeat` uses `touch_state_capture`
-  - `netcontrol/routes/state_captures.py:_require_capture` uses `get_state_capture`
-  - `netcontrol/routes/state_captures.py:capture_for_deployment` uses `create_state_capture`
-  - `netcontrol/routes/state_captures.py:capture_for_upgrade` uses `create_state_capture`, `finish_state_capture`
-  - `netcontrol/routes/state_captures.py:execute_capture` uses `finish_state_capture`
-  - `netcontrol/routes/state_captures.py:start_capture` uses `count_active_state_captures`, `create_state_capture` · `POST /api/state-captures` ← `api/stateCaptures.ts:useStartStateCapture` (used by `pages/StateCaptures/NewCaptureModal.tsx`)
-  - `netcontrol/routes/upgrades.py:_activate_image_file` uses `get_upgrade_before_state`
-  - `netcontrol/routes/upgrades.py:_device_commit` uses `get_upgrade_before_state`
-  - `netcontrol/routes/upgrades.py:_state_after_reload` uses `delete_upgrade_state_capture`
-  - `netcontrol/routes/upgrades.py:_uncompared_upgrade` uses `get_upgrade_before_state`
-  - `netcontrol/routes/upgrades.py:_verify_image_file` uses `get_upgrade_before_state`
-  - `netcontrol/routes/upgrades.py:_warn_shared_virtual_ips` uses `get_upgrade_before_state`
-- Candidate tests: `tests/test_state_captures.py`, `tests/test_state_capture_upgrade_links.py`, `tests/test_upgrades_activate_commit.py`, `tests/test_upgrades_hold_commit.py`, `tests/test_upgrades_state_view.py`, `tests/test_upgrades_cisco_ios.py`
+  - `routes/db/state_captures.py` (9): `_captures`, `count_active_state_captures`, `create_state_capture` (+6)
+- Callers (16 in 3 files):
+  - `netcontrol/app.py`: `_cleanup_expired_jobs`
+  - `netcontrol/routes/state_captures.py` (6): `_heartbeat`, `_require_capture`, `capture_for_deployment` (+3)
+  - `netcontrol/routes/upgrades.py` (9): `_activate_image_file`, `_device_activate`, `_device_commit` (+6)
+- Routes (1): `POST /api/state-captures`
+- Requested by (1): `api/stateCaptures.ts:useStartStateCapture`
+- Candidate tests: `tests/test_state_captures.py`, `tests/test_state_capture_upgrade_links.py`, `tests/test_upgrades_activate_commit.py`, `tests/test_upgrades_hold_commit.py`, `tests/test_upgrades_state_view.py`, `tests/test_upgrades_cisco_ios.py` (+2)
 
 ## `stp_port_states`
 
@@ -178,3 +170,15 @@ Tables from s to z (part 3 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/services.py:_availability` uses `get_synthetic_probe_metric_sums`
   - `netcontrol/routes/synthetic_probes.py:record_check` uses `record_synthetic_probe_check`
 - Candidate tests: `tests/test_synthetic_probes.py`, `tests/test_app_monitors.py`, `tests/test_services.py`
+
+## `synthetic_probe_results`
+
+- Created in: base schema, 0155_probes_and_services
+- Queries (4):
+  - `routes/db/synthetic_probes.py`: `get_synthetic_probe_metric_sums`, `get_synthetic_probe_results`, `purge_synthetic_probe_data`, `record_synthetic_probe_check`
+- Callers (4):
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_synthetic_probe_data`
+  - `netcontrol/routes/services.py:_availability` uses `get_synthetic_probe_metric_sums`
+  - `netcontrol/routes/synthetic_probes.py:probe_results` uses `get_synthetic_probe_results` · `GET /api/monitoring/probes/{probe_id}/results` ← `api/serviceMonitoring.ts:useProbeResults` (used by `pages/Monitoring/ProbeResultsModal.tsx`)
+  - `netcontrol/routes/synthetic_probes.py:record_check` uses `record_synthetic_probe_check`
+- Candidate tests: `tests/test_synthetic_probes.py`, `tests/test_app_monitors.py`, `tests/test_remote_poller_checks.py`, `tests/test_services.py`

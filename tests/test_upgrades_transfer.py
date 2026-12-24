@@ -316,7 +316,7 @@ async def test_upgrade_device_type_uses_reported_os(
 
     monkeypatch.setattr(upgrades, "_emit", noop)
     conn = _VersionConn(show_version)
-    result = await upgrades._upgrade_device_type(conn, inventory_type, 1, 2, "10.9.0.1")
+    result = await upgrades._upgrade_device_type(conn, inventory_type, 1, {"id": 2, "ip_address": "10.9.0.1"})
     assert result == expected
     assert bool(conn.commands) is queried
 

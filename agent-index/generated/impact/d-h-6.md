@@ -64,7 +64,7 @@ Tables from d to h (part 6 of 6). Per table, what a change to it moves, first or
   - `routes/db/device_model.py` (16): `_host_exists`, `_type_changing`, `bulk_set_host_device_fields` (+13)
   - `routes/db/network_objects.py` (15): `_scoped_vrf_counts`, `_vlan_counts`, `ensure_vlans_for_host` (+12)
   - (+46 files)
-- Callers (599 in 135 files):
+- Callers (600 in 135 files):
   - `netcontrol/routes/monitoring.py` (62): `_alert_rule_summary`, `_alert_subject_filter`, `_awaiting_confirmation_hosts` (+59)
   - `netcontrol/routes/inventory.py` (26): `_bulk_add`, `_confirm_addresses`, `_group_hosts` (+23)
   - `netcontrol/routes/ipam_model.py` (25): `_aggregate_values`, `_delete`, `_next_prefix_target` (+22)
@@ -74,4 +74,4 @@ Tables from d to h (part 6 of 6). Per table, what a change to it moves, first or
   - (+129 files)
 - Routes (262): `PUT /api/admin/discovery-crawl`, `POST /api/admin/discovery-crawl/finds/add`, `POST /api/admin/flows/alert-rules`, `PUT /api/admin/flows/alert-rules/{rule_id}`, `PUT /api/admin/host-monitor/settings`, `POST /api/admin/hosts/confirm-address` (+256)
 - Requested by (246): `api/baselines.ts:useBaselineChart`, `api/certificates.ts:useCertificateOverrides`, `api/certificates.ts:useCertificates`, `api/certificates.ts:useSaveManualCertificate`, `api/certificates.ts:useSetCertificateOverride`, `api/circuits.ts:useCircuitChoices` (+240)
-- Candidate tests: `tests/test_object_scope_config_api.py`, `tests/test_monitoring_api.py`, `tests/test_api_token_credential_routes.py`, `tests/test_device_model_db.py`, `tests/test_monitoring_mode.py`, `tests/test_network_objects_db.py` (+389)
+- Candidate tests: `tests/test_object_scope_config_api.py`, `tests/test_monitoring_api.py`, `tests/test_api_token_credential_routes.py`, `tests/test_device_model_db.py`, `tests/test_monitoring_mode.py`, `tests/test_network_objects_db.py` (+401)

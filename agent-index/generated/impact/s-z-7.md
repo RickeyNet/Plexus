@@ -4,16 +4,6 @@
 
 Tables from s to z (part 7 of 8). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
-## `user_inventory_group_order`
-
-- Created in: base schema, 0028_add_user_inventory_group_order
-- Queries (3):
-  - `routes/db/inventory.py`: `get_all_groups_for_user`, `get_all_groups_with_hosts_for_user`, `set_user_group_order`
-- Callers (2):
-  - `netcontrol/routes/inventory.py:list_groups` uses `get_all_groups_for_user`, `get_all_groups_with_hosts_for_user` · `GET /api/inventory` ← `api/inventory.ts:inventoryGroupsQueryOptions`
-  - `netcontrol/routes/inventory.py:reorder_groups` uses `set_user_group_order` · `POST /api/inventory/groups/reorder` ← `api/inventory.ts:useReorderInventoryGroups` (used by `pages/Inventory/Inventory.tsx`)
-- Candidate tests: `tests/test_inventory.py`, `tests/test_alert_commands.py`, `tests/test_ansible_inventory.py`, `tests/test_api_rate_limit_sessions.py`, `tests/test_api_token_work_owner.py`, `tests/test_authz_cache.py` (+91)
-
 ## `users`
 
 - Created in: base schema
@@ -61,11 +51,12 @@ Tables from s to z (part 7 of 8). Per table, what a change to it moves, first or
 ## `vendor_alerts`
 
 - Created in: 0132_add_vendor_alerts
-- Queries (10):
+- Queries (11):
   - `routes/db/monitoring.py`: `_entity_alerts_condition`
-  - `routes/db/vendor_alerts.py`: `_resolve_where`, `apply_vendor_alert_events`, `count_vendor_alerts`, `list_open_vendor_alert_keys`, `list_vendor_alert_sources`, `list_vendor_alerts`, `purge_vendor_alerts`, `set_vendor_alert_raised`, `vendor_alert_covers_entity`
-- Callers (10):
+  - `routes/db/vendor_alerts.py`: `_resolve_where`, `apply_vendor_alert_events`, `count_vendor_alerts`, `get_vendor_alert`, `list_open_vendor_alert_keys`, `list_vendor_alert_sources`, `list_vendor_alerts`, `purge_vendor_alerts`, `set_vendor_alert_raised`, `vendor_alert_covers_entity`
+- Callers (11):
   - `netcontrol/mcp/tools/monitoring.py:list_alerts` uses `list_vendor_alerts`
+  - `netcontrol/routes/azure_backup_evidence.py:alert_evidence` uses `get_vendor_alert`
   - `netcontrol/routes/cloud_alert_feeds.py:dropped_scopes` uses `list_open_vendor_alert_keys`
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_vendor_alerts`
   - `netcontrol/routes/topology_availability.py:_vendor_alert_already_raised` uses `vendor_alert_covers_entity`
@@ -75,7 +66,7 @@ Tables from s to z (part 7 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/vendor_alerts.py:resolve_absent` uses `list_open_vendor_alert_keys`
   - `netcontrol/routes/vendor_alerts.py:resolve_cleared` uses `list_vendor_alerts`
   - `netcontrol/routes/vendor_alerts.py:resolve_orphaned` uses `list_open_vendor_alert_keys`
-- Candidate tests: `tests/test_cato_alerts.py`, `tests/test_mcp_tools_monitoring_topology.py`, `tests/test_alert_subject_filter.py`, `tests/test_cloud_alerts.py`, `tests/test_hot_handler_json_path.py`
+- Candidate tests: `tests/test_cato_alerts.py`, `tests/test_cloud_alerts.py`, `tests/test_mcp_tools_monitoring_topology.py`, `tests/test_alert_subject_filter.py`, `tests/test_hot_handler_json_path.py`
 
 ## `vendor_oid_registry`
 
@@ -170,3 +161,18 @@ Tables from s to z (part 7 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/ipam.py:ipam_reclaimable_api` uses `list_reclaimable_allocations` · `GET /api/ipam/reclaimable` ← `api/ipam.ts:useIpamReclaimable` (used by `pages/Ipam/PossiblyUnused.tsx`)
   - `netcontrol/routes/virtualization.py:_sync_interfaces` uses `replace_vm_interface_addresses`
 - Candidate tests: `tests/test_ipam_reclaimable.py`
+
+## `vm_interfaces`
+
+- Created in: 0100_add_virtualization
+- Queries (9):
+  - `routes/db/ipam.py`: `list_reclaimable_allocations`
+  - `routes/db/virtualization.py` (8): `create_vm_interface`, `delete_vm_interface`, `get_virtual_machine` (+5)
+- Callers (14 in 4 files):
+  - `netcontrol/graphql_api/context.py`: `(module)`, `GraphQLContext._load_vm_interfaces`
+  - `netcontrol/routes/custom_fields.py`: `_scope_rows`
+  - `netcontrol/routes/ipam.py`: `ipam_reclaimable_api`
+  - `netcontrol/routes/virtualization.py` (10): `_require_vm`, `_sync_interfaces`, `_vm_interface` (+7)
+- Routes (8): `GET /api/ipam/reclaimable`, `GET /api/virtualization/clusters/{cluster_id}`, `GET /api/virtualization/virtual-machines`, `GET /api/virtualization/virtual-machines/{vm_id}`, `GET /api/virtualization/virtual-machines/{vm_id}/interfaces`, `POST /api/virtualization/virtual-machines/{vm_id}/interfaces` (+2)
+- Requested by (6): `api/ipam.ts:useIpamReclaimable`, `api/virtualization.ts:useCluster`, `api/virtualization.ts:useDeleteVmInterface`, `api/virtualization.ts:useSaveVmInterface`, `api/virtualization.ts:useVirtualMachine`, `api/virtualization.ts:useVirtualMachines`
+- Candidate tests: `tests/test_virtualization.py`, `tests/test_graphql_models.py`, `tests/test_ipam_reclaimable.py`

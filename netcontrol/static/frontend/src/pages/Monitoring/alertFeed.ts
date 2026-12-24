@@ -35,6 +35,8 @@ export interface AlertFeedRow {
   hostId: number | null;
   /** The tracked entity the entry is about (its detail `?entity=`); absent or '' for none. */
   entityKey?: string;
+  /** What the vendor reported of the failure itself (an Azure Backup failure), labelled; '' for none. */
+  note?: string;
   /**
    * The lowered text of the columns the server's search looks in, so the
    * search narrows the rows loaded at once exactly as the server will.
@@ -107,6 +109,27 @@ export function merakiAlertRow(a: MerakiAlert): AlertFeedRow {
   };
 }
 
+/**
+ * A failed Azure Backup job in one line, by who said it: what failed (item,
+ * operation, job ID) and the error Azure reported, or that Azure gave no
+ * reason and where to look. '' for any other alert. Never the rule's
+ * description, which is the alert's message.
+ */
+export function backupFailureNote(detail: Record<string, unknown> | undefined): string {
+  if (!detail || !detail.backup_vault) return '';
+  const text = (key: string) => (typeof detail[key] === 'string' ? (detail[key] as string).trim() : '');
+  const where = [
+    ['Item', text('backup_item')],
+    ['Operation', text('backup_operation')],
+    ['Job', text('backup_job_id')],
+  ]
+    .filter(([, v]) => v)
+    .map(([k, v]) => `${k}: ${v}`);
+  const said = [text('backup_error_code'), text('backup_error_title') || text('backup_error_message')].filter(Boolean).join(' ');
+  where.push(said ? `Azure reported: ${said}` : "Azure gave no specific reason; see the vault's Backup Jobs view");
+  return where.join(' · ');
+}
+
 export function vendorAlertRow(a: VendorAlert): AlertFeedRow {
   return {
     key: a.alert_key,
@@ -125,6 +148,7 @@ export function vendorAlertRow(a: VendorAlert): AlertFeedRow {
     muted: Boolean(a.muted),
     hostId: a.host_id ?? null,
     entityKey: a.entity_key ?? '',
+    note: backupFailureNote(a.detail),
     // The columns GET /api/monitoring/vendor-alerts searches (``q``).
     searchText: haystack([
       a.title,

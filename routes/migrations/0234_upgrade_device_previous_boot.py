@@ -1,5 +1,5 @@
 """
-Migration 0231: the way back of an upgraded device that boots an image file.
+Migration 0234: the way back of an upgraded device that boots an image file.
 
 Adds to ``upgrade_devices``, for classic Cisco IOS:
   - previous_image - the image file that ran before Activate changed the
@@ -12,7 +12,7 @@ them. Existing rows get an empty text. Idempotent.
 
 from __future__ import annotations
 
-VERSION = 231
+VERSION = 234
 DESCRIPTION = "Record the previous image and boot variable of an upgrade device"
 
 

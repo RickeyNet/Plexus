@@ -55,6 +55,8 @@ __all__ = [
     "get_upgrade_devices",
     "get_upgrade_device_counts",
     "get_upgrade_device",
+    "get_upgrade_pair_devices",
+    "get_upgrade_pair_rows_of",
     "update_upgrade_device",
     "claim_upgrade_device_commit",
     "set_upgrade_commit_timer",
@@ -440,7 +442,8 @@ async def delete_upgrade_devices_by_campaign(campaign_id, keep_ips=None):
             "AND COALESCE(transfer_status, 'pending') != 'running' "
             "AND COALESCE(activate_status, 'pending') != 'running' "
             "AND COALESCE(verify_status, 'pending') != 'running' "
-            "AND COALESCE(cpld_status, 'pending') != 'running'" + keep_clause,
+            "AND COALESCE(cpld_status, 'pending') != 'running' "
+            "AND COALESCE(epld_status, 'pending') != 'running'" + keep_clause,
             (campaign_id, *keep),
         )
         await db.commit()
@@ -582,11 +585,17 @@ async def get_upgrade_devices(campaign_id):
 
 
 # One rule for "this device's upgrade succeeded": the verify step completed and
-# the Firmware (CPLD) step neither failed nor is still running.  It reads the
+# the Firmware (CPLD) and Upgrade EPLD steps neither failed nor are still running
+# (nor, for EPLD, wait for the vPC peer: ``held``).  It reads the
 # status columns, not a phase name, because a finished device ends in
 # ``completed``, ``verified`` or a ``cpld_*`` phase depending on the steps run.
-UPGRADE_DEVICE_DONE_SQL = "(verify_status = 'completed' AND cpld_status NOT IN ('failed', 'running'))"
-UPGRADE_DEVICE_FAILED_SQL = f"(NOT {UPGRADE_DEVICE_DONE_SQL} AND (phase = 'failed' OR cpld_status = 'failed'))"
+UPGRADE_DEVICE_DONE_SQL = (
+    "(verify_status = 'completed' AND cpld_status NOT IN ('failed', 'running') "
+    "AND epld_status NOT IN ('failed', 'running', 'held'))"
+)
+UPGRADE_DEVICE_FAILED_SQL = (
+    f"(NOT {UPGRADE_DEVICE_DONE_SQL} AND (phase = 'failed' OR cpld_status = 'failed' OR epld_status = 'failed'))"
+)
 
 
 async def get_upgrade_device_counts():
@@ -630,6 +639,36 @@ async def get_upgrade_device(device_id):
         await db.close()
 
 
+async def get_upgrade_pair_devices(group: str) -> list[dict]:
+    """The campaign devices, of every campaign, whose ``pair_key`` is
+    ``group`` or starts with it and a slash; the last one started first. The
+    caller has checked the campaign it works for and shows no more of
+    another one's device than its name."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            "SELECT * FROM upgrade_devices WHERE pair_key = ? OR substr(pair_key, 1, ?) = ? "
+            "ORDER BY COALESCE(started_at, '') DESC, id DESC",
+            (group, len(group) + 1, f"{group}/"),
+        )
+        return [dict(r) for r in await cursor.fetchall()]
+    finally:
+        await db.close()
+
+
+async def get_upgrade_pair_rows_of(ip_address: str) -> list[dict]:
+    """The campaign devices, of every campaign, at ``ip_address`` that were
+    seen in a pair. The same rule for callers as ``get_upgrade_pair_devices``."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            "SELECT * FROM upgrade_devices WHERE ip_address = ? AND pair_key <> '' ORDER BY id", (ip_address,)
+        )
+        return [dict(r) for r in await cursor.fetchall()]
+    finally:
+        await db.close()
+
+
 async def update_upgrade_device(device_id, **kwargs):
     db = await _dbcore.get_db()
     try:
@@ -646,6 +685,8 @@ async def update_upgrade_device(device_id, **kwargs):
             "activate_status",
             "verify_status",
             "cpld_status",
+            "epld_status",
+            "epld_state",
             "error_message",
             "state_verdict",
             "state_reasons",
@@ -653,6 +694,8 @@ async def update_upgrade_device(device_id, **kwargs):
             "held_at",
             "commit_override_by",
             "commit_override_reason",
+            "pair_key",
+            "pair_state",
             "previous_image",
             "previous_boot",
             "stack_members",

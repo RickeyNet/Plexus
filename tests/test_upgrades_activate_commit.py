@@ -399,7 +399,7 @@ async def test_issu_ignores_skip_health_check(monkeypatch: pytest.MonkeyPatch, _
 @pytest.mark.asyncio
 async def test_issu_refused_on_platform_without_support(monkeypatch: pytest.MonkeyPatch, _patched) -> None:
     async def fake_resolve_device_type(_dev):
-        return "cisco_nxos"
+        return "arista_eos"
 
     monkeypatch.setattr(upgrades, "_resolve_device_type", fake_resolve_device_type)
     conn = _FakeConn(versions=["10.3.4a"])
@@ -407,7 +407,7 @@ async def test_issu_refused_on_platform_without_support(monkeypatch: pytest.Monk
     await upgrades._device_activate(campaign_id=1, dev=_DEV, credentials={}, image_map={}, options={"issu": True})
     assert not [c for c in conn.commands if c.startswith("install")]
     _, err = _final_verify_state(_patched["db"])
-    assert "ISSU not supported on cisco_nxos" in (err or "")
+    assert "ISSU not supported on arista_eos" in (err or "")
 
 
 @pytest.mark.asyncio

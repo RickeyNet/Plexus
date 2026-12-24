@@ -50,6 +50,7 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 ## netcontrol/device_state.py
 
 - `(module)`: The five areas every capture reads, and the eleven only a capture on demand or an upgrade's snapshot reads: a deployment's capture keeps the five, so its timing and its stored rule do not change.
+- `_laid_out`: `parse` for an answer that holds `heading`. `None` for other text: a layout nobody can read must not pass as an empty table.
 
 ## netcontrol/docs_catalog.py
 
@@ -64,7 +65,8 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 ## netcontrol/drivers/base.py
 
-- `Driver.upgrade_refusals`: Why the image must not be activated, `[]` when nothing stands against it.
+- `Driver.upgrade_epld_problem`: Why the EPLDs in these tables must not be upgraded, or `""`.
+- `Driver.upgrade_image_file_refusals`: Why the image must not be activated, `[]` when nothing stands against it.
 
 ## netcontrol/drivers/cisco_ftd.py
 
@@ -72,7 +74,7 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 ## netcontrol/drivers/cisco_ios.py
 
-- `CiscoIOSDriver.upgrade_refusals`: Why the image must not be activated, `[]` when nothing stands against it. Flash space and the MD5 have their own checks.
+- `CiscoIOSDriver.upgrade_image_file_refusals`: Why the image must not be activated, `[]` when nothing stands against it. Flash space and the MD5 have their own checks.
 
 ## netcontrol/drivers/fortinet_fortios.py
 
@@ -85,6 +87,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 ## netcontrol/integrations/cato/events_feed.py
 
 - `(module)`: Sub-types not mapped, on purpose: `Passive Connected` / `Passive Disconnected` and `BGP Session` (their meaning and direction are not documented), every other Security sub-type (firewall, anti-malware and DNS events are traffic logs, not alerts), System, Routing, Sockets Management, Detection and...
+
+## netcontrol/integrations/cato/normalize.py
+
+- `_said_of`: `unresolved` with each object another part of the rule can name too said of `part` (`destination host printer`). A trace that decides a criterion takes the entry with its text out of the rule's `unresolved`, which must not be the entry of another part.
 
 ## netcontrol/integrations/cato/sample.py
 
@@ -309,9 +315,15 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `(module)`: Stored filenames must stay safe for IOS-XE CLI interpolation (_SAFE_IMAGE_NAME_RE).
 - `_share_running_version`: Best effort: the upgrade is already recorded and must not fail here.
+- `_run_phase._sign_in_refusal`: Why the credential must not go to the device's address, or `""`.
 - `(module)`: After the switchover `install commit` must not run until the former active is back as STANDBY HOT - committing mid-ISSU aborts the operation and the chassis rolls back.
 - `_probe_redundancy`: Best-effort `show redundancy` read for the transfer phase. Returns the parsed dict, or `None` when the platform has no redundancy concept *or* the read failed - a flaky `show redundancy` must never block a transfer on its own. Callers use it to widen timeouts and to run `_transfer_standby_gate`.
+- `_send_package_activate`: Send an install that reloads the device by itself and read it to its end (`_read_activate_reply`). The output is read from the first line: a question or a failure in it must not be lost to a prompt timeout.
+- `_image_refusal`: Why this image must not be copied to or installed on this device, or `""`: its name, the model, the release step or the filesystem. `_package_gate` decides that for a platform with the package checks.
+- `_require_session`: Raise when the session is gone: the best-effort steps of Prestage log a failed read and go on, which must not pass a device nobody reached.
 - `_image_file_refusal`: Why the image must not be activated, or `""`. Read before any change. `extracted`: an interrupted run already unpacked the archive.
+- `_device_verify`: Only an install that was sent went wrong. A switch Activate never touched, or one moved back since, must not count as its pair's failed first switch.
+- `_epld_pair_gate`: Whether this switch of a pair may be reloaded for its EPLDs now. Returns `(refusal, lacks, up)`: why not, what the pair still lacks, and the vPCs that are up now, as `epld_state` stores them. The peer is read too when this campaign holds it; `sign_in_refusal` says why Plexus must not sign in to it.
 
 ## netcontrol/routes/vendor_alerts.py
 
@@ -400,6 +412,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 - `create_monitoring_alert`: Notification delivery must never break alert ingestion.
 - `_notify_escalated`: Hand an escalated alert to the alert-created hook as an `escalated` notice. Never raises: a notice must never break an escalation.
 
+## routes/db/session_locks.py
+
+- `SessionLock`: Ask `held()` right before a step that must not run without it.
+
 ## routes/db/webhooks.py
 
 - `(module)`: Encryption of the secret and the header map, validation and everything about sending live in `netcontrol.routes.webhooks`; this module stores and returns rows as they are (`*_enc` columns included), so callers outside that module must not hand a raw row to a client.
@@ -427,6 +443,14 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 ## routes/migrations/0139_add_snmp_engine_state.py
 
 - `(module)`: An SNMPv3 inform is authenticated against this engine ID, so it must not change.
+
+## routes/migrations/0232_nxos_image_platform.py
+
+- `(module)`: The name rules are written out here, not taken from the NX-OS driver: a later change to the driver must not change what this migration does.
+
+## routes/migrations/0233_upgrade_epld_step.py
+
+- `(module)`: The name rules are written out here, not taken from the NX-OS driver: a later change to the driver must not change what this migration does.
 
 ## routes/runner.py
 
@@ -547,7 +571,7 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 ## netcontrol/static/frontend/src/pages/Topology/HostSuggestions.tsx
 
-- `HostSuggestions`: mousedown, not click: the input must not lose focus (and the list close) first.
+- `HostSuggestions`: The input must not lose the focus, and the list close, before a row is picked or while it is scrolled.
 
 ## netcontrol/static/frontend/src/pages/Topology/Topology.tsx
 

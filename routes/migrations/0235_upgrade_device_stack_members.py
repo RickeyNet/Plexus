@@ -1,5 +1,5 @@
 """
-Migration 0232: how many stack members reload with an upgrade device.
+Migration 0235: how many stack members reload with an upgrade device.
 
 Adds ``upgrade_devices.stack_members``, read from classic Cisco IOS devices:
 1 for a standalone switch or a router. Existing rows get 0, not read yet; the
@@ -8,7 +8,7 @@ next step run on the device fills it in. Idempotent.
 
 from __future__ import annotations
 
-VERSION = 232
+VERSION = 235
 DESCRIPTION = "Record the number of stack members of an upgrade device"
 
 

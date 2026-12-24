@@ -708,7 +708,7 @@ async def test_standby_flash_gate_unreadable_proceeds(tmp_path, _emits) -> None:
     assert any(lvl == "warn" and "Standby flash space could not be read" in m for lvl, m in _emits)
     # No standby filesystem concept: nothing is read.
     conn = _DirConn({})
-    assert await upgrades._standby_flash_gate(conn, 1, 42, "192.0.2.10", "cisco_nxos", str(image), "img.bin") is None
+    assert await upgrades._standby_flash_gate(conn, 1, 42, "192.0.2.10", "arista_eos", str(image), "img.bin") is None
     assert conn.commands == []
 
 

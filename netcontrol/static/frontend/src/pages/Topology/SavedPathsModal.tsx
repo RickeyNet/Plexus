@@ -31,7 +31,7 @@ import { subjectAlertsPath } from '@/pages/Monitoring/helpers';
 
 import { TraceResult } from './PathTracePanel';
 import { SavedPathFormModal } from './SavedPathFormModal';
-import { defaultComparison, flowText, runLabel, runVerdict, runWhen, SAVED_PATH_STATUS, savedPathTrace } from './savedPaths';
+import { defaultComparison, flowText, runLabel, runVerdict, runWhen, SAVED_PATH_STATUS, savedPathLinkState, savedPathTrace } from './savedPaths';
 import { TraceComparison } from './TraceComparison';
 
 function Status({ path }: { path: SavedPath }) {
@@ -155,7 +155,13 @@ function SavedPathDetail({
     <div className="stack">
       <div className="toolbar" style={{ flexWrap: 'wrap', marginBottom: 0 }}>
         <button type="button" className="btn btn-sm btn-secondary" onClick={onBack}>All saved paths</button>
-        <Link to={tracePath(savedPathTrace(path))} className="btn btn-sm btn-secondary" title="Trace it on the map over today's data" onClick={onOpenMap}>
+        <Link
+          to={tracePath(savedPathTrace(path))}
+          state={savedPathLinkState(path)}
+          className="btn btn-sm btn-secondary"
+          title="Trace it on the map over today's data"
+          onClick={onOpenMap}
+        >
           Open on map
         </Link>
         {canWrite && (

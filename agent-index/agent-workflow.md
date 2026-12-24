@@ -20,31 +20,27 @@ recipe, rules and covering checks; review the diff before reporting. Work
 directly if the harness cannot delegate. The model/tool split below is for
 Claude Code.
 
-- **Fable 5.2 does small fixes directly.** The main session (Fable 5.2)
-  implements a task itself when it is small and well understood: a bug fix or
-  change touching roughly one to three files with a clear cause, a test
-  addition, a doc or config edit, a lint/type fix, or a follow-up correction to
-  a worker's output. Read the code, make the edit, run the targeted tests, and
-  report. Do not spin up a worker for work that takes a few minutes by hand;
-  the dispatch-and-review round trip costs more than it saves.
-- **Opus 5.5 does the large work.** Delegate to a subagent via the `Agent`
-  tool with `model: "opus"` when a task is big enough to justify the overhead:
-  a new feature, a multi-file refactor, a broad audit or research sweep, or
-  anything where the exploration itself is the bulk of the work. Use a
-  non-fork agent type (`general-purpose` or a task-specific type) — `fork`
-  ignores the `model` override and must not be used for worker tasks. Give
-  the worker a complete, self-contained prompt: the goal, relevant file
-  paths, constraints from this file, and the expected deliverable. Keep each
-  worker's scope narrow and tell it which test files to run; do not ask a
-  worker to run the whole suite.
-- **Fable 5.2 reviews worker output.** For every delegated task, read the
-  changed files, run the relevant tests/build, and check correctness, style
+- **Work directly by default.** The main session implements the task itself,
+  multi-file changes included: read the code, make the edit, run the targeted
+  tests, and report. A worker has to rebuild the context and its report has to
+  be reviewed, so a round trip often costs more than it saves.
+- **Delegate large, independent pieces.** Use an Opus worker (the `Agent` tool
+  with `model: "opus"`) for a large piece that is independent of the rest, such
+  as an unrelated module or a wide investigation, when that clearly outweighs
+  the worker's start-up reading and your review. Use a non-fork agent type
+  (`general-purpose` or a task-specific type); `fork` ignores the `model`
+  override and must not be used for worker tasks. Give the worker a complete,
+  self-contained prompt: the goal, relevant file paths, constraints from this
+  file, and the expected deliverable. Keep its scope narrow and tell it which
+  test files to run; do not ask a worker to run the whole suite.
+- **Prefer one worker to several.** Launch several only for pieces that are
+  each large and unrelated, all in a single turn, then review each result as
+  it arrives.
+- **The main session reviews worker output.** For every delegated task, read
+  the changed files, run the relevant tests/build, and check correctness, style
   consistency, and scope creep. Fix issues directly when they are small, or
   send the worker a follow-up with precise instructions for larger ones. Do
   not hand work back to the user until the review is clean.
-- **Independent tasks run in parallel.** When a request splits into unrelated
-  large pieces, launch one Opus worker per piece in a single turn, then review
-  each result as it arrives. Do not serialize phases that can overlap.
 - **Keep verification proportionate.** Run the test files that cover the
   change, not the full suite, unless the change is cross-cutting (the database
   facade, migrations, conftest). Run a full suite at most once per task, and

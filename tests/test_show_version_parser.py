@@ -134,6 +134,11 @@ def test_classic_ios_c2960x():
     assert facts.hostname == "BR-ACC-SW2"
 
 
+def test_nxos_modular_chassis_names_its_size_after_the_model():
+    text = NXOS_N9K.replace("C93180YC-EX chassis", "C9508 (8 Slot) Chassis")
+    assert parse_show_version(text).model == "C9508"
+
+
 def test_classic_ios_router_model_has_no_processor_word():
     """Without it no image map row matches a router, so it cannot be upgraded."""
     facts = parse_show_version(

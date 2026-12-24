@@ -130,11 +130,18 @@ def test_a_recovery_webhook_resolves_the_same_key():
     assert alerts.from_webhook({"organizationId": "1"}, org_ref=5) is None
 
 
+def test_a_webhook_without_device_or_network_fields_has_no_resources():
+    event = alerts.from_webhook({"alertTypeId": "settings_changed", "alertType": "Settings changed"}, org_ref=5)
+    assert event and event["detail"]["resources"] == []
+
+
 @pytest.mark.parametrize(
     ("type_id", "condition", "recovery"),
     [
         ("unreachable", "device_down", False),
         ("stopped_reporting", "device_down", False),
+        # "APs came up": the id alone is a recovery, with or without alertType text.
+        ("started_reporting", "device_down", True),
         ("appliances_went_down", "device_down", False),
         ("switches_came_up", "device_down", True),
         ("APs came back up", "device_down", True),
@@ -147,6 +154,13 @@ def test_a_recovery_webhook_resolves_the_same_key():
 def test_conditions_merge_equivalent_types(type_id, condition, recovery):
     assert alerts.condition_of(type_id) == condition
     assert alerts.is_recovery(type_id) is recovery
+
+
+def test_started_reporting_id_without_text_resolves_the_down_alert():
+    down = alerts.from_webhook({"alertTypeId": "stopped_reporting", "deviceSerial": "Q2XX-0000-0001"}, org_ref=5)
+    up = alerts.from_webhook({"alertTypeId": "started_reporting", "deviceSerial": "Q2XX-0000-0001"}, org_ref=5)
+    assert down and up and down["state"] == "open"
+    assert up["state"] == "resolved" and up["key"] == down["key"]
 
 
 def test_severity_mapping_and_test_webhooks():
@@ -392,6 +406,18 @@ async def test_unmuted_open_alert_does_not_notify_until_worse(notifications):
     assert again["alerted"] == 0 and notifications == []
     worse = await routes.ingest([dict(event, severity="critical")])
     assert worse["alerted"] == 1 and len(notifications) == 1
+
+
+async def test_a_warning_that_turns_critical_is_raised_and_notified_again(notifications):
+    org = await _source()
+    event = _poll_event(org["id"], severity="warning")
+    await routes.ingest([event])
+    (first,) = await db_module.get_monitoring_alerts()
+    assert first["severity"] == "warning" and len(notifications) == 1
+    await routes.ingest([dict(event, severity="critical")])
+    (after,) = await db_module.get_monitoring_alerts()
+    assert after["id"] == first["id"] and after["severity"] == "critical"
+    assert [n.get("event") for n in notifications][-1] == "escalated" and len(notifications) == 2
 
 
 # ── List search, filters and sources ─────────────────────────────────────────
@@ -923,3 +949,403 @@ async def test_the_poll_reuses_its_client_per_source_and_rebuilds_it_for_a_new_k
         assert built[1]._api_key == "k2"
     finally:
         routes._POLL_CLIENTS.discard()
+
+
+# ── Incident evidence ────────────────────────────────────────────────────────
+
+
+def _walk_keys(value):
+    if isinstance(value, dict):
+        for key, item in value.items():
+            yield key
+            yield from _walk_keys(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _walk_keys(item)
+
+
+def test_a_multi_device_assurance_alert_keeps_every_affected_resource_and_measurement():
+    row = sample.assurance_alert()
+    row["scope"] = {
+        "devices": [
+            {"serial": "QAAA-0001-AAAA", "name": "edge-a", "productType": "appliance", "order": 1},
+            {"serial": "QAAA-0002-BBBB", "name": "edge-b", "productType": "appliance", "order": 2, "apiKey": "k1"},
+        ],
+        "peers": [{"networkId": "N_1", "name": "peer"}],
+    }
+    row["data"] = {"latency": {"value": 180, "unit": "ms"}, "nested": {"password": "pw", "loss": 2.5}}
+    row["accessToken"] = "tok-123"
+    event = alerts.from_assurance_alert(row, org_ref=5)
+    detail = event["detail"]
+    assert [r["serial"] for r in detail["resources"]] == ["QAAA-0001-AAAA", "QAAA-0002-BBBB"]
+    assert detail["scope"]["peers"][0]["name"] == "peer"
+    assert detail["extra"]["data"]["latency"] == {"value": 180, "unit": "ms"}
+    assert detail["extra"]["data"]["nested"] == {"loss": 2.5}
+    assert detail["timestamps"]["startedAt"] == event["started_at"]
+    text = json.dumps(event)
+    assert "tok-123" not in text and "pw" not in text and "k1" not in text
+
+
+def test_a_no_device_assurance_alert_and_unknown_product_type_keep_their_evidence():
+    row = {
+        "id": "9",
+        "type": "brand_new_thing",
+        "title": "Something new",
+        "deviceType": "quantumRouter",
+        "network": {"id": "N_9", "name": "Lab"},
+        "startedAt": "2026-11-10T08:00:00Z",
+        "details": [{"name": "temp", "value": 91, "unit": "C"}],
+    }
+    event = alerts.from_assurance_alert(row, org_ref=5)
+    assert event["product_type"] == "quantumRouter" and event["device_serial"] == ""
+    assert event["key"] == "meraki:5:n:N_9:brand_new_thing"
+    assert event["detail"]["resources"] == [] and event["detail"]["device_count"] == 0
+    assert event["detail"]["extra"]["details"] == [{"name": "temp", "value": 91, "unit": "C"}]
+
+
+def test_a_webhook_keeps_resources_units_and_unknown_fields_without_credentials():
+    payload = sample.webhook_payload(
+        alert_data={"threshold": 90, "unit": "percent", "client": {"authorization": "Bearer x", "mac": "aa"}},
+    )
+    payload.update(
+        {"productType": "futureBox", "deviceMac": "00:11:22:33:44:55", "extraThing": {"apiKey": "abc", "n": 1}}
+    )
+    event = alerts.from_webhook(payload, org_ref=5)
+    detail = event["detail"]
+    assert event["product_type"] == "futureBox"
+    assert detail["alert_data"] == {"threshold": 90, "unit": "percent", "client": {"mac": "aa"}}
+    assert detail["resources"][0]["deviceMac"] == "00:11:22:33:44:55"
+    assert detail["extra"]["extraThing"] == {"n": 1}
+    assert detail["timestamps"]["occurredAt"] == event["started_at"]
+    text = json.dumps(event)
+    assert "Bearer" not in text and "abc" not in text and sample.SHARED_SECRET not in text
+
+
+def test_a_webhook_without_a_device_or_alert_data_still_normalises():
+    payload = {"alertTypeId": "mystery_event", "alertType": "Mystery", "networkId": "N_2", "alertData": ["x", 1]}
+    event = alerts.from_webhook(payload, org_ref=5)
+    assert event["key"] == "meraki:5:n:N_2:mystery_event" and event["detail"]["alert_data"] == ["x", 1]
+    assert event["detail"]["resources"] == [{"networkId": "N_2"}]
+
+
+def test_evidence_is_bounded_in_depth_width_text_and_size():
+    deep = current = {}
+    for _ in range(10):
+        current["n"] = {}
+        current = current["n"]
+    out = alerts.sanitize(
+        {"deep": deep, "long": "x" * 5000, "list": list(range(100)), "many": {str(i): i for i in range(100)}}
+    )
+    assert max(len(str(k)) for k in _walk_keys(out)) < 50
+    assert len(out["long"]) < 400 and out["list"][-1] == {"truncated_items": 75} and len(out["list"]) == 26
+    assert out["many"]["truncated_keys"] == 60
+    secret_mix = alerts.sanitize({**{f"password{i}": "s" for i in range(10)}, **{f"k{i}": i for i in range(50)}})
+    assert secret_mix["truncated_keys"] == 10 and not any(k.startswith("password") for k in secret_mix)
+    assert "truncated" in json.dumps(out["deep"])
+    huge = alerts.from_webhook(sample.webhook_payload(alert_data={f"k{i}": "y" * 290 for i in range(40)}), org_ref=5)
+    data = huge["detail"]["alert_data"]
+    assert 0 < len(json.dumps(data)) <= 4000 and data["truncated"] and len(data) > 1
+    mixed = alerts.from_webhook(
+        sample.webhook_payload(alert_data={"latency": 180, "unit": "ms", **{f"k{i}": "y" * 290 for i in range(40)}}),
+        org_ref=5,
+    )
+    assert mixed["detail"]["alert_data"]["latency"] == 180 and mixed["detail"]["alert_data"]["unit"] == "ms"
+
+
+def test_a_twenty_device_assurance_alert_keeps_its_first_devices_within_the_cap():
+    row = sample.assurance_alert()
+    row["scope"] = {
+        "devices": [
+            {
+                "serial": f"QAAA-{i:04d}-AAAA",
+                "name": f"edge-{i}",
+                "productType": "appliance",
+                "mac": "00:11:22:33:44:55",
+                "lanIp": "192.0.2.10",
+                "url": "https://example.com/" + "p" * 80,
+                "order": i,
+            }
+            for i in range(25)
+        ]
+    }
+    resources = alerts.from_assurance_alert(row, org_ref=5)["detail"]["resources"]
+    assert isinstance(resources, list) and len(json.dumps(resources)) <= 4000
+    assert resources[0]["serial"] == "QAAA-0000-AAAA" and "truncated_items" in resources[-1]
+
+
+def test_numeric_measurements_with_credential_like_names_are_kept():
+    kept = alerts.sanitize(
+        {"sessionCount": 4, "tokens": 120, "snmp_communities": 2, "token_count": 0, "session_timeout_ms": 500}
+    )
+    assert kept == {
+        "sessionCount": 4,
+        "tokens": 120,
+        "snmp_communities": 2,
+        "token_count": 0,
+        "session_timeout_ms": 500,
+    }
+    dropped = alerts.sanitize(
+        {"token": 123456, "sessionId": 99, "communityString": "x", "tokens": "abc", "sessionCount": "abc", "apiKey": 5}
+    )
+    assert not {"token", "sessionId", "communityString", "tokens", "apiKey", "sessionCount"} & set(dropped)
+
+
+# ── Evidence across deliveries ───────────────────────────────────────────────
+
+
+async def _apply(*events: dict, now: str = T0) -> dict:
+    return await db_module.apply_meraki_alert_events(list(events), now=now)
+
+
+async def _stored(org_ref: int = 1, *, resolved: bool = True) -> list[dict]:
+    return await db_module.list_meraki_alerts(include_resolved=resolved, org_ref=org_ref)
+
+
+async def _detail(key: str, org_ref: int = 1) -> dict:
+    (row,) = [r for r in await _stored(org_ref) if r["alert_key"] == key]
+    return row["detail"]
+
+
+async def _set_raw_detail(key: str, raw: str | None) -> None:
+    db = await db_module.get_db()
+    try:
+        await db.execute("UPDATE meraki_alerts SET detail_json = ? WHERE alert_key = ?", (raw, key))
+        await db.commit()
+    finally:
+        await db.close()
+
+
+def _webhook_with(**alert_data) -> dict:
+    return _webhook_event(1, sample.webhook_payload(alert_data=alert_data))
+
+
+def test_merge_detail_keeps_stored_evidence_against_an_empty_update():
+    from routes.db.alert_evidence import merge_detail
+
+    stored = {"resources": [{"serial": "A"}], "alert_data": {"loss": 3}, "url": "https://x.example.com"}
+    empty = {"resources": [], "alert_data": None, "url": "", "timestamps": {}, "extra": {}}
+    assert merge_detail(stored, empty) == stored
+    assert merge_detail(stored, {}) == stored
+    assert merge_detail(stored, None) == stored
+
+
+def test_merge_detail_adds_complementary_keys_and_is_the_same_on_a_retry():
+    from routes.db.alert_evidence import merge_detail
+
+    poll = {"resources": [{"serial": "A", "name": "ap-a"}], "device_count": 2, "scope": {"x": 1}}
+    hook = {"resources": [{"serial": "A", "model": "M"}, {"serial": "B"}], "alert_data": {"loss": 3}, "device_count": 1}
+    once = merge_detail(poll, hook)
+    assert merge_detail(once, hook) == once
+    assert merge_detail(once, poll) == once
+    assert once["alert_data"] == {"loss": 3} and once["scope"] == {"x": 1}
+    assert once["device_count"] == 2
+    assert [r["serial"] for r in once["resources"]] == ["A", "B"]
+    assert once["resources"][0] == {"serial": "A", "name": "ap-a", "model": "M"}
+    # Either order holds the same evidence.
+    other = merge_detail(hook, poll)
+    assert {k: v for k, v in other.items() if k != "resources"} == {k: v for k, v in once.items() if k != "resources"}
+    assert sorted(r["serial"] for r in other["resources"]) == ["A", "B"]
+
+
+def test_merge_detail_never_replaces_evidence_with_a_marker_and_replaces_a_stored_marker():
+    from routes.db.alert_evidence import merge_detail
+
+    assert merge_detail({"alert_data": {"a": 1}}, {"alert_data": {"truncated": True, "size": 9000}}) == {
+        "alert_data": {"a": 1}
+    }
+    assert merge_detail({"alert_data": {"truncated": True, "size": 9000}}, {"alert_data": {"a": 1}}) == {
+        "alert_data": {"a": 1}
+    }
+
+
+def test_merge_detail_treats_old_or_damaged_rows_as_empty_and_keeps_the_new_evidence():
+    from routes.db.alert_evidence import merge_detail, parse_detail
+
+    new = {"resources": [{"serial": "A"}]}
+    for raw in (None, "", "{}", "not json", "[]", "7", b"\xff", '"text"'):
+        assert merge_detail(raw, new) == new
+        assert parse_detail(raw) == {}
+    assert merge_detail('{"device_count": 1, "dismissed": false, "url": ""}', new) == {
+        "device_count": 1,
+        "dismissed": False,
+        "url": "",
+        "resources": [{"serial": "A"}],
+    }
+
+
+def test_merge_detail_stays_bounded_over_many_distinct_resources():
+    from routes.db.alert_evidence import merge_detail
+
+    merged: dict = {}
+    for n in range(80):
+        merged = merge_detail(merged, {"resources": [{"serial": f"S{n:03}", "note": "x" * 40}]})
+    assert len(merged["resources"]) == 26 and merged["resources"][-1]["truncated_items"] == 55
+    assert len(json.dumps(merged)) < 16000
+
+
+def test_retrying_a_delivery_naming_a_cut_device_does_not_count_it_again():
+    from routes.db.alert_evidence import merge_detail
+
+    merged: dict = {}
+    for n in range(27):
+        merged = merge_detail(merged, {"resources": [{"serial": f"S{n:03}"}]})
+    assert merged["resources"][-1]["truncated_items"] == 2
+    for _ in range(3):
+        merged = merge_detail(merged, {"resources": [{"serial": "S026"}]})
+        assert merged["resources"][-1]["truncated_items"] == 2 and len(merged["resources"]) == 26
+    merged = merge_detail(merged, {"resources": [{"serial": "S099"}]})
+    assert merged["resources"][-1]["truncated_items"] == 3
+
+
+@pytest.mark.parametrize("poll_first", [True, False])
+async def test_a_poll_and_a_webhook_keep_each_others_evidence_in_either_order(poll_first):
+    poll = _poll_event(1)
+    hook = _webhook_with(loss="12%")
+    first, second = (poll, hook) if poll_first else (hook, poll)
+    await _apply(first, now=T0)
+    await _apply(second, now=T1)
+    (row,) = await _stored()
+    detail = row["detail"]
+    assert row["occurrences"] >= 1 and row["seen_via"] == ["poll", "webhook"]
+    assert detail["alert_data"] == {"loss": "12%"}
+    assert detail["scope"] == poll["detail"]["scope"] and detail["device_type"] == "MR"
+    assert detail["device_count"] == 1 and detail["url"]
+    assert {r.get("serial") or r.get("deviceSerial") for r in detail["resources"]} == {sample.AP_SERIAL}
+    assert {"startedAt", "occurredAt"} <= set(detail["timestamps"])
+
+
+async def test_an_empty_update_never_replaces_richer_stored_evidence():
+    await _apply(_webhook_with(loss="12%"), now=T0)
+    before = await _detail(_webhook_event(1)["key"])
+    bare = dict(_webhook_event(1), detail={"alert_data": None, "resources": [], "url": "", "timestamps": {}})
+    await _apply(bare, now=T1)
+    await _apply(dict(bare, detail={}), now=T2)
+    await _apply(dict(bare, detail=None), now=T2)
+    assert await _detail(bare["key"]) == before
+
+
+async def test_a_retried_delivery_changes_no_evidence():
+    event = _webhook_with(loss="12%")
+    await _apply(event, now=T0)
+    first = await _detail(event["key"])
+    for now in (T1, T2):
+        await _apply(event, now=now)
+    assert await _detail(event["key"]) == first
+    poll = _poll_event(1)
+    await _apply(poll, now=T1)
+    merged = await _detail(poll["key"])
+    await _apply(poll, now=T2)
+    assert await _detail(poll["key"]) == merged
+
+
+async def test_distinct_affected_resources_of_one_alert_are_all_kept():
+    first = _poll_event(
+        1, alert_type="settings_changed", serial="", devices=[{"serial": "QAAA-0001-AAAA", "name": "a"}]
+    )
+    second = dict(first, detail=dict(first["detail"], resources=[{"serial": "QBBB-0002-BBBB", "name": "b"}]))
+    assert first["key"] == second["key"]
+    await _apply(first, now=T0)
+    await _apply(second, now=T1)
+    serials = {r["serial"] for r in (await _detail(first["key"]))["resources"]}
+    assert serials == {"QAAA-0001-AAAA", "QBBB-0002-BBBB"}
+
+
+async def test_two_events_for_one_alert_in_one_batch_merge_their_evidence():
+    await _apply(_poll_event(1), _webhook_with(loss="12%"), now=T0)
+    (row,) = await _stored()
+    assert row["detail"]["alert_data"] == {"loss": "12%"} and row["detail"]["scope"]["applications"] == []
+
+
+async def test_a_resolution_keeps_the_evidence_and_adds_its_own_without_overwriting():
+    hook = _webhook_with(loss="12%")
+    await _apply(hook, now=T0)
+    close = dict(
+        _poll_event(1, resolved_at="2026-11-10T09:00:00Z"),
+        detail={"alert_data": {"loss": "0%", "note": "ok"}, "timestamps": {"resolvedAt": "2026-11-10 09:00:00"}},
+    )
+    await _apply(close, now=T1)
+    (row,) = await _stored()
+    assert row["status"] == "resolved"
+    assert row["detail"]["alert_data"] == {"loss": "12%", "note": "ok"}
+    assert row["detail"]["timestamps"]["resolvedAt"] == "2026-11-10 09:00:00"
+    assert "occurredAt" in row["detail"]["timestamps"]
+
+
+async def test_a_reopened_alert_starts_with_its_own_evidence_only():
+    hook = _webhook_with(loss="12%")
+    await _apply(hook, now=T0)
+    await _apply(dict(hook, state="resolved", resolved_at=T1), now=T1)
+    sparse = dict(hook, started_at=T2, detail={"alert_data": {"jitter": "9ms"}})
+    result = await _apply(sparse, now=T2)
+    assert result["reopened"] == 1
+    detail = await _detail(hook["key"])
+    assert detail == {"alert_data": {"jitter": "9ms"}}
+
+
+async def test_a_resolved_alert_keeps_its_evidence_when_an_old_delivery_arrives():
+    hook = _webhook_with(loss="12%")
+    await _apply(hook, now=T0)
+    await _apply(dict(hook, state="resolved", resolved_at=T1), now=T1)
+    before = await _detail(hook["key"])
+    late = await _apply(dict(hook, started_at=T0, detail={"alert_data": {"stale": 1}}), now=T2)
+    assert late["reopened"] == 0 and await _detail(hook["key"]) == before
+
+
+@pytest.mark.parametrize("stale_first", [True, False])
+async def test_a_stale_delivery_batched_with_the_reopening_one_keeps_its_evidence_out(stale_first):
+    hook = _webhook_with(loss="12%")
+    await _apply(hook, now=T0)
+    await _apply(dict(hook, state="resolved", resolved_at=T1), now=T1)
+    stale = dict(hook, started_at=T0, detail={"alert_data": {"stale": 1}})
+    fresh = dict(hook, started_at=T2, detail={"alert_data": {"jitter": "9ms"}})
+    result = await _apply(*((stale, fresh) if stale_first else (fresh, stale)), now=T2)
+    assert result["reopened"] == 1
+    assert await _detail(hook["key"]) == {"alert_data": {"jitter": "9ms"}}
+
+
+def test_merge_alert_events_keeps_a_stale_delivery_apart_from_the_reopening_one():
+    from routes.db.vendor_alerts import merge_alert_events
+
+    old = {"key": "k", "started_at": T0, "severity": "info", "detail": {"a": 1}}
+    new = {"key": "k", "started_at": T2, "severity": "warning", "detail": {"b": 2}}
+    twin = {"key": "k", "started_at": T2, "severity": "critical", "detail": {"c": 3}}
+    assert merge_alert_events([new, old, twin], closed={"k": T1}) == [
+        old,
+        dict(new, severity="critical", detail={"b": 2, "c": 3}),
+    ]
+    # An alert that is open (or unknown) merges all its deliveries.
+    (both,) = merge_alert_events([old, new])
+    assert both["detail"] == {"a": 1, "b": 2}
+
+
+@pytest.mark.parametrize(
+    "raw",
+    ["", "{}", "not json", "[]", '{"device_count": 1, "dismissed": false, "url": ""}',
+     '{"alert_data": {"truncated": true, "size": 9000}, "url": ""}'],
+)  # fmt: skip
+async def test_a_row_stored_before_this_change_merges_and_lists(raw):
+    poll = _poll_event(1)
+    await _apply(poll, now=T0)
+    await _set_raw_detail(poll["key"], raw)
+    (listed,) = await _stored()
+    assert isinstance(listed["detail"], dict)
+    hook = _webhook_with(loss="12%")
+    await _apply(hook, now=T1)
+    detail = await _detail(poll["key"])
+    assert detail["alert_data"] == {"loss": "12%"} and detail["resources"]
+    # And a row with unreadable evidence still closes.
+    await _set_raw_detail(poll["key"], raw)
+    await _apply(dict(hook, state="resolved", resolved_at=T2), now=T2)
+    assert (await _stored())[0]["status"] == "resolved"
+
+
+def test_merge_detail_trims_inside_the_largest_entry_before_dropping_it():
+    from routes.db.alert_evidence import merge_detail
+
+    big = {"alert_data": {"title": "t"}, "resources": [{"serial": f"S{n:03}", "note": "x" * 700} for n in range(25)]}
+    once = merge_detail(big, {"alert_data": {"title": "t"}, "extra": {"k": "y" * 5000}})
+    assert len(json.dumps(once)) <= 16000
+    assert once["alert_data"] == {"title": "t"} and "truncated" not in once
+    assert once["resources"][0]["serial"] == "S000" and "truncated_items" in once["resources"][-1]
+    assert once["extra"] == {"k": "y" * 5000}
+    assert merge_detail(once, big) == once

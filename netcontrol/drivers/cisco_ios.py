@@ -287,7 +287,7 @@ class CiscoIOSDriver(CiscoShowInventory, CiscoStyleTables, Driver):
             raise DriverInputError(f"Not a flash filesystem: {dest_path!r}")
         return f"dir {dest_path} | include bytes"
 
-    def upgrade_storage_needed(
+    def upgrade_storage_plan(
         self, image_name: str, image_size: int, *, image_on_flash: bool = False, stack_members: list[str] | None = None
     ) -> dict[str, int]:
         """Free bytes needed per filesystem, beside the image that is kept.
@@ -451,7 +451,7 @@ class CiscoIOSDriver(CiscoShowInventory, CiscoStyleTables, Driver):
             stacked=state.kind == "switch" and state.stack_size > 1,
         )
 
-    def upgrade_refusals(
+    def upgrade_image_file_refusals(
         self,
         image_name: str,
         state: IosUpgradeState,

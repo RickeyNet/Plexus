@@ -21,7 +21,7 @@ Other `netcontrol/` packages: drivers, MCP, ChatOps, GraphQL, sync, plugins, tra
 - `apc.py`: APC Smart-UPS behind an APC Network Management Card (NMC2 / NMC3).
 - `arista_eos.py`: Arista EOS driver - second non-Cisco vendor after Juniper Junos.
 - `aruba.py`: HPE Aruba switch drivers: AOS-CX, AOS-Switch (HP ProCurve) and Instant On.
-- `base.py`: Driver ABC, registry, and shared dataclasses.
+- `base.py` **[large: ~1k lines]**: Driver ABC, registry, and shared dataclasses.
 - `cisco_ftd.py`: Cisco FTD / ASA driver - monitoring-only firewall surface + SNMPv3.
 - `cisco_ios.py`: Cisco IOS driver (classic, pre-Flexible-NetFlow).
 - `cisco_nxos.py`: Cisco NX-OS driver (Flexible NetFlow, requires ``feature netflow``).
@@ -30,6 +30,7 @@ Other `netcontrol/` packages: drivers, MCP, ChatOps, GraphQL, sync, plugins, tra
 - `fortinet_fortios.py`: Fortinet FortiOS driver - monitoring-only firewall surface + SNMPv3.
 - `juniper_junos.py`: Juniper Junos driver - the first non-Cisco driver in the framework.
 - `netgear.py`: Netgear drivers: fully managed switches, smart switches and access points.
+- `nxos_tables.py`: Readers of NX-OS show output, one for every caller.
 - `paloalto_panos.py`: Palo Alto PAN-OS driver - monitoring-only firewall surface + SNMPv3.
 - `show_commands.py`: The read-only show commands the command runner may send, per platform.
 - `show_inventory.py`: Hardware components read from a Cisco ``show inventory`` output.

@@ -106,7 +106,9 @@ def router_state(boot: str | None = None, **kwargs) -> IosUpgradeState:
 
 
 def refusals(image: str, state: IosUpgradeState, config: str = MODERN_CONFIG, **kwargs) -> str:
-    return "; ".join(DRV.upgrade_refusals(image, state, running_config=config, **{"previous_on_flash": True, **kwargs}))
+    return "; ".join(
+        DRV.upgrade_image_file_refusals(image, state, running_config=config, **{"previous_on_flash": True, **kwargs})
+    )
 
 
 # ── Names and releases ──────────────────────────────────────────────────────
@@ -154,7 +156,7 @@ def test_bad_image_name_reaches_no_command(name):
     with pytest.raises(DriverInputError):
         DRV.upgrade_activate_commands(f"flash:{name}", previous_image=OLD_PATH)
     with pytest.raises(DriverInputError):
-        DRV.upgrade_storage_needed(name, 100)
+        DRV.upgrade_storage_plan(name, 100)
 
 
 @pytest.mark.parametrize(
@@ -243,10 +245,10 @@ def test_show_commands_are_on_the_allow_list():
 
 
 def test_storage_needed():
-    assert DRV.upgrade_storage_needed(NEW_BIN, 1000) == {"": 1100}
-    assert DRV.upgrade_storage_needed(NEW_BIN, 1000, image_on_flash=True) == {"": 0}
-    assert DRV.upgrade_storage_needed(NEW_TAR, 1000) == {"": 2200}
-    assert DRV.upgrade_storage_needed(NEW_TAR, 1000, image_on_flash=True, stack_members=["1", "2"]) == {
+    assert DRV.upgrade_storage_plan(NEW_BIN, 1000) == {"": 1100}
+    assert DRV.upgrade_storage_plan(NEW_BIN, 1000, image_on_flash=True) == {"": 0}
+    assert DRV.upgrade_storage_plan(NEW_TAR, 1000) == {"": 2200}
+    assert DRV.upgrade_storage_plan(NEW_TAR, 1000, image_on_flash=True, stack_members=["1", "2"]) == {
         "": 1200,
         "flash1:": 1200,
         "flash2:": 1200,

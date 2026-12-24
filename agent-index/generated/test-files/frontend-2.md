@@ -41,6 +41,7 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 - `TopologyEntitiesView.test.tsx`: Tests of the integrations Entities sub-tab: the checkbox column, the selection bar, the bulk unmute and who is shown them, rendered without…
 - `TopologyEntityDetail.test.tsx`: Tests of the integration entity detail view, rendered without a DOM: the same parts for a Meraki tunnel, a Cato site and an AWS VPN connect…
 - `TopologyOutagesTable.test.tsx`: Tests of the integrations Outages table: the Site column, the Muted badge and the name that opens the entity's detail.
+- `VendorEvidence.test.tsx`: The "What Meraki reports" section of the alert detail page, rendered without a DOM; invented data only.
 - `WirelessClientsTab.test.tsx`
 - `WirelessTab.test.tsx`
 - `alertDetailParts.test.ts`: The alert page's worked-out parts: which stored series charts an alert's value, over what range, and the alert's own timeline.
@@ -153,8 +154,12 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 
 ## netcontrol/static/frontend/src/pages/Software/
 
+- `AdvisoryCoverage.test.tsx`: @vitest-environment jsdom The overview's advisory coverage on the Versions tab: the line under a device's header in its advisories dialog a…
 - `AdvisoryModal.test.tsx`
+- `DeviceAdvisoriesModal.test.tsx`: @vitest-environment jsdom The dialog a device row opens: it reads the device's alerts through the real hook (the request is the mock), and…
+- `DevicesCard.test.tsx`: @vitest-environment jsdom A device row's click targets: the name and the Alerts cell open the device's advisories, History still opens its…
 - `EntryIds.test.tsx`
+- `HardwareEox.test.tsx`: @vitest-environment jsdom The hardware status badge (end of sale, end of support, near end of support) on a device row and in the device's…
 - `LifecycleModals.test.tsx`
 - `connectivity.test.tsx`
 - `helpers.test.ts`
@@ -174,7 +179,7 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 - `PathTracePanel.test.tsx`
 - `Reachability.test.tsx`
 - `RunOnMapCard.test.tsx`
-- `SavedPathsModal.test.tsx`
+- `SavedPathsModal.test.tsx`: @vitest-environment jsdom
 - `SavedViews.test.tsx`: @vitest-environment jsdom
 - `SourceFormModal.test.tsx`
 - `Topology.test.tsx`: @vitest-environment jsdom
@@ -213,6 +218,7 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 
 ## netcontrol/static/frontend/src/pages/Upgrades/
 
+- `CampaignViewerModal.secondPeer.test.tsx`: @vitest-environment jsdom The second switch of a vPC pair, confirmed as a person would: the button in its row, the dialog, the reason, and…
 - `NewImageModal.test.tsx`
 - `PhaseConfirmModal.test.tsx`
 - `UpgradeStateSection.test.tsx`

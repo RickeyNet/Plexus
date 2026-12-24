@@ -384,6 +384,185 @@ export interface MonitoringAlertDetail {
   interface?: string | null;
   /** Its SNMP index from the host's last poll; null when the interface is no longer listed (absent from older servers). */
   interface_index?: number | null;
+  /** For a Meraki topology availability alert, what Meraki reported while it was open; null for any other (absent from older servers). */
+  vendor_evidence?: AlertVendorEvidence | null;
+  /** For an Azure Backup failure alert, what Azure reported by who said it; null for any other (absent from older servers). */
+  backup_failure?: AlertBackupFailure | null;
+}
+
+/** An Azure Backup failure (`netcontrol/integrations/azure/alerts.py` `backup_evidence`). */
+export interface AlertBackupFailure {
+  source: 'azure';
+  kind: 'backup_failure';
+  /** Where it failed: vault, item, operation, job ID and time, each with who supplied it. */
+  /** `is_time` is set by the server for a time value, so a name that looks like a date is never reformatted. */
+  fields: { label: string; value: string; source: string; is_time?: boolean }[];
+  /** The error Azure reported; null when none was. */
+  error: { code: string; title: string; message: string; source: string } | null;
+  /** Azure's own recommendations for the error. */
+  recommendations: string[];
+  /** The alert rule's description: what the rule is for, not why this job failed. */
+  rule_description: string;
+  has_reason: boolean;
+  /** Where to look when Azure gave no reason; empty otherwise. */
+  jobs_hint: string;
+}
+
+/** The Meraki alerts that explain a topology availability alert (`netcontrol/integrations/meraki/incident_match.py`). */
+export interface AlertVendorEvidence {
+  source: 'meraki';
+  /** Best first, at most 10. */
+  matches: AlertVendorEvidenceMatch[];
+  /** Every match, including those past the list. */
+  total: number;
+  /** More than one alert at the best match level: none is called the cause. */
+  ambiguous: boolean;
+  /** Matches left out because they are not on a device the viewer may read (absent when none). */
+  hidden?: number;
+}
+
+/** One Meraki alert that explains a topology availability alert. */
+export interface AlertVendorEvidenceMatch {
+  alert_key: string;
+  title: string;
+  message: string;
+  condition: string;
+  alert_type: string;
+  severity: string;
+  /** `open` or `resolved`. */
+  status: string;
+  started_at: string;
+  resolved_at: string;
+  first_seen: string;
+  last_seen: string;
+  device_serial: string;
+  device_name: string;
+  product_type: string;
+  network_name: string;
+  /** How it is about the alert's subject: the device or network itself, a multi-device alert listing it, a link end, its network, a device of the site. */
+  match: 'resource' | 'scope' | 'endpoint' | 'network' | 'member';
+  /** Plexus first saw it after the alert was raised. */
+  late: boolean;
+  /** `poll`, `webhook`. */
+  seen_via: string[];
+  /** The Meraki alert's evidence, as the caller may read it (devices out of their scope are removed). */
+  detail: Record<string, unknown>;
+  /** The full incident detail: source, times, affected devices and a validated Dashboard link (absent from older servers). */
+  incident?: AlertIncidentDetail;
+  /** What the access point reports, on a wireless (MR) match. */
+  wireless?: AlertWirelessDiagnostics;
+  /** What the last collection knows of the switch port the alert is about, on a switch (MS) port match. */
+  switch?: AlertSwitchDiagnostics;
+  /** What the last collection knows of the WAN uplink or VPN tunnel the alert is about, on an appliance (MX, Z) or cellular gateway (MG) match. */
+  wan?: AlertWanDiagnostics;
+  /** What the Meraki alert carries about the sensor, on a sensor (MT) match. */
+  sensor?: AlertSensorDiagnostics;
+  /** What the Meraki alert carries about a camera (MV), Systems Manager device or a product type Plexus does not know yet. */
+  device?: AlertDeviceDiagnostics;
+}
+
+/** What a Meraki alert says about itself (`netcontrol/integrations/meraki/incident_detail.py`). */
+export interface AlertIncidentDetail {
+  source: { provider: 'meraki'; organization: string; via: string[]; alert_type: string; category: string };
+  times: {
+    started_at: string;
+    resolved_at: string;
+    first_seen: string;
+    last_seen: string;
+    /** Times Meraki sent with the alert, labelled. */
+    sent: { label: string; value: string }[];
+  };
+  /** Only the devices the caller may see. */
+  resources: { name: string; serial: string; model: string; type: string; url: string }[];
+  /** Every device the alert affects, seen or not. */
+  resource_count: number;
+  /** Affected devices outside the caller's access; never named. */
+  hidden_resources: number;
+  /** Affected devices Meraki did not list (cut from a long list). */
+  unlisted_resources: number;
+  readings: { label: string; value: string }[];
+  /** A link to the Meraki Dashboard, only when it is a valid https Meraki address; empty otherwise. */
+  dashboard_url: string;
+}
+
+/** The readings a Meraki alert carries about a camera or other device (`netcontrol/integrations/meraki/device_diagnostics.py`). */
+export interface AlertDeviceDiagnostics {
+  serial: string;
+  family: 'camera' | 'systemsManager' | 'other';
+  /** `ok`, or `no_detail` (the alert carries nothing beyond the device's name). */
+  status: 'ok' | 'no_detail';
+  readings: { label: string; value: string }[];
+  text: string;
+}
+
+/** The sensor, reading, threshold and observation time a Meraki alert carries (`netcontrol/integrations/meraki/sensor_diagnostics.py`). */
+export interface AlertSensorDiagnostics {
+  serial: string;
+  sensor_name: string;
+  /** `ok`; `offline` (no reading is shown); or `no_reading` (the alert carries none). */
+  status: 'ok' | 'offline' | 'no_reading';
+  metric: string;
+  reading: { value: number | boolean; unit: string; text: string } | null;
+  /** Only a threshold the alert states; never worked out. */
+  threshold: { value: number; unit: string; direction: string; duration_seconds: number | null } | null;
+  /** When Meraki observed the reading (UTC); the alert's start for an offline sensor; empty when not reported. */
+  observed_at: string;
+  /** True when the alert resolved, the time is unknown or the reading is old. */
+  stale: boolean;
+  text: string;
+}
+
+/** An uplink's or tunnel's readings that bear on the alert (`netcontrol/integrations/meraki/wan_diagnostics.py`). */
+export interface AlertWanDiagnostics {
+  serial: string;
+  /** `ok`; or `no_target` (the alert names no uplink or peer), `no_data` (no WAN reading collected) or `missing` (not in it). */
+  status: 'ok' | 'no_target' | 'no_data' | 'missing';
+  /** `wan1`, `wan2`, `wan3` or `cellular`; empty when the alert names none. */
+  interface: string;
+  peer: string;
+  /** When the collection was made (UTC). */
+  observed_at: string;
+  readings: { label: string; value: string }[];
+  text: string;
+}
+
+/** A switch port's readings that bear on the alert (`netcontrol/integrations/meraki/switch_diagnostics.py`). */
+export interface AlertSwitchDiagnostics {
+  serial: string;
+  /** `ok`; or `no_port` (the alert names no port), `no_table` (no port table collected) or `missing` (port not in it). */
+  status: 'ok' | 'no_port' | 'no_table' | 'missing';
+  port: string;
+  port_name?: string;
+  /** When the collection was made (UTC). */
+  observed_at: string;
+  readings: { label: string; value: string }[];
+  text: string;
+}
+
+/** An MR access point's Ethernet port and last-collection readings (`netcontrol/integrations/meraki/wireless_diagnostics.py`). */
+export interface AlertWirelessDiagnostics {
+  serial: string;
+  /** `ok` is not used: a reading is `stale`, or `denied`, `unavailable`, `missing` (not in the read) or `not_needed` (not a link or power alert). */
+  ethernet_status: 'stale' | 'denied' | 'unavailable' | 'pending' | 'missing' | 'not_needed' | 'ok';
+  ethernet: {
+    /** When Plexus read the statuses (UTC). */
+    observed_at: string;
+    stale: boolean;
+    /** `cause` only when Meraki's own alert is about speed, duplex or negotiation. */
+    role: 'cause' | 'context';
+    reduced: boolean;
+    text: string;
+    /** The power source, for example `Power: POE (PoE connected, AC not connected)`; empty when not reported. */
+    power_text: string;
+    power: { mode: string; ac_connected: boolean | null; poe_connected: boolean | null };
+    ports: { name: string; speed_mbps: number | null; duplex: string; reduced: boolean; text: string }[];
+  } | null;
+  telemetry: {
+    observed_at: string;
+    status: string;
+    clients: number | null;
+    radios_off: string[];
+  } | null;
 }
 
 /** One notice a notification channel was sent for an alert (`monitoring_alert_notifications`). */

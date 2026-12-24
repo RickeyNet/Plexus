@@ -24,12 +24,13 @@ Timestamps are UTC ``YYYY-MM-DD HH:MM:SS`` text, so they compare as text.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import routes.database as _dbcore
 from routes.database import rows_to_list
+from routes.db.alert_evidence import merge_detail
 from routes.db.inventory import group_ids_condition
 from routes.db.like import search_clause
 
@@ -39,6 +40,7 @@ __all__ = [
     "claim_vendor_alert_feed",
     "count_vendor_alerts",
     "expire_vendor_alerts",
+    "get_vendor_alert",
     "list_open_vendor_alert_keys",
     "list_vendor_alert_feeds",
     "list_vendor_alert_sources",
@@ -102,18 +104,37 @@ def worse_severity(a: str, b: str) -> str:
     return a if SEVERITY_RANK.get(a, 0) >= SEVERITY_RANK.get(b, 0) else b
 
 
-def merge_alert_events(events: list[dict]) -> list[dict]:
-    """One event per key and state, the worst severity kept (used by the
-    Meraki feed, whose two paths report the same alert)."""
-    merged: dict[tuple[str, str], dict] = {}
+def merge_alert_events(events: list[dict], *, closed: Mapping[str, str] | None = None) -> list[dict]:
+    """One event per key and state, the worst severity kept and the details
+    merged (used by the Meraki feed, whose two paths report the same alert).
+
+    ``closed`` maps an alert key to when its stored row was resolved. An open
+    event that began at or before that time is a stale delivery of the closed
+    occurrence: it is not merged with the others, so it cannot hand its
+    evidence to the delivery that reopens the alert, and it comes first so
+    the reopening one is applied after it."""
+    closed = closed or {}
+    merged: dict[tuple[str, str, bool], dict] = {}
     for event in events:
-        slot = (str(event["key"]), str(event.get("state") or "open"))
+        slot = (str(event["key"]), str(event.get("state") or "open"), _is_stale(event, closed))
         if slot in merged:
             kept = merged[slot]
             kept["severity"] = worse_severity(str(event.get("severity") or ""), str(kept.get("severity") or ""))
+            if event.get("detail"):
+                kept["detail"] = merge_detail(kept.get("detail"), event["detail"])
         else:
             merged[slot] = dict(event)
-    return list(merged.values())
+    return sorted(merged.values(), key=lambda e: 0 if _is_stale(e, closed) else 1)
+
+
+def _is_stale(event: dict, closed: Mapping[str, str]) -> bool:
+    started = str(event.get("started_at") or "")
+    return (
+        str(event.get("state") or "open") == "open"
+        and bool(started)
+        and bool(closed.get(str(event["key"])))
+        and started <= str(closed[str(event["key"])])
+    )
 
 
 def _values(event: dict) -> tuple:
@@ -208,6 +229,19 @@ async def list_vendor_alerts(
             tuple(params),
         )
         return [_row(r) for r in rows_to_list(await cursor.fetchall())]
+    finally:
+        await db.close()
+
+
+async def get_vendor_alert(provider: str, alert_key: str) -> dict | None:
+    """One alert row by provider and key (``detail`` parsed), or ``None``."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            "SELECT * FROM vendor_alerts WHERE provider = ? AND alert_key = ?", (str(provider), str(alert_key))
+        )
+        rows = rows_to_list(await cursor.fetchall())
+        return _row(rows[0]) if rows else None
     finally:
         await db.close()
 

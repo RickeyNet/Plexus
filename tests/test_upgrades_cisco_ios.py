@@ -1382,4 +1382,4 @@ def test_held_campaign_then_commit(live: Live, lost: bool) -> None:
     assert len(rig.commands()) == sent
     [again] = asyncio.run(db.get_upgrade_devices(cid))
     assert again["verify_status"] == row["verify_status"]
-    assert ("nothing to hold" in " ".join(live.said)) is not lost
+    assert "nothing to hold" in " ".join(live.said)

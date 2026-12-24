@@ -72,6 +72,21 @@ def image_client(tmp_path, monkeypatch):
         client.__exit__(None, None, None)
 
 
+@pytest.mark.parametrize(
+    ("name", "version"),
+    [
+        ("cat9k_iosxe.17.09.04a.SPA.bin", "17.09.04"),
+        ("junos-install-ex-x86-64-23.4R2-S4.11.tgz", "23.4R2-S4.11"),
+        ("junos-install-ex-x86-64.tgz", ""),
+    ],
+)
+def test_upload_reads_the_version_from_the_name(image_client, name, version):
+    client, _images_dir = image_client
+    resp = client.post("/api/upgrades/images", files={"file": (name, io.BytesIO(b"x"), "application/octet-stream")})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["version"] == version
+
+
 def test_upload_and_delete_image(image_client):
     client, images_dir = image_client
     payload = b"fake-iosxe-image-bytes"
@@ -237,3 +252,35 @@ def test_find_existing_image_path_rejects_traversal(tmp_path, monkeypatch):
 
     # os.path.basename strips the traversal, so it never escapes the roots.
     assert upgrades._find_existing_image_path("../secret.bin") is None
+
+
+def _upload(client, name: str):
+    return client.post("/api/upgrades/images", files={"file": (name, io.BytesIO(b"image"), "application/octet-stream")})
+
+
+@pytest.mark.parametrize(
+    "name,platform,version",
+    [
+        ("nxos64-cs.10.6.2.F.bin", "nxos", "10.6(2)"),
+        ("nxos.7.0.3.I7.9.bin", "nxos", "7.0(3)I7(9)"),
+        ("n9000-epld.10.5.2.F.img", "nxos_epld", "10.5(2)"),
+        ("cat9k_iosxe.17.15.05.SPA.bin", "iosxe", "17.15.05"),
+    ],
+)
+def test_upload_records_the_platform_and_release_of_the_file(image_client, name, platform, version):
+    client, _images_dir = image_client
+    resp = _upload(client, name)
+    assert resp.status_code == 200, resp.text
+    assert (resp.json()["platform"], resp.json()["version"]) == (platform, version)
+    (stored,) = client.get("/api/upgrades/images").json()
+    assert (stored["platform"], stored["version"]) == (platform, version)
+
+
+@pytest.mark.parametrize("name", ["nxos64-cs.latest.bin", "n9000-epld.latest.img", "nxos.CSCxx00000-1.0.0.rpm"])
+def test_upload_refuses_an_nxos_file_that_is_not_an_image(image_client, name):
+    client, images_dir = image_client
+    resp = _upload(client, name)
+    assert resp.status_code == 400, resp.text
+    assert "is not the name of an NX-OS image" in resp.json()["error"]["message"]
+    assert client.get("/api/upgrades/images").json() == []
+    assert not images_dir.exists() or list(images_dir.iterdir()) == []

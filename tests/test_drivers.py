@@ -682,11 +682,10 @@ def test_cisco_nxos_activate_uses_install_all_nxos() -> None:
 
 
 def test_cisco_nxos_activate_preserves_caller_path_format() -> None:
-    # NX-OS accepts a couple of device-side path prefixes (bootflash:,
-    # bootflash:/, volatile:) and the driver shouldn't second-guess
-    # which one the caller picked - it just stitches the path into
-    # the command verbatim.  Regression guard against the driver
-    # silently rewriting the path prefix.
+    # NX-OS accepts bootflash: and bootflash:/ and the driver shouldn't
+    # second-guess which one the caller picked.  Regression guard against
+    # the driver silently rewriting the path prefix.  Any other path is
+    # refused (tests/test_upgrade_driver_cisco_nxos.py).
     drv = get_driver("cisco_nxos")
     cmds = drv.upgrade_activate_commands("bootflash:/nxos.10.3.4a.M.bin")
     assert cmds == ["install all nxos bootflash:/nxos.10.3.4a.M.bin"]
@@ -708,7 +707,8 @@ def test_cisco_nxos_ssh_alias_shares_upgrade_methods() -> None:
     # instead of cisco_nxos could silently change the upgrade flow.
     a = get_driver("cisco_nxos")
     b = get_driver("cisco_nxos_ssh")
-    assert a.upgrade_activate_commands("bootflash:image.bin") == b.upgrade_activate_commands("bootflash:image.bin")
+    path = "bootflash:nxos.10.3.4a.M.bin"
+    assert a.upgrade_activate_commands(path) == b.upgrade_activate_commands(path)
     assert a.upgrade_commit_command() == b.upgrade_commit_command()
     assert a.upgrade_has_discrete_prestage() == b.upgrade_has_discrete_prestage()
 
@@ -732,16 +732,12 @@ def test_juniper_junos_upgrade_is_single_phase() -> None:
 
 
 def test_juniper_junos_activate_uses_single_combined_command() -> None:
-    # The Junos activate is a single command that validates, adds, and
-    # reboots in one shot.  ``no-validate`` is critical for non-
-    # interactive execution (without it Junos prompts for cross-platform
-    # validation confirmation and blocks the SSH session); the inline
-    # ``reboot`` keyword skips a second "reboot the system?" prompt.
-    # Both keywords being present is a regression guard - drop either
-    # and every Junos upgrade hangs at a prompt.
+    # One command validates (the device's default), installs and reboots, so
+    # no installed package is left waiting for some later reboot. The other
+    # forms are in tests/test_upgrade_driver_juniper_junos.py.
     drv = get_driver("juniper_junos")
     cmds = drv.upgrade_activate_commands("/var/tmp/jinstall-host-arm-22.4R3.tgz")
-    assert cmds == ["request system software add /var/tmp/jinstall-host-arm-22.4R3.tgz no-validate reboot"]
+    assert cmds == ["request system software add /var/tmp/jinstall-host-arm-22.4R3.tgz reboot"]
 
 
 def test_juniper_junos_commit_is_no_op() -> None:
@@ -1560,8 +1556,9 @@ def test_cisco_xe_redundancy_parse_empty_is_standalone() -> None:
     assert red["redundant"] is False and red["standby_hot"] is False
 
 
-def test_non_xe_drivers_do_not_claim_issu() -> None:
-    for dt in ("cisco_nxos", "cisco_xr", "juniper_junos", "arista_eos", "cisco_ios"):
+def test_other_drivers_do_not_claim_issu() -> None:
+    # IOS XE and NX-OS have an in-service upgrade.
+    for dt in ("cisco_xr", "juniper_junos", "arista_eos", "cisco_ios"):
         drv = get_driver(dt)
         assert drv.upgrade_supports_issu() is False, dt
         with pytest.raises(DriverCapabilityError):
@@ -1719,8 +1716,10 @@ def test_non_xe_drivers_have_no_install_state_check() -> None:
         drv = get_driver(dt)
         assert drv.upgrade_install_state_show_command() == ""
         assert drv.parse_install_state(_xe_install_block("Switch 1", "IMG   C    17.09.04a.0.6\n")) == {}
-        assert drv.upgrade_install_log_show_command() == ""
-        assert drv.parse_install_log("[2|install_activate]: START x") == {}
+        # NX-OS explains a failed install with a command of its own.
+        if dt != "cisco_nxos":
+            assert drv.upgrade_install_log_show_command() == ""
+            assert drv.parse_install_log("[2|install_activate]: START x") == {}
 
 
 # ── Transfer receive windows (SCP throughput) ────────────────────────────

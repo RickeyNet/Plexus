@@ -16,6 +16,11 @@ redirects). A ``nextLink`` is followed only to the same ARM host.
   statuses (``Unavailable`` / ``Degraded`` alert; ``Unknown`` is left as it
   is; ``Available`` resolves).
 
+A fired Azure Backup alert on a vault is looked into (``backup_enrichment``,
+at most ``BACKUP_LOOKUP_LIMIT`` per poll): the alert's context, then the
+backup job it names. A refused, failed or unmatched lookup adds nothing and
+never changes the alert (key, title, resolution).
+
 Each part is one scope of ``cloud_alert_feeds.ScopeRun`` (see there). The
 mapping lives in ``netcontrol.integrations.azure.alerts``; see
 ``docs/cloud-alerts.md``. Public Azure cloud only (sovereign clouds have
@@ -32,7 +37,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from netcontrol.integrations.azure import alerts as azure
-from netcontrol.integrations.cloud_alerts import scope_prefix
+from netcontrol.integrations.cloud_alerts import scope_prefix, utc_text
 from netcontrol.routes import cloud_alert_feeds as cloud, vendor_alerts
 from netcontrol.routes.cloud_collectors import (
     CloudCollectorUnavailable,
@@ -68,6 +73,27 @@ def _token(auth: dict) -> str:
     except ImportError as exc:
         raise CloudCollectorUnavailable("The Azure alert feed requires azure-identity") from exc
     return str(credential.get_token(azure.ARM_SCOPE).token)
+
+
+async def arm_get(token: str, path: str) -> dict:
+    """One ARM resource (a single read, same host and checks as a list)."""
+    try:
+        response = await _SEND(
+            "GET",
+            f"https://{azure.ARM_HOST}{path}",
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+            timeout_s=_TIMEOUT_SECONDS,
+        )
+    except httpx.HTTPError as exc:
+        raise ArmError(None, "", type(exc).__name__) from exc
+    if response.status_code >= 300:
+        code, message = _arm_error(response)
+        raise ArmError(response.status_code, code, message)
+    try:
+        body = response.json()
+    except ValueError as exc:
+        raise ArmError(response.status_code, "", "the answer is not JSON") from exc
+    return body if isinstance(body, dict) else {}
 
 
 async def arm_list(token: str, path: str) -> tuple[list[dict], bool]:
@@ -114,6 +140,57 @@ def _arm_error(response: httpx.Response) -> tuple[str, str]:
     return str(error.get("code") or "")[:80], " ".join(str(error.get("message") or "").split())[:300]
 
 
+async def backup_enrichment(token: str, subscription: str, items: list[dict]) -> dict[str, dict]:
+    """What the alerts of failed Azure backups say of their job, by alert ID
+    (``{"context": {...}, "job": {...}}``). Bounded, read-only, best effort:
+    any refused or failed read leaves that alert as it is (a 401 on the first
+    stops the rest)."""
+    found: dict[str, dict] = {}
+    vault_jobs: dict[str, tuple[list[dict], bool]] = {}
+    refused = False
+    asked = 0
+    for alert in items:
+        if refused or asked >= azure.BACKUP_LOOKUP_LIMIT:
+            break
+        if not azure.is_backup_failure(alert):
+            continue
+        vault = azure.vault_id(alert, subscription)
+        short = azure.alert_short_id(alert)
+        if not vault or not short:
+            continue
+        asked += 1
+        try:
+            context = azure.context_of(alert)
+            if not azure.context_hints(context):
+                path = azure.alert_detail_path(subscription, alert)
+                if path:
+                    context = azure.context_of(await arm_get(token, path))
+            hints = azure.context_hints(context)
+            # The context is kept whatever happens to the job read below.
+            found[short] = {"context": context}
+            if not hints.get("job_id") and not hints.get("item"):
+                continue
+            if hints.get("job_id"):
+                path = azure.backup_job_path(vault, hints["job_id"])
+                jobs = [await arm_get(token, path)] if path else []
+            else:
+                if vault not in vault_jobs:
+                    vault_jobs[vault] = await arm_list(token, azure.backup_jobs_path(vault))
+                jobs, complete = vault_jobs[vault]
+                if not complete:
+                    # A cut-off list may hide a second failed job: "the one
+                    # failed job" is not certain, so no job is matched.
+                    continue
+            essentials = (alert.get("properties") or {}).get("essentials") or {}
+            started = utc_text(essentials.get("startDateTime"))
+            found[short]["job"] = azure.match_job(jobs, vault, hints, started)
+        except ArmError as exc:
+            refused = exc.status in (401, 403)
+        except OutboundRequestError:
+            refused = True
+    return found
+
+
 async def read_pages(source: dict, cursor: str, max_pages: int) -> AsyncIterator[vendor_alerts.FeedPage]:
     """One poll of one subscription: a page per part. ``max_pages`` does not
     apply: the reads are bounded per part (``MAX_API_PAGES``)."""
@@ -142,7 +219,8 @@ async def read_pages(source: dict, cursor: str, max_pages: int) -> AsyncIterator
             continue
         unknown: list[str] = []
         if part == azure.PART_MONITOR:
-            found = azure.monitor_alert_events(account_id, name, subscription, items, index)
+            enrichment = await backup_enrichment(token, subscription, items)
+            found = azure.monitor_alert_events(account_id, name, subscription, items, index, enrichment)
         else:
             found, unknown = azure.resource_health_events(account_id, name, subscription, items, index, now)
         scope = scope_prefix(azure.PROVIDER, account_id, part)

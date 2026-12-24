@@ -273,22 +273,53 @@ only the default route matches, neither firewall is picked and both are
 the objects it names: sites, their network ranges and interfaces, connected
 users, the account's global IP ranges (**Networking > IP Ranges**), groups
 whose members are all such objects, and users groups (the VPN addresses of
-their connected members), all read with the rules. A users group none of
-whose members is connected stands for no address, and a rule whose source
-or destination names only such objects matches no flow. An object Plexus
+their connected members), all read with the rules. Users who share a display
+name are told apart by id and e-mail, here and in the Split Tunnel policy
+below: a rule or a users group that holds one of them does not take in the
+other. A users group none of whose members is connected stands for no
+address, and a rule whose source or destination names only such objects
+matches no flow. An object Plexus
 cannot turn into addresses (a group with a host or VLAN member, a group or
 users group whose members were not read in full, an FQDN or IP range
-container, a host, an application, a category, a country) makes a rule that
-may match *not decided*, never allowed.
+container, a host, an application, a category, a device posture profile)
+leaves open whether the rule that names it applies. The trace reads on: the
+firewall is *not decided* only where the rules after that one treat the flow
+another way, so category rules at the top of the Internet firewall do not
+hide the rules for users below them (see [Rules that cannot be
+decided](path-trace.md#rules-that-cannot-be-decided)).
 
-A trace from a user (a name or e-mail, as the Software page's **Check
-connectivity** asks for) decides the users and users groups a rule's
-source names for that user instead of by address: a user by its id, name
-and e-mail, a users group by its members', from any address, and a users
-group none of whose members is connected matches its members too. A users
-group whose members were not read stays *not decided*. The Network Rules
-are decided the same way, so the egress address is the one the user's
-rule gives; see [path-trace.md](path-trace.md#user-and-users-group-criteria).
+A trace from a connected remote user is decided **as that user**, the way
+Cato's user-level rules are: pick the user and trace, with no name to type.
+The source of each WAN and Internet firewall rule is checked against
+
+- the **users** it names, by id, name and e-mail;
+- its **users groups**, by their members. Whether a users group whose members
+  were not read holds the user stays open;
+- its **system groups**: **All Users**, **All SDP Users** and **All VPN
+  Users** (whether these two count a user in the office stays open), **All
+  Remote Users** (not a user in the office) and **All Sites** (the hosts
+  behind the sites, not a remote user);
+- the **connection origin**, **device OS** and **country** it matches on, as
+  Cato reports them for the user's connection.
+
+A rule's **exceptions** take the user out of it when they match. The trace
+names the user and says on what the rule matched ("It matches user Dana Reyes
+on users group Contractors"). The Network Rules are decided the same way, so
+the egress address is the one the user's rule gives.
+
+A name or e-mail typed in the **User name** box takes the connected user's
+place, and says who the flow is from when the source is not a remote user.
+The Software page's **Check connectivity**, the AI access tool and the ChatOps
+command take a name too. They pick no source device, so the name of one
+connected user starts their trace at that user's own device. A trace from a
+site with no name is from no user: a rule's users and users groups then stand
+for the VPN addresses they have now. See
+[path-trace.md](path-trace.md#user-and-users-group-criteria).
+
+Users groups and their members are read with **All other policies**, which is
+on by default. With that option off, or without permission for
+`user.usersGroupList` in the API key, whether a rule that names a users group
+applies to a user stays open.
 
 A trace to an internet application or a domain (for example a remote user
 to `YouTube`) decides the Internet firewall rules that name applications,
@@ -301,18 +332,19 @@ categories and containers, whose contents the API does not list, stay
 *not decided*. See
 [path-trace.md](path-trace.md#internet-applications-and-domains).
 
-A connected remote user's VPN address is in the subnet list as a network of
-its own (`10.88.0.11/32 - PoP New York - Cato Client Dana Reyes`), so typing
-the address, or picking the entry, starts the trace at that user: user → PoP
+A connected remote user is in the subnet list by name (`Dana Reyes
+(10.88.0.11) - PoP New York - dana.reyes@example.com`), with the VPN address
+as a network of its own. Typing the user's name, e-mail, device name or
+address, or picking the entry, starts the trace at that user: user → PoP
 (where the WAN firewall is applied) → Cato Cloud → PoP → Socket. When the
 Socket is a vSocket in AWS or Azure the trace goes on into the VPC or VNet,
 where its route tables and security groups are checked. The user's own
 address wins over a wider range another source keeps for the whole client
 pool, such as a Meraki site's non-Meraki VPN peer that covers it; picking
 that range instead starts at the peer, which knows nothing of what is behind
-it. Clicking the person icon in Path Mode picks the user with that address
-too, so the leg is traced either way; the pick reads `Dana Reyes
-(10.88.0.11) · PoP New York`.
+it. Clicking the person icon in Path Mode makes the same pick, which reads
+`Dana Reyes (10.88.0.11) · PoP New York`: the user, then the PoP they are
+connected to.
 
 Where a user's traffic goes first follows the account's **Split Tunnel
 policy**. The rules are checked top to bottom and the first enabled one that
@@ -550,10 +582,12 @@ Not checked against a live account:
 Every policy is read once, published (not a draft revision), with every rule
 field Cato's schema has except secrets; all of them are `@beta` in Cato's
 schema. The groups and users groups are read page by page, and then the
-members of each group: Plexus reads the members of 500 groups at most, and
-of a group with at most 10000 members; a group past either cap has its
-members marked as not read (rules naming it stay *not decided* or *may
-apply*) and the collection report says how many were read.
+members of each group: Plexus reads the members of 500 groups at most, those
+a collected rule names first, and of a group with at most 10000 members; a
+group past either cap has its members marked as not read (whether a rule
+naming it applies then [stays
+open](path-trace.md#rules-that-cannot-be-decided)) and the collection report
+says how many were read.
 
 A collection is a few dozen queries with every option on (one per policy,
 one per page of a list, one per site for the BGP peers and one or more per
@@ -582,7 +616,10 @@ coordinates and phone number. And for the Split Tunnel policy: the reduced
 query has no countries, domains, FQDNs, applications, coverage or routing
 priority, so its rules are *not decided* for the users they may apply to.
 Every other policy has a reduced query too, which reads each rule's number,
-name and state only.
+name and state only. The WAN and Internet firewall rules have the connection
+origin in two forms: when Cato refuses the older one (`connectionOrigin`,
+which it is removing from its API), the policy is asked for again without
+it, and still read in full.
 
 Only users connected at collection time are drawn and routed; the rest are
 rows of the All users table. If Cato refuses the `vpnUser` lookup, the
