@@ -20,7 +20,10 @@ No alert is raised again while the entity stays down (or degraded); one
 that recovers to ``up`` can alert again. An entity down behind another down
 entity or inventory host raises none; the root cause's alert names it, and
 it alerts on its own once its root cause recovers while it stays down
-(``netcontrol.routes.entity_root_cause``). A member of a redundancy group
+(``netcontrol.routes.entity_root_cause``). A Meraki entity's alert names
+what Meraki itself reports about it (its open Meraki alerts of the same
+device, network or link end; ``netcontrol.routes.meraki_incident_evidence``);
+its key, mutes and notification are unchanged. A member of a redundancy group
 (``meta["role"]``: an OPNsense CARP group) whose role changes between
 MASTER and BACKUP from one collection to the next raises a failover
 warning the same way (``failovers``), although both roles are healthy; it
@@ -61,7 +64,8 @@ from netcontrol.integrations.availability import (
     extract_entity_states,
 )
 from netcontrol.integrations.link_metrics import SAMPLE_KEYS, lookback_since, new_samples
-from netcontrol.routes import entity_root_cause, notification_channels
+from netcontrol.integrations.meraki.incident_match import summary_text
+from netcontrol.routes import entity_root_cause, meraki_incident_evidence, notification_channels
 from netcontrol.telemetry import configure_logging
 
 LOGGER = configure_logging("plexus.topology_availability")
@@ -198,7 +202,7 @@ def _message(t: dict) -> str:
         # Released by ``entity_root_cause``: its root cause came back, it did not.
         names = ", ".join(t["was_behind"]) or "another entity"
         return f"{label} is down; it was unreachable behind {names}, which is no longer down"
-    return f"{label} is {t['new_state']} (was {t['old_state']}){t.get('behind_note') or ''}"
+    return f"{label} is {t['new_state']} (was {t['old_state']}){t.get('behind_note') or ''}{t.get('explained') or ''}"
 
 
 async def _meraki_alert_already_raised(t: dict) -> bool:
@@ -338,6 +342,10 @@ async def _raise_alert(t: dict) -> str:
         return "meraki"
     if await _vendor_alert_already_raised(t):
         return "vendor_alert"
+    if "incident_rows" in t:
+        # What Meraki itself reports about the entity: named in the message
+        # only; the key, mutes and notification are those of any state alert.
+        t = {**t, "explained": summary_text(meraki_incident_evidence.for_transition(t, t["incident_rows"]))}
     return await deliver_alert(
         host_id=t.get("host_id"),
         name=t["name"],
@@ -346,6 +354,7 @@ async def _raise_alert(t: dict) -> str:
         message=_message(t),
         severity="critical" if t["new_state"] == "down" else "warning",
         dedup_key=dedup_key(t),
+        escalate=True,
     )
 
 
@@ -573,7 +582,13 @@ async def record_snapshot_states(
     released = [{**r, "org_name": str((snapshot.get("org") or {}).get("name") or "")} for r in cause.released]
     alerts = result["alerts"] + released
     index = await _mute_index(provider, org_ref) if alerts or changes or expiries else None
-    metas = {(e["entity_type"], e["entity_id"]): e.get("meta") or {} for e in entities} if index else {}
+    metas = {(e["entity_type"], e["entity_id"]): e.get("meta") or {} for e in entities}
+    # The Meraki alerts that may explain a Meraki state alert, read once.
+    incident_rows = (
+        await meraki_incident_evidence.load_rows(org_ref, now or datetime.now(UTC))
+        if provider == "meraki" and any(t["entity_type"] != "certificate" for t in alerts)
+        else None
+    )
     for t in alerts:
         if t["entity_type"] == "certificate":
             continue  # its expiry tier alerts instead (below)
@@ -585,7 +600,14 @@ async def record_snapshot_states(
             muted += 1
             continue
         try:
-            await _raise_alert({**t, "behind_note": cause.notes.get((t["entity_type"], t["entity_id"]), "")})
+            await _raise_alert(
+                {
+                    **t,
+                    "behind_note": cause.notes.get((t["entity_type"], t["entity_id"]), ""),
+                    "meta": metas.get((t["entity_type"], t["entity_id"]), {}),
+                    **({"incident_rows": incident_rows} if provider == "meraki" else {}),
+                }
+            )
             alerted += 1
         except Exception as exc:  # noqa: BLE001 - delivery must never break the collection
             LOGGER.warning("topology availability: alert for %s failed: %s", dedup_key(t), type(exc).__name__)
@@ -629,6 +651,12 @@ async def record_snapshot_states(
         await _resolve_expiry(change, notify=True)
     for t in result["recoveries"]:
         LOGGER.info("topology availability: %s recovered (%s -> up)", dedup_key(t), t["old_state"])
+        try:
+            # The state alert of an inventory host closes with a recovery
+            # notice; an entity without a host alerted by notification only.
+            await db.resolve_monitoring_alerts(dedup_key(t), "auto-resolved", notify=True)
+        except Exception as exc:  # noqa: BLE001 - delivery must never break the collection
+            LOGGER.warning("topology availability: resolving %s failed: %s", dedup_key(t), type(exc).__name__)
     if result["transitions"]:
         LOGGER.info(
             "topology availability: %s org %s: %s entities, %s change(s), %s alert(s)",

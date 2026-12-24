@@ -343,10 +343,23 @@ export function alertState(
   return { label: 'Open', tone: 'warning', stillActive: false };
 }
 
+/**
+ * Why Plexus itself closed an alert that its source did not clear (no
+ * recovery): the two vendor-feed reasons, else null. Shared by the
+ * resolved-by text and the alert timeline.
+ */
+export function plexusClosedReason(resolvedBy: string | null | undefined): string | null {
+  if (resolvedBy === 'auto-resolved (source no longer polled)') return 'its source is no longer polled';
+  if (resolvedBy === 'auto-resolved (expired)') return 'it expired';
+  return null;
+}
+
 /** Who resolved an alert, in words: its source (`auto-resolved…`), else the operator's name. */
 export function resolvedByText(resolvedBy: string | null | undefined): string {
   const by = resolvedBy ?? '';
   if (!by) return '';
+  const why = plexusClosedReason(by);
+  if (why) return `Plexus (${why})`;
   return by.startsWith('auto-resolved') ? 'its source' : by;
 }
 
