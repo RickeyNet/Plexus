@@ -66,7 +66,9 @@ Read-only. Add these to the identity the discovery already uses.
 **Azure** (role on the subscription): **Reader** or **Monitoring Reader**
 (both include `*/read`). The two actions used are
 `Microsoft.AlertsManagement/alerts/read` and
-`Microsoft.ResourceHealth/availabilityStatuses/read`.
+`Microsoft.ResourceHealth/availabilityStatuses/read`. The Azure Backup failure
+detail (below) also reads `Microsoft.RecoveryServices/Vaults/backupJobs/read`
+(in **Reader**); without it the alert is raised without the job's detail.
 
 ## How it works
 
@@ -80,6 +82,12 @@ by one app worker (a lease on its feed row), each part and region separately:
 | AWS | the account | Health `DescribeEvents` (`open` and `upcoming`, categories `issue` and `scheduledChange`), then `DescribeAffectedEntities` for up to 10 events per call, signed for `us-east-1` |
 | Azure | the subscription | `GET .../providers/Microsoft.AlertsManagement/alerts?api-version=2019-03-01&monitorCondition=Fired&timeRange=30d&pageCount=250` |
 | Azure | the subscription | `GET .../providers/Microsoft.ResourceHealth/availabilityStatuses?api-version=2025-05-01` |
+
+For a fired Azure Backup alert on a Recovery Services vault, Plexus also asks
+for the alert itself (`GET .../alerts/{id}`, for its context) and for the
+backup job the context names (`GET {vault}/backupJobs/{job}`, or the vault's
+jobs (failed or completed with warnings) when the context names only the protected item), at most 10 alerts
+per poll.
 
 These are **current-state** reads: each read of a scope (one region's
 CloudWatch alarms, one subscription's Resource Health) returns everything
@@ -130,6 +138,28 @@ retirement, stop) not yet `[Completed]` (warning, with its window).
 title the alert rule's name, message its description, the target resource.
 Alerts of every monitor service are read (Platform metrics, Log Analytics,
 Activity Log, Service Health, Resource Health alert rules...).
+
+**Azure Backup failures.** An alert of the `Azure Backup` monitor service on a
+vault carries, when Azure supplies them: the vault, protected item,
+operation, job ID, job start time, error code, error title and message, and
+Azure's recommendations. Each is listed in the alert detail with its source
+under `detail_sources`: `alert_rule` (the rule's own description, shown as
+`rule_description`: what the rule checks, not why a job failed),
+`alert_context` (the alert's own context) or `backup_job` (the job's error).
+A job is used only when it is matched for certain: the job ID in the alert
+context, or the one failed job of the protected item named there that started
+within 6 hours of the alert. A job of the same vault that does not match, or
+two candidates, adds nothing. If the context or the job cannot be read (no
+permission, throttled, not found), the alert is raised and resolved exactly as
+without the detail; its key, title and resolution do not depend on it.
+
+On the alert page (Monitoring > Alerts) **What Azure reported** lists where the
+job failed with who supplied each value, the error and Azure's recommendations,
+and the rule's description marked as not the reason. **What to check** under it
+says its suggestions are Plexus's general ones, not from Azure and not a
+confirmed cause. When Azure gave no error, the card says "No specific reason was
+reported" and points to the vault's Backup jobs view in the Azure portal. The
+Alerts feed row and the notification carry the same one-line summary.
 
 **Resource Health.** One alert per resource `Unavailable` or `Degraded`,
 with Azure's summary, reason type and expected resolution time.

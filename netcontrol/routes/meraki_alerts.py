@@ -69,6 +69,7 @@ from netcontrol.integrations.meraki.client import (
 )
 from netcontrol.integrations.meraki.enrich import load_inventory_index
 from netcontrol.integrations.meraki.normalize import InventoryIndex
+from netcontrol.integrations.meraki.notice import observations
 from netcontrol.object_scope import readable_host_ids, scoped
 from netcontrol.routes.meraki_topology import PROVIDER_MERAKI, _is_demo
 from netcontrol.routes.shared import _audit, _corr_id, _session_user, admin_session, read_bounded_body
@@ -208,7 +209,8 @@ def _message(row: dict) -> str:
         text += f" on {device}"
     if row.get("network_name"):
         text += f" ({row['network_name']})"
-    return text
+    extra = observations(row)
+    return f"{text}. {extra}" if extra else text
 
 
 async def _topology_device(org_ref: int, serial: str) -> dict | None:
@@ -303,6 +305,7 @@ async def _raise_alert(row: dict, index: InventoryIndex) -> tuple[str, int | Non
         subject_kind="vendor_alert",
         subject_ref=f"meraki:{key}",
         subject_name=name,
+        escalate=True,
     )
     return via, (int(host["id"]) if host and via == "monitoring" else None)
 
