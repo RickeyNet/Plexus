@@ -53,6 +53,13 @@ privately.
 | Monitoring | A manual certificate entry saved with Expires on 2027-01-15 shows Jan 14, 2027, 5:00 PM in the Certificates list and detail (the edit form still reads 2027-01-15): the date is stored as UTC midnight and shown in the browser's time zone (seen in a UTC-8 browser), so the day is one early west of UTC. Found in a new-interface sweep. | Certificates tab and certificate dialogs in `netcontrol/static/frontend/src/pages/Monitoring/` |
 | Monitoring | A user who reads `monitoring` without modify access is offered two write actions the server then refuses with 403 "Read-only access for 'monitoring'": **+ New Target** under Configure > SLA Targets (only Evaluate Now is gated there, on the admin role) and the Cato checks' **Run Check** buttons under Configure > Rules. Every other write action of the page is hidden from that user. Seen with the seeded user `readonly` (verify-plexus `features/seeded-pages.md`). | `netcontrol/static/frontend/src/pages/Monitoring/SlaTargetsTab.tsx`, `AlertFeedsTab.tsx` |
 
+- **IOS-XR state parsers have not seen router output** (`netcontrol/device_state.py`,
+  `_xr_*`, `_fhrp`, `_layer2_neighbors`): they follow Cisco's published samples only.
+  Two layouts are unconfirmed and would silently drop a neighbor: a
+  `show cdp neighbors` row that wraps before its Port ID, and a
+  `show lldp neighbors` Device ID that fills its column and runs into Local Intf.
+  Needs captures from a lab router.
+
 ## CI gaps
 
 | Issue | Where |

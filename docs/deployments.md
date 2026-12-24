@@ -201,6 +201,9 @@ deployment.
   PAN-OS and IOS-XR, for example).
 - A routing table of more than 10,000 routes is compared by its size alone.
 - On Cisco IOS, IOS-XE and NX-OS a capture sends the extra read-only commands of the switching state described above.
+- On Cisco IOS-XR a capture also reads bundles (shown as Port-channels), the
+  nodes (Modules), route processor redundancy, power supplies and fans, CDP
+  and LLDP neighbors, and HSRP and VRRP.
 - The first 200 differences of each kind are listed; the totals count all.
 - ARP is the global table on Cisco IOS and IOS-XE, and so are EIGRP
   neighbors. BGP neighbors are the IPv4 ones on NX-OS and EOS. OSPFv3
