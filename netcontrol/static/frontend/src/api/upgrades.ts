@@ -256,6 +256,9 @@ export interface UpgradeDevice {
   phase?: string | null;
   // 'install' | 'bundle' as read from the switch; '' when not read yet.
   boot_mode?: string | null;
+  // Members that reload together, as last read from a classic Cisco IOS
+  // device (1 for a single one); 0 when not read or on another platform.
+  stack_members?: number | null;
   prestage_status?: string | null;
   transfer_status?: string | null;
   activate_status?: string | null;

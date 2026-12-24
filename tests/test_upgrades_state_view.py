@@ -146,6 +146,7 @@ def test_read_timer_stores_the_deadline(env):
     left = datetime.fromisoformat(device["commit_deadline"]) - datetime.fromisoformat(device["held_at"])
     assert left.total_seconds() == 4200
     assert device["phase"] == "awaiting_commit"
+    # The address was typed in, so the switch is asked for its OS first.
     assert env["switch"].commands == ["show version", "show install summary"] and env["switch"].closed
 
 

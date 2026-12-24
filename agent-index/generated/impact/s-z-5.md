@@ -4,17 +4,6 @@
 
 Tables from s to z (part 5 of 8). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
-## `tls_certificate_changes`
-
-- Created in: base schema, 0164_tls_certificates
-- Queries (3):
-  - `routes/db/tls_certificates.py`: `list_tls_certificate_changes`, `purge_tls_certificates`, `upsert_scanned_certificate`
-- Callers (3):
-  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_tls_certificates`
-  - `netcontrol/routes/tls_certificates.py:get_certificate` uses `list_tls_certificate_changes` · `GET /api/monitoring/certificates/{cert_id}` ← `api/certificates.ts:useCertificateDetail` (used by `pages/Monitoring/CertificateDetailModal.tsx`)
-  - `netcontrol/routes/tls_certificates.py:scan_host` uses `upsert_scanned_certificate`
-- Candidate tests: `tests/test_cert_inventory.py`, `tests/test_ipam_allocate.py`, `tests/test_retention_latest_rows.py`
-
 ## `tls_certificates`
 
 - Created in: base schema, 0164_tls_certificates
@@ -155,3 +144,14 @@ Tables from s to z (part 5 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/monitoring.py:list_topology_mutes_api` uses `list_topology_mutes` · `GET /api/availability/topology/mutes`
   - `netcontrol/routes/topology_availability.py:_drop_site_mutes_of_gone_sites` uses `delete_topology_site_mutes_except`
 - Candidate tests: `tests/test_topology_mutes.py`, `tests/test_topology_mutes_api.py`, `tests/test_topology_availability.py`
+
+## `topology_node_positions`
+
+- Created in: base schema
+- Queries (3):
+  - `routes/db/topology.py`: `delete_topology_positions`, `get_topology_positions`, `save_topology_positions`
+- Callers (3):
+  - `netcontrol/routes/topology.py:delete_topology_positions` uses `delete_topology_positions`, `get_topology_positions`, `save_topology_positions` · `DELETE /api/topology/positions` ← `api/topology.ts:useDeleteTopologyPositions` (used by `pages/Topology/Topology.tsx`)
+  - `netcontrol/routes/topology.py:get_topology_positions` uses `get_topology_positions` · `GET /api/topology/positions` ← `api/topology.ts:useTopologyPositions` (used by `pages/Topology/Topology.tsx`)
+  - `netcontrol/routes/topology.py:save_topology_positions` uses `save_topology_positions` · `PUT /api/topology/positions` ← `api/topology.ts:useSaveTopologyPositions` (used by `pages/Topology/Topology.tsx`)
+- Candidate tests: `tests/test_topology_saved_views.py`

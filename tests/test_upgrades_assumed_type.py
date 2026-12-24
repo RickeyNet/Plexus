@@ -11,6 +11,7 @@ IP = "192.0.2.10"
 IMAGE = "cat9k_iosxe.17.15.05.SPA.bin"
 IOS_XE = "Cisco IOS XE Software, Version 17.12.04"
 NX_OS = "Cisco Nexus Operating System (NX-OS) Software\n  NXOS: version 10.5(3)"
+ASA = "Cisco Adaptive Security Appliance Software Version 9.18(3)"
 CLASSIC_IOS = "Cisco IOS Software, C2960X Software (C2960X-UNIVERSALK9-M), Version 15.2(7)E"
 
 # Phase -> the call, and the status column it reports in.
@@ -112,7 +113,7 @@ async def test_typed_nxos_switch_gets_no_commit(rec: SimpleNamespace) -> None:
     [
         ("", "does not say that it runs IOS XE"),
         (OSError("Socket is closed"), "does not say that it runs IOS XE"),
-        (CLASSIC_IOS, "Plexus cannot upgrade that platform"),
+        (ASA, "Plexus cannot upgrade that platform"),
     ],
 )
 async def test_typed_switch_that_does_not_report_iosxe_is_refused(rec: SimpleNamespace, answer, said: str) -> None:
@@ -143,6 +144,15 @@ async def test_typed_iosxe_switch_keeps_working() -> None:
     device_type = await upgrades._resolve_device_type(dev)
     conn = _Conn(IOS_XE)
     assert await upgrades._upgrade_device_type(conn, device_type, 1, dev) == "cisco_xe"
+
+
+@pytest.mark.asyncio
+async def test_typed_classic_ios_switch_gets_its_own_steps() -> None:
+    dev = _device()
+    device_type = await upgrades._resolve_device_type(dev)
+    conn = _Conn(CLASSIC_IOS)
+    assert await upgrades._upgrade_device_type(conn, device_type, 1, dev) == "cisco_ios"
+    assert conn.commands == ["show version"]
 
 
 @pytest.mark.asyncio

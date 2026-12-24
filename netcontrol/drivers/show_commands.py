@@ -266,7 +266,8 @@ _IOS_STATE: dict[str, tuple[str, ...]] = {
     "trunks": ("show interfaces trunk",),
     "port_channels": ("show etherchannel summary",),
     "stack": ("show switch", "show redundancy"),
-    "environment": ("show environment",),
+    # A switch wants the keyword; a router may only know the bare command.
+    "environment": ("show environment all", "show environment"),
     "cdp_lldp": ("show cdp neighbors", "show lldp neighbors"),
     "fhrp": ("show standby brief", "show vrrp brief"),
     "vlans": ("show vlan brief",),
@@ -274,7 +275,13 @@ _IOS_STATE: dict[str, tuple[str, ...]] = {
     "err_disabled": ("show interfaces status err-disabled",),
 }
 
-CISCO_IOS = ShowCommands(_IOS_ALLOWED, {**_IOS_SETS, "environment": ("show environment",)}, _IOS_TOPICS, _IOS_STATE)
+CISCO_IOS = ShowCommands(
+    # The boot variable: ``show boot`` on a switch, ``show bootvar`` on a router.
+    (*_IOS_ALLOWED, "show boot", "show bootvar"),
+    {**_IOS_SETS, "environment": ("show environment",)},
+    _IOS_TOPICS,
+    _IOS_STATE,
+)
 
 CISCO_XE = ShowCommands(
     (*_IOS_ALLOWED, "show platform", "show module", "show install summary", "show stackwise-virtual"),

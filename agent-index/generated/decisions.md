@@ -66,10 +66,15 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 ## netcontrol/drivers/base.py
 
 - `Driver.upgrade_epld_problem`: Why the EPLDs in these tables must not be upgraded, or `""`.
+- `Driver.upgrade_image_file_refusals`: Why the image must not be activated, `[]` when nothing stands against it.
 
 ## netcontrol/drivers/cisco_ftd.py
 
 - `(module)`: For that reason this driver intentionally leaves `capture_running_config_command` at the base `DriverCapabilityError` - same line we hold for Fortinet and Palo Alto. NetFlow build, save, and the upgrade verbs intentionally remain at the base `DriverCapabilityError`.
+
+## netcontrol/drivers/cisco_ios.py
+
+- `CiscoIOSDriver.upgrade_image_file_refusals`: Why the image must not be activated, `[]` when nothing stands against it. Flash space and the MD5 have their own checks.
 
 ## netcontrol/drivers/fortinet_fortios.py
 
@@ -316,6 +321,7 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 - `_send_package_activate`: Send an install that reloads the device by itself and read it to its end (`_read_activate_reply`). The output is read from the first line: a question or a failure in it must not be lost to a prompt timeout.
 - `_image_refusal`: Why this image must not be copied to or installed on this device, or `""`: its name, the model, the release step or the filesystem. `_package_gate` decides that for a platform with the package checks.
 - `_require_session`: Raise when the session is gone: the best-effort steps of Prestage log a failed read and go on, which must not pass a device nobody reached.
+- `_image_file_refusal`: Why the image must not be activated, or `""`. Read before any change. `extracted`: an interrupted run already unpacked the archive.
 - `_device_verify`: Only an install that was sent went wrong. A switch Activate never touched, or one moved back since, must not count as its pair's failed first switch.
 - `_epld_pair_gate`: Whether this switch of a pair may be reloaded for its EPLDs now. Returns `(refusal, lacks, up)`: why not, what the pair still lacks, and the vPCs that are up now, as `epld_state` stores them. The peer is read too when this campaign holds it; `sign_in_refusal` says why Plexus must not sign in to it.
 

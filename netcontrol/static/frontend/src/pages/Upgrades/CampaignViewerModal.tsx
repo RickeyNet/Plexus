@@ -1484,6 +1484,7 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
           schedule={phaseReq.schedule}
           selectedDeviceIds={Array.from(selectedIds)}
           explicitDeviceIds={phaseReq.explicitDeviceIds}
+          devices={upsCampaign ? [] : devices}
           onClose={() => setPhaseReq(null)}
         />
       )}

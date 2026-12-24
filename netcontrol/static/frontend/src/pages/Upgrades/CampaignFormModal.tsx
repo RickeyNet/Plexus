@@ -682,7 +682,7 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
                 aria-describedby={`${formId}-adhoc-ips-help`}
               />
               <div className="form-help" id={`${formId}-adhoc-ips-help`}>
-                For Cisco IOS-XE switches only. Add any other switch, such as NX-OS, to the inventory and select it above.
+                For Cisco IOS-XE and classic Cisco IOS devices only. Add any other device, such as NX-OS, to the inventory and select it above.
               </div>
             </div>
             <FieldError>{targetError}</FieldError>

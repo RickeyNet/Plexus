@@ -81,12 +81,12 @@ export function NewImageModal({ isOpen, onClose }: Props) {
     >
       <form id={formId} onSubmit={handleSubmit}>
         <div className="form-group">
-          <label className="form-label" htmlFor={`${formId}-file`}>Image file (.bin, Junos .tgz, or APC Smart-UPS .enc / .zip)</label>
+          <label className="form-label" htmlFor={`${formId}-file`}>Image file (.bin, .tar for a Cisco IOS stack, Junos .tgz, or APC Smart-UPS .enc / .zip)</label>
           <input
             id={`${formId}-file`}
             type="file"
             className="form-input"
-            accept=".bin,.SPA.bin,.tgz,.enc,.zip"
+            accept=".bin,.SPA.bin,.tar,.tgz,.enc,.zip"
             onChange={(e) => setFile(e.target.files?.[0] ?? null)}
             required
           />
@@ -94,7 +94,10 @@ export function NewImageModal({ isOpen, onClose }: Props) {
         <p style={{ fontSize: '0.85em', opacity: 0.7 }}>
           Image will be stored on the server and MD5 hash will be computed
           automatically. Model pattern and version will be auto-detected from
-          the filename. A Junos package keeps its vendor name: the release is
+          the filename; fill in the model pattern of a classic Cisco IOS image
+          yourself. Compare the MD5 with the one on the vendor's download page:
+          Plexus only proves that a device got the same copy.
+          A Junos package keeps its vendor name: the release is
           read from it, and you set the model pattern. APC Smart-UPS firmware keeps its vendor name
           (e.g. SRT1025UPS_15-0.enc): the UPS ID becomes the model pattern. A
           vendor .zip holding one .enc is unpacked.

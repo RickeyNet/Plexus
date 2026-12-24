@@ -1516,3 +1516,158 @@ def test_nxos_state_stored_with_five_areas_still_compares():
     rows = {row["area"]: row for row in ds.compare_states(stored, now)}
     assert rows["trunks"]["result"] == "not_compared"
     assert ds.judge([rows["trunks"]], ds.UPGRADE_STATE_RULE) == []
+
+
+# ── Classic IOS: every area ──────────────────────────────────────────────────
+
+CLASSIC = {
+    **IOS,
+    "show switch": """Switch/Stack Mac Address : 0000.5e00.5344
+                                           H/W   Current
+Switch#  Role    Mac Address     Priority  Version  State
+----------------------------------------------------------
+*1       Master  0000.5e00.5344     15     4        Ready
+ 2       Member  0000.5e00.5355     14     4        Ready
+""",
+    "show redundancy": REFUSED,
+    "show environment all": """FAN is OK
+TEMPERATURE is OK
+Temperature Value: 29 Degree Celsius
+POWER is OK
+RPS is NOT PRESENT
+FAN is OK
+POWER is OK
+""",
+    "show environment": "% Incomplete command.",
+    "show cdp neighbors": """Device ID        Local Intrfce     Holdtme    Capability  Platform  Port ID
+dist-sw-01.example.com
+                 Gig 1/0/48        149        R S I     WS-C3850  Ten 1/1/1
+""",
+    "show lldp neighbors": """Device ID           Local Intf     Hold-time  Capability      Port ID
+phone-77            Gi1/0/5        120        T               0000.5e00.5377
+""",
+    "show standby brief": """Interface   Grp  Pri P State   Active          Standby         Virtual IP
+Vl10        10   110 P Active  local           192.0.2.3       192.0.2.1
+""",
+    "show vrrp brief": """Interface          Grp  Pri Time  Own Pre State   Master addr/Group addr
+Vl20               20   100 3609       Y  Master  192.0.2.2       192.0.2.2
+""",
+    "show vlan brief": """VLAN Name                             Status    Ports
+10   users                            active    Gi1/0/3
+""",
+    "show power inline": """Interface Admin  Oper       Power   Device              Class Max
+Gi1/0/5   auto   on         15.4    IP Phone 7960       3     30.0
+""",
+    "show interfaces status err-disabled": """Port      Name    Status       Reason      Err-disabled Vlans
+Gi1/0/7   lab     err-disabled bpduguard
+""",
+}
+
+
+def test_every_area_of_a_classic_ios_switch():
+    assert set(ds.first_commands("cisco_ios")) <= set(CLASSIC)
+    state = ds.parse_state("cisco_ios", _read(CLASSIC))
+    assert state.pop("modules")["status"] == "absent"
+    assert {area: read["status"] for area, read in state.items()} == dict.fromkeys(state, "ok")
+    assert all(read["count"] for read in state.values())
+    assert state["stack"]["items"] == {"switch 1": "Ready", "switch 2": "Ready"}
+    assert state["environment"]["items"] == {
+        "fan": "ok",
+        "power": "ok",
+        "rps": "not present",
+        "fan #2": "ok",
+        "power #2": "ok",
+    }
+
+
+def test_a_failed_fan_of_one_stack_member_is_a_loss():
+    failed = CLASSIC["show environment all"].replace("FAN is OK", "FAN is FAULTY", 1)
+    after = ds.parse_state("cisco_ios", _read({**CLASSIC, "show environment all": failed}))
+    row = _rows(ds.parse_state("cisco_ios", _read(CLASSIC)), after)["environment"]
+    assert [(c["item"], c["worse"]) for c in row["items"]] == [("fan", True)]
+
+
+def test_a_router_that_only_knows_the_bare_environment_command():
+    answers = {**CLASSIC, "show environment all": REFUSED, "show environment": "FAN 1 is OK\n"}
+    assert ds.parse_state("cisco_ios", _read(answers))["environment"]["items"] == {"fan 1": "ok"}
+
+
+# The layouts of a 2960-X (Cisco's command reference) and of an ISR G2 router.
+FIXED_SWITCH = """FAN is OK
+SYSTEM TEMPERATURE is OK
+SW  PID                 Serial#     Status           Sys Pwr  PoE Pwr  Watts
+--  ------------------  ----------  ---------------  -------  -------  -----
+ 1  Built-in                                         Good
+ 2  Built-in                                         Good
+
+SW  Status          RPS Name          RPS Serial#  RPS Port#
+--  -------------   ----------------  -----------  ---------
+1   Not Present     <>
+"""
+ROUTER = """SYSTEM POWER SUPPLY STATUS
+==========================
+ Internal Power Supply 1 Type: AC-POE
+ Internal Power Supply 1 12V Output Status: Normal
+ Internal Power Supply 1 POE -48V Voltage Status: Normal
+ Internal Power Supply 2 Type: AC
+ Internal Power Supply 2 12V Output Status: Normal
+ External Redundant Power Supply is absent or powered off
+
+SYSTEM FAN STATUS
+=================
+ Fan 1 OK, Low speed setting
+ Fan 2 OK, Low speed setting
+
+ Power Supply Unit 1 temperature: 24 Celsius, Normal
+"""
+
+
+def _environment_of(answer: str) -> dict:
+    return ds.parse_state("cisco_ios", _read({**CLASSIC, "show environment all": answer}))
+
+
+def test_the_built_in_supply_of_a_fixed_switch():
+    before = _environment_of(FIXED_SWITCH)
+    assert before["environment"]["items"] == {"fan": "ok", "PS 1": "good", "PS 2": "good"}
+    after = _environment_of(FIXED_SWITCH.replace("Good", "Bad", 1))
+    row = _rows(before, after)["environment"]
+    assert [(c["item"], c["worse"]) for c in row["items"]] == [("PS 1", True)]
+
+
+def test_the_supplies_and_fans_of_a_router():
+    before = _environment_of(ROUTER)
+    assert before["environment"]["items"] == {
+        "PS 1": "normal",
+        "PS 1 PoE": "normal",
+        "PS 2": "normal",
+        "fan 1": "ok",
+        "fan 2": "ok",
+    }
+    failed = ROUTER.replace("2 12V Output Status: Normal", "2 12V Output Status: Fail")
+    failed = failed.replace("Fan 2 OK, Low speed setting", "Fan 2 Low RPM    ")
+    row = _rows(before, _environment_of(failed))["environment"]
+    assert sorted((c["item"], c["worse"]) for c in row["items"]) == [("PS 2", True), ("fan 2", True)]
+    faster = ROUTER.replace("Low speed", "Maximum speed")
+    assert _environment_of(faster)["environment"]["items"] == before["environment"]["items"]
+
+
+def test_the_only_supply_of_a_router_has_no_number():
+    answer = " Internal Power Supply  Type: AC\n Internal Power Supply  12V Output Status: Normal\n"
+    assert _environment_of(answer)["environment"]["items"] == {"PS": "normal"}
+
+
+def test_empty_answers_of_a_classic_ios_device():
+    state = ds.parse_state("cisco_ios", _read(dict.fromkeys(CLASSIC, "")))
+    unread = ("routes", "interfaces", "environment")
+    assert {a: state[a]["status"] for a in unread} == dict.fromkeys(unread, "failed")
+    assert state.pop("modules")["status"] == "absent"
+    assert all(read["status"] == "ok" and not read["count"] for a, read in state.items() if a not in unread)
+
+
+def test_rejected_commands_of_a_classic_ios_device():
+    state = ds.parse_state("cisco_ios", _read(dict.fromkeys(CLASSIC, REFUSED)))
+    assert state.pop("routes")["status"] == "failed"
+    assert state.pop("interfaces")["status"] == "failed"
+    # A protocol whose command is refused is not running: no neighbors of it.
+    assert state.pop("neighbors")["items"] == {}
+    assert {read["status"] for read in state.values()} == {"absent"}

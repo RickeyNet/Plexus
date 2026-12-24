@@ -139,6 +139,18 @@ def test_nxos_modular_chassis_names_its_size_after_the_model():
     assert parse_show_version(text).model == "C9508"
 
 
+def test_classic_ios_router_model_has_no_processor_word():
+    """Without it no image map row matches a router, so it cannot be upgraded."""
+    facts = parse_show_version(
+        "Cisco IOS Software, C2900 Software (C2900-UNIVERSALK9-M), Version 15.7(3)M5, RELEASE SOFTWARE (fc1)\n"
+        "lab-rtr-01 uptime is 1 week\n"
+        "Cisco CISCO2911/K9 (revision 1.0) with 483328K/40960K bytes of memory.\n"
+        "Processor board ID FTX0000A0AA\n"
+    )
+    assert (facts.os_device_type, facts.model) == ("cisco_ios", "CISCO2911/K9")
+    assert (facts.software_version, facts.serial_number) == ("15.7(3)M5", "FTX0000A0AA")
+
+
 def test_nxos_n9k():
     facts = parse_show_version(NXOS_N9K)
     assert facts.os_device_type == "cisco_nxos"

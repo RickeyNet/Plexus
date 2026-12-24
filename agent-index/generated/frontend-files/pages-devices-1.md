@@ -155,4 +155,4 @@ Inventory, device detail, hardware, software, upgrade, DCIM, circuit and cloud p
 - `PhaseConfirmModal.tsx`: exports PhaseConfirmModal
 - `UpgradeStateSection.tsx`: What a device held before the reload and holds after it, and what it lost.
 - `Upgrades.tsx`: exports UpgradesContent
-- `helpers.ts`: exports LiveStreamState, liveStreamStatus, holdBeforeCommit, formatBytes, bootModeDisplay, isUpsFirmwareFile, isUpsCampaign, campaignShowsCpld, campaignShowsEpld, UpgradeStepCopy (+29)
+- `helpers.ts`: exports LiveStreamState, liveStreamStatus, holdBeforeCommit, formatBytes, bootModeDisplay, isUpsFirmwareFile, isUpsCampaign, stackReloads, campaignShowsCpld, campaignShowsEpld (+30)

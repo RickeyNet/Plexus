@@ -694,23 +694,47 @@ def _stack(text: str) -> dict[str, str]:
 
 
 _PS_NAME = re.compile(r"^PS\d+$", re.IGNORECASE)
-_FAN_LINE = re.compile(r"^(?P<name>(?:Switch\s+\d+\s+)?FAN\b.*?)\s+is\s+(?P<status>.+?)\s*$", re.IGNORECASE)
+# "FAN 1 is OK", and a fixed classic switch's "POWER is OK" and "RPS is NOT PRESENT".
+_FAN_LINE = re.compile(
+    r"^(?P<name>(?:Switch\s+\d+\s+)?(?:FAN\b.*?|POWER|RPS))\s+is\s+(?P<status>.+?)\s*$", re.IGNORECASE
+)
+# An ISR G2 or older router: "Fan 1 OK, Low speed setting", "Fan 2 Low RPM".
+_ROUTER_FAN = re.compile(r"^(?P<name>FAN \d+) (?P<status>(?!is\b)[A-Z][A-Z ]*?) ?(?:,.*)?$", re.IGNORECASE)
+# "Internal Power Supply 1 12V Output Status: Normal"; a router with one bay
+# has no number, and a PoE supply adds "POE -48V Voltage Status".
+_ROUTER_SUPPLY = re.compile(
+    r"^Internal Power Supply(?: (?P<number>\d+))? (?:(?P<poe>POE) -48V Voltage|12V Output) Status: (?P<status>.+)$",
+    re.IGNORECASE,
+)
 _FAN_TRAY = re.compile(r"^(FM\d+)\s+(\S.*?)\s*$", re.IGNORECASE)
 
 
 def _environment(text: str) -> dict[str, str]:
-    """Power supplies and fans from ``show environment`` (classic IOS),
+    """Power supplies and fans from ``show environment`` (classic IOS routers),
     ``show environment status`` (a modular chassis) and ``show environment
-    all`` (a stackable): a status word each. Temperatures, watts, RPM and
-    voltages are left out."""
+    all`` (a stackable): a status word each. A supply built into a fixed
+    switch is the ``1  Built-in ... Good`` row of its table.
+    Temperatures, watts, RPM and voltages are left out. A line repeated for
+    another stack member is kept as ``fan #2``, so a healthy one never hides a
+    failed one."""
     items: dict[str, str] = {}
     for raw in text.splitlines():
         line = raw.strip()
         columns = re.split(r"\s{2,}", line)
-        fan = _FAN_LINE.match(" ".join(line.split()))
+        words = " ".join(line.split())
+        fan = _FAN_LINE.match(words) or _ROUTER_FAN.match(words)
+        supply = _ROUTER_SUPPLY.match(words)
         tray = _FAN_TRAY.match(line)
         if fan:
-            items[fan["name"].lower()] = fan["status"].lower()
+            name = fan["name"].lower()
+            key, number = name, 1
+            while key in items:
+                number += 1
+                key = f"{name} #{number}"
+            items[key] = fan["status"].lower()
+        elif supply:
+            name = " ".join(filter(None, ("PS", supply["number"], "PoE" if supply["poe"] else "")))
+            items[name] = supply["status"].lower()
         elif tray:
             items[f"fan {tray[1].upper()}"] = tray[2].lower()
         elif _PS_NAME.match(columns[0]) and len(columns) >= 5:  # PS1  model  ac  3200 W  active  good  good
@@ -718,6 +742,8 @@ def _environment(text: str) -> dict[str, str]:
                 items[columns[0].upper()] = columns[4].lower()
         elif re.match(r"^\d+[A-Z]$", columns[0]) and len(columns) >= 4:  # 1A  PWR-C1-715WAC  serial  OK  Good ...
             items[f"PS {columns[0]}"] = columns[3].lower()
+        elif columns[0].isdigit() and len(columns) >= 3 and columns[1] == "Built-in":  # 1  Built-in  Good
+            items[f"PS {columns[0]}"] = columns[-1].lower()
     return items
 
 
@@ -845,6 +871,14 @@ def _err_disabled(text: str) -> dict[str, str]:
     """The ports of ``show interfaces status err-disabled`` (EOS:
     ``errdisabled``) and why."""
     return {m["port"]: m["reason"].lower() for line in text.splitlines() if (m := _ERR_DISABLED.match(line))}
+
+
+def _supply_or_fan_read(device_type: str | None, area: dict[str, Any]) -> dict[str, Any]:
+    """Classic IOS output differs per model: an answer with no supply or fan in
+    it was not read, so that it never passes for all healthy."""
+    if device_type == "cisco_ios" and area["status"] == "ok" and not area["count"]:
+        return _area("failed", error="No power supply or fan status in the device's answer")
+    return area
 
 
 # ── Junos tables ─────────────────────────────────────────────────────────────
@@ -2072,6 +2106,7 @@ def parse_state(
         "arp": _entries("arp", reads, plain),
         **{area: _tables(area, reads, plain, parse) for area, parse in readers.items()},
     }
+    state["environment"] = _supply_or_fan_read(device_type, state["environment"])
     wanted = set(areas)
     return {area: read for area, read in state.items() if area in wanted}
 
@@ -2206,7 +2241,7 @@ def _stack_worse(before: str, after: str | None) -> bool:
     return before in _STACK_GOOD and (after is None or after not in (*_STACK_GOOD, "Progressing", "Syncing"))
 
 
-_GOOD_POWER = ("good", "ok", "active")
+_GOOD_POWER = ("good", "ok", "active", "normal")
 
 
 def _environment_worse(before: str, after: str | None) -> bool:

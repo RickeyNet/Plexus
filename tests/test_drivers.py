@@ -641,17 +641,16 @@ def test_cisco_xe_commit_command() -> None:
 
 def test_cisco_ios_does_not_implement_install_mode() -> None:
     # Classic IOS uses copy + boot-system + reload, not install mode.
-    # The Plexus upgrade route only knows the install-mode flow, so the
-    # IOS driver intentionally leaves these unimplemented - a classic-IOS
-    # host attempting upgrade should fail loudly, not silently send
-    # IOS-XE syntax that classic IOS doesn't parse.
+    # A caller that knows only the install-mode flow records no way back,
+    # so its activate must fail loudly (tests/test_upgrade_driver_cisco_ios.py
+    # covers the classic flow).  There is nothing to commit.
     drv = get_driver("cisco_ios")
     with pytest.raises(DriverCapabilityError):
         drv.upgrade_install_add_command("flash:image.bin")
     with pytest.raises(DriverCapabilityError):
         drv.upgrade_activate_commands("flash:image.bin")
-    with pytest.raises(DriverCapabilityError):
-        drv.upgrade_commit_command()
+    assert drv.upgrade_commit_command() == ""
+    assert drv.upgrade_supports_commit_hold() is False
 
 
 def test_cisco_nxos_upgrade_is_single_phase() -> None:
@@ -1566,9 +1565,8 @@ def test_other_drivers_do_not_claim_issu() -> None:
             drv.upgrade_redundancy_show_command()
         # Overrides accept the base-class ``issu`` kwarg (mypy override
         # compatibility) but must refuse it rather than silently reload.
-        if dt != "cisco_ios":
-            with pytest.raises(DriverCapabilityError, match="ISSU"):
-                drv.upgrade_activate_commands("flash:img.bin", issu=True)
+        with pytest.raises(DriverCapabilityError, match="ISSU"):
+            drv.upgrade_activate_commands("flash:img.bin", issu=True)
 
 
 # ── Boot mode (INSTALL vs BUNDLE) ────────────────────────────────────────
