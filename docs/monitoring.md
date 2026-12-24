@@ -216,7 +216,7 @@ Plexus's own poller keeps up. It refreshes every 30 seconds.
   **Died** (with the error type; it does not run again until a restart).
   The poll loop, the alert escalation, the SLA rollup, the baseline
   computation, the poll loop check, the monitoring retention and the
-  scheduled IPAM sync and IPAM
+  scheduled IPAM sync, the DHCP sync and IPAM
   snapshots also show their last pass, how long it took, the last failure
   and its error type, and how many passes finished and failed, on the
   job's own row. Only a job that another Plexus process on the same
@@ -2637,6 +2637,7 @@ Alerts come from these sources:
 | SLA targets (of devices, and of what integrations report, such as OPNsense gateways) | `sla_<metric>` | see [SLA monitoring](sla-monitoring.md) |
 | A configuration change of an OPNsense firewall that made a filter rule any-to-any or shadowed | `opnsense_rule_any_any`, `opnsense_rule_shadowed` | Warning, info for a redundant shadow; see [Rule change alerts](opnsense-topology.md#rule-change-alerts) |
 | An IPAM subnet's in-use percent at or above its fill thresholds, or forecast to reach the critical one soon (one alert per subnet and VRF, on the subnet's gateway device; with none, to the notification channels only) | `ipam_subnet_full` | Warning, critical at the critical threshold (defaults 80% and 90%); see [Utilization snapshots and fill alerts](ipam.md#utilization-snapshots-and-fill-alerts) |
+| An IP address two devices answer on, found by two scheduled IPAM passes in a row (one alert per conflict, on a device that sees it) | `ipam_ip_conflict` | Warning; see [Conflict alerts](ipam.md#conflict-alerts) |
 | A re-import, Sync or auto-sync of a Meraki network in the AP planner added access points to a site (one alert per site, to the notification channels only: a site has no device; updated while open, resolved when the site has no new AP left) | `ap_needs_location` | Warning; see [AP planner](ap-planner.md#alert-to-the-notification-channels) |
 | A [running state check](#running-state-checks) that found another value than expected (one alert per check and device) | `running_check_<id>` | the check's severity |
 | Baseline deviations, Meraki alerts, Cato egress and shared host findings, what integrations report | various | see the linked guides |

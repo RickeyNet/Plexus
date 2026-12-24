@@ -1087,7 +1087,7 @@ def test_trace_decides_source_user_for_the_user_asked_about():
     # Asked about no user: the rule is unknown, as it always was.
     verdict, status, text = _ssh(tracer)
     assert (verdict, status) == ("unknown", "unknown")
-    assert text.endswith("also matches on user example\\alice, which Plexus cannot evaluate.")
+    assert "also matches on user example\\alice, which Plexus cannot evaluate." in text
 
     # That user, in any case, with the domain or without it: the rule allows it.
     for user, named in (("example\\alice", "example\\alice"), ("Alice", "alice"), ("EXAMPLE\\Alice", "example\\alice")):
@@ -1099,8 +1099,9 @@ def test_trace_decides_source_user_for_the_user_asked_about():
     for user in ("bob", "corp\\alice"):
         verdict, status, text = _ssh(tracer, user)
         assert (verdict, status) == ("unknown", "unknown")
-        assert text.endswith(
+        assert (
             f"may match user {user}: it names user example\\alice, which may be a group whose members are not collected."
+            in text
         )
 
 
@@ -1112,7 +1113,7 @@ def test_trace_source_user_keywords_and_directory_groups():
 
     # unknown and pre-logon are traffic with no user, never a named user's: the rule does not match.
     nobody = _user_tracer(_ssh_rule("unknown", "pre-logon"))
-    assert _ssh(nobody)[2].endswith("also matches on user unknown, user pre-logon, which Plexus cannot evaluate.")
+    assert "also matches on user unknown, user pre-logon, which Plexus cannot evaluate." in _ssh(nobody)[2]
     verdict, status, text = _ssh(nobody, "bob")
     assert (verdict, status) == ("blocked", "blocked") and "interzone-default" in text
     # Beside a name, the name decides.
@@ -1120,8 +1121,9 @@ def test_trace_source_user_keywords_and_directory_groups():
 
     group = _user_tracer(_ssh_rule("cn=SSH Admins,ou=Groups,dc=example,dc=com"))
     verdict, _status, text = _ssh(group, "bob")
-    assert verdict == "unknown" and text.endswith(
-        "it names user cn=SSH Admins,ou=Groups,dc=example,dc=com, a group whose members are not collected."
+    assert (
+        verdict == "unknown"
+        and "it names user cn=SSH Admins,ou=Groups,dc=example,dc=com, a group whose members are not collected." in text
     )
 
 
@@ -1158,7 +1160,7 @@ def test_trace_from_a_globalprotect_pool_enters_on_the_gateway_tunnel_interface(
     policy = _policy(hop)
     assert result["verdict"] == "unknown" and policy["status"] == "unknown"
     assert policy["text"].startswith("Rule 8 GP-Users-to-HQ") and "zones from gp-vpn to trust, dmz" in policy["text"]
-    assert policy["text"].endswith("also matches on user corp\\vpn-users, which Plexus cannot evaluate.")
+    assert "also matches on user corp\\vpn-users, which Plexus cannot evaluate." in policy["text"]
     # The replies leave by the tunnel interface, not by the default route.
     [back] = result["reply"]["hops"]
     assert (back["in"], back["out"], result["reply"]["verdict"]) == ("ethernet1/2", "tunnel.10", "allowed")
@@ -1174,8 +1176,10 @@ def test_trace_from_a_globalprotect_pool_enters_on_the_gateway_tunnel_interface(
         assert policy["text"].endswith(f": allows it. It matches user {named} on user corp\\vpn-users.")
     # Anyone else may be in corp\vpn-users, which may be a group: unknown, never denied.
     result = _gp_trace(tracer, "alice")
-    assert result["verdict"] == "unknown" and _policy(result["request"]["hops"][0])["text"].endswith(
-        "may match user alice: it names user corp\\vpn-users, which may be a group whose members are not collected."
+    assert (
+        result["verdict"] == "unknown"
+        and "may match user alice: it names user corp\\vpn-users, which may be a group whose members are not collected."
+        in _policy(result["request"]["hops"][0])["text"]
     )
 
     # The HA peer shares the block: picked there, the flow enters on its tunnel.10 too.

@@ -8,12 +8,11 @@ import type { TraceUrl } from '@/lib/tracePath';
 import {
   addressPick,
   appPick,
-  findNamedHosts,
+  findByName,
   findSubnets,
   hostAddress,
   isAddress,
-  subnetOptionLabel,
-  subnetPick,
+  ownedSubnetPick,
   type NodeId,
   type PathPick,
   type TrafficFilter,
@@ -22,7 +21,7 @@ import {
 /** What the map knows when a trace is opened from its URL. */
 export interface TraceMap {
   subnets: MerakiSubnet[];
-  /** The map node of each subnet, by `subnetOptionLabel`. */
+  /** The map node of each subnet, by `subnetKey`. */
   owners: ReadonlyMap<string, NodeId>;
   nodes: TopologyNode[];
 }
@@ -44,15 +43,15 @@ type End = { pick: PathPick } | { choices: MerakiSubnet[] };
 
 /**
  * An end by the collected subnet that holds it, else the DNS name of a
- * collected host, else the one map device with that address, else the bare
+ * collected host or a connected user's name, else the one map device with that address, else the bare
  * address; another name is an internet destination (null as a source).
  */
 function findEnd(text: string, map: TraceMap, destination: boolean): End | null {
   const inSubnets = findSubnets(text, map.subnets);
-  const found = inSubnets.length ? inSubnets : findNamedHosts(text, map.subnets);
+  const found = inSubnets.length ? inSubnets : findByName(text, map.subnets);
   if (found.length > 1) return { choices: found };
-  const owner = found.length ? map.owners.get(subnetOptionLabel(found[0])) : undefined;
-  if (owner !== undefined) return { pick: subnetPick(found[0], owner, text) };
+  const pick = found.length ? ownedSubnetPick(found[0], map.owners, text) : null;
+  if (pick) return { pick };
   if (isAddress(text)) {
     const devices = map.nodes.filter((n) => n.ip === text);
     return { pick: addressPick(text, devices.length === 1 ? devices[0] : undefined) };

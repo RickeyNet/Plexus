@@ -45,6 +45,7 @@ __all__ = [
     "get_vrf",
     "get_vrf_detail",
     "list_binding_hosts",
+    "list_interface_networks",
     "list_vlan_ports",
     "list_vlans",
     "list_vrfs",
@@ -873,6 +874,16 @@ async def get_interface_addresses_for_hosts(host_ids: Iterable[int]) -> dict[int
                 }
             )
     return found
+
+
+async def list_interface_networks() -> list[dict]:
+    """Every device's interface addresses with their network, and the
+    device's name and site (``site_id``; ``None``: no site)."""
+    return await _select(
+        """SELECT a.host_id, h.hostname, h.site_id, a.interface, a.address, a.network, a.vrf_name, a.role
+           FROM interface_addresses a JOIN hosts h ON h.id = a.host_id
+           WHERE a.network <> ''"""
+    )
 
 
 async def get_host_vlans_for_hosts(host_ids: Iterable[int]) -> dict[int, list[dict]]:

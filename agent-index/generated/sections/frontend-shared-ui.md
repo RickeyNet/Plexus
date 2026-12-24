@@ -4,7 +4,7 @@
 
 Each heading with its first line, its length in lines (subsections included) and its size. Read one section with offset (the line) and limit (the lines).
 
-- Shared UI building blocks: line 1, 172 lines, 19.3 KB
+- Shared UI building blocks: line 1, 172 lines, 19.4 KB
 - Components (`components/`): line 8, 100 lines, 10.9 KB
   - Layout and page chrome: line 10, 14 lines, 1.6 KB
   - Data display and tables: line 24, 27 lines, 3.3 KB
@@ -13,5 +13,5 @@ Each heading with its first line, its length in lines (subsections included) and
   - Forms and inputs: line 80, 19 lines, 2.2 KB
   - Charts (`lib/echart.tsx`): line 99, 9 lines, 0.8 KB
 - Hooks (`lib/`): line 108, 22 lines, 2.3 KB
-- Utilities (`lib/`): line 130, 37 lines, 5.2 KB
+- Utilities (`lib/`): line 130, 37 lines, 5.3 KB
 - Before you write something new: line 167, 6 lines, 0.5 KB

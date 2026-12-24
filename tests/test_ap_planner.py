@@ -954,17 +954,24 @@ def _sample_org(api) -> int:
     return int(resp.json()["org_ref"])
 
 
-def _import(api, org_ref: int, **body) -> dict:
-    resp = api.post("/api/geo/meraki/import", json={"org_ref": org_ref, "network_id": "N_1000", **body})
-    assert resp.status_code == 202, resp.text
-    job_id = resp.json()["job_id"]
-    job: dict = {}
-    for _ in range(400):
-        got = api.get(f"/api/geo/meraki/import/{job_id}")
+def _wait_for_import(client, job_id: str, timeout_s: float = 60.0) -> dict:
+    """The import job once it ended. Limited by time, not by a number of
+    reads: on a busy CI runner many quick reads pass before the job does."""
+    deadline = time.monotonic() + timeout_s
+    while True:
+        got = client.get(f"/api/geo/meraki/import/{job_id}")
         assert got.status_code == 200, got.text
         job = got.json()
         if job["status"] != "running":
-            break
+            return job
+        assert time.monotonic() < deadline, job
+        time.sleep(0.02)
+
+
+def _import(api, org_ref: int, **body) -> dict:
+    resp = api.post("/api/geo/meraki/import", json={"org_ref": org_ref, "network_id": "N_1000", **body})
+    assert resp.status_code == 202, resp.text
+    job = _wait_for_import(api, resp.json()["job_id"])
     assert job["status"] in ("completed", "partial"), job
     return job
 
@@ -1519,12 +1526,7 @@ def test_meraki_import_failure_is_generic(api, monkeypatch):
 
     monkeypatch.setattr(sample, "build_sample_floor_plan_raw", boom)
     resp = api.post("/api/geo/meraki/import", json={"org_ref": org_ref, "network_id": "N_1000"})
-    job_id = resp.json()["job_id"]
-    job: dict = {}
-    for _ in range(400):
-        job = api.get(f"/api/geo/meraki/import/{job_id}").json()
-        if job["status"] != "running":
-            break
+    job = _wait_for_import(api, resp.json()["job_id"])
     assert job["status"] == "failed"
     assert "secret detail" not in job["error"] and "203.0.113.9" not in job["error"]
     # The lock is released.
@@ -1748,10 +1750,9 @@ def test_feature_gating(api):
     assert any(o["org_ref"] == org_ref for o in planner.get("/api/geo/meraki/networks").json())
     resp = planner.post("/api/geo/meraki/import", json={"org_ref": org_ref, "network_id": "N_1000"})
     assert resp.status_code == 202
-    job_id = resp.json()["job_id"]
-    for _ in range(400):
-        if planner.get(f"/api/geo/meraki/import/{job_id}").json()["status"] != "running":
-            break
+    # Allowed to start and read it. The job itself does not run: this second
+    # client's event loop ends with each request.
+    assert planner.get(f"/api/geo/meraki/import/{resp.json()['job_id']}").status_code == 200
 
 
 def test_floor_object_scope(api):
@@ -2288,11 +2289,7 @@ def test_ap_source_routes_and_gates(api):
     # A Sync with the link's settings.
     sync = api.post(f"{url}/sync")
     assert sync.status_code == 202, sync.text
-    job: dict = {}
-    for _ in range(400):
-        job = api.get(f"/api/geo/meraki/import/{sync.json()['job_id']}").json()
-        if job["status"] != "running":
-            break
+    job = _wait_for_import(api, sync.json()["job_id"])
     assert job["status"] == "completed" and job["result"]["source_id"] == source
     assert job["result"]["radios_read"] == 0  # the link reads no radios now
     assert _site_of(api, result["site_id"])["ap_sources"][0]["auto_sync"] is False

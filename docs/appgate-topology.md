@@ -147,10 +147,10 @@ device, tunnel address or public address, and every user in **All users**,
 connected or not.
 
 In **Path Mode** a site's network ranges can be picked like any subnet. A
-connected user's tunnel address is in the subnet list as a network of its
-own (`10.253.0.11/32 - Appgate clients - Appgate Client dana.reyes`), so
-typing it, picking the entry, or clicking the user on the map starts the
-trace at that user. A trace from a user runs **user → Gateway**: the
+connected user is in the subnet list by name, with the tunnel address
+(`dana.reyes (10.253.0.11) - Appgate clients`). Typing the user's name, device
+name or address, picking the entry, or clicking the user on the map starts
+the trace at that user. A trace from a user runs **user → Gateway**: the
 user routes what its entitlements cover (the subnets of its Appgate firewall
 rules) to the Gateway that grants them, and the Gateway applies the
 **Entitlements** rule set of its site, first match wins:
@@ -161,7 +161,8 @@ rules) to the Gateway that grants them, and the Gateway applies the
   action is the same rule from the resource to the users
 - what no entitlement allows is blocked (**the default action denies it**)
 - a host that is a name (`intranet.acme.example`, `dns://...`, `aws://...`)
-  cannot be matched on addresses: a flow it may cover is *unknown*
+  cannot be matched on addresses: a flow it may cover is *unknown* unless
+  another entitlement allows it
 - an entitlement no connected user holds has no rule; the Gateway lists it
   as a note
 - without the per-user access details any user may hold an entitlement: the

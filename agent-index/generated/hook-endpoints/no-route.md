@@ -10,11 +10,9 @@ Requests no registered route serves, and totals. Each exported `src/api/` functi
 - `api/monitoring.ts` `useResolveAlert`: `GET /api/monitoring/alerts/{alertId}/resolve`
 - `api/plugins.ts` `usePluginTable`: `GET /api/plugins/{plugin}/{source}`
 - `api/plugins.ts` `submitPluginForm`: `? /api/plugins/{plugin}/{submit}`
-- `api/upgrades.ts` `useReadUpgradeInstallState`: `POST /api/upgrades/campaigns/{campaignId}/devices/{deviceId}/install-state`
-- `api/upgrades.ts` `useUpgradeDeviceState`: `GET /api/upgrades/campaigns/{campaignId}/devices/{deviceId}/state`
 - `pages/Settings/NotificationsTab.tsx` `INBOUND_PATH`: `link /api/notifications/inbound`
 
 ## Totals
 
-- 1118 hooks and functions send 1353 requests: 1347 matched, 6 with no registered route, 0 unresolved
+- 1138 hooks and functions send 1373 requests: 1365 matched, 4 with no registered route, 4 unresolved
 - 25 functions build `/api/` links; 13 requests and literals outside `src/api/`

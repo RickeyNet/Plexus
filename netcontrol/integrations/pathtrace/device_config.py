@@ -19,8 +19,8 @@ capture does not give, and returns it as a ``RunningConfig``:
   ``1024-65535``. What cannot be turned into those (an object the
   configuration does not define, a wildcard mask that is not a prefix, a
   time range, DSCP or TCP flag match, an application the platform
-  identifies by inspection) is kept in the entry's ``unresolved`` list, so a
-  flow it matches is unknown rather than decided;
+  identifies by inspection) is kept in the entry's ``unresolved`` list, so
+  whether the entry applies to a flow stays open;
 - the rule sets that are not bound to one interface (``policies``): a
   firewall's zone-pair policies, a global access list, the implicit rules of
   a security model. Their entries match by zone (``src_zones`` /
@@ -123,6 +123,11 @@ class AclEntry:
     # Junos policy's source identities. Each is also unresolved, so they
     # are decided only for a trace from a user.
     src_users: list[dict] = field(default_factory=list)
+    # What it does with the traffic it decides is not known, whatever
+    # ``action`` says (a rule's ``opaque``): it hands it to an access list
+    # that is not in the configuration, to a next hop or routing instance of
+    # its own or to an inspection. ``unresolved`` then says to what.
+    opaque: bool = False
 
 
 @dataclass

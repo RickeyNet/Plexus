@@ -9,21 +9,27 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import json
 from collections.abc import Iterable
 from datetime import UTC, datetime
+from typing import Any
 
 import routes.database as db
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 import netcontrol.routes.state as state
 from netcontrol import xlsx
+from netcontrol.bulk_import import DNS_NAME_MAX
 from netcontrol.data_validation import enforce as enforce_validation_rules
+from netcontrol.endpoint_watch import fresh_for
+from netcontrol.ipam_conflict_alerts import clear_conflict_alerts, read_live_conflicts
 from netcontrol.ipam_export import subnets_workbook
 from netcontrol.ipam_scope import parse_sync_scope
 from netcontrol.ipam_snapshots import clear_fill_alerts, subnet_forecast, wake_ipam_snapshots
 from netcontrol.object_scope import (
+    ObjectScope,
     filter_rows,
     readable_host_ids,
     request_scope,
@@ -45,6 +51,8 @@ from netcontrol.routes.ipam_adapters import (
 from netcontrol.routes.ipam_model import resolve_prefix_namespace
 from netcontrol.routes.ipam_push import push_inventory_host_allocation
 from netcontrol.routes.ipam_reconciliation import (
+    BULK_RESOLUTIONS,
+    BULK_RESOLVE_MAX,
     VALID_RESOLUTIONS,
     resolve_diff as reconcile_resolve_diff,
     run_reconciliation,
@@ -54,8 +62,10 @@ from netcontrol.routes.shared import _audit, _corr_id, _get_session, admin_sessi
 from netcontrol.routes.topology_availability import PROVIDER_LABELS
 from netcontrol.schedule_wake import ScheduleWake
 from netcontrol.secret_fields import refuse_endpoint_secret_reuse
+from netcontrol.telemetry import configure_logging
 
 router = APIRouter()
+LOGGER = configure_logging("plexus.ipam")
 
 # Most device interface addresses a subnet drill-down lists.
 SUBNET_INTERFACES_LIMIT = 1024
@@ -130,6 +140,7 @@ class IpamSourceCreate(BaseModel):
     enabled: bool = True
     push_enabled: bool = False
     verify_tls: bool = True
+    auto_reconcile: bool = False
 
 
 class IpamSourceUpdate(BaseModel):
@@ -143,6 +154,7 @@ class IpamSourceUpdate(BaseModel):
     enabled: bool | None = None
     push_enabled: bool | None = None
     verify_tls: bool | None = None
+    auto_reconcile: bool | None = None
 
 
 class IpamReservationCreate(BaseModel):
@@ -163,7 +175,8 @@ class IpamPrefixCreate(BaseModel):
 
 class IpamAllocationCreate(BaseModel):
     address: str
-    hostname: str = ""
+    # As long as the CSV import's ``dns_name`` may be.
+    hostname: str = Field(default="", max_length=DNS_NAME_MAX)
     description: str = ""
     tenant_id: int | None = None
     # The VRF the address is allocated in ("" the global table), as long as
@@ -171,12 +184,41 @@ class IpamAllocationCreate(BaseModel):
     vrf_name: str = Field(default="", max_length=VRF_QUERY_MAX)
 
 
-class IpamTenantSet(BaseModel):
-    """The tenant of a prefix or allocation; ``null`` clears it."""
+class IpamPrefixUpdate(BaseModel):
+    """What to change on a prefix; a field left out stays as it is.
+    ``tenant_id`` ``null`` clears the tenant, ``""`` clears a description,
+    site or VLAN. The CIDR and VRF are the prefix's key and never change."""
 
     model_config = ConfigDict(extra="forbid")
 
-    tenant_id: int | None
+    tenant_id: int | None = None
+    description: str = ""
+    site: str = ""
+    vlan: str = ""
+
+    @model_validator(mode="after")
+    def _names_a_field(self) -> IpamPrefixUpdate:
+        if not self.model_fields_set:
+            raise ValueError("Give tenant_id, description, site or vlan")
+        return self
+
+
+class IpamAllocationUpdate(BaseModel):
+    """What to change on an IP allocation; a field left out stays as it is.
+    ``tenant_id`` ``null`` clears the tenant, ``""`` clears a host name or
+    description."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tenant_id: int | None = None
+    hostname: str = Field(default="", max_length=DNS_NAME_MAX)
+    description: str = ""
+
+    @model_validator(mode="after")
+    def _names_a_field(self) -> IpamAllocationUpdate:
+        if not self.model_fields_set:
+            raise ValueError("Give tenant_id, hostname or description")
+        return self
 
 
 class IpamReconciliationResolve(BaseModel):
@@ -184,10 +226,15 @@ class IpamReconciliationResolve(BaseModel):
     note: str = ""
 
 
+class IpamReconciliationBulkResolve(BaseModel):
+    diff_ids: list[int] = Field(min_length=1, max_length=BULK_RESOLVE_MAX)
+    resolution: str
+
+
 class IpamAllocateRequest(BaseModel):
     subnet: str
     vrf_name: str = ""
-    hostname: str = ""
+    hostname: str = Field(default="", max_length=DNS_NAME_MAX)
     description: str = ""
     source_id: int | None = None
     push: bool = False
@@ -206,6 +253,7 @@ def _serialize_source(row: dict) -> dict:
         "enabled": bool(row.get("enabled")),
         "push_enabled": bool(row.get("push_enabled", 0)),
         "verify_tls": bool(row.get("verify_tls", 1)),
+        "auto_reconcile": bool(row.get("auto_reconcile", 0)),
         "last_sync_at": row.get("last_sync_at"),
         "last_sync_status": row.get("last_sync_status") or "never",
         "last_sync_message": row.get("last_sync_message") or "",
@@ -221,19 +269,20 @@ def _serialize_source(row: dict) -> dict:
 # ── Object scope ─────────────────────────────────────────────────────────────
 
 
-async def overview_filters(request: Request) -> dict:
+async def overview_filters(caller: ObjectScope | Request | None) -> dict:
     """Keyword arguments of ``db.get_ipam_overview`` (and, without
     ``prefix_scope``, of ``db.get_ipam_subnet_detail``) for the caller's
     object scope: ``{}`` for an unrestricted caller, else the hosts of the
     readable inventory groups and the prefixes and IP addresses of the
-    readable tenants."""
-    scope = await request_scope(request)
+    readable tenants. ``caller``: the request, or the ``ObjectScope`` of a
+    caller without one."""
+    scope = caller if isinstance(caller, ObjectScope) else await request_scope(caller)
     if scope.unrestricted:
         return {}
     return {
         "group_ids": scope.read_groups,
-        "prefix_scope": await sql_condition("ipam_prefix", request, alias="p"),
-        "allocation_scope": await sql_condition("ipam_allocation", request, alias="a"),
+        "prefix_scope": await sql_condition("ipam_prefix", scope, alias="p"),
+        "allocation_scope": await sql_condition("ipam_allocation", scope, alias="a"),
     }
 
 
@@ -364,14 +413,14 @@ async def ipam_overview_api(
     Each subnet carries its ``tags`` and ``custom_fields``; ``tag=`` and
     ``cf.<key>=`` keep only the matching subnets. The summary counts are
     those of the whole address space, whatever narrows the list."""
-    overview, _cloud, _topology = await _read_overview(
+    overview, _cloud, _topology = await read_overview(
         request, group_id, include_cloud, include_external, include_topology, include_inferred
     )
     return overview
 
 
-async def _read_overview(
-    request: Request,
+async def read_overview(
+    caller: ObjectScope | Request,
     group_id: int | None,
     include_cloud: bool,
     include_external: bool,
@@ -382,7 +431,9 @@ async def _read_overview(
     holder: str = "",
     holder_only: bool = False,
 ) -> tuple[dict, bool, bool]:
-    """The IPAM overview the caller may read, its subnets narrowed to
+    """The IPAM overview ``caller`` may read (the request, or the
+    ``ObjectScope`` of a caller without one: the MCP tool ``ipam_subnets``,
+    which has no ``tag=`` / ``cf.<key>=`` filters), its subnets narrowed to
     those with hosts or device interfaces of ``group_id`` and by the request's ``tag=`` /
     ``cf.<key>=`` filters, each with who holds it (``used_by``), its tags
     and custom fields; and whether cloud and topology subnets are in it
@@ -392,8 +443,8 @@ async def _read_overview(
     with ``holder_only``, those no other holder holds."""
     if group_id is not None and group_id <= 0:
         raise HTTPException(status_code=400, detail="Invalid inventory group id")
-    keys = await matching_keys("prefix", request.query_params)
-    filters = await overview_filters(request)
+    keys = None if isinstance(caller, ObjectScope) else await matching_keys("prefix", caller.query_params)
+    filters = await overview_filters(caller)
     if filters:
         # Cloud and topology subnets belong to no inventory group or tenant.
         include_cloud = include_topology = False
@@ -441,14 +492,16 @@ async def export_ipam_subnets_api(
     """Every subnet of the overview as a workbook: **Subnets** (one row per
     subnet and VRF with its capacity, sources, every gateway, cloud resource and
     topology site, the description, source, status and site of its IPAM
-    prefixes, its tags and a column per custom field), then **Summary**.
+    prefixes, its tags and a column per custom field), then **Summary**,
+    then one sheet per holder of at least one of those subnets, with the
+    rows of the subnets it holds.
     The parameters are those of ``/api/ipam/overview``, the ``tag=`` and
     ``cf.<key>=`` filters included. ``used_by`` keeps the subnets one
     holder holds ("On-prem", "Meraki", "AWS", "NetBox"...), as the Source
     picker of the IPAM page does; with ``used_by_only``, those no other
     holder holds. A scoped caller gets the subnets of their scope."""
     holder = used_by_name.strip()
-    overview, include_cloud, include_topology = await _read_overview(
+    overview, include_cloud, include_topology = await read_overview(
         request,
         group_id,
         include_cloud,
@@ -506,6 +559,18 @@ async def ipam_address_context_api(
     ``cloud``) and, for a caller who has MAC Tracking, its MAC address and
     switch port.
     """
+    return await find_address_context(request, ip, vrf, mac_details=await sees_mac_tracking(request))
+
+
+async def find_address_context(
+    caller: ObjectScope | Request | None, ip: str, vrf: str | None = None, *, mac_details: bool = False
+) -> dict:
+    """The answer of ``GET /api/ipam/address/{ip}``
+    (``ipam_address_context_api``) for ``caller``: the request, or the
+    ``ObjectScope`` of a caller without one (the MCP tool
+    ``ipam_address_lookup``). ``mac_details``: whether the caller may see
+    the MAC address and switch port of a seen address. Raises the route's
+    ``HTTPException`` for an invalid address."""
     try:
         addr = ipaddress.ip_address(ip)
     except ValueError:
@@ -513,7 +578,7 @@ async def ipam_address_context_api(
 
     target_vrf = (vrf or "").strip()
 
-    filters = await overview_filters(request)
+    filters = await overview_filters(caller)
     overview = await db.get_ipam_overview(include_cloud=False, include_external=True, **filters)
     subnets = overview.get("subnets", [])
 
@@ -546,7 +611,7 @@ async def ipam_address_context_api(
         str(addr),
         group_ids=filters.get("group_ids"),
         vrf=target_vrf if vrf is not None else None,
-        mac_details=await sees_mac_tracking(request),
+        mac_details=mac_details,
     )
 
     return {
@@ -557,11 +622,73 @@ async def ipam_address_context_api(
         "conflict_groups": conflict_entry.get("groups", []) if conflict_entry else [],
         "conflict_vrf": (conflict_entry.get("vrf_name") if conflict_entry else None),
         "interfaces": await db.find_interface_addresses(
-            ip, target_vrf or None, host_ids=await readable_host_ids(request)
+            ip, target_vrf or None, host_ids=await readable_host_ids(caller)
         ),
         "seen": sightings[0] if sightings else None,
         "seen_window_days": overview.get("summary", {}).get("seen_window_days"),
     }
+
+
+@router.get("/api/ipam/live-conflicts")
+@scoped("list")
+async def ipam_live_conflicts_api(request: Request) -> dict:
+    """The addresses two devices answer on now, by VRF and address: those the
+    ARP tables of inventory devices hold with different MAC addresses.
+
+    ``netcontrol/ipam_live_conflicts.py`` has the rules that keep out
+    virtual router MACs, proxy ARP, replaced network cards and ranges reused
+    at separate sites. Each conflict has its ``address``, ``vrf_name``,
+    ``subnet`` and ``holders``, one per MAC: the ``mac_address`` ("" without
+    MAC Tracking, ``mac_visible``) and ``seen_by``, the devices that hold it
+    with the ``interface`` and ``last_seen`` time. ``window_minutes``: how
+    old an entry may be. A scoped caller gets what their devices saw.
+    """
+    window = fresh_for()
+    conflicts = await read_live_conflicts(await readable_host_ids(request))
+    mac_visible = await sees_mac_tracking(request)
+    if not mac_visible:
+        for conflict in conflicts:
+            for holder in conflict["holders"]:
+                holder["mac_address"] = ""
+    return {
+        "conflicts": conflicts,
+        "total": len(conflicts),
+        "mac_visible": mac_visible,
+        "window_minutes": int(window.total_seconds() // 60),
+    }
+
+
+@router.get("/api/ipam/reclaimable")
+@scoped("list")
+async def ipam_reclaimable_api(request: Request, days: int | None = Query(default=None, ge=1)) -> dict:
+    """Local allocations that may be free to reclaim: a hint, not proof.
+
+    Recorded more than ``days`` days ago, their address not seen on the
+    network in that time and on no inventory host or device interface.
+    ``silent_subnets``: how many subnets with such allocations were left out
+    because nothing at all was seen in them. A ``days`` beyond ``max_days``,
+    how far back sightings are kept, is a 400. ``current_only``: the sources
+    that keep only their last sync, so an address one of them held before
+    that is not known. A scoped caller gets the allocations of their
+    tenants, judged by every device. ``last_seen`` is the newest older
+    sighting the caller may see, null when there is none. ``days`` left out:
+    30, or ``max_days`` when that is less.
+    """
+    max_days = await db.seen_days_kept()
+    if days is None:
+        days = max_days
+    elif days > max_days:
+        kept = f"{max_days} day{'' if max_days == 1 else 's'}"
+        raise HTTPException(
+            status_code=400,
+            detail=f"Plexus can only tell what was seen in the last {kept}. Use {max_days} or fewer days.",
+        )
+    found = await db.list_reclaimable_allocations(
+        days,
+        scope_condition=await sql_condition("ipam_allocation", request, alias="a"),
+        group_ids=(await overview_filters(request)).get("group_ids"),
+    )
+    return {**found, "total": len(found["allocations"]), "days": days, "max_days": max_days}
 
 
 @router.get("/api/ipam/subnets/{subnet:path}")
@@ -598,7 +725,7 @@ async def ipam_subnet_detail_api(
         filters.update(group_ids=frozenset(), allocation_scope=("1 = 0", ()), reservations=False)
     if view is not None:
         # Cloud subnets belong to no inventory group or tenant: a scoped
-        # caller reads none, as in the overview (``_read_overview``).
+        # caller reads none, as in the overview (``read_overview``).
         include_cloud = False
     mac_visible = await sees_mac_tracking(request)
     try:
@@ -670,6 +797,7 @@ async def create_ipam_source_api(body: IpamSourceCreate, request: Request):
         enabled=body.enabled,
         push_enabled=body.push_enabled,
         verify_tls=body.verify_tls,
+        auto_reconcile=body.auto_reconcile,
         created_by=session.get("user", ""),
     )
     if not source:
@@ -694,11 +822,11 @@ async def update_ipam_source_api(source_id: int, body: IpamSourceUpdate, request
     if is_collection_fed(existing.get("provider")):
         # Its collection finds it by provider and address and fills it: only
         # its name, notes and enabled switch are the administrator's; it is
-        # never pushed to.
+        # never pushed to or reconciled.
         if str(updates.pop("provider", existing.get("provider")) or "").strip().lower() != existing.get("provider"):
             raise HTTPException(status_code=400, detail="Unsupported IPAM provider")
-        fixed = sorted(set(updates) - {"name", "notes", "enabled", "push_enabled"})
-        if fixed or updates.get("push_enabled"):
+        fixed = sorted(set(updates) - {"name", "notes", "enabled", "push_enabled", "auto_reconcile"})
+        if fixed or updates.get("push_enabled") or updates.get("auto_reconcile"):
             raise HTTPException(
                 status_code=400, detail=f"{COLLECTION_FED_MESSAGE}; only name, notes and enabled change"
             )
@@ -926,6 +1054,8 @@ async def update_ipam_snapshot_config_api(body: IpamSnapshotConfigUpdate, reques
     if not (cfg["enabled"] and cfg["alerts_enabled"]):
         # No pass judges the subnets any more: their open alerts resolve.
         await clear_fill_alerts()
+    if not cfg["enabled"]:
+        await clear_conflict_alerts()
     session = _get_session(request) or {}
     await _audit(
         "ipam",
@@ -1071,17 +1201,52 @@ async def create_ipam_allocation_api(subnet: str, body: IpamAllocationCreate, re
 
 @router.patch("/api/ipam/prefixes/{prefix_id}", dependencies=[Depends(admin_session)])
 @scoped("admin")
-async def set_ipam_prefix_tenant_api(prefix_id: int, body: IpamTenantSet, request: Request):
-    """Set or clear the tenant of a prefix (of any source)."""
-    await check_device_values({"tenant_id": body.tenant_id})
-    if not await db.set_prefix_tenant(prefix_id, body.tenant_id):
+async def update_ipam_prefix_api(prefix_id: int, body: IpamPrefixUpdate, request: Request):
+    """Set or clear the tenant of a prefix (of any source), and change the
+    description, site and VLAN of a Plexus one. An external source's next
+    sync would undo those three, so they are refused and nothing is saved."""
+    sent = body.model_fields_set
+    text: dict[str, str] = {key: getattr(body, key) for key in ("description", "site", "vlan") if key in sent}
+    if "tenant_id" in sent:
+        await check_device_values({"tenant_id": body.tenant_id})
+    if text:
+        current = await db.get_ipam_prefix(prefix_id)
+        if current is None:
+            raise HTTPException(status_code=404, detail="IPAM prefix not found")
+        source = await db.get_ipam_source(current["source_id"])
+        if source is None or source["provider"] != "plexus":
+            name = source["name"] if source else "an external source"
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"This subnet comes from {name}, whose next sync would undo the change. "
+                    "Change its description, site and VLAN there."
+                ),
+            )
+        if "description" in text:
+            await enforce_validation_rules(
+                "prefix",
+                {"description": text["description"]},
+                existing={
+                    "subnet": current["subnet"],
+                    "vrf": current["vrf"],
+                    "description": current["description"] or "",
+                    "notes": json.loads(current["metadata_json"] or "{}").get("notes", ""),
+                },
+            )
+    if "tenant_id" in sent and not await db.set_prefix_tenant(prefix_id, body.tenant_id):
         raise HTTPException(status_code=404, detail="IPAM prefix not found")
+    if text and await db.update_ipam_prefix(prefix_id, **text) is None:
+        raise HTTPException(status_code=404, detail="IPAM prefix not found")
+    changed = [f"{key}={value}" for key, value in text.items()]
+    if "tenant_id" in sent:
+        changed.append(f"tenant_id={body.tenant_id or '-'}")
     session = _get_session(request) or {}
     await _audit(
         "ipam",
-        "set_prefix_tenant",
+        "update_prefix" if text else "set_prefix_tenant",
         user=session.get("user", ""),
-        detail=f"prefix_id={prefix_id},tenant_id={body.tenant_id or '-'}",
+        detail=",".join([f"prefix_id={prefix_id}", *changed]),
         correlation_id=_corr_id(request),
     )
     return {"ok": True, "prefix": await db.get_ipam_prefix(prefix_id)}
@@ -1089,17 +1254,53 @@ async def set_ipam_prefix_tenant_api(prefix_id: int, body: IpamTenantSet, reques
 
 @router.patch("/api/ipam/allocations/{allocation_id}", dependencies=[Depends(admin_session)])
 @scoped("admin")
-async def set_ipam_allocation_tenant_api(allocation_id: int, body: IpamTenantSet, request: Request):
-    """Set or clear the tenant of an IP allocation (of any source)."""
-    await check_device_values({"tenant_id": body.tenant_id})
-    if not await db.set_allocation_tenant(allocation_id, body.tenant_id):
-        raise HTTPException(status_code=404, detail="IPAM allocation not found")
+async def update_ipam_allocation_api(allocation_id: int, body: IpamAllocationUpdate, request: Request):
+    """Set or clear the tenant of an IP allocation (of any source), and change
+    the host name and description of a local one. An external source's next
+    sync would undo those two, so they are refused and nothing is saved."""
+    sent = body.model_fields_set
+    text: dict[str, Any] = {key: getattr(body, key) for key in ("hostname", "description") if key in sent}
+    if "tenant_id" in sent:
+        await check_device_values({"tenant_id": body.tenant_id})
+    if text:
+        current = await db.get_ipam_allocation(allocation_id)
+        if current is None:
+            raise HTTPException(status_code=404, detail="IPAM allocation not found")
+        if current["provider"] != "plexus":
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"This allocation comes from {current['source_name']}, whose next sync would undo the change. "
+                    "Change its host name and description there."
+                ),
+            )
+        await enforce_validation_rules(
+            "ip_address",
+            text,
+            existing={
+                "address": current["address"],
+                "hostname": current["dns_name"] or "",
+                "description": current["description"] or "",
+            },
+        )
     session = _get_session(request) or {}
+    if "tenant_id" in sent and not await db.set_allocation_tenant(allocation_id, body.tenant_id):
+        raise HTTPException(status_code=404, detail="IPAM allocation not found")
+    if text and not await db.update_ipam_allocation(
+        allocation_id,
+        dns_name=text.get("hostname"),
+        description=text.get("description"),
+        updated_by=session.get("user", ""),
+    ):
+        raise HTTPException(status_code=404, detail="IPAM allocation not found")
+    changed = [f"{key}={value}" for key, value in text.items()]
+    if "tenant_id" in sent:
+        changed.append(f"tenant_id={body.tenant_id or '-'}")
     await _audit(
         "ipam",
-        "set_allocation_tenant",
+        "update_allocation" if text else "set_allocation_tenant",
         user=session.get("user", ""),
-        detail=f"allocation_id={allocation_id},tenant_id={body.tenant_id or '-'}",
+        detail=",".join([f"allocation_id={allocation_id}", *changed]),
         correlation_id=_corr_id(request),
     )
     return {"ok": True}
@@ -1185,6 +1386,52 @@ async def list_reconciliation_diffs_api(
 
 
 @router.post(
+    "/api/ipam/reconciliation/diffs/resolve",
+    dependencies=[Depends(admin_session)],
+)
+@scoped("admin")
+async def resolve_reconciliation_diffs_api(body: IpamReconciliationBulkResolve, request: Request):
+    """Close many drifts at once, without pushing to the external source.
+
+    Each id is resolved on its own and gets its own result, so one that fails
+    leaves the others closed.
+    """
+    if body.resolution not in BULK_RESOLUTIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported resolution; expected one of {sorted(BULK_RESOLUTIONS)}",
+        )
+    session = _get_session(request) or {}
+    user = session.get("user", "")
+    results: list[dict] = []
+    try:
+        for diff_id in dict.fromkeys(body.diff_ids):
+            try:
+                await reconcile_resolve_diff(diff_id, resolution=body.resolution, resolved_by=user)
+            except ValueError as exc:
+                results.append({"diff_id": diff_id, "ok": False, "error": str(exc)})
+            except Exception:
+                LOGGER.exception("IPAM bulk resolve failed for diff_id=%s", diff_id)
+                results.append({"diff_id": diff_id, "ok": False, "error": "Could not resolve this drift"})
+            else:
+                results.append({"diff_id": diff_id, "ok": True})
+    finally:
+        # Also when the request is cut short: what was closed is on record.
+        done = [r["diff_id"] for r in results if r["ok"]]
+        await _audit(
+            "ipam",
+            "reconcile_resolve_bulk",
+            user=user,
+            detail=(
+                f"resolution={body.resolution},resolved={len(done)},failed={len(results) - len(done)},"
+                f"diff_ids={' '.join(map(str, done))}"
+            ),
+            correlation_id=_corr_id(request),
+        )
+    return {"ok": True, "resolved": len(done), "failed": len(results) - len(done), "results": results}
+
+
+@router.post(
     "/api/ipam/reconciliation/diffs/{diff_id}/resolve",
     dependencies=[Depends(admin_session)],
 )
@@ -1209,13 +1456,23 @@ async def resolve_reconciliation_diff_api(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
+    # The drift was closed by someone else during the push: the external
+    # source is changed all the same, so the push is audited and reported.
+    late = bool(resolved.pop("pushed_after_close", False))
+    push_message = resolved.pop("push_message", "")
+    detail = f"diff_id={diff_id},resolution={body.resolution},address={resolved.get('address')}"
+    if late:
+        detail += f",pushed=1,already_closed_as={resolved.get('resolution') or 'removed'}"
     await _audit(
         "ipam",
         "reconcile_resolve",
         user=user,
-        detail=(f"diff_id={diff_id},resolution={body.resolution},address={resolved.get('address')}"),
+        detail=detail,
         correlation_id=_corr_id(request),
     )
+    if late:
+        notice = f"{push_message}. The drift was closed by someone else while the push was under way."
+        return {"ok": True, "diff": resolved, "notice": notice}
     return {"ok": True, "diff": resolved}
 
 
@@ -1292,6 +1549,16 @@ async def commit_allocation_api(allocation_id: int, request: Request):
     pending = await db.get_pending_allocation(allocation_id)
     if not pending:
         raise HTTPException(status_code=404, detail="Pending allocation not found")
+    # Checked before the state: the retention pass releases an expired hold,
+    # and the answer is the same whether it has run yet or not.
+    if db.pending_allocation_expired(pending):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"The hold on {pending['address']} ran out, so the address may be in use by someone else. "
+                "Request a new one."
+            ),
+        )
     if pending["state"] != "pending":
         raise HTTPException(
             status_code=409,
@@ -1369,12 +1636,23 @@ async def list_pending_allocations_api(
     state: str | None = Query(default=None),
     include_expired: bool = Query(default=False),
     limit: int = Query(default=200, ge=1, le=1000),
+    subnet: str | None = Query(default=None),
+    vrf: str | None = Query(default=None),
 ):
+    """``subnet`` and ``vrf`` (empty: the global table) keep one subnet's
+    or VRF's allocations."""
+    if subnet is not None:
+        try:
+            subnet = str(ipaddress.ip_network(subnet.strip(), strict=False))
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid subnet CIDR") from None
     view = await subnet_scope(request)
     rows = await db.list_pending_allocations(
         state=state,
         include_expired=include_expired,
         limit=limit,
+        subnet=subnet,
+        vrf=vrf,
         **({} if view is None else {"subnets": view.subnets}),
     )
     if view is not None:

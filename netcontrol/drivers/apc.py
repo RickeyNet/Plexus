@@ -12,15 +12,23 @@ it. What the poll reads from the card is in
 
 from __future__ import annotations
 
-from netcontrol.drivers.base import Driver, register_driver
+from netcontrol.drivers.base import Driver, DriverCapabilityError, register_driver
 
 
 @register_driver
 class ApcUpsDriver(Driver):
     """An APC Smart-UPS through its Network Management Card: SNMP and ICMP
-    only. Every command capability keeps the raising default."""
+    only. Every SSH command capability keeps the raising default except the
+    firmware install, which the upgrade tool runs through the NMC
+    (``netcontrol/integrations/apc/upgrade.py``)."""
 
     device_types = ("apc_ups",)
     vendor = "apc"
     display_name = "APC Smart-UPS (NMC)"
     cli = False
+    image_platform = "apc_ups"
+
+    def upgrade_activate_commands(self, image_path: str, *, issu: bool = False) -> list[str]:
+        if issu:
+            raise DriverCapabilityError("A UPS has no in-service (ISSU) activate")
+        return [f'upsfwupdate -install -file "{image_path}"']
