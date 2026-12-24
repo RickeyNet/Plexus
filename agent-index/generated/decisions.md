@@ -82,6 +82,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `(module)`: Sub-types not mapped, on purpose: `Passive Connected` / `Passive Disconnected` and `BGP Session` (their meaning and direction are not documented), every other Security sub-type (firewall, anti-malware and DNS events are traffic logs, not alerts), System, Routing, Sockets Management, Detection and...
 
+## netcontrol/integrations/cato/normalize.py
+
+- `_said_of`: `unresolved` with each object another part of the rule can name too said of `part` (`destination host printer`). A trace that decides a criterion takes the entry with its text out of the rule's `unresolved`, which must not be the entry of another part.
+
 ## netcontrol/integrations/cato/sample.py
 
 - `build_sample_raw`: Already listed as a range: must not be counted twice.
@@ -558,7 +562,7 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 ## netcontrol/static/frontend/src/pages/Topology/HostSuggestions.tsx
 
-- `HostSuggestions`: mousedown, not click: the input must not lose focus (and the list close) first.
+- `HostSuggestions`: The input must not lose the focus, and the list close, before a row is picked or while it is scrolled.
 
 ## netcontrol/static/frontend/src/pages/Topology/Topology.tsx
 

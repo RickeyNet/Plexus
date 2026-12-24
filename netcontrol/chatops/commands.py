@@ -524,7 +524,7 @@ async def _trace(inv: Invocation, args: list[str]) -> Reply:
             ]
         ),
         items=[_hop_line(h) for h in request.get("hops") or [] if isinstance(h, dict)],
-        note="From stored data; nothing was sent on the network.",
+        note=" ".join([*(result.get("notes") or []), "From stored data; nothing was sent on the network."]),
     )
 
 

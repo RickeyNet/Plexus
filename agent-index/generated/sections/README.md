@@ -13,7 +13,7 @@ One map per hand-written guide: every heading with its first line, length and si
 | `agent-index/backend/integrations.md` | 13.2 | [backend-integrations](backend-integrations.md) |
 | `agent-index/backend/jobs-and-playbooks.md` | 19.7 | [backend-jobs-and-playbooks](backend-jobs-and-playbooks.md) |
 | `agent-index/backend/monitoring.md` | 20.0 | [backend-monitoring](backend-monitoring.md) |
-| `agent-index/backend/other-subsystems.md` | 18.8 | [backend-other-subsystems](backend-other-subsystems.md) |
+| `agent-index/backend/other-subsystems.md` | 19.3 | [backend-other-subsystems](backend-other-subsystems.md) |
 | `agent-index/conventions.md` | 11.2 | [conventions](conventions.md) |
 | `agent-index/frontend/monitoring-ux.md` | 19.9 | [frontend-monitoring-ux](frontend-monitoring-ux.md) |
 | `agent-index/frontend/new-ui-checklist-assets.md` | 12.8 | [frontend-new-ui-checklist-assets](frontend-new-ui-checklist-assets.md) |
@@ -24,8 +24,8 @@ One map per hand-written guide: every heading with its first line, length and si
 | `agent-index/frontend/new-ui-checklist.md` | 10.3 | [frontend-new-ui-checklist](frontend-new-ui-checklist.md) |
 | `agent-index/frontend/new-ui.md` | 11.5 | [frontend-new-ui](frontend-new-ui.md) |
 | `agent-index/frontend/overview.md` | 18.8 | [frontend-overview](frontend-overview.md) |
-| `agent-index/frontend/shared-ui.md` | 19.3 | [frontend-shared-ui](frontend-shared-ui.md) |
-| `agent-index/known-issues.md` | 14.3 | [known-issues](known-issues.md) |
+| `agent-index/frontend/shared-ui.md` | 19.4 | [frontend-shared-ui](frontend-shared-ui.md) |
+| `agent-index/known-issues.md` | 16.3 | [known-issues](known-issues.md) |
 | `agent-index/operations.md` | 20.0 | [operations](operations.md) |
 | `agent-index/server-sizing-polling.md` | 8.7 | [server-sizing-polling](server-sizing-polling.md) |
 | `agent-index/server-sizing-raw.md` | 5.3 | [server-sizing-raw](server-sizing-raw.md) |

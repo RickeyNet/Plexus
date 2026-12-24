@@ -20,7 +20,8 @@ does not give (see ``device_config`` for the shape):
   What cannot be turned into rule terms (an ``except`` address, a prefix
   list the configuration does not define, TCP flags other than an
   established match, DSCP, fragments, filter-based forwarding) is kept in
-  the entry's ``unresolved`` list, so a flow it matches is unknown;
+  the entry's ``unresolved`` list, so whether the entry applies to a flow
+  stays open (for filter-based forwarding, what it does: ``opaque``);
 - on an SRX, the security policies as one stateful rule set: the zone-pair
   policies in their order, then the global policies, then the default
   policy (``deny-all`` unless ``permit-all``), with the addresses resolved
@@ -186,6 +187,19 @@ _PING_TYPES = ("echo-request", "echo-reply", "8", "0")
 _ESTABLISHED_FLAGS = ("(ack|rst)", "ack|rst", "(rst|ack)", "rst|ack", "established")
 # Filter actions that end the evaluation, and those that only count, log or mark.
 _TERMINATING = {"accept": "allow", "discard": "deny", "reject": "deny"}
+# Filter actions that accept a packet and send it elsewhere than the route
+# lookup would, the first of them being filter-based forwarding.
+_FORWARDING = ("next-interface", "next-ip", "routing-instance")
+_ELSEWHERE = (
+    *_FORWARDING,
+    "decapsulate",
+    "encapsulate",
+    "ipsec-sa",
+    "load-balance",
+    "logical-system",
+    "next-hop-group",
+    "topology",
+)
 _RESERVED_TABLES = re.compile(r"^__.*__$")
 
 
@@ -482,11 +496,14 @@ class _Term:
     conditions: dict[str, list[str]] = field(default_factory=dict)
     unresolved: list[str] = field(default_factory=list)
     actions: list[str] = field(default_factory=list)
+    # One of ``unresolved`` is something it does, not something it matches on.
+    opaque: bool = False
 
 
 @dataclass
 class _Filter:
     terms: dict[str, _Term] = field(default_factory=dict)
+    # Statements that can add anything to its terms.
     unresolved: list[str] = field(default_factory=list)
 
 
@@ -538,15 +555,18 @@ def _read_term(found: _Filter, words: list[str]) -> None:
         action = rest[1]
         if action == "next" and rest[2:3] == ["term"]:
             term.actions.append("next term")
-        elif action == "routing-instance" and len(rest) > 2:
+        elif action in _ELSEWHERE:
             term.actions.append("accept")
-            term.unresolved.append(f"routing-instance {rest[2]} (filter-based forwarding)")
+            term.unresolved.append(" ".join(rest[1:]) + (" (filter-based forwarding)" if action in _FORWARDING else ""))
+            term.opaque = True
         elif action in _TERMINATING:
             term.actions.append(action)
         elif action == "next" or action == "filter":
             term.unresolved.append(" ".join(rest[1:]))
+            term.opaque = True
     elif rest[0] in ("filter", "apply-groups"):
         term.unresolved.append(" ".join(rest))
+        term.opaque = True
 
 
 def _term_entries(term: _Term, sequence: int, objects: _Objects, extra: list[str]) -> list[AclEntry]:
@@ -624,6 +644,7 @@ def _term_entries(term: _Term, sequence: int, objects: _Objects, extra: list[str
                         established=established and protocol in ("tcp", ANY),
                         name=term.name,
                         unresolved=list(dict.fromkeys(unresolved)),
+                        opaque=term.opaque or bool(extra),
                     )
                 )
     return entries
@@ -780,6 +801,7 @@ def _policy_entries(policy: _Policy, sequence: int, objects: _Objects) -> list[A
             dst_zones=list(policy.to_zones),
             app_names=list(policy.app_names),
             src_users=list(policy.src_users),
+            opaque=not policy.action,
         )
         for protocol, src_ports, dst_ports, missing in services
     ]
@@ -1327,7 +1349,7 @@ class _Reader:
             entries = self.config.access_lists.get(filter_name)
             if not entries:
                 missing = f"filter {filter_name} (not in the configuration)"
-                combined.append(AclEntry(offset + 1, "allow", unresolved=[missing], name=filter_name))
+                combined.append(AclEntry(offset + 1, "allow", unresolved=[missing], name=filter_name, opaque=True))
                 continue
             combined.extend(replace(e, sequence=(e.sequence or 0) + offset) for e in entries)
         self.config.access_lists[name] = combined

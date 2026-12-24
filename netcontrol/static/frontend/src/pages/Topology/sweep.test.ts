@@ -1086,3 +1086,25 @@ describe("activeFilterCount", () => {
     expect(activeFilterCount({ ...emptyFilters(), kinds: ["vlan"] })).toBe(1);
   });
 });
+
+describe("a remote user as an end of a sweep", () => {
+  const user = (cidr: string, node_id: string): MerakiSubnet => ({
+    org_ref: 4, cidr, name: "Cato Client Lee Park", kind: "user", site_id: "pop", site_name: "PoP New York",
+    node_id, in_vpn: null, user: { name: "Lee Park", email: "lee.park@example.com", device: "" },
+  });
+  const one = user("10.88.0.14/32", "cato:user:9004");
+  const two = user("10.88.0.15/32", "cato:user:9005");
+
+  it("is traced from the user's own address and node", () => {
+    expect(endOwners("lee.park@example.com", [one])).toEqual([one]);
+    const placed = withSingleOwners({ ...emptyForm(), source: "Lee Park", destination: "198.51.100.20" }, [one]);
+    expect([placed.source, placed.sourceOrgRef, placed.sourceNodeId]).toEqual(["10.88.0.14", 4, "cato:user:9004"]);
+    expect(pickedOwnerPatch("destination", "lee park", one)).toMatchObject({ destination: "10.88.0.14" });
+  });
+
+  it("asks which address of a user with several", () => {
+    const form = { ...emptyForm(), source: "lee park", destination: "198.51.100.20" };
+    expect(withSingleOwners(form, [one, two])).toEqual(form);
+    expect(namedEndError(form, [one, two])).toBe('Source: lee park has 2 addresses - pick the one to trace in "Source is at".');
+  });
+});

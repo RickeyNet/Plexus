@@ -31,13 +31,14 @@ import {
   SCROLL_X_STYLE,
   TEXT_CELL_STYLE,
 } from './helpers';
-import { PathTrace } from './PathTracePanel';
+import { PathTrace, TraceNotes } from './PathTracePanel';
 import { reachabilityHistoryLabel, restoreReachabilityForm, type ReachabilityHistoryData } from './history';
 import { HistoryMenu } from './HistoryMenu';
-import { HostSuggestions } from './HostSuggestions';
-import { hostAddress, sourceNames, subnetChoiceLabel, subnetKey, subnetOptionLabel, suggestHosts, type HostSuggestion } from './paths';
+import { HostInput } from './HostInput';
+import { hostAddress, sourceNames, subnetChoiceLabel, subnetKey, subnetOptionLabel } from './paths';
 import { portsText, reverseTraceQuery, verdictLabel } from './pathTrace';
 import { FilterFields } from './SweepFilterFields';
+import { UserNameOptions } from './UserNameOptions';
 import {
   buildListQuery,
   buildReachabilityQuery,
@@ -73,6 +74,7 @@ import {
 
 const SUBNETS_LIST_ID = 'reachability-subnets';
 const USER_ERROR_ID = 'reachability-user-error';
+const USER_LIST_ID = 'reachability-users';
 const NO_OWNERS: Record<SweepEnd, string> = { source: '', destination: '' };
 
 function rowKey(row: NetworkRow): string {
@@ -142,7 +144,7 @@ export function Reachability() {
     setPicked((p) => ({ ...p, [side]: end.picked }));
   }
 
-  // A host picked from those offered for the name being typed: its address, at its owner.
+  // A row picked from those offered for the name being typed: its address, at its owner.
   function pickHost(side: SweepEnd, host: MerakiSubnet) {
     update(endPatch(side, hostAddress(host), host));
     setPicked((p) => ({ ...p, [side]: subnetKey(host) }));
@@ -211,7 +213,7 @@ export function Reachability() {
         guide="Path-Trace#reachability-sweep"
         pageKey="topology.reachability"
         title="Reachability sweep"
-        text="Check which networks can reach a destination with the same traffic, for example which user VLANs cannot reach a file server on tcp/445. Every source network the filters keep is traced hop by hop, as in Path Mode. Leave Destination empty to trace every source network to every destination network. Enter a User name to trace every flow as that user. Click a verdict to filter the results; open a row for its full trace."
+        text="Check which networks can reach a destination with the same traffic, for example which user VLANs cannot reach a file server on tcp/445. Every source network the filters keep is traced hop by hop, as in Path Mode. Leave Destination empty to trace every source network to every destination network. Enter a User name to trace every flow as that user; a sweep from one connected Cato user is already traced as that user. Click a verdict to filter the results; open a row for its full trace."
       />
 
       <div className="stack stack-sm">
@@ -228,8 +230,8 @@ export function Reachability() {
                 label={side === 'source' ? 'Source' : 'Destination'}
                 placeholder={
                   side === 'source'
-                    ? 'IP address, network, subnet or part of a DNS name; empty: use the filters'
-                    : 'IP address, network, subnet or part of a DNS name; empty: many'
+                    ? 'IP address, network, subnet, remote user or part of a DNS name; empty: use the filters'
+                    : 'IP address, network, subnet, remote user or part of a DNS name; empty: many'
                 }
                 title={
                   side === 'source'
@@ -243,8 +245,8 @@ export function Reachability() {
                 sourceNames={ownerSources}
                 picked={picked[side]}
                 onPick={(key) => pickOwner(side, key)}
-                suggestions={suggestHosts(form[side], subnets)}
-                onSuggestion={(host) => pickHost(side, host)}
+                subnets={subnets}
+                onPickHost={(host) => pickHost(side, host)}
               />
             ))}
             <label style={FIELD_STYLE}>
@@ -262,18 +264,20 @@ export function Reachability() {
               <span className="form-label">User name</span>
               <input
                 className="form-input form-input-sm"
-                placeholder="Name or email; empty: none"
+                placeholder="Name or email; optional"
                 value={form.sourceUser ?? ''}
                 // Cleared, the field is dropped, so a sweep with no user is kept in the history as before.
                 onChange={(e) => update({ sourceUser: e.target.value || undefined })}
                 onKeyDown={(e) => { if (e.key === 'Enter') run(); }}
-                title="The user every traced flow is from, a name or an email (a Cato user, or a Panorama User-ID name such as example\alice): rules that name users or user groups are decided for that user. The replies, and Reverse in a row's trace, are traced with no user. Empty decides them by address only."
+                title="The user every traced flow is from, a name or an email (a Cato user, or a Panorama User-ID name such as example\alice): rules that name users or user groups are decided for that user. The replies, and Reverse in a row's trace, are traced without it. Left empty, what a connected Cato user sends is already traced as that user; a name typed here replaces it."
+                list={USER_LIST_ID}
                 autoComplete="off"
                 spellCheck={false}
                 aria-invalid={userError !== null}
                 aria-describedby={userError ? USER_ERROR_ID : undefined}
               />
             </label>
+            <UserNameOptions id={USER_LIST_ID} text={form.sourceUser ?? ''} />
             <button type="button" className="btn btn-sm btn-primary" onClick={() => run()} disabled={sweep.isFetching}>
               {sweep.isFetching ? 'Running…' : 'Run'}
             </button>
@@ -388,9 +392,9 @@ interface EndFieldProps {
   /** Key of the owner picked among several. */
   picked: string;
   onPick: (key: string) => void;
-  /** The hosts offered for the name being typed. */
-  suggestions: HostSuggestion[];
-  onSuggestion: (host: MerakiSubnet) => void;
+  /** Searched for the hosts, remote users and subnets offered for the name being typed. */
+  subnets: MerakiSubnet[];
+  onPickHost: (host: MerakiSubnet) => void;
 }
 
 /** One typed end of a sweep (Source or Destination), with the subnet suggestions and its "is at" owner picker. */
@@ -405,29 +409,24 @@ function EndField({
   sourceNames: names,
   picked,
   onPick,
-  suggestions,
-  onSuggestion,
+  subnets,
+  onPickHost,
 }: EndFieldProps) {
-  // The offered hosts show only while the field is being typed in.
-  const [focused, setFocused] = useState(false);
-  const offered = focused ? suggestions : [];
   return (
     <>
-      <label style={{ ...FIELD_STYLE, minWidth: 280, position: 'relative' }}>
+      <label style={{ ...FIELD_STYLE, minWidth: 280 }}>
         <span className="form-label">{label}</span>
-        <input
-          className="form-input form-input-sm"
-          // The hosts found for a typed name take the place of the subnet list.
-          list={offered.length ? undefined : SUBNETS_LIST_ID}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
+        <HostInput
           placeholder={placeholder}
           title={title}
           value={value}
-          onChange={(e) => onChange(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter') onEnter(); }}
+          onChange={onChange}
+          onEnter={onEnter}
+          subnets={subnets}
+          sourceNames={names}
+          datalistId={SUBNETS_LIST_ID}
+          onPick={onPickHost}
         />
-        <HostSuggestions suggestions={offered} onPick={onSuggestion} />
       </label>
       {owners.length > 1 && (
         <label style={FIELD_STYLE}>
@@ -555,6 +554,7 @@ function Results({
       <div style={{ marginBottom: '0.5rem' }}>
         <ResultsHeading report={report} />
         <span className="text-muted"> · {formatBackendDateTime(report.generated_at)}</span>
+        <TraceNotes notes={report.notes} />
       </div>
 
       <div className="toolbar">

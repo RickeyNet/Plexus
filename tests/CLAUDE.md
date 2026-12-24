@@ -21,7 +21,8 @@ Guide: `agent-index/testing-and-ci.md` ("Test style and reusable helpers",
   - `ldap_fakes.py` (`install_fake_ldap`), `oidc_fake.py` (`FakeIdP`),
     `saml_fake.py` (`FakeSamlIdP`): sign-in providers with no network.
   - `shell_harness.py`: `bash_path()`, `write_script()` to run `deploy/*.sh`.
-  - `xlsx_reader.py`: `sheets()` reads an exported workbook.
+  - `xlsx_reader.py`: `sheets()` reads a workbook.
+  - `viewer_harness.py`: `run_viewer()`, an HTML map.
 - **CI shards by file** (`ci_shards.py`): never depend on another file's test.
 - **Background loops:** test one pass, not the loop; an entered `TestClient`
   runs the app lifespan and starts the loops (the `add-background-loop` skill).

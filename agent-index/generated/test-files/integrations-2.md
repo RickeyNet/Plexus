@@ -6,6 +6,7 @@ Vendor integrations, path trace, software and CVEs, MCP, ChatOps, sync, federati
 
 ## tests/ (continued)
 
+- `test_synology_readings.py`: Synology NAS (DSM) readings: the Synology MIB objects parsed into the NAS state, every enum value classified, the metric samples and the bu…
 - `test_ubuntu_host_monitor.py`: Host report tests use sample Ubuntu/Docker outputs, without host privileges or network.
 - `test_upgrade_driver_cisco_nxos.py`: The Cisco NX-OS upgrade methods of ``CiscoNXOSDriver``: what is sent, what is read from the replies and how the install's questions are ans…
 - `test_upgrades_cisco_nxos.py` **[large: ~2k lines]**: An upgrade campaign on Cisco NX-OS, through the shared flow and a fake switch.

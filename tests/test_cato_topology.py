@@ -12,6 +12,7 @@ Covers the pipeline with no network access:
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime
 
 import httpx
@@ -497,6 +498,9 @@ async def test_collect_account_falls_back_to_the_reduced_firewall_queries():
             },
         )
 
+    # Neither is asked for again without the origin field Cato is removing:
+    # they were refused for something else, and a rule that has its origin
+    # there alone would be read as one for every origin.
     assert seen == [
         "plexusSites",
         "plexusWanFirewall",
@@ -522,6 +526,43 @@ async def test_collect_account_falls_back_to_the_reduced_firewall_queries():
     # What the reduced query leaves out may narrow any rule: none is decided on addresses alone.
     assert all(r["src"] == r["dst"] == ["any"] for r in cloud["policies"][0]["rules"])
     assert all("fields Cato did not return" in r["unresolved"] for r in cloud["policies"][0]["rules"])
+
+
+@pytest.mark.asyncio
+async def test_a_policy_is_read_in_full_without_the_origin_field_cato_removes():
+    """Cato replaced ``connectionOrigin`` by a list and gave it an end of
+    life: a schema without it refuses the query that still asks for it."""
+    sample = build_sample_raw()
+    seen: list[tuple[str, bool]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = _operation(request)
+        name, query = body["operationName"], body["query"]
+        if name == "plexusSites":
+            return httpx.Response(200, json={"data": {"accountSnapshot": {"id": "42", "sites": sample["sites"]}}})
+        if name == "plexusGlobalIpRanges":
+            return httpx.Response(200, json={"data": {}})
+        old = re.search(r"\bconnectionOrigin\b", query) is not None
+        assert "connectionsOriginList" in query
+        seen.append((name, old))
+        if old:
+            return _refused("connectionOrigin")
+        field = "wanFirewall" if name == "plexusWanFirewall" else "internetFirewall"
+        return _policy_response(field, sample["wan_firewall" if field == "wanFirewall" else "internet_firewall"])
+
+    options = {**_POLICIES_ONLY, "include_policies": False, "include_firewall": True}
+    async with _client(handler) as client:
+        raw = await collect_account(client, "42", options)
+
+    assert seen == [
+        ("plexusWanFirewall", True),
+        ("plexusWanFirewall", False),
+        ("plexusInternetFirewall", True),
+        ("plexusInternetFirewall", False),
+    ]
+    # Every other field is there: not the reduced query, and nothing to report.
+    assert raw["wan_firewall"] == sample["wan_firewall"] and raw["internet_firewall"] == sample["internet_firewall"]
+    assert not [e for e in raw["errors"] if e["path"].startswith("policy.")]
 
 
 def _split_handler(sample: dict, seen: list[str], split_tunnel: dict):
@@ -996,6 +1037,34 @@ def test_a_remote_user_says_where_it_connects_from_and_to(snapshot):
     assert priya["Connected from"] == "Office: HQ-DataCenter"
 
 
+def test_a_users_node_says_who_it_is_and_how_it_is_connected(snapshot):
+    """What a path trace from the user's address decides rules by."""
+    nodes = {n["id"]: n for n in snapshot["nodes"]}
+    assert nodes[f"{USER_NODE_PREFIX}9001"]["identity"] == {
+        "id": "9001",
+        "name": "Dana Reyes",
+        "email": "dana.reyes@example.com",
+        "origin": "REMOTE_CLIENT",
+        "os": "WINDOWS",
+        "country": {"id": "US", "name": "United States"},
+    }
+    # In Office Mode the Client sets up no tunnel: the traffic is the site's.
+    assert nodes[f"{USER_NODE_PREFIX}9003"]["identity"] == {
+        "id": "9003",
+        "name": "Priya Nair",
+        "email": "priya.nair@example.com",
+        "origin": "SITE",
+    }
+    assert not any("identity" in n for n in nodes.values() if n["kind"] != "user")
+
+    # No Client version is no Client: a browser, of which kind is not said.
+    raw = build_sample_raw()
+    raw["users"][0].update(version="", osType="OS_NEW", remoteIPInfo=None)
+    nodes = {n["id"]: n for n in build_snapshot(raw)["nodes"]}
+    browser = nodes[f"{USER_NODE_PREFIX}9001"]["identity"]
+    assert (browser["origin"], browser["country"]) == ("REMOTE", {"id": "", "name": ""})
+
+
 def test_remote_users_link_to_the_pops_they_use(snapshot):
     links = {(e["a"], e["b"]): e for e in snapshot["edges"]}
     assert links[(f"{USER_NODE_PREFIX}9002", "pop:Ashburn")]["label"] == "Cato Client"
@@ -1066,6 +1135,31 @@ def test_every_registered_user_is_in_the_directory_connected_or_not(snapshot):
     assert ["Registered users", "6"] in _section(
         next(n for n in snapshot["nodes"] if n["id"] == CLOUD_NODE_ID), "Cato Cloud"
     )["rows"]
+
+
+def _namesakes() -> dict:
+    """The sample with the account ``9001`` under the name of ``9004``: two
+    people called Lee Park, told apart by their id and e-mail address."""
+    raw = build_sample_raw()
+    other = next(u for u in raw["users"] if u["id"] == "9001")
+    other["name"] = "Lee Park"
+    other["info"] = {**other["info"], "name": "Lee Park", "email": "lee.park2@example.com"}
+    entity = next(v["entity"] for v in raw["vpn_users"] if v["entity"]["id"] == "9001")
+    entity["name"] = "Lee Park"
+    return raw
+
+
+def test_two_registered_users_of_one_name_are_both_listed():
+    raw = build_sample_raw()
+    registry = raw["vpn_users"]
+    # Not connected, called the same as a connected user, with an e-mail address of their own.
+    registry.append({"entity": {"id": "9040", "name": "Lee Park"}, "helperFields": {"email": "lee.park2@example.com"}})
+    # No e-mail address says these are not the users the account snapshot spells with another id.
+    registry.append({"entity": {"id": "9041", "name": "Sam Okafor"}, "helperFields": {}})
+    registry.append({"entity": {"id": "9042", "name": "D. Reyes"}, "helperFields": {"email": "Dana.Reyes@example.com"}})
+    users = [(u["user_id"], u["name"]) for u in build_snapshot(raw)[DIRECTORY_KEY]["users"]]
+    assert sorted(i for i, name in users if name == "Lee Park") == ["9004", "9040"]
+    assert not {"9041", "9042"} & {i for i, _name in users}
 
 
 def test_a_disconnected_user_has_no_node_address_or_subnet():
@@ -1157,6 +1251,9 @@ def test_subnet_index_gives_each_remote_user_its_own_address(snapshot):
     dana = index[("10.88.0.11/32", f"{USER_NODE_PREFIX}9001")]
     assert dana["kind"] == "user" and dana["name"] == "Cato Client Dana Reyes" and dana["in_vpn"] is None
     assert dana["site_id"] == f"{POP_SITE_ID}:New York" and dana["site_name"] == "PoP New York"
+    # Who it is, for a picker that finds the user by name, e-mail or device.
+    assert dana["user"] == {"name": "Dana Reyes", "email": "dana.reyes@example.com", "device": "LT-DANA"}
+    assert [e for e in index.values() if "user" in e] == [e for e in index.values() if e["kind"] == "user"]
     assert index[("10.88.0.12/32", f"{USER_NODE_PREFIX}9002")]["site_name"] == "PoP Ashburn"
     # A typed address finds the user ahead of its VPN pool (the default remote
     # user range) and of a range another source keeps for the whole client
@@ -1877,6 +1974,189 @@ def test_the_users_and_users_groups_a_source_names_are_kept_for_a_trace_asked_ab
     assert service["keys"] == ["plexus service", "u-77"] and service["email_unknown"] is True
     assert (staff["kind"], staff["keys"]) == ("users_group", None)
     assert reverse["unresolved"] == ["user Jordan Blake", "user Plexus Service", "users group All Staff"]
+
+
+def test_what_a_rule_matches_on_of_the_connection_is_kept_as_conditions():
+    """A trace that knows who the flow is from decides them; the texts stay
+    in ``unresolved`` for one that does not."""
+    remote = ["REMOTE_BROWSER", "REMOTE_CLIENT", "REMOTE_EXTENSION"]
+    rules = _one_policy(
+        [
+            _rule_raw(
+                index=1,
+                name="Everything",
+                connectionsOriginList=["REMOTE_CLIENT"],
+                connectionOrigin="ANY",
+                country=[{"id": "US", "name": "United States"}, {"id": "CA", "name": "Canada"}],
+                deviceOS=["WINDOWS", "MACOS"],
+                device=[{"id": "dp-1", "name": "Managed laptops"}],
+            ),
+            # The field the list replaces: remote is every remote kind.
+            _rule_raw(index=2, name="Older account", connectionOrigin="REMOTE"),
+            _rule_raw(index=3, name="Every origin", connectionsOriginList=["SITE", *remote], connectionOrigin="SITE"),
+            _rule_raw(index=4, name="Any origin", connectionOrigin="ANY", connectionsOriginList=[]),
+            # An OS Plexus cannot tell from another: text only.
+            _rule_raw(index=5, name="New OS", deviceOS=["WINDOWS", "TOASTER"]),
+        ],
+        key="internet_firewall",
+    )
+    everything, older, every, any_, new = rules
+    assert everything["conditions"] == [
+        {"kind": "origin", "values": ["REMOTE_CLIENT"], "texts": ["connection origin remote client"]},
+        {
+            "kind": "country",
+            "values": [["US", "United States"], ["CA", "Canada"]],
+            "texts": ["connection country United States", "connection country Canada"],
+        },
+        {"kind": "os", "values": ["WINDOWS", "MACOS"], "texts": ["device OS WINDOWS", "device OS MACOS"]},
+    ]
+    assert everything["unresolved"] == [
+        "connection origin remote client",
+        "connection country United States",
+        "connection country Canada",
+        "device posture Managed laptops",
+        "device OS WINDOWS",
+        "device OS MACOS",
+    ]
+    assert older["conditions"] == [{"kind": "origin", "values": remote, "texts": ["connection origin remote"]}]
+    for rule in (every, any_):
+        assert "conditions" not in rule and rule["unresolved"] == [], rule["name"]
+    assert "conditions" not in new and new["unresolved"] == ["device OS WINDOWS", "device OS TOASTER"]
+
+
+def _system(name: str, end: str = "source", raw: dict | None = None) -> dict:
+    """A WAN rule whose ``end`` names only the system group ``name``."""
+    [rule] = _one_policy([_rule_raw(**{end: {"systemGroup": [{"id": "11S", "name": name}]}})], raw=raw)
+    return rule
+
+
+def test_a_system_group_is_the_addresses_it_stands_for_at_each_end():
+    ranges = ["10.50.10.0/24", "10.50.20.0/24", "10.50.1.0/24", "10.60.20.0/24", "10.61.20.0/24", "172.21.0.0/16"]
+    # The pools the users are given, which hold the addresses of those connected remotely.
+    remote = ["10.88.0.0/16", "10.89.0.0/24"]
+    for end, field in (("source", "src"), ("destination", "dst")):
+        sites = _system("All Sites", end)
+        assert sorted(sites[field]) == sorted(ranges) and sites["unresolved"] == [], end
+    assert _system("All Remote Users")["src"] == remote
+    for name in ("All Remote Users", "All Users", "All SDP Users", "All VPN Users"):
+        # Cato matches no user behind a site as a destination: their remote addresses are all there is.
+        found = _system(name, "destination")
+        assert found["dst"] == remote and found["unresolved"] == [], name
+    # At a flow's start these hold users at a site too, whose address does not say who they are.
+    for name in ("All Users", "All SDP Users", "All VPN Users"):
+        found = _system(name)
+        assert found["src"] == ["any"] and found["unresolved"] == [f"system group {name}"], name
+        [who] = found["src_names"]
+        assert (who["kind"], who["value"], who["text"]) == ("system_group", name, f"system group {name}")
+    # One Plexus does not know.
+    other = _system("All Contractors", "destination")
+    assert other["dst"] == ["any"] and other["unresolved"] == ["destination system group All Contractors"]
+
+
+def test_an_object_both_ends_name_is_said_of_each():
+    """A trace that decides the users of the source takes their entries out
+    of ``unresolved``: what the destination names must not be the same entry."""
+    both = {
+        "host": [{"id": "h-1", "name": "printer"}],
+        "systemGroup": [{"id": "11S", "name": "All Contractors"}],
+        "globalIpRange": [{"id": "gr-9", "name": "Elsewhere"}],
+    }
+    source = ["host printer", "system group All Contractors", "global IP range Elsewhere"]
+    destination = [f"destination {text}" for text in source]
+    fields = {"source": both, "destination": both, "direction": "BOTH"}
+    application = {"globalIpRange": both["globalIpRange"]}
+    rules = _one_policy([_rule_raw(**fields, application=application, exceptions=[_rule_raw(**fields)])])
+    assert len(rules) == 2
+    for each in rules:
+        texts = [*source, *destination, "application global IP range Elsewhere", "exception Rule"]
+        assert sorted(each["unresolved"]) == sorted(texts), each["name"]
+        assert {c["text"] for c in each["src_names"]} == set(source)
+        assert [c["text"] for c in each["app_names"]] == ["application global IP range Elsewhere"]
+        for left in each["exceptions"]:
+            assert sorted(left["unresolved"]) == sorted([*source, *destination])
+            assert {c["text"] for c in left["src_names"]} == set(source)
+
+    # A trace to an application decides the names of the destination; the
+    # country a user connects from is not the one the traffic goes to.
+    us = [{"id": "US", "name": "United States"}]
+    to = {**both, "country": us, "application": [{"id": "youtube", "name": "YouTube"}]}
+    [away] = _one_policy([_rule_raw(source=both, destination=to, country=us)], key="internet_firewall")
+    named = [*destination, "country United States", "application YouTube"]
+    assert sorted(away["unresolved"]) == sorted([*source, *named, "connection country United States"])
+    assert {c["text"] for c in away["dst_names"]} == set(named)
+    assert [c["texts"] for c in away["conditions"]] == [["connection country United States"]]
+
+
+def test_all_sites_is_not_resolved_while_a_range_may_be_missing():
+    def unresolved(**changes) -> bool:
+        found = _system("All Sites", raw={**build_sample_raw(), **changes})
+        assert (found["src"] == ["any"]) == bool(found["unresolved"])
+        return found["unresolved"] == ["system group All Sites"]
+
+    sample = build_sample_raw()
+    assert not unresolved()
+    # Only some of the sites were asked for.
+    assert unresolved(options={**sample["options"], "site_name_contains": "HQ"})
+    # The ranges were not read, or routes a BGP peer advertises are not known.
+    denied = {"scope": "account", "path": "entityLookup.siteRange", "status": 403, "message": "denied"}
+    assert unresolved(errors=[denied])
+    assert unresolved(bgp_peers=[{"id": "b1", "siteId": "1002", "site": {"id": "1002"}, "name": "Core"}])
+
+
+def test_a_user_group_at_a_destination_never_holds_a_pool_that_is_only_assumed():
+    raw = build_sample_raw()
+    raw["options"] = {**raw["options"], "default_user_range": ""}
+    found = _system("All SDP Users", "destination", raw)
+    # The addresses in use then, not that of Priya, who is in the office.
+    assert found["dst"] == ["10.88.0.11/32", "10.88.0.12/32", "10.88.0.14/32", "10.89.0.0/24"]
+    # Every rule keeps its own list: neighbours are one range in it.
+    raw["users"] = [
+        {"id": f"95{n:02}", "name": f"User {n:02}", "connectivityStatus": "connected", "internalIP": f"10.88.4.{n}"}
+        for n in range(64, 96)
+    ]
+    assert _system("All SDP Users", "destination", raw)["dst"] == ["10.88.4.64/27", "10.89.0.0/24"]
+    # Users not read: nothing is known of their addresses.
+    raw["errors"] = [{"scope": "account", "path": "accountSnapshot.users", "status": 403, "message": "denied"}]
+    assert _system("All SDP Users", "destination", raw)["unresolved"] == ["destination system group All SDP Users"]
+
+
+def test_the_exceptions_of_a_rule_are_kept_as_rules_of_their_own():
+    dana = {"user": [{"id": "9001", "name": "Dana Reyes"}]}
+    servers = {"siteNetworkSubnet": [{"id": "r-HQ-DataCenter-10.50.10.0/24", "name": "Servers"}]}
+    rules = _one_policy(
+        [
+            _rule_raw(
+                name="Apart",
+                action="BLOCK",
+                direction="BOTH",
+                source={"site": [{"id": "1002", "name": "Branch-Madison"}]},
+                exceptions=[
+                    {
+                        "name": "Dana to the servers",
+                        "direction": "TO",
+                        "source": dana,
+                        "destination": servers,
+                        "service": {"custom": [{"port": ["443"], "protocol": "TCP"}]},
+                        "connectionsOriginList": ["REMOTE_CLIENT"],
+                        "device": [{"name": "Managed"}],
+                    },
+                    # The reduced query reads the name only.
+                    {"name": "Unread"},
+                ],
+            ),
+        ]
+    )
+    # Both directions of the rule carry them, and say so for a trace that does not evaluate them.
+    assert len(rules) == 2 and rules[0]["exceptions"] == rules[1]["exceptions"]
+    assert rules[0]["unresolved"] == rules[1]["unresolved"] == ["exception Dana to the servers", "exception Unread"]
+    named, *unread = rules[0]["exceptions"]
+    assert (named["name"], named["text"]) == ("Dana to the servers", "exception Dana to the servers")
+    assert (named["src"], named["dst"]) == (["10.88.0.11/32"], ["10.50.10.0/24"])
+    assert named["services"] == [["tcp", "443"]] and named["src_names"][0]["text"] == "user Dana Reyes"
+    assert named["conditions"][0]["kind"] == "origin"
+    assert named["unresolved"] == ["connection origin remote client", "device posture Managed"]
+    # With nothing to tell it by, it may take any flow out, in either direction of the rule.
+    assert len(unread) == 2 and all(e["name"] == "Unread" and len(e["unresolved"]) == 1 for e in unread)
 
 
 def test_a_firewall_rule_outside_its_active_period_is_skipped_as_cato_skips_it():
@@ -2947,7 +3227,50 @@ async def test_group_members_are_paged_and_capped(monkeypatch):
     caps = [e["message"] for e in raw["errors"] if e["path"] == "groups.group.members"]
     assert caps == [
         "1 groups have more than 3 members: their members were not read",
-        "the members of 1 groups were not read: Plexus reads the members of 2 groups at most",
+        "the members of 1 groups were not read: Plexus reads the members of 2 groups at most, "
+        "the groups rules name first",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_the_groups_a_rule_names_are_read_ahead_of_the_others(monkeypatch):
+    """A rule whose group was not read cannot be decided for a user: the cap
+    leaves out the groups no rule names."""
+    monkeypatch.setattr("netcontrol.integrations.cato.collector._MAX_GROUPS_WITH_MEMBERS", 2)
+    sample = build_sample_raw()
+    listed = [{"id": f"ug-{n}", "name": f"Group {n}", "membersCount": 1} for n in range(1, 6)]
+    asked: list[str] = []
+
+    def members(body: dict) -> httpx.Response:
+        group = body["variables"]["group"]["group"]["input"]
+        asked.append(group)
+        items = [{"id": f"u-{group}", "displayName": group, "email": "", "userId": f"u-{group}"}]
+        payload = {"id": group, "members": {"items": items, "paging": {"total": 1}}}
+        return httpx.Response(200, json={"data": {"user": {"usersGroup": payload}}})
+
+    # A firewall rule names one group, an exception of another rule the second.
+    sample["internet_firewall"]["rules"] = [
+        _rule_raw(source={"usersGroup": [{"id": "ug-5", "name": "Group 5"}]}),
+        _rule_raw(index=2, exceptions=[{"name": "Left out", "source": {"usersGroup": [{"id": "ug-3"}]}}]),
+    ]
+    answers = {
+        "plexusInternetFirewall": lambda _b: _policy_response("internetFirewall", sample["internet_firewall"]),
+        "plexusUsersGroups": lambda _b: httpx.Response(
+            200, json={"data": {"user": {"usersGroupList": {"items": listed, "paging": {"total": 5}}}}}
+        ),
+        "plexusUsersGroupMembers": members,
+    }
+    async with _client(_policies_handler(sample, [], answers)) as client:
+        raw = await collect_account(client, "42", {**_POLICIES_ONLY, "include_firewall": True})
+
+    assert asked == ["ug-3", "ug-5"]
+    # Listed as Cato lists them, the ones not read said so.
+    assert [(g["id"], g["members"] is not None) for g in raw["user_groups"]] == [
+        ("ug-1", False),
+        ("ug-2", False),
+        ("ug-3", True),
+        ("ug-4", False),
+        ("ug-5", True),
     ]
 
 
@@ -3074,6 +3397,85 @@ def test_client_policies_are_listed_on_the_users_they_name(snapshot):
     assert dana == ["Client connectivity", "ZTNA always-on", "Private access"]
     # Listed only: the new policies add nothing to the users' forwarding data.
     assert _routes(_fwd(snapshot, _LEE_ID))[1][4] == "Split Tunnel rule Lee corporate only: routed to Cato"
+
+
+def test_a_client_policy_that_names_a_system_group_is_listed_on_the_users_it_holds():
+    raw = build_sample_raw()
+    rules = raw["client_connectivity"]["rules"]
+    for index, name in enumerate(("All Remote Users", "All SDP Users", "All Contractors"), 1):
+        source = {"systemGroup": [{"id": f"1{index}S", "name": name}]}
+        rules.append({"id": f"sg-{index}", "name": name, "index": 100 + index, "enabled": True, "source": source})
+    rules[-1]["connectionsOriginList"] = ["REMOTE_CLIENT"]
+    rules[-1]["connectionOrigin"] = ["ANY"]
+    snapshot = build_snapshot(raw)
+    nodes = {n["id"]: n for n in snapshot["nodes"]}
+
+    def named(node_id: str) -> dict[str, str]:
+        rows = _section(nodes[node_id], "Client policies")["rows"]
+        return {r[2]: r[4] for r in rows if r[0] == "Client connectivity"}
+
+    dana = named(_DANA_ID)
+    assert dana["All Remote Users"] == "System group All Remote Users"
+    assert dana["All SDP Users"] == "System group All SDP Users"
+    assert dana["All Contractors"] == "System group All Contractors: may apply (its members are not collected)"
+    # In the office: not one of the users who work remotely, and why another group may not count them.
+    priya = named(f"{USER_NODE_PREFIX}9003")
+    assert "All Remote Users" not in priya
+    assert priya["All SDP Users"] == (
+        "System group All SDP Users: may apply (whether that counts a user at a site is not known)"
+    )
+
+    # The origin list, not the field it replaces, is what the policy says.
+    table = _section(nodes[CLOUD_NODE_ID], "Client connectivity policy")
+    origin = table["columns"].index("Origin")
+    assert next(r for r in table["rows"] if r[1] == "All Contractors")[origin] == "REMOTE_CLIENT"
+
+
+def test_somebody_with_the_name_of_a_member_is_not_in_the_group():
+    raw = _namesakes()
+    other, lee = _DANA_ID, _LEE_ID
+    # Engineering holds Sam and Lee, and not the other Lee Park.
+    engineering = {"user": [], "usersGroup": [{"id": "ug-3", "name": "Engineering"}]}
+    only_lee = {"user": [{"id": "9004", "name": "Lee Park"}], "usersGroup": []}
+    for source in (engineering, only_lee):
+        raw["split_tunnel"] = {"enabled": True, "rules": [_split_rule(1, "Some", "OFF", source=source)]}
+        snap = build_snapshot(raw)
+        assert _split_rows(snap, lee)["Rule"] == "1 Some"
+        assert _split_rows(snap, other) == {"Rule": "No rule matches: all traffic to Cato"}
+    nodes = {n["id"]: n for n in snap["nodes"]}
+
+    def applied(node_id: str) -> dict[str, str]:
+        return {r[2]: r[4] for r in _section(nodes[node_id], "Client policies")["rows"]}
+
+    assert applied(lee)["Engineering pool"] == "Group Engineering" and applied(lee)["Lee fixed address"] == "This user"
+    assert not {"Engineering pool", "Lee fixed address"} & set(applied(other))
+
+    # As the destination of a rule: the addresses of the members, and of the user the rule names.
+    def ends() -> list[tuple[list[str], list[str]]]:
+        members = _rule_raw(index=1, name="Members", destination={"usersGroup": engineering["usersGroup"]})
+        named = _rule_raw(index=2, name="Named", destination={"user": only_lee["user"]})
+        return [(r["dst"], r["unresolved"]) for r in _one_policy([members, named], raw=raw)]
+
+    assert ends() == [(["10.88.0.12/32", "10.88.0.14/32"], []), (["10.88.0.14/32"], [])]
+    # With Lee not connected, the other one's address is not Lee's.
+    next(u for u in raw["users"] if u["id"] == "9004")["connectivityStatus"] = "disconnected"
+    assert ends() == [(["10.88.0.12/32"], []), (["any"], ["destination user Lee Park"])]
+
+
+def test_a_member_the_user_list_does_not_hold_is_not_the_user_of_that_name():
+    raw = build_sample_raw()
+    member = {"id": "9044", "displayName": "Dana Reyes", "email": "dana.reyes2@example.com"}
+    raw["user_groups"].append({"id": "ug-9", "name": "Auditors", "members": [member]})
+    group = {"usersGroup": [{"id": "ug-9", "name": "Auditors"}]}
+    rules = [_rule_raw(index=1, name="To", destination=group), _rule_raw(index=2, name="By", source=group)]
+    # Dana Reyes, who is connected, has another id and e-mail address: nobody to reach in the group.
+    [by] = _one_policy(rules, raw=raw)
+    assert (by["name"], by["src"]) == ("By", [])
+    assert by["src_names"][0]["keys"] == ["9044", "dana.reyes2@example.com"]
+    # With no e-mail address to tell them apart, the name is what there is.
+    member["email"] = ""
+    [to, by] = _one_policy(rules, raw=raw)
+    assert by["src_names"][0]["keys"] == ["9044", "dana reyes"] and to["dst"] == by["src"] == ["10.88.0.11/32"]
 
 
 def _wan_rule(**fields) -> dict:
