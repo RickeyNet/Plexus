@@ -441,6 +441,8 @@ Plexus reads the switch's state twice in each Activate: before the activate comm
 
 Timers, costs, watts, uptime and which supervisor or switch is Active are left out of the comparison, so they do not count as a difference.
 
+An Arista EOS switch is read on the same areas, where stack and redundancy means MLAG (state, negotiation, peer link, local interface and each MLAG port), neighbors are LLDP ones and first-hop redundancy is VRRP. The EOS output layouts have not been checked against a switch: an answer the tool does not recognise is reported as not read, never as an empty table.
+
 On Cisco IOS-XR (`cisco_xr`) the areas compared are bundles (as Port-channels: a bundle that was Up is not, or a member that was Active is not), Modules (the nodes of `show platform`: one that was running is not, or is gone), Stack and redundancy (a standby node that was ready is not, or is gone), Power supplies and fans, CDP and LLDP neighbors, and HSRP and VRRP. A router has no MAC table, spanning tree, trunks, VLANs, PoE or err-disabled reading.
 
 For the upgrade, a routing neighbor or an interface that was up must come back, and the routes may fall by 10 percent at most; a lost default route always fails. The MAC and ARP tables are shown but not judged, because a reload clears them. A reading that was not made before Activate is not judged, and an area that was read before and cannot be read after fails the comparison.

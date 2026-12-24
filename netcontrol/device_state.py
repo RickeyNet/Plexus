@@ -507,8 +507,9 @@ def _entries(read: str, reads: dict[str, tuple[str, ...]], outputs: dict[str, tu
 
 def _tables(read: str, reads: dict[str, tuple[str, ...]], outputs: dict[str, tuple[str, str]], parse) -> dict[str, Any]:
     """An area read from tables the commands print: ``parse`` turns one
-    answer into items. A command the device refuses is skipped; every one
-    refused: the platform has no such table."""
+    answer into items (``None``: not an answer it can read, so the area
+    failed). A command the device refuses is skipped; every one refused: the
+    platform has no such table."""
     if not reads.get(read):
         return _area("absent")
     items: dict[str, str] = {}
@@ -519,7 +520,10 @@ def _tables(read: str, reads: dict[str, tuple[str, ...]], outputs: dict[str, tup
             return _unread(error)
         if not command_rejected(text):
             answered += 1
-            items.update(parse(text))
+            found = parse(text)
+            if found is None:
+                return _area("failed", error=f"The answer to '{command}' was not recognised")
+            items.update(found)
     if not answered:
         return _area("absent")
     # A table too large to store item by item is compared by its size only.
@@ -585,18 +589,20 @@ _TRUNK_HEADS = {
     "Native": "native",
     "Vlans Allowed on Trunk": "allowed",
     "STP Forwarding": "fwd",
+    "Vlans allowed": "allowed",  # EOS; last, so the longer headings win
 }
 
 
 def _trunks(text: str) -> dict[str, str]:
     """The trunks of ``show interfaces trunk`` (NX-OS: ``show interface
-    trunk``): its tables joined per port. The encapsulation and port-channel
-    columns are left out; of an NX-OS trunk, the status, native VLAN and
-    forwarding VLANs are kept. A long VLAN list continues on the next
-    line."""
+    trunk``): its tables joined per port. The encapsulation (IOS; EOS has
+    none) and port-channel columns are left out; of an NX-OS trunk, the
+    status, native VLAN and forwarding VLANs are kept. A long VLAN list
+    continues on the next line."""
     tables: dict[str, dict[str, str]] = {"modes": {}, "allowed": {}, "active": {}, "fwd": {}}
     native: dict[str, str] = {}  # NX-OS: port -> its status and native VLAN
     table, port = "", ""
+    status = 3  # the column of the status, after the encapsulation
     for line in text.splitlines():
         words = line.split()
         if not words:
@@ -606,6 +612,8 @@ def _trunks(text: str) -> dict[str, str]:
             heading = " ".join(words[1:])
             table = next((name for head, name in _TRUNK_HEADS.items() if heading.startswith(head)), "")
             port = ""
+            if table == "modes":
+                status = 3 if "Encapsulation" in heading else 2
         elif not table:
             continue
         elif table == "native":
@@ -613,9 +621,9 @@ def _trunks(text: str) -> dict[str, str]:
                 native[words[0]] = f"{words[2]} native {words[1]}"
         elif line[0].isspace() and port and table != "modes":
             tables[table][port] += "," + "".join(words)
-        elif table == "modes" and len(words) >= 5:
+        elif table == "modes" and len(words) >= status + 2:
             port = words[0]
-            tables["modes"][port] = f"{words[1]} {words[3]} native {words[4]}"
+            tables["modes"][port] = f"{words[1]} {words[status]} native {words[status + 1]}"
         elif table != "modes" and len(words) >= 2:
             port = words[0]
             tables[table][port] = "".join(words[1:])
@@ -798,13 +806,14 @@ def _fhrp(text: str) -> dict[str, str]:
 
 
 _VLAN_ROW = re.compile(
-    r"^(?P<id>\d+)\s+(?P<name>\S.*?)\s+(?P<status>active|act/lshut|act/unsup|suspended|sus/lshut|sus/unsup)(?:\s|$)"
+    r"^(?P<id>\d+)\*?\s+(?P<name>\S.*?)\s+(?P<status>active|act/lshut|act/unsup|suspended|sus/lshut|sus/unsup)(?:\s|$)"
 )
 
 
 def _vlans(text: str) -> dict[str, str]:
     """The VLANs of ``show vlan brief``: name and status. The ports column
-    is left out (the trunks and interfaces areas cover ports)."""
+    is left out (the trunks and interfaces areas cover ports). EOS marks a
+    dynamic VLAN ``10*``; it is kept as ``10``."""
     return {m["id"]: f"{m['name']} {m['status']}" for line in text.splitlines() if (m := _VLAN_ROW.match(line))}
 
 
@@ -823,12 +832,244 @@ def _poe(text: str) -> dict[str, str]:
     return items
 
 
-_ERR_DISABLED = re.compile(r"^(?P<port>\S+)\s+(?:.*?\s+)?err-disabled\s+(?P<reason>\S+)")
+_ERR_DISABLED = re.compile(r"^(?P<port>\S+)\s+(?:.*?\s+)?err-?disabled\s+(?P<reason>\S+)")
 
 
 def _err_disabled(text: str) -> dict[str, str]:
-    """The ports of ``show interfaces status err-disabled`` and why."""
+    """The ports of ``show interfaces status err-disabled`` (EOS:
+    ``errdisabled``) and why."""
     return {m["port"]: m["reason"].lower() for line in text.splitlines() if (m := _ERR_DISABLED.match(line))}
+
+
+# ── Arista EOS ───────────────────────────────────────────────────────────────
+# The EOS layouts that differ from IOS. Each reader writes the value shape of
+# the IOS one, so the comparison treats both alike.
+
+
+def _laid_out(heading: str, parse):
+    """``parse`` for an answer that holds ``heading``. ``None`` for other text:
+    a layout nobody can read must not pass as an empty table."""
+    found = re.compile(heading, re.IGNORECASE | re.MULTILINE)
+    return lambda text: parse(text) if not text.strip() or found.search(text) else None
+
+
+_EOS_STP_HEADING = re.compile(r"^(?P<name>(?:MST|VLAN|VL)\d+)\s*$", re.IGNORECASE)
+_EOS_STP_PORT = re.compile(
+    r"^(?P<name>\S+)\s+(?P<role>root|designated|alternate|backup|master)\s+"
+    r"(?P<state>forwarding|discarding|blocking|learning|listening|disabled)\b",
+    re.IGNORECASE,
+)
+_EOS_STP_ROLES = {"root": "Root", "designated": "Desg", "alternate": "Altn", "backup": "Back", "master": "Mstr"}
+_EOS_STP_STATES = {
+    "forwarding": "FWD",
+    "discarding": "BLK",
+    "blocking": "BLK",
+    "learning": "LRN",
+    "listening": "LIS",
+    "disabled": "DIS",
+}
+
+
+def _eos_stp(text: str) -> dict[str, str]:
+    """The root and the ports of each instance of ``show spanning-tree``. The
+    root port is the one with that role, ``-`` on the root bridge."""
+    items: dict[str, str] = {}
+    roots: dict[str, list[str]] = {}  # instance -> priority, address, port
+    instance, in_root = "", False
+    for line in text.splitlines():
+        words = line.split()
+        heading = _EOS_STP_HEADING.match(line.strip())
+        if heading:
+            instance, in_root = heading["name"].upper(), False
+        elif not instance or not words:
+            continue
+        elif words[:2] == ["Root", "ID"] and len(words) >= 4:
+            roots[instance], in_root = [words[-1], "", "-"], True
+        elif words[:2] == ["Bridge", "ID"]:
+            in_root = False
+        elif in_root and words[0] == "Address":
+            roots[instance][1] = words[-1].lower()
+        elif port := _EOS_STP_PORT.match(line.strip()):
+            role = _EOS_STP_ROLES[port["role"].lower()]
+            items[f"{instance} {port['name']}"] = f"{role} {_EOS_STP_STATES[port['state'].lower()]}"
+            if role == "Root" and instance in roots:
+                roots[instance][2] = port["name"]
+    for name, (priority, address, port_name) in roots.items():
+        items[f"{name} root"] = f"{priority} {address or '-'} via {port_name}"
+    return items
+
+
+_EOS_CHANNEL = re.compile(
+    r"^\s*(?:\d+\s+)?(?P<name>Po\d+)\((?P<flags>[^)]*)\)\s+(?P<protocol>[A-Za-z]+)(?:\(\S*\))?(?P<members>.*)$"
+)
+_EOS_MEMBER = re.compile(r"([A-Z][A-Za-z]*\d[\d/.]*)\(([^)]*)\)")
+
+
+def _eos_member(name: str, flags: str) -> str:
+    """A bundled member is ``P`` whatever else is said of it (``PG+``)."""
+    flag = "P" if "P" in flags else "w" if "w" in flags else re.sub(r"\W", "", flags) or "D"
+    return f"{name}({flag})"
+
+
+def _eos_port_channels(text: str) -> dict[str, str]:
+    """The port-channels of ``show port-channel dense``, as ``_port_channels``
+    writes them; a long member list continues on the next line."""
+    items: dict[str, tuple[str, str, list[str]]] = {}
+    current = ""
+    for line in text.splitlines():
+        found = _EOS_CHANNEL.match(line)
+        if found:
+            current = found["name"]
+            flags = re.sub(r"\W", "", found["flags"]) or "-"
+            items[current] = (flags, found["protocol"], [])
+        if current and (found or line[:1].isspace()):
+            members = found["members"] if found else line
+            items[current][2].extend(_eos_member(*member) for member in _EOS_MEMBER.findall(members))
+    return {name: " ".join((flags, protocol, *sorted(members))) for name, (flags, protocol, members) in items.items()}
+
+
+_EOS_MODULE_OK = ("ok", "active", "standby")
+
+
+def _eos_modules(text: str) -> dict[str, str]:
+    """The modules of ``show module``: model and status per module, an active
+    or standby supervisor being ``ok`` (which one is which moves on a
+    reload). A switch that prints no status table has no items."""
+    models: dict[str, str] = {}
+    states: dict[str, str] = {}
+    table = ""
+    for line in text.splitlines():
+        words = line.split()
+        if not words:
+            table = ""
+        elif words[0] == "Module":
+            if "Model" in words:
+                table = "model"
+            elif "Status" in words:
+                table = "status" if "Uptime" in words else "last"
+            else:
+                table = ""
+        elif not table or line.lstrip().startswith("-") or len(words) < 2:
+            continue
+        elif table == "model" and len(words) >= 4 and words[1].isdigit():
+            models[words[0]] = words[-2]
+        elif table != "model":
+            # A long module name is one space from its status.
+            status = words[-1] if table == "last" else re.split(r"\s{2,}", line.split(None, 1)[1].strip())[0]
+            status = "-".join(status.lower().split())
+            states[words[0]] = "ok" if status in _EOS_MODULE_OK else status
+    return {f"module {name}": f"{models.get(name, '-')} {status}" for name, status in states.items()}
+
+
+_EOS_MLAG_STATE = {
+    "state": ("mlag state", "active"),
+    "negotiation status": ("mlag negotiation", "connected"),
+    "peer-link status": ("mlag peer-link", "up"),
+    "local-int status": ("mlag local-int", "up"),
+}
+_EOS_MLAG_PORT = re.compile(
+    r"^\s*(?P<id>\d+)\s+(?:.*?\s)?(?P<state>active-full|active-partial|inactive|disabled|configured)(?:\s|$)",
+    re.IGNORECASE,
+)
+
+
+def _eos_mlag(text: str) -> dict[str, str]:
+    """MLAG from ``show mlag`` (nothing when no domain is configured) and
+    ``show mlag interfaces`` (each MLAG port): ``Ready`` when healthy, else
+    the word shown."""
+    said: dict[str, str] = {}
+    items: dict[str, str] = {}
+    for line in text.splitlines():
+        port = _EOS_MLAG_PORT.match(line)
+        if port:
+            state = port["state"].lower()
+            items[f"mlag port {port['id']}"] = "Ready" if state == "active-full" else state
+            continue
+        key, _, value = line.partition(":")
+        if value.strip():
+            said.setdefault(key.strip().lower(), "-".join(value.split()))
+    if "domain-id" in said:
+        for key, (name, healthy) in _EOS_MLAG_STATE.items():
+            if key in said:
+                items[name] = "Ready" if said[key].lower() == healthy else said[key]
+    return items
+
+
+_EOS_POWER_ROW = re.compile(r"^\s*(?P<name>\d+)\s+\S.*\d(?:\.\d+)?W\s+(?P<status>[A-Za-z].*?)(?:\s{2,}.*)?$")
+_EOS_FAN_ROW = re.compile(r"^\s*(?P<name>\S*\d\S*)\s+(?P<status>[A-Za-z]+(?: [A-Za-z]+)*?)(?=\s{2,}|\s+\d|\s*$)")
+
+
+def _eos_environment(text: str) -> dict[str, str]:
+    """The power supplies and fans of ``show system environment all``: a
+    status word each. Models, watts, amps and speeds are left out."""
+    items: dict[str, str] = {}
+    table = ""
+    for line in text.splitlines():
+        words = line.split()
+        if not words or line.rstrip().endswith(":"):
+            table = ""
+        elif "Supply" in words and "Capacity" in words:
+            table = "power"
+        elif "Status" in words and ("Fan" in words or "Tray" in words):
+            table = "fan"
+        elif table:
+            row = (_EOS_POWER_ROW if table == "power" else _EOS_FAN_ROW).match(line)
+            if row:
+                name = f"{'PS' if table == 'power' else 'fan'} {row['name']}"
+                items[name] = "-".join(row["status"].lower().split())
+    return items
+
+
+def _eos_lldp(text: str) -> dict[str, str]:
+    """The neighbors of ``show lldp neighbors``, as ``_layer2_neighbors``
+    writes them: port, device ID (without its domain), neighbor port, TTL."""
+    found: dict[str, list[str]] = {}
+    listing = False
+    for line in text.splitlines():
+        words = line.split()
+        if "Neighbor Device ID" in line:
+            listing = True
+        elif listing and len(words) >= 4 and words[-1].isdigit():
+            device = words[1] if _MAC.fullmatch(words[1]) else words[1].split(".")[0]
+            found.setdefault(f"lldp {words[0]}", []).append(f"{device.lower()} {_short_name(' '.join(words[2:-1]))}")
+    return {key: ", ".join(sorted(values)) for key, values in found.items()}
+
+
+def _eos_vrrp(text: str) -> dict[str, str]:
+    """The groups of ``show vrrp brief``: state and virtual address (the last
+    address of the line)."""
+    items: dict[str, str] = {}
+    for line in text.splitlines():
+        words = line.split()
+        group = next((w for w in words[1:3] if w.isdigit()), "")
+        state = next((w for w in words[2:] if w.lower() in (*_FHRP_WORDS, "stopped")), "")
+        addresses = [a for a in (_address(w.split("/")[0]) for w in words) if a]
+        if group and state and addresses:
+            items[f"vrrp {words[0]} {group}"] = f"{state.capitalize()} {addresses[-1].lower()}"
+    return items
+
+
+_EOS_POE_ROW = re.compile(
+    r"^(?P<port>[A-Za-z]+\d[\d/]*)\s.*?\s(?P<state>[A-Za-z]+(?:-[A-Za-z]+)?)\s+(?P<class>class\d|n/a|-+)(?:\s|$)",
+    re.IGNORECASE,
+)
+
+
+def _eos_poe(text: str) -> dict[str, str]:
+    """The ports of ``show poe``: state (``on`` when powered) and class.
+    Watts, volts and temperatures are left out."""
+    items: dict[str, str] = {}
+    for line in text.splitlines():
+        row = _EOS_POE_ROW.match(line)
+        if row:
+            state = row["state"].lower()
+            items[row["port"]] = f"{'on' if state == 'powered' else state} {row['class'].lower()}"
+    return items
+
+
+def _eos_trunks(text: str) -> dict[str, str]:
+    """``_trunks`` for EOS, which names a whole list ``All`` or ``None``."""
+    return _trunks(re.sub(r"(?m)^(\S+[ \t]+)All[ \t]*$", r"\g<1>1-4094", text))
 
 
 # ── IOS-XR tables that no other platform's reader matches ────────────────────
@@ -1224,7 +1465,37 @@ def _nxos_err_disabled(text: str) -> dict[str, str]:
     return {m["port"]: _NXOS_THROUGH_STATUS.sub("", re.split(r"\s{2,}", m["rest"])[-1]).lower() for m in rows if m}
 
 
-_NXOS_READERS: dict[str, Callable[[str], dict[str, str]]] = {
+# Reads one answer into items; ``None``: a layout it cannot read.
+_Reader = Callable[[str], dict[str, str] | None]
+
+# Area -> the common reader of its answers.
+_READERS: dict[str, _Reader] = {
+    "stp": _stp,
+    "trunks": _trunks,
+    "port_channels": _port_channels,
+    "modules": _modules,
+    "stack": _stack,
+    "environment": _environment,
+    "cdp_lldp": _layer2_neighbors,
+    "fhrp": _fhrp,
+    "vlans": _vlans,
+    "poe": _poe,
+    "err_disabled": _err_disabled,
+}
+_EOS_READERS: dict[str, _Reader] = {
+    "stp": _laid_out(r"spanning[ -]tree|^(?:MST|VL|VLAN)\d+\s*$", _eos_stp),
+    "trunks": _laid_out(r"^Port\s+(?:Mode|Vlans)\b", _eos_trunks),
+    "port_channels": _laid_out(r"Port-Channel\s+Protocol", _eos_port_channels),
+    "modules": _laid_out(r"^Module\s.*\b(?:Model|Status)\b", _eos_modules),
+    "stack": _laid_out(r"\bmlag\b", _eos_mlag),
+    "environment": _laid_out(r"Supply\s.*Capacity|(?:Fan|Tray)\s+Status", _eos_environment),
+    "cdp_lldp": _laid_out(r"Neighbor Device ID", _eos_lldp),
+    "fhrp": _laid_out(r"^Interface\s.*\bState\b", _eos_vrrp),
+    "vlans": _laid_out(r"^VLAN\s+Name\s+Status", _vlans),
+    "poe": _laid_out(r"\bPSE\b|\bState\b.*\bClass\b", _eos_poe),
+    "err_disabled": _laid_out(r"^Port\s.*\bStatus\b", _err_disabled),
+}
+_NXOS_READERS: dict[str, _Reader] = {
     "modules": nxos_modules,
     "stack": nxos_stack,
     "environment": nxos_environment,
@@ -1507,7 +1778,8 @@ def _cx_poe(text: str) -> dict[str, str]:
 
 
 # Device type -> area -> the reader that replaces the common one.
-_PLATFORM_READERS: dict[str, dict[str, Callable[[str], dict[str, str]]]] = {
+_PLATFORM_READERS: dict[str, dict[str, _Reader]] = {
+    "arista_eos": _EOS_READERS,
     "aruba_aoscx": {
         "stp": _cx_stp,
         "trunks": _cx_trunks,
@@ -1540,20 +1812,6 @@ _PLATFORM_READERS: dict[str, dict[str, Callable[[str], dict[str, str]]]] = {
     "cisco_nxos": _NXOS_READERS,
     "cisco_nxos_ssh": _NXOS_READERS,
 }
-# Area -> the reader of the platforms that share the common layout.
-_TABLE_READERS: dict[str, Callable[[str], dict[str, str]]] = {
-    "stp": _stp,
-    "trunks": _trunks,
-    "port_channels": _port_channels,
-    "modules": _modules,
-    "stack": _stack,
-    "environment": _environment,
-    "cdp_lldp": _layer2_neighbors,
-    "fhrp": _fhrp,
-    "vlans": _vlans,
-    "poe": _poe,
-    "err_disabled": _err_disabled,
-}
 
 
 def parse_state(
@@ -1567,7 +1825,7 @@ def parse_state(
     if "stp" in own:  # the per-VLAN reads follow_up_commands added
         more = tuple(sorted(c for c in plain if c.startswith(f"{_NG_VLAN_STP} ")))
         reads = {**reads, "stp": (*reads["stp"], *more)}
-    readers = {**_TABLE_READERS, **own}
+    readers = {**_READERS, **own}
     state = {
         "routes": _routes(str(device_type or ""), plain),
         "neighbors": _neighbors(reads, plain),
@@ -1724,7 +1982,7 @@ def _fhrp_worse(before: str, after: str | None) -> bool:
     if after is None:
         return True
     return (
-        after.split()[0] in ("Init", "Initial", "Listen", "Speak", "Disabled")
+        after.split()[0] in ("Init", "Initial", "Listen", "Speak", "Disabled", "Stopped")
         or after.split()[-1] != before.split()[-1]
     )
 

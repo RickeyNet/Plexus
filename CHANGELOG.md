@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- State checks: Arista EOS switches are now read on the switching areas too (spanning tree, trunks, port-channels, modules, MLAG, power and fans, LLDP neighbors, VRRP, VLANs, PoE and err-disabled ports), in state captures and in the snapshots around an upgrade. The EOS output layouts have not been checked against a switch; an answer Plexus does not recognise shows as not read. See [the upgrade guide](docs/upgrade-tool-guide.md#state-checks-around-the-upgrade).
 - State captures: HPE Aruba AOS-CX switches now include spanning tree, trunks, LAGs, modules, VSF and VSX, power supplies and fans, CDP and LLDP neighbors, VRRP, VLANs and PoE, not only routes, routing neighbors, interfaces, MAC and ARP entries.
 - Fixed: State captures on Cisco IOS-XR routers: a fan with no speed reading (`-`) now counts as stopped, fixed power supplies that print no volts or amps are now listed, a standby route processor written `(Ready, ...)` is now read, and a long HSRP or VRRP row that wraps onto more lines keeps its virtual address.
 - State captures: Cisco IOS-XR routers now also report bundles, nodes, route processor redundancy, power supplies and fans, CDP and LLDP neighbors, and HSRP and VRRP, so a before and after comparison shows what did not come back.

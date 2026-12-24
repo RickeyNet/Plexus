@@ -153,6 +153,7 @@ _REJECTIONS = (
     "syntax error",
     "command fail",
     "command parse error",
+    "unavailable command",  # EOS: not on this hardware
 )
 
 
@@ -580,6 +581,7 @@ ARISTA_EOS = ShowCommands(
         "show port-channel",
         "show lacp",
         "show mlag",
+        "show poe",
         "show vxlan vtep",
         "show vxlan vni",
         "show environment",
@@ -627,6 +629,17 @@ ARISTA_EOS = ShowCommands(
         "interfaces": ("show interfaces description",),
         "mac": ("show mac address-table",),
         "arp": ("show ip arp vrf all",),
+        "stp": ("show spanning-tree",),
+        "trunks": ("show interfaces trunk",),
+        "port_channels": ("show port-channel dense",),
+        "modules": ("show module",),
+        "stack": ("show mlag", "show mlag interfaces"),
+        "environment": ("show system environment all",),
+        "cdp_lldp": ("show lldp neighbors",),
+        "fhrp": ("show vrrp brief",),
+        "vlans": ("show vlan brief",),
+        "poe": ("show poe",),
+        "err_disabled": ("show interfaces status errdisabled",),
     },
 )
 

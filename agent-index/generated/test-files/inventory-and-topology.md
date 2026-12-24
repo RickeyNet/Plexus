@@ -21,6 +21,7 @@ Inventory, devices, hosts, hardware, IPAM, DHCP, topology, custom fields, object
 - `test_device_state.py` **[large: ~1k lines]**: What a state capture sends to each platform, how the answers are read, and how two states are compared and judged.
 - `test_device_state_aoscx.py`: The state snapshot of an HPE Aruba AOS-CX switch.
 - `test_device_state_areas.py`: The module, stack, power, neighbor, first-hop redundancy, VLAN, PoE and err-disabled areas of a state capture: what is sent, how the answer…
+- `test_device_state_eos.py`: The switching areas of a state capture of an Arista EOS switch: what is sent, how the answers are read and what counts as a loss.
 - `test_dhcp.py`: Tests for DHCP scope/lease integration (Phase F).
 - `test_dhcp_pools.py`: DHCP pool utilization monitoring (netcontrol/dhcp_pools.py).
 - `test_dynamic_groups.py`: Dynamic groups (saved host filters): filter validation, every criterion, the RE2 refusal, object scope on members and preview, CRUD permiss…

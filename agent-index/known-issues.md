@@ -10,6 +10,12 @@ privately.
 
 ## Bugs and parity gaps
 
+- The state snapshot's Arista EOS readers for the switching areas
+  (`netcontrol/device_state.py`) were written from documented column names and
+  invented output, never a switch. An answer without the expected headings shows
+  as not read; a different row layout under them would read as no items. Check
+  each against a lab switch.
+
 | Area | Issue | Where |
 |------|-------|-------|
 | Upgrades | On a platform with no install state (every one but `cisco_xe`; NX-OS keeps its own results and is not affected), a device whose Activate was cut off after the reload (a restart of Plexus), or whose state comparison failed, is marked verified with no passing comparison by a later Activate, Verify, Check status or Transfer that finds it on the target. The AOS-CX design states the rule for that platform. | `_mark_device_on_target_version` callers in `netcontrol/routes/upgrades.py` |
