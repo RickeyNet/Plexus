@@ -477,6 +477,12 @@ CISCO_XR = ShowCommands(
         "isis": ("show isis adjacency",),
         "interfaces": ("show interfaces description",),
         "arp": ("show arp vrf all",),
+        "port_channels": ("show bundle",),
+        "modules": ("show platform",),
+        "stack": ("show redundancy summary",),
+        "environment": ("show environment",),
+        "cdp_lldp": ("show cdp neighbors", "show lldp neighbors"),
+        "fhrp": ("show hsrp brief", "show vrrp brief"),
     },
 )
 
@@ -863,6 +869,7 @@ ARUBA_AOSCX = ShowCommands(
         "show lacp",
         "show vsf",
         "show vsx status",
+        "show vsx brief",
         "show power-over-ethernet",
         "show environment",
         "show ntp status",
@@ -907,6 +914,16 @@ ARUBA_AOSCX = ShowCommands(
         "interfaces": ("show interface brief",),
         "mac": ("show mac-address-table",),
         "arp": ("show arp all-vrfs",),
+        "stp": ("show spanning-tree",),
+        "trunks": ("show interface",),
+        "port_channels": ("show lacp interfaces",),
+        "modules": ("show module",),
+        "stack": ("show vsf", "show vsx status", "show vsx brief"),
+        "environment": ("show environment power-supply", "show environment fan"),
+        "cdp_lldp": ("show lldp neighbor-info", "show cdp neighbor-info"),
+        "fhrp": ("show vrrp brief",),
+        "vlans": ("show vlan",),
+        "poe": ("show power-over-ethernet brief",),
     },
 )
 

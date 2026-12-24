@@ -42,9 +42,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2)
 - `device_model.py`: Device model for hosts: the constants and rules, with no I/O.
 - `device_neighbors.py`: The neighbors of one device, for its device page: the CDP / LLDP links that name it as either end, as one row per neighbor port.
 - `device_restart.py`: A device restart told from its polled uptime.
-- `device_state.py` **[large: ~1k lines]**: The running state of a device as one comparable record: its routes, routing neighbors, interface states, and how many MAC and ARP entries i…
-- `device_state.py` **[large: ~1k lines]**: The running state of a device as one comparable record: its routes, routing neighbors, interface states, and how many MAC and ARP entries i…
-- `device_state.py` **[large: ~1k lines]**: The running state of a device as one comparable record: its routes, routing neighbors, interface states, and how many MAC and ARP entries i…
+- `device_state.py` **[large: ~2k lines]**: The running state of a device as one comparable record: its routes, routing neighbors, interface states, and how many MAC and ARP entries i…
 - `dhcp_pools.py`: DHCP pool utilization: the pools, their alert level and their alerts.
 - `discovery_crawl.py`: The discovery crawl: from seed devices out along CDP / LLDP neighbors.
 - `docs_catalog.py`: The documentation catalog: which repository documents are user guides.
@@ -142,3 +140,6 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2)
 - `sso.py`: Single sign-on: the parts every protocol shares, with no FastAPI in it.
 - `status_poll.py`: The status poll: a short read of every host between its full polls.
 - `synthetic_probes.py`: Synthetic probes: scheduled HTTP, TCP, DNS and ICMP checks from the Plexus server (docs/service-monitoring.md).
+- `syslog_activity.py`: Syslog rule activity: what the rules matched in the received traffic and what they missed.
+- `syslog_rules.py` **[large: ~2k lines]**: Syslog alert rules: received syslog messages acted on by the server.
+- `syslog_stream.py`: Syslog over TCP (RFC 6587) and TLS (RFC 5425).

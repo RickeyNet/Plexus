@@ -634,6 +634,274 @@ def test_a_state_stored_with_five_areas_still_compares():
     assert mixed["stp"] == "not_compared"
 
 
+# ── Cisco IOS-XR ─────────────────────────────────────────────────────────────
+
+XR_STAMP = "Mon Dec 21 10:00:00.000 UTC\n"
+XR_AREAS = ("interfaces", "neighbors", "arp", "port_channels", "modules", "stack", "environment", "cdp_lldp", "fhrp")
+XR_ABSENT = ("mac", "stp", "trunks", "vlans", "poe", "err_disabled")
+XR = {
+    "show route summary": "Route Source    Routes\nTotal           1\n",
+    "show route": "S*   0.0.0.0/0 [1/0] via 192.0.2.1, 1d00h\n",
+    "show route vrf all": "",
+    "show bgp all all summary": (
+        "Neighbor        Spk    AS MsgRcvd MsgSent   TblVer  InQ OutQ  Up/Down  St/PfxRcd\n"
+        "192.0.2.9         0 65002    100     100       12    0    0 1d02h            4\n"
+    ),
+    "show bgp vrf all summary": "",
+    "show ospf neighbor": "198.51.100.1   1   FULL/  -   00:00:35   192.0.2.6   TenGigE0/0/0/0\n",
+    "show ospf vrf all neighbor": "",
+    "show isis adjacency": "core-2   Te0/0/0/1   *PtoP*   Up   23   1d02h   Yes None None\n",
+    "show interfaces description": (
+        "Interface          Status      Protocol    Description\n"
+        "Te0/0/0/0          up          up          core\n"
+        "Te0/0/0/1          admin-down  admin-down\n"
+    ),
+    "show arp vrf all": "192.0.2.2   00:10:00   0000.5e00.5302  Dynamic  ARPA  TenGigE0/0/0/0\n",
+    "show bundle": """
+Bundle-Ether1
+  Status:                                    Up
+  Local links <active/standby/configured>:   2 / 0 / 2
+  MAC address (source):                      0000.5e00.5301 (Chassis pool)
+  LACP:                                      Operational
+    Flap suppression timer:                  Off
+
+  Port                  Device           State        Port ID         B/W, kbps
+  --------------------  ---------------  -----------  --------------  ----------
+  Te0/0/0/2             Local            Active       0x8000, 0x0001  10000000
+      Link is Active
+  Te0/0/0/3             Local            Active       0x8000, 0x0002  10000000
+      Link is Active
+
+Bundle-Ether2
+  Status:                                    Admin down
+  LACP:                                      Not operational
+
+  Port                  Device           State        Port ID         B/W, kbps
+  Te0/0/0/4             Local            Configured   0x8000, 0x0003  10000000
+  Te0/0/0/4             192.0.2.50       Active       0x8000, 0x0004  10000000
+""",
+    "show platform": """Node              Type                       State             Config state
+--------------------------------------------------------------------------------
+0/RP0/CPU0        A99-RP-SE(Active)          IOS XR RUN        PWR,NSHUT,MON
+0/RP1/CPU0        A99-RP-SE(Standby)         IOS XR RUN        PWR,NSHUT,MON
+0/0/CPU0          A99-8X100GE-SE             IOS XR RUN        PWR,NSHUT,MON
+0/FT0             ASR-9910-FAN               OPERATIONAL       NSHUT
+""",
+    "show redundancy summary": """    Active Node    Standby Node
+    -----------    ------------
+    0/RP0/CPU0     0/RP1/CPU0 (Node Ready, NSR: Ready)
+""",
+    "show environment": """Power    Supply        ------Input----   ------Output---      Status
+Module   Type          Volts/Phase  Amps   Volts    Amps
+--------------------------------------------------------------------------------
+0/PS0/M0/SP   PSU-2KW-ACPI    228.5   1.9   54.5   6.8    OK
+0/PS0/M1/SP   PSU-2KW-ACPI    0.0     0.0   0.0    0.0    FAILED or NO PWR
+
+                   Fan speed (rpm)
+Location  FRU Type        FAN_0  FAN_1
+--------------------------------------
+0/FT0/SP  ASR-9910-FAN    5000   5100
+0/FT1/SP  ASR-9910-FAN    5000   0
+
+Location  TEMPERATURE                 Value   Crit Major Minor
+0/RP0/CPU0  Inlet0                    24      -10  -5    0
+""",
+    "show cdp neighbors": """Capability Codes: R - Router, T - Trans Bridge, B - Source Route Bridge
+                  S - Switch, H - Host, I - IGMP, r - Repeater
+
+Device ID       Local Intrfce    Holdtme Capability Platform  Port ID
+core-router-two.example.com
+                Te0/0/0/0        177     R          ASR9K     Te0/0/0/1
+oob-switch      Mg0/RP0/CPU0/0   150     S I        C9300     Gig 1/0/5
+""",
+    "show lldp neighbors": """Capability codes:
+        (R) Router, (B) Bridge, (T) Telephone, (C) DOCSIS Cable Device
+
+Device ID       Local Intf                     Hold-time  Capability      Port ID
+core-router-2   TenGigE0/0/0/0                 120        R               TenGigE0/0/0/1
+oob-switch      MgmtEth0/RP0/CPU0/0            120        B               Gi1/0/5
+
+Total entries displayed: 2
+""",
+    "show hsrp brief": """                     P indicates configured to preempt.
+                     |
+Interface   Grp Pri P State    Active addr     Standby addr    Group addr
+Te0/0/0/0    10 110 P Active   local           192.0.2.3       192.0.2.1
+IPv6 Groups:
+Interface   Grp Pri P State    Active addr     Standby addr    Group addr
+Te0/0/0/0    10 100   Standby  2001:db8::2     local           2001:db8::1
+""",
+    "show vrrp brief": """                        A indicates IP address owner
+                        | P indicates configured to preempt
+                        | |
+IPv4 Virtual Routers:
+Interface          vrID Prio A P State      Master addr      VRouter addr
+Te0/0/0/1             5  100     P Master   local            192.0.2.129
+""",
+}
+
+
+def _xr(**change: str) -> dict:
+    answers = {**XR, **{command.replace("_", " "): text for command, text in change.items()}}
+    return ds.parse_state("cisco_xr", {command: (XR_STAMP + text, "") for command, text in answers.items()})
+
+
+def test_an_ios_xr_device():
+    allowed = get_driver("cisco_xr").show_commands
+    sent = ds.first_commands("cisco_xr")
+    assert all(allowed.allows(command) for command in (*sent, "show route", "show route vrf all"))
+    assert set(sent) | {"show route", "show route vrf all"} == set(XR)
+    state = _xr()
+    assert [state[area]["status"] for area in ("routes", *XR_AREAS)] == ["ok"] * 10
+    assert [state[area]["status"] for area in XR_ABSENT] == ["absent"] * 6
+    assert state["neighbors"]["count"] == 3 and state["arp"]["count"] == 1
+    assert state["interfaces"]["items"] == {"Te0/0/0/0": "up", "Te0/0/0/1": "disabled"}
+    assert state["port_channels"]["items"] == {
+        "Bundle-Ether1": "Up LACP Te0/0/0/2(Active) Te0/0/0/3(Active)",
+        "Bundle-Ether2": "Admin-down - Te0/0/0/4(Configured)",
+    }
+    assert state["modules"]["items"] == {
+        "0/RP0/CPU0": "A99-RP-SE IOS XR RUN",
+        "0/RP1/CPU0": "A99-RP-SE IOS XR RUN",
+        "0/0/CPU0": "A99-8X100GE-SE IOS XR RUN",
+        "0/FT0": "ASR-9910-FAN OPERATIONAL",
+    }
+    assert state["stack"]["items"] == {"0/RP0/CPU0 and 0/RP1/CPU0": "Ready"}
+    assert state["environment"]["items"] == {
+        "PS 0/PS0/M0": "ok",
+        "PS 0/PS0/M1": "failed or no pwr",
+        "fan 0/FT0": "ok",
+        "fan 0/FT1": "stopped",
+    }
+    assert state["cdp_lldp"]["items"] == {
+        "cdp Te0/0/0/0": "core-router-two Te0/0/0/1",
+        "cdp Mg0/RP0/CPU0/0": "oob-switch Gi1/0/5",
+        "lldp Te0/0/0/0": "core-router-2 Te0/0/0/1",
+        "lldp Mg0/RP0/CPU0/0": "oob-switch Gi1/0/5",
+    }
+    assert state["fhrp"]["items"] == {
+        "hsrp Te0/0/0/0 10": "Active 192.0.2.1",
+        "hsrp Te0/0/0/0 10 ipv6": "Standby 2001:db8::1",
+        "vrrp Te0/0/0/1 5": "Master 192.0.2.129",
+    }
+
+
+def test_ios_xr_losses_and_what_is_not_one():
+    moved = _xr(
+        show_platform=XR["show platform"].replace("(Active)", "(x)").replace("(Standby)", "(Active)"),
+        show_redundancy_summary="    0/RP1/CPU0(A)  0/RP0/CPU0(S) (Node Ready, NSR:Not Configured)\n",
+        show_environment=XR["show environment"].replace("228.5", "229.1").replace("5100", "5600"),
+    ).copy()
+    rows = _rows(_xr(), moved)
+    assert [rows[area]["result"] for area in ("stack", "environment")] == ["same"] * 2
+    assert rows["modules"]["lost"] == 0
+
+    after = _xr(
+        show_bundle=XR["show bundle"].replace("Local            Active ", "Local            Negotiating ", 1),
+        show_platform=XR["show platform"].replace("A99-8X100GE-SE             IOS XR RUN", "A99-8X100GE-SE   IN-RESET"),
+        show_redundancy_summary="    0/RP0/CPU0     0/RP1/CPU0 (Node Not Ready, NSR: Not Ready)\n",
+        show_environment=XR["show environment"].replace("6.8    OK", "0.0    FAILED"),
+        show_cdp_neighbors="",
+        show_hsrp_brief="",
+    )
+    rows = _rows(_xr(), after)
+    lost = {area: rows[area]["lost"] for area in XR_AREAS}
+    assert lost == {
+        "interfaces": 0,
+        "neighbors": 0,
+        "arp": 0,
+        "port_channels": 1,
+        "modules": 1,
+        "stack": 1,
+        "environment": 1,
+        "cdp_lldp": 2,
+        "fhrp": 2,
+    }
+    booting = _xr(
+        show_platform=XR["show platform"].replace("A99-8X100GE-SE             IOS XR RUN", "A99  MBI-BOOTING")
+    )
+    assert _rows(_xr(), booting)["modules"]["lost"] == 0
+    # No standby at all: the pair is gone.
+    alone = _xr(show_redundancy_summary="    0/RP0/CPU0     N/A\n")
+    assert _rows(_xr(), alone)["stack"]["lost"] == 1
+
+
+def test_ios_xr_empty_and_rejected_answers():
+    empty = ds.parse_state("cisco_xr", {command: (XR_STAMP, "") for command in XR})
+    for area in ("port_channels", "modules", "stack", "environment", "cdp_lldp", "fhrp"):
+        assert (empty[area]["status"], empty[area]["count"]) == ("ok", 0), area
+    assert empty["interfaces"]["status"] == "failed"
+    refused = ds.parse_state("cisco_xr", {command: (XR_STAMP + REFUSED, "") for command in XR})
+    for area in ("port_channels", "modules", "stack", "environment", "cdp_lldp", "fhrp"):
+        assert refused[area]["status"] == "absent", area
+    late = ds.parse_state("cisco_xr", {"show bundle": ("", "ReadTimeout")})
+    assert late["port_channels"]["status"] == "failed"
+
+
+def test_an_ios_xr_state_stored_before_these_areas_were_read_is_not_judged():
+    old = _xr()
+    for area in ("port_channels", "modules", "stack", "environment", "cdp_lldp", "fhrp"):
+        old[area] = {"status": "absent", "error": "", "count": 0, "items": None}
+    rows = ds.compare_states(old, _xr())
+    assert ds.judge(rows, ds.UPGRADE_STATE_RULE) == []
+
+
+def test_ios_xr_power_modules_in_trays_are_read():
+    """An ASR 9000 names a supply by its tray and module."""
+    text = (
+        "0/PT0-PM0     1k6W-AC         216.0   2.4   12.0   38.1   OK\n"
+        "0/PT0-PM1     1k6W-AC         215.0   2.1   12.0   33.0   OK\n"
+        "0/FT0/SP      ASR-9006-FAN    5000    5000\n"
+    )
+    before = _xr(show_environment=text)
+    assert before["environment"]["items"] == {"PS 0/PT0-PM0": "ok", "PS 0/PT0-PM1": "ok", "fan 0/FT0": "ok"}
+    failed = text.replace("215.0   2.1   12.0   33.0   OK", "0.0     0.0   0.0    0.0    FAILED or NO PWR")
+    rows = ds.compare_states(before, _xr(show_environment=failed))
+    assert {row["area"]: row["lost"] for row in rows}["environment"] == 1
+    assert ds.judge(rows, ds.UPGRADE_STATE_RULE) == ["Power supplies and fans: 1 lost (limit 0): PS 0/PT0-PM1"]
+
+
+def test_ios_xr_a_fan_without_a_reading_is_stopped():
+    """A failed fan may print ``-`` in place of its speed, in any column."""
+    text = "0/FT0        ASR-9006-FAN-V2     7590    7560    7590\n"
+    before = _xr(show_environment=text)
+    for dashed in ("-    7560    7590", "7590    -    7590", "7590    7560    -"):
+        after = _xr(show_environment=text.replace("7590    7560    7590", dashed))
+        assert after["environment"]["items"] == {"fan 0/FT0": "stopped"}
+        assert {row["area"]: row["lost"] for row in ds.compare_states(before, after)}["environment"] == 1
+
+
+def test_ios_xr_fixed_supplies_without_readings_are_read():
+    text = "Power Supply Status\nModule Type\n0/PM0 N540-PSU-FIXED-D OK\n0/PM1 N540-PSU-FIXED-D OFFLINE\n"
+    assert _xr(show_environment=text)["environment"]["items"] == {"PS 0/PM0": "ok", "PS 0/PM1": "offline"}
+
+
+def test_ios_xr_redundancy_without_the_word_node():
+    text = "    0/RP0/CPU0     0/RP1/CPU0 (Ready, NSR: Ready)\n"
+    assert _xr(show_redundancy_summary=text)["stack"]["items"] == {"0/RP0/CPU0 and 0/RP1/CPU0": "Ready"}
+
+
+def test_ios_xr_a_wrapped_hsrp_row_keeps_the_virtual_address():
+    """A long IPv6 row goes on over two more lines; the active router's
+    address at the end of the first is not the virtual one."""
+    head = "Interface   Grp Pri P State    Active addr     Standby addr    Group addr\nIPv6 Groups:\n"
+
+    def rows(active: str, preempt: str = "P") -> str:
+        return (
+            f"{head}Te0/0/0/0    10 100 {preempt} Standby  {active}\n"
+            + " " * 47
+            + "local\n"
+            + " " * 64
+            + "2001:db8::1\n"
+        )
+
+    before = _xr(show_hsrp_brief=rows("2001:db8:0:1::aaaa"))
+    key = "hsrp Te0/0/0/0 10 ipv6"
+    assert before["fhrp"]["items"][key] == "Standby 2001:db8::1"
+    for after in (rows("2001:db8:0:1::bbbb"), rows("2001:db8:0:1::aaaa", " ")):
+        assert _xr(show_hsrp_brief=after)["fhrp"]["items"][key] == "Standby 2001:db8::1"
+
+
 # ── Netgear managed switches ─────────────────────────────────────────────────
 
 NETGEAR = "netgear_prosafe"

@@ -18,6 +18,8 @@ privately.
 
 | Area | Issue | Where |
 |------|-------|-------|
+| Upgrades | On a platform with no install state (every one but `cisco_xe`; NX-OS keeps its own results and is not affected), a device whose Activate was cut off after the reload (a restart of Plexus), or whose state comparison failed, is marked verified with no passing comparison by a later Activate, Verify, Check status or Transfer that finds it on the target. The AOS-CX design states the rule for that platform. | `_mark_device_on_target_version` callers in `netcontrol/routes/upgrades.py` |
+| State captures | The AOS-CX readers were not checked on a lab switch. Published switch output covers only the fan, PoE and spanning tree layouts. CDP, VRRP, power supplies, LAGs, VSF and VSX rest on vendor documentation or invented output; compare them with a real switch (the model matters: fan names differ) before relying on a comparison. | `_cx_*` readers and `_fhrp` in `netcontrol/device_state.py` |
 | Netgear | The route table reader keeps no port for a `directly connected, 0/11` route (the manual's form), nor for `via <address>, 0/1`, so a state capture does not show a route moving to another port | `netcontrol/integrations/pathtrace/route_tables.py` |
 | Upgrades | An NX-OS switch in ACI mode is not recognised as such. Texts marked Unconfirmed in `docs/superpowers/specs/2026-12-21-upgrade-cisco-nxos-design.md` were not checked on a lab switch. | `netcontrol/routes/upgrades.py`, `netcontrol/drivers/cisco_nxos.py` |
 | Software/CVE | `AGENTS.md` names native cloud findings feeds (AWS Inspector, Security Hub, Azure Defender for Cloud) as advisory sources; none is implemented. The coverage matrix lists the gap. | `docs/vendor-monitoring-coverage.md` |
@@ -56,6 +58,13 @@ privately.
 | Monitoring | The Rules tab (syslog and trap rules) scrolls sideways on the whole page at 375px (page 787px wide in a 496px window): the screen-reader-only Severity labels in each rule row are absolutely positioned and the `.table-scroll` wrapper is not positioned, so they escape its clipping. The tables themselves scroll and stay readable. A global `position: relative` on `.table-scroll` would clip popovers in other tables, so fix it per table. | `netcontrol/static/css/style.css` `.table-scroll`, `netcontrol/static/frontend/src/pages/Monitoring/` rules tables |
 | Monitoring | A manual certificate entry saved with Expires on 2027-01-15 shows Jan 14, 2027, 5:00 PM in the Certificates list and detail (the edit form still reads 2027-01-15): the date is stored as UTC midnight and shown in the browser's time zone (seen in a UTC-8 browser), so the day is one early west of UTC. Found in a new-interface sweep. | Certificates tab and certificate dialogs in `netcontrol/static/frontend/src/pages/Monitoring/` |
 | Monitoring | A user who reads `monitoring` without modify access is offered two write actions the server then refuses with 403 "Read-only access for 'monitoring'": **+ New Target** under Configure > SLA Targets (only Evaluate Now is gated there, on the admin role) and the Cato checks' **Run Check** buttons under Configure > Rules. Every other write action of the page is hidden from that user. Seen with the seeded user `readonly` (verify-plexus `features/seeded-pages.md`). | `netcontrol/static/frontend/src/pages/Monitoring/SlaTargetsTab.tsx`, `AlertFeedsTab.tsx` |
+
+- **IOS-XR state parsers have not seen router output** (`netcontrol/device_state.py`,
+  `_xr_*`, `_fhrp`, `_layer2_neighbors`): they follow Cisco's published samples only.
+  Two layouts are unconfirmed and would silently drop a neighbor: a
+  `show cdp neighbors` row that wraps before its Port ID, and a
+  `show lldp neighbors` Device ID that fills its column and runs into Local Intf.
+  Needs captures from a lab router.
 
 ## CI gaps
 
