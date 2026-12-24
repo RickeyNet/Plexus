@@ -98,8 +98,8 @@ Tables from s to z (part 2 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/software_firmware.py`: `sync_firmware_advisories`
   - `netcontrol/routes/software_ghsa.py`: `_withdraw`, `sync`
 - Routes (8): `GET /api/software/advisories`, `POST /api/software/advisories`, `POST /api/software/advisories/import`, `DELETE /api/software/advisories/{advisory_id}`, `PUT /api/software/advisories/{advisory_id}`, `GET /api/software/alerts` (+2)
-- Requested by (5): `api/software.ts:useAcknowledgeSoftwareAlert`, `api/software.ts:useDeleteSoftwareAdvisory`, `api/software.ts:useImportSoftwareAdvisories`, `api/software.ts:useSaveSoftwareAdvisory`, `api/software.ts:useSoftwareHistory`
-- Candidate tests: `tests/test_software.py`, `tests/test_cve_enrichment.py`, `tests/test_opnsense_topology.py`, `tests/test_software_lifecycle.py`, `tests/test_software_meraki_advisories.py`, `tests/test_app_monitors.py` (+6)
+- Requested by (6): `api/software.ts:useAcknowledgeSoftwareAlert`, `api/software.ts:useDeleteSoftwareAdvisory`, `api/software.ts:useImportSoftwareAdvisories`, `api/software.ts:useSaveSoftwareAdvisory`, `api/software.ts:useSoftwareDeviceAlerts`, `api/software.ts:useSoftwareHistory`
+- Candidate tests: `tests/test_software.py`, `tests/test_cve_enrichment.py`, `tests/test_opnsense_topology.py`, `tests/test_software_lifecycle.py`, `tests/test_software_meraki_advisories.py`, `tests/test_app_monitors.py` (+7)
 
 ## `software_alerts`
 
@@ -112,8 +112,8 @@ Tables from s to z (part 2 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/software.py` (9): `_notify`, `_overview_payload`, `_store_meraki_advisory` (+6)
   - `netcontrol/routes/software_eol.py`: `sync_lifecycle_advisories`
 - Routes (4): `DELETE /api/software/advisories/{advisory_id}`, `GET /api/software/alerts`, `POST /api/software/alerts/{alert_id}/acknowledge`, `GET /api/software/history`
-- Requested by (3): `api/software.ts:useAcknowledgeSoftwareAlert`, `api/software.ts:useDeleteSoftwareAdvisory`, `api/software.ts:useSoftwareHistory`
-- Candidate tests: `tests/test_software.py`, `tests/test_software_lifecycle.py`, `tests/test_cve_enrichment.py`, `tests/test_mcp_tools_compliance_software.py`, `tests/test_opnsense_topology.py`, `tests/test_seeded_app_extras.py` (+6)
+- Requested by (4): `api/software.ts:useAcknowledgeSoftwareAlert`, `api/software.ts:useDeleteSoftwareAdvisory`, `api/software.ts:useSoftwareDeviceAlerts`, `api/software.ts:useSoftwareHistory`
+- Candidate tests: `tests/test_software.py`, `tests/test_software_lifecycle.py`, `tests/test_cve_enrichment.py`, `tests/test_mcp_tools_compliance_software.py`, `tests/test_opnsense_topology.py`, `tests/test_seeded_app_extras.py` (+7)
 
 ## `software_eol_entries`
 
@@ -172,14 +172,14 @@ Tables from s to z (part 2 of 8). Per table, what a change to it moves, first or
   - `netcontrol/mcp/tools/software.py:list_software_versions` uses `list_software_versions`
   - `netcontrol/routes/software.py:_notify` uses `list_software_versions`
   - `netcontrol/routes/software.py:_overview_payload` uses `list_recent_version_changes`, `list_software_alerts`, `list_software_versions`, `software_alert_summary`
-  - `netcontrol/routes/software.py:acknowledge_alert_api` uses `list_software_alerts` · `POST /api/software/alerts/{alert_id}/acknowledge` ← `api/software.ts:useAcknowledgeSoftwareAlert` (used by `pages/Software/Software.tsx`)
+  - `netcontrol/routes/software.py:acknowledge_alert_api` uses `list_software_alerts` · `POST /api/software/alerts/{alert_id}/acknowledge` ← `api/software.ts:useAcknowledgeSoftwareAlert`
   - `netcontrol/routes/software.py:evaluate_software_alerts` uses `list_software_alerts`, `list_software_versions`
-  - `netcontrol/routes/software.py:list_alerts_api` uses `list_software_alerts` · `GET /api/software/alerts`
+  - `netcontrol/routes/software.py:list_alerts_api` uses `list_software_alerts` · `GET /api/software/alerts` ← `api/software.ts:useSoftwareDeviceAlerts`
   - `netcontrol/routes/software.py:refresh_software` uses `replace_software_versions`
   - `netcontrol/routes/software.py:run_psirt_sync` uses `list_software_versions`
-  - `netcontrol/routes/software.py:software_history_api` uses `list_software_versions` · `GET /api/software/history` ← `api/software.ts:useSoftwareHistory` (used by `pages/Software/DeviceHistoryModal.tsx`)
+  - `netcontrol/routes/software.py:software_history_api` uses `list_software_versions` · `GET /api/software/history` ← `api/software.ts:useSoftwareHistory`
   - `netcontrol/routes/software_eol.py:sync_lifecycle_advisories` uses `list_software_versions`
-- Candidate tests: `tests/test_software.py`, `tests/test_mcp_tools_compliance_software.py`, `tests/test_meraki_firmware.py`, `tests/test_seeded_app_extras.py`, `tests/test_software_lifecycle.py`, `tests/test_software_meraki_advisories.py` (+6)
+- Candidate tests: `tests/test_software.py`, `tests/test_mcp_tools_compliance_software.py`, `tests/test_meraki_firmware.py`, `tests/test_seeded_app_extras.py`, `tests/test_software_lifecycle.py`, `tests/test_software_meraki_advisories.py` (+7)
 
 ## `source_status_reads`
 
