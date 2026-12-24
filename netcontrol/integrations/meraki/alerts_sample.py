@@ -155,7 +155,8 @@ def webhook_recovery(**fields: Any) -> dict[str, Any]:
     """The "came up" event that clears :func:`webhook_payload`'s alert."""
     return webhook_payload(
         alert_type="APs came up",
-        alert_type_id="aps_came_up",
+        # The ID Meraki's own "APs came up" sample carries.
+        alert_type_id="started_reporting",
         alert_level="informational",
         alert_id="643451796765671001",
         occurred_at="2026-11-10T08:40:00.000000Z",

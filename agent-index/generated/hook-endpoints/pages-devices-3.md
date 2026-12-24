@@ -48,6 +48,7 @@ Modules imported mostly by `pages-devices` files (part 3 of 4). Each exported `s
 
 - `useSoftwareOverview`: `GET /api/software/overview` → `netcontrol/routes/software.py:software_overview_api` · used by `pages/Software/Software.tsx`
 - `useSoftwareHistory`: `GET /api/software/history` → `netcontrol/routes/software.py:software_history_api` · used by `pages/Software/DeviceHistoryModal.tsx`
+- `useSoftwareDeviceAlerts`: `GET /api/software/alerts` → `netcontrol/routes/software.py:list_alerts_api` · used by `pages/Software/DeviceAdvisoriesModal.tsx`
 - `useSoftwareSettings`: `GET /api/software/settings` → `netcontrol/routes/software.py:get_settings_api` · used by `pages/Software/ConnectivityModal.tsx`
 - `usePsirtSyncJob`: `GET /api/software/psirt/jobs/{jobId}` → `netcontrol/routes/software.py:get_psirt_job_api` · used by `pages/Software/Software.tsx`
 - `useCveEnrichmentJob`: `GET /api/software/cve-enrichment/jobs/{jobId}` → `netcontrol/routes/software.py:get_cve_enrichment_job_api` · used by `pages/Software/SettingsModal.tsx`, `pages/Software/Software.tsx`
@@ -73,7 +74,8 @@ Modules imported mostly by `pages-devices` files (part 3 of 4). Each exported `s
 
 - `useUpgradeBackups`: `GET /api/upgrades/backups` → `netcontrol/routes/upgrades.py:list_backups` · used by `pages/Upgrades/BackupsTab.tsx`
 - `useDeleteUpgradeBackup`: `DELETE /api/upgrades/backups/{filename}` → `netcontrol/routes/upgrades.py:delete_backup` · used by `pages/Upgrades/BackupsTab.tsx`
-- `upgradeBackupDownloadUrl`: `/api/upgrades/backups/{filename}` (link) → `netcontrol/routes/upgrades.py:download_backup` · used by `pages/Upgrades/BackupsTab.tsx`, `pages/Upgrades/UpgradeStateSection.tsx`
+- `upgradeBackupDownloadUrl`: `/api/upgrades/backups/{filename}` (link) → `netcontrol/routes/upgrades.py:download_backup` · used by `pages/Upgrades/BackupsTab.tsx`
+- `useUpgradeDeviceTypes`: `GET /api/upgrades/device-types` → `netcontrol/routes/upgrades.py:list_upgrade_device_types` · used by `pages/Upgrades/CampaignFormModal.tsx`
 - `useUpgradeImages`: `GET /api/upgrades/images` → `netcontrol/routes/upgrades.py:list_images` · used by `pages/Upgrades/CampaignFormModal.tsx`, `pages/Upgrades/ImagesTab.tsx`
 - `useUpdateUpgradeImage`: `PATCH /api/upgrades/images/{id}` → `netcontrol/routes/upgrades.py:update_image` · used by `pages/Upgrades/EditImageModal.tsx`
 - `useDeleteUpgradeImage`: `DELETE /api/upgrades/images/{id}` → `netcontrol/routes/upgrades.py:delete_image` · used by `pages/Upgrades/ImagesTab.tsx`
@@ -86,7 +88,7 @@ Modules imported mostly by `pages-devices` files (part 3 of 4). Each exported `s
 - `useCancelUpgradeCampaign`: `POST /api/upgrades/campaigns/{campaignId}/cancel` → `netcontrol/routes/upgrades.py:cancel_campaign` · used by `pages/Upgrades/CampaignViewerModal.tsx`
 - `useCancelUpgradeDevices`: `POST /api/upgrades/campaigns/{campaignId}/devices/cancel` → `netcontrol/routes/upgrades.py:cancel_campaign_devices` · used by `pages/Upgrades/CampaignViewerModal.tsx`
 - `useCommitUpgradeDevices`: `POST /api/upgrades/campaigns/{campaignId}/commit` → `netcontrol/routes/upgrades.py:commit_devices` · used by `pages/Upgrades/CampaignViewerModal.tsx`
-- `useReadUpgradeInstallState`: `POST /api/upgrades/campaigns/{campaignId}/devices/{deviceId}/install-state` → no registered route · used by `pages/Upgrades/CampaignViewerModal.tsx`
-- `useUpgradeDeviceState`: `GET /api/upgrades/campaigns/{campaignId}/devices/{deviceId}/state` → no registered route · used by `pages/Upgrades/UpgradeStateSection.tsx`
+- `useReadUpgradeInstallState`: `POST /api/upgrades/campaigns/{campaignId}/devices/{deviceId}/install-state` → `netcontrol/routes/upgrades.py:read_device_install_state` · used by `pages/Upgrades/CampaignViewerModal.tsx`
+- `useUpgradeDeviceState`: `GET /api/upgrades/campaigns/{campaignId}/devices/{deviceId}/state` → `netcontrol/routes/upgrades.py:get_device_state` · used by `pages/Upgrades/UpgradeStateSection.tsx`
 - `useConfirmUpgradeLogicReset`: `POST /api/upgrades/campaigns/{campaignId}/devices/{deviceId}/logic-reset-confirm` → `netcontrol/routes/upgrades.py:confirm_device_logic_reset` · used by `pages/Upgrades/CampaignViewerModal.tsx`
 - `useUpgradeDeviceEvents`: `GET /api/upgrades/campaigns/{campaignId}/events` → `netcontrol/routes/upgrades.py:get_campaign_events` · used by `pages/Upgrades/DeviceUpgradeLogModal.tsx`

@@ -32,7 +32,6 @@ Modules imported mostly by `pages-config` files (part 1 of 3). Each exported `sr
 
 ## netcontrol/static/frontend/src/api/compliance.ts
 
-- Request helpers (the URL comes from the caller): `useScanJobPoll`
 - `useComplianceSummary`: `GET /api/compliance/summary` → `netcontrol/routes/compliance.py:get_compliance_summary` · used by `pages/Compliance/Compliance.tsx`
 - `useComplianceProfiles`: `GET /api/compliance/profiles` → `netcontrol/routes/compliance.py:list_compliance_profiles` · used by `pages/Compliance/Compliance.tsx`, `pages/Compliance/FixAcrossDevices.tsx`, `pages/Compliance/HostAssignModal.tsx` (+4)
 - `useComplianceProfile`: `GET /api/compliance/profiles/{id}` → `netcontrol/routes/compliance.py:get_compliance_profile` · used by `pages/Compliance/ProfileModals.tsx`
@@ -51,7 +50,9 @@ Modules imported mostly by `pages-config` files (part 1 of 3). Each exported `sr
 - `useRunScanBulk`: `POST /api/compliance/scan-bulk` → `netcontrol/routes/compliance.py:run_compliance_scan_bulk` · used by `pages/Compliance/RunScanModal.tsx`
 - `useScanAssignmentsBulk`: `POST /api/compliance/assignments/scan-bulk` → `netcontrol/routes/compliance.py:scan_assignments_bulk` · used by `pages/Compliance/Compliance.tsx`
 - `useScanAssignmentNow`: `POST /api/compliance/assignments/{assignmentId}/scan-now` → `netcontrol/routes/compliance.py:scan_assignment_now` · used by `pages/Compliance/Compliance.tsx`
-- `useComplianceScanJob`: `GET /api/compliance/scans/{jobId}` → `netcontrol/routes/compliance.py:get_compliance_scan_job` · used by `pages/Compliance/HostScanProgress.tsx`
+- `scanJobPollOptions`: `GET` unresolved: `path as string`
+- `useScanJobPoll`: `GET` unresolved: `path as string`
+- `useComplianceScanJob`: `GET` unresolved: `path as string` · used by `pages/Compliance/HostScanProgress.tsx`
 - `useLoadBuiltinProfiles`: `POST /api/compliance/profiles/load-builtin` → `netcontrol/routes/compliance.py:load_builtin_compliance_profiles` · used by `pages/Compliance/Compliance.tsx`
 - `hostExportUrl`: `/api/compliance/export` (link) → `netcontrol/routes/compliance.py:export_compliance_api` · used by `pages/Compliance/HostExportModal.tsx`
 - `merakiExportUrl`: `/api/compliance/meraki/export` (link) → `netcontrol/routes/meraki_compliance.py:export_meraki_compliance_api` · used by `pages/Compliance/MerakiExportModal.tsx`
@@ -62,7 +63,7 @@ Modules imported mostly by `pages-config` files (part 1 of 3). Each exported `sr
 - `useMerakiResult`: `GET /api/compliance/meraki/results/{id}` → `netcontrol/routes/meraki_compliance.py:get_meraki_result_api` · used by `pages/Compliance/MerakiFindingsModal.tsx`
 - `useMerakiStatus`: `GET /api/compliance/meraki/status` → `netcontrol/routes/meraki_compliance.py:get_meraki_status_api` · used by `pages/Compliance/MerakiTab.tsx`
 - `useMerakiSummary`: `GET /api/compliance/meraki/summary` → `netcontrol/routes/meraki_compliance.py:get_meraki_summary_api` · used by `pages/Compliance/Compliance.tsx`
-- `useMerakiScanJob`: `GET /api/compliance/meraki/scans/{jobId}` → `netcontrol/routes/meraki_compliance.py:get_meraki_scan_job_api` · used by `pages/Compliance/MerakiScanProgress.tsx`
+- `useMerakiScanJob`: `GET` unresolved: `path as string` · used by `pages/Compliance/MerakiScanProgress.tsx`
 - `useBulkCreateMerakiAssignments`: `POST /api/compliance/meraki/assignments/bulk` → `netcontrol/routes/meraki_compliance.py:bulk_create_meraki_assignments_api` · used by `pages/Compliance/MerakiAssignModal.tsx`
 - `useUpdateMerakiAssignment`: `PUT /api/compliance/meraki/assignments/{id}` → `netcontrol/routes/meraki_compliance.py:update_meraki_assignment_api` · used by `pages/Compliance/MerakiTab.tsx`
 - `useDeleteMerakiAssignment`: `DELETE /api/compliance/meraki/assignments/{id}` → `netcontrol/routes/meraki_compliance.py:delete_meraki_assignment_api` · used by `pages/Compliance/MerakiTab.tsx`
@@ -77,4 +78,3 @@ Modules imported mostly by `pages-config` files (part 1 of 3). Each exported `sr
 - `useRemediationHosts`: `GET /api/compliance/remediation/hosts` → `netcontrol/routes/compliance_remediation.py:list_remediation_hosts` · used by `pages/Compliance/FindingsModal.tsx`, `pages/Compliance/FixAcrossDevices.tsx`
 - `useRemediateFinding`: `POST /api/compliance/remediate` → `netcontrol/routes/compliance_remediation.py:remediate_compliance_finding` · used by `pages/Compliance/FindingsModal.tsx`
 - `useBulkRemediate`: `POST /api/compliance/remediate-bulk` → `netcontrol/routes/compliance_remediation.py:remediate_bulk` · used by `pages/Compliance/FixAcrossDevices.tsx`
-- `useRemediationJob`: `GET /api/compliance/remediation-jobs/{jobId}` → `netcontrol/routes/compliance_remediation.py:get_remediation_job` · used by `pages/Compliance/FixAcrossDevices.tsx`

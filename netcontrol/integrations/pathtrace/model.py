@@ -40,6 +40,7 @@ __all__ = [
     "INVENTORY_ORG_REF",
     "LINK",
     "NAT",
+    "NEXT_HOP",
     "NONE",
     "NOTE",
     "OK",
@@ -57,6 +58,7 @@ __all__ = [
     "dst_cover",
     "equal_routes",
     "hop",
+    "interface_key",
     "is_public",
     "is_default",
     "item",
@@ -78,6 +80,9 @@ POLICY, ACL, SECURITY_GROUP, NAT, ROUTE, LINK, NOTE = (
     "link",
     "note",
 )
+# Where the note of a next hop matched to a device by its address only is
+# filed (``Tracer``); a reachability sweep carries those notes on its rows.
+NEXT_HOP = "Next hop"
 ALLOWED = "allowed"
 # The subnets of Plexus inventory hosts are listed under this ``org_ref``
 # (no organization or cloud has it; AWS, Azure and GCP are -1 to -3) and this
@@ -117,6 +122,58 @@ def net(raw: Any) -> Network | None:
 def contains(outer: Network, inner: Network) -> bool:
     """Whether ``outer`` holds all of ``inner`` (``False`` across IP versions)."""
     return outer.version == inner.version and outer.supernet_of(inner)  # type: ignore[arg-type]
+
+
+# Interface name prefixes and their long form, so "Eth1/1" in a route table
+# and "Ethernet1/1" from SNMP are the same interface.
+_ABBREVIATIONS = {
+    "e": "ethernet",
+    "et": "ethernet",
+    "eth": "ethernet",
+    "ethernet": "ethernet",
+    "fa": "fastethernet",
+    "fastethernet": "fastethernet",
+    "gi": "gigabitethernet",
+    "gig": "gigabitethernet",
+    "gigabitethernet": "gigabitethernet",
+    "te": "tengigabitethernet",
+    "ten": "tengigabitethernet",
+    "tengigabitethernet": "tengigabitethernet",
+    "twe": "twentyfivegige",
+    "twentyfivegige": "twentyfivegige",
+    "fo": "fortygigabitethernet",
+    "fortygigabitethernet": "fortygigabitethernet",
+    "hu": "hundredgige",
+    "hundredgige": "hundredgige",
+    "po": "port-channel",
+    "port-channel": "port-channel",
+    "portchannel": "port-channel",
+    "vl": "vlan",
+    "vlan": "vlan",
+    "lo": "loopback",
+    "loopback": "loopback",
+    "tu": "tunnel",
+    "tunnel": "tunnel",
+    "mgmt": "management",
+    "ma": "management",
+    "management": "management",
+    # IOS-XR.
+    "mg": "management",
+    "mgmteth": "management",
+    "tengige": "tengigabitethernet",
+    "fortygige": "fortygigabitethernet",
+    "be": "bundle-ether",
+    "bundle-ether": "bundle-ether",
+}
+
+
+def interface_key(name: str) -> str:
+    """A loose key for an interface name: lower-case, abbreviations expanded."""
+    text = str(name or "").strip().lower().replace(" ", "")
+    match = re.match(r"^([a-z-]+)(.*)$", text)
+    if not match:
+        return text
+    return _ABBREVIATIONS.get(match.group(1), match.group(1)) + match.group(2)
 
 
 def show(network: Network) -> str:

@@ -30,10 +30,12 @@ Shared rules for all agents: `AGENTS.md`. Details: `agent-index/agent-workflow.m
 
 ## Workers
 
-- The main session makes small, well-understood changes (about 1-3 files)
-  itself. Large work (a feature, a multi-file refactor, an audit) goes to an
-  Opus worker through the Agent tool, never a fork; independent pieces run in
-  parallel. Review every worker's diff and run its tests before reporting.
+- Work directly by default, multi-file changes included. Use an Opus worker
+  (Agent tool, never a fork) for a large piece that is independent of the rest,
+  such as an unrelated module or a wide investigation, when that clearly
+  outweighs the worker's start-up reading and your review. Prefer one worker to
+  several; launch independent ones together. Review every worker's diff and run
+  its tests before reporting.
 - A worker prompt is self-contained: goal, files, the area guide, the CI
   commands to run, the reuse rule with the shared modules, the no-live-data
   rule, and the vendor parity standard where it applies.

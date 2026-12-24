@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  isLockedInEdit,
   bootModeDisplay,
   campaignShowsCpld,
   campaignStatusBadgeClass,
@@ -20,9 +21,15 @@ import {
   phaseLabel,
   phaseStatusDone,
   phaseStatusLabel,
+  devicePhaseText,
   planCommit,
   stateReasons,
   upgradeStepCopy,
+  campaignSupportsStep,
+  deviceSupport,
+  imagesForDevices,
+  campaignShowsEpld,
+  isEpldImage,
 } from './helpers';
 
 describe('liveStreamStatus', () => {
@@ -254,15 +261,37 @@ describe('hold before commit', () => {
       ids: [1, 2],
       failed: [{ id: 2, reasons: ['1 interface down'] }],
       needsOverride: true,
+      secondPeer: false,
     });
   });
 
+  it('upgrades the second switch of a vPC pair only when it is picked, with a reason', () => {
+    const pair = [
+      ...devices,
+      { id: 9, phase: 'awaiting_commit', pair_state: 'waiting', state_verdict: '', state_reasons: '["peer-link: down"]' },
+    ];
+    expect(planCommit(pair).ids).toEqual([1, 2]);
+    expect(planCommit(pair, [9])).toEqual({
+      ids: [9],
+      failed: [{ id: 9, reasons: ['peer-link: down'] }],
+      needsOverride: true,
+      secondPeer: true,
+    });
+  });
+
+  it('words the phases that are neither done nor failed', () => {
+    const pending = { phase: 'pair_check_pending', phase_detail: 'Upgraded, pair check pending' };
+    expect(devicePhaseText(pending)).toBe('Upgraded, pair check pending');
+    expect(devicePhaseText({ phase: 'completed', phase_detail: 'Upgraded, pair check pending' })).toBe('completed');
+    expect(devicePhaseText({})).toBe('pending');
+  });
+
   it('plans one device without asking for an override when it passed', () => {
-    expect(planCommit(devices, [1])).toEqual({ ids: [1], failed: [], needsOverride: false });
+    expect(planCommit(devices, [1])).toEqual({ ids: [1], failed: [], needsOverride: false, secondPeer: false });
   });
 
   it('drops a device that no longer waits', () => {
-    expect(planCommit(devices, [3, 4])).toEqual({ ids: [], failed: [], needsOverride: false });
+    expect(planCommit(devices, [3, 4])).toEqual({ ids: [], failed: [], needsOverride: false, secondPeer: false });
   });
 
   it('counts the time left to the auto-abort and warns under 30 minutes', () => {
@@ -291,5 +320,67 @@ describe('hold before commit', () => {
 
   it('labels the commit phase', () => {
     expect(phaseLabel('commit')).toBe('Commit');
+  });
+});
+
+describe('isLockedInEdit', () => {
+  it('locks a device that is running, waiting for Commit or being committed', () => {
+    expect(isLockedInEdit({ phase: 'awaiting_commit' })).toBe(true);
+    expect(isLockedInEdit({ phase: 'committing' })).toBe(true);
+    expect(isLockedInEdit({ phase: 'transfer', transfer_status: 'running' })).toBe(true);
+    expect(isLockedInEdit({ phase: 'verified', activate_status: 'completed' })).toBe(false);
+  });
+});
+
+describe('Upgrade EPLD', () => {
+  it('shows the step only when a device has it', () => {
+    expect(campaignShowsEpld([{ upgrade_steps: ['activate'] }, {}])).toBe(false);
+    expect(campaignShowsEpld([{ upgrade_steps: ['activate'] }, { upgrade_steps: ['activate', 'epld'] }])).toBe(true);
+  });
+
+  it('names the step, its results and a device that is done', () => {
+    expect(phaseLabel('epld')).toBe('Upgrade EPLD');
+    expect(campaignStatusLabel('epld_partial')).toBe('EPLDs partly done');
+    expect(campaignStatusLabel('epld_failed')).toBe('Upgrade EPLD failed');
+    expect(devicePhaseText({ phase: 'epld_done' })).toBe('EPLDs up to date');
+    expect(upgradeStepCopy(false).epld).toContain('reloads');
+  });
+
+  it('does not count a waiting device as done, and keeps a running one in the campaign', () => {
+    expect(phaseStatusDone('held')).toBe(false);
+    expect(isLockedInEdit({ phase: 'epld', epld_status: 'running' })).toBe(true);
+  });
+
+  it('tells an EPLD image from a software image', () => {
+    expect(isEpldImage({ platform: 'nxos_epld' })).toBe(true);
+    expect(isEpldImage({ platform: 'nxos' })).toBe(false);
+  });
+});
+
+describe('device type support', () => {
+  const support = {
+    default_device_type: 'xe',
+    device_types: {
+      xe: { steps: ['activate', 'issu'], image_platform: 'iosxe', refusal: '' },
+      ups: { steps: ['activate'], image_platform: 'ups', refusal: '' },
+    },
+  };
+
+  it('treats a host with no type as the default, and an unlisted type as unsupported', () => {
+    expect(deviceSupport('', support)?.steps).toContain('issu');
+    expect(deviceSupport('other', support)?.steps).toEqual([]);
+    expect(deviceSupport('other', undefined)).toBeNull();
+  });
+
+  it('offers the images that fit the chosen devices', () => {
+    const images = [{ platform: 'iosxe' }, { platform: 'ups' }];
+    expect(imagesForDevices(images, ['ups'], support)).toEqual([{ platform: 'ups' }]);
+    expect(imagesForDevices(images, [], support)).toEqual(images);
+  });
+
+  it('keeps a step button only when some device supports it', () => {
+    expect(campaignSupportsStep([{ upgrade_steps: [] }], 'activate')).toBe(false);
+    expect(campaignSupportsStep([{ upgrade_steps: [] }, { upgrade_steps: ['activate'] }], 'activate')).toBe(true);
+    expect(campaignSupportsStep([{}], 'activate')).toBe(true);
   });
 });

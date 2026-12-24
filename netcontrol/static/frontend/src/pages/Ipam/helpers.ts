@@ -1,3 +1,4 @@
+import { formatBackendDateTime } from '@/lib/datetime';
 import type {
   IpamAllocation,
   IpamCloudRange,
@@ -69,8 +70,8 @@ export function addressSighting(item: IpamAllocation, now: number = Date.now()):
   return parts.join(' · ');
 }
 
-/** A subnet's Capacity cell: what is in use (hosts, allocations and seen
- * addresses, each once; the allocated count on a server without seen
+/** A subnet's Capacity cell: what is in use (hosts, allocations, device
+ * interfaces and seen addresses, each once; the allocated count on a server without seen
  * addresses), what that is made of, and the share used. */
 export function subnetCapacity(item: IpamSubnet): { inUse: string; breakdown: string; pct: number } {
   const inUse = item.in_use_address_count ?? item.allocated_address_count ?? 0;
@@ -630,4 +631,10 @@ export function drilldownFilterFor(search: string, subnet: string): string {
   if (wanted.version !== whole.version || wanted.first < whole.first || wanted.last > whole.last) return '';
   if (wanted.first === whole.first && wanted.last === whole.last) return '';
   return search.trim();
+}
+
+/** A DHCP lease's expiry: some servers send epoch seconds, others a timestamp; '-' when none. */
+export function leaseExpiry(endsAt: string | null | undefined): string {
+  const text = (endsAt ?? '').trim();
+  return formatBackendDateTime(/^\d{9,11}$/.test(text) ? Number(text) * 1000 : text);
 }

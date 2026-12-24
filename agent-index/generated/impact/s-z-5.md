@@ -13,7 +13,7 @@ Tables from s to z (part 5 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_tls_certificates`
   - `netcontrol/routes/tls_certificates.py:get_certificate` uses `list_tls_certificate_changes` · `GET /api/monitoring/certificates/{cert_id}` ← `api/certificates.ts:useCertificateDetail` (used by `pages/Monitoring/CertificateDetailModal.tsx`)
   - `netcontrol/routes/tls_certificates.py:scan_host` uses `upsert_scanned_certificate`
-- Candidate tests: `tests/test_cert_inventory.py`, `tests/test_retention_latest_rows.py`
+- Candidate tests: `tests/test_cert_inventory.py`, `tests/test_ipam_allocate.py`, `tests/test_retention_latest_rows.py`
 
 ## `tls_certificates`
 
@@ -32,7 +32,7 @@ Tables from s to z (part 5 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/tls_certificates.py:list_certificates` uses `list_tls_certificates` · `GET /api/monitoring/certificates` ← `api/certificates.ts:useCertificates`
   - `netcontrol/routes/tls_certificates.py:scan_host` uses `delete_scanned_certificates_except`, `get_tls_certificate`, `mark_certificate_missing`, `upsert_scanned_certificate`
   - `netcontrol/routes/tls_certificates.py:update_manual` uses `get_tls_certificate`, `set_tls_certificate_alert_state`, `update_manual_certificate` · `PUT /api/monitoring/certificates/{cert_id}` ← `api/certificates.ts:useSaveManualCertificate`
-- Candidate tests: `tests/test_cert_inventory.py`, `tests/test_host_health.py`, `tests/test_retention_latest_rows.py`
+- Candidate tests: `tests/test_cert_inventory.py`, `tests/test_host_health.py`, `tests/test_ipam_allocate.py`, `tests/test_retention_latest_rows.py`
 
 ## `tool_history`
 
@@ -110,17 +110,17 @@ Tables from s to z (part 5 of 8). Per table, what a change to it moves, first or
 - Queries (13):
   - `routes/db/topology_availability.py` (10): `_delete_state_rows`, `_muting_device_names`, `apply_topology_entity_states` (+7)
   - `routes/db/host_dependencies.py`: `count_topology_entities_behind_hosts`, `list_topology_entity_behind`, `set_topology_entities_behind`
-- Callers (32 in 14 files):
+- Callers (34 in 15 files):
   - `netcontrol/routes/monitoring.py` (8): `_evaluate_host_reachability`, `_require_tracked`, `_retention_steps` (+5)
   - `netcontrol/routes/topology_availability.py` (5): `_stored_roles`, `_tracked_entities`, `dashboard_topology_summary` (+2)
   - `netcontrol/routes/vendor_alerts.py`: `_tracked`, `record_security`, `resolve_cleared`
   - `netcontrol/monitored_hosts.py`: `backfill_source_links`, `entity_states`
   - `netcontrol/routes/entity_root_cause.py`: `evaluate`, `scope_behind`
   - `netcontrol/routes/meraki_alerts.py`: `_topology_device`, `remove_vanished_devices`
-  - (+8 files)
+  - (+9 files)
 - Routes (6): `GET /api/availability/topology/entity`, `POST /api/availability/topology/mutes`, `GET /api/availability/topology/outages`, `GET /api/availability/topology/summary`, `GET /api/monitoring/certificates`, `GET /api/search`
 - Requested by (6): `api/certificates.ts:useCertificates`, `api/monitoring.ts:useMuteTopologyEntity`, `api/monitoring.ts:useTopologyAvailabilityOutages`, `api/monitoring.ts:useTopologyAvailabilitySummary`, `api/monitoring.ts:useTopologyEntityDetail`, `api/search.ts:useGlobalSearch`
-- Candidate tests: `tests/test_topology_availability.py`, `tests/test_dashboard_topology.py`, `tests/test_global_search.py`, `tests/test_meraki_alerts.py`, `tests/test_opnsense_certificates.py`, `tests/test_retention_latest_rows.py` (+13)
+- Candidate tests: `tests/test_topology_availability.py`, `tests/test_dashboard_topology.py`, `tests/test_global_search.py`, `tests/test_meraki_alerts.py`, `tests/test_opnsense_certificates.py`, `tests/test_retention_latest_rows.py` (+14)
 
 ## `topology_links`
 

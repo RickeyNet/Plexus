@@ -14,7 +14,7 @@ import type {
 import { formatBackendDateTime, toDate } from '@/lib/datetime';
 import type { Tone } from '@/lib/severity';
 import { asUserText } from '@/lib/sourceUser';
-import type { TraceUrl } from '@/lib/tracePath';
+import type { TraceLinkState, TraceUrl } from '@/lib/tracePath';
 
 import { verdictLabel } from './pathTrace';
 
@@ -65,6 +65,11 @@ export function suggestedName(query: PathTraceQuery): string {
 /** The trace of a saved path, to open on the map. */
 export function savedPathTrace(path: Flow): TraceUrl {
   return { src: path.source, dst: path.destination_app || path.destination, traffic: trafficOf(path) };
+}
+
+/** The user that trace is run as, for the link's history entry. */
+export function savedPathLinkState(path: Flow): TraceLinkState {
+  return { traceUser: path.source_user };
 }
 
 /** The form's start: the settings of `path`, or those of a new one called `name`. */

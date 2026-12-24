@@ -245,7 +245,9 @@ rules come in the effective order above, the two default rules last. A rule
 also matches on what Plexus cannot evaluate on addresses and ports alone: a
 specific application (App-ID), `application-default` with one, a user, a URL
 category, a HIP profile, an FQDN or a dynamic address group. Such a rule is
-kept, and a flow it matches is *unknown* rather than allowed or denied. A
+kept, and a flow it may match is *unknown* where the rules after it treat the
+flow another way ([Rules that cannot be
+decided](path-trace.md#rules-that-cannot-be-decided)). A
 trace that asks about an application decides the applications, URL
 categories and FQDN objects ([Internet applications and
 domains](path-trace.md#internet-applications-and-domains)), and one from a

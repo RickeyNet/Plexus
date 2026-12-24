@@ -61,7 +61,7 @@ Database layer, app, wiki, tooling and test helpers. Backend tests (`tests/`, py
 - `test_saved_paths.py`: Saved and past paths (netcontrol/trace_compare.py, netcontrol/routes/past_paths.py, netcontrol/routes/saved_paths.py, routes/db/saved_paths…
 - `test_schema_index_order.py`: The base schema runs before the migrations on every startup.
 - `test_seed.py`: The demo seed runs once per database (``routes.seed``).
-- `test_seeded_app_extras.py`: The extra per-device rows of ``.claude/skills/verify-plexus/seeded_app.py`` (its ``extras`` step).
+- `test_seeded_app_extras.py`: ``.claude/skills/verify-plexus/seeded_app.py``: the extra per-device rows (its ``extras`` step), and ``start`` and ``stop`` against an in-m…
 - `test_serving_performance.py`: How the app serves: compression level, cache headers of static files, unbuffered event streams behind nginx, and a startup that does not wa…
 - `test_setup_memory.py`: deploy/setup.sh sizes the container and Postgres memory to the host.
 - `test_spa_cache.py`: The SPA's unhashed files are revalidated on every load.
@@ -77,3 +77,4 @@ Database layer, app, wiki, tooling and test helpers. Backend tests (`tests/`, py
 - `test_week2_app.py`: defines DummyRequest, test_validate_startup_config_requires_token, test_extract_api_token_prefers_x_api_token_header, test_extract_api_token_uses_bearer_fallback
 - `test_week3_release.py`: defines test_fastapi_metadata_uses_shared_app_version
 - `test_week5_reliability.py`: Week 5 - Reliability and Observability tests.
+- `viewer_harness.py`: Runs the scripts of an exported topology file (the offline viewer) in Node against a stand-in page (``viewer_harness.js``, which lists the…

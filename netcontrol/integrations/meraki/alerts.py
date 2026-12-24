@@ -51,14 +51,17 @@ SEVERITY_RANK = {"": 0, INFO: 1, WARNING: 2, CRITICAL: 3}
 # paths (and the topology availability tracker, see
 # ``netcontrol.routes.meraki_alerts``) recognise the same device-down
 # condition. ``unreachable`` is an assurance alert type and
-# ``stopped_reporting`` the webhook "APs went down" type (both from the
-# Dashboard API v1 reference); the plural device words are what is left of
+# ``stopped_reporting`` / ``started_reporting`` the webhook "APs went down" /
+# "APs came up" types (Dashboard API v1 reference and webhook sample alerts:
+# a webhook is keyed by its ``alertTypeId``, so the recovery needs its own
+# entry to close the down alert); the plural device words are what is left of
 # the "<devices> went down" / "<devices> came up" webhook types once the
 # state token is removed.
 DEVICE_DOWN = "device_down"
 CONDITION_ALIASES: dict[str, str] = {
     "unreachable": DEVICE_DOWN,
     "stopped_reporting": DEVICE_DOWN,
+    "started_reporting": DEVICE_DOWN,
     "device": DEVICE_DOWN,
     "aps": DEVICE_DOWN,
     "appliances": DEVICE_DOWN,
@@ -74,6 +77,8 @@ CONDITION_ALIASES: dict[str, str] = {
 _DOWN_TOKENS = ("went_down", "is_down", "down", "offline")
 _UP_TOKENS = ("came_back_up", "came_up", "back_up", "back_online", "is_up", "up", "online", "recovered",
               "restored", "cleared", "resolved")  # fmt: skip
+# Type ids that are a recovery by themselves, whatever the alertType text says.
+_RECOVERY_IDS = frozenset({"started_reporting"})
 _TOKEN_RE = re.compile(r"_(?:" + "|".join(sorted((*_DOWN_TOKENS, *_UP_TOKENS), key=len, reverse=True)) + r")$")
 _UP_RE = re.compile(r"_(?:" + "|".join(sorted(_UP_TOKENS, key=len, reverse=True)) + r")$")
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
@@ -81,6 +86,45 @@ _SLUG_RE = re.compile(r"[^a-z0-9]+")
 _MAX_DETAIL_CHARS = 4000
 # Payload fields never copied anywhere (the webhook's shared secret).
 _SECRET_FIELDS = frozenset({"sharedSecret", "shared_secret"})
+# Any key whose name looks like a credential is dropped at every depth of
+# evidence kept from a payload.
+_SECRET_KEY_RE = re.compile(
+    r"secret|passw|passphrase|token|api_?key|apikey|authori[sz]ation|credential|community|psk|"
+    r"private_?key|session|cookie|bearer",
+    re.IGNORECASE,
+)
+# A credential-looking key is still kept when its value is a plain number and
+# the name says it is a measurement (``sessionCount``, ``tokens``): a number
+# named like that is a tally, not a credential.
+_MEASURE_KEY_RE = re.compile(
+    r"(?:count|total|num|number|size|length|duration|seconds|millis|ms|limit|max|min|rate|usage|used|"
+    r"remaining|expires?_?in|ttl|age|attempts|sessions|tokens|communities)$",
+    re.IGNORECASE,
+)
+# Evidence limits: depth, list length, keys per object, text length.
+_MAX_DEPTH = 4
+_MAX_ITEMS = 25
+_MAX_KEYS = 40
+_MAX_TEXT = 300
+_MAX_RESOURCES = 25
+# Assurance row fields that are already normalised elsewhere; every other
+# field of the row is kept as sanitised ``extra`` evidence.
+_ASSURANCE_KNOWN = frozenset(
+    {
+        "id",
+        "categoryType",
+        "network",
+        "startedAt",
+        "resolvedAt",
+        "dismissedAt",
+        "deviceType",
+        "type",
+        "title",
+        "description",
+        "severity",
+        "scope",
+    }
+)
 
 
 def _text(value: Any) -> str:
@@ -117,8 +161,10 @@ def severity_of(level: Any) -> str:
 
 
 def is_recovery(type_id: Any) -> bool:
-    """A type that reports a problem has cleared (``..._came_up``)."""
-    return bool(_UP_RE.search("_" + slug(type_id)))
+    """A type that reports a problem has cleared (``..._came_up``, or an id that
+    only ever means recovery such as ``started_reporting``)."""
+    text = slug(type_id)
+    return text in _RECOVERY_IDS or bool(_UP_RE.search("_" + text))
 
 
 def condition_of(type_id: Any) -> str:
@@ -150,6 +196,83 @@ def _bounded(value: Any) -> Any:
     if len(text) > _MAX_DETAIL_CHARS:
         return {"truncated": True, "size": len(text)}
     return value
+
+
+def _is_measurement(name: str, value: Any) -> bool:
+    """True for a numeric value under a measurement-style name."""
+    return isinstance(value, (int, float)) and bool(_MEASURE_KEY_RE.search(name))
+
+
+def sanitize(value: Any, _depth: int = 0) -> Any:
+    """A bounded, credential-free copy of ``value`` for storage as evidence.
+
+    Dict keys that look like credentials are dropped at every depth; depth,
+    list length, key count and text length are capped (with a marker count
+    where items were cut). Scalars (numbers, booleans) pass through, so
+    measurements and their units survive for any product type."""
+    if isinstance(value, dict):
+        if _depth >= _MAX_DEPTH:
+            return {"truncated": True}
+        out: dict[str, Any] = {}
+        cut = 0
+        for key, item in value.items():
+            name = _text(key)[:_MAX_TEXT]
+            if _SECRET_KEY_RE.search(name) and not _is_measurement(name, item):
+                continue
+            if len(out) >= _MAX_KEYS:
+                # Count only keys that would have been kept, not dropped credentials.
+                cut += 1
+                continue
+            out[name] = sanitize(item, _depth + 1)
+        if cut:
+            out["truncated_keys"] = cut
+        return out
+    if isinstance(value, (list, tuple)):
+        if _depth >= _MAX_DEPTH:
+            return [{"truncated": True}]
+        items = [sanitize(i, _depth + 1) for i in list(value)[:_MAX_ITEMS]]
+        if len(value) > _MAX_ITEMS:
+            items.append({"truncated_items": len(value) - _MAX_ITEMS})
+        return items
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    text = _text(value)
+    return text if len(text) <= _MAX_TEXT else text[:_MAX_TEXT] + "..."
+
+
+def _json_len(value: Any) -> int:
+    return len(json.dumps(value, sort_keys=True, default=str))
+
+
+def _fit(value: Any) -> Any:
+    """``value`` shrunk until its JSON fits the cap, keeping what survives.
+
+    A list drops trailing items (a ``truncated_items`` count is appended); a
+    dict drops its largest entries first (their names go in ``truncated``),
+    so small measurements, units and timestamps outlive one long field."""
+    if _json_len(value) <= _MAX_DETAIL_CHARS:
+        return value
+    if isinstance(value, list):
+        items = list(value)
+        cut = 0
+        while items and _json_len([*items, {"truncated_items": cut}]) > _MAX_DETAIL_CHARS:
+            items.pop()
+            cut += 1
+        return [*items, {"truncated_items": cut}]
+    if isinstance(value, dict):
+        kept = dict(value)
+        dropped: list[str] = []
+        while kept and _json_len({**kept, "truncated": dropped}) > _MAX_DETAIL_CHARS:
+            biggest = max(kept, key=lambda k: _json_len(kept[k]))
+            del kept[biggest]
+            dropped.append(biggest)
+        return {**kept, "truncated": dropped}
+    return {"truncated": True, "size": _json_len(value)}
+
+
+def _evidence(value: Any) -> Any:
+    """:func:`sanitize` then :func:`_fit`, so one field never exceeds the cap."""
+    return _fit(sanitize(value))
 
 
 def _event(
@@ -211,6 +334,32 @@ def _primary_device(scope: Any) -> dict:
     return sorted(devices, key=lambda d: (d.get("order") is None, d.get("order") or 0))[0]
 
 
+def _assurance_detail(row: dict, network: dict, devices: Any) -> dict[str, Any]:
+    """The evidence of an assurance row: affected resources (every scope
+    device, whatever its product type), the rest of the scope, any field the
+    normaliser does not know, and the row's timestamps, all sanitised."""
+    device_list = [d for d in devices if isinstance(d, dict)] if isinstance(devices, list) else []
+    raw_scope = row.get("scope")
+    scope: dict[str, Any] = raw_scope if isinstance(raw_scope, dict) else {}
+    detail: dict[str, Any] = {
+        "device_count": len(device_list),
+        "dismissed": bool(row.get("dismissedAt")),
+        "url": _text(network.get("url")),
+        "device_type": _text(row.get("deviceType")),
+        "resources": _evidence(device_list[:_MAX_RESOURCES]),
+        "scope": _evidence({k: v for k, v in scope.items() if k != "devices"}),
+        "timestamps": {
+            key: stamp(row.get(key))
+            for key in ("startedAt", "resolvedAt", "dismissedAt", "updatedAt")
+            if stamp(row.get(key))
+        },
+    }
+    extra = {k: v for k, v in row.items() if k not in _ASSURANCE_KNOWN and k != "updatedAt"}
+    if extra:
+        detail["extra"] = _evidence(extra)
+    return detail
+
+
 def from_assurance_alert(row: dict, *, org_ref: int, org: dict | None = None) -> dict[str, Any] | None:
     """One assurance alert row as a normalised alert, or ``None`` when the
     row is not an alert object. A row with ``resolvedAt`` or ``dismissedAt``
@@ -243,11 +392,7 @@ def from_assurance_alert(row: dict, *, org_ref: int, org: dict | None = None) ->
         resolved_at=resolved,
         source=SOURCE_POLL,
         meraki_alert_id=_text(row.get("id")),
-        detail={
-            "device_count": len(devices) if isinstance(devices, list) else 0,
-            "dismissed": bool(row.get("dismissedAt")),
-            "url": _text(network.get("url")),
-        },
+        detail=_assurance_detail(row, network, devices),
     )
 
 
@@ -270,6 +415,37 @@ def is_test_webhook(payload: dict) -> bool:
     return False
 
 
+_WEBHOOK_RESOURCE_FIELDS = (
+    "deviceSerial",
+    "deviceName",
+    "deviceModel",
+    "deviceMac",
+    "deviceUrl",
+    "networkId",
+    "networkName",
+    "networkUrl",
+)
+_WEBHOOK_KNOWN = frozenset(
+    {
+        "version",
+        "sharedSecret",
+        "sentAt",
+        "organizationId",
+        "organizationName",
+        "organizationUrl",
+        "alertId",
+        "alertType",
+        "alertTypeId",
+        "alertLevel",
+        "occurredAt",
+        "alertData",
+        "productType",
+        "deviceType",
+        *_WEBHOOK_RESOURCE_FIELDS,
+    }
+)
+
+
 def from_webhook(payload: dict, *, org_ref: int, org: dict | None = None) -> dict[str, Any] | None:
     """One webhook body as a normalised alert, or ``None`` when it carries
     no alert type. A recovery type ("... came up") is a resolved event with
@@ -284,12 +460,19 @@ def from_webhook(payload: dict, *, org_ref: int, org: dict | None = None) -> dic
     occurred = stamp(payload.get("occurredAt")) or stamp(payload.get("sentAt"))
     recovery = is_recovery(alert_type) or is_recovery(payload.get("alertType"))
     data = payload.get("alertData")
+    resource = {k: payload[k] for k in _WEBHOOK_RESOURCE_FIELDS if payload.get(k) not in (None, "")}
     detail: dict[str, Any] = {
-        "alert_data": _bounded({k: v for k, v in data.items() if k not in _SECRET_FIELDS})
+        "alert_data": _evidence({k: v for k, v in data.items() if k not in _SECRET_FIELDS})
         if isinstance(data, dict)
-        else None,
+        else (_evidence(data) if data is not None else None),
         "url": _text(payload.get("deviceUrl")) or _text(payload.get("networkUrl")),
+        "resources": _evidence([resource] if resource else []),
+        "timestamps": {k: stamp(payload.get(k)) for k in ("occurredAt", "sentAt") if stamp(payload.get(k))},
+        "alert_level": _text(payload.get("alertLevel")),
     }
+    extra = {k: v for k, v in payload.items() if k not in _WEBHOOK_KNOWN and k not in _SECRET_FIELDS}
+    if extra:
+        detail["extra"] = _evidence(extra)
     where = _text(payload.get("deviceName")) or _text(payload.get("deviceSerial"))
     message = f"{title} ({where})" if where else title
     return _event(
@@ -300,7 +483,7 @@ def from_webhook(payload: dict, *, org_ref: int, org: dict | None = None) -> dic
         serial=_text(payload.get("deviceSerial")),
         device_name=_text(payload.get("deviceName")),
         device_model=_text(payload.get("deviceModel")),
-        product_type="",
+        product_type=_text(payload.get("productType")) or _text(payload.get("deviceType")),
         alert_type=alert_type,
         category="",
         title=title,

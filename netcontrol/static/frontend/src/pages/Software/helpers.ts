@@ -310,6 +310,13 @@ export function barWidth(count: number, max: number): number {
   return Math.max(4, Math.round((count / max) * 100));
 }
 
+/** Tooltip and accessible name of a device row's Alerts cell, which opens the device's advisories. */
+export function deviceAlertsLabel(device: { name: string; alert_count?: number; unacknowledged_alerts?: number }): string {
+  const count = device.alert_count ?? 0;
+  if (count <= 0) return `Show advisories for ${device.name}: no open alerts`;
+  return `Show advisories for ${device.name}: ${count} open alert${count === 1 ? '' : 's'}, ${device.unacknowledged_alerts ?? 0} unacknowledged`;
+}
+
 export type SoftwareTab = 'versions' | 'upgrades' | 'lifecycle';
 
 // ── Software end of life (release series; not the hardware lifecycle) ──────

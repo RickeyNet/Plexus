@@ -27,14 +27,14 @@ const RULES_HELP = (
     <code>regex_match</code>, <code>regex_not_match</code>, <code>section_match</code> (running config; RE2 syntax, no
     lookarounds or backreferences; <code>section_match</code> also needs <code>section</code>, and may have{' '}
     <code>section_if</code> and <code>section_unless</code>, <code>default_if</code> and{' '}
-    <code>default_unless</code>), <code>config_check</code> (a ready-made check of every neighbor, interface or
-    community), <code>meraki</code> (Dashboard API check)
+    <code>default_unless</code>), <code>config_check</code> (a ready-made check of every neighbor, interface,
+    community or VTY line), <code>meraki</code> (Dashboard API check)
     <br />
     Config rule: <code>{'{"name": "...", "type": "...", "pattern": "..."}'}</code>
     <br />
     Ready-made check: <code>{'{"name": "...", "type": "config_check", "check": "<id>"}'}</code> - the ids are{' '}
     <code>bgp_neighbor_password</code>, <code>bgp_neighbor_policy</code>, <code>ospf_authentication</code>,{' '}
-    <code>eigrp_authentication</code> and <code>snmp_community_acl</code>
+    <code>eigrp_authentication</code>, <code>snmp_community_acl</code> and <code>vty_access_class</code>
     <br />
     Meraki rule: <code>{'{"name": "...", "type": "meraki", "check": "<id>", "params": {...}}'}</code>{' '}
     - pick one below to insert it. Host scans skip Meraki rules; Meraki scans skip config rules.

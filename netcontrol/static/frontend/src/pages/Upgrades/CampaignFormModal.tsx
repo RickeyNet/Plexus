@@ -10,6 +10,7 @@ import {
   useCreateUpgradeCampaign,
   useUpdateUpgradeCampaign,
   useUpgradeCampaign,
+  useUpgradeDeviceTypes,
   useUpgradeImages,
 } from '@/api/upgrades';
 import { FieldError } from '@/components/FieldError';
@@ -17,7 +18,7 @@ import { LoadingState } from '@/components/LoadingState';
 import { Modal } from '@/components/Modal';
 import { parseBoundedInt } from '@/lib/numberInput';
 
-import { holdBeforeCommit } from './helpers';
+import { deviceSupport, holdBeforeCommit, imagesForDevices, isEpldImage, isLockedInEdit } from './helpers';
 
 interface Props {
   mode: 'create' | 'edit';
@@ -30,12 +31,16 @@ interface ImageMapRow {
   image: string;
 }
 
-const DEFAULT_OPTIONS: Required<UpgradeCampaignOptions> = {
+// The EPLD image map is edited as rows, like the image map.
+type FormOptions = Required<Omit<UpgradeCampaignOptions, 'epld_image_map'>>;
+
+const DEFAULT_OPTIONS: FormOptions = {
   skip_backup: false,
   skip_md5: false,
   skip_health_check: false,
   hold_before_commit: false,
   issu: false,
+  skip_epld: false,
   commit_pending_install: false,
   allow_degraded_chassis: false,
   parallel: 4,
@@ -48,6 +53,7 @@ type BooleanOptionKey =
   | 'skip_health_check'
   | 'hold_before_commit'
   | 'issu'
+  | 'skip_epld'
   | 'commit_pending_install'
   | 'allow_degraded_chassis';
 
@@ -67,9 +73,26 @@ const BOOLEAN_OPTIONS: { key: BooleanOptionKey; label: string; help?: string }[]
     help:
       'After the reload and every check pass, wait for someone to click Commit ' +
       'instead of committing. The switch rolls back on its own if nobody commits ' +
-      'before its auto-abort timer runs out. IOS-XE install mode only.',
+      'before its auto-abort timer runs out. IOS-XE install mode only: NX-OS ' +
+      'commits during the activate, so nothing is held there.',
   },
-  { key: 'issu', label: 'ISSU (in-service; dual-sup / StackWise Virtual only)' },
+  {
+    key: 'issu',
+    label: 'ISSU (in-service upgrade)',
+    help:
+      'IOS-XE: two supervisors or StackWise Virtual only. NX-OS: only when the ' +
+      'switch says no module is disrupted. If an NX-OS ISSU fails partway, the ' +
+      'switch reloads and traffic stops. After one to 10.5(3) or later the switch ' +
+      'still needs a reload for its new BIOS and EPLD; Plexus does not reload it.',
+  },
+  {
+    key: 'skip_epld',
+    label: 'Skip EPLD upgrade (NX-OS)',
+    help:
+      'From 10.5(3) an NX-OS image also upgrades the EPLDs of the switch. Turn this ' +
+      'on to leave them as they are. Other platforms ignore it. Upgrade EPLD, an ' +
+      'optional step after Verify, can still upgrade them later.',
+  },
   {
     key: 'commit_pending_install',
     label: 'Commit a pending install before activating',
@@ -99,6 +122,8 @@ function parseObject(value: unknown): Record<string, unknown> {
   return {};
 }
 
+type PickerHost = { id: number; device_type?: string | null };
+
 function autoSelectImage(pattern: string, images: UpgradeImage[]): string {
   if (!pattern) return images[0]?.filename ?? '';
   const match = images.find((img) =>
@@ -107,16 +132,103 @@ function autoSelectImage(pattern: string, images: UpgradeImage[]): string {
   return (match || images[0])?.filename ?? '';
 }
 
+function rowsToMap(rows: ImageMapRow[]): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const r of rows) {
+    const p = r.pattern.trim();
+    if (p && r.image) map[p] = r.image;
+  }
+  return map;
+}
+
+/** The rows of a model pattern -> image map. `offered` are the images to pick
+ *  from; a row keeps the one it has. `name` tells two maps' fields apart. */
+function ImageMapRows({
+  rows,
+  images,
+  offered,
+  name = '',
+  placeholder,
+  onChange,
+}: {
+  rows: ImageMapRow[];
+  images: UpgradeImage[];
+  offered: UpgradeImage[];
+  name?: string;
+  placeholder: string;
+  onChange: (rows: ImageMapRow[]) => void;
+}) {
+  const setRow = (i: number, patch: Partial<ImageMapRow>) =>
+    onChange(rows.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
+  return (
+    <>
+      {rows.map((row, i) => (
+        <div
+          key={i}
+          style={{
+            display: 'flex',
+            gap: '0.5rem',
+            marginBottom: '0.5rem',
+          }}
+        >
+          <input
+            className="form-input"
+            placeholder={placeholder}
+            aria-label={`${name}Model pattern ${i + 1}`}
+            value={row.pattern}
+            onChange={(e) => setRow(i, { pattern: e.target.value })}
+            style={{ flex: 1 }}
+          />
+          <select
+            className="form-select"
+            value={row.image}
+            onChange={(e) => setRow(i, { image: e.target.value })}
+            aria-label={`${name}Image for pattern ${i + 1}`}
+            style={{ flex: 2 }}
+          >
+            {images.length === 0 && <option value="">No images uploaded</option>}
+            {images
+              .filter((img) => offered.includes(img) || img.filename === row.image)
+              .map((img) => (
+                <option key={img.id} value={img.filename}>
+                  {img.filename} ({img.model_pattern || 'no pattern'} / v
+                  {img.version || '?'})
+                </option>
+              ))}
+          </select>
+          <button
+            type="button"
+            className="btn btn-sm btn-secondary"
+            onClick={() => onChange(rows.filter((_, idx) => idx !== i))}
+            aria-label={`Remove ${name}mapping ${i + 1}`}
+          >
+            ×
+          </button>
+        </div>
+      ))}
+      <button
+        type="button"
+        className="btn btn-sm btn-secondary"
+        onClick={() => onChange([...rows, { pattern: '', image: offered[0]?.filename ?? '' }])}
+      >
+        + Add {name}Mapping
+      </button>
+    </>
+  );
+}
+
 export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
   const isEdit = mode === 'edit';
   const create = useCreateUpgradeCampaign();
   const update = useUpdateUpgradeCampaign();
   const imagesQ = useUpgradeImages();
+  const supportQ = useUpgradeDeviceTypes();
   const groupsQ = useInventoryGroupsFull(true);
   const credsQ = useCredentials();
   const campaignQ = useUpgradeCampaign(isEdit ? campaignId ?? null : null);
 
   const images = useMemo(() => imagesQ.data || [], [imagesQ.data]);
+  const softwareImages = useMemo(() => images.filter((img) => !isEpldImage(img)), [images]);
   const groups = groupsQ.data || [];
   const creds = credsQ.data || [];
   const existing: UpgradeCampaign | undefined = isEdit ? campaignQ.data : undefined;
@@ -127,9 +239,10 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
   const [imageMapRows, setImageMapRows] = useState<ImageMapRow[]>([
     { pattern: '9200', image: '' },
   ]);
+  const [epldRows, setEpldRows] = useState<ImageMapRow[]>([]);
   const [hostIds, setHostIds] = useState<Set<number>>(new Set());
   const [adHocIps, setAdHocIps] = useState('');
-  const [options, setOptions] = useState<Required<UpgradeCampaignOptions>>(
+  const [options, setOptions] = useState<FormOptions>(
     DEFAULT_OPTIONS,
   );
   // The numeric options are edited as raw text so the field can be cleared
@@ -142,19 +255,28 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
   const formId = useId();
   const [hydrated, setHydrated] = useState(false);
 
+  const support = supportQ.data;
+  const pickedHosts: PickerHost[] = groups.flatMap((g) => g.hosts || []).filter((h) => hostIds.has(h.id));
+  const fittingImages = imagesForDevices(
+    softwareImages,
+    pickedHosts.map((h) => h.device_type),
+    support,
+  );
+  // Files that hold EPLDs only: never the image of a switch, so they have a map of their own.
+  const epldImages = images.filter(isEpldImage);
+  const issuUnavailable =
+    pickedHosts.length > 0 &&
+    !pickedHosts.some((h) => deviceSupport(h.device_type, support)?.steps.includes('issu') ?? true);
+  // A device type with no upgrade methods cannot be added. One already in the
+  // campaign can still be unticked.
+  const refusalFor = (h: PickerHost) => deviceSupport(h.device_type, support)?.refusal || '';
+  const addable = (h: PickerHost) => !refusalFor(h);
+
   const lockedIps = useMemo(() => {
     const set = new Set<string>();
     if (!existing) return set;
     for (const d of existing.devices) {
-      if (
-        d.phase === 'running' ||
-        d.prestage_status === 'running' ||
-        d.transfer_status === 'running' ||
-        d.activate_status === 'running' ||
-        d.verify_status === 'running'
-      ) {
-        set.add(d.ip_address);
-      }
+      if (isLockedInEdit(d)) set.add(d.ip_address);
     }
     return set;
   }, [existing]);
@@ -178,7 +300,10 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
         setCredentialId(
           typeof opts.credential_id === 'number' ? opts.credential_id : '',
         );
-        setImageMapRows(rows.length ? rows : [{ pattern: '', image: images[0]?.filename ?? '' }]);
+        setImageMapRows(rows.length ? rows : [{ pattern: '', image: softwareImages[0]?.filename ?? '' }]);
+        setEpldRows(
+          Object.entries(parseObject(opts.epld_image_map)).map(([pattern, image]) => ({ pattern, image: String(image) })),
+        );
         const parallel =
           typeof opts.parallel === 'number' ? opts.parallel : DEFAULT_OPTIONS.parallel;
         const retries =
@@ -189,6 +314,7 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
           skip_health_check: Boolean(opts.skip_health_check),
           hold_before_commit: holdBeforeCommit(opts),
           issu: Boolean(opts.issu),
+          skip_epld: Boolean(opts.skip_epld),
           commit_pending_install: Boolean(opts.commit_pending_install),
           allow_degraded_chassis: Boolean(opts.allow_degraded_chassis),
           parallel,
@@ -208,29 +334,11 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
       }
     } else if (!imagesQ.isPending) {
       setImageMapRows([
-        { pattern: '9200', image: autoSelectImage('9200', images) },
+        { pattern: '9200', image: autoSelectImage('9200', softwareImages) },
       ]);
       setHydrated(true);
     }
   }
-
-  const setRow = (i: number, patch: Partial<ImageMapRow>) => {
-    setMapError(null);
-    setImageMapRows((rows) =>
-      rows.map((r, idx) => (idx === i ? { ...r, ...patch } : r)),
-    );
-  };
-
-  const addRow = () => {
-    setImageMapRows((rows) => [
-      ...rows,
-      { pattern: '', image: images[0]?.filename ?? '' },
-    ]);
-  };
-
-  const removeRow = (i: number) => {
-    setImageMapRows((rows) => rows.filter((_, idx) => idx !== i));
-  };
 
   const toggleHost = (id: number, checked: boolean) => {
     setTargetError(null);
@@ -250,6 +358,7 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
     setHostIds((prev) => {
       const next = new Set(prev);
       for (const h of editableHosts) {
+        if (checked && !addable(h)) continue;
         if (checked) next.add(h.id);
         else next.delete(h.id);
       }
@@ -261,7 +370,8 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
     const hosts = group.hosts || [];
     if (hosts.length === 0) return 'none';
     const editable = hosts.filter((h) => !lockedIps.has(h.ip_address));
-    const scope = editable.length > 0 ? editable : hosts;
+    const scope = (editable.length > 0 ? editable : hosts).filter((h) => addable(h) || hostIds.has(h.id));
+    if (scope.length === 0) return 'none';
     const checked = scope.filter((h) => hostIds.has(h.id)).length;
     if (checked === 0) return 'none';
     if (checked === scope.length) return 'all';
@@ -274,11 +384,7 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
     setMapError(null);
     setTargetError(null);
 
-    const map: Record<string, string> = {};
-    for (const r of imageMapRows) {
-      const p = r.pattern.trim();
-      if (p && r.image) map[p] = r.image;
-    }
+    const map = rowsToMap(imageMapRows);
     if (Object.keys(map).length === 0) {
       setMapError('Add at least one image mapping');
       return;
@@ -301,6 +407,7 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
       ad_hoc_ips: ips,
       options: {
         ...options,
+        epld_image_map: rowsToMap(epldRows),
         parallel: parseBoundedInt(parallelText, 1, 8, DEFAULT_OPTIONS.parallel),
         retries: parseBoundedInt(retriesText, 0, 5, DEFAULT_OPTIONS.retries),
       },
@@ -414,57 +521,46 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
               theirs (use the UPS ID, e.g. 1025, as the pattern). A campaign holds
               either UPS devices or other devices, not both.
             </p>
-            {imageMapRows.map((row, i) => (
-              <div
-                key={i}
-                style={{
-                  display: 'flex',
-                  gap: '0.5rem',
-                  marginBottom: '0.5rem',
-                }}
-              >
-                <input
-                  className="form-input"
-                  placeholder="Model pattern (e.g. 9200)"
-                  aria-label={`Model pattern ${i + 1}`}
-                  value={row.pattern}
-                  onChange={(e) => setRow(i, { pattern: e.target.value })}
-                  style={{ flex: 1 }}
-                />
-                <select
-                  className="form-select"
-                  value={row.image}
-                  onChange={(e) => setRow(i, { image: e.target.value })}
-                  aria-label={`Image for pattern ${i + 1}`}
-                  style={{ flex: 2 }}
-                >
-                  {images.length === 0 && <option value="">No images uploaded</option>}
-                  {images.map((img) => (
-                    <option key={img.id} value={img.filename}>
-                      {img.filename} ({img.model_pattern || 'no pattern'} / v
-                      {img.version || '?'})
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-secondary"
-                  onClick={() => removeRow(i)}
-                  aria-label={`Remove mapping ${i + 1}`}
-                >
-                  ×
-                </button>
-              </div>
-            ))}
-            <button
-              type="button"
-              className="btn btn-sm btn-secondary"
-              onClick={addRow}
-            >
-              + Add Mapping
-            </button>
+            <ImageMapRows
+              rows={imageMapRows}
+              images={images}
+              offered={fittingImages}
+              placeholder="Model pattern (e.g. 9200)"
+              onChange={(rows) => {
+                setMapError(null);
+                setImageMapRows(rows);
+              }}
+            />
             <FieldError>{mapError}</FieldError>
           </fieldset>
+
+          {(epldImages.length > 0 || epldRows.length > 0) && (
+            <fieldset
+              style={{
+                border: '1px solid var(--border)',
+                borderRadius: 8,
+                padding: '1rem',
+                marginBottom: '1rem',
+              }}
+            >
+              <legend style={{ fontWeight: 600, padding: '0 0.5rem' }}>
+                EPLD images (NX-OS)
+              </legend>
+              <p style={{ fontSize: '0.85em', opacity: 0.7, marginTop: 0 }}>
+                For the optional step Upgrade EPLD on releases up to 10.5(2),
+                which have their EPLDs in a file of their own. From 10.5(3) the
+                NX-OS image holds them, and nothing is needed here.
+              </p>
+              <ImageMapRows
+                rows={epldRows}
+                images={images}
+                offered={epldImages}
+                name="EPLD "
+                placeholder="Model pattern (e.g. C93180YC)"
+                onChange={setEpldRows}
+              />
+            </fieldset>
+          )}
 
           <div className="form-group">
             <label className="form-label" htmlFor={`${formId}-credential`}>Credential</label>
@@ -502,8 +598,8 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
             </legend>
             {lockedIps.size > 0 && (
               <p style={{ fontSize: '0.85em', color: 'var(--warning)', marginTop: 0 }}>
-                {lockedIps.size} device(s) are currently running and cannot be
-                removed.
+                {lockedIps.size} device(s) are running or waiting for Commit and
+                cannot be removed.
               </p>
             )}
             <div style={{ maxHeight: 250, overflowY: 'auto' }}>
@@ -545,7 +641,7 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
                             <input
                               type="checkbox"
                               checked={hostIds.has(h.id)}
-                              disabled={locked}
+                              disabled={locked || (!addable(h) && !hostIds.has(h.id))}
                               onChange={(e) => toggleHost(h.id, e.target.checked)}
                             />
                             {h.hostname || h.ip_address}{' '}
@@ -553,9 +649,14 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
                             {h.model && (
                               <code style={{ fontSize: '0.8em' }}>{h.model}</code>
                             )}
+                            {!addable(h) && (
+                              <span style={{ fontSize: '0.75em', opacity: 0.6 }} title={refusalFor(h)}>
+                                (cannot be upgraded)
+                              </span>
+                            )}
                             {locked && (
                               <span style={{ fontSize: '0.75em', opacity: 0.6 }}>
-                                (in progress)
+                                (running or waiting for Commit)
                               </span>
                             )}
                           </label>
@@ -578,7 +679,11 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
                   setTargetError(null);
                 }}
                 placeholder={'192.0.2.1\n192.0.2.2'}
+                aria-describedby={`${formId}-adhoc-ips-help`}
               />
+              <div className="form-help" id={`${formId}-adhoc-ips-help`}>
+                For Cisco IOS-XE switches only. Add any other switch, such as NX-OS, to the inventory and select it above.
+              </div>
             </div>
             <FieldError>{targetError}</FieldError>
           </fieldset>
@@ -613,6 +718,7 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
                     <input
                       type="checkbox"
                       checked={options[key]}
+                      disabled={key === 'issu' && issuUnavailable && !options.issu}
                       aria-describedby={help ? `${formId}-${key}-help` : undefined}
                       onChange={(e) =>
                         setOptions((o) => ({ ...o, [key]: e.target.checked }))

@@ -142,6 +142,12 @@ jobs:
             requirements.txt
             requirements-dev.txt
 
+      # A test runs the exported topology file's scripts (tests/viewer_harness.js).
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+
       - name: Install system dependencies (python-ldap build headers)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libldap2-dev libsasl2-dev libssl-dev
 

@@ -109,6 +109,7 @@ NO_COMMANDS: frozenset[str] = frozenset(
         "type:cato_shared_host",
         "type:opnsense_rule_change",
         "type:ipam_subnet_full",
+        "type:ipam_ip_conflict",
         "type:hardware_lifecycle",
         "type:software_vulnerability",
         "type:poller",

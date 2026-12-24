@@ -27,8 +27,10 @@ feed from a cursor; everything else is shared:
     either way its subject is the feed entry (``subject_kind``
     ``vendor_alert``, ``subject_ref`` ``<provider>:<alert key>``), and
     clearing it sends a recovery notice. It is cleared (acknowledged ``auto-resolved``) when its row resolves: a
-    recovery event, a one-shot event's open TTL (``open_ttl_hours``) or the
-    condition clearing in the tracker (:func:`resolve_cleared`).
+    recovery event or the condition clearing in the tracker
+    (:func:`resolve_cleared`). A one-shot event's open TTL
+    (``open_ttl_hours``) or its source no longer being polled closes it
+    without a recovery notice, resolved by Plexus, not the source.
   - **No double notification with the availability tracker.** An alert
     whose ``tracker_scope`` is ``entity`` stands for that tracker entity
     (a Cato site); ``site_links`` for the uplinks, tunnels and links of its
@@ -108,6 +110,7 @@ import routes.database as db
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 
+from netcontrol.integrations.azure import alerts as azure_alerts
 from netcontrol.integrations.meraki.enrich import load_inventory_index
 from netcontrol.integrations.meraki.normalize import InventoryIndex
 from netcontrol.object_scope import readable_host_ids, scoped
@@ -122,6 +125,9 @@ LOGGER = configure_logging("plexus.vendor_alerts")
 ALERT_TYPE = "vendor_alert"
 CONFIG_SETTING = "vendor_alert_feeds"
 MUTED_BY = "muted"
+# Closed without a recovery: no notice, and the page does not say the source cleared it.
+ORPHANED_BY = "auto-resolved (source no longer polled)"
+EXPIRED_BY = "auto-resolved (expired)"
 TICK_SECONDS = 15
 MIN_INTERVAL, MAX_INTERVAL = 30, 3600
 MAX_PAGES_PER_POLL = 5
@@ -239,14 +245,17 @@ def backoff_delay(failures: int, interval: int, cap: int) -> float:
     return float(min(cap, int(interval) * 2 ** int(min(max(1, failures), 10))))
 
 
-async def clear_monitoring_alerts(keys: list[str], resolved_by: str = "auto-resolved") -> int:
+async def clear_monitoring_alerts(
+    keys: list[str], resolved_by: str = "auto-resolved", *, notify: bool = True
+) -> int:
     """Acknowledge the open monitoring alerts with these dedup keys (their
-    condition cleared). Never raises; returns how many were open. Shared
+    condition cleared). ``notify=False`` for a close that is not a recovery
+    (no recovery notice). Never raises; returns how many were open. Shared
     with the Meraki alert feed."""
     cleared = 0
     for key in keys:
         try:
-            cleared += await db.resolve_monitoring_alerts(key, resolved_by)
+            cleared += await db.resolve_monitoring_alerts(key, resolved_by, notify=notify)
         except Exception as exc:  # noqa: BLE001
             LOGGER.warning("alert feeds: clearing an alert failed: %s", type(exc).__name__)
     return cleared
@@ -400,8 +409,15 @@ def message_of(row: dict) -> str:
     text = f"{where}: {row.get('title') or row.get('condition')}"
     if row.get("entity_name"):
         text += f" on {row['entity_name']}"
+    notice = azure_alerts.backup_notice(row.get("detail")) if row.get("provider") == "azure" else ""
+    if notice:
+        # What Azure reported of a failed backup, or that it gave no reason:
+        # before the rule's own description, which a long one could cut off.
+        text += f" ({notice})"
     if row.get("message") and row.get("message") != row.get("title"):
-        text += f": {row['message']}"
+        # After the Azure notice a bare ": ..." would read as more of what
+        # Azure said about the failure, so the rule's text is labelled.
+        text += f". Rule description: {row['message']}" if notice else f": {row['message']}"
     return text[:1000]
 
 
@@ -434,6 +450,7 @@ async def _raise(row: dict, index: InventoryIndex | None, tracked: list[dict]) -
         subject_kind="vendor_alert",
         subject_ref=f"{row.get('provider')}:{row['alert_key']}",
         subject_name=name,
+        escalate=True,
     )
     return via, (int(host["id"]) if host and via == "monitoring" else None)
 
@@ -558,7 +575,9 @@ async def resolve_orphaned(provider: str, source_ids: set[int]) -> int:
     async with _APPLY_LOCK:
         stored = await db.list_open_vendor_alert_keys(provider, f"{provider}:")
         done = await db.resolve_vendor_alerts(provider, orphaned_keys(provider, stored, source_ids))
-        await clear_monitoring_alerts([dedup_key(str(r["alert_key"])) for r in done if r.get("alert_state")])
+        await clear_monitoring_alerts(
+            [dedup_key(str(r["alert_key"])) for r in done if r.get("alert_state")], ORPHANED_BY, notify=False
+        )
     return len(done)
 
 
@@ -566,7 +585,9 @@ async def expire(provider: str) -> int:
     """Close the one-shot alerts older than the provider's open TTL."""
     async with _APPLY_LOCK:
         rows = await db.expire_vendor_alerts(provider, int(config(provider)["open_ttl_hours"]))
-        await clear_monitoring_alerts([dedup_key(str(r["alert_key"])) for r in rows if r.get("alert_state")])
+        await clear_monitoring_alerts(
+            [dedup_key(str(r["alert_key"])) for r in rows if r.get("alert_state")], EXPIRED_BY, notify=False
+        )
     return len(rows)
 
 

@@ -9,6 +9,11 @@ bounds), so the file opens readable. The sheet is grey with black text,
 the header a darker grey, the table's cells outlined. Text wraps at the column's edge and at
 its line breaks, top-aligned, so a long cell grows the row's height (which
 the spreadsheet fits on opening) instead of running off the column.
+A sheet that asks for it (``Sheet(..., banded=True)``) shades every other
+data row a lighter grey, by a conditional formatting rule that counts the
+rows in view, so the shading still alternates after a sort or a filter.
+The count starts again every ``BAND_SPAN`` rows, which keeps a long sheet
+quick to scroll and filter.
 
 Text cells are written inline (no shared strings table), numbers as
 numbers. The parts are the smallest set a spreadsheet application needs:
@@ -47,6 +52,7 @@ _WIDE = frozenset("mwMW@%")
 # Characters XML 1.0 cannot carry (tab, newline and carriage return it can).
 _NOT_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 _SHEET_NAME_FORBIDDEN = re.compile(r"[\[\]:*?/\\]")
+_SHEET_NAME_RESERVED = "history"
 _NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 _REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 _PKG_REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
@@ -98,6 +104,8 @@ TEXT_COLOR = "FF000000"
 SHEET_FILL = "FFD0D0D0"
 HEADER_FILL = "FFA6A6A6"
 BORDER_COLOR = "FFB4B4B4"
+# The lighter grey of every other data row of a banded sheet.
+BAND_FILL = "FFE6E6E6"
 
 
 def _fill(color: str) -> str:
@@ -111,7 +119,7 @@ _EDGE = f'style="thin"><color rgb="{BORDER_COLOR}"/>'
 # style 2 a cell of the table (text wraps) and style 3 the sheet around the
 # table, both on the sheet fill. Header and cells are top-aligned and
 # outlined; fills 2 and 3 are the sheet and header greys.
-_STYLES = (
+_STYLES_HEAD = (
     _XML_HEAD + f'<styleSheet xmlns="{_NS}">'
     f'<fonts count="2"><font><sz val="11"/><color rgb="{TEXT_COLOR}"/><name val="Calibri"/></font>'
     f'<font><b/><sz val="11"/><color rgb="{TEXT_COLOR}"/><name val="Calibri"/></font></fonts>'
@@ -128,6 +136,14 @@ _STYLES = (
     ' applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>'
     '<xf numFmtId="0" fontId="0" fillId="2" borderId="0" xfId="0" applyFill="1"/></cellXfs>'
     '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
+)
+_STYLES = _STYLES_HEAD + "</styleSheet>"
+# Differential format 0 is the fill of a banded row. A workbook with a banded
+# sheet carries it; any other keeps the style sheet above as it always was.
+_BAND_DXF = 0
+_STYLES_BANDED = (
+    _STYLES_HEAD + '<dxfs count="1"><dxf><fill><patternFill patternType="solid">'
+    f'<fgColor rgb="{BAND_FILL}"/><bgColor rgb="{BAND_FILL}"/></patternFill></fill></dxf></dxfs>'
     "</styleSheet>"
 )
 
@@ -212,8 +228,11 @@ def _row(number: int, values: Sequence[Any], style: int, width: int) -> str:
 
 def _sheet_name(name: str, fallback: str = "Sheet1") -> str:
     """``name`` as a sheet title a spreadsheet accepts: 31 characters at most,
-    none of ``[]:*?/\\``, never empty."""
-    cleaned = _SHEET_NAME_FORBIDDEN.sub(" ", _text(name)).strip()[:31].strip("'")
+    none of ``[]:*?/\\``, never empty, and never ``History``, the name Excel
+    keeps for itself whatever the case (it gets a ``_`` at the end)."""
+    cleaned = _SHEET_NAME_FORBIDDEN.sub(" ", _text(name)).strip()[:31].strip("'").strip()
+    if cleaned.lower() == _SHEET_NAME_RESERVED:
+        cleaned += "_"
     return cleaned or fallback
 
 
@@ -235,14 +254,73 @@ def _sheet_titles(names: Sequence[str]) -> list[str]:
 
 @dataclass(frozen=True)
 class Sheet:
-    """One tab of a workbook: its title, header and rows."""
+    """One tab of a workbook: its title, header and rows. ``banded`` shades
+    every other data row (the second, the fourth...) of those in view."""
 
     title: str
     columns: Sequence[str]
     rows: Iterable[Sequence[Any]]
+    banded: bool = False
 
 
-def _worksheet(columns: Sequence[str], rows: Iterable[Sequence[Any]]) -> tuple[str, str]:
+def _is_empty(value: Any) -> bool:
+    return not _is_number(value) and not _text(value)
+
+
+# The data rows one shading rule covers. A rule counts the rows in view from
+# its first row down to each row it shades, so one rule over a whole sheet
+# costs more the further down the sheet is scrolled. Measured: in one
+# spreadsheet program a screen at row 50,000 took about a hundred times a
+# screen at the top, and another took 17 times as long to render 20,000 rows
+# as with a rule that counts nothing. An even span keeps the shading
+# alternating from one rule to the next.
+BAND_SPAN = 1000
+
+
+def _band_column(table: Sequence[Sequence[Any]], width: int) -> str | None:
+    """The first column with no empty cell, whose cells a shading rule counts;
+    none when every column has one."""
+    for index in range(width):
+        if all(index < len(row) and not _is_empty(row[index]) for row in table):
+            return column_name(index)
+    return None
+
+
+def _band_formula(column: str | None, first: int = 2) -> str:
+    """The condition under which a data row is shaded, for a rule whose range
+    starts at row ``first``. It counts the rows in view from that row down to
+    this one in ``column``, so the rows a filter hides are passed over and
+    the shading keeps alternating. With no column it goes by the row number,
+    which alternates after a sort but not under a filter."""
+    if column is None:
+        return "MOD(ROW(),2)=1"
+    return f"MOD(SUBTOTAL(103,${column}${first}:${column}{first}),2)=0"
+
+
+def _banding(table: Sequence[Sequence[Any]], width: int) -> str:
+    """The conditional formatting of a banded sheet over its data rows; none
+    for a sheet with no data row, which has no range to format. A sheet of
+    more than ``BAND_SPAN`` data rows has one rule per span, each counting
+    from its own first row: with no filter the shading alternates down the
+    whole sheet, and under a filter two neighbouring rows can share a shade
+    only where one span meets the next."""
+    if not table:
+        return ""
+    column = _band_column(table, width)
+    last_column = column_name(max(width, 1) - 1)
+    last_row = len(table) + 1
+    # The row-number rule costs the same on every row: one rule covers it all.
+    firsts = range(2, last_row + 1, BAND_SPAN) if column else (2,)
+    return "".join(
+        f'<conditionalFormatting sqref="A{first}:{last_column}{min(first + BAND_SPAN - 1, last_row) if column else last_row}">'
+        f'<cfRule type="expression" dxfId="{_BAND_DXF}" priority="{priority}">'
+        f"<formula>{escape(_band_formula(column, first))}</formula></cfRule>"
+        "</conditionalFormatting>"
+        for priority, first in enumerate(firsts, start=1)
+    )
+
+
+def _worksheet(columns: Sequence[str], rows: Iterable[Sequence[Any]], *, banded: bool = False) -> tuple[str, str]:
     """The worksheet part of ``columns`` over ``rows`` and its filtered range
     (``$A$1:$L$12``) for the workbook's defined name."""
     table = [list(row) for row in rows]
@@ -270,6 +348,7 @@ def _worksheet(columns: Sequence[str], rows: Iterable[Sequence[Any]]) -> tuple[s
         f"<cols>{cols}</cols>"
         f"<sheetData>{''.join(body)}</sheetData>"
         f'<autoFilter ref="{extent}"/>'
+        f"{_banding(table, len(columns)) if banded else ''}"
         "</worksheet>"
     )
     return worksheet, f"$A$1:${last_column}${last_row}"
@@ -279,7 +358,8 @@ def workbook_of(sheets: Sequence[Sheet]) -> bytes:
     """An ``.xlsx`` file with one tab per sheet, in order: each its ``columns``
     as a bold, frozen header row with a filter, then its ``rows`` (strings,
     numbers, ``None`` for an empty cell, booleans as Yes/No), each column
-    sized to its text. Only the first sheet's tab is selected when opened."""
+    sized to its text. Only the first sheet's tab is selected when opened.
+    A ``banded`` sheet has every other data row shaded."""
     if not sheets:
         raise ValueError("a workbook needs at least one sheet")
     titles = _sheet_titles([sheet.title for sheet in sheets])
@@ -287,7 +367,7 @@ def workbook_of(sheets: Sequence[Sheet]) -> bytes:
     entries: list[str] = []
     names: list[str] = []
     for index, (sheet, title) in enumerate(zip(sheets, titles, strict=True)):
-        worksheet, filtered = _worksheet(sheet.columns, sheet.rows)
+        worksheet, filtered = _worksheet(sheet.columns, sheet.rows, banded=sheet.banded)
         parts.append(worksheet)
         entries.append(f'<sheet name={quoteattr(title)} sheetId="{index + 1}" r:id="rId{index + 1}"/>')
         reference = escape("'" + title.replace("'", "''") + "'!" + filtered)
@@ -306,7 +386,7 @@ def workbook_of(sheets: Sequence[Sheet]) -> bytes:
         archive.writestr("_rels/.rels", _PACKAGE_RELS)
         archive.writestr("xl/workbook.xml", workbook_xml)
         archive.writestr("xl/_rels/workbook.xml.rels", _workbook_rels(len(parts)))
-        archive.writestr("xl/styles.xml", _STYLES)
+        archive.writestr("xl/styles.xml", _STYLES_BANDED if any(s.banded for s in sheets) else _STYLES)
         for number, part in enumerate(parts, start=1):
             archive.writestr(f"xl/worksheets/sheet{number}.xml", part)
     return buffer.getvalue()

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { PathHop, PathTest, Probe } from '@/api/serviceMonitoring';
 
-import { pathTestTrace, probeTrace, readRunUrl, readTraceUrl, runMapPath, tracePath } from './tracePath';
+import { pathTestTrace, probeTrace, readRunUrl, readTraceUrl, runMapPath, traceLinkUser, tracePath } from './tracePath';
 
 const query = (path: string) => new URLSearchParams(path.split('?')[1]);
 
@@ -18,6 +18,14 @@ describe('trace URL', () => {
     expect(readTraceUrl(new URLSearchParams('trace_dst=192.0.2.5'))).toEqual({ src: '', dst: '192.0.2.5', traffic: '' });
     expect(readTraceUrl(new URLSearchParams('trace_traffic=icmp&trace_src=%20'))).toBeNull();
     expect(tracePath({})).toBe('/topology');
+  });
+
+  it('has its user beside it, in the history entry', () => {
+    expect(traceLinkUser({ traceUser: 'Dana Reyes' })).toBe('Dana Reyes');
+    expect(traceLinkUser({ traceUser: '' })).toBe('');
+    for (const state of [null, undefined, {}, { ownTrace: true }, { traceUser: 5 }, 'Dana Reyes']) {
+      expect(traceLinkUser(state)).toBeNull();
+    }
   });
 });
 

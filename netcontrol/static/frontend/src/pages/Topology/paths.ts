@@ -1,7 +1,7 @@
-import type { MerakiSubnet, PathAppSuggestion } from '@/api/meraki';
+import { ORG_PROVIDERS, type MerakiSubnet, type PathAppSuggestion, type PathUserSuggestion, type TopologySource } from '@/api/meraki';
 import type { TopologyEdge, TopologyNode } from '@/api/topology';
 
-import { isEdgeDown, isRemoteUserNode, PROVIDER_INVENTORY } from './helpers';
+import { isEdgeDown, isRemoteUserNode, providerLabel, PROVIDER_INVENTORY } from './helpers';
 import { layoutGroupKey, siteBoxName } from './layout';
 import { searchHost } from './merakiHelpers';
 
@@ -62,11 +62,28 @@ export function hostAddress(subnet: Pick<MerakiSubnet, 'cidr'>): string {
   return subnet.cidr.replace(/\/32$/, '');
 }
 
+/** Who a remote user's row is; a row from older data has only its own name. */
+function userFields(subnet: MerakiSubnet): { name: string; email: string; device: string } {
+  return { name: subnet.user?.name || subnet.name, email: subnet.user?.email ?? '', device: subnet.user?.device ?? '' };
+}
+
+/** The pick of a remote user's own address, under the user's `name`. */
+function userAddressPick(subnet: MerakiSubnet, node: NodeId, name: string): PathPick {
+  const address = hostAddress(subnet);
+  return {
+    key: `s:${subnet.org_ref}:${address}:${subnet.node_id}`,
+    node,
+    label: `${name} (${address})${subnet.site_name ? ` · ${subnet.site_name}` : ''}`,
+    subnet,
+    address,
+  };
+}
+
 /**
  * The pick a click on a remote user (a Cato or Appgate client) makes: the
  * user's own address, so the leg is traced hop by hop like a typed address,
- * since a user has exactly one. The same pick as typing the address, so the
- * two ways meet in one entry. Null for any other node, and for a user whose
+ * since a user has exactly one. The same pick as typing the address or the
+ * user's name (`subnetPick`), so the ways meet in one entry. Null for any other node, and for a user whose
  * address is not in `subnets` (a snapshot collected before the index had it).
  */
 export function userPick(node: TopologyNode, subnets: MerakiSubnet[]): PathPick | null {
@@ -74,23 +91,17 @@ export function userPick(node: TopologyNode, subnets: MerakiSubnet[]): PathPick 
   if (!ref || !isRemoteUserNode(node)) return null;
   const subnet = subnets.find((s) => s.kind === 'user' && s.org_ref === ref.org_ref && s.node_id === ref.node_id);
   if (!subnet) return null;
-  const address = hostAddress(subnet);
-  const site = subnet.site_name || ref.site_name || '';
-  return {
-    key: `s:${subnet.org_ref}:${address}:${subnet.node_id}`,
-    node: node.id,
-    label: `${node.label || address} (${address})${site ? ` · ${site}` : ''}`,
-    subnet,
-    address,
-  };
+  return userAddressPick(subnet, node.id, subnet.user?.name || node.label || hostAddress(subnet));
 }
 
 /**
  * The pick of `subnet` at its owner `node` for the text typed to find it: the
  * typed address is kept when it is narrower than the subnet, so the trace
- * matches rules against that address rather than the whole subnet.
+ * matches rules against that address rather than the whole subnet. A remote
+ * user's row is the user, whatever was typed to find it.
  */
 export function subnetPick(subnet: MerakiSubnet, node: NodeId, typed: string): PathPick {
+  if (subnet.kind === 'user') return userAddressPick(subnet, node, userFields(subnet).name);
   const text = typed.trim();
   const address = isAddressText(text) && text !== subnet.cidr ? text : undefined;
   return {
@@ -100,6 +111,41 @@ export function subnetPick(subnet: MerakiSubnet, node: NodeId, typed: string): P
     subnet,
     address,
   };
+}
+
+/** What tells one collected subnet from every other: its source, its owner and its range. */
+export function subnetKey(subnet: MerakiSubnet): string {
+  return `${subnet.org_ref}|${subnet.node_id}|${subnet.cidr}`;
+}
+
+/**
+ * The pick of `subnet` at its own map node in `owners` (by `subnetKey`, as
+ * two subnets may read alike in the picker), or null when its owner is not on
+ * the map. `typed` as in `subnetPick`.
+ */
+export function ownedSubnetPick(subnet: MerakiSubnet, owners: ReadonlyMap<string, NodeId>, typed: string): PathPick | null {
+  const owner = owners.get(subnetKey(subnet));
+  return owner === undefined ? null : subnetPick(subnet, owner, typed);
+}
+
+/**
+ * The picks of a recorded trace with each remote user's made again: an older
+ * trace holds a user under the subnet typed (`10.88.0.14/32 · PoP New York`),
+ * which a click or a name would not recognise as the same user. The row as
+ * collected now is used when it still has the recorded address. A trace that
+ * holds one user both ways keeps the first.
+ */
+export function currentPicks(picks: PathPick[], subnets: MerakiSubnet[]): PathPick[] {
+  const current = picks.map((pick) => {
+    const { subnet: kept, node } = pick;
+    if (kept?.kind !== 'user' || node === undefined) return pick;
+    const now = subnets.find(
+      (s) => s.kind === 'user' && s.org_ref === kept.org_ref && s.node_id === kept.node_id && s.cidr === kept.cidr,
+    );
+    return subnetPick(now ?? kept, node, '');
+  });
+  const keys = current.map(({ key }) => key);
+  return current.filter((_pick, index) => keys.indexOf(keys[index]) === index);
 }
 
 /**
@@ -319,6 +365,11 @@ export function parseTraffic(text: string): TrafficFilter | null {
 
 /** Text of a subnet in the picker; unique per (subnet, owner). */
 export function subnetOptionLabel(subnet: MerakiSubnet): string {
+  // A remote user is looked for by who they are, so the entry leads with that.
+  if (subnet.kind === 'user' && subnet.user) {
+    const { name, email } = userFields(subnet);
+    return [`${name} (${hostAddress(subnet)})`, subnet.site_name, email].filter(Boolean).join(' - ');
+  }
   // A subnet with no site is behind a VPN peer, or on an inventory host with no group.
   const site = subnet.site_name || (subnet.provider === PROVIDER_INVENTORY ? 'Inventory' : 'VPN peer');
   return `${subnet.cidr} - ${site} - ${subnet.name}`;
@@ -333,9 +384,38 @@ export function subnetPlace(subnet: MerakiSubnet): string {
   return account && site && !site.startsWith(`${account} / `) ? `${account} / ${site}` : site;
 }
 
-/** Text of a subnet in an "is at" picker: the picker entry, with the account of a cloud network. */
-export function subnetChoiceLabel(subnet: MerakiSubnet): string {
-  return subnetOptionLabel({ ...subnet, site_name: subnetPlace(subnet) });
+/**
+ * Name of every snapshot source (a Meraki organization, a Cato account, ...)
+ * by the org_ref its subnets carry. A cloud account is left out: its id is
+ * not an org_ref, and its subnets name the account themselves.
+ */
+export function sourceNames(sources: TopologySource[]): Map<number, string> {
+  const names = new Map<number, string>();
+  for (const s of sources) {
+    if (s.id !== null && s.name && (ORG_PROVIDERS as readonly string[]).includes(s.type)) names.set(s.id, s.name);
+  }
+  return names;
+}
+
+/**
+ * The source that holds a subnet, for telling apart two that read alike: its
+ * name in `names` (`sourceNames`), else its integration: a cloud, the
+ * inventory, or a source whose name is not loaded.
+ */
+function subnetSource(subnet: MerakiSubnet, names?: ReadonlyMap<number, string>): string {
+  return names?.get(subnet.org_ref) || providerLabel(subnet.provider);
+}
+
+/**
+ * Text of a subnet in an "is at" picker: the picker entry, with the account
+ * of a cloud network and the device of a user, who may be connected from two,
+ * then the source that holds it, as two sources may have the same range at a
+ * site and subnet named alike.
+ */
+export function subnetChoiceLabel(subnet: MerakiSubnet, names?: ReadonlyMap<number, string>): string {
+  const label = subnetOptionLabel({ ...subnet, site_name: subnetPlace(subnet) });
+  const device = subnet.kind === 'user' && subnet.user?.device ? ` - ${subnet.user.device}` : '';
+  return `${label}${device} (${subnetSource(subnet, names)})`;
 }
 
 /** What Path Mode says when the typed address or network is at several places. */
@@ -392,10 +472,16 @@ function prefix(addr: number, len: number): number {
   return len === 0 ? 0 : addr >>> (32 - len);
 }
 
+/** The subnets whose picker entry `text` spells out: several when two sources name a subnet alike. */
+export function subnetsLabelled(text: string, subnets: MerakiSubnet[]): MerakiSubnet[] {
+  const wanted = text.trim();
+  return wanted ? subnets.filter((s) => subnetOptionLabel(s) === wanted) : [];
+}
+
 /**
- * Subnets `text` stands for: the picker entry it spells out, else the most
- * specific subnets containing the typed IPv4 address or network (several when
- * sites overlap). Cloud networks (VPCs, VNets) are not ranked against one
+ * Subnets `text` stands for: those whose picker entry it spells out, else the
+ * most specific subnets containing the typed IPv4 address or network (several
+ * when sites overlap). Cloud networks (VPCs, VNets) are not ranked against one
  * another: when one of them wins, the best subnet of every other that holds
  * the address comes back too, since a collected host in one says nothing
  * about the same address in another. A cloud host still beats the range a
@@ -405,8 +491,8 @@ function prefix(addr: number, len: number): number {
 export function findSubnets(text: string, subnets: MerakiSubnet[]): MerakiSubnet[] {
   const wanted = text.trim();
   if (!wanted) return [];
-  const exact = subnets.find((s) => subnetOptionLabel(s) === wanted);
-  if (exact) return [exact];
+  const exact = subnetsLabelled(wanted, subnets);
+  if (exact.length) return exact;
   const query = parseV4(wanted);
   if (!query) return [];
   let best = -1;
@@ -430,31 +516,144 @@ export function findSubnets(text: string, subnets: MerakiSubnet[]): MerakiSubnet
   return [...found, ...[...clouds].filter(([key]) => !held.has(key)).map(([, hit]) => hit.subnet)];
 }
 
+/** The connected remote users whose name, email or device is `text`, case aside. */
+export function findUsers(text: string, subnets: MerakiSubnet[]): MerakiSubnet[] {
+  const wanted = text.trim().toLowerCase();
+  if (!wanted) return [];
+  return subnets.filter((s) => s.kind === 'user' && Object.values(userFields(s)).some((v) => v.toLowerCase() === wanted));
+}
+
+/** What a name, rather than an address, stands for: the hosts with that DNS name, else the connected users. */
+export function findByName(text: string, subnets: MerakiSubnet[]): MerakiSubnet[] {
+  const hosts = findNamedHosts(text, subnets);
+  return hosts.length ? hosts : findUsers(text, subnets);
+}
+
+/** What Path Mode says when the typed user name, email or device is at several addresses. */
+export function severalUsersNote(typed: string, found: MerakiSubnet[]): string {
+  const addresses = found.map(hostAddress);
+  const listed = `${addresses.slice(0, 4).join(', ')}${addresses.length > 4 ? ', ...' : ''}`;
+  return `${typed.trim()} is connected at ${found.length} addresses (${listed}) - pick the one to trace in "is at".`;
+}
+
+/**
+ * The known users who are not connected, so have no address to pick. One who
+ * is also connected (another device, another source) is offered to pick instead.
+ */
+export function offlineUsers(items: PathUserSuggestion[], subnets: MerakiSubnet[]): PathUserSuggestion[] {
+  const who = (name: string, email: string) => `${name}|${email}`.toLowerCase();
+  const connected = new Set(
+    subnets.filter((s) => s.kind === 'user').map((s) => who(userFields(s).name, userFields(s).email)),
+  );
+  return items.filter((u) => !u.connected && !connected.has(who(u.name, u.email)));
+}
+
+/** The known user `text` names in full (name, email or device), a connected one first. */
+export function knownUser(text: string, items: PathUserSuggestion[]): PathUserSuggestion | undefined {
+  const wanted = text.trim().toLowerCase();
+  const named = items.filter((u) => [u.name, u.email, u.device].some((v) => v.toLowerCase() === wanted));
+  return named.find((u) => u.connected) ?? named[0];
+}
+
+/**
+ * What Path Mode says when a known user is typed who is not on the map: one who
+ * is not connected has no address, and a VPN gateway's users (GlobalProtect,
+ * a FTD's, OpenVPN) are not drawn, but their address is known.
+ */
+export function userNotOnMapNote(user: PathUserSuggestion): string {
+  const state = !user.connected
+    ? 'is not connected now, so there is no address to trace from'
+    : user.address
+      ? `is connected with the address ${user.address}, but is not a user on the map`
+      : 'is connected, but the address is not collected';
+  return `${user.name} ${state}. Add ${user.address ? 'that' : 'another'} address as the source and enter the name in "User name" to trace as this user.`;
+}
+
+/**
+ * What Path Mode says to Enter on text that only users who are not connected
+ * have in their name: it is not taken as an application, unless picked as one.
+ */
+export function offlineUsersNote(text: string, app: boolean): string {
+  return `Known users who are not connected have names holding "${text}", and no address to trace from.${
+    app ? ` To trace to ${text} as an application or domain, pick it at the end of the list.` : ''}`;
+}
+
+/** Users asked of the lookup for a subnet box: enough that one typed in full is among them. */
+export const USER_LOOKUP_LIMIT = 20;
+
+/**
+ * What a User name box offers: each name, or the email where several listed
+ * users share the name, labelled with both so that the name still finds it.
+ */
+export function userNameOptions(items: PathUserSuggestion[]): { value: string; label?: string }[] {
+  const count = new Map<string, number>();
+  for (const { name } of items) count.set(name.toLowerCase(), (count.get(name.toLowerCase()) ?? 0) + 1);
+  const options = new Map<string, string | undefined>();
+  for (const { name, email } of items) {
+    if ((count.get(name.toLowerCase()) ?? 0) > 1 && email) options.set(email, `${name} (${email})`);
+    else options.set(name, undefined);
+  }
+  return [...options].map(([value, label]) => (label ? { value, label } : { value }));
+}
+
 /** A host offered for the name being typed, with the DNS name of its that matched (empty: its own name did). */
 export interface HostSuggestion {
   host: MerakiSubnet;
   dnsName: string;
 }
 
-/** Most hosts offered under a subnet box. */
+/** What is offered under a subnet box, and how many more match than are listed. */
+export interface HostSuggestions {
+  rows: HostSuggestion[];
+  more: number;
+}
+
+/** Most hosts and users, and then most subnets, offered under a subnet box. */
 export const MAX_HOST_SUGGESTIONS = 12;
+export const MAX_SUBNET_SUGGESTIONS = 50;
 
 /**
- * The hosts to offer while a name is typed in a subnet box: those with a DNS
- * name or a resource name that holds the text (the host of a pasted URL, UNC
- * path, NFS mount or `host:port`), one per address. A name that starts with
- * the text comes before one that only holds it. None for fewer than two
- * characters, for an address being typed, or for a picker entry spelled out.
+ * The part of a user's name, email or device that typed text is looked for in.
+ * The domain of an email is everyone's, and often the name of a site too, so
+ * it counts only once an `@` is typed.
  */
-export function suggestHosts(text: string, subnets: MerakiSubnet[], limit = MAX_HOST_SUGGESTIONS): HostSuggestion[] {
+function searchedPart(known: string, wanted: string): string {
+  return (wanted.includes('@') ? known : known.split('@')[0]).toLowerCase();
+}
+
+/**
+ * The hosts and connected remote users to offer while a name is typed in a
+ * subnet box: hosts with a DNS name or a resource name that holds the text
+ * (the host of a pasted URL, UNC path, NFS mount or `host:port`), one per
+ * address, and users whose name, email or device holds it. A name, or a word
+ * of one, that starts with the text comes before one that only holds it. The
+ * list takes the place of the subnet box's own, so when it has something (or
+ * the caller lists other rows: `listing`) the subnets that box would have
+ * offered follow. None for fewer than two characters, for an address being
+ * typed, or for a picker entry spelled out.
+ */
+export function suggestHosts(text: string, subnets: MerakiSubnet[], listing = false): HostSuggestions {
+  const none = { rows: [], more: 0 };
   const typed = text.trim();
   const wanted = searchHost(typed.toLowerCase()).replace(/\.$/, '');
-  if (wanted.length < 2 || /^[\d./]+$/.test(wanted)) return [];
+  if (wanted.length < 2 || /^[\d./]+$/.test(wanted)) return none;
   const first: HostSuggestion[] = [];
   const rest: HostSuggestion[] = [];
+  const others: HostSuggestion[] = [];
+  const lower = typed.toLowerCase();
   for (const host of subnets) {
-    if (host.kind !== 'host') continue;
-    if (subnetOptionLabel(host) === typed) return [];
+    if (host.kind !== 'host' && host.kind !== 'user') {
+      if (subnetOptionLabel(host).toLowerCase().includes(lower)) others.push({ host, dnsName: '' });
+      continue;
+    }
+    if (subnetOptionLabel(host) === typed) return none;
+    if (host.kind === 'user') {
+      const known = Object.values(userFields(host)).map((v) => searchedPart(v, wanted));
+      if (!known.some((v) => v.includes(wanted))) continue;
+      const starts = known.some((v) => v.startsWith(wanted) || v.split(/\s+/).some((word) => word.startsWith(wanted)));
+      (starts ? first : rest).push({ host, dnsName: '' });
+      continue;
+    }
     const names = host.dns_names ?? [];
     const dnsName = names.find((n) => n.startsWith(wanted)) ?? names.find((n) => n.includes(wanted));
     const own = host.name.toLowerCase();
@@ -462,7 +661,37 @@ export function suggestHosts(text: string, subnets: MerakiSubnet[], limit = MAX_
     const starts = dnsName?.startsWith(wanted) || own.startsWith(wanted);
     (starts ? first : rest).push({ host, dnsName: dnsName ?? names[0] ?? '' });
   }
-  return [...first, ...rest].slice(0, limit);
+  const named = [...first, ...rest];
+  if (!named.length && !listing) return none;
+  // Each has room of its own: many users never push the subnets out.
+  const rows = [...named.slice(0, MAX_HOST_SUGGESTIONS), ...others.slice(0, MAX_SUBNET_SUGGESTIONS)];
+  return { rows, more: named.length + others.length - rows.length };
+}
+
+/**
+ * The two lines of each offered row: a user by name, a subnet by its range, a
+ * host by its resource, and where each is. Rows that read the same end with
+ * the source that holds them, as the entries of "is at" do: a row is picked
+ * as it is, with no question asked.
+ */
+export function suggestionTexts(
+  rows: HostSuggestion[],
+  names?: ReadonlyMap<number, string>,
+): { title: string; detail: string }[] {
+  const texts = rows.map(({ host, dnsName }) => {
+    const text = (title: string, detail: string[]) => ({ title, detail: detail.filter(Boolean).join(' · ') });
+    if (host.kind === 'user') {
+      const { name, email, device } = userFields(host);
+      return text(`${name} · ${hostAddress(host)}`, [email, device, host.site_name]);
+    }
+    if (host.kind === 'host') return text(`${host.name} · ${hostAddress(host)}`, [dnsName, subnetPlace(host)]);
+    return text(`${host.cidr} · ${host.name}`, [subnetPlace(host)]);
+  });
+  const read = texts.map(({ title, detail }) => `${title}\n${detail}`);
+  return texts.map((text, index) => {
+    if (read.indexOf(read[index]) === read.lastIndexOf(read[index])) return text;
+    return { ...text, detail: `${text.detail} (${subnetSource(rows[index].host, names)})`.trim() };
+  });
 }
 
 /**
@@ -476,9 +705,16 @@ export function findNamedHosts(text: string, subnets: MerakiSubnet[]): MerakiSub
   return subnets.filter((s) => s.dns_names?.includes(wanted));
 }
 
-/** What a pick stands for at the end of a leg: its address, subnet or internet application, else its name. */
+/** What a pick stands for at the end of a leg: a remote user and their address, else its address, subnet or internet application, else its name. */
 export function pickEnd(pick: PathPick): string {
+  if (pick.subnet?.kind === 'user') return `${userFields(pick.subnet).name} (${pick.address ?? hostAddress(pick.subnet)})`;
   return pick.address ?? pick.subnet?.cidr ?? pick.app ?? pick.label;
+}
+
+/** Whether `text` is an address or network, or the start of one, rather than a name. */
+export function isAddressBeingTyped(text: string): boolean {
+  // IPv4 being typed (`192.0`), or IPv6 (`2001:db8::1`, `::1`).
+  return /^[\d./]+$/.test(text) || /^[\da-f]*:[\da-f:.]*(?:\/\d{1,3})?$/i.test(text);
 }
 
 /** Longest application name or domain the trace takes. */
@@ -488,8 +724,8 @@ export const MAX_APP_LENGTH = 128;
  * The internet application or domain `text` can be traced to as a
  * destination, or null when it is something the map knows: an IPv4 or IPv6
  * address or network (or part of one being typed), text the subnet picker
- * has entries for, an address inside a collected subnet, or the DNS name of
- * a collected host. A
+ * has entries for, an address inside a collected subnet, the DNS name of
+ * a collected host, or a connected remote user's name, email or device. A
  * pasted URL stands for its host (`https://www.example.com/a` ->
  * `www.example.com`). Hosts whose names only hold the text are offered first
  * by `suggestHosts`, but do not stop the text being taken as an application.
@@ -498,13 +734,14 @@ export function appCandidate(text: string, subnets: MerakiSubnet[]): string | nu
   const typed = text.trim();
   const name = searchHost(typed).replace(/\.$/, '');
   if (name.length < 2 || name.length > MAX_APP_LENGTH) return null;
-  // IPv4 being typed (`192.0`), or IPv6 (`2001:db8::1`, `::1`).
-  if (/^[\d./]+$/.test(name) || /^[\da-f]*:[\da-f:.]*(?:\/\d{1,3})?$/i.test(name)) return null;
+  if (isAddressBeingTyped(name)) return null;
   // A picker entry, or text the subnet list offers entries for (it matches
-  // anywhere in an entry, `Branch` finds the subnets of a site).
+  // anywhere in an entry, `Branch` finds the subnets of a site). Of a remote
+  // user's entry only the site counts: someone called Zoomer does not stop
+  // `zoom`, while a name, email or device spelled out is that user.
   const lower = typed.toLowerCase();
-  if (subnets.some((s) => subnetOptionLabel(s).toLowerCase().includes(lower))) return null;
-  if (findSubnets(typed, subnets).length || findNamedHosts(typed, subnets).length) return null;
+  if (subnets.some((s) => (s.kind === 'user' ? s.site_name : subnetOptionLabel(s)).toLowerCase().includes(lower))) return null;
+  if (findSubnets(typed, subnets).length || findByName(typed, subnets).length) return null;
   return name;
 }
 

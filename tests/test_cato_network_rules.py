@@ -7,6 +7,7 @@ from __future__ import annotations
 from netcontrol.integrations.cato import network_rules
 from netcontrol.integrations.cato.normalize import network_rule_policy
 from netcontrol.integrations.cato.sample import NAT_NEW_YORK, _endpoint, _ref, build_sample_raw, network_rule
+from netcontrol.integrations.pathtrace.identity import Who
 from netcontrol.integrations.pathtrace.model import net
 
 _MADISON_HOST = "10.60.20.5"  # Branch-Madison's Users range
@@ -15,7 +16,7 @@ _SQL = "203.0.113.60"  # the AWS sample's public SQL server
 
 
 def _evaluate(
-    raw: dict, src: str, dst: str = _SQL, protocol: str = "tcp", port: int | None = 1433, user: str = ""
+    raw: dict, src: str, dst: str = _SQL, protocol: str = "tcp", port: int | None = 1433, user: str | Who = ""
 ) -> dict:
     ports = (port, port) if port is not None else None
     policy = network_rule_policy(raw)
@@ -266,6 +267,22 @@ def test_an_exception_that_names_a_user_excludes_that_user():
     assert sam["rule"]["index"] == 3
     assert [(s["rule"]["name"], s["exception"]) for s in sam["skipped"]] == [("Engineering egress", "Not Sam")]
     assert _evaluate(raw, _MADISON_HOST, user="lee park")["rule"]["name"] == "Engineering egress"
+
+
+def test_the_users_connection_decides_a_system_group_a_network_rule_names():
+    raw = build_sample_raw()
+    _ahead(raw, "Remote egress", systemGroup=[_ref("12S", "All Remote Users")])
+    lee = {"name": "Lee Park", "users": (("9004", "lee park", "lee.park@example.com"),), "listed": True}
+    remote = _evaluate(raw, "10.88.0.14", user=Who(**lee, origin="REMOTE_CLIENT"))
+    assert remote["rule"]["name"] == "Remote egress"
+    # The same user in the office is not working remotely.
+    assert _evaluate(raw, "10.88.0.14", user=Who(**lee, origin="SITE"))["rule"]["name"] != "Remote egress"
+
+    # A flow from a site is from "All Sites", whoever sends it.
+    raw = build_sample_raw()
+    _ahead(raw, "Sites egress", systemGroup=[_ref("13S", "All Sites")])
+    assert _evaluate(raw, "10.99.1.5", user=Who(origin="SITE"))["rule"]["name"] == "Sites egress"
+    assert _evaluate(raw, "10.88.0.14", user=Who(**lee, origin="REMOTE_CLIENT"))["rule"]["name"] != "Sites egress"
 
 
 def test_a_users_group_whose_members_were_not_read_may_be_the_users_egress():

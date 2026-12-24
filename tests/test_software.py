@@ -1080,6 +1080,137 @@ def test_overview_search_by_bug_id_shows_only_the_devices_of_the_caller_s_scope(
     assert "branch-sw-01" not in found.text and "host:9004" not in found.text
 
 
+def test_alerts_of_one_device_carry_the_advisory_and_keep_the_caller_s_scope(api):
+    _seed_hosts()
+    snapshot_key = "meraki:7:Q2XX/0000:0001"  # a key holding ':' and '/'
+
+    async def _seed_branch() -> None:
+        db = await db_module.get_db()
+        try:
+            await db.execute("INSERT INTO inventory_groups (id, name) VALUES (908, 'Branch')")
+            await db.execute(
+                "INSERT INTO hosts (id, group_id, hostname, ip_address, device_type, model, software_version) "
+                "VALUES (9004, 908, 'branch-sw-01', '192.0.2.14', 'cisco_ios', 'C9300-24T', '17.9.4a')"
+            )
+            await db.commit()
+        finally:
+            await db.close()
+
+    async def _seed_snapshot_alert() -> None:
+        # After the last refresh, which would resolve an alert no match backs.
+        db = await db_module.get_db()
+        try:
+            await db.execute(
+                "INSERT INTO software_versions (device_key, source, name, platform, version) "
+                "VALUES (?, 'meraki', 'branch-ap', 'meraki-mr', '30.5')",
+                (snapshot_key,),
+            )
+            await db.execute(
+                "INSERT INTO software_alerts (device_key, advisory_id, severity) VALUES (?, 'cisco-sa-xe-3', 'critical')",
+                (snapshot_key,),
+            )
+            await db.commit()
+        finally:
+            await db.close()
+
+    asyncio.run(_seed_branch())
+    api.get("/api/software/overview")
+    created = api.post(
+        "/api/software/advisories",
+        json={
+            "advisory_id": "cisco-sa-xe-3",
+            "title": "IOS XE web UI",
+            "severity": "critical",
+            "cvss": 9.8,
+            "platform": "ios-xe",
+            "affected_versions": ["17.9.*"],
+            "fixed_versions": ["17.12.1"],
+            "cves": ["CVE-2026-0003"],
+            "url": "https://example.com/sa-3",
+        },
+    )
+    assert created.status_code == 201 and created.json()["alerts"]["open"] == 2
+    asyncio.run(_seed_snapshot_alert())
+
+    async def _seed_unconfirmed_exploited_alert() -> None:
+        # An advisory that states no affected version and is known exploited.
+        await db_module.upsert_software_advisory(
+            {
+                "advisory_id": "meraki-mr-sa-1",
+                "title": "MR access point advisory",
+                "severity": "high",
+                "platform": "meraki-mr",
+                "source": "cisco-psirt-meraki",
+                "affected_versions": ["*"],
+            }
+        )
+        assert await db_module.apply_advisory_enrichment(
+            "meraki-mr-sa-1",
+            {"severity": "high", "known_exploited": True, "kev_date_added": "2026-01-02", "kev_due_date": "2026-01-23"},
+        )
+        db = await db_module.get_db()
+        try:
+            await db.execute(
+                "INSERT INTO software_alerts (device_key, advisory_id, severity) VALUES (?, 'meraki-mr-sa-1', 'high')",
+                (snapshot_key,),
+            )
+            await db.commit()
+        finally:
+            await db.close()
+
+    asyncio.run(_seed_unconfirmed_exploited_alert())
+
+    def alerts(client, key: str, **params) -> list[dict]:
+        res = client.get("/api/software/alerts", params={"device_key": key, **params})
+        assert res.status_code == 200, res.text
+        return res.json()["alerts"]
+
+    # One device's alerts, with the advisory fields the alerts card shows.
+    (alert,) = alerts(api, "host:9001")
+    assert alert["device_key"] == "host:9001" and alert["device_name"] == "core-1"
+    assert alert["advisory_id"] == "cisco-sa-xe-3" and alert["severity"] == "critical" and alert["cvss"] == 9.8
+    assert alert["cves"] == ["CVE-2026-0003"] and alert["fixed_versions"] == ["17.12.1"]
+    assert alert["url"] == "https://example.com/sa-3"
+    assert alert["match_confidence"] == "confirmed" and alert["match_note"] == ""
+    assert alert["known_exploited"] is False and alert["kev_date_added"] == ""
+    assert [a["device_key"] for a in alerts(api, "host:9004")] == ["host:9004"]
+    assert len(api.get("/api/software/alerts").json()["alerts"]) == 4  # without the parameter: every device
+
+    # A tracked device with no alerts, and an unknown key, list nothing.
+    assert alerts(api, "host:9002") == [] and alerts(api, "host:424242") == []
+    assert api.get("/api/software/alerts", params={"device_key": "k" * 301}).status_code == 422
+
+    # A key holding ':' and '/' selects its device.
+    by_advisory = {a["advisory_id"]: a for a in alerts(api, snapshot_key)}
+    assert sorted(by_advisory) == ["cisco-sa-xe-3", "meraki-mr-sa-1"]
+    snapshot_alert = by_advisory["cisco-sa-xe-3"]
+    assert snapshot_alert["device_key"] == snapshot_key and snapshot_alert["device_name"] == "branch-ap"
+    assert snapshot_alert["cves"] == ["CVE-2026-0003"]
+    assert snapshot_alert["match_confidence"] == "confirmed" and snapshot_alert["known_exploited"] is False
+
+    # The unconfirmed and known-exploited markers come through the device filter.
+    flagged = by_advisory["meraki-mr-sa-1"]
+    assert flagged["device_key"] == snapshot_key and flagged["severity"] == "high"
+    assert flagged["match_confidence"] == "unconfirmed" and flagged["match_note"]
+    assert flagged["known_exploited"] is True
+    assert (flagged["kev_date_added"], flagged["kev_due_date"]) == ("2026-01-02", "2026-01-23")
+
+    # A caller limited to the Core group reads its own device, and nothing of
+    # a device outside its groups or of an organization device.
+    reader = user_client(api, "software-alerts-core-reader", features=["software"], read_groups=[907])
+    assert [a["device_key"] for a in alerts(reader, "host:9001")] == ["host:9001"]
+    for hidden in ("host:9004", snapshot_key):
+        assert alerts(reader, hidden) == [] and alerts(reader, hidden, include_resolved="true") == []
+
+    # include_resolved: a resolved alert is listed only when asked for.
+    _set_version(9001, "17.12.1")
+    assert api.post("/api/software/refresh").json()["alerts"]["resolved"] >= 1
+    assert alerts(api, "host:9001") == []
+    (resolved,) = alerts(api, "host:9001", include_resolved="true")
+    assert resolved["resolved"] and resolved["advisory_id"] == "cisco-sa-xe-3"
+    assert alerts(reader, "host:9004", include_resolved="true") == []
+
+
 def test_api_settings_keep_the_psirt_secret_write_only(api):
     settings = api.get("/api/software/settings").json()["settings"]
     assert settings["refresh_interval_seconds"] == 6 * 3600 and settings["notify_min_severity"] == "high"
@@ -1134,7 +1265,11 @@ def test_api_psirt_sync_ends_only_once_its_status_is_stored(api, monkeypatch):
     async def slow_store(values):
         if "psirt_last_sync_status" in values:
             await asyncio.sleep(0.2)
-            seen.extend(job["status"] for job in software_routes.background_jobs._jobs.values() if job["kind"] == software_routes._JOB_KIND)
+            seen.extend(
+                job["status"]
+                for job in software_routes.background_jobs._jobs.values()
+                if job["kind"] == software_routes._JOB_KIND
+            )
         await store(values)
 
     monkeypatch.setattr(software_routes.db, "set_software_settings", slow_store)
@@ -1314,6 +1449,7 @@ def test_api_requires_the_software_feature(monkeypatch, request):
     assert client.get("/api/software/overview").status_code == 401
     assert "software" in app_module.FEATURE_FLAGS and "software.write" in app_module.FEATURE_FLAGS
 
+
 def test_an_open_alert_whose_severity_rises_is_listed_as_escalated(api):
     """An unconfirmed (info) alert that becomes confirmed once Cisco adds
     version data is open already, so only the rise lets it be notified."""
@@ -1361,3 +1497,202 @@ def test_evaluate_notifies_an_escalated_alert(api, monkeypatch):
     result = asyncio.run(software_routes.evaluate_software_alerts())
     assert result["notified"] == 1 and sent[0][0]["id"] == 7
 
+
+# ── Advisory coverage of the overview ────────────────────────────────────────
+
+
+def _coverage(client) -> dict[str, dict]:
+    resp = client.get("/api/software/overview")
+    assert resp.status_code == 200, resp.text
+    return {row["platform"]: row for row in resp.json()["advisory_coverage"]}
+
+
+def test_overview_advisory_coverage_says_why_a_meraki_platform_is_unchecked(api, monkeypatch):
+    # The Meraki sync fakes live with the Meraki advisory tests (which import this module).
+    import test_software_meraki_advisories as meraki
+
+    api.get("/api/software/overview")  # the first visit rebuilds the tracked set
+    meraki._setup(api, monkeypatch, enabled=False)
+    feed = "cisco-psirt-meraki"
+
+    # Setting off: nothing checks the Meraki platforms, and the row says why.
+    mx = _coverage(api)["meraki-mx"]
+    assert mx["label"] == "Meraki MX" and mx["devices"] == 2
+    assert mx["advisories"] == 0 and mx["unconfirmed"] == 0 and mx["reason"] == "meraki_advisories_off"
+    assert mx["sources"] == [{"source": feed, "advisories": 0, "status": "meraki_advisories_off", "last_sync_at": ""}]
+    # A sync with the setting off asks nothing about Meraki: still unchecked.
+    assert meraki._sync(api)["status"] == "completed"
+    assert _coverage(api)["meraki-mx"]["reason"] == "meraki_advisories_off"
+
+    # On, but the credentials are gone.
+    api.put("/api/software/settings", json={"meraki_advisories_enabled": True, "psirt_client_secret": ""})
+    assert _coverage(api)["meraki-mr"]["reason"] == "psirt_credentials_missing"
+
+    # On with credentials, no Meraki sync yet.
+    api.put("/api/software/settings", json={"psirt_client_secret": "s3cr3t-value"})
+    waiting = _coverage(api)["meraki-mx"]
+    assert waiting["reason"] == "no_sync_yet" and waiting["sources"][0]["status"] == "no_sync_yet"
+    assert waiting["sources"][0]["last_sync_at"] == ""
+
+    # Synced: the stored advisories are counted, the unconfirmed ones apart.
+    assert meraki._sync(api)["status"] == "completed"
+    resp = api.get("/api/software/overview")
+    assert "s3cr3t-value" not in resp.text and "psirt_client_secret" not in resp.text
+    rows = {row["platform"]: row for row in resp.json()["advisory_coverage"]}
+    assert sorted(rows) == ["meraki-mr", "meraki-mx"]
+    mx, mr = rows["meraki-mx"], rows["meraki-mr"]
+    assert (mx["advisories"], mx["unconfirmed"], mx["reason"]) == (2, 1, "")
+    assert (mr["advisories"], mr["unconfirmed"], mr["reason"]) == (2, 2, "")
+    assert mr["devices"] == 1
+    source = mx["sources"][0]
+    assert (source["source"], source["advisories"], source["status"]) == (feed, 2, "ok")
+    assert source["last_sync_at"] == resp.json()["settings"]["psirt_last_sync_at"] != ""
+
+    # An entered advisory is its own source; a switched-off one is not counted.
+    for advisory_id, enabled in (("example-sa-mx-1", True), ("example-sa-mx-2", False)):
+        body = {"advisory_id": advisory_id, "platform": "meraki-mx", "affected_versions": ["18.*"], "enabled": enabled}
+        assert api.post("/api/software/advisories", json=body).status_code == 201
+    mx = _coverage(api)["meraki-mx"]
+    assert mx["advisories"] == 3 and mx["unconfirmed"] == 1
+    assert [(s["source"], s["advisories"], s["last_sync_at"]) for s in mx["sources"]][0] == ("manual", 1, "")
+
+    # A failed sync keeps the time of the last successful one.
+    api.put("/api/software/settings", json={"psirt_client_secret": "wrong"})
+    monkeypatch.setattr(software_routes, "_PSIRT_TRANSPORT", httpx.MockTransport(_FakePsirt().handler))
+    assert meraki._sync(api)["status"] == "failed"
+    after = _coverage(api)["meraki-mx"]["sources"][1]
+    assert after["last_sync_at"] == source["last_sync_at"] and after["status"] == "ok"
+
+
+def test_overview_advisory_coverage_lists_only_the_platforms_of_the_caller_s_devices(api):
+    _seed_hosts()
+
+    async def _seed_branch() -> None:
+        db = await db_module.get_db()
+        try:
+            await db.execute("INSERT INTO inventory_groups (id, name) VALUES (908, 'Branch')")
+            await db.execute(
+                "INSERT INTO hosts (id, group_id, hostname, ip_address, device_type, model, software_version) "
+                "VALUES (9004, 908, 'branch-sw-01', '192.0.2.14', 'cisco_ios', 'C9300-24T', '17.9.4a')"
+            )
+            await db.execute(
+                "INSERT INTO hosts (id, group_id, hostname, ip_address, device_type, model, software_version) "
+                "VALUES (9005, 908, 'branch-fw-01', '192.0.2.15', 'cisco_asa', 'ASA5516', '9.16(4)')"
+            )
+            await db.commit()
+        finally:
+            await db.close()
+
+    asyncio.run(_seed_branch())
+    assert api.post("/api/sources/sample?provider=meraki").status_code == 201
+    api.get("/api/software/overview")
+    api.put("/api/software/settings", json={"psirt_client_id": "client", "psirt_client_secret": "s3cr3t-value"})
+    for advisory_id, platform in (("example-sa-xe-1", "ios-xe"), ("example-sa-any-1", ""), ("example-sa-branch-1", "")):
+        body = {"advisory_id": advisory_id, "platform": platform, "affected_versions": ["17.*"]}
+        assert api.post("/api/software/advisories", json=body).status_code == 201, advisory_id
+    # One found on a single device (the API does not set this; an audit does).
+    found = asyncio.run(db_module.get_software_advisory("example-sa-branch-1"))
+    asyncio.run(db_module.upsert_software_advisory({**found, "device_keys": ["host:9004"]}))
+    software_routes._overview_changed()
+
+    every = _coverage(api)
+    assert {"ios", "ios-xe", "asa", "meraki-mx"} <= set(every)
+    assert every["ios-xe"]["devices"] == 2 and every["ios-xe"]["advisories"] == 3
+    # One found on a given device concerns that device's platform only.
+    assert every["ios"]["advisories"] == 1 and every["asa"]["advisories"] == 1
+    # The Cisco sync is off: named on its source, though an entered advisory checks the platform.
+    psirt = next(s for s in every["ios-xe"]["sources"] if s["source"] == "cisco-psirt")
+    assert psirt == {"source": "cisco-psirt", "advisories": 0, "status": "psirt_sync_off", "last_sync_at": ""}
+    assert every["ios-xe"]["reason"] == ""
+
+    reader = user_client(api, "software-coverage-reader", features=["software"], read_groups=[907])
+    resp = reader.get("/api/software/overview")
+    assert resp.status_code == 200, resp.text
+    scoped = {row["platform"]: row for row in resp.json()["advisory_coverage"]}
+    # Only the platforms of the Core group's hosts, counted over those hosts.
+    assert sorted(scoped) == ["ios", "ios-xe"]
+    assert scoped["ios-xe"]["devices"] == 1 and scoped["ios"]["devices"] == 1
+    # The advisory found on a host of another group is not counted for this caller.
+    assert scoped["ios-xe"]["advisories"] == 2
+    assert "s3cr3t-value" not in resp.text and "psirt_client_secret" not in resp.text
+
+    # Without the software feature the overview is refused whole.
+    other = user_client(api, "software-coverage-other", features=["inventory"], read_groups=[907])
+    assert other.get("/api/software/overview").status_code == 403
+
+
+def test_advisory_coverage_reads_syncs_stored_before_success_times_were_kept():
+    devices = [
+        {"device_key": "host:1", "platform": "ios-xe"},
+        {"device_key": "meraki:1:a", "platform": "meraki-mx"},
+        {"device_key": "host:2", "platform": "fortios"},
+    ]
+    old = {
+        "psirt_enabled": "true",
+        "meraki_advisories_enabled": "true",
+        "psirt_client_id": "client",
+        "psirt_client_secret_enc": "stored",
+        "psirt_last_sync_at": "2026-01-02 03:04:05",
+        "psirt_last_sync_status": "partial",
+    }
+    stored = [
+        {
+            "advisory_id": "example-sa-old-1",
+            "source": "cisco-psirt-meraki",
+            "platform": "meraki-mx",
+            "enabled": True,
+            "affected_versions": ["*"],
+        }
+    ]
+    rows = {row["platform"]: row for row in software_routes._advisory_coverage(devices, stored, old)}
+    # The last sync did not fail and the Cisco sync is on: its time counts.
+    assert rows["ios-xe"]["sources"] == [
+        {"source": "cisco-psirt", "advisories": 0, "status": "ok", "last_sync_at": "2026-01-02 03:04:05"}
+    ]
+    assert rows["ios-xe"]["reason"] == ""
+    # Meraki advisories stored by an earlier version's sync count as a run, with no time known.
+    assert rows["meraki-mx"]["sources"] == [
+        {"source": "cisco-psirt-meraki", "advisories": 1, "status": "ok", "last_sync_at": ""}
+    ]
+    assert (rows["meraki-mx"]["unconfirmed"], rows["meraki-mx"]["reason"]) == (1, "")
+    # No feed covers the platform and nothing is entered for it.
+    assert rows["fortios"]["sources"] == [] and rows["fortios"]["reason"] == "no_advisory_source"
+    # A failed last sync is not a successful one.
+    failed = {**old, "psirt_last_sync_status": "failed"}
+    assert software_routes._advisory_coverage(devices[:1], [], failed)[0]["reason"] == "no_sync_yet"
+
+
+def test_advisory_coverage_keeps_a_synced_advisory_without_a_platform_to_its_feed_s_platforms():
+    devices = [
+        {"device_key": "host:1", "platform": "ios-xe"},
+        {"device_key": "meraki:1:a", "platform": "meraki-mx"},
+        {"device_key": "host:2", "platform": "fortios"},
+    ]
+    raw = {
+        "psirt_enabled": "true",
+        "meraki_advisories_enabled": "false",
+        "psirt_client_id": "client",
+        "psirt_client_secret_enc": "stored",
+        "psirt_last_success_at": "2026-01-02 03:04:05",
+    }
+    # Answered for IOS and IOS XE, so the Cisco sync stored it with no platform.
+    shared = {
+        "advisory_id": "example-sa-shared-1",
+        "source": "cisco-psirt",
+        "platform": "",
+        "enabled": True,
+        "affected_versions": ["17.9.4a"],
+    }
+    rows = {row["platform"]: row for row in software_routes._advisory_coverage(devices, [shared], raw)}
+    assert rows["ios-xe"]["advisories"] == 1 and rows["ios-xe"]["reason"] == ""
+    # Not a Cisco PSIRT platform: not counted, not a source, and the reason stays.
+    mx = rows["meraki-mx"]
+    assert mx["advisories"] == 0 and mx["reason"] == "meraki_advisories_off"
+    assert [s["source"] for s in mx["sources"]] == ["cisco-psirt-meraki"]
+    other = rows["fortios"]
+    assert (other["advisories"], other["sources"], other["reason"]) == (0, [], "no_advisory_source")
+    # An entered advisory naming no platform is the administrator's own choice: it counts everywhere.
+    entered = {**shared, "advisory_id": "example-sa-entered-1", "source": "manual"}
+    rows = {row["platform"]: row for row in software_routes._advisory_coverage(devices, [shared, entered], raw)}
+    assert rows["fortios"]["advisories"] == 1 and rows["fortios"]["reason"] == ""
+    assert [s["source"] for s in rows["meraki-mx"]["sources"]] == ["manual", "cisco-psirt-meraki"]
