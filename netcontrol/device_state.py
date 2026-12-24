@@ -706,7 +706,8 @@ def _environment(text: str) -> dict[str, str]:
     return items
 
 
-_SHORT_NAME = re.compile(r"^([A-Za-z]{2})[A-Za-z-]*\s?(\d[\d/.:]*)$")
+# IOS-XR names a management port by its node: ``MgmtEth0/RP0/CPU0/0``.
+_SHORT_NAME = re.compile(r"^([A-Za-z]{2})[A-Za-z-]*\s?(\d(?:[\d/.:]|RS?P(?=\d)|CPU(?=\d))*)$")
 _CAPABILITIES = re.compile(r"^(?:[A-Z](?:,[A-Z])*|-)$")
 
 
@@ -731,7 +732,7 @@ def _layer2_neighbors(text: str) -> dict[str, str]:
             (
                 i
                 for i in range(1, len(tokens))
-                if tokens[i].isdigit() and re.match(r"[A-Za-z]+\d+[\d/.:]*$", tokens[i - 1])
+                if tokens[i].isdigit() and re.match(r"[A-Za-z]+\d+(?:/RS?P\d+/CPU\d+)?[\d/.:]*$", tokens[i - 1])
             ),
             0,
         )
@@ -753,24 +754,39 @@ _HSRP_STATES = ("Active", "Standby", "Init", "Initial", "Listen", "Speak", "Lear
 _FHRP_WORDS = frozenset(state.lower() for state in _HSRP_STATES)
 
 
+# Indented far past the legend, under an address column.
+_FHRP_WRAPPED = re.compile(r"^\s{40}")
+
+
 def _fhrp(text: str) -> dict[str, str]:
-    """The groups of ``show standby brief`` or NX-OS ``show hsrp brief``
-    (HSRP) and ``show vrrp brief`` or NX-OS ``show vrrp``:
-    state and virtual IP. Priorities, the preempt flag, timers and the
-    active and standby router addresses are left out."""
+    """The groups of ``show standby brief`` or ``show hsrp brief`` (HSRP) and
+    ``show vrrp brief`` or NX-OS ``show vrrp``: state and virtual IP.
+    Priorities, the preempt flag, timers and the active and standby router
+    addresses are left out. IOS-XR lists IPv6 groups, which reuse the
+    numbers, under their own heading, and wraps a long row: the addresses
+    that did not fit follow, one per line."""
     protocol = ""
     if "Virtual IP" in text or "Standby addr" in text:
         protocol = "hsrp"
     elif any(head in text for head in ("Group addr", "Master addr", "VR IP addr")):
         protocol = "vrrp"
     items: dict[str, str] = {}
+    family = ""
+    rows: list[list[str]] = []
     for line in text.splitlines():
         tokens = [token for token in line.split() if token not in ("(conf)", "(cfg)")]  # how NX-OS got the IP
+        if rows and len(tokens) == 1 and _FHRP_WRAPPED.match(line):
+            rows[-1] += tokens
+        else:
+            rows.append(tokens)
+    for tokens in rows:
+        if tokens and tokens[0] in ("IPv4", "IPv6"):
+            family = " ipv6" if tokens[0] == "IPv6" else ""
         if not protocol or len(tokens) < 5 or not tokens[1].isdigit() or tokens[0] == "Interface":
             continue
         state = next((t for t in tokens[2:] if t.lower() in _FHRP_WORDS), "")
         if state:
-            items[f"{protocol} {tokens[0]} {tokens[1]}"] = f"{state.capitalize()} {tokens[-1].lower()}"
+            items[f"{protocol} {tokens[0]} {tokens[1]}{family}"] = f"{state.capitalize()} {tokens[-1].lower()}"
     return items
 
 
@@ -806,6 +822,94 @@ _ERR_DISABLED = re.compile(r"^(?P<port>\S+)\s+(?:.*?\s+)?err-disabled\s+(?P<reas
 def _err_disabled(text: str) -> dict[str, str]:
     """The ports of ``show interfaces status err-disabled`` and why."""
     return {m["port"]: m["reason"].lower() for line in text.splitlines() if (m := _ERR_DISABLED.match(line))}
+
+
+# ── IOS-XR tables that no other platform's reader matches ────────────────────
+
+_XR_BUNDLE = re.compile(r"^(?P<name>Bundle-\S+)\s*$")
+_XR_BUNDLE_STATUS = re.compile(r"^\s+Status:\s+(?P<status>\S.*?)\s*$")
+_XR_BUNDLE_LACP = re.compile(r"^\s+LACP:\s+Operational\b")
+# A member on this router; an mLACP peer's ports are the peer's to report.
+_XR_BUNDLE_MEMBER = re.compile(r"^\s+(?P<name>\S+)\s+Local\s+(?P<state>\S+(?: \S+)*?)\s{2,}0x")
+
+
+def _xr_bundles(text: str) -> dict[str, str]:
+    """The bundles of ``show bundle``, spelled as ``_port_channels`` spells a
+    port-channel: state, protocol and each member with its state."""
+    found: dict[str, dict[str, Any]] = {}
+    bundle: dict[str, Any] | None = None
+    for line in text.splitlines():
+        named = _XR_BUNDLE.match(line)
+        if named:
+            bundle = found[named["name"]] = {"status": "-", "protocol": "-", "members": []}
+        elif bundle is None:
+            continue
+        elif status := _XR_BUNDLE_STATUS.match(line):
+            bundle["status"] = status["status"].replace(" ", "-")
+        elif _XR_BUNDLE_LACP.match(line):
+            bundle["protocol"] = "LACP"
+        elif member := _XR_BUNDLE_MEMBER.match(line):
+            bundle["members"].append(f"{member['name']}({member['state'].replace(' ', '_')})")
+    return {name: " ".join((b["status"], b["protocol"], *sorted(b["members"]))) for name, b in found.items()}
+
+
+_XR_NODE = re.compile(r"^\d+/[A-Z0-9]+(?:/[A-Z0-9]+)*$")
+_XR_ROLE = re.compile(r"\s*\((?:Active|Standby)\)")
+# The states of a node that is running (``show platform``).
+_XR_RUNNING = ("IOS XR RUN", "OPERATIONAL")
+
+
+def _xr_modules(text: str) -> dict[str, str]:
+    """The nodes of ``show platform``: type and state. Which route processor
+    is active and the config state column are left out."""
+    items: dict[str, str] = {}
+    for line in text.splitlines():
+        columns = re.split(r"\s{2,}", line.strip())
+        if len(columns) >= 3 and _XR_NODE.match(columns[0]):
+            items[columns[0]] = f"{_XR_ROLE.sub('', columns[1])} {columns[2]}"
+    return items
+
+
+_XR_PAIR = re.compile(
+    r"^\s*(?P<one>\d+/\w+/CPU\d+)(?:\([A-Z]\))?\s+(?P<two>\d+/\w+/CPU\d+)(?:\([A-Z]\))?\s*"
+    r"\(\s*(?:Node )?(?P<state>Ready|Not Ready)\b"
+)
+
+
+def _xr_redundancy(text: str) -> dict[str, str]:
+    """The node pairs of ``show redundancy summary``: standby ready or not.
+    Which of the two is active (it may move on a reload) and the NSR state
+    are left out."""
+    items: dict[str, str] = {}
+    for line in text.splitlines():
+        found = _XR_PAIR.match(line)
+        if found:
+            pair = " and ".join(sorted((found["one"], found["two"])))
+            items[pair] = found["state"].replace(" ", "")
+    return items
+
+
+_XR_SUPPLY = re.compile(
+    r"^\s*(?P<name>\d+/P[MST]\d+(?:-PM\d+)?(?:/[A-Z0-9]+)*?)(?:/SP)?\s+\S+"
+    # A fixed supply may print no volts or amps at all, only its status.
+    r"(?:(?:\s+(?:\d+(?:[./]\d+)*|N/A))+\s+(?P<status>[A-Za-z].*?)|\s+(?P<bare>OK|OFFLINE|FAILED.*?))\s*$"
+)
+_XR_FAN = re.compile(r"^\s*(?P<name>\d+/FT\d+)(?:/SP)?\s+.*?\S(?P<speeds>(?:\s+(?:\d+|-))+)\s*$")
+
+
+def _xr_environment(text: str) -> dict[str, str]:
+    """Power supplies and fan trays from ``show environment``: a supply's
+    status word, and whether every fan of a tray turns (``-`` is a fan with
+    no reading). Volts, amps, speeds and temperatures are left out."""
+    items: dict[str, str] = {}
+    for line in text.splitlines():
+        supply = _XR_SUPPLY.match(line)
+        fan = _XR_FAN.match(line)
+        if supply:
+            items[f"PS {supply['name']}"] = " ".join((supply["status"] or supply["bare"]).split()).lower()
+        elif fan:
+            items[f"fan {fan['name']}"] = "ok" if all(s != "-" and int(s) for s in fan["speeds"].split()) else "stopped"
+    return items
 
 
 # ── Netgear managed switches ─────────────────────────────────────────────────
@@ -1135,6 +1239,12 @@ _PLATFORM_READERS: dict[str, dict[str, Callable[[str], dict[str, str]]]] = {
         "poe": _ng_poe,
         "err_disabled": _ng_err_disabled,
     },
+    "cisco_xr": {
+        "port_channels": _xr_bundles,
+        "modules": _xr_modules,
+        "stack": _xr_redundancy,
+        "environment": _xr_environment,
+    },
     "cisco_nxos": _NXOS_READERS,
     "cisco_nxos_ssh": _NXOS_READERS,
 }
@@ -1221,25 +1331,34 @@ def _trunk_worse(before: str, after: str | None) -> bool:
     )
 
 
+_BUNDLED = ("P", "Active")
+
+
 def _channel_worse(before: str, after: str | None) -> bool:
     """A channel that was up and is not, or a member that was bundled
-    (``P``) and is now neither bundled nor still joining (``w``)."""
+    (``P``; ``Active`` on IOS-XR) and is now neither bundled nor still
+    joining (``w``)."""
     if after is None:
         return True
     old, new = before.split(), after.split()
     if "U" in old[0] and "U" not in new[0]:
         return True
     now = {name: flag for name, flag in _MEMBER.findall(" ".join(new[2:]))}
-    return any(flag == "P" and now.get(name) not in ("P", "w") for name, flag in _MEMBER.findall(" ".join(old[2:])))
+    return any(
+        flag in _BUNDLED and now.get(name) not in (*_BUNDLED, "w") for name, flag in _MEMBER.findall(" ".join(old[2:]))
+    )
 
 
 def _module_healthy(value: str) -> bool:
     """The upgrade route's rule on a ``model status [role]`` value: ``ok``,
-    or     ``Provisioned`` on an in-chassis standby supervisor; on NX-OS also
+    or ``Provisioned`` on an in-chassis standby supervisor; on NX-OS also
     ``active``, ``standby`` and ``ha-standby``, which the supervisors and
-    system controllers trade on a reload."""
+    system controllers trade on a reload. An IOS-XR node is healthy when it
+    runs."""
     from netcontrol.routes.upgrades import _module_status_ok
 
+    if value.endswith(_XR_RUNNING):
+        return True
     parts = value.split()
     role = parts.pop() if len(parts) > 2 and parts[-1].startswith("inchassis") else None
     status = " ".join(parts[1:])
@@ -1253,7 +1372,7 @@ def _module_worse(before: str, after: str | None) -> bool:
     if not _module_healthy(before):
         return False
     return after is None or not (
-        _module_healthy(after) or bool({"booting", "initializing", "testing"} & set(after.split()))
+        _module_healthy(after) or "booting" in after.lower() or bool({"initializing", "testing"} & set(after.split()))
     )
 
 
