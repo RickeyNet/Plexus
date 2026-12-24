@@ -6,8 +6,8 @@ One line per tracked Python file outside `tests/`, from its module docstring. On
 
 | File | Area | KB |
 |------|------|----|
-| [netcontrol-1.md](netcontrol-1.md) | Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2) | 14.9 |
-| [netcontrol-2.md](netcontrol-2.md) | Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 2 of 2) | 1.7 |
+| [netcontrol-1.md](netcontrol-1.md) | Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2) | 15.0 |
+| [netcontrol-2.md](netcontrol-2.md) | Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 2 of 2) | 2.0 |
 | [routes-http-1.md](routes-http-1.md) | `netcontrol/routes/`: the HTTP routers (part 1 of 2) | 15.0 |
 | [routes-http-2.md](routes-http-2.md) | `netcontrol/routes/`: the HTTP routers (part 2 of 2) | 3.2 |
 | [integrations-1.md](integrations-1.md) | `netcontrol/integrations/`: vendor API integrations (part 1 of 2) | 14.4 |
