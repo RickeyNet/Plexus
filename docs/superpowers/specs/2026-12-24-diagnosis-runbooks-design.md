@@ -1,6 +1,7 @@
 # Diagnosis runbooks: read-only, step by step
 
-Status: design, not built yet. The decisions below were made by the assistant
+Status: runbooks and runs are built (API only); the built-in runbooks and the
+screen are not. "As built" at the end lists where the runs differ. The decisions below were made by the assistant
 from the existing command runner, running checks and path tests. They have not
 been reviewed by the owner.
 
@@ -423,3 +424,25 @@ via the user-docs rules) and `agent-index/known-issues.md` if anything is left.
   `not_read` when the slot is full.
 - Step limits (15 steps, 5 commands per step, 10-minute cut-off) are chosen to
   match the command runner's caps rather than set from data.
+
+## As built: runs
+
+- **Evidence is linked, not copied.** A step names its command run
+  (`command_run_id`, `command_run_host_id`) or path run (`path_run_id`). Their
+  existing read routes mask the output and scope the hops for each reader, so
+  `_scope_hops` stayed private to the path tests.
+- **A `show` step passes or is not read**, never fails: it states no expectation.
+- **A silent hop has no address in the run that found it silent.** The ping
+  uses the address an earlier run of the last 7 days saw at that hop; with
+  none, the step is `not_read`. Summaries give the hop's number only.
+- **Restarts.** A normal stop of Plexus ends its runs as `interrupted` at
+  once. After a crash a run is closed once it is stale (10 minutes without a
+  heartbeat), at start-up or when runs are next read or started, whichever
+  comes first. A run another server still works on is left alone.
+- **Joining** a run that checks another path test is refused (409).
+- **Sessions to one device are not serialised**: the command runner does not
+  do it either (`routes/db/session_locks.py` is a lock across servers for
+  upgrades), so there was nothing to reuse.
+- `credential_id` (optional) chooses the sign-in, as in the command runner.
+- The runs' columns also hold the runbook's name, the device's name and each
+  step's settings, so an old run reads the same after a deletion.

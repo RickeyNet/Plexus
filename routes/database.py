@@ -16,6 +16,7 @@ Tables:
     job_events        - per-host log lines for each job
     command_runs      - read-only show commands run on hosts, with command_run_hosts and command_run_outputs
     diagnosis_runbooks - read-only diagnosis step lists, with diagnosis_runbook_steps
+    diagnosis_runs    - a runbook run on one device and its finding, with diagnosis_run_steps
                         (what each host answered per command; migration 0216; alert_id, the alert
                         a run was made for: migration 0217)
     audit_events      - immutable audit trail for auth, CRUD, and operational actions
@@ -1731,6 +1732,50 @@ CREATE TABLE IF NOT EXISTS path_test_runs (
 );
 CREATE INDEX IF NOT EXISTS idx_path_test_runs_test ON path_test_runs (path_test_id, started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_path_test_runs_started ON path_test_runs (started_at);
+
+-- Runs of a diagnosis runbook on one device, each with its own copy of the
+-- steps (routes/db/diagnosis.py). ``finding_text`` and ``summary`` never hold
+-- text a device printed: that is in the command run a step points at.
+CREATE TABLE IF NOT EXISTS diagnosis_runs (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    runbook_id      INTEGER REFERENCES diagnosis_runbooks(id) ON DELETE SET NULL,
+    runbook_name    TEXT    NOT NULL DEFAULT '',
+    runbook_version INTEGER NOT NULL DEFAULT 1,
+    host_id         INTEGER REFERENCES hosts(id) ON DELETE SET NULL,
+    hostname        TEXT    NOT NULL DEFAULT '',
+    alert_id        BIGINT  REFERENCES monitoring_alerts(id) ON DELETE CASCADE,
+    path_test_id    INTEGER REFERENCES path_tests(id) ON DELETE SET NULL,
+    started_by      TEXT    NOT NULL DEFAULT '',
+    status          TEXT    NOT NULL DEFAULT 'running',
+    finding_code    TEXT    NOT NULL DEFAULT '',
+    finding_text    TEXT    NOT NULL DEFAULT '',
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    finished_at     TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_diagnosis_runs_host ON diagnosis_runs (host_id, status);
+CREATE INDEX IF NOT EXISTS idx_diagnosis_runs_alert ON diagnosis_runs (alert_id);
+-- One run of a runbook on a device at a time, whichever server started it.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_diagnosis_runs_running ON diagnosis_runs (runbook_id, host_id)
+    WHERE status = 'running';
+
+CREATE TABLE IF NOT EXISTS diagnosis_run_steps (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id          INTEGER NOT NULL REFERENCES diagnosis_runs(id) ON DELETE CASCADE,
+    position        INTEGER NOT NULL,
+    kind            TEXT    NOT NULL,
+    label           TEXT    NOT NULL,
+    params_json     TEXT    NOT NULL DEFAULT '{}',
+    result          TEXT    NOT NULL DEFAULT '',
+    summary         TEXT    NOT NULL DEFAULT '',
+    command_run_id  INTEGER REFERENCES command_runs(id) ON DELETE SET NULL,
+    path_run_id     BIGINT  REFERENCES path_test_runs(id) ON DELETE SET NULL,
+    started_at      TEXT,
+    finished_at     TEXT,
+    UNIQUE (run_id, position)
+);
+CREATE INDEX IF NOT EXISTS idx_diagnosis_run_steps_command_run ON diagnosis_run_steps (command_run_id);
+CREATE INDEX IF NOT EXISTS idx_diagnosis_run_steps_path_run ON diagnosis_run_steps (path_run_id);
 
 -- 0220: saved paths, path traces kept under a name and run on a schedule, and
 -- their runs (netcontrol/routes/saved_paths.py, routes/db/saved_paths.py,

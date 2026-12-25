@@ -1,4 +1,4 @@
-"""Diagnosis runbooks: the read-only step lists (``/api/diagnosis``;
+"""Diagnosis runbooks, the read-only step lists, and their runs (``/api/diagnosis``;
 docs/superpowers/specs/2026-12-24-diagnosis-runbooks-design.md).
 
 - ``GET /api/diagnosis/runbooks?device_type=``: the runbooks, or those of one
@@ -7,10 +7,22 @@ docs/superpowers/specs/2026-12-24-diagnosis-runbooks-design.md).
 - ``POST /api/diagnosis/runbooks``: a new custom runbook.
 - ``PUT /api/diagnosis/runbooks/{id}``: save a new version of one.
 - ``DELETE /api/diagnosis/runbooks/{id}``: delete one (its creator or an admin).
+- ``POST /api/diagnosis/runs``: run one on a device, or join the run of it
+  already going on there.
+- ``GET /api/diagnosis/runs?host_id=&alert_id=`` and ``/runs/{id}``.
+- ``POST /api/diagnosis/runs/{id}/cancel``: its starter or an admin.
 
-Feature ``jobs`` (changing: ``jobs.write``), gated where the router is
+Feature ``jobs`` (changing and running: ``jobs.write``), gated where the router is
 mounted. Built-in runbooks cannot be changed or deleted. Runbooks are shared
-definitions that name no device, so object scope does not apply.
+definitions that name no device, so object scope does not apply. A run is
+about a device: it needs write access to start one there and read access to
+see it, else it is an unknown run.
+
+A run (``netcontrol/diagnosis_runner.py``) goes on after the answer. It holds
+no device output: a step names the command run that does (``GET
+/api/command-runs/{command_run_id}/hosts/{command_run_host_id}``, masked for
+the reader) or the path test run (``GET
+/api/monitoring/path-tests/{path_test_id}/runs/{path_run_id}``, scoped).
 
 What a step may be is checked by ``netcontrol/diagnosis_runbooks.py``; a step
 that is not read-only or not on an allow list is refused with the reason.
@@ -24,15 +36,33 @@ import routes.database as db
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+from netcontrol import diagnosis_runner
 from netcontrol.diagnosis_runbooks import RunbookError, clean_runbook
-from netcontrol.object_scope import scope_exempt
-from netcontrol.routes.shared import _audit, _corr_id, request_session, require_owner_or_admin
+from netcontrol.object_scope import group_filter, require_host, require_row, scope_exempt, scoped
+from netcontrol.routes import command_runs, path_tests
+from netcontrol.routes.monitoring import _ALERT_NOT_FOUND, _require_alert_row
+from netcontrol.routes.shared import (
+    _audit,
+    _corr_id,
+    request_session,
+    require_any_feature,
+    require_owner_or_admin,
+)
 
 router = APIRouter(prefix="/api/diagnosis")
 
 RUNBOOK_NOT_FOUND = "Runbook not found"
 BUILT_IN = "Built-in runbooks cannot be changed or deleted"
 CHANGED = "This runbook was changed by someone else; open it again before saving"
+RUN_NOT_FOUND = "Diagnosis run not found"
+RUN_ENDED = "This run has already ended"
+OTHER_DEVICE = "This alert is not about this device"
+WRONG_TYPE = "This runbook is not for this device type"
+PATH_TEST_NEEDED = "Choose the path test to check"
+PATH_TEST_UNUSED = "This runbook does not check a path test"
+OTHER_PATH_TEST = "This runbook is already running on this device for another path test"
+CANCELLED = "The run was cancelled before it finished."
+_MAX_ID, _MAX_BIG_ID = 2**31 - 1, 2**63 - 1
 _SHARED = "runbooks are shared definitions that name no device"
 
 
@@ -132,3 +162,149 @@ async def delete_runbook(runbook_id: int, request: Request) -> dict:
         raise HTTPException(404, RUNBOOK_NOT_FOUND)
     await _record(request, "delete", runbook_id, runbook["version"], runbook["name"])
     return {"ok": True}
+
+
+# ── Runs ─────────────────────────────────────────────────────────────────────
+
+
+class RunCreate(BaseModel):
+    """``path_test_id``: needed by a runbook with a path step, refused by any
+    other. ``credential_id``: what to sign in with (none: the default one)."""
+
+    runbook_id: int = Field(ge=1, le=_MAX_ID)
+    host_id: int = Field(ge=1, le=_MAX_ID)
+    alert_id: int | None = Field(default=None, ge=1, le=_MAX_BIG_ID)
+    path_test_id: int | None = Field(default=None, ge=1, le=_MAX_ID)
+    credential_id: int | None = Field(default=None, ge=1, le=_MAX_ID)
+
+
+async def _run(request: Request, run_id: int) -> dict:
+    """The run when the caller may read its device, else 404."""
+    known = 0 < run_id <= _MAX_ID
+    run = await db.get_diagnosis_run(run_id, **await group_filter(request)) if known else None
+    if run is None:
+        raise HTTPException(404, RUN_NOT_FOUND)
+    return run
+
+
+async def _require_subject(request: Request, body: RunCreate, runbook: dict) -> None:
+    """The alert and the path test named must be the caller's to read, and
+    fit the device and the runbook."""
+    if body.alert_id is not None or body.path_test_id is not None:
+        await require_any_feature(request, "monitoring")
+    if body.alert_id is not None:
+        alert = await db.get_monitoring_alert(body.alert_id)
+        if not alert:
+            raise HTTPException(404, _ALERT_NOT_FOUND)
+        await _require_alert_row(request, alert)
+        if alert.get("host_id") != body.host_id:
+            raise HTTPException(400, OTHER_DEVICE)
+    if diagnosis_runner.reads_path(runbook) != (body.path_test_id is not None):
+        raise HTTPException(400, PATH_TEST_NEEDED if body.path_test_id is None else PATH_TEST_UNUSED)
+    if body.path_test_id is not None:
+        test = await db.get_path_test(body.path_test_id)
+        await require_row(request, path_tests.SCOPE_MODEL, test, not_found=path_tests.NOT_FOUND)
+
+
+async def _joined(request: Request, body: RunCreate) -> dict | None:
+    """The run of this runbook going on on this device, if any."""
+    run_id = await db.get_running_diagnosis_run_id(body.runbook_id, body.host_id)
+    if run_id is None:
+        return None
+    run = await _run(request, run_id)
+    if run["path_test_id"] != body.path_test_id:
+        raise HTTPException(409, OTHER_PATH_TEST)
+    return {**run, "joined": True}
+
+
+@router.post("/runs", status_code=202)
+@scoped("host")
+async def start_run(body: RunCreate, request: Request) -> dict:
+    """Start a run and answer it as it stands; it goes on after the answer.
+    ``joined``: it was already going on, started by ``started_by``."""
+    host = await require_host(request, body.host_id, write=True)
+    runbook = await _runbook(body.runbook_id)
+    if host.get("device_type") not in runbook["device_types"]:
+        raise HTTPException(400, WRONG_TYPE)
+    await _require_subject(request, body, runbook)
+    if joined := await _joined(request, body):
+        return joined
+
+    credential, deferred = None, False
+    if diagnosis_runner.signs_in(runbook):
+        credential, deferred = await command_runs.sign_in(request, body.credential_id)
+    user = command_runs.caller_name(request)
+    # Someone else may start it, and even see it end, in the same moment.
+    for _attempt in range(3):
+        run_id = await db.create_diagnosis_run(
+            runbook, host, started_by=user, alert_id=body.alert_id, path_test_id=body.path_test_id
+        )
+        if run_id is not None:
+            break
+        if joined := await _joined(request, body):
+            return joined
+    else:
+        raise HTTPException(409, "This runbook is being run on this device; try again")
+    diagnosis_runner.launch(
+        diagnosis_runner.DiagnosisRun(
+            id=run_id,
+            runbook=runbook,
+            host=host,
+            user=user,
+            credential=credential,
+            deferred=deferred,
+            alert_id=body.alert_id,
+            path_test_id=body.path_test_id,
+        )
+    )
+    await _audit(
+        "jobs",
+        "diagnosis_run.start",
+        user=user,
+        detail=f"id={run_id} runbook_id={runbook['id']} version={runbook['version']} host_id={host['id']}",
+        correlation_id=_corr_id(request),
+    )
+    return {**await _run(request, run_id), "joined": False}
+
+
+@router.get("/runs")
+@scoped("list")
+async def list_runs(
+    request: Request,
+    host_id: int | None = Query(default=None, ge=1, le=_MAX_ID),
+    alert_id: int | None = Query(default=None, ge=1, le=_MAX_BIG_ID),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0, le=_MAX_ID),
+) -> dict:
+    """The runs on the devices the caller may read, newest first, no steps."""
+    readable = await command_runs.readable_groups(request)
+    runs = await db.list_diagnosis_runs(
+        host_id=host_id, alert_id=alert_id, group_ids=readable, limit=limit, offset=offset
+    )
+    return {"runs": runs}
+
+
+@router.get("/runs/{run_id}")
+@scoped("run")
+async def get_run(run_id: int, request: Request) -> dict:
+    """A run with each step's ``result`` (empty: not ended yet)."""
+    return await _run(request, run_id)
+
+
+@router.post("/runs/{run_id}/cancel")
+@scoped("run")
+async def cancel_run(run_id: int, request: Request) -> dict:
+    """End a run before its next step. A command already sent finishes, and
+    its output stays in its command run."""
+    run = await _run(request, run_id)
+    await require_owner_or_admin(request, run["started_by"])
+    if not await db.finish_diagnosis_run(run_id, "cancelled", "cancelled", CANCELLED):
+        raise HTTPException(409, RUN_ENDED)
+    await _audit(
+        "jobs",
+        "diagnosis_run.cancel",
+        user=command_runs.caller_name(request),
+        detail=f"id={run_id}",
+        correlation_id=_corr_id(request),
+    )
+    return await _run(request, run_id)

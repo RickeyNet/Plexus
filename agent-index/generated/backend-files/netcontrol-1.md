@@ -45,6 +45,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2)
 - `device_state.py` **[large: ~2k lines]**: The running state of a device as one comparable record: its routes, routing neighbors, interface states, and how many MAC and ARP entries i…
 - `dhcp_pools.py`: DHCP pool utilization: the pools, their alert level and their alerts.
 - `diagnosis_runbooks.py`: Diagnosis runbooks: what a runbook may hold (docs/superpowers/specs/2026-12-24-diagnosis-runbooks-design.md).
+- `diagnosis_runner.py`: Runs a diagnosis runbook on one device, step by step (docs/superpowers/specs/2026-12-24-diagnosis-runbooks-design.md).
 - `discovery_crawl.py`: The discovery crawl: from seed devices out along CDP / LLDP neighbors.
 - `docs_catalog.py`: The documentation catalog: which repository documents are user guides.
 - `dynamic_groups.py`: Dynamic groups: named, saved host filters resolved when they are used.
@@ -142,4 +143,3 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2)
 - `status_poll.py`: The status poll: a short read of every host between its full polls.
 - `synthetic_probes.py`: Synthetic probes: scheduled HTTP, TCP, DNS and ICMP checks from the Plexus server (docs/service-monitoring.md).
 - `syslog_activity.py`: Syslog rule activity: what the rules matched in the received traffic and what they missed.
-- `syslog_rules.py` **[large: ~2k lines]**: Syslog alert rules: received syslog messages acted on by the server.

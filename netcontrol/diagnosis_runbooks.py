@@ -7,9 +7,10 @@ send nothing that is not on a driver's allow list, ``poll`` reads the stored
 poll, ``ping`` only reaches an address the device or a stored path run has,
 and ``path`` reads a stored path test run.
 
-``clean_runbook`` checks and tidies one before it is stored. Pure (no I/O).
-Storing: ``routes/db/diagnosis.py``; the API:
-``netcontrol/routes/diagnosis.py``. Nothing runs a runbook yet.
+``clean_runbook`` checks and tidies one before it is stored; ``follow`` says
+where a step's result leads. Pure (no I/O). Storing:
+``routes/db/diagnosis.py``; running: ``netcontrol/diagnosis_runner.py``; the
+API: ``netcontrol/routes/diagnosis.py``.
 """
 
 from __future__ import annotations
@@ -27,6 +28,8 @@ from netcontrol.drivers.show_commands import normalise_command
 
 STEP_KINDS: tuple[str, ...] = ("show", "check", "poll", "ping", "path")
 OUTCOMES: tuple[str, ...] = ("on_pass", "on_fail", "on_not_read")
+# What a step that was run ends in; ``on_<result>`` names its target.
+PASS, FAIL, NOT_READ = "pass", "fail", "not_read"
 # What a ping step may reach: never a typed address.
 PING_TARGETS: tuple[str, ...] = ("device", "silent_hop")
 
@@ -285,3 +288,13 @@ def clean_runbook(data: Mapping[str, Any]) -> dict[str, Any]:
         "default_finding": default_finding,
         "steps": steps,
     }
+
+
+def follow(runbook: Mapping[str, Any], position: int, result: str) -> int | str:
+    """Where ``result`` of the step at ``position`` leads: the position of a
+    later step, or the code of the finding the run ends with."""
+    target = runbook["steps"][position - 1][f"on_{result}"]
+    if target.startswith("finish:"):
+        return target.removeprefix("finish:")
+    following = int(target.removeprefix("step:")) if target.startswith("step:") else position + 1
+    return following if following <= len(runbook["steps"]) else runbook["default_finding"]

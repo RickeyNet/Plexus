@@ -37,6 +37,18 @@ Tables from d to h (part 2 of 6). Per table, what a change to it moves, first or
 - Requested by (5): `api/ipam.ts:useCreateDhcpServer`, `api/ipam.ts:useDeleteDhcpServer`, `api/ipam.ts:useDhcpRangeConflicts`, `api/ipam.ts:useDhcpServers`, `api/ipam.ts:useUpdateDhcpServer`
 - Candidate tests: `tests/test_dhcp.py`, `tests/test_opnsense_clients.py`, `tests/test_secret_destination_rule.py`, `tests/test_cato_address_use.py`, `tests/test_vpn_pool_address_use.py`, `tests/test_dhcp_pools.py` (+6)
 
+## `diagnosis_run_steps`
+
+- Created in: base schema
+- Queries (6):
+  - `routes/db/diagnosis.py`: `_close_runs`, `create_diagnosis_run`, `finish_diagnosis_step`, `get_diagnosis_run`, `set_diagnosis_step_command_run`, `start_diagnosis_step`
+- Callers (4):
+  - `netcontrol/diagnosis_runner.py:_show` uses `set_diagnosis_step_command_run`
+  - `netcontrol/diagnosis_runner.py:_walk` uses `finish_diagnosis_step`, `start_diagnosis_step`
+  - `netcontrol/routes/diagnosis.py:_run` uses `get_diagnosis_run`
+  - `netcontrol/routes/diagnosis.py:start_run` uses `create_diagnosis_run` · `POST /api/diagnosis/runs`
+- Candidate tests: `tests/test_diagnosis_runner.py`
+
 ## `diagnosis_runbook_steps`
 
 - Created in: base schema
@@ -46,7 +58,7 @@ Tables from d to h (part 2 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/diagnosis.py:_runbook` uses `get_diagnosis_runbook`
   - `netcontrol/routes/diagnosis.py:list_runbooks` uses `list_diagnosis_runbooks` · `GET /api/diagnosis/runbooks`
   - `netcontrol/routes/diagnosis.py:update_runbook` uses `update_diagnosis_runbook` · `PUT /api/diagnosis/runbooks/{runbook_id}`
-- Candidate tests: `tests/test_diagnosis_routes.py`
+- Candidate tests: `tests/test_diagnosis_routes.py`, `tests/test_diagnosis_runner.py`
 
 ## `diagnosis_runbooks`
 
@@ -59,7 +71,19 @@ Tables from d to h (part 2 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/diagnosis.py:delete_runbook` uses `delete_diagnosis_runbook` · `DELETE /api/diagnosis/runbooks/{runbook_id}`
   - `netcontrol/routes/diagnosis.py:list_runbooks` uses `list_diagnosis_runbooks` · `GET /api/diagnosis/runbooks`
   - `netcontrol/routes/diagnosis.py:update_runbook` uses `update_diagnosis_runbook` · `PUT /api/diagnosis/runbooks/{runbook_id}`
-- Candidate tests: `tests/test_diagnosis_routes.py`
+- Candidate tests: `tests/test_diagnosis_routes.py`, `tests/test_diagnosis_runner.py`
+
+## `diagnosis_runs`
+
+- Created in: base schema
+- Queries (6):
+  - `routes/db/diagnosis.py`: `_change_running`, `_close_runs`, `create_diagnosis_run`, `delete_expired_diagnosis_runs`, `get_running_diagnosis_run_id`, `list_diagnosis_runs`
+- Callers (4):
+  - `netcontrol/app.py:_cleanup_expired_jobs` uses `delete_expired_diagnosis_runs`
+  - `netcontrol/routes/diagnosis.py:_joined` uses `get_running_diagnosis_run_id`
+  - `netcontrol/routes/diagnosis.py:list_runs` uses `list_diagnosis_runs` · `GET /api/diagnosis/runs`
+  - `netcontrol/routes/diagnosis.py:start_run` uses `create_diagnosis_run` · `POST /api/diagnosis/runs`
+- Candidate tests: `tests/test_diagnosis_runner.py`
 
 ## `discovery_crawl_finds`
 
@@ -158,25 +182,3 @@ Tables from d to h (part 2 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/flow_collector.py:api_update_flow_alert_rule` uses `get_flow_alert_rule`, `update_flow_alert_rule` · `PUT /api/admin/flows/alert-rules/{rule_id}`
   - `netcontrol/routes/flow_collector.py:evaluate_flow_alert_rules` uses `list_flow_alert_rules`, `record_flow_alert_rule_value`
 - Candidate tests: `tests/test_flow_depth.py`
-
-## `flow_app_definitions`
-
-- Created in: base schema, 0211_flow_depth
-- Queries (6):
-  - `routes/db/flows.py`: `_app_key_expr`, `create_flow_app_definition`, `delete_flow_app_definition`, `get_flow_app_definitions`, `list_flow_app_definitions`, `update_flow_app_definition`
-- Callers (5):
-  - `netcontrol/routes/flow_collector.py:_with_application_names` uses `get_flow_app_definitions`
-  - `netcontrol/routes/flow_collector.py:api_create_app_definition` uses `create_flow_app_definition` · `POST /api/admin/flows/applications/definitions` ← `api/networkTools.ts:useCreateFlowAppDefinition` (used by `pages/NetworkTools/FlowDepthViews.tsx`)
-  - `netcontrol/routes/flow_collector.py:api_delete_app_definition` uses `delete_flow_app_definition` · `DELETE /api/admin/flows/applications/definitions/{def_id}` ← `api/networkTools.ts:useDeleteFlowAppDefinition` (used by `pages/NetworkTools/FlowDepthViews.tsx`)
-  - `netcontrol/routes/flow_collector.py:api_list_app_definitions` uses `list_flow_app_definitions` · `GET /api/flows/applications/definitions` ← `api/networkTools.ts:useFlowAppDefinitions` (used by `pages/NetworkTools/FlowDepthViews.tsx`)
-  - `netcontrol/routes/flow_collector.py:api_update_app_definition` uses `update_flow_app_definition` · `PUT /api/admin/flows/applications/definitions/{def_id}`
-- Candidate tests: `tests/test_flow_depth.py`
-
-## `flow_applications`
-
-- Created in: base schema, 0211_flow_depth
-- Queries (2):
-  - `routes/db/flows.py`: `get_flow_application_names`, `upsert_flow_application_names`
-- Callers (2):
-  - `netcontrol/routes/flow_collector.py:_flush_application_names` uses `upsert_flow_application_names`
-  - `netcontrol/routes/flow_collector.py:_with_application_names` uses `get_flow_application_names`

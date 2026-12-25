@@ -1,24 +1,45 @@
-"""Diagnosis runbooks: ``diagnosis_runbooks`` and ``diagnosis_runbook_steps``
+"""Diagnosis runbooks (``diagnosis_runbooks``, ``diagnosis_runbook_steps``)
+and their runs (``diagnosis_runs``, ``diagnosis_run_steps``)
 (``netcontrol/routes/diagnosis.py``).
 
 A runbook and its steps are written in one transaction and read in one query,
 so a reader never sees half of a save. ``version`` goes up with every save. A
 built-in runbook is never changed or deleted here. Definitions are checked by
 ``netcontrol/diagnosis_runbooks.py`` before they are stored.
+
+A run (``netcontrol/diagnosis_runner.py``) holds a copy of its steps. A step's
+``result`` is empty until it ends, then ``pass``, ``fail``, ``not_read`` or
+``skipped``. Every write of a run first takes its row while it is ``running``,
+so once a run has ended (finished, cancelled, interrupted) nothing changes it.
+A run whose server gave no sign for the command runs' ``STALE_SECONDS`` is
+closed as interrupted: at start-up and before runs are read or started.
 """
 
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 
 import routes.database as _dbcore
 from routes.database import rows_to_list
+from routes.db.command_runs import STALE_SECONDS
 
 __all__ = [
+    "close_stale_diagnosis_runs",
+    "create_diagnosis_run",
     "create_diagnosis_runbook",
     "delete_diagnosis_runbook",
+    "delete_expired_diagnosis_runs",
+    "finish_diagnosis_run",
+    "finish_diagnosis_step",
+    "get_diagnosis_run",
     "get_diagnosis_runbook",
+    "get_running_diagnosis_run_id",
     "list_diagnosis_runbooks",
+    "list_diagnosis_runs",
+    "set_diagnosis_step_command_run",
+    "start_diagnosis_step",
+    "touch_diagnosis_run",
     "update_diagnosis_runbook",
 ]
 
@@ -148,5 +169,243 @@ async def delete_diagnosis_runbook(runbook_id: int) -> bool:
         deleted = await cursor.fetchone() is not None
         await db.commit()
         return deleted
+    finally:
+        await db.close()
+
+
+# ── Runs ─────────────────────────────────────────────────────────────────────
+
+_RUN_SELECT = (
+    "SELECT r.id, r.runbook_id, r.runbook_name, r.runbook_version, r.host_id, "
+    "COALESCE(h.hostname, r.hostname) AS hostname, r.alert_id, r.path_test_id, r.started_by, r.status, "
+    "r.finding_code, r.finding_text, r.created_at, r.updated_at, r.finished_at "
+    "FROM diagnosis_runs r LEFT JOIN hosts h ON h.id = r.host_id"
+)
+STALE_FINDING = "Plexus stopped working on this run before it finished, for example because it was restarted."
+_CUT_OFF = "The run ended before this step did"
+
+
+async def create_diagnosis_run(
+    runbook: dict, host: dict, *, started_by: str, alert_id: int | None = None, path_test_id: int | None = None
+) -> int | None:
+    """Store a running run of ``runbook`` (as ``get_diagnosis_runbook`` gives
+    it) on ``host`` with a copy of its steps; its id, or ``None`` when that
+    runbook is already running on that device."""
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            "INSERT INTO diagnosis_runs "
+            "(runbook_id, runbook_name, runbook_version, host_id, hostname, alert_id, path_test_id, started_by) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT (runbook_id, host_id) WHERE status = 'running' DO NOTHING RETURNING id",
+            (
+                runbook["id"],
+                runbook["name"],
+                runbook["version"],
+                int(host["id"]),
+                host.get("hostname") or "",
+                alert_id,
+                path_test_id,
+                started_by,
+            ),
+        )
+        row = await cursor.fetchone()
+        if row is None:
+            return None
+        run_id = int(row[0])
+        for position, step in enumerate(runbook["steps"], start=1):
+            await db.execute(
+                "INSERT INTO diagnosis_run_steps (run_id, position, kind, label, params_json) VALUES (?, ?, ?, ?, ?)",
+                (run_id, position, step["kind"], step["label"], json.dumps(step["params"])),
+            )
+        await db.commit()
+        return run_id
+    finally:
+        await db.close()
+
+
+async def get_running_diagnosis_run_id(runbook_id: int, host_id: int) -> int | None:
+    """The run of this runbook going on on this device, if any."""
+    await close_stale_diagnosis_runs()
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            "SELECT id FROM diagnosis_runs WHERE runbook_id = ? AND host_id = ? AND status = 'running'",
+            (runbook_id, host_id),
+        )
+        row = await cursor.fetchone()
+        return int(row[0]) if row else None
+    finally:
+        await db.close()
+
+
+async def _change_running(run_id: int, sql: str = "", params: tuple = ()) -> bool:
+    """Run ``sql`` while the run is ``running``, its row held so that it
+    cannot end in between; ``False``, changing nothing, when it has ended."""
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            "UPDATE diagnosis_runs SET updated_at = datetime('now') WHERE id = ? AND status = 'running' RETURNING id",
+            (run_id,),
+        )
+        if await cursor.fetchone() is None:
+            return False
+        if sql:
+            await db.execute(sql, params)
+        await db.commit()
+        return True
+    finally:
+        await db.close()
+
+
+async def touch_diagnosis_run(run_id: int) -> bool:
+    """Say the run's server is still working on it."""
+    return await _change_running(run_id)
+
+
+async def start_diagnosis_step(run_id: int, position: int) -> bool:
+    """Mark a step as begun, and those jumped over to get there as skipped.
+    ``False``: the run has ended, so the step must not be run."""
+    return await _change_running(
+        run_id,
+        "UPDATE diagnosis_run_steps SET "
+        "started_at = CASE WHEN position = ? THEN datetime('now') ELSE started_at END, "
+        "result = CASE WHEN position < ? THEN 'skipped' ELSE result END "
+        "WHERE run_id = ? AND position <= ? AND result = ''",
+        (position, position, run_id, position),
+    )
+
+
+async def set_diagnosis_step_command_run(run_id: int, position: int, command_run_id: int) -> bool:
+    """Point a step at the command run that keeps its output."""
+    return await _change_running(
+        run_id,
+        "UPDATE diagnosis_run_steps SET command_run_id = ? WHERE run_id = ? AND position = ?",
+        (command_run_id, run_id, position),
+    )
+
+
+async def finish_diagnosis_step(
+    run_id: int, position: int, result: str, summary: str, *, path_run_id: int | None = None
+) -> bool:
+    """Store what a step found. ``False``: the run ended meanwhile."""
+    # The path run may have gone since it was read; the result still counts.
+    return await _change_running(
+        run_id,
+        "UPDATE diagnosis_run_steps SET result = ?, summary = ?, finished_at = datetime('now'), "
+        "path_run_id = (SELECT id FROM path_test_runs WHERE id = ?) WHERE run_id = ? AND position = ?",
+        (result, summary, path_run_id, run_id, position),
+    )
+
+
+async def _close_runs(where: str, params: tuple, status: str, code: str, text: str) -> list[int]:
+    """End the running runs that match, with their open steps: one that had
+    begun was not read, the others are skipped. Returns their ids."""
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            "UPDATE diagnosis_runs SET status = ?, finding_code = ?, finding_text = ?, "
+            "updated_at = datetime('now'), finished_at = datetime('now') "
+            f"WHERE status = 'running' AND {where} RETURNING id",  # nosec B608 - fixed conditions, values bound
+            (status, code, text, *params),
+        )
+        ids = [int(row[0]) for row in await cursor.fetchall()]
+        for run_id in ids:
+            await db.execute(
+                "UPDATE diagnosis_run_steps SET "
+                "result = CASE WHEN started_at IS NULL THEN 'skipped' ELSE 'not_read' END, "
+                "summary = CASE WHEN started_at IS NULL THEN '' ELSE ? END, "
+                "finished_at = CASE WHEN started_at IS NULL THEN NULL ELSE datetime('now') END "
+                "WHERE run_id = ? AND result = ''",
+                (_CUT_OFF, run_id),
+            )
+        await db.commit()
+        return ids
+    finally:
+        await db.close()
+
+
+async def finish_diagnosis_run(run_id: int, status: str, code: str, text: str) -> bool:
+    """End a run (``finished``, ``cancelled``, ``interrupted``) with its
+    finding. ``False``: it had already ended, and stays as it was."""
+    return bool(await _close_runs("id = ?", (run_id,), status, code, text))
+
+
+async def close_stale_diagnosis_runs() -> int:
+    """End the runs whose server is gone as interrupted; how many."""
+    where = f"updated_at < datetime('now', '-{STALE_SECONDS} seconds')"
+    return len(await _close_runs(where, (), "interrupted", "interrupted", STALE_FINDING))
+
+
+def _run_readable(group_ids: Iterable[int] | None) -> tuple[str, tuple]:
+    if group_ids is None:
+        return "1 = 1", ()
+    ids = sorted({int(g) for g in group_ids})
+    if not ids:
+        return "1 = 0", ()
+    return f"h.group_id IN ({','.join('?' * len(ids))})", tuple(ids)
+
+
+async def list_diagnosis_runs(
+    *,
+    host_id: int | None = None,
+    alert_id: int | None = None,
+    run_id: int | None = None,
+    group_ids: Iterable[int] | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> list[dict]:
+    """Runs without their steps, newest first, on the devices of these
+    inventory groups (``None``: no limit, runs of deleted devices too)."""
+    await close_stale_diagnosis_runs()
+    readable, values = _run_readable(group_ids)
+    where, params = [readable], list(values)
+    for column, value in (("r.host_id", host_id), ("r.alert_id", alert_id), ("r.id", run_id)):
+        if value is not None:
+            where.append(f"{column} = ?")
+            params.append(value)
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"{_RUN_SELECT} WHERE {' AND '.join(where)} ORDER BY r.id DESC LIMIT ? OFFSET ?",  # nosec B608 - fixed conditions, values bound
+            (*params, limit, offset),
+        )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def get_diagnosis_run(run_id: int, *, group_ids: Iterable[int] | None = None) -> dict | None:
+    """One readable run with its ``steps``. A step's output is that of
+    ``command_run_host_id`` in its ``command_run_id``."""
+    found = await list_diagnosis_runs(run_id=run_id, group_ids=group_ids, limit=1)
+    if not found:
+        return None
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            "SELECT s.position, s.kind, s.label, s.params_json, s.result, s.summary, s.command_run_id, "
+            "(SELECT MIN(ch.id) FROM command_run_hosts ch WHERE ch.run_id = s.command_run_id) AS command_run_host_id, "
+            "s.path_run_id, s.started_at, s.finished_at "
+            "FROM diagnosis_run_steps s WHERE s.run_id = ? ORDER BY s.position",
+            (run_id,),
+        )
+        steps = rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+    return {**found[0], "steps": [{**step, "params": json.loads(step.pop("params_json"))} for step in steps]}
+
+
+async def delete_expired_diagnosis_runs(retention_days: int) -> int:
+    """Delete the runs started more than ``retention_days`` ago, with their
+    steps; how many."""
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            "DELETE FROM diagnosis_runs WHERE created_at < datetime('now', ?)",
+            (f"-{max(1, int(retention_days))} days",),
+        )
+        await db.commit()
+        return max(0, cursor.rowcount or 0)
     finally:
         await db.close()

@@ -172,41 +172,48 @@ async def _record_safely(check: dict, host: dict, reading: rc.Reading, run_on: s
         LOGGER.warning("running check %s: host %s not stored: %s", check["id"], host["id"], type(exc).__name__)
 
 
-async def _check_metric(check: dict, hosts: list[dict], run_on: str) -> None:
-    """A ``metric`` check on every host from the samples the polls stored. A
-    sample older than the polls a device may miss is not its state now."""
-    now = datetime.now(UTC)
-    metric = check["params"]["metric"]
+async def newest_readings(metric: str, hosts: list[dict], now: datetime, intervals: int) -> dict[int, rc.Reading]:
+    """The newest polled value of ``metric`` of each host (rows of
+    ``db.running_check_hosts``). A sample older than ``intervals`` of the
+    host's poll intervals is not its state now."""
     config, defaults = state.MONITORING_CONFIG, state.MONITORING_DEFAULTS
     floor = poll_schedule.floor_of(config)
     default = poll_schedule.global_interval(config, defaults["interval_seconds"])
     ages = {
-        int(h["id"]): poll_staleness.after_intervals()
+        int(h["id"]): intervals
         * poll_schedule.effective_interval(
             h.get("poll_interval_seconds"), h.get("group_poll_interval_seconds"), default, floor
         )[0]
         for h in hosts
     }
     if not ages:
-        return
+        return {}
     since = now - timedelta(seconds=max(ages.values()))
     values = await db.get_newest_metric_values(metric, ages, since)
     pair = rc.ZERO_MAY_BE_UNREAD.get(metric)
     others = await db.get_newest_metric_values(pair, ages, since) if pair else {}
-    for host in hosts:
-        host_id = int(host["id"])
+    readings = {}
+    for host_id in ages:
         sample = values.get(host_id)
         at = parse_utc(sample["sampled_at"]) if sample else None
         if sample is None or at is None or (now - at).total_seconds() > ages[host_id]:
-            reading = rc.Reading(None, NO_SAMPLE)
+            readings[host_id] = rc.Reading(None, NO_SAMPLE)
         elif metric in rc.ZERO_MAY_BE_UNREAD and not sample["value"] and not (others.get(host_id) or {}).get("value"):
-            reading = rc.Reading(None, NO_SAMPLE)
+            readings[host_id] = rc.Reading(None, NO_SAMPLE)
         else:
-            reading = rc.Reading(float(sample["value"]))
-        await _record_safely(check, host, reading, run_on, now)
+            readings[host_id] = rc.Reading(float(sample["value"]))
+    return readings
 
 
-async def _read_live(host: dict, checks: list[dict], credential: dict) -> dict[int, rc.Reading]:
+async def _check_metric(check: dict, hosts: list[dict], run_on: str) -> None:
+    """A ``metric`` check on every host from the samples the polls stored."""
+    now = datetime.now(UTC)
+    readings = await newest_readings(check["params"]["metric"], hosts, now, poll_staleness.after_intervals())
+    for host in hosts:
+        await _record_safely(check, host, readings[int(host["id"])], run_on, now)
+
+
+async def read_live(host: dict, checks: list[dict], credential: dict) -> dict[int, rc.Reading]:
     """The reading of each live check of one device, over one session."""
     device_type = host.get("device_type")
 
@@ -299,7 +306,7 @@ async def run_checks(checks: list[dict], run_on: str, *, only_host_id: int | Non
             readings = {check["id"]: rc.Reading(None, reason) for check in its_checks}
         else:
             async with _gate:
-                readings = await _read_live(host, its_checks, credential)
+                readings = await read_live(host, its_checks, credential)
         at = datetime.now(UTC)
         for check in its_checks:
             await _record_safely(check, host, readings[check["id"]], run_on, at)
