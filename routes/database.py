@@ -3002,6 +3002,7 @@ CREATE TABLE IF NOT EXISTS upgrade_devices (
     pair_state      TEXT    NOT NULL DEFAULT '',
     previous_image  TEXT    NOT NULL DEFAULT '',
     previous_boot   TEXT    NOT NULL DEFAULT '',
+    previous_boot_sha512 TEXT NOT NULL DEFAULT '',
     stack_members   INTEGER NOT NULL DEFAULT 0,
     started_at      TEXT,
     completed_at    TEXT,

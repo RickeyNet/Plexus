@@ -1453,6 +1453,27 @@ class Driver:
         """Whether ``running`` is the release ``target``, both whole."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_release_matches()")
 
+    # A platform whose Activate names the image in its boot settings, reads
+    # them back, saves and reloads (EOS) has ``upgrade_boot_image_commands``.
+    # ``state`` below is what ``parse_boot_vars`` made of those settings.
+
+    # Whether ``upgrade_reload_command`` asks for a confirmation first.
+    upgrade_reload_confirms: bool = True
+
+    def upgrade_reload_blockers(self, outputs: dict[str, str]) -> list[str]:
+        """Why the device must not be reloaded, from the replies of
+        ``upgrade_advisory_show_commands()``."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_reload_blockers()")
+
+    def upgrade_after_reload_problem(self, outputs: dict[str, str]) -> str:
+        """What of the same replies is not back after the reload, or ``""``."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_after_reload_problem()")
+
+    def upgrade_named_boot_image(self, state: dict | None) -> str:
+        """The path of the image the boot settings name, ``""`` when they were
+        not read. Raises ``DriverInputError`` for one that cannot be put back."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_named_boot_image()")
+
     def upgrade_boot_image_commands(self, image_path: str, *, dual_supervisor: bool = False) -> BootImageCommands:
         """Point the next boot at the image, neither saved nor reloaded."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_boot_image_commands()")

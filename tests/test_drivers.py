@@ -926,10 +926,9 @@ def test_arista_eos_upgrade_is_single_phase() -> None:
         drv.upgrade_install_add_command("flash:EOS-4.30.5M.swi")
 
 
-def test_arista_eos_activate_uses_install_source_then_reload_now() -> None:
-    # The EOS activate is two commands: ``install source`` (validates +
-    # sets boot image, synchronous) and ``reload now`` (drops the SSH
-    # session).  ``reload now`` instead of bare ``reload`` skips the
+def test_arista_eos_activate_points_boot_config_saves_and_reloads() -> None:
+    # ``boot system`` names the image, the save keeps the configuration,
+    # and ``reload now`` drops the SSH session.  ``reload now`` instead of bare ``reload`` skips the
     # "Save current configuration?" / "Proceed with reload?" prompts -
     # dropping the ``now`` qualifier would hang the route forever
     # waiting on those prompts.  Order matters: the route iterates the
@@ -938,14 +937,17 @@ def test_arista_eos_activate_uses_install_source_then_reload_now() -> None:
     drv = get_driver("arista_eos")
     cmds = drv.upgrade_activate_commands("flash:EOS-4.30.5M.swi")
     assert cmds == [
-        "install source flash:EOS-4.30.5M.swi",
+        "configure terminal",
+        "boot system flash:EOS-4.30.5M.swi",
+        "end",
+        "copy running-config startup-config",
         "reload now",
     ]
 
 
 def test_arista_eos_activate_takes_flash_paths_only() -> None:
     drv = get_driver("arista_eos")
-    assert drv.upgrade_activate_commands("flash:/EOS-4.30.5M.swi")[0] == "install source flash:EOS-4.30.5M.swi"
+    assert drv.upgrade_activate_commands("flash:/EOS-4.30.5M.swi")[1] == "boot system flash:EOS-4.30.5M.swi"
     with pytest.raises(DriverInputError):
         drv.upgrade_activate_commands("file:/mnt/flash/EOS-4.30.5M.swi")
 

@@ -1,8 +1,10 @@
 # Arista EOS upgrades with the upgrade tool
 
 Status: design. [Snapshot commands](#snapshot-commands), the driver's methods,
-Prestage and Transfer are built; Activate and Verify are not (see
-`agent-index/known-issues.md`). The design calls were made by the assistant under the
+Prestage, Transfer, Activate and Verify are built for a switch with one supervisor
+outside an MLAG pair; what is not built is in `agent-index/known-issues.md`. The
+previous image is stored in the existing `upgrade_devices.previous_image` column, not
+in a new `previous_boot_image`. The design calls were made by the assistant under the
 "fewer questions, just build" rule and have not been reviewed by the owner.
 
 Device type: `arista_eos`. The snapshot, comparison and **Hold before commit** rules

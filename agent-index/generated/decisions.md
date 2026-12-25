@@ -66,6 +66,7 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `Driver.upgrade_epld_problem`: Why the EPLDs in these tables must not be upgraded, or `""`.
 - `Driver.upgrade_image_file_refusals`: Why the image must not be activated, `[]` when nothing stands against it.
+- `Driver.upgrade_reload_blockers`: Why the device must not be reloaded, from the replies of `upgrade_advisory_show_commands()`.
 
 ## netcontrol/drivers/cisco_ftd.py
 
@@ -322,6 +323,7 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 - `_image_refusal`: Why this image must not be copied to or installed on this device, or `""`: its name, the model, the release step or the filesystem. `_package_gate` decides that for a platform with the package checks.
 - `_require_session`: Raise when the session is gone: the best-effort steps of Prestage log a failed read and go on, which must not pass a device nobody reached.
 - `_image_file_refusal`: Why the image must not be activated, or `""`. Read before any change. `extracted`: an interrupted run already unpacked the archive.
+- `_boot_image_gate`: Why a switch that boots by boot-config must not be reloaded, or `""`: a pair, a chassis, an unreadable boot-config, no room for the copy the boot process makes. No campaign option lifts any of it.
 - `_device_verify`: Only an install that was sent went wrong. A switch Activate never touched, or one moved back since, must not count as its pair's failed first switch.
 - `_epld_pair_gate`: Whether this switch of a pair may be reloaded for its EPLDs now. Returns `(refusal, lacks, up)`: why not, what the pair still lacks, and the vPCs that are up now, as `epld_state` stores them. The peer is read too when this campaign holds it; `sign_in_refusal` says why Plexus must not sign in to it.
 

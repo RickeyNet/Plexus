@@ -10,13 +10,12 @@ privately.
 
 ## Bugs and parity gaps
 
-- Arista EOS upgrades: the upgrade route does not yet use
-  `upgrade_boot_image_commands`, `upgrade_boot_problem` or
-  `upgrade_reload_reply`. Activate still sends `install source` and
-  `reload now` and keeps no previous image. The put-back, the MLAG gates and
-  Smart System Upgrade of the design are not built, so Transfer accepts only
-  the server copy's checksum (none recorded at Activate, no vendor or
-  optimized checksum at upload).
+- Arista EOS upgrades: Activate refuses every switch in an MLAG pair and every
+  modular chassis (`upgrade_reload_blockers`), because the lines that show the
+  MLAG reload delay and the supervisors are not confirmed. The pair order, the
+  MLAG wait, `show mlag config-sanity`, `show mlag issu warnings` and Smart
+  System Upgrade of the design are not built. Upload takes no vendor or
+  optimized checksum.
 - The state snapshot's Arista EOS readers for the switching areas
   (`netcontrol/device_state.py`) were written from documented column names and
   invented output, never a switch. An answer without the expected headings shows

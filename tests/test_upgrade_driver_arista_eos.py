@@ -1,17 +1,14 @@
-"""The Arista EOS driver's side of the upgrade tool, and the route that runs it.
+"""The Arista EOS driver's side of the upgrade tool, and the storage check that
+uses it. The campaign steps are in ``test_upgrades_arista_eos.py``.
 
 All device output here is invented; the shapes the vendor pages do not show
 are marked unconfirmed in the design
 (docs/superpowers/specs/2026-12-21-upgrade-arista-eos-design.md).
 """
 
-import hashlib
-
 import pytest
 from netcontrol.drivers.base import Driver, DriverCapabilityError, DriverInputError, get_driver
 from netcontrol.routes import upgrades
-
-from test_upgrades_activate_commit import _final_status, _final_verify_state, _patched  # noqa: F401
 
 EOS = get_driver("arista_eos")
 IMAGE = "EOS-4.32.4M.swi"
@@ -185,7 +182,7 @@ def test_no_commit_and_rollback_by_hand():
     assert EOS.upgrade_commit_command() == ""
     assert not EOS.upgrade_supports_commit_hold() and not EOS.upgrade_supports_issu()
     assert EOS.upgrade_rollback_steps(f"flash:/{OLD}", router=False, stacked=False) == [
-        "configure",
+        "configure terminal",
         f"boot system flash:{OLD}",
         "end",
         "copy running-config startup-config",
@@ -212,89 +209,15 @@ def test_show_commands_sent_are_on_the_allow_list():
 
 
 class _Switch:
-    """An invented EOS switch: ``releases`` answers each ``show version`` in turn."""
+    """An invented EOS switch that answers ``dir flash:`` only."""
 
-    def __init__(self, releases=("4.31.2F",), *, checksum="", listing="", boot_config=BOOT_CONFIG, save=""):
-        self.releases = list(releases)
-        self.replies = {
-            f"verify /sha512 {PATH}": f"verify /sha512 (flash:{IMAGE}) = {checksum}\n",
-            "dir flash:": listing,
-            "show boot-config": boot_config,
-            "copy running-config startup-config": save or "Copy completed successfully.\n",
-        }
+    def __init__(self, listing):
+        self.listing = listing
         self.commands: list[str] = []
 
     def send_command(self, command, **_):
         self.commands.append(command)
-        if command == "show version":
-            return show_version(self.releases.pop(0) if len(self.releases) > 1 else self.releases[0])
-        return self.replies.get(command, "")
-
-    def disconnect(self):
-        pass
-
-
-@pytest.fixture
-def server_image(tmp_path):
-    image = tmp_path / IMAGE
-    image.write_bytes(b"invented image")
-    return image
-
-
-@pytest.fixture
-def eos_route(monkeypatch, _patched, server_image):  # noqa: F811
-    async def resolve(_dev):
-        return "arista_eos"
-
-    monkeypatch.setattr(upgrades, "_resolve_device_type", resolve)
-    monkeypatch.setattr(upgrades, "_local_image_path", lambda _name: str(server_image))
-    return _patched
-
-
-async def _activate(route, switch):
-    route["holder"]["conn"] = switch
-    dev = {"id": 42, "ip_address": "192.0.2.10", "target_image": IMAGE}
-    await upgrades._device_activate(campaign_id=1, dev=dev, credentials={}, image_map={}, options={})
-
-
-def _sha512(path):
-    return hashlib.sha512(path.read_bytes()).hexdigest()
-
-
-@pytest.mark.asyncio
-async def test_activate_checks_sha512_saves_then_reloads(eos_route, server_image):
-    switch = _Switch(("4.31.2F", "4.32.4M"), checksum=_sha512(server_image))
-    await _activate(eos_route, switch)
-    sent = [c for c in switch.commands if c.startswith(("verify", "copy", "install", "reload"))]
-    assert sent == [
-        f"verify /sha512 {PATH}",
-        "copy running-config startup-config",
-        f"install source {PATH}",
-        "reload now",
-    ]
-    assert _final_verify_state(eos_route["db"])[0] == "completed"
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("switch", "reason"),
-    [
-        (_Switch(checksum="0" * 128), "SHA-512 mismatch"),
-        (_Switch(checksum="not shown"), "could not be read"),
-    ],
-)
-async def test_activate_stops_on_a_bad_checksum(eos_route, switch, reason):
-    await _activate(eos_route, switch)
-    assert not [c for c in switch.commands if c.startswith(("install", "reload"))]
-    assert reason in _final_verify_state(eos_route["db"])[1]
-
-
-@pytest.mark.asyncio
-async def test_activate_stops_when_the_save_fails(eos_route, server_image):
-    switch = _Switch(checksum=_sha512(server_image), save="% Error copying")
-    await _activate(eos_route, switch)
-    assert not [c for c in switch.commands if c.startswith(("install", "reload"))]
-    assert _final_status(eos_route["db"], "activate_status") == "failed"
+        return self.listing if command == "dir flash:" else ""
 
 
 @pytest.mark.asyncio
@@ -312,7 +235,7 @@ async def test_activate_stops_when_the_save_fails(eos_route, server_image):
     ],
 )
 async def test_transfer_storage_gate(free, files, ready, room):
-    switch = _Switch(listing=dir_flash(free, files))
+    switch = _Switch(dir_flash(free, files))
     problem = await upgrades._storage_gate(switch, "arista_eos", None, IMAGE, 100 * MB, image_ready=ready)
     assert (problem == "") is room, problem
     assert switch.commands == ["dir flash:"]

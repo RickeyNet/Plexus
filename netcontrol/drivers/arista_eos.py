@@ -53,11 +53,15 @@ _RELEASE = r"\d+\.\d+\.\d+(?:\.\d+)?[A-Z]?"
 _IMAGE_NAME = re.compile(rf"(?:EOS|EOS64|EOS-2GB|vEOS-lab|vEOS64-lab)-({_RELEASE})\.swi", re.IGNORECASE)
 _SWI_LISTED = re.compile(r"^\s*-[rwx-]+\s.*?\s([\w.-]+\.swi)\s*$", re.MULTILINE | re.IGNORECASE)
 _BOOT_IMAGE = re.compile(r"^[ \t]*Software image:[ \t]*(\S+)[ \t]*\r?$", re.MULTILINE)
+# A file name safe to put in a command: a running image can have been renamed.
+_SAFE_SWI = re.compile(r"[A-Za-z0-9][\w.-]*\.swi", re.IGNORECASE | re.ASCII)
 _SHA512 = re.compile(r"(?<![0-9A-Za-z])[0-9A-Fa-f]{128}(?![0-9A-Za-z])")
 _RELOAD_CONFIRM = re.compile(r"Proceed with reload\?\s*\[confirm\]\s*$")
 _CPU_IDLE = re.compile(r"^%?Cpu\(s\):.*?([\d.]+)[ %]*id\b", re.MULTILINE)
 _MEMORY_TOTAL = re.compile(r"^[KMG]iB Mem\s*:\s*([\d.]+)\+?\s*total", re.MULTILINE)
 _MEMORY_AVAILABLE = re.compile(r"([\d.]+)\+?\s*avail Mem")
+_MODULE_TABLE = re.compile(r"^\s*Module\b.*\bCard Type\b", re.MULTILINE | re.IGNORECASE)
+_MODULAR = re.compile(r"\bSupervisor|-SUP|\bLine ?card|\bFabric", re.IGNORECASE)
 # The ``show mlag`` lines of a healthy pair.
 _MLAG_HEALTHY = {
     "state": "active",
@@ -70,6 +74,28 @@ _MLAG_HEALTHY = {
 def _image_name(path: str) -> str:
     """The file name in a flash path, as ``show boot-config`` or a command writes it."""
     return path.rsplit(":", 1)[-1].lstrip("/")
+
+
+def _mlag_state(output: str) -> tuple[str | None, list[str]]:
+    """The MLAG domain in ``show mlag`` (``""`` when MLAG is not configured,
+    None when the reply cannot be read) and what is not healthy."""
+    if _error_line(output) or "mlag" not in output.lower():
+        return None, []
+    said: dict[str, str] = {}
+    for line in output.splitlines():
+        key, _, value = line.partition(":")
+        said.setdefault(key.strip().lower(), value.strip())
+    domain = said.get("domain-id", "")
+    if not domain:
+        return "", []
+    wrong = [
+        f"{key} is {said.get(key) or 'not shown'}"
+        for key, healthy in _MLAG_HEALTHY.items()
+        if said.get(key, "").lower() != healthy
+    ]
+    if said.get("active-partial", "0") != "0":
+        wrong.append(f"{said['active-partial']} port(s) active-partial")
+    return domain, wrong
 
 
 def _error_line(output: str) -> str:
@@ -358,25 +384,14 @@ class AristaEOSDriver(CiscoStyleTables, Driver):
 
     def parse_upgrade_advisories(self, outputs: dict[str, str]) -> list[str]:
         warnings = []
-        mlag = outputs.get("show mlag", "")
-        said: dict[str, str] = {}
-        for line in mlag.splitlines():
-            key, _, value = line.partition(":")
-            said.setdefault(key.strip().lower(), value.strip())
-        if _error_line(mlag) or "mlag" not in mlag.lower():
+        domain, wrong = _mlag_state(outputs.get("show mlag", ""))
+        if domain is None:
             warnings.append("Whether this switch is in an MLAG pair could not be read")
-        elif said.get("domain-id"):
-            wrong = [
-                f"{key} is {said.get(key) or 'not shown'}"
-                for key, healthy in _MLAG_HEALTHY.items()
-                if said.get(key, "").lower() != healthy
-            ]
-            if said.get("active-partial", "0") != "0":
-                wrong.append(f"{said['active-partial']} port(s) active-partial")
+        elif domain:
             health = "not healthy: " + ", ".join(wrong) if wrong else "healthy"
             warnings.append(
-                f"This switch is in MLAG pair {said['domain-id']} ({health}). "
-                "Do not reload both switches of the pair at once"
+                f"This switch is in MLAG pair {domain} ({health}). "
+                "Do not reload both switches of the pair at once, and Activate refuses it"
             )
         # How many supervisors a chassis holds is not read: no confirmed layout.
         modules = outputs.get("show module", "")
@@ -384,12 +399,72 @@ class AristaEOSDriver(CiscoStyleTables, Driver):
             warnings.append("The modules could not be read")
         elif re.search(r"\bSupervisor", modules, re.IGNORECASE):
             warnings.append(
-                "Modular chassis: whether it has a second supervisor is not read, "
+                "Modular chassis: whether it has a second supervisor is not read, so Activate refuses it, "
                 "and standby flash space could not be read"
             )
         return warnings
 
     # Activate and reload
+
+    upgrade_reload_confirms = False  # ``now``: the reload asks nothing
+
+    def upgrade_reload_blockers(self, outputs: dict[str, str]) -> list[str]:
+        """``outputs``: the replies of ``upgrade_advisory_show_commands``. No
+        campaign option lifts what is returned."""
+        blockers = []
+        domain, wrong = _mlag_state(outputs.get("show mlag", ""))
+        if domain is None:
+            blockers.append("Whether this switch is in an MLAG pair could not be read (show mlag)")
+        elif domain:
+            # The lines that show the delay are not confirmed. Without it the
+            # wait for the pair has no length, and the peer could go too early.
+            health = f" ({', '.join(wrong)})" if wrong else ""
+            blockers.append(
+                f"This switch is in MLAG pair {domain}{health}. The MLAG reload delay could not be read, so Plexus "
+                "does not reload it"
+            )
+        modules = outputs.get("show module", "")
+        if _MODULAR.search(modules):
+            blockers.append(
+                "This is a modular chassis, and Plexus cannot tell that it has only one supervisor (show module)"
+            )
+        elif not _MODULE_TABLE.search(modules) and "unavailable command" not in modules.lower():
+            blockers.append("Whether this is a modular chassis could not be read (show module)")
+        return blockers
+
+    def upgrade_after_reload_problem(self, outputs: dict[str, str]) -> str:
+        domain, wrong = _mlag_state(outputs.get("show mlag", ""))
+        if domain is None:
+            return "Whether this switch is in an MLAG pair could not be read (show mlag)"
+        return f"MLAG pair {domain} has not formed again: {', '.join(wrong)}" if wrong else ""
+
+    def upgrade_named_boot_image(self, state: dict | None) -> str:
+        entries = (state or {}).get("entries") or []
+        return self._previous_path(entries[0]["boot"]) if entries else ""
+
+    def _previous_path(self, path: str) -> str:
+        """The flash path of an image the switch already boots, whatever its
+        release: it can have been renamed."""
+        name = _image_name(path)
+        if not path.lower().startswith(FLASH) or not _SAFE_SWI.fullmatch(name):
+            raise DriverInputError(f"boot-config names {path}, which Plexus cannot point back at")
+        return FLASH + name
+
+    def upgrade_restore_boot_commands(
+        self, previous_image: str, previous_boot: str = "", *, router: bool, stacked: bool
+    ) -> list[str]:
+        """``stacked``: the chassis has two supervisors."""
+        path = self._previous_path(previous_boot or previous_image)
+        return [f"install source {path}"] if stacked else ["configure terminal", f"boot system {path}", "end"]
+
+    def upgrade_boot_restored(self, state: dict | None, previous_image: str, previous_boot: str) -> bool:
+        entries = (state or {}).get("entries") or []
+        wanted = _image_name(previous_boot or previous_image).lower()
+        return bool(entries) and all(_image_name(entry["boot"]).lower() == wanted for entry in entries)
+
+    def upgrade_boot_commands(self, image_path: str, *, previous_image: str, router: bool, stacked: bool) -> list[str]:
+        boot = self.upgrade_boot_image_commands(image_path, dual_supervisor=stacked)
+        return ["configure terminal", *boot.commands, "end"] if boot.config_mode else boot.commands
 
     def upgrade_boot_image_commands(self, image_path: str, *, dual_supervisor: bool = False) -> BootImageCommands:
         path = self._image_path(image_path)
@@ -422,10 +497,13 @@ class AristaEOSDriver(CiscoStyleTables, Driver):
     def upgrade_activate_commands(self, image_path: str, *, issu: bool = False) -> list[str]:
         if issu:
             raise DriverCapabilityError("EOS driver has no in-service (ISSU) activate; use a full reload")
-        # What the upgrade tool sends today, each line in exec mode:
-        # ``install source`` sets boot-config on one supervisor or two, and
-        # the tool saves the configuration before it.
-        return [f"install source {self._image_path(image_path)}", "reload now"]
+        # For one supervisor. The route sends them step by step: it reads
+        # boot-config back before the save and the reload.
+        return [
+            *self.upgrade_boot_commands(image_path, previous_image="", router=False, stacked=False),
+            *self.save_config_commands(),
+            self.upgrade_reload_command(),
+        ]
 
     def upgrade_activate_failure(self, output: str) -> str:
         return _error_line(output)
@@ -440,6 +518,5 @@ class AristaEOSDriver(CiscoStyleTables, Driver):
 
     def upgrade_rollback_steps(self, previous_image: str, *, router: bool, stacked: bool) -> list[str]:
         """``stacked``: the chassis has two supervisors."""
-        boot = self.upgrade_boot_image_commands(previous_image, dual_supervisor=stacked)
-        steps = ["configure", *boot.commands, "end"] if boot.config_mode else boot.commands
+        steps = self.upgrade_restore_boot_commands(previous_image, router=router, stacked=stacked)
         return [*steps, *self.save_config_commands(), "reload all" if stacked else "reload"]
