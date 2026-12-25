@@ -76,7 +76,7 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/escalation_policies.py:_send_step` uses `record_escalation_step`
   - `netcontrol/escalation_policies.py:run_policy_pass` uses `list_last_escalation_steps`
   - `netcontrol/routes/monitoring.py:get_alert_detail` uses `list_alert_escalation_steps` · `GET /api/monitoring/alerts/{alert_id}` ← `api/monitoring.ts:useMonitoringAlert` (used by `pages/Monitoring/AlertDetail.tsx`)
-- Candidate tests: `tests/test_escalation_policies.py`, `tests/test_alert_one_list.py`, `tests/test_alert_subject_filter.py`, `tests/test_global_search.py`, `tests/test_host_health.py`, `tests/test_hostless_alerts.py` (+5)
+- Candidate tests: `tests/test_escalation_policies.py`, `tests/test_alert_groups.py`, `tests/test_alert_one_list.py`, `tests/test_alert_subject_filter.py`, `tests/test_global_search.py`, `tests/test_host_health.py` (+6)
 
 ## `alert_external_tickets`
 
@@ -120,7 +120,7 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/scoped_dashboard.py`: `scoped_dashboard_data`
 - Routes (13): `GET /api/availability/topology/entity`, `GET /api/escalation-policies`, `DELETE /api/escalation-policies/{policy_id}`, `GET /api/monitoring/alerts`, `GET /api/monitoring/alerts/export`, `GET /api/monitoring/incidents/{incident_id}` (+7)
 - Requested by (13): `api/deviceDetail.ts:useMonitoringAlerts`, `api/escalation.ts:useDeleteEscalationPolicy`, `api/escalation.ts:useDeleteOncallRotation`, `api/escalation.ts:useEscalationPolicies`, `api/monitoring.ts:monitoringAlertsExportPath`, `api/monitoring.ts:streamPollNow` (+7)
-- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_escalation_policies.py`, `tests/test_interface_rules.py`, `tests/test_alert_lifecycle.py`, `tests/test_hostless_alerts.py`, `tests/test_monitoring_list_paging.py` (+62)
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_escalation_policies.py`, `tests/test_interface_rules.py`, `tests/test_alert_lifecycle.py`, `tests/test_hostless_alerts.py`, `tests/test_monitoring_list_paging.py` (+64)
 
 ## `alert_suppressions`
 

@@ -41,20 +41,21 @@ Tables from m to o (part 2 of 4). Per table, what a change to it moves, first or
 ## `meraki_alerts`
 
 - Created in: 0081_add_meraki_alerts
-- Queries (12):
+- Queries (13):
   - `routes/db/meraki_alerts.py`: `_resolve_where`, `apply_meraki_alert_events`, `count_meraki_alerts`, `get_meraki_alert`, `list_meraki_alert_sources`, `list_meraki_alerts`, `list_meraki_alerts_active_since`, `meraki_device_down_alerted`, `purge_meraki_alerts`, `resolve_missing_meraki_alerts`, `set_meraki_alert_raised`
-  - `routes/db/monitoring.py`: `_entity_alerts_condition`
-- Callers (9):
+  - `routes/db/monitoring.py`: `_entity_alerts_condition`, `list_alert_subjects`
+- Callers (10):
   - `netcontrol/mcp/tools/monitoring.py:list_alerts` uses `list_meraki_alerts`
   - `netcontrol/routes/meraki_alerts.py:close_not_monitored` uses `list_meraki_alerts`, `set_meraki_alert_raised`
   - `netcontrol/routes/meraki_alerts.py:ingest` uses `apply_meraki_alert_events`, `resolve_missing_meraki_alerts`, `set_meraki_alert_raised`
-  - `netcontrol/routes/meraki_alerts.py:list_meraki_alerts_api` uses `count_meraki_alerts`, `list_meraki_alert_sources`, `list_meraki_alerts` · `GET /api/monitoring/meraki-alerts` ← `api/merakiAlerts.ts:useMerakiAlerts` (used by `pages/Monitoring/MerakiAlertsPanel.tsx`)
+  - `netcontrol/routes/meraki_alerts.py:list_meraki_alerts_api` uses `count_meraki_alerts`, `list_meraki_alert_sources`, `list_meraki_alerts` · `GET /api/monitoring/meraki-alerts` ← `api/merakiAlerts.ts:useMerakiAlerts`
   - `netcontrol/routes/meraki_incident_evidence.py:load_rows` uses `list_meraki_alerts_active_since`
   - `netcontrol/routes/meraki_incident_evidence.py:vendor_alert_evidence` uses `get_meraki_alert`
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_meraki_alerts`
+  - `netcontrol/routes/monitoring.py:monitoring_alert_stop_targets` uses `list_alert_subjects` · `GET /api/monitoring/alerts/stop-targets` ← `api/monitoring.ts:fetchAlertStopTargets`, `api/monitoring.ts:useAlertStopTargets`
   - `netcontrol/routes/topology_availability.py:_meraki_alert_already_raised` uses `meraki_device_down_alerted`
   - `netcontrol/routes/topology_availability.py:mute_entities` uses `list_meraki_alerts`, `set_meraki_alert_raised`
-- Candidate tests: `tests/test_meraki_alerts.py`, `tests/test_meraki_incident_evidence.py`, `tests/test_alert_subject_filter.py`, `tests/test_mcp_tools_monitoring_topology.py`, `tests/test_meraki_incident_detail.py`, `tests/test_topology_rules.py`
+- Candidate tests: `tests/test_meraki_alerts.py`, `tests/test_alert_groups.py`, `tests/test_meraki_incident_evidence.py`, `tests/test_alert_subject_filter.py`, `tests/test_mcp_tools_monitoring_topology.py`, `tests/test_meraki_incident_detail.py` (+1)
 
 ## `meraki_clients`
 

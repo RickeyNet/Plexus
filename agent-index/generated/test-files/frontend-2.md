@@ -9,6 +9,7 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 - `AlertDetail.test.tsx`: The alert detail page (/monitoring/alerts/:alertId), rendered without a DOM at a URL; the API hooks are mocked with invented data.
 - `AlertFeedPanel.test.tsx`
 - `AlertFeedsTab.test.tsx`: Monitoring > Configure > Rules, Kind Vendor alert feeds: the feed settings and Poll Now moved from the old Vendor alerts sub-tab (administr…
+- `AlertGroups.test.tsx`
 - `AlertsRightNow.test.tsx`: The Right now summary above the alert list of Monitoring > Alerts, rendered without a DOM: the Dashboard's monitoring rows of Needs attenti…
 - `AlertsTab.test.tsx`
 - `AvailabilityTab.test.tsx`: Tests of Monitoring > Availability & SLA > Devices, rendered without a DOM at a URL: one page with no table tabs (the state table, the peri…
@@ -35,6 +36,7 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 - `ServicesTab.test.tsx`
 - `SlaTab.test.tsx`: The SLA tab, rendered without a DOM at a URL: MTTR, MTTA and MTTD are shown once, in the cards, and the alert counts card only explains the…
 - `SourceReadTimes.test.tsx`
+- `StopMonitoring.test.tsx`: @vitest-environment jsdom
 - `SuppressionsTab.test.tsx`: The suppression form, rendered without a DOM: its Metric list names every interface alert a suppression can match, so none of them needs "A…
 - `TopologyAvailabilityPanel.test.tsx`: Tests of Monitoring > Availability & SLA > Integrations, rendered without a DOM at a URL: its own period select (in the URL), one page with…
 - `TopologyEntitiesView.mute.test.tsx`: @vitest-environment jsdom The Integrations table with the real mute dialog and the real selection hook: after a bulk mute that fails partwa…
@@ -122,6 +124,7 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 - `AppearanceTab.test.tsx`: @vitest-environment jsdom Settings.test.tsx stubs this tab, so the new-interface checkbox is checked here.
 - `CredentialsList.test.tsx`
 - `DiscoveryCrawlSection.test.tsx`
+- `DownSummarySection.test.tsx`
 - `ExportTemplatesTab.test.tsx`
 - `HostMonitorSection.test.tsx`
 - `LabImagesTab.test.tsx`

@@ -12,11 +12,11 @@ One line per source file under `netcontrol/static/frontend/src/` (its leading co
 | [lib-2.md](lib-2.md) | `src/lib/`: shared helpers (part 2 of 2) | 0.5 |
 | [pages-monitoring-1.md](pages-monitoring-1.md) | Monitoring, dashboard, reports and graph pages (part 1 of 3) | 5.7 |
 | [pages-monitoring-2.md](pages-monitoring-2.md) | Monitoring, dashboard, reports and graph pages (part 2 of 3) | 15.0 |
-| [pages-monitoring-3.md](pages-monitoring-3.md) | Monitoring, dashboard, reports and graph pages (part 3 of 3) | 3.8 |
+| [pages-monitoring-3.md](pages-monitoring-3.md) | Monitoring, dashboard, reports and graph pages (part 3 of 3) | 4.8 |
 | [pages-network-1.md](pages-network-1.md) | Topology, routing, IPAM, floor plan and network tool pages (part 1 of 2) | 10.1 |
 | [pages-network-2.md](pages-network-2.md) | Topology, routing, IPAM, floor plan and network tool pages (part 2 of 2) | 8.8 |
 | [pages-devices-1.md](pages-devices-1.md) | Inventory, device detail, hardware, software, upgrade, DCIM, circuit and cloud pages (part 1 of 2) | 14.9 |
 | [pages-devices-2.md](pages-devices-2.md) | Inventory, device detail, hardware, software, upgrade, DCIM, circuit and cloud pages (part 2 of 2) | 1.2 |
 | [pages-config.md](pages-config.md) | Configuration, compliance, jobs, deployments, change and audit pages | 9.7 |
-| [pages-admin.md](pages-admin.md) | Settings, organization, plugins, federation, sync, login and help pages | 10.8 |
+| [pages-admin.md](pages-admin.md) | Settings, organization, plugins, federation, sync, login and help pages | 10.9 |
 | [pages-other.md](pages-other.md) | Pages in no named group | 1.3 |

@@ -22,6 +22,7 @@ import {
   type AlertHostContext,
   type MonitoringAlertDetail,
   useAcknowledgeAlert,
+  useAlertStopTargets,
   useMonitoringAlert,
 } from '@/api/monitoring';
 import { AlertCorrelationLists } from '@/components/AlertCorrelationLists';
@@ -64,6 +65,8 @@ import { BackupFailure, BACKUP_SUGGESTION_NOTE } from './BackupFailure';
 import { VendorEvidence } from './VendorEvidence';
 import { WhatToCheck } from './WhatToCheck';
 import { CreateSuppressionModal } from './SuppressionsTab';
+import { StopMonitoringDialogs } from './StopMonitoring';
+import { useStopMonitoringAccess } from './useStopMonitoringAccess';
 import { DeviceLink } from '@/components/DeviceLink';
 import { TracePathLink } from '@/components/TracePathLink';
 import { deviceMapPath } from '@/lib/mapPath';
@@ -129,6 +132,18 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
   const [deploymentId, setDeploymentId] = useState<number | null>(null);
   const [suppressing, setSuppressing] = useState(false);
   const [routeHistory, setRouteHistory] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  // On a device: its monitoring mode. With none: a rule for what an integration collects.
+  const access = useStopMonitoringAccess();
+  const collected = useAlertStopTargets(alert.host_id == null && access.entities ? alert.id : null).data?.entities;
+  const targets =
+    alert.host_id != null
+      ? access.devices
+        ? { host_ids: [alert.host_id], entities: [] }
+        : null
+      : access.entities && collected?.length
+        ? { host_ids: [], entities: collected }
+        : null;
   const state = alertState(alert);
   const hostName = host?.hostname || alertSubjectName(alert);
   // No device: its probe, path test or feed; on a device: the probe or path test too.
@@ -186,6 +201,11 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
               </Link>
             )}
           </>
+        )}
+        {targets && (
+          <button type="button" className="btn btn-sm btn-secondary" onClick={() => setStopping(true)}>
+            Stop monitoring
+          </button>
         )}
         {subjectLink && (
           <Link className="btn btn-sm btn-secondary" to={subjectLink}>
@@ -307,6 +327,7 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
           }}
         />
       )}
+      {stopping && targets && <StopMonitoringDialogs targets={targets} onClose={() => setStopping(false)} />}
       {routeHistory && alert.host_id != null && (
         <RouteSnapshotsModal hostId={alert.host_id} hostname={hostName} onClose={() => setRouteHistory(false)} />
       )}

@@ -64,7 +64,7 @@ import socket
 import ssl
 import time
 import uuid
-from collections import deque
+from collections import Counter, deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.message import EmailMessage
@@ -663,8 +663,9 @@ def render_template(text: str, alert: dict) -> str:
 def templated_notice(cfg: ChannelConfig, alert: dict) -> dict:
     """The notice ``alert`` as ``cfg`` sends it: with its title
     (``notice_title``, one line) and text (``message``) from the channel's
-    templates when it has them. A digest keeps its own wording."""
-    if is_digest(alert) or not (cfg.title_template or cfg.body_template):
+    templates when it has them. A digest and a down summary keep their own
+    wording."""
+    if is_digest(alert) or is_down_summary(alert) or not (cfg.title_template or cfg.body_template):
         return alert
     out = dict(alert)
     if cfg.title_template:
@@ -847,6 +848,13 @@ def is_digest(alert: dict) -> bool:
     return alert.get("event") == "digest"
 
 
+def is_down_summary(alert: dict) -> bool:
+    """Whether the event is the summary sent in place of many down alerts of
+    one source (``queue_down_summary``): it carries ``summary_count``,
+    ``summary_by_type``, ``summary_by_site`` and ``summary_url``."""
+    return alert.get("event") == "down_summary"
+
+
 def policy_step_text(alert: dict) -> str:
     """``step 2, repeat 1, on call: Alex`` for a policy step's notice, else ''."""
     if not is_policy_step(alert):
@@ -868,6 +876,9 @@ def alert_summary(alert: dict) -> str:
         count = int(alert.get("digest_count") or 0)
         sev = _severity_label(alert.get("severity", "warning")).upper()
         return f"[Plexus][{sev} DIGEST] {count} notice{'s' if count != 1 else ''} held by the rate limit"
+    if is_down_summary(alert):
+        sev = _severity_label(alert.get("severity", "warning")).upper()
+        return f"[Plexus][{sev}] {alert.get('hostname')}: {alert.get('summary_count')} newly down"
     host = alert.get("hostname") or f"host {alert.get('host_id', '?')}"
     sev = "RESOLVED" if is_recovery(alert) else _severity_label(alert.get("severity", "warning")).upper()
     metric = alert.get("metric", "alert")
@@ -881,6 +892,9 @@ def alert_summary(alert: dict) -> str:
             f"[Plexus][{sev} INCIDENT] {alert.get('incident_title') or host}: {count} alert{'s' if count != 1 else ''}"
         )
     return f"[Plexus][{sev}] {host}: {metric}"
+
+
+_SUMMARY_FIELDS = ("summary_count", "summary_by_type", "summary_by_site", "summary_url")
 
 
 def format_pagerduty(alert: dict, cfg: ChannelConfig) -> dict:
@@ -920,6 +934,8 @@ def format_pagerduty(alert: dict, cfg: ChannelConfig) -> dict:
             "custom_details": custom,
         },
     }
+    if is_down_summary(alert):
+        custom.update({k: alert.get(k) for k in _SUMMARY_FIELDS})
     dedup = alert.get("dedup_key") or ""
     if dedup:
         payload["dedup_key"] = dedup
@@ -943,6 +959,8 @@ def format_webhook(alert: dict) -> dict:
             if is_incident(alert)
             else "monitoring.digest"
             if is_digest(alert)
+            else "monitoring.down_summary"
+            if is_down_summary(alert)
             else "monitoring.alert"
         ),
         "alert_id": alert.get("alert_id"),
@@ -985,6 +1003,7 @@ def format_webhook(alert: dict) -> dict:
             if is_digest(alert)
             else {}
         ),
+        **({k: alert.get(k) for k in _SUMMARY_FIELDS} if is_down_summary(alert) else {}),
     }
 
 
@@ -995,6 +1014,13 @@ def alert_facts(alert: dict) -> list[tuple[str, str]]:
         return [
             ("Severity", f"{sev.upper()} (highest held)"),
             ("Notices", str(alert.get("digest_count") or 0)),
+            ("Time", str(alert.get("timestamp") or "")),
+        ]
+    if is_down_summary(alert):
+        return [
+            ("Source", str(alert.get("hostname") or "")),
+            ("Severity", sev.upper()),
+            ("Newly down", str(alert.get("summary_count") or 0)),
             ("Time", str(alert.get("timestamp") or "")),
         ]
     host = alert.get("hostname") or f"host {alert.get('host_id', '?')}"
@@ -1077,7 +1103,7 @@ def build_email(
 def notice_lines(alert: dict) -> list[str]:
     """The text of a notice, line by line: the email body (without its
     signature), a ticket's description."""
-    if is_digest(alert):
+    if is_digest(alert) or is_down_summary(alert):
         return [str(alert.get("message", ""))]
     sev = _severity_label(alert.get("severity", "warning")).upper()
     host = alert.get("hostname") or f"host {alert.get('host_id', '?')}"
@@ -1281,6 +1307,24 @@ _OWNER = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
 
 DROP_QUEUE_FULL = "the channel's queue was full"
 DROP_CHANNEL_REMOVED = "the channel was removed"
+
+
+# From this many new down alerts of one source in one collection, a channel
+# gets one summary (``queue_down_summary``). 0: always one notice each.
+DEFAULT_DOWN_SUMMARY_LIMIT = 10
+MAX_DOWN_SUMMARY_LIMIT = 10_000
+DOWN_SUMMARY_SITES = 20  # sites a summary names; the rest are counted
+_down_summary_limit = DEFAULT_DOWN_SUMMARY_LIMIT
+
+
+def down_summary_limit_of(value: Any) -> int:
+    """A stored down summary limit as a number (the default when unset or
+    unreadable)."""
+    return _coerce_int(value, DEFAULT_DOWN_SUMMARY_LIMIT, 0, MAX_DOWN_SUMMARY_LIMIT)
+
+
+def down_summary_limit() -> int:
+    return _down_summary_limit
 
 
 def _db():
@@ -1590,7 +1634,25 @@ async def _record_delivery(
     """Keep the notice on its alert's timeline (``monitoring_alert_notifications``):
     only a stored monitoring alert (a whole-number ``alert_id``) has one.
     ``channel`` is its id, name and type. A dropped notice has no
-    ``attempts`` (0). Never raises: a failed write must not stop the channel."""
+    ``attempts`` (0). Never raises: a failed write must not stop the channel.
+
+    A notice that stands for stored alerts it has no ids for (``record_keys``,
+    ``queue_down_summary``) is kept on the newest alert of each key."""
+    if alert.get("record_keys"):
+        note = f"In a summary of {alert['summary_count']} alerts" if is_down_summary(alert) else ""
+        try:
+            rows = await _db().get_monitoring_alerts(dedup_keys=alert["record_keys"], limit=None)
+        except Exception as exc:  # noqa: BLE001 - best effort, like delivery
+            LOGGER.warning("notify channel %s: notice not recorded: %s", channel[0], type(exc).__name__)
+            return
+        newest: dict[str, int] = {}
+        for row in rows:
+            key = str(row.get("dedup_key"))
+            newest[key] = max(int(row["id"]), newest.get(key, 0))
+        for stored_id in newest.values():
+            one = {"alert_id": stored_id}
+            await _record_delivery(channel, one, ok=ok, attempts=attempts, error=error or note)
+        return
     alert_id = alert.get("alert_id")
     if not isinstance(alert_id, int) or isinstance(alert_id, bool):
         return
@@ -1687,6 +1749,89 @@ async def on_alert_created(alert: dict) -> None:
         LOGGER.warning("notify: on_alert_created failed: %s", type(exc).__name__)
 
 
+def build_down_summary(source: str, key: str, alerts: list[dict], folded: list[dict], url: str) -> dict:
+    """The summary (``is_down_summary``) of ``alerts``, the new down alerts
+    of ``source`` one channel takes, sent in place of the notices of
+    ``folded`` (those of ``alerts`` that get none of their own). ``alerts``
+    name their kind (``type_label``) and site (``site``)."""
+    by_type = dict(Counter(str(a.get("type_label") or "Other") for a in alerts).most_common())
+    by_site = dict(Counter(str(a.get("site") or "No site") for a in alerts).most_common())
+    sites = [f"{name} {n}" for name, n in list(by_site.items())[:DOWN_SUMMARY_SITES]]
+    if len(by_site) > DOWN_SUMMARY_SITES:
+        sites.append(f"and {len(by_site) - DOWN_SUMMARY_SITES} more sites")
+    lines = [
+        f"{len(alerts)} new down alerts from {source} in one collection.",
+        "By type: " + ", ".join(f"{name} {n}" for name, n in by_type.items()),
+        "By site: " + ", ".join(sites),
+    ]
+    own = len(alerts) - len(folded)
+    if own:
+        lines.append(f"Critical alerts on inventory devices, also sent on their own: {own}")
+    lines.append(f"List: {url}")
+    stamp = _utc_now_iso()
+    return {
+        "event": "down_summary",
+        "alert_id": None,
+        "host_id": None,
+        "hostname": source,
+        "severity": max((_severity_label(a.get("severity")) for a in alerts), key=lambda s: _SEVERITY_ORDER[s]),
+        "metric": "down summary",
+        "alert_type": str(alerts[0].get("alert_type") or ""),
+        "message": "\n".join(lines),
+        "value": None,
+        "threshold": None,
+        "rule_id": None,
+        "dedup_key": f"plexus:down:{key}:{stamp}",
+        "summary_count": len(alerts),
+        "summary_by_type": by_type,
+        "summary_by_site": by_site,
+        "summary_url": url,
+        "record_keys": [a["dedup_key"] for a in folded],
+        "timestamp": stamp,
+    }
+
+
+async def queue_down_summary(
+    source: str, key: str, alerts: list[dict], folded: list[dict], url: str
+) -> list[ChannelRuntime]:
+    """Store, for each channel, one notice in place of the own notices of
+    ``folded`` (of ``alerts``, all the new down alerts of one source's
+    collection; the rest send their own). Routing rules and each channel's
+    severity floor apply to every alert; a channel that takes only one of
+    them gets that alert's notice. Returns the channels to wake once the
+    alerts are stored (``wake_channels``)."""
+    folded_keys = {a["dedup_key"] for a in folded}
+    taken: dict[str, list[dict]] = {}
+    for alert in alerts:
+        for cid in dict.fromkeys(await target_channel_ids(alert)):
+            taken.setdefault(cid, []).append(alert)
+    woken: list[ChannelRuntime] = []
+    for cid, routed in taken.items():
+        rt = _channels.get(cid)
+        if rt is None or not rt.config.enabled:
+            continue
+        mine = [a for a in routed if _passes_floor(rt, a.get("severity", "warning"))]
+        rt.dropped_below_severity += sum(1 for a in routed if a["dedup_key"] in folded_keys and a not in mine)
+        held = [a for a in mine if a["dedup_key"] in folded_keys]
+        if not held:
+            continue
+        if len(mine) == 1:
+            notice = {**held[0], "record_keys": [held[0]["dedup_key"]]}
+        else:
+            notice = build_down_summary(source, key, mine, held, url)
+        dropped = await _db().add_notification_outbox(
+            [(cid, _severity_rank(notice["severity"]), rt.config.queue_size)], json.dumps(notice, default=str)
+        )
+        woken.append(rt)
+        await _record_drops(dropped, DROP_QUEUE_FULL)
+    return woken
+
+
+def wake_channels(runtimes: list[ChannelRuntime]) -> None:
+    for rt in runtimes:
+        rt.wake.set()
+
+
 async def _event_rule_channel_ids(alert: dict) -> list[str]:
     """The channels a syslog or trap alert's rule names (none for another alert)."""
     if str(alert.get("alert_type") or "") not in ("syslog", "trap"):
@@ -1780,6 +1925,7 @@ async def apply_channels(
     configs: list[ChannelConfig],
     default_channel_ids: list[str] | None = None,
     routes: list[RouteRule] | None = None,
+    down_summary_limit: int | None = None,
 ) -> None:
     """Reconcile the running channel set against a new desired config list.
 
@@ -1789,8 +1935,10 @@ async def apply_channels(
     timelines. The default-channel-id list and the routing rules (when
     given) are updated too.
     """
-    global _default_channel_ids, _routes
+    global _default_channel_ids, _routes, _down_summary_limit
     async with _runtime_lock:
+        if down_summary_limit is not None:
+            _down_summary_limit = down_summary_limit_of(down_summary_limit)
         if default_channel_ids is not None:
             _default_channel_ids = [str(c).strip() for c in default_channel_ids if str(c).strip()]
         if routes is not None:
@@ -1828,10 +1976,11 @@ async def start_dispatcher(
     configs: list[ChannelConfig],
     default_channel_ids: list[str] | None = None,
     routes: list[RouteRule] | None = None,
+    down_summary_limit: int | None = None,
 ) -> None:
     """Lifespan entry point. Idempotent."""
     global _started
-    await apply_channels(configs, default_channel_ids or [], routes or [])
+    await apply_channels(configs, default_channel_ids or [], routes or [], down_summary_limit)
     _started = True
 
 

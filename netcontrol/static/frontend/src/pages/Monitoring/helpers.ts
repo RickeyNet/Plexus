@@ -223,6 +223,7 @@ const ALERT_SUBJECT_KINDS: readonly AlertSubjectKind[] = [
   'flow',
   'saved_path',
   'endpoint',
+  'source',
 ];
 
 /** `?subject_kind=`: an ``AlertSubjectKind``, else null. */
@@ -624,9 +625,12 @@ export function alertMatchFilter(
     rule_id?: number | null;
     subject_kind?: AlertSubjectKind | '';
     subject_ref?: string;
+    group_by?: AlertMatchFilter['group_by'];
+    group_key?: string;
   },
 ): AlertMatchFilter {
   return {
+    ...(filter.group_by && filter.group_key ? { group_by: filter.group_by, group_key: filter.group_key } : {}),
     ...(filter.subject_kind && filter.subject_ref
       ? { subject_kind: filter.subject_kind, subject_ref: filter.subject_ref }
       : {}),
@@ -659,7 +663,8 @@ function hasMatchFilter(filter: AlertMatchFilter): boolean {
       filter.metric ||
       filter.source ||
       filter.owner != null ||
-      filter.subject_kind,
+      filter.subject_kind ||
+      filter.group_key,
   );
 }
 
