@@ -402,7 +402,7 @@ The comparison in step 6 decides what happens to the install:
 | Passed, **Hold before commit** on | Stops before `install commit`. The device shows **Waiting for Commit**. |
 | Failed, or the state after the reload could not be read | Stops before `install commit`, whatever the option says. The device shows **Waiting for Commit** with the reasons. |
 
-**Hold before commit** works on IOS-XE in install mode. On a platform that commits by itself during the activate (NX-OS, for example, which has no commit command) there is nothing to hold: the option is ignored with a log line, and a failed comparison fails the device instead, because nothing is left to hold back. On another platform with a commit step, such as IOS-XR, the option is ignored with a log line, and only a failed comparison holds the device.
+**Hold before commit** works on IOS-XE in install mode and on [IOS-XR](#cisco-ios-xr). On a platform that commits by itself during the activate (NX-OS, for example, which has no commit command) there is nothing to hold: the option is ignored with a log line, and a failed comparison fails the device instead, because nothing is left to hold back. On another platform with a commit step that cannot be held, the option is ignored with a log line, and only a failed comparison holds the device.
 
 While a device waits:
 
@@ -781,7 +781,7 @@ The timer can also be inactive. Then an uncommitted version stays uncommitted an
 
 The install does not upgrade a Catalyst 9400 supervisor's CPLD: that is a separate, manual step after the image (Cisco release notes, "Upgrading the CPLD Version"), which the optional **Firmware (CPLD)** step runs (Step 4a). It reads `show install summary` first and refuses while an install is open, because the CPLD upgrade reloads a supervisor and a reload with an open install can roll the release back.
 
-These install-state checks cover Cisco IOS-XE in install mode only. IOS-XR has a similar add, activate and commit model, but the tool does not read its install state yet. That is a known gap. Other platforms have no such check and behave as before.
+These install-state checks cover Cisco IOS-XE in install mode. On [IOS-XR](#cisco-ios-xr) the tool compares `show install active summary` with `show install committed summary` instead. Other platforms have no such check and behave as before.
 
 ### Appendix G. Scheduling unattended reloads
 
@@ -967,6 +967,33 @@ Plexus knows only the release steps listed above. For every other step the switc
 
 - A switch in ACI mode is not recognised as one. Do not add it to a campaign.
 - Fabric extenders have no step of their own.
+
+## Cisco IOS-XR
+
+Not yet tried on a router: run it on a lab router first.
+
+One `install replace` of an ISO or golden ISO stages, installs and reloads. There is no separate Prestage install step. The image is copied to `harddisk:` and must carry its release in its name (`8000-x64-24.4.2.iso`).
+
+| Step | Commands |
+|---|---|
+| Prestage | `show version`, `show platform`, `show redundancy summary`, `show install request`, the two install summaries (an open install fails Prestage), `show install upgrade-matrix` when the image is already on `harddisk:` (logged only), `show hw-module fpd` (warns) |
+| Transfer | `show media` (refused above 92 % used on `rootfs:`, with less free there than twice the image, or less on `harddisk:` than the image plus 1 GB), `show md5 file` |
+| Activate | `show install request`, the two install summaries, `install replace /harddisk:/<file> noprompt`, then `show install request` every minute until the router reloads |
+| Verify | `show version` (release and label), `show platform`, `show redundancy summary`, `show hw-module fpd`, the two install summaries, `show install history last transaction verbose` (logged only). Changes nothing on the router |
+| Commit | `install commit`, then the two install summaries until they agree (up to 10 minutes) |
+
+- The router reloads when it is ready, not at once. The tool follows the install for up to 60 minutes, so plan the maintenance window for all of it. A campaign created through the API can set `xr_install_timeout` (60 to 7200 seconds). An install that fails, or that ends on the old release without a reload, fails the device with the router's text.
+- After the reload the tool waits for every node, the standby route processor and firmware the router upgrades by itself, then compares the state. It never upgrades firmware or reloads for it.
+- There is no auto-abort timer. A held device stays uncommitted until **Commit** or a reload; the device row and the log say what a reload would do. **Cancel** sends nothing to the router.
+- A failed comparison holds the device, and only **Commit** with a reason keeps the new release. When the router has committed the release itself, there is nothing to hold: a passed comparison makes it verified, a failed one fails the device, and going back is a new campaign with the previous ISO.
+- An install state that cannot be read after the reload holds the device too.
+- **Activate** or **Verify** on a router found on the target (Plexus restarted during the reload, for example) installs nothing and never commits: it compares, then waits for **Commit** while the release is uncommitted.
+- Two routers that share an HSRP or VRRP address in one campaign get a warning: activate them in separate runs.
+- Some upgrades commit themselves (on a Cisco 8000, moving between releases below and above 25.2.1, or a downgrade to a release below 25.4.1). With **Hold before commit** on, Activate refuses them before anything is sent.
+- The tool sends no rollback. To go back after a commit, run a new campaign with the previous ISO.
+- Transfer compares the MD5 of the image on `harddisk:`, or its size with **Skip MD5 verification** on. A golden ISO with a new label on the running release is still copied.
+- A golden ISO counts as installed only when the router also shows its label.
+- Multi-chassis systems (nodes in more than one rack) are refused. Not checked, so check by hand: several SDRs, and optional packages the ISO does not hold.
 
 ## Juniper Junos
 

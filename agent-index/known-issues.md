@@ -67,11 +67,18 @@ privately.
 | Upgrades | IOS XE Transfer counts a damaged or partial image on flash as already copied in its space check (1.1 instead of 2.2 times the size), then copies the image again, so a nearly full flash can run out during the copy or `install add`. Classic IOS compares the copy first. | `_device_transfer`, `_check_flash_space` in `netcontrol/routes/upgrades.py` |
 
 - **IOS-XR state parsers have not seen router output** (`netcontrol/device_state.py`,
-  `_xr_*`, `_fhrp`, `_layer2_neighbors`): they follow Cisco's published samples only.
+  `_xr_*`, `_fhrp`, `_layer2_neighbors`, and `platform_nodes` / `redundancy_pairs`
+  in `netcontrol/drivers/cisco_xr.py`): they follow Cisco's published samples only.
   Two layouts are unconfirmed and would silently drop a neighbor: a
   `show cdp neighbors` row that wraps before its Port ID, and a
   `show lldp neighbors` Device ID that fills its column and runs into Local Intf.
   Needs captures from a lab router.
+- **IOS-XR upgrades cover part of their design**
+  (`docs/superpowers/specs/2026-12-21-upgrade-cisco-iosxr-design.md`;
+  `netcontrol/routes/upgrades.py`): several SDRs are not refused (`show sdr`
+  lists nodes, not SDR names, so nothing read tells them apart), and optional
+  packages a plain ISO lacks are a warning. No command output has been seen
+  from a router.
 
 ## CI gaps
 
