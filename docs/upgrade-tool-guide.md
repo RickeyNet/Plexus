@@ -1270,20 +1270,93 @@ A device that already runs the target release is not a refusal. It is marked ver
 
 ## Arista EOS
 
-`arista_eos` switches run the common campaign steps. None of this has been run on a switch.
+`arista_eos` switches are upgraded by the same campaigns and their common steps (Prestage, Transfer, Activate, Verify, Check status). This section lists what the Arista steps check and send. The design and its open points are in `docs/superpowers/specs/2026-12-21-upgrade-arista-eos-design.md`.
 
-- The image name must be `EOS-`, `EOS64-`, `EOS-2GB-`, `vEOS-lab-` or `vEOS64-lab-<release>.swi`, and the switch must report that exact release afterwards.
-- **Prestage** runs the pre-flight health check (CPU and memory), backs up the configuration and saves it. It stops when `show boot-config` cannot be read or names an image that `dir flash:` does not list. An MLAG pair, and a modular chassis (whose supervisors are not counted), are shown as warnings; Activate refuses both.
-- Images are copied to `flash:` over SCP, through `/mnt/flash`: the switch must allow SCP and the campaign account must be able to enter `bash`. Transfer needs free space for two copies of the image plus 240 MB, or one copy plus 240 MB when a good copy is already there. Space that cannot be read stops the device, and Plexus deletes nothing. A standby supervisor's flash is not read.
-- The copy is checked with `verify /sha512` against the server's file. A switch can rewrite an image when it reloads, so a file that was already on flash is also accepted with the SHA-512 Plexus recorded while that switch ran it; any other difference makes Transfer copy it again. Transfer refuses to copy over a file that boot-config names, or when boot-config cannot be read: point boot-config at the running image first. With **Skip image checksum** the file size is compared.
-- **Activate** repeats the image and space checks and stores the switch state. It then records the image boot-config names, with its SHA-512, sends `boot system flash:<image>`, reads `show boot-config` back, saves the configuration and sends `reload now`. If anything stops it before the reload (an error, a cancel, a lost session), it points boot-config back at the recorded image and says whether that worked.
-- After the reload the switch must run the exact release, boot-config must still name the image, and the state must match the one stored before. A failed comparison marks the device failed. Only **Verify** or **Activate** finding the state back completes it; neither reloads a switch that runs the target.
-- There is no commit, so **Hold before commit** has no effect and only logs a warning, and **Commit** has nothing to do. To look before going on, activate one switch, read its comparison, then activate the next.
-- Activate refuses a switch in an MLAG pair, because its reload delay cannot be read yet, and every modular chassis, because its supervisors are not counted. **Allow a degraded chassis** lifts neither. ISSU is refused too.
-- When Plexus restarts during an Activate, it sends nothing. The device log names the image boot-config may point at and how to point back. Run **Activate** again: it goes on from what the switch shows.
-- **Check status** on a switch that runs the target reads boot-config and MLAG. A checksum that differs there is only noted.
-- Plexus does not roll back by itself. A failure names the previous image, and the device log lists the steps. Or run a campaign to the old image: when the recorded SHA-512 matches, nothing is copied.
-- To go back by hand, on one supervisor: `configure terminal`, `boot system flash:<old image>`, `end`, `copy running-config startup-config`, `reload`.
+None of this has been run on a switch. The output layouts the upgrade reads are not confirmed on hardware, and a reply the tool does not recognise stops the device with a reason. It is not taken as an empty result or as a pass.
+
+### Image names
+
+| File name | Image |
+|---|---|
+| `EOS-<release>.swi` | Standard hardware image |
+| `EOS64-<release>.swi` | 64-bit image |
+| `EOS-2GB-<release>.swi` | Small-storage image |
+| `vEOS-lab-<release>.swi`, `vEOS64-lab-<release>.swi` | Virtual lab image |
+
+A release looks like `4.33.1F` or `4.32.4.1M`. The campaign reads it from the file name, and an image whose name is not one of these is refused. The release must equal the one the switch reports exactly, ignoring case and any build suffix after `-`. `4.33.1` is not the same release as `4.33.1.1F`.
+
+The running release is read from the `Software image version` line of `show version`.
+
+### Steps and commands
+
+| Step | What Plexus does on a switch | Commands sent |
+|---|---|---|
+| Prestage | Reads the model, release and serial. Reads the boot image the switch names and checks that it is on flash. Reads CPU and memory use, backs up the configuration and saves it. An MLAG pair or a modular chassis is shown as a warning here. Nothing that decides what the switch boots changes. | `show version`, `show boot-config`, `dir flash:`, `show processes top once`, `show mlag`, `show module`, `copy running-config startup-config` (after the configuration backup) |
+| Transfer | Checks free space, copies the image and checks its SHA-512. | `dir flash:`, SCP to `/mnt/flash` (the switch's bash shell), `verify /sha512 flash:<image>` |
+| Activate | Repeats the image, release, space and checksum checks and stores the switch state. Records the boot image, then points boot-config at the new image, reads it back, saves and reloads. | `show boot-config`, `verify /sha512` of the recorded image, `configure terminal`, `boot system flash:<image>`, `end`, `show boot-config`, `copy running-config startup-config`, `reload now` |
+| Verify | Checks the state after the reload (see below). | `show version`, `show boot-config`, `show mlag`, and the state read |
+| Check status | Reads what the switch runs and what boot-config names. | `show version`, `show boot-config`, `show mlag`, `verify /sha512` |
+
+**Prestage** stops when `show boot-config` cannot be read or names an image that `dir flash:` does not list. It also stops when another change is already running on the switch, and on a failed configuration backup or save, unless **Skip config backup** is on.
+
+**Transfer** needs free space for two copies of the image plus 240 MB, because the boot process makes a second copy and the vendor asks for diagnostic room. If the image is already on flash, one copy plus 240 MB is enough. Space that cannot be read stops the device. Plexus deletes nothing: the refusal names the shortfall and the `.swi` files on flash, and the running and recorded previous images are kept. The standby supervisor's flash is not read.
+
+Transfer refuses to copy over a file that boot-config names, and also when boot-config cannot be read: point boot-config at the running image first.
+
+The copy is checked with `verify /sha512`. Right after a copy only the server's own SHA-512 is accepted. A file already on flash is also accepted when its SHA-512 is the server copy's, or the one Plexus recorded while that switch ran the same file. The recorded value is stored only when the running release equals the release in the file name. Any other value copies the file again. With **Skip image checksum** the file size is compared instead.
+
+Plexus does not use the vendor's published checksum for an optimized image: no such file is read yet.
+
+**Activate** stops before it changes boot-config when the image, release, space or checksum checks fail. It also refuses an MLAG pair, a modular chassis and ISSU (see "What is refused").
+
+**Verify** and **Activate** after the reload require the switch to run the exact target release, boot-config to still name the image, and the state to match the one stored before Activate. A failed comparison fails the device, and the message names the previous image for rollback. A switch that accepted the reload but still runs the old release fails with "did not reload", and boot-config is left pointing at the new image.
+
+**Check status** on a switch that runs the target only notes a checksum that differs from the server copy: "The image on flash differs from the server copy. The switch can optimize an image when it reloads, so this alone is not a fault". On another release a checksum that is not accepted fails the device and asks for Transfer.
+
+**Transfer** and **Check status** on a switch that already runs the target copy nothing and do not verify it. A verified switch stays verified, and a failed one stays failed with its reason.
+
+### Hold before commit
+
+EOS has no commit. Once boot-config names the image and the switch reloads, that release stays. So **Hold before commit** has no effect on `arista_eos`: the campaign logs "This platform commits during the activate; there is nothing to hold", no device waits, and **Commit** has nothing to do.
+
+To look before going on, activate one switch, read its comparison, and then activate the next one.
+
+### Rollback
+
+Plexus does not roll back by itself.
+
+- **When Activate stops after boot-config changed and before the reload** (an error line, a failed check or save, a failed reload command, a cancel, a lost session), Plexus sends `configure terminal`, `boot system flash:<previous image>`, `end` to point boot-config back, and reads `show boot-config`. It does not save the configuration first, and whether the command writes boot-config itself is not confirmed on a switch. The device then fails with one of two messages: "Boot image put back to `<previous>`", when boot-config names it, or "boot-config may still name `<image>`: a reload would boot the new release", when it does not or cannot be read.
+- **When Plexus restarts during an Activate**, it sends nothing. The device log warns that boot-config may name the new image and gives the command to point back. Check status shows what boot-config names, and Activate can be run again.
+- **Another campaign** can target the old image. It is checked like any campaign. When the SHA-512 recorded for that file on that switch matches, nothing is copied. With no record, Transfer copies the server's file over the old one.
+- **By hand**, on one switch: `configure terminal`, `boot system flash:<old image>`, `end`, `copy running-config startup-config`, `reload`.
+
+A switch that does not come back is recovered from its console. Plexus sends nothing to it.
+
+### Stacks, MLAG pairs and supervisors
+
+- **Stacks.** Plexus does not read EOS stack members or upgrade a stack as a unit. The steps above are written for one switch.
+- **MLAG pairs.** Activate refuses a switch that is in an MLAG pair, because the reload delay on the peer cannot be read. Because Activate refuses the pair, no peer is reloaded by a campaign. Prestage and Check status show the pair as a warning. The vendor's MLAG ISSU procedure is not read by Plexus, so a pair is not upgraded through a campaign.
+- **Modular chassis.** Activate refuses every modular chassis, because the number of supervisors is not read. **Allow a degraded chassis** does not lift this refusal.
+- **Smart System Upgrade (ISSU).** Not built: the ISSU option is refused for `arista_eos`.
+
+### What is refused
+
+Each refusal happens before any reload, and the message says so. Where boot-config has already been changed, the message also says whether the previous image was put back.
+
+| Refused when | Message or result |
+|---|---|
+| The image name is not an EOS image | "The release could not be read: the image name is not an EOS image" |
+| Free space is short or cannot be read | The shortfall in MB, and the images on flash |
+| The image is not on flash or its SHA-512 is not accepted, or cannot be read | Which of these |
+| boot-config names the image Transfer would copy over, or cannot be read | "boot-config names this image; point it at the running image first" |
+| boot-config cannot be read, or does not name the target after it is set | The line read |
+| The configuration save fails | The switch's error |
+| The switch is in an MLAG pair | The pair and its health |
+| The switch is a modular chassis | "Plexus cannot tell that it has only one supervisor" |
+| The ISSU option is on | Refused |
+| The switch already runs the target | Not a refusal: nothing is copied or reloaded. It is marked verified only when a comparison of the state before and after its upgrade has passed. Activate and Verify show a switch with no stored state as "On target, not compared" |
+
+Earlier steps refuse some of this sooner. Prestage refuses an unreadable boot-config and a boot image that is not on flash. Transfer refuses space and boot-config problems before anything is copied. The MLAG and chassis refusals are checked again at Activate.
 
 ## APC Smart-UPS (Network Management Card)
 

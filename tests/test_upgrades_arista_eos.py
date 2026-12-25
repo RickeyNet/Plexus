@@ -169,7 +169,7 @@ def run(monkeypatch: pytest.MonkeyPatch, tmp_path):
     monkeypatch.setattr(upgrades, "_emit_device_status", noop)
     monkeypatch.setattr(upgrades, "_local_image_path", lambda name: str(image))
 
-    async def go(phase, switch, *, copy=None, options=None, reconnect=True):
+    async def go(phase, switch, *, copy=None, options=None, reconnect=True, dev=None):
         connections = []
 
         async def connect(*args, **kwargs):
@@ -198,7 +198,14 @@ def run(monkeypatch: pytest.MonkeyPatch, tmp_path):
         monkeypatch.setattr(upgrades, "_wait_for_reboot", back)
         monkeypatch.setattr(upgrades, "_connect_device", connect)
         monkeypatch.setattr(upgrades, "file_transfer", scp)
-        dev = {"id": 5, "host_id": 7, "hostname": "leaf-a1", "ip_address": "192.0.2.10", "target_image": IMAGE}
+        dev = {
+            "id": 5,
+            "host_id": 7,
+            "hostname": "leaf-a1",
+            "ip_address": "192.0.2.10",
+            "target_image": IMAGE,
+            **(dev or {}),
+        }
         image_map = [("DCS-7050TX", IMAGE)]
         rec["row"] = {**dev, **rec["row"]}
         await getattr(upgrades, f"_device_{phase}")(1, dev, {}, image_map, options or {"state_settle_wait": 0})
@@ -430,6 +437,30 @@ async def test_a_failed_comparison_never_finishes_by_itself(run) -> None:
     rec["states"]["after"] = STATE_OK
     await run("verify", switch)
     assert rec["updates"]["verify_status"] == "completed"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("after", "kept"), [(STATE_OK, "verified"), (STATE_LOSS, "failed")])
+async def test_a_later_step_keeps_the_result(run, after: dict, kept: str) -> None:
+    """Transfer and Check status on the upgraded switch copy nothing, and
+    leave its phase and the reason it failed as they were."""
+    switch = _ready()
+    run.rec["states"]["after"] = after
+    rec = await run("activate", switch)
+    error = rec["updates"].get("error_message", "")
+    assert bool(error) == (kept == "failed")
+    for phase in ("transfer", "verify_prestage", "transfer"):
+        # What the next run reads from the database.
+        row = {**rec["row"], **rec["updates"]}
+        dev = {k: row[k] for k in ("phase", "verify_status", "error_message") if k in row}
+        dev["phase"] = dev.get("phase") or "completed"
+        rec["row"] = row
+        await run(phase, switch, dev=dev)
+        assert rec["updates"]["phase"] == kept, phase
+        assert rec["updates"]["error_message"] == error, phase
+    assert rec["copies"] == []
+    assert _said(rec, "warn", "the first boot on a new release takes longer")
+    assert not _said(rec, "warn", "ROMMON")
 
 
 @pytest.mark.asyncio
