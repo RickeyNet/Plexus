@@ -48,7 +48,7 @@ Keys from a to c. What each feature key gates and where it is enforced; grep ``^
 
 - Registry: gateable, writable; in nav. Permissions: `config-drift`, `config-drift.write`.
 - Routes: `netcontrol/routes/config_drift.py` 25 routes `/api/config-drift` (`require_feature_method`); `netcontrol/routes/intended_config.py` 10 routes `/api/intended-config` (`require_feature`, `require_feature_method`)
-- Checks: `netcontrol/mcp/tools/configs.py`: `(module)`; `netcontrol/routes/config_drift.py`: `websocket_config_capture`, `ws_config_revert`; `netcontrol/routes/deployments.py`: `create_intended_remediation_deployments`; `netcontrol/routes/lab.py`: `clone_host`
+- Checks: `netcontrol/mcp/tools/configs.py`: `(module)`; `netcontrol/routes/config_drift.py`: `websocket_config_capture`, `ws_config_revert`; `netcontrol/routes/deployments.py`: `create_intended_remediation_deployments`; `netcontrol/routes/lab.py`: `clone_host`; `netcontrol/routes/problem_map.py`: `_changes_before`
 - Frontend: `components/navItems.tsx`: nav `/configuration`; `pages/Configuration/Configuration.tsx`: tab `drift`, tab `intended`
 
 ## `configuration` (Configuration)

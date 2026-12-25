@@ -18,6 +18,8 @@ interface Props {
   isOpen: boolean;
   onClose: () => void;
   onAcknowledged: () => void;
+  /** A change a link asked for: listed first, with acknowledged ones too. */
+  linkedId?: number | null;
 }
 
 const PROTO_LABEL: Record<string, string> = {
@@ -28,9 +30,9 @@ const PROTO_LABEL: Record<string, string> = {
   'inferred-fdb': 'INFERRED',
 };
 
-export function ChangesModal({ isOpen, onClose, onAcknowledged }: Props) {
+export function ChangesModal({ isOpen, onClose, onAcknowledged, linkedId = null }: Props) {
   const [changes, setChanges] = useState<TopologyChange[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(isOpen);
   const [loadError, setLoadError] = useState<Error | null>(null);
   const [ackError, setAckError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -56,7 +58,7 @@ export function ChangesModal({ isOpen, onClose, onAcknowledged }: Props) {
   useEffect(() => {
     if (!isOpen) return;
     let cancelled = false;
-    fetchTopologyChanges(true, 200)
+    fetchTopologyChanges(linkedId == null, linkedId == null ? 200 : 10000)
       .then((r) => {
         if (cancelled) return;
         setChanges(r.changes ?? []);
@@ -70,13 +72,16 @@ export function ChangesModal({ isOpen, onClose, onAcknowledged }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [isOpen, reloadKey]);
+  }, [isOpen, reloadKey, linkedId]);
+
+  const pending = changes.filter((c) => !c.acknowledged).length;
+  const listed = linkedId == null ? changes : [...changes].sort((a, b) => Number(b.id === linkedId) - Number(a.id === linkedId));
 
   async function handleAck() {
-    const count = changes.length >= 200 ? `${changes.length} or more` : String(changes.length);
+    const count = pending >= 200 ? `${pending} or more` : String(pending);
     const ok = await confirm({
       title: 'Acknowledge topology changes',
-      message: `Acknowledge all ${count} unacknowledged topology change${changes.length === 1 ? '' : 's'}?`,
+      message: `Acknowledge all ${count} unacknowledged topology change${pending === 1 ? '' : 's'}?`,
       confirmLabel: 'Acknowledge all',
       confirmVariant: 'primary',
     });
@@ -110,7 +115,7 @@ export function ChangesModal({ isOpen, onClose, onAcknowledged }: Props) {
             </BusyButton>
           </div>
           <div style={{ maxHeight: '420px', overflowY: 'auto' }}>
-            {changes.map((c, i) => {
+            {listed.map((c, i) => {
               const isAdded = c.change_type === 'added';
               const color = isAdded ? 'var(--success)' : 'var(--danger)';
               const proto = PROTO_LABEL[c.protocol ?? ''] ?? (c.protocol ?? '').toUpperCase();
@@ -123,7 +128,8 @@ export function ChangesModal({ isOpen, onClose, onAcknowledged }: Props) {
                     padding: '0.5rem 0.75rem',
                     marginBottom: '0.4rem',
                     borderRadius: '0.25rem',
-                    opacity: c.acknowledged ? 0.5 : 1,
+                    opacity: c.acknowledged && c.id !== linkedId ? 0.5 : 1,
+                    outline: c.id === linkedId ? '2px solid var(--primary)' : undefined,
                   }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>

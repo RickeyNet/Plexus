@@ -124,6 +124,7 @@
 - `path_tests.py`: path_tests.py -- Path tests: the API and the scheduler of the traceroutes ``netcontrol.path_tests`` runs from the Plexus server (docs/path-…
 - `playbooks.py`: playbooks.py -- Playbook CRUD routes and file management.
 - `plugins.py`: Plugin manifest API and the mounting of plugin routers.
+- `problem_map.py`: The topology around one alert or incident: the API.
 - `qos.py`: qos.py -- QoS policy monitoring API: the newest class statistics of a host, one class's history, and the classes dropping the most across t…
 - `remote_pollers.py`: Remote polling agents: the admin API, the group / host assignment API and the poller API (docs/remote-pollers.md).
 - `reporting.py` **[large: ~2k lines]**: reporting.py -- Report generation and CSV export for availability, compliance, and interface utilization data.
@@ -139,4 +140,3 @@
 - `secrets_providers.py`: External secrets providers API: HashiCorp Vault, AWS Secrets Manager and Azure Key Vault (docs/secrets-providers.md).
 - `security_events.py`: security_events.py -- Security events: storage, alerting and the event list.
 - `server_agents.py`: Enroll Linux agents and receive one-way, host-scoped reports over HTTPS.
-- `services.py`: Services: the API, the evaluation loop, the status alerts and the SLA (docs/service-monitoring.md).

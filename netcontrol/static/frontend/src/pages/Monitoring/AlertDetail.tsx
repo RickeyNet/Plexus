@@ -48,6 +48,7 @@ import { AlertCommands } from './AlertCommands';
 import { AlertLifecyclePanel } from './AlertLifecyclePanel';
 import { alertChartRange, alertCompareTo, alertFlowLink, alertSampleMetric, alertTimeline, alertValueSeries } from './alertDetailParts';
 import { alertOrigin } from './alertOrigin';
+import { ProblemMap } from './ProblemMap';
 import { baselineMetricOfAlert } from './baselineRules';
 import {
   ROUTE_CHURN,
@@ -242,6 +243,8 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
           </p>
         )}
       </section>
+
+      <ProblemMap kind="alerts" id={alert.id} centerHostId={alert.host_id} />
 
       <AlertLifecyclePanel detail={detail} canWrite={canWrite} username={authStatus?.username ?? ''} />
 

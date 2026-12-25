@@ -2829,6 +2829,49 @@ alerts is on a device they may read, and only those alerts and their counts.
 alerts into incidents** (on by default; off: every alert stands alone and is
 notified) and **Incident window (min)** (1 to 240).
 
+### Topology around an alert or incident
+
+The alert page and the incident page show this as a **Problem map**: the
+alert's device (for an incident, its root cause) in the middle, the devices
+around it, what is down (also listed in words above the map), and **Open the
+full topology map** on the same device. With no known link to the affected
+device it says so in one line. The map needs the topology feature; without it
+the pages show none.
+
+Beside the map is what changed on those devices in the 24 hours before the
+first alert, newest first, each linked to its page: configuration changes,
+deployments, upgrades and topology link changes. You see only the kinds you may
+read (Config Drift, Deployments and Upgrades access; link changes need the
+topology feature), and only for your devices. At most 100 are listed. The API
+answer carries them as `changes`, `changes_total` and `changes_hours`.
+
+The API returns the part of the network around one problem. There is no
+screen for it yet.
+
+- `GET /api/monitoring/alerts/{alert_id}/topology`
+- `GET /api/monitoring/incidents/{incident_id}/topology`
+
+It needs both the **monitoring** and **topology** features, and is read from
+what Plexus has stored: no device or vendor API is contacted.
+
+**Which devices.** The affected ones (the device of the alert, or of each of
+the incident's alerts, and what is down behind it now; for an unreachable
+device, also the root cause it is behind), then their neighbors up to two
+hops over the links of the Topology map and the manual "depends on" parents.
+Phones and other end devices are left out unless affected.
+
+**What each carries.** `distance` in hops (0: affected), `affected` and
+`subject` (what the alert itself is about), the present `state` (`up`,
+`down`, `unreachable`, `degraded`, `unknown`, or what a collected source
+reports), and its open and acknowledged alert counts, as on the map's status
+overlay. `links` lists the links among the returned devices.
+
+**Cap.** At most 150 devices, nearest first. `truncated` is true when more
+were found, with `total` and `omitted`.
+
+A user limited to some inventory groups gets only the devices they may read,
+and an alert or incident they cannot read is not found.
+
 ### Alert rules (Configure > Rules, Kind Metric rules)
 
 1. Click **+ New Rule**.
