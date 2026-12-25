@@ -395,6 +395,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 - `add_audit_event`: The hash covers (timestamp, category, action, user, detail, correlation_id, prev_hash); `id` is intentionally excluded so the row can be inserted with row_hash already populated.
 - `add_audit_event`: Forwarding must never break audit ingestion. The DB row is already committed; downstream observability is best-effort — but a dropped event must not be invisible.
 
+## routes/db/diagnosis.py
+
+- `start_diagnosis_step`: Mark a step as begun, and those jumped over to get there as skipped. `False`: the run has ended, so the step must not be run.
+
 ## routes/db/ipam.py
 
 - `create_local_ipam_allocation`: An ignored insert (address already allocated for this source in this VRF) must not record history. rowcount is 0 for it on both engines; lastrowid is None on Postgres but stale (the connection's previous insert) on SQLite, so it can't be trusted alone.

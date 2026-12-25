@@ -120,7 +120,7 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/scoped_dashboard.py`: `scoped_dashboard_data`
 - Routes (13): `GET /api/availability/topology/entity`, `GET /api/escalation-policies`, `DELETE /api/escalation-policies/{policy_id}`, `GET /api/monitoring/alerts`, `GET /api/monitoring/alerts/export`, `GET /api/monitoring/incidents/{incident_id}` (+7)
 - Requested by (13): `api/deviceDetail.ts:useMonitoringAlerts`, `api/escalation.ts:useDeleteEscalationPolicy`, `api/escalation.ts:useDeleteOncallRotation`, `api/escalation.ts:useEscalationPolicies`, `api/monitoring.ts:monitoringAlertsExportPath`, `api/monitoring.ts:streamPollNow` (+7)
-- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_escalation_policies.py`, `tests/test_interface_rules.py`, `tests/test_alert_lifecycle.py`, `tests/test_hostless_alerts.py`, `tests/test_monitoring_list_paging.py` (+62)
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_escalation_policies.py`, `tests/test_interface_rules.py`, `tests/test_alert_lifecycle.py`, `tests/test_hostless_alerts.py`, `tests/test_monitoring_list_paging.py` (+63)
 
 ## `alert_suppressions`
 
@@ -168,7 +168,7 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/dashboards.py:get_annotations_api` uses `get_annotations_in_range` · `GET /api/annotations` ← `api/dashboard.ts:useAnnotations` (used by `pages/Dashboard/EventsFeedPanel.tsx`, `pages/Dashboard/Panel.tsx`)
   - `netcontrol/routes/deployments.py:get_deployment_correlation` uses `get_audit_events_for_deployment` · `GET /api/deployments/{deployment_id}/correlation` ← `api/deployments.ts:useDeploymentCorrelation` (used by `pages/Deployments/DeploymentCorrelationModal.tsx`)
   - `netcontrol/routes/shared.py:_audit` uses `add_audit_event`
-- Candidate tests: `tests/test_audit_chain.py`, `tests/test_db_savepoint_elision.py`, `tests/test_postgres_backend.py`, `tests/test_dashboard_panels.py`, `tests/test_mcp_tools_traffic_audit.py`, `tests/test_siem_forwarder.py` (+68)
+- Candidate tests: `tests/test_audit_chain.py`, `tests/test_db_savepoint_elision.py`, `tests/test_postgres_backend.py`, `tests/test_dashboard_panels.py`, `tests/test_mcp_tools_traffic_audit.py`, `tests/test_siem_forwarder.py` (+70)
 
 ## `audit_findings`
 

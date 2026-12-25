@@ -85,7 +85,7 @@ Tables from s to z (part 1 of 8). Per table, what a change to it moves, first or
   - `netcontrol/secrets_providers/service.py`: `reference_provider`, `resolve_reference`
 - Routes (12): `GET /api/credentials`, `GET /api/credentials/secrets-providers`, `GET /api/credentials/service`, `GET /api/secret-variables`, `GET /api/secret-variables/names`, `DELETE /api/secret-variables/{var_id}` (+6)
 - Requested by (13): `api/compliance.ts:useCredentials`, `api/jobs.ts:useDeleteSecretVariable`, `api/jobs.ts:useJobCredentials`, `api/jobs.ts:useSecretVariables`, `api/jobs.ts:useUpdateSecretVariable`, `api/riskAnalysis.ts:useRiskCredentials` (+7)
-- Candidate tests: `tests/test_secrets_providers.py`, `tests/test_secret_variable_usable_by.py`, `tests/test_week6_api_token_integration.py`, `tests/test_job_output_redaction.py`, `tests/test_object_scope_features.py`, `tests/test_secrets_provider_personal_rule_on_use.py` (+15)
+- Candidate tests: `tests/test_secrets_providers.py`, `tests/test_secret_variable_usable_by.py`, `tests/test_week6_api_token_integration.py`, `tests/test_job_output_redaction.py`, `tests/test_object_scope_features.py`, `tests/test_secrets_provider_personal_rule_on_use.py` (+16)
 
 ## `security_events`
 
@@ -117,7 +117,7 @@ Tables from s to z (part 1 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/server_agents.py:receive_report` uses `authenticated`, `ingest` · `POST /api/server-agent/v1/report`
   - `netcontrol/routes/server_agents.py:revoke_agent` uses `revoke` · `DELETE /api/admin/server-agents/{host_id}` ← `api/serverAgents.ts:useChangeServerAgent` (used by `pages/Settings/ServerAgentsSection.tsx`)
   - `netcontrol/routes/server_agents.py:rotate_agent` uses `rotate` · `POST /api/admin/server-agents/{host_id}/token` ← `api/serverAgents.ts:useChangeServerAgent` (used by `pages/Settings/ServerAgentsSection.tsx`)
-- Candidate tests: `tests/test_server_agents.py`, `tests/test_opnsense_topology.py`, `tests/test_topology_rules.py`, `tests/test_upgrades_hold_commit.py`, `tests/test_account_disabled.py`, `tests/test_admin_user_mgmt.py` (+262)
+- Candidate tests: `tests/test_server_agents.py`, `tests/test_opnsense_topology.py`, `tests/test_topology_rules.py`, `tests/test_upgrades_hold_commit.py`, `tests/test_account_disabled.py`, `tests/test_admin_user_mgmt.py` (+263)
 
 ## `service_members`
 

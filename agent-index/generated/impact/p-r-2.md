@@ -4,6 +4,20 @@
 
 Tables from p to r (part 2 of 3). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `rack_roles`
+
+- Created in: 0102_add_dcim
+- Queries (7):
+  - `routes/db/dcim.py` (7): `_delete`, `_merged`, `_rack_reservations` (+4)
+- Callers (36 in 4 files):
+  - `netcontrol/graphql_api/context.py`: `(module)`, `GraphQLContext._host_records_loader`, `GraphQLContext.dcim_records`
+  - `netcontrol/routes/dcim.py` (8): `_EndpointScope.site_of`, `_EndpointScope.visible`, `_check_ref_scope` (+5)
+  - `netcontrol/routes/device_model.py` (4): `delete_component_template`, `get_component_template`, `list_component_templates` (+1)
+  - `netcontrol/routes/ipam_model.py` (21): `_aggregate_values`, `_next_prefix_target`, `_require_group` (+18)
+- Routes (21): `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/racks/{rack_id}/power`, `DELETE /api/ipam/aggregates/{aggregate_id}` (+15)
+- Requested by (5): `api/dcim.ts:useDcimList`, `api/dcim.ts:useDcimRecord`, `api/dcim.ts:useDeleteDcimRecord`, `api/dcim.ts:useRackPower`, `api/dcim.ts:useSaveDcimRecord`
+- Candidate tests: `tests/test_csrf_session_binding.py`, `tests/test_git_sources.py`, `tests/test_ipam_conflict_alerts.py`, `tests/test_ipam_reclaimable.py`, `tests/test_opnsense_carp.py`, `tests/test_os_cves.py` (+5)
+
 ## `racks`
 
 - Created in: 0102_add_dcim
@@ -91,14 +105,14 @@ Tables from p to r (part 2 of 3). Per table, what a change to it moves, first or
   - `routes/db/synthetic_probes.py`: `claim_due_synthetic_probes`, `get_synthetic_probe`, `list_synthetic_probes`
   - `routes/db/path_tests.py`: `get_path_test`, `list_path_tests`
   - `routes/db/monitoring_modes.py`: `get_monitoring_mode_hosts`
-- Callers (43 in 11 files):
+- Callers (44 in 12 files):
   - `netcontrol/routes/remote_pollers.py` (19): `_authenticate`, `_check_in`, `_check_name` (+16)
   - `netcontrol/routes/path_tests.py` (5): `_get_or_404`, `_run_claimed`, `get_path_test_run` (+2)
   - `netcontrol/monitored_hosts.py` (4): `apply_to_dashboard`, `backfill_source_links`, `host_context` (+1)
   - `netcontrol/remote_pollers.py` (4): `check_plan`, `checked_poller_id`, `poller_plan` (+1)
   - `netcontrol/routes/synthetic_probes.py` (4): `_require_probe`, `_stored_probe`, `list_probes` (+1)
   - `netcontrol/routes/software.py`: `_overview_payload`, `collect_software_entries`
-  - (+5 files)
+  - (+6 files)
 - Routes (13): `GET /api/admin/remote-pollers`, `POST /api/admin/remote-pollers`, `DELETE /api/admin/remote-pollers/{poller_id}`, `PUT /api/admin/remote-pollers/{poller_id}`, `POST /api/admin/remote-pollers/{poller_id}/token`, `GET /api/inventory/{group_id}/poller` (+7)
 - Requested by (12): `api/remotePollers.ts:useCreateRemotePoller`, `api/remotePollers.ts:useDeleteRemotePoller`, `api/remotePollers.ts:useGroupPoller`, `api/remotePollers.ts:usePollerChoices`, `api/remotePollers.ts:useRemotePollers`, `api/remotePollers.ts:useRotateRemotePollerToken` (+6)
 - Candidate tests: `tests/test_remote_pollers.py`, `tests/test_remote_poller_failover.py`, `tests/test_remote_poller_checks.py`, `tests/test_path_tests.py`, `tests/test_app_monitors.py`, `tests/test_dashboard_checks.py` (+3)
@@ -129,17 +143,3 @@ Tables from p to r (part 2 of 3). Per table, what a change to it moves, first or
   - `netcontrol/routes/reporting.py:list_reports` uses `list_report_definitions` · `GET /api/reports` ← `api/reports.ts:useReportDefinitions` (used by `pages/Reports/SchedulesTab.tsx`)
   - `netcontrol/routes/reporting.py:update_report` uses `get_report_definition`, `update_report_definition` · `PUT /api/reports/{report_id}` ← `api/reports.ts:useUpdateReportDefinition` (used by `pages/Reports/ScheduleFormModal.tsx`, `pages/Reports/SchedulesTab.tsx`)
 - Candidate tests: `tests/test_db_error_responses.py`, `tests/test_report_definition_delete.py`, `tests/test_report_definition_update.py`, `tests/test_report_delivery.py`, `tests/test_report_alerts.py`, `tests/test_report_capacity.py` (+4)
-
-## `report_runs`
-
-- Created in: base schema
-- Queries (6):
-  - `routes/db/reporting.py`: `complete_report_run`, `create_report_run`, `delete_old_report_runs`, `get_report_run`, `get_report_runs`, `set_report_run_delivery`
-- Callers (6):
-  - `netcontrol/routes/reporting.py:_deliver_report_run` uses `set_report_run_delivery`
-  - `netcontrol/routes/reporting.py:_execute_report_run` uses `complete_report_run`, `create_report_run`
-  - `netcontrol/routes/reporting.py:_report_run` uses `get_report_run`
-  - `netcontrol/routes/reporting.py:_run_scheduled_reports_once` uses `delete_old_report_runs`
-  - `netcontrol/routes/reporting.py:download_report_artifact` uses `get_report_run` · `GET /api/reports/artifacts/{artifact_id}` ← `api/reports.ts:reportArtifactUrl` (used by `pages/Reports/ArtifactsModal.tsx`, `pages/Reports/GenerateReportTab.tsx`)
-  - `netcontrol/routes/reporting.py:list_report_runs` uses `get_report_runs` · `GET /api/reports/runs` ← `api/reports.ts:useReportRuns` (used by `pages/Reports/HistoryTab.tsx`)
-- Candidate tests: `tests/test_retention_latest_rows.py`, `tests/test_reporting_network_docs.py`, `tests/test_offloop_cpu_work.py`, `tests/test_report_delivery.py`, `tests/test_db_error_responses.py`

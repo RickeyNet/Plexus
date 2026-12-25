@@ -43,6 +43,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from netcontrol import (
     authz_cache,
+    diagnosis_runner,
     host_health,
     idle_accounts,
     incidents,
@@ -222,6 +223,7 @@ from netcontrol.routes.dhcp import (
 )
 from netcontrol.routes.dhcp_adapters import DhcpAdapterError, collect_dhcp_snapshot, is_collection_fed
 from netcontrol.routes.dhcp_pools import router as dhcp_pools_router
+from netcontrol.routes.diagnosis import router as diagnosis_router
 from netcontrol.routes.discovery_crawl import router as discovery_crawl_router
 from netcontrol.routes.dynamic_groups import router as dynamic_groups_router
 from netcontrol.routes.endpoint_tracking import (
@@ -1357,6 +1359,9 @@ async def _cleanup_expired_jobs() -> int:
     runs = await db.delete_expired_command_runs(retention_days)
     if runs:
         LOGGER.info("Deleted %s expired command run(s) older than %s day(s)", runs, retention_days)
+    diagnoses = await db.delete_expired_diagnosis_runs(retention_days)
+    if diagnoses:
+        LOGGER.info("Deleted %s expired diagnosis run(s) older than %s day(s)", diagnoses, retention_days)
     captures = await db.delete_expired_state_captures(retention_days)
     if captures:
         LOGGER.info("Deleted %s expired state capture(s) older than %s day(s)", captures, retention_days)
@@ -2086,6 +2091,7 @@ async def lifespan(app: FastAPI):
     # 'running' (they would block the concurrency gate forever) and drain any
     # jobs left 'queued' from before the restart.
     await reap_and_resume_jobs()
+    await db.close_stale_diagnosis_runs()
     await rehydrate_scheduled_upgrades()
     try:
         recon = await reconcile_running_labs()
@@ -2338,6 +2344,7 @@ async def lifespan(app: FastAPI):
             await drain_running_jobs()
         except Exception as exc:
             LOGGER.warning("shutdown: job drain failed: %s", type(exc).__name__)
+        await diagnosis_runner.stop()
         try:
             await plugin_registry.stop()
         except Exception as exc:
@@ -3038,6 +3045,11 @@ app.include_router(jobs_ws_router)  # WebSocket - handles its own auth
 # Command runner: reading runs needs jobs, starting one jobs.write.
 app.include_router(
     command_runs_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("jobs"))],
+)
+# Diagnosis runbooks and their runs: reading needs jobs, changing or running them jobs.write.
+app.include_router(
+    diagnosis_router,
     dependencies=[Depends(require_auth), Depends(require_feature_method("jobs"))],
 )
 # An alert's show commands: reading them needs monitoring and jobs, running

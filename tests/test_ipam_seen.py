@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 import routes.database as db_module
+from netcontrol import app as app_module
 from netcontrol.integrations.aws.sample import build_sample as build_aws_sample
 from netcontrol.integrations.azure.sample import build_sample as build_azure_sample
 from netcontrol.integrations.cloud_addresses import ADDRESS_HOLDER_TYPES, held_addresses
@@ -43,8 +44,15 @@ def _fresh_limits(monkeypatch):
     monkeypatch.setattr(state, "API_RATE_LIMIT_TRACKER", {})
 
 
+async def _never(_loop_fn) -> None:
+    """Stands in for ``_start_jittered``: the delayed background loops never
+    start, so their statements are not counted with a route's or a snapshot's."""
+    return None
+
+
 @pytest.fixture
 def admin(monkeypatch, request) -> CsrfClient:
+    monkeypatch.setattr(app_module, "_start_jittered", _never)
     return admin_client(monkeypatch, request)
 
 

@@ -4,6 +4,27 @@
 
 Tables from d to h (part 4 of 6). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `geo_placements`
+
+- Created in: base schema, 0020_add_geolocation_tables
+- Queries (12):
+  - `routes/db/geolocation.py` (10): `_insert_plan`, `_scoped_geo_sites`, `delete_geo_floor_plan` (+7)
+  - `routes/db/object_scope.py`: `get_group_scope_keys`
+  - `routes/db/organization.py`: `get_location_tree`
+- Callers (21 in 9 files):
+  - `netcontrol/ap_planner.py`: `apply_network`
+  - `netcontrol/bulk_import.py`: `HostAdapter.load`, `PrefixAdapter.load`, `VlanAdapter.load`
+  - `netcontrol/floor_images.py`: `delete_floor_plan`
+  - `netcontrol/graphql_api/context.py`: `(module)`
+  - `netcontrol/object_scope.py`: `ObjectScope.reach`
+  - `netcontrol/routes/circuits.py`: `_check_new_terminations`, `choices`
+  - `netcontrol/routes/geolocation.py` (7): `_readable_sites`, `delete_floor_placement_api`, `geo_overview_api` (+4)
+  - `netcontrol/routes/organization.py`: `list_sites`, `location_tree`, `readable_site_ids`
+  - `netcontrol/sync/adapters/plexus.py`: `PlexusAdapter._load_devices`, `PlexusAdapter._load_sites`
+- Routes (9): `GET /api/circuits/choices`, `GET /api/geo/floors/{floor_id}/placements`, `DELETE /api/geo/floors/{floor_id}/placements/{host_id}`, `PUT /api/geo/floors/{floor_id}/placements/{host_id}`, `GET /api/geo/overview`, `GET /api/geo/sites/{site_id}` (+3)
+- Requested by (16): `api/circuits.ts:useCircuitChoices`, `api/floorPlan.ts:floorPlacementsQueryOptions`, `api/floorPlan.ts:floorPlanMutations`, `api/floorPlan.ts:geoSiteQueryOptions`, `api/floorPlan.ts:useDeleteFloorPlacement`, `api/floorPlan.ts:useDeleteFloorPlan` (+10)
+- Candidate tests: `tests/test_geolocation.py`, `tests/test_object_scope_features.py`, `tests/test_body_limit.py`, `tests/test_device_model_db.py`, `tests/test_ap_planner.py`, `tests/test_dcim.py` (+1)
+
 ## `geo_sites`
 
 - Created in: base schema, 0020_add_geolocation_tables
@@ -133,38 +154,3 @@ Tables from d to h (part 4 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/remote_pollers.py:set_group_poller` uses `get_poller_assignment_rows`, `set_group_poller` · `PUT /api/inventory/{group_id}/poller` ← `api/remotePollers.ts:useSavePolledBy` (used by `lib/usePolledByDraft.ts`)
   - `netcontrol/routes/source_import.py:_link_hosts` uses `get_monitoring_mode_hosts`
 - Candidate tests: `tests/test_remote_poller_failover.py`, `tests/test_remote_pollers.py`, `tests/test_poll_staleness.py`
-
-## `hardware_collection_state`
-
-- Created in: 0136_add_hardware_components
-- Queries (3):
-  - `routes/db/hardware_components.py`: `get_hardware_state`, `record_hardware_attempt`, `save_hardware_read`
-- Callers (4):
-  - `netcontrol/hardware_components.py:apply_read` uses `get_hardware_state`, `record_hardware_attempt`, `save_hardware_read`
-  - `netcontrol/hardware_components.py:collect_in_poll` uses `get_hardware_state`
-  - `netcontrol/hardware_components.py:collect_over_ssh` uses `get_hardware_state`
-  - `netcontrol/routes/hardware_components.py:_host_hardware` uses `get_hardware_state`
-- Candidate tests: `tests/test_hardware_components.py`
-
-## `hardware_component_events`
-
-- Created in: 0136_add_hardware_components
-- Queries (2):
-  - `routes/db/hardware_components.py`: `list_hardware_events`, `save_hardware_read`
-- Callers (3):
-  - `netcontrol/hardware_components.py:apply_read` uses `save_hardware_read`
-  - `netcontrol/routes/hardware_components.py:host_hardware_events` uses `list_hardware_events` · `GET /api/hosts/{host_id}/hardware/events` ← `api/hardware.ts:useHostHardwareEvents` (used by `pages/DeviceDetail/HardwareTab.tsx`)
-  - `netcontrol/routes/hardware_components.py:list_events` uses `list_hardware_events` · `GET /api/hardware/events` ← `api/hardware.ts:useHardwareEvents` (used by `pages/Hardware/ChangesTab.tsx`)
-- Candidate tests: `tests/test_hardware_components_api.py`, `tests/test_hardware_components.py`
-
-## `hardware_components`
-
-- Created in: 0136_add_hardware_components
-- Queries (4):
-  - `routes/db/hardware_components.py`: `hardware_seen_elsewhere`, `list_hardware_components`, `list_host_hardware`, `save_hardware_read`
-- Callers (4):
-  - `netcontrol/hardware_components.py:apply_read` uses `hardware_seen_elsewhere`, `list_host_hardware`, `save_hardware_read`
-  - `netcontrol/hardware_components.py:apply_supervisor_alert` uses `list_host_hardware`
-  - `netcontrol/routes/hardware_components.py:_component_rows` uses `list_hardware_components`
-  - `netcontrol/routes/hardware_components.py:_host_hardware` uses `list_host_hardware`
-- Candidate tests: `tests/test_hardware_components.py`, `tests/test_seeded_app_extras.py`

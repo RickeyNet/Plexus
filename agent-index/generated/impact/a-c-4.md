@@ -125,29 +125,27 @@ Tables from a to c (part 4 of 6). Per table, what a change to it moves, first or
 ## `command_run_hosts`
 
 - Created in: base schema, 0216_command_runs
-- Queries (9):
-  - `routes/db/command_runs.py`: `_runs`, `create_command_run`, `finish_command_run`, `finish_command_run_host`, `get_command_run`, `get_command_run_host`, `get_command_run_results`, `list_alert_command_runs`, `start_command_run_host`
-- Callers (10):
-  - `netcontrol/routes/alert_commands.py:_store` uses `create_command_run`
-  - `netcontrol/routes/alert_commands.py:collect_for_alert` uses `finish_command_run`
-  - `netcontrol/routes/alert_commands.py:get_alert_commands` uses `list_alert_command_runs` · `GET /api/monitoring/alerts/{alert_id}/commands` ← `api/commandRuns.ts:useAlertCommands`
-  - `netcontrol/routes/alert_commands.py:run_alert_commands` uses `list_alert_command_runs` · `POST /api/monitoring/alerts/{alert_id}/commands` ← `api/commandRuns.ts:useRunAlertCommands`
-  - `netcontrol/routes/command_runs.py:_require_run` uses `get_command_run`
-  - `netcontrol/routes/command_runs.py:compare_run_host` uses `get_command_run_host` · `GET /api/command-runs/{run_id}/compare/{other_id}/hosts/{host_id}` ← `api/commandRuns.ts:useCompareCommandRunHost`
-  - `netcontrol/routes/command_runs.py:compare_runs` uses `get_command_run_results` · `GET /api/command-runs/{run_id}/compare/{other_id}` ← `api/commandRuns.ts:useCompareCommandRuns`
-  - `netcontrol/routes/command_runs.py:execute_run` uses `finish_command_run`, `finish_command_run_host`, `start_command_run_host`
-  - `netcontrol/routes/command_runs.py:get_run_host` uses `get_command_run_host` · `GET /api/command-runs/{run_id}/hosts/{run_host_id}` ← `api/commandRuns.ts:useCommandRunOutput`
-  - `netcontrol/routes/command_runs.py:start_run` uses `create_command_run` · `POST /api/command-runs` ← `api/commandRuns.ts:useStartCommandRun`
-- Candidate tests: `tests/test_alert_commands.py`, `tests/test_command_runs.py`
+- Queries (10):
+  - `routes/db/command_runs.py` (9): `_runs`, `create_command_run`, `finish_command_run` (+6)
+  - `routes/db/diagnosis.py`: `get_diagnosis_run`
+- Callers (12 in 4 files):
+  - `netcontrol/diagnosis_runner.py`: `_show`
+  - `netcontrol/routes/alert_commands.py` (4): `_store`, `collect_for_alert`, `get_alert_commands` (+1)
+  - `netcontrol/routes/command_runs.py` (6): `_require_run`, `compare_run_host`, `compare_runs` (+3)
+  - `netcontrol/routes/diagnosis.py`: `_run`
+- Routes (6): `POST /api/command-runs`, `GET /api/command-runs/{run_id}/compare/{other_id}`, `GET /api/command-runs/{run_id}/compare/{other_id}/hosts/{host_id}`, `GET /api/command-runs/{run_id}/hosts/{run_host_id}`, `GET /api/monitoring/alerts/{alert_id}/commands`, `POST /api/monitoring/alerts/{alert_id}/commands`
+- Requested by (6): `api/commandRuns.ts:useAlertCommands`, `api/commandRuns.ts:useCommandRunOutput`, `api/commandRuns.ts:useCompareCommandRunHost`, `api/commandRuns.ts:useCompareCommandRuns`, `api/commandRuns.ts:useRunAlertCommands`, `api/commandRuns.ts:useStartCommandRun`
+- Candidate tests: `tests/test_alert_commands.py`, `tests/test_command_runs.py`, `tests/test_diagnosis_runner.py`
 
 ## `command_run_outputs`
 
 - Created in: base schema, 0216_command_runs
 - Queries (3):
   - `routes/db/command_runs.py`: `finish_command_run_host`, `get_command_run_host`, `get_command_run_results`
-- Callers (4):
+- Callers (5):
+  - `netcontrol/diagnosis_runner.py:_show` uses `get_command_run_host`
   - `netcontrol/routes/command_runs.py:compare_run_host` uses `get_command_run_host` · `GET /api/command-runs/{run_id}/compare/{other_id}/hosts/{host_id}` ← `api/commandRuns.ts:useCompareCommandRunHost` (used by `pages/Jobs/CommandRunCompare.tsx`)
   - `netcontrol/routes/command_runs.py:compare_runs` uses `get_command_run_results` · `GET /api/command-runs/{run_id}/compare/{other_id}` ← `api/commandRuns.ts:useCompareCommandRuns` (used by `pages/Jobs/CommandRunCompare.tsx`)
   - `netcontrol/routes/command_runs.py:execute_run` uses `finish_command_run_host`
   - `netcontrol/routes/command_runs.py:get_run_host` uses `get_command_run_host` · `GET /api/command-runs/{run_id}/hosts/{run_host_id}` ← `api/commandRuns.ts:useCommandRunOutput` (used by `pages/Jobs/CommandRunView.tsx`)
-- Candidate tests: `tests/test_alert_commands.py`
+- Candidate tests: `tests/test_alert_commands.py`, `tests/test_diagnosis_runner.py`

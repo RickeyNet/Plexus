@@ -119,25 +119,23 @@ Tables from d to h (part 1 of 6). Per table, what a change to it moves, first or
 ## `device_types`
 
 - Created in: 0085_add_device_model
-- Queries (20):
-  - `routes/db/dcim.py`: `_placement_problem`, `_rack_devices`, `get_host_placement`
+- Queries (21):
   - `routes/db/device_model.py` (11): `count_catalogue_hosts`, `create_device_type`, `delete_catalogue_record` (+8)
-  - `routes/db/graphs.py`: `apply_graph_templates_to_host`
   - `routes/db/hardware_lifecycle.py` (5): `get_hardware_notice`, `hardware_notice_hosts`, `hardware_notice_matches` (+2)
+  - `routes/db/dcim.py`: `_placement_problem`, `_rack_devices`, `get_host_placement`
+  - `routes/db/diagnosis.py`: `_values`
+  - `routes/db/graphs.py`: `apply_graph_templates_to_host`
 - Callers (38 in 10 files):
-  - `netcontrol/bulk_import.py`: `HostAdapter.load`
-  - `netcontrol/dynamic_groups.py`: `resolve_hosts`
-  - `netcontrol/graphql_api/context.py`: `(module)`
-  - `netcontrol/routes/dcim.py`: `host_interfaces`, `place_host`
   - `netcontrol/routes/device_model.py` (13): `_check_manufacturer`, `_delete`, `attach_device_data` (+10)
-  - `netcontrol/routes/graph_templates.py`: `apply_templates_to_host_api`
   - `netcontrol/routes/hardware_lifecycle.py` (8): `_notice_values`, `choices`, `delete_notice` (+5)
-  - `netcontrol/routes/intended_config.py`: `build_variables`
-  - `netcontrol/routes/inventory.py`: `_sync_group_hosts`, `after_host_write`, `update_host_category`
   - `netcontrol/sync/adapters/plexus.py` (7): `PlexusAdapter._delete`, `PlexusAdapter._load_device_types`, `PlexusAdapter._load_devices` (+4)
+  - `netcontrol/routes/inventory.py`: `_sync_group_hosts`, `after_host_write`, `update_host_category`
+  - `netcontrol/routes/dcim.py`: `host_interfaces`, `place_host`
+  - `netcontrol/bulk_import.py`: `HostAdapter.load`
+  - (+4 files)
 - Routes (19): `POST /api/dcim/component-templates`, `GET /api/dcim/device-types`, `POST /api/dcim/device-types`, `DELETE /api/dcim/device-types/{device_type_id}`, `PUT /api/dcim/device-types/{device_type_id}`, `GET /api/dcim/device-types/{device_type_id}/components` (+13)
 - Requested by (17): `api/dcim.ts:useDcimHostInterfaces`, `api/dcim.ts:usePlaceHost`, `api/dcim.ts:useSaveDcimRecord`, `api/deviceModel.ts:useCreateDeviceType`, `api/deviceModel.ts:useDeleteDeviceType`, `api/deviceModel.ts:useDeleteManufacturer` (+11)
-- Candidate tests: `tests/test_device_model_db.py`, `tests/test_bulk_import.py`, `tests/test_hardware_lifecycle.py`, `tests/test_batched_writes.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_device_categories.py` (+6)
+- Candidate tests: `tests/test_device_model_db.py`, `tests/test_bulk_import.py`, `tests/test_hardware_lifecycle.py`, `tests/test_intended_config_api.py`, `tests/test_alert_lifecycle.py`, `tests/test_apc_ups.py` (+12)
 
 ## `dhcp_leases`
 
@@ -165,3 +163,15 @@ Tables from d to h (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/dhcp_pools.py:dhcp_pool_history` uses `list_dhcp_pool_samples` · `GET /api/monitoring/dhcp-pools/{pool_id}/history` ← `api/dhcpPools.ts:useDhcpPoolHistory` (used by `pages/Monitoring/DhcpPoolsPanel.tsx`)
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_dhcp_pool_samples`
 - Candidate tests: `tests/test_dhcp_pools.py`
+
+## `dhcp_pools`
+
+- Created in: base schema, 0163_dhcp_pools
+- Queries (3):
+  - `routes/db/dhcp_pools.py`: `get_dhcp_pool`, `list_dhcp_pools`, `save_dhcp_pools`
+- Callers (4):
+  - `netcontrol/dhcp_pools.py:apply_pools` uses `list_dhcp_pools`, `save_dhcp_pools`
+  - `netcontrol/dhcp_pools.py:open_device_alert_keys` uses `list_dhcp_pools`
+  - `netcontrol/routes/dhcp_pools.py:dhcp_pool_history` uses `get_dhcp_pool` · `GET /api/monitoring/dhcp-pools/{pool_id}/history` ← `api/dhcpPools.ts:useDhcpPoolHistory` (used by `pages/Monitoring/DhcpPoolsPanel.tsx`)
+  - `netcontrol/routes/dhcp_pools.py:list_dhcp_pools` uses `list_dhcp_pools` · `GET /api/monitoring/dhcp-pools` ← `api/dhcpPools.ts:useDhcpPools` (used by `pages/Monitoring/DhcpPoolsPanel.tsx`)
+- Candidate tests: `tests/test_dhcp_pools.py`, `tests/test_cato_address_use.py`, `tests/test_vpn_pool_address_use.py`, `tests/test_opnsense_openvpn_address_use.py`, `tests/test_seeded_app_extras.py`
