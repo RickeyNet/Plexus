@@ -2,7 +2,7 @@
 
 # Test files: monitoring
 
-Polling, SNMP, traps, syslog, flows, health, alerts, SLA, metrics, dashboards. Backend tests (`tests/`, pytest) grouped by filename, and frontend colocated tests (`src/`, Vitest). Summaries come from source; this is a discovery aid, not a coverage map.
+Polling, SNMP, traps, syslog, flows, health, alerts, SLA, metrics, dashboards (part 1 of 2). Backend tests (`tests/`, pytest) grouped by filename, and frontend colocated tests (`src/`, Vitest). Summaries come from source; this is a discovery aid, not a coverage map.
 
 ## tests/
 
@@ -30,6 +30,7 @@ Polling, SNMP, traps, syslog, flows, health, alerts, SLA, metrics, dashboards. B
 - `test_dashboard_top_interface_errors.py`: The dashboard's interfaces with the most errors (``GET /api/dashboard/top-interface-errors``, ``routes.db.metrics.get_top_interfaces_by_err…
 - `test_dashboard_top_interface_utilization.py`: The Top lists page's interfaces by utilization percent (``GET /api/dashboard/top-interface-utilization``, ``routes.db.metrics.get_top_inter…
 - `test_dashboard_topology.py`: Tests for the topology section of GET /api/dashboard.
+- `test_diagnosis_on_alert.py`: Diagnosis runbooks started by a new alert.
 - `test_down_root_cause.py`: Down root cause beyond the neighbor links (Known gap 12).
 - `test_environment_health.py`: Power supply, fan, temperature and optics state in the monitoring poll (netcontrol/environment_health.py on netcontrol/snmp_health.py).
 - `test_event_alerts.py`: Monitoring > Events: the alert a stored syslog message or trap raised, and the event detail route (``netcontrol.event_alerts``, ``GET /api/…
@@ -111,5 +112,3 @@ Polling, SNMP, traps, syslog, flows, health, alerts, SLA, metrics, dashboards. B
 - `test_syslog_vendor_rules.py`: Built-in syslog rules and triggers on the formats of Fortinet FortiOS, Palo Alto PAN-OS and HPE Aruba AOS-CX / AOS-Switch (``netcontrol.sys…
 - `test_topology_monitoring_overlay.py`: Monitoring state on the topology status overlay (``netcontrol.routes.topology_monitoring``, ``GET /api/topology/overlay/status``).
 - `test_trap_custom_rules.py`: Custom SNMP trap rules, the CISCO-SYSLOG-MIB ``clogMessageGenerated`` bridge to the syslog rules, and the trap threshold counters restored…
-- `test_trap_event_packs.py`: SNMP trap event rule packs (``netcontrol.trap_rules``): the layer 2, routing / tunnel neighbor and PoE trap rules and the registry entries…
-- `test_wireless_health.py`: Wireless controller and access point health (netcontrol/wireless_health.py).

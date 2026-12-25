@@ -10,6 +10,7 @@ import {
   type DiagnosisRunDetail,
   type DiagnosisRunStep,
   type Runbook,
+  useAlertDiagnosisRuns,
   useCancelDiagnosis,
   useDiagnosisRun,
   useDiagnosisRuns,
@@ -57,7 +58,11 @@ function Diagnosis({ hostId, deviceType, alertId }: Props) {
   );
   const type = listing.data || deviceType || '';
   const runbooks = (runbooksQuery.data ?? []).filter((r) => r.device_types.includes(type));
-  const runs = runsQuery.data;
+  // Asked by alert too: many later runs on the device must not hide its finding.
+  const alertRuns = useAlertDiagnosisRuns(alertId).data;
+  const runs = runsQuery.data && alertRuns
+    ? [...runsQuery.data, ...alertRuns.filter((a) => !runsQuery.data.some((r) => r.id === a.id))]
+    : runsQuery.data;
   const [picked, setPicked] = useState<number | null>(null);
   const [joinedRun, setJoinedRun] = useState<{ id: number; by: string } | null>(null);
   // An alert page shows no old finding as the alert's own: only a run of this
@@ -65,7 +70,9 @@ function Diagnosis({ hostId, deviceType, alertId }: Props) {
   const current =
     alertId == null
       ? runs?.[0]
-      : (runs?.find((r) => r.alert_id === alertId) ?? runs?.find((r) => r.status === 'running'));
+      : (runs?.find((r) => r.alert_id === alertId && r.status !== 'skipped') ??
+        runs?.find((r) => r.alert_id === alertId) ??
+        runs?.find((r) => r.status === 'running'));
   const shownId = picked ?? current?.id ?? null;
   // A run being watched stays on screen when it ends, whoever started it.
   if (picked == null && current?.status === 'running') setPicked(current.id);
@@ -218,6 +225,7 @@ const RUN_STATE: Record<DiagnosisRun['status'], { label: string; tone: Tone }> =
   finished: { label: 'Finished', tone: 'neutral' },
   cancelled: { label: 'Cancelled', tone: 'warning' },
   interrupted: { label: 'Interrupted', tone: 'warning' },
+  skipped: { label: 'Not run', tone: 'warning' },
 };
 
 function RunStatus({ status }: { status: DiagnosisRun['status'] }) {
@@ -265,7 +273,7 @@ function RunView({ runId, canRun, username, isAdmin, joinedBy }: {
   return (
     <div className="stack stack-sm" role="group" aria-label="Diagnosis run">
       {joinedBy != null && running && (
-        <p style={{ margin: 0 }}>{joinedBy} had already started this runbook on this device. This is their run.</p>
+        <p style={{ margin: 0 }}>{joinedBy || 'Plexus'} had already started this runbook on this device. This is their run.</p>
       )}
       <div aria-live="polite">
         {running ? (
@@ -277,7 +285,8 @@ function RunView({ runId, canRun, username, isAdmin, joinedBy }: {
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 'var(--space-2)' }}>
         <RunStatus status={run.status} />
         <span className="text-muted">
-          Started {formatBackendDateTime(run.created_at)} by {run.started_by}
+          {run.status === 'skipped' ? 'Due' : 'Started'} {formatBackendDateTime(run.created_at)}{' '}
+          {run.started_by ? `by ${run.started_by}` : 'when the alert was raised'}
         </span>
         {running && canRun && (isAdmin || username === run.started_by) && (
           <BusyButton className="btn btn-sm btn-secondary" busy={cancel.isPending} onClick={() => cancel.mutate(run.id)}>
@@ -344,7 +353,7 @@ function EarlierRuns({ runs, shownId, alertId, onView }: {
             <td>
               {formatBackendDateTime(run.created_at)}
               <div className="text-muted" style={{ fontSize: '0.8em' }}>
-                {run.started_by}
+                {run.started_by || 'When the alert was raised'}
                 {alertId != null && run.alert_id === alertId && ' · for this alert'}
               </div>
             </td>

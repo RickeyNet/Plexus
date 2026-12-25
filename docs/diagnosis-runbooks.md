@@ -43,6 +43,35 @@ masked. Closing the page does not stop a run.
 Running and cancelling need **Modify** on `jobs` (`jobs.write`) and on the
 device. Without it you can read the runs and their results.
 
+## Starting a runbook when an alert is raised
+
+A runbook can take its evidence while the problem is still there. Two things
+are needed, and both are off until you set them:
+
+1. The runbook names the alerts that start it, in **Start on alerts**: alert
+   rule names, metrics (such as `host_unreachable`) or alert types (such as
+   `threshold`), separated by commas. At most 20.
+2. An admin turns on **Run diagnosis runbooks when an alert is raised** under
+   **Settings > Monitoring** (`diagnosis_on_alert_raise`).
+
+A new alert about an inventory device then starts each runbook that names it
+and fits the device's type. The finding shows in the **Diagnosis** section of
+the alert's page. A repeat of an alert that is still open starts nothing.
+
+The rules are those of the alert's show commands:
+
+- A runbook that signs in uses the **service credential**, and only for a
+  device whose address is confirmed. Set up the credential first.
+- At most 4 such runs at a time and 50 waiting, and 3 per device in 10
+  minutes, counted apart from the show commands.
+
+A run that is not made is kept on the alert as **Not run**, with the reason:
+alerts of the device are suppressed (or it is in a maintenance window), there
+were too many alerts at once, the runbook was already running on the device,
+Plexus could not sign in, or the runbook checks a path test and the alert is
+not about one. A run still waiting for its turn when Plexus stops is dropped
+without a record.
+
 ## Creating or editing a runbook
 
 Choose **+ New Runbook**, or **Edit** beside one.
@@ -51,7 +80,8 @@ Choose **+ New Runbook**, or **Edit** beside one.
 |---|---|
 | **Name**, **Description** | Shown in the list |
 | **Device types** | The devices the runbook is for |
-| **Findings** | What a run can end with: a short code, such as `interface_down`, and a sentence a person reads. The codes `cancelled` and `interrupted` are used by Plexus |
+| **Start on alerts** | Optional: the alerts that [start it](#starting-a-runbook-when-an-alert-is-raised) |
+| **Findings** | What a run can end with: a short code, such as `interface_down`, and a sentence a person reads. The codes `cancelled`, `interrupted` and `skipped` are used by Plexus |
 | **Default finding** | Used when the steps run out |
 | **Steps** | Run from the top, in the order shown |
 

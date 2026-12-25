@@ -72,6 +72,7 @@ from netcontrol.plugins import registry as plugin_registry
 from netcontrol.remote_poller_protocol import PATHS as REMOTE_POLLER_PATHS
 from netcontrol.routes import (
     alert_commands,
+    diagnosis,
     global_search,
     notification_channels,
     object_changes,
@@ -2041,7 +2042,7 @@ _mcp_app, _run_mcp = build_mcp_app()
 
 async def _on_alert_raised(alert: dict) -> None:
     """What a new alert starts on its device; one that fails stops no other."""
-    for hook in (alert_commands.on_alert_raised, running_checks.on_alert_raised):
+    for hook in (alert_commands.on_alert_raised, running_checks.on_alert_raised, diagnosis.on_alert_raised):
         try:
             await hook(alert)
         except Exception as exc:  # noqa: BLE001 - the alert itself is stored already
@@ -2337,7 +2338,7 @@ async def lifespan(app: FastAPI):
             await drain_running_jobs()
         except Exception as exc:
             LOGGER.warning("shutdown: job drain failed: %s", type(exc).__name__)
-        await diagnosis_runner.stop()
+        await diagnosis.stop()
         try:
             await plugin_registry.stop()
         except Exception as exc:

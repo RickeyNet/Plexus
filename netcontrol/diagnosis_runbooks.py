@@ -46,7 +46,8 @@ MAX_SENTENCE = 300
 DEFAULT_FINDING = "inconclusive"
 DEFAULT_FINDING_TEXT = "The steps did not point to one cause."
 # Codes a run ends with by itself; a runbook cannot give them another meaning.
-RESERVED_FINDINGS: tuple[str, ...] = ("cancelled", "interrupted")
+RESERVED_FINDINGS: tuple[str, ...] = ("cancelled", "interrupted", "skipped")
+MAX_ON_ALERTS = 20
 
 _CODE = re.compile(r"[a-z][a-z0-9_]{0,39}")
 _STEP_TARGET = re.compile(r"step:([1-9][0-9]{0,2})")
@@ -238,9 +239,20 @@ def _findings(raw: Any, default: Any) -> tuple[dict[str, str], str]:
     return findings, code
 
 
+def _on_alerts(raw: Any) -> list[str]:
+    """The alerts that start the runbook: an alert's metric, its type or the
+    name of its alert rule. Empty: none starts it."""
+    if not isinstance(raw, list) or not all(isinstance(name, str) for name in raw):
+        raise RunbookError("The alerts that start a runbook must be a list of names")
+    names = rc.clean_alert_names(raw)
+    if len(names) > MAX_ON_ALERTS:
+        raise RunbookError(f"A runbook names at most {MAX_ON_ALERTS} alerts")
+    return names
+
+
 def clean_runbook(data: Mapping[str, Any]) -> dict[str, Any]:
     """``data`` (``name``, ``description``, ``device_types``, ``findings``,
-    ``default_finding``, ``steps``), checked and tidied; ``RunbookError``."""
+    ``default_finding``, ``on_alerts``, ``steps``), checked and tidied; ``RunbookError``."""
     name = _text(data.get("name"), "The name", MAX_NAME)
     description = _text(data.get("description") or "", "The description", MAX_DESCRIPTION, required=False)
 
@@ -286,6 +298,7 @@ def clean_runbook(data: Mapping[str, Any]) -> dict[str, Any]:
         "device_types": device_types,
         "findings": findings,
         "default_finding": default_finding,
+        "on_alerts": _on_alerts(data.get("on_alerts") or []),
         "steps": steps,
     }
 

@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
   auth: {} as Record<string, unknown>,
   runbooks: [] as unknown[],
   runs: [] as unknown[],
+  alertRuns: [] as unknown[],
   listedType: undefined as string | undefined,
   sent: [] as unknown[],
   answer: null as unknown,
@@ -23,8 +24,11 @@ vi.mock('@/api/auth', () => ({ useAuthStatus: () => ({ data: state.auth }) }));
 vi.mock('@/api/diagnosis', () => ({
   useRunbooks: () => ({ data: state.runbooks, isError: false }),
   useDiagnosisRuns: () => ({ data: state.runs, isError: false }),
+  useAlertDiagnosisRuns: (alertId?: number) => ({
+    data: alertId == null ? undefined : (state.alertRuns as { alert_id: number }[]).filter((r) => r.alert_id === alertId),
+  }),
   useDiagnosisRun: (id: number) => ({
-    data: (state.runs as { id: number }[]).find((r) => r.id === id),
+    data: ([...state.runs, ...state.alertRuns] as { id: number }[]).find((r) => r.id === id),
     isError: false,
   }),
   useStartDiagnosis: () => ({
@@ -53,6 +57,7 @@ const RUNBOOK: Runbook = {
   id: 3,
   version: 1,
   built_in: false,
+  on_alerts: [],
   created_by: 'someone',
   updated_at: '2026-01-02 03:00:00',
   name: 'Neighbor gone',
@@ -113,6 +118,7 @@ beforeEach(() => {
     auth: { username: 'alex', feature_access: ['jobs', 'jobs.write', 'monitoring'] },
     runbooks: [RUNBOOK],
     runs: [],
+    alertRuns: [],
     listedType: 'cisco_ios',
     sent: [],
     answer: null,
@@ -235,6 +241,21 @@ describe('DeviceDiagnosis', () => {
     state.runs = [run(9)];
     show(11);
     expect(shown()!.textContent).toContain('Nothing was found.');
+  });
+
+  it('shows on the alert why a run was not made, and prefers a finding over it', () => {
+    const skipped = run(5, { alert_id: 11, started_by: '', status: 'skipped', finding_text: 'Not run: too many alerts at once.', steps: [step(1, { result: 'skipped' })] });
+    state.runs = [skipped];
+    show(11);
+    expect(shown()?.textContent).toContain('Not run: too many alerts at once.');
+    expect(shown()?.textContent).toContain('when the alert was raised');
+
+    // Older than the device's newest runs: asked for by alert.
+    state.alertRuns = [run(2, { alert_id: 11, started_by: '', finding_text: 'The link is down.' })];
+    act(() => root.unmount());
+    root = createRoot(host);
+    show(11);
+    expect(shown()?.textContent).toContain('The link is down.');
   });
 
   it('offers only the runbooks that fit the device', () => {

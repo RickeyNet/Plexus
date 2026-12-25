@@ -66,6 +66,8 @@ export interface RunbookForm {
   findings: FindingDraft[];
   /** The key of a finding. */
   defaultFinding: string;
+  /** Comma-separated, as typed. */
+  on_alerts: string;
   steps: StepDraft[];
 }
 
@@ -104,6 +106,7 @@ export function emptyForm(): RunbookForm {
   return {
     name: '',
     description: '',
+    on_alerts: '',
     device_types: [],
     findings: [fallback],
     defaultFinding: fallback.key,
@@ -153,6 +156,7 @@ export function formFromRunbook(runbook: Runbook): RunbookForm {
   return {
     name: runbook.name,
     description: runbook.description,
+    on_alerts: runbook.on_alerts.join(', '),
     device_types: [...runbook.device_types],
     findings,
     defaultFinding: findingKey(runbook.default_finding),
@@ -272,6 +276,7 @@ export function bodyFromForm(form: RunbookForm): { body: RunbookBody } | { error
     body: {
       name: form.name.trim(),
       description: form.description.trim(),
+      on_alerts: form.on_alerts.split(',').map((n) => n.trim()).filter(Boolean),
       device_types: form.device_types,
       findings: Object.fromEntries(form.findings.map((f) => [f.code.trim(), f.sentence.trim()])),
       default_finding: defaultCode ?? '',

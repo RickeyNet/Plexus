@@ -165,6 +165,15 @@ export function RunbookEditor({ runbook, readOnly, onClose }: {
             </div>
           </fieldset>
 
+          <div className="form-group">
+            <label className="form-label" htmlFor={field('on_alerts')}>Start on alerts (optional)</label>
+            <input id={field('on_alerts')} className="form-input" value={form.on_alerts} onChange={(e) => patch({ on_alerts: e.target.value })} aria-describedby={field('on_alerts-hint')} />
+            <small id={field('on_alerts-hint')} className="text-muted">
+              Alert rule names, metrics or alert types, separated by commas, such as host_unreachable. Runs only
+              while an admin has diagnosis on new alerts turned on in Settings, under Monitoring.
+            </small>
+          </div>
+
           <h4>Findings</h4>
           <p className="text-muted">A run ends with one finding. The default one is used when the steps run out.</p>
           {form.findings.map((f, i) => (

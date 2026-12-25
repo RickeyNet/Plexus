@@ -63,6 +63,7 @@ vi.mock('@/api/commandRuns', () => ({
 vi.mock('@/api/diagnosis', () => ({
   useRunbooks: () => ({ data: [], isError: false }),
   useDiagnosisRuns: () => ({ data: [], isError: false }),
+  useAlertDiagnosisRuns: () => ({ data: [] }),
 }));
 vi.mock('@/api/inventory', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/inventory')>()),

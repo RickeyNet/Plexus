@@ -26,6 +26,8 @@ export interface RunbookBody {
   /** Finding code to its sentence. */
   findings: Record<string, string>;
   default_finding: string;
+  /** Alerts that start it: a metric, an alert type or an alert rule's name. */
+  on_alerts: string[];
   steps: RunbookStep[];
 }
 
@@ -60,7 +62,7 @@ export function useSaveRunbook() {
   });
 }
 
-export type DiagnosisRunStatus = 'running' | 'finished' | 'cancelled' | 'interrupted';
+export type DiagnosisRunStatus = 'running' | 'finished' | 'cancelled' | 'interrupted' | 'skipped';
 
 /** A run without its steps, as the list gives it. */
 export interface DiagnosisRun {
@@ -70,6 +72,7 @@ export interface DiagnosisRun {
   host_id: number;
   alert_id: number | null;
   path_test_id: number | null;
+  /** Empty: Plexus started it when the alert was raised. */
   started_by: string;
   status: DiagnosisRunStatus;
   finding_code: string;
@@ -119,6 +122,17 @@ export function useDiagnosisRuns(hostId: number) {
     queryKey: [...RUNS_KEY, 'host', hostId],
     queryFn: async ({ signal }) =>
       (await apiRequest<{ runs: DiagnosisRun[] }>(`${RUNS}?host_id=${hostId}`, { signal })).runs,
+    refetchInterval: (query) => (query.state.data?.some((r) => r.status === 'running') ? LIVE_MS : IDLE_MS),
+  });
+}
+
+/** The runs of one alert, newest first (none asked without one). */
+export function useAlertDiagnosisRuns(alertId: number | undefined) {
+  return useQuery<DiagnosisRun[]>({
+    queryKey: [...RUNS_KEY, 'alert', alertId],
+    queryFn: async ({ signal }) =>
+      (await apiRequest<{ runs: DiagnosisRun[] }>(`${RUNS}?alert_id=${alertId}`, { signal })).runs,
+    enabled: alertId != null,
     refetchInterval: (query) => (query.state.data?.some((r) => r.status === 'running') ? LIVE_MS : IDLE_MS),
   });
 }

@@ -72,6 +72,7 @@ const RUNBOOK: Runbook = {
   id: 7,
   version: 3,
   built_in: false,
+  on_alerts: ['host_unreachable', 'Busy core'],
   created_by: 'someone',
   updated_at: '2026-12-20T10:00:00Z',
   name: 'Neighbor gone',
@@ -138,6 +139,7 @@ describe('the runbook list', () => {
     expect(body.steps).toEqual(RUNBOOK.steps);
     expect(body.findings).toEqual(RUNBOOK.findings);
     expect(body.default_finding).toBe('inconclusive');
+    expect(body.on_alerts).toEqual(RUNBOOK.on_alerts);
     expect(host.querySelector('[role="dialog"]')).toBeNull();
   });
 

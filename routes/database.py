@@ -624,6 +624,7 @@ CREATE TABLE IF NOT EXISTS diagnosis_runbooks (
     device_types_json TEXT    NOT NULL DEFAULT '[]',
     findings_json     TEXT    NOT NULL DEFAULT '{}',
     default_finding   TEXT    NOT NULL DEFAULT 'inconclusive',
+    on_alerts_json    TEXT    NOT NULL DEFAULT '[]',
     built_in          INTEGER NOT NULL DEFAULT 0,
     version           INTEGER NOT NULL DEFAULT 1,
     created_by        TEXT    NOT NULL DEFAULT '',

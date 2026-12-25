@@ -310,6 +310,8 @@ MONITORING_DEFAULTS = {
     # severity. Off: they run only when a user asks on the alert page.
     "alert_commands_on_raise": False,
     "alert_commands_min_severity": "critical",
+    # Run the diagnosis runbooks that name a new alert (netcontrol/routes/diagnosis.py).
+    "diagnosis_on_alert_raise": False,
     # A host is reported down (the host_down / host_unreachable alerts) once
     # this many of its last polls in a row failed.
     "host_down_after_polls": 2,
@@ -1975,6 +1977,7 @@ def _sanitize_monitoring_config(data: dict | None) -> dict:
             1, min(240, int(data.get("incident_window_minutes", cfg["incident_window_minutes"])))
         )
         cfg["alert_commands_on_raise"] = bool(data.get("alert_commands_on_raise", cfg["alert_commands_on_raise"]))
+        cfg["diagnosis_on_alert_raise"] = bool(data.get("diagnosis_on_alert_raise", cfg["diagnosis_on_alert_raise"]))
         severity = str(data.get("alert_commands_min_severity") or "").strip().lower()
         if severity in ALERT_SEVERITY_RANK:
             cfg["alert_commands_min_severity"] = severity

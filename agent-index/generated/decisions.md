@@ -545,6 +545,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `PrefixEditForm`: The values the form opened with: a reload of the record must not turn an untouched box into a change.
 
+## netcontrol/static/frontend/src/pages/Jobs/DeviceDiagnosis.tsx
+
+- `Diagnosis`: Asked by alert too: many later runs on the device must not hide its finding.
+
 ## netcontrol/static/frontend/src/pages/Jobs/jobInputs.ts
 
 - `validateInputValue`: The `regex` pattern is checked by the server only: a pattern written by whoever edits the playbook must not be able to freeze the browser of the person launching it. A mismatch comes back as a 422 field error.

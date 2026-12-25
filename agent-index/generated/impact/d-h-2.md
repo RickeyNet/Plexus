@@ -42,48 +42,56 @@ Tables from d to h (part 2 of 6). Per table, what a change to it moves, first or
 - Created in: base schema
 - Queries (6):
   - `routes/db/diagnosis.py`: `_close_runs`, `create_diagnosis_run`, `finish_diagnosis_step`, `get_diagnosis_run`, `set_diagnosis_step_command_run`, `start_diagnosis_step`
-- Callers (4):
+- Callers (6):
   - `netcontrol/diagnosis_runner.py:_show` uses `set_diagnosis_step_command_run`
   - `netcontrol/diagnosis_runner.py:_walk` uses `finish_diagnosis_step`, `start_diagnosis_step`
   - `netcontrol/routes/diagnosis.py:_run` uses `get_diagnosis_run`
+  - `netcontrol/routes/diagnosis.py:_skip` uses `create_diagnosis_run`
+  - `netcontrol/routes/diagnosis.py:run_for_alert` uses `create_diagnosis_run`
   - `netcontrol/routes/diagnosis.py:start_run` uses `create_diagnosis_run` · `POST /api/diagnosis/runs` ← `api/diagnosis.ts:useStartDiagnosis` (used by `pages/Jobs/DeviceDiagnosis.tsx`)
-- Candidate tests: `tests/test_diagnosis_runner.py`
+- Candidate tests: `tests/test_diagnosis_runner.py`, `tests/test_diagnosis_on_alert.py`
 
 ## `diagnosis_runbook_steps`
 
 - Created in: base schema
 - Queries (4):
   - `routes/db/diagnosis.py`: `_insert_steps`, `get_diagnosis_runbook`, `list_diagnosis_runbooks`, `update_diagnosis_runbook`
-- Callers (3):
+- Callers (5):
   - `netcontrol/routes/diagnosis.py:_runbook` uses `get_diagnosis_runbook`
   - `netcontrol/routes/diagnosis.py:list_runbooks` uses `list_diagnosis_runbooks` · `GET /api/diagnosis/runbooks` ← `api/diagnosis.ts:useRunbooks` (used by `pages/Jobs/DeviceDiagnosis.tsx`, `pages/Jobs/RunbooksTab.tsx`)
+  - `netcontrol/routes/diagnosis.py:on_alert_raised` uses `list_diagnosis_runbooks`
+  - `netcontrol/routes/diagnosis.py:run_for_alert` uses `get_diagnosis_runbook`
   - `netcontrol/routes/diagnosis.py:update_runbook` uses `update_diagnosis_runbook` · `PUT /api/diagnosis/runbooks/{runbook_id}` ← `api/diagnosis.ts:useSaveRunbook` (used by `pages/Jobs/RunbookEditor.tsx`)
-- Candidate tests: `tests/test_diagnosis_routes.py`, `tests/test_diagnosis_runner.py`
+- Candidate tests: `tests/test_diagnosis_routes.py`, `tests/test_diagnosis_runner.py`, `tests/test_diagnosis_on_alert.py`
 
 ## `diagnosis_runbooks`
 
 - Created in: base schema
 - Queries (5):
   - `routes/db/diagnosis.py`: `create_diagnosis_runbook`, `delete_diagnosis_runbook`, `get_diagnosis_runbook`, `list_diagnosis_runbooks`, `update_diagnosis_runbook`
-- Callers (5):
+- Callers (7):
   - `netcontrol/routes/diagnosis.py:_runbook` uses `get_diagnosis_runbook`
   - `netcontrol/routes/diagnosis.py:create_runbook` uses `create_diagnosis_runbook` · `POST /api/diagnosis/runbooks` ← `api/diagnosis.ts:useSaveRunbook` (used by `pages/Jobs/RunbookEditor.tsx`)
   - `netcontrol/routes/diagnosis.py:delete_runbook` uses `delete_diagnosis_runbook` · `DELETE /api/diagnosis/runbooks/{runbook_id}`
   - `netcontrol/routes/diagnosis.py:list_runbooks` uses `list_diagnosis_runbooks` · `GET /api/diagnosis/runbooks` ← `api/diagnosis.ts:useRunbooks` (used by `pages/Jobs/DeviceDiagnosis.tsx`, `pages/Jobs/RunbooksTab.tsx`)
+  - `netcontrol/routes/diagnosis.py:on_alert_raised` uses `list_diagnosis_runbooks`
+  - `netcontrol/routes/diagnosis.py:run_for_alert` uses `get_diagnosis_runbook`
   - `netcontrol/routes/diagnosis.py:update_runbook` uses `update_diagnosis_runbook` · `PUT /api/diagnosis/runbooks/{runbook_id}` ← `api/diagnosis.ts:useSaveRunbook` (used by `pages/Jobs/RunbookEditor.tsx`)
-- Candidate tests: `tests/test_diagnosis_routes.py`, `tests/test_diagnosis_runner.py`
+- Candidate tests: `tests/test_diagnosis_routes.py`, `tests/test_diagnosis_runner.py`, `tests/test_diagnosis_on_alert.py`
 
 ## `diagnosis_runs`
 
 - Created in: base schema
 - Queries (6):
   - `routes/db/diagnosis.py`: `_change_running`, `_close_runs`, `create_diagnosis_run`, `delete_expired_diagnosis_runs`, `get_running_diagnosis_run_id`, `list_diagnosis_runs`
-- Callers (4):
+- Callers (6):
   - `netcontrol/app.py:_cleanup_expired_jobs` uses `delete_expired_diagnosis_runs`
   - `netcontrol/routes/diagnosis.py:_joined` uses `get_running_diagnosis_run_id`
-  - `netcontrol/routes/diagnosis.py:list_runs` uses `list_diagnosis_runs` · `GET /api/diagnosis/runs` ← `api/diagnosis.ts:useDiagnosisRuns` (used by `pages/Jobs/DeviceDiagnosis.tsx`)
+  - `netcontrol/routes/diagnosis.py:_skip` uses `create_diagnosis_run`
+  - `netcontrol/routes/diagnosis.py:list_runs` uses `list_diagnosis_runs` · `GET /api/diagnosis/runs` ← `api/diagnosis.ts:useAlertDiagnosisRuns` (used by `pages/Jobs/DeviceDiagnosis.tsx`), `api/diagnosis.ts:useDiagnosisRuns` (used by `pages/Jobs/DeviceDiagnosis.tsx`)
+  - `netcontrol/routes/diagnosis.py:run_for_alert` uses `create_diagnosis_run`
   - `netcontrol/routes/diagnosis.py:start_run` uses `create_diagnosis_run` · `POST /api/diagnosis/runs` ← `api/diagnosis.ts:useStartDiagnosis` (used by `pages/Jobs/DeviceDiagnosis.tsx`)
-- Candidate tests: `tests/test_diagnosis_runner.py`
+- Candidate tests: `tests/test_diagnosis_runner.py`, `tests/test_diagnosis_on_alert.py`
 
 ## `discovery_crawl_finds`
 
@@ -169,16 +177,3 @@ Tables from d to h (part 2 of 6). Per table, what a change to it moves, first or
 - Queries: none found (its SQL may be composed at run time)
 - Callers: none
 - Candidate tests: `tests/test_federation.py`
-
-## `flow_alert_rules`
-
-- Created in: base schema, 0211_flow_depth
-- Queries (6):
-  - `routes/db/flows.py`: `create_flow_alert_rule`, `delete_flow_alert_rule`, `get_flow_alert_rule`, `list_flow_alert_rules`, `record_flow_alert_rule_value`, `update_flow_alert_rule`
-- Callers (5):
-  - `netcontrol/routes/flow_collector.py:api_create_flow_alert_rule` uses `create_flow_alert_rule`, `get_flow_alert_rule` · `POST /api/admin/flows/alert-rules` ← `api/networkTools.ts:useCreateFlowAlertRule` (used by `pages/NetworkTools/FlowDepthViews.tsx`)
-  - `netcontrol/routes/flow_collector.py:api_delete_flow_alert_rule` uses `delete_flow_alert_rule` · `DELETE /api/admin/flows/alert-rules/{rule_id}` ← `api/networkTools.ts:useDeleteFlowAlertRule` (used by `pages/NetworkTools/FlowDepthViews.tsx`)
-  - `netcontrol/routes/flow_collector.py:api_list_flow_alert_rules` uses `list_flow_alert_rules` · `GET /api/flows/alert-rules` ← `api/networkTools.ts:useFlowAlertRules` (used by `pages/NetworkTools/FlowDepthViews.tsx`)
-  - `netcontrol/routes/flow_collector.py:api_update_flow_alert_rule` uses `get_flow_alert_rule`, `update_flow_alert_rule` · `PUT /api/admin/flows/alert-rules/{rule_id}`
-  - `netcontrol/routes/flow_collector.py:evaluate_flow_alert_rules` uses `list_flow_alert_rules`, `record_flow_alert_rule_value`
-- Candidate tests: `tests/test_flow_depth.py`
