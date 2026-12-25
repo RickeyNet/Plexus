@@ -115,12 +115,12 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/escalation_policies.py`: `delete_escalation_policy`, `delete_oncall_rotation`, `list_escalation_policies`
   - `netcontrol/routes/monitoring.py` (15): `_alert_rule_summary`, `_evaluate_alerts_for_poll`, `_raise_sla_alert` (+12)
   - `netcontrol/routes/remote_pollers.py`: `_store_results`
-  - `netcontrol/routes/running_checks.py`: `_alert_names`
+  - `netcontrol/routes/running_checks.py`: `alert_names`
   - `netcontrol/routes/topology_availability.py`: `deliver_alert`
   - `netcontrol/scoped_dashboard.py`: `scoped_dashboard_data`
 - Routes (13): `GET /api/availability/topology/entity`, `GET /api/escalation-policies`, `DELETE /api/escalation-policies/{policy_id}`, `GET /api/monitoring/alerts`, `GET /api/monitoring/alerts/export`, `GET /api/monitoring/incidents/{incident_id}` (+7)
 - Requested by (13): `api/deviceDetail.ts:useMonitoringAlerts`, `api/escalation.ts:useDeleteEscalationPolicy`, `api/escalation.ts:useDeleteOncallRotation`, `api/escalation.ts:useEscalationPolicies`, `api/monitoring.ts:monitoringAlertsExportPath`, `api/monitoring.ts:streamPollNow` (+7)
-- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_escalation_policies.py`, `tests/test_interface_rules.py`, `tests/test_alert_lifecycle.py`, `tests/test_hostless_alerts.py`, `tests/test_monitoring_list_paging.py` (+63)
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_escalation_policies.py`, `tests/test_interface_rules.py`, `tests/test_alert_lifecycle.py`, `tests/test_hostless_alerts.py`, `tests/test_monitoring_list_paging.py` (+64)
 
 ## `alert_suppressions`
 
@@ -136,7 +136,7 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/topology_monitoring.py`: `monitoring_overlay`
 - Routes (4): `POST /api/monitoring/poll-now/stream`, `GET /api/monitoring/suppressions`, `POST /api/monitoring/suppressions`, `DELETE /api/monitoring/suppressions/{suppression_id}`
 - Requested by (4): `api/monitoring.ts:streamPollNow`, `api/monitoring.ts:useAlertSuppressions`, `api/monitoring.ts:useCreateSuppression`, `api/monitoring.ts:useDeleteSuppression`
-- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_maintenance_windows.py`, `tests/test_baseline_learning.py`, `tests/test_ap_planner.py`, `tests/test_environment_health.py`, `tests/test_hardware_lifecycle.py` (+24)
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_maintenance_windows.py`, `tests/test_baseline_learning.py`, `tests/test_ap_planner.py`, `tests/test_environment_health.py`, `tests/test_hardware_lifecycle.py` (+25)
 
 ## `arp_table`
 

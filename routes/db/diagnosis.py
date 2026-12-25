@@ -45,7 +45,7 @@ __all__ = [
 
 _SELECT = (
     "SELECT r.id, r.name, r.description, r.device_types_json, r.findings_json, r.default_finding, "
-    "r.built_in, r.version, r.created_by, r.created_at, r.updated_at, "
+    "r.on_alerts_json, r.built_in, r.version, r.created_by, r.created_at, r.updated_at, "
     "s.position, s.kind, s.label, s.params_json, s.on_pass, s.on_fail, s.on_not_read "
     "FROM diagnosis_runbooks r LEFT JOIN diagnosis_runbook_steps s ON s.runbook_id = r.id"
 )
@@ -62,6 +62,7 @@ def _assemble(rows: list[dict]) -> list[dict]:
                 **{key: row[key] for key in _RUNBOOK_FIELDS},
                 "device_types": json.loads(row["device_types_json"]),
                 "findings": json.loads(row["findings_json"]),
+                "on_alerts": json.loads(row["on_alerts_json"]),
                 "built_in": bool(row["built_in"]),
                 "steps": [],
             }
@@ -98,6 +99,7 @@ def _values(runbook: dict) -> tuple:
         json.dumps(runbook["device_types"]),
         json.dumps(runbook["findings"]),
         runbook["default_finding"],
+        json.dumps(runbook.get("on_alerts") or []),
     )
 
 
@@ -126,8 +128,8 @@ async def create_diagnosis_runbook(runbook: dict, *, created_by: str, built_in: 
     try:
         cursor = await db.execute(
             "INSERT INTO diagnosis_runbooks "
-            "(name, description, device_types_json, findings_json, default_finding, built_in, created_by) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
+            "(name, description, device_types_json, findings_json, default_finding, on_alerts_json, built_in, created_by) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
             (*_values(runbook), int(built_in), created_by),
         )
         runbook_id = int((await cursor.fetchone())[0])
@@ -145,7 +147,7 @@ async def update_diagnosis_runbook(runbook_id: int, runbook: dict, *, version: i
     try:
         cursor = await db.execute(
             "UPDATE diagnosis_runbooks SET name = ?, description = ?, device_types_json = ?, findings_json = ?, "
-            "default_finding = ?, version = version + 1, updated_at = datetime('now') "
+            "default_finding = ?, on_alerts_json = ?, version = version + 1, updated_at = datetime('now') "
             "WHERE id = ? AND built_in = 0 AND version = COALESCE(CAST(? AS INTEGER), version) RETURNING id",
             (*_values(runbook), runbook_id, version),
         )
@@ -186,17 +188,26 @@ _CUT_OFF = "The run ended before this step did"
 
 
 async def create_diagnosis_run(
-    runbook: dict, host: dict, *, started_by: str, alert_id: int | None = None, path_test_id: int | None = None
+    runbook: dict,
+    host: dict,
+    *,
+    started_by: str,
+    alert_id: int | None = None,
+    path_test_id: int | None = None,
+    skip: str = "",
 ) -> int | None:
     """Store a running run of ``runbook`` (as ``get_diagnosis_runbook`` gives
     it) on ``host`` with a copy of its steps; its id, or ``None`` when that
-    runbook is already running on that device."""
+    runbook is already running on that device.
+
+    ``skip``: why it is not run; it is stored as ``skipped``, with that as its
+    finding and every step skipped."""
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(
             "INSERT INTO diagnosis_runs "
-            "(runbook_id, runbook_name, runbook_version, host_id, hostname, alert_id, path_test_id, started_by) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+            "(runbook_id, runbook_name, runbook_version, host_id, hostname, alert_id, path_test_id, started_by, status) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT (runbook_id, host_id) WHERE status = 'running' DO NOTHING RETURNING id",
             (
                 runbook["id"],
@@ -207,16 +218,24 @@ async def create_diagnosis_run(
                 alert_id,
                 path_test_id,
                 started_by,
+                "skipped" if skip else "running",
             ),
         )
         row = await cursor.fetchone()
         if row is None:
             return None
         run_id = int(row[0])
+        if skip:  # inserted and ended in one transaction: never seen running
+            await db.execute(
+                "UPDATE diagnosis_runs SET finding_code = 'skipped', finding_text = ?, "
+                "finished_at = datetime('now') WHERE id = ?",
+                (skip, run_id),
+            )
         for position, step in enumerate(runbook["steps"], start=1):
             await db.execute(
-                "INSERT INTO diagnosis_run_steps (run_id, position, kind, label, params_json) VALUES (?, ?, ?, ?, ?)",
-                (run_id, position, step["kind"], step["label"], json.dumps(step["params"])),
+                "INSERT INTO diagnosis_run_steps (run_id, position, kind, label, params_json, result) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (run_id, position, step["kind"], step["label"], json.dumps(step["params"]), "skipped" if skip else ""),
             )
         await db.commit()
         return run_id

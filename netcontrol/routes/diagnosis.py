@@ -18,6 +18,14 @@ definitions that name no device, so object scope does not apply. A run is
 about a device: it needs write access to start one there and read access to
 see it, else it is an unknown run.
 
+A runbook may name the alerts that start it (``on_alerts``: an alert's metric,
+its type or its alert rule's name, as a running check does). When
+``diagnosis_on_alert_raise`` is on (off unless an admin turns it on) a new
+alert of an inventory device starts them (``on_alert_raised``, the hook of
+every new alert), with the credential rules and limits of the alert's show
+commands (``netcontrol/routes/alert_commands.py``). A run that is not made is
+stored as ``skipped`` and says why. A repeat of an open alert is not a new one.
+
 A run (``netcontrol/diagnosis_runner.py``) goes on after the answer. It holds
 no device output: a step names the command run that does (``GET
 /api/command-runs/{command_run_id}/hosts/{command_run_host_id}``, masked for
@@ -30,16 +38,19 @@ that is not read-only or not on an allow list is refused with the reason.
 
 from __future__ import annotations
 
+import asyncio
+import time
+from collections import deque
 from typing import Any
 
 import routes.database as db
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from netcontrol import diagnosis_runner
+from netcontrol import diagnosis_runner, running_checks as rc
 from netcontrol.diagnosis_runbooks import RunbookError, clean_runbook
 from netcontrol.object_scope import group_filter, require_host, require_row, scope_exempt, scoped
-from netcontrol.routes import command_runs, path_tests
+from netcontrol.routes import alert_commands, command_runs, path_tests, running_checks, state
 from netcontrol.routes.monitoring import _ALERT_NOT_FOUND, _require_alert_row
 from netcontrol.routes.shared import (
     _audit,
@@ -48,6 +59,10 @@ from netcontrol.routes.shared import (
     require_any_feature,
     require_owner_or_admin,
 )
+from netcontrol.task_supervision import supervise_task
+from netcontrol.telemetry import configure_logging, increment_metric
+
+LOGGER = configure_logging("plexus.diagnosis")
 
 router = APIRouter(prefix="/api/diagnosis")
 
@@ -65,6 +80,15 @@ CANCELLED = "The run was cancelled before it finished."
 _MAX_ID, _MAX_BIG_ID = 2**31 - 1, 2**63 - 1
 _SHARED = "runbooks are shared definitions that name no device"
 
+SUPPRESSED = "Not run: alerts of this device are suppressed."
+OVER_LIMIT = "Not run: too many alerts at once. Run it from here if the problem is still there."
+ALREADY_RUNNING = "Not run: this runbook was already running on this device."
+NO_ALERT_PATH_TEST = "Not run: this runbook checks a path test, and this alert is not about one."
+
+_raised_gate = asyncio.Semaphore(alert_commands.RAISED_AT_ONCE)
+_raised_tasks: set[asyncio.Future[Any]] = set()
+_raised_starts: dict[int, deque[float]] = {}
+
 
 class RunbookBody(BaseModel):
     """A runbook as sent; ``clean_runbook`` checks what is in it."""
@@ -74,6 +98,8 @@ class RunbookBody(BaseModel):
     device_types: list[str] = Field(max_length=100)
     findings: dict[str, str] = Field(default_factory=dict, max_length=100)
     default_finding: str = Field(default="", max_length=100)
+    # None on a save: those stored stay.
+    on_alerts: list[str] | None = Field(default=None, max_length=100)
     steps: list[dict[str, Any]] = Field(max_length=100)
 
 
@@ -143,7 +169,9 @@ async def create_runbook(body: RunbookBody, request: Request) -> dict:
 @router.put("/runbooks/{runbook_id}")
 @scope_exempt(_SHARED)
 async def update_runbook(runbook_id: int, body: RunbookUpdate, request: Request) -> dict:
-    await _custom_runbook(runbook_id)
+    stored = await _custom_runbook(runbook_id)
+    if body.on_alerts is None:
+        body.on_alerts = stored["on_alerts"]
     runbook = _checked(body)
     if not await db.update_diagnosis_runbook(runbook_id, runbook, version=body.version):
         await _runbook(runbook_id)  # deleted meanwhile: 404
@@ -308,3 +336,100 @@ async def cancel_run(run_id: int, request: Request) -> dict:
         correlation_id=_corr_id(request),
     )
     return await _run(request, run_id)
+
+
+# ── When an alert is raised ──────────────────────────────────────────────────
+
+
+async def _skip(runbook: dict, host: dict, alert: dict, reason: str) -> int | None:
+    """Keep a run that was not made, with why, on the alert."""
+    return await db.create_diagnosis_run(runbook, host, started_by="", alert_id=int(alert["alert_id"]), skip=reason)
+
+
+async def on_alert_raised(alert: dict) -> None:
+    """The hook of every new alert (``db.set_alert_raised_hook``): start the
+    runbooks that name it, on its device. Returns without waiting for them."""
+    if not state.MONITORING_CONFIG.get("diagnosis_on_alert_raise") or alert.get("host_id") is None:
+        return
+    runbooks = [r for r in await db.list_diagnosis_runbooks() if r["on_alerts"]]
+    if not runbooks:
+        return
+    names = await running_checks.alert_names(alert)
+    host = await db.get_host(int(alert["host_id"]))
+    if host is None:
+        return
+    host_id = int(host["id"])
+    wanted = [r for r in runbooks if host.get("device_type") in r["device_types"] and rc.runs_on(r, names)]
+    if not wanted:
+        return
+    suppressed = await db.is_alert_suppressed(host_id, str(alert.get("metric") or ""), host.get("group_id"))
+    for runbook in wanted:
+        path_test_id = None
+        if diagnosis_runner.reads_path(runbook) and alert.get("subject_kind") == "path_test":
+            ref = str(alert.get("subject_ref") or "")
+            path_test_id = int(ref) if ref.isdecimal() else None
+        if suppressed:
+            await _skip(runbook, host, alert, SUPPRESSED)
+        elif diagnosis_runner.reads_path(runbook) and path_test_id is None:
+            await _skip(runbook, host, alert, NO_ALERT_PATH_TEST)
+        elif not alert_commands.within_limits(host_id, time.monotonic(), _raised_tasks, _raised_starts):
+            LOGGER.warning("alert %s: diagnosis not run, too many alerts at once", alert["alert_id"])
+            increment_metric("diagnosis.over_limit")
+            await _skip(runbook, host, alert, OVER_LIMIT)
+        else:
+            supervise_task(
+                asyncio.ensure_future(run_for_alert(alert, int(runbook["id"]), path_test_id)),
+                f"alert {alert['alert_id']} diagnosis {runbook['id']}",
+                group=_raised_tasks,
+            )
+
+
+async def run_for_alert(alert: dict, runbook_id: int, path_test_id: int | None = None) -> int | None:
+    """Run one runbook for a new alert, when its turn comes. Returns the run's
+    id, None when the runbook or the device is gone by then."""
+    async with _raised_gate:
+        runbook = await db.get_diagnosis_runbook(runbook_id)
+        host = await db.get_host(int(alert["host_id"]))
+        if runbook is None or host is None or host.get("device_type") not in runbook["device_types"]:
+            return None
+        credential = None
+        if diagnosis_runner.signs_in(runbook):
+            credential, refusal = await alert_commands.raised_sign_in(host, ["-"])
+            if refusal:
+                return await _skip(runbook, host, alert, f"Not run: {refusal}")
+        alert_id = int(alert["alert_id"])
+        run_id = await db.create_diagnosis_run(
+            runbook, host, started_by="", alert_id=alert_id, path_test_id=path_test_id
+        )
+        if run_id is None:
+            return await _skip(runbook, host, alert, ALREADY_RUNNING)
+        await _audit(
+            "jobs",
+            "diagnosis_run.start",
+            user="",
+            detail=f"id={run_id} runbook_id={runbook_id} version={runbook['version']} "
+            f"host_id={host['id']} alert_id={alert_id} raised=1",
+        )
+        await diagnosis_runner.launch(
+            diagnosis_runner.DiagnosisRun(
+                id=run_id,
+                runbook=runbook,
+                host=host,
+                user="",
+                credential=credential,
+                deferred=True,
+                alert_id=alert_id,
+                path_test_id=path_test_id,
+            )
+        )
+        return run_id
+
+
+async def stop() -> None:
+    """At shutdown: drop the runs waiting for their turn, so none starts now,
+    and end those going on as interrupted."""
+    tasks = list(_raised_tasks)
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+    await diagnosis_runner.stop()

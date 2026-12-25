@@ -6,7 +6,8 @@
 // acknowledge for a while or until resolved, resolve, notes), its host (inventory record, monitoring
 // mode, the topology source device it is linked to), what to check next
 // (the server's catalog, `WhatToCheck`), its show commands and their kept
-// output (`AlertCommands`, with the jobs feature) and the related
+// output (`AlertCommands`, with the jobs feature), diagnosis
+// runbook runs on its device (`DeviceDiagnosis`, jobs too) and the related
 // deployments, drift and alerts; Suppress, Open device and, for route churn,
 // Route history act on it. An id that is not a number, unknown or out of the caller's scope
 // shows a not-found state.
@@ -40,6 +41,7 @@ import { useBaselineBand } from '@/lib/useBaselineBand';
 import { alertSubjectName } from '@/lib/healthReason';
 import { MONITORING_MODE_LABELS, monitoredByLabel, providerLabel, sourceDeviceBadge } from '@/lib/monitoringMode';
 import { canUseFeature, canWriteFeature } from '@/lib/tabGating';
+import { DeviceDiagnosis } from '@/pages/Jobs/DeviceDiagnosis';
 import { DeploymentCorrelationModal } from '@/pages/Deployments/DeploymentCorrelationModal';
 
 import { AlertCommands } from './AlertCommands';
@@ -268,6 +270,10 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
 
       {host && alert.host_id != null && canUseFeature('jobs', authStatus) && (
         <AlertCommands alertId={alert.id} deviceName={hostName} canRun={canWriteFeature('jobs', authStatus)} />
+      )}
+
+      {host && alert.host_id != null && (
+        <DeviceDiagnosis key={alert.id} hostId={alert.host_id} deviceType={host.device_type} alertId={alert.id} />
       )}
 
       <AlertValueSection alert={alert} />

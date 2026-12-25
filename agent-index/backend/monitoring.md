@@ -75,7 +75,7 @@ _monitoring_poll_loop (app.py; sleep _poll_sleep_seconds(elapsed), from the last
 status_poll.run_pass: ping + ifOperStatus; a change -> schedule_repoll
 create_monitoring_alert NEW row only -> _alert_created_hook = notification_channels.on_alert_created  NOTIFY
     -> notification_outbox row per channel -> _channel_loop (severity first, `concurrency` at once)
-    -> _alert_raised_hook (app._on_alert_raised): alert_commands, running_checks
+    -> _alert_raised_hook: alert_commands, running_checks, diagnosis
 _alert_escalation_loop -> _run_alert_escalation (severity bump after escalation_after_minutes)
     -> db.escalate_alert -> same hook, event "escalated" (also SLA warn->breach, IPAM fill)
     + escalation_policies.run_policy_pass

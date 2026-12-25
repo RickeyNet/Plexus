@@ -3817,6 +3817,10 @@ A link to a tab of the older page (`/devices/<id>/alerts`, `syslog`,
   while the setting is on: assign it an SNMP profile, add a suppression for
   `host_down` on it, or switch the setting off. Off: only a failed SSH
   session, or an ICMP-only host that does not answer, marks a host down.
+- **Run diagnosis runbooks when an alert is raised**
+  (`diagnosis_on_alert_raise`, off by default): a new alert starts the runbooks
+  that name it. See
+  [Diagnosis runbooks](diagnosis-runbooks.md#starting-a-runbook-when-an-alert-is-raised).
 - **Run show commands when an alert is raised** (`alert_commands_on_raise`,
   default off) and **Run them for** (`alert_commands_min_severity`, default
   `critical`; an unknown value is ignored): see
