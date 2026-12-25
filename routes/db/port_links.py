@@ -51,7 +51,7 @@ async def _save(column: str, rows: Iterable[Mapping[str, Any]]) -> None:
         await db.executemany(
             f"""INSERT INTO port_last_links
                     (owner, host_id, org_ref, device_id, port_key, {column}, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+                VALUES (?, ?, ?, ?, ?, ?, NOW())
                 ON CONFLICT (owner, port_key) DO UPDATE SET
                     {column} = excluded.{column}, updated_at = excluded.updated_at""",  # nosec B608 - fixed column names
             values,
