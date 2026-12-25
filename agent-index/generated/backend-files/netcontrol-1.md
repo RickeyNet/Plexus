@@ -56,6 +56,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2)
 - `event_alerts.py`: The alert a stored syslog message or SNMP trap raised, and its decoded form.
 - `executors.py`: Dedicated thread pools for long blocking work, and process pools for CPU-bound work.
 - `export_templates.py`: Export templates: the object types, the validators and rendering, with no I/O.
+- `flapping.py`: Flapping: an item that goes down and up again and again.
 - `floor_geometry.py`: Floor plan geometry: where a GPS position lies on a floor plan image.
 - `floor_images.py`: Floor plan image storage, shared by the plan and image upload routes (``netcontrol/routes/geolocation.py``) and the Meraki floor plan impor…
 - `flow_asn.py`: Optional offline GeoLite2 ASN enrichment for ranked flow addresses.
@@ -142,4 +143,3 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2)
 - `sso.py`: Single sign-on: the parts every protocol shares, with no FastAPI in it.
 - `status_poll.py`: The status poll: a short read of every host between its full polls.
 - `synthetic_probes.py`: Synthetic probes: scheduled HTTP, TCP, DNS and ICMP checks from the Plexus server (docs/service-monitoring.md).
-- `syslog_activity.py`: Syslog rule activity: what the rules matched in the received traffic and what they missed.

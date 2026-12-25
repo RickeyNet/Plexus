@@ -38,12 +38,14 @@ Tables from s to z (part 5 of 8). Per table, what a change to it moves, first or
 ## `topology_availability_transitions`
 
 - Created in: 0075_add_topology_availability_tables
-- Queries (4):
+- Queries (5):
+  - `routes/db/monitoring.py`: `get_entity_state_changes`
   - `routes/db/topology_availability.py`: `_window_history`, `apply_topology_entity_states`, `get_topology_transitions`, `purge_topology_availability`
-- Callers (4):
+- Callers (5):
   - `netcontrol/mcp/tools/monitoring.py:list_outages` uses `get_topology_transitions`
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_topology_availability`
   - `netcontrol/routes/monitoring.py:topology_availability_transitions_api` uses `get_topology_transitions` · `GET /api/availability/topology/transitions` ← `api/monitoring.ts:useTopologyAvailabilityTransitions` (used by `pages/Monitoring/TopologyEntityDetail.tsx`)
+  - `netcontrol/routes/topology_availability.py:evaluate_flapping` uses `get_entity_state_changes`
   - `netcontrol/routes/topology_availability.py:record_snapshot_states` uses `apply_topology_entity_states`
 - Candidate tests: `tests/test_topology_availability.py`, `tests/test_retention_latest_rows.py`, `tests/test_dashboard_topology.py`, `tests/test_down_root_cause.py`, `tests/test_meraki_alerts.py`, `tests/test_monitoring_api.py` (+6)
 
@@ -99,9 +101,9 @@ Tables from s to z (part 5 of 8). Per table, what a change to it moves, first or
 - Queries (13):
   - `routes/db/topology_availability.py` (10): `_delete_state_rows`, `_muting_device_names`, `apply_topology_entity_states` (+7)
   - `routes/db/host_dependencies.py`: `count_topology_entities_behind_hosts`, `list_topology_entity_behind`, `set_topology_entities_behind`
-- Callers (38 in 15 files):
+- Callers (39 in 15 files):
   - `netcontrol/routes/monitoring.py` (11): `_evaluate_host_reachability`, `_require_tracked`, `_retention_steps` (+8)
-  - `netcontrol/routes/topology_availability.py` (5): `_stored_roles`, `_tracked_entities`, `dashboard_topology_summary` (+2)
+  - `netcontrol/routes/topology_availability.py` (6): `_stored_roles`, `_tracked_entities`, `dashboard_topology_summary` (+3)
   - `netcontrol/routes/vendor_alerts.py`: `_tracked`, `record_security`, `resolve_cleared`
   - `netcontrol/monitored_hosts.py`: `backfill_source_links`, `entity_states`
   - `netcontrol/routes/entity_root_cause.py`: `evaluate`, `scope_behind`

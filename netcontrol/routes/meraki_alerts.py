@@ -81,6 +81,7 @@ from netcontrol.routes.topology_availability import (
     deliver_alert,
     entity_subject_ref,
     finish_removal,
+    flapping_entities,
 )
 from netcontrol.routes.vendor_alerts import SEVERITY_FILTER_RE, backoff_delay, clear_monitoring_alerts
 from netcontrol.telemetry import configure_logging
@@ -346,6 +347,11 @@ async def _raise_alert(row: dict, index: InventoryIndex) -> tuple[str, int | Non
     ):
         # The hourly topology availability tracker already notified it.
         return "topology", None
+    if row.get("condition") == meraki_alerts.DEVICE_DOWN and tracked:
+        if ("device", str(tracked.get("entity_id"))) in await flapping_entities(
+            PROVIDER_MERAKI, int(row.get("org_ref") or 0), [tracked]
+        ):
+            return "topology", None  # its flapping alert stands for it
     host = await _host_for(row, index, tracked)
     name = str(row.get("device_name") or serial or row.get("network_name") or row.get("org_name") or "")
     # The shared delivery: a monitoring alert, on the host when there is one.

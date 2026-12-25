@@ -304,7 +304,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `tls_certificate_changes`: created in base schema, 0164_tls_certificates; used by db/tls_certificates
 - `tls_certificates`: created in base schema, 0164_tls_certificates; used by db/host_health, db/tls_certificates
 - `tool_history`: created in 0107_add_tool_history; used by db/tool_history
-- `topology_availability_transitions`: created in 0075_add_topology_availability_tables; used by db/topology_availability
+- `topology_availability_transitions`: created in 0075_add_topology_availability_tables; used by db/monitoring, db/topology_availability
 - `topology_changes`: created in base schema; used by db/metrics, db/topology
 - `topology_entity_metric_daily`: created in 0091_add_topology_entity_metrics_and_sla; used by db/topology_availability
 - `topology_entity_metrics`: created in 0091_add_topology_entity_metrics_and_sla; used by db/topology_availability

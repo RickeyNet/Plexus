@@ -1786,6 +1786,38 @@ A restart may also raise the trap rule `trap_device_restart` (coldStart,
 warmStart) and the syslog reload rules: those are separate alert families
 and stay independent, so one reboot can show as one alert in each.
 
+### Flapping
+
+A device that goes down and up again and again raises one **flapping**
+alert instead of a new down alert and notice each time. It covers inventory
+hosts (polled) and the devices, links (uplinks, circuits, peerings) and
+tunnels (VPN connections) that integrations collect; not sites, services or
+certificates.
+
+- **Start:** **Flapping after (changes)** changes between up and down
+  (`flap_change_count`, default 4, 2 to 100, 0 turns it off) within
+  **Flapping window (minutes)** (`flap_window_minutes`, default 30, 5 to
+  1440), both in **Settings > Monitoring**. Going down is one change and
+  coming back another. The down alerts before that are raised as usual.
+- **While flapping:** the alert (critical; `host_flapping` or `topology
+  flapping`) gives the number of changes. The open down alert is closed
+  without a notice, and no down or recovery notice is sent for the item,
+  also not by the Meraki or vendor alert feeds that report it down.
+- **End:** once the item has not changed for the same number of minutes. If
+  it is up, the flapping alert resolves and sends its recovery notice. If it
+  is down, the flapping alert closes without one and the normal down alert
+  is raised with its notice.
+- **Suppressed, muted or behind another:** a suppression of `host_down` or
+  `host_flapping` on a host, or a mute of a collected entity (or a rule that
+  leaves it unmonitored), raises no flapping alert; neither does an item
+  that is down behind another that is down.
+- **Acknowledge** keeps the alert and the hold. **Resolve** ends it: it
+  takes the same number of new changes to start again.
+
+The changes are counted from the stored state history, so a restart of
+Plexus changes nothing. A change between two polls or collections is not
+seen: with polls 5 minutes apart, 4 changes need at least 15 minutes.
+
 ### Host down and unreachable hosts
 
 A host whose poll fails (no SNMP, SSH or ping answer) is recorded as down
@@ -3789,6 +3821,9 @@ A link to a tab of the older page (`/devices/<id>/alerts`, `syslog`,
   confirmed. The legacy default credential is used for the SSH part only
   when it is itself a service credential.
 - **Poll Now** runs even when polling is not enabled.
+- **Flapping after (changes)** and **Flapping window (minutes)**
+  (`flap_change_count`, default 4; `flap_window_minutes`, default 30): see
+  [Flapping](#flapping).
 - **Host down after (polls)** (`host_down_after_polls`, default 2, 1 to
   10): how many failed polls in a row report a host down and raise its
   `host_down` or `host_unreachable` alert (see

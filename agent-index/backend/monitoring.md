@@ -68,7 +68,9 @@ _monitoring_poll_loop (app.py; sleep _poll_sleep_seconds(elapsed), from the last
             -> db.create_monitoring_alert(dedup_key, cooldown, hold_acknowledged)   ALERT
         emit_metric_samples_from_poll -> metric_samples; interface_ts
         baseline_alerting.evaluate_baseline_alerts_for_poll; route_monitor.process_capture
-    _evaluate_host_reachability (host_down / host_unreachable root cause)
+    _evaluate_host_reachability (host_down / host_unreachable root cause;
+        first _evaluate_host_flapping: netcontrol/flapping.py, also
+        topology_availability.evaluate_flapping, tests/test_flapping.py)
     _evaluate_not_polled -> poll_staleness.evaluate (not_polled; full sweeps only)
     remote_pollers.evaluate_offline; _resolve_expired_poll_events
     health_history.record -> host_health_transitions

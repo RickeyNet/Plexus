@@ -225,6 +225,18 @@ export function MonitoringTab() {
               'Failed polls in a row before a host is reported down (1 to 10).',
             )}
             {num(
+              'Flapping after (changes)',
+              'flap_change_count',
+              0,
+              'Changes between up and down that make a device, link or tunnel flapping: one alert holds back its down and recovery notices (2 to 100; 0 turns it off).',
+            )}
+            {num(
+              'Flapping window (minutes)',
+              'flap_window_minutes',
+              5,
+              'The time those changes happen in, and how long without a change ends the flapping alert (5 to 1440).',
+            )}
+            {num(
               'Not polled after (intervals)',
               'not_polled_after_intervals',
               2,
