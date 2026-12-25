@@ -29,6 +29,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2)
 - `compliance_guidance.py`: compliance_guidance.py -- what a compliance rule's fix does and how risky it is.
 - `compliance_report.py`: The compliance exports: what a set of scanned devices needs changed to pass their profiles, as a workbook or a CSV.
 - `component_templates.py`: Device type component templates: the limits and rules, with no I/O.
+- `correlation_rules.py`: Correlation rules: alert A and alert B, raised within N minutes of each other on the same device, on linked devices or at the same site, be…
 - `cpu_memory.py`: CPU and memory from the poll's SNMP walks (``_poll_host_monitoring``).
 - `csp.py`: Content-Security-Policy helpers shared by the pages that set their own CSP.
 - `csv_cells.py`: CSV cells that are safe to open in a spreadsheet.
@@ -142,4 +143,3 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2)
 - `source_recollect.py`: Immediate re-collection of an OPNsense topology source, asked for by syslog.
 - `sso.py`: Single sign-on: the parts every protocol shares, with no FastAPI in it.
 - `status_poll.py`: The status poll: a short read of every host between its full polls.
-- `synthetic_probes.py`: Synthetic probes: scheduled HTTP, TCP, DNS and ICMP checks from the Plexus server (docs/service-monitoring.md).

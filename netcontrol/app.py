@@ -189,6 +189,7 @@ from netcontrol.routes.config_drift import (
     router as config_drift_router,
     ws_router as config_drift_ws_router,
 )
+from netcontrol.routes.correlation_rules import router as correlation_rules_router
 from netcontrol.routes.credentials import CredentialCreate, CredentialUpdate, router as credentials_router
 from netcontrol.routes.custom_fields import (
     admin_router as custom_fields_admin_router,
@@ -3379,6 +3380,11 @@ app.include_router(
     dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
 )
 app.include_router(escalation_policies_admin_router, dependencies=[Depends(require_admin)])
+# Alert correlation rules (docs/monitoring.md, "Correlation rules").
+app.include_router(
+    correlation_rules_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
+)
 # QoS class statistics (docs/monitoring.md#qos-policy-monitoring): reads only,
 # following monitoring access and the host's object scope.
 app.include_router(

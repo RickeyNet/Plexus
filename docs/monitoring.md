@@ -2826,6 +2826,9 @@ groups on its own. An alert of a device with no site and no down root cause,
 and an alert with no device (a probe, path test or vendor feed entry with no
 inventory device), is in no incident.
 
+**By your own rules.** A [correlation rule](#correlation-rules) goes before
+both: the two alerts it names share one incident under the title you chose.
+
 **When one opens.** An incident opens with the second alert of a site within
 the window, taking in the open alerts of the site raised in the window, or
 with the first alert behind a down device. A lone alert stays a lone alert.
@@ -2860,6 +2863,47 @@ alerts is on a device they may read, and only those alerts and their counts.
 **Settings.** **Settings > Monitoring > Alerting and escalation**: **Group
 alerts into incidents** (on by default; off: every alert stands alone and is
 notified) and **Incident window (min)** (1 to 240).
+
+#### Correlation rules
+
+A correlation rule says that two alerts belong together: when alert A and
+alert B are raised within so many minutes of each other, in either order,
+they share one incident with the title you choose. Example: `interface_down`
+and `bgp_down` on the same device within 5 minutes are "Uplink lost". Rules
+are kept through the API; there is no page for them yet. Without rules,
+alerts are grouped as described above.
+
+A rule is:
+
+- `title`: what the incident is called (up to 200 characters);
+- `alert_a` and `alert_b`: each an alert's metric (`host_down`), its type
+  (`threshold`) or the name of its alert rule, any case. Both may be the same;
+- `relation`: `same_device`; `linked_devices` (two devices joined by a CDP,
+  LLDP or MAC-table neighbor link); or `same_site` (the devices' **Site** in
+  the inventory, the same device included);
+- `window_minutes`: how far apart the two may be raised (1 to 1440, default 5).
+  An alert that was resolved in the meantime still counts.
+
+Rules are tried oldest first, and the first that finds the other alert
+decides. The new alert joins the other one's open incident, whichever way that
+was made; else the incident of its down root cause; else a new incident opens
+with the two. The incident takes the rule's title unless an earlier rule gave
+it one. An incident a rule opened takes in only what a rule or its root cause
+brings: other alerts of the site are grouped by site as before. An incident
+whose alerts are all resolved is over and is not joined.
+
+A rule applies to alerts raised after it was made or changed. Changing it,
+turning it off or deleting it leaves the incidents it made, and their titles,
+as they are. Rules do nothing while **Group alerts into incidents** is off.
+An alert with no inventory device is never matched.
+
+**Test a rule** (`POST /api/monitoring/correlation-rules/test`) before you
+save it: it plays the rule over the alerts of the last 7 days and lists the
+incidents it would have made with their alerts, and how many alerts go by each
+name (0 for a misspelt one). It saves nothing. It plays that rule on its own,
+with today's sites and links, so alerts the built-in grouping would have added
+are not in it, and reads at most the newest 5000 alerts with those names
+(`truncated` when there were more).
 
 ### Alert rules (Configure > Rules, Kind Metric rules)
 

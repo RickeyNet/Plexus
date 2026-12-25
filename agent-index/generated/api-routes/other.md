@@ -25,6 +25,15 @@ Not in any named area. Built-in FastAPI routes: method, full path, handler (rout
 - `GET /api/command-runs` → `list_runs` · deps: `require_auth`, `require_feature_method('jobs')`
 - `POST /api/command-runs` → `start_run` · deps: `require_auth`, `require_feature_method('jobs')`
 
+## netcontrol/routes/correlation_rules.py
+
+- `DELETE /api/monitoring/correlation-rules/{rule_id}` → `delete_correlation_rule_api` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/monitoring/correlation-rules` → `list_correlation_rules_api` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `POST /api/monitoring/correlation-rules/test` → `test_correlation_rule_api` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `POST /api/monitoring/correlation-rules/{rule_id}/enabled` → `enable_correlation_rule_api` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `POST /api/monitoring/correlation-rules` → `create_correlation_rule_api` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `PUT /api/monitoring/correlation-rules/{rule_id}` → `update_correlation_rule_api` · deps: `require_auth`, `require_feature_method('monitoring')`
+
 ## netcontrol/routes/diagnosis.py
 
 - `DELETE /api/diagnosis/runbooks/{runbook_id}` → `delete_runbook` · deps: `require_auth`, `require_feature_method('jobs')`

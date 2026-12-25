@@ -39,6 +39,7 @@
 - `config_backups.py`: config_backups.py -- Config backup routes: policies, backup records, restore, admin schedule.
 - `config_drift.py` **[large: ~1k lines]**: config_drift.py -- Config drift detection routes: baselines, snapshots, drift events, revert, analysis.
 - `config_visibility.py`: config_visibility.py -- who may read device configuration as captured.
+- `correlation_rules.py`: correlation_rules.py -- The API of the user's alert correlation rules (``netcontrol.correlation_rules``; docs/monitoring.md, "Correlation r…
 - `credentials.py`: credentials.py -- Credential CRUD routes.
 - `custom_fields.py`: Custom fields, tags, computed fields and relationships: definitions, per-object data, and the helpers the list and detail endpoints of ever…
 - `dashboards.py`: dashboards.py -- User-defined dashboards with configurable panels
@@ -138,5 +139,3 @@
 - `secret_variables.py`: secret_variables.py - CRUD routes for encrypted secret variables.
 - `secrets_providers.py`: External secrets providers API: HashiCorp Vault, AWS Secrets Manager and Azure Key Vault (docs/secrets-providers.md).
 - `security_events.py`: security_events.py -- Security events: storage, alerting and the event list.
-- `server_agents.py`: Enroll Linux agents and receive one-way, host-scoped reports over HTTPS.
-- `services.py`: Services: the API, the evaluation loop, the status alerts and the SLA (docs/service-monitoring.md).

@@ -6,7 +6,7 @@ Per table, what a change to it moves, first order: where it is created (`base sc
 
 | File | Area | KB |
 |------|------|----|
-| [a-c-1.md](a-c-1.md) | Tables from a to c (part 1 of 6) | 15.2 |
+| [a-c-1.md](a-c-1.md) | Tables from a to c (part 1 of 6) | 15.0 |
 | [a-c-2.md](a-c-2.md) | Tables from a to c (part 2 of 6) | 15.8 |
 | [a-c-3.md](a-c-3.md) | Tables from a to c (part 3 of 6) | 15.3 |
 | [a-c-4.md](a-c-4.md) | Tables from a to c (part 4 of 6) | 13.9 |
@@ -18,10 +18,10 @@ Per table, what a change to it moves, first order: where it is created (`base sc
 | [d-h-4.md](d-h-4.md) | Tables from d to h (part 4 of 6) | 15.5 |
 | [d-h-5.md](d-h-5.md) | Tables from d to h (part 5 of 6) | 15.5 |
 | [d-h-6.md](d-h-6.md) | Tables from d to h (part 6 of 6) | 11.5 |
-| [i-l-1.md](i-l-1.md) | Tables from i to l (part 1 of 4) | 15.5 |
-| [i-l-2.md](i-l-2.md) | Tables from i to l (part 2 of 4) | 15.2 |
-| [i-l-3.md](i-l-3.md) | Tables from i to l (part 3 of 4) | 14.0 |
-| [i-l-4.md](i-l-4.md) | Tables from i to l (part 4 of 4) | 7.3 |
+| [i-l-1.md](i-l-1.md) | Tables from i to l (part 1 of 4) | 13.9 |
+| [i-l-2.md](i-l-2.md) | Tables from i to l (part 2 of 4) | 15.0 |
+| [i-l-3.md](i-l-3.md) | Tables from i to l (part 3 of 4) | 15.7 |
+| [i-l-4.md](i-l-4.md) | Tables from i to l (part 4 of 4) | 8.5 |
 | [m-o-1.md](m-o-1.md) | Tables from m to o (part 1 of 4) | 14.8 |
 | [m-o-2.md](m-o-2.md) | Tables from m to o (part 2 of 4) | 15.3 |
 | [m-o-3.md](m-o-3.md) | Tables from m to o (part 3 of 4) | 14.5 |

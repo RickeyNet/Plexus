@@ -260,20 +260,23 @@ async def get_topology_links(group_id: int | None = None) -> list[dict]:
         await db.close()
 
 
-async def get_topology_host_pairs(protocols: Iterable[str]) -> list[tuple[int, int]]:
+async def get_topology_host_pairs(protocols: Iterable[str], host_id: int | None = None) -> list[tuple[int, int]]:
     """The distinct ``(source_host_id, target_host_id)`` pairs of the links
     of these protocols whose neighbor resolved to an inventory host: the
-    host graph without the link details."""
+    host graph without the link details. ``host_id``: only the pairs that
+    host is in, on either side."""
     wanted = sorted({str(p) for p in protocols})
     if not wanted:
         return []
     marks = ", ".join("?" for _ in wanted)
+    of_host = "" if host_id is None else " AND (source_host_id = ? OR target_host_id = ?)"
+    host_params = () if host_id is None else (int(host_id), int(host_id))
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
             f"""SELECT DISTINCT source_host_id, target_host_id FROM topology_links
-                WHERE target_host_id IS NOT NULL AND LOWER(protocol) IN ({marks})""",  # nosec B608 - placeholders only
-            tuple(wanted),
+                WHERE target_host_id IS NOT NULL AND LOWER(protocol) IN ({marks}){of_host}""",  # nosec B608 - placeholders only
+            (*wanted, *host_params),
         )
         return [(int(r["source_host_id"]), int(r["target_host_id"])) for r in rows_to_list(await cursor.fetchall())]
     finally:

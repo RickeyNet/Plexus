@@ -91,36 +91,36 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
 ## `monitoring_alerts`
 
 - Created in: base schema
-- Queries (51):
+- Queries (54):
   - `routes/db/monitoring.py` (35): `_bump_or_continue_alert`, `_continue_closed_alert`, `_notice_from_row` (+32)
-  - `routes/db/incidents.py` (4): `_group_locked`, `_scope`, `_select` (+1)
+  - `routes/db/incidents.py` (6): `_group_locked`, `_put_in`, `_rule_partners` (+3)
   - `routes/db/escalation_policies.py`: `list_last_escalation_steps`, `list_open_alerts_for_policies`, `record_escalation_step`
   - `routes/db/topology_overlay.py`: `count_open_alerts_by_host`, `list_open_interface_alerts`
   - `routes/db/alert_tickets.py`: `get_unresolved_alert_by_dedup_key`
-  - `routes/db/host_dependencies.py`: `list_open_monitoring_alert_metrics`
-  - (+5 files)
-- Callers (93 in 42 files):
+  - `routes/db/correlation_rules.py`: `list_correlation_rule_alerts`
+  - (+6 files)
+- Callers (94 in 43 files):
   - `netcontrol/routes/monitoring.py` (35): `_claimed_escalation_pass`, `_evaluate_alerts_for_poll`, `_evaluate_host_flapping` (+32)
   - `netcontrol/routes/topology_availability.py` (4): `close_not_monitored`, `deliver_alert`, `evaluate_flapping` (+1)
   - `netcontrol/routes/host_monitor.py`: `apply_conditions`, `evaluate_host_monitor`, `update_host_monitor_settings`
   - `netcontrol/routes/inventory.py`: `_insert_host`, `set_hosts_monitoring_mode`, `update_host`
   - `netcontrol/escalation_policies.py`: `_send_step`, `run_policy_pass`
   - `netcontrol/event_alerts.py`: `attach_alerts`, `attach_security_alerts`
-  - (+36 files)
-- Routes (30): `PUT /api/admin/host-monitor/settings`, `GET /api/availability/topology/entity`, `GET /api/dashboard/top-device-alerts`, `GET /api/deployments/{deployment_id}/correlation`, `POST /api/hosts/monitoring-mode`, `PUT /api/hosts/{host_id}` (+24)
+  - (+37 files)
+- Routes (31): `PUT /api/admin/host-monitor/settings`, `GET /api/availability/topology/entity`, `GET /api/dashboard/top-device-alerts`, `GET /api/deployments/{deployment_id}/correlation`, `POST /api/hosts/monitoring-mode`, `PUT /api/hosts/{host_id}` (+25)
 - Requested by (34): `api/dashboard.ts:hostAlertMarksQuery`, `api/dashboard.ts:useHostAlertMarks`, `api/dashboard.ts:useTopDeviceAlerts`, `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useDeploymentCorrelation`, `api/deviceDetail.ts:useMonitoringAlerts` (+28)
-- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_hostless_alerts.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_groups.py`, `tests/test_alert_one_list.py`, `tests/test_monitoring_list_paging.py` (+109)
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_hostless_alerts.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_groups.py`, `tests/test_alert_one_list.py`, `tests/test_monitoring_list_paging.py` (+110)
 
 ## `monitoring_incidents`
 
 - Created in: base schema, 0206_monitoring_incidents
-- Queries (5):
-  - `routes/db/incidents.py`: `_group_locked`, `_select`, `close_finished_incidents`, `count_incidents`, `delete_old_incidents`
+- Queries (6):
+  - `routes/db/incidents.py`: `_group_locked`, `_rule_partners`, `_select`, `close_finished_incidents`, `count_incidents`, `delete_old_incidents`
 - Callers (3):
   - `netcontrol/incidents.py:close_finished` uses `close_finished_incidents`
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `delete_old_incidents`
   - `netcontrol/routes/monitoring.py:monitoring_incidents` uses `count_incidents` · `GET /api/monitoring/incidents` ← `api/monitoring.ts:useMonitoringIncidents` (used by `pages/Monitoring/IncidentsPanel.tsx`)
-- Candidate tests: `tests/test_incidents.py`
+- Candidate tests: `tests/test_incidents.py`, `tests/test_correlation_rules.py`
 
 ## `monitoring_poll_claims`
 

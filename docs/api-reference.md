@@ -497,6 +497,18 @@ Mutes of the entities the integrations collect (Meraki, Cato, FMC, Panorama, App
 | POST   | `/api/availability/topology/mutes/bulk-delete` | `monitoring` feature, audited per mute. Unmutes several mutes at once: `ids` (1 to 500). An id that is already gone, or a mute outside the caller's object scope, is skipped. `403` when the caller may read one but not change it, and nothing is removed. Returns `ok` and `deleted` (how many were removed) |
 | GET    | `/api/availability/topology/outages` | Each outage also carries `muted` (a mute covers its entity now). `include_muted=false` leaves those outages out before `limit` is applied; the default `true` keeps them. `not_monitored`: a not monitored rule matches its entity now; `include_muted=false` leaves those out too |
 
+### Alert correlation rules
+Which two alerts share one incident under a title you choose ([monitoring.md](monitoring.md#correlation-rules)). A rule is `title`, `alert_a`, `alert_b`, `relation` (`same_device`, `linked_devices` or `same_site`) and `window_minutes` (1 to 1440, default 5). Reads need the `monitoring` feature, the rest `monitoring.write`; a caller limited to inventory groups may only read (`403`). Writes are audited (`correlation_rule.*`).
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET    | `/api/monitoring/correlation-rules` | `rules`, oldest first (the order they are tried in): the fields above, `id`, `enabled`, `created_by`, `created_at`, `updated_at` (UTC) |
+| POST   | `/api/monitoring/correlation-rules` | A rule. Returns `201` with `rule`, turned on; `400` past 100 rules |
+| POST   | `/api/monitoring/correlation-rules/test` | A rule. Saves nothing. What it would have grouped in the last `days` (7): `alerts_a`, `alerts_b` (alerts that go by each name), `alert_count` (alerts grouped), `group_count`, `truncated` (only the newest 5000 alerts were read) and `groups`, newest first, at most 100: `title`, `opened_at`, `severity`, `hosts`, `alert_count` and `alerts` (at most 100: `id`, `host_id`, `hostname`, `site_id`, `metric`, `alert_type`, `rule_name`, `message`, `severity`, `created_at`, `ended_at`, and `incident_id`, the incident it is in now) |
+| PUT    | `/api/monitoring/correlation-rules/{id}` | A rule: replaces every field and leaves it on or off. Returns `rule`; `404` when absent |
+| POST   | `/api/monitoring/correlation-rules/{id}/enabled` | `enabled` (boolean). Returns `rule`; `404` when absent |
+| DELETE | `/api/monitoring/correlation-rules/{id}` | Returns `ok`; `404` when absent. Its incidents keep their alerts and title |
+
 ### Integration entity metrics and SLA
 Latency, jitter and loss reported by an integration for an entity (OPNsense gateways: dpinger RTT, RTT deviation as jitter, loss), and SLA targets of integration entities. See [sla-monitoring.md](sla-monitoring.md#targets-on-integrations).
 

@@ -184,9 +184,9 @@ export interface MonitoringAlert {
  */
 export interface MonitoringIncident {
   id: number;
-  /** `site:<id>` or `root:<host id>`. */
+  /** `site:<id>`, `root:<host id>` or `rule:<correlation rule id>`. */
   group_key: string;
-  /** `site` (one site within the time window) or `root_cause` (a down host with no site). */
+  /** `site` (one site within the time window), `root_cause` (a down host with no site) or `rule` (a correlation rule). */
   cause: string;
   site_id: number | null;
   site_name: string;

@@ -21,6 +21,7 @@ Polling, SNMP, traps, syslog, flows, health, alerts, SLA, metrics, dashboards (p
 - `test_capacity_per_host.py`: Capacity planning groups the daily rollups per host, not per hostname.
 - `test_cdef_evaluate_limits.py`: POST /api/cdefs/evaluate takes a bounded request and does bounded work.
 - `test_cert_inventory.py`: Certificate inventory (netcontrol/cert_inventory.py, netcontrol/tls_pem.py, routes/db/tls_certificates.py, netcontrol/routes/tls_certificat…
+- `test_correlation_rules.py`: Correlation rules: the user says which two alerts share one incident (``netcontrol.correlation_rules``, ``routes.db.incidents``).
 - `test_correlation_windows.py`: Correlation windows match rows stored the way the store writes times.
 - `test_dashboard_checks.py`: Tests for the Dashboard checks row (``GET /api/dashboard/checks``, ``netcontrol.dashboard_checks``).
 - `test_dashboard_import_export.py`: Exporting a custom dashboard as a file and importing one: a round trip keeps the panels, an import is its caller's own and private, and a f…

@@ -54,6 +54,7 @@ Tables:
     monitoring_alert_reopens - each time an alert cleared and came back inside the cooldown (migration 0228)
     monitoring_incidents   - alerts of one event (a down root cause, one site in a time window) grouped
                              into one incident; monitoring_alerts.incident_id (migration 0206)
+    incident_correlation_rules - which two alerts a user wants in one incident (migration 0244)
     notification_outbox    - notices waiting for their notification channel, claimed by row (migration 0197)
     alert_external_tickets - the ticket or incident a ticketing channel opened for an alert (migration 0208)
     event_saved_searches   - a user's named searches of Monitoring > Events (migration 0209)
@@ -1185,7 +1186,7 @@ CREATE TABLE IF NOT EXISTS monitoring_incidents (
     id              BIGINT PRIMARY KEY AUTOINCREMENT,
     group_key       TEXT    NOT NULL,
     -- site: grouped by site and time window; root_cause: a down host and
-    -- the alerts behind it (with no site).
+    -- the alerts behind it (with no site); rule: a correlation rule.
     cause           TEXT    NOT NULL DEFAULT 'site',
     -- geo_sites(id); no foreign key: that table is made further down.
     site_id         INTEGER DEFAULT NULL,
@@ -1199,12 +1200,33 @@ CREATE TABLE IF NOT EXISTS monitoring_incidents (
     state           TEXT    NOT NULL DEFAULT 'open',
     opened_at       TEXT    NOT NULL DEFAULT (datetime('now')),
     last_alert_at   TEXT    NOT NULL DEFAULT (datetime('now')),
-    resolved_at     TEXT
+    resolved_at     TEXT,
+    -- The incident_correlation_rules row that named it (NULL: none; migration
+    -- 0244). No foreign key: the title outlives a deleted rule.
+    correlation_rule_id INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_monitoring_incidents_open_key
     ON monitoring_incidents (group_key) WHERE state = 'open';
 CREATE INDEX IF NOT EXISTS idx_monitoring_incidents_state
     ON monitoring_incidents (state, id);
+
+-- Which two alerts a user wants in one incident (migration 0244,
+-- netcontrol/correlation_rules.py).
+CREATE TABLE IF NOT EXISTS incident_correlation_rules (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    -- The title of the incident.
+    title          TEXT    NOT NULL,
+    -- An alert's metric, its type or the name of its alert rule.
+    alert_a        TEXT    NOT NULL,
+    alert_b        TEXT    NOT NULL,
+    -- same_device, linked_devices or same_site.
+    relation       TEXT    NOT NULL,
+    window_minutes INTEGER NOT NULL DEFAULT 5,
+    enabled        INTEGER NOT NULL DEFAULT 1,
+    created_by     TEXT    NOT NULL DEFAULT '',
+    created_at     TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at     TEXT    NOT NULL DEFAULT (datetime('now'))
+);
 
 CREATE TABLE IF NOT EXISTS monitoring_alerts (
     id              BIGINT PRIMARY KEY AUTOINCREMENT,
@@ -5001,6 +5023,7 @@ from routes.db.circuits import *  # noqa: E402,F403
 from routes.db.cloud import *  # noqa: E402,F403
 from routes.db.command_runs import *  # noqa: E402,F403
 from routes.db.component_templates import *  # noqa: E402,F403
+from routes.db.correlation_rules import *  # noqa: E402,F403
 from routes.db.credentials import *  # noqa: E402,F403
 from routes.db.critical_interfaces import *  # noqa: E402,F403
 from routes.db.custom_fields import *  # noqa: E402,F403
