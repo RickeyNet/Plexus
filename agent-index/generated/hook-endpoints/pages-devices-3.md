@@ -72,16 +72,16 @@ Modules imported mostly by `pages-devices` files (part 3 of 4). Each exported `s
 
 ## netcontrol/static/frontend/src/api/upgrades.ts
 
-- `useUpgradeBackups`: `GET /api/upgrades/backups` → `netcontrol/routes/upgrades.py:list_backups` or `netcontrol/routes/upgrades.py:list_backups` or `netcontrol/routes/upgrades.py:list_backups` · used by `pages/Upgrades/BackupsTab.tsx`
-- `useDeleteUpgradeBackup`: `DELETE /api/upgrades/backups/{filename}` → `netcontrol/routes/upgrades.py:delete_backup` or `netcontrol/routes/upgrades.py:delete_backup` or `netcontrol/routes/upgrades.py:delete_backup` · used by `pages/Upgrades/BackupsTab.tsx`
-- `upgradeBackupDownloadUrl`: `/api/upgrades/backups/{filename}` (link) → `netcontrol/routes/upgrades.py:download_backup` or `netcontrol/routes/upgrades.py:download_backup` or `netcontrol/routes/upgrades.py:download_backup` · used by `pages/Upgrades/BackupsTab.tsx`
-- `useUpgradeDeviceTypes`: `GET /api/upgrades/device-types` → `netcontrol/routes/upgrades.py:list_upgrade_device_types` or `netcontrol/routes/upgrades.py:list_upgrade_device_types` or `netcontrol/routes/upgrades.py:list_upgrade_device_types` · used by `pages/Upgrades/CampaignFormModal.tsx`
-- `useUpgradeImages`: `GET /api/upgrades/images` → `netcontrol/routes/upgrades.py:list_images` or `netcontrol/routes/upgrades.py:list_images` or `netcontrol/routes/upgrades.py:list_images` · used by `pages/Upgrades/CampaignFormModal.tsx`, `pages/Upgrades/ImagesTab.tsx`
+- `useUpgradeBackups`: `GET /api/upgrades/backups` → `netcontrol/routes/upgrades.py:list_backups` · used by `pages/Upgrades/BackupsTab.tsx`
+- `useDeleteUpgradeBackup`: `DELETE /api/upgrades/backups/{filename}` → `netcontrol/routes/upgrades.py:delete_backup` · used by `pages/Upgrades/BackupsTab.tsx`
+- `upgradeBackupDownloadUrl`: `/api/upgrades/backups/{filename}` (link) → `netcontrol/routes/upgrades.py:download_backup` · used by `pages/Upgrades/BackupsTab.tsx`
+- `useUpgradeDeviceTypes`: `GET /api/upgrades/device-types` → `netcontrol/routes/upgrades.py:list_upgrade_device_types` · used by `pages/Upgrades/CampaignFormModal.tsx`
+- `useUpgradeImages`: `GET /api/upgrades/images` → `netcontrol/routes/upgrades.py:list_images` · used by `pages/Upgrades/CampaignFormModal.tsx`, `pages/Upgrades/ImagesTab.tsx`
 - `useUpdateUpgradeImage`: `PATCH /api/upgrades/images/{id}` → `netcontrol/routes/upgrades.py:update_image` · used by `pages/Upgrades/EditImageModal.tsx`
 - `useDeleteUpgradeImage`: `DELETE /api/upgrades/images/{id}` → `netcontrol/routes/upgrades.py:delete_image` · used by `pages/Upgrades/ImagesTab.tsx`
-- `useUpgradeCampaigns`: `GET /api/upgrades/campaigns` → `netcontrol/routes/upgrades.py:list_campaigns` or `netcontrol/routes/upgrades.py:list_campaigns` or `netcontrol/routes/upgrades.py:list_campaigns` · used by `pages/Upgrades/CampaignsTab.tsx`
+- `useUpgradeCampaigns`: `GET /api/upgrades/campaigns` → `netcontrol/routes/upgrades.py:list_campaigns` · used by `pages/Upgrades/CampaignsTab.tsx`
 - `useUpgradeCampaign`: `GET /api/upgrades/campaigns/{id}` → `netcontrol/routes/upgrades.py:get_campaign` · used by `pages/Upgrades/CampaignFormModal.tsx`, `pages/Upgrades/CampaignViewerModal.tsx`
-- `useCreateUpgradeCampaign`: `POST /api/upgrades/campaigns` → `netcontrol/routes/upgrades.py:create_campaign` or `netcontrol/routes/upgrades.py:create_campaign` or `netcontrol/routes/upgrades.py:create_campaign` · used by `pages/Upgrades/CampaignFormModal.tsx`
+- `useCreateUpgradeCampaign`: `POST /api/upgrades/campaigns` → `netcontrol/routes/upgrades.py:create_campaign` · used by `pages/Upgrades/CampaignFormModal.tsx`
 - `useUpdateUpgradeCampaign`: `PATCH /api/upgrades/campaigns/{id}` → `netcontrol/routes/upgrades.py:update_campaign` · used by `pages/Upgrades/CampaignFormModal.tsx`
 - `useDeleteUpgradeCampaign`: `DELETE /api/upgrades/campaigns/{id}` → `netcontrol/routes/upgrades.py:delete_campaign` · used by `pages/Upgrades/CampaignsTab.tsx`
 - `useExecuteUpgradePhase`: `POST /api/upgrades/campaigns/{campaignId}/execute` → `netcontrol/routes/upgrades.py:execute_phase` · used by `pages/Upgrades/PhaseConfirmModal.tsx`

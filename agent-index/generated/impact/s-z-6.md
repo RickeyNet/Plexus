@@ -99,31 +99,40 @@ Tables from s to z (part 6 of 8). Per table, what a change to it moves, first or
   - `routes/db/baselines.py`: `add_upgrade_event`, `add_upgrade_events`, `get_upgrade_events`
 - Callers (3):
   - `netcontrol/routes/upgrades.py:_upgrade_event_writer_loop` uses `add_upgrade_events`
-  - `netcontrol/routes/upgrades.py:get_campaign_events` uses `get_upgrade_events` · `GET /api/upgrades/campaigns/{campaign_id}/events` ← `api/upgrades.ts:useUpgradeDeviceEvents` (used by `pages/Upgrades/DeviceUpgradeLogModal.tsx`); `GET /api/upgrades/campaigns/{campaign_id}/events` ← `api/upgrades.ts:useUpgradeDeviceEvents` (used by `pages/Upgrades/DeviceUpgradeLogModal.tsx`); `GET /api/upgrades/campaigns/{campaign_id}/events` ← `api/upgrades.ts:useUpgradeDeviceEvents` (used by `pages/Upgrades/DeviceUpgradeLogModal.tsx`)
-  - `netcontrol/routes/upgrades.py:upgrade_websocket` uses `get_upgrade_events` · `WS /ws/upgrades/{campaign_id}`; `WS /ws/upgrades/{campaign_id}`; `WS /ws/upgrades/{campaign_id}`
+  - `netcontrol/routes/upgrades.py:get_campaign_events` uses `get_upgrade_events` · `GET /api/upgrades/campaigns/{campaign_id}/events` ← `api/upgrades.ts:useUpgradeDeviceEvents` (used by `pages/Upgrades/DeviceUpgradeLogModal.tsx`)
+  - `netcontrol/routes/upgrades.py:upgrade_websocket` uses `get_upgrade_events` · `WS /ws/upgrades/{campaign_id}`
 - Candidate tests: `tests/test_upgrades_owner_access.py`, `tests/test_upgrades_transfer.py`
 
 ## `upgrade_images`
 
 - Created in: base schema
 - Queries (6):
-  - `routes/db/baselines.py` (6): `create_upgrade_image`, `delete_upgrade_image`, `get_all_upgrade_images` (+3)
-- Callers (8 in 2 files):
-  - `netcontrol/integrations/apc/upgrade.py`: `_library_files`
-  - `netcontrol/routes/upgrades.py` (7): `_run_phase`, `_server_checksum`, `_store_uploaded_image` (+4)
-- Routes (4): `GET /api/upgrades/images`, `DELETE /api/upgrades/images/{image_id}`, `GET /api/upgrades/images/{image_id}`, `PATCH /api/upgrades/images/{image_id}`
-- Requested by (3): `api/upgrades.ts:useDeleteUpgradeImage`, `api/upgrades.ts:useUpdateUpgradeImage`, `api/upgrades.ts:useUpgradeImages`
+  - `routes/db/baselines.py`: `create_upgrade_image`, `delete_upgrade_image`, `get_all_upgrade_images`, `get_upgrade_image`, `get_upgrade_image_by_filename`, `update_upgrade_image`
+- Callers (8):
+  - `netcontrol/integrations/apc/upgrade.py:_library_files` uses `get_all_upgrade_images`
+  - `netcontrol/routes/upgrades.py:_run_phase` uses `get_all_upgrade_images`
+  - `netcontrol/routes/upgrades.py:_server_checksum` uses `get_upgrade_image_by_filename`, `update_upgrade_image`
+  - `netcontrol/routes/upgrades.py:_store_uploaded_image` uses `create_upgrade_image`, `delete_upgrade_image`, `get_upgrade_image_by_filename`
+  - `netcontrol/routes/upgrades.py:delete_image` uses `delete_upgrade_image`, `get_upgrade_image` · `DELETE /api/upgrades/images/{image_id}` ← `api/upgrades.ts:useDeleteUpgradeImage` (used by `pages/Upgrades/ImagesTab.tsx`)
+  - `netcontrol/routes/upgrades.py:get_image` uses `get_upgrade_image` · `GET /api/upgrades/images/{image_id}`
+  - `netcontrol/routes/upgrades.py:list_images` uses `get_all_upgrade_images` · `GET /api/upgrades/images` ← `api/upgrades.ts:useUpgradeImages` (used by `pages/Upgrades/CampaignFormModal.tsx`, `pages/Upgrades/ImagesTab.tsx`)
+  - `netcontrol/routes/upgrades.py:update_image` uses `update_upgrade_image` · `PATCH /api/upgrades/images/{image_id}` ← `api/upgrades.ts:useUpdateUpgradeImage` (used by `pages/Upgrades/EditImageModal.tsx`)
 - Candidate tests: `tests/test_upgrades_images.py`, `tests/test_apc_ups_upgrade_api.py`, `tests/test_body_limit.py`, `tests/test_upgrades_arista_eos.py`, `tests/test_upgrades_cisco_nxos.py`, `tests/test_apc_ups_upgrade.py` (+2)
 
 ## `upgrade_operations`
 
 - Created in: base schema, 0048_add_upgrade_operations
 - Queries (4):
-  - `routes/db/baselines.py` (4): `create_upgrade_operation`, `get_latest_upgrade_operation`, `get_upgrade_operations` (+1)
-- Callers (8 in 1 files):
-  - `netcontrol/routes/upgrades.py` (8): `_mark_upgrade_operation_failed`, `_run_phase`, `_start_scheduled_phase` (+5)
-- Routes (4): `GET /api/upgrades/campaigns/{campaign_id}`, `POST /api/upgrades/campaigns/{campaign_id}/cancel`, `POST /api/upgrades/campaigns/{campaign_id}/commit`, `POST /api/upgrades/campaigns/{campaign_id}/execute`
-- Requested by (4): `api/upgrades.ts:useCancelUpgradeCampaign`, `api/upgrades.ts:useCommitUpgradeDevices`, `api/upgrades.ts:useExecuteUpgradePhase`, `api/upgrades.ts:useUpgradeCampaign`
+  - `routes/db/baselines.py`: `create_upgrade_operation`, `get_latest_upgrade_operation`, `get_upgrade_operations`, `update_upgrade_operation`
+- Callers (8):
+  - `netcontrol/routes/upgrades.py:_mark_upgrade_operation_failed` uses `update_upgrade_operation`
+  - `netcontrol/routes/upgrades.py:_run_phase` uses `update_upgrade_operation`
+  - `netcontrol/routes/upgrades.py:_start_scheduled_phase` uses `update_upgrade_operation`
+  - `netcontrol/routes/upgrades.py:cancel_campaign` uses `update_upgrade_operation` · `POST /api/upgrades/campaigns/{campaign_id}/cancel` ← `api/upgrades.ts:useCancelUpgradeCampaign` (used by `pages/Upgrades/CampaignViewerModal.tsx`)
+  - `netcontrol/routes/upgrades.py:commit_devices` uses `create_upgrade_operation` · `POST /api/upgrades/campaigns/{campaign_id}/commit` ← `api/upgrades.ts:useCommitUpgradeDevices` (used by `pages/Upgrades/CampaignViewerModal.tsx`)
+  - `netcontrol/routes/upgrades.py:execute_phase` uses `create_upgrade_operation` · `POST /api/upgrades/campaigns/{campaign_id}/execute` ← `api/upgrades.ts:useExecuteUpgradePhase` (used by `pages/Upgrades/PhaseConfirmModal.tsx`)
+  - `netcontrol/routes/upgrades.py:get_campaign` uses `get_upgrade_operations` · `GET /api/upgrades/campaigns/{campaign_id}` ← `api/upgrades.ts:useUpgradeCampaign` (used by `pages/Upgrades/CampaignFormModal.tsx`, `pages/Upgrades/CampaignViewerModal.tsx`)
+  - `netcontrol/routes/upgrades.py:rehydrate_scheduled_upgrades` uses `create_upgrade_operation`, `get_latest_upgrade_operation`, `update_upgrade_operation`
 - Candidate tests: `tests/test_upgrade_scheduled_credential_recheck.py`, `tests/test_upgrades_hold_commit.py`, `tests/test_upgrades_owner_access.py`, `tests/test_api_token_credential_routes.py`, `tests/test_upgrade_campaign_address_rule.py`, `tests/test_upgrades_cisco_ios.py` (+8)
 
 ## `user_group_memberships`
@@ -153,22 +162,3 @@ Tables from s to z (part 6 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/inventory.py:list_groups` uses `get_all_groups_for_user`, `get_all_groups_with_hosts_for_user` · `GET /api/inventory` ← `api/inventory.ts:inventoryGroupsQueryOptions`
   - `netcontrol/routes/inventory.py:reorder_groups` uses `set_user_group_order` · `POST /api/inventory/groups/reorder` ← `api/inventory.ts:useReorderInventoryGroups` (used by `pages/Inventory/Inventory.tsx`)
 - Candidate tests: `tests/test_inventory.py`, `tests/test_alert_commands.py`, `tests/test_ansible_inventory.py`, `tests/test_api_rate_limit_sessions.py`, `tests/test_api_token_work_owner.py`, `tests/test_authz_cache.py` (+91)
-
-## `users`
-
-- Created in: base schema
-- Queries (20):
-  - `routes/db/users.py` (18): `bump_user_session_epoch`, `create_user`, `delete_user` (+15)
-  - `routes/db/chatops.py`: `list_chatops_user_mappings`
-  - `routes/db/mcp_tokens.py`: `list_mcp_tokens`
-- Callers (64 in 22 files):
-  - `netcontrol/routes/auth.py` (16): `_assign_default_groups`, `_authenticate_dev_bootstrap`, `_bound_account_name` (+13)
-  - `netcontrol/routes/admin.py` (9): `_end_sessions_of_unused_sign_ins`, `_mcp_token_warnings`, `_unused_sign_in_warnings` (+6)
-  - `netcontrol/app.py` (4): `_cached_user_row`, `_ensure_default_admin`, `_migrate_auth_json_users` (+1)
-  - `netcontrol/routes/shared.py` (4): `admin_session`, `caller_features`, `require_credential_access` (+1)
-  - `netcontrol/managed_targets.py`: `_actor_confirms_addresses`, `address_writer_id`, `caller_confirms_addresses`
-  - `netcontrol/routes/mcp_tokens.py`: `change_token_expiry`, `create_token`, `list_tokens`
-  - (+16 files)
-- Routes (23): `GET /api/admin/chatops/mappings`, `POST /api/admin/chatops/mappings`, `GET /api/admin/mcp/tokens`, `POST /api/admin/mcp/tokens`, `PUT /api/admin/mcp/tokens/{token_id}`, `GET /api/admin/users` (+17)
-- Requested by (22): `api/auth.ts:authStatusQueryOptions`, `api/auth.ts:useAuthStatus`, `api/auth.ts:useChangePassword`, `api/auth.ts:useIsAdmin`, `api/auth.ts:useLogout`, `api/auth.ts:useRegister` (+16)
-- Candidate tests: `tests/test_authz_cache.py`, `tests/test_admin_user_mgmt.py`, `tests/test_account_disabled.py`, `tests/test_account_profile_fields.py`, `tests/test_idle_accounts.py`, `tests/test_local_password_scope.py` (+95)
