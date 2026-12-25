@@ -468,7 +468,8 @@ async def _recover_interrupted_commits() -> None:
 
 async def _warn_interrupted_boot_changes() -> None:
     """At start-up: a device whose Activate was cut off may boot the new image
-    at any reload. Nothing is sent to it; the log says how to point back."""
+    at any reload. Nothing is sent to it; the log says once how to point back,
+    or to run Verify when the reload had been sent."""
     try:
         rows = await db.get_interrupted_boot_changes()
     except Exception:
@@ -480,19 +481,22 @@ async def _warn_interrupted_boot_changes() -> None:
             if not driver.implements("upgrade_boot_image_commands"):
                 continue
             commands = driver.upgrade_restore_boot_commands(row["previous_image"], router=False, stacked=False)
+            image = os.path.basename(row.get("target_image") or "") or "the new image"
+            if row.get("restart_note") == "reload_sent":
+                message = (
+                    "Activate was cut off by a restart of Plexus after the reload was sent: the switch may still "
+                    f"be restarting into {image}. Run Verify when it answers"
+                )
+            else:
+                message = (
+                    f"Activate was cut off by a restart of Plexus: boot-config may name {image}, so a reload "
+                    f"could boot it. The image before was {row['previous_image']}; to point back: "
+                    f"{', '.join(commands)}. Check status shows what boot-config names, and Activate can be run again"
+                )
+            await _emit(row["campaign_id"], row["id"], "warn", message, host=row.get("ip_address") or "")
+            await db.update_upgrade_device(row["id"], restart_note="told")
         except Exception as exc:
             LOGGER.warning("upgrades: device %s not told of its boot setting: %s", row["id"], type(exc).__name__)
-            continue
-        await _emit(
-            row["campaign_id"],
-            row["id"],
-            "warn",
-            f"Activate was cut off by a restart of Plexus: boot-config may name "
-            f"{os.path.basename(row.get('target_image') or '') or 'the new image'}, so a reload could boot it. "
-            f"The image before was {row['previous_image']}; to point back: {', '.join(commands)}. "
-            "Check status shows what boot-config names, and Activate can be run again",
-            host=row.get("ip_address") or "",
-        )
 
 
 async def rehydrate_scheduled_upgrades():
@@ -8183,7 +8187,7 @@ async def _activate_image_file(campaign_id, dev, credentials, conn, device_type,
 _boot_change_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
 
-async def _uninterrupted(work: Coroutine[Any, Any, str]) -> tuple[str, bool]:
+async def _uninterrupted[T](work: Coroutine[Any, Any, T]) -> tuple[T, bool]:
     """Run ``work`` to its end although this task is cancelled meanwhile:
     ``(its result, whether that happened)``. A command cannot be taken back
     halfway, and nothing else may be sent on its session."""
@@ -8343,8 +8347,13 @@ async def _boot_image_and_reload(campaign_id, dev, credentials, conn, device_typ
         # Asked first: a session that closes on the command is the reload.
         if not await _session_alive(conn):
             return "The session was lost before the reload was sent"
+        # Before the send: a restart during it must not advise pointing back.
+        await db.update_upgrade_device(dev_id, restart_note="reload_sent")
         refused = await _send_reload(conn, campaign_id, dev_id, ip, driver)
-        return f"The switch did not accept the reload: {refused}" if refused else ""
+        if not refused:
+            return ""
+        await db.update_upgrade_device(dev_id, restart_note="")
+        return f"The switch did not accept the reload: {refused}"
 
     lock = _boot_change_locks.setdefault(ip, asyncio.Lock())
     async with lock:
@@ -8358,8 +8367,14 @@ async def _boot_image_and_reload(campaign_id, dev, credentials, conn, device_typ
         previous = await _record_previous_boot(conn, campaign_id, dev_id, ip, driver, path, state, running)
         if await cancelled_by_user():
             return False
+        # boot-config changes again: what an earlier restart found is over.
+        await db.update_upgrade_device(dev_id, restart_note="")
         problem, interrupted = await _uninterrupted(point_and_save())
-        stopped = interrupted or (not problem and await cancelled_by_user())
+        stopped = interrupted
+        if not problem and not interrupted:
+            # A cancel during this read must not skip the put back below.
+            stopped, interrupted = await _uninterrupted(cancelled_by_user())
+            stopped = stopped or interrupted
         if not problem and not stopped:
             problem, interrupted = await _uninterrupted(reload())
             if not problem:

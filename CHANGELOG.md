@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Upgrades, Arista EOS: after a restart of Plexus, the warning about a cut-off **Activate** is written once instead of at every start, and when the reload had already been sent it says to run **Verify** instead of how to point boot-config back.
 - Upgrades: the **Upload Software Image** dialog now offers `.iso` files, so a Cisco IOS-XR image can be picked there.
 - Docs: the upgrade guide has a [Cisco IOS-XR](docs/upgrade-tool-guide.md#cisco-ios-xr) section that sets out, step by step, how a router is upgraded: image names, the commands sent, Hold before commit, rollback, redundant route processors and what is refused.
 - Upgrade campaigns: Cisco IOS-XR routers (`cisco_xr`) are now upgraded with one `install replace` of an ISO from `harddisk:`. Transfer checks the space and the image's MD5 the IOS-XR way; Activate refuses a running or uncommitted install, never answers a question, and waits for the reload. **Hold before commit** now works there, and is refused for an upgrade that would commit itself. Not yet tried on a router. See [the upgrade guide](docs/upgrade-tool-guide.md#cisco-ios-xr).
