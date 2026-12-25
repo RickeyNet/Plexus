@@ -134,7 +134,7 @@ Tables from s to z (part 5 of 8). Per table, what a change to it moves, first or
 
 ## `topology_monitoring_rules`
 
-- Created in: base schema, 0239_topology_monitoring_rules
+- Created in: base schema, 0240_topology_monitoring_rules
 - Queries (5):
   - `routes/db/topology_rules.py`: `create_topology_monitoring_rule`, `delete_topology_monitoring_rule`, `get_topology_monitoring_rule`, `list_topology_monitoring_rules`, `update_topology_monitoring_rule`
 - Callers: none outside the database layer

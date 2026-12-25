@@ -1,5 +1,5 @@
 """
-Migration 0239: rules that mark what an integration collects as not monitored.
+Migration 0240: rules that mark what an integration collects as not monitored.
 
 A mute (migration 0084) covers one entity or one site. A rule covers every
 entity of ``topology_entity_state`` that meets all the conditions it sets,
@@ -14,7 +14,7 @@ Idempotent.
 
 from __future__ import annotations
 
-VERSION = 239
+VERSION = 240
 DESCRIPTION = "Add the not monitored rules of integration entities"
 
 

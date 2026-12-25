@@ -34,6 +34,7 @@ from netcontrol.drivers.base import (
     RouteTableCommands,
     UpgradeAnswer,
     register_driver,
+    unanswered_question,
 )
 from netcontrol.drivers.show_version import parse_show_version, software_versions
 
@@ -189,7 +190,6 @@ _FAILURE_LINE = re.compile(
     re.IGNORECASE,
 )
 _WARNING_LINE = re.compile(r"\s*(?:warning|notice)\b", re.IGNORECASE)
-_YES_NO = re.compile(r"[\[(]\s*(?:y|yes|n|no)\s*[,/|]\s*(?:y|yes|n|no)\s*[\])]", re.IGNORECASE)
 
 
 def _failure_line(output: str) -> str:
@@ -799,14 +799,7 @@ class JuniperJunosDriver(Driver):
 
     def upgrade_activate_prompt(self, output: str, *, issu: bool = False) -> UpgradeAnswer | None:
         # No confirmation prompt is documented, so none is ever answered.
-        lines = [line for line in (output or "").splitlines() if line.strip()]
-        if not lines:
-            return None
-        last = lines[-1].strip()
-        unfinished = not output.endswith(("\n", "\r"))
-        if _YES_NO.search(last) or (unfinished and last[-1] in ":?"):
-            return UpgradeAnswer("", f"The device asked a question Plexus does not answer: {last[:200]}")
-        return None
+        return unanswered_question(output, "device")
 
     def upgrade_activate_failure(self, output: str) -> str:
         return _failure_line(output or "")

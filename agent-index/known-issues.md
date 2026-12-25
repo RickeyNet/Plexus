@@ -28,6 +28,8 @@ privately.
 | State captures | The AOS-CX readers were not checked on a lab switch. Published switch output covers only the fan, PoE and spanning tree layouts. CDP, VRRP, power supplies, LAGs, VSF and VSX rest on vendor documentation or invented output; compare them with a real switch (the model matters: fan names differ) before relying on a comparison. | `_cx_*` readers and `_fhrp` in `netcontrol/device_state.py` |
 | Netgear | The route table reader keeps no port for a `directly connected, 0/11` route (the manual's form), nor for `via <address>, 0/1`, so a state capture does not show a route moving to another port | `netcontrol/integrations/pathtrace/route_tables.py` |
 | Upgrades | An NX-OS switch in ACI mode is not recognised as such. Texts marked Unconfirmed in `docs/superpowers/specs/2026-12-21-upgrade-cisco-nxos-design.md` were not checked on a lab switch. | `netcontrol/routes/upgrades.py`, `netcontrol/drivers/cisco_nxos.py` |
+| Upgrades | The Add image file picker does not offer Arista EOS `.swi` files; the server takes them. | `netcontrol/static/frontend/src/pages/Upgrades/NewImageModal.tsx` |
+| Upgrades | On Cisco IOS-XR, Prestage's health check reads CPU and memory with the IOS-XE commands (the CPU line of `show processes cpu`, and `show platform resources`), and Plexus has no IOS-XR reading for either, so neither is judged on a router. Power supplies and fans are not read before the upgrade on this platform. | `netcontrol/routes/upgrades.py` (`_resource_use`, `_environment_problems`) |
 | Software/CVE | `AGENTS.md` names native cloud findings feeds (AWS Inspector, Security Hub, Azure Defender for Cloud) as advisory sources; none is implemented. The coverage matrix lists the gap. | `docs/vendor-monitoring-coverage.md` |
 | Settings | A non-admin who holds `credentials` sees the Secret variables section under Authentication, but its list call is admin only, so it shows "Failed to load secret variables: 403 Admin access required". The section should be hidden for non-admins. | `netcontrol/static/frontend/src/pages/Settings/DeviceCredentialsSections.tsx`, `netcontrol/routes/secret_variables.py` |
 | Remote pollers | A new poll result key is dropped by the central server unless it is added to `extra_result_keys()` (or `_CORE_KEYS`). Not a bug today; a trap for new metrics. | `netcontrol/remote_poller_protocol.py` |
@@ -67,11 +69,18 @@ privately.
 | Upgrades | IOS XE Transfer counts a damaged or partial image on flash as already copied in its space check (1.1 instead of 2.2 times the size), then copies the image again, so a nearly full flash can run out during the copy or `install add`. Classic IOS compares the copy first. | `_device_transfer`, `_check_flash_space` in `netcontrol/routes/upgrades.py` |
 
 - **IOS-XR state parsers have not seen router output** (`netcontrol/device_state.py`,
-  `_xr_*`, `_fhrp`, `_layer2_neighbors`): they follow Cisco's published samples only.
+  `_xr_*`, `_fhrp`, `_layer2_neighbors`, and `platform_nodes` / `redundancy_pairs`
+  in `netcontrol/drivers/cisco_xr.py`): they follow Cisco's published samples only.
   Two layouts are unconfirmed and would silently drop a neighbor: a
   `show cdp neighbors` row that wraps before its Port ID, and a
   `show lldp neighbors` Device ID that fills its column and runs into Local Intf.
   Needs captures from a lab router.
+- **IOS-XR upgrades cover part of their design**
+  (`docs/superpowers/specs/2026-12-21-upgrade-cisco-iosxr-design.md`;
+  `netcontrol/routes/upgrades.py`): several SDRs are not refused (`show sdr`
+  lists nodes, not SDR names, so nothing read tells them apart), and optional
+  packages a plain ISO lacks are a warning. No command output has been seen
+  from a router.
 
 ## CI gaps
 

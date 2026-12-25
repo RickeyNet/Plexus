@@ -1,4 +1,4 @@
-# Method of Procedure: Cisco Catalyst IOS-XE Software Upgrade (Plexus Upgrade Tool)
+﻿# Method of Procedure: Cisco Catalyst IOS-XE Software Upgrade (Plexus Upgrade Tool)
 
 ## Table of Contents
 
@@ -20,6 +20,7 @@
   - [Detailed Technical Drawings](#detailed-technical-drawings)
 - [Appendices](#appendices)
 - [Cisco NX-OS](#cisco-nx-os)
+- [Cisco IOS-XR](#cisco-ios-xr)
 - [Juniper Junos](#juniper-junos)
 - [Cisco IOS](#cisco-ios)
 - [Arista EOS](#arista-eos)
@@ -402,7 +403,7 @@ The comparison in step 6 decides what happens to the install:
 | Passed, **Hold before commit** on | Stops before `install commit`. The device shows **Waiting for Commit**. |
 | Failed, or the state after the reload could not be read | Stops before `install commit`, whatever the option says. The device shows **Waiting for Commit** with the reasons. |
 
-**Hold before commit** works on IOS-XE in install mode. On a platform that commits by itself during the activate (NX-OS, for example, which has no commit command) there is nothing to hold: the option is ignored with a log line, and a failed comparison fails the device instead, because nothing is left to hold back. On another platform with a commit step, such as IOS-XR, the option is ignored with a log line, and only a failed comparison holds the device.
+**Hold before commit** works on IOS-XE in install mode and on [IOS-XR](#cisco-ios-xr). On a platform that commits by itself during the activate (NX-OS, for example, which has no commit command) there is nothing to hold: the option is ignored with a log line, and a failed comparison fails the device instead, because nothing is left to hold back. On another platform with a commit step that cannot be held, the option is ignored with a log line, and only a failed comparison holds the device.
 
 While a device waits:
 
@@ -781,7 +782,7 @@ The timer can also be inactive. Then an uncommitted version stays uncommitted an
 
 The install does not upgrade a Catalyst 9400 supervisor's CPLD: that is a separate, manual step after the image (Cisco release notes, "Upgrading the CPLD Version"), which the optional **Firmware (CPLD)** step runs (Step 4a). It reads `show install summary` first and refuses while an install is open, because the CPLD upgrade reloads a supervisor and a reload with an open install can roll the release back.
 
-These install-state checks cover Cisco IOS-XE in install mode only. IOS-XR has a similar add, activate and commit model, but the tool does not read its install state yet. That is a known gap. Other platforms have no such check and behave as before.
+These install-state checks cover Cisco IOS-XE in install mode. On [IOS-XR](#cisco-ios-xr) the tool compares `show install active summary` with `show install committed summary` instead. Other platforms have no such check and behave as before.
 
 ### Appendix G. Scheduling unattended reloads
 
@@ -967,6 +968,137 @@ Plexus knows only the release steps listed above. For every other step the switc
 
 - A switch in ACI mode is not recognised as one. Do not add it to a campaign.
 - Fabric extenders have no step of their own.
+
+## Cisco IOS-XR
+
+The same campaigns upgrade Cisco IOS-XR routers (device type `cisco_xr`). The buttons, scheduling, approval, cancel and the live log work as they do for the other platforms; this section describes what is different. The steps in [Work](#work) and the scenarios in [Roll Back / Backout](#roll-back--backout) do not apply.
+
+The checks follow Cisco's *IOS XR Setup and Upgrade Guide, Cisco 8000* and the install guides for the ASR 9000 and NCS 5500, and are tested with invented router output. Nothing here has run on a router yet. Try the upgrade on a lab router first, with console access, and read each step's log before you run it on a router in service.
+
+### Before you start
+
+- The router is in the inventory with device type `cisco_xr`. Each step reads `show version` first and stops, sending nothing, when it does not report an IOS XR release.
+- The image is an ISO or golden ISO whose name passes the rules under *Image names* below, and the router has free space for it (Transfer checks).
+- No install is open on the router. Prestage and Activate refuse one unless the campaign option **Commit a pending install before activating** applies (see [What is refused on IOS-XR](#cisco-ios-xr), below).
+- The maintenance window covers the whole install. The router reloads when the install is ready, which can be long after the command is sent (see the steps below).
+
+### Image names
+
+Upload the ISO under the name Cisco gave it. Plexus reads the release from the name, and the name must follow these rules:
+
+- It ends in `.iso`, starts with a letter or digit, and uses only letters, digits, dots, underscores and hyphens.
+- It holds the release as three numbers, `N.N.N`. The first such number is the release: `8000-x64-24.4.2.iso` is 24.4.2. A release of `7.11.2` is not `7.11.21`: the router must run exactly the release in the name.
+- A golden ISO (a name with `golden` or `giso` in it) may carry a label after the release, as in `8000-golden-x86_64-24.4.2-1337.iso`. The router's `Label` line in `show version` must then be `1337` or `24.4.2-1337`. A golden ISO with a new label on the release already running is copied and installed.
+- A file that is not a golden ISO gets a log warning, unless it is named `8000-x64-…`: it holds no optional packages, so any the router has are removed.
+- The running release must be 6.5.2 or later. An older router is refused and must be upgraded by hand.
+
+The upload does not check an IOS-XR name. Transfer refuses a name that breaks these rules before anything is copied. The campaign's image map picks the file for each model, as on the other platforms; Plexus does not check that the file fits the router's model.
+
+The image goes to `harddisk:`. The campaign's default destination (`flash:`) means `harddisk:` on this platform; any other folder is refused.
+
+### Steps and commands
+
+| Step | What it does on the router | Commands |
+|---|---|---|
+| **Prestage** | Reads the release and model. Refuses a running install or one left open. Runs the health check (redundancy and nodes; see below). Backs up the running configuration. Changes nothing installed. | `show version`, `show install request`, `show install committed summary`, `show install active summary`, `show redundancy summary`, `show platform`, `show running-config` (backup), `show install upgrade-matrix iso /harddisk:/<file>` (only when the file is already on `harddisk:`; logged, refuses nothing), `show hw-module fpd` (warns only) |
+| **Transfer** | Refuses a bad name, checks the free space, copies the image to `harddisk:`, and compares its MD5. | `show media`, the copy, `show md5 file /harddisk:/<file>`. With **Skip image checksum**: `dir harddisk:<file>` and its size instead |
+| **Activate** (outage) | Repeats the checks, reads the state, backs up the configuration, starts the install and follows it until the router reloads. Then checks and compares, and holds or commits. | `show install request`, the two install summaries, `show redundancy summary`, `show platform`, `install replace /harddisk:/<file> noprompt`, then `show install request` every 60 seconds |
+| **Verify** | Checks the release and label, the nodes, the standby and the firmware, and compares the state. Changes nothing on the router. | `show version`, `show platform`, `show redundancy summary`, `show hw-module fpd`, the two install summaries, `show install request`, `show install history last transaction verbose` (logged only) |
+| **Commit** | Sends `install commit` only while the new release is still open, then confirms the result. | The reads of Verify, then `install commit`, then `show version` and the two install summaries again |
+
+- **The reload comes when the install is ready.** `install replace` returns at once. Plexus then asks `show install request` every 60 seconds until the router reloads (the session drops) or the install ends. The wait is the install timeout: 3600 seconds by default. A campaign created through the API can set `xr_install_timeout` in seconds; values outside 60 to 7200 are brought into that range. If the install fails, the device fails with the router's text and Plexus logs `show install log detail`. If the install ends with no reload and the old release still runs, the device fails.
+- **After the reload** Plexus waits for SSH, then for every node and the standby, and for any firmware the router is upgrading itself. It waits while firmware is upgrading, and warns about firmware that is not current. It never upgrades firmware and never reloads for it.
+- **Prestage's health check** reads the standby and the nodes. It does not judge CPU or memory on this platform: Plexus has no IOS-XR reading for them. It does not read power supplies or fans either. The comparison after the reload covers the areas listed under [State checks around the upgrade](#state-checks-around-the-upgrade).
+- **Install state.** The install is open when the active summary differs from the committed one. Plexus reads both summaries before it starts, and after the reload.
+
+### Hold before commit on IOS-XR
+
+**Hold before commit** works on this platform.
+
+- With it on, a router whose comparison passes stops before `install commit` and waits for **Commit**. A failed comparison also stops there, with its reasons.
+- There is no auto-abort timer. The device has no deadline, and its row says what a reload would do. Nothing rolls the router back on a timer; what a reload does depends on the releases (see [Rollback on IOS-XR](#rollback-on-ios-xr)).
+- **Commit** with a reason lifts a failed comparison and sends `install commit`. Without a reason a failed comparison refuses it.
+- **Cancel** sends nothing to the router. It keeps the new release until a reload.
+- **Read timer** finds no timer here: it reads the install state again and updates what the row says a reload would do.
+- With it off, a passed comparison goes straight on to `install commit`, and the device is verified.
+- If the router has committed the release itself, there is nothing to hold. A passed comparison verifies the device with the warning "The router committed the new release itself; there was nothing to hold". A failed one fails it with "Already committed: go back with a second install replace of the previous image". **Commit** then sends nothing and only confirms.
+- **Activate** or **Verify** on a router that already runs the target installs nothing and sends no commit. It compares the state, then waits for **Commit** while the release is uncommitted.
+- An install state that cannot be read after the reload holds the device with the verdict `unread`. Plexus does not treat the release as committed when it cannot read the state.
+
+### Upgrades that commit by themselves
+
+On a Cisco 8000, two cases commit the upgrade without `install commit`. Plexus knows both before anything is sent, from the releases:
+
+| Case | With Hold before commit on | With it off |
+|---|---|---|
+| The change crosses the disk encryption boundary: one release below 25.2.1, the other 25.2.1 or later | Refused, nothing sent | A warning, and the upgrade goes on |
+| A downgrade to a release below 25.4.1 | Refused, nothing sent | A warning, and the upgrade goes on |
+
+- A router whose model cannot be read counts as a Cisco 8000. Plexus does not read the ASIC or check disk encryption.
+- On an ASR 9000 or NCS router the same cases are not refused. With Hold before commit on, the log says the vendor guide Plexus follows does not cover them.
+- Before any upgrade across the boundary on a Cisco 8000, the log warns that a router with disk encryption keeps only up to 1 GB of `harddisk:`, so the previous ISO and anything else needed must be copied off first. A downgrade is always logged with its caveats: the Type 6 master key and the configuration history are lost, and crypto keys and certificates must be made again. A downgrade across the boundary on a Cisco 8000 also erases `harddisk:`.
+- For every other upgrade, the state read after the reload decides whether anything is open to commit.
+
+### Rollback on IOS-XR
+
+Plexus sends no rollback command. The text the operator sees (device row and log) depends on the releases, and it is the first row that fits:
+
+| Releases | What a reload before `install commit` does | Text shown |
+|---|---|---|
+| The upgrade committed itself | Nothing is open | "Already committed: a reload will not undo it" |
+| Both below 25.2.1 | Returns to the old release | "A reload returns to the old release" |
+| Both 25.4.1 or later | Returns to the old release on a router with disk encryption | "On a router with disk encryption a reload returns to the old release and undoes this upgrade. Do not reload it unless you mean that" |
+| Any other pair | May not return to the old release; the router may boot the new one | "A reload may not return the old release; go back with install replace of the previous image" |
+
+- The third row is shown from the releases alone. Plexus does not check disk encryption, so on a router without it, read the text as a warning.
+- **A failed or unexpected reload during the install.** Where both releases are below 25.2.1, no console advice is added. Otherwise the failure adds "After this release change it may not recover by itself: check it on the console". Plexus sends nothing more to the router once it has failed the device. If the router comes back on the new release, the checks and the comparison run as after a planned reload, and the result holds or fails the device. If it comes back on the old release, the device fails. If it does not come back within the install timeout, the device fails.
+- **Going back** is a new campaign with the previous ISO. Plexus does not keep that ISO for you: copy it off `harddisk:` before you start. A downgrade to a release below 25.4.1 on a Cisco 8000 commits itself, so Hold before commit refuses it (see the table above).
+- Plexus does not use `install rollback`, which Cisco's guide says does not change releases from 25.2.1.
+- **Cancel** on a held device sends nothing. The router stays on the new release until a reload.
+
+### Stacks and redundant pairs on IOS-XR
+
+IOS-XR has no switch stack. What Plexus checks is the route processor pair and the nodes:
+
+- **Two route processors.** Before Activate, a standby that is present must be ready (`show redundancy summary`). Otherwise Activate refuses with "Redundancy check failed". After the reload the standby must be ready again before the comparison and any Commit. NSR not ready on the standby is a warning. Which route processor is active may change, and that is not a failure.
+- **Both route processors reload together.** One `install replace` upgrades the whole router, so traffic stops for the reload. The device log names what reloads: both supervisors and every line card when the router has two route processors. Plexus does not upgrade one route processor, then the other.
+- **Nodes.** Activate refuses a node that is not running ("Module check failed"). **Allow a degraded chassis** lets Activate go on with a standby or node that is not ready, not with ISSU.
+- **Multi-chassis systems** (nodes in more than one rack in `show platform`) are refused. Upgrade them by hand.
+- **Several SDRs** are not checked. Check them by hand before you upgrade the router.
+- **Two routers that are a redundant pair** (HSRP, VRRP) are not known as a pair. If two routers of one campaign share an HSRP or VRRP address, the log warns, when one of them activates, that the other is not verified yet. Activate the two in separate runs and check the first before the second.
+
+### What is refused on IOS-XR
+
+Refused means the device fails with the reason and nothing is sent for that step.
+
+| When | Refused with | Step |
+|---|---|---|
+| The file is not an `.iso`, or has no release in its name | "IOS-XR upgrades need an ISO or golden ISO with the release in its name" | Transfer, Activate |
+| The running release is below 6.5.2 | "This release is too old for install replace (...); upgrade it by hand" | Transfer, Activate |
+| The destination is not `harddisk:` | "IOS-XR images are installed from harddisk: only" | Transfer, Activate |
+| **ISSU** is on | "ISSU not supported on cisco_xr; disable the ISSU option or use a full reload" | Activate |
+| A multi-chassis system | "This is a multi-chassis system (racks ...). Upgrade this system by hand" | Activate |
+| An install is running | Prestage: "An install is already running on the switch; wait for it to end". Activate: "Another install is running on the router. Activate was NOT sent." | Prestage, Activate |
+| An install is open (active differs from committed) | Prestage: "An install is left open on the device (...); commit it or reload first. Nothing was changed". Activate: "An install is left open on the router: ... Commit it on the router ('install commit' keeps the running version) or reload first" | Prestage, Activate |
+| Not enough space (`show media`: `rootfs:` above 92 % used, or less free than twice the image; `harddisk:` less free than the image plus 1 GB) | "Not enough space: ..." with the figures. Remove old `.iso` and `.tar` files and try again | Transfer |
+| The copy's MD5 differs (or, with **Skip image checksum**, its size) | "MD5 mismatch after transfer" or "Image size mismatch: ..." | Transfer |
+| A Cisco 8000 upgrade that commits itself, with Hold before commit on | "This upgrade commits itself and cannot be held: ... Nothing was sent" | Activate |
+| A standby that is not ready, or a node that is not running | "Redundancy check failed: ..." or "Module check failed: ..." (**Allow a degraded chassis** overrides) | Activate |
+| The router is not healthy after the reload | "Chassis not healthy ..." | Commit |
+| The router runs another release than the target | "The switch runs ..., not the target ...; nothing was committed" | Commit |
+| An install is running, or its state cannot be read | "An install is running on the device; wait for it to end", or "The install state could not be read ..." | Commit |
+| Something other than the running release is open | "Something other than the running release is open on the switch ... Close it on the switch first" | Commit |
+
+- An unexpected question from the router during the install is not answered. The session is closed and the device fails with the question's text.
+- A failed install command fails the device with the router's text, which Plexus shows in the device log.
+
+### Not done by Plexus on IOS-XR
+
+- No `install add`, `activate`, `commit` of single packages, SMUs or `install remove`. One ISO replaces the software.
+- No ISSU. No rollback command. No firmware upgrade, and no reload for firmware.
+- No check of the router's model against the file, of whether it is 32-bit or 64-bit, of disk encryption, or of optional packages beyond the warning above.
+- No upgrade of several SDRs or of a multi-chassis system.
+- No hitless upgrade of a redundant pair.
 
 ## Juniper Junos
 
@@ -1326,7 +1458,7 @@ To look before going on, activate one switch, read its comparison, and then acti
 Plexus does not roll back by itself.
 
 - **When Activate stops after boot-config changed and before the reload** (an error line, a failed check or save, a failed reload command, a cancel, a lost session), Plexus sends `configure terminal`, `boot system flash:<previous image>`, `end` to point boot-config back, and reads `show boot-config`. It does not save the configuration first, and whether the command writes boot-config itself is not confirmed on a switch. The device then fails with one of two messages: "Boot image put back to `<previous>`", when boot-config names it, or "boot-config may still name `<image>`: a reload would boot the new release", when it does not or cannot be read.
-- **When Plexus restarts during an Activate**, it sends nothing. The device log warns that boot-config may name the new image and gives the command to point back. Check status shows what boot-config names, and Activate can be run again.
+- **When Plexus restarts during an Activate**, it sends nothing. The device log warns, once, that boot-config may name the new image and gives the command to point back. Check status shows what boot-config names, and Activate can be run again. When the reload had already been sent, the log says instead to run Verify when the switch answers.
 - **Another campaign** can target the old image. It is checked like any campaign. When the SHA-512 recorded for that file on that switch matches, nothing is copied. With no record, Transfer copies the server's file over the old one.
 - **By hand**, on one switch: `configure terminal`, `boot system flash:<old image>`, `end`, `copy running-config startup-config`, `reload`.
 

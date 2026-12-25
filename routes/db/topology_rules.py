@@ -3,7 +3,7 @@
 Star re-exported by routes/database.py so the ``routes.database`` facade
 keeps its full public surface.
 
-Table (migration 0239): ``topology_monitoring_rules``. A rule sets one or
+Table (migration 0240): ``topology_monitoring_rules``. A rule sets one or
 more conditions and matches an entity that meets all of them:
 
   - ``provider`` (the source type) and ``org_ref`` (one organization or

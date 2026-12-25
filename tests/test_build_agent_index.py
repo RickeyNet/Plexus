@@ -157,6 +157,14 @@ def test_db_table_map_reads_ddl_not_prose_and_resolves_registry(builder, monkeyp
     ]
 
 
+def test_a_file_in_a_merge_conflict_is_listed_once(builder, monkeypatch, tmp_path):
+    (tmp_path / "a.py").write_text("", encoding="utf-8")
+    listed = subprocess.CompletedProcess([], 0, stdout="a.py\na.py\na.py\n")
+    monkeypatch.setattr(builder, "ROOT", tmp_path)
+    monkeypatch.setattr(builder.subprocess, "run", lambda *args, **kwargs: listed)
+    assert builder.tracked("*.py") == ["a.py"]
+
+
 def test_frontend_paths_and_modules_are_indexed(builder):
     result = builder.frontend_routes()
     paths = re.findall(r"<Route\b[^>]*\bpath\s*=\s*['\"]([^'\"]+)['\"]", builder.read(builder.APP_TSX))

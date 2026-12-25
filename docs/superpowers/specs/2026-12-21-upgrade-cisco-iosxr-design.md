@@ -1,6 +1,7 @@
 # Upgrading Cisco IOS-XR with the upgrade tool
 
-Status: design, not built yet. The design calls were made by the assistant under
+Status: built, except the lab checks. What is not built is in
+`agent-index/known-issues.md`. The design calls were made by the assistant under
 the "fewer questions, just build" rule and have not been reviewed by the owner.
 Nothing here has been run against a router. A step marked **Unconfirmed** could
 not be read in a Cisco document. It must be checked on a lab router, with
@@ -21,7 +22,7 @@ This file says only what differs on IOS-XR.
 | NCS 5500 guide | [Install workflow, 7.11.x](https://www.cisco.com/c/en/us/td/docs/iosxr/ncs5500/system-setup/711x/configuration/guide/b-system-setup-cg-ncs5500-711x/m-install-ios-xr-software.html) and [Golden ISO, 24.x](https://www.cisco.com/c/en/us/td/docs/iosxr/ncs5500/system-setup/24xx/configuration/guide/b-system-setup-cg-ncs5500-24xx/m-golden-iso.html) |
 | xrdocs | [Cisco 8000 upgrade with install replace](https://xrdocs.io/8000/tutorials/cisco-8000-software-upgrade-install-replace-golden-iso) (Cisco's technical blog, not a manual) |
 
-## What is there today, and what is wrong with it
+## What was there before this design, and what was wrong with it
 
 `netcontrol/drivers/cisco_xr.py` has `install add source <path>`,
 `install activate synchronous`, `install commit` and
@@ -401,14 +402,14 @@ device fails before the reload.
 Fake connections and canned output with invented names and `192.0.2.0/24`
 addresses. Local runs cover these files; the full suite is CI's.
 
-**`tests/test_drivers.py`**
+**`tests/test_upgrade_driver_cisco_iosxr.py`**
 - The activate command is `install replace /harddisk:/<file> noprompt`, without
   `commit`; ISSU raises; prestage is not discrete; commit hold is supported.
 - `parse_install_state`: active equals committed, differs, unreadable.
 - `parse_redundancy_state`: ready pair, standby not ready, single RP, timestamps
   above the output.
 
-**`tests/test_upgrades_iosxr.py`** (new)
+**`tests/test_upgrades_cisco_iosxr.py`** and the driver's test file
 - Releases: `7.11.2` is not on `7.11.21`; same release with another label runs.
 - Storage: rootfs at 93 %, too little `harddisk:`, unreadable `show media`.
 - `show md5 file` with a timestamp line: match and mismatch; no `verify /md5`.

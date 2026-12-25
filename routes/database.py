@@ -56,7 +56,7 @@ Tables:
     alert_external_tickets - the ticket or incident a ticketing channel opened for an alert (migration 0208)
     event_saved_searches   - a user's named searches of Monitoring > Events (migration 0209)
     topology_saved_views   - a user's named views of the topology map (migration 0226)
-    topology_monitoring_rules - rules that mark what an integration collects as not monitored (migration 0239)
+    topology_monitoring_rules - rules that mark what an integration collects as not monitored (migration 0240)
     escalation_policies    - steps of channels and on-call rotations notified while an alert stays open (migration 0204)
     oncall_rotations       - members taking turns on call, named by an escalation policy step (migration 0204)
     alert_escalation_steps - each escalation policy step an alert reached: its timeline (migration 0204)
@@ -3019,6 +3019,7 @@ CREATE TABLE IF NOT EXISTS upgrade_devices (
     previous_image  TEXT    NOT NULL DEFAULT '',
     previous_boot   TEXT    NOT NULL DEFAULT '',
     previous_boot_sha512 TEXT NOT NULL DEFAULT '',
+    restart_note    TEXT    NOT NULL DEFAULT '',
     stack_members   INTEGER NOT NULL DEFAULT 0,
     started_at      TEXT,
     completed_at    TEXT,
