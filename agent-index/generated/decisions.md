@@ -324,6 +324,7 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 - `_require_session`: Raise when the session is gone: the best-effort steps of Prestage log a failed read and go on, which must not pass a device nobody reached.
 - `_image_file_refusal`: Why the image must not be activated, or `""`. Read before any change. `extracted`: an interrupted run already unpacked the archive.
 - `_boot_image_gate`: Why a switch that boots by boot-config must not be reloaded, or `""`: a pair, a chassis, an unreadable boot-config, no room for the copy the boot process makes. No campaign option lifts any of it.
+- `_boot_image_and_reload`: A cancel during this read must not skip the put back below.
 - `_device_verify`: Only an install that was sent went wrong. A switch Activate never touched, or one moved back since, must not count as its pair's failed first switch.
 - `_epld_pair_gate`: Whether this switch of a pair may be reloaded for its EPLDs now. Returns `(refusal, lacks, up)`: why not, what the pair still lacks, and the vPCs that are up now, as `epld_state` stores them. The peer is read too when this campaign holds it; `sign_in_refusal` says why Plexus must not sign in to it.
 

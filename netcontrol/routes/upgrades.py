@@ -8183,7 +8183,7 @@ async def _activate_image_file(campaign_id, dev, credentials, conn, device_type,
 _boot_change_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
 
-async def _uninterrupted(work: Coroutine[Any, Any, str]) -> tuple[str, bool]:
+async def _uninterrupted[T](work: Coroutine[Any, Any, T]) -> tuple[T, bool]:
     """Run ``work`` to its end although this task is cancelled meanwhile:
     ``(its result, whether that happened)``. A command cannot be taken back
     halfway, and nothing else may be sent on its session."""
@@ -8359,7 +8359,11 @@ async def _boot_image_and_reload(campaign_id, dev, credentials, conn, device_typ
         if await cancelled_by_user():
             return False
         problem, interrupted = await _uninterrupted(point_and_save())
-        stopped = interrupted or (not problem and await cancelled_by_user())
+        stopped = interrupted
+        if not problem and not interrupted:
+            # A cancel during this read must not skip the put back below.
+            stopped, interrupted = await _uninterrupted(cancelled_by_user())
+            stopped = stopped or interrupted
         if not problem and not stopped:
             problem, interrupted = await _uninterrupted(reload())
             if not problem:

@@ -609,6 +609,30 @@ async def test_cancel_puts_the_previous_image_back(run) -> None:
 
 
 @pytest.mark.asyncio
+async def test_cancel_during_the_read_after_the_save_puts_the_previous_image_back(run, monkeypatch) -> None:
+    """The phase is cancelled while the device row is read, between the save and the reload."""
+    switch = _ready()
+    saved = []
+    switch.on[SAVE] = lambda: saved.append(True)
+    read = db.get_upgrade_device
+
+    async def get_device(dev_id):
+        if saved:
+            saved.clear()
+            task.cancel()
+            await asyncio.sleep(0)  # the cancel arrives inside this read
+        return await read(dev_id)
+
+    monkeypatch.setattr(db, "get_upgrade_device", get_device)
+    task = asyncio.create_task(run("activate", switch))
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert switch.boot == RUNNING_IMAGE and "reload now" not in switch.commands
+    message = run.rec["updates"]["error_message"]
+    assert "Cancelled before the reload" in message and f"Boot image put back to {OLD_PATH}" in message
+
+
+@pytest.mark.asyncio
 async def test_a_second_activate_after_a_restart_before_the_reload(run) -> None:
     """boot-config names the target already: the recorded image stays the way back."""
     switch = _ready(boot=IMAGE)
