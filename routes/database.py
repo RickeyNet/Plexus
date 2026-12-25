@@ -15,6 +15,7 @@ Tables:
     jobs              - execution history
     job_events        - per-host log lines for each job
     command_runs      - read-only show commands run on hosts, with command_run_hosts and command_run_outputs
+    diagnosis_runbooks - read-only diagnosis step lists, with diagnosis_runbook_steps
                         (what each host answered per command; migration 0216; alert_id, the alert
                         a run was made for: migration 0217)
     audit_events      - immutable audit trail for auth, CRUD, and operational actions
@@ -613,6 +614,34 @@ CREATE TABLE IF NOT EXISTS command_run_outputs (
     digest          TEXT    NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_command_run_outputs_host ON command_run_outputs (run_host_id, position);
+
+-- Diagnosis runbooks: ordered read-only steps (routes/db/diagnosis.py).
+CREATE TABLE IF NOT EXISTS diagnosis_runbooks (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    name              TEXT    NOT NULL,
+    description       TEXT    NOT NULL DEFAULT '',
+    device_types_json TEXT    NOT NULL DEFAULT '[]',
+    findings_json     TEXT    NOT NULL DEFAULT '{}',
+    default_finding   TEXT    NOT NULL DEFAULT 'inconclusive',
+    built_in          INTEGER NOT NULL DEFAULT 0,
+    version           INTEGER NOT NULL DEFAULT 1,
+    created_by        TEXT    NOT NULL DEFAULT '',
+    created_at        TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at        TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS diagnosis_runbook_steps (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    runbook_id      INTEGER NOT NULL REFERENCES diagnosis_runbooks(id) ON DELETE CASCADE,
+    position        INTEGER NOT NULL,
+    kind            TEXT    NOT NULL,
+    label           TEXT    NOT NULL,
+    params_json     TEXT    NOT NULL DEFAULT '{}',
+    on_pass         TEXT    NOT NULL DEFAULT 'next',
+    on_fail         TEXT    NOT NULL DEFAULT 'next',
+    on_not_read     TEXT    NOT NULL DEFAULT 'next',
+    UNIQUE (runbook_id, position)
+);
 
 CREATE TABLE IF NOT EXISTS audit_events (
     id              BIGINT PRIMARY KEY AUTOINCREMENT,
@@ -4933,6 +4962,7 @@ from routes.db.dcim import *  # noqa: E402,F403
 from routes.db.dcim_cables import *  # noqa: E402,F403
 from routes.db.device_model import *  # noqa: E402,F403
 from routes.db.dhcp_pools import *  # noqa: E402,F403
+from routes.db.diagnosis import *  # noqa: E402,F403
 from routes.db.discovery_crawl import *  # noqa: E402,F403
 from routes.db.dynamic_groups import *  # noqa: E402,F403
 from routes.db.endpoint_tracking import *  # noqa: E402,F403

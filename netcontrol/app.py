@@ -222,6 +222,7 @@ from netcontrol.routes.dhcp import (
 )
 from netcontrol.routes.dhcp_adapters import DhcpAdapterError, collect_dhcp_snapshot, is_collection_fed
 from netcontrol.routes.dhcp_pools import router as dhcp_pools_router
+from netcontrol.routes.diagnosis import router as diagnosis_router
 from netcontrol.routes.discovery_crawl import router as discovery_crawl_router
 from netcontrol.routes.dynamic_groups import router as dynamic_groups_router
 from netcontrol.routes.endpoint_tracking import (
@@ -3031,6 +3032,11 @@ app.include_router(jobs_ws_router)  # WebSocket - handles its own auth
 # Command runner: reading runs needs jobs, starting one jobs.write.
 app.include_router(
     command_runs_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("jobs"))],
+)
+# Diagnosis runbooks: reading needs jobs, changing them jobs.write.
+app.include_router(
+    diagnosis_router,
     dependencies=[Depends(require_auth), Depends(require_feature_method("jobs"))],
 )
 # An alert's show commands: reading them needs monitoring and jobs, running

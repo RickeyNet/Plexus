@@ -89,6 +89,8 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `dhcp_pools`: created in base schema, 0163_dhcp_pools; used by db/dhcp_pools
 - `dhcp_scopes`: created in base schema, 0024_add_dhcp_tables; used by db/ipam
 - `dhcp_servers`: created in base schema, 0024_add_dhcp_tables; used by db/dhcp_pools, db/ipam
+- `diagnosis_runbook_steps`: created in base schema; used by db/diagnosis
+- `diagnosis_runbooks`: created in base schema; used by db/diagnosis
 - `discovery_crawl_finds`: created in base schema, 0213_discovery_crawl; used by db/discovery_crawl
 - `dynamic_groups`: created in 0097_add_dynamic_groups; used by db/dynamic_groups, db/jobs
 - `escalation_policies`: created in base schema, 0204_escalation_policies; used by db/escalation_policies

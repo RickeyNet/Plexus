@@ -6,6 +6,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 2 of 2)
 
 ## netcontrol/ (continued)
 
+- `syslog_stream.py`: Syslog over TCP (RFC 6587) and TLS (RFC 5425).
 - `syslog_tls.py`: The server certificate of the syslog TLS receiver (RFC 5425) and the CA that signs device client certificates (mutual TLS).
 - `syslog_vendor_formats.py`: Event tags of vendor syslog formats that carry no Cisco-style ``%FACILITY-SEVERITY-MNEMONIC`` or Junos tag.
 - `task_supervision.py`: Supervision of fire-and-forget asyncio tasks.
