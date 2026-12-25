@@ -8,14 +8,11 @@ import { useDialogs } from '@/components/DialogProvider-context';
 import {
   MONITORING_PAGE_SIZE,
   useAcknowledgeAlert,
-  useAcknowledgeMatchingAlerts,
   useBulkAcknowledgeAlerts,
   useBulkResolveAlerts,
   monitoringAlertsExportPath,
   useMonitoringAlerts,
-  usePreviewResolveMatchingAlerts,
   useResolveAlert,
-  useResolveMatchingAlerts,
   type MonitoringAlert,
 } from '@/api/monitoring';
 import { EmptyState } from '@/components/EmptyState';
@@ -48,9 +45,7 @@ import {
   ALERTS_SUBJECT_REF_PARAM,
   ALERT_SOURCES,
   ALERT_SOURCE_FILTERS,
-  ackAllMatchingMessage,
   alertDetailLink,
-  alertMatchFilter,
   alertRuleLink,
   alertSourceEntries,
   alertCheckLink,
@@ -73,10 +68,21 @@ import {
   parseAlertsSource,
   parseAlertsSubjectKind,
   parseAlertsSubjectRef,
-  resolveAllMatchingMessage,
   resolvedByText,
   type AlertsAck,
 } from './helpers';
+import { AlertGroups } from './AlertGroups';
+import { useMatchingAlertActions } from './useMatchingAlertActions';
+import {
+  ALERT_GROUP_CHOICES,
+  ALERTS_GROUP_BY_PARAM,
+  ALERTS_GROUP_KEY_PARAM,
+  ALERTS_GROUP_NAME_PARAM,
+  alertGroupByLabel,
+  alertGroupName,
+  parseAlertsGroupBy,
+  parseAlertsGroupKey,
+} from './alertGrouping';
 import { AlertSourceEntriesPanel } from './AlertSourceEntriesPanel';
 import { incidentLink } from './incidents';
 import { DeviceLink } from '@/components/DeviceLink';
@@ -104,6 +110,12 @@ export function AlertsTab() {
   const [subjectRef] = useParamFilter(ALERTS_SUBJECT_REF_PARAM, parseAlertsSubjectRef);
   const [about] = useParamFilter(ALERTS_ABOUT_PARAM, parseAlertsAbout);
   const subject = subjectKind && subjectRef ? { subject_kind: subjectKind, subject_ref: subjectRef } : null;
+  // Grouped (`group_by`), or one opened group listed (`group_key` too).
+  const [groupBy] = useParamFilter(ALERTS_GROUP_BY_PARAM, parseAlertsGroupBy);
+  const [groupKey] = useParamFilter(ALERTS_GROUP_KEY_PARAM, parseAlertsGroupKey);
+  const [groupName] = useParamFilter(ALERTS_GROUP_NAME_PARAM, parseAlertsGroupKey);
+  const grouped = groupBy != null && groupKey == null;
+  const openedGroup = groupBy != null && groupKey != null ? { group_by: groupBy, group_key: groupKey } : null;
   const authStatus = useAuthStatus().data;
   const metric = metricParam ?? '';
   const setParams = useSetParams();
@@ -131,18 +143,17 @@ export function AlertsTab() {
     ...(hostId != null ? { host_id: hostId } : {}),
     ...(ruleId != null ? { rule_id: ruleId } : {}),
     ...(subject ?? {}),
+    ...(openedGroup ?? {}),
   };
   const [offset, setOffset] = useFilterOffset(filter);
-  const alerts = useMonitoringAlerts({ ...filter, offset });
+  const alerts = useMonitoringAlerts({ ...filter, offset }, { enabled: !grouped });
   // Write controls only for a user who may change monitoring (the server refuses the rest).
   const canWrite = canWriteFeature('monitoring', authStatus);
   const ackMut = useAcknowledgeAlert();
   const resolveMut = useResolveAlert();
   const bulkMut = useBulkAcknowledgeAlerts();
   const bulkResolveMut = useBulkResolveAlerts();
-  const matchingMut = useAcknowledgeMatchingAlerts();
-  const previewResolveMut = usePreviewResolveMatchingAlerts();
-  const resolveMatchingMut = useResolveMatchingAlerts();
+  const matching = useMatchingAlertActions();
   const pendingAcks = usePendingKeys<number>();
 
   const rows = useMemo(() => alerts.data?.alerts ?? [], [alerts.data]);
@@ -163,7 +174,8 @@ export function AlertsTab() {
     ruleId,
     metric,
     owner: ownerParam,
-    subject: subject != null,
+    // An opened group narrows the list as a subject does.
+    subject: subject != null || openedGroup != null,
   });
   const visibleSelected = useMemo(() => {
     const set = new Set(unackedIds);
@@ -211,56 +223,12 @@ export function AlertsTab() {
     if (ok) bulkAck(unackedIds);
   }
 
-  // Every unacknowledged alert the list's filters match, on every page
-  // (the host, search, severity, source and route churn of the request).
   async function ackAllMatching() {
-    const match = alertMatchFilter(filter);
-    const ok = await confirm({
-      title: 'Acknowledge all matching alerts',
-      message: ackAllMatchingMessage(ackFilter, total, match),
-      confirmLabel: 'Acknowledge all matching',
-      confirmVariant: 'primary',
-    });
-    if (!ok) return;
-    try {
-      const result = await matchingMut.mutateAsync(match);
-      setSelected(new Set());
-      void alert({
-        title: 'Alerts acknowledged',
-        message: `${countLabel(result.acknowledged, 'alert was', 'alerts were')} acknowledged.`,
-      });
-    } catch (e) {
-      void alert({ message: (e as Error).message, variant: 'error' });
-    }
+    if (await matching.ackAll(filter, ackFilter, total)) setSelected(new Set());
   }
 
-  // Every alert the list's filters match that is not resolved, on every page.
-  // The server counts first: only it knows which of them this user may change.
   async function resolveAllMatching() {
-    const match = alertMatchFilter(filter);
-    const request = { ...match, state: filter.state };
-    try {
-      const preview = await previewResolveMut.mutateAsync(request);
-      if (!preview.matching) {
-        void alert({ title: 'Nothing to resolve', message: 'No alert you may change matches the current filters.' });
-        return;
-      }
-      const ok = await confirm({
-        title: 'Resolve all matching alerts',
-        message: resolveAllMatchingMessage(ackFilter, preview.matching, match),
-        confirmLabel: 'Resolve all matching',
-        confirmVariant: 'primary',
-      });
-      if (!ok) return;
-      const result = await resolveMatchingMut.mutateAsync({ ...request, max_id: preview.max_id });
-      setSelected(new Set());
-      void alert({
-        title: 'Alerts resolved',
-        message: `${countLabel(result.resolved, 'alert was', 'alerts were')} resolved.`,
-      });
-    } catch (e) {
-      void alert({ message: (e as Error).message, variant: 'error' });
-    }
+    if (await matching.resolveAll(filter, ackFilter)) setSelected(new Set());
   }
 
   function ackOne(id: number) {
@@ -346,6 +314,25 @@ export function AlertsTab() {
           <option value="me">Owned by me</option>
           <option value="none">No owner</option>
         </select>
+        <select
+          className="form-select form-select-sm"
+          aria-label="Group alerts"
+          value={groupBy ?? ''}
+          onChange={(e) =>
+            setParams({
+              [ALERTS_GROUP_BY_PARAM]: e.target.value || null,
+              [ALERTS_GROUP_KEY_PARAM]: null,
+              [ALERTS_GROUP_NAME_PARAM]: null,
+            })
+          }
+        >
+          <option value="">Not grouped</option>
+          {ALERT_GROUP_CHOICES.map((c) => (
+            <option key={c.value} value={c.value}>
+              Group by {c.label.toLowerCase()}
+            </option>
+          ))}
+        </select>
         <a
           className="btn btn-sm btn-ghost"
           href={monitoringAlertsExportPath(filter)}
@@ -388,6 +375,16 @@ export function AlertsTab() {
             About: {about || subject.subject_ref} ×
           </Badge>
         )}
+        {openedGroup && (
+          <Badge
+            tone="info"
+            onClick={() => setParams({ [ALERTS_GROUP_KEY_PARAM]: null, [ALERTS_GROUP_NAME_PARAM]: null })}
+            title="Back to the groups"
+          >
+            {alertGroupByLabel(openedGroup.group_by)}:{' '}
+            {groupName || alertGroupName(openedGroup.group_by, { key: openedGroup.group_key, name: '' })} ×
+          </Badge>
+        )}
         {metric && !routeChurnOnly && (
           <Badge tone="info" onClick={() => setMetric(null)} title="Show the alerts of every metric">
             Metric: {metric} ×
@@ -395,108 +392,114 @@ export function AlertsTab() {
         )}
       </div>
 
-      {alerts.error && !alerts.data ? (
-        <QueryError what="alerts" query={alerts} />
+      {grouped ? (
+        <AlertGroups groupBy={groupBy} filter={filter} ackFilter={ackFilter} emptyMessage={empty.message} />
       ) : (
-        alerts.isPending && <LoadingState />
-      )}
-      {alerts.data && rows.length === 0 && (
-        <EmptyState
-          message={empty.message}
-          description={
-            empty.showAcknowledged ? 'Acknowledged alerts are not listed here, even while their condition lasts.' : undefined
-          }
-          action={
-            empty.showAcknowledged ? (
-              <button
-                type="button"
-                className="btn btn-sm btn-secondary"
-                onClick={() => setAckParam(alertsAckParam('ack', hostId != null))}
-              >
-                Show acknowledged alerts
-              </button>
-            ) : undefined
-          }
-        />
-      )}
-
-      {canWrite && (unackedIds.length > 0 || showAckMatching || showResolveMatching) && (
-        <div className="toolbar">
-          {unackedIds.length > 0 && (
-            <>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', cursor: 'pointer', fontSize: '0.9em' }}>
-                <input
-                  type="checkbox"
-                  checked={visibleSelected.length > 0 && visibleSelected.length === unackedIds.length}
-                  onChange={(e) => toggleSelectAll(e.target.checked)}
-                />
-                Select all ({unackedIds.length})
-              </label>
-              <BusyButton
-                className="btn btn-sm btn-primary"
-                busy={bulkMut.isPending}
-                disabled={visibleSelected.length === 0}
-                onClick={() => bulkAck(visibleSelected)}
-              >
-                Acknowledge Selected ({visibleSelected.length})
-              </BusyButton>
-              <BusyButton
-                className="btn btn-sm btn-secondary"
-                busy={bulkResolveMut.isPending}
-                disabled={visibleSelected.length === 0}
-                onClick={() => void bulkResolve(visibleSelected)}
-              >
-                Resolve Selected ({visibleSelected.length})
-              </BusyButton>
-              <BusyButton
-                className="btn btn-sm btn-secondary"
-                busy={bulkMut.isPending}
-                onClick={() => void ackAll()}
-              >
-                Acknowledge page ({unackedIds.length})
-              </BusyButton>
-            </>
-          )}
-          {showAckMatching && (
-            <BusyButton
-              className="btn btn-sm btn-secondary"
-              busy={matchingMut.isPending}
-              title="Acknowledge every unacknowledged alert the current filters match, on every page"
-              onClick={() => void ackAllMatching()}
-            >
-              {ackFilter === 'open' ? `Acknowledge all matching (${formatCount(total)})` : 'Acknowledge all matching'}
-            </BusyButton>
-          )}
-          {showResolveMatching && (
-            <BusyButton
-              className="btn btn-sm btn-secondary"
-              busy={previewResolveMut.isPending || resolveMatchingMut.isPending}
-              title="Resolve every alert the current filters match, on every page"
-              onClick={() => void resolveAllMatching()}
-            >
-              Resolve all matching
-            </BusyButton>
-          )}
-        </div>
-      )}
-
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-        {rows.map((a) => (
-          <AlertRow
-            key={a.id}
-            alert={a}
-            checked={selected.has(a.id)}
-            canWrite={canWrite}
-            onToggle={(c) => toggleSelect(a.id, c)}
-            isAcking={pendingAcks.isPending(a.id)}
-            onAck={() => void ackOne(a.id)}
-            onResolve={() => void resolveOne(a.id)}
+        <>
+        {alerts.error && !alerts.data ? (
+          <QueryError what="alerts" query={alerts} />
+        ) : (
+          alerts.isPending && <LoadingState />
+        )}
+        {alerts.data && rows.length === 0 && (
+          <EmptyState
+            message={empty.message}
+            description={
+              empty.showAcknowledged ? 'Acknowledged alerts are not listed here, even while their condition lasts.' : undefined
+            }
+            action={
+              empty.showAcknowledged ? (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-secondary"
+                  onClick={() => setAckParam(alertsAckParam('ack', hostId != null))}
+                >
+                  Show acknowledged alerts
+                </button>
+              ) : undefined
+            }
           />
-        ))}
-      </div>
-      <Pager offset={offset} pageSize={MONITORING_PAGE_SIZE} total={total} onChange={setOffset} />
+        )}
 
-      {entries && <AlertSourceEntriesPanel key={source} entries={entries} />}
+        {canWrite && (unackedIds.length > 0 || showAckMatching || showResolveMatching) && (
+          <div className="toolbar">
+            {unackedIds.length > 0 && (
+              <>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', cursor: 'pointer', fontSize: '0.9em' }}>
+                  <input
+                    type="checkbox"
+                    checked={visibleSelected.length > 0 && visibleSelected.length === unackedIds.length}
+                    onChange={(e) => toggleSelectAll(e.target.checked)}
+                  />
+                  Select all ({unackedIds.length})
+                </label>
+                <BusyButton
+                  className="btn btn-sm btn-primary"
+                  busy={bulkMut.isPending}
+                  disabled={visibleSelected.length === 0}
+                  onClick={() => bulkAck(visibleSelected)}
+                >
+                  Acknowledge Selected ({visibleSelected.length})
+                </BusyButton>
+                <BusyButton
+                  className="btn btn-sm btn-secondary"
+                  busy={bulkResolveMut.isPending}
+                  disabled={visibleSelected.length === 0}
+                  onClick={() => void bulkResolve(visibleSelected)}
+                >
+                  Resolve Selected ({visibleSelected.length})
+                </BusyButton>
+                <BusyButton
+                  className="btn btn-sm btn-secondary"
+                  busy={bulkMut.isPending}
+                  onClick={() => void ackAll()}
+                >
+                  Acknowledge page ({unackedIds.length})
+                </BusyButton>
+              </>
+            )}
+            {showAckMatching && (
+              <BusyButton
+                className="btn btn-sm btn-secondary"
+                busy={matching.acking}
+                title="Acknowledge every unacknowledged alert the current filters match, on every page"
+                onClick={() => void ackAllMatching()}
+              >
+                {ackFilter === 'open' ? `Acknowledge all matching (${formatCount(total)})` : 'Acknowledge all matching'}
+              </BusyButton>
+            )}
+            {showResolveMatching && (
+              <BusyButton
+                className="btn btn-sm btn-secondary"
+                busy={matching.resolving}
+                title="Resolve every alert the current filters match, on every page"
+                onClick={() => void resolveAllMatching()}
+              >
+                Resolve all matching
+              </BusyButton>
+            )}
+          </div>
+        )}
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+          {rows.map((a) => (
+            <AlertRow
+              key={a.id}
+              alert={a}
+              checked={selected.has(a.id)}
+              canWrite={canWrite}
+              onToggle={(c) => toggleSelect(a.id, c)}
+              isAcking={pendingAcks.isPending(a.id)}
+              onAck={() => void ackOne(a.id)}
+              onResolve={() => void resolveOne(a.id)}
+            />
+          ))}
+        </div>
+        <Pager offset={offset} pageSize={MONITORING_PAGE_SIZE} total={total} onChange={setOffset} />
+        </>
+      )}
+
+      {entries && !grouped && !openedGroup && <AlertSourceEntriesPanel key={source} entries={entries} />}
     </div>
   );
 }

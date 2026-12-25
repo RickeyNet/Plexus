@@ -86,7 +86,12 @@ vi.mock('@/api/monitoring', async (importOriginal) => ({
   useResolveAlert: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useSetAlertOwner: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useAddAlertNote: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useAlertStopTargets: (id: number | null) => {
+    stop.asked.push(id);
+    return { data: id == null ? undefined : { host_ids: [], entities: stop.entities } };
+  },
 }));
+const stop = vi.hoisted(() => ({ asked: [] as (number | null)[], entities: [] as unknown[] }));
 
 // Invented host: in the inventory, linked to a Cato site it was imported from.
 const HOST: AlertHostContext = {
@@ -172,9 +177,36 @@ beforeEach(() => {
   auth.current = { role: 'admin' };
   commands.current = { commands: [], reason: 'No show command helps with this alert on this device type', runs: [] };
   commands.asked = [];
+  stop.asked = [];
+  stop.entities = [];
 });
 
 describe('AlertDetail', () => {
+  const STOP = '>Stop monitoring</button>';
+  const collected = () => ok({ ...DETAIL, host: null, alert: { ...DETAIL.alert, host_id: null } });
+
+  it('offers to stop monitoring the device of an alert', () => {
+    expect(render()).toContain(STOP);
+    // The device is named by the alert itself: nothing more is asked.
+    expect(stop.asked.at(-1)).toBeNull();
+  });
+
+  it('offers it for an alert with no device only when it is about a collected item', () => {
+    state.result = collected();
+    expect(render()).not.toContain(STOP);
+    expect(stop.asked.at(-1)).toBe(42);
+    stop.entities = [{ provider: 'meraki', org_ref: 1, entity_type: 'device', name: 'ap-lobby' }];
+    expect(render()).toContain(STOP);
+  });
+
+  it('offers no stop monitoring to a read-only user, for either kind', () => {
+    auth.current = READ_ONLY;
+    stop.entities = [{ provider: 'meraki', org_ref: 1, entity_type: 'device', name: 'ap-lobby' }];
+    expect(render()).not.toContain(STOP);
+    state.result = collected();
+    expect(render()).not.toContain(STOP);
+  });
+
   it('shows the alert facts, what raised it and the actions', () => {
     const html = render();
     expect(state.asked.at(-1)).toBe(42);

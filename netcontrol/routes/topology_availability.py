@@ -52,6 +52,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlencode
 
 import routes.database as db
 
@@ -67,7 +68,8 @@ from netcontrol.integrations.availability import (
 )
 from netcontrol.integrations.link_metrics import SAMPLE_KEYS, lookback_since, new_samples
 from netcontrol.integrations.meraki.incident_match import summary_text
-from netcontrol.routes import entity_root_cause, meraki_incident_evidence, notification_channels
+from netcontrol.public_url import absolute_url, load_base_url
+from netcontrol.routes import entity_root_cause, meraki_incident_evidence, notification_channels, siem_forwarder
 from netcontrol.telemetry import configure_logging
 
 LOGGER = configure_logging("plexus.topology_availability")
@@ -246,6 +248,36 @@ async def _vendor_alert_already_raised(t: dict) -> bool:
         return False
 
 
+def _notice_event(
+    alert_id: Any,
+    name: str,
+    alert_type: str,
+    metric: str,
+    message: str,
+    severity: str,
+    value: float | None,
+    threshold: float | None,
+    dedup_key: str,
+) -> dict[str, Any]:
+    """The notice of an alert that has no inventory host."""
+    return {
+        "alert_id": alert_id,
+        "host_id": None,
+        "hostname": name,
+        "poll_id": None,
+        "rule_id": None,
+        "alert_type": alert_type,
+        "metric": metric,
+        "message": message,
+        "severity": severity,
+        "value": value,
+        "threshold": threshold,
+        "dedup_key": dedup_key,
+        "channel_ids": "",
+        "timestamp": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+
+
 async def deliver_alert(
     *,
     host_id: Any,
@@ -263,6 +295,7 @@ async def deliver_alert(
     subject_ref: str = "",
     subject_name: str = "",
     escalate: bool = False,
+    notify: bool = True,
 ) -> str:
     """Raise an alert about a topology entity: a monitoring alert on its
     inventory host when it has one, else straight to the notification
@@ -280,7 +313,10 @@ async def deliver_alert(
     condition clears: synthetic probes). ``escalate``: when the key's alert
     is already open at a lower severity (a warning that is now critical),
     it is raised to ``severity`` with its ``escalated`` notice
-    (``db.escalate_alert``) instead of only counting on it."""
+    (``db.escalate_alert``) instead of only counting on it.
+
+    ``notify=False``: the alert's notice is in a down summary; it is stored
+    and goes to the SIEM sinks only."""
     host = await db.get_host(int(host_id)) if host_id else None
     if host or subject_kind:
         alert_id = await db.create_monitoring_alert(
@@ -299,28 +335,17 @@ async def deliver_alert(
             subject_kind=subject_kind,
             subject_ref=str(subject_ref or "") if subject_kind else "",
             subject_name=str(subject_name or name or "") if subject_kind else "",
+            notify=notify,
         )
+        if not notify:
+            event = _notice_event(alert_id, name, alert_type, metric, message, severity, value, threshold, dedup_key)
+            await siem_forwarder.enqueue_alert(event)
         if escalate and severity == "critical":
             existing = await db.get_monitoring_alert(alert_id)
             if existing and existing.get("severity") == "warning" and not existing.get("acknowledged"):
                 await db.escalate_alert(alert_id, "critical", message=message, value=value)
         return "monitoring"
-    event = {
-        "alert_id": dedup_key,
-        "host_id": None,
-        "hostname": name,
-        "poll_id": None,
-        "rule_id": None,
-        "alert_type": alert_type,
-        "metric": metric,
-        "message": message,
-        "severity": severity,
-        "value": value,
-        "threshold": threshold,
-        "dedup_key": dedup_key,
-        "channel_ids": "",
-        "timestamp": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-    }
+    event = _notice_event(dedup_key, name, alert_type, metric, message, severity, value, threshold, dedup_key)
     await notification_channels.on_alert_created(event)
     return "notification"
 
@@ -339,10 +364,12 @@ async def alert_suppressed(host: dict | None, metric: str) -> bool:
         return False
 
 
-async def _raise_alert(t: dict) -> str:
+async def _raise_alert(t: dict, *, folded: bool = False) -> str:
     """Raise the alert of one transition. Returns how: ``monitoring``,
     ``notification``, ``meraki`` (already raised by the Meraki alerts) or
-    ``vendor_alert`` (already raised by a vendor alert feed)."""
+    ``vendor_alert`` (already raised by a vendor alert feed). ``folded``: its
+    notice is in a down summary; an entity with no inventory host is then
+    stored as an alert about the entity, so the summary's list has it."""
     if await _meraki_alert_already_raised(t):
         return "meraki"
     if await _vendor_alert_already_raised(t):
@@ -351,6 +378,13 @@ async def _raise_alert(t: dict) -> str:
         # What Meraki itself reports about the entity: named in the message
         # only; the key, mutes and notification are those of any state alert.
         t = {**t, "explained": summary_text(meraki_incident_evidence.for_transition(t, t["incident_rows"]))}
+    stored: dict[str, Any] = {}
+    if folded:
+        stored = {
+            "subject_kind": ENTITY_SUBJECT_KIND,
+            "subject_ref": dedup_key(t).removeprefix("topo:"),
+            "notify": False,
+        }
     return await deliver_alert(
         host_id=t.get("host_id"),
         name=t["name"],
@@ -360,7 +394,68 @@ async def _raise_alert(t: dict) -> str:
         severity="critical" if t["new_state"] == "down" else "warning",
         dedup_key=dedup_key(t),
         escalate=True,
+        **stored,
     )
+
+
+async def _down_summary(
+    provider: str, org_ref: int, org_name: str, down: list[dict]
+) -> tuple[set[str], list[notification_channels.ChannelRuntime]]:
+    """When ``down``, the entities of one collection that are newly down and
+    due an alert, reach the down summary limit: store one summary in place
+    of the notices of those with no inventory device (a critical alert on an
+    inventory device keeps its own). Returns the dedup keys it stands for
+    and the channels to wake once their alerts are stored; nothing below the
+    limit, and nothing (one notice each) when it cannot be stored."""
+    limit = notification_channels.down_summary_limit()
+    if limit <= 0 or len(down) < limit:
+        return set(), []
+    try:
+        new = []
+        for t in down:
+            if await _meraki_alert_already_raised(t) or await _vendor_alert_already_raised(t):
+                continue
+            new.append(t)
+        if len(new) < limit:
+            return set(), []
+        alerts, folded = [], []
+        for t in new:
+            host = await db.get_host(int(t["host_id"])) if t.get("host_id") else None
+            event = _notice_event(
+                dedup_key(t),
+                t["name"],
+                ALERT_TYPE,
+                f"topology {t['entity_type']}",
+                _message(t),
+                "critical",
+                None,
+                None,
+                dedup_key(t),
+            )
+            event["host_id"] = int(host["id"]) if host else None
+            event["site"] = t.get("site") or ""
+            event["type_label"] = TYPE_LABELS.get(t["entity_type"], t["entity_type"])
+            alerts.append(event)
+            if not host:
+                folded.append(event)
+        if not folded:
+            return set(), []
+        label = PROVIDER_LABELS.get(provider, provider)
+        source = f"{label} ({org_name})" if org_name else label
+        query = urlencode(
+            {
+                "subject_kind": "source",
+                "subject_ref": f"{provider}:{org_ref}",
+                "ack": "unresolved",
+                "about": source[:200],
+            }
+        )
+        url = absolute_url(await load_base_url(), f"/monitoring/alerts?{query}")
+        woken = await notification_channels.queue_down_summary(source, f"{provider}:{org_ref}", alerts, folded, url)
+    except Exception as exc:  # noqa: BLE001 - then each alert sends its own
+        LOGGER.warning("topology availability: %s org %s down summary: %s", provider, org_ref, type(exc).__name__)
+        return set(), []
+    return {a["dedup_key"] for a in folded}, woken
 
 
 async def _raise_failover(t: dict) -> str:
@@ -602,7 +697,31 @@ async def record_snapshot_states(
         if provider == "meraki" and any(t["entity_type"] != "certificate" for t in alerts)
         else None
     )
-    for t in alerts:
+    down = [
+        t
+        for t in alerts
+        if t["entity_type"] != "certificate"
+        and t["new_state"] == "down"
+        and (t["entity_type"], t["entity_id"]) not in cause.held
+        and not (index and index.covered({**t, "meta": metas.get((t["entity_type"], t["entity_id"]), {})}))
+    ]
+    org_name = str((snapshot.get("org") or {}).get("name") or "")
+    summed, woken = await _down_summary(
+        provider,
+        org_ref,
+        org_name,
+        [
+            {
+                **t,
+                "behind_note": cause.notes.get((t["entity_type"], t["entity_id"]), ""),
+                "meta": metas.get((t["entity_type"], t["entity_id"]), {}),
+            }
+            for t in down
+        ],
+    )
+    # The summed ones first: stored before any notice wakes a sender, which
+    # records the summary on their timelines.
+    for t in sorted(alerts, key=lambda a: dedup_key(a) not in summed):
         if t["entity_type"] == "certificate":
             continue  # its expiry tier alerts instead (below)
         if (t["entity_type"], t["entity_id"]) in cause.held:
@@ -619,12 +738,13 @@ async def record_snapshot_states(
                     "behind_note": cause.notes.get((t["entity_type"], t["entity_id"]), ""),
                     "meta": metas.get((t["entity_type"], t["entity_id"]), {}),
                     **({"incident_rows": incident_rows} if provider == "meraki" else {}),
-                }
+                },
+                folded=dedup_key(t) in summed,
             )
             alerted += 1
         except Exception as exc:  # noqa: BLE001 - delivery must never break the collection
             LOGGER.warning("topology availability: alert for %s failed: %s", dedup_key(t), type(exc).__name__)
-    org_name = str((snapshot.get("org") or {}).get("name") or "")
+    notification_channels.wake_channels(woken)
     for change in changes:
         LOGGER.info(
             "topology availability: %s failed over (%s -> %s)",
@@ -667,7 +787,9 @@ async def record_snapshot_states(
         try:
             # The state alert of an inventory host closes with a recovery
             # notice; an entity without a host alerted by notification only.
-            await db.resolve_monitoring_alerts(dedup_key(t), "auto-resolved", notify=True)
+            # With no host, a stored alert is a down summary's: the recovery
+            # stays silent, as for one that alerted by notification only.
+            await db.resolve_monitoring_alerts(dedup_key(t), "auto-resolved", notify=bool(t.get("host_id")))
         except Exception as exc:  # noqa: BLE001 - delivery must never break the collection
             LOGGER.warning("topology availability: resolving %s failed: %s", dedup_key(t), type(exc).__name__)
     if result["transitions"]:

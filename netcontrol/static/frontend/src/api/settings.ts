@@ -1059,6 +1059,8 @@ export interface NotificationChannelsResponse {
   channels: NotificationChannel[];
   default_channel_ids: string[];
   routes?: NotificationRoute[];
+  /** New down alerts of one source in one collection from which one summary is sent; 0: off. */
+  down_summary_limit?: number;
   /** The `{variable}` names a notice template may use. */
   template_variables?: string[];
   stats: NotificationChannelStats[];
@@ -1132,6 +1134,18 @@ export function useSetNotificationDefaults() {
         '/admin/notification-channels-defaults',
         { method: 'PUT', body: { default_channel_ids } },
       ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'notification-channels'] }),
+  });
+}
+
+export function useSetDownSummaryLimit() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (limit: number) =>
+      apiRequest<{ down_summary_limit: number }>('/admin/notification-down-summary', {
+        method: 'PUT',
+        body: { limit },
+      }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'notification-channels'] }),
   });
 }

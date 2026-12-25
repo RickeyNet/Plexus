@@ -70,6 +70,10 @@ __all__ = [
     "acknowledge_monitoring_alert",
     "ALERT_STATES",
     "ALERT_STATE_FILTERS",
+    "ALERT_GROUP_BYS",
+    "ALERT_GROUP_NONE",
+    "group_monitoring_alerts",
+    "list_alert_subjects",
     "MAX_ACK_EXPIRY_MINUTES",
     "MAX_ALERT_NOTE_LENGTH",
     "ACK_EXPIRED_RESOLVED_BY",
@@ -1310,6 +1314,40 @@ def _entity_alerts_condition(key: str, params: list) -> str:
     return "(" + " OR ".join(parts) + ")"
 
 
+# What the alert list can be grouped by.
+ALERT_GROUP_BYS: tuple[str, ...] = ("type", "source", "site", "device_type", "device")
+# The key of the alerts that have no site, device type or device.
+ALERT_GROUP_NONE = "none"
+
+
+def _alert_group_key_sql(group_by: str) -> str:
+    """The SQL text expression giving the group of an alert row ``a`` (its
+    host ``h`` joined). Every alert is in exactly one group of each kind, so
+    the counts of ``group_monitoring_alerts`` add up to the list, and the
+    list kept to one key (``_alerts_where``) holds exactly that group.
+
+    ``source`` uses the keys of the list's Source filter, each alert under
+    the first that fits (a Cato check before the Cato integration), and the
+    subject kind, else ``other``, for the alerts no Source filter covers."""
+    if group_by == "type":
+        return "a.alert_type"
+    if group_by == "site":
+        return f"COALESCE(CAST(h.site_id AS TEXT), '{ALERT_GROUP_NONE}')"
+    if group_by == "device_type":
+        return f"COALESCE(NULLIF(h.device_type, ''), '{ALERT_GROUP_NONE}')"
+    if group_by == "device":
+        return f"COALESCE(CAST(a.host_id AS TEXT), '{ALERT_GROUP_NONE}')"
+    if group_by == "source":
+        # Fixed module constants only, so they are written into the SQL.
+        whens = [f"WHEN a.subject_kind = '{kind}' THEN '{key}'" for key, kind in ALERT_SOURCE_SUBJECTS.items()]
+        whens += [f"WHEN a.alert_type = '{kind}' THEN '{key}'" for key, kind in ALERT_SOURCE_TYPES.items()]
+        whens += [f"WHEN a.metric LIKE '{name} %' THEN '{name}'" for name in _INTEGRATION_SOURCES]
+        whens.append("WHEN a.host_id IS NOT NULL AND a.subject_kind = '' THEN 'device'")
+        whens.append("WHEN a.subject_kind <> '' THEN a.subject_kind")
+        return f"CASE {' '.join(whens)} ELSE 'other' END"
+    raise ValueError(f"unknown alert grouping {group_by!r}")
+
+
 def _alerts_where(
     host_id: int | None,
     acknowledged: bool | None,
@@ -1330,6 +1368,8 @@ def _alerts_where(
     subject_ref: str = "",
     dedup_keys: Iterable[str] | None = None,
     max_id: int | None = None,
+    group_by: str = "",
+    group_key: str = "",
 ) -> tuple[str, list]:
     """The WHERE of the alert list and of its count, built once so the
     object scope (``group_ids``) and every filter narrow both alike.
@@ -1365,9 +1405,15 @@ def _alerts_where(
     itself by its subject (``ALERT_SUBJECT_KINDS``), an integration entity
     (``entity``, its key) by ``_entity_alerts_condition``. ``dedup_keys``
     keeps the alerts of those keys exactly (an access point's,
-    ``wireless_health.ap_alert_keys``); an empty list matches nothing."""
+    ``wireless_health.ap_alert_keys``); an empty list matches nothing.
+
+    ``group_by`` with ``group_key`` keeps the alerts of one group of the
+    grouped view (``_alert_group_key_sql``)."""
     clauses: list[str] = []
     params: list = []
+    if group_by:
+        clauses.append(f"{_alert_group_key_sql(group_by)} = ?")
+        params.append(str(group_key))
     if max_id is not None:
         clauses.append("a.id <= ?")
         params.append(int(max_id))
@@ -1472,6 +1518,8 @@ async def get_monitoring_alerts(
     subject_ref: str = "",
     dedup_keys: Iterable[str] | None = None,
     max_id: int | None = None,
+    group_by: str = "",
+    group_key: str = "",
 ) -> list[dict]:
     """Alerts, newest first; ``max_id`` leaves out alerts raised after that
     id (a stable window while alerts arrive); ``group_ids`` keeps the alerts of hosts in
@@ -1511,6 +1559,8 @@ async def get_monitoring_alerts(
             subject_ref=subject_ref,
             dedup_keys=dedup_keys,
             max_id=max_id,
+            group_by=group_by,
+            group_key=group_key,
         )
         page_sql = _limit_offset(limit, offset, params)
         cursor = await db.execute(
@@ -1547,6 +1597,8 @@ async def count_monitoring_alerts(
     subject_kind: str = "",
     subject_ref: str = "",
     dedup_keys: Iterable[str] | None = None,
+    group_by: str = "",
+    group_key: str = "",
 ) -> int:
     """How many alerts ``get_monitoring_alerts`` returns with the same
     filters and no limit."""
@@ -1568,6 +1620,8 @@ async def count_monitoring_alerts(
         subject_kind=subject_kind,
         subject_ref=subject_ref,
         dedup_keys=dedup_keys,
+        group_by=group_by,
+        group_key=group_key,
     )
     db = await _dbcore.get_db(read_only=True)
     try:
@@ -1578,6 +1632,109 @@ async def count_monitoring_alerts(
             tuple(params),
         )
         return int(await fetch_scalar(cursor, 0))
+    finally:
+        await db.close()
+
+
+async def group_monitoring_alerts(
+    group_by: str,
+    *,
+    host_id: int | None = None,
+    acknowledged: bool | None = None,
+    severity: str | None = None,
+    group_ids: Iterable[int] | None = None,
+    search: str = "",
+    metric: str | None = None,
+    source: str = "",
+    rule_id: int | None = None,
+    state: str = "",
+    owner: str | None = None,
+    dedup_key: str = "",
+    subject_kind: str = "",
+    subject_ref: str = "",
+    dedup_keys: Iterable[str] | None = None,
+) -> list[dict]:
+    """The alerts ``get_monitoring_alerts`` lists with these filters, every
+    page, counted by ``group_by`` (one of ``ALERT_GROUP_BYS``), the largest
+    group first: ``key`` (what the list takes as ``group_key``), ``name``
+    (the site's or device's, else empty), ``total``, ``critical``,
+    ``warning``, ``info`` and ``oldest`` (when the oldest was raised)."""
+    key_sql = _alert_group_key_sql(group_by)
+    name_sql = {"site": "s.name", "device": "h.hostname"}.get(group_by, "''")
+    where, params = _alerts_where(
+        host_id,
+        acknowledged,
+        severity,
+        group_ids,
+        search,
+        metric,
+        source=source,
+        dedup_key=dedup_key,
+        rule_id=rule_id,
+        state=state,
+        owner=owner,
+        subject_kind=subject_kind,
+        subject_ref=subject_ref,
+        dedup_keys=dedup_keys,
+    )
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT {key_sql} AS key, COALESCE(MAX({name_sql}), '') AS name, COUNT(*) AS total,
+                       COUNT(CASE WHEN a.severity = 'critical' THEN 1 END) AS critical,
+                       COUNT(CASE WHEN a.severity = 'warning' THEN 1 END) AS warning,
+                       COUNT(CASE WHEN a.severity = 'info' THEN 1 END) AS info,
+                       MIN(a.created_at) AS oldest
+                FROM monitoring_alerts a
+                LEFT JOIN hosts h ON h.id = a.host_id
+                LEFT JOIN geo_sites s ON s.id = h.site_id
+                WHERE {where}
+                GROUP BY 1
+                ORDER BY total DESC, name, key""",  # nosec B608 - fixed clauses, placeholders only
+            tuple(params),
+        )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def list_alert_subjects(*, alert_id: int | None = None, **filters) -> list[dict]:
+    """What the alerts of these filters (``_alerts_where`` keywords, or the
+    one alert ``alert_id``) are about, each combination once: ``host_id``,
+    ``dedup_key``, ``subject_kind``, ``subject_ref`` and, for a vendor feed
+    alert about an integration entity, that entity's ``org_ref``,
+    ``entity_type`` and ``entity_id`` (else NULL)."""
+    if alert_id is not None:
+        where, params = "a.id = ?", [int(alert_id)]
+    else:
+        args = {
+            "host_id": None,
+            "acknowledged": None,
+            "severity": None,
+            "group_ids": None,
+            "search": "",
+            "metric": None,
+            **filters,
+        }
+        where, params = _alerts_where(**args)
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT DISTINCT a.host_id, a.dedup_key, a.subject_kind, a.subject_ref,
+                       COALESCE(v.org_ref, m.org_ref) AS org_ref,
+                       COALESCE(v.entity_type, CASE WHEN m.device_serial <> '' THEN 'device' END) AS entity_type,
+                       COALESCE(v.entity_id, CASE WHEN m.device_serial <> '' THEN 'd:' || m.device_serial END)
+                           AS entity_id
+                FROM monitoring_alerts a
+                LEFT JOIN hosts h ON h.id = a.host_id
+                LEFT JOIN vendor_alerts v
+                  ON a.subject_kind = 'vendor_alert' AND a.subject_ref = v.provider || ':' || v.alert_key
+                LEFT JOIN meraki_alerts m
+                  ON a.subject_kind = 'vendor_alert' AND a.subject_ref = 'meraki:' || m.alert_key
+                WHERE {where}""",  # nosec B608 - fixed clauses, placeholders only
+            tuple(params),
+        )
+        return rows_to_list(await cursor.fetchall())
     finally:
         await db.close()
 
@@ -2977,6 +3134,8 @@ async def acknowledge_matching_alerts(
     subject_kind: str = "",
     subject_ref: str = "",
     dedup_keys: Iterable[str] | None = None,
+    group_by: str = "",
+    group_key: str = "",
 ) -> int:
     """Acknowledge every unacknowledged alert ``get_monitoring_alerts``
     lists with these filters, on every page (``_alerts_where``, so the list,
@@ -3000,6 +3159,8 @@ async def acknowledge_matching_alerts(
         subject_kind=subject_kind,
         subject_ref=subject_ref,
         dedup_keys=dedup_keys,
+        group_by=group_by,
+        group_key=group_key,
     )
     expiry_sql, expiry_params = _ack_expiry_sql(expires_minutes)
     db = await _dbcore.get_db()
@@ -3039,6 +3200,8 @@ def _resolvable_where(
     subject_ref: str = "",
     dedup_keys: Iterable[str] | None = None,
     max_id: int | None = None,
+    group_by: str = "",
+    group_key: str = "",
 ) -> tuple[str, list]:
     """``_alerts_where`` for the alerts a resolve may change: those the list's
     filters match whose state is not ``resolved``. ``state`` is the list's
@@ -3059,6 +3222,8 @@ def _resolvable_where(
         subject_ref=subject_ref,
         dedup_keys=dedup_keys,
         max_id=max_id,
+        group_by=group_by,
+        group_key=group_key,
     )
 
 

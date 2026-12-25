@@ -45,6 +45,7 @@ Sign-in, users, admin, audit, credentials, secret variables, API and MCP tokens,
 - `PUT /api/admin/login-rules` → `admin_update_login_rules` · deps: `require_admin`
 - `PUT /api/admin/notification-channels-defaults` → `admin_set_notification_defaults` · deps: `require_admin`
 - `PUT /api/admin/notification-channels/{channel_id}` → `admin_update_notification_channel` · deps: `require_admin`
+- `PUT /api/admin/notification-down-summary` → `admin_set_down_summary_limit` · deps: `require_admin`
 - `PUT /api/admin/notification-routes` → `admin_set_notification_routes` · deps: `require_admin`
 - `PUT /api/admin/public-url` → `admin_set_public_url` · deps: `require_admin`
 - `PUT /api/admin/siem-sinks/{sink_id}` → `admin_update_siem_sink` · deps: `require_admin`

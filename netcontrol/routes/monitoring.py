@@ -3377,7 +3377,10 @@ _ALERT_STATE_PATTERN = rf"^({'|'.join(db.ALERT_STATE_FILTERS)})?$"
 _TARGET_NOT_FOUND = "Target not found"
 # What the alert list's subject filter takes (``_alert_subject_filter``):
 # the subject kinds of ``db.ALERT_SUBJECT_KINDS``, an access point, a certificate.
-_ALERT_SUBJECT_PATTERN = rf"^({'|'.join((*db.ALERT_SUBJECT_KINDS, 'ap', 'certificate'))})?$"
+_ALERT_GROUP_BY_PATTERN = rf"^({'|'.join(db.ALERT_GROUP_BYS)})?$"
+# Longer than any group key (an alert type, device type, source or id).
+_ALERT_GROUP_KEY_MAX = 200
+_ALERT_SUBJECT_PATTERN = rf"^({'|'.join((*db.ALERT_SUBJECT_KINDS, 'ap', 'certificate', 'source'))})?$"
 # A checked or manual certificate's key (``scan:12``, ``manual:3``) or id;
 # an OPNsense one's (``opnsense:<org_ref>:<entity id>``).
 _CERT_ID_KEY_RE = re.compile(r"^(?:(?:scan|manual):)?(\d{1,18})$")
@@ -3528,9 +3531,7 @@ async def monitoring_polls(
     return {"polls": polls, "total": total}
 
 
-async def _flagged_hosts(
-    request: Request, scope: dict, filters: dict, group_id: int | None
-) -> tuple[dict, dict]:
+async def _flagged_hosts(request: Request, scope: dict, filters: dict, group_id: int | None) -> tuple[dict, dict]:
     """The hosts whose health state is not ok (by host id, in list order) and
     their health. Reads and scores every matching host, so callers that page
     through the result compute it once."""
@@ -3760,7 +3761,11 @@ async def monitoring_alerts(
     unowned: bool = Query(default=False),
     subject_kind: str = Query(default="", pattern=_ALERT_SUBJECT_PATTERN),
     subject_ref: str = Query(default="", max_length=db.SUBJECT_REF_MAX),
+    group_by: str = Query(default="", pattern=_ALERT_GROUP_BY_PATTERN),
+    group_key: str = Query(default="", max_length=_ALERT_GROUP_KEY_MAX),
 ):
+    # ``group_by`` with ``group_key`` keeps the alerts of one group of
+    # ``GET /api/monitoring/alerts/groups`` (``_alert_group_filter``).
     # ``subject_kind`` with ``subject_ref`` keeps the alerts about that one
     # thing, exactly (``_alert_subject_filter``), never by its name;
     # ``q`` matches hostname, message or metric; ``source`` keeps the alerts
@@ -3773,6 +3778,7 @@ async def monitoring_alerts(
     if unowned:
         owner = ""
     subject = await _alert_subject_filter(subject_kind, subject_ref)
+    group = _alert_group_filter(group_by, group_key)
     alerts = await db.get_monitoring_alerts(
         host_id,
         acknowledged,
@@ -3786,6 +3792,7 @@ async def monitoring_alerts(
         state=state,
         owner=owner,
         **subject,
+        **group,
         **scope,
     )
     _annotate_alert_rows(alerts)
@@ -3802,6 +3809,7 @@ async def monitoring_alerts(
         state=state,
         owner=owner,
         **subject,
+        **group,
         **scope,
     )
     return {"alerts": alerts, "total": total}
@@ -3876,6 +3884,8 @@ async def monitoring_alerts_export(
     unowned: bool = Query(default=False),
     subject_kind: str = Query(default="", pattern=_ALERT_SUBJECT_PATTERN),
     subject_ref: str = Query(default="", max_length=db.SUBJECT_REF_MAX),
+    group_by: str = Query(default="", pattern=_ALERT_GROUP_BY_PATTERN),
+    group_key: str = Query(default="", max_length=_ALERT_GROUP_KEY_MAX),
 ):
     """The alert list as a CSV file: every alert the caller may read that
     matches the same filters as ``GET /api/monitoring/alerts``, all pages,
@@ -3885,6 +3895,7 @@ async def monitoring_alerts_export(
     if unowned:
         owner = ""
     subject = await _alert_subject_filter(subject_kind, subject_ref)
+    group = _alert_group_filter(group_by, group_key)
     # The window is fixed by the newest id on the first page, so an alert
     # raised during the export does not shift the later pages and repeat a
     # row; each page becomes CSV cells at once, so only cells are kept.
@@ -3906,6 +3917,7 @@ async def monitoring_alerts_export(
             state=state,
             owner=owner,
             **subject,
+            **group,
             **scope,
         )
         if max_id is None and page:
@@ -3921,13 +3933,24 @@ async def monitoring_alerts_export(
     )
 
 
+def _alert_group_filter(group_by: str, group_key: str) -> dict[str, str]:
+    """The alert list filter of one group of the grouped view, as
+    ``db.get_monitoring_alerts`` keywords. One half without the other is
+    refused, so an action on every matching alert cannot widen to all."""
+    if bool(group_by) != bool(group_key):
+        raise HTTPException(status_code=400, detail="group_by and group_key are used together")
+    return {"group_by": group_by, "group_key": group_key} if group_by else {}
+
+
 async def _alert_subject_filter(kind: str, ref: str) -> dict[str, Any]:
     """The alert list filter of one subject, as ``db.get_monitoring_alerts``
     keywords: a probe, path test, service, feed entry or integration entity
     by its subject (``subject_kind``, ``subject_ref``); an access point
     (``ap``, its id) by its alerts' keys (``wireless_health.ap_alert_keys``);
     a certificate (``certificate``, its key or id) by its alerts' key
-    (``tlscert:<id>``), an OPNsense one as the entity it is. A subject that
+    (``tlscert:<id>``), an OPNsense one as the entity it is; a source
+    (``source``, ``<provider>:<org_ref>``: the availability alerts of
+    everything it reports, a down summary's link). A subject that
     is not found matches nothing. The object scope of the list still
     applies; the lookup itself returns nothing to the caller."""
     if not kind:
@@ -3943,6 +3966,12 @@ async def _alert_subject_filter(kind: str, ref: str) -> dict[str, Any]:
             return {"dedup_key": cert_inventory.alert_key_prefix(int(found.group(1)))}
         if found := _CERT_OPNSENSE_KEY_RE.match(ref):
             return {"subject_kind": "entity", "subject_ref": f"opnsense:{found.group(1)}:certificate:{found.group(2)}"}
+        return {"dedup_keys": []}
+    if kind == "source":
+        # No regular expression: CodeQL flags one run on the caller's value.
+        provider, _, org = ref.partition(":")
+        if provider.isascii() and provider.isalpha() and provider.islower() and org.isdecimal():
+            return {"dedup_key": f"topo:{ref}"}
         return {"dedup_keys": []}
     return {"subject_kind": kind, "subject_ref": ref}
 
@@ -3961,6 +3990,134 @@ def _annotate_alert_rows(alerts: list[dict]) -> None:
 _INCIDENT_NOT_FOUND = "Incident not found"
 # The most alerts the incident page lists.
 _INCIDENT_ALERTS_MAX = 1000
+
+
+@router.get("/api/monitoring/alerts/groups")
+@scoped("list")
+async def monitoring_alert_groups(
+    request: Request,
+    group_by: str = Query(pattern=rf"^({'|'.join(db.ALERT_GROUP_BYS)})$"),
+    host_id: int | None = Query(default=None),
+    acknowledged: bool | None = Query(default=None),
+    severity: str | None = Query(default=None),
+    q: str = Query(default="", max_length=200),
+    metric: str | None = Query(default=None, max_length=200),
+    source: str = Query(default="", max_length=32, pattern=r"^[a-z0-9_-]*$"),
+    rule_id: int | None = Query(default=None, ge=1),
+    state: str = Query(default="", pattern=_ALERT_STATE_PATTERN),
+    owner: str | None = Query(default=None, max_length=150),
+    unowned: bool = Query(default=False),
+    subject_kind: str = Query(default="", pattern=_ALERT_SUBJECT_PATTERN),
+    subject_ref: str = Query(default="", max_length=db.SUBJECT_REF_MAX),
+):
+    """The alerts ``GET /api/monitoring/alerts`` would list with the same
+    filters, all pages, grouped by alert type, source, site, device type or
+    device, the largest group first: ``{"groups": [{key, name, total,
+    critical, warning, info, oldest}], "total": <alerts>}``. The object scope
+    of the list applies. A group's ``key`` is the list's ``group_key``."""
+    scope = await group_filter(request)
+    if unowned:
+        owner = ""
+    subject = await _alert_subject_filter(subject_kind, subject_ref)
+    groups = await db.group_monitoring_alerts(
+        group_by,
+        host_id=host_id,
+        acknowledged=acknowledged,
+        severity=severity,
+        search=q,
+        metric=metric,
+        source=source,
+        rule_id=rule_id,
+        state=state,
+        owner=owner,
+        **subject,
+        **scope,
+    )
+    return {"groups": groups, "total": sum(g["total"] for g in groups)}
+
+
+def _alert_entity(row: dict, entities: dict[str, dict]) -> dict | None:
+    """The tracked integration entity an alert (a ``db.list_alert_subjects``
+    row) is about, out of ``entities`` by their key: its subject, a vendor
+    feed entry's entity, or the entity of its ``topo:<key>[:…]`` dedup key."""
+    if row.get("subject_kind") == "entity":
+        if found := entities.get(str(row.get("subject_ref") or "")):
+            return found
+    if row.get("entity_id"):
+        provider = str(row.get("subject_ref") or "").split(":", 1)[0]
+        key = topology_tracking.entity_subject_ref({**row, "provider": provider})
+        if found := entities.get(key):
+            return found
+    dedup = str(row.get("dedup_key") or "")
+    if not dedup.startswith("topo:"):
+        return None
+    key = dedup[len("topo:") :]
+    # The entity id may hold colons, so parts are cut from the end.
+    while key and key not in entities:
+        key = key.rpartition(":")[0]
+    return entities.get(key)
+
+
+@router.get("/api/monitoring/alerts/stop-targets")
+@scoped("list")
+async def monitoring_alert_stop_targets(
+    request: Request,
+    alert_id: int | None = Query(default=None, ge=1),
+    host_id: int | None = Query(default=None),
+    acknowledged: bool | None = Query(default=None),
+    severity: str | None = Query(default=None),
+    q: str = Query(default="", max_length=200),
+    metric: str | None = Query(default=None, max_length=200),
+    source: str = Query(default="", max_length=32, pattern=r"^[a-z0-9_-]*$"),
+    rule_id: int | None = Query(default=None, ge=1),
+    state: str = Query(default="", pattern=_ALERT_STATE_PATTERN),
+    owner: str | None = Query(default=None, max_length=150),
+    unowned: bool = Query(default=False),
+    subject_kind: str = Query(default="", pattern=_ALERT_SUBJECT_PATTERN),
+    subject_ref: str = Query(default="", max_length=db.SUBJECT_REF_MAX),
+    group_by: str = Query(default="", pattern=_ALERT_GROUP_BY_PATTERN),
+    group_key: str = Query(default="", max_length=_ALERT_GROUP_KEY_MAX),
+):
+    """What "Stop monitoring" covers for one alert (``alert_id``) or for the
+    alerts the list's filters match: ``{"host_ids": [...], "entities":
+    [{provider, org_ref, entity_type, name, site, raw_status}]}``, the
+    inventory devices the alerts are on, and the tracked integration
+    entities of the alerts with no device. A caller limited to some
+    inventory groups gets no entities (rules reach beyond groups)."""
+    if alert_id is not None:
+        alert = await db.get_monitoring_alert(alert_id)
+        if not alert:
+            raise HTTPException(status_code=404, detail=_ALERT_NOT_FOUND)
+        await _require_alert_row(request, alert)
+        rows = await db.list_alert_subjects(alert_id=alert_id)
+    else:
+        rows = await db.list_alert_subjects(
+            host_id=host_id,
+            acknowledged=acknowledged,
+            severity=severity,
+            search=q,
+            metric=metric,
+            source=source,
+            rule_id=rule_id,
+            state=state,
+            owner="" if unowned else owner,
+            **await _alert_subject_filter(subject_kind, subject_ref),
+            **_alert_group_filter(group_by, group_key),
+            **await group_filter(request),
+        )
+    host_ids = sorted({int(r["host_id"]) for r in rows if r.get("host_id") is not None})
+    others = [r for r in rows if r.get("host_id") is None]
+    found: dict[str, dict] = {}
+    if others and not (await request_scope(request)).restricted:
+        entities = {topology_tracking.entity_subject_ref(e): e for e in await db.list_topology_entity_states()}
+        for row in others:
+            if entity := _alert_entity(row, entities):
+                found[topology_tracking.entity_subject_ref(entity)] = entity
+    fields = ("provider", "org_ref", "entity_type", "name", "site", "raw_status")
+    return {
+        "host_ids": host_ids,
+        "entities": [{k: entity.get(k) for k in fields} for _, entity in sorted(found.items())],
+    }
 
 
 @router.get("/api/monitoring/incidents")
@@ -5557,6 +5714,8 @@ class AlertFilterBody(BaseModel):
     owner: str | None = Field(default=None, max_length=150)
     subject_kind: str = Field(default="", pattern=_ALERT_SUBJECT_PATTERN)
     subject_ref: str = Field(default="", max_length=db.SUBJECT_REF_MAX)
+    group_by: str = Field(default="", pattern=_ALERT_GROUP_BY_PATTERN)
+    group_key: str = Field(default="", max_length=_ALERT_GROUP_KEY_MAX)
 
 
 class AlertMatchFilter(AlertFilterBody):
@@ -5586,6 +5745,7 @@ async def _matching_filter(body: AlertFilterBody, request: Request) -> dict[str,
         "rule_id": body.rule_id,
         "owner": body.owner,
         **await _alert_subject_filter(body.subject_kind, body.subject_ref),
+        **_alert_group_filter(body.group_by, body.group_key),
         **await group_filter(request, write=True),
     }
 
@@ -6420,9 +6580,7 @@ async def bulk_create_topology_mutes_api(body: TopologyMuteBulkCreate, request: 
     await _require_mutes(request, wanted, not_found=_ENTITY_NOT_FOUND)
     reason = _mute_reason(body.reason)
     await _require_tracked(wanted)
-    mutes = await db.create_topology_mutes(
-        wanted, reason=reason, created_by=_session_user(request), keep_existing=True
-    )
+    mutes = await db.create_topology_mutes(wanted, reason=reason, created_by=_session_user(request), keep_existing=True)
     acknowledged = await _acknowledge_muted(mutes)
     await _audit_mutes(request, "topology.muted", [m for m in mutes if m["created"]])
     return {"mutes": mutes, "acknowledged": acknowledged}

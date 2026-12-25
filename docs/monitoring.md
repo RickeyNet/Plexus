@@ -2422,6 +2422,41 @@ threshold, times seen, owner, rule, and who acknowledged and resolved it and
 when (`GET /api/monitoring/alerts/export`). Text a spreadsheet could read as a
 formula is prefixed with an apostrophe.
 
+**Grouping.** **Not grouped** in the toolbar can be changed to **Group by
+alert type**, **source**, **site**, **device type** or **device**. The list is
+then replaced by one card per group, the largest first, with the number of
+alerts, how many are critical, warning and info, and when the oldest was
+raised. Every alert the filters match is counted (all pages), and only those
+you may read. A group's name opens the normal list kept to it; its chip (for
+example **Site:**) goes back to the groups. **Acknowledge all matching**,
+**Resolve all matching** and **Export CSV** then keep to that group. The
+grouping and the opened group are part of the page address
+(`?group_by=site`, with `group_key` for an opened group).
+
+**Silencing a group.** Each group card has what silences it, over the alerts
+of the group that the filters match:
+
+- **Acknowledge all** and **Resolve all** (Modify on Monitoring) do what
+  **Acknowledge all matching** and **Resolve all matching** do, for that
+  group, after a confirmation.
+- **Stop monitoring** opens the monitoring mode dialog for the inventory
+  devices the alerts are on (Modify on Inventory; see
+  [monitoring modes](#monitoring-mode-per-group-and-host)), or the **not monitored** rule form
+  (**Configure > Not monitored**) filled in for what an integration collects
+  (Modify on Monitoring, and not an account limited to inventory groups).
+  A group with both asks which to do first. For several collected items the
+  form holds only what they all share, so check its count before adding the
+  rule. Alerts about neither, such as a probe with no device, have nothing to
+  stop here.
+
+An alert's own page has the same **Stop monitoring** button.
+
+A device's site is the one it is assigned to (**No site** without one).
+**Source** uses the choices of the source filter and puts each alert under
+one: a Cato check before Cato. Alerts that filter has no choice for, such as
+a service's, have groups of their own. Alerts with no device are under **No
+device**, **No site** and **No device type**.
+
 **Right now.** Above the list, while something is wrong, a summary shows the
 monitoring rows of the Dashboard's **Needs attention**, counted from the same
 data by the same code: devices unreachable, devices critical, interfaces down

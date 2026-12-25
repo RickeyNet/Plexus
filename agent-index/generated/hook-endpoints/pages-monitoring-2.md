@@ -2,7 +2,7 @@
 
 # Hook endpoints: pages-monitoring
 
-Modules imported mostly by `pages-monitoring` files (part 2 of 4). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
+Modules imported mostly by `pages-monitoring` files (part 2 of 5). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
 
 ## netcontrol/static/frontend/src/api/graphTemplates.ts
 
@@ -54,8 +54,8 @@ Modules imported mostly by `pages-monitoring` files (part 2 of 4). Each exported
 - `useAssignSnmpProfile`: `PUT /api/inventory/{groupId}/snmp-profile-assignment` → `netcontrol/routes/inventory.py:update_group_snmp_profile_assignment` · used by `pages/Inventory/Inventory.tsx`
 - `useSetHostsSnmpProfile`: `POST /api/hosts/snmp-profile` → `netcontrol/routes/inventory.py:set_hosts_snmp_profile` · used by `pages/Inventory/BulkSnmpProfileModal.tsx`
 - `useSetHostsMonitoringMode`: `POST /api/hosts/monitoring-mode` → `netcontrol/routes/inventory.py:set_hosts_monitoring_mode` · used by `pages/Inventory/BulkMonitoringModeModal.tsx`
-- `previewHostsMonitoringMode`: `POST /api/hosts/monitoring-mode` → `netcontrol/routes/inventory.py:set_hosts_monitoring_mode` · used by `pages/Monitoring/DevicesTab.tsx`
-- `useSetDevicesMonitoringMode`: `POST /api/hosts/monitoring-mode` → `netcontrol/routes/inventory.py:set_hosts_monitoring_mode` · used by `pages/Monitoring/DevicesTab.tsx`
+- `previewHostsMonitoringMode`: `POST /api/hosts/monitoring-mode` → `netcontrol/routes/inventory.py:set_hosts_monitoring_mode` · used by `pages/Monitoring/useApplyMonitoringMode.ts`
+- `useSetDevicesMonitoringMode`: `POST /api/hosts/monitoring-mode` → `netcontrol/routes/inventory.py:set_hosts_monitoring_mode` · used by `pages/Monitoring/useApplyMonitoringMode.ts`
 - `useTestHostSnmpProfile`: `POST /api/hosts/{hostId}/snmp-profile/test` → `netcontrol/routes/inventory.py:test_host_snmp_profile` · used by `pages/Inventory/HostModal.tsx`
 - `useDiscoverySshDefaults`: `GET /api/inventory/{groupId}/discovery/ssh-defaults` → `netcontrol/routes/inventory.py:group_discovery_ssh_defaults`; `GET /api/inventory/discovery/ssh-defaults` → `netcontrol/routes/inventory.py:discovery_ssh_defaults` · used by `pages/Inventory/DiscoveryModal.tsx`
 - `useScanInventoryGroup`: `POST /api/inventory/{groupId}/discovery/scan` → `netcontrol/routes/inventory.py:discovery_scan`

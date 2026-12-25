@@ -104,7 +104,7 @@
 - `monitoring.py` **[large: ~6k lines]**: monitoring.py -- Real-time device monitoring, alerting, SLA dashboards, and background poll/escalation loops.
 - `net_guard.py`: net_guard.py -- Outbound-request (SSRF) validation for admin-configurable URLs.
 - `network_objects.py`: VRF and VLAN records, and the addresses device interfaces carry.
-- `notification_channels.py` **[large: ~1k lines]**: notification_channels.py -- Outbound alert notification channels.
+- `notification_channels.py` **[large: ~2k lines]**: notification_channels.py -- Outbound alert notification channels.
 - `object_changes.py`: The per-object change log: a persistent subscriber of the structured object-change events (``routes.db.change_events``) and its read API.
 - `opnsense_backup.py`: opnsense_backup.py -- An OPNsense firewall's config.xml as a configuration backup.
 - `opnsense_backup_encryption.py`: opnsense_backup_encryption.py -- OPNsense config.xml backups encrypted at rest.
