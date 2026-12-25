@@ -78,19 +78,19 @@ Tables from s to z (part 6 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/upgrades.py` (16): `_mark_upgrade_operation_failed`, `_repair_stale_running_campaign`, `_require_backup_owner` (+13)
 - Routes (9): `GET /api/upgrades/campaigns`, `POST /api/upgrades/campaigns`, `DELETE /api/upgrades/campaigns/{campaign_id}`, `PATCH /api/upgrades/campaigns/{campaign_id}`, `POST /api/upgrades/campaigns/{campaign_id}/cancel`, `POST /api/upgrades/campaigns/{campaign_id}/commit` (+3)
 - Requested by (8): `api/upgrades.ts:useCancelUpgradeCampaign`, `api/upgrades.ts:useCancelUpgradeDevices`, `api/upgrades.ts:useCommitUpgradeDevices`, `api/upgrades.ts:useCreateUpgradeCampaign`, `api/upgrades.ts:useDeleteUpgradeCampaign`, `api/upgrades.ts:useExecuteUpgradePhase` (+2)
-- Candidate tests: `tests/test_upgrades_hold_commit.py`, `tests/test_upgrade_campaign_address_rule.py`, `tests/test_upgrades_cisco_nxos.py`, `tests/test_upgrades_owner_access.py`, `tests/test_api_token_credential_routes.py`, `tests/test_owner_names_follow_accounts.py` (+17)
+- Candidate tests: `tests/test_upgrades_hold_commit.py`, `tests/test_upgrade_campaign_address_rule.py`, `tests/test_upgrades_cisco_nxos.py`, `tests/test_upgrades_owner_access.py`, `tests/test_api_token_credential_routes.py`, `tests/test_owner_names_follow_accounts.py` (+18)
 
 ## `upgrade_devices`
 
 - Created in: base schema
-- Queries (12):
-  - `routes/db/baselines.py` (12): `add_upgrade_device`, `claim_upgrade_device_commit`, `delete_upgrade_devices_by_campaign` (+9)
-- Callers (57 in 2 files):
+- Queries (14):
+  - `routes/db/baselines.py` (14): `add_upgrade_device`, `claim_upgrade_device_commit`, `delete_upgrade_devices_by_campaign` (+11)
+- Callers (61 in 2 files):
   - `netcontrol/integrations/apc/upgrade.py` (6): `_Run.is_cancelled`, `_Run.read_about`, `_Run.set_status` (+3)
-  - `netcontrol/routes/upgrades.py` (51): `_activate_image_file`, `_boot_mode_gate`, `_campaign_visible` (+48)
+  - `netcontrol/routes/upgrades.py` (55): `_activate_image_file`, `_boot_image_and_reload`, `_boot_mode_gate` (+52)
 - Routes (9): `GET /api/upgrades/campaigns`, `POST /api/upgrades/campaigns`, `GET /api/upgrades/campaigns/{campaign_id}`, `PATCH /api/upgrades/campaigns/{campaign_id}`, `POST /api/upgrades/campaigns/{campaign_id}/commit`, `POST /api/upgrades/campaigns/{campaign_id}/devices/cancel` (+3)
 - Requested by (9): `api/upgrades.ts:useCancelUpgradeDevices`, `api/upgrades.ts:useCommitUpgradeDevices`, `api/upgrades.ts:useConfirmUpgradeLogicReset`, `api/upgrades.ts:useCreateUpgradeCampaign`, `api/upgrades.ts:useExecuteUpgradePhase`, `api/upgrades.ts:useReadUpgradeInstallState` (+3)
-- Candidate tests: `tests/test_upgrades_cisco_nxos.py`, `tests/test_upgrades_hold_commit.py`, `tests/test_upgrade_campaign_address_rule.py`, `tests/test_shared_credential_campaign_targets.py`, `tests/test_upgrades_cisco_ios.py`, `tests/test_upgrades_owner_access.py` (+20)
+- Candidate tests: `tests/test_upgrades_cisco_nxos.py`, `tests/test_upgrades_hold_commit.py`, `tests/test_upgrade_campaign_address_rule.py`, `tests/test_shared_credential_campaign_targets.py`, `tests/test_upgrades_cisco_ios.py`, `tests/test_upgrades_owner_access.py` (+21)
 
 ## `upgrade_events`
 
@@ -108,15 +108,16 @@ Tables from s to z (part 6 of 8). Per table, what a change to it moves, first or
 - Created in: base schema
 - Queries (6):
   - `routes/db/baselines.py`: `create_upgrade_image`, `delete_upgrade_image`, `get_all_upgrade_images`, `get_upgrade_image`, `get_upgrade_image_by_filename`, `update_upgrade_image`
-- Callers (7):
+- Callers (8):
   - `netcontrol/integrations/apc/upgrade.py:_library_files` uses `get_all_upgrade_images`
   - `netcontrol/routes/upgrades.py:_run_phase` uses `get_all_upgrade_images`
+  - `netcontrol/routes/upgrades.py:_server_checksum` uses `get_upgrade_image_by_filename`, `update_upgrade_image`
   - `netcontrol/routes/upgrades.py:_store_uploaded_image` uses `create_upgrade_image`, `delete_upgrade_image`, `get_upgrade_image_by_filename`
   - `netcontrol/routes/upgrades.py:delete_image` uses `delete_upgrade_image`, `get_upgrade_image` · `DELETE /api/upgrades/images/{image_id}` ← `api/upgrades.ts:useDeleteUpgradeImage` (used by `pages/Upgrades/ImagesTab.tsx`)
   - `netcontrol/routes/upgrades.py:get_image` uses `get_upgrade_image` · `GET /api/upgrades/images/{image_id}`
   - `netcontrol/routes/upgrades.py:list_images` uses `get_all_upgrade_images` · `GET /api/upgrades/images` ← `api/upgrades.ts:useUpgradeImages` (used by `pages/Upgrades/CampaignFormModal.tsx`, `pages/Upgrades/ImagesTab.tsx`)
   - `netcontrol/routes/upgrades.py:update_image` uses `update_upgrade_image` · `PATCH /api/upgrades/images/{image_id}` ← `api/upgrades.ts:useUpdateUpgradeImage` (used by `pages/Upgrades/EditImageModal.tsx`)
-- Candidate tests: `tests/test_upgrades_images.py`, `tests/test_apc_ups_upgrade_api.py`, `tests/test_body_limit.py`, `tests/test_upgrades_cisco_nxos.py`, `tests/test_apc_ups_upgrade.py`, `tests/test_upgrades_device_support.py` (+1)
+- Candidate tests: `tests/test_upgrades_images.py`, `tests/test_apc_ups_upgrade_api.py`, `tests/test_body_limit.py`, `tests/test_upgrades_arista_eos.py`, `tests/test_upgrades_cisco_nxos.py`, `tests/test_apc_ups_upgrade.py` (+2)
 
 ## `upgrade_operations`
 

@@ -22,6 +22,7 @@
 - [Cisco NX-OS](#cisco-nx-os)
 - [Juniper Junos](#juniper-junos)
 - [Cisco IOS](#cisco-ios)
+- [Arista EOS](#arista-eos)
 - [APC Smart-UPS (Network Management Card)](#apc-smart-ups-network-management-card)
 - [External Documentation](#external-documentation)
 
@@ -664,7 +665,7 @@ The switch warns that a larger SSH window can raise CPU load and should be used 
 | Option | Default | Meaning |
 |---|---|---|
 | Skip config backup | off | Skips saving `show running-config` during Prestage. With it off, a backup that fails fails Prestage |
-| Skip MD5 verification | off | Skips checksum verification after the image copy |
+| Skip image checksum | off | Skips checksum verification after the image copy |
 | Skip health check | off | Skips the pre-flight health check in Prestage only. The standby supervisor, module and boot variable checks in Transfer and Activate still apply |
 | Allow a degraded chassis | off | Continue when the standby supervisor is not STANDBY HOT (Transfer and Activate) or a module is not `ok` before Activate. They are logged as warnings. A module that was already faulty before the reload is not counted against the upgrade afterwards. ISSU ignores this option. The boot variable check is never lifted |
 | Hold before commit | off | After the reload and every check pass, wait for someone to click **Commit** instead of running `install commit`. The switch rolls back on its own if nobody commits before its auto-abort timer runs out. IOS-XE install mode only. A failed state comparison holds a device whatever this option says. A campaign saved with the old option "Verify upgrade after reboot" off is verified and held |
@@ -843,7 +844,7 @@ There is no `install add`, no package cleanup and no **Commit**. **Firmware (CPL
 
 - An image that is already on the switch and matches is not copied again. Each supervisor that already holds it then needs only a tenth of the image size free.
 - Plexus copies to the active supervisor only. The switch copies the image to a standby supervisor during the install.
-- With **Skip MD5 verification**, the file size is compared instead.
+- With **Skip image checksum**, the file size is compared instead.
 - The switch's replies to the last two commands are in the device log in full. Anything but a clear yes fails the device. Each may take up to 30 minutes.
 - A module that would be disrupted is only a warning here when **ISSU** is on: the image is still good for a normal upgrade. Activate refuses it.
 
@@ -958,7 +959,7 @@ The device fails with the reason, before anything is installed.
 | The release is 10.5(2) or older and the campaign has no EPLD image for the model | Upgrade EPLD |
 | The vPC peer did not pass **Upgrade EPLD**, or was cut off in it | Upgrade EPLD |
 
-In Activate, **Skip health check** lifts only the CPU, memory, power supply and fan checks, and **Allow a degraded chassis** only the module and standby checks. No option lifts the session, install, save, name, release and image checks; **Skip MD5 verification** replaces the MD5 with the file size.
+In Activate, **Skip health check** lifts only the CPU, memory, power supply and fan checks, and **Allow a degraded chassis** only the module and standby checks. No option lifts the session, install, save, name, release and image checks; **Skip image checksum** replaces the MD5 with the file size.
 
 Plexus knows only the release steps listed above. For every other step the switch decides, so read Cisco's upgrade matrix for your releases first.
 
@@ -1148,7 +1149,7 @@ The commands use `flash:`, the default destination. `<new>` is the image file, `
 
 **Space.** A `.bin` needs its own size plus 10 percent. A `.tar` needs 2.2 times its size (1.2 times when it is already on flash), and 1.2 times its size on the flash of every stack member. The running image is never overwritten, so the new one must fit beside it.
 
-**Skip MD5 verification** compares the file size instead. That finds a copy that was cut short, not a damaged one.
+**Skip image checksum** compares the file size instead. That finds a copy that was cut short, not a damaged one.
 
 **Activate** does this, in order:
 
@@ -1232,7 +1233,7 @@ If the device does not boot at all, boot the old image from ROMmon at the consol
 
 ### What is refused on Cisco IOS
 
-Each of these fails the device before Activate changes anything. Only the MD5 check can be relaxed, with **Skip MD5 verification**. When an interrupted Activate is run again and refused, the boot variable can already name the new image: the message says so, and any restart would then boot it.
+Each of these fails the device before Activate changes anything. Only the MD5 check can be relaxed, with **Skip image checksum**. When an interrupted Activate is run again and refused, the boot variable can already name the new image: the message says so, and any restart would then boot it.
 
 | Refused | What to do |
 |---|---|
@@ -1266,6 +1267,23 @@ Earlier steps refuse some of this sooner. Prestage fails on manual boot, on a co
 A device that already runs the target release is not a refusal. It is marked verified without a reload, unless this campaign started its upgrade and the comparison has not passed.
 
 ---
+
+## Arista EOS
+
+`arista_eos` switches run the common campaign steps. None of this has been run on a switch.
+
+- The image name must be `EOS-`, `EOS64-`, `EOS-2GB-`, `vEOS-lab-` or `vEOS64-lab-<release>.swi`, and the switch must report that exact release afterwards.
+- **Prestage** runs the pre-flight health check (CPU and memory), backs up the configuration and saves it. It stops when `show boot-config` cannot be read or names an image that `dir flash:` does not list. An MLAG pair, and a modular chassis (whose supervisors are not counted), are shown as warnings; Activate refuses both.
+- Images are copied to `flash:` over SCP, through `/mnt/flash`: the switch must allow SCP and the campaign account must be able to enter `bash`. Transfer needs free space for two copies of the image plus 240 MB, or one copy plus 240 MB when a good copy is already there. Space that cannot be read stops the device, and Plexus deletes nothing. A standby supervisor's flash is not read.
+- The copy is checked with `verify /sha512` against the server's file. A switch can rewrite an image when it reloads, so a file that was already on flash is also accepted with the SHA-512 Plexus recorded while that switch ran it; any other difference makes Transfer copy it again. Transfer refuses to copy over a file that boot-config names, or when boot-config cannot be read: point boot-config at the running image first. With **Skip image checksum** the file size is compared.
+- **Activate** repeats the image and space checks and stores the switch state. It then records the image boot-config names, with its SHA-512, sends `boot system flash:<image>`, reads `show boot-config` back, saves the configuration and sends `reload now`. If anything stops it before the reload (an error, a cancel, a lost session), it points boot-config back at the recorded image and says whether that worked.
+- After the reload the switch must run the exact release, boot-config must still name the image, and the state must match the one stored before. A failed comparison marks the device failed. Only **Verify** or **Activate** finding the state back completes it; neither reloads a switch that runs the target.
+- There is no commit, so **Hold before commit** has no effect and only logs a warning, and **Commit** has nothing to do. To look before going on, activate one switch, read its comparison, then activate the next.
+- Activate refuses a switch in an MLAG pair, because its reload delay cannot be read yet, and every modular chassis, because its supervisors are not counted. **Allow a degraded chassis** lifts neither. ISSU is refused too.
+- When Plexus restarts during an Activate, it sends nothing. The device log names the image boot-config may point at and how to point back. Run **Activate** again: it goes on from what the switch shows.
+- **Check status** on a switch that runs the target reads boot-config and MLAG. A checksum that differs there is only noted.
+- Plexus does not roll back by itself. A failure names the previous image, and the device log lists the steps. Or run a campaign to the old image: when the recorded SHA-512 matches, nothing is copied.
+- To go back by hand, on one supervisor: `configure terminal`, `boot system flash:<old image>`, `end`, `copy running-config startup-config`, `reload`.
 
 ## APC Smart-UPS (Network Management Card)
 

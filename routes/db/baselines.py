@@ -60,6 +60,8 @@ __all__ = [
     "update_upgrade_device",
     "claim_upgrade_device_commit",
     "set_upgrade_commit_timer",
+    "get_interrupted_boot_changes",
+    "get_recorded_boot_checksums",
     "reset_interrupted_upgrade_commits",
     "add_upgrade_event",
     "add_upgrade_events",
@@ -267,15 +269,26 @@ async def delete_baseline_alert_rule(rule_id: int) -> bool:
 
 
 async def create_upgrade_image(
-    filename, original_name, file_size, md5_hash, model_pattern, version, platform, notes, uploaded_by
+    filename, original_name, file_size, md5_hash, model_pattern, version, platform, notes, uploaded_by, sha512_hash=""
 ):
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(
             "INSERT INTO upgrade_images (filename, original_name, file_size, md5_hash, "
-            "model_pattern, version, platform, notes, uploaded_by) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (filename, original_name, file_size, md5_hash, model_pattern, version, platform, notes, uploaded_by),
+            "model_pattern, version, platform, notes, uploaded_by, sha512_hash) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                filename,
+                original_name,
+                file_size,
+                md5_hash,
+                model_pattern,
+                version,
+                platform,
+                notes,
+                uploaded_by,
+                sha512_hash,
+            ),
         )
         await db.commit()
         return cursor.lastrowid
@@ -320,7 +333,7 @@ async def update_upgrade_image(image_id, **kwargs):
     try:
         sets, vals = [], []
         for k, v in kwargs.items():
-            if k in ("model_pattern", "version", "platform", "notes"):
+            if k in ("model_pattern", "version", "platform", "notes", "sha512_hash"):
                 sets.append(f"{k} = ?")
                 vals.append(v)
         if not sets:
@@ -698,6 +711,7 @@ async def update_upgrade_device(device_id, **kwargs):
             "pair_state",
             "previous_image",
             "previous_boot",
+            "previous_boot_sha512",
             "stack_members",
             "started_at",
             "completed_at",
@@ -752,6 +766,38 @@ async def set_upgrade_commit_timer(
         )
         await db.commit()
         return (cursor.rowcount or 0) == 1
+    finally:
+        await db.close()
+
+
+async def get_recorded_boot_checksums(device_id: int, image_path: str) -> set[str]:
+    """The SHA-512 values recorded, in any campaign, for the image at
+    ``image_path`` while the switch of this campaign device ran it. The
+    inventory host tells the switch, or the address where there is no host."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            "SELECT DISTINCT p.previous_boot_sha512 FROM upgrade_devices p"
+            " JOIN upgrade_devices d ON d.id = ?"
+            " WHERE p.previous_image = ? AND p.previous_boot_sha512 <> ''"
+            " AND (p.host_id = d.host_id"
+            " OR (d.host_id IS NULL AND p.host_id IS NULL AND p.ip_address = d.ip_address))",
+            (device_id, image_path),
+        )
+        return {row[0] for row in await cursor.fetchall()}
+    finally:
+        await db.close()
+
+
+async def get_interrupted_boot_changes() -> list[dict]:
+    """At start-up: every device whose Activate a stopped server left running
+    after it recorded the image the device booted before."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            "SELECT * FROM upgrade_devices WHERE activate_status = 'running' AND previous_image <> '' ORDER BY id"
+        )
+        return [dict(r) for r in await cursor.fetchall()]
     finally:
         await db.close()
 
