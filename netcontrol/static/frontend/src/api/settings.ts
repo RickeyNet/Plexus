@@ -332,6 +332,8 @@ export interface MonitoringConfig {
   incident_window_minutes: number;
   /** Run a new alert's show commands and keep the output with it (netcontrol/routes/alert_commands.py). */
   alert_commands_on_raise: boolean;
+  /** Run the diagnosis runbooks that name a new alert (netcontrol/routes/diagnosis.py). */
+  diagnosis_on_alert_raise: boolean;
   /** The mildest alert they run for. */
   alert_commands_min_severity: 'info' | 'warning' | 'critical';
   /** Failed polls in a row before a host is reported down (1 to 10). */

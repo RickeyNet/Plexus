@@ -212,6 +212,12 @@ export function MonitoringTab() {
                 <option value="info">All alerts</option>
               </select>
             </div>
+            <CheckboxField
+              label="Run diagnosis runbooks when an alert is raised"
+              checked={draft.diagnosis_on_alert_raise}
+              onChange={(v) => setDraft({ ...draft, diagnosis_on_alert_raise: v })}
+              help="A new alert starts the runbooks that name it (Delegator > Diagnosis), signing in with the service credential, and keeps the finding with the alert. At most 3 runs per device in 10 minutes."
+            />
             {num(
               'Host down after (polls)',
               'host_down_after_polls',

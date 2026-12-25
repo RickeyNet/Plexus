@@ -224,7 +224,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `playbooks`: created in base schema; used by db/credentials, db/git_sources, db/jobs, db/playbooks
 - `plugin_schema_migrations`: created in runner
 - `poll_sweeps`: created in base schema, 0196_poller_health; used by db/poller_health
-- `port_last_links`: created in base schema, 0243_port_last_links; used by db/port_links
+- `port_last_links`: created in base schema, 0244_port_last_links; used by db/port_links
 - `power_feeds`: created in 0102_add_dcim; used by db/dcim, db/dcim_cables
 - `power_outlets`: created in 0102_add_dcim; used by db/dcim, db/dcim_cables
 - `power_panels`: created in 0102_add_dcim; used by db/dcim, db/dcim_cables

@@ -16,11 +16,12 @@ import { JobsTab } from './JobsTab';
 // are their own chunks, fetched when first opened.
 const ApprovalsTab = lazyNamed(() => import('./ApprovalsTab'), 'ApprovalsTab');
 const CommandsTab = lazyNamed(() => import('./CommandsTab'), 'CommandsTab');
+const RunbooksTab = lazyNamed(() => import('./RunbooksTab'), 'RunbooksTab');
 const PlaybooksTab = lazyNamed(() => import('./PlaybooksTab'), 'PlaybooksTab');
 const TemplatesTab = lazyNamed(() => import('./TemplatesTab'), 'TemplatesTab');
 
 // Device credentials and secret variables live in Settings > Authentication.
-type Tab = 'assignments' | 'approvals' | 'commands' | 'tasks' | 'instructions';
+type Tab = 'assignments' | 'approvals' | 'commands' | 'diagnosis' | 'tasks' | 'instructions';
 
 // Each tab gates on the backend feature its API requires, so a user granted
 // only some Delegator features never lands on a tab whose data they can't load.
@@ -29,6 +30,7 @@ const TABS: { key: Tab; label: string; path: string; feature: string }[] = [
   // Jobs awaiting approval: only for holders of jobs.approve (and admins).
   { key: 'approvals', label: 'Approvals', path: '/approvals', feature: 'jobs.approve' },
   { key: 'commands', label: 'Show Commands', path: '/show-commands', feature: 'jobs' },
+  { key: 'diagnosis', label: 'Diagnosis', path: '/diagnosis', feature: 'jobs' },
   { key: 'tasks', label: 'Tasks', path: '/tasks', feature: 'playbooks' },
   { key: 'instructions', label: 'Instructions', path: '/instructions', feature: 'templates' },
 ];
@@ -48,6 +50,11 @@ const TAB_HELP: Record<Tab, { title: string; text: string; guide?: string }> = {
     title: 'Run Show Commands',
     text: 'Read the same show commands on many devices at once. The output is kept per device, and two runs can be compared, such as before and after a change. Only commands on the allow list of each device type are sent; nothing here can change a device.',
     guide: 'Show-Commands',
+  },
+  diagnosis: {
+    title: 'Diagnosis Runbooks',
+    text: 'A runbook is a list of read-only steps that checks a device and ends in one plain finding. Each step reads one thing, and its result says which step comes next or which finding ends the run.',
+    guide: 'Diagnosis-Runbooks',
   },
   tasks: {
     title: 'Reusable Automation Tasks',
@@ -130,6 +137,7 @@ export function Jobs() {
         {tab === 'assignments' && <JobsTab />}
         {tab === 'approvals' && <ApprovalsTab />}
         {tab === 'commands' && <CommandsTab />}
+        {tab === 'diagnosis' && <RunbooksTab />}
         {tab === 'tasks' && <PlaybooksTab />}
         {tab === 'instructions' && <TemplatesTab />}
       </Suspense>

@@ -235,7 +235,7 @@ def _pg_clone_test_db() -> None:
 
 
 async def _pg_forget_new_install_settings() -> None:
-    """Drop the settings migration 0244 stores on a new install, so a test
+    """Drop the settings migration 0245 stores on a new install, so a test
     that starts the app gets the defaults of ``MONITORING_DEFAULTS`` (what an
     updated install has). ``tests/test_port_links.py`` covers the migration."""
     conn = await _db.get_db()

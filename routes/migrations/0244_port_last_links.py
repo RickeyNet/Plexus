@@ -1,5 +1,5 @@
 """
-Migration 0243: what each port was last connected to.
+Migration 0244: what each port was last connected to.
 
 Adds ``port_last_links``: one row per port of an inventory host or a Meraki
 device, with the CDP / LLDP neighbors last seen on it and the port-channel it
@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import json
 
-VERSION = 243
+VERSION = 244
 DESCRIPTION = "Remember the last neighbor and port-channel of each port (port_last_links)"
 
 

@@ -76,7 +76,7 @@ Tables from p to r (part 1 of 3). Per table, what a change to it moves, first or
 
 ## `port_last_links`
 
-- Created in: base schema, 0243_port_last_links
+- Created in: base schema, 0244_port_last_links
 - Queries (2):
   - `routes/db/port_links.py`: `_save`, `list_port_last_links`
 - Callers (3):

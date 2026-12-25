@@ -369,7 +369,7 @@ def test_a_collection_yields_what_each_port_links_to():
 
 
 async def _migrate() -> dict | None:
-    migration = importlib.import_module("routes.migrations.0244_interface_down_scope_new_install")
+    migration = importlib.import_module("routes.migrations.0245_interface_down_scope_new_install")
     conn = await db.get_db()
     try:
         await migration.up(conn)
@@ -403,7 +403,7 @@ async def test_an_upgrade_remembers_the_uplinks_it_knew():
     try:
         await conn.execute("DELETE FROM port_last_links")
         await conn.commit()
-        migration = importlib.import_module("routes.migrations.0243_port_last_links")
+        migration = importlib.import_module("routes.migrations.0244_port_last_links")
         await migration.up(conn)
         await migration.up(conn)
     finally:

@@ -96,5 +96,6 @@
 - `0240_topology_monitoring_rules.py`: Migration 0240: rules that mark what an integration collects as not monitored.
 - `0241_topology_monitoring_rules_enabled.py`: Migration 0241: turning a not monitored rule off without deleting it.
 - `0242_topology_monitoring_rules_dormant.py`: Migration 0242: the built-in "not monitored" rule for dormant Meraki devices.
-- `0243_port_last_links.py`: Migration 0243: what each port was last connected to.
-- `0244_interface_down_scope_new_install.py`: Migration 0244: a new install counts only the links between network devices.
+- `0243_diagnosis_runbook_alerts.py`: Migration 0243: the alerts that start a diagnosis runbook.
+- `0244_port_last_links.py`: Migration 0244: what each port was last connected to.
+- `0245_interface_down_scope_new_install.py`: Migration 0245: a new install counts only the links between network devices.

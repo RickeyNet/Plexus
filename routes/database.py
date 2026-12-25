@@ -71,7 +71,7 @@ Tables:
     rest_pollers           - user-defined polls of a JSON endpoint whose values are custom metrics,
                              secret header encrypted (netcontrol/rest_pollers.py; migration 0214)
     critical_interfaces    - interfaces an operator flagged as critical, by host and name (migration 0152)
-    port_last_links        - the last neighbors and port-channel of each port (migration 0243)
+    port_last_links        - the last neighbors and port-channel of each port (migration 0244)
     path_tests             - scheduled traceroutes from the Plexus server, with path_test_runs (migration 0154)
     saved_paths            - path traces kept under a name and run on a schedule, with saved_path_runs (migration 0220)
     mac_watches            - the watched MAC addresses and where each was last seen, with mac_new_rules (where
@@ -625,6 +625,7 @@ CREATE TABLE IF NOT EXISTS diagnosis_runbooks (
     device_types_json TEXT    NOT NULL DEFAULT '[]',
     findings_json     TEXT    NOT NULL DEFAULT '{}',
     default_finding   TEXT    NOT NULL DEFAULT 'inconclusive',
+    on_alerts_json    TEXT    NOT NULL DEFAULT '[]',
     built_in          INTEGER NOT NULL DEFAULT 0,
     version           INTEGER NOT NULL DEFAULT 1,
     created_by        TEXT    NOT NULL DEFAULT '',
@@ -1972,7 +1973,7 @@ CREATE TABLE IF NOT EXISTS critical_interfaces (
     PRIMARY KEY (host_id, if_name)
 );
 
--- 0243: what each port was last connected to (netcontrol/port_links.py). The
+-- 0244: what each port was last connected to (netcontrol/port_links.py). The
 -- migration adds the foreign key of org_ref (meraki_orgs is a migration table).
 CREATE TABLE IF NOT EXISTS port_last_links (
     owner       TEXT    NOT NULL,

@@ -1,5 +1,5 @@
 """
-Migration 0244: a new install counts only the links between network devices.
+Migration 0245: a new install counts only the links between network devices.
 
 ``interface_down_alert_scope`` (**Interface down alerts** in Settings >
 Monitoring) starts on ``network_links`` on a new install (no users yet: the
@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 
-VERSION = 244
+VERSION = 245
 DESCRIPTION = "Interface down alerts: links between network devices on a new install"
 
 

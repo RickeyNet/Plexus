@@ -354,7 +354,7 @@ async def running_check_loop() -> None:
 # ── When an alert is raised ──────────────────────────────────────────────────
 
 
-async def _alert_names(alert: dict) -> set[str]:
+async def alert_names(alert: dict) -> set[str]:
     """What an alert goes by, lower case: its metric, its type and the name
     of the alert rule that raised it."""
     names = {str(alert.get("metric") or ""), str(alert.get("alert_type") or "")}
@@ -385,7 +385,7 @@ async def on_alert_raised(alert: dict) -> None:
     checks = await db.list_alert_running_checks()
     if not checks:
         return
-    names, host_id = await _alert_names(alert), int(alert["host_id"])
+    names, host_id = await alert_names(alert), int(alert["host_id"])
     wanted = [check for check in checks if rc.runs_on(check, names)]
     if not wanted:
         return

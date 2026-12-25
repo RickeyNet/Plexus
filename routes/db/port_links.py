@@ -1,7 +1,7 @@
 """What each switch port was last connected to: storage only (what it means
 and when it is written is ``netcontrol.port_links``).
 
-Table (migration 0243): ``port_last_links``, one row per ``(owner,
+Table (migration 0244): ``port_last_links``, one row per ``(owner,
 port_key)``. ``owner`` is ``host:<id>`` for an inventory host or
 ``meraki:<source id>:<serial>`` for a Meraki device; the row goes with its
 host or source (ON DELETE CASCADE). ``neighbors`` is a JSON list, ``channel``
