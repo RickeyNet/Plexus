@@ -682,6 +682,9 @@ class Driver:
     image_filesystem: str = "flash:"
     # What ``upgrade_checksum_show_command`` computes (a ``hashlib`` name).
     image_checksum: str = "md5"
+    # False while a driver has upgrade methods but the campaign steps that
+    # would call them are not built: no campaign may run it.
+    upgrade_ready: bool = True
 
     def implements(self, method: str) -> bool:
         """Whether this driver has its own ``method``, so that a caller can
@@ -1670,7 +1673,7 @@ def upgrade_steps(device_type: str | None) -> frozenset[str]:
     uncommitted until then (``upgrade_supports_commit_hold``).
     """
     driver = _upgrade_driver(device_type)
-    if type(driver).upgrade_activate_commands is Driver.upgrade_activate_commands:
+    if not driver.upgrade_ready or type(driver).upgrade_activate_commands is Driver.upgrade_activate_commands:
         return frozenset()
     steps = {"prestage", "transfer", "activate", "verify"}
     if type(driver).upgrade_commit_command is not Driver.upgrade_commit_command and driver.upgrade_commit_command():
@@ -1688,7 +1691,10 @@ def upgrade_refusal(device_type: str | None) -> str:
     """Why a ``device_type`` cannot be upgraded, or ``""`` when it can."""
     if upgrade_steps(device_type):
         return ""
-    name = type(_upgrade_driver(device_type)).__name__
+    driver = _upgrade_driver(device_type)
+    if not driver.upgrade_ready:
+        return f"{driver.display_name} upgrades cannot be run by a campaign yet"
+    name = type(driver).__name__
     return f"Activate not supported on this platform: {name} does not implement upgrade_activate_commands()"
 
 

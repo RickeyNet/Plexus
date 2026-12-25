@@ -1,6 +1,10 @@
 # Upgrading Aruba AOS-CX with the upgrade tool
 
-Status: design, not built yet. The design calls were made by the assistant under the
+Status: the driver methods are built (`netcontrol/drivers/aruba.py`); the
+REST upload, gates, snapshots and campaign steps are not, so no campaign runs
+AOS-CX (`upgrade_ready`). The image path is `<slot>:<file>`, and the prompts
+are answered by `upgrade_activate_prompt` (no `upgrade_activate_dialogue`).
+The design calls were made by the assistant under the
 "fewer questions, just build" rule and have not been reviewed by the owner.
 
 Device type: `aruba_aoscx`. AOS-Switch (`aruba_osswitch`, `aruba_procurve`,

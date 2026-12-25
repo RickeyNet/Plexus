@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Command runner: Aruba AOS-CX switches now accept `show images` and `show needed-updates`.
 - Upgrades, Arista EOS: **Activate** and **Verify** now run the whole upgrade. Activate stores the switch state, records the image the switch boots, sets the new one, reads that back, saves and reloads. The device is verified only when it runs the exact release and its state matches the one before. A stop before the reload puts the previous boot image back, and a failure names that image with the steps to go back. A switch in an MLAG pair and a modular chassis are refused. **Hold before commit** has no effect. See [the upgrade guide](docs/upgrade-tool-guide.md#arista-eos).
 - Upgrades, Arista EOS: **Prestage** now reads CPU and memory use in its health check, refuses a switch whose boot image is not on flash and warns about an MLAG pair or a modular chassis. **Transfer** copies through `/mnt/flash` and never copies over the image the switch boots. Images uploaded from now on keep their SHA-512, and **Skip MD5 verification** is now called **Skip image checksum**. See [the upgrade guide](docs/upgrade-tool-guide.md#arista-eos).
 - Upgrades, Arista EOS: an image is now checked by SHA-512 and its release must match exactly; a file that is not named like an EOS image is refused; flash needs room for two copies of the image plus 240 MB; the running configuration is saved before the reload; and the command runner accepts `show boot-config`.
