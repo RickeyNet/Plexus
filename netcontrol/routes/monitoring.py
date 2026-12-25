@@ -3380,7 +3380,7 @@ _TARGET_NOT_FOUND = "Target not found"
 _ALERT_GROUP_BY_PATTERN = rf"^({'|'.join(db.ALERT_GROUP_BYS)})?$"
 # Longer than any group key (an alert type, device type, source or id).
 _ALERT_GROUP_KEY_MAX = 200
-_ALERT_SUBJECT_PATTERN = rf"^({'|'.join((*db.ALERT_SUBJECT_KINDS, 'ap', 'certificate'))})?$"
+_ALERT_SUBJECT_PATTERN = rf"^({'|'.join((*db.ALERT_SUBJECT_KINDS, 'ap', 'certificate', 'source'))})?$"
 # A checked or manual certificate's key (``scan:12``, ``manual:3``) or id;
 # an OPNsense one's (``opnsense:<org_ref>:<entity id>``).
 _CERT_ID_KEY_RE = re.compile(r"^(?:(?:scan|manual):)?(\d{1,18})$")
@@ -3531,9 +3531,7 @@ async def monitoring_polls(
     return {"polls": polls, "total": total}
 
 
-async def _flagged_hosts(
-    request: Request, scope: dict, filters: dict, group_id: int | None
-) -> tuple[dict, dict]:
+async def _flagged_hosts(request: Request, scope: dict, filters: dict, group_id: int | None) -> tuple[dict, dict]:
     """The hosts whose health state is not ok (by host id, in list order) and
     their health. Reads and scores every matching host, so callers that page
     through the result compute it once."""
@@ -3950,7 +3948,9 @@ async def _alert_subject_filter(kind: str, ref: str) -> dict[str, Any]:
     by its subject (``subject_kind``, ``subject_ref``); an access point
     (``ap``, its id) by its alerts' keys (``wireless_health.ap_alert_keys``);
     a certificate (``certificate``, its key or id) by its alerts' key
-    (``tlscert:<id>``), an OPNsense one as the entity it is. A subject that
+    (``tlscert:<id>``), an OPNsense one as the entity it is; a source
+    (``source``, ``<provider>:<org_ref>``: the availability alerts of
+    everything it reports, a down summary's link). A subject that
     is not found matches nothing. The object scope of the list still
     applies; the lookup itself returns nothing to the caller."""
     if not kind:
@@ -3967,6 +3967,8 @@ async def _alert_subject_filter(kind: str, ref: str) -> dict[str, Any]:
         if found := _CERT_OPNSENSE_KEY_RE.match(ref):
             return {"subject_kind": "entity", "subject_ref": f"opnsense:{found.group(1)}:certificate:{found.group(2)}"}
         return {"dedup_keys": []}
+    if kind == "source":
+        return {"dedup_key": f"topo:{ref}"} if re.fullmatch(r"[a-z]+:\d+", ref) else {"dedup_keys": []}
     return {"subject_kind": kind, "subject_ref": ref}
 
 
@@ -6574,9 +6576,7 @@ async def bulk_create_topology_mutes_api(body: TopologyMuteBulkCreate, request: 
     await _require_mutes(request, wanted, not_found=_ENTITY_NOT_FOUND)
     reason = _mute_reason(body.reason)
     await _require_tracked(wanted)
-    mutes = await db.create_topology_mutes(
-        wanted, reason=reason, created_by=_session_user(request), keep_existing=True
-    )
+    mutes = await db.create_topology_mutes(wanted, reason=reason, created_by=_session_user(request), keep_existing=True)
     acknowledged = await _acknowledge_muted(mutes)
     await _audit_mutes(request, "topology.muted", [m for m in mutes if m["created"]])
     return {"mutes": mutes, "acknowledged": acknowledged}

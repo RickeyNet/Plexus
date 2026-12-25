@@ -277,7 +277,7 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 ## netcontrol/routes/notification_channels.py
 
 - `_finish`: Remove a sent or given-up row and keep the notice (`alert`, `ok`, `attempts`, `error`) on its alert's timeline. Shielded: a stop that arrives now must not leave a sent row to be sent again.
-- `_record_delivery`: Keep the notice on its alert's timeline (`monitoring_alert_notifications`): only a stored monitoring alert (a whole-number `alert_id`) has one. `channel` is its id, name and type. A dropped notice has no `attempts` (0). Never raises: a failed write must not stop the channel.
+- `_record_delivery`: Never raises: a failed write must not stop the channel.
 - `on_alert_created`: Never raises - alert inserts must not break.
 
 ## netcontrol/routes/outbound_http.py

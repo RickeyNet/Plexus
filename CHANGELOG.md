@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Alerts: when one collection of a source finds many things newly down (10 by default, set under **Settings > Notifications**), the notification channels get one summary with the count, the split by type and site and a link to the list, instead of one notice each. Every alert is still stored, and a critical alert on an inventory device keeps its own notice. See [Down summary](docs/alert-notification-channels.md#down-summary).
 - Monitoring: each group in the grouped Alerts view has **Acknowledge all**, **Resolve all** and **Stop monitoring**, and an alert's page has **Stop monitoring** too. It opens the monitoring mode dialog for inventory devices, or the not monitored rule form filled in for what an integration collects. See [Alerts](docs/monitoring.md#alerts).
 - Monitoring: the Alerts tab can group alerts by alert type, source, site, device type or device, largest group first, with each group's count, severity split and oldest alert. Opening a group lists its alerts, and the grouping is part of the page address.
 - Monitoring: a built-in not monitored rule covers the devices Meraki reports as dormant (not checked in for a week or more). A new install has it on. After an update it is off and listed under **Monitoring > Configure > Not monitored** with the number of devices it would match, so nothing is hidden until you turn it on. A dormant device is now shown and alerted as **Dormant** instead of only Down. Offline devices still count as down. See [Not monitored rules](docs/meraki-topology.md#not-monitored-rules).

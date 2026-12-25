@@ -18,5 +18,5 @@ One line per source file under `netcontrol/static/frontend/src/` (its leading co
 | [pages-devices-1.md](pages-devices-1.md) | Inventory, device detail, hardware, software, upgrade, DCIM, circuit and cloud pages (part 1 of 2) | 14.9 |
 | [pages-devices-2.md](pages-devices-2.md) | Inventory, device detail, hardware, software, upgrade, DCIM, circuit and cloud pages (part 2 of 2) | 1.2 |
 | [pages-config.md](pages-config.md) | Configuration, compliance, jobs, deployments, change and audit pages | 9.3 |
-| [pages-admin.md](pages-admin.md) | Settings, organization, plugins, federation, sync, login and help pages | 10.8 |
+| [pages-admin.md](pages-admin.md) | Settings, organization, plugins, federation, sync, login and help pages | 10.9 |
 | [pages-other.md](pages-other.md) | Pages in no named group | 1.3 |

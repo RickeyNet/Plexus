@@ -55,6 +55,7 @@ Settings, organization, plugins, federation, sync, login and help pages. One lin
 - `DeviceModelTab.tsx`: Settings tab where admins curate the manufacturer, device type, role and lifecycle status catalogues.
 - `DiscoveryCrawlSection.tsx`: The crawl's setting: seeds, hop limit, address ranges, schedule.
 - `DiscoveryTab.tsx`: exports DiscoveryTab
+- `DownSummarySection.tsx`: Settings > Notifications: from how many new down alerts of one source the channels get one summary.
 - `EscalationPoliciesSection.tsx`: Settings > Notifications: escalation policies (steps of channels and an on-call rotation, repeated while an alert stays unacknowledged) and…
 - `EventReceiversTab.tsx`: exports EventReceiversTab
 - `ExportTemplateModal.tsx`: exports EXPORT_NAME_MAX, EXPORT_TEXT_MAX, ExportPreviewView, ExportTemplateModal

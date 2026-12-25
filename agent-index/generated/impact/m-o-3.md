@@ -89,7 +89,7 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - `routes/db/monitoring.py`: `list_alert_notifications`, `record_alert_notification`
 - Callers (1):
   - `netcontrol/routes/monitoring.py:get_alert_detail` uses `list_alert_notifications` · `GET /api/monitoring/alerts/{alert_id}` ← `api/monitoring.ts:useMonitoringAlert` (used by `pages/Monitoring/AlertDetail.tsx`)
-- Candidate tests: `tests/test_alert_one_list.py`, `tests/test_escalation_policies.py`, `tests/test_alert_escalation_notice.py`, `tests/test_alert_groups.py`, `tests/test_alert_subject_filter.py`, `tests/test_global_search.py` (+8)
+- Candidate tests: `tests/test_alert_one_list.py`, `tests/test_escalation_policies.py`, `tests/test_alert_escalation_notice.py`, `tests/test_alert_groups.py`, `tests/test_alert_subject_filter.py`, `tests/test_down_summary.py` (+9)
 
 ## `monitoring_alert_reopens`
 
@@ -121,7 +121,7 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - (+35 files)
 - Routes (30): `PUT /api/admin/host-monitor/settings`, `GET /api/availability/topology/entity`, `GET /api/dashboard/top-device-alerts`, `GET /api/deployments/{deployment_id}/correlation`, `POST /api/hosts/monitoring-mode`, `PUT /api/hosts/{host_id}` (+24)
 - Requested by (34): `api/dashboard.ts:hostAlertMarksQuery`, `api/dashboard.ts:useHostAlertMarks`, `api/dashboard.ts:useTopDeviceAlerts`, `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useDeploymentCorrelation`, `api/deviceDetail.ts:useMonitoringAlerts` (+28)
-- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_hostless_alerts.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_groups.py`, `tests/test_alert_one_list.py`, `tests/test_monitoring_list_paging.py` (+105)
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_hostless_alerts.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_groups.py`, `tests/test_alert_one_list.py`, `tests/test_monitoring_list_paging.py` (+106)
 
 ## `monitoring_incidents`
 
@@ -172,7 +172,7 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
 - Queries (7):
   - `routes/db/notification_outbox.py`: `add_notification_outbox`, `claim_notification_outbox`, `count_notification_outbox`, `delete_notification_outbox`, `drop_notification_outbox_channels`, `release_notification_outbox`, `retry_notification_outbox`
 - Callers: none outside the database layer
-- Candidate tests: `tests/test_notification_channels.py`
+- Candidate tests: `tests/test_down_summary.py`, `tests/test_notification_channels.py`
 
 ## `object_changes`
 

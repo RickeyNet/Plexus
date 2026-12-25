@@ -223,6 +223,7 @@ const ALERT_SUBJECT_KINDS: readonly AlertSubjectKind[] = [
   'flow',
   'saved_path',
   'endpoint',
+  'source',
 ];
 
 /** `?subject_kind=`: an ``AlertSubjectKind``, else null. */

@@ -41,6 +41,7 @@ Modules imported mostly by `pages-admin` files (part 2 of 3). Each exported `src
 - `useDeleteNotificationChannel`: `DELETE /api/admin/notification-channels/{id}` → `netcontrol/routes/admin.py:admin_delete_notification_channel` · used by `pages/Settings/NotificationsTab.tsx`
 - `useTestNotificationChannel`: `POST /api/admin/notification-channels/{id}/test` → `netcontrol/routes/admin.py:admin_test_notification_channel` · used by `pages/Settings/NotificationsTab.tsx`
 - `useSetNotificationDefaults`: `PUT /api/admin/notification-channels-defaults` → `netcontrol/routes/admin.py:admin_set_notification_defaults` · used by `pages/Settings/NotificationsTab.tsx`
+- `useSetDownSummaryLimit`: `PUT /api/admin/notification-down-summary` → `netcontrol/routes/admin.py:admin_set_down_summary_limit` · used by `pages/Settings/DownSummarySection.tsx`
 - `useSetNotificationRoutes`: `PUT /api/admin/notification-routes` → `netcontrol/routes/admin.py:admin_set_notification_routes` · used by `pages/Settings/NotificationRoutesSection.tsx`
 - `usePublicUrl`: `GET /api/admin/public-url` → `netcontrol/routes/admin.py:admin_get_public_url` · used by `pages/Settings/PublicUrlSection.tsx`
 - `useUpdatePublicUrl`: `PUT /api/admin/public-url` → `netcontrol/routes/admin.py:admin_set_public_url` · used by `pages/Settings/PublicUrlSection.tsx`

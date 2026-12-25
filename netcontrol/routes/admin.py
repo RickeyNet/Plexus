@@ -2065,10 +2065,14 @@ async def _persist_and_apply_channels() -> list[dict]:
         ],
         "default_channel_ids": list(state.NOTIFICATION_DEFAULT_CHANNEL_IDS),
         "routes": [notification_channels.route_to_dict(r) for r in state.NOTIFICATION_ROUTES],
+        "down_summary_limit": state.NOTIFICATION_DOWN_SUMMARY_LIMIT,
     }
     await db.set_auth_setting("notification_channels", payload)
     await notification_channels.apply_channels(
-        state.NOTIFICATION_CHANNELS, state.NOTIFICATION_DEFAULT_CHANNEL_IDS, state.NOTIFICATION_ROUTES
+        state.NOTIFICATION_CHANNELS,
+        state.NOTIFICATION_DEFAULT_CHANNEL_IDS,
+        state.NOTIFICATION_ROUTES,
+        state.NOTIFICATION_DOWN_SUMMARY_LIMIT,
     )
     return [notification_channels.channel_config_to_dict(c) for c in state.NOTIFICATION_CHANNELS]
 
@@ -2109,6 +2113,7 @@ async def admin_list_notification_channels():
         "channels": [notification_channels.channel_config_to_dict(c) for c in state.NOTIFICATION_CHANNELS],
         "default_channel_ids": list(state.NOTIFICATION_DEFAULT_CHANNEL_IDS),
         "routes": [notification_channels.route_to_dict(r) for r in state.NOTIFICATION_ROUTES],
+        "down_summary_limit": state.NOTIFICATION_DOWN_SUMMARY_LIMIT,
         "template_variables": list(notification_channels.TEMPLATE_VARIABLES),
         "stats": notification_channels.get_stats(),
     }
@@ -2219,6 +2224,28 @@ async def admin_set_notification_defaults(body: NotificationDefaultsRequest, req
         correlation_id=_corr_id(request),
     )
     return {"default_channel_ids": list(state.NOTIFICATION_DEFAULT_CHANNEL_IDS)}
+
+
+class DownSummaryRequest(BaseModel):
+    limit: int = Field(ge=0, le=notification_channels.MAX_DOWN_SUMMARY_LIMIT)
+
+
+@router.put("/api/admin/notification-down-summary")
+async def admin_set_down_summary_limit(body: DownSummaryRequest, request: Request):
+    """Set from how many new down alerts of one source in one collection the
+    channels get one summary (0: always one notice each)."""
+    async with _channel_mutation_lock:
+        state.NOTIFICATION_DOWN_SUMMARY_LIMIT = body.limit
+        await _persist_and_apply_channels()
+    session = _get_session(request)
+    await _audit(
+        "system",
+        "notification.down_summary.update",
+        user=session["user"] if session else "",
+        detail=f"limit={body.limit}",
+        correlation_id=_corr_id(request),
+    )
+    return {"down_summary_limit": body.limit}
 
 
 @router.put("/api/admin/notification-routes")
