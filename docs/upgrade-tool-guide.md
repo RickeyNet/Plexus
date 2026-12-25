@@ -401,7 +401,7 @@ The comparison in step 6 decides what happens to the install:
 | Passed, **Hold before commit** on | Stops before `install commit`. The device shows **Waiting for Commit**. |
 | Failed, or the state after the reload could not be read | Stops before `install commit`, whatever the option says. The device shows **Waiting for Commit** with the reasons. |
 
-**Hold before commit** works on IOS-XE in install mode. On a platform that commits by itself during the activate (NX-OS, for example, which has no commit command) there is nothing to hold: the option is ignored with a log line, and a failed comparison fails the device instead, because nothing is left to hold back. On another platform with a commit step, such as IOS-XR, the option is ignored with a log line, and only a failed comparison holds the device.
+**Hold before commit** works on IOS-XE in install mode and on [IOS-XR](#cisco-ios-xr). On a platform that commits by itself during the activate (NX-OS, for example, which has no commit command) there is nothing to hold: the option is ignored with a log line, and a failed comparison fails the device instead, because nothing is left to hold back. On another platform with a commit step that cannot be held, the option is ignored with a log line, and only a failed comparison holds the device.
 
 While a device waits:
 
@@ -780,7 +780,7 @@ The timer can also be inactive. Then an uncommitted version stays uncommitted an
 
 The install does not upgrade a Catalyst 9400 supervisor's CPLD: that is a separate, manual step after the image (Cisco release notes, "Upgrading the CPLD Version"), which the optional **Firmware (CPLD)** step runs (Step 4a). It reads `show install summary` first and refuses while an install is open, because the CPLD upgrade reloads a supervisor and a reload with an open install can roll the release back.
 
-These install-state checks cover Cisco IOS-XE in install mode only. IOS-XR has a similar add, activate and commit model, but the tool does not read its install state yet. That is a known gap. Other platforms have no such check and behave as before.
+These install-state checks cover Cisco IOS-XE in install mode. On [IOS-XR](#cisco-ios-xr) the tool compares `show install active summary` with `show install committed summary` instead. Other platforms have no such check and behave as before.
 
 ### Appendix G. Scheduling unattended reloads
 
@@ -966,6 +966,24 @@ Plexus knows only the release steps listed above. For every other step the switc
 
 - A switch in ACI mode is not recognised as one. Do not add it to a campaign.
 - Fabric extenders have no step of their own.
+
+## Cisco IOS-XR
+
+Not yet tried on a router: run it on a lab router first.
+
+One `install replace` of an ISO or golden ISO stages, installs and reloads. There is no separate Prestage install step. The image is copied to `harddisk:` and must carry its release in its name (`8000-x64-24.4.2.iso`).
+
+| Step | Commands |
+|---|---|
+| Transfer | `show media` (refused above 92 % used on `rootfs:`, with less free there than twice the image, or less on `harddisk:` than the image plus 1 GB), `show md5 file` |
+| Activate | `show install request`, the two install summaries, `install replace /harddisk:/<file> noprompt` |
+| Commit | `install commit` |
+
+- The router reloads when it is ready, not at once. The tool waits up to 60 minutes for it to go offline, so plan the maintenance window for the whole install. It does not yet read a failed install request during that wait: check `show install request` on a device that did not go offline.
+- There is no auto-abort timer. A held device stays uncommitted until **Commit** or a reload; the log says what a reload would do.
+- Some upgrades commit themselves (on a Cisco 8000, moving between releases below and above 25.2.1, or a downgrade to a release below 25.4.1). With **Hold before commit** on, Activate refuses them before anything is sent.
+- The tool sends no rollback. To go back after a commit, run a new campaign with the previous ISO.
+- Not yet checked, so check by hand: a golden ISO with new fixes on the release already running counts as already on target; `show install upgrade-matrix`, `show hw-module fpd`, multi-chassis systems, several SDRs and optional packages.
 
 ## Juniper Junos
 

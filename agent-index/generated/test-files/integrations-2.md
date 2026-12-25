@@ -18,6 +18,7 @@ Vendor integrations, path trace, software and CVEs, MCP, ChatOps, sync, federati
 - `test_synology_readings.py`: Synology NAS (DSM) readings: the Synology MIB objects parsed into the NAS state, every enum value classified, the metric samples and the bu…
 - `test_ubuntu_host_monitor.py`: Host report tests use sample Ubuntu/Docker outputs, without host privileges or network.
 - `test_upgrade_driver_cisco_ios.py`: Classic Cisco IOS upgrade methods of the driver.
+- `test_upgrade_driver_cisco_iosxr.py`: The Cisco IOS-XR upgrade methods, and the campaign steps that use them.
 - `test_upgrade_driver_cisco_nxos.py`: The Cisco NX-OS upgrade methods of ``CiscoNXOSDriver``: what is sent, what is read from the replies and how the install's questions are ans…
 - `test_upgrade_driver_juniper_junos.py`: The Junos driver's side of the upgrade tool: releases, checks and commands.
 - `test_upgrades_cisco_ios.py`: Every step of an upgrade campaign on classic Cisco IOS devices.

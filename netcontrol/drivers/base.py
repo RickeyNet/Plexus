@@ -45,6 +45,30 @@ class UpgradeAnswer(NamedTuple):
     reason: str = ""
 
 
+class SelfCommit(NamedTuple):
+    """Whether an install commits itself. ``case`` says why it does (empty:
+    it does not); ``note`` warns that it is not known."""
+
+    case: str
+    note: str
+
+
+_YES_NO = re.compile(r"[\[(]\s*(?:y|yes|n|no)\s*[,/|]\s*(?:y|yes|n|no)\s*[\])]", re.IGNORECASE)
+
+
+def unanswered_question(output: str | None, device: str) -> UpgradeAnswer | None:
+    """For an install no question is documented for: the refusal to answer
+    the one ``output`` ends in, or None while none is waiting."""
+    lines = [line for line in (output or "").splitlines() if line.strip()]
+    if not lines:
+        return None
+    last = lines[-1].strip()
+    unfinished = not str(output).endswith(("\n", "\r"))
+    if _YES_NO.search(last) or (unfinished and last[-1] in ":?"):
+        return UpgradeAnswer("", f"The {device} asked a question Plexus does not answer: {last[:200]}")
+    return None
+
+
 def flash_free_bytes(output: str | None) -> int | None:
     """The ``N bytes free`` figure of a Cisco ``dir`` reply."""
     match = re.search(r"(\d+)\s+bytes\s+free", output or "")
@@ -754,6 +778,53 @@ class Driver:
         A platform that commits during the activate has nothing to hold.
         """
         return False
+
+    def upgrade_install_state_show_commands(self) -> list[str]:
+        """For a platform that needs more than one reply to tell the install
+        state (IOS-XR); ``parse_install_state_replies`` reads them."""
+        return []
+
+    def parse_install_state_replies(self, outputs: dict[str, str]) -> dict:
+        """``parse_install_state`` for the replies of
+        ``upgrade_install_state_show_commands()``, by command."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_install_state_replies()")
+
+    # Whether Prestage and Activate save the configuration first. False where
+    # the running configuration is already the one a reload loads.
+    upgrade_saves_config: bool = True
+
+    # Seconds after the activate command in which the reload may still not
+    # have started (the install runs on by itself); 0: the route's default.
+    install_reload_window: int = 0
+
+    # True where the install asks for a go-ahead before it starts, which
+    # ``upgrade_activate_prompt`` then gives. Elsewhere that method only
+    # tells a question apart, and nothing is ever typed.
+    asks_before_install: bool = False
+
+    def upgrade_self_commit(self, running: str | None, target: str | None, model: str | None = None) -> SelfCommit:
+        """Whether going from ``running`` to ``target`` commits by itself, so
+        that it cannot be held."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_self_commit()")
+
+    def upgrade_release_warnings(
+        self, running: str | None, target: str | None, filename: str, model: str | None = None
+    ) -> list[str]:
+        """What the operator must know before this install; nothing refused."""
+        return []
+
+    def upgrade_reload_rollback_text(self, running: str | None, target: str | None, model: str | None = None) -> str:
+        """What a reload of the router does while the install is uncommitted."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_reload_rollback_text()")
+
+    def upgrade_no_return_advice(self, running: str | None, target: str | None) -> str:
+        """What to add when the device does not come back, or ``""``."""
+        return ""
+
+    def upgrade_storage_warning(self, outputs: dict[str, str]) -> str:
+        """What the replies of ``upgrade_storage_commands()`` left unread on a
+        platform that copies anyway, or ``""``."""
+        return ""
 
     def upgrade_redundancy_show_command(self) -> str:
         """Return the command that reports supervisor/SVL redundancy state.
