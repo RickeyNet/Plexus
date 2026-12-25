@@ -496,6 +496,55 @@ async def test_a_later_step_keeps_the_result(run, after: dict, kept: str) -> Non
     assert not _said(rec, "warn", "ROMMON")
 
 
+def _next_run(run) -> dict:
+    """The device as the next run reads it from the database."""
+    row = run.rec["row"] = {**run.rec["row"], **run.rec["updates"]}
+    return {k: row[k] for k in ("phase", "verify_status", "error_message") if k in row}
+
+
+@pytest.mark.asyncio
+async def test_prestage_keeps_a_failed_comparison(run) -> None:
+    switch = _ready()
+    run.rec["states"]["after"] = STATE_LOSS
+    rec = await run("activate", switch)
+    reason = rec["updates"]["error_message"]
+    assert "differs from the state before Activate" in reason
+    for phase in ("prestage", "transfer"):
+        await run(phase, switch, dev=_next_run(run))
+        row = rec["updates"]
+        assert row[f"{phase}_status"] == "completed", rec["log"]
+        assert (row["phase"], row["verify_status"], row["error_message"]) == ("failed", "failed", reason), phase
+
+
+@pytest.mark.asyncio
+async def test_a_prestage_that_fails_or_stops_keeps_the_reason(run, monkeypatch) -> None:
+    switch = _ready()
+    run.rec["states"]["after"] = STATE_LOSS
+    rec = await run("activate", switch)
+    reason = rec["updates"]["error_message"]
+
+    # A restart partway: what was stored when Prestage began is all there is.
+    async def stop(*args, **kwargs):
+        raise asyncio.CancelledError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(upgrades, "_emit_upgrade_advisories", stop)
+        with pytest.raises(asyncio.CancelledError):
+            await run("prestage", switch, dev=_next_run(run))
+    assert rec["updates"]["error_message"] == reason
+
+    boot, switch.boot = switch.boot, "missing.swi"
+    for _ in range(2):  # its own error each time, never stacked
+        await run("prestage", switch, dev=_next_run(run))
+        error = rec["updates"]["error_message"]
+        assert rec["updates"]["prestage_status"] == "failed"
+        assert "missing.swi" in error and error.endswith(reason) and error.count(reason) == 1
+    switch.boot = boot
+    for phase in ("prestage", "transfer"):
+        await run(phase, switch, dev=_next_run(run))
+        assert (rec["updates"]["phase"], rec["updates"]["error_message"]) == ("failed", reason), phase
+
+
 @pytest.mark.asyncio
 async def test_an_unreadable_state_before_stops_activate(run) -> None:
     switch = _ready()
