@@ -147,10 +147,11 @@ Tables from s to z (part 1 of 8). Per table, what a change to it moves, first or
 - Created in: base schema, 0155_probes_and_services
 - Queries (9):
   - `routes/db/services.py`: `apply_service_evaluation`, `count_services`, `create_service`, `delete_service`, `get_service`, `list_services`, `record_service_sla`, `service_name_taken`, `update_service`
-- Callers (11):
+- Callers (12):
   - `netcontrol/dashboard_checks.py:_services` uses `list_services`
   - `netcontrol/health_history.py:_readable_reason` uses `get_service`
   - `netcontrol/host_health.py:_reads` uses `list_services`
+  - `netcontrol/routes/problem_map.py:_alert_subjects` uses `get_service`
   - `netcontrol/routes/services.py:_evaluate_sla` uses `record_service_sla`
   - `netcontrol/routes/services.py:_payload_of` uses `get_service`
   - `netcontrol/routes/services.py:_require_service` uses `get_service`

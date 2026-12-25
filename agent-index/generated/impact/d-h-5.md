@@ -111,12 +111,13 @@ Tables from d to h (part 5 of 6). Per table, what a change to it moves, first or
 - Created in: base schema, 0159_down_root_cause
 - Queries (4):
   - `routes/db/host_dependencies.py`: `get_effective_host_parents`, `get_host_dependency_children`, `get_host_dependency_parents`, `set_host_dependencies`
-- Callers (4):
+- Callers (5):
   - `netcontrol/routes/host_dependencies.py:_host_payload` uses `get_host_dependency_children`, `get_host_dependency_parents`
   - `netcontrol/routes/host_dependencies.py:set_group_dependencies` uses `get_effective_host_parents` · `PUT /api/inventory/{group_id}/dependencies` ← `api/hostDependencies.ts:useSaveDependencies` (used by `lib/useDependsOnDraft.ts`)
   - `netcontrol/routes/host_dependencies.py:set_host_dependencies` uses `get_effective_host_parents`, `get_host_dependency_parents`, `set_host_dependencies` · `PUT /api/hosts/{host_id}/dependencies` ← `api/hostDependencies.ts:useSaveDependencies` (used by `lib/useDependsOnDraft.ts`)
   - `netcontrol/routes/monitoring.py:_current_host_reachability` uses `get_effective_host_parents`
-- Candidate tests: `tests/test_down_root_cause.py`
+  - `netcontrol/routes/problem_map.py:problem_topology` uses `get_effective_host_parents`
+- Candidate tests: `tests/test_down_root_cause.py`, `tests/test_problem_map.py`
 
 ## `host_graphs`
 

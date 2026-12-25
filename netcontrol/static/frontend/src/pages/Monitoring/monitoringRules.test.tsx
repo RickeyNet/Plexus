@@ -489,6 +489,7 @@ vi.mock('@/api/monitoring', async (importOriginal) => ({
   useMonitoringAlerts: () => query({ alerts: [ALERT], total: 1 }),
   useMonitoringAlert: () => query(ALERT_DETAIL),
   useMonitoringRouteSnapshots: () => query([]),
+  useProblemTopology: () => query({ nodes: [], links: [], total: 0, limit: 150, truncated: false, omitted: 0 }),
   useMonitoringIncident: () =>
     query({
       incident: {

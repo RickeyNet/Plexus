@@ -6,6 +6,7 @@
 
 ## netcontrol/routes/ (continued)
 
+- `services.py`: Services: the API, the evaluation loop, the status alerts and the SLA (docs/service-monitoring.md).
 - `shared.py`: shared.py -- Cross-domain helper functions used by multiple route modules.
 - `siem_forwarder.py`: siem_forwarder.py -- Audit-event and alert forwarding to external SIEM systems.
 - `snmp.py` **[large: ~1k lines]**: snmp.py -- Shared SNMP infrastructure (no routes).

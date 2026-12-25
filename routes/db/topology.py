@@ -43,6 +43,9 @@ _LATEST_SUCCESSFUL_BACKUP_JOIN = latest_row_lateral(
 _LATEST_SCAN_JOIN = latest_row_lateral("compliance_scan_results", "host_id = h.id AND profile_id = cp.id", "r")
 
 __all__ = [
+    "get_config_change_marks",
+    "get_deployment_marks",
+    "get_topology_changes_for_hosts",
     "upsert_topology_link",
     "get_topology_links",
     "get_topology_host_pairs",
@@ -1753,17 +1756,57 @@ async def get_host_config_change_marks(host_id: int, start: datetime, end: datet
     (both kept; no zone: UTC), newest first: id, ``detected_at``, status and
     the added and removed line counts, never the diff text. Filtered by host
     in SQL, before the limit."""
+    rows = await get_config_change_marks([host_id], start, end, limit)
+    for row in rows:
+        del row["host_id"]
+    return rows
+
+
+async def get_config_change_marks(
+    host_ids: Iterable[int], start: datetime, end: datetime, limit: int = 500
+) -> list[dict]:
+    """``get_host_config_change_marks`` for several hosts, each row with its
+    ``host_id``."""
+    ids = sorted({int(h) for h in host_ids})
+    if not ids:
+        return []
     from_sql, from_args = _time_compare("detected_at", ">=", start)
     to_sql, to_args = _time_compare("detected_at", "<=", end)
+    ph = ",".join("?" for _ in ids)
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
-            f"""SELECT id, status, diff_lines_added, diff_lines_removed, detected_at
+            f"""SELECT id, host_id, status, diff_lines_added, diff_lines_removed, detected_at
                FROM config_drift_events
-               WHERE host_id = ? AND {from_sql} AND {to_sql}
+               WHERE host_id IN ({ph}) AND {from_sql} AND {to_sql}
                ORDER BY detected_at DESC
-               LIMIT ?""",  # nosec B608 - fragments come from _time_compare on a trusted column name
-            (host_id, *from_args, *to_args, limit),
+               LIMIT ?""",  # nosec B608 - placeholders and _time_compare fragments only
+            (*ids, *from_args, *to_args, limit),
+        )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def get_topology_changes_for_hosts(
+    host_ids: Iterable[int], start: datetime, end: datetime, limit: int = 1000
+) -> list[dict]:
+    """The topology link changes recorded on these hosts from ``start`` to
+    ``end`` (both kept; no zone: UTC), newest first."""
+    ids = sorted({int(h) for h in host_ids})
+    if not ids:
+        return []
+    from_sql, from_args = _time_compare("detected_at", ">=", start)
+    to_sql, to_args = _time_compare("detected_at", "<=", end)
+    ph = ",".join("?" for _ in ids)
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT * FROM topology_changes
+               WHERE source_host_id IN ({ph}) AND {from_sql} AND {to_sql}
+               ORDER BY detected_at DESC
+               LIMIT ?""",  # nosec B608 - placeholders and _time_compare fragments only
+            (*ids, *from_args, *to_args, limit),
         )
         return rows_to_list(await cursor.fetchall())
     finally:
@@ -1779,73 +1822,87 @@ async def get_host_deployment_marks(
     group_ids: Iterable[int] | None = None,
 ) -> list[dict]:
     """The deployments that target one host and started from ``start`` to
-    ``end`` (both kept; no zone: UTC), newest first: id, name, status,
-    ``started_at`` and ``finished_at``. A deployment with no listed hosts
-    targets its whole group: it counts for the hosts its run recorded (checkpoints),
-    or, with none recorded, for each host now in that group.
-    ``group_ids`` (object scope): only
-    deployments whose group and every target host are in those groups."""
+    ``end``, newest first: id, name, status, ``started_at`` and
+    ``finished_at``. Which deployments target a host and what ``group_ids``
+    keeps: ``get_deployment_marks``."""
+    marks = await get_deployment_marks([host_id], start, end, limit, group_ids=group_ids)
+    for mark in marks:
+        del mark["host_ids"]
+    return marks
+
+
+async def get_deployment_marks(
+    host_ids: Iterable[int],
+    start: datetime,
+    end: datetime,
+    limit: int = 500,
+    *,
+    group_ids: Iterable[int] | None = None,
+) -> list[dict]:
+    """The deployments that target any of these hosts and started from
+    ``start`` to ``end`` (both kept; no zone: UTC), newest first: id, name,
+    status, ``started_at``, ``finished_at`` and ``host_ids``, those of the
+    asked hosts it targets. A deployment with no listed hosts targets its
+    whole group: it counts for the hosts its run recorded (checkpoints), or,
+    with none recorded, for each host now in that group. ``group_ids`` (object
+    scope): only deployments whose group and every target host are in those
+    groups."""
+    ids = sorted({int(h) for h in host_ids})
+    if not ids:
+        return []
     from_sql, from_args = _time_compare("d.started_at", ">=", start)
     to_sql, to_args = _time_compare("d.started_at", "<=", end)
     scope_sql, scope_args = deployment_scope_condition(group_ids)
+    ph = ",".join("?" for _ in ids)
     db = await _dbcore.get_db(read_only=True)
     try:
-        host_cursor = await db.execute("SELECT group_id FROM hosts WHERE id = ?", (host_id,))
-        host_row = await host_cursor.fetchone()
-        host_group = host_row["group_id"] if host_row else None
-        # Narrow in SQL to the deployments that can target this host: its id as a
-        # whole number inside the stored list, or no listed hosts and its group.
-        # The exact check below still runs, so a rare false match is dropped.
-        # A whole-group deployment records each host it ran on as a checkpoint
-        # row, so a host that moved group since still matches (or stops
-        # matching) by what the run touched, not by today's group.
-        none_listed = "COALESCE(d.host_ids, '') IN ('', 'null', '[]')"
-        ran_on_host = "EXISTS (SELECT 1 FROM deployment_checkpoints c WHERE c.deployment_id = d.id AND c.host_id = ?)"
-        if host_group is None:
-            host_sql = f"(d.host_ids ~ ? OR ({none_listed} AND {ran_on_host}))"
-            host_args = (rf"(^|[^0-9]){int(host_id)}([^0-9]|$)", host_id)
-        else:
-            host_sql = f"(d.host_ids ~ ? OR ({none_listed} AND (d.group_id = ? OR {ran_on_host})))"
-            host_args = (rf"(^|[^0-9]){int(host_id)}([^0-9]|$)", host_group, host_id)
+        host_cursor = await db.execute(
+            f"SELECT id, group_id FROM hosts WHERE id IN ({ph})",  # nosec B608 - placeholders only
+            tuple(ids),
+        )
+        host_groups = {r["id"]: r["group_id"] for r in await host_cursor.fetchall()}
         cursor = await db.execute(
             f"""SELECT d.id, d.name, d.status, d.started_at, d.finished_at, d.host_ids, d.group_id
                FROM deployments d
-               WHERE {from_sql} AND {to_sql} AND {host_sql}{" AND " + scope_sql if scope_sql else ""}
+               WHERE {from_sql} AND {to_sql}{" AND " + scope_sql if scope_sql else ""}
                ORDER BY d.started_at DESC""",  # nosec B608 - fragments come from trusted helpers
-            (*from_args, *to_args, *host_args, *scope_args),
+            (*from_args, *to_args, *scope_args),
         )
         rows = await cursor.fetchall()
-        # Whole-group deployments that recorded hosts: only those hosts count.
+        # Whole-group deployments that recorded hosts: only those hosts count,
+        # so a host that moved group since still matches (or stops matching)
+        # by what the run touched, not by today's group.
         whole = [r["id"] for r in rows if (r["host_ids"] or "[]").strip() in ("", "null", "[]")]
-        recorded: dict[int, bool] = {}
+        recorded: dict[int, set[int]] = {}
         if whole:
-            ph = ",".join("?" for _ in whole)
+            whole_ph = ",".join("?" for _ in whole)
             cp_cursor = await db.execute(
-                f"""SELECT deployment_id, MAX(CASE WHEN host_id = ? THEN 1 ELSE 0 END) AS on_host
+                f"""SELECT DISTINCT deployment_id, host_id
                    FROM deployment_checkpoints
-                   WHERE host_id IS NOT NULL AND deployment_id IN ({ph})
-                   GROUP BY deployment_id""",  # nosec B608 - placeholders only
-                (host_id, *whole),
+                   WHERE host_id IS NOT NULL AND deployment_id IN ({whole_ph})""",  # nosec B608
+                tuple(whole),
             )
-            recorded = {r["deployment_id"]: bool(r["on_host"]) for r in await cp_cursor.fetchall()}
+            for r in await cp_cursor.fetchall():
+                recorded.setdefault(r["deployment_id"], set()).add(r["host_id"])
         marks: list[dict] = []
         for row in rows:
             dep = dict(row)
             group_id = dep.pop("group_id")
+            listed = dep.pop("host_ids")
             if dep["id"] in recorded:
-                if recorded[dep["id"]]:
-                    dep.pop("host_ids", None)
-                    marks.append(dep)
-                    if len(marks) >= limit:
-                        break
-                continue
-            try:
-                targets = json.loads(dep.pop("host_ids") or "[]")
-            except (json.JSONDecodeError, TypeError) as exc:
-                _LOGGER.debug("skipping deployment %s: bad host_ids JSON: %s", dep.get("id"), exc)
-                continue
-            if host_id in targets or (not targets and host_group is not None and group_id == host_group):
-                marks.append(dep)
+                found = [h for h in ids if h in recorded[dep["id"]]]
+            else:
+                try:
+                    targets = json.loads(listed or "[]")
+                except (json.JSONDecodeError, TypeError) as exc:
+                    _LOGGER.debug("skipping deployment %s: bad host_ids JSON: %s", dep.get("id"), exc)
+                    continue
+                if targets:
+                    found = [h for h in ids if h in targets]
+                else:
+                    found = [h for h in ids if host_groups.get(h) is not None and host_groups[h] == group_id]
+            if found:
+                marks.append({**dep, "host_ids": found})
                 if len(marks) >= limit:
                     break
         return marks

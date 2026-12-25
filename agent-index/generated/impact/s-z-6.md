@@ -94,38 +94,41 @@ Tables from s to z (part 6 of 8). Per table, what a change to it moves, first or
 ## `upgrade_campaigns`
 
 - Created in: base schema
-- Queries (6):
-  - `routes/db/baselines.py` (5): `create_upgrade_campaign`, `delete_upgrade_campaign`, `get_all_upgrade_campaigns` (+2)
+- Queries (7):
+  - `routes/db/baselines.py` (6): `create_upgrade_campaign`, `delete_upgrade_campaign`, `get_all_upgrade_campaigns` (+3)
   - `routes/db/credentials.py`: `credential_usage`
-- Callers (17 in 2 files):
+- Callers (18 in 3 files):
   - `netcontrol/routes/credentials.py`: `_usage_report`
+  - `netcontrol/routes/problem_map.py`: `_changes_before`
   - `netcontrol/routes/upgrades.py` (16): `_mark_upgrade_operation_failed`, `_repair_stale_running_campaign`, `_require_backup_owner` (+13)
 - Routes (9): `GET /api/upgrades/campaigns`, `POST /api/upgrades/campaigns`, `DELETE /api/upgrades/campaigns/{campaign_id}`, `PATCH /api/upgrades/campaigns/{campaign_id}`, `POST /api/upgrades/campaigns/{campaign_id}/cancel`, `POST /api/upgrades/campaigns/{campaign_id}/commit` (+3)
 - Requested by (8): `api/upgrades.ts:useCancelUpgradeCampaign`, `api/upgrades.ts:useCancelUpgradeDevices`, `api/upgrades.ts:useCommitUpgradeDevices`, `api/upgrades.ts:useCreateUpgradeCampaign`, `api/upgrades.ts:useDeleteUpgradeCampaign`, `api/upgrades.ts:useExecuteUpgradePhase` (+2)
-- Candidate tests: `tests/test_upgrades_hold_commit.py`, `tests/test_upgrade_campaign_address_rule.py`, `tests/test_upgrades_cisco_nxos.py`, `tests/test_upgrades_owner_access.py`, `tests/test_api_token_credential_routes.py`, `tests/test_owner_names_follow_accounts.py` (+18)
+- Candidate tests: `tests/test_upgrades_hold_commit.py`, `tests/test_upgrade_campaign_address_rule.py`, `tests/test_upgrades_cisco_nxos.py`, `tests/test_upgrades_owner_access.py`, `tests/test_api_token_credential_routes.py`, `tests/test_owner_names_follow_accounts.py` (+19)
 
 ## `upgrade_devices`
 
 - Created in: base schema
-- Queries (14):
-  - `routes/db/baselines.py` (14): `add_upgrade_device`, `claim_upgrade_device_commit`, `delete_upgrade_devices_by_campaign` (+11)
-- Callers (62 in 2 files):
+- Queries (15):
+  - `routes/db/baselines.py` (15): `add_upgrade_device`, `claim_upgrade_device_commit`, `delete_upgrade_devices_by_campaign` (+12)
+- Callers (63 in 3 files):
   - `netcontrol/integrations/apc/upgrade.py` (6): `_Run.is_cancelled`, `_Run.read_about`, `_Run.set_status` (+3)
+  - `netcontrol/routes/problem_map.py`: `_changes_before`
   - `netcontrol/routes/upgrades.py` (56): `_activate_image_file`, `_boot_image_and_reload`, `_boot_mode_gate` (+53)
 - Routes (9): `GET /api/upgrades/campaigns`, `POST /api/upgrades/campaigns`, `GET /api/upgrades/campaigns/{campaign_id}`, `PATCH /api/upgrades/campaigns/{campaign_id}`, `POST /api/upgrades/campaigns/{campaign_id}/commit`, `POST /api/upgrades/campaigns/{campaign_id}/devices/cancel` (+3)
 - Requested by (9): `api/upgrades.ts:useCancelUpgradeDevices`, `api/upgrades.ts:useCommitUpgradeDevices`, `api/upgrades.ts:useConfirmUpgradeLogicReset`, `api/upgrades.ts:useCreateUpgradeCampaign`, `api/upgrades.ts:useExecuteUpgradePhase`, `api/upgrades.ts:useReadUpgradeInstallState` (+3)
-- Candidate tests: `tests/test_upgrades_cisco_nxos.py`, `tests/test_upgrades_hold_commit.py`, `tests/test_upgrade_campaign_address_rule.py`, `tests/test_shared_credential_campaign_targets.py`, `tests/test_upgrades_cisco_ios.py`, `tests/test_upgrades_owner_access.py` (+23)
+- Candidate tests: `tests/test_upgrades_cisco_nxos.py`, `tests/test_upgrades_hold_commit.py`, `tests/test_upgrade_campaign_address_rule.py`, `tests/test_shared_credential_campaign_targets.py`, `tests/test_upgrades_cisco_ios.py`, `tests/test_upgrades_owner_access.py` (+24)
 
 ## `upgrade_events`
 
 - Created in: base schema
-- Queries (3):
-  - `routes/db/baselines.py`: `add_upgrade_event`, `add_upgrade_events`, `get_upgrade_events`
-- Callers (3):
+- Queries (4):
+  - `routes/db/baselines.py`: `add_upgrade_event`, `add_upgrade_events`, `get_upgrade_activity`, `get_upgrade_events`
+- Callers (4):
+  - `netcontrol/routes/problem_map.py:_changes_before` uses `get_upgrade_activity`
   - `netcontrol/routes/upgrades.py:_upgrade_event_writer_loop` uses `add_upgrade_events`
   - `netcontrol/routes/upgrades.py:get_campaign_events` uses `get_upgrade_events` · `GET /api/upgrades/campaigns/{campaign_id}/events` ← `api/upgrades.ts:useUpgradeDeviceEvents` (used by `pages/Upgrades/DeviceUpgradeLogModal.tsx`)
   - `netcontrol/routes/upgrades.py:upgrade_websocket` uses `get_upgrade_events` · `WS /ws/upgrades/{campaign_id}`
-- Candidate tests: `tests/test_upgrades_owner_access.py`, `tests/test_upgrades_transfer.py`
+- Candidate tests: `tests/test_upgrades_owner_access.py`, `tests/test_upgrades_transfer.py`, `tests/test_problem_map.py`
 
 ## `upgrade_images`
 

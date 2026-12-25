@@ -8,6 +8,7 @@
 import { keepPreviousData, type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiRequest, errorMessage, getCsrfToken, queryString } from './client';
+import type { TopologyAlertCounts } from './topology';
 import type { PollRowPoller } from './remotePollers';
 import { readStreamChunks, sseEventData } from './stream';
 
@@ -1274,6 +1275,71 @@ export function useMonitoringIncident(incidentId: number | null) {
     queryKey: ['monitoring-alerts', 'incident', incidentId],
     queryFn: ({ signal }) => apiRequest(`/monitoring/incidents/${incidentId}`, { signal }),
     enabled: incidentId != null,
+    refetchInterval: 60_000,
+  });
+}
+
+/** One device of the problem map: the topology around an alert or incident. */
+export interface ProblemNode extends TopologyAlertCounts {
+  /** The topology map's node id: the host id of an inventory device. */
+  id: number | string;
+  host_id: number | null;
+  label: string;
+  ip: string;
+  device_category: string;
+  in_inventory: boolean;
+  /** Hops from the closest affected device. */
+  distance: number;
+  /** An alert is about it, or it is down behind one that is. */
+  affected: boolean;
+  /** An alert is about it. */
+  subject: boolean;
+  state: string;
+  down_since?: string | null;
+  unreachable_behind?: string[];
+  suppressed?: boolean;
+  suppressed_metrics?: string[];
+  maintenance?: string[];
+}
+
+export interface ProblemLink {
+  from: number | string;
+  to: number | string;
+  protocol: string;
+  source_interface: string;
+  target_interface: string;
+  status: string;
+  down: boolean;
+  critical: boolean;
+}
+
+export interface ProblemChange {
+  kind: 'config' | 'deployment' | 'upgrade' | 'topology';
+  id: number;
+  at: string;
+  title: string;
+  devices: string[];
+  status: string;
+}
+
+export interface ProblemTopology {
+  changes: ProblemChange[];
+  changes_total: number;
+  changes_hours: number;
+  nodes: ProblemNode[];
+  links: ProblemLink[];
+  total: number;
+  limit: number;
+  truncated: boolean;
+  omitted: number;
+}
+
+/** The devices around one alert or incident and the links among them. */
+export function useProblemTopology(kind: 'alerts' | 'incidents', id: number, enabled = true) {
+  return useQuery<ProblemTopology>({
+    queryKey: ['monitoring-alerts', 'topology', kind, id],
+    queryFn: ({ signal }) => apiRequest(`/monitoring/${kind}/${id}/topology`, { signal }),
+    enabled,
     refetchInterval: 60_000,
   });
 }
