@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Upgrades: **Prestage** on a device whose **Activate** or **Verify** failed leaves it **failed** with the reason. Before, it showed prestage done and the reason was lost.
 - Fixed: Upgrades, Arista EOS: after a restart of Plexus, the warning about a cut-off **Activate** is written once instead of at every start, and when the reload had already been sent it says to run **Verify** instead of how to point boot-config back.
 - Upgrades: the **Upload Software Image** dialog now offers `.iso` files, so a Cisco IOS-XR image can be picked there.
 - Docs: the upgrade guide has a [Cisco IOS-XR](docs/upgrade-tool-guide.md#cisco-ios-xr) section that sets out, step by step, how a router is upgraded: image names, the commands sent, Hold before commit, rollback, redundant route processors and what is refused.
