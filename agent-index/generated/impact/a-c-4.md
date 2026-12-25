@@ -135,7 +135,7 @@ Tables from a to c (part 4 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/diagnosis.py`: `_run`
 - Routes (6): `POST /api/command-runs`, `GET /api/command-runs/{run_id}/compare/{other_id}`, `GET /api/command-runs/{run_id}/compare/{other_id}/hosts/{host_id}`, `GET /api/command-runs/{run_id}/hosts/{run_host_id}`, `GET /api/monitoring/alerts/{alert_id}/commands`, `POST /api/monitoring/alerts/{alert_id}/commands`
 - Requested by (6): `api/commandRuns.ts:useAlertCommands`, `api/commandRuns.ts:useCommandRunOutput`, `api/commandRuns.ts:useCompareCommandRunHost`, `api/commandRuns.ts:useCompareCommandRuns`, `api/commandRuns.ts:useRunAlertCommands`, `api/commandRuns.ts:useStartCommandRun`
-- Candidate tests: `tests/test_alert_commands.py`, `tests/test_command_runs.py`, `tests/test_diagnosis_runner.py`
+- Candidate tests: `tests/test_alert_commands.py`, `tests/test_command_runs.py`, `tests/test_diagnosis_runner.py`, `tests/test_diagnosis_on_alert.py`
 
 ## `command_run_outputs`
 

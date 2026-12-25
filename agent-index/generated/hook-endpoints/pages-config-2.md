@@ -50,6 +50,16 @@ Modules imported mostly by `pages-config` files (part 2 of 3). Each exported `sr
 - `useApproveDeployment`: `POST /api/deployments/{id}/approve` → `netcontrol/routes/deployments.py:approve_deployment` · used by `pages/Deployments/DeploymentDetailModal.tsx`
 - `useRejectDeployment`: `POST /api/deployments/{id}/reject` → `netcontrol/routes/deployments.py:reject_deployment` · used by `pages/Deployments/DeploymentDetailModal.tsx`
 
+## netcontrol/static/frontend/src/api/diagnosis.ts
+
+- `useRunbooks`: `GET /api/diagnosis/runbooks` → `netcontrol/routes/diagnosis.py:list_runbooks` · used by `pages/Jobs/DeviceDiagnosis.tsx`, `pages/Jobs/RunbooksTab.tsx`
+- `useSaveRunbook`: `POST /api/diagnosis/runbooks` → `netcontrol/routes/diagnosis.py:create_runbook`; `PUT /api/diagnosis/runbooks/{id}` → `netcontrol/routes/diagnosis.py:update_runbook` · used by `pages/Jobs/RunbookEditor.tsx`
+- `useDiagnosisRuns`: `GET /api/diagnosis/runs` → `netcontrol/routes/diagnosis.py:list_runs` · used by `pages/Jobs/DeviceDiagnosis.tsx`
+- `useAlertDiagnosisRuns`: `GET /api/diagnosis/runs` → `netcontrol/routes/diagnosis.py:list_runs` · used by `pages/Jobs/DeviceDiagnosis.tsx`
+- `useDiagnosisRun`: `GET /api/diagnosis/runs/{id}` → `netcontrol/routes/diagnosis.py:get_run` · used by `pages/Jobs/DeviceDiagnosis.tsx`
+- `useStartDiagnosis`: `POST /api/diagnosis/runs` → `netcontrol/routes/diagnosis.py:start_run` · used by `pages/Jobs/DeviceDiagnosis.tsx`
+- `useCancelDiagnosis`: `POST /api/diagnosis/runs/{id}/cancel` → `netcontrol/routes/diagnosis.py:cancel_run` · used by `pages/Jobs/DeviceDiagnosis.tsx`
+
 ## netcontrol/static/frontend/src/api/gitSources.ts
 
 - `useGitSources`: `GET /api/git-sources` → `netcontrol/routes/git_sources.py:list_sources` · used by `pages/Settings/GitSourcesTab.tsx`
@@ -90,18 +100,3 @@ Modules imported mostly by `pages-config` files (part 2 of 3). Each exported `sr
 - `useDeleteIntendedContext`: `DELETE /api/intended-config/contexts/{id}` → `netcontrol/routes/intended_config.py:delete_context` · used by `pages/Configuration/IntendedContextsView.tsx`
 - `usePreviewIntended`: `POST /api/intended-config/preview` → `netcontrol/routes/intended_config.py:preview` · used by `pages/Configuration/TemplatePreviewPane.tsx`
 - `useGenerateIntended`: `POST /api/intended-config/generate` → `netcontrol/routes/intended_config.py:generate` · used by `pages/Configuration/IntendedDetailModal.tsx`, `pages/Configuration/IntendedDevicesView.tsx`
-
-## netcontrol/static/frontend/src/api/intendedRemediation.ts
-
-- `remediationApi.host`: `GET /api/intended-config/hosts/{hostId}/remediation` → `netcontrol/routes/intended_config.py:host_remediation`
-- `remediationApi.ignores`: `GET /api/intended-config/remediation-ignores` → `netcontrol/routes/intended_config.py:list_ignore_rules`
-- `remediationApi.createIgnore`: `POST /api/intended-config/remediation-ignores` → `netcontrol/routes/intended_config.py:create_ignore_rule`
-- `remediationApi.updateIgnore`: `PUT /api/intended-config/remediation-ignores/{id}` → `netcontrol/routes/intended_config.py:update_ignore_rule`
-- `remediationApi.deleteIgnore`: `DELETE /api/intended-config/remediation-ignores/{id}` → `netcontrol/routes/intended_config.py:delete_ignore_rule`
-- `remediationApi.createDeployments`: `POST /api/deployments/intended-remediation` → `netcontrol/routes/deployments.py:create_intended_remediation_deployments`
-- `useHostRemediation`: `GET /api/intended-config/hosts/{hostId}/remediation` → `netcontrol/routes/intended_config.py:host_remediation` · used by `pages/Configuration/IntendedRemediation.tsx`
-- `useRemediationIgnores`: `GET /api/intended-config/remediation-ignores` → `netcontrol/routes/intended_config.py:list_ignore_rules` · used by `pages/Configuration/IntendedIgnoresView.tsx`
-- `useCreateRemediationIgnore`: `POST /api/intended-config/remediation-ignores` → `netcontrol/routes/intended_config.py:create_ignore_rule` · used by `pages/Configuration/IntendedIgnoresView.tsx`
-- `useUpdateRemediationIgnore`: `PUT /api/intended-config/remediation-ignores/{id}` → `netcontrol/routes/intended_config.py:update_ignore_rule` · used by `pages/Configuration/IntendedIgnoresView.tsx`
-- `useDeleteRemediationIgnore`: `DELETE /api/intended-config/remediation-ignores/{id}` → `netcontrol/routes/intended_config.py:delete_ignore_rule` · used by `pages/Configuration/IntendedIgnoresView.tsx`
-- `useCreateRemediationDeployments`: `POST /api/deployments/intended-remediation` → `netcontrol/routes/deployments.py:create_intended_remediation_deployments` · used by `pages/Configuration/IntendedRemediation.tsx`

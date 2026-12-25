@@ -1,7 +1,8 @@
 # Diagnosis runbooks: read-only, step by step
 
-Status: runbooks and runs are built (API only); the built-in runbooks and the
-screen are not. "As built" at the end lists where the runs differ. The decisions below were made by the assistant
+Status: runbooks and runs are built, and runbooks are listed, created and edited
+under Delegator > Diagnosis. The built-in runbooks and the screen for runs are
+not. "As built" at the end lists where the runs differ. The decisions below were made by the assistant
 from the existing command runner, running checks and path tests. They have not
 been reviewed by the owner.
 
@@ -446,3 +447,14 @@ via the user-docs rules) and `agent-index/known-issues.md` if anything is left.
 - `credential_id` (optional) chooses the sign-in, as in the command runner.
 - The runs' columns also hold the runbook's name, the device's name and each
   step's settings, so an old run reads the same after a deletion.
+
+## As built: started by an alert
+
+- A runbook's `on_alerts` names alerts as a running check does (metric, alert
+  type or alert rule name). `diagnosis_on_alert_raise` (off) turns the starting
+  on, so that naming an alert alone never makes Plexus sign in by itself.
+- Sign-in, confirmed address and burst limits are those of an alert's show
+  commands; the count is the runbooks' own. There is no least severity: the
+  runbook names its alerts.
+- A run that is not made is stored with status `skipped` and its reason as the
+  finding.

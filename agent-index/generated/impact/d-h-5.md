@@ -4,6 +4,27 @@
 
 Tables from d to h (part 5 of 6). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `group_poller_assignments`
+
+- Created in: base schema, 0166_remote_pollers
+- Queries (3):
+  - `routes/db/monitoring_modes.py`: `get_monitoring_mode_hosts`
+  - `routes/db/remote_pollers.py`: `get_poller_assignment_rows`, `set_group_poller`
+- Callers (12):
+  - `netcontrol/monitored_hosts.py:apply_to_dashboard` uses `get_monitoring_mode_hosts`
+  - `netcontrol/monitored_hosts.py:backfill_source_links` uses `get_monitoring_mode_hosts`
+  - `netcontrol/monitored_hosts.py:host_context` uses `get_monitoring_mode_hosts`
+  - `netcontrol/monitored_hosts.py:not_polled_summary` uses `get_monitoring_mode_hosts`
+  - `netcontrol/remote_pollers.py:check_plan` uses `get_poller_assignment_rows`
+  - `netcontrol/remote_pollers.py:poller_plan` uses `get_poller_assignment_rows`
+  - `netcontrol/routes/remote_pollers.py:_failovers` uses `get_poller_assignment_rows`
+  - `netcontrol/routes/remote_pollers.py:_host_counts` uses `get_poller_assignment_rows`
+  - `netcontrol/routes/remote_pollers.py:_host_poller_payload` uses `get_poller_assignment_rows`
+  - `netcontrol/routes/remote_pollers.py:get_group_poller` uses `get_poller_assignment_rows` · `GET /api/inventory/{group_id}/poller` ← `api/remotePollers.ts:useGroupPoller` (used by `lib/usePolledByDraft.ts`)
+  - `netcontrol/routes/remote_pollers.py:set_group_poller` uses `get_poller_assignment_rows`, `set_group_poller` · `PUT /api/inventory/{group_id}/poller` ← `api/remotePollers.ts:useSavePolledBy` (used by `lib/usePolledByDraft.ts`)
+  - `netcontrol/routes/source_import.py:_link_hosts` uses `get_monitoring_mode_hosts`
+- Candidate tests: `tests/test_remote_poller_failover.py`, `tests/test_remote_pollers.py`, `tests/test_poll_staleness.py`
+
 ## `hardware_collection_state`
 
 - Created in: 0136_add_hardware_components

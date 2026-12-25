@@ -147,17 +147,41 @@ def _wanted(alert: dict) -> bool:
     return rank.get(str(alert.get("severity") or ""), 1) >= rank.get(least, 2)
 
 
-def _within_limits(host_id: int, now: float) -> bool:
-    """Whether one more run may start for this device; counts it when so."""
-    if len(_raised_tasks) >= RAISED_WAITING:
+def within_limits(
+    host_id: int, now: float, waiting: set[asyncio.Future[Any]], started: dict[int, deque[float]]
+) -> bool:
+    """Whether one more run may start for this device; counts it in
+    ``started`` when so. ``waiting``: the runs under way or waiting. What runs
+    when an alert is raised holds to these limits, each kind its own count."""
+    if len(waiting) >= RAISED_WAITING:
         return False
-    for known in [h for h, starts in _raised_starts.items() if now - starts[-1] >= RAISED_WINDOW_SECONDS]:
-        del _raised_starts[known]
-    starts = _raised_starts.setdefault(host_id, deque(maxlen=RAISED_PER_HOST))
+    for known in [h for h, starts in started.items() if now - starts[-1] >= RAISED_WINDOW_SECONDS]:
+        del started[known]
+    starts = started.setdefault(host_id, deque(maxlen=RAISED_PER_HOST))
     if len(starts) == RAISED_PER_HOST and now - starts[0] < RAISED_WINDOW_SECONDS:
         return False
     starts.append(now)
     return True
+
+
+def _within_limits(host_id: int, now: float) -> bool:
+    return within_limits(host_id, now, _raised_tasks, _raised_starts)
+
+
+async def raised_sign_in(host: dict, commands: list[str]) -> tuple[dict | None, str]:
+    """The sign-in of a run made when an alert is raised: the service
+    credential, or why the device is not signed in to."""
+    credential = await unattended_credential()
+    if credential is None:
+        return None, NO_SERVICE_CREDENTIAL
+    skip = command_runs.skip_reason(host, commands, credential, deferred=True)
+    if not skip:
+        try:
+            device_login(credential)
+        except RuntimeError as exc:
+            # Written for the user by routes.crypto; holds no secret.
+            skip = f"Credential check failed: {exc}"
+    return credential, skip
 
 
 async def on_alert_raised(alert: dict) -> None:
@@ -183,17 +207,7 @@ async def collect_for_alert(alert: dict) -> int | None:
         commands = alert_commands.commands_for(alert, host.get("device_type")) if host else []
         if host is None or not commands:
             return None
-        credential = await unattended_credential()
-        if credential is None:
-            skip = NO_SERVICE_CREDENTIAL
-        else:
-            skip = command_runs.skip_reason(host, commands, credential, deferred=True)
-            if not skip:
-                try:
-                    device_login(credential)
-                except RuntimeError as exc:
-                    # Written for the user by routes.crypto; holds no secret.
-                    skip = f"Credential check failed: {exc}"
+        credential, skip = await raised_sign_in(host, commands)
         alert_id = int(alert["alert_id"])
         run_id, run_host_id = await _store(alert_id, host, commands, "", skip)
         if skip or credential is None:
