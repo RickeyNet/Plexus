@@ -28,6 +28,7 @@ import { MuteEntityModal } from '@/components/MuteEntityModal';
 import { QueryError } from '@/components/QueryError';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { alertDetailLink } from '@/lib/healthReason';
+import { vendorDownWord } from '@/lib/severity';
 import { useParamFilter, useSetParams } from '@/lib/useLinkedParam';
 import { entityTypeLabel, muteBadgeTitle } from '@/pages/Dashboard/sourceHealth';
 import { sourceTypeLabel } from '@/pages/Topology/merakiHelpers';
@@ -111,7 +112,9 @@ export function TopologyEntityDetail({
         <div className="stack">
           <section aria-label="State">
             <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
-              <StatusBadge status={entity.current_state} />
+              <StatusBadge status={entity.current_state}>
+                {vendorDownWord(entity.provider, entity.raw_status, entity.current_state)?.toLowerCase()}
+              </StatusBadge>
               {entity.muted && <Badge size="sm">Muted</Badge>}
               {entity.not_monitored && <Badge size="sm">Not monitored</Badge>}
               <span className="text-muted">

@@ -778,7 +778,8 @@ Each one is `up`, `degraded`, `down` or `unknown`:
 |---|---|
 | Node `online` | up |
 | Node `alerting` (Meraki alerting, Cato degraded site, Appgate warning/busy) | degraded |
-| Node `offline`, `dormant` | down |
+| Node `offline` | down |
+| Node `dormant` (Meraki: not checked in for a week or more; an FMC disabled interface is also reported this way) | down. A Meraki device is shown as **Dormant**, and the built-in [not monitored rule](#not-monitored-rules) covers it when on |
 | Node `unknown` (not collected, pending) | unknown |
 | Uplink `active`, `ready` | up |
 | Uplink `connecting`, `degraded` (OPNsense gateway latency or loss alarm) | degraded |
@@ -1201,6 +1202,18 @@ rule for what you do not want monitored at all, as a standing decision: every
 spare or lab device, tunnels to peers that were retired, whatever the vendor
 reports as dormant, anything down for more than 30 days, including what is
 collected later.
+
+**The built-in rule.** Meraki calls a device dormant when it has not checked
+in for a week or more, which is mostly old or shelved hardware. One rule comes
+with Plexus for it: **Source** Meraki, **Type** Device, **Status reported**
+`dormant`, added by `Plexus`. A new install has it **on**. An installation
+that is updated has it **off**, so the update hides nothing: the list shows
+how many devices it would match, and **Turn on** applies it. After that it is
+an ordinary rule: change, turn off or delete it (a deleted one is not added
+again). It does not cover offline devices, which count as down, and a dormant
+device that checks in again is monitored as before. While the rule is off a
+dormant device counts as down and is shown as **Dormant** where a status
+badge would read **Down**; its alert says it is dormant.
 
 The rules are listed under **Monitoring > Configure > Not monitored**, each
 with its conditions, what it matches now (for one that is off, would match),

@@ -204,7 +204,10 @@ def _message(t: dict) -> str:
         # Released by ``entity_root_cause``: its root cause came back, it did not.
         names = ", ".join(t["was_behind"]) or "another entity"
         return f"{label} is down; it was unreachable behind {names}, which is no longer down"
-    return f"{label} is {t['new_state']} (was {t['old_state']}){t.get('behind_note') or ''}{t.get('explained') or ''}"
+    state = t["new_state"]
+    if state == "down" and t["provider"] == "meraki" and t.get("raw_status") == "dormant":
+        state = "dormant"  # the vendor's word: not checked in for a week or more
+    return f"{label} is {state} (was {t['old_state']}){t.get('behind_note') or ''}{t.get('explained') or ''}"
 
 
 async def _meraki_alert_already_raised(t: dict) -> bool:

@@ -3353,7 +3353,10 @@ entity or one site, for a while, with its history kept true. Add a **Not
 monitored** rule (**Configure > Not monitored**, or **Stop monitoring these**
 on the Integrations list) when you do not want it monitored at all: everything
 that meets the conditions, now and later, until the rule is turned off or
-deleted. [Suppressions](#suppressions-configure--suppressions) are for
+deleted. One such rule comes with Plexus, for the devices Meraki reports as
+dormant: on for a new install, off after an update
+([the built-in rule](meraki-topology.md#not-monitored-rules)).
+[Suppressions](#suppressions-configure--suppressions) are for
 inventory devices and a time window.
 
 ### Availability

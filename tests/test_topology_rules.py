@@ -65,6 +65,14 @@ async def _apply(entities: list[dict], days: float = 0, *, provider: str = "mera
 
 
 @pytest.fixture(autouse=True)
+async def no_built_in_rule():
+    """These tests make their own rules: ``test_topology_rules_dormant`` has
+    the built-in one."""
+    for rule in await db.list_topology_monitoring_rules():
+        await db.delete_topology_monitoring_rule(rule["id"])
+
+
+@pytest.fixture(autouse=True)
 def hooks(monkeypatch):
     """What was notified: alerts and recovery notices."""
     sent: dict[str, list[dict]] = {"created": [], "resolved": []}

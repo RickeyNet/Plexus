@@ -695,6 +695,7 @@ async def apply_topology_entity_states(
                 "site": entity.get("site") or "",
                 "model": entity.get("model") or "",
                 "host_id": entity.get("host_id"),
+                "raw_status": str(entity.get("raw_status") or ""),
                 "old_state": old,
                 "new_state": new,
                 "transition_at": now,

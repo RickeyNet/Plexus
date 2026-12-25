@@ -50,7 +50,7 @@ Tables from s to z (part 1 of 8). Per table, what a change to it moves, first or
 - Created in: runner
 - Queries: none found (its SQL may be composed at run time)
 - Callers: none
-- Candidate tests: `tests/test_audit_chain.py`, `tests/test_cato_alerts.py`, `tests/test_meraki_alerts.py`, `tests/test_plugins.py`, `tests/test_syslog_rules.py`, `tests/test_syslog_stream.py` (+1)
+- Candidate tests: `tests/test_audit_chain.py`, `tests/test_cato_alerts.py`, `tests/test_meraki_alerts.py`, `tests/test_plugins.py`, `tests/test_syslog_rules.py`, `tests/test_syslog_stream.py` (+2)
 
 ## `secret_variables`
 
