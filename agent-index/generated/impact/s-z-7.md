@@ -54,19 +54,20 @@ Tables from s to z (part 7 of 8). Per table, what a change to it moves, first or
 - Queries (11):
   - `routes/db/monitoring.py`: `_entity_alerts_condition`
   - `routes/db/vendor_alerts.py`: `_resolve_where`, `apply_vendor_alert_events`, `count_vendor_alerts`, `get_vendor_alert`, `list_open_vendor_alert_keys`, `list_vendor_alert_sources`, `list_vendor_alerts`, `purge_vendor_alerts`, `set_vendor_alert_raised`, `vendor_alert_covers_entity`
-- Callers (11):
+- Callers (12):
   - `netcontrol/mcp/tools/monitoring.py:list_alerts` uses `list_vendor_alerts`
   - `netcontrol/routes/azure_backup_evidence.py:alert_evidence` uses `get_vendor_alert`
   - `netcontrol/routes/cloud_alert_feeds.py:dropped_scopes` uses `list_open_vendor_alert_keys`
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_vendor_alerts`
   - `netcontrol/routes/topology_availability.py:_vendor_alert_already_raised` uses `vendor_alert_covers_entity`
+  - `netcontrol/routes/vendor_alerts.py:close_not_monitored` uses `list_vendor_alerts`, `set_vendor_alert_raised`
   - `netcontrol/routes/vendor_alerts.py:ingest` uses `apply_vendor_alert_events`, `set_vendor_alert_raised`
   - `netcontrol/routes/vendor_alerts.py:list_vendor_alerts_api` uses `count_vendor_alerts`, `list_vendor_alert_sources`, `list_vendor_alerts` · `GET /api/monitoring/vendor-alerts` ← `api/vendorAlerts.ts:useVendorAlerts` (used by `pages/Monitoring/VendorAlertsPanel.tsx`)
   - `netcontrol/routes/vendor_alerts.py:mute_covered` uses `list_vendor_alerts`, `set_vendor_alert_raised`
   - `netcontrol/routes/vendor_alerts.py:resolve_absent` uses `list_open_vendor_alert_keys`
   - `netcontrol/routes/vendor_alerts.py:resolve_cleared` uses `list_vendor_alerts`
   - `netcontrol/routes/vendor_alerts.py:resolve_orphaned` uses `list_open_vendor_alert_keys`
-- Candidate tests: `tests/test_cato_alerts.py`, `tests/test_cloud_alerts.py`, `tests/test_mcp_tools_monitoring_topology.py`, `tests/test_alert_subject_filter.py`, `tests/test_hot_handler_json_path.py`
+- Candidate tests: `tests/test_cato_alerts.py`, `tests/test_cloud_alerts.py`, `tests/test_mcp_tools_monitoring_topology.py`, `tests/test_alert_subject_filter.py`, `tests/test_hot_handler_json_path.py`, `tests/test_topology_rules.py`
 
 ## `vendor_oid_registry`
 

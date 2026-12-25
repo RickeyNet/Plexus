@@ -56,6 +56,7 @@ Tables:
     alert_external_tickets - the ticket or incident a ticketing channel opened for an alert (migration 0208)
     event_saved_searches   - a user's named searches of Monitoring > Events (migration 0209)
     topology_saved_views   - a user's named views of the topology map (migration 0226)
+    topology_monitoring_rules - rules that mark what an integration collects as not monitored (migration 0239)
     escalation_policies    - steps of channels and on-call rotations notified while an alert stays open (migration 0204)
     oncall_rotations       - members taking turns on call, named by an escalation policy step (migration 0204)
     alert_escalation_steps - each escalation policy step an alert reached: its timeline (migration 0204)
@@ -798,6 +799,21 @@ CREATE TABLE IF NOT EXISTS topology_saved_views (
     state           TEXT    NOT NULL DEFAULT '{}',
     created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
     UNIQUE(user_id, name)
+);
+
+CREATE TABLE IF NOT EXISTS topology_monitoring_rules (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    provider      TEXT    NOT NULL DEFAULT '',
+    org_ref       INTEGER,
+    entity_type   TEXT    NOT NULL DEFAULT '',
+    raw_status    TEXT    NOT NULL DEFAULT '',
+    site          TEXT    NOT NULL DEFAULT '',
+    name_contains TEXT    NOT NULL DEFAULT '',
+    down_days     INTEGER,
+    reason        TEXT    NOT NULL DEFAULT '',
+    created_by    TEXT    NOT NULL DEFAULT '',
+    created_at    TEXT    NOT NULL DEFAULT '',
+    updated_at    TEXT    NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS config_baselines (
@@ -4982,6 +4998,7 @@ from routes.db.tool_history import *  # noqa: E402,F403
 from routes.db.topology import *  # noqa: E402,F403
 from routes.db.topology_availability import *  # noqa: E402,F403
 from routes.db.topology_overlay import *  # noqa: E402,F403
+from routes.db.topology_rules import *  # noqa: E402,F403
 from routes.db.topology_traffic import *  # noqa: E402,F403
 from routes.db.users import *  # noqa: E402,F403
 from routes.db.validation_rules import *  # noqa: E402,F403

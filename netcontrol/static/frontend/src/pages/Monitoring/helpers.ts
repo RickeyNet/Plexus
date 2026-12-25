@@ -345,13 +345,14 @@ export function alertState(
 
 /**
  * Why Plexus itself closed an alert that its source did not clear (no
- * recovery): the two vendor-feed reasons and a device set to off, else null. Shared by the
+ * recovery): the two vendor-feed reasons, a device set to off and a rule that stops monitoring it, else null. Shared by the
  * resolved-by text and the alert timeline.
  */
 export function plexusClosedReason(resolvedBy: string | null | undefined): string | null {
   if (resolvedBy === 'auto-resolved (source no longer polled)') return 'its source is no longer polled';
   if (resolvedBy === 'auto-resolved (expired)') return 'it expired';
   if (resolvedBy === 'auto-resolved (monitoring off)') return 'monitoring of the device was turned off';
+  if (resolvedBy === 'auto-resolved (not monitored)') return 'a rule marks it as not monitored';
   return null;
 }
 

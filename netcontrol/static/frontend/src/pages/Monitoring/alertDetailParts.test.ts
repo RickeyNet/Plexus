@@ -188,6 +188,7 @@ describe('alertTimeline', () => {
 describe('alertTimeline closed by Plexus', () => {
   it.each([
     ['auto-resolved (expired)', 'Closed by Plexus: it expired'],
+    ['auto-resolved (not monitored)', 'Closed by Plexus: a rule marks it as not monitored'],
     ['auto-resolved (source no longer polled)', 'Closed by Plexus: its source is no longer polled'],
   ])('words %s as a Plexus close, not the source clearing it', (resolved_by, text) => {
     const timeline = alertTimeline({

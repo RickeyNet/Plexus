@@ -1296,6 +1296,14 @@ async def _downsampling_minute() -> None:
     except Exception as exc:
         LOGGER.warning("metrics: security event alert auto-resolve failed: %s", type(exc).__name__)
 
+    # Alerts of what a rule marks as not monitored (one can start to match with no collection).
+    try:
+        from netcontrol.routes.topology_availability import close_not_monitored
+
+        await close_not_monitored()
+    except Exception as exc:
+        LOGGER.warning("metrics: closing not monitored alerts failed: %s", type(exc).__name__)
+
 
 async def _downsampling_loop() -> None:
     """Background loop: hourly rollup every hour, daily rollup once per day,
