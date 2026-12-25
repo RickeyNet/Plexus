@@ -99,14 +99,14 @@ Tables from s to z (part 5 of 8). Per table, what a change to it moves, first or
 - Queries (13):
   - `routes/db/topology_availability.py` (10): `_delete_state_rows`, `_muting_device_names`, `apply_topology_entity_states` (+7)
   - `routes/db/host_dependencies.py`: `count_topology_entities_behind_hosts`, `list_topology_entity_behind`, `set_topology_entities_behind`
-- Callers (38 in 15 files):
+- Callers (39 in 16 files):
   - `netcontrol/routes/monitoring.py` (11): `_evaluate_host_reachability`, `_require_tracked`, `_retention_steps` (+8)
   - `netcontrol/routes/topology_availability.py` (5): `_stored_roles`, `_tracked_entities`, `dashboard_topology_summary` (+2)
   - `netcontrol/routes/vendor_alerts.py`: `_tracked`, `record_security`, `resolve_cleared`
   - `netcontrol/monitored_hosts.py`: `backfill_source_links`, `entity_states`
   - `netcontrol/routes/entity_root_cause.py`: `evaluate`, `scope_behind`
   - `netcontrol/routes/meraki_alerts.py`: `_topology_device`, `remove_vanished_devices`
-  - (+9 files)
+  - (+10 files)
 - Routes (9): `GET /api/availability/topology/entity`, `POST /api/availability/topology/mutes`, `GET /api/availability/topology/outages`, `GET /api/availability/topology/rules`, `POST /api/availability/topology/rules/preview`, `GET /api/availability/topology/summary` (+3)
 - Requested by (10): `api/certificates.ts:useCertificates`, `api/monitoring.ts:fetchAlertStopTargets`, `api/monitoring.ts:useAlertStopTargets`, `api/monitoring.ts:useMuteTopologyEntity`, `api/monitoring.ts:useTopologyAvailabilityOutages`, `api/monitoring.ts:useTopologyAvailabilitySummary` (+4)
 - Candidate tests: `tests/test_topology_availability.py`, `tests/test_topology_rules.py`, `tests/test_dashboard_topology.py`, `tests/test_global_search.py`, `tests/test_alert_groups.py`, `tests/test_meraki_alerts.py` (+17)
@@ -130,7 +130,7 @@ Tables from s to z (part 5 of 8). Per table, what a change to it moves, first or
   - (+6 files)
 - Routes (10): `GET /api/monitoring/hosts/{host_id}/neighbors`, `GET /api/reports/export/network_documentation`, `GET /api/reports/export/network_documentation.pdf`, `GET /api/routing/suggestions`, `POST /api/topology/discover`, `POST /api/topology/discover/stream` (+4)
 - Requested by (5): `api/deviceNeighbors.ts:useDeviceNeighbors`, `api/meraki.ts:useTopologySources`, `api/routing.ts:useRoutingSuggestions`, `api/topology.ts:discoverTopologyStream`, `pages/Reports/GenerateReportTab.tsx:ResultBlock`
-- Candidate tests: `tests/test_topology.py`, `tests/test_host_snmp_profile.py`, `tests/test_reporting_network_docs.py`, `tests/test_db_error_responses.py`, `tests/test_inventory_collection.py`, `tests/test_monitoring_api.py` (+26)
+- Candidate tests: `tests/test_topology.py`, `tests/test_host_snmp_profile.py`, `tests/test_reporting_network_docs.py`, `tests/test_db_error_responses.py`, `tests/test_inventory_collection.py`, `tests/test_monitoring_api.py` (+27)
 
 ## `topology_monitoring_rules`
 

@@ -178,6 +178,7 @@ Steps: the `add-monitoring-metric-or-alert` skill.
 - A host's state and open reasons: `host_health.health_for_hosts`; one alert row: `alert_reason`.
 - SNMP: `netcontrol/routes/snmp._snmp_get_values`, `_snmp_walk`, `by_last_index`, `_resolve_snmp_secrets`; OIDs: `resolve_oids_for_device` (DB override -> built-in -> `_fallback`).
 - Interface rates/counters: `metrics_engine.compute_interface_rates` (`read_at`: the poll's `poll_read_time`), `_counter_delta` (width: `counter_bits`, `db.INTERFACE_COUNTER_BITS`).
+- Whether a down port counts (`interface_down_alert_scope` `network_links`): `monitoring.port_verdicts`, `port_links.load` (last neighbor per port, table `port_last_links`); what a neighbor is: `neighbor_kind.classify`.
 - Item health tables: `snmp_health.select`, `alert_checks`, `cleared_keys`.
 - Outbound HTTP for channels/webhooks: `netcontrol/routes/outbound_http.py` SSRF guard.
 

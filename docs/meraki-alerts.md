@@ -131,6 +131,24 @@ open alert (again only if the severity gets worse):
 Every step is best effort: a failure is logged with the exception type only
 and never stops the poll loop or the webhook response.
 
+### Ports that do not count
+
+With **Interface down alerts** in **Settings > Monitoring** on **Links between
+network devices**, a Meraki alert that says only that a switch port lost its
+link is raised when that port is critical, in a link aggregation, or its last
+known neighbor is a network device
+([monitoring.md](monitoring.md#interface-down-alerts-links-between-network-devices)).
+Otherwise (an unplugged computer, printer or phone, or a port Plexus cannot
+classify) it is stored and listed with **Plexus: Not a network link**, and
+neither raised nor notified. An alert that names several ports is raised when
+one of them counts, and one that names no port always is. Alerts about port
+errors, PoE, power, speed, uplinks or the switch itself are not affected.
+
+Meraki alerts of one switch and type share a record, so a held-back alert is
+checked again on every delivery: an uplink that goes down while a computer is
+unplugged is raised. After the setting is changed back, a held-back alert is
+raised at the next poll or webhook that reports it.
+
 ### Devices removed from Meraki
 
 When a poll no longer reports an alert it reported before, and the alert's

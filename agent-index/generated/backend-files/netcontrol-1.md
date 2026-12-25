@@ -100,6 +100,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2)
 - `monitoring_mode.py`: How an inventory host is monitored: its *monitoring mode*.
 - `monitoring_repoll.py`: Immediate monitoring re-polls of one host, asked for by an event.
 - `neighbor_alerts.py`: The alerts the neighbors of a dead device raise about it, tied to its host down alert (``GET /api/monitoring/alerts/{id}/correlation``).
+- `neighbor_kind.py`: What a CDP / LLDP neighbor is: a network device or an end device.
 - `network_objects.py`: VRF and VLAN records and the addresses of device interfaces: the limits and rules, with no I/O.
 - `object_scope.py`: Object-level permissions: which inventory groups (and, through them, which hosts, tenants and sites) a user may see and change.
 - `oidc.py`: OpenID Connect relying party: the protocol, with no FastAPI in it.
@@ -111,6 +112,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2)
 - `poll_schedule.py`: Per-host monitoring poll intervals and the scheduler's "which hosts are due".
 - `poll_staleness.py`: Hosts the central poller has not polled for too long (``not_polled``).
 - `poller_health.py`: Plexus reports its own poller (System health).
+- `port_links.py`: What each port was last connected to, and whether it counts when down.
 - `prefix_index.py`: Longest-prefix matching over a set of IP networks.
 - `public_url.py`: The public base URL: the address people open Plexus at.
 - `qos_health.py`: QoS policy monitoring: per-class statistics of Cisco class-based QoS read by the monitoring poll over SNMP, drop alerts and per-class time…
@@ -141,5 +143,3 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2)
 - `source_recollect.py`: Immediate re-collection of an OPNsense topology source, asked for by syslog.
 - `sso.py`: Single sign-on: the parts every protocol shares, with no FastAPI in it.
 - `status_poll.py`: The status poll: a short read of every host between its full polls.
-- `synthetic_probes.py`: Synthetic probes: scheduled HTTP, TCP, DNS and ICMP checks from the Plexus server (docs/service-monitoring.md).
-- `syslog_activity.py`: Syslog rule activity: what the rules matched in the received traffic and what they missed.

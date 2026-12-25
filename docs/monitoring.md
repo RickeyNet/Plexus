@@ -2466,7 +2466,8 @@ device raise one alert for the device (none when a suppression covers it),
 and an acknowledged alert leaves the default list. The interfaces down row
 follows the interface alert scope: with **Critical interfaces only** it
 counts the critical interfaces that are down and reads "critical interfaces
-down", so the unused ports of the switches are not counted
+down", with **Links between network devices** it counts those links and reads
+"network links down", so the unused ports of the switches are not counted
 ([the count alert](#critical-interfaces-and-per-interface-rules)). Each row
 opens the list of what it counts: the devices rows **Devices** filtered to
 the devices not OK (`/monitoring?problems=1`), the interfaces row the
@@ -2679,7 +2680,7 @@ Alerts come from these sources:
 |---|---|---|
 | CPU or memory at or above the threshold in **Settings > Monitoring** (default 90%) | `cpu`, `memory` | Warning, critical at 95% or more |
 | A host that stopped answering polls, as the root cause or behind one (one alert per host) | `host_down`, `host_unreachable` | Critical; info, not notified; see [Host down and unreachable hosts](#host-down-and-unreachable-hosts) |
-| Interfaces down but not admin down (one alert per host; not raised when `interface_down_alert_scope` is `critical`) | `interface_down` | Warning |
+| Interfaces down but not admin down (one alert per host; not raised when `interface_down_alert_scope` is `critical`, only for links between network devices when it is `network_links`) | `interface_down` | Warning |
 | A critical interface down, or flagged and missing from the interface table (one alert per interface) | `interface_critical_down` | Critical; see [Critical interfaces and per-interface rules](#critical-interfaces-and-per-interface-rules) |
 | VPN tunnels down (one alert per host from the SSH read; one per peer from the [Cisco IPsec tunnel](#cisco-ipsec-tunnels) read) | `vpn_down` | Warning |
 | A hardware module not working (one alert per module) | `module_down` | Critical; see [Hardware module health](#hardware-module-health) |
@@ -3133,10 +3134,14 @@ are cached for up to 5 minutes; a change through the API or the settings
 clears the cache, while a new neighbor link is seen within 5 minutes.
 
 **The count alert.** `interface_down_alert_scope` in **Settings >
-Monitoring**: `all` (the default) raises the per-host `interface_down`
-count as before; `critical` does not raise it, and an open one resolves at
-the next poll that read the interface table. A rule on the metric
-`interface_down` (the count) works either way.
+Monitoring** (**Interface down alerts**): `all` raises the per-host
+`interface_down` count for every interface that is down; `critical` does not
+raise it, and an open one resolves at the next poll that read the interface
+table; `network_links` raises it for the
+[links between network devices](#interface-down-alerts-links-between-network-devices)
+only. A new install starts on `network_links`. An update keeps what was
+chosen, and stays on `all` where nothing was. A rule on the metric
+`interface_down` (the count of every down interface) works in any case.
 
 The Dashboard and **Alerts > Right now** follow the same setting. With
 `all` the **interfaces down** row counts every interface that is down and
@@ -3144,8 +3149,63 @@ not admin down, and a device with one is a **Warning** on the Dashboard.
 With `critical` the row counts only the critical interfaces that are down
 (a critical row, "critical interfaces down"), and a device whose only down
 interfaces are not critical is no longer a warning: the unused ports of an
-access switch stop adding up. The interface counts of a device (**IF
-Down**, the **Interfaces** column) stay every down interface either way.
+access switch stop adding up. With `network_links` the row counts the links
+between network devices that are down (a warning row, "network links down"),
+and only they make a device a warning. The interface counts of a device (**IF
+Down**, the **Interfaces** column) stay every down interface in any case.
+
+#### Interface down alerts: links between network devices
+
+With **Links between network devices** an unplugged or switched-off computer,
+printer or phone is never a problem, not even right after it disconnects. A
+port that is down counts only when one of these holds:
+
+- it is a critical interface (flagged, or linked with **Linked interfaces are
+  critical**);
+- it is a port-channel, or a member of one (LACP; on a Meraki switch a link
+  aggregation);
+- its last known CDP / LLDP neighbor is a switch, router, firewall, access
+  point or wireless controller.
+
+**The last known neighbor.** Plexus remembers, port by port, the neighbors
+each read of a device found, so an uplink still counts after its CDP / LLDP
+entry aged out, and after a restart of Plexus. The memory changes only when
+another neighbor is seen on the port. It is filled by topology discovery and
+the inventory collection (Cisco Catalyst and the other SNMP and SSH devices)
+and by the collection of a Meraki source. Topology discovery is off by
+default: turn it on, or most uplinks stay unknown. An update starts with the
+neighbors the topology map has at that moment.
+
+**What a neighbor is** is decided by, in this order: the inventory device or
+Meraki device it is; what its platform or system description says; the
+capabilities it advertises. A phone or a server that also bridges is an end
+device. An LLDP neighbor that sends nothing but its name is a computer.
+
+**Not classified.** A port with no neighbor seen yet, or one that does not say
+what it is, does not count. The device's **Interfaces** tab shows it in the
+**Counts when down** column as **No: not classified**, next to **Yes:** or
+**No:** and the reason for every other port. Mark such a port critical to
+count it. For a Meraki switch watched through its source, which has no
+interface table, the tab lists the ports of the last collection.
+
+**What follows the choice:** the `interface_down` alert, the Dashboard,
+**Alerts > Right now**, the device's **Warning** state, the built-in
+[SNMP trap](snmp-traps.md) rule **Interface down**, and the Meraki alerts that
+say only that a switch port lost its link
+([meraki-alerts.md](meraki-alerts.md#ports-that-do-not-count)). An open alert
+the new choice does not count closes with no recovery notice: the poll and
+trap alerts at the next poll that read the interface table, the Meraki alerts
+at once.
+
+Limits of this choice:
+
+- The last neighbor is taken literally. A port that led to a switch and now
+  has a computer that sends no LLDP still counts as an uplink, until another
+  neighbor is seen on it.
+- A link to a network device that speaks neither CDP nor LLDP is not
+  classified. Mark it critical.
+- The syslog rule **Interface flapping**, alert rules of your own and custom
+  trap rules are not affected.
 
 **Per-interface rule metrics.** A rule on one of these metrics is checked
 once per interface, with one alert per interface (dedup key
@@ -3824,8 +3884,8 @@ A link to a tab of the older page (`/devices/<id>/alerts`, `syslog`,
   default off) and **Run them for** (`alert_commands_min_severity`, default
   `critical`; an unknown value is ignored): see
   [Run the show commands of an alert](#run-the-show-commands-of-an-alert).
-- **Interface alerts** (`interface_down_alert_scope`, `all` or `critical`,
-  default `all`; `critical_links_auto`, default off): see
+- **Interface alerts** (`interface_down_alert_scope`, `all`, `critical` or
+  `network_links`, which a new install starts on; `critical_links_auto`, default off): see
   [Critical interfaces and per-interface rules](#critical-interfaces-and-per-interface-rules).
   An unknown scope value is stored as `all`.
 - **Spanning tree health**, **LACP member health** (`stp_health_enabled`,

@@ -234,6 +234,18 @@ def _pg_clone_test_db() -> None:
     )
 
 
+async def _pg_forget_new_install_settings() -> None:
+    """Drop the settings migration 0244 stores on a new install, so a test
+    that starts the app gets the defaults of ``MONITORING_DEFAULTS`` (what an
+    updated install has). ``tests/test_port_links.py`` covers the migration."""
+    conn = await _db.get_db()
+    try:
+        await conn.execute("DELETE FROM auth_settings WHERE key = 'monitoring'")
+        await conn.commit()
+    finally:
+        await conn.close()
+
+
 def _pg_build_template() -> None:
     _pg_run(
         _pg_admin(
@@ -246,6 +258,7 @@ def _pg_build_template() -> None:
     loop = asyncio.new_event_loop()
     try:
         loop.run_until_complete(_db.init_db())
+        loop.run_until_complete(_pg_forget_new_install_settings())
         loop.run_until_complete(_pg_close_db_pool_per_loop())
     finally:
         loop.close()
