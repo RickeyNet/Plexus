@@ -2,7 +2,7 @@
 
 # Hook endpoints: pages-monitoring
 
-Modules imported mostly by `pages-monitoring` files (part 1 of 4). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
+Modules imported mostly by `pages-monitoring` files (part 1 of 5). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
 
 ## netcontrol/static/frontend/src/api/auth.ts
 

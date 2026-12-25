@@ -108,6 +108,11 @@ vi.mock('./AlertSourceEntriesPanel', () => ({
   AlertSourceEntriesPanel: ({ entries }: { entries: unknown }) => `source-entries ${JSON.stringify(entries)}`,
 }));
 
+// The grouped view (tested in AlertGroups.test.tsx): the mock prints what it is asked.
+vi.mock('./AlertGroups', () => ({
+  AlertGroups: ({ groupBy }: { groupBy: string }) => `alert-groups ${groupBy}`,
+}));
+
 // Invented alert in the shape of GET /api/monitoring/alerts.
 const ALERT: MonitoringAlert = {
   id: 11,
@@ -732,5 +737,27 @@ describe('Resolve all matching', () => {
     expect(resolveAllMatchingMessage('ack', 2, { ...none, subject_kind: 'service', subject_ref: '4' })).toMatch(
       /^Resolve all 2 acknowledged alerts matching the current filters\?/,
     );
+  });
+});
+
+describe('AlertsTab grouped', () => {
+  it('shows the groups instead of the list, with no action on the list', () => {
+    const html = render('/monitoring/alerts?group_by=site');
+    expect(html).toContain('alert-groups site');
+    expect(html).not.toContain('edge-rtr-02.example.com');
+    expect(button('Resolve all matching')).toBeUndefined();
+  });
+
+  it('lists an opened group under a chip, asking the server for that group', () => {
+    const html = render('/monitoring/alerts?group_by=site&group_key=7&group_name=Depot');
+    expect(html).not.toContain('alert-groups');
+    expect(html).toContain('edge-rtr-02.example.com');
+    expect(html).toContain('Site: Depot');
+    expect(state.alertArgs.at(-1)).toMatchObject({ group_by: 'site', group_key: '7', state: 'open' });
+  });
+
+  it('ignores a grouping it does not know', () => {
+    expect(render('/monitoring/alerts?group_by=owner&group_key=x')).toContain('edge-rtr-02.example.com');
+    expect(state.alertArgs.at(-1)).not.toHaveProperty('group_by');
   });
 });

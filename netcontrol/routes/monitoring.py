@@ -3377,6 +3377,9 @@ _ALERT_STATE_PATTERN = rf"^({'|'.join(db.ALERT_STATE_FILTERS)})?$"
 _TARGET_NOT_FOUND = "Target not found"
 # What the alert list's subject filter takes (``_alert_subject_filter``):
 # the subject kinds of ``db.ALERT_SUBJECT_KINDS``, an access point, a certificate.
+_ALERT_GROUP_BY_PATTERN = rf"^({'|'.join(db.ALERT_GROUP_BYS)})?$"
+# Longer than any group key (an alert type, device type, source or id).
+_ALERT_GROUP_KEY_MAX = 200
 _ALERT_SUBJECT_PATTERN = rf"^({'|'.join((*db.ALERT_SUBJECT_KINDS, 'ap', 'certificate'))})?$"
 # A checked or manual certificate's key (``scan:12``, ``manual:3``) or id;
 # an OPNsense one's (``opnsense:<org_ref>:<entity id>``).
@@ -3760,7 +3763,11 @@ async def monitoring_alerts(
     unowned: bool = Query(default=False),
     subject_kind: str = Query(default="", pattern=_ALERT_SUBJECT_PATTERN),
     subject_ref: str = Query(default="", max_length=db.SUBJECT_REF_MAX),
+    group_by: str = Query(default="", pattern=_ALERT_GROUP_BY_PATTERN),
+    group_key: str = Query(default="", max_length=_ALERT_GROUP_KEY_MAX),
 ):
+    # ``group_by`` with ``group_key`` keeps the alerts of one group of
+    # ``GET /api/monitoring/alerts/groups`` (``_alert_group_filter``).
     # ``subject_kind`` with ``subject_ref`` keeps the alerts about that one
     # thing, exactly (``_alert_subject_filter``), never by its name;
     # ``q`` matches hostname, message or metric; ``source`` keeps the alerts
@@ -3773,6 +3780,7 @@ async def monitoring_alerts(
     if unowned:
         owner = ""
     subject = await _alert_subject_filter(subject_kind, subject_ref)
+    group = _alert_group_filter(group_by, group_key)
     alerts = await db.get_monitoring_alerts(
         host_id,
         acknowledged,
@@ -3786,6 +3794,7 @@ async def monitoring_alerts(
         state=state,
         owner=owner,
         **subject,
+        **group,
         **scope,
     )
     _annotate_alert_rows(alerts)
@@ -3802,6 +3811,7 @@ async def monitoring_alerts(
         state=state,
         owner=owner,
         **subject,
+        **group,
         **scope,
     )
     return {"alerts": alerts, "total": total}
@@ -3876,6 +3886,8 @@ async def monitoring_alerts_export(
     unowned: bool = Query(default=False),
     subject_kind: str = Query(default="", pattern=_ALERT_SUBJECT_PATTERN),
     subject_ref: str = Query(default="", max_length=db.SUBJECT_REF_MAX),
+    group_by: str = Query(default="", pattern=_ALERT_GROUP_BY_PATTERN),
+    group_key: str = Query(default="", max_length=_ALERT_GROUP_KEY_MAX),
 ):
     """The alert list as a CSV file: every alert the caller may read that
     matches the same filters as ``GET /api/monitoring/alerts``, all pages,
@@ -3885,6 +3897,7 @@ async def monitoring_alerts_export(
     if unowned:
         owner = ""
     subject = await _alert_subject_filter(subject_kind, subject_ref)
+    group = _alert_group_filter(group_by, group_key)
     # The window is fixed by the newest id on the first page, so an alert
     # raised during the export does not shift the later pages and repeat a
     # row; each page becomes CSV cells at once, so only cells are kept.
@@ -3906,6 +3919,7 @@ async def monitoring_alerts_export(
             state=state,
             owner=owner,
             **subject,
+            **group,
             **scope,
         )
         if max_id is None and page:
@@ -3919,6 +3933,15 @@ async def monitoring_alerts_export(
         media_type="text/csv",
         headers={"Content-Disposition": "attachment; filename=alerts.csv"},
     )
+
+
+def _alert_group_filter(group_by: str, group_key: str) -> dict[str, str]:
+    """The alert list filter of one group of the grouped view, as
+    ``db.get_monitoring_alerts`` keywords. One half without the other is
+    refused, so an action on every matching alert cannot widen to all."""
+    if bool(group_by) != bool(group_key):
+        raise HTTPException(status_code=400, detail="group_by and group_key are used together")
+    return {"group_by": group_by, "group_key": group_key} if group_by else {}
 
 
 async def _alert_subject_filter(kind: str, ref: str) -> dict[str, Any]:
@@ -3961,6 +3984,50 @@ def _annotate_alert_rows(alerts: list[dict]) -> None:
 _INCIDENT_NOT_FOUND = "Incident not found"
 # The most alerts the incident page lists.
 _INCIDENT_ALERTS_MAX = 1000
+
+
+@router.get("/api/monitoring/alerts/groups")
+@scoped("list")
+async def monitoring_alert_groups(
+    request: Request,
+    group_by: str = Query(pattern=rf"^({'|'.join(db.ALERT_GROUP_BYS)})$"),
+    host_id: int | None = Query(default=None),
+    acknowledged: bool | None = Query(default=None),
+    severity: str | None = Query(default=None),
+    q: str = Query(default="", max_length=200),
+    metric: str | None = Query(default=None, max_length=200),
+    source: str = Query(default="", max_length=32, pattern=r"^[a-z0-9_-]*$"),
+    rule_id: int | None = Query(default=None, ge=1),
+    state: str = Query(default="", pattern=_ALERT_STATE_PATTERN),
+    owner: str | None = Query(default=None, max_length=150),
+    unowned: bool = Query(default=False),
+    subject_kind: str = Query(default="", pattern=_ALERT_SUBJECT_PATTERN),
+    subject_ref: str = Query(default="", max_length=db.SUBJECT_REF_MAX),
+):
+    """The alerts ``GET /api/monitoring/alerts`` would list with the same
+    filters, all pages, grouped by alert type, source, site, device type or
+    device, the largest group first: ``{"groups": [{key, name, total,
+    critical, warning, info, oldest}], "total": <alerts>}``. The object scope
+    of the list applies. A group's ``key`` is the list's ``group_key``."""
+    scope = await group_filter(request)
+    if unowned:
+        owner = ""
+    subject = await _alert_subject_filter(subject_kind, subject_ref)
+    groups = await db.group_monitoring_alerts(
+        group_by,
+        host_id=host_id,
+        acknowledged=acknowledged,
+        severity=severity,
+        search=q,
+        metric=metric,
+        source=source,
+        rule_id=rule_id,
+        state=state,
+        owner=owner,
+        **subject,
+        **scope,
+    )
+    return {"groups": groups, "total": sum(g["total"] for g in groups)}
 
 
 @router.get("/api/monitoring/incidents")
@@ -5557,6 +5624,8 @@ class AlertFilterBody(BaseModel):
     owner: str | None = Field(default=None, max_length=150)
     subject_kind: str = Field(default="", pattern=_ALERT_SUBJECT_PATTERN)
     subject_ref: str = Field(default="", max_length=db.SUBJECT_REF_MAX)
+    group_by: str = Field(default="", pattern=_ALERT_GROUP_BY_PATTERN)
+    group_key: str = Field(default="", max_length=_ALERT_GROUP_KEY_MAX)
 
 
 class AlertMatchFilter(AlertFilterBody):
@@ -5586,6 +5655,7 @@ async def _matching_filter(body: AlertFilterBody, request: Request) -> dict[str,
         "rule_id": body.rule_id,
         "owner": body.owner,
         **await _alert_subject_filter(body.subject_kind, body.subject_ref),
+        **_alert_group_filter(body.group_by, body.group_key),
         **await group_filter(request, write=True),
     }
 

@@ -2,7 +2,7 @@
 
 # Hook endpoints: pages-monitoring
 
-Modules imported mostly by `pages-monitoring` files (part 3 of 4). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
+Modules imported mostly by `pages-monitoring` files (part 3 of 5). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
 
 ## netcontrol/static/frontend/src/api/monitoring.ts
 
@@ -13,6 +13,7 @@ Modules imported mostly by `pages-monitoring` files (part 3 of 4). Each exported
 - `useMonitoringPollHistory`: `GET /api/monitoring/polls/{hostId}/history` → `netcontrol/routes/monitoring.py:monitoring_poll_history` · used by `pages/DeviceDetail/PollHistory.tsx`
 - `monitoringAlertsExportPath`: `/api/monitoring/alerts/export` (link) → `netcontrol/routes/monitoring.py:monitoring_alerts_export` · used by `pages/Monitoring/AlertsTab.tsx`
 - `useMonitoringAlerts`: `GET /api/monitoring/alerts` → `netcontrol/routes/monitoring.py:monitoring_alerts` · used by `pages/Dashboard/Panel.tsx`, `pages/DeviceDetail/InterfaceDetail.tsx`, `pages/Monitoring/AlertsTab.tsx`
+- `useMonitoringAlertGroups`: `GET /api/monitoring/alerts/groups` → `netcontrol/routes/monitoring.py:monitoring_alert_groups` · used by `pages/Monitoring/AlertGroups.tsx`
 - `useMonitoringAlert`: `GET /api/monitoring/alerts/{alertId}` → `netcontrol/routes/monitoring.py:get_alert_detail` · used by `pages/Monitoring/AlertDetail.tsx`
 - `useMonitoringIncidents`: `GET /api/monitoring/incidents` → `netcontrol/routes/monitoring.py:monitoring_incidents` · used by `pages/Monitoring/IncidentsPanel.tsx`
 - `useMonitoringIncident`: `GET /api/monitoring/incidents/{incidentId}` → `netcontrol/routes/monitoring.py:monitoring_incident_detail` · used by `pages/Monitoring/IncidentDetail.tsx`
@@ -89,4 +90,3 @@ Modules imported mostly by `pages-monitoring` files (part 3 of 4). Each exported
 - `useCatoSharedHostFindings`: `GET /api/monitoring/cato-shared-hosts/findings` → `netcontrol/routes/cato_shared_host_check.py:list_cato_shared_host_findings_api` · used by `pages/Monitoring/CatoSharedHostPanel.tsx`
 - `useRunCatoSharedHostCheck`: `POST /api/monitoring/cato-shared-hosts/run` → `netcontrol/routes/cato_shared_host_check.py:run_cato_shared_host_check_api` · used by `pages/Monitoring/AlertFeedsTab.tsx`
 - `useTopologyRules`: `GET /api/availability/topology/rules` → `netcontrol/routes/monitoring.py:list_topology_rules_api` · used by `pages/Monitoring/NotMonitoredTab.tsx`
-- `useTopologyRulePreview`: `POST /api/availability/topology/rules/preview` → `netcontrol/routes/monitoring.py:preview_topology_rule_api` · used by `pages/Monitoring/TopologyRuleModal.tsx`

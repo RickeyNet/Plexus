@@ -2,10 +2,11 @@
 
 # Hook endpoints: pages-monitoring
 
-Modules imported mostly by `pages-monitoring` files (part 4 of 4). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
+Modules imported mostly by `pages-monitoring` files (part 4 of 5). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
 
 ## netcontrol/static/frontend/src/api/monitoring.ts (continued)
 
+- `useTopologyRulePreview`: `POST /api/availability/topology/rules/preview` → `netcontrol/routes/monitoring.py:preview_topology_rule_api` · used by `pages/Monitoring/TopologyRuleModal.tsx`
 - `useSaveTopologyRule`: `POST /api/availability/topology/rules` → `netcontrol/routes/monitoring.py:create_topology_rule_api`; `PUT /api/availability/topology/rules/{id}` → `netcontrol/routes/monitoring.py:update_topology_rule_api` · used by `pages/Monitoring/TopologyRuleModal.tsx`
 - `useSetTopologyRuleEnabled`: `POST /api/availability/topology/rules/{id}/enabled` → `netcontrol/routes/monitoring.py:enable_topology_rule_api` · used by `pages/Monitoring/NotMonitoredTab.tsx`
 - `useDeleteTopologyRule`: `DELETE /api/availability/topology/rules/{id}` → `netcontrol/routes/monitoring.py:delete_topology_rule_api` · used by `pages/Monitoring/NotMonitoredTab.tsx`
@@ -110,11 +111,3 @@ Modules imported mostly by `pages-monitoring` files (part 4 of 4). Each exported
 - `useVendorAlertSettings`: `GET /api/monitoring/vendor-alerts/{provider}/settings` → `netcontrol/routes/vendor_alerts.py:get_vendor_alert_settings_api` · used by `pages/Topology/VendorAlertsSettings.tsx`
 - `useUpdateVendorAlertSettings`: `PUT /api/monitoring/vendor-alerts/{provider}/settings` → `netcontrol/routes/vendor_alerts.py:update_vendor_alert_settings_api` · used by `pages/Topology/VendorAlertsSettings.tsx`
 - `usePollVendorAlerts`: `POST /api/monitoring/vendor-alerts/{provider}/poll` → `netcontrol/routes/vendor_alerts.py:poll_vendor_alerts_now_api` · used by `pages/Topology/VendorAlertsSettings.tsx`
-
-## netcontrol/static/frontend/src/api/wireless.ts
-
-- `useWireless`: `GET /api/monitoring/wireless` → `netcontrol/routes/wireless.py:wireless_overview` · used by `pages/Monitoring/WirelessTab.tsx`
-- `useHostAccessPoints`: `GET /api/monitoring/wireless/hosts/{hostId}/access-points` → `netcontrol/routes/wireless.py:wireless_host_access_points` · used by `pages/Monitoring/WirelessApsPanel.tsx`
-- `useWirelessClients`: `GET /api/monitoring/wireless/clients` → `netcontrol/routes/wireless.py:wireless_clients` · used by `pages/Monitoring/WirelessClientsTab.tsx`
-- `useAccessPointHistory`: `GET /api/monitoring/wireless/access-points/{apId}/history` → `netcontrol/routes/wireless.py:wireless_ap_history` · used by `pages/Monitoring/AccessPointHistoryModal.tsx`
-- `useForgetAccessPoint`: `DELETE /api/monitoring/wireless/access-points/{id}` → `netcontrol/routes/wireless.py:wireless_ap_forget` · used by `pages/Monitoring/AccessPointTable.tsx`

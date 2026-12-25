@@ -29,6 +29,7 @@ Polling, alerts, flows, routes, probes, certificates, services (part 2 of 3). Bu
 - `GET /api/monitoring/alert-counts/by-rule` → `monitoring_open_alerts_by_rule` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/alert-guidance` → `monitoring_alert_guidance` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/alerts/export` → `monitoring_alerts_export` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/monitoring/alerts/groups` → `monitoring_alert_groups` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/alerts/{alert_id}/correlation` → `get_alert_correlation` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/alerts/{alert_id}/notes` → `list_alert_notes_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/alerts/{alert_id}` → `get_alert_detail` · deps: `require_auth`, `require_feature_method('monitoring')`

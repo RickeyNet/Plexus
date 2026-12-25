@@ -6,6 +6,7 @@ Monitoring, dashboard, reports and graph pages (part 3 of 3). One line per sourc
 
 ## netcontrol/static/frontend/src/pages/Monitoring/ (continued)
 
+- `ruleConditions.ts`: exports RULE_TYPE_OPTIONS, ORDERED_OPERATORS, RULE_TEST_MAX_HOURS, optionalNumber, ruleConditionText, MATCH_OPTIONS, MAX_CONDITION_GROUPS, MAX_GROUP_CONDITIONS, ConditionDraft, GroupDraft (+7)
 - `runningChecks.ts`: Monitoring > Configure > Rules, Kind Running state checks: the form of a check and the words its table writes, kept apart from RunningCheck…
 - `securityEvents.ts`: exports SECURITY_WINDOWS, SECURITY_SEVERITIES, SECURITY_ACTIONS, SECURITY_PAGE_SIZE, actionBadge, addressPort, eventDevice, pageLabel, SECURITY_HOURS_PARAM, SECURITY_SEVERITY_PARAM (+8)
 - `serviceMonitoring.ts`: Helpers the Services, Probes and Path tests sub-tabs share (Monitoring -> Services).

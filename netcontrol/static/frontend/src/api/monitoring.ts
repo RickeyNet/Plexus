@@ -1072,7 +1072,26 @@ export function useMonitoringPollHistory(hostId: number | null, limit = 50) {
   });
 }
 
+export type AlertGroupBy = 'type' | 'source' | 'site' | 'device_type' | 'device';
+
+/** One group of GET /api/monitoring/alerts/groups. */
+export interface AlertGroup {
+  /** What the list takes as `group_key`. */
+  key: string;
+  /** The site's or device's name; '' for the other groupings. */
+  name: string;
+  total: number;
+  critical: number;
+  warning: number;
+  info: number;
+  /** When its oldest alert was raised. */
+  oldest: string;
+}
+
 export interface MonitoringAlertsQuery {
+  /** With `group_key`: only the alerts of that group. */
+  group_by?: AlertGroupBy | '';
+  group_key?: string;
   /** Only the alerts of this host. */
   host_id?: number | null;
   acknowledged?: boolean | null;
@@ -1142,12 +1161,14 @@ export function monitoringAlertsExportPath(q: Omit<MonitoringAlertsQuery, 'limit
     q: q.q ?? '',
     metric: q.metric ?? '',
     source: q.source ?? '',
+    ...(q.group_by && q.group_key ? { group_by: q.group_by, group_key: q.group_key } : {}),
   })}`;
 }
 
 /** Monitoring alerts, newest first, one server page (filtered on the server). */
-export function useMonitoringAlerts(params: MonitoringAlertsQuery = {}) {
+export function useMonitoringAlerts(params: MonitoringAlertsQuery = {}, { enabled = true } = {}) {
   const query = {
+    ...(params.group_by && params.group_key ? { group_by: params.group_by, group_key: params.group_key } : {}),
     ...(params.host_id != null ? { host_id: params.host_id } : {}),
     ...(params.rule_id != null ? { rule_id: params.rule_id } : {}),
     ...(params.subject_kind && params.subject_ref
@@ -1167,9 +1188,23 @@ export function useMonitoringAlerts(params: MonitoringAlertsQuery = {}) {
   return useQuery<MonitoringAlertsPage>({
     queryKey: ['monitoring-alerts', query],
     queryFn: ({ signal }) => apiRequest(monitoringAlertsPath(query), { signal }),
+    enabled,
     refetchInterval: 60_000,
     // Keep the current page on screen while the next one or a new filter loads.
     placeholderData: keepPreviousData,
+  });
+}
+
+/**
+ * The alerts the list's filters match (every page), counted per group. Its key
+ * is under `['monitoring-alerts']`, so acknowledging refreshes it.
+ */
+export function useMonitoringAlertGroups(groupBy: AlertGroupBy, filter: MonitoringAlertsQuery) {
+  const query = { ...filter, group_by: groupBy, unowned: filter.unowned ? true : undefined };
+  return useQuery<{ groups: AlertGroup[]; total: number }>({
+    queryKey: ['monitoring-alerts', 'groups', query],
+    queryFn: ({ signal }) => apiRequest(`/monitoring/alerts/groups${queryString(query)}`, { signal }),
+    refetchInterval: 60_000,
   });
 }
 
@@ -1494,6 +1529,9 @@ export interface AlertMatchFilter {
   /** The alerts about one thing (`MonitoringAlertsQuery`). */
   subject_kind?: AlertSubjectKind | '';
   subject_ref?: string;
+  /** The alerts of one group (`MonitoringAlertsQuery`). */
+  group_by?: AlertGroupBy | '';
+  group_key?: string;
 }
 
 /** The request body of the filters, for the actions on every matching alert. */
@@ -1509,6 +1547,7 @@ export function matchFilterBody(filter: AlertMatchFilter) {
     ...(filter.subject_kind && filter.subject_ref
       ? { subject_kind: filter.subject_kind, subject_ref: filter.subject_ref }
       : {}),
+    ...(filter.group_by && filter.group_key ? { group_by: filter.group_by, group_key: filter.group_key } : {}),
   };
 }
 
