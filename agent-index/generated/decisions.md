@@ -477,6 +477,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `DocToken`: written ~~`like this`~~: a name that is gone on purpose
 
+## tools/migrate_sqlite_to_postgres.py
+
+- `migrate`: Old data makes this an update, not a new install: the built-in not monitored rule must not hide anything by itself.
+
 ## netcontrol/static/frontend/src/api/apPlanner.ts
 
 - `apPlannerKeys`: The Meraki lists and import jobs live outside ['geo']: a floor edit must not refetch a settled job, whose record the server drops a while after it ends.

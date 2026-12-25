@@ -4,6 +4,52 @@
 
 Tables from s to z (part 8 of 8). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `vlans`
+
+- Created in: 0086_add_vrfs_vlans_interface_addresses
+- Queries (15):
+  - `routes/db/network_objects.py` (8): `_vlan_counts`, `create_vlan`, `delete_vlan` (+5)
+  - `routes/db/ipam_model.py`: `_check_vlan_group`, `get_vlan_group_detail`, `next_vlan_group_vid`
+  - `routes/db/virtualization.py`: `get_vm_interface`, `list_vm_interfaces`, `list_vm_interfaces_by_vm_ids`
+  - `routes/db/intended_config.py`: `list_vlan_records`
+- Callers (24 in 11 files):
+  - `netcontrol/bulk_import.py` (4): `HostAdapter.load`, `PrefixAdapter.load`, `VlanAdapter.apply` (+1)
+  - `netcontrol/routes/network_objects.py` (4): `create_vlan`, `delete_vlan`, `list_vlans` (+1)
+  - `netcontrol/routes/virtualization.py` (4): `_sync_interfaces`, `_vm_interface`, `get_virtual_machine` (+1)
+  - `netcontrol/graphql_api/context.py`: `GraphQLContext._load_addresses`, `GraphQLContext._load_vm_interfaces`, `GraphQLContext.vlans`
+  - `netcontrol/routes/ipam_model.py`: `get_vlan_group`, `next_vlan_group_vid`
+  - `netcontrol/sync/adapters/plexus.py`: `PlexusAdapter._delete`, `PlexusAdapter._load_vlans`
+  - (+5 files)
+- Routes (8): `GET /api/ipam/vlan-groups/{vlan_group_id}`, `GET /api/ipam/vlan-groups/{vlan_group_id}/next-vid`, `GET /api/ipam/vlans`, `POST /api/ipam/vlans`, `DELETE /api/ipam/vlans/{vlan_id}`, `PUT /api/ipam/vlans/{vlan_id}` (+2)
+- Requested by (6): `api/dcim.ts:useDcimRecord`, `api/networkObjects.ts:useCreateVlan`, `api/networkObjects.ts:useDeleteVlan`, `api/networkObjects.ts:useUpdateVlan`, `api/networkObjects.ts:useVlans`, `api/virtualization.ts:useVirtualMachine`
+- Candidate tests: `tests/test_network_objects_db.py`, `tests/test_object_changes.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_virtualization.py`, `tests/test_export_templates.py` (+5)
+
+## `vm_interface_addresses`
+
+- Created in: 0100_add_virtualization
+- Queries (3):
+  - `routes/db/ipam.py`: `list_reclaimable_allocations`
+  - `routes/db/virtualization.py`: `_with_addresses`, `replace_vm_interface_addresses`
+- Callers (2):
+  - `netcontrol/routes/ipam.py:ipam_reclaimable_api` uses `list_reclaimable_allocations` · `GET /api/ipam/reclaimable` ← `api/ipam.ts:useIpamReclaimable` (used by `pages/Ipam/PossiblyUnused.tsx`)
+  - `netcontrol/routes/virtualization.py:_sync_interfaces` uses `replace_vm_interface_addresses`
+- Candidate tests: `tests/test_ipam_reclaimable.py`
+
+## `vm_interfaces`
+
+- Created in: 0100_add_virtualization
+- Queries (9):
+  - `routes/db/ipam.py`: `list_reclaimable_allocations`
+  - `routes/db/virtualization.py` (8): `create_vm_interface`, `delete_vm_interface`, `get_virtual_machine` (+5)
+- Callers (14 in 4 files):
+  - `netcontrol/graphql_api/context.py`: `(module)`, `GraphQLContext._load_vm_interfaces`
+  - `netcontrol/routes/custom_fields.py`: `_scope_rows`
+  - `netcontrol/routes/ipam.py`: `ipam_reclaimable_api`
+  - `netcontrol/routes/virtualization.py` (10): `_require_vm`, `_sync_interfaces`, `_vm_interface` (+7)
+- Routes (8): `GET /api/ipam/reclaimable`, `GET /api/virtualization/clusters/{cluster_id}`, `GET /api/virtualization/virtual-machines`, `GET /api/virtualization/virtual-machines/{vm_id}`, `GET /api/virtualization/virtual-machines/{vm_id}/interfaces`, `POST /api/virtualization/virtual-machines/{vm_id}/interfaces` (+2)
+- Requested by (6): `api/ipam.ts:useIpamReclaimable`, `api/virtualization.ts:useCluster`, `api/virtualization.ts:useDeleteVmInterface`, `api/virtualization.ts:useSaveVmInterface`, `api/virtualization.ts:useVirtualMachine`, `api/virtualization.ts:useVirtualMachines`
+- Candidate tests: `tests/test_virtualization.py`, `tests/test_graphql_models.py`, `tests/test_ipam_reclaimable.py`
+
 ## `vrf_route_targets`
 
 - Created in: 0110_add_ipam_and_device_model_gaps

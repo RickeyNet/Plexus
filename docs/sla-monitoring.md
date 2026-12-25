@@ -223,8 +223,11 @@ escalation notice). Its alert resolves (`auto-resolved (target met)`) at the
 first pass that finds the target met again, as a host's, and the channels
 get a recovery notice; no data resolves nothing.
 What is muted (see [Muting](meraki-topology.md#muting)) is evaluated
-and recorded but raises nothing. Host alert suppressions do not apply to
-these targets.
+and recorded but raises nothing. What a
+[not monitored rule](meraki-topology.md#not-monitored-rules) matches is left
+out of the compliance list and raises nothing; removing the rule raises no
+alert for a target that was already missed. Host alert suppressions do not
+apply to these targets.
 
 The SLA Targets form does not offer this scope yet; create such targets
 through the API (`POST /api/sla/targets` with `provider`).

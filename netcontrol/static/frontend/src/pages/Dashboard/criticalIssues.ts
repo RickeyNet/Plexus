@@ -5,6 +5,7 @@ import type { TopologySource } from '@/api/meraki';
 import { formatRelativeTime } from '@/lib/datetime';
 import { devicePath } from '@/lib/devicePath';
 import { alertDetailLink } from '@/lib/healthReason';
+import { vendorDownWord } from '@/lib/severity';
 import { devicesListLink } from '@/pages/Monitoring/devicesList';
 import { topologyEntityPath } from '@/pages/Monitoring/topologyEntities';
 
@@ -253,7 +254,7 @@ function deviceTo(d: DeviceHealth): string | undefined {
 /** "Offline since 2 hours ago": what the integration reports, and since when. */
 function problemWhy(p: DashboardTopology['problems'][number]): string {
   const status = p.raw_status && p.raw_status !== p.state ? `${p.state} (${p.raw_status})` : p.state;
-  const text = status.charAt(0).toUpperCase() + status.slice(1);
+  const text = vendorDownWord(p.provider, p.raw_status, p.state) ?? status.charAt(0).toUpperCase() + status.slice(1);
   return p.since ? `${text} since ${formatRelativeTime(p.since)}` : text;
 }
 

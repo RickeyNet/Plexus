@@ -9,12 +9,15 @@
              still listed with its rule; feeds, security events, DHCP pools
              and the devices monitored through their source too
 * mutes    - unchanged next to a rule
+* api      - list, create, change, turn off, delete and preview; Modify,
+             scope and audit; nothing raised when a rule goes
 
 All names, serials and sites are invented.
 """
 
 from __future__ import annotations
 
+import importlib
 from datetime import UTC, datetime, timedelta
 
 import netcontrol.dhcp_pools as dhcp_pools
@@ -32,6 +35,7 @@ import routes.db.monitoring as db_monitoring
 from netcontrol.integrations.cato import sample as cato_sample
 from netcontrol.integrations.meraki import alerts as normaliser, alerts_sample
 
+from mcp_helpers import admin_client, user_client
 from test_cato_alerts import _alerts as cato_alerts
 
 NOW = datetime(2026, 3, 1, 12, 0, 0)
@@ -58,6 +62,14 @@ def _entity(name: str, state: str = "up", entity_type: str = "device", **fields)
 
 async def _apply(entities: list[dict], days: float = 0, *, provider: str = "meraki", org_ref: int = 7) -> dict:
     return await db.apply_topology_entity_states(provider, org_ref, entities, org_name="Example", now=_at(days))
+
+
+@pytest.fixture(autouse=True)
+async def no_built_in_rule():
+    """These tests make their own rules: ``test_topology_rules_dormant`` has
+    the built-in one."""
+    for rule in await db.list_topology_monitoring_rules():
+        await db.delete_topology_monitoring_rule(rule["id"])
 
 
 @pytest.fixture(autouse=True)
@@ -140,6 +152,21 @@ async def test_a_rule_needs_a_valid_condition(bad):
     with pytest.raises(ValueError):
         await db.update_topology_monitoring_rule(rule["id"], **bad)
     assert await db.list_topology_monitoring_rules() == [rule]
+
+
+async def test_a_rule_stored_before_it_could_be_turned_off_stays_on():
+    raw = await db.get_db()
+    try:
+        await raw.execute("ALTER TABLE topology_monitoring_rules DROP COLUMN enabled")
+        await raw.execute("INSERT INTO topology_monitoring_rules (site) VALUES ('Hub')")
+        await raw.commit()
+        migration = importlib.import_module("routes.migrations.0241_topology_monitoring_rules_enabled")
+        await migration.up(raw)
+        await migration.up(raw)
+    finally:
+        await raw.close()
+    (rule,) = await db.list_topology_monitoring_rules()
+    assert rule["site"] == "Hub" and rule["enabled"] == 1
 
 
 # ── Matching ─────────────────────────────────────────────────────────────────
@@ -508,3 +535,210 @@ async def test_dhcp_pool_alerts_of_it_close(hooks):
     await db.create_topology_monitoring_rule(entity_type="device")
     assert await tracking.close_not_monitored() == 1
     assert await _open() == [] and hooks["resolved"] == []
+
+
+# ── API ──────────────────────────────────────────────────────────────────────
+
+RULES = "/api/availability/topology/rules"
+
+
+@pytest.fixture
+def admin(monkeypatch, request):
+    return admin_client(monkeypatch, request)
+
+
+def _call(client, method: str, url: str, body: dict | None = None):
+    kwargs = {} if body is None else {"json": body}
+    return getattr(client, method)(url, **kwargs)
+
+
+def _ok(client, method: str, url: str, body: dict | None = None, status: int = 200) -> dict:
+    resp = _call(client, method, url, body)
+    assert resp.status_code == status, resp.text
+    return resp.json()
+
+
+def _run(admin, coro_fn):
+    """Run a database coroutine on the app's event loop."""
+    return admin.raw.portal.call(coro_fn)
+
+
+async def _rule_audit() -> list[tuple[str, str, str]]:
+    rows = await db.get_audit_events(limit=200)
+    return sorted((r["action"], r["user"], r["detail"]) for r in rows if r["action"].startswith("topology.rule_"))
+
+
+def test_api_lists_creates_changes_turns_off_and_deletes_a_rule(admin):
+    assert _ok(admin, "get", RULES) == {"rules": []}
+    made = _ok(admin, "post", RULES, {"name_contains": " lab ", "reason": "bench"}, 201)
+    rule = made["rule"]
+    assert (rule["name_contains"], rule["reason"], rule["enabled"], rule["created_by"]) == (
+        "lab",
+        "bench",
+        True,
+        "admin",
+    )
+    assert made["closed"] == 0
+    url = f"{RULES}/{rule['id']}"
+
+    off = _ok(admin, "post", f"{url}/enabled", {"enabled": False})["rule"]
+    assert off["enabled"] is False and off["name_contains"] == "lab"
+    # A change replaces the conditions and leaves it off.
+    changed = _ok(admin, "put", url, {"site": "Hub", "down_days": 3})["rule"]
+    assert (changed["site"], changed["down_days"], changed["name_contains"], changed["reason"]) == ("Hub", 3, "", "")
+    assert changed["enabled"] is False and changed["id"] == rule["id"]
+    assert _ok(admin, "get", RULES)["rules"] == [{**changed, "match_count": 0, "match_names": []}]
+    assert _ok(admin, "post", f"{url}/enabled", {"enabled": True})["rule"]["enabled"] is True
+
+    assert _ok(admin, "delete", url) == {"ok": True}
+    assert _ok(admin, "get", RULES) == {"rules": []}
+    for method, path, body in (
+        ("delete", url, None),
+        ("put", url, {"site": "Hub"}),
+        ("post", f"{url}/enabled", {"enabled": True}),
+        ("delete", f"{RULES}/{2**40}", None),
+    ):
+        assert _call(admin, method, path, body).status_code == 404, (method, path)
+
+    rid = f"rule {rule['id']}: "
+    assert _run(admin, _rule_audit) == sorted(
+        [
+            ("topology.rule_created", "admin", rid + "name_contains=lab"),
+            ("topology.rule_disabled", "admin", rid + "name_contains=lab"),
+            ("topology.rule_updated", "admin", rid + "site=Hub down_days=3"),
+            ("topology.rule_enabled", "admin", rid + "site=Hub down_days=3"),
+            ("topology.rule_deleted", "admin", rid + "site=Hub down_days=3"),
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {},
+        {"name_contains": "   "},
+        {"down_days": 0},
+        {"provider": "nope"},
+        {"entity_type": "nope"},
+        {"name_contains": "lab", "model": "x"},
+    ],
+)
+def test_api_refuses_a_rule_without_a_valid_condition(admin, bad):
+    rule = _ok(admin, "post", RULES, {"site": "Hub"}, 201)["rule"]
+    for method, url in (("post", RULES), ("post", f"{RULES}/preview"), ("put", f"{RULES}/{rule['id']}")):
+        assert _call(admin, method, url, bad).status_code in (400, 422), (method, url)
+    assert _ok(admin, "get", RULES)["rules"] == [{**rule, "match_count": 0, "match_names": []}]
+
+
+def test_api_preview_counts_and_gives_the_first_50_without_saving(admin):
+    async def seed():
+        await _apply([_entity(f"lab-{i:02d}") for i in range(60)] + [_entity("mx-1")])
+        await _apply([_entity("lab-cato")], provider="cato", org_ref=8)
+
+    _run(admin, seed)
+    found = _ok(admin, "post", f"{RULES}/preview", {"name_contains": "LAB"})
+    assert found["count"] == 61 and len(found["entities"]) == 50
+    assert found["entities"][1]["name"] == "lab-00" and found["entities"][0]["provider"] == "cato"
+    one = _ok(admin, "post", f"{RULES}/preview", {"provider": "meraki", "org_ref": 7, "name_contains": "mx"})
+    assert one["count"] == 1
+    assert (one["entities"][0]["entity_id"], one["entities"][0]["site"], one["entities"][0]["state"]) == (
+        "d:mx-1",
+        "Hub",
+        "up",
+    )
+    assert _ok(admin, "get", RULES) == {"rules": []} and _run(admin, _rule_audit) == []
+
+
+def test_api_needs_modify_and_a_scoped_caller_may_not_write(admin):
+    async def seed():
+        group = await db.create_group("mine")
+        host = int(await db.add_host(group, "edge-1", "192.0.2.10", "cisco_ios"))
+        await _apply([_entity("mx-1", host_id=host), _entity("far-1", site="Far")])
+        return group
+
+    group = _run(admin, seed)
+    seen = _ok(admin, "post", RULES, {"name_contains": "mx"}, 201)["rule"]
+    hidden = _ok(admin, "post", RULES, {"site": "Far"}, 201)["rule"]
+    url = f"{RULES}/{seen['id']}"
+    writes = [
+        ("post", RULES, {"site": "Hub"}),
+        ("post", f"{RULES}/preview", {"site": "Hub"}),
+        ("put", url, {"site": "Hub"}),
+        ("post", f"{url}/enabled", {"enabled": False}),
+        ("delete", url, None),
+    ]
+    reader = user_client(admin, "reader", features=["monitoring"])
+    scoped = user_client(admin, "scoped", features=["monitoring", "monitoring.write"], read_groups=[group])
+    nobody = user_client(admin, "nobody", features=["inventory"])
+    for client in (reader, scoped, nobody):
+        for method, path, body in writes:
+            assert _call(client, method, path, body).status_code == 403, (method, path)
+    listed = [
+        {**seen, "match_count": 1, "match_names": ["mx-1"]},
+        {**hidden, "match_count": 1, "match_names": ["far-1"]},
+    ]
+    assert _ok(reader, "get", RULES)["rules"] == listed
+    assert _ok(scoped, "get", RULES)["rules"] == listed[:1]
+    assert _call(nobody, "get", RULES).status_code == 403
+    assert _ok(admin, "get", RULES)["rules"] == listed
+    assert len(_run(admin, _rule_audit)) == 2
+
+    writer = user_client(admin, "writer", features=["monitoring", "monitoring.write"])
+    assert _ok(writer, "post", f"{url}/enabled", {"enabled": False})["rule"]["enabled"] is False
+
+
+@pytest.mark.parametrize("how", ["delete", "off", "narrow"])
+def test_api_taking_a_rule_away_raises_nothing_for_what_was_already_down(admin, collect, hooks, how):
+    now = NOW.replace(tzinfo=UTC)
+
+    async def evaluate() -> dict:
+        return await topology_sla.evaluate_topology_sla_targets(await db.get_sla_targets(), now=now)
+
+    async def seed():
+        await db.create_sla_target("Uptime", "uptime", 99.9, 99.0, window_days=1, provider="meraki", org_ref=7)
+        host = await _host("edge-1")
+        await collect([_entity("lab-1", host_id=host), _entity("lab-2")], 3)
+
+    _run(admin, seed)
+    rule = _ok(admin, "post", RULES, {"name_contains": "lab"}, 201)["rule"]
+    down = [_entity("lab-1", "down"), _entity("lab-2", "down")]
+
+    async def go_down():
+        await collect(down, 2)
+        result = await evaluate()
+        assert (result["evaluated"], result["breach"], result["alerts"]) == (0, 0, 0)
+        assert await db.get_topology_sla_compliance() == []
+
+    _run(admin, go_down)
+    url = f"{RULES}/{rule['id']}"
+    if how == "delete":
+        _ok(admin, "delete", url)
+    elif how == "off":
+        _ok(admin, "post", f"{url}/enabled", {"enabled": False})
+    else:
+        _ok(admin, "put", url, {"name_contains": "zzz"})
+
+    async def after():
+        await collect(down, 1)
+        await metrics_engine._downsampling_minute()
+        result = await evaluate()
+        assert (result["evaluated"], result["breach"], result["alerts"]) == (2, 2, 0)
+        assert len(await db.get_topology_sla_compliance()) == 2
+        assert await _open() == [] and hooks["created"] == []
+
+    _run(admin, after)
+
+
+def test_api_a_new_or_turned_on_rule_closes_the_open_alerts(admin, collect, hooks):
+    async def seed():
+        host = await _host("edge-1")
+        await collect([_entity("lab-1", host_id=host)], 2)
+        await collect([_entity("lab-1", "down", host_id=host)], 1)
+
+    _run(admin, seed)
+    assert len(_run(admin, _open)) == 1
+    made = _ok(admin, "post", RULES, {"name_contains": "lab"}, 201)
+    assert made["closed"] == 1 and _run(admin, _open) == [] and hooks["resolved"] == []
+    url = f"{RULES}/{made['rule']['id']}/enabled"
+    assert _ok(admin, "post", url, {"enabled": False})["closed"] == 0
+    assert _run(admin, _matched) == set() and _run(admin, _open) == []

@@ -18,7 +18,7 @@ Top row, tab bar `[aria-label="Monitoring sections"]`:
 | Availability & SLA | `/monitoring/availability`, `/monitoring/availability/integrations`, `/monitoring/availability/sla` | "Availability and SLA views": Devices, Integrations, SLA |
 | Services | `/monitoring/services/<sub>` | "Service monitoring": Services, Probes, Path tests |
 | Capacity | `/monitoring/capacity` | none |
-| Configure | `/monitoring/configure`, `/monitoring/configure/<sub>` | "Monitoring configuration": Rules, Suppressions, SLA Targets, OID Profiles, Graphs |
+| Configure | `/monitoring/configure`, `/monitoring/configure/<sub>` | "Monitoring configuration": Rules, Suppressions, Not monitored, SLA Targets, OID Profiles, Graphs |
 
 - Every sub-tab shows a one-line description under the sub-tab bar except
   Wireless, Certificates and Security, which open with their own. Alerts

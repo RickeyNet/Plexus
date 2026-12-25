@@ -4,6 +4,12 @@
 
 Modules imported mostly by `pages-monitoring` files (part 4 of 4). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
 
+## netcontrol/static/frontend/src/api/monitoring.ts (continued)
+
+- `useSaveTopologyRule`: `POST /api/availability/topology/rules` → `netcontrol/routes/monitoring.py:create_topology_rule_api`; `PUT /api/availability/topology/rules/{id}` → `netcontrol/routes/monitoring.py:update_topology_rule_api` · used by `pages/Monitoring/TopologyRuleModal.tsx`
+- `useSetTopologyRuleEnabled`: `POST /api/availability/topology/rules/{id}/enabled` → `netcontrol/routes/monitoring.py:enable_topology_rule_api` · used by `pages/Monitoring/NotMonitoredTab.tsx`
+- `useDeleteTopologyRule`: `DELETE /api/availability/topology/rules/{id}` → `netcontrol/routes/monitoring.py:delete_topology_rule_api` · used by `pages/Monitoring/NotMonitoredTab.tsx`
+
 ## netcontrol/static/frontend/src/api/remotePollers.ts
 
 - `useRemotePollers`: `GET /api/admin/remote-pollers` → `netcontrol/routes/remote_pollers.py:list_pollers` · used by `pages/Settings/RemotePollersSection.tsx`
