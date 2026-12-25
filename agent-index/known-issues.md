@@ -10,6 +10,12 @@ privately.
 
 ## Bugs and parity gaps
 
+- Arista EOS upgrades: the upgrade route does not yet use
+  `upgrade_boot_image_commands`, `upgrade_boot_problem`,
+  `upgrade_overwrite_refusal` or `upgrade_reload_reply`. Activate still sends
+  `install source` and `reload now`, keeps no previous image, and Transfer can
+  copy over a file boot-config names. SCP to `/mnt/flash`, the put-back, the
+  MLAG checks and Smart System Upgrade of the design are not built.
 - The state snapshot's Arista EOS readers for the switching areas
   (`netcontrol/device_state.py`) were written from documented column names and
   invented output, never a switch. An answer without the expected headings shows

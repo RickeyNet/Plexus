@@ -4840,11 +4840,23 @@ async def _copied_image_problem(
             raise ValueError(f"The size of {image_name} on {dest_path} could not be read")
         return "" if size == expected else f"Image size mismatch: {size} bytes on {dest_path}, {expected} expected"
     command = command or driver.upgrade_checksum_show_command(f"{dest_path}{image_name}")
+    name, wanted = _checksum_name(driver), local_md5.lower()
+    if driver.image_checksum != "md5":
+        wanted = await asyncio.to_thread(_compute_checksum, image_path, driver.image_checksum)
     output = await asyncio.to_thread(conn.send_command, command, read_timeout=900) or ""
     digest = driver.parse_checksum(output)
     if digest is None:
-        raise ValueError(f"The MD5 of {image_name} could not be read: {output.strip()[:300] or 'no reply'}")
-    return "" if digest == local_md5.lower() else "MD5 mismatch after transfer"
+        raise ValueError(f"The {name} of {image_name} could not be read: {output.strip()[:300] or 'no reply'}")
+    return "" if digest == wanted else f"{name} mismatch after transfer"
+
+
+def _checksum_name(driver: Driver) -> str:
+    return {"md5": "MD5", "sha512": "SHA-512"}[driver.image_checksum]
+
+
+def _compute_checksum(path: str, algorithm: str) -> str:
+    with open(path, "rb") as handle:
+        return hashlib.file_digest(handle, algorithm).hexdigest()
 
 
 async def _storage_gate(conn, device_type, red, image_name, image_size: int, *, image_ready: bool) -> str:
@@ -4854,19 +4866,27 @@ async def _storage_gate(conn, device_type, red, image_name, image_size: int, *, 
     only. A standby gets its copy from the switch during the install."""
     driver = get_driver(device_type)
     dual = bool(red and red.get("redundant"))
-    if not dual:
+    if not dual and driver.implements("upgrade_module_show_command"):
         # A standby that is down is not in the redundancy reply.
         modules, note = await _read_upgrade_show(conn, device_type, "upgrade_module_show_command", "parse_module_state")
         if modules is None:
             return f"Whether the switch has a second supervisor could not be read ({note})"
         dual = sum(1 for module in modules.get("modules") or [] if module.get("supervisor")) > 1
+    # A platform with its own figures; a damaged copy is replaced, so its
+    # room counts as free.
+    own_figures = driver.implements("upgrade_storage_needed")
     full = _flash_space_needed(image_size, False, unpacks=False)
     problems = []
     for index, command in enumerate(driver.upgrade_storage_commands(dual_supervisor=dual)):
 
         def no_room(output: str, active: bool = index == 0, command: str = command) -> str:
             held = image_ready if active else driver.parse_image_size(output, image_name) == image_size
-            return driver.upgrade_storage_problem({command: output}, full - image_size if held else full)
+            if not own_figures:
+                needed = full - image_size if held else full
+            else:
+                needed = driver.upgrade_storage_needed(image_size, on_device=held)
+                needed -= 0 if held else driver.parse_image_size(output, image_name) or 0
+            return driver.upgrade_storage_problem({command: output}, needed)
 
         problems.append(await _read_problem(conn, command, no_room))
     return "; ".join(problem for problem in problems if problem)
@@ -5414,6 +5434,7 @@ async def _existing_image_matches(
 
 _IMAGE_VERIFIED = {
     "MD5": "MD5 verified - image integrity confirmed",
+    "SHA-512": "SHA-512 verified - image integrity confirmed",
     "Size": "Size matches the server copy (MD5 check skipped)",
 }
 
@@ -5424,7 +5445,8 @@ async def _verify_transferred_image(
     """Compare the copy on the device with the server's; a difference, or a
     reply that cannot be read, fails the device and returns False."""
     by_size = get_driver(device_type).implements("upgrade_file_show_command")
-    check = "MD5" if local_md5 else "Size" if by_size else ""  # "" when nothing is said about it
+    name = _checksum_name(get_driver(device_type))
+    check = name if local_md5 else "Size" if by_size else ""  # "" when nothing is said about it
     if check:
         await _emit(campaign_id, dev_id, "info", f"Verifying {check} on switch...", host=ip)
     try:
@@ -5796,7 +5818,7 @@ async def _device_transfer(campaign_id, dev, credentials, image_map, options):
             copy_err = await _storage_gate(
                 conn, device_type, red, image_name, os.path.getsize(image_path), image_ready=image_ready
             )
-            if not copy_err and not image_ready:
+            if not copy_err and not image_ready and driver.implements("upgrade_transfer_show_command"):
                 copy_err = await _read_problem(
                     conn, driver.upgrade_transfer_show_command(), driver.parse_transfer_problem
                 )

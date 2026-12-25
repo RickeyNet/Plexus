@@ -61,7 +61,6 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 - `(module)`: Arista's CLI is deliberately Cisco-IOS-flavoured (Arista marketed early on around "looks like IOS, runs like Linux") so syntactically most of the show / config commands are within one or two tokens of IOS-XE.
 - `AristaEOSDriver.build_netflow_config`: `hardware` enables tracking in ASIC fast-path (which is what every production deployment wants); `sampled` is the software-path variant and is intentionally not used here.
 - `AristaEOSDriver.mac_table_show_command`: Arista's EOS CLI is deliberately IOS-flavoured (see module docstring); `show mac address-table` returns the same column layout the cisco-style normaliser already handles.
-- `AristaEOSDriver`: `upgrade_install_add_command` intentionally still raises `DriverCapabilityError` as defense-in-depth: the route should consult `upgrade_has_discrete_prestage()` and skip the prestage call entirely, but if a future caller bypasses the gate the raise surfaces the bug instead of silently shipping IO...
 
 ## netcontrol/drivers/base.py
 

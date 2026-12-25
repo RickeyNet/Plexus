@@ -943,15 +943,11 @@ def test_arista_eos_activate_uses_install_source_then_reload_now() -> None:
     ]
 
 
-def test_arista_eos_activate_preserves_caller_path_format() -> None:
-    # EOS accepts paths in several forms (``flash:``, ``flash:/``,
-    # ``file:/mnt/flash/...``).  The driver passes whatever the caller
-    # supplied through verbatim instead of rewriting it - a regression
-    # where the driver normalized the prefix would silently change the
-    # boot path on platforms where the path matters.
+def test_arista_eos_activate_takes_flash_paths_only() -> None:
     drv = get_driver("arista_eos")
-    cmds = drv.upgrade_activate_commands("file:/mnt/flash/EOS-4.30.5M.swi")
-    assert cmds[0] == "install source file:/mnt/flash/EOS-4.30.5M.swi"
+    assert drv.upgrade_activate_commands("flash:/EOS-4.30.5M.swi")[0] == "install source flash:EOS-4.30.5M.swi"
+    with pytest.raises(DriverInputError):
+        drv.upgrade_activate_commands("file:/mnt/flash/EOS-4.30.5M.swi")
 
 
 def test_arista_eos_commit_is_no_op() -> None:

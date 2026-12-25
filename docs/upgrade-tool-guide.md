@@ -22,6 +22,7 @@
 - [Cisco NX-OS](#cisco-nx-os)
 - [Juniper Junos](#juniper-junos)
 - [Cisco IOS](#cisco-ios)
+- [Arista EOS](#arista-eos)
 - [APC Smart-UPS (Network Management Card)](#apc-smart-ups-network-management-card)
 - [External Documentation](#external-documentation)
 
@@ -1266,6 +1267,16 @@ Earlier steps refuse some of this sooner. Prestage fails on manual boot, on a co
 A device that already runs the target release is not a refusal. It is marked verified without a reload, unless this campaign started its upgrade and the comparison has not passed.
 
 ---
+
+## Arista EOS
+
+`arista_eos` switches run the common campaign steps. None of this has been run on a switch.
+
+- The image name must be `EOS-`, `EOS64-`, `EOS-2GB-`, `vEOS-lab-` or `vEOS64-lab-<release>.swi`, and the switch must report that exact release afterwards.
+- Images are copied to `flash:`. Transfer needs free space for two copies of the image plus 240 MB, or one copy plus 240 MB when a good copy is already there. Space that cannot be read stops the device, and Plexus deletes nothing. A standby supervisor's flash is not read.
+- The copy is checked with `verify /sha512` against the server's file. A switch can rewrite an image when it reloads; such a copy no longer matches and Transfer copies it again.
+- Activate saves the running configuration, then sends `install source flash:<image>` and `reload now`. There is no commit and no automatic rollback, so **Hold before commit** has no effect. ISSU is refused.
+- To go back by hand, on one supervisor: `configure`, `boot system flash:<old image>`, `end`, `copy running-config startup-config`, `reload`.
 
 ## APC Smart-UPS (Network Management Card)
 

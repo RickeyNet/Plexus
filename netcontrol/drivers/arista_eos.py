@@ -17,10 +17,8 @@ differences that motivate a dedicated driver instead of reusing
     ``System Serial Number  :`` like IOS / IOS-XE.  The IOS include
     filter would return zero rows on EOS and the IOS parser would
     never find a serial.
-  - Upgrade is single-phase: ``install source <path>`` validates and
-    sets the boot image, then ``reload now`` reboots into it.  No
-    operator-visible commit step (EOS auto-persists the boot image
-    selection on successful boot, same pattern Junos / NX-OS use).
+  - Upgrade is single-phase: boot-config names the new image, then a
+    reload boots it.  There is no commit step.
   - ``copy running-config startup-config`` is the canonical save -
     ``write memory`` also works on EOS but the explicit copy form is
     what Arista's documentation calls out and what NX-OS uses too, so
@@ -30,15 +28,43 @@ differences that motivate a dedicated driver instead of reusing
 
 from __future__ import annotations
 
+import re
+
 from netcontrol.drivers import show_commands as show
 from netcontrol.drivers.base import (
+    BootImageCommands,
     CiscoStyleTables,
     Driver,
     DriverCapabilityError,
+    DriverInputError,
     NetflowConfig,
     RouteTableCommands,
+    flash_free_bytes,
     register_driver,
 )
+from netcontrol.drivers.show_version import parse_show_version
+
+FLASH = "flash:"
+_MB = 1024**2
+# Room the vendor asks for beside the image copies, for diagnostic information.
+_DIAGNOSTIC_SPACE = 240 * _MB
+_RELEASE = r"\d+\.\d+\.\d+(?:\.\d+)?[A-Z]?"
+# The standard, 64-bit, small-storage and virtual lab images.
+_IMAGE_NAME = re.compile(rf"(?:EOS|EOS64|EOS-2GB|vEOS-lab|vEOS64-lab)-({_RELEASE})\.swi", re.IGNORECASE)
+_SWI_LISTED = re.compile(r"^\s*-[rwx-]+\s.*?\s([\w.-]+\.swi)\s*$", re.MULTILINE | re.IGNORECASE)
+_BOOT_IMAGE = re.compile(r"^[ \t]*Software image:[ \t]*(\S+)[ \t]*\r?$", re.MULTILINE)
+_SHA512 = re.compile(r"(?<![0-9A-Za-z])[0-9A-Fa-f]{128}(?![0-9A-Za-z])")
+_RELOAD_CONFIRM = re.compile(r"Proceed with reload\?\s*\[confirm\]\s*$")
+
+
+def _image_name(path: str) -> str:
+    """The file name in a flash path, as ``show boot-config`` or a command writes it."""
+    return path.rsplit(":", 1)[-1].lstrip("/")
+
+
+def _error_line(output: str) -> str:
+    """The first ``%`` line of a reply, which is how EOS reports an error."""
+    return next((line.strip() for line in (output or "").splitlines() if line.lstrip().startswith("%")), "")
 
 
 @register_driver
@@ -173,39 +199,178 @@ class AristaEOSDriver(CiscoStyleTables, Driver):
 
     # ── Software upgrade capability surface ────────────────────────────────
     #
-    # EOS upgrade is single-phase: ``install source <path>`` validates
-    # the image, sets the boot image variable, and copies the package
-    # into place; ``reload now`` reboots into the new image.  There
-    # is no operator-visible commit knob analogous to IOS-XE's
-    # ``install commit`` - EOS persists the boot image selection on
-    # successful boot.  Same overall shape as Junos and NX-OS, so
-    # ``upgrade_has_discrete_prestage()`` stays at the base False and
-    # ``upgrade_commit_command()`` returns an empty string.
-    # ``upgrade_install_add_command`` intentionally still raises
-    # ``DriverCapabilityError`` as defense-in-depth: the route should
-    # consult ``upgrade_has_discrete_prestage()`` and skip the
-    # prestage call entirely, but if a future caller bypasses the
-    # gate the raise surfaces the bug instead of silently shipping
-    # IOS-XE syntax at an EOS session.
+    # The design, with what no vendor page confirmed, is
+    # ``docs/superpowers/specs/2026-12-21-upgrade-arista-eos-design.md``.
+    # A reply that cannot be read refuses the device. Every command holding an
+    # image is built by ``_image_path``, which takes a checked name only.
+    # EOS has no separate prestage, so ``upgrade_install_add_command`` stays
+    # unimplemented. Smart System Upgrade stays off until its precheck answer
+    # has been seen on a switch.
+
+    image_checksum = "sha512"
+
+    def _image_path(self, image_path: str) -> str:
+        prefix = next((p for p in (f"{FLASH}/", FLASH) if image_path.startswith(p)), "")
+        name = image_path[len(prefix) :]
+        problem = self.upgrade_dest_path_problem(prefix) or self.upgrade_image_problem(name)
+        if problem:
+            raise DriverInputError(problem)
+        return FLASH + name
+
+    # Releases and images
+
+    def upgrade_image_version(self, filename: str) -> str | None:
+        match = _IMAGE_NAME.fullmatch(filename)
+        return match.group(1).upper() if match else None
+
+    def upgrade_running_version(self, output: str) -> str | None:
+        facts = parse_show_version(output)
+        if facts.os_device_type != "arista_eos":
+            return None
+        # A build suffix after "-" is not part of the release.
+        release = (facts.software_version or "").split("-", 1)[0]
+        return release.upper() if re.fullmatch(_RELEASE, release, re.IGNORECASE) else None
+
+    def upgrade_release_matches(self, running: str | None, target: str | None) -> bool:
+        # Whole releases: 4.33.1 is inside 4.33.1.1F, which is another one.
+        now, then = ((value or "").split("-", 1)[0].upper() for value in (running, target))
+        return bool(now) and now == then
+
+    def upgrade_image_problem(self, filename: str, model: str | None = None) -> str:
+        if _IMAGE_NAME.fullmatch(filename):
+            return ""
+        return (
+            "The release could not be read: the image name is not an EOS image "
+            "(EOS-, EOS64-, EOS-2GB-, vEOS-lab- or vEOS64-lab-<release>.swi)"
+        )
+
+    def upgrade_release_problem(
+        self, running: str | None, target: str | None, *, issu: bool = False, model: str | None = None
+    ) -> str:
+        # An older target is how a rollback campaign goes back, so it is allowed.
+        if not running or not target:
+            return f"The {'target' if running else 'running'} EOS release could not be read"
+        return ""
+
+    # Storage check
+
+    def upgrade_storage_commands(self, *, dual_supervisor: bool = False, members: int = 1) -> list[str]:
+        # The command that lists a standby supervisor's flash is not confirmed,
+        # so none is sent: ``install source`` fails there before any reload.
+        return ["dir flash:"]
+
+    def upgrade_storage_needed(self, image_size: int, *, on_device: bool = False) -> int:
+        # Room for the copy and for the one the boot process makes.
+        return image_size * (1 if on_device else 2) + _DIAGNOSTIC_SPACE
+
+    def upgrade_storage_problem(self, outputs: dict[str, str], needed_bytes: int, *, members: int = 1) -> str:
+        for output in outputs.values():
+            free = flash_free_bytes(output)
+            if free is None:
+                return "The free space on flash: could not be read"
+            if free < needed_bytes:
+                images = ", ".join(_SWI_LISTED.findall(output)) or "none listed"
+                return (
+                    f"Not enough free space on flash: {free // _MB} MB free, {-(-needed_bytes // _MB)} MB "
+                    f"needed ({-(-(needed_bytes - free) // _MB)} MB short). Images on flash: {images}. "
+                    "Plexus deletes nothing; keep the running and previous images"
+                )
+        return "" if outputs else "The free space on flash: could not be read"
+
+    def parse_image_size(self, output: str, filename: str) -> int | None:
+        match = re.search(rf"^\s*-[rwx-]+\s+(\d+)\s.*?\s{re.escape(filename)}\s*$", output or "", re.MULTILINE)
+        return int(match.group(1)) if match else None
+
+    # Transfer and image check
+
+    def upgrade_default_dest_path(self) -> str:
+        return FLASH
+
+    def upgrade_dest_path_problem(self, dest_path: str) -> str:
+        return "" if dest_path in (FLASH, f"{FLASH}/") else f"EOS images are copied to {FLASH} only"
+
+    def upgrade_checksum_show_command(self, image_path: str) -> str:
+        return f"verify /sha512 {self._image_path(image_path)}"
+
+    def parse_checksum(self, output: str) -> str | None:
+        found = {value.lower() for value in _SHA512.findall(output or "")}
+        return found.pop() if len(found) == 1 else None
+
+    def upgrade_overwrite_refusal(self, path: str, state: dict | None) -> str:
+        """``state`` is ``parse_boot_vars`` of ``show boot-config``."""
+        entries = (state or {}).get("entries") or []
+        if not entries:
+            return "boot-config could not be read, so no file is copied over"
+        if any(_image_name(entry["boot"]).lower() == _image_name(path).lower() for entry in entries):
+            return "boot-config names this image; point it at the running image first"
+        return ""
+
+    # Prestage
+
+    def parse_save_problem(self, output: str) -> str:
+        return _error_line(output)
+
+    def upgrade_boot_vars_show_command(self) -> str:
+        return "show boot-config"
+
+    def parse_boot_vars(self, output: str) -> dict:
+        match = _BOOT_IMAGE.search(output or "")
+        if not match:
+            return {}
+        entry = {"scope": "active", "boot": match.group(1), "manual_boot": None, "config_register": None}
+        return {"entries": [entry]}
+
+    # Activate and reload
+
+    def upgrade_boot_image_commands(self, image_path: str, *, dual_supervisor: bool = False) -> BootImageCommands:
+        path = self._image_path(image_path)
+        if dual_supervisor:
+            # Sets boot-config and copies the image to the standby.
+            return BootImageCommands([f"install source {path}"], False)
+        return BootImageCommands([f"boot system {path}"], True)
+
+    def upgrade_boot_problem(self, image_path: str, state: dict | None) -> str:
+        """``state`` is ``parse_boot_vars`` of ``show boot-config``."""
+        name = _image_name(self._image_path(image_path))
+        entries = (state or {}).get("entries") or []
+        if not entries:
+            return "boot-config could not be read"
+        other = next((entry["boot"] for entry in entries if _image_name(entry["boot"]) != name), "")
+        return f"boot-config names {other}, not {name}" if other else ""
+
+    def upgrade_reload_commands(self, *, dual_supervisor: bool = False) -> list[str]:
+        # ``now`` asks no question. ``reload all now`` is not confirmed as one
+        # line: a dual-supervisor chassis stays refused until it is.
+        return ["reload all now" if dual_supervisor else "reload now"]
+
+    def upgrade_reload_command(self) -> str:
+        return self.upgrade_reload_commands()[0]
+
+    def upgrade_reload_reply(self, output: str) -> str | None:
+        # Only the vendor's one reload confirmation is answered.
+        return "\n" if _RELOAD_CONFIRM.search(output or "") else None
 
     def upgrade_activate_commands(self, image_path: str, *, issu: bool = False) -> list[str]:
         if issu:
             raise DriverCapabilityError("EOS driver has no in-service (ISSU) activate; use a full reload")
-        # Two-command activate: ``install source`` is the validate +
-        # set-boot-image step (executes synchronously and prints any
-        # validation error before the prompt comes back); ``reload
-        # now`` triggers the reboot and drops the SSH session.  Using
-        # ``reload now`` instead of bare ``reload`` skips the "Save
-        # current configuration?" / "Proceed with reload?" prompts
-        # that ``reload`` alone would fire and block the route on.
-        return [
-            f"install source {image_path}",
-            "reload now",
-        ]
+        # What the upgrade tool sends today, each line in exec mode:
+        # ``install source`` sets boot-config on one supervisor or two, and
+        # the tool saves the configuration before it.
+        return [f"install source {self._image_path(image_path)}", "reload now"]
+
+    def upgrade_activate_failure(self, output: str) -> str:
+        return _error_line(output)
+
+    # Commit or confirm
 
     def upgrade_commit_command(self) -> str:
-        # No analogue to IOS-XE's ``install commit`` on EOS - the box
-        # auto-persists the new boot image once it successfully boots.
-        # Empty string short-circuits the commit step in the route
-        # (same pattern Junos / NX-OS use).
+        # The release boot-config names stays once booted: nothing to commit.
         return ""
+
+    # Rollback: by hand
+
+    def upgrade_rollback_steps(self, previous_image: str, *, router: bool, stacked: bool) -> list[str]:
+        """``stacked``: the chassis has two supervisors."""
+        boot = self.upgrade_boot_image_commands(previous_image, dual_supervisor=stacked)
+        steps = ["configure", *boot.commands, "end"] if boot.config_mode else boot.commands
+        return [*steps, *self.save_config_commands(), "reload all" if stacked else "reload"]

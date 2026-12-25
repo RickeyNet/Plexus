@@ -37,6 +37,14 @@ class DriverInputError(ValueError):
     """Raised when a value handed to a driver cannot go into a command line."""
 
 
+class BootImageCommands(NamedTuple):
+    """What points a device's next boot at an image. ``config_mode``: the
+    lines are configuration, else exec commands."""
+
+    commands: list[str]
+    config_mode: bool
+
+
 class UpgradeAnswer(NamedTuple):
     """What to type at a question an install asks. ``answer`` is empty when
     nothing may be typed at it; ``reason`` is empty only for a go-ahead."""
@@ -672,6 +680,8 @@ class Driver:
     image_platform: str = "iosxe"
     # The filesystem an image is copied to.
     image_filesystem: str = "flash:"
+    # What ``upgrade_checksum_show_command`` computes (a ``hashlib`` name).
+    image_checksum: str = "md5"
 
     def implements(self, method: str) -> bool:
         """Whether this driver has its own ``method``, so that a caller can
@@ -1024,11 +1034,12 @@ class Driver:
         raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_transfer_problem()")
 
     def upgrade_checksum_show_command(self, image_path: str) -> str:
-        """The command that computes the MD5 of the image on the device."""
+        """The command that computes the ``image_checksum`` of the image on
+        the device."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_checksum_show_command()")
 
     def parse_checksum(self, output: str) -> str | None:
-        """The lower-case MD5 in ``upgrade_checksum_show_command()`` output,
+        """The lower-case checksum in ``upgrade_checksum_show_command()`` output,
         None when it shows none."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_checksum()")
 
@@ -1420,6 +1431,19 @@ class Driver:
     ) -> str:
         """What an Activate does next: ``compare``, ``start``, ``reload`` or ``restore``."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_resume_step()")
+
+    def upgrade_release_matches(self, running: str | None, target: str | None) -> bool:
+        """Whether ``running`` is the release ``target``, both whole."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_release_matches()")
+
+    def upgrade_boot_image_commands(self, image_path: str, *, dual_supervisor: bool = False) -> BootImageCommands:
+        """Point the next boot at the image, neither saved nor reloaded."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_boot_image_commands()")
+
+    def upgrade_reload_commands(self, *, dual_supervisor: bool = False) -> list[str]:
+        """The command(s) that restart the device after
+        ``upgrade_boot_image_commands``."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_reload_commands()")
 
     def upgrade_reload_command(self) -> str:
         """The command that restarts the device."""

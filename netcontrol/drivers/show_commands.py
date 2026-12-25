@@ -562,6 +562,7 @@ CISCO_ASA = ShowCommands(
 ARISTA_EOS = ShowCommands(
     (
         "show version",
+        "show boot-config",
         "show inventory",
         "show clock",
         "show module",

@@ -1,6 +1,8 @@
 # Arista EOS upgrades with the upgrade tool
 
-Status: design. Only [Snapshot commands](#snapshot-commands) is built. The design calls were made by the assistant under the
+Status: design. [Snapshot commands](#snapshot-commands) and the driver's methods
+are built; the upgrade route uses only part of them (see
+`agent-index/known-issues.md`). The design calls were made by the assistant under the
 "fewer questions, just build" rule and have not been reviewed by the owner.
 
 Device type: `arista_eos`. The snapshot, comparison and **Hold before commit** rules

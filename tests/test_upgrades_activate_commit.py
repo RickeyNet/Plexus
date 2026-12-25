@@ -402,9 +402,17 @@ async def test_issu_refused_on_platform_without_support(monkeypatch: pytest.Monk
         return "arista_eos"
 
     monkeypatch.setattr(upgrades, "_resolve_device_type", fake_resolve_device_type)
-    conn = _FakeConn(versions=["10.3.4a"])
+
+    class _EosConn(_FakeConn):
+        def send_command(self, command: str, **kwargs: object) -> str:
+            if command == "show version":
+                return "Arista DCS-7050SX3-48YC8\nSoftware image version: 4.31.2F\n"
+            return super().send_command(command, **kwargs)
+
+    conn = _EosConn(versions=[""])
     _patched["holder"]["conn"] = conn
-    await upgrades._device_activate(campaign_id=1, dev=_DEV, credentials={}, image_map={}, options={"issu": True})
+    dev = {**_DEV, "target_image": "EOS-4.32.4M.swi"}
+    await upgrades._device_activate(campaign_id=1, dev=dev, credentials={}, image_map={}, options={"issu": True})
     assert not [c for c in conn.commands if c.startswith("install")]
     _, err = _final_verify_state(_patched["db"])
     assert "ISSU not supported on arista_eos" in (err or "")

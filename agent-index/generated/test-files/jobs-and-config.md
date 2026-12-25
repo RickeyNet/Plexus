@@ -69,6 +69,7 @@ Jobs, playbooks, drivers, templates, config backups and drift, deployments, upgr
 - `test_upgrade_campaign_address_rule.py`: An upgrade campaign that runs later, or for someone other than its credential's owner, sends a personal credential only to an address an ad…
 - `test_upgrade_check.py`: tools/upgrade_check.py: the comparison of stored compliance rules with the built-in ones.
 - `test_upgrade_cli_validation.py`: Regression tests for _validate_cli_inputs (upgrades.py).
+- `test_upgrade_driver_arista_eos.py`: The Arista EOS driver's side of the upgrade tool, and the route that runs it.
 - `test_upgrade_script.py`: deploy/upgrade.sh, run for real against a throwaway checkout.
 - `test_upgrades_activate_commit.py`: Regression guard for the activate-phase commit/verify contract.
 - `test_upgrades_assumed_type.py`: A switch whose device type nobody recorded is taken as IOS XE only when it says so itself: any other one gets no command but ``show version…
