@@ -52,8 +52,12 @@ Modules imported mostly by `pages-config` files (part 2 of 3). Each exported `sr
 
 ## netcontrol/static/frontend/src/api/diagnosis.ts
 
-- `useRunbooks`: `GET /api/diagnosis/runbooks` → `netcontrol/routes/diagnosis.py:list_runbooks` · used by `pages/Jobs/RunbooksTab.tsx`
+- `useRunbooks`: `GET /api/diagnosis/runbooks` → `netcontrol/routes/diagnosis.py:list_runbooks` · used by `pages/Jobs/DeviceDiagnosis.tsx`, `pages/Jobs/RunbooksTab.tsx`
 - `useSaveRunbook`: `POST /api/diagnosis/runbooks` → `netcontrol/routes/diagnosis.py:create_runbook`; `PUT /api/diagnosis/runbooks/{id}` → `netcontrol/routes/diagnosis.py:update_runbook` · used by `pages/Jobs/RunbookEditor.tsx`
+- `useDiagnosisRuns`: `GET /api/diagnosis/runs` → `netcontrol/routes/diagnosis.py:list_runs` · used by `pages/Jobs/DeviceDiagnosis.tsx`
+- `useDiagnosisRun`: `GET /api/diagnosis/runs/{id}` → `netcontrol/routes/diagnosis.py:get_run` · used by `pages/Jobs/DeviceDiagnosis.tsx`
+- `useStartDiagnosis`: `POST /api/diagnosis/runs` → `netcontrol/routes/diagnosis.py:start_run` · used by `pages/Jobs/DeviceDiagnosis.tsx`
+- `useCancelDiagnosis`: `POST /api/diagnosis/runs/{id}/cancel` → `netcontrol/routes/diagnosis.py:cancel_run` · used by `pages/Jobs/DeviceDiagnosis.tsx`
 
 ## netcontrol/static/frontend/src/api/gitSources.ts
 

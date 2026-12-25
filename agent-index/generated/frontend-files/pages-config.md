@@ -90,6 +90,7 @@ Configuration, compliance, jobs, deployments, change and audit pages. One line p
 - `CommandRunCompare.tsx`: What changed between two runs, device by device.
 - `CommandRunView.tsx`: One run: its devices, and the output of the one opened.
 - `CommandsTab.tsx`: Show Commands: the runs, one run's output (`?run=<id>`) or two runs side by side (`?run=<earlier>&compare=<later>`).
+- `DeviceDiagnosis.tsx`: "Diagnosis" of a device page and an alert page: run a runbook that fits the device, its finding on top, its steps filling in while it goes…
 - `HostTargetPicker.tsx`: The inventory groups with their hosts as checkboxes, and a search box: a group's box picks all its hosts.
 - `JobInputsForm.tsx`: The run dialog's typed inputs, one labelled control per schema field.
 - `JobOutputModal.tsx`: exports JobOutputModal

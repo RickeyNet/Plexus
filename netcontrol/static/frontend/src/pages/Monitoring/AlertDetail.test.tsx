@@ -60,6 +60,14 @@ vi.mock('@/api/commandRuns', () => ({
   useRunAlertCommands: () => ({ mutate: vi.fn(), isPending: false, error: null }),
   useCommandRunOutput: () => ({ data: undefined, isError: false }),
 }));
+vi.mock('@/api/diagnosis', () => ({
+  useRunbooks: () => ({ data: [], isError: false }),
+  useDiagnosisRuns: () => ({ data: [], isError: false }),
+}));
+vi.mock('@/api/inventory', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/inventory')>()),
+  useInventoryGroupsFull: () => ({ data: undefined, isLoading: false }),
+}));
 vi.mock('@/api/jobs', () => ({ useJobCredentials: () => ({ data: [{ id: 5, name: 'Lab login' }], isError: false }) }));
 
 vi.mock('@/components/DialogProvider-context', () => ({ useDialogs: () => ({ alert: vi.fn(), confirm: vi.fn() }) }));
@@ -338,6 +346,13 @@ describe('AlertDetail', () => {
     auth.current = READ_ONLY;
     expect(render()).not.toContain('aria-label="Show commands"');
     expect(commands.asked).toEqual([]);
+  });
+
+  it('offers diagnosis of the device by the jobs feature', () => {
+    auth.current = { role: 'viewer', feature_access: ['monitoring', 'jobs'] };
+    expect(render()).toContain('aria-label="Diagnosis"');
+    auth.current = READ_ONLY;
+    expect(render()).not.toContain('aria-label="Diagnosis"');
   });
 
   it('charts the measured value against the threshold, with raised, acknowledged and cleared marked', () => {

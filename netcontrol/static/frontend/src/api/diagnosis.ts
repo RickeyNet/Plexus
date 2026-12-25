@@ -1,6 +1,6 @@
 /**
- * Diagnosis runbooks: API types and hooks for /api/diagnosis/runbooks
- * (reads: jobs; create and save: jobs.write).
+ * Diagnosis runbooks and their runs: API types and hooks for /api/diagnosis
+ * (reads: jobs; create, save, run and cancel: jobs.write).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
@@ -57,5 +57,96 @@ export function useSaveRunbook() {
         : apiRequest<Runbook>(`${PATH}/${id}`, { method: 'PUT', body: { ...body, version } }),
     // Also after a refusal: it may say the runbook changed or is gone.
     onSettled: () => void qc.invalidateQueries({ queryKey: KEY }),
+  });
+}
+
+export type DiagnosisRunStatus = 'running' | 'finished' | 'cancelled' | 'interrupted';
+
+/** A run without its steps, as the list gives it. */
+export interface DiagnosisRun {
+  id: number;
+  runbook_id: number;
+  runbook_name: string;
+  host_id: number;
+  alert_id: number | null;
+  path_test_id: number | null;
+  started_by: string;
+  status: DiagnosisRunStatus;
+  finding_code: string;
+  /** The finding's sentence; empty while the run goes on. */
+  finding_text: string;
+  created_at: string;
+  finished_at: string | null;
+}
+
+export interface DiagnosisRunStep {
+  position: number;
+  kind: RunbookStepKind;
+  label: string;
+  /** Empty: not ended yet. */
+  result: '' | 'pass' | 'fail' | 'not_read' | 'skipped';
+  summary: string;
+  /** Where the output of a `show` step is kept. */
+  command_run_id: number | null;
+  command_run_host_id: number | null;
+  started_at: string | null;
+}
+
+export interface DiagnosisRunDetail extends DiagnosisRun {
+  steps: DiagnosisRunStep[];
+}
+
+export interface DiagnosisStart {
+  runbook_id: number;
+  host_id: number;
+  alert_id?: number;
+  path_test_id?: number;
+  credential_id?: number;
+}
+
+/** `joined`: the runbook was already going on on this device. */
+export type DiagnosisStarted = DiagnosisRunDetail & { joined: boolean };
+
+const RUNS = '/diagnosis/runs';
+const RUNS_KEY = ['diagnosis-runs'];
+const LIVE_MS = 2_000;
+// Someone else may start a run on this device while the page is open.
+const IDLE_MS = 15_000;
+
+/** The runs on one device, newest first. */
+export function useDiagnosisRuns(hostId: number) {
+  return useQuery<DiagnosisRun[]>({
+    queryKey: [...RUNS_KEY, 'host', hostId],
+    queryFn: async ({ signal }) =>
+      (await apiRequest<{ runs: DiagnosisRun[] }>(`${RUNS}?host_id=${hostId}`, { signal })).runs,
+    refetchInterval: (query) => (query.state.data?.some((r) => r.status === 'running') ? LIVE_MS : IDLE_MS),
+  });
+}
+
+/** One run with its steps, read again while it goes on. */
+export function useDiagnosisRun(id: number | null) {
+  return useQuery<DiagnosisRunDetail>({
+    queryKey: [...RUNS_KEY, 'run', id],
+    queryFn: ({ signal }) => apiRequest(`${RUNS}/${id}`, { signal }),
+    enabled: id != null,
+    refetchInterval: (query) => (query.state.data?.status === 'running' ? LIVE_MS : false),
+  });
+}
+
+export function useStartDiagnosis() {
+  const qc = useQueryClient();
+  return useMutation<DiagnosisStarted, Error, DiagnosisStart>({
+    mutationFn: (body) => apiRequest(RUNS, { method: 'POST', body }),
+    onSuccess: (run) => qc.setQueryData([...RUNS_KEY, 'run', run.id], run),
+    onSettled: () => void qc.invalidateQueries({ queryKey: RUNS_KEY }),
+  });
+}
+
+export function useCancelDiagnosis() {
+  const qc = useQueryClient();
+  return useMutation<DiagnosisRunDetail, Error, number>({
+    mutationFn: (id) => apiRequest(`${RUNS}/${id}/cancel`, { method: 'POST' }),
+    // Also after a refusal: it says the run has already ended.
+    onSettled: () => void qc.invalidateQueries({ queryKey: RUNS_KEY }),
   });
 }

@@ -14,8 +14,34 @@ feature; creating and saving them needs **Modify** on it (`jobs.write`).
 Without it, and on a built-in runbook, **View** opens the runbook read only.
 
 The page lists, creates and edits runbooks. Plexus does not yet come with
-built-in runbooks, and a runbook cannot yet be run or deleted from a page;
-both are done through the [API](#api).
+built-in runbooks, and a runbook cannot yet be deleted from a page; that is
+done through the [API](#api).
+
+## Running a runbook
+
+A device page and the page of an alert about a device have a **Diagnosis**
+section (with the `jobs` feature). Choose a **Runbook** (only those for the
+device's type are offered) and **Run Diagnosis**. A runbook that signs in to
+the device asks for the **Credential**; one that checks a path test asks which
+**Path test** (this needs the `monitoring` feature). Run the path test first:
+the diagnosis reads its newest run of the last 15 minutes.
+
+The run is shown with its finding on top and its steps below, filling in while
+it goes on: **Passed**, **Failed**, **Not read**, **Skipped**, **Running** or
+**Waiting**. **View Output** shows what a show command step read, with secrets
+masked. Closing the page does not stop a run.
+
+- If the runbook is already running on the device, you are shown that run and
+  who started it.
+- **Cancel Run** is for the person who started it and for admins.
+- A run cut off by a restart of Plexus ends as **Interrupted** (after a crash,
+  once Plexus has had no sign of it for 10 minutes).
+- Earlier runs on the device are listed underneath; **View** opens one. An
+  alert page marks the runs started for that alert, and puts a finding on top
+  only for such a run, one going on, or one you open.
+
+Running and cancelling need **Modify** on `jobs` (`jobs.write`) and on the
+device. Without it you can read the runs and their results.
 
 ## Creating or editing a runbook
 
