@@ -15,7 +15,7 @@ Tables from s to z (part 3 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/upgrades.py` (9): `_activate_image_file`, `_device_activate`, `_device_commit` (+6)
 - Routes (5): `GET /api/deployments/{deployment_id}/state`, `POST /api/state-captures`, `GET /api/state-captures/{capture_id}/compare/{other_id}`, `GET /api/state-captures/{capture_id}/hosts/{host_id}`, `GET /api/upgrades/campaigns/{campaign_id}/devices/{device_id}/state`
 - Requested by (4): `api/stateCaptures.ts:useCompareStateCaptures`, `api/stateCaptures.ts:useDeploymentState`, `api/stateCaptures.ts:useStartStateCapture`, `api/upgrades.ts:useUpgradeDeviceState`
-- Candidate tests: `tests/test_state_capture_upgrade_links.py`, `tests/test_state_captures.py`, `tests/test_upgrades_state_view.py`, `tests/test_upgrades_hold_commit.py`, `tests/test_upgrade_driver_cisco_iosxr.py`, `tests/test_upgrades_activate_commit.py` (+3)
+- Candidate tests: `tests/test_state_capture_upgrade_links.py`, `tests/test_state_captures.py`, `tests/test_upgrades_state_view.py`, `tests/test_upgrades_hold_commit.py`, `tests/test_upgrade_driver_cisco_iosxr.py`, `tests/test_upgrades_activate_commit.py` (+4)
 
 ## `state_captures`
 
@@ -28,7 +28,7 @@ Tables from s to z (part 3 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/upgrades.py` (9): `_activate_image_file`, `_device_activate`, `_device_commit` (+6)
 - Routes (1): `POST /api/state-captures`
 - Requested by (1): `api/stateCaptures.ts:useStartStateCapture`
-- Candidate tests: `tests/test_state_captures.py`, `tests/test_state_capture_upgrade_links.py`, `tests/test_upgrade_driver_cisco_iosxr.py`, `tests/test_upgrades_activate_commit.py`, `tests/test_upgrades_hold_commit.py`, `tests/test_upgrades_state_view.py` (+3)
+- Candidate tests: `tests/test_state_captures.py`, `tests/test_state_capture_upgrade_links.py`, `tests/test_upgrade_driver_cisco_iosxr.py`, `tests/test_upgrades_activate_commit.py`, `tests/test_upgrades_hold_commit.py`, `tests/test_upgrades_state_view.py` (+4)
 
 ## `stp_port_states`
 

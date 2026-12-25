@@ -1,6 +1,10 @@
 # Arista EOS upgrades with the upgrade tool
 
-Status: design. Only [Snapshot commands](#snapshot-commands) is built. The design calls were made by the assistant under the
+Status: design. [Snapshot commands](#snapshot-commands), the driver's methods,
+Prestage, Transfer, Activate and Verify are built for a switch with one supervisor
+outside an MLAG pair; what is not built is in `agent-index/known-issues.md`. The
+previous image is stored in the existing `upgrade_devices.previous_image` column, not
+in a new `previous_boot_image`. The design calls were made by the assistant under the
 "fewer questions, just build" rule and have not been reviewed by the owner.
 
 Device type: `arista_eos`. The snapshot, comparison and **Hold before commit** rules
@@ -29,7 +33,7 @@ Pages the excerpts came from:
 - [EOS Hardening Guide](https://arista.my.site.com/AristaCommunity/s/article/arista-eos-hardening-guide)
 - [Community question on a checksum that changed after a reload](https://arista.my.site.com/AristaCommunity/s/question/0D5Uw00000CVB3fKAH/what-is-md5-value-of-eos4313mswi)
 
-## What the driver has today
+## What the driver had before this design was built
 
 `netcontrol/drivers/arista_eos.py` **[code]**:
 

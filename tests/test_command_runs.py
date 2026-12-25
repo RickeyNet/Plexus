@@ -11,6 +11,7 @@ import pytest
 import routes.database as db
 from netcontrol.drivers import get_driver, registered_device_types
 from netcontrol.drivers.show_commands import SET_LABELS, command_rejected, normalise_command
+from netcontrol.routes.config_visibility import mask_config_text
 
 from mcp_helpers import admin_client, user_client
 from pg_raw import execute as pg_execute
@@ -29,6 +30,12 @@ def test_every_platform_with_a_command_line_has_an_allow_list():
         assert bool(driver.show_commands.sets) == driver.cli, device_type
 
 
+def test_the_boot_password_in_eos_boot_settings_is_masked():
+    reply = "Software image: flash:/EOS-4.32.4M.swi\nAboot password (encrypted): $1$invented$notarealhash\n"
+    masked = mask_config_text(reply, keep_lines=True)
+    assert "notarealhash" not in masked and "EOS-4.32.4M.swi" in masked
+
+
 @pytest.mark.parametrize("device_type", DRIVERS)
 def test_allow_lists_hold_only_read_commands(device_type):
     allowed = get_driver(device_type).show_commands
@@ -37,6 +44,8 @@ def test_allow_lists_hold_only_read_commands(device_type):
         assert command == normalise_command(command) and len(command.split()) >= 2
         if command == "show configuration session summary":
             continue  # names the open sessions, prints none of their configuration
+        if (device_type, command) == ("arista_eos", "show boot-config"):
+            continue  # the boot settings only; its password hash is masked (test below)
         # Whole configurations are Config Backups' job, with its own masking.
         assert not any(word in command for word in ("config", "tech", "diag", "debug")), command
     for key, commands in allowed.sets.items():

@@ -61,12 +61,12 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 - `(module)`: Arista's CLI is deliberately Cisco-IOS-flavoured (Arista marketed early on around "looks like IOS, runs like Linux") so syntactically most of the show / config commands are within one or two tokens of IOS-XE.
 - `AristaEOSDriver.build_netflow_config`: `hardware` enables tracking in ASIC fast-path (which is what every production deployment wants); `sampled` is the software-path variant and is intentionally not used here.
 - `AristaEOSDriver.mac_table_show_command`: Arista's EOS CLI is deliberately IOS-flavoured (see module docstring); `show mac address-table` returns the same column layout the cisco-style normaliser already handles.
-- `AristaEOSDriver`: `upgrade_install_add_command` intentionally still raises `DriverCapabilityError` as defense-in-depth: the route should consult `upgrade_has_discrete_prestage()` and skip the prestage call entirely, but if a future caller bypasses the gate the raise surfaces the bug instead of silently shipping IO...
 
 ## netcontrol/drivers/base.py
 
 - `Driver.upgrade_epld_problem`: Why the EPLDs in these tables must not be upgraded, or `""`.
 - `Driver.upgrade_image_file_refusals`: Why the image must not be activated, `[]` when nothing stands against it.
+- `Driver.upgrade_reload_blockers`: Why the device must not be reloaded, from the replies of `upgrade_advisory_show_commands()`.
 
 ## netcontrol/drivers/cisco_ftd.py
 
@@ -319,9 +319,43 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 - `(module)`: After the switchover `install commit` must not run until the former active is back as STANDBY HOT - committing mid-ISSU aborts the operation and the chassis rolls back.
 - `_probe_redundancy`: Best-effort `show redundancy` read for the transfer phase. Returns the parsed dict, or `None` when the platform has no redundancy concept *or* the read failed - a flaky `show redundancy` must never block a transfer on its own. Callers use it to widen timeouts and to run `_transfer_standby_gate`.
 - `_send_package_activate`: Send an install that reloads the device by itself and read it to its end (`_read_activate_reply`). The output is read from the first line: a question or a failure in it must not be lost to a prompt timeout.
+- `_boot_overwrite_refusal`: Why the file at `path`, which is not the server's copy, must not be copied over, or `""`.
 - `_image_refusal`: Why this image must not be copied to or installed on this device, or `""`: its name, the model, the release step or the filesystem. `_package_gate` decides that for a platform with the package checks.
 - `_require_session`: Raise when the session is gone: the best-effort steps of Prestage log a failed read and go on, which must not pass a device nobody reached.
 - `_image_file_refusal`: Why the image must not be activated, or `""`. Read before any change. `extracted`: an interrupted run already unpacked the archive.
+- `_boot_image_gate`: Why a switch that boots by boot-config must not be reloaded, or `""`: a pair, a chassis, an unreadable boot-config, no room for the copy the boot process makes. No campaign option lifts any of it.
+- `_device_verify`: Only an install that was sent went wrong. A switch Activate never touched, or one moved back since, must not count as its pair's failed first switch.
+- `_epld_pair_gate`: Whether this switch of a pair may be reloaded for its EPLDs now. Returns `(refusal, lacks, up)`: why not, what the pair still lacks, and the vPCs that are up now, as `epld_state` stores them. The peer is read too when this campaign holds it; `sign_in_refusal` says why Plexus must not sign in to it.
+
+## netcontrol/routes/upgrades.py
+
+- `(module)`: Stored filenames must stay safe for IOS-XE CLI interpolation (_SAFE_IMAGE_NAME_RE).
+- `_share_running_version`: Best effort: the upgrade is already recorded and must not fail here.
+- `_run_phase._sign_in_refusal`: Why the credential must not go to the device's address, or `""`.
+- `(module)`: After the switchover `install commit` must not run until the former active is back as STANDBY HOT - committing mid-ISSU aborts the operation and the chassis rolls back.
+- `_probe_redundancy`: Best-effort `show redundancy` read for the transfer phase. Returns the parsed dict, or `None` when the platform has no redundancy concept *or* the read failed - a flaky `show redundancy` must never block a transfer on its own. Callers use it to widen timeouts and to run `_transfer_standby_gate`.
+- `_send_package_activate`: Send an install that reloads the device by itself and read it to its end (`_read_activate_reply`). The output is read from the first line: a question or a failure in it must not be lost to a prompt timeout.
+- `_boot_overwrite_refusal`: Why the file at `path`, which is not the server's copy, must not be copied over, or `""`.
+- `_image_refusal`: Why this image must not be copied to or installed on this device, or `""`: its name, the model, the release step or the filesystem. `_package_gate` decides that for a platform with the package checks.
+- `_require_session`: Raise when the session is gone: the best-effort steps of Prestage log a failed read and go on, which must not pass a device nobody reached.
+- `_image_file_refusal`: Why the image must not be activated, or `""`. Read before any change. `extracted`: an interrupted run already unpacked the archive.
+- `_boot_image_gate`: Why a switch that boots by boot-config must not be reloaded, or `""`: a pair, a chassis, an unreadable boot-config, no room for the copy the boot process makes. No campaign option lifts any of it.
+- `_device_verify`: Only an install that was sent went wrong. A switch Activate never touched, or one moved back since, must not count as its pair's failed first switch.
+- `_epld_pair_gate`: Whether this switch of a pair may be reloaded for its EPLDs now. Returns `(refusal, lacks, up)`: why not, what the pair still lacks, and the vPCs that are up now, as `epld_state` stores them. The peer is read too when this campaign holds it; `sign_in_refusal` says why Plexus must not sign in to it.
+
+## netcontrol/routes/upgrades.py
+
+- `(module)`: Stored filenames must stay safe for IOS-XE CLI interpolation (_SAFE_IMAGE_NAME_RE).
+- `_share_running_version`: Best effort: the upgrade is already recorded and must not fail here.
+- `_run_phase._sign_in_refusal`: Why the credential must not go to the device's address, or `""`.
+- `(module)`: After the switchover `install commit` must not run until the former active is back as STANDBY HOT - committing mid-ISSU aborts the operation and the chassis rolls back.
+- `_probe_redundancy`: Best-effort `show redundancy` read for the transfer phase. Returns the parsed dict, or `None` when the platform has no redundancy concept *or* the read failed - a flaky `show redundancy` must never block a transfer on its own. Callers use it to widen timeouts and to run `_transfer_standby_gate`.
+- `_send_package_activate`: Send an install that reloads the device by itself and read it to its end (`_read_activate_reply`). The output is read from the first line: a question or a failure in it must not be lost to a prompt timeout.
+- `_boot_overwrite_refusal`: Why the file at `path`, which is not the server's copy, must not be copied over, or `""`.
+- `_image_refusal`: Why this image must not be copied to or installed on this device, or `""`: its name, the model, the release step or the filesystem. `_package_gate` decides that for a platform with the package checks.
+- `_require_session`: Raise when the session is gone: the best-effort steps of Prestage log a failed read and go on, which must not pass a device nobody reached.
+- `_image_file_refusal`: Why the image must not be activated, or `""`. Read before any change. `extracted`: an interrupted run already unpacked the archive.
+- `_boot_image_gate`: Why a switch that boots by boot-config must not be reloaded, or `""`: a pair, a chassis, an unreadable boot-config, no room for the copy the boot process makes. No campaign option lifts any of it.
 - `_device_verify`: Only an install that was sent went wrong. A switch Activate never touched, or one moved back since, must not count as its pair's failed first switch.
 - `_epld_pair_gate`: Whether this switch of a pair may be reloaded for its EPLDs now. Returns `(refusal, lacks, up)`: why not, what the pair still lacks, and the vPCs that are up now, as `epld_state` stores them. The peer is read too when this campaign holds it; `sign_in_refusal` says why Plexus must not sign in to it.
 
@@ -589,6 +623,14 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 ## netcontrol/static/frontend/src/pages/Topology/history.ts
 
 - `(module)`: How long the picks must stay put before the trace is recorded, so the steps of building one are not each kept.
+
+## netcontrol/static/frontend/src/pages/Upgrades/CampaignFormModal.tsx
+
+- `CampaignFormModal`: Hydrate state from campaign + apply default image once images load. This runs during render (guarded by `hydrated`) so it seeds the editable draft exactly once per open, before paint. `images` is read but intentionally not a guard key: a background images refetch must not overwrite user-edited rows.
+
+## netcontrol/static/frontend/src/pages/Upgrades/CampaignFormModal.tsx
+
+- `CampaignFormModal`: Hydrate state from campaign + apply default image once images load. This runs during render (guarded by `hydrated`) so it seeds the editable draft exactly once per open, before paint. `images` is read but intentionally not a guard key: a background images refetch must not overwrite user-edited rows.
 
 ## netcontrol/static/frontend/src/pages/Upgrades/CampaignFormModal.tsx
 
