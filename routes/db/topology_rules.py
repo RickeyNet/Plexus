@@ -15,6 +15,8 @@ more conditions and matches an entity that meets all of them:
   - ``down_days``: the entity is down now, and has been for more than that
     many days. One that comes back up stops matching.
 
+A rule that is turned off (``enabled`` 0) is kept and matches nothing.
+
 Rules are matched to the stored state rows each time they are read
 (``TopologyMuteIndex.match_rule`` in ``routes.db.topology_availability``),
 so an entity collected later matches and nothing is stored per entity.
@@ -32,10 +34,12 @@ from routes.database import rows_to_list
 
 __all__ = [
     "TOPOLOGY_RULE_CONDITIONS",
+    "clean_topology_rule_conditions",
     "create_topology_monitoring_rule",
     "delete_topology_monitoring_rule",
     "get_topology_monitoring_rule",
     "list_topology_monitoring_rules",
+    "set_topology_monitoring_rule_enabled",
     "topology_rule_matches",
     "update_topology_monitoring_rule",
 ]
@@ -44,7 +48,7 @@ _FMT = "%Y-%m-%d %H:%M:%S"
 _TEXT_CONDITIONS = ("provider", "entity_type", "raw_status", "site", "name_contains")
 _NUMBER_CONDITIONS = ("org_ref", "down_days")
 TOPOLOGY_RULE_CONDITIONS = ("provider", "org_ref", "entity_type", "raw_status", "site", "name_contains", "down_days")
-_COLUMNS = f"id, {', '.join(TOPOLOGY_RULE_CONDITIONS)}, reason, created_by, created_at, updated_at"
+_COLUMNS = f"id, {', '.join(TOPOLOGY_RULE_CONDITIONS)}, enabled, reason, created_by, created_at, updated_at"
 # A century: any larger number overflows the date arithmetic sooner or later.
 _DOWN_DAYS_MAX = 36500
 
@@ -69,6 +73,12 @@ def _conditions(values: dict[str, Any]) -> tuple[Any, ...]:
     if all(v in ("", None) for v in clean.values()):
         raise ValueError("a rule needs at least one condition")
     return tuple(clean[k] for k in TOPOLOGY_RULE_CONDITIONS)
+
+
+def clean_topology_rule_conditions(values: dict[str, Any]) -> dict[str, Any]:
+    """``values`` as a rule would store them (every condition, text trimmed),
+    for a preview. ``ValueError`` as for ``create_topology_monitoring_rule``."""
+    return dict(zip(TOPOLOGY_RULE_CONDITIONS, _conditions(values), strict=True))
 
 
 def topology_rule_matches(rule: dict, entity: dict, now: datetime) -> bool:
@@ -140,6 +150,15 @@ async def update_topology_monitoring_rule(rule_id: int, *, reason: str = "", **c
                 down_days = ?, reason = ?, updated_at = ?
             WHERE id = ? RETURNING {_COLUMNS}""",  # nosec B608 - fixed columns
         (*_conditions(conditions), str(reason).strip(), _now(), int(rule_id)),
+        write=True,
+    )
+
+
+async def set_topology_monitoring_rule_enabled(rule_id: int, enabled: bool) -> dict | None:
+    """Turn a rule on or off; its conditions stay. ``None`` when it is gone."""
+    return await _one(
+        f"UPDATE topology_monitoring_rules SET enabled = ?, updated_at = ? WHERE id = ? RETURNING {_COLUMNS}",  # nosec B608 - fixed columns
+        (1 if enabled else 0, _now(), int(rule_id)),
         write=True,
     )
 

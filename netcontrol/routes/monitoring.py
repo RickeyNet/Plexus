@@ -25,7 +25,7 @@ from typing import Any, Literal
 import routes.database as db
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 import netcontrol.routes.state as state
 from netcontrol import (
@@ -6453,6 +6453,169 @@ async def delete_topology_mute_api(mute_id: int, request: Request):
     if mute is None or not await db.delete_topology_mute(mute_id):
         raise HTTPException(status_code=404, detail=_MUTE_NOT_FOUND)
     await _audit_mutes(request, "topology.unmuted", [mute])
+    return {"ok": True}
+
+
+# Not monitored rules (``routes.db.topology_rules``). They cover entities
+# beyond any inventory group, so only an unrestricted caller may write one.
+_RULE_NOT_FOUND = "Rule not found"
+_RULE_PREVIEW_LIMIT = 50
+_RULE_PREVIEW_KEYS = (
+    "provider",
+    "org_ref",
+    "org_name",
+    "entity_type",
+    "entity_id",
+    "name",
+    "site",
+    "raw_status",
+    "state",
+    "state_since",
+)
+_DB_INT_MAX = 2**31 - 1
+
+
+class TopologyRuleConditions(BaseModel):
+    # An unknown field is refused: a misspelt condition would widen the rule.
+    model_config = ConfigDict(extra="forbid")
+
+    provider: str = Field(default="", pattern=_TOPOLOGY_PROVIDER_RE.replace("^(", "^(|", 1))
+    org_ref: int | None = Field(default=None, ge=0, le=_DB_INT_MAX)
+    entity_type: str = Field(default="", pattern=_TOPOLOGY_ENTITY_OR_EMPTY_RE)
+    raw_status: str = Field(default="", max_length=200)
+    site: str = Field(default="", max_length=200)
+    name_contains: str = Field(default="", max_length=200)
+    down_days: int | None = None
+
+
+class TopologyRuleBody(TopologyRuleConditions):
+    reason: str = Field(default="", max_length=_MUTE_REASON_MAX)
+
+
+class TopologyRuleEnabled(BaseModel):
+    enabled: bool
+
+
+def _rule_conditions(body: TopologyRuleConditions) -> dict:
+    """The stored form of the conditions of ``body``; 400 when no rule can be
+    made of them."""
+    try:
+        return db.clean_topology_rule_conditions(body.model_dump(exclude={"reason"}))
+    except ValueError as exc:  # its messages name the condition only
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+def _rule_out(rule: dict) -> dict:
+    return {**rule, "enabled": bool(rule["enabled"])}
+
+
+async def _audit_rule(request: Request, action: str, rule: dict) -> None:
+    # The reason is free text: kept out of the audit detail.
+    conditions = " ".join(f"{k}={rule[k]}" for k in db.TOPOLOGY_RULE_CONDITIONS if rule.get(k) not in ("", None))
+    await _audit(
+        "monitoring",
+        action,
+        user=_session_user(request),
+        detail=f"rule {rule['id']}: {conditions}",
+        correlation_id=_corr_id(request),
+    )
+
+
+async def _close_ruled_alerts() -> int:
+    """Close at once the open alerts of what the rules now cover. The rule is
+    already stored, so a failure is only logged: the minute pass closes them."""
+    try:
+        return await topology_tracking.close_not_monitored()
+    except Exception as exc:  # noqa: BLE001 - retried every minute
+        LOGGER.warning("monitoring: closing not monitored alerts failed: %s", type(exc).__name__)
+        return 0
+
+
+@router.get("/api/availability/topology/rules")
+@scoped("list")
+async def list_topology_rules_api(request: Request):
+    """Every rule, oldest first. A scoped caller gets the rules that match an
+    entity it may read."""
+    rules = await db.list_topology_monitoring_rules()
+    if (await request_scope(request)).restricted:
+        rows = await _filter_topology_rows(request, await db.list_topology_entity_states())
+        now = datetime.now(UTC).replace(tzinfo=None)
+        rules = [r for r in rules if any(db.topology_rule_matches(r, row, now) for row in rows)]
+    return {"rules": [_rule_out(r) for r in rules]}
+
+
+@router.post("/api/availability/topology/rules/preview")
+@scoped("refused")
+async def preview_topology_rule_api(body: TopologyRuleConditions, request: Request):
+    """How many tracked entities a rule with these conditions would match
+    now, and the first 50. Nothing is saved."""
+    await refuse_scoped(request)
+    rule = _rule_conditions(body)
+    now = datetime.now(UTC).replace(tzinfo=None)
+    matched = [
+        row
+        for row in await db.list_topology_entity_states(rule["provider"] or None, rule["org_ref"])
+        if db.topology_rule_matches(rule, row, now)
+    ]
+    return {
+        "count": len(matched),
+        "entities": [{k: row.get(k) for k in _RULE_PREVIEW_KEYS} for row in matched[:_RULE_PREVIEW_LIMIT]],
+    }
+
+
+@router.post("/api/availability/topology/rules", status_code=201)
+@scoped("refused")
+async def create_topology_rule_api(body: TopologyRuleBody, request: Request):
+    """Add a rule. The open alerts of what it matches are closed."""
+    await refuse_scoped(request)
+    rule = await db.create_topology_monitoring_rule(
+        reason=body.reason, created_by=_session_user(request), **_rule_conditions(body)
+    )
+    await _audit_rule(request, "topology.rule_created", rule)
+    return {"rule": _rule_out(rule), "closed": await _close_ruled_alerts()}
+
+
+@router.put("/api/availability/topology/rules/{rule_id}")
+@scoped("refused")
+async def update_topology_rule_api(rule_id: int, body: TopologyRuleBody, request: Request):
+    """Replace the conditions and reason of a rule (one not sent is no longer
+    set); it stays on or off. What it no longer matches is monitored again,
+    with nothing raised for what happened meanwhile."""
+    await refuse_scoped(request)
+    conditions = _rule_conditions(body)
+    rule = (
+        await db.update_topology_monitoring_rule(rule_id, reason=body.reason, **conditions)
+        if 0 < rule_id <= _DB_INT_MAX
+        else None
+    )
+    if rule is None:
+        raise HTTPException(status_code=404, detail=_RULE_NOT_FOUND)
+    await _audit_rule(request, "topology.rule_updated", rule)
+    return {"rule": _rule_out(rule), "closed": await _close_ruled_alerts()}
+
+
+@router.post("/api/availability/topology/rules/{rule_id}/enabled")
+@scoped("refused")
+async def enable_topology_rule_api(rule_id: int, body: TopologyRuleEnabled, request: Request):
+    """Turn a rule on or off. Off, it matches nothing, as if deleted."""
+    await refuse_scoped(request)
+    rule = await db.set_topology_monitoring_rule_enabled(rule_id, body.enabled) if 0 < rule_id <= _DB_INT_MAX else None
+    if rule is None:
+        raise HTTPException(status_code=404, detail=_RULE_NOT_FOUND)
+    await _audit_rule(request, "topology.rule_enabled" if body.enabled else "topology.rule_disabled", rule)
+    return {"rule": _rule_out(rule), "closed": await _close_ruled_alerts() if body.enabled else 0}
+
+
+@router.delete("/api/availability/topology/rules/{rule_id}")
+@scoped("refused")
+async def delete_topology_rule_api(rule_id: int, request: Request):
+    """Delete a rule. What it matched is monitored again; nothing is raised
+    for what was already down."""
+    await refuse_scoped(request)
+    rule = await db.get_topology_monitoring_rule(rule_id) if 0 < rule_id <= _DB_INT_MAX else None
+    if rule is None or not await db.delete_topology_monitoring_rule(rule_id):
+        raise HTTPException(status_code=404, detail=_RULE_NOT_FOUND)
+    await _audit_rule(request, "topology.rule_deleted", rule)
     return {"ok": True}
 
 

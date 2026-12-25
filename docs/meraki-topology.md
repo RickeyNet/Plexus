@@ -1182,6 +1182,21 @@ The **Outages in the last N days** table under the list then no longer
 lists those tunnels. Tick **Show
 muted** to see their outages, marked **Muted**.
 
+### Not monitored rules
+
+A mute covers one entity or one site. A rule covers every entity that meets
+its conditions, one collected later included: source, organization, type,
+vendor status, site, name, and how many days it has been down. What a rule
+matches raises no alert, has its open alerts closed with no recovery notice
+and is left out of the problem and down counts, the uptime averages and the
+SLA targets. Deleting, turning off or narrowing a rule makes its entities
+monitored again, and nothing is raised for what was already down.
+
+There is no page for rules yet; they are managed through the
+[API](api-reference.md), which can preview what a rule would match before it
+is saved. Writing one needs `monitoring.write`; an account limited to
+selected inventory groups cannot, because a rule reaches beyond them.
+
 ### Removed entities
 
 An entity that no longer exists at the source (a device removed from a

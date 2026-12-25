@@ -521,7 +521,7 @@ async def load_topology_mute_index(
     ready to match state rows (the rules as of ``now``). The states are read
     only when a site mute or a rule needs them."""
     mutes = await list_topology_mutes(provider, org_ref)
-    rules = await list_topology_monitoring_rules()
+    rules = [r for r in await list_topology_monitoring_rules() if r["enabled"]]
     states: list[dict] = []
     if rules:
         states = await list_topology_entity_states(provider, org_ref)
