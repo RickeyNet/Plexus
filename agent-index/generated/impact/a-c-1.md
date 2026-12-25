@@ -120,7 +120,7 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/topology_availability.py`: `deliver_alert`
   - `netcontrol/scoped_dashboard.py`: `scoped_dashboard_data`
 - Routes (14): `GET /api/availability/topology/entity`, `GET /api/escalation-policies`, `DELETE /api/escalation-policies/{policy_id}`, `GET /api/monitoring/alerts`, `GET /api/monitoring/alerts/export`, `GET /api/monitoring/incidents/{incident_id}` (+8)
-- Requested by (13): `api/deviceDetail.ts:useMonitoringAlerts`, `api/escalation.ts:useDeleteEscalationPolicy`, `api/escalation.ts:useDeleteOncallRotation`, `api/escalation.ts:useEscalationPolicies`, `api/monitoring.ts:monitoringAlertsExportPath`, `api/monitoring.ts:streamPollNow` (+7)
+- Requested by (14): `api/deviceDetail.ts:useMonitoringAlerts`, `api/escalation.ts:useDeleteEscalationPolicy`, `api/escalation.ts:useDeleteOncallRotation`, `api/escalation.ts:useEscalationPolicies`, `api/monitoring.ts:monitoringAlertsExportPath`, `api/monitoring.ts:streamPollNow` (+8)
 - Candidate tests: `tests/test_monitoring_api.py`, `tests/test_escalation_policies.py`, `tests/test_interface_rules.py`, `tests/test_alert_lifecycle.py`, `tests/test_hostless_alerts.py`, `tests/test_monitoring_list_paging.py` (+64)
 
 ## `alert_suppressions`

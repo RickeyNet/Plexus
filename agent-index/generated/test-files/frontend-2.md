@@ -65,6 +65,7 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 - `pathTests.test.ts`
 - `pollNowStore.test.ts`
 - `probes.test.ts`
+- `problemMapLayout.test.ts`: Where the problem map puts devices and which marks it draws (problemMapLayout.ts).
 - `reachability.test.ts`
 - `restPollers.test.ts`
 - `ruleAlerts.test.tsx`: Configure > Rules: each rule's open alerts as a link to the Alerts list filtered to them, and the device a rule, suppression or SLA target…

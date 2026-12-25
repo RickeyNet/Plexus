@@ -62,6 +62,7 @@ import {
   abbreviateInterface,
   carriedPositions,
   edgeProtocolColor,
+  edgeProtocolDashes,
   edgeStatusLinkColor,
   filterBySource,
   formerNodeIds,
@@ -1056,15 +1057,7 @@ export function Topology() {
     const baseProtocolShadow = withAlpha(protocolColor.color, edge.protocol === 'inferred-fdb' ? 0.25 : 0.3);
     const protoDash: false | number[] = stpStl ? stpStl.dashes
       : flat ? flat.dashes
-      : edge.protocol === 'lldp' ? [8, 5]
-      : edge.protocol === 'ospf' ? [12, 4, 4, 4]
-      : edge.protocol === 'bgp' ? [4, 4]
-      : edge.protocol === 'inferred-fdb' ? [2, 4]
-      : edge.protocol === 'vpn' ? [10, 6]
-      : edge.protocol === 'vpn-ipsec' ? [3, 5]
-      : edge.protocol === 'wan' ? [4, 4]
-      : edge.protocol === 'management' ? [2, 4]
-      : false;
+      : edgeProtocolDashes(edge.protocol);
     // An integration VPN tunnel / WAN uplink reported down (danger) or degraded (warning).
     const linkStatusColor = edgeStatusLinkColor(edge, tc.status);
     const plainWidth = flat && !hasUtil ? flat.width : utilWidth;

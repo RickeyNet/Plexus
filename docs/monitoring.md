@@ -2831,6 +2831,13 @@ notified) and **Incident window (min)** (1 to 240).
 
 ### Topology around an alert or incident
 
+The alert page and the incident page show this as a **Problem map**: the
+alert's device (for an incident, its root cause) in the middle, the devices
+around it, what is down (also listed in words above the map), and **Open the
+full topology map** on the same device. With no known link to the affected
+device it says so in one line. The map needs the topology feature; without it
+the pages show none.
+
 The API returns the part of the network around one problem. There is no
 screen for it yet.
 

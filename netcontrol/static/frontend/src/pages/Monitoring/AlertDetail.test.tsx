@@ -82,6 +82,7 @@ vi.mock('@/api/monitoring', async (importOriginal) => ({
     state.asked.push(id);
     return state.result;
   },
+  useProblemTopology: () => problem.current,
   useAcknowledgeAlert: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useResolveAlert: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useSetAlertOwner: () => ({ mutateAsync: vi.fn(), isPending: false }),
@@ -91,6 +92,8 @@ vi.mock('@/api/monitoring', async (importOriginal) => ({
     return { data: id == null ? undefined : { host_ids: [], entities: stop.entities } };
   },
 }));
+const problem = vi.hoisted(() => ({ current: { data: undefined, isError: false } as Record<string, unknown> }));
+vi.mock('./ProblemMapCanvas', () => ({ default: () => null }));
 const stop = vi.hoisted(() => ({ asked: [] as (number | null)[], entities: [] as unknown[] }));
 
 // Invented host: in the inventory, linked to a Cato site it was imported from.
@@ -179,6 +182,7 @@ beforeEach(() => {
   commands.asked = [];
   stop.asked = [];
   stop.entities = [];
+  problem.current = { data: undefined, isError: false };
 });
 
 describe('AlertDetail', () => {
@@ -576,6 +580,40 @@ describe('AlertDetail', () => {
     const html = render();
     expect(html).toContain('Failed to load the alert');
     expect(html).not.toContain('Alert not found');
+  });
+});
+
+describe('the problem map of an alert', () => {
+  const node = (id: number, label: string, fields: Record<string, unknown> = {}) => ({
+    id, host_id: id, label, ip: '', device_category: '', in_inventory: true, distance: 1,
+    affected: false, subject: false, state: 'up', alerts_open: 0, alerts_acked: 0, ...fields,
+  });
+  const map = (nodes: unknown[], links: unknown[]) => ({
+    data: { nodes, links, total: nodes.length, limit: 150, truncated: false, omitted: 0 },
+    isError: false,
+  });
+
+  it('shows a lone alert with its neighbors and a link to the map on the device', () => {
+    problem.current = map(
+      [node(7, 'edge-rtr-02', { distance: 0, subject: true, affected: true }), node(8, 'dist-sw-1')],
+      [{ from: 7, to: 8, protocol: 'cdp', source_interface: '', target_interface: '', status: '', down: false, critical: false }],
+    );
+    const html = render();
+    expect(html).toContain('Problem map');
+    expect(html).toContain('No device on this map is reported down.');
+    expect(html).toContain('href="/topology?host=7&amp;neighbors=1"');
+  });
+
+  it('says in one line when no links are known', () => {
+    problem.current = map([node(7, 'edge-rtr-02', { distance: 0, subject: true, affected: true })], []);
+    const html = render();
+    expect(html).toContain('No links to the affected device are known.');
+    expect(html).toContain('href="/topology?host=7"');
+  });
+
+  it('shows no map to a user who may not open the topology', () => {
+    auth.current = READ_ONLY;
+    expect(render()).not.toContain('Problem map');
   });
 });
 
