@@ -150,6 +150,7 @@ SCOPE_ENFORCED_ROUTERS: tuple[str, ...] = (
     "netcontrol.routes.dynamic_groups:router",
     "netcontrol.routes.ansible_inventory:router",
     "netcontrol.routes.config_backups:router",
+    "netcontrol.routes.diagnosis:router",
     "netcontrol.routes.opnsense_rules:router",
     "netcontrol.routes.config_drift:router",
     "netcontrol.routes.config_drift:ws_router",

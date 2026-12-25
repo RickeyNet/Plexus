@@ -49,6 +49,7 @@
 - `dhcp.py`: dhcp.py -- DHCP scope/lease integration routes (Phase F).
 - `dhcp_adapters.py`: dhcp_adapters.py -- External DHCP server adapters for scope/lease sync.
 - `dhcp_pools.py`: dhcp_pools.py -- DHCP pool utilization: the API (docs/monitoring.md#dhcp-pool-utilization).
+- `diagnosis.py`: Diagnosis runbooks, the read-only step lists, and their runs (``/api/diagnosis``; docs/superpowers/specs/2026-12-24-diagnosis-runbooks-desi…
 - `discovery_crawl.py`: Admin routes of the CDP / LLDP discovery crawl (``netcontrol.discovery_crawl``, docs/discovery-crawl.md): its setting and last summary, a c…
 - `dynamic_groups.py`: Dynamic groups API: saved host filters (``/api/dynamic-groups``).
 - `endpoint_tracking.py`: endpoint_tracking.py -- MAC tracking on its own schedule, the watch list, the new-address rules and the free-port report (docs/network-tool…
@@ -139,5 +140,3 @@
 - `security_events.py`: security_events.py -- Security events: storage, alerting and the event list.
 - `server_agents.py`: Enroll Linux agents and receive one-way, host-scoped reports over HTTPS.
 - `services.py`: Services: the API, the evaluation loop, the status alerts and the SLA (docs/service-monitoring.md).
-- `shared.py`: shared.py -- Cross-domain helper functions used by multiple route modules.
-- `siem_forwarder.py`: siem_forwarder.py -- Audit-event and alert forwarding to external SIEM systems.
