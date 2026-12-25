@@ -12,7 +12,7 @@
 - `builtin_compliance_profiles.py`: builtin_compliance_profiles.py - Preloaded compliance rule sets.
 - `builtin_templates.py`: builtin_templates.py - Config templates (Delegator > Instructions) that ship with Plexus.
 - `crypto.py`: crypto.py - AES-256-GCM encryption for stored credentials.
-- `database.py` **[large: ~4k lines]**: database.py - Async database layer for Plexus (PostgreSQL only).
+- `database.py` **[large: ~5k lines]**: database.py - Async database layer for Plexus (PostgreSQL only).
 - `runner.py`: runner.py - Base playbook runner and registry.
 - `secret_resolver.py`: secret_resolver.py - Resolve {{secret.NAME}} placeholders in template commands.
 - `seed.py`: seed.py - Populate the database with starter data for demo/development.
@@ -115,6 +115,7 @@
 - `topology.py` **[large: ~4k lines]**: Topology persistence helpers.
 - `topology_availability.py` **[large: ~1k lines]**: Availability tracking of topology (API-collected) entities.
 - `topology_overlay.py`: Monitoring reads of the topology status overlay (``netcontrol.routes.topology_monitoring``).
+- `topology_rules.py`: Rules that mark topology (API-collected) entities as not monitored.
 - `topology_traffic.py`: The last byte counter reading of each tunnel (migration 0125).
 - `users.py`: Users persistence helpers.
 - `validation_rules.py`: Data validation rules: storage only.

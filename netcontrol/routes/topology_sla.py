@@ -30,7 +30,8 @@ entity's inventory host when it has one, else with no host, listed under
 Alerts for unrestricted callers (a hostless entity is theirs only). A warning
 that turns into a breach escalates the open alert to critical with its
 ``escalated`` notice. A muted entity (``topology_mutes``) is evaluated and
-stored but raises nothing. An entity whose target is met again has its SLA
+stored but raises nothing. One a rule marks as not monitored
+(``routes.db.topology_rules``) is not evaluated. An entity whose target is met again has its SLA
 alert resolved, as a host's is, with a recovery notice; no data resolves
 nothing.
 """
@@ -75,6 +76,14 @@ def dedup_key(res: dict) -> str:
     return f"sla:topo:{res['target_id']}:{res['provider']}:{res['org_ref']}:{res['entity_type']}:{res['entity_id']}"
 
 
+def entity_ref_of(key: str) -> str:
+    """The entity (``entity_subject_ref``) of a ``dedup_key``; '' for the
+    key of another SLA alert (a host's, a service's)."""
+    if not key.startswith("sla:topo:"):
+        return ""
+    return key.split(":", 3)[-1]
+
+
 def _key(row: dict) -> tuple[str, int, str, str]:
     return (str(row["provider"]), int(row["org_ref"]), str(row["entity_type"]), str(row["entity_id"]))
 
@@ -114,6 +123,7 @@ async def evaluate_topology_sla_targets(targets: list[dict], now: datetime | Non
     results: list[dict] = []
     rows: dict[tuple, dict] = {}
     by_target = {int(t["id"]): t for t in targets}
+    index = await _mute_index(now=now_text) if targets else None
 
     async def window_values(uptime: bool, days: int) -> tuple[dict, dict]:
         """The window and the values per entity key, read once per kind and length."""
@@ -131,6 +141,8 @@ async def evaluate_topology_sla_targets(targets: list[dict], now: datetime | Non
         window_days = _window_days(target)
         window, values_of = await window_values(metric == "uptime", window_days)
         for row in await _entities(target):
+            if index and index.match_rule(row):
+                continue
             key = _key(row)
             rows[key] = row
             values = values_of.get(key)
@@ -168,7 +180,6 @@ async def evaluate_topology_sla_targets(targets: list[dict], now: datetime | Non
         and r["value"] is not None
         and _RANK[r["status"]] > _RANK.get(r["previous_status"], 0)
     ]
-    index = await _mute_index() if worse else None
     for res in worse:
         row = rows.get(_key(res)) or {}
         if index and row and index.match(row):

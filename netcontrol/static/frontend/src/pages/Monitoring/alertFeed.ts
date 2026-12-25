@@ -55,6 +55,7 @@ export const ALERT_VIA_LABELS: Record<string, string> = {
   notification: 'Notified',
   topology: 'Already notified (availability)',
   muted: 'Muted',
+  not_monitored: 'Not monitored',
 };
 
 /** What Plexus did with an alert, for the table's last column. */

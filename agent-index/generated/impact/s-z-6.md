@@ -23,7 +23,7 @@ Tables from s to z (part 6 of 8). Per table, what a change to it moves, first or
 - Callers (2):
   - `netcontrol/routes/monitoring.py:_add_topology_entity_facts` uses `get_topology_sla_compliance`
   - `netcontrol/routes/monitoring.py:sla_compliance` uses `get_topology_sla_compliance` · `GET /api/sla/compliance` ← `api/monitoring.ts:useSlaCompliance` (used by `pages/Monitoring/SlaTab.tsx`)
-- Candidate tests: `tests/test_topology_availability.py`, `tests/test_link_metrics.py`, `tests/test_link_traffic.py`, `tests/test_sla_evaluation.py`
+- Candidate tests: `tests/test_topology_availability.py`, `tests/test_link_metrics.py`, `tests/test_link_traffic.py`, `tests/test_sla_evaluation.py`, `tests/test_topology_rules.py`
 
 ## `topology_sla_target_status_history`
 

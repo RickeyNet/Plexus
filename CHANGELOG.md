@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Monitoring: rules can mark what an integration collects (devices, sites, uplinks, tunnels) as not monitored, by source, organization, type, vendor status, site, name or how many days it has been down. What a rule matches, now or later, raises no alert, has its open alerts closed with no recovery notice, and is left out of the problem and down counts, the uptime averages and the SLA targets; it stays listed with its rule. Mutes work as before. Rules cannot be added from a page or the API yet. Migration 0240.
+- Monitoring: the Devices tab sets the monitoring mode of many devices at once: tick them, or **Select all matching** for every device the search and filters match. A confirmation gives the count, and devices you may not change are skipped and counted. Setting a device to **Off** on the device now closes its open poll alerts, with no recovery notice. See [Devices](docs/monitoring.md#devices).
+- Monitoring: **Resolve all matching** on the Alerts tab resolves every open or acknowledged alert the filters match, on every page, after a confirmation that gives the count. An alert whose condition is still there opens again at the next check. See [Alerts](docs/monitoring.md#alerts).
+- Fixed: Monitoring: **Acknowledge all matching** on a list narrowed to one thing (**About:**) now acknowledges only that thing's alerts. It also acknowledged the other alerts matching the rest of the filters.
 - Fixed: Upgrades, Arista EOS: after a restart of Plexus, the warning about a cut-off **Activate** is written once instead of at every start, and when the reload had already been sent it says to run **Verify** instead of how to point boot-config back.
 - Upgrades: the **Upload Software Image** dialog now offers `.iso` files, so a Cisco IOS-XR image can be picked there.
 - Docs: the upgrade guide has a [Cisco IOS-XR](docs/upgrade-tool-guide.md#cisco-ios-xr) section that sets out, step by step, how a router is upgraded: image names, the commands sent, Hold before commit, rollback, redundant route processors and what is refused.

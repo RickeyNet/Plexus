@@ -59,7 +59,7 @@ from pydantic import BaseModel
 import netcontrol.routes.state as state
 from netcontrol.client_cache import ClientCache, fingerprint
 from netcontrol.integrations.http_common import guard_api_host
-from netcontrol.integrations.meraki import alerts as meraki_alerts
+from netcontrol.integrations.meraki import alerts as meraki_alerts, incident_detail
 from netcontrol.integrations.meraki.client import (
     DEFAULT_BASE_URL,
     MerakiApiError,
@@ -73,7 +73,15 @@ from netcontrol.integrations.meraki.notice import observations
 from netcontrol.object_scope import readable_host_ids, scoped
 from netcontrol.routes.meraki_topology import PROVIDER_MERAKI, _is_demo
 from netcontrol.routes.shared import _audit, _corr_id, _session_user, admin_session, read_bounded_body
-from netcontrol.routes.topology_availability import _mute_index, deliver_alert, entity_subject_ref, finish_removal
+from netcontrol.routes.topology_availability import (
+    MUTED_BY,
+    NOT_MONITORED_BY,
+    VIA_NOT_MONITORED,
+    _mute_index,
+    deliver_alert,
+    entity_subject_ref,
+    finish_removal,
+)
 from netcontrol.routes.vendor_alerts import SEVERITY_FILTER_RE, backoff_delay, clear_monitoring_alerts
 from netcontrol.telemetry import configure_logging
 
@@ -260,6 +268,53 @@ def _muted(row: dict, index: db.TopologyMuteIndex) -> dict | None:
     return index.match_site(PROVIDER_MERAKI, org_ref, network)
 
 
+def _not_monitored(row: dict, index: db.TopologyMuteIndex) -> bool:
+    """Whether rules mark everything an alert row is about as not monitored:
+    its device, or its network when it names none. An alert about several
+    devices is covered only when each of them is, so never when its stored
+    list was cut."""
+    if not index.has_rules:
+        return False
+    org_ref = int(row.get("org_ref") or 0)
+    network = str(row.get("network_name") or "")
+    serial = str(row.get("device_serial") or "")
+    if not serial:
+        return index.match_rule_site(PROVIDER_MERAKI, org_ref, network) is not None
+    names = {serial.upper(): str(row.get("device_name") or "")}
+    count, listed = incident_detail.listed_devices(row.get("detail"))
+    names.update({s.upper(): name for s, name in listed.items()})
+    if count > len(names):
+        return False
+    return all(
+        index.match_rule(
+            {
+                "provider": PROVIDER_MERAKI,
+                "org_ref": org_ref,
+                "entity_type": "device",
+                "entity_id": f"d:{device}",
+                "name": name,
+                "site": network,
+            }
+        )
+        for device, name in names.items()
+    )
+
+
+async def close_not_monitored(index: db.TopologyMuteIndex, org_ref: int | None = None) -> int:
+    """Close, with no recovery notice, the open alerts about devices and
+    networks the rules of ``index`` mark as not monitored. Returns how many
+    monitoring alerts were open."""
+    closed = 0
+    async with _APPLY_LOCK:
+        for row in await db.list_meraki_alerts(org_ref=org_ref, limit=5000):
+            if row.get("alert_via") in (MUTED_BY, VIA_NOT_MONITORED) or not _not_monitored(row, index):
+                continue
+            key = str(row["alert_key"])
+            closed += await db.resolve_monitoring_alerts(dedup_key(key), NOT_MONITORED_BY, notify=False)
+            await db.set_meraki_alert_raised(key, str(row.get("severity") or ""), VIA_NOT_MONITORED, row.get("host_id"))
+    return closed
+
+
 async def _host_for(row: dict, index: InventoryIndex, tracked: dict | None) -> dict | None:
     """The inventory host of the alert's device: by serial or name (the
     matching the topology build does), else the host the topology map
@@ -338,6 +393,11 @@ async def ingest(events: list[dict], *, poll_scope: tuple[int, set[str]] | None 
                     # Stored and counted as raised, so unmuting does not notify it.
                     await db.set_meraki_alert_raised(
                         str(row["alert_key"]), str(row.get("severity") or ""), "muted", row.get("host_id")
+                    )
+                    continue
+                if mutes and _not_monitored(row, mutes):
+                    await db.set_meraki_alert_raised(
+                        str(row["alert_key"]), str(row.get("severity") or ""), VIA_NOT_MONITORED, row.get("host_id")
                     )
                     continue
                 if index is None:
