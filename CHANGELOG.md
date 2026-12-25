@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Monitoring: turning off or deleting a baseline rule, or changing its metric or scope, resolves its open deviation alerts at once (`auto-resolved (rule removed)`, no recovery notice). Before, they stayed open until resolved by hand. A device that another enabled baseline rule on the same metric covers keeps its alert. See [Baseline rules](docs/monitoring.md#baseline-rules-configure--rules-kind-baseline-rules).
 - Alerts: when one collection of a source finds many things newly down (10 by default, set under **Settings > Notifications**), the notification channels get one summary with the count, the split by type and site and a link to the list, instead of one notice each. Every alert is still stored, and a critical alert on an inventory device keeps its own notice. See [Down summary](docs/alert-notification-channels.md#down-summary).
 - Monitoring: each group in the grouped Alerts view has **Acknowledge all**, **Resolve all** and **Stop monitoring**, and an alert's page has **Stop monitoring** too. It opens the monitoring mode dialog for inventory devices, or the not monitored rule form filled in for what an integration collects. See [Alerts](docs/monitoring.md#alerts).
 - Monitoring: the Alerts tab can group alerts by alert type, source, site, device type or device, largest group first, with each group's count, severity split and oldest alert. Opening a group lists its alerts, and the grouping is part of the page address.

@@ -111,7 +111,7 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - `routes/db/alert_tickets.py`: `get_unresolved_alert_by_dedup_key`
   - `routes/db/host_dependencies.py`: `list_open_monitoring_alert_metrics`
   - (+5 files)
-- Callers (90 in 42 files):
+- Callers (91 in 42 files):
   - `netcontrol/routes/monitoring.py` (34): `_claimed_escalation_pass`, `_evaluate_alerts_for_poll`, `_evaluate_host_reachability` (+31)
   - `netcontrol/routes/host_monitor.py`: `apply_conditions`, `evaluate_host_monitor`, `update_host_monitor_settings`
   - `netcontrol/routes/inventory.py`: `_insert_host`, `set_hosts_monitoring_mode`, `update_host`

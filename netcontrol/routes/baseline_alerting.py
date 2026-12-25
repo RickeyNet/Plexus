@@ -83,6 +83,9 @@ class BaselineAlertRuleUpdate(BaseModel):
 # The fields an update may set to null: the scope (null host and group: every device).
 _NULLABLE_UPDATES = ("host_id", "group_id")
 
+# The fields that decide which devices and metric a rule covers.
+_COVERAGE_FIELDS = frozenset({"enabled", "metric_name", "host_id", "group_id"})
+
 
 # ═════════════════════════════════════════════════════════════════════════════
 # Baseline Computation
@@ -318,7 +321,8 @@ async def evaluate_baseline_alerts_for_poll(
     rule's ``cooldown_minutes`` of being resolved the same alert opens
     again, and an operator's acknowledgement holds until the value is back.
     A value back in its band resolves the alert; with no baseline for the
-    hour nothing changes.
+    hour nothing changes. A rule turned off, deleted or moved while this poll
+    ran does not leave the alert it just raised open.
     Returns number of deviations alerted.
     """
     host_id = poll_result["host_id"]
@@ -331,6 +335,7 @@ async def evaluate_baseline_alerts_for_poll(
     hostname = str(host.get("hostname") or "")
 
     alerts_created = 0
+    raised: set[str] = set()
     open_keys: set[str] | None = None
     for rule in rules:
         # Check if rule applies to this host
@@ -399,8 +404,38 @@ async def evaluate_baseline_alerts_for_poll(
             hold_acknowledged=True,
         )
         alerts_created += 1
+        raised.add(metric_name)
+
+    if raised:
+        # Read again: a rule changed since the read above closed only the
+        # alerts that were open then (``close_uncovered_alerts``).
+        current = await db.list_baseline_alert_rules(enabled_only=True)
+        for metric_name in raised:
+            if covering_rule(current, {"id": host_id, "group_id": group_id}, metric_name) is None:
+                await db.resolve_monitoring_alerts(
+                    baseline_alert_key(host_id, metric_name), db.RULE_REMOVED_RESOLVED_BY, notify=False
+                )
 
     return alerts_created
+
+
+async def close_uncovered_alerts(metric_name: str) -> int:
+    """Resolve the open and held deviation alerts of ``metric_name`` on the
+    devices no enabled baseline rule on it covers: no poll would evaluate them
+    again (not a recovery: no notice). Returns how many were open."""
+    metric = f"baseline_{metric_name}"
+    alerts = await db.list_open_monitoring_alerts_by_metric([metric], include_held=True)
+    if not alerts:
+        return 0
+    rules = await db.list_baseline_alert_rules(enabled_only=True)
+    uncovered = []
+    for host_id in {a["host_id"] for a in alerts}:
+        host = await db.get_host(host_id) or {"id": host_id}
+        if covering_rule(rules, host, metric_name) is None:
+            uncovered.append(host_id)
+    return await db.resolve_alerts_of_metric(
+        "baseline_deviation", metric, db.RULE_REMOVED_RESOLVED_BY, host_ids=uncovered
+    )
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -494,16 +529,23 @@ async def create_rule(body: BaselineAlertRuleCreate, request: Request):
 @scoped("rule")
 async def update_rule(rule_id: int, body: BaselineAlertRuleUpdate, request: Request):
     updates = {k: v for k, v in body.model_dump(exclude_unset=True).items() if v is not None or k in _NULLABLE_UPDATES}
-    await require_rule_change(request, await db.get_baseline_alert_rule(rule_id), updates, not_found=_RULE_NOT_FOUND)
+    rule = await require_rule_change(
+        request, await db.get_baseline_alert_rule(rule_id), updates, not_found=_RULE_NOT_FOUND
+    )
     if updates:
         await db.update_baseline_alert_rule(rule_id, **updates)
+    if updates.keys() & _COVERAGE_FIELDS:
+        await close_uncovered_alerts(rule["metric_name"])
     return await db.get_baseline_alert_rule(rule_id)
 
 
 @router.delete("/api/baseline-rules/{rule_id}")
 @scoped("rule")
 async def delete_rule(rule_id: int, request: Request):
-    await require_rule_change(request, await db.get_baseline_alert_rule(rule_id), {}, not_found=_RULE_NOT_FOUND)
+    rule = await require_rule_change(request, await db.get_baseline_alert_rule(rule_id), {}, not_found=_RULE_NOT_FOUND)
+    # Turned off first: a delete cut short leaves a rule that can be deleted again.
+    await db.update_baseline_alert_rule(rule_id, enabled=0)
+    await close_uncovered_alerts(rule["metric_name"])
     await db.delete_baseline_alert_rule(rule_id)
     return {"deleted": True}
 

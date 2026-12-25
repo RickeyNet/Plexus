@@ -58,16 +58,17 @@ Tables from a to c (part 2 of 6). Per table, what a change to it moves, first or
 - Created in: base schema
 - Queries (5):
   - `routes/db/baselines.py`: `create_baseline_alert_rule`, `delete_baseline_alert_rule`, `get_baseline_alert_rule`, `list_baseline_alert_rules`, `update_baseline_alert_rule`
-- Callers (8):
+- Callers (9):
+  - `netcontrol/routes/baseline_alerting.py:close_uncovered_alerts` uses `list_baseline_alert_rules`
   - `netcontrol/routes/baseline_alerting.py:create_rule` uses `create_baseline_alert_rule` · `POST /api/baseline-rules` ← `api/baselines.ts:useCreateBaselineRule` (used by `pages/Monitoring/BaselineRulesTab.tsx`)
-  - `netcontrol/routes/baseline_alerting.py:delete_rule` uses `delete_baseline_alert_rule`, `get_baseline_alert_rule` · `DELETE /api/baseline-rules/{rule_id}` ← `api/baselines.ts:useDeleteBaselineRule` (used by `pages/Monitoring/BaselineRulesTab.tsx`)
+  - `netcontrol/routes/baseline_alerting.py:delete_rule` uses `delete_baseline_alert_rule`, `get_baseline_alert_rule`, `update_baseline_alert_rule` · `DELETE /api/baseline-rules/{rule_id}` ← `api/baselines.ts:useDeleteBaselineRule` (used by `pages/Monitoring/BaselineRulesTab.tsx`)
   - `netcontrol/routes/baseline_alerting.py:evaluate_baseline_alerts_for_poll` uses `list_baseline_alert_rules`
   - `netcontrol/routes/baseline_alerting.py:get_baseline_chart_data` uses `list_baseline_alert_rules` · `GET /api/baselines/{host_id}/{metric}/chart` ← `api/baselines.ts:useBaselineChart` (used by `lib/useBaselineBand.ts`)
   - `netcontrol/routes/baseline_alerting.py:get_rule` uses `get_baseline_alert_rule` · `GET /api/baseline-rules/{rule_id}`
   - `netcontrol/routes/baseline_alerting.py:list_rules` uses `list_baseline_alert_rules` · `GET /api/baseline-rules` ← `api/baselines.ts:useBaselineRules` (used by `pages/Monitoring/BaselineRulesTab.tsx`)
   - `netcontrol/routes/baseline_alerting.py:run_baseline_computation_cycle` uses `list_baseline_alert_rules`
   - `netcontrol/routes/baseline_alerting.py:update_rule` uses `get_baseline_alert_rule`, `update_baseline_alert_rule` · `PUT /api/baseline-rules/{rule_id}` ← `api/baselines.ts:useUpdateBaselineRule` (used by `pages/Monitoring/BaselineRulesTab.tsx`)
-- Candidate tests: `tests/test_baseline_chart.py`, `tests/test_feature_write_permissions.py`, `tests/test_alert_lifecycle.py`, `tests/test_baseline_learning.py`
+- Candidate tests: `tests/test_baseline_chart.py`, `tests/test_alert_lifecycle.py`, `tests/test_feature_write_permissions.py`, `tests/test_baseline_learning.py`
 
 ## `bgp_peer_groups`
 
@@ -166,17 +167,3 @@ Tables from a to c (part 2 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/cato_egress_check.py:list_findings` uses `list_cato_egress_findings`
   - `netcontrol/routes/cato_egress_check.py:run_check` uses `apply_cato_egress_findings`, `set_cato_egress_alert_via`
 - Candidate tests: `tests/test_cato_shared_host_check.py`, `tests/test_cato_egress_check.py`
-
-## `cdef_definitions`
-
-- Created in: base schema
-- Queries (6):
-  - `routes/db/graphs.py`: `create_cdef_definition`, `delete_cdef_definition`, `get_cdef_definition`, `list_cdef_definitions`, `seed_built_in_cdefs`, `update_cdef_definition`
-- Callers (6):
-  - `netcontrol/app.py:lifespan` uses `seed_built_in_cdefs`
-  - `netcontrol/routes/cdef_engine.py:create_cdef` uses `create_cdef_definition` · `POST /api/cdefs`
-  - `netcontrol/routes/cdef_engine.py:delete_cdef` uses `delete_cdef_definition`, `get_cdef_definition` · `DELETE /api/cdefs/{cdef_id}`
-  - `netcontrol/routes/cdef_engine.py:get_cdef` uses `get_cdef_definition` · `GET /api/cdefs/{cdef_id}`
-  - `netcontrol/routes/cdef_engine.py:list_cdefs` uses `list_cdef_definitions` · `GET /api/cdefs`
-  - `netcontrol/routes/cdef_engine.py:update_cdef` uses `get_cdef_definition`, `update_cdef_definition` · `PUT /api/cdefs/{cdef_id}`
-- Candidate tests: `tests/test_feature_write_permissions.py`, `tests/test_cdef_evaluate_limits.py`, `tests/test_db_error_responses.py`

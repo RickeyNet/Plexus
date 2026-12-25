@@ -3013,8 +3013,11 @@ the chart says how wide the shading is and which rule it comes from. An
 hour with no baseline is not shaded, and a chart over a metric with no
 baseline has no shading.
 
-Deleting or disabling a baseline rule leaves its open alerts open until
-they are resolved by hand.
+Turning off or deleting a baseline rule, or changing its metric or scope,
+resolves at once the open alerts of that metric on every device no enabled
+baseline rule on it still covers, with no recovery notice
+(`auto-resolved (rule removed)`). A device another such rule covers keeps
+its alert.
 
 ### Running state checks
 
