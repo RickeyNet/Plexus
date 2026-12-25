@@ -15,7 +15,7 @@ Tables from p to r (part 1 of 3). Per table, what a change to it moves, first or
   - `netcontrol/diagnosis_runner.py:_silent_hop` uses `list_path_test_runs`
   - `netcontrol/diagnosis_runner.py:_walk` uses `finish_diagnosis_step`
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_path_test_runs`
-  - `netcontrol/routes/path_tests.py:get_path_test_run` uses `get_path_test_run` · `GET /api/monitoring/path-tests/{test_id}/runs/{run_id}` ← `api/serviceMonitoring.ts:usePathTestRun` (used by `pages/Topology/RunOnMapCard.tsx`)
+  - `netcontrol/routes/path_tests.py:get_path_test_run` uses `get_path_test_run` · `GET /api/monitoring/path-tests/{test_id}/runs/{run_id}` ← `api/serviceMonitoring.ts:usePathTestRun` (used by `pages/Jobs/DeviceDiagnosis.tsx`, `pages/Topology/RunOnMapCard.tsx`)
   - `netcontrol/routes/path_tests.py:list_path_test_runs` uses `list_path_test_runs` · `GET /api/monitoring/path-tests/{test_id}/runs` ← `api/serviceMonitoring.ts:usePathTestRuns` (used by `pages/Monitoring/PathTestDetailModal.tsx`)
   - `netcontrol/routes/path_tests.py:record_run` uses `record_path_test_run`
 - Candidate tests: `tests/test_path_tests.py`, `tests/test_diagnosis_runner.py`

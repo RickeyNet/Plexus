@@ -56,7 +56,10 @@ the diagnosis reads its newest run of the last 15 minutes.
 The run is shown with its finding on top and its steps below, filling in while
 it goes on: **Passed**, **Failed**, **Not read**, **Skipped**, **Running** or
 **Waiting**. **View Output** shows what a show command step read, with secrets
-masked. Closing the page does not stop a run.
+masked. **View Path** on a path test step shows the stored run it read: its
+result and hops, with a hop's inventory name only for a device you can see. It
+needs the `monitoring` feature, and an old run may no longer be stored. Closing
+the page does not stop a run.
 
 - If the runbook is already running on the device, you are shown that run and
   who started it.

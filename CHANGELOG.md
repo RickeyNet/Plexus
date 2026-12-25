@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Diagnosis: a path test step in a run has **View Path**, which shows the stored path test run it read with its hops, naming only the devices you can see. It needs the `monitoring` feature.
 - Delegator: Plexus now comes with diagnosis runbooks for a device that is down, interface errors, a lost BGP neighbor, a lost OSPF neighbor, high CPU and high packet loss. They are added at start-up, also on an existing server, can be copied (**Copy**) but not edited, and none starts by itself. A show command step can now name topics (CPU, BGP, log and so on) that are read with each device type's own commands. See [Diagnosis runbooks](docs/diagnosis-runbooks.md#built-in-runbooks).
 - A diagnosis runbook can name the alerts that start it (**Start on alerts**), so the evidence is taken while the problem is there. An admin turns it on with **Run diagnosis runbooks when an alert is raised** under Settings > Monitoring (off by default). It signs in with the service credential, under the limits of an alert's show commands, keeps the finding on the alert, and a run that is not made says why. See [Diagnosis runbooks](docs/diagnosis-runbooks.md#starting-a-runbook-when-an-alert-is-raised).
 - A device page and an alert page have a new **Diagnosis** section that runs a diagnosis runbook fitting the device: its steps fill in while it runs as passed, failed or not read, the finding is on top, and earlier runs on the device are listed. Running and cancelling need Modify on `jobs`; see [Diagnosis runbooks](docs/diagnosis-runbooks.md#running-a-runbook).
