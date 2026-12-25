@@ -1012,6 +1012,17 @@ async def _start_device_phase(campaign_id: int, device_id: int, status_key: str,
     await _emit_device_status(campaign_id, device_id, **{status_key: "running"}, error_message="")
 
 
+def _result_kept(dev: dict) -> tuple[str, str]:
+    """``(phase, error)`` of the last Activate or Verify of ``dev``, as read
+    before this run, for a step that only finds it on the target again. The
+    phase is ``""`` when there is no result to keep."""
+    if dev.get("verify_status") == "failed":
+        return "failed", dev.get("error_message") or ""
+    if dev.get("verify_status") == "completed":
+        return "verified", ""
+    return ("not_compared" if dev.get("phase") == "not_compared" else ""), ""
+
+
 async def _mark_device_on_target_version(campaign_id: int, device_id: int, running_version: str) -> None:
     """Record a device that is already running the target version: every step done."""
     statuses = {
@@ -2926,6 +2937,12 @@ INSTALL_QUIET_POLLS = 5
 # Its ``install commit`` runs in the background too.
 COMMIT_SETTLE_WAIT = 600
 COMMIT_SETTLE_INTERVAL = 10
+
+# For a switch that boots what boot-config names: no ROMMON or CPLD there.
+_DO_NOT_POWER_CYCLE_BOOT_IMAGE = (
+    "Do not power cycle the switch while it reloads: the first boot on a new release takes longer and "
+    "must not be interrupted. Watch progress on the console."
+)
 
 _DO_NOT_POWER_CYCLE = (
     "Do not power cycle the switch while it reloads: the first boot on a new release can upgrade "
@@ -6051,8 +6068,11 @@ async def _device_transfer(campaign_id, dev, credentials, image_map, options):
                     # The switch commits while it activates, so running the
                     # target does not say that the upgrade passed its checks:
                     # Activate and Verify keep their own results.
-                    await db.update_upgrade_device(dev_id, transfer_status="completed", phase="transfer_done")
-                    await _emit_device_status(campaign_id, dev_id, transfer_status="completed")
+                    phase, error = _result_kept(dev)
+                    await db.update_upgrade_device(
+                        dev_id, transfer_status="completed", phase=phase or "transfer_done", error_message=error
+                    )
+                    await _emit_device_status(campaign_id, dev_id, transfer_status="completed", error_message=error)
                     return
                 await _mark_device_on_target_version(campaign_id, dev_id, running_version)
                 return
@@ -8816,7 +8836,8 @@ async def _device_activate(campaign_id, dev, credentials, image_map, options, *,
                 "for SSH to answer again...",
                 host=ip,
             )
-        await _emit(campaign_id, dev_id, "warn", _DO_NOT_POWER_CYCLE, host=ip)
+        warning = _DO_NOT_POWER_CYCLE_BOOT_IMAGE if boots_image else _DO_NOT_POWER_CYCLE
+        await _emit(campaign_id, dev_id, "warn", warning, host=ip)
         # The driver that reads the reply of an install nothing is typed at.
         reader = package
         if not reader and driver.implements("upgrade_activate_prompt") and not driver.asks_before_install:
@@ -9901,7 +9922,7 @@ async def _device_verify_prestage(campaign_id, dev, credentials, image_map, opti
                     )
                 # As in Transfer: this does not say the upgrade passed.
                 detail = f"Already running target version {running_version} - nothing to copy"
-                await _finish("completed", "success", detail, detail)
+                await _finish("completed", "success", detail, detail, _result_kept(dev)[1])
                 return
             if install_state and any(
                 _same_release(v, expected_version) for v in install_state.get("uncommitted") or []

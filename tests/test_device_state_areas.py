@@ -352,6 +352,13 @@ def test_settling_and_gains_are_not_losses():
     assert rows["fhrp"]["total"] == 1 and rows["stack"]["total"] == 2  # a change, not a loss
 
 
+@pytest.mark.parametrize("before", ["Master", "Active"])
+@pytest.mark.parametrize(("after", "lost"), [("Stopped", True), ("Initial", True), ("Backup", False)])
+def test_a_group_that_stops_running_is_a_loss(before, after, lost):
+    # Arista EOS says Stopped, Cisco NX-OS says Initial; the address is kept.
+    assert ds._worse("fhrp", f"{before} 192.0.2.1", f"{after} 192.0.2.1") is lost
+
+
 def test_a_state_stored_before_the_areas_existed_still_compares():
     old = {k: v for k, v in _state().items() if k not in NEW_AREAS}
     assert [r["area"] for r in ds.compare_states(old, old)] == [a for a in ds.AREAS if a not in NEW_AREAS and a in old]

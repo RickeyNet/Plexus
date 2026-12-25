@@ -465,7 +465,7 @@ after boot-config was changed also says whether the previous image was put back 
 | Modular chassis that has two supervisors, or that Plexus cannot show to have only one ("Allow a degraded chassis" does not lift this) | what was read |
 | An MLAG check fails, the reload delay cannot be read, the peer is mid-upgrade, or a modular chassis is in an MLAG pair | the check |
 | ISSU on and the SSU precheck lists a blocker, is unconfirmed, or the target is lower | the switch's lines |
-| The switch already runs the target | not a refusal: marked done, no reload |
+| The switch already runs the target | not a refusal: no reload. Verified only by a passed comparison; without a state from before it is shown as not compared |
 
 ## Test plan
 
