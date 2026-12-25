@@ -74,6 +74,8 @@ __all__ = [
     "MAX_ALERT_NOTE_LENGTH",
     "ACK_EXPIRED_RESOLVED_BY",
     "resolve_alerts_by_operator",
+    "count_resolvable_alerts",
+    "resolve_matching_alerts",
     "set_alert_owner",
     "add_alert_note",
     "list_alert_notes",
@@ -1707,6 +1709,15 @@ async def acknowledge_monitoring_alert(
         await db.close()
 
 
+# What an operator's resolve writes; its two parameters are the username, twice.
+# An open alert counts as acknowledged by them too.
+_OPERATOR_RESOLVE_SET = """acknowledged_by = CASE WHEN acknowledged = 0 THEN ? ELSE acknowledged_by END,
+                    acknowledged_at = CASE WHEN acknowledged = 0 THEN datetime('now') ELSE acknowledged_at END,
+                    acknowledged = 1, state = 'resolved', ack_expires_at = NULL,
+                    resolved_at = datetime('now'), resolved_by = ?,
+                    cleared_at = COALESCE(cleared_at, datetime('now'))"""
+
+
 async def resolve_alerts_by_operator(
     alert_ids: list[int], resolved_by: str, *, host_ids: Iterable[int] | None = None
 ) -> int:
@@ -1725,11 +1736,7 @@ async def resolve_alerts_by_operator(
     try:
         cursor = await db.execute(
             f"""UPDATE monitoring_alerts
-                SET acknowledged_by = CASE WHEN acknowledged = 0 THEN ? ELSE acknowledged_by END,
-                    acknowledged_at = CASE WHEN acknowledged = 0 THEN datetime('now') ELSE acknowledged_at END,
-                    acknowledged = 1, state = 'resolved', ack_expires_at = NULL,
-                    resolved_at = datetime('now'), resolved_by = ?,
-                    cleared_at = COALESCE(cleared_at, datetime('now'))
+                SET {_OPERATOR_RESOLVE_SET}
                 WHERE id IN ({placeholders}) AND state <> 'resolved'{scope_sql}""",  # nosec B608 - placeholders only
             (resolved_by, resolved_by, *[int(i) for i in alert_ids], *scope_params),
         )
@@ -3009,6 +3016,94 @@ async def acknowledge_matching_alerts(
         )
         await db.commit()
         return cursor.rowcount
+    except Exception:
+        await db.rollback()
+        raise
+    finally:
+        await db.close()
+
+
+def _resolvable_where(
+    state: str,
+    *,
+    host_id: int | None = None,
+    severity: str | None = None,
+    search: str = "",
+    metric: str | None = None,
+    source: str = "",
+    group_ids: Iterable[int] | None = None,
+    rule_id: int | None = None,
+    owner: str | None = None,
+    dedup_key: str = "",
+    subject_kind: str = "",
+    subject_ref: str = "",
+    dedup_keys: Iterable[str] | None = None,
+    max_id: int | None = None,
+) -> tuple[str, list]:
+    """``_alerts_where`` for the alerts a resolve may change: those the list's
+    filters match whose state is not ``resolved``. ``state`` is the list's
+    state filter ('' : every state)."""
+    return _alerts_where(
+        host_id,
+        None,
+        severity,
+        group_ids,
+        search,
+        metric,
+        source=source,
+        state=state or "unresolved",
+        rule_id=rule_id,
+        owner=owner,
+        dedup_key=dedup_key,
+        subject_kind=subject_kind,
+        subject_ref=subject_ref,
+        dedup_keys=dedup_keys,
+        max_id=max_id,
+    )
+
+
+async def count_resolvable_alerts(state: str = "", **filters: Any) -> tuple[int, int]:
+    """How many alerts ``resolve_matching_alerts`` would resolve with these
+    filters, and the newest of their ids (0: none), to pass to it as
+    ``max_id`` so alerts raised meanwhile are left alone."""
+    where, params = _resolvable_where(state, **filters)
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT COUNT(*) AS n, COALESCE(MAX(a.id), 0) AS newest FROM monitoring_alerts a
+                LEFT JOIN hosts h ON h.id = a.host_id
+                WHERE ({where}) AND a.state <> 'resolved'""",  # nosec B608 - fixed clauses, placeholders only
+            tuple(params),
+        )
+        row = row_to_dict(await cursor.fetchone())
+        return int(row["n"]), int(row["newest"])
+    finally:
+        await db.close()
+
+
+async def resolve_matching_alerts(resolved_by: str, state: str = "", **filters: Any) -> int:
+    """``resolve_alerts_by_operator`` for every alert the list's filters
+    match, on every page, in one statement (``_resolvable_where``; ``group_ids``
+    keeps the alerts of hosts in those inventory groups). Returns how many
+    were resolved."""
+    where, params = _resolvable_where(state, **filters)
+    # Checked again on the row itself: one that someone else resolved or
+    # acknowledged while this ran is left as they set it.
+    state_sql = "state = ?" if state in ("open", "acknowledged") else "state <> 'resolved'"
+    state_params = (state,) if state in ("open", "acknowledged") else ()
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            f"""UPDATE monitoring_alerts
+                SET {_OPERATOR_RESOLVE_SET}
+                WHERE {state_sql} AND id IN (
+                    SELECT a.id FROM monitoring_alerts a
+                    LEFT JOIN hosts h ON h.id = a.host_id
+                    WHERE {where})""",  # nosec B608 - fixed clauses, placeholders only
+            (resolved_by, resolved_by, *state_params, *params),
+        )
+        await db.commit()
+        return int(cursor.rowcount or 0)
     except Exception:
         await db.rollback()
         raise

@@ -343,6 +343,11 @@ class HostMonitoringModeAssign(BaseModel):
     host_ids: list[int] = Field(default_factory=list)
     # null returns the hosts to their group's mode.
     monitoring_mode: str | None = None
+    # Leave out the hosts the caller may not change (and unknown ids) and
+    # count them, instead of refusing the whole request.
+    skip_denied: bool = False
+    # With skip_denied: change nothing, answer which hosts would be written.
+    preview: bool = False
 
 
 class HostSnmpProfileAssign(BaseModel):
@@ -2568,15 +2573,35 @@ async def move_hosts(body: dict, request: Request):
 async def set_hosts_monitoring_mode(body: HostMonitoringModeAssign, request: Request):
     """Give many hosts their own monitoring mode (null: inherit the
     group's). ``updated`` is the number of hosts written; unknown ids are
-    skipped (for a scoped caller every host must be writable)."""
+    skipped (for a scoped caller every host must be writable, unless
+    ``skip_denied``: then the others are left as they are and counted in
+    ``skipped``). The open poll alerts of hosts now off are closed without a
+    recovery notice (``alerts_closed``). With ``preview`` nothing changes:
+    the answer is the ``host_ids`` that would be written and ``skipped``."""
     if not body.host_ids:
         raise HTTPException(400, "host_ids must be a non-empty list")
     mode = _checked_monitoring_mode(body.monitoring_mode, allow_inherit=True)
     host_ids = list(dict.fromkeys(body.host_ids))
-    await require_hosts(request, host_ids, write=True)
-    updated = await db.set_hosts_monitoring_mode(host_ids, mode)
-    await _audit_monitoring_mode(request, "host", f"hosts={updated}", mode)
-    return {"ok": True, "updated": updated}
+    skipped = 0
+    if body.skip_denied:
+        scope = await request_scope(request)
+        writable: list[int] = []
+        for start in range(0, len(host_ids), 10_000):
+            hosts = await db.get_hosts_by_ids(host_ids[start : start + 10_000])
+            writable.extend(int(h["id"]) for h in hosts if scope.can_write_group(h.get("group_id")))
+        skipped = len(host_ids) - len(writable)
+        host_ids = writable
+        if body.preview:
+            return {"ok": True, "host_ids": host_ids, "skipped": skipped}
+    elif body.preview:
+        raise HTTPException(400, "preview needs skip_denied")
+    else:
+        await require_hosts(request, host_ids, write=True)
+    updated, closed = await db.set_hosts_monitoring_mode(host_ids, mode)
+    await _audit_monitoring_mode(
+        request, "host", f"hosts={updated} skipped={skipped} alerts_closed={closed}", mode
+    )
+    return {"ok": True, "updated": updated, "skipped": skipped, "alerts_closed": closed}
 
 
 @router.post("/api/hosts/snmp-profile")

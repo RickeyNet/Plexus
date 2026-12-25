@@ -44,6 +44,7 @@ Polling, alerts, flows, routes, probes, certificates, services (part 2 of 3). Bu
 - `GET /api/monitoring/incidents/{incident_id}` → `monitoring_incident_detail` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/incidents` → `monitoring_incidents` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/polls/export` → `monitoring_polls_export` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/monitoring/polls/host-ids` → `monitoring_poll_host_ids` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/polls/{host_id}/history` → `monitoring_poll_history` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/polls` → `monitoring_polls` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/routes/{host_id}` → `monitoring_route_snapshots` · deps: `require_auth`, `require_feature_method('monitoring')`
@@ -64,6 +65,7 @@ Polling, alerts, flows, routes, probes, certificates, services (part 2 of 3). Bu
 - `POST /api/monitoring/alerts/acknowledge-matching` → `acknowledge_matching_alerts_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `POST /api/monitoring/alerts/bulk-acknowledge` → `bulk_acknowledge_alerts_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `POST /api/monitoring/alerts/bulk-resolve` → `bulk_resolve_alerts_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `POST /api/monitoring/alerts/resolve-matching` → `resolve_matching_alerts_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `POST /api/monitoring/alerts/{alert_id}/acknowledge` → `acknowledge_alert` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `POST /api/monitoring/alerts/{alert_id}/notes` → `add_alert_note_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `POST /api/monitoring/alerts/{alert_id}/resolve` → `resolve_alert` · deps: `require_auth`, `require_feature_method('monitoring')`
@@ -120,19 +122,3 @@ Polling, alerts, flows, routes, probes, certificates, services (part 2 of 3). Bu
 - `POST /api/monitoring/probes/{probe_id}/run` → `run_probe_now` (admin_router) · deps: `require_admin`
 - `POST /api/monitoring/probes` → `create_probe` (admin_router) · deps: `require_admin`
 - `PUT /api/monitoring/probes/{probe_id}` → `update_probe` (admin_router) · deps: `require_admin`
-
-## netcontrol/routes/syslog_rules.py
-
-- `DELETE /api/monitoring/syslog-rules/{rule_id}` → `delete_syslog_rule` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `DELETE /api/monitoring/trap-rules/{rule_id}` → `delete_trap_rule` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/syslog-rules/activity` → `syslog_rule_activity` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/syslog-rules` → `list_syslog_rules` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/trap-rules` → `list_trap_rules` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `PATCH /api/monitoring/syslog-rules/builtin/{key}` → `patch_builtin_syslog_rule` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `PATCH /api/monitoring/trap-rules/builtin/{key}` → `patch_builtin_trap_rule` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `POST /api/monitoring/syslog-rules/test` → `try_syslog_rules` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `POST /api/monitoring/syslog-rules` → `create_syslog_rule` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `POST /api/monitoring/trap-rules/test` → `try_trap_rules` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `POST /api/monitoring/trap-rules` → `create_trap_rule` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `PUT /api/monitoring/syslog-rules/{rule_id}` → `update_syslog_rule` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `PUT /api/monitoring/trap-rules/{rule_id}` → `update_trap_rule` · deps: `require_auth`, `require_feature_method('monitoring')`

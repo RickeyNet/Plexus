@@ -298,14 +298,23 @@ async def purge_security_events(retention_days: int) -> int:
     )
 
 
-async def resolve_security_event_alerts(alert_type: str, dedup_prefix: str, resolved_by: str) -> int:
+async def resolve_security_event_alerts(
+    alert_type: str, dedup_prefix: str, resolved_by: str, *, host_ids: Iterable[int] | None = None
+) -> int:
     """Resolve as ``resolved_by`` the monitoring alerts of ``alert_type``
     whose dedup key starts with ``dedup_prefix`` (the security event alerts
     of one source), with the one resolve statement
-    (``_resolve_alerts_where``). Returns how many were open."""
+    (``_resolve_alerts_where``); ``host_ids``: only those raised on these
+    inventory hosts. Returns how many were open."""
     if not dedup_prefix:
         return 0
-    closed = await _resolve_alerts_where(
-        "alert_type = ? AND substr(dedup_key, 1, ?) = ?", (alert_type, len(dedup_prefix), dedup_prefix), resolved_by
-    )
+    where = "alert_type = ? AND substr(dedup_key, 1, ?) = ?"
+    params: list[Any] = [alert_type, len(dedup_prefix), dedup_prefix]
+    if host_ids is not None:
+        ids = sorted({int(h) for h in host_ids})
+        if not ids:
+            return 0
+        where += f" AND host_id IN ({', '.join('?' * len(ids))})"
+        params += ids
+    closed = await _resolve_alerts_where(where, tuple(params), resolved_by)
     return len(closed)

@@ -114,7 +114,7 @@ Monitoring, dashboard, reports and graph pages (part 2 of 3). One line per sourc
 - `dhcpPools.ts`: exports DHCP_LEVEL_LABELS, dhcpLevelTone, dhcpPoolLabel, dhcpPoolWhere, dhcpPoolReason, parseDhcpLevel, parsePoolId, filterDhcpPools, dhcpLevelCounts, dhcpHistoryPoints
 - `events.ts`: Pure helpers of Monitoring -> Events, kept apart from the component so they can be unit tested.
 - `guidanceLink.ts`: The device page tab a "what to check" entry (`AlertGuidance`) points at, as a link target and label; null with no device or no known tab.
-- `helpers.ts`: exports reachabilityBadge, countTone, AVAILABILITY_TABLE_MAX_HEIGHT, AVAILABILITY_PERIODS, AVAILABILITY_DAYS_PARAM, parseAvailabilityDays, AVAILABILITY_HOST_PARAM, parseAvailabilityHost, ENTITY_PARAM, topologyEntityKeyPath (+68)
+- `helpers.ts`: exports reachabilityBadge, countTone, AVAILABILITY_TABLE_MAX_HEIGHT, AVAILABILITY_PERIODS, AVAILABILITY_DAYS_PARAM, parseAvailabilityDays, AVAILABILITY_HOST_PARAM, parseAvailabilityHost, ENTITY_PARAM, topologyEntityKeyPath (+70)
 - `incidents.ts`: Incidents (GET /api/monitoring/incidents): the alerts of one event grouped by root cause, site and time window (netcontrol/incidents.py).
 - `interfaceRules.ts`: Per-interface alert rule metrics.
 - `monitoringTabs.ts`: Sub-tabs of the Monitoring tabs that group several views (Devices, Alerts, Events, Availability & SLA; Alerts is one list), and the paths t…

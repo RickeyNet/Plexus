@@ -27,7 +27,7 @@ Tables from s to z (part 2 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/monitoring.py` (10): `_add_topology_entity_facts`, `_require_sla_target`, `evaluate_sla_targets` (+7)
 - Routes (6): `GET /api/sla/compliance`, `GET /api/sla/compliance/history`, `GET /api/sla/targets`, `POST /api/sla/targets`, `DELETE /api/sla/targets/{target_id}`, `PUT /api/sla/targets/{target_id}`
 - Requested by (6): `api/monitoring.ts:useCreateSlaTarget`, `api/monitoring.ts:useDeleteSlaTarget`, `api/monitoring.ts:useSlaComplianceHistory`, `api/monitoring.ts:useSlaCompliance`, `api/monitoring.ts:useSlaTargets`, `api/monitoring.ts:useUpdateSlaTarget`
-- Candidate tests: `tests/test_topology_availability.py`, `tests/test_sla_evaluation.py`, `tests/test_link_metrics.py`, `tests/test_link_traffic.py`, `tests/test_report_sla.py`, `tests/test_alert_lifecycle.py` (+4)
+- Candidate tests: `tests/test_topology_availability.py`, `tests/test_sla_evaluation.py`, `tests/test_link_metrics.py`, `tests/test_link_traffic.py`, `tests/test_topology_rules.py`, `tests/test_report_sla.py` (+5)
 
 ## `snmp_data_sources`
 

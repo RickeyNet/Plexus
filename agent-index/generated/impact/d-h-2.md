@@ -9,8 +9,9 @@ Tables from d to h (part 2 of 6). Per table, what a change to it moves, first or
 - Created in: base schema, 0163_dhcp_pools
 - Queries (3):
   - `routes/db/dhcp_pools.py`: `get_dhcp_pool`, `list_dhcp_pools`, `save_dhcp_pools`
-- Callers (3):
+- Callers (4):
   - `netcontrol/dhcp_pools.py:apply_pools` uses `list_dhcp_pools`, `save_dhcp_pools`
+  - `netcontrol/dhcp_pools.py:open_device_alert_keys` uses `list_dhcp_pools`
   - `netcontrol/routes/dhcp_pools.py:dhcp_pool_history` uses `get_dhcp_pool` · `GET /api/monitoring/dhcp-pools/{pool_id}/history` ← `api/dhcpPools.ts:useDhcpPoolHistory` (used by `pages/Monitoring/DhcpPoolsPanel.tsx`)
   - `netcontrol/routes/dhcp_pools.py:list_dhcp_pools` uses `list_dhcp_pools` · `GET /api/monitoring/dhcp-pools` ← `api/dhcpPools.ts:useDhcpPools` (used by `pages/Monitoring/DhcpPoolsPanel.tsx`)
 - Candidate tests: `tests/test_dhcp_pools.py`, `tests/test_cato_address_use.py`, `tests/test_vpn_pool_address_use.py`, `tests/test_opnsense_openvpn_address_use.py`, `tests/test_seeded_app_extras.py`

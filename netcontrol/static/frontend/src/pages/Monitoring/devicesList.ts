@@ -1,8 +1,9 @@
 // The URL of Monitoring > Devices > Devices (`/monitoring`): its search,
 // filters and page live in the query string, so a summary tile, a link from
 // another page and Back from a device page all land on the same list.
-import type { MonitoredBy, MonitoringSummary, PollDownFilter } from '@/api/monitoring';
-import { MONITORED_BY_FILTERS } from '@/lib/monitoringMode';
+import type { MonitoredBy, MonitoringMode, MonitoringSummary, PollDownFilter } from '@/api/monitoring';
+import { countLabel } from '@/lib/formatCount';
+import { MONITORED_BY_FILTERS, MONITORING_MODE_LABELS } from '@/lib/monitoringMode';
 
 import { ALERTS_BASE } from './monitoringTabs';
 
@@ -99,4 +100,34 @@ export function summaryTiles(s: MonitoringSummary | undefined): SummaryTile[] {
       title: 'Show the open alerts',
     },
   ];
+}
+
+const devicesText = (n: number) => countLabel(n, 'device', 'devices');
+const skippedText = (n: number) =>
+  `${countLabel(n, 'selected device', 'selected devices')} you may not change ${n === 1 ? 'is' : 'are'} left as ${n === 1 ? 'it is' : 'they are'}.`;
+
+/** The confirmation of a monitoring mode set on many devices (`mode` null: inherit). */
+export function monitoringModeConfirm(count: number, skipped: number, mode: MonitoringMode | null): string {
+  const what =
+    mode === null
+      ? `Return ${devicesText(count)} to the monitoring mode of their group?`
+      : `Set monitoring of ${devicesText(count)} to ${MONITORING_MODE_LABELS[mode]}?`;
+  const off =
+    mode === 'off'
+      ? 'Off devices are never polled or reported down and are not counted in availability. Their open poll alerts are closed without a recovery notice.'
+      : mode === null
+        ? 'A device whose group is Off is no longer polled, and its open poll alerts are closed without a recovery notice.'
+        : '';
+  return [what, off, skipped ? skippedText(skipped) : ''].filter(Boolean).join(' ');
+}
+
+/** What the change did. */
+export function monitoringModeResult(updated: number, skipped: number, alertsClosed: number): string {
+  return [
+    `Monitoring was set on ${devicesText(updated)}.`,
+    alertsClosed ? `${countLabel(alertsClosed, 'open alert was', 'open alerts were')} closed.` : '',
+    skipped ? skippedText(skipped) : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 }

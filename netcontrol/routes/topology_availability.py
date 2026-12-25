@@ -42,7 +42,9 @@ connection or ExpressRoute circuit carries
 (``EntityState.metric_samples``) is stored bucket by bucket at each
 bucket's own time, only the buckets after the newest one stored
 (``netcontrol.integrations.link_metrics``). An entity seen for the first time
-is a baseline and raises nothing. Best-effort throughout: a failure is
+is a baseline and raises nothing. An entity a rule marks as not monitored
+(``routes.db.topology_rules``) raises nothing either, and its open alerts
+are closed (``close_not_monitored``). Best-effort throughout: a failure is
 logged and never fails the collection.
 """
 
@@ -432,11 +434,14 @@ async def _stored_roles(provider: str, org_ref: int, entities: list[dict]) -> li
         return []
 
 
-async def _mute_index(provider: str | None = None, org_ref: int | None = None) -> db.TopologyMuteIndex | None:
-    """The mutes, or ``None`` when they cannot be read (then nothing is
-    treated as muted: an alert too many beats a silenced outage)."""
+async def _mute_index(
+    provider: str | None = None, org_ref: int | None = None, *, now: str | None = None
+) -> db.TopologyMuteIndex | None:
+    """The mutes and not monitored rules, or ``None`` when they cannot be
+    read (then nothing is treated as muted: an alert too many beats a
+    silenced outage)."""
     try:
-        return await db.load_topology_mute_index(provider, org_ref)
+        return await db.load_topology_mute_index(provider, org_ref, now=now)
     except Exception as exc:  # noqa: BLE001 - best effort
         LOGGER.warning("topology availability: mutes not read: %s", type(exc).__name__)
         return None
@@ -581,7 +586,12 @@ async def record_snapshot_states(
     )
     released = [{**r, "org_name": str((snapshot.get("org") or {}).get("name") or "")} for r in cause.released]
     alerts = result["alerts"] + released
-    index = await _mute_index(provider, org_ref) if alerts or changes or expiries else None
+    # Before the recoveries: what a rule matches from now on closes with no notice.
+    try:
+        await close_not_monitored(provider, org_ref, now=now)
+    except Exception as exc:  # noqa: BLE001 - the next pass closes them
+        LOGGER.warning("topology availability: not monitored alerts not closed: %s", type(exc).__name__)
+    index = await _mute_index(provider, org_ref, now=now) if alerts or changes or expiries else None
     metas = {(e["entity_type"], e["entity_id"]): e.get("meta") or {} for e in entities}
     # The Meraki alerts that may explain a Meraki state alert, read once.
     incident_rows = (
@@ -595,8 +605,8 @@ async def record_snapshot_states(
         if (t["entity_type"], t["entity_id"]) in cause.held:
             held += 1  # down behind another: the root cause's alert names it
             continue
-        if index and index.match({**t, "meta": metas.get((t["entity_type"], t["entity_id"]), {})}):
-            # Muted: the transition and alert_state are stored; nothing is raised.
+        if index and index.covered({**t, "meta": metas.get((t["entity_type"], t["entity_id"]), {})}):
+            # Muted or not monitored: the transition and alert_state are stored; nothing is raised.
             muted += 1
             continue
         try:
@@ -619,7 +629,7 @@ async def record_snapshot_states(
             change["old_role"],
             change["new_role"],
         )
-        if index and index.match(change):
+        if index and index.covered(change):
             muted += 1
             continue
         try:
@@ -636,7 +646,7 @@ async def record_snapshot_states(
             change["new_tier"],
             change["old_tier"],
         )
-        if index and index.match(change):
+        if index and index.covered(change):
             muted += 1
             continue
         try:
@@ -723,6 +733,53 @@ async def mute_entities(mute: dict) -> int:
     return acknowledged
 
 
+# ── Not monitored ────────────────────────────────────────────────────────────
+
+NOT_MONITORED_BY = "auto-resolved (not monitored)"
+# How a vendor feed alert of something not monitored was handled (``alert_via``).
+VIA_NOT_MONITORED = "not_monitored"
+
+
+async def close_not_monitored(
+    provider: str | None = None, org_ref: int | None = None, *, now: str | None = None
+) -> int:
+    """Close, with no recovery notice, the open alerts of every entity a
+    rule marks as not monitored (of one source when given): the alerts
+    ``mute_entities`` closes, the SLA alerts of the entities and the DHCP
+    pool alerts of Meraki devices. Run after each collection and every
+    minute (``netcontrol.routes.metrics_engine``): an entity can start to
+    match with no collection (down for long enough) and a pass that was cut
+    short is made up for. Returns how many monitoring alerts were closed."""
+    index = await db.load_topology_mute_index(provider, org_ref, now=now)
+    if not index.has_rules:
+        return 0
+    # Imported here: they import this module.
+    from netcontrol import dhcp_pools
+    from netcontrol.routes import meraki_alerts, security_events, topology_sla, vendor_alerts
+
+    closed = 0
+    rows = index.not_monitored()
+    if rows:
+        keys = {key for row in rows for key in alert_keys(row)}
+        refs = {entity_subject_ref(row) for row in rows}
+        open_keys = await db.list_open_monitoring_alert_keys(None, alert_type=ALERT_TYPE, include_held=True)
+        found = [key for key in open_keys if key in keys]
+        open_keys = await db.list_open_monitoring_alert_keys(
+            None, alert_type=topology_sla.ALERT_TYPE, include_held=True
+        )
+        found += [key for key in open_keys if topology_sla.entity_ref_of(key) in refs]
+        found += await dhcp_pools.open_device_alert_keys(rows)
+        for key in sorted(found):
+            closed += await db.resolve_monitoring_alerts(key, NOT_MONITORED_BY, notify=False)
+        closed += await security_events.close_not_monitored(rows)
+    if provider in (None, meraki_alerts.PROVIDER_MERAKI):
+        closed += await meraki_alerts.close_not_monitored(index, org_ref)
+    closed += await vendor_alerts.close_not_monitored(index, provider, org_ref)
+    if closed:
+        LOGGER.info("topology availability: closed %s alert(s) of entities not monitored", closed)
+    return closed
+
+
 # ── Removal ──────────────────────────────────────────────────────────────────
 
 
@@ -764,22 +821,25 @@ async def _drop_site_mutes_of_gone_sites(provider: str, org_ref: int, snapshot: 
 # alert; the Dashboard lists the worst of them next to the host alerts.
 DASHBOARD_PROBLEM_LIMIT = 50
 _COUNTED_STATES = ("up", "degraded", "down", "unknown")
+_UNCOUNTED = ("muted", "not_monitored")
 _PROBLEM_STATES = ("down", "degraded")
 
 
 def _state_counts() -> dict[str, int]:
-    return dict.fromkeys((*_COUNTED_STATES, "muted"), 0)
+    return dict.fromkeys((*_COUNTED_STATES, *_UNCOUNTED), 0)
 
 
 async def dashboard_topology_summary(limit: int = DASHBOARD_PROBLEM_LIMIT) -> dict[str, Any]:
     """The current state of every tracked entity, for ``GET /api/dashboard``:
     counts in total, per provider and per source and entity type
     (``by_source``: one ``{provider, org_ref, entity_type, up, degraded,
-    down, unknown, muted}`` row per type a source has, for the Dashboard's
+    down, unknown, muted, not_monitored}`` row per type a source has, for the Dashboard's
     integration cards), and the down / degraded entities (down first, the
     most recent change first, at most ``limit``). A muted entity that is
     down or degraded is counted under ``muted`` instead and is no problem;
-    one that is up or unknown is counted under its state. The AWS, Azure and
+    one that is up or unknown is counted under its state. One a rule marks as
+    not monitored is counted under ``not_monitored`` whatever its state, and
+    is no problem. The AWS, Azure and
     GCP accounts of one cloud share one ``org_ref``: their discoveries are
     recorded as one snapshot per cloud."""
     totals = _state_counts()
@@ -793,18 +853,25 @@ async def dashboard_topology_summary(limit: int = DASHBOARD_PROBLEM_LIMIT) -> di
         by_source.setdefault(key, _state_counts())[state] += row["count"]
     index = await _mute_index()
     if index:
-        problems = []
-        for row in await db.list_topology_entity_states(states=_PROBLEM_STATES, worst_first=True):
-            if not index.match(row):
-                problems.append(row)
-                continue
+
+        def move(row: dict, to: str) -> None:
             for counts in (
                 totals,
                 by_provider.setdefault(row["provider"], _state_counts()),
                 by_source.setdefault((row["provider"], row["org_ref"], row["entity_type"]), _state_counts()),
             ):
-                counts[row["state"]] -= 1
-                counts["muted"] += 1
+                counts[row["state"] if row["state"] in _COUNTED_STATES else "unknown"] -= 1
+                counts[to] += 1
+
+        problems = []
+        for row in await db.list_topology_entity_states(states=_PROBLEM_STATES, worst_first=True):
+            if index.match(row):
+                move(row, "muted")
+            elif not index.match_rule(row):
+                problems.append(row)
+        for row in index.not_monitored():
+            if row["state"] not in _PROBLEM_STATES or not index.match(row):
+                move(row, "not_monitored")
         problems = problems[: max(0, int(limit))]
     else:
         problems = await db.list_topology_entity_states(states=_PROBLEM_STATES, worst_first=True, limit=limit)

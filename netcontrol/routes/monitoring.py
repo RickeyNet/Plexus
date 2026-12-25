@@ -3589,6 +3589,26 @@ async def _poll_page(
     return polls, len(flagged)
 
 
+@router.get("/api/monitoring/polls/host-ids")
+@scoped("list")
+async def monitoring_poll_host_ids(
+    request: Request,
+    q: str = Query(default="", max_length=200),
+    monitored_by: str | None = Query(default=None, pattern=r"^(poll|remote|ping|source|off)$"),
+    down: str | None = Query(default=None, pattern=r"^(if_down|vpn_down)$"),
+    problems: bool = Query(default=False),
+):
+    """The host ids of the Devices list with these filters, every page: what
+    "all matching" selects there."""
+    scope = await group_filter(request)
+    filters = {"search": q, "all_hosts": True, "monitored_by": monitored_by, "down": down, **scope}
+    if problems:
+        flagged, _health = await _flagged_hosts(request, scope, filters, None)
+        return {"host_ids": list(flagged)}
+    hosts = await db.get_latest_monitoring_polls(None, None, health_only=True, **filters)
+    return {"host_ids": [host["host_id"] for host in hosts]}
+
+
 # The Devices list as a CSV: one column per thing the list shows.
 _POLL_CSV_COLUMNS = (
     "Hostname",
@@ -5524,9 +5544,9 @@ async def bulk_resolve_alerts_endpoint(body: dict, request: Request):
     return {"ok": True, "resolved": count}
 
 
-class AlertMatchFilter(BaseModel):
-    """The filters of the alert list (``GET /api/monitoring/alerts``) an
-    acknowledge-matching request applies; every one optional."""
+class AlertFilterBody(BaseModel):
+    """The filters of the alert list (``GET /api/monitoring/alerts``) a
+    request on every matching alert applies; every one optional."""
 
     host_id: int | None = None
     severity: str | None = Field(default=None, max_length=32)
@@ -5535,9 +5555,47 @@ class AlertMatchFilter(BaseModel):
     source: str = Field(default="", max_length=32, pattern=r"^[a-z0-9_-]*$")
     rule_id: int | None = Field(default=None, ge=1)
     owner: str | None = Field(default=None, max_length=150)
-    expires_minutes: int | None = Field(default=None, ge=0, le=db.MAX_ACK_EXPIRY_MINUTES)
     subject_kind: str = Field(default="", pattern=_ALERT_SUBJECT_PATTERN)
     subject_ref: str = Field(default="", max_length=db.SUBJECT_REF_MAX)
+
+
+class AlertMatchFilter(AlertFilterBody):
+    """What an acknowledge-matching request takes."""
+
+    expires_minutes: int | None = Field(default=None, ge=0, le=db.MAX_ACK_EXPIRY_MINUTES)
+
+
+class AlertResolveMatching(AlertFilterBody):
+    """What a resolve-matching request takes. ``preview`` only counts;
+    ``max_id`` (from the preview) leaves out alerts raised after it."""
+
+    state: str = Field(default="", pattern=_ALERT_STATE_PATTERN)
+    preview: bool = False
+    max_id: int | None = Field(default=None, ge=0)
+
+
+async def _matching_filter(body: AlertFilterBody, request: Request) -> dict[str, Any]:
+    """The request's filters and the caller's writable object scope as the
+    keywords of the matching-alert queries."""
+    return {
+        "host_id": body.host_id,
+        "severity": body.severity or None,
+        "search": body.q,
+        "metric": body.metric or None,
+        "source": body.source,
+        "rule_id": body.rule_id,
+        "owner": body.owner,
+        **await _alert_subject_filter(body.subject_kind, body.subject_ref),
+        **await group_filter(request, write=True),
+    }
+
+
+def _filters_used(body: AlertFilterBody, *skip: str) -> str:
+    """The filters of a request, for its audit entry."""
+    used = " ".join(
+        f"{key}={value!r}" for key, value in body.model_dump().items() if key not in skip and value not in (None, "")
+    )
+    return used or "none"
 
 
 @router.post("/api/monitoring/alerts/acknowledge-matching")
@@ -5550,29 +5608,40 @@ async def acknowledge_matching_alerts_endpoint(body: AlertMatchFilter, request: 
     alert the caller may change (the UI confirms first)."""
     session = _get_session(request)
     user = session["user"] if session else ""
-    filters = body.model_dump()
     count = await db.acknowledge_matching_alerts(
-        user,
-        host_id=body.host_id,
-        severity=body.severity or None,
-        search=body.q,
-        metric=body.metric or None,
-        source=body.source,
-        rule_id=body.rule_id,
-        owner=body.owner,
-        expires_minutes=body.expires_minutes,
-        **await _alert_subject_filter(body.subject_kind, body.subject_ref),
-        **await group_filter(request, write=True),
+        user, expires_minutes=body.expires_minutes, **await _matching_filter(body, request)
     )
-    used = " ".join(f"{key}={value!r}" for key, value in filters.items() if value not in (None, ""))
     await _audit(
         "monitoring",
         "alerts.matching_acknowledged",
         user=user,
-        detail=f"count={count} filters: {used or 'none'}",
+        detail=f"count={count} filters: {_filters_used(body)}",
         correlation_id=_corr_id(request),
     )
     return {"ok": True, "acknowledged": count}
+
+
+@router.post("/api/monitoring/alerts/resolve-matching")
+@scoped("hosts")
+async def resolve_matching_alerts_endpoint(body: AlertResolveMatching, request: Request):
+    """Resolve every open or acknowledged alert the list's filters match, on
+    every page, as ``bulk-resolve`` resolves the ids of one page. Object scope
+    as ``acknowledge-matching``. With ``preview`` nothing changes: the answer
+    is how many would be resolved and the ``max_id`` to send back."""
+    filters = await _matching_filter(body, request)
+    if body.preview:
+        count, newest = await db.count_resolvable_alerts(body.state, **filters)
+        return {"ok": True, "matching": count, "max_id": newest}
+    user = _session_user(request)
+    count = await db.resolve_matching_alerts(user, body.state, max_id=body.max_id, **filters)
+    await _audit(
+        "monitoring",
+        "alerts.matching_resolved",
+        user=user,
+        detail=f"count={count} filters: {_filters_used(body, 'preview', 'max_id')}",
+        correlation_id=_corr_id(request),
+    )
+    return {"ok": True, "resolved": count}
 
 
 # Topology source types and tracked entity types (query parameter patterns).

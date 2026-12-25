@@ -13,7 +13,9 @@ import {
   useBulkResolveAlerts,
   monitoringAlertsExportPath,
   useMonitoringAlerts,
+  usePreviewResolveMatchingAlerts,
   useResolveAlert,
+  useResolveMatchingAlerts,
   type MonitoringAlert,
 } from '@/api/monitoring';
 import { EmptyState } from '@/components/EmptyState';
@@ -59,6 +61,7 @@ import {
   alertsFilter,
   defaultAlertsAck,
   offersAckAllMatching,
+  offersResolveAllMatching,
   parseAlertId,
   parseAlertsAbout,
   parseAlertsAck,
@@ -70,6 +73,7 @@ import {
   parseAlertsSource,
   parseAlertsSubjectKind,
   parseAlertsSubjectRef,
+  resolveAllMatchingMessage,
   resolvedByText,
   type AlertsAck,
 } from './helpers';
@@ -137,6 +141,8 @@ export function AlertsTab() {
   const bulkMut = useBulkAcknowledgeAlerts();
   const bulkResolveMut = useBulkResolveAlerts();
   const matchingMut = useAcknowledgeMatchingAlerts();
+  const previewResolveMut = usePreviewResolveMatchingAlerts();
+  const resolveMatchingMut = useResolveMatchingAlerts();
   const pendingAcks = usePendingKeys<number>();
 
   const rows = useMemo(() => alerts.data?.alerts ?? [], [alerts.data]);
@@ -144,6 +150,7 @@ export function AlertsTab() {
   const unackedIds = useMemo(() => rows.filter((a) => !a.acknowledged).map((a) => a.id), [rows]);
   // More alerts match than this page shows: offer to acknowledge them all.
   const showAckMatching = Boolean(alerts.data) && offersAckAllMatching(ackFilter, total, rows.length);
+  const showResolveMatching = Boolean(alerts.data) && offersResolveAllMatching(ackFilter, total, rows.length);
   // A vendor feed or Cato check keeps entries of its own, listed under the alerts.
   const entries = alertSourceEntries(source);
   const empty = alertsEmptyState({
@@ -221,6 +228,35 @@ export function AlertsTab() {
       void alert({
         title: 'Alerts acknowledged',
         message: `${countLabel(result.acknowledged, 'alert was', 'alerts were')} acknowledged.`,
+      });
+    } catch (e) {
+      void alert({ message: (e as Error).message, variant: 'error' });
+    }
+  }
+
+  // Every alert the list's filters match that is not resolved, on every page.
+  // The server counts first: only it knows which of them this user may change.
+  async function resolveAllMatching() {
+    const match = alertMatchFilter(filter);
+    const request = { ...match, state: filter.state };
+    try {
+      const preview = await previewResolveMut.mutateAsync(request);
+      if (!preview.matching) {
+        void alert({ title: 'Nothing to resolve', message: 'No alert you may change matches the current filters.' });
+        return;
+      }
+      const ok = await confirm({
+        title: 'Resolve all matching alerts',
+        message: resolveAllMatchingMessage(ackFilter, preview.matching, match),
+        confirmLabel: 'Resolve all matching',
+        confirmVariant: 'primary',
+      });
+      if (!ok) return;
+      const result = await resolveMatchingMut.mutateAsync({ ...request, max_id: preview.max_id });
+      setSelected(new Set());
+      void alert({
+        title: 'Alerts resolved',
+        message: `${countLabel(result.resolved, 'alert was', 'alerts were')} resolved.`,
       });
     } catch (e) {
       void alert({ message: (e as Error).message, variant: 'error' });
@@ -384,7 +420,7 @@ export function AlertsTab() {
         />
       )}
 
-      {canWrite && (unackedIds.length > 0 || showAckMatching) && (
+      {canWrite && (unackedIds.length > 0 || showAckMatching || showResolveMatching) && (
         <div className="toolbar">
           {unackedIds.length > 0 && (
             <>
@@ -429,6 +465,16 @@ export function AlertsTab() {
               onClick={() => void ackAllMatching()}
             >
               {ackFilter === 'open' ? `Acknowledge all matching (${formatCount(total)})` : 'Acknowledge all matching'}
+            </BusyButton>
+          )}
+          {showResolveMatching && (
+            <BusyButton
+              className="btn btn-sm btn-secondary"
+              busy={previewResolveMut.isPending || resolveMatchingMut.isPending}
+              title="Resolve every alert the current filters match, on every page"
+              onClick={() => void resolveAllMatching()}
+            >
+              Resolve all matching
             </BusyButton>
           )}
         </div>

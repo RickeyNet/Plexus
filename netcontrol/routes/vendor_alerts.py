@@ -115,7 +115,14 @@ from netcontrol.integrations.meraki.enrich import load_inventory_index
 from netcontrol.integrations.meraki.normalize import InventoryIndex
 from netcontrol.object_scope import readable_host_ids, scoped
 from netcontrol.routes.shared import _audit, _corr_id, _session_user, admin_session
-from netcontrol.routes.topology_availability import PROVIDER_LABELS, _mute_index, deliver_alert, entity_subject_ref
+from netcontrol.routes.topology_availability import (
+    NOT_MONITORED_BY,
+    PROVIDER_LABELS,
+    VIA_NOT_MONITORED,
+    _mute_index,
+    deliver_alert,
+    entity_subject_ref,
+)
 from netcontrol.telemetry import configure_logging
 
 router = APIRouter()
@@ -358,6 +365,18 @@ def muted(row: dict, index: db.TopologyMuteIndex | None) -> dict | None:
     return index.match(entity) or index.match_site(entity["provider"], entity["org_ref"], entity["site"])
 
 
+def not_monitored(row: dict, index: db.TopologyMuteIndex | None) -> dict | None:
+    """The rule marking what an alert row is about as not monitored: its
+    entity, or its site when it names no entity. An alert of the whole
+    account is about neither."""
+    if not index or not index.has_rules:
+        return None
+    entity = _entity(row)
+    if not entity["entity_type"] or not entity["entity_id"]:
+        return index.match_rule_site(entity["provider"], entity["org_ref"], entity["site"])
+    return index.match_rule({**entity, "name": str(row.get("entity_name") or "")})
+
+
 def tracker_covered(row: dict, tracked: list[dict]) -> bool:
     """Whether the availability tracker already alerted on what this alert
     stands for (its ``tracker_scope``). Pure."""
@@ -471,6 +490,10 @@ async def ingest(provider: str, events: list[dict]) -> dict[str, Any]:
                 if muted(row, mutes):
                     # Stored and counted as raised, so unmuting does not notify it.
                     await db.set_vendor_alert_raised(provider, key, severity, MUTED_BY, None)
+                    muted_count += 1
+                    continue
+                if not_monitored(row, mutes):
+                    await db.set_vendor_alert_raised(provider, key, severity, VIA_NOT_MONITORED, None)
                     muted_count += 1
                     continue
                 if index is None:
@@ -607,6 +630,25 @@ async def mute_covered(provider: str, org_ref: int, index: db.TopologyMuteIndex)
     return acknowledged
 
 
+async def close_not_monitored(
+    index: db.TopologyMuteIndex, provider: str | None = None, org_ref: int | None = None
+) -> int:
+    """Close, with no recovery notice, the open alerts about what the rules
+    of ``index`` mark as not monitored. Returns how many monitoring alerts
+    were open."""
+    closed = 0
+    async with _APPLY_LOCK:
+        for row in await db.list_vendor_alerts(provider=provider, org_ref=org_ref, limit=5000):
+            if row.get("alert_via") in (MUTED_BY, VIA_NOT_MONITORED) or not not_monitored(row, index):
+                continue
+            key = str(row["alert_key"])
+            closed += await db.resolve_monitoring_alerts(dedup_key(key), NOT_MONITORED_BY, notify=False)
+            await db.set_vendor_alert_raised(
+                str(row["provider"]), key, str(row.get("severity") or ""), VIA_NOT_MONITORED, row.get("host_id")
+            )
+    return closed
+
+
 # ── Security events ──────────────────────────────────────────────────────────
 
 
@@ -642,10 +684,11 @@ async def record_security(provider: str, source: dict, events: list[dict]) -> di
             "org_ref": org_ref,
             "entity_type": "site",
             "entity_id": str(found[0].get("site_id") or site),
+            "entity_name": site,
             "site": site,
             "serial": str(found[0].get("serial") or ""),
         }
-        groups.append((bool(muted(row, mutes)), site, row, found))
+        groups.append((bool(muted(row, mutes) or not_monitored(row, mutes)), site, row, found))
     for is_muted, site, row, found in sorted(groups, key=lambda g: (g[0], g[1])):
         host_id = host_id_for(row, index, tracked)
         try:

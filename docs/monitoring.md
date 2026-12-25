@@ -429,7 +429,13 @@ own (`netcontrol/monitoring_mode.py`, migration 0167):
   **Inherit from group** (`null`) uses its group's mode. A sub-group does not
   inherit its parent group's mode (the interval rule). **Set monitoring…**
   in a group's host selection sets the mode of the selected hosts at once
-  (`POST /api/hosts/monitoring-mode`).
+  (`POST /api/hosts/monitoring-mode`). On the Devices tab,
+  [many devices can be set at once](#devices).
+- **Off closes poll alerts.** When a host is set to **Off** on the host
+  itself (the host form or **Set monitoring**), its unresolved alerts raised
+  by polling are resolved by Plexus, acknowledged ones too, with no recovery
+  notice. Alerts from syslog, traps, security events and vendor feeds stay.
+  Changing a group's mode closes nothing.
 - **Source state.** A `source` host's state is its entity's: `up` and
   `degraded` show up (degraded counts as available, as in the availability
   tracker), `down` shows the host down since the entity went down, `unknown`
@@ -2383,6 +2389,14 @@ The card, or the device's name, opens the device page, whose **Overview**
 ends with the last 50 polls; **Problems only** keeps the devices whose
 state is not OK (see
 [Monitoring mode per group and host](#monitoring-mode-per-group-and-host)).
+With the right to change inventory, each card has a tick box. **Select
+page** ticks the page, ticks are kept from page to page, and **Select all
+matching** takes every device the search and filters match, on every page. A
+new search or filter clears the selection. **Set monitoring** asks for the
+mode (**Full**, **Ping only**, **From topology source**, **Off** or
+**Inherit from group**), then confirms with the number of devices that will
+change, what **Off** does and how many selected devices you may not change;
+those are left as they are.
 A host reported down shows **Down**, or
 **Unreachable behind** and the down host it is behind (see
 [Host down and unreachable hosts](#host-down-and-unreachable-hosts)).
@@ -2536,6 +2550,17 @@ has a host is on that host and follows it.
    **Acknowledged** or **Resolved**. Alerts of hosts you
    may not change are left as they are; the message after it gives the
    number acknowledged.
+4. When more alerts match than one page shows, **Resolve all matching**
+   resolves every open or acknowledged alert the filters match, on every
+   page. It follows the same filters as **Acknowledge all matching** and the
+   state too: with **Open** only the open alerts, with **Acknowledged** only
+   the acknowledged ones, with **Open and acknowledged** or **All states**
+   both. It is not offered with **Resolved**. The confirmation gives the
+   number of alerts that will be resolved and warns that an alert whose
+   condition is still there opens again at the next check, as a new alert
+   with new notifications. Alerts raised after the confirmation appeared are
+   left alone, as are alerts of hosts you may not change. No recovery notice
+   is sent.
 
 A row shows the severity and the state (**Open**, **Acknowledged**,
 **Resolved**), **Escalated** when it was escalated, **Nx** when the same
@@ -3786,7 +3811,8 @@ alerts, rules and suppressions but not the controls that change them:
 **Delete**.
 
 Acknowledging (**Acknowledge all matching**: `alerts.matching_acknowledged`,
-the count and the filters), rules, suppressions, critical interface flags (the host id
+the count and the filters), resolving (**Resolve all matching**: one
+`alerts.matching_resolved` entry with the count and the filters), rules, suppressions, critical interface flags (the host id
 and the count), watched prefixes (`route_watches.updated`, the host or
 group id and the count), OID profiles, Poll Now and settings changes are written to
 the audit log under `monitoring`.
@@ -3810,6 +3836,7 @@ The full list is in [API reference](api-reference.md).
 | `POST /api/monitoring/alerts/{id}/acknowledge`, `POST /api/monitoring/alerts/bulk-acknowledge` | Acknowledge one, or up to 1000 |
 | `GET /api/monitoring/alert-counts/by-rule` | The unacknowledged alerts each rule raised, for [Configure > Rules](#configure): `{"by_rule": {"<alert rule id>": n}, "by_metric": {"<metric>": n}}`, the alerts no alert rule raised (syslog and trap rules) by metric. Only alerts of hosts you may read |
 | `POST /api/monitoring/alerts/acknowledge-matching` | Acknowledge every unacknowledged alert matching `{"host_id", "rule_id", "severity", "q", "metric", "source"}` (all optional, as the alert list reads them; an empty body: every open alert), on hosts you may change. Returns `{"ok": true, "acknowledged": n}` |
+| `POST /api/monitoring/alerts/resolve-matching` | Resolve every open or acknowledged alert matching the same filters and `state`, on hosts you may change. Returns `{"ok": true, "resolved": n}`; with `"preview": true` nothing changes and it returns `{"ok": true, "matching": n, "max_id": id}` |
 | `GET/POST /api/monitoring/rules`, `PUT/DELETE /api/monitoring/rules/{id}` | Alert rules. `consecutive` 1 to 100, `cooldown_minutes` and `escalate_after_minutes` 0 to 1440 (`400` outside). A `PUT` with `enabled` false resolves the rule's alerts; `DELETE` resolves them and returns `{ok, alerts_resolved}`. `interface_scope` (`all` or `critical`) and `interface_match` (a pattern, up to 128 characters) for a [per-interface metric](#critical-interfaces-and-per-interface-rules), `""` for any other metric. `rule_type` (`threshold`, `rate_of_change`, `no_data`), `critical_value` and `reset_value` (a number or null), `duration_minutes` (0 to 10080), `conditions` (`{match, groups: [{match, conditions: [{metric, operator, value}]}]}` or null), `site_id`, `tag_id`, `device_type` and `schedule_days`, `schedule_start`, `schedule_end`, `schedule_time_zone`: [Alert rules](#alert-rules-configure--rules-kind-metric-rules) |
 | `GET/POST /api/baseline-rules`, `GET/PUT/DELETE /api/baseline-rules/{id}` | [Baseline rules](#baseline-rules-configure--rules-kind-baseline-rules). `name` and `metric_name` 1 to 100 characters, `sensitivity` above 0 up to 10, `min_samples` 1 to 100000, `learning_days` 1 to 90, `cooldown_minutes` 0 to 10080, `severity` `info`, `warning` or `critical` (`422` outside). A `PUT` changes the fields it names; `host_id` or `group_id` null widens the scope |
 | `GET/POST /api/monitoring/running-checks`, `PUT/DELETE /api/monitoring/running-checks/{id}` | [Running state checks](#running-state-checks). `read` is `command` (`params`: `command`, `pattern`, `regex`), `neighbors` (`protocol`: `bgp`, `ospf`, `isis`, `eigrp` or empty), `gateway` (`virtual_ip`), `route` (`prefix`, `vrf`, `next_hop`) or `metric` (`metric`); `operator` one of `>=` `<=` `==` `!=` `>` `<`; `expected`; `interval_seconds` 0, or 300 to 604800 (from 60 for `metric`); `on_alerts` up to 10 names; `host_id` or `group_id`, or neither. Every `read` but `metric` also needs `jobs.write`. `400` says what is wrong. A `PUT` changes the fields it names |

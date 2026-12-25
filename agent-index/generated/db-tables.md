@@ -198,7 +198,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `monitoring_alert_notes`: created in base schema, 0205_alert_lifecycle; used by db/monitoring
 - `monitoring_alert_notifications`: created in base schema, 0192_alert_notifications; used by db/monitoring
 - `monitoring_alert_reopens`: created in base schema, 0228_alert_reopens; used by db/monitoring
-- `monitoring_alerts`: created in base schema; used by db/alert_tickets, db/escalation_policies, db/host_dependencies, db/host_health, db/incidents, db/metrics, db/monitoring, db/reporting, db/syslog_rules, db/topology_overlay
+- `monitoring_alerts`: created in base schema; used by db/alert_tickets, db/escalation_policies, db/host_dependencies, db/host_health, db/incidents, db/metrics, db/monitoring, db/monitoring_modes, db/reporting, db/syslog_rules, db/topology_overlay
 - `monitoring_incidents`: created in base schema, 0206_monitoring_incidents; used by db/incidents
 - `monitoring_poll_claims`: created in base schema, 0199_monitoring_poll_claims; used by db/poll_intervals
 - `monitoring_polls`: created in base schema; used by db/geolocation, db/host_health, db/metrics, db/monitoring, db/reporting, db/services
@@ -306,6 +306,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `topology_entity_metrics`: created in 0091_add_topology_entity_metrics_and_sla; used by db/topology_availability
 - `topology_entity_state`: created in 0075_add_topology_availability_tables; used by db/host_dependencies, db/topology_availability
 - `topology_links`: created in base schema; used by db/critical_interfaces, db/endpoint_tracking, db/reporting, db/routing, db/topology
+- `topology_monitoring_rules`: created in base schema, 0240_topology_monitoring_rules; used by db/topology_rules
 - `topology_mutes`: created in 0084_add_topology_mutes; used by db/topology_availability
 - `topology_node_positions`: created in base schema; used by db/topology
 - `topology_saved_views`: created in base schema, 0226_topology_saved_views; used by db/topology
