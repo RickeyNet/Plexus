@@ -449,6 +449,16 @@ CISCO_XR = ShowCommands(
         "show ntp associations",
         "show redundancy",
         "show logging",
+        # Read by the upgrade checks.
+        "show media",
+        "show md5 file",
+        "show install request",
+        "show install active summary",
+        "show install committed summary",
+        "show install upgrade-matrix iso",
+        "show install log",
+        "show install history",
+        "show hw-module fpd",
     ),
     {
         "system": ("show version", "show inventory", "show platform", "show ntp status"),
