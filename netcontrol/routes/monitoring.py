@@ -3968,7 +3968,11 @@ async def _alert_subject_filter(kind: str, ref: str) -> dict[str, Any]:
             return {"subject_kind": "entity", "subject_ref": f"opnsense:{found.group(1)}:certificate:{found.group(2)}"}
         return {"dedup_keys": []}
     if kind == "source":
-        return {"dedup_key": f"topo:{ref}"} if re.fullmatch(r"[a-z]+:\d+", ref) else {"dedup_keys": []}
+        # No regular expression: CodeQL flags one run on the caller's value.
+        provider, _, org = ref.partition(":")
+        if provider.isascii() and provider.isalpha() and provider.islower() and org.isdecimal():
+            return {"dedup_key": f"topo:{ref}"}
+        return {"dedup_keys": []}
     return {"subject_kind": kind, "subject_ref": ref}
 
 

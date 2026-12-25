@@ -187,7 +187,8 @@ async def test_source_filter_lists_the_alerts_of_that_source_only():
     from netcontrol.routes.monitoring import _alert_subject_filter
 
     assert await _alert_subject_filter("source", "meraki:3") == {"dedup_key": "topo:meraki:3"}
-    assert await _alert_subject_filter("source", "meraki") == {"dedup_keys": []}
+    for ref in ("meraki", "meraki:", ":3", "Meraki:3", "me_raki:3", "m\u00e9raki:3", "meraki:x", "meraki:3:4"):
+        assert await _alert_subject_filter("source", ref) == {"dedup_keys": []}, ref
 
 
 def test_stored_limit_is_read_with_its_default():
