@@ -4,7 +4,7 @@
 
 Each heading with its first line, its length in lines (subsections included) and its size. Read one section with offset (the line) and limit (the lines).
 
-- Known issues: line 1, 94 lines, 19.4 KB
-- Bugs and parity gaps: line 11, 72 lines, 18.5 KB
-- CI gaps: line 83, 7 lines, 0.3 KB
-- Stale docs and comments: line 90, 5 lines, 0.1 KB
+- Known issues: line 1, 95 lines, 19.8 KB
+- Bugs and parity gaps: line 11, 73 lines, 18.9 KB
+- CI gaps: line 84, 7 lines, 0.3 KB
+- Stale docs and comments: line 91, 5 lines, 0.1 KB
