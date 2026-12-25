@@ -1005,15 +1005,22 @@ async def _emit_device_status(campaign_id: int, device_id: int, **statuses):
     await _broadcast_upgrade_event(campaign_id, event)
 
 
-async def _start_device_phase(campaign_id: int, device_id: int, status_key: str, **fields) -> None:
+async def _start_device_phase(
+    campaign_id: int, device_id: int, status_key: str, *, error_message: str = "", **fields
+) -> None:
     """Mark one device's phase as running and clear the error left by an earlier run.
 
     ``error_message`` is a single per-device field shared by every phase,
     so a phase that starts without clearing it would finish with a green
-    check beside the previous failure's text.
+    check beside the previous failure's text. ``error_message`` is what a
+    phase that leaves a failed result standing keeps there.
     """
-    await db.update_upgrade_device(device_id, **{status_key: "running"}, error_message="", **fields)
-    await _emit_device_status(campaign_id, device_id, **{status_key: "running"}, error_message="")
+    await db.update_upgrade_device(device_id, **{status_key: "running"}, error_message=error_message, **fields)
+    await _emit_device_status(campaign_id, device_id, **{status_key: "running"}, error_message=error_message)
+
+
+# Between the error of a later step and the reason Activate or Verify failed.
+_STILL_FAILED = " | The upgrade is still failed: "
 
 
 def _result_kept(dev: dict) -> tuple[str, str]:
@@ -1021,7 +1028,7 @@ def _result_kept(dev: dict) -> tuple[str, str]:
     before this run, for a step that only finds it on the target again. The
     phase is ``""`` when there is no result to keep."""
     if dev.get("verify_status") == "failed":
-        return "failed", dev.get("error_message") or ""
+        return "failed", (dev.get("error_message") or "").split(_STILL_FAILED)[-1]
     if dev.get("verify_status") == "completed":
         return "verified", ""
     return ("not_compared" if dev.get("phase") == "not_compared" else ""), ""
@@ -5566,6 +5573,22 @@ async def _report_firmware(conn, campaign_id, dev_id, ip, device_type) -> None:
 
 
 async def _device_prestage(campaign_id, dev, credentials, image_map, options):
+    """Prestage (``_run_prestage``), leaving a failed Activate or Verify of
+    ``dev`` as it was: the phase stays ``failed`` with its reason. A Prestage
+    that fails shows its own error ahead of that reason."""
+    phase, reason = _result_kept(dev)
+    failed_reason = reason if phase == "failed" else None
+    await _run_prestage(campaign_id, dev, credentials, image_map, options, failed_reason)
+    if not failed_reason:
+        return
+    row = await db.get_upgrade_device(dev["id"]) or {}
+    if row.get("prestage_status") == "failed":
+        message = f"{row.get('error_message') or 'Prestage failed'}{_STILL_FAILED}{failed_reason}"
+        await db.update_upgrade_device(dev["id"], error_message=message)
+        await _emit_device_status(campaign_id, dev["id"], error_message=message)
+
+
+async def _run_prestage(campaign_id, dev, credentials, image_map, options, failed_reason):
     """Prestage: health check, backup config, save it, and where ``install add``
     is a step of its own, remove inactive packages.
 
@@ -5581,6 +5604,7 @@ async def _device_prestage(campaign_id, dev, credentials, image_map, options):
         dev_id,
         "prestage_status",
         phase="prestage",
+        error_message=failed_reason or "",
         started_at=earlier.started_at or datetime.now(UTC).isoformat(),
     )
     await _emit(campaign_id, dev_id, "info", f"Connecting to {ip}...", host=ip)
@@ -5798,7 +5822,10 @@ async def _device_prestage(campaign_id, dev, credentials, image_map, options):
                 await _emit(campaign_id, dev_id, "warn", f"Install remove inactive: {e}", host=ip)
 
         await db.update_upgrade_device(
-            dev_id, prestage_status="completed", phase="prestage_done", phase_detail="Prestage completed successfully"
+            dev_id,
+            prestage_status="completed",
+            phase="prestage_done" if failed_reason is None else "failed",
+            phase_detail="Prestage completed successfully",
         )
         await _emit_device_status(campaign_id, dev_id, prestage_status="completed")
         await _emit(campaign_id, dev_id, "success", "Prestage complete", host=ip)
