@@ -81,12 +81,12 @@ export function NewImageModal({ isOpen, onClose }: Props) {
     >
       <form id={formId} onSubmit={handleSubmit}>
         <div className="form-group">
-          <label className="form-label" htmlFor={`${formId}-file`}>Image file (.bin, .tar for a Cisco IOS stack, Junos .tgz, or APC Smart-UPS .enc / .zip)</label>
+          <label className="form-label" htmlFor={`${formId}-file`}>Image file (.bin, Cisco IOS-XR .iso, .tar for a Cisco IOS stack, Junos .tgz, or APC Smart-UPS .enc / .zip)</label>
           <input
             id={`${formId}-file`}
             type="file"
             className="form-input"
-            accept=".bin,.SPA.bin,.tar,.tgz,.enc,.zip"
+            accept=".bin,.SPA.bin,.iso,.tar,.tgz,.enc,.zip"
             onChange={(e) => setFile(e.target.files?.[0] ?? null)}
             required
           />

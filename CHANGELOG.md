@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Upgrades: the **Upload Software Image** dialog now offers `.iso` files, so a Cisco IOS-XR image can be picked there.
 - Docs: the upgrade guide has a [Cisco IOS-XR](docs/upgrade-tool-guide.md#cisco-ios-xr) section that sets out, step by step, how a router is upgraded: image names, the commands sent, Hold before commit, rollback, redundant route processors and what is refused.
 - Upgrade campaigns: Cisco IOS-XR routers (`cisco_xr`) are now upgraded with one `install replace` of an ISO from `harddisk:`. Transfer checks the space and the image's MD5 the IOS-XR way; Activate refuses a running or uncommitted install, never answers a question, and waits for the reload. **Hold before commit** now works there, and is refused for an upgrade that would commit itself. Not yet tried on a router. See [the upgrade guide](docs/upgrade-tool-guide.md#cisco-ios-xr).
 - Upgrade campaigns: Cisco IOS-XR Activate now follows the install and stops as soon as the router says it failed, waits for the nodes, the standby and self-upgrading firmware after the reload, and checks a golden ISO's label. A router that committed the release itself is compared and reported as such. **Activate** and **Verify** never commit a router they find on the target: it waits for **Commit**, and a failed comparison needs a reason. Held and cancelled devices now say what a reload does. Multi-chassis systems are refused.

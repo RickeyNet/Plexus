@@ -1019,6 +1019,7 @@ The image goes to `harddisk:`. The campaign's default destination (`flash:`) mea
 - There is no auto-abort timer. The device has no deadline, and its row says what a reload would do. Nothing rolls the router back on a timer; what a reload does depends on the releases (see [Rollback on IOS-XR](#rollback-on-ios-xr)).
 - **Commit** with a reason lifts a failed comparison and sends `install commit`. Without a reason a failed comparison refuses it.
 - **Cancel** sends nothing to the router. It keeps the new release until a reload.
+- **Read timer** finds no timer here: it reads the install state again and updates what the row says a reload would do.
 - With it off, a passed comparison goes straight on to `install commit`, and the device is verified.
 - If the router has committed the release itself, there is nothing to hold. A passed comparison verifies the device with the warning "The router committed the new release itself; there was nothing to hold". A failed one fails it with "Already committed: go back with a second install replace of the previous image". **Commit** then sends nothing and only confirms.
 - **Activate** or **Verify** on a router that already runs the target installs nothing and sends no commit. It compares the state, then waits for **Commit** while the release is uncommitted.
