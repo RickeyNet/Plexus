@@ -266,3 +266,67 @@ def test_ten_thousand_open_alerts_group_within_a_second(admin):
         print(f"group_by={group_by}: {len(answer['groups'])} groups in {took * 1000:.0f} ms")
         assert answer["total"] == 10_000
         assert took < 1.0, (group_by, took)
+
+
+def test_stop_targets_name_the_devices_and_collected_items_of_a_group(admin):
+    made = asyncio.run(_seed())
+    ids = made["ids"]
+
+    async def collected() -> dict[str, int]:
+        for entity_id, name in (("d:Q2XX-1", "ap-lobby"), ("d:Q2XX-2", "ap-dock"), ("d:Q2XX-3", "ap-yard")):
+            await _execute(
+                "INSERT INTO topology_entity_state (provider, org_ref, entity_type, entity_id, name, site,"
+                " raw_status, state, state_since, first_seen, last_seen)"
+                " VALUES ('meraki', 1, 'device', ?, ?, 'Depot North', 'dormant', 'down', '', '', '')",
+                (entity_id, name),
+            )
+        await _execute("INSERT INTO meraki_alerts (org_ref, alert_key, device_serial) VALUES (1, 'k1', 'Q2XX-3')")
+
+        async def alert(alert_type, dedup_key, **kwargs) -> int:
+            kwargs.setdefault("subject_kind", "entity")
+            # A ref that names no entity: the dedup key then decides.
+            kwargs.setdefault("subject_ref", "unmatched")
+            return await db.create_monitoring_alert(
+                None, None, alert_type, "collected", alert_type, "warning", dedup_key=dedup_key, **kwargs
+            )
+
+        return {
+            # By its dedup key (a suffix after an entity id that holds a colon).
+            "state": await alert("collected_state", "topo:meraki:1:device:d:Q2XX-1:failover"),
+            "sla": await alert("collected_sla", "sla:1", subject_kind="entity", subject_ref="meraki:1:device:d:Q2XX-2"),
+            "feed": await alert("collected_feed", "feed:1", subject_kind="vendor_alert", subject_ref="meraki:k1"),
+            # An entity no longer tracked is left out.
+            "gone": await alert("collected_state", "topo:meraki:1:device:d:GONE"),
+        }
+
+    more = asyncio.run(collected())
+
+    def targets(query: str, client=admin) -> dict:
+        resp = client.get(f"/api/monitoring/alerts/stop-targets?{query}")
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
+    # A group of devices, one of collected items, and a mixed one.
+    assert targets("state=open&group_by=type&group_key=threshold") == {
+        "host_ids": sorted([made["edge"], made["far"]]),
+        "entities": [],
+    }
+    found = targets("state=open&group_by=type&group_key=collected_state")
+    assert found["host_ids"] == []
+    assert [e["name"] for e in found["entities"]] == ["ap-lobby"]
+    mixed = targets("state=open&severity=warning")
+    assert made["edge"] in mixed["host_ids"]
+    assert [e["name"] for e in mixed["entities"]] == ["ap-lobby", "ap-dock", "ap-yard"]
+    assert set(mixed["entities"][0]) == {"provider", "org_ref", "entity_type", "name", "site", "raw_status"}
+
+    # One alert, of either kind.
+    assert targets(f"alert_id={ids['cpu']}") == {"host_ids": [made["edge"]], "entities": []}
+    assert [e["name"] for e in targets(f"alert_id={more['feed']}")["entities"]] == ["ap-yard"]
+    assert targets(f"alert_id={ids['probe']}") == {"host_ids": [], "entities": []}
+
+    # A limited user gets its own devices only, and no collected item.
+    user = user_client(admin, "stop-reader", features=["monitoring"], read_groups=[made["mine"]])
+    limited = targets("state=open", user)
+    assert limited == {"host_ids": sorted([made["edge"], made["core"]]), "entities": []}
+    assert user.get(f"/api/monitoring/alerts/stop-targets?alert_id={more['feed']}").status_code == 404
+    assert admin.get("/api/monitoring/alerts/stop-targets?group_by=site").status_code == 400

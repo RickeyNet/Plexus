@@ -14,6 +14,8 @@ Modules imported mostly by `pages-monitoring` files (part 3 of 5). Each exported
 - `monitoringAlertsExportPath`: `/api/monitoring/alerts/export` (link) → `netcontrol/routes/monitoring.py:monitoring_alerts_export` · used by `pages/Monitoring/AlertsTab.tsx`
 - `useMonitoringAlerts`: `GET /api/monitoring/alerts` → `netcontrol/routes/monitoring.py:monitoring_alerts` · used by `pages/Dashboard/Panel.tsx`, `pages/DeviceDetail/InterfaceDetail.tsx`, `pages/Monitoring/AlertsTab.tsx`
 - `useMonitoringAlertGroups`: `GET /api/monitoring/alerts/groups` → `netcontrol/routes/monitoring.py:monitoring_alert_groups` · used by `pages/Monitoring/AlertGroups.tsx`
+- `fetchAlertStopTargets`: `GET /api/monitoring/alerts/stop-targets` → `netcontrol/routes/monitoring.py:monitoring_alert_stop_targets` · used by `pages/Monitoring/AlertGroupActions.tsx`
+- `useAlertStopTargets`: `GET /api/monitoring/alerts/stop-targets` → `netcontrol/routes/monitoring.py:monitoring_alert_stop_targets` · used by `pages/Monitoring/AlertDetail.tsx`
 - `useMonitoringAlert`: `GET /api/monitoring/alerts/{alertId}` → `netcontrol/routes/monitoring.py:get_alert_detail` · used by `pages/Monitoring/AlertDetail.tsx`
 - `useMonitoringIncidents`: `GET /api/monitoring/incidents` → `netcontrol/routes/monitoring.py:monitoring_incidents` · used by `pages/Monitoring/IncidentsPanel.tsx`
 - `useMonitoringIncident`: `GET /api/monitoring/incidents/{incidentId}` → `netcontrol/routes/monitoring.py:monitoring_incident_detail` · used by `pages/Monitoring/IncidentDetail.tsx`
@@ -39,9 +41,9 @@ Modules imported mostly by `pages-monitoring` files (part 3 of 5). Each exported
 - `useAddAlertNote`: `POST /api/monitoring/alerts/{alertId}/notes` → `netcontrol/routes/monitoring.py:add_alert_note_endpoint` · used by `pages/Monitoring/AlertLifecyclePanel.tsx`
 - `useBulkAcknowledgeAlerts`: `POST /api/monitoring/alerts/bulk-acknowledge` → `netcontrol/routes/monitoring.py:bulk_acknowledge_alerts_endpoint` · used by `pages/Monitoring/AlertsTab.tsx`
 - `useBulkResolveAlerts`: `POST /api/monitoring/alerts/bulk-resolve` → `netcontrol/routes/monitoring.py:bulk_resolve_alerts_endpoint` · used by `pages/Monitoring/AlertsTab.tsx`
-- `usePreviewResolveMatchingAlerts`: `POST /api/monitoring/alerts/resolve-matching` → `netcontrol/routes/monitoring.py:resolve_matching_alerts_endpoint` · used by `pages/Monitoring/AlertsTab.tsx`
-- `useResolveMatchingAlerts`: `POST /api/monitoring/alerts/resolve-matching` → `netcontrol/routes/monitoring.py:resolve_matching_alerts_endpoint` · used by `pages/Monitoring/AlertsTab.tsx`
-- `useAcknowledgeMatchingAlerts`: `POST /api/monitoring/alerts/acknowledge-matching` → `netcontrol/routes/monitoring.py:acknowledge_matching_alerts_endpoint` · used by `pages/Monitoring/AlertsTab.tsx`
+- `usePreviewResolveMatchingAlerts`: `POST /api/monitoring/alerts/resolve-matching` → `netcontrol/routes/monitoring.py:resolve_matching_alerts_endpoint` · used by `pages/Monitoring/useMatchingAlertActions.ts`
+- `useResolveMatchingAlerts`: `POST /api/monitoring/alerts/resolve-matching` → `netcontrol/routes/monitoring.py:resolve_matching_alerts_endpoint` · used by `pages/Monitoring/useMatchingAlertActions.ts`
+- `useAcknowledgeMatchingAlerts`: `POST /api/monitoring/alerts/acknowledge-matching` → `netcontrol/routes/monitoring.py:acknowledge_matching_alerts_endpoint` · used by `pages/Monitoring/useMatchingAlertActions.ts`
 - `useTestAlertRule`: `POST /api/monitoring/rules/test` → `netcontrol/routes/monitoring.py:test_alert_rule_endpoint` · used by `pages/Monitoring/RulesTab.tsx`
 - `useCreateAlertRule`: `POST /api/monitoring/rules` → `netcontrol/routes/monitoring.py:create_alert_rule_endpoint` · used by `pages/Monitoring/RulesTab.tsx`
 - `useUpdateAlertRule`: `PUT /api/monitoring/rules/{id}` → `netcontrol/routes/monitoring.py:update_alert_rule_endpoint` · used by `pages/Monitoring/RulesTab.tsx`
@@ -88,5 +90,3 @@ Modules imported mostly by `pages-monitoring` files (part 3 of 5). Each exported
 - `useCatoEgressFindings`: `GET /api/monitoring/cato-egress/findings` → `netcontrol/routes/cato_egress_check.py:list_cato_egress_findings_api` · used by `pages/Monitoring/CatoEgressPanel.tsx`
 - `useRunCatoEgressCheck`: `POST /api/monitoring/cato-egress/run` → `netcontrol/routes/cato_egress_check.py:run_cato_egress_check_api` · used by `pages/Monitoring/AlertFeedsTab.tsx`
 - `useCatoSharedHostFindings`: `GET /api/monitoring/cato-shared-hosts/findings` → `netcontrol/routes/cato_shared_host_check.py:list_cato_shared_host_findings_api` · used by `pages/Monitoring/CatoSharedHostPanel.tsx`
-- `useRunCatoSharedHostCheck`: `POST /api/monitoring/cato-shared-hosts/run` → `netcontrol/routes/cato_shared_host_check.py:run_cato_shared_host_check_api` · used by `pages/Monitoring/AlertFeedsTab.tsx`
-- `useTopologyRules`: `GET /api/availability/topology/rules` → `netcontrol/routes/monitoring.py:list_topology_rules_api` · used by `pages/Monitoring/NotMonitoredTab.tsx`

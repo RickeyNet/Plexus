@@ -18,6 +18,12 @@ vi.mock('@/api/monitoring', async (importOriginal) => ({
   },
 }));
 
+// What silences a group is tested in StopMonitoring.test.tsx: the mock prints what it is given.
+vi.mock('./AlertGroupActions', () => ({
+  AlertGroupActions: ({ total, filter }: { total: number; filter: { group_by?: string; group_key?: string } }) =>
+    `actions ${filter.group_by}:${filter.group_key} (${total})`,
+}));
+
 const GROUP: AlertGroup = {
   key: '7',
   name: 'Depot North',
@@ -31,7 +37,7 @@ const GROUP: AlertGroup = {
 function render() {
   return renderToStaticMarkup(
     <MemoryRouter initialEntries={['/monitoring/alerts?group_by=site&severity=warning']}>
-      <AlertGroups groupBy="site" filter={{ state: 'open', severity: 'warning' }} emptyMessage="No open alerts." />
+      <AlertGroups groupBy="site" filter={{ state: 'open', severity: 'warning', q: '', metric: '', source: '' }} ackFilter="open" emptyMessage="No open alerts." />
     </MemoryRouter>,
   );
 }
@@ -44,7 +50,7 @@ beforeEach(() => {
 describe('AlertGroups', () => {
   it('lists each group with its count, severities and oldest, linked to its alerts', () => {
     const html = render();
-    expect(state.args[0]).toEqual(['site', { state: 'open', severity: 'warning' }]);
+    expect(state.args[0]).toEqual(['site', { state: 'open', severity: 'warning', q: '', metric: '', source: '' }]);
     expect(html).toContain('4 alerts in 2 groups by site');
     expect(html).toContain('href="/monitoring/alerts?group_by=site&amp;severity=warning&amp;group_key=7&amp;group_name=Depot+North"');
     expect(html).toContain('1 critical');
@@ -52,6 +58,9 @@ describe('AlertGroups', () => {
     expect(html).not.toContain('0 info');
     expect(html).toContain('Oldest since');
     expect(html).toContain('No site');
+    // Each group's actions keep to that group.
+    expect(html).toContain('actions site:7 (3)');
+    expect(html).toContain('actions site:none (1)');
   });
 
   it('shows the empty message with no group', () => {

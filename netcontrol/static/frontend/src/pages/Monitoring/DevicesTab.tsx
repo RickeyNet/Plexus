@@ -2,7 +2,6 @@ import { useState, useSyncExternalStore } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { useAuthStatus } from '@/api/auth';
-import { previewHostsMonitoringMode, useSetDevicesMonitoringMode } from '@/api/inventory';
 import { Badge } from '@/components/Badge';
 import { BusyButton } from '@/components/BusyButton';
 import { useDialogs } from '@/components/DialogProvider-context';
@@ -45,8 +44,6 @@ import {
   DEVICES_SEARCH_MAX,
   DEVICES_SEARCH_PARAM,
   DOWN_FILTER_LABELS,
-  monitoringModeConfirm,
-  monitoringModeResult,
   parseDownFilter,
   parseMonitoredBy,
   parseProblems,
@@ -61,6 +58,7 @@ import {
 } from './pollNowStore';
 import { devicePath } from '@/lib/devicePath';
 import { BulkMonitoringModeModal } from '@/pages/Inventory/BulkMonitoringModeModal';
+import { useApplyMonitoringMode } from './useApplyMonitoringMode';
 
 // Monitoring > Devices > Devices: every inventory device with its state, the
 // line saying why it is flagged and its open alerts; a card opens the device
@@ -133,8 +131,8 @@ export function DevicesTab() {
     select(next);
   }
 
-  const { confirm, alert } = useDialogs();
-  const setDevicesMode = useSetDevicesMonitoringMode();
+  const { alert } = useDialogs();
+  const applyModeChange = useApplyMonitoringMode();
   const [choosing, setChoosing] = useState<number[] | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -157,30 +155,8 @@ export function DevicesTab() {
   async function applyMode(ids: number[], mode: MonitoringMode | null) {
     setChoosing(null);
     setBusy(true);
-    try {
-      const preview = await previewHostsMonitoringMode(ids, mode);
-      if (!preview.host_ids.length) {
-        void alert({ title: 'Nothing to change', message: 'You may not change any of the selected devices.' });
-        return;
-      }
-      const ok = await confirm({
-        title: 'Set monitoring',
-        message: monitoringModeConfirm(preview.host_ids.length, preview.skipped, mode),
-        confirmLabel: 'Set monitoring',
-        confirmVariant: 'primary',
-      });
-      if (!ok) return;
-      const result = await setDevicesMode.mutateAsync({ hostIds: preview.host_ids, mode });
-      select(new Set());
-      void alert({
-        title: 'Monitoring set',
-        message: monitoringModeResult(result.updated, preview.skipped + result.skipped, result.alerts_closed),
-      });
-    } catch (e) {
-      void alert({ message: (e as Error).message, variant: 'error' });
-    } finally {
-      setBusy(false);
-    }
+    if (await applyModeChange(ids, mode)) select(new Set());
+    setBusy(false);
   }
 
   const showProgress = progress.active || (progress.startedAt != null && (progress.completed > 0 || progress.failed || progress.title));

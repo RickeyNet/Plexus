@@ -1,6 +1,6 @@
 import { Link, useLocation } from 'react-router';
 
-import { useMonitoringAlertGroups, type AlertGroupBy, type MonitoringAlertsQuery } from '@/api/monitoring';
+import { useMonitoringAlertGroups, type AlertGroupBy } from '@/api/monitoring';
 import { Badge } from '@/components/Badge';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
@@ -11,7 +11,9 @@ import { countLabel } from '@/lib/formatCount';
 import { severityTone } from '@/lib/severity';
 import { useFilterOffset } from '@/lib/useFilterOffset';
 
+import { AlertGroupActions, type AlertGroupFilter } from './AlertGroupActions';
 import { alertGroupByLabel, alertGroupName, alertGroupSearch } from './alertGrouping';
+import type { AlertsAck } from './helpers';
 
 // Groups per page (grouped by device, a fleet has one group per device).
 const PAGE_SIZE = 100;
@@ -21,10 +23,12 @@ const SEVERITIES = ['critical', 'warning', 'info'] as const;
 export function AlertGroups({
   groupBy,
   filter,
+  ackFilter,
   emptyMessage,
 }: {
   groupBy: AlertGroupBy;
-  filter: MonitoringAlertsQuery;
+  filter: AlertGroupFilter;
+  ackFilter: AlertsAck;
   emptyMessage: string;
 }) {
   const { pathname, search } = useLocation();
@@ -64,6 +68,12 @@ export function AlertGroups({
                   Oldest since {formatBackendDateTime(group.oldest)}
                 </span>
               </div>
+              <AlertGroupActions
+                name={name}
+                total={group.total}
+                filter={{ ...filter, group_by: groupBy, group_key: group.key }}
+                ackFilter={ackFilter}
+              />
             </div>
           );
         })}

@@ -6,6 +6,8 @@ Modules imported mostly by `pages-monitoring` files (part 4 of 5). Each exported
 
 ## netcontrol/static/frontend/src/api/monitoring.ts (continued)
 
+- `useRunCatoSharedHostCheck`: `POST /api/monitoring/cato-shared-hosts/run` → `netcontrol/routes/cato_shared_host_check.py:run_cato_shared_host_check_api` · used by `pages/Monitoring/AlertFeedsTab.tsx`
+- `useTopologyRules`: `GET /api/availability/topology/rules` → `netcontrol/routes/monitoring.py:list_topology_rules_api` · used by `pages/Monitoring/NotMonitoredTab.tsx`
 - `useTopologyRulePreview`: `POST /api/availability/topology/rules/preview` → `netcontrol/routes/monitoring.py:preview_topology_rule_api` · used by `pages/Monitoring/TopologyRuleModal.tsx`
 - `useSaveTopologyRule`: `POST /api/availability/topology/rules` → `netcontrol/routes/monitoring.py:create_topology_rule_api`; `PUT /api/availability/topology/rules/{id}` → `netcontrol/routes/monitoring.py:update_topology_rule_api` · used by `pages/Monitoring/TopologyRuleModal.tsx`
 - `useSetTopologyRuleEnabled`: `POST /api/availability/topology/rules/{id}/enabled` → `netcontrol/routes/monitoring.py:enable_topology_rule_api` · used by `pages/Monitoring/NotMonitoredTab.tsx`

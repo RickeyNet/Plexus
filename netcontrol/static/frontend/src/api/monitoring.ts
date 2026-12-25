@@ -1208,6 +1208,38 @@ export function useMonitoringAlertGroups(groupBy: AlertGroupBy, filter: Monitori
   });
 }
 
+/** An integration entity an alert with no inventory device is about. */
+export interface AlertStopEntity {
+  provider: string;
+  org_ref: number;
+  entity_type: string;
+  name: string;
+  site: string;
+  raw_status: string;
+}
+
+/** GET /api/monitoring/alerts/stop-targets: what "Stop monitoring" covers. */
+export interface AlertStopTargets {
+  host_ids: number[];
+  entities: AlertStopEntity[];
+}
+
+/** The targets of the alerts the filters match (a group's, with `group_by` and `group_key`). */
+export function fetchAlertStopTargets(filter: MonitoringAlertsQuery): Promise<AlertStopTargets> {
+  return apiRequest(
+    `/monitoring/alerts/stop-targets${queryString({ ...filter, unowned: filter.unowned ? true : undefined })}`,
+  );
+}
+
+/** The targets of one alert; off while `alertId` is null. */
+export function useAlertStopTargets(alertId: number | null) {
+  return useQuery<AlertStopTargets>({
+    queryKey: ['monitoring-alerts', 'stop-targets', alertId],
+    queryFn: ({ signal }) => apiRequest(`/monitoring/alerts/stop-targets?alert_id=${alertId}`, { signal }),
+    enabled: alertId != null,
+  });
+}
+
 /** Query key of one alert's detail: under `['monitoring-alerts']`, so acknowledging refreshes it. */
 export function monitoringAlertKey(alertId: number | null) {
   return ['monitoring-alerts', 'detail', alertId] as const;

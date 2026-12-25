@@ -79,23 +79,19 @@ Tables from s to z (part 7 of 8). Per table, what a change to it moves, first or
 ## `vendor_alerts`
 
 - Created in: 0132_add_vendor_alerts
-- Queries (11):
-  - `routes/db/monitoring.py`: `_entity_alerts_condition`
-  - `routes/db/vendor_alerts.py`: `_resolve_where`, `apply_vendor_alert_events`, `count_vendor_alerts`, `get_vendor_alert`, `list_open_vendor_alert_keys`, `list_vendor_alert_sources`, `list_vendor_alerts`, `purge_vendor_alerts`, `set_vendor_alert_raised`, `vendor_alert_covers_entity`
-- Callers (12):
-  - `netcontrol/mcp/tools/monitoring.py:list_alerts` uses `list_vendor_alerts`
-  - `netcontrol/routes/azure_backup_evidence.py:alert_evidence` uses `get_vendor_alert`
-  - `netcontrol/routes/cloud_alert_feeds.py:dropped_scopes` uses `list_open_vendor_alert_keys`
-  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_vendor_alerts`
-  - `netcontrol/routes/topology_availability.py:_vendor_alert_already_raised` uses `vendor_alert_covers_entity`
-  - `netcontrol/routes/vendor_alerts.py:close_not_monitored` uses `list_vendor_alerts`, `set_vendor_alert_raised`
-  - `netcontrol/routes/vendor_alerts.py:ingest` uses `apply_vendor_alert_events`, `set_vendor_alert_raised`
-  - `netcontrol/routes/vendor_alerts.py:list_vendor_alerts_api` uses `count_vendor_alerts`, `list_vendor_alert_sources`, `list_vendor_alerts` · `GET /api/monitoring/vendor-alerts` ← `api/vendorAlerts.ts:useVendorAlerts` (used by `pages/Monitoring/VendorAlertsPanel.tsx`)
-  - `netcontrol/routes/vendor_alerts.py:mute_covered` uses `list_vendor_alerts`, `set_vendor_alert_raised`
-  - `netcontrol/routes/vendor_alerts.py:resolve_absent` uses `list_open_vendor_alert_keys`
-  - `netcontrol/routes/vendor_alerts.py:resolve_cleared` uses `list_vendor_alerts`
-  - `netcontrol/routes/vendor_alerts.py:resolve_orphaned` uses `list_open_vendor_alert_keys`
-- Candidate tests: `tests/test_cato_alerts.py`, `tests/test_cloud_alerts.py`, `tests/test_mcp_tools_monitoring_topology.py`, `tests/test_alert_subject_filter.py`, `tests/test_hot_handler_json_path.py`, `tests/test_topology_rules.py`
+- Queries (12):
+  - `routes/db/monitoring.py`: `_entity_alerts_condition`, `list_alert_subjects`
+  - `routes/db/vendor_alerts.py` (10): `_resolve_where`, `apply_vendor_alert_events`, `count_vendor_alerts` (+7)
+- Callers (13 in 6 files):
+  - `netcontrol/mcp/tools/monitoring.py`: `list_alerts`
+  - `netcontrol/routes/azure_backup_evidence.py`: `alert_evidence`
+  - `netcontrol/routes/cloud_alert_feeds.py`: `dropped_scopes`
+  - `netcontrol/routes/monitoring.py`: `_retention_steps`, `monitoring_alert_stop_targets`
+  - `netcontrol/routes/topology_availability.py`: `_vendor_alert_already_raised`
+  - `netcontrol/routes/vendor_alerts.py` (7): `close_not_monitored`, `ingest`, `list_vendor_alerts_api` (+4)
+- Routes (2): `GET /api/monitoring/alerts/stop-targets`, `GET /api/monitoring/vendor-alerts`
+- Requested by (3): `api/monitoring.ts:fetchAlertStopTargets`, `api/monitoring.ts:useAlertStopTargets`, `api/vendorAlerts.ts:useVendorAlerts`
+- Candidate tests: `tests/test_cato_alerts.py`, `tests/test_cloud_alerts.py`, `tests/test_mcp_tools_monitoring_topology.py`, `tests/test_alert_groups.py`, `tests/test_alert_subject_filter.py`, `tests/test_hot_handler_json_path.py` (+1)
 
 ## `vendor_oid_registry`
 
@@ -159,3 +155,23 @@ Tables from s to z (part 7 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/network_objects.py:update_vlan` uses `get_vlan` · `PUT /api/ipam/vlans/{vlan_id}` ← `api/networkObjects.ts:useUpdateVlan` (used by `pages/Ipam/NetworkObjectModals.tsx`)
   - `netcontrol/sync/adapters/plexus.py:PlexusAdapter._load_vlans` uses `list_vlans`
 - Candidate tests: `tests/test_object_changes.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_network_objects_db.py`, `tests/test_export_templates.py`, `tests/test_network_objects_api.py` (+1)
+
+## `vlans`
+
+- Created in: 0086_add_vrfs_vlans_interface_addresses
+- Queries (15):
+  - `routes/db/network_objects.py` (8): `_vlan_counts`, `create_vlan`, `delete_vlan` (+5)
+  - `routes/db/ipam_model.py`: `_check_vlan_group`, `get_vlan_group_detail`, `next_vlan_group_vid`
+  - `routes/db/virtualization.py`: `get_vm_interface`, `list_vm_interfaces`, `list_vm_interfaces_by_vm_ids`
+  - `routes/db/intended_config.py`: `list_vlan_records`
+- Callers (24 in 11 files):
+  - `netcontrol/bulk_import.py` (4): `HostAdapter.load`, `PrefixAdapter.load`, `VlanAdapter.apply` (+1)
+  - `netcontrol/routes/network_objects.py` (4): `create_vlan`, `delete_vlan`, `list_vlans` (+1)
+  - `netcontrol/routes/virtualization.py` (4): `_sync_interfaces`, `_vm_interface`, `get_virtual_machine` (+1)
+  - `netcontrol/graphql_api/context.py`: `GraphQLContext._load_addresses`, `GraphQLContext._load_vm_interfaces`, `GraphQLContext.vlans`
+  - `netcontrol/routes/ipam_model.py`: `get_vlan_group`, `next_vlan_group_vid`
+  - `netcontrol/sync/adapters/plexus.py`: `PlexusAdapter._delete`, `PlexusAdapter._load_vlans`
+  - (+5 files)
+- Routes (8): `GET /api/ipam/vlan-groups/{vlan_group_id}`, `GET /api/ipam/vlan-groups/{vlan_group_id}/next-vid`, `GET /api/ipam/vlans`, `POST /api/ipam/vlans`, `DELETE /api/ipam/vlans/{vlan_id}`, `PUT /api/ipam/vlans/{vlan_id}` (+2)
+- Requested by (6): `api/dcim.ts:useDcimRecord`, `api/networkObjects.ts:useCreateVlan`, `api/networkObjects.ts:useDeleteVlan`, `api/networkObjects.ts:useUpdateVlan`, `api/networkObjects.ts:useVlans`, `api/virtualization.ts:useVirtualMachine`
+- Candidate tests: `tests/test_network_objects_db.py`, `tests/test_object_changes.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_virtualization.py`, `tests/test_export_templates.py` (+5)

@@ -4030,6 +4030,90 @@ async def monitoring_alert_groups(
     return {"groups": groups, "total": sum(g["total"] for g in groups)}
 
 
+def _alert_entity(row: dict, entities: dict[str, dict]) -> dict | None:
+    """The tracked integration entity an alert (a ``db.list_alert_subjects``
+    row) is about, out of ``entities`` by their key: its subject, a vendor
+    feed entry's entity, or the entity of its ``topo:<key>[:…]`` dedup key."""
+    if row.get("subject_kind") == "entity":
+        if found := entities.get(str(row.get("subject_ref") or "")):
+            return found
+    if row.get("entity_id"):
+        provider = str(row.get("subject_ref") or "").split(":", 1)[0]
+        key = topology_tracking.entity_subject_ref({**row, "provider": provider})
+        if found := entities.get(key):
+            return found
+    dedup = str(row.get("dedup_key") or "")
+    if not dedup.startswith("topo:"):
+        return None
+    key = dedup[len("topo:") :]
+    # The entity id may hold colons, so parts are cut from the end.
+    while key and key not in entities:
+        key = key.rpartition(":")[0]
+    return entities.get(key)
+
+
+@router.get("/api/monitoring/alerts/stop-targets")
+@scoped("list")
+async def monitoring_alert_stop_targets(
+    request: Request,
+    alert_id: int | None = Query(default=None, ge=1),
+    host_id: int | None = Query(default=None),
+    acknowledged: bool | None = Query(default=None),
+    severity: str | None = Query(default=None),
+    q: str = Query(default="", max_length=200),
+    metric: str | None = Query(default=None, max_length=200),
+    source: str = Query(default="", max_length=32, pattern=r"^[a-z0-9_-]*$"),
+    rule_id: int | None = Query(default=None, ge=1),
+    state: str = Query(default="", pattern=_ALERT_STATE_PATTERN),
+    owner: str | None = Query(default=None, max_length=150),
+    unowned: bool = Query(default=False),
+    subject_kind: str = Query(default="", pattern=_ALERT_SUBJECT_PATTERN),
+    subject_ref: str = Query(default="", max_length=db.SUBJECT_REF_MAX),
+    group_by: str = Query(default="", pattern=_ALERT_GROUP_BY_PATTERN),
+    group_key: str = Query(default="", max_length=_ALERT_GROUP_KEY_MAX),
+):
+    """What "Stop monitoring" covers for one alert (``alert_id``) or for the
+    alerts the list's filters match: ``{"host_ids": [...], "entities":
+    [{provider, org_ref, entity_type, name, site, raw_status}]}``, the
+    inventory devices the alerts are on, and the tracked integration
+    entities of the alerts with no device. A caller limited to some
+    inventory groups gets no entities (rules reach beyond groups)."""
+    if alert_id is not None:
+        alert = await db.get_monitoring_alert(alert_id)
+        if not alert:
+            raise HTTPException(status_code=404, detail=_ALERT_NOT_FOUND)
+        await _require_alert_row(request, alert)
+        rows = await db.list_alert_subjects(alert_id=alert_id)
+    else:
+        rows = await db.list_alert_subjects(
+            host_id=host_id,
+            acknowledged=acknowledged,
+            severity=severity,
+            search=q,
+            metric=metric,
+            source=source,
+            rule_id=rule_id,
+            state=state,
+            owner="" if unowned else owner,
+            **await _alert_subject_filter(subject_kind, subject_ref),
+            **_alert_group_filter(group_by, group_key),
+            **await group_filter(request),
+        )
+    host_ids = sorted({int(r["host_id"]) for r in rows if r.get("host_id") is not None})
+    others = [r for r in rows if r.get("host_id") is None]
+    found: dict[str, dict] = {}
+    if others and not (await request_scope(request)).restricted:
+        entities = {topology_tracking.entity_subject_ref(e): e for e in await db.list_topology_entity_states()}
+        for row in others:
+            if entity := _alert_entity(row, entities):
+                found[topology_tracking.entity_subject_ref(entity)] = entity
+    fields = ("provider", "org_ref", "entity_type", "name", "site", "raw_status")
+    return {
+        "host_ids": host_ids,
+        "entities": [{k: entity.get(k) for k in fields} for _, entity in sorted(found.items())],
+    }
+
+
 @router.get("/api/monitoring/incidents")
 @scoped("list")
 async def monitoring_incidents(

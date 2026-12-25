@@ -103,24 +103,24 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
 ## `monitoring_alerts`
 
 - Created in: base schema
-- Queries (48):
-  - `routes/db/monitoring.py` (32): `_bump_or_continue_alert`, `_continue_closed_alert`, `_notice_from_row` (+29)
+- Queries (49):
+  - `routes/db/monitoring.py` (33): `_bump_or_continue_alert`, `_continue_closed_alert`, `_notice_from_row` (+30)
   - `routes/db/incidents.py` (4): `_group_locked`, `_scope`, `_select` (+1)
   - `routes/db/escalation_policies.py`: `list_last_escalation_steps`, `list_open_alerts_for_policies`, `record_escalation_step`
   - `routes/db/topology_overlay.py`: `count_open_alerts_by_host`, `list_open_interface_alerts`
   - `routes/db/alert_tickets.py`: `get_unresolved_alert_by_dedup_key`
   - `routes/db/host_dependencies.py`: `list_open_monitoring_alert_metrics`
   - (+5 files)
-- Callers (88 in 41 files):
-  - `netcontrol/routes/monitoring.py` (33): `_claimed_escalation_pass`, `_evaluate_alerts_for_poll`, `_evaluate_host_reachability` (+30)
+- Callers (89 in 41 files):
+  - `netcontrol/routes/monitoring.py` (34): `_claimed_escalation_pass`, `_evaluate_alerts_for_poll`, `_evaluate_host_reachability` (+31)
   - `netcontrol/routes/host_monitor.py`: `apply_conditions`, `evaluate_host_monitor`, `update_host_monitor_settings`
   - `netcontrol/routes/inventory.py`: `_insert_host`, `set_hosts_monitoring_mode`, `update_host`
   - `netcontrol/escalation_policies.py`: `_send_step`, `run_policy_pass`
   - `netcontrol/event_alerts.py`: `attach_alerts`, `attach_security_alerts`
   - `netcontrol/incidents.py`: `_down_subject`, `close_finished`
   - (+35 files)
-- Routes (29): `PUT /api/admin/host-monitor/settings`, `GET /api/availability/topology/entity`, `GET /api/dashboard/top-device-alerts`, `GET /api/deployments/{deployment_id}/correlation`, `POST /api/hosts/monitoring-mode`, `PUT /api/hosts/{host_id}` (+23)
-- Requested by (32): `api/dashboard.ts:hostAlertMarksQuery`, `api/dashboard.ts:useHostAlertMarks`, `api/dashboard.ts:useTopDeviceAlerts`, `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useDeploymentCorrelation`, `api/deviceDetail.ts:useMonitoringAlerts` (+26)
+- Routes (30): `PUT /api/admin/host-monitor/settings`, `GET /api/availability/topology/entity`, `GET /api/dashboard/top-device-alerts`, `GET /api/deployments/{deployment_id}/correlation`, `POST /api/hosts/monitoring-mode`, `PUT /api/hosts/{host_id}` (+24)
+- Requested by (34): `api/dashboard.ts:hostAlertMarksQuery`, `api/dashboard.ts:useHostAlertMarks`, `api/dashboard.ts:useTopDeviceAlerts`, `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useDeploymentCorrelation`, `api/deviceDetail.ts:useMonitoringAlerts` (+28)
 - Candidate tests: `tests/test_monitoring_api.py`, `tests/test_hostless_alerts.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_groups.py`, `tests/test_alert_one_list.py`, `tests/test_monitoring_list_paging.py` (+105)
 
 ## `monitoring_incidents`

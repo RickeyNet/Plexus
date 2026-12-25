@@ -8,14 +8,11 @@ import { useDialogs } from '@/components/DialogProvider-context';
 import {
   MONITORING_PAGE_SIZE,
   useAcknowledgeAlert,
-  useAcknowledgeMatchingAlerts,
   useBulkAcknowledgeAlerts,
   useBulkResolveAlerts,
   monitoringAlertsExportPath,
   useMonitoringAlerts,
-  usePreviewResolveMatchingAlerts,
   useResolveAlert,
-  useResolveMatchingAlerts,
   type MonitoringAlert,
 } from '@/api/monitoring';
 import { EmptyState } from '@/components/EmptyState';
@@ -48,9 +45,7 @@ import {
   ALERTS_SUBJECT_REF_PARAM,
   ALERT_SOURCES,
   ALERT_SOURCE_FILTERS,
-  ackAllMatchingMessage,
   alertDetailLink,
-  alertMatchFilter,
   alertRuleLink,
   alertSourceEntries,
   alertCheckLink,
@@ -73,11 +68,11 @@ import {
   parseAlertsSource,
   parseAlertsSubjectKind,
   parseAlertsSubjectRef,
-  resolveAllMatchingMessage,
   resolvedByText,
   type AlertsAck,
 } from './helpers';
 import { AlertGroups } from './AlertGroups';
+import { useMatchingAlertActions } from './useMatchingAlertActions';
 import {
   ALERT_GROUP_CHOICES,
   ALERTS_GROUP_BY_PARAM,
@@ -158,9 +153,7 @@ export function AlertsTab() {
   const resolveMut = useResolveAlert();
   const bulkMut = useBulkAcknowledgeAlerts();
   const bulkResolveMut = useBulkResolveAlerts();
-  const matchingMut = useAcknowledgeMatchingAlerts();
-  const previewResolveMut = usePreviewResolveMatchingAlerts();
-  const resolveMatchingMut = useResolveMatchingAlerts();
+  const matching = useMatchingAlertActions();
   const pendingAcks = usePendingKeys<number>();
 
   const rows = useMemo(() => alerts.data?.alerts ?? [], [alerts.data]);
@@ -230,56 +223,12 @@ export function AlertsTab() {
     if (ok) bulkAck(unackedIds);
   }
 
-  // Every unacknowledged alert the list's filters match, on every page
-  // (the host, search, severity, source and route churn of the request).
   async function ackAllMatching() {
-    const match = alertMatchFilter(filter);
-    const ok = await confirm({
-      title: 'Acknowledge all matching alerts',
-      message: ackAllMatchingMessage(ackFilter, total, match),
-      confirmLabel: 'Acknowledge all matching',
-      confirmVariant: 'primary',
-    });
-    if (!ok) return;
-    try {
-      const result = await matchingMut.mutateAsync(match);
-      setSelected(new Set());
-      void alert({
-        title: 'Alerts acknowledged',
-        message: `${countLabel(result.acknowledged, 'alert was', 'alerts were')} acknowledged.`,
-      });
-    } catch (e) {
-      void alert({ message: (e as Error).message, variant: 'error' });
-    }
+    if (await matching.ackAll(filter, ackFilter, total)) setSelected(new Set());
   }
 
-  // Every alert the list's filters match that is not resolved, on every page.
-  // The server counts first: only it knows which of them this user may change.
   async function resolveAllMatching() {
-    const match = alertMatchFilter(filter);
-    const request = { ...match, state: filter.state };
-    try {
-      const preview = await previewResolveMut.mutateAsync(request);
-      if (!preview.matching) {
-        void alert({ title: 'Nothing to resolve', message: 'No alert you may change matches the current filters.' });
-        return;
-      }
-      const ok = await confirm({
-        title: 'Resolve all matching alerts',
-        message: resolveAllMatchingMessage(ackFilter, preview.matching, match),
-        confirmLabel: 'Resolve all matching',
-        confirmVariant: 'primary',
-      });
-      if (!ok) return;
-      const result = await resolveMatchingMut.mutateAsync({ ...request, max_id: preview.max_id });
-      setSelected(new Set());
-      void alert({
-        title: 'Alerts resolved',
-        message: `${countLabel(result.resolved, 'alert was', 'alerts were')} resolved.`,
-      });
-    } catch (e) {
-      void alert({ message: (e as Error).message, variant: 'error' });
-    }
+    if (await matching.resolveAll(filter, ackFilter)) setSelected(new Set());
   }
 
   function ackOne(id: number) {
@@ -444,7 +393,7 @@ export function AlertsTab() {
       </div>
 
       {grouped ? (
-        <AlertGroups groupBy={groupBy} filter={filter} emptyMessage={empty.message} />
+        <AlertGroups groupBy={groupBy} filter={filter} ackFilter={ackFilter} emptyMessage={empty.message} />
       ) : (
         <>
         {alerts.error && !alerts.data ? (
@@ -512,7 +461,7 @@ export function AlertsTab() {
             {showAckMatching && (
               <BusyButton
                 className="btn btn-sm btn-secondary"
-                busy={matchingMut.isPending}
+                busy={matching.acking}
                 title="Acknowledge every unacknowledged alert the current filters match, on every page"
                 onClick={() => void ackAllMatching()}
               >
@@ -522,7 +471,7 @@ export function AlertsTab() {
             {showResolveMatching && (
               <BusyButton
                 className="btn btn-sm btn-secondary"
-                busy={previewResolveMut.isPending || resolveMatchingMut.isPending}
+                busy={matching.resolving}
                 title="Resolve every alert the current filters match, on every page"
                 onClick={() => void resolveAllMatching()}
               >

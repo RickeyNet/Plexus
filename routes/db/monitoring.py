@@ -73,6 +73,7 @@ __all__ = [
     "ALERT_GROUP_BYS",
     "ALERT_GROUP_NONE",
     "group_monitoring_alerts",
+    "list_alert_subjects",
     "MAX_ACK_EXPIRY_MINUTES",
     "MAX_ALERT_NOTE_LENGTH",
     "ACK_EXPIRED_RESOLVED_BY",
@@ -1690,6 +1691,47 @@ async def group_monitoring_alerts(
                 WHERE {where}
                 GROUP BY 1
                 ORDER BY total DESC, name, key""",  # nosec B608 - fixed clauses, placeholders only
+            tuple(params),
+        )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def list_alert_subjects(*, alert_id: int | None = None, **filters) -> list[dict]:
+    """What the alerts of these filters (``_alerts_where`` keywords, or the
+    one alert ``alert_id``) are about, each combination once: ``host_id``,
+    ``dedup_key``, ``subject_kind``, ``subject_ref`` and, for a vendor feed
+    alert about an integration entity, that entity's ``org_ref``,
+    ``entity_type`` and ``entity_id`` (else NULL)."""
+    if alert_id is not None:
+        where, params = "a.id = ?", [int(alert_id)]
+    else:
+        args = {
+            "host_id": None,
+            "acknowledged": None,
+            "severity": None,
+            "group_ids": None,
+            "search": "",
+            "metric": None,
+            **filters,
+        }
+        where, params = _alerts_where(**args)
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT DISTINCT a.host_id, a.dedup_key, a.subject_kind, a.subject_ref,
+                       COALESCE(v.org_ref, m.org_ref) AS org_ref,
+                       COALESCE(v.entity_type, CASE WHEN m.device_serial <> '' THEN 'device' END) AS entity_type,
+                       COALESCE(v.entity_id, CASE WHEN m.device_serial <> '' THEN 'd:' || m.device_serial END)
+                           AS entity_id
+                FROM monitoring_alerts a
+                LEFT JOIN hosts h ON h.id = a.host_id
+                LEFT JOIN vendor_alerts v
+                  ON a.subject_kind = 'vendor_alert' AND a.subject_ref = v.provider || ':' || v.alert_key
+                LEFT JOIN meraki_alerts m
+                  ON a.subject_kind = 'vendor_alert' AND a.subject_ref = 'meraki:' || m.alert_key
+                WHERE {where}""",  # nosec B608 - fixed clauses, placeholders only
             tuple(params),
         )
         return rows_to_list(await cursor.fetchall())
