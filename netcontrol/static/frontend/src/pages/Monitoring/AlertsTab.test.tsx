@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { matchFilterBody } from '@/api/monitoring';
 import { type MonitoringAlert, monitoringAlertsExportPath, monitoringAlertsPath } from '@/api/monitoring';
 
 import { AlertsTab } from './AlertsTab';
@@ -23,6 +24,7 @@ import {
   hostAlertsLink,
   metricAlertsLink,
   offersAckAllMatching,
+  resolveAllMatchingMessage,
   parseAlertsAck,
   parseAlertsChurn,
   parseAlertsHost,
@@ -50,6 +52,8 @@ const state = vi.hoisted(() => ({
   confirm: vi.fn(),
   alert: vi.fn(),
   ackMatching: vi.fn(),
+  previewResolve: vi.fn(),
+  resolveMatching: vi.fn(),
   emptyAction: null as unknown,
   paramSets: [] as [string, unknown][],
 }));
@@ -130,6 +134,8 @@ vi.mock('@/api/monitoring', async (importOriginal) => {
     useResolveAlert: () => idle,
     useBulkResolveAlerts: () => idle,
     useAcknowledgeMatchingAlerts: () => ({ ...idle, mutateAsync: state.ackMatching }),
+    usePreviewResolveMatchingAlerts: () => ({ ...idle, mutateAsync: state.previewResolve }),
+    useResolveMatchingAlerts: () => ({ ...idle, mutateAsync: state.resolveMatching }),
   };
 });
 
@@ -163,6 +169,8 @@ beforeEach(() => {
   state.confirm.mockReset().mockResolvedValue(true);
   state.alert.mockReset();
   state.ackMatching.mockReset().mockResolvedValue({ ok: true, acknowledged: 449 });
+  state.previewResolve.mockReset().mockResolvedValue({ matching: 430, max_id: 900 });
+  state.resolveMatching.mockReset().mockResolvedValue({ resolved: 430 });
   state.emptyAction = null;
   state.paramSets = [];
   auth.current = { role: 'admin' };
@@ -667,5 +675,62 @@ describe('AlertsTab: one rule\'s alerts (Configure > Rules links here)', () => {
       showAcknowledged: true,
     });
     expect(alertsEmptyState({ ...none, ackFilter: 'all', metric: 'syslog_x' }).showAcknowledged).toBe(false);
+  });
+});
+
+describe('Resolve all matching', () => {
+  it('is offered when more match than the page shows, in every state but Resolved', () => {
+    expect(render()).toContain('>Resolve all matching</button>');
+    expect(render('/monitoring/alerts?ack=ack')).toContain('>Resolve all matching</button>');
+    expect(render('/monitoring/alerts?ack=resolved')).not.toContain('Resolve all matching');
+    state.total = 1;
+    expect(render()).not.toContain('Resolve all matching');
+    state.total = 450;
+    auth.current = READ_ONLY;
+    expect(render()).not.toContain('Resolve all matching');
+  });
+
+  it('counts, confirms with that count, then resolves with the same filters', async () => {
+    render('/monitoring/alerts?host=7&ack=all&q=edge');
+    button('Resolve all matching')?.onClick?.();
+    await vi.waitFor(() => expect(state.resolveMatching).toHaveBeenCalledTimes(1));
+    const match = expect.objectContaining({ host_id: 7, q: 'edge', state: '' });
+    expect(state.previewResolve).toHaveBeenCalledWith(match);
+    expect(state.confirm.mock.calls[0][0].message).toBe(
+      'Resolve all 430 open or acknowledged alerts matching the current filters? ' +
+        'This covers every page, not only the alerts shown. ' +
+        'An alert whose condition is still there opens again at the next check.',
+    );
+    expect(state.resolveMatching).toHaveBeenCalledWith(expect.objectContaining({ host_id: 7, q: 'edge', max_id: 900 }));
+  });
+
+  it('changes nothing when cancelled or when there is nothing to resolve', async () => {
+    state.confirm.mockResolvedValue(false);
+    render();
+    button('Resolve all matching')?.onClick?.();
+    await vi.waitFor(() => expect(state.confirm).toHaveBeenCalledTimes(1));
+    state.previewResolve.mockResolvedValue({ matching: 0, max_id: 0 });
+    button('Resolve all matching')?.onClick?.();
+    await vi.waitFor(() => expect(state.alert).toHaveBeenCalledTimes(1));
+    expect(state.confirm).toHaveBeenCalledTimes(1);
+    expect(state.resolveMatching).not.toHaveBeenCalled();
+  });
+
+  it('sends the thing the list is narrowed to in the request of both actions', () => {
+    expect(matchFilterBody({ subject_kind: 'service', subject_ref: '4' })).toMatchObject({
+      subject_kind: 'service',
+      subject_ref: '4',
+    });
+    expect(matchFilterBody({})).not.toHaveProperty('subject_kind');
+  });
+
+  it('words one alert and an unfiltered list', () => {
+    const none = alertMatchFilter(
+      alertsFilter({ ackFilter: 'open', severity: '', search: '', routeChurnOnly: false, source: '' }),
+    );
+    expect(resolveAllMatchingMessage('open', 1, none)).toMatch(/^Resolve 1 open alert\? No search or filter is set/);
+    expect(resolveAllMatchingMessage('ack', 2, { ...none, subject_kind: 'service', subject_ref: '4' })).toMatch(
+      /^Resolve all 2 acknowledged alerts matching the current filters\?/,
+    );
   });
 });

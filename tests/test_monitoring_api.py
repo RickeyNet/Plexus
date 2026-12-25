@@ -4,7 +4,7 @@ Covers:
   * alert rules CRUD + validation (name/metric required, operator allowlist),
     compound conditions, site / tag / device type scope and the schedule
   * alert suppressions CRUD + active_only filtering
-  * alert acknowledge / bulk-acknowledge / acknowledge-matching
+  * alert acknowledge / bulk-acknowledge / acknowledge-matching / resolve-matching
   * the alert lifecycle: resolve, an acknowledgement that expires, owner,
     notes, the state and owner filters (and their object scope)
   * the alert detail (its host, source link and rule; object scope)
@@ -846,7 +846,7 @@ def test_monitoring_summary_shape(monkeypatch, request):
 
 
 def _alert_rows() -> dict[int, dict]:
-    rows = asyncio.run(pg_raw.fetch("SELECT id, acknowledged, acknowledged_by, acknowledged_at FROM monitoring_alerts"))
+    rows = asyncio.run(pg_raw.fetch("SELECT * FROM monitoring_alerts"))
     return {int(r["id"]): dict(r) for r in rows}
 
 
@@ -979,6 +979,131 @@ def test_acknowledge_matching_skips_hosts_the_caller_cannot_change(monkeypatch, 
     # A filter on a host outside the scope matches nothing.
     resp = writer.post("/api/monitoring/alerts/acknowledge-matching", json={"host_id": w["westhost"]})
     assert resp.json()["acknowledged"] == 0 and _alert_rows()[w["a6"]]["acknowledged"] == 0
+
+
+_RESOLVE_URL = "/api/monitoring/alerts/resolve-matching"
+
+
+def _resolve_matching(client, body: dict) -> int:
+    """Preview, then resolve as the UI does; both give the same count."""
+    preview = client.post(_RESOLVE_URL, json={**body, "preview": True})
+    assert preview.status_code == 200, preview.text
+    done = client.post(_RESOLVE_URL, json={**body, "max_id": preview.json()["max_id"]})
+    assert done.status_code == 200, done.text
+    assert done.json() == {"ok": True, "resolved": preview.json()["matching"]}
+    return done.json()["resolved"]
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ({"severity": "critical"}, {"a2"}),
+        ({"source": "meraki"}, {"a3"}),
+        ({"metric": "route_churn"}, {"a5"}),
+        ({"q": "core-sw"}, {"a1", "a2"}),
+        ({"host_id": "branch"}, {"a3", "a4", "a5"}),
+        ({"owner": "nobody-here"}, set()),
+        ({"state": "open"}, _OPEN_KEYS),
+        ({"state": "acknowledged"}, {"a4"}),
+        ({"state": "unresolved"}, _OPEN_KEYS | {"a4"}),
+        ({"state": "resolved"}, set()),
+        ({}, _OPEN_KEYS | {"a4"}),
+    ],
+)
+def test_resolve_matching_honours_each_filter_and_the_state(monkeypatch, request, body, expected):
+    client = _auth_client(monkeypatch, request)
+    w = _match_world()
+    if "host_id" in body:
+        body = {**body, "host_id": w[body["host_id"]]}
+    before = _alert_rows()
+
+    assert _resolve_matching(client, body) == len(expected)
+
+    after = _alert_rows()
+    for key in ("a1", "a2", "a3", "a4", "a5", "a6"):
+        row = after[w[key]]
+        if key in expected:
+            assert row["state"] == "resolved" and row["resolved_by"] == "admin", key
+            assert row["acknowledged_by"] == ("night-shift" if key == "a4" else "admin"), key
+        else:
+            assert row == before[w[key]], key
+
+
+def test_resolve_matching_resolves_10000_alerts_and_audits_once(monkeypatch, request):
+    from netcontrol.routes import monitoring
+
+    client = _auth_client(monkeypatch, request)
+    audits: list[tuple] = []
+
+    async def record(*args, **kwargs):
+        audits.append((args, kwargs))
+
+    alert_id = _seed_alert()
+
+    async def _insert(first: int, last: int) -> None:
+        conn = await pg_raw.connect()
+        try:
+            host_id = await conn.fetchval("SELECT host_id FROM monitoring_alerts WHERE id = $1", alert_id)
+            await conn.execute(
+                """INSERT INTO monitoring_alerts
+                   (host_id, alert_type, metric, message, severity, original_severity, dedup_key)
+                   SELECT $1, 'threshold', 'cpu', 'cpu high ' || g, 'warning', 'warning', 'many:' || g
+                   FROM generate_series($2::int, $3::int) g""",
+                host_id,
+                first,
+                last,
+            )
+        finally:
+            await conn.close()
+
+    asyncio.run(_insert(1, 9999))
+    monkeypatch.setattr(monitoring, "_audit", record)
+
+    preview = client.post(_RESOLVE_URL, json={"metric": "cpu", "preview": True}).json()
+    assert preview["matching"] == 10000 and not audits
+    assert client.get("/api/monitoring/alerts?state=unresolved&with_total=true").json()["total"] == 10000
+    # Raised after the confirmation appeared: left open.
+    asyncio.run(_insert(10001, 10001))
+
+    resp = client.post(_RESOLVE_URL, json={"metric": "cpu", "max_id": preview["max_id"]})
+    assert resp.json() == {"ok": True, "resolved": 10000}
+    assert client.get("/api/monitoring/alerts?state=unresolved&with_total=true").json()["total"] == 1
+    assert len(audits) == 1
+    assert audits[0][0] == ("monitoring", "alerts.matching_resolved")
+    assert audits[0][1]["detail"] == "count=10000 filters: metric='cpu'"
+
+
+def test_resolve_matching_keeps_the_subject_filter(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+    w = _match_world()
+    assert _resolve_matching(client, {"subject_kind": "certificate", "subject_ref": "scan:12"}) == 0
+    assert _alert_rows()[w["a1"]]["state"] == "open"
+
+
+def test_resolve_matching_skips_hosts_the_caller_cannot_change(monkeypatch, request):
+    admin = _auth_client(monkeypatch, request)
+    w = _match_world()
+    writer = user_client(
+        admin, "resolve-east-writer", features=["monitoring", "monitoring.write"], write_groups=[w["east"]]
+    )
+    reader = user_client(
+        admin, "resolve-east-reader", features=["monitoring", "monitoring.write"], read_groups=[w["east"]]
+    )
+    viewer = user_client(admin, "resolve-viewer", features=["monitoring"], write_groups=[w["east"]])
+
+    assert viewer.post(_RESOLVE_URL, json={}).status_code == 403
+    assert _resolve_matching(reader, {}) == 0
+    assert _resolve_matching(writer, {"host_id": w["westhost"]}) == 0
+    assert _resolve_matching(writer, {"metric": "cpu"}) == 2
+    rows = _alert_rows()
+    assert rows[w["a1"]]["resolved_by"] == "resolve-east-writer" and rows[w["a4"]]["state"] == "resolved"
+    assert rows[w["a6"]]["state"] == "open"
+
+
+def test_resolve_matching_refuses_bad_filters(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+    assert client.post(_RESOLVE_URL, json={"state": "closed"}).status_code == 422
+    assert client.post(_RESOLVE_URL, json={"q": "x" * 201}).status_code == 422
 
 
 # ── Alert detail ─────────────────────────────────────────────────────────────

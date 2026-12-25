@@ -64,6 +64,7 @@ Polling, alerts, flows, routes, probes, certificates, services (part 2 of 3). Bu
 - `POST /api/monitoring/alerts/acknowledge-matching` → `acknowledge_matching_alerts_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `POST /api/monitoring/alerts/bulk-acknowledge` → `bulk_acknowledge_alerts_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `POST /api/monitoring/alerts/bulk-resolve` → `bulk_resolve_alerts_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `POST /api/monitoring/alerts/resolve-matching` → `resolve_matching_alerts_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `POST /api/monitoring/alerts/{alert_id}/acknowledge` → `acknowledge_alert` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `POST /api/monitoring/alerts/{alert_id}/notes` → `add_alert_note_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `POST /api/monitoring/alerts/{alert_id}/resolve` → `resolve_alert` · deps: `require_auth`, `require_feature_method('monitoring')`

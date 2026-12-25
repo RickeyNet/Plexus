@@ -647,6 +647,39 @@ export function offersAckAllMatching(ackFilter: AlertsAck, total: number, shown:
   return ackFilter !== 'ack' && ackFilter !== 'resolved' && total > shown;
 }
 
+/** Whether any search or filter narrows the alerts (the state filter apart). */
+function hasMatchFilter(filter: AlertMatchFilter): boolean {
+  return Boolean(
+    filter.host_id != null ||
+      filter.rule_id != null ||
+      filter.severity ||
+      filter.q ||
+      filter.metric ||
+      filter.source ||
+      filter.owner != null ||
+      filter.subject_kind,
+  );
+}
+
+/**
+ * Whether "Resolve all matching" is offered: more alerts match than the page
+ * shows (not with the Resolved filter).
+ */
+export function offersResolveAllMatching(ackFilter: AlertsAck, total: number, shown: number): boolean {
+  return ackFilter !== 'resolved' && total > shown;
+}
+
+/** The confirmation text of "Resolve all matching"; `count` is how many it resolves. */
+export function resolveAllMatchingMessage(ackFilter: AlertsAck, count: number, filter: AlertMatchFilter): string {
+  const state = ackFilter === 'open' ? 'open' : ackFilter === 'ack' ? 'acknowledged' : 'open or acknowledged';
+  const what = `${count === 1 ? '' : 'all '}${countLabel(count, `${state} alert`, `${state} alerts`)}`;
+  const reach = hasMatchFilter(filter)
+    ? 'This covers every page, not only the alerts shown.'
+    : 'No search or filter is set, so this is every one of them, on every page.';
+  const matching = hasMatchFilter(filter) ? ' matching the current filters' : '';
+  return `Resolve ${what}${matching}? ${reach} An alert whose condition is still there opens again at the next check.`;
+}
+
 /**
  * The confirmation text of "Acknowledge all matching". With the
  * Unacknowledged filter the count is `total`; with All the number of
@@ -654,15 +687,7 @@ export function offersAckAllMatching(ackFilter: AlertsAck, total: number, shown:
  * set, it says this is every open alert.
  */
 export function ackAllMatchingMessage(ackFilter: AlertsAck, total: number, filter: AlertMatchFilter): string {
-  const filtered = Boolean(
-    filter.host_id != null ||
-      filter.rule_id != null ||
-      filter.severity ||
-      filter.q ||
-      filter.metric ||
-      filter.source ||
-      filter.owner != null,
-  );
+  const filtered = hasMatchFilter(filter);
   const what =
     ackFilter === 'open'
       ? `all ${countLabel(total, 'unacknowledged alert', 'unacknowledged alerts')}`

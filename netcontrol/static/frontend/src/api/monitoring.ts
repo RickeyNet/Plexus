@@ -1465,8 +1465,8 @@ export function useBulkResolveAlerts() {
 }
 
 /**
- * The Alerts tab's filters an acknowledge-matching request applies (the
- * list's own, without the acknowledgement filter and paging).
+ * The Alerts tab's filters an acknowledge- or resolve-matching request
+ * applies (the list's own, without the state filter and paging).
  */
 export interface AlertMatchFilter {
   host_id?: number | null;
@@ -1482,6 +1482,49 @@ export interface AlertMatchFilter {
   subject_ref?: string;
 }
 
+/** The request body of the filters, for the actions on every matching alert. */
+export function matchFilterBody(filter: AlertMatchFilter) {
+  return {
+    host_id: filter.host_id ?? null,
+    rule_id: filter.rule_id ?? null,
+    severity: filter.severity || null,
+    q: filter.q ?? '',
+    metric: filter.metric || null,
+    source: filter.source ?? '',
+    ...(filter.owner != null ? { owner: filter.owner } : {}),
+    ...(filter.subject_kind && filter.subject_ref
+      ? { subject_kind: filter.subject_kind, subject_ref: filter.subject_ref }
+      : {}),
+  };
+}
+
+/** The filters and state filter a resolve-matching request applies. */
+export type AlertResolveMatch = AlertMatchFilter & { state: NonNullable<MonitoringAlertsQuery['state']> };
+
+/** Count the alerts "Resolve all matching" would resolve; nothing changes. */
+export function usePreviewResolveMatchingAlerts() {
+  return useMutation<{ matching: number; max_id: number }, Error, AlertResolveMatch>({
+    mutationFn: ({ state, ...filter }) =>
+      apiRequest('/monitoring/alerts/resolve-matching', {
+        method: 'POST',
+        body: { ...matchFilterBody(filter), state, preview: true },
+      }),
+  });
+}
+
+/** Resolve every alert the filters match, on every page, up to the preview's `max_id`. */
+export function useResolveMatchingAlerts() {
+  const qc = useQueryClient();
+  return useMutation<{ resolved: number }, Error, AlertResolveMatch & { max_id: number }>({
+    mutationFn: ({ state, max_id, ...filter }) =>
+      apiRequest('/monitoring/alerts/resolve-matching', {
+        method: 'POST',
+        body: { ...matchFilterBody(filter), state, max_id },
+      }),
+    onSuccess: () => invalidateAlerts(qc),
+  });
+}
+
 /** Acknowledge every unacknowledged alert the filters match, on every page. */
 export function useAcknowledgeMatchingAlerts() {
   const qc = useQueryClient();
@@ -1489,15 +1532,7 @@ export function useAcknowledgeMatchingAlerts() {
     mutationFn: (filter) =>
       apiRequest('/monitoring/alerts/acknowledge-matching', {
         method: 'POST',
-        body: {
-          host_id: filter.host_id ?? null,
-          rule_id: filter.rule_id ?? null,
-          severity: filter.severity || null,
-          q: filter.q ?? '',
-          metric: filter.metric || null,
-          source: filter.source ?? '',
-          ...(filter.owner != null ? { owner: filter.owner } : {}),
-        },
+        body: matchFilterBody(filter),
       }),
     onSuccess: () => invalidateAlerts(qc),
   });
