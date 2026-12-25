@@ -105,7 +105,7 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
   - `routes/db/escalation_policies.py`: `delete_escalation_policy`, `list_escalation_policies`, `list_open_alerts_for_policies`
   - `routes/db/host_health.py`: `list_open_alerts_for_hosts`
   - `routes/db/monitoring.py` (10): `_notice_from_row`, `_resolve_alerts_where`, `create_alert_rule` (+7)
-- Callers (29 in 12 files):
+- Callers (30 in 13 files):
   - `netcontrol/app.py`: `_build_dashboard`
   - `netcontrol/escalation_policies.py`: `_send_step`, `run_policy_pass`
   - `netcontrol/host_health.py`: `_reads`
@@ -114,13 +114,14 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/mcp/tools/monitoring.py`: `list_alerts`
   - `netcontrol/routes/escalation_policies.py`: `delete_escalation_policy`, `delete_oncall_rotation`, `list_escalation_policies`
   - `netcontrol/routes/monitoring.py` (15): `_alert_rule_summary`, `_evaluate_alerts_for_poll`, `_raise_sla_alert` (+12)
+  - `netcontrol/routes/problem_map.py`: `incident_topology`
   - `netcontrol/routes/remote_pollers.py`: `_store_results`
   - `netcontrol/routes/running_checks.py`: `_alert_names`
   - `netcontrol/routes/topology_availability.py`: `deliver_alert`
   - `netcontrol/scoped_dashboard.py`: `scoped_dashboard_data`
-- Routes (13): `GET /api/availability/topology/entity`, `GET /api/escalation-policies`, `DELETE /api/escalation-policies/{policy_id}`, `GET /api/monitoring/alerts`, `GET /api/monitoring/alerts/export`, `GET /api/monitoring/incidents/{incident_id}` (+7)
+- Routes (14): `GET /api/availability/topology/entity`, `GET /api/escalation-policies`, `DELETE /api/escalation-policies/{policy_id}`, `GET /api/monitoring/alerts`, `GET /api/monitoring/alerts/export`, `GET /api/monitoring/incidents/{incident_id}` (+8)
 - Requested by (13): `api/deviceDetail.ts:useMonitoringAlerts`, `api/escalation.ts:useDeleteEscalationPolicy`, `api/escalation.ts:useDeleteOncallRotation`, `api/escalation.ts:useEscalationPolicies`, `api/monitoring.ts:monitoringAlertsExportPath`, `api/monitoring.ts:streamPollNow` (+7)
-- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_escalation_policies.py`, `tests/test_interface_rules.py`, `tests/test_alert_lifecycle.py`, `tests/test_hostless_alerts.py`, `tests/test_monitoring_list_paging.py` (+63)
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_escalation_policies.py`, `tests/test_interface_rules.py`, `tests/test_alert_lifecycle.py`, `tests/test_hostless_alerts.py`, `tests/test_monitoring_list_paging.py` (+64)
 
 ## `alert_suppressions`
 

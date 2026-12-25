@@ -33,6 +33,7 @@ __all__ = [
     "get_host_dependency_parents",
     "list_open_monitoring_alert_metrics",
     "list_topology_entity_behind",
+    "parse_behind",
     "set_group_dependencies",
     "set_host_dependencies",
     "set_topology_entities_behind",

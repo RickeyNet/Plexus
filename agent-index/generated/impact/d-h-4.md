@@ -126,12 +126,13 @@ Tables from d to h (part 4 of 6). Per table, what a change to it moves, first or
 - Created in: base schema, 0159_down_root_cause
 - Queries (4):
   - `routes/db/host_dependencies.py`: `get_effective_host_parents`, `get_group_dependency_parents`, `get_host_dependency_children`, `set_group_dependencies`
-- Callers (5):
+- Callers (6):
   - `netcontrol/routes/host_dependencies.py:_host_payload` uses `get_group_dependency_parents`, `get_host_dependency_children`
   - `netcontrol/routes/host_dependencies.py:get_group_dependencies` uses `get_group_dependency_parents` · `GET /api/inventory/{group_id}/dependencies` ← `api/hostDependencies.ts:useGroupDependencies` (used by `lib/useDependsOnDraft.ts`)
   - `netcontrol/routes/host_dependencies.py:set_group_dependencies` uses `get_effective_host_parents`, `get_group_dependency_parents`, `set_group_dependencies` · `PUT /api/inventory/{group_id}/dependencies` ← `api/hostDependencies.ts:useSaveDependencies` (used by `lib/useDependsOnDraft.ts`)
   - `netcontrol/routes/host_dependencies.py:set_host_dependencies` uses `get_effective_host_parents` · `PUT /api/hosts/{host_id}/dependencies` ← `api/hostDependencies.ts:useSaveDependencies` (used by `lib/useDependsOnDraft.ts`)
   - `netcontrol/routes/monitoring.py:_current_host_reachability` uses `get_effective_host_parents`
+  - `netcontrol/routes/problem_map.py:problem_topology` uses `get_effective_host_parents`
 - Candidate tests: `tests/test_down_root_cause.py`
 
 ## `group_poller_assignments`

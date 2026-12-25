@@ -90,12 +90,13 @@ Tables from d to h (part 5 of 6). Per table, what a change to it moves, first or
 - Created in: base schema, 0159_down_root_cause
 - Queries (4):
   - `routes/db/host_dependencies.py`: `get_effective_host_parents`, `get_host_dependency_children`, `get_host_dependency_parents`, `set_host_dependencies`
-- Callers (4):
+- Callers (5):
   - `netcontrol/routes/host_dependencies.py:_host_payload` uses `get_host_dependency_children`, `get_host_dependency_parents`
   - `netcontrol/routes/host_dependencies.py:set_group_dependencies` uses `get_effective_host_parents` · `PUT /api/inventory/{group_id}/dependencies` ← `api/hostDependencies.ts:useSaveDependencies` (used by `lib/useDependsOnDraft.ts`)
   - `netcontrol/routes/host_dependencies.py:set_host_dependencies` uses `get_effective_host_parents`, `get_host_dependency_parents`, `set_host_dependencies` · `PUT /api/hosts/{host_id}/dependencies` ← `api/hostDependencies.ts:useSaveDependencies` (used by `lib/useDependsOnDraft.ts`)
   - `netcontrol/routes/monitoring.py:_current_host_reachability` uses `get_effective_host_parents`
-- Candidate tests: `tests/test_down_root_cause.py`
+  - `netcontrol/routes/problem_map.py:problem_topology` uses `get_effective_host_parents`
+- Candidate tests: `tests/test_down_root_cause.py`, `tests/test_problem_map.py`
 
 ## `host_graphs`
 
@@ -178,27 +179,3 @@ Tables from d to h (part 5 of 6). Per table, what a change to it moves, first or
   - `netcontrol/interface_choices.py:apply_to_result` uses `set_host_skipped_interfaces`
   - `netcontrol/interface_choices.py:host_interfaces` uses `get_host_skipped_interfaces`
 - Candidate tests: `tests/test_interface_choices.py`
-
-## `host_statuses`
-
-- Created in: 0085_add_device_model
-- Queries (8):
-  - `routes/db/device_model.py`: `_write_status`, `delete_catalogue_record`, `get_default_host_status_id`, `get_device_display_objects`, `get_lifecycle_status`, `list_lifecycle_statuses`
-  - `routes/db/hardware_lifecycle.py`: `lifecycle_hosts`
-  - `routes/db/inventory.py`: `add_host`
-- Callers (14):
-  - `netcontrol/bulk_import.py:HostAdapter.apply` uses `add_host`
-  - `netcontrol/bulk_import.py:HostAdapter.load` uses `list_lifecycle_statuses`
-  - `netcontrol/graphql_api/context.py:(module)` uses `list_lifecycle_statuses`
-  - `netcontrol/routes/device_model.py:_delete` uses `delete_catalogue_record`
-  - `netcontrol/routes/device_model.py:attach_device_data` uses `get_device_display_objects`
-  - `netcontrol/routes/device_model.py:delete_status` uses `get_lifecycle_status` · `DELETE /api/dcim/statuses/{status_id}` ← `api/deviceModel.ts:useDeleteHostStatus`
-  - `netcontrol/routes/device_model.py:list_statuses` uses `list_lifecycle_statuses` · `GET /api/dcim/statuses` ← `api/deviceModel.ts:useHostStatuses`
-  - `netcontrol/routes/device_model.py:update_status` uses `get_lifecycle_status` · `PUT /api/dcim/statuses/{status_id}` ← `api/deviceModel.ts:useUpdateHostStatus`
-  - `netcontrol/routes/hardware_lifecycle.py:device_statuses` uses `lifecycle_hosts`
-  - `netcontrol/routes/intended_config.py:build_variables` uses `get_device_display_objects`
-  - `netcontrol/routes/inventory.py:_insert_host` uses `add_host`
-  - `netcontrol/routes/inventory.py:_sync_group_hosts` uses `add_host`
-  - `netcontrol/sync/adapters/plexus.py:PlexusAdapter._delete` uses `delete_catalogue_record`
-  - `routes/seed.py:seed` uses `add_host`
-- Candidate tests: `tests/test_device_model_db.py`, `tests/snmp_health_fakes.py`, `tests/test_account_disabled_deferred_work.py`, `tests/test_alert_commands.py`, `tests/test_alert_escalation_notice.py`, `tests/test_alert_groups.py` (+187)
