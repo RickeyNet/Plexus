@@ -1353,7 +1353,7 @@ To look before going on, activate one switch, read its comparison, and then acti
 Plexus does not roll back by itself.
 
 - **When Activate stops after boot-config changed and before the reload** (an error line, a failed check or save, a failed reload command, a cancel, a lost session), Plexus sends `configure terminal`, `boot system flash:<previous image>`, `end` to point boot-config back, and reads `show boot-config`. It does not save the configuration first, and whether the command writes boot-config itself is not confirmed on a switch. The device then fails with one of two messages: "Boot image put back to `<previous>`", when boot-config names it, or "boot-config may still name `<image>`: a reload would boot the new release", when it does not or cannot be read.
-- **When Plexus restarts during an Activate**, it sends nothing. The device log warns that boot-config may name the new image and gives the command to point back. Check status shows what boot-config names, and Activate can be run again.
+- **When Plexus restarts during an Activate**, it sends nothing. The device log warns, once, that boot-config may name the new image and gives the command to point back. Check status shows what boot-config names, and Activate can be run again. When the reload had already been sent, the log says instead to run Verify when the switch answers.
 - **Another campaign** can target the old image. It is checked like any campaign. When the SHA-512 recorded for that file on that switch matches, nothing is copied. With no record, Transfer copies the server's file over the old one.
 - **By hand**, on one switch: `configure terminal`, `boot system flash:<old image>`, `end`, `copy running-config startup-config`, `reload`.
 

@@ -712,6 +712,7 @@ async def update_upgrade_device(device_id, **kwargs):
             "previous_image",
             "previous_boot",
             "previous_boot_sha512",
+            "restart_note",
             "stack_members",
             "started_at",
             "completed_at",
@@ -791,11 +792,13 @@ async def get_recorded_boot_checksums(device_id: int, image_path: str) -> set[st
 
 async def get_interrupted_boot_changes() -> list[dict]:
     """At start-up: every device whose Activate a stopped server left running
-    after it recorded the image the device booted before."""
+    after it recorded the image the device booted before, and that no start
+    has told of it yet."""
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
-            "SELECT * FROM upgrade_devices WHERE activate_status = 'running' AND previous_image <> '' ORDER BY id"
+            "SELECT * FROM upgrade_devices WHERE activate_status = 'running' AND previous_image <> ''"
+            " AND restart_note <> 'told' ORDER BY id"
         )
         return [dict(r) for r in await cursor.fetchall()]
     finally:

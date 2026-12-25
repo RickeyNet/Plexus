@@ -408,7 +408,10 @@ PUT_BACK = ["configure terminal", f"boot system {OLD_PATH}"]
 @pytest.mark.asyncio
 async def test_activate_upgrades_and_verifies(run) -> None:
     switch = _ready()
+    at_reload = []
+    switch.on["reload now"] = lambda: at_reload.append(run.rec["updates"].get("restart_note"))
     rec = await run("activate", switch)
+    assert at_reload == ["reload_sent"]  # stored before it goes: a restart mid-send
     assert _changed(switch) == [*POINT, SAVE, "reload now"]
     # Read back between the change and the save.
     sent = switch.commands
@@ -558,6 +561,7 @@ async def test_a_stop_before_the_reload_puts_the_previous_image_back(run, comman
     assert switch.boot == RUNNING_IMAGE
     assert _changed(switch)[-2:] == PUT_BACK
     assert switch.release == "4.32.4M"
+    assert rec["updates"]["restart_note"] == ""
 
 
 @pytest.mark.asyncio
@@ -778,3 +782,13 @@ async def test_records_on_the_real_database(monkeypatch) -> None:
     await upgrades._warn_interrupted_boot_changes()
     assert [(device, level) for device, level, _ in said] == [(first, "warn")]
     assert IMAGE in said[0][2] and f"boot system {OLD_PATH}" in said[0][2]
+
+    await upgrades._warn_interrupted_boot_changes()
+    assert len(said) == 1
+
+    # A later Activate that got as far as the reload is told of, to Verify.
+    await db.update_upgrade_device(first, restart_note="reload_sent")
+    await upgrades._warn_interrupted_boot_changes()
+    await upgrades._warn_interrupted_boot_changes()
+    assert len(said) == 2
+    assert "Run Verify" in said[1][2] and "point back" not in said[1][2] and "boot system" not in said[1][2]

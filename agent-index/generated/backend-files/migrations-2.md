@@ -92,3 +92,4 @@
 - `0236_software_versions_hardware_eox.py`: Migration 0236: tracked devices, the vendor's hardware end-of-life status.
 - `0237_upgrade_image_sha512.py`: Migration 0237: the SHA-512 of an upgrade image.
 - `0238_upgrade_device_previous_boot_sha512.py`: Migration 0238: the SHA-512 of the image a device ran before Activate.
+- `0239_upgrade_device_restart_note.py`: Migration 0239: what a restart of Plexus needs to know about a cut-off Activate.
