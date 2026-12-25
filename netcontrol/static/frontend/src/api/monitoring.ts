@@ -1313,7 +1313,19 @@ export interface ProblemLink {
   critical: boolean;
 }
 
+export interface ProblemChange {
+  kind: 'config' | 'deployment' | 'upgrade' | 'topology';
+  id: number;
+  at: string;
+  title: string;
+  devices: string[];
+  status: string;
+}
+
 export interface ProblemTopology {
+  changes: ProblemChange[];
+  changes_total: number;
+  changes_hours: number;
   nodes: ProblemNode[];
   links: ProblemLink[];
   total: number;

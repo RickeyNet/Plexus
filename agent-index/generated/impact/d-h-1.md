@@ -49,7 +49,7 @@ Tables from d to h (part 1 of 6). Per table, what a change to it moves, first or
 
 - Created in: base schema
 - Queries (4):
-  - `routes/db/topology.py`: `create_deployment_checkpoint`, `get_deployment_checkpoints`, `get_host_deployment_marks`, `update_deployment_checkpoint`
+  - `routes/db/topology.py`: `create_deployment_checkpoint`, `get_deployment_checkpoints`, `get_deployment_marks`, `update_deployment_checkpoint`
 - Callers (8):
   - `netcontrol/routes/deployments.py:_capture_state_before` uses `create_deployment_checkpoint`, `update_deployment_checkpoint`
   - `netcontrol/routes/deployments.py:_run_deployment_job` uses `create_deployment_checkpoint`, `update_deployment_checkpoint`
@@ -58,8 +58,8 @@ Tables from d to h (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/deployments.py:_verify_state` uses `create_deployment_checkpoint`, `update_deployment_checkpoint`
   - `netcontrol/routes/deployments.py:get_deployment_correlation` uses `get_deployment_checkpoints` · `GET /api/deployments/{deployment_id}/correlation` ← `api/deployments.ts:useDeploymentCorrelation` (used by `pages/Deployments/DeploymentCorrelationModal.tsx`)
   - `netcontrol/routes/deployments.py:get_deployment_detail` uses `get_deployment_checkpoints` · `GET /api/deployments/{deployment_id}` ← `api/deployments.ts:useDeployment` (used by `pages/Deployments/DeploymentDetailModal.tsx`)
-  - `netcontrol/routes/deployments.py:host_deployment_marks` uses `get_host_deployment_marks` · `GET /api/deployments/hosts/{host_id}/marks` ← `api/dashboard.ts:hostDeploymentMarksQuery`, `api/dashboard.ts:useHostDeploymentMarks` (used by `pages/DeviceDetail/HostChart.tsx`), `api/metricCompare.ts:useCompareMarks` (used by `pages/MetricCompare/MetricCompare.tsx`)
-- Candidate tests: `tests/test_deployment_commands_masking.py`, `tests/test_host_change_marks.py`, `tests/test_api_token_credential_routes.py`, `tests/test_correlation_windows.py`, `tests/test_deployment_credentials_reach_device_login.py`, `tests/test_intended_remediation.py` (+3)
+  - `netcontrol/routes/problem_map.py:_changes_before` uses `get_deployment_marks`
+- Candidate tests: `tests/test_deployment_commands_masking.py`, `tests/test_api_token_credential_routes.py`, `tests/test_correlation_windows.py`, `tests/test_deployment_credentials_reach_device_login.py`, `tests/test_host_change_marks.py`, `tests/test_intended_remediation.py` (+3)
 
 ## `deployment_snapshots`
 
@@ -81,14 +81,15 @@ Tables from d to h (part 1 of 6). Per table, what a change to it moves, first or
   - `routes/db/metrics.py`: `get_annotations_in_range`, `get_deployments_for_host_in_range`
   - `routes/db/state_captures.py`: `_captures`
   - `routes/db/topology.py` (8): `claim_deployment_for_execute`, `create_deployment`, `delete_deployment` (+5)
-- Callers (19 in 4 files):
+- Callers (19 in 5 files):
   - `netcontrol/routes/dashboards.py`: `get_annotations_api`
-  - `netcontrol/routes/deployments.py` (16): `_require_deployment`, `_run_deployment_job`, `_run_post_deployment_verification` (+13)
+  - `netcontrol/routes/deployments.py` (15): `_require_deployment`, `_run_deployment_job`, `_run_post_deployment_verification` (+12)
   - `netcontrol/routes/metrics_engine.py`: `_create_correlated_error_event`
   - `netcontrol/routes/monitoring.py`: `get_alert_correlation`
-- Routes (12): `GET /api/annotations`, `GET /api/deployments`, `GET /api/deployments/hosts/{host_id}/marks`, `GET /api/deployments/job/{job_id}/status`, `GET /api/deployments/summary`, `DELETE /api/deployments/{deployment_id}` (+6)
-- Requested by (12): `api/dashboard.ts:hostDeploymentMarksQuery`, `api/dashboard.ts:useAnnotations`, `api/dashboard.ts:useHostDeploymentMarks`, `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useApproveDeployment`, `api/deployments.ts:useDeleteDeployment` (+6)
-- Candidate tests: `tests/test_state_captures.py`, `tests/test_deployment_lab_access.py`, `tests/test_deployment_credentials_reach_device_login.py`, `tests/test_deployment_toctou.py`, `tests/test_shared_credential_campaign_targets.py`, `tests/test_api_token_credential_routes.py` (+16)
+  - `netcontrol/routes/problem_map.py`: `_changes_before`
+- Routes (11): `GET /api/annotations`, `GET /api/deployments`, `GET /api/deployments/job/{job_id}/status`, `GET /api/deployments/summary`, `DELETE /api/deployments/{deployment_id}`, `POST /api/deployments/{deployment_id}/approve` (+5)
+- Requested by (9): `api/dashboard.ts:useAnnotations`, `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useApproveDeployment`, `api/deployments.ts:useDeleteDeployment`, `api/deployments.ts:useDeploymentSummary`, `api/deployments.ts:useDeployments` (+3)
+- Candidate tests: `tests/test_state_captures.py`, `tests/test_deployment_lab_access.py`, `tests/test_deployment_credentials_reach_device_login.py`, `tests/test_deployment_toctou.py`, `tests/test_shared_credential_campaign_targets.py`, `tests/test_api_token_credential_routes.py` (+17)
 
 ## `device_component_templates`
 

@@ -27,6 +27,7 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 - `MonitoringSubTabs.test.tsx`: The Monitoring tabs that group views as sub-tabs (Devices, Alerts, Events, Availability & SLA), rendered without a DOM at a URL; the views…
 - `PathTestsTab.test.tsx`
 - `ProbesTab.test.tsx`
+- `ProblemChanges.test.tsx`
 - `QosTopDropsPanel.test.tsx`: The top dropping QoS classes, rendered without a DOM: each row links its device, says why it is listed (drops against offered, at which rea…
 - `RestPollersPanel.test.tsx`
 - `RulesTab.test.tsx`

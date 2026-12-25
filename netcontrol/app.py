@@ -398,7 +398,7 @@ from netcontrol.routes.playbooks import (
     write_playbook_file,
 )
 from netcontrol.routes.plugins import mount_plugin_routers, router as plugins_router
-from netcontrol.routes.problem_map import router as problem_map_router
+from netcontrol.routes.problem_map import init_problem_map, router as problem_map_router
 from netcontrol.routes.qos import router as qos_router
 from netcontrol.routes.remote_pollers import (
     admin_router as remote_pollers_admin_router,
@@ -3030,6 +3030,7 @@ async def dashboard(request: Request) -> dict:
 
 # Initialize late-binding dependencies for modules that need them
 init_meraki_topology(_has_feature)
+init_problem_map(_has_feature)
 init_upgrades()
 
 # Jobs

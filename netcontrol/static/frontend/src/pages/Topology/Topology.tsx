@@ -30,6 +30,7 @@ import {
   type TopologyNode,
   type UtilizationStreamEdge,
 } from '@/api/topology';
+import { useLinkedId } from '@/lib/useLinkedId';
 import { groupLabel, useInventoryGroups } from '@/api/inventory';
 import { pathUserSuggestionsQuery, topologyExportUrl, useMerakiSubnets, useTopologyDeepSearch, useTopologySources, type MerakiSubnet, type PathTraceQuery, type PathUserSuggestion, type TopologyExportPath } from '@/api/meraki';
 import { useAuthStatus } from '@/api/auth';
@@ -289,6 +290,8 @@ export function Topology() {
   const [bulkAddOpen, setBulkAddOpen] = useState(false);
   const [discoveryOpen, setDiscoveryOpen] = useState(false);
   const [changesOpen, setChangesOpen] = useState(false);
+  // `?changes=<id>` (a problem map's change list) opens Changes on that one.
+  const [linkedChange, clearLinkedChange] = useLinkedId('changes');
   const [stpEventsOpen, setStpEventsOpen] = useState(false);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
   const [changeBadge, setChangeBadge] = useState(0);
@@ -3558,8 +3561,12 @@ export function Topology() {
         groupId={groupId}
       />
       <ChangesModal
-        isOpen={changesOpen}
-        onClose={() => setChangesOpen(false)}
+        isOpen={changesOpen || linkedChange != null}
+        linkedId={linkedChange}
+        onClose={() => {
+          setChangesOpen(false);
+          clearLinkedChange();
+        }}
         onAcknowledged={() => {
           setChangeBadge(0);
           fetchTopologyChanges(true, 1).catch(() => {});

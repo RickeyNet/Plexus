@@ -113,6 +113,6 @@ Tables from d to h (part 6 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/device_model.py` (22): `_check_manufacturer`, `_delete`, `bulk_edit_hosts` (+19)
   - `netcontrol/routes/topology.py` (16): `_build_topology`, `_compute_util_map_and_links`, `_discoverable_groups` (+13)
   - (+132 files)
-- Routes (269): `PUT /api/admin/discovery-crawl`, `POST /api/admin/discovery-crawl/finds/add`, `POST /api/admin/flows/alert-rules`, `PUT /api/admin/flows/alert-rules/{rule_id}`, `PUT /api/admin/host-monitor/settings`, `POST /api/admin/hosts/confirm-address` (+263)
-- Requested by (255): `api/baselines.ts:useBaselineChart`, `api/certificates.ts:useCertificateOverrides`, `api/certificates.ts:useCertificates`, `api/certificates.ts:useSaveManualCertificate`, `api/certificates.ts:useSetCertificateOverride`, `api/circuits.ts:useCircuitChoices` (+249)
+- Routes (268): `PUT /api/admin/discovery-crawl`, `POST /api/admin/discovery-crawl/finds/add`, `POST /api/admin/flows/alert-rules`, `PUT /api/admin/flows/alert-rules/{rule_id}`, `PUT /api/admin/host-monitor/settings`, `POST /api/admin/hosts/confirm-address` (+262)
+- Requested by (252): `api/baselines.ts:useBaselineChart`, `api/certificates.ts:useCertificateOverrides`, `api/certificates.ts:useCertificates`, `api/certificates.ts:useSaveManualCertificate`, `api/certificates.ts:useSetCertificateOverride`, `api/circuits.ts:useCircuitChoices` (+246)
 - Candidate tests: `tests/test_monitoring_api.py`, `tests/test_object_scope_config_api.py`, `tests/test_api_token_credential_routes.py`, `tests/test_device_model_db.py`, `tests/test_monitoring_mode.py`, `tests/test_network_objects_db.py` (+410)

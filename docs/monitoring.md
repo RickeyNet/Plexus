@@ -2838,6 +2838,13 @@ full topology map** on the same device. With no known link to the affected
 device it says so in one line. The map needs the topology feature; without it
 the pages show none.
 
+Beside the map is what changed on those devices in the 24 hours before the
+first alert, newest first, each linked to its page: configuration changes,
+deployments, upgrades and topology link changes. You see only the kinds you may
+read (Config Drift, Deployments and Upgrades access; link changes need the
+topology feature), and only for your devices. At most 100 are listed. The API
+answer carries them as `changes`, `changes_total` and `changes_hours`.
+
 The API returns the part of the network around one problem. There is no
 screen for it yet.
 

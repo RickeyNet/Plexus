@@ -10,15 +10,16 @@ Tables from a to c (part 6 of 6). Per table, what a change to it moves, first or
 - Queries (11):
   - `routes/db/metrics.py`: `get_config_drift_events_in_range`
   - `routes/db/topology.py` (10): `_scoped_config_drift_summary`, `create_config_drift_event`, `delete_old_config_drift_events` (+7)
-- Callers (14 in 5 files):
+- Callers (14 in 6 files):
   - `netcontrol/mcp/tools/configs.py`: `list_config_drift`
-  - `netcontrol/routes/config_drift.py` (10): `_analyze_drift_for_host`, `_bulk_close_drift_events`, `_require_event` (+7)
+  - `netcontrol/routes/config_drift.py` (9): `_analyze_drift_for_host`, `_bulk_close_drift_events`, `_require_event` (+6)
   - `netcontrol/routes/deployments.py`: `get_deployment_correlation`
   - `netcontrol/routes/metrics_engine.py`: `_create_correlated_error_event`
   - `netcontrol/routes/monitoring.py`: `get_alert_correlation`
-- Routes (7): `GET /api/config-drift/events`, `GET /api/config-drift/events/{event_id}/history`, `PUT /api/config-drift/events/{event_id}/status`, `GET /api/config-drift/hosts/{host_id}/change-marks`, `GET /api/config-drift/summary`, `GET /api/deployments/{deployment_id}/correlation` (+1)
-- Requested by (9): `api/configuration.ts:useConfigDriftEventHistory`, `api/configuration.ts:useConfigDriftEvents`, `api/configuration.ts:useConfigDriftSummary`, `api/configuration.ts:useUpdateDriftEventStatus`, `api/dashboard.ts:hostConfigChangeMarksQuery`, `api/dashboard.ts:useHostConfigChangeMarks` (+3)
-- Candidate tests: `tests/test_config_drift.py`, `tests/test_object_scope_config_api.py`, `tests/test_config_text_readers_masking.py`, `tests/test_correlation_windows.py`, `tests/test_config_drift_event_history.py`, `tests/test_offloop_cpu_work.py` (+9)
+  - `netcontrol/routes/problem_map.py`: `_changes_before`
+- Routes (6): `GET /api/config-drift/events`, `GET /api/config-drift/events/{event_id}/history`, `PUT /api/config-drift/events/{event_id}/status`, `GET /api/config-drift/summary`, `GET /api/deployments/{deployment_id}/correlation`, `GET /api/monitoring/alerts/{alert_id}/correlation`
+- Requested by (6): `api/configuration.ts:useConfigDriftEventHistory`, `api/configuration.ts:useConfigDriftEvents`, `api/configuration.ts:useConfigDriftSummary`, `api/configuration.ts:useUpdateDriftEventStatus`, `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useDeploymentCorrelation`
+- Candidate tests: `tests/test_config_drift.py`, `tests/test_object_scope_config_api.py`, `tests/test_config_text_readers_masking.py`, `tests/test_correlation_windows.py`, `tests/test_config_drift_event_history.py`, `tests/test_offloop_cpu_work.py` (+10)
 
 ## `config_snapshots`
 
@@ -32,7 +33,7 @@ Tables from a to c (part 6 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/lab_drift.py`: `run_drift_check_for_device`
 - Routes (7): `POST /api/config-drift/baselines`, `PUT /api/config-drift/events/{event_id}/status`, `GET /api/config-drift/snapshots`, `POST /api/config-drift/snapshots/capture`, `POST /api/config-drift/snapshots/capture-group`, `DELETE /api/config-drift/snapshots/{snapshot_id}` (+1)
 - Requested by (5): `api/configuration.ts:useConfigSnapshots`, `api/configuration.ts:useCreateConfigBaseline`, `api/configuration.ts:useUpdateDriftEventStatus`, `api/lab.ts:useCloneHost`, `pages/Configuration/SetBaselineModal.tsx:SetBaselineModal`
-- Candidate tests: `tests/test_object_scope_config_api.py`, `tests/test_config_drift.py`, `tests/test_config_text_readers_masking.py`, `tests/test_api_token_credential_routes.py`, `tests/test_credential_isolation_http.py`, `tests/test_deployment_lab_access.py` (+12)
+- Candidate tests: `tests/test_object_scope_config_api.py`, `tests/test_config_drift.py`, `tests/test_config_text_readers_masking.py`, `tests/test_api_token_credential_routes.py`, `tests/test_credential_isolation_http.py`, `tests/test_deployment_lab_access.py` (+13)
 
 ## `config_templates`
 
@@ -78,7 +79,7 @@ Tables from a to c (part 6 of 6). Per table, what a change to it moves, first or
   - (+7 files)
 - Routes (24): `POST /api/admin/users`, `DELETE /api/admin/users/{user_id}`, `POST /api/credentials`, `GET /api/credentials/secrets-providers`, `POST /api/credentials/service`, `DELETE /api/credentials/service/{cred_id}` (+18)
 - Requested by (20): `api/gitSources.ts:useDeleteGitSource`, `api/gitSources.ts:useGitSources`, `api/gitSources.ts:useUpdateGitSource`, `api/inventory.ts:useDiscoverySshDefaults`, `api/jobs.ts:useCreateCredential`, `api/jobs.ts:useCredentialUsage` (+14)
-- Candidate tests: `tests/test_deployment_credentials_reach_device_login.py`, `tests/test_credential_usage.py`, `tests/test_secrets_providers.py`, `tests/test_inventory_collection.py`, `tests/test_week6_api_token_integration.py`, `tests/test_authz_cache.py` (+90)
+- Candidate tests: `tests/test_deployment_credentials_reach_device_login.py`, `tests/test_credential_usage.py`, `tests/test_secrets_providers.py`, `tests/test_inventory_collection.py`, `tests/test_week6_api_token_integration.py`, `tests/test_authz_cache.py` (+91)
 
 ## `critical_interfaces`
 

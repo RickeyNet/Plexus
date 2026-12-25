@@ -76,7 +76,7 @@ Keys from p to z. What each feature key gates and where it is enforced; grep ``^
 
 - Registry: gateable, writable; in nav. Permissions: `upgrades`, `upgrades.write`.
 - Routes: `netcontrol/routes/upgrades.py` 22 routes `/api/upgrades` (`require_feature_method`)
-- Checks: `netcontrol/routes/upgrades.py`: `upgrade_websocket`
+- Checks: `netcontrol/routes/problem_map.py`: `_changes_before`; `netcontrol/routes/upgrades.py`: `upgrade_websocket`
 - Frontend: `components/navItems.tsx`: nav `/software`; `pages/Software/Software.tsx`: tab `upgrades`
 
 ## `virtualization` (Virtualization)

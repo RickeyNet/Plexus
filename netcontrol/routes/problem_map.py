@@ -4,7 +4,8 @@
 ``GET /api/monitoring/incidents/{incident_id}/topology`` return the affected
 devices, their neighbors up to ``MAX_HOPS`` hops, the links among them and
 each device's present state and open alert counts, at most ``MAX_DEVICES``
-devices, nearest first. Everything is read from what is stored; no device or
+devices, nearest first; and ``changes``: what changed on those devices in the
+``CHANGE_HOURS`` before the first alert, newest first. Everything is read from what is stored; no device or
 vendor API is contacted:
 
 - devices and links: the topology map's graph (``topology.topology_graph``,
@@ -14,7 +15,10 @@ vendor API is contacted:
   (``topology_monitoring.monitoring_overlay``);
 - affected: the hosts (or collected devices) the alerts are about, and what
   is down behind them now (``host_reachability``, the stored ``behind`` of
-  collected entities).
+  collected entities);
+- changes: config drift events (``config-drift``), deployments
+  (``deployments``), upgrade events (``upgrades``) and topology link changes,
+  each kind only for a caller who may read it.
 
 Registered in ``app.py`` behind the ``monitoring`` and ``topology`` features,
 with object scope: an alert or incident the caller cannot read is a 404, and
@@ -25,18 +29,38 @@ and is not walked through.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from datetime import datetime, timedelta
 from typing import Any
 
 import routes.database as db
 from fastapi import APIRouter, HTTPException, Request
 
 from netcontrol.integrations.entity_dependencies import entity_key, host_of_key
+from netcontrol.integrations.traffic import parse_time
 from netcontrol.object_scope import group_filter, readable_host_ids, request_scope, scoped
 from netcontrol.routes import topology_monitoring
 from netcontrol.routes.monitoring import _current_host_reachability, _require_alert_row
 from netcontrol.routes.topology import link_scope, topology_graph
 
 router = APIRouter()
+
+
+async def _no_feature(request: Request, feature_key: str) -> bool:
+    return False
+
+
+_has_feature = _no_feature
+
+
+def init_problem_map(has_feature) -> None:
+    """``has_feature(request, key)``: whether the caller holds a feature."""
+    global _has_feature
+    _has_feature = has_feature
+
+
+# How far before the first alert a change is listed, and the most listed.
+CHANGE_HOURS = 24
+MAX_CHANGES = 100
 
 # The most devices one answer holds, and how far from an affected one it looks.
 MAX_DEVICES = 150
@@ -164,7 +188,64 @@ async def _entity_devices(entities: set[EntityKey]) -> tuple[set[int], dict[tupl
     return hosts, devices
 
 
-async def problem_topology(request: Request, subjects: set[int], entities: set[EntityKey]) -> dict[str, Any]:
+async def _changes_before(request: Request, names: dict[int, str], first: datetime) -> list[dict[str, Any]]:
+    """What changed on the hosts of ``names`` (id to name) from
+    ``CHANGE_HOURS`` before ``first`` up to it, newest first, of the kinds
+    the caller may read."""
+    since = first - timedelta(hours=CHANGE_HOURS)
+    ids = set(names)
+    groups = await group_filter(request)
+    changes: list[dict[str, Any]] = []
+
+    def add(kind: str, ref: Any, at: Any, title: str, hosts: Iterable[int], status: str = "") -> None:
+        if (moment := parse_time(at)) is None:
+            return
+        devices = sorted((str(names[h]) for h in hosts), key=str.lower)
+        changes.append(
+            {"kind": kind, "id": ref, "at": moment.isoformat(), "title": title, "devices": devices, "status": status}
+        )
+
+    links = await link_scope(await request_scope(request))
+    for row in await db.get_topology_changes_for_hosts(ids, since, first):
+        if links is not None and not links.visible(row):
+            continue
+        source = int(row["source_host_id"])
+        ports = " ".join(p for p in (row.get("source_interface"), "to", row.get("target_device_name")) if p)
+        verb = str(row.get("change_type") or "changed").replace("_", " ")
+        add("topology", row["id"], row["detected_at"], f"Link {verb}: {ports}", [source])
+    if await _has_feature(request, "config-drift"):
+        for row in await db.get_config_change_marks(ids, since, first):
+            lines = f"+{row['diff_lines_added']} / -{row['diff_lines_removed']} lines"
+            add(
+                "config",
+                row["id"],
+                row["detected_at"],
+                f"Configuration changed ({lines})",
+                [row["host_id"]],
+                row["status"],
+            )
+    if await _has_feature(request, "deployments"):
+        for row in await db.get_deployment_marks(ids, since, first, group_ids=groups.get("group_ids")):
+            title = f"Deployment: {row['name']}"
+            add("deployment", row["id"], row["started_at"], title, row["host_ids"], row["status"])
+    if await _has_feature(request, "upgrades"):
+        # A scoped caller: only the campaigns it may open.
+        campaigns = None
+        if "group_ids" in groups:
+            campaigns = [c["id"] for c in await db.get_all_upgrade_campaigns(**groups)]
+        work: dict[int, list[dict]] = {}  # newest first, so the first row dates the campaign
+        for row in await db.get_upgrade_activity(ids, since, first, campaign_ids=campaigns):
+            work.setdefault(row["campaign_id"], []).append(row)
+        for campaign_id, rows in work.items():
+            hosts = [r["host_id"] for r in rows]
+            add("upgrade", campaign_id, rows[0]["at"], f"Upgrade: {rows[0]['name']}", hosts)
+    changes.sort(key=lambda c: datetime.fromisoformat(c["at"]), reverse=True)
+    return changes
+
+
+async def problem_topology(
+    request: Request, subjects: set[int], entities: set[EntityKey], first_alert_at: Any
+) -> dict[str, Any]:
     """The devices within ``MAX_HOPS`` of what is affected and the links
     among them, as the caller may see them. ``subjects`` / ``entities``: the
     hosts and collected entities the alerts are about."""
@@ -328,6 +409,11 @@ async def problem_topology(request: Request, subjects: set[int], entities: set[E
                 **{key: link_state.get(key, default) for key, default in _LINK_STATE.items()},
             }
         )
+    # A node can stand for several inventory records of one device name.
+    shown = {h: str(labels[n]) for h, n in node_of.items() if n in kept and (readable is None or h in readable)}
+    first = parse_time(first_alert_at)
+    changes = await _changes_before(request, shown, first) if first is not None and shown else []
+
     return {
         "nodes": [described(node_id, hops) for node_id, hops in kept.items()],
         "links": out_links,
@@ -335,6 +421,9 @@ async def problem_topology(request: Request, subjects: set[int], entities: set[E
         "limit": MAX_DEVICES,
         "truncated": len(reached) > len(kept),
         "omitted": len(reached) - len(kept),
+        "changes": changes[:MAX_CHANGES],
+        "changes_total": len(changes),
+        "changes_hours": CHANGE_HOURS,
     }
 
 
@@ -342,13 +431,14 @@ async def problem_topology(request: Request, subjects: set[int], entities: set[E
 @scoped("alert")
 async def alert_topology(alert_id: int, request: Request):
     """The topology around one alert: ``{"nodes", "links", "total", "limit",
-    "truncated", "omitted"}``. An alert the caller cannot read is a 404, as
+    "truncated", "omitted", "changes", "changes_total", "changes_hours"}``. An alert the caller cannot read is a 404, as
     an unknown one."""
     alert = await db.get_monitoring_alert(alert_id)
     if not alert:
         raise HTTPException(status_code=404, detail="Alert not found")
     await _require_alert_row(request, alert)
-    return await problem_topology(request, *await _alert_subjects(alert))
+    subjects, entities = await _alert_subjects(alert)
+    return await problem_topology(request, subjects, entities, alert.get("created_at"))
 
 
 @router.get("/api/monitoring/incidents/{incident_id}/topology")
@@ -364,4 +454,7 @@ async def incident_topology(incident_id: int, request: Request):
     hosts = {int(a["host_id"]) for a in alerts if a.get("host_id") is not None}
     if incident.get("root_host_id") is not None:
         hosts.add(int(incident["root_host_id"]))
-    return await problem_topology(request, hosts, set())
+    # The first alert the caller may read; the incident itself when it has none.
+    times = [t for a in alerts if (t := parse_time(a.get("created_at"))) is not None]
+    first = min(times).isoformat() if times else incident.get("created_at")
+    return await problem_topology(request, hosts, set(), first)

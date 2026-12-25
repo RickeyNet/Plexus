@@ -50,18 +50,19 @@ Tables from s to z (part 5 of 8). Per table, what a change to it moves, first or
 ## `topology_changes`
 
 - Created in: base schema
-- Queries (6):
+- Queries (7):
   - `routes/db/metrics.py`: `get_topology_changes_in_range`
-  - `routes/db/topology.py`: `acknowledge_topology_changes`, `delete_old_topology_changes`, `get_topology_changes`, `get_topology_changes_count`, `insert_topology_change`
-- Callers (7):
+  - `routes/db/topology.py`: `acknowledge_topology_changes`, `delete_old_topology_changes`, `get_topology_changes`, `get_topology_changes_count`, `get_topology_changes_for_hosts`, `insert_topology_change`
+- Callers (8):
   - `netcontrol/mcp/tools/topology.py:list_topology_changes` uses `get_topology_changes`
   - `netcontrol/routes/metrics_engine.py:_create_correlated_error_event` uses `get_topology_changes_in_range`
+  - `netcontrol/routes/problem_map.py:_changes_before` uses `get_topology_changes_for_hosts`
   - `netcontrol/routes/topology.py:_change_count` uses `get_topology_changes_count`
   - `netcontrol/routes/topology.py:_record_topology_changes` uses `insert_topology_change`
   - `netcontrol/routes/topology.py:_scoped_changes` uses `get_topology_changes`
   - `netcontrol/routes/topology.py:acknowledge_topology_changes` uses `acknowledge_topology_changes` · `POST /api/topology/changes/acknowledge` ← `api/topology.ts:useAcknowledgeTopologyChanges` (used by `pages/Topology/ChangesModal.tsx`)
   - `netcontrol/routes/topology.py:get_topology_changes` uses `get_topology_changes` · `GET /api/topology/changes` ← `api/topology.ts:fetchTopologyChanges` (used by `pages/Topology/ChangesModal.tsx`, `pages/Topology/Topology.tsx`)
-- Candidate tests: `tests/test_retention_latest_rows.py`, `tests/test_mcp_tools_monitoring_topology.py`, `tests/test_topology.py`
+- Candidate tests: `tests/test_problem_map.py`, `tests/test_retention_latest_rows.py`, `tests/test_mcp_tools_monitoring_topology.py`, `tests/test_topology.py`
 
 ## `topology_entity_metric_daily`
 

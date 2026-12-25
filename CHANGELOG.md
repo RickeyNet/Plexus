@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Monitoring: beside the problem map, the alert page and the incident page now list what changed on its devices in the 24 hours before the first alert (configuration changes, deployments, upgrades and topology link changes), newest first, each linked to its page. Each person sees only the kinds they may read.
 - Monitoring: the alert page and the incident page show a small map of the problem, with the affected device in the middle, its neighbors and what is down, and a link to the full topology map on the same device. See [Topology around an alert or incident](docs/monitoring.md#topology-around-an-alert-or-incident).
 - Monitoring: the API now returns the part of the network around one alert or incident: the affected devices, their neighbors up to two hops, the links between them, and each one's state and open alert count. At most 150 devices, nearest first, and the answer says when it was cut. It contacts no device. There is no screen yet. See [Topology around an alert or incident](docs/monitoring.md#topology-around-an-alert-or-incident).
 - Alerts: when one collection of a source finds many things newly down (10 by default, set under **Settings > Notifications**), the notification channels get one summary with the count, the split by type and site and a link to the list, instead of one notice each. Every alert is still stored, and a critical alert on an inventory device keeps its own notice. See [Down summary](docs/alert-notification-channels.md#down-summary).

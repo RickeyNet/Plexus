@@ -145,3 +145,105 @@ def test_incident_is_mapped_around_its_alerts_devices(admin):
     nodes = _nodes(resp)
     assert nodes[ids["dist"]]["subject"] and nodes[ids["acc"]]["subject"]
     assert ids["core"] in nodes and ids["lone"] not in nodes
+
+
+# ── What changed before the first alert ──────────────────────────────────────
+
+FIRST = "2026-03-10 12:00:00"
+INSIDE = "2026-03-10 11:00:00"
+EDGE_OF_WINDOW = "2026-03-09 12:00:00"
+TOO_OLD = "2026-03-09 11:59:00"
+AFTER = "2026-03-10 12:01:00"
+
+
+async def _stamp(table: str, column: str, row_id: int, value: str) -> None:
+    conn = await db.get_db()
+    try:
+        await conn.execute(f"UPDATE {table} SET {column} = ? WHERE id = ?", (value, row_id))
+        await conn.commit()
+    finally:
+        await conn.close()
+
+
+async def _changed_world() -> dict:
+    """``_world`` with one change of each kind on ``core`` inside the window,
+    and changes outside it."""
+    ids = await _world()
+    core = ids["core"]
+    await _stamp("monitoring_alerts", "created_at", ids["root_alert"], FIRST)
+    credential = await db.create_credential("problem-cred", "user", "x")
+    snapshot = await db.create_config_snapshot(core, "hostname core-01")
+    for label, at in (
+        ("drift", INSIDE),
+        ("drift_edge", EDGE_OF_WINDOW),
+        ("drift_old", TOO_OLD),
+        ("drift_after", AFTER),
+    ):
+        ids[label] = await db.create_config_drift_event(core, snapshot, None, "+x", 1, 0)
+        await _stamp("config_drift_events", "detected_at", ids[label], at)
+    for label, at in (("deployment", INSIDE), ("deployment_old", TOO_OLD)):
+        ids[label] = await db.create_deployment(label, ids["a"], credential, host_ids=f"[{core}]")
+        await _stamp("deployments", "started_at", ids[label], at)
+    for label, at in (("campaign", INSIDE), ("campaign_old", TOO_OLD)):
+        ids[label] = await db.create_upgrade_campaign(label, "", {}, {}, "admin")
+        device = await db.add_upgrade_device(ids[label], core, "192.0.2.2", "core-01")
+        event = await db.add_upgrade_event(ids[label], device, "info", "activating")
+        await _stamp("upgrade_events", "timestamp", event, at)
+    for label, at in (("link", INSIDE), ("link_old", TOO_OLD)):
+        await db.insert_topology_change("removed", core, "core-01", "Gi0/9", label, "Gi0/1")
+        row = next(r for r in await db.get_topology_changes(limit=10) if r["target_device_name"] == label)
+        ids[label] = row["id"]
+        await _stamp("topology_changes", "detected_at", row["id"], at)
+    return ids
+
+
+def _changes(client, ids) -> set[tuple[str, int]]:
+    resp = client.get(f"/api/monitoring/alerts/{ids['root_alert']}/topology")
+    assert resp.status_code == 200, resp.text
+    return {(c["kind"], c["id"]) for c in resp.json()["changes"]}
+
+
+def test_changes_of_each_kind_in_the_day_before_the_first_alert(admin):
+    ids = admin.raw.portal.call(_changed_world)
+    body = admin.get(f"/api/monitoring/alerts/{ids['root_alert']}/topology").json()
+    assert _changes(admin, ids) == {
+        ("config", ids["drift"]),
+        ("config", ids["drift_edge"]),
+        ("deployment", ids["deployment"]),
+        ("upgrade", ids["campaign"]),
+        ("topology", ids["link"]),
+    }
+    times = [c["at"] for c in body["changes"]]
+    assert times == sorted(times, reverse=True)
+    assert body["changes"][-1]["id"] == ids["drift_edge"]
+    assert all(c["devices"] == ["core-01"] for c in body["changes"])
+    assert (body["changes_total"], body["changes_hours"]) == (5, 24)
+
+
+@pytest.mark.parametrize(
+    ("feature", "kind"), [("config-drift", "config"), ("deployments", "deployment"), ("upgrades", "upgrade")]
+)
+def test_each_kind_needs_its_feature(admin, feature, kind):
+    ids = admin.raw.portal.call(_changed_world)
+    base = ["monitoring", "topology"]
+    without = user_client(admin, "no-kinds", features=base, read_groups=[ids["a"]])
+    assert {k for k, _ in _changes(without, ids)} == {"topology"}
+    holder = user_client(admin, "one-kind", features=[*base, feature], read_groups=[ids["a"]])
+    assert {k for k, _ in _changes(holder, ids)} == {"topology", kind}
+
+
+def test_changes_of_devices_outside_the_callers_groups_are_left_out(admin):
+    ids = admin.raw.portal.call(_changed_world)
+
+    async def _outside() -> None:
+        # A campaign and a deployment that also touch a device in group B, and
+        # a link change naming it.
+        device = await db.add_upgrade_device(ids["campaign"], ids["other"], "192.0.2.20", "other-01")
+        assert device
+        await _stamp("deployments", "host_ids", ids["deployment"], f"[{ids['core']}, {ids['other']}]")
+        await _stamp("topology_changes", "target_device_name", ids["link"], "other-01")
+
+    admin.raw.portal.call(_outside)
+    features = ["monitoring", "topology", "config-drift", "deployments", "upgrades"]
+    viewer = user_client(admin, "group-a-only", features=features, read_groups=[ids["a"]])
+    assert {k for k, _ in _changes(viewer, ids)} == {"config"}

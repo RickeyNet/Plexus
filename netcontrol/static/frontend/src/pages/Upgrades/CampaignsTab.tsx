@@ -9,6 +9,7 @@ import { LoadingState } from '@/components/LoadingState';
 import { ProgressBar } from '@/components/ProgressBar';
 import { clickableProps } from '@/lib/clickable';
 import { formatBackendDateTime } from '@/lib/datetime';
+import { useLinkedId } from '@/lib/useLinkedId';
 
 import { CampaignFormModal } from './CampaignFormModal';
 import { CampaignViewerModal } from './CampaignViewerModal';
@@ -26,7 +27,10 @@ export function CampaignsTab() {
   const [search, setSearch] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
-  const [viewingId, setViewingId] = useState<number | null>(null);
+  const [openedId, setViewingId] = useState<number | null>(null);
+  // Other pages link to one campaign as `?campaign=<id>`.
+  const [linkedId, clearLinked] = useLinkedId('campaign');
+  const viewingId = openedId ?? linkedId;
   const [deleteTarget, setDeleteTarget] = useState<{ id: number; name: string } | null>(
     null,
   );
@@ -328,7 +332,10 @@ export function CampaignsTab() {
       {viewingId !== null && (
         <CampaignViewerModal
           campaignId={viewingId}
-          onClose={() => setViewingId(null)}
+          onClose={() => {
+            setViewingId(null);
+            clearLinked();
+          }}
         />
       )}
       <ConfirmDialog

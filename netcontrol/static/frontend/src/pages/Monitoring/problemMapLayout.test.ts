@@ -16,7 +16,7 @@ describe('problem map layout', () => {
   const link = (from: number, to: number) => ({
     from, to, protocol: 'cdp', source_interface: '', target_interface: '', status: '', down: false, critical: false,
   });
-  const data: ProblemTopology = { nodes, links: [link(1, 2), link(2, 3)], total: 4, limit: 150, truncated: false, omitted: 0 };
+  const data: ProblemTopology = { nodes, links: [link(1, 2), link(2, 3)], total: 4, limit: 150, truncated: false, omitted: 0, changes: [], changes_total: 0, changes_hours: 24 };
 
   it('puts the affected device in the middle and the others further out by hops', () => {
     const places = problemPositions(data, centerNodes(nodes, 1));

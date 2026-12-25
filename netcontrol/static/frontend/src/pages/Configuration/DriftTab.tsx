@@ -13,11 +13,13 @@ import { BusyButton } from '@/components/BusyButton';
 import { useDialogs } from '@/components/DialogProvider-context';
 import { LoadingState } from '@/components/LoadingState';
 import { KebabMenu, MenuItem, MenuSeparator } from '@/components/Menu';
+import { Modal } from '@/components/Modal';
 import { QueryError } from '@/components/QueryError';
 import { SegmentedControl } from '@/components/SegmentedControl';
 import { ShowMoreButton } from '@/components/ShowMoreButton';
 import { SummaryStrip } from '@/components/SummaryStrip';
 import { formatBackendDateTime } from '@/lib/datetime';
+import { useLinkedId } from '@/lib/useLinkedId';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 import { useShowMore } from '@/lib/useShowMore';
 
@@ -241,6 +243,7 @@ export function DriftTab({ onCaptureStarted, onRevertStarted }: Props) {
         </div>
       )}
 
+      <LinkedEventModal />
       <DriftEventLogModal
         eventId={logEventId}
         onClose={() => setLogEventId(null)}
@@ -286,6 +289,31 @@ function EventDiff({ eventId }: { eventId: number }) {
   if (event.isPending) return <LoadingState variant="inline" text="Loading diff…" />;
   if (event.isError && !event.data) return <QueryError what="the diff" query={event} />;
   return <UnifiedDiff diffText={event.data?.diff_text} style={{ marginTop: '0.5rem' }} />;
+}
+
+/** The change a link opens (`?event=<id>`), whatever its status. */
+function LinkedEventModal() {
+  const [eventId, close] = useLinkedId('event');
+  if (eventId == null) return null;
+  return (
+    <Modal isOpen onClose={close} title="Configuration change">
+      <LinkedEvent eventId={eventId} />
+    </Modal>
+  );
+}
+
+function LinkedEvent({ eventId }: { eventId: number }) {
+  const { data } = useConfigDriftEvent(eventId);
+  return (
+    <>
+      {data && (
+        <p style={{ margin: 0 }}>
+          {[data.hostname, formatBackendDateTime(data.detected_at), data.status].filter(Boolean).join(' · ')}
+        </p>
+      )}
+      <EventDiff eventId={eventId} />
+    </>
+  );
 }
 
 /** "View Diff" on every drift card: expands the diff in place. */
