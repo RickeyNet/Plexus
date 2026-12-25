@@ -1090,8 +1090,10 @@ a skipped one.
 
 ### Muting
 
-Some entities are down on purpose: a site that is not installed yet, an
-appliance being decommissioned. Mute them so they stop showing as problems.
+Some entities are down on purpose for a while: a site that is not installed
+yet, an appliance being decommissioned. Mute them so they stop showing as
+problems. For what should not be monitored at all, make a
+[not monitored rule](#not-monitored-rules) instead.
 **Mute** is on each row of the Dashboard's **Integrations and cloud** list and
 of **Monitoring > Availability & SLA > Integrations**. It asks what to
 mute and for a reason:
@@ -1192,10 +1194,33 @@ and is left out of the problem and down counts, the uptime averages and the
 SLA targets. Deleting, turning off or narrowing a rule makes its entities
 monitored again, and nothing is raised for what was already down.
 
-There is no page for rules yet; they are managed through the
-[API](api-reference.md), which can preview what a rule would match before it
-is saved. Writing one needs `monitoring.write`; an account limited to
-selected inventory groups cannot, because a rule reaches beyond them.
+**Mute or rule?** Mute what you still care about and expect back: a site not
+installed yet, a repair under way. It is one entity or one site, needs a
+reason, keeps the state in the history and is meant to be removed. Make a
+rule for what you do not want monitored at all, as a standing decision: every
+spare or lab device, tunnels to peers that were retired, whatever the vendor
+reports as dormant, anything down for more than 30 days, including what is
+collected later.
+
+The rules are listed under **Monitoring > Configure > Not monitored**, each
+with its conditions, what it matches now (for one that is off, would match),
+the reason, and who added it and when. **+ New rule** and **Edit** open the
+form, which shows how many entities the conditions match as you set them and
+saves only once that count is shown. **Turn off** keeps a rule without
+applying it; **Delete** removes it.
+
+On **Monitoring > Availability & SLA > Integrations**, **Stop monitoring
+these** opens the same form filled in from the filters. A rule has fewer
+conditions than the list has filters, so check the count: **State** becomes
+**Status reported** only when every row listed reports the same status (else
+it is left out), and the search becomes **Site** when it is exactly a site
+name, else **Name contains** (which does not search organizations). The
+**Period** is not carried over. What a rule covers carries a **Not
+monitored** badge, and the **Not monitored** state filter lists it.
+
+Writing a rule needs `monitoring.write`; an account limited to selected
+inventory groups cannot, because a rule reaches beyond them (it sees the rules
+that match what it may read). The [API](api-reference.md) does the same.
 
 ### Removed entities
 

@@ -75,7 +75,7 @@ Modules imported mostly by `pages-monitoring` files (part 3 of 4). Each exported
 - `useDeleteSnmpMib`: `DELETE /api/snmp-mibs/{id}` → `netcontrol/routes/reporting.py:delete_snmp_mib` · used by `pages/Monitoring/MibsPanel.tsx`
 - `useOidWalk`: `POST /api/oid-profiles/walk` → `netcontrol/routes/reporting.py:walk_oid` · used by `pages/Monitoring/OidWalkPanel.tsx`
 - `useHostCustomValues`: `GET /api/monitoring/hosts/{hostId}/custom-values` → `netcontrol/routes/reporting.py:host_custom_values` · used by `pages/DeviceDetail/CustomValuesCard.tsx`
-- `useTopologyAvailabilitySummary`: `GET /api/availability/topology/summary` → `netcontrol/routes/monitoring.py:topology_availability_summary_api` · used by `pages/Monitoring/TopologyAvailabilityPanel.tsx`
+- `useTopologyAvailabilitySummary`: `GET /api/availability/topology/summary` → `netcontrol/routes/monitoring.py:topology_availability_summary_api` · used by `pages/Monitoring/NotMonitoredTab.tsx`, `pages/Monitoring/TopologyAvailabilityPanel.tsx`, `pages/Monitoring/TopologyRuleModal.tsx`
 - `useTopologyEntityMetrics`: `GET /api/availability/topology/metrics` → `netcontrol/routes/monitoring.py:topology_availability_metrics_api` · used by `pages/Monitoring/TopologyEntityMeasurements.tsx`
 - `useTopologyEntityDetail`: `GET /api/availability/topology/entity` → `netcontrol/routes/monitoring.py:topology_availability_entity_api` · used by `pages/Monitoring/TopologyEntityDetail.tsx`
 - `useTopologyAvailabilityOutages`: `GET /api/availability/topology/outages` → `netcontrol/routes/monitoring.py:topology_availability_outages_api` · used by `pages/Monitoring/TopologyAvailabilityPanel.tsx`, `pages/Monitoring/TopologyEntityDetail.tsx`
@@ -88,3 +88,5 @@ Modules imported mostly by `pages-monitoring` files (part 3 of 4). Each exported
 - `useRunCatoEgressCheck`: `POST /api/monitoring/cato-egress/run` → `netcontrol/routes/cato_egress_check.py:run_cato_egress_check_api` · used by `pages/Monitoring/AlertFeedsTab.tsx`
 - `useCatoSharedHostFindings`: `GET /api/monitoring/cato-shared-hosts/findings` → `netcontrol/routes/cato_shared_host_check.py:list_cato_shared_host_findings_api` · used by `pages/Monitoring/CatoSharedHostPanel.tsx`
 - `useRunCatoSharedHostCheck`: `POST /api/monitoring/cato-shared-hosts/run` → `netcontrol/routes/cato_shared_host_check.py:run_cato_shared_host_check_api` · used by `pages/Monitoring/AlertFeedsTab.tsx`
+- `useTopologyRules`: `GET /api/availability/topology/rules` → `netcontrol/routes/monitoring.py:list_topology_rules_api` · used by `pages/Monitoring/NotMonitoredTab.tsx`
+- `useTopologyRulePreview`: `POST /api/availability/topology/rules/preview` → `netcontrol/routes/monitoring.py:preview_topology_rule_api` · used by `pages/Monitoring/TopologyRuleModal.tsx`

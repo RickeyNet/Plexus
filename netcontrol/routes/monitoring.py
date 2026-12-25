@@ -6460,6 +6460,7 @@ async def delete_topology_mute_api(mute_id: int, request: Request):
 # beyond any inventory group, so only an unrestricted caller may write one.
 _RULE_NOT_FOUND = "Rule not found"
 _RULE_PREVIEW_LIMIT = 50
+_RULE_NAMES_LIMIT = 5
 _RULE_PREVIEW_KEYS = (
     "provider",
     "org_ref",
@@ -6534,14 +6535,23 @@ async def _close_ruled_alerts() -> int:
 @router.get("/api/availability/topology/rules")
 @scoped("list")
 async def list_topology_rules_api(request: Request):
-    """Every rule, oldest first. A scoped caller gets the rules that match an
-    entity it may read."""
+    """Every rule, oldest first, with how many entities the caller may read
+    it matches now (one turned off: would match) and the first few names. A
+    scoped caller gets the rules that match an entity it may read."""
     rules = await db.list_topology_monitoring_rules()
-    if (await request_scope(request)).restricted:
-        rows = await _filter_topology_rows(request, await db.list_topology_entity_states())
-        now = datetime.now(UTC).replace(tzinfo=None)
-        rules = [r for r in rules if any(db.topology_rule_matches(r, row, now) for row in rows)]
-    return {"rules": [_rule_out(r) for r in rules]}
+    if not rules:
+        return {"rules": []}
+    restricted = (await request_scope(request)).restricted
+    rows = await db.list_topology_entity_states()
+    if restricted:
+        rows = await _filter_topology_rows(request, rows)
+    now = datetime.now(UTC).replace(tzinfo=None)
+    out = []
+    for rule in rules:
+        names = [str(row.get("name") or "") for row in rows if db.topology_rule_matches(rule, row, now)]
+        if names or not restricted:
+            out.append({**_rule_out(rule), "match_count": len(names), "match_names": names[:_RULE_NAMES_LIMIT]})
+    return {"rules": out}
 
 
 @router.post("/api/availability/topology/rules/preview")

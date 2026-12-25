@@ -4,6 +4,24 @@
 
 Tables from s to z (part 7 of 8). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `user_group_memberships`
+
+- Created in: base schema
+- Queries (7):
+  - `routes/db/object_scope.py`: `get_user_scope_rules`
+  - `routes/db/users.py` (6): `get_access_group`, `get_all_access_groups`, `get_user_effective_features` (+3)
+- Callers (17 in 7 files):
+  - `netcontrol/chatops/commands.py`: `_launch`
+  - `netcontrol/job_inputs.py`: `_role_and_groups`, `unknown_access_groups`
+  - `netcontrol/object_scope.py`: `_load_scope_parts`
+  - `netcontrol/routes/admin.py` (7): `_admin_user_payload`, `admin_create_access_group`, `admin_create_user` (+4)
+  - `netcontrol/routes/auth.py` (4): `_assign_default_groups`, `_existing_access_group_ids`, `_get_user_features` (+1)
+  - `netcontrol/routes/dashboards.py`: `_shareable_groups`
+  - `netcontrol/routes/scope_rules.py`: `_require_access_group`
+- Routes (6): `GET /api/admin/access-groups`, `POST /api/admin/access-groups`, `DELETE /api/admin/access-groups/{group_id}`, `PUT /api/admin/access-groups/{group_id}`, `POST /api/admin/users`, `PUT /api/admin/users/{user_id}/groups`
+- Requested by (6): `api/settings.ts:useAccessGroups`, `api/settings.ts:useCreateAccessGroup`, `api/settings.ts:useCreateAdminUser`, `api/settings.ts:useDeleteAccessGroup`, `api/settings.ts:useSetAdminUserGroups`, `api/settings.ts:useUpdateAccessGroup`
+- Candidate tests: `tests/test_authz_cache.py`, `tests/test_object_scope_features.py`, `tests/test_dashboard_sharing.py`, `tests/test_deployment_lab_access.py`, `tests/test_object_scope_db.py`, `tests/mcp_helpers.py` (+44)
+
 ## `user_inventory_group_order`
 
 - Created in: base schema, 0028_add_user_inventory_group_order
@@ -141,34 +159,3 @@ Tables from s to z (part 7 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/network_objects.py:update_vlan` uses `get_vlan` · `PUT /api/ipam/vlans/{vlan_id}` ← `api/networkObjects.ts:useUpdateVlan` (used by `pages/Ipam/NetworkObjectModals.tsx`)
   - `netcontrol/sync/adapters/plexus.py:PlexusAdapter._load_vlans` uses `list_vlans`
 - Candidate tests: `tests/test_object_changes.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_network_objects_db.py`, `tests/test_export_templates.py`, `tests/test_network_objects_api.py` (+1)
-
-## `vlans`
-
-- Created in: 0086_add_vrfs_vlans_interface_addresses
-- Queries (15):
-  - `routes/db/network_objects.py` (8): `_vlan_counts`, `create_vlan`, `delete_vlan` (+5)
-  - `routes/db/ipam_model.py`: `_check_vlan_group`, `get_vlan_group_detail`, `next_vlan_group_vid`
-  - `routes/db/virtualization.py`: `get_vm_interface`, `list_vm_interfaces`, `list_vm_interfaces_by_vm_ids`
-  - `routes/db/intended_config.py`: `list_vlan_records`
-- Callers (24 in 11 files):
-  - `netcontrol/bulk_import.py` (4): `HostAdapter.load`, `PrefixAdapter.load`, `VlanAdapter.apply` (+1)
-  - `netcontrol/routes/network_objects.py` (4): `create_vlan`, `delete_vlan`, `list_vlans` (+1)
-  - `netcontrol/routes/virtualization.py` (4): `_sync_interfaces`, `_vm_interface`, `get_virtual_machine` (+1)
-  - `netcontrol/graphql_api/context.py`: `GraphQLContext._load_addresses`, `GraphQLContext._load_vm_interfaces`, `GraphQLContext.vlans`
-  - `netcontrol/routes/ipam_model.py`: `get_vlan_group`, `next_vlan_group_vid`
-  - `netcontrol/sync/adapters/plexus.py`: `PlexusAdapter._delete`, `PlexusAdapter._load_vlans`
-  - (+5 files)
-- Routes (8): `GET /api/ipam/vlan-groups/{vlan_group_id}`, `GET /api/ipam/vlan-groups/{vlan_group_id}/next-vid`, `GET /api/ipam/vlans`, `POST /api/ipam/vlans`, `DELETE /api/ipam/vlans/{vlan_id}`, `PUT /api/ipam/vlans/{vlan_id}` (+2)
-- Requested by (6): `api/dcim.ts:useDcimRecord`, `api/networkObjects.ts:useCreateVlan`, `api/networkObjects.ts:useDeleteVlan`, `api/networkObjects.ts:useUpdateVlan`, `api/networkObjects.ts:useVlans`, `api/virtualization.ts:useVirtualMachine`
-- Candidate tests: `tests/test_network_objects_db.py`, `tests/test_object_changes.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_virtualization.py`, `tests/test_export_templates.py` (+5)
-
-## `vm_interface_addresses`
-
-- Created in: 0100_add_virtualization
-- Queries (3):
-  - `routes/db/ipam.py`: `list_reclaimable_allocations`
-  - `routes/db/virtualization.py`: `_with_addresses`, `replace_vm_interface_addresses`
-- Callers (2):
-  - `netcontrol/routes/ipam.py:ipam_reclaimable_api` uses `list_reclaimable_allocations` · `GET /api/ipam/reclaimable` ← `api/ipam.ts:useIpamReclaimable` (used by `pages/Ipam/PossiblyUnused.tsx`)
-  - `netcontrol/routes/virtualization.py:_sync_interfaces` uses `replace_vm_interface_addresses`
-- Candidate tests: `tests/test_ipam_reclaimable.py`

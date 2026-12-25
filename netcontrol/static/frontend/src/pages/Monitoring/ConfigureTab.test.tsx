@@ -1,4 +1,4 @@
-// Monitoring > Configure: five sub-tabs (Rules, Suppressions, SLA Targets,
+// Monitoring > Configure: six sub-tabs (Rules, Suppressions, Not monitored, SLA Targets,
 // OID Profiles, Graphs), each shown only to a user with its feature; Rules
 // lists the metric, baseline, syslog and trap rules, the running state checks and the vendor alert feeds by a
 // Kind filter (`?kind=`); Graphs holds the graph templates, host templates
@@ -31,6 +31,7 @@ vi.mock('./SyslogRulesTab', () => ({ SyslogRulesTab: () => 'body:syslog-rules' }
 vi.mock('./TrapRulesSection', () => ({ TrapRulesSection: () => 'body:trap-rules' }));
 vi.mock('./AlertFeedsTab', () => ({ AlertFeedsTab: () => 'body:alert-feeds' }));
 vi.mock('./SuppressionsTab', () => ({ SuppressionsTab: () => 'body:suppressions' }));
+vi.mock('./NotMonitoredTab', () => ({ NotMonitoredTab: () => 'body:not-monitored' }));
 vi.mock('./SlaTargetsTab', () => ({ SlaTargetsTab: () => 'body:sla-targets' }));
 vi.mock('./OidProfilesTab', () => ({ OidProfilesTab: () => 'body:oid-profiles' }));
 vi.mock('@/pages/GraphTemplates/GraphTemplatesTab', () => ({ GraphTemplatesTab: () => 'body:graph-templates' }));
@@ -57,14 +58,14 @@ beforeEach(() => {
 });
 
 describe('Configure sub-tabs and their gates', () => {
-  it('shows an administrator the five sub-tabs, Rules first', async () => {
+  it('shows an administrator the six sub-tabs, Rules first', async () => {
     const html = await renderAt('/monitoring/configure');
-    expect(tabLabels(html)).toEqual(['Rules', 'Suppressions', 'SLA Targets', 'OID Profiles', 'Graphs']);
+    expect(tabLabels(html)).toEqual(['Rules', 'Suppressions', 'Not monitored', 'SLA Targets', 'OID Profiles', 'Graphs']);
   });
 
   it.each([
-    ['monitoring and graph-templates', ['monitoring', 'graph-templates'], ['Rules', 'Suppressions', 'SLA Targets', 'OID Profiles', 'Graphs']],
-    ['monitoring only', ['monitoring'], ['Rules', 'Suppressions', 'SLA Targets', 'OID Profiles']],
+    ['monitoring and graph-templates', ['monitoring', 'graph-templates'], ['Rules', 'Suppressions', 'Not monitored', 'SLA Targets', 'OID Profiles', 'Graphs']],
+    ['monitoring only', ['monitoring'], ['Rules', 'Suppressions', 'Not monitored', 'SLA Targets', 'OID Profiles']],
     ['graph-templates only', ['graph-templates'], ['Graphs']],
   ])('shows a user with %s only the sub-tabs of those features', async (_, features, labels) => {
     state.auth = { role: 'user', feature_access: features };
@@ -74,6 +75,7 @@ describe('Configure sub-tabs and their gates', () => {
   it('opens each sub-tab a user may open, and lands one without its feature on the first they may', async () => {
     state.auth = { role: 'user', feature_access: ['monitoring', 'graph-templates'] };
     expect(bodies(await renderAt('/monitoring/configure/suppressions'))).toEqual(['suppressions']);
+    expect(bodies(await renderAt('/monitoring/configure/not-monitored'))).toEqual(['not-monitored']);
     expect(bodies(await renderAt('/monitoring/configure/sla-targets'))).toEqual(['sla-targets']);
     expect(bodies(await renderAt('/monitoring/configure/oid-profiles'))).toEqual(['oid-profiles']);
 

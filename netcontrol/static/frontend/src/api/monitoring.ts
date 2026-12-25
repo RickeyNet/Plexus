@@ -2368,6 +2368,8 @@ export interface TopologyAvailabilityEntity {
    * null (or absent) when it is not behind anything.
    */
   behind?: { keys: string[]; names: string[]; hosts: number[] } | null;
+  /** The rule that marks it as not monitored (left out of the counts, raises nothing); null when none. */
+  not_monitored?: TopologyRule | null;
 }
 
 /** The latest evaluation of one SLA target for one integration entity. */
@@ -2457,6 +2459,8 @@ export interface TopologyAvailabilitySummary {
   unknown: number;
   /** Muted entities, in any state; up / degraded / down / unknown leave them out. */
   muted: number;
+  /** Entities a rule marks as not monitored (and no mute covers), in any state. */
+  not_monitored?: number;
   avg_uptime_pct: number | null;
   total_outages: number;
   orgs: TopologyAvailabilityOrg[];
@@ -2754,4 +2758,102 @@ export function useCatoSharedHostFindings(includeResolved = false) {
 /** Run the Cato shared hosts vs Azure check now. */
 export function useRunCatoSharedHostCheck() {
   return useRunCatoCheck('cato-shared-hosts');
+}
+
+// ── Not monitored rules ─────────────────────────────────────────────────────
+
+/** The conditions of a rule; an entity must meet every one set ('' and null: not set). */
+export interface TopologyRuleConditions {
+  provider: string;
+  org_ref: number | null;
+  entity_type: string;
+  raw_status: string;
+  site: string;
+  name_contains: string;
+  down_days: number | null;
+}
+
+export interface TopologyRuleBody extends TopologyRuleConditions {
+  reason: string;
+}
+
+export interface TopologyRule extends TopologyRuleBody {
+  id: number;
+  enabled: boolean;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** A rule as listed, with what it matches now (for one turned off: would match). */
+export interface ListedTopologyRule extends TopologyRule {
+  match_count: number;
+  /** The first few names of `match_count`. */
+  match_names: string[];
+}
+
+export interface TopologyRulePreview {
+  count: number;
+  /** The first 50. */
+  entities: Pick<
+    TopologyAvailabilityEntity,
+    'provider' | 'org_ref' | 'org_name' | 'entity_type' | 'entity_id' | 'name' | 'site' | 'raw_status'
+  >[];
+}
+
+const TOPOLOGY_RULES = '/availability/topology/rules';
+
+export function useTopologyRules() {
+  return useQuery<{ rules: ListedTopologyRule[] }>({
+    queryKey: ['topology-rules'],
+    queryFn: ({ signal }) => apiRequest(TOPOLOGY_RULES, { signal }),
+  });
+}
+
+/** What a rule with these conditions would match now; null sends nothing. Never served stale. */
+export function useTopologyRulePreview(conditions: TopologyRuleConditions | null) {
+  return useQuery<TopologyRulePreview>({
+    queryKey: ['topology-rule-preview', conditions],
+    queryFn: ({ signal }) =>
+      apiRequest(`${TOPOLOGY_RULES}/preview`, { method: 'POST', body: conditions, signal }),
+    enabled: conditions != null,
+    staleTime: 0,
+    gcTime: 0,
+  });
+}
+
+/** A rule changes what is counted, listed and alerted; a failed write (gone meanwhile) refreshes the list too. */
+function invalidateTopologyRules(qc: Pick<QueryClient, 'invalidateQueries'>) {
+  qc.invalidateQueries({ queryKey: ['topology-rules'] });
+  qc.invalidateQueries({ queryKey: ['monitoring-alerts'] });
+  invalidateTopologyMutes(qc);
+}
+
+/** Add a rule (`id` null) or replace one's conditions and reason. */
+export function useSaveTopologyRule() {
+  const qc = useQueryClient();
+  return useMutation<{ rule: TopologyRule; closed: number }, Error, { id: number | null; body: TopologyRuleBody }>({
+    mutationFn: ({ id, body }) =>
+      id == null
+        ? apiRequest(TOPOLOGY_RULES, { method: 'POST', body })
+        : apiRequest(`${TOPOLOGY_RULES}/${id}`, { method: 'PUT', body }),
+    onSettled: () => invalidateTopologyRules(qc),
+  });
+}
+
+export function useSetTopologyRuleEnabled() {
+  const qc = useQueryClient();
+  return useMutation<{ rule: TopologyRule; closed: number }, Error, { id: number; enabled: boolean }>({
+    mutationFn: ({ id, enabled }) =>
+      apiRequest(`${TOPOLOGY_RULES}/${id}/enabled`, { method: 'POST', body: { enabled } }),
+    onSettled: () => invalidateTopologyRules(qc),
+  });
+}
+
+export function useDeleteTopologyRule() {
+  const qc = useQueryClient();
+  return useMutation<{ ok: boolean }, Error, number>({
+    mutationFn: (id) => apiRequest(`${TOPOLOGY_RULES}/${id}`, { method: 'DELETE' }),
+    onSettled: () => invalidateTopologyRules(qc),
+  });
 }

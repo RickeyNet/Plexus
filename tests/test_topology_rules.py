@@ -579,7 +579,7 @@ def test_api_lists_creates_changes_turns_off_and_deletes_a_rule(admin):
     changed = _ok(admin, "put", url, {"site": "Hub", "down_days": 3})["rule"]
     assert (changed["site"], changed["down_days"], changed["name_contains"], changed["reason"]) == ("Hub", 3, "", "")
     assert changed["enabled"] is False and changed["id"] == rule["id"]
-    assert _ok(admin, "get", RULES)["rules"] == [changed]
+    assert _ok(admin, "get", RULES)["rules"] == [{**changed, "match_count": 0, "match_names": []}]
     assert _ok(admin, "post", f"{url}/enabled", {"enabled": True})["rule"]["enabled"] is True
 
     assert _ok(admin, "delete", url) == {"ok": True}
@@ -619,7 +619,7 @@ def test_api_refuses_a_rule_without_a_valid_condition(admin, bad):
     rule = _ok(admin, "post", RULES, {"site": "Hub"}, 201)["rule"]
     for method, url in (("post", RULES), ("post", f"{RULES}/preview"), ("put", f"{RULES}/{rule['id']}")):
         assert _call(admin, method, url, bad).status_code in (400, 422), (method, url)
-    assert _ok(admin, "get", RULES)["rules"] == [rule]
+    assert _ok(admin, "get", RULES)["rules"] == [{**rule, "match_count": 0, "match_names": []}]
 
 
 def test_api_preview_counts_and_gives_the_first_50_without_saving(admin):
@@ -665,10 +665,14 @@ def test_api_needs_modify_and_a_scoped_caller_may_not_write(admin):
     for client in (reader, scoped, nobody):
         for method, path, body in writes:
             assert _call(client, method, path, body).status_code == 403, (method, path)
-    assert _ok(reader, "get", RULES)["rules"] == [seen, hidden]
-    assert _ok(scoped, "get", RULES)["rules"] == [seen]
+    listed = [
+        {**seen, "match_count": 1, "match_names": ["mx-1"]},
+        {**hidden, "match_count": 1, "match_names": ["far-1"]},
+    ]
+    assert _ok(reader, "get", RULES)["rules"] == listed
+    assert _ok(scoped, "get", RULES)["rules"] == listed[:1]
     assert _call(nobody, "get", RULES).status_code == 403
-    assert _ok(admin, "get", RULES)["rules"] == [seen, hidden]
+    assert _ok(admin, "get", RULES)["rules"] == listed
     assert len(_run(admin, _rule_audit)) == 2
 
     writer = user_client(admin, "writer", features=["monitoring", "monitoring.write"])

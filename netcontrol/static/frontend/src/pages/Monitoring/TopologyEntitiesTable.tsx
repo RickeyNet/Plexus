@@ -18,6 +18,7 @@ import { entityTypeLabel, muteBadgeTitle } from '@/pages/Dashboard/sourceHealth'
 import { sourceTypeLabel } from '@/pages/Topology/merakiHelpers';
 
 import { AVAILABILITY_TABLE_MAX_HEIGHT, formatUptimePct } from './helpers';
+import { notMonitoredTitle } from './topologyRules';
 import { topologyEntityKey, topologyEntityReasons, withEntityParam } from './topologyEntities';
 import { formatTraffic } from './topologyMetrics';
 
@@ -120,6 +121,15 @@ export function TopologyEntitiesTable({
                 {e.muted && (
                   <Badge size="sm" title={e.mute ? muteBadgeTitle(e.mute) : undefined} style={{ marginLeft: 'var(--space-1)' }}>
                     Muted
+                  </Badge>
+                )}
+                {e.not_monitored && (
+                  <Badge
+                    size="sm"
+                    title={notMonitoredTitle(e.not_monitored)}
+                    style={{ marginLeft: 'var(--space-1)' }}
+                  >
+                    Not monitored
                   </Badge>
                 )}
                 {why && (

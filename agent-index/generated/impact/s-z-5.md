@@ -108,7 +108,7 @@ Tables from s to z (part 5 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/meraki_alerts.py`: `_topology_device`, `remove_vanished_devices`
   - (+9 files)
 - Routes (8): `GET /api/availability/topology/entity`, `POST /api/availability/topology/mutes`, `GET /api/availability/topology/outages`, `GET /api/availability/topology/rules`, `POST /api/availability/topology/rules/preview`, `GET /api/availability/topology/summary` (+2)
-- Requested by (6): `api/certificates.ts:useCertificates`, `api/monitoring.ts:useMuteTopologyEntity`, `api/monitoring.ts:useTopologyAvailabilityOutages`, `api/monitoring.ts:useTopologyAvailabilitySummary`, `api/monitoring.ts:useTopologyEntityDetail`, `api/search.ts:useGlobalSearch`
+- Requested by (8): `api/certificates.ts:useCertificates`, `api/monitoring.ts:useMuteTopologyEntity`, `api/monitoring.ts:useTopologyAvailabilityOutages`, `api/monitoring.ts:useTopologyAvailabilitySummary`, `api/monitoring.ts:useTopologyEntityDetail`, `api/monitoring.ts:useTopologyRulePreview` (+2)
 - Candidate tests: `tests/test_topology_availability.py`, `tests/test_topology_rules.py`, `tests/test_dashboard_topology.py`, `tests/test_global_search.py`, `tests/test_meraki_alerts.py`, `tests/test_opnsense_certificates.py` (+15)
 
 ## `topology_links`
@@ -138,22 +138,9 @@ Tables from s to z (part 5 of 8). Per table, what a change to it moves, first or
 - Queries (6):
   - `routes/db/topology_rules.py`: `create_topology_monitoring_rule`, `delete_topology_monitoring_rule`, `get_topology_monitoring_rule`, `list_topology_monitoring_rules`, `set_topology_monitoring_rule_enabled`, `update_topology_monitoring_rule`
 - Callers (5):
-  - `netcontrol/routes/monitoring.py:create_topology_rule_api` uses `create_topology_monitoring_rule` · `POST /api/availability/topology/rules`
-  - `netcontrol/routes/monitoring.py:delete_topology_rule_api` uses `delete_topology_monitoring_rule`, `get_topology_monitoring_rule` · `DELETE /api/availability/topology/rules/{rule_id}`
-  - `netcontrol/routes/monitoring.py:enable_topology_rule_api` uses `set_topology_monitoring_rule_enabled` · `POST /api/availability/topology/rules/{rule_id}/enabled`
-  - `netcontrol/routes/monitoring.py:list_topology_rules_api` uses `list_topology_monitoring_rules` · `GET /api/availability/topology/rules`
-  - `netcontrol/routes/monitoring.py:update_topology_rule_api` uses `update_topology_monitoring_rule` · `PUT /api/availability/topology/rules/{rule_id}`
+  - `netcontrol/routes/monitoring.py:create_topology_rule_api` uses `create_topology_monitoring_rule` · `POST /api/availability/topology/rules` ← `api/monitoring.ts:useSaveTopologyRule` (used by `pages/Monitoring/TopologyRuleModal.tsx`)
+  - `netcontrol/routes/monitoring.py:delete_topology_rule_api` uses `delete_topology_monitoring_rule`, `get_topology_monitoring_rule` · `DELETE /api/availability/topology/rules/{rule_id}` ← `api/monitoring.ts:useDeleteTopologyRule` (used by `pages/Monitoring/NotMonitoredTab.tsx`)
+  - `netcontrol/routes/monitoring.py:enable_topology_rule_api` uses `set_topology_monitoring_rule_enabled` · `POST /api/availability/topology/rules/{rule_id}/enabled` ← `api/monitoring.ts:useSetTopologyRuleEnabled` (used by `pages/Monitoring/NotMonitoredTab.tsx`)
+  - `netcontrol/routes/monitoring.py:list_topology_rules_api` uses `list_topology_monitoring_rules` · `GET /api/availability/topology/rules` ← `api/monitoring.ts:useTopologyRules` (used by `pages/Monitoring/NotMonitoredTab.tsx`)
+  - `netcontrol/routes/monitoring.py:update_topology_rule_api` uses `update_topology_monitoring_rule` · `PUT /api/availability/topology/rules/{rule_id}` ← `api/monitoring.ts:useSaveTopologyRule` (used by `pages/Monitoring/TopologyRuleModal.tsx`)
 - Candidate tests: `tests/test_topology_rules.py`
-
-## `topology_mutes`
-
-- Created in: 0084_add_topology_mutes
-- Queries (6):
-  - `routes/db/topology_availability.py`: `_delete_state_rows`, `create_topology_mutes`, `delete_topology_mutes`, `delete_topology_site_mutes_except`, `get_topology_mute`, `list_topology_mutes`
-- Callers (5):
-  - `netcontrol/routes/monitoring.py:bulk_create_topology_mutes_api` uses `create_topology_mutes` · `POST /api/availability/topology/mutes/bulk` ← `api/monitoring.ts:useBulkMuteTopologyEntities` (used by `components/MuteEntityModal.tsx`)
-  - `netcontrol/routes/monitoring.py:bulk_delete_topology_mutes_api` uses `delete_topology_mutes`, `list_topology_mutes` · `POST /api/availability/topology/mutes/bulk-delete` ← `api/monitoring.ts:useBulkUnmuteTopologyEntities` (used by `pages/Monitoring/TopologyEntitiesView.tsx`)
-  - `netcontrol/routes/monitoring.py:delete_topology_mute_api` uses `get_topology_mute` · `DELETE /api/availability/topology/mutes/{mute_id}` ← `api/monitoring.ts:useUnmuteTopologyEntity` (used by `pages/Monitoring/useEntityMute.ts`)
-  - `netcontrol/routes/monitoring.py:list_topology_mutes_api` uses `list_topology_mutes` · `GET /api/availability/topology/mutes`
-  - `netcontrol/routes/topology_availability.py:_drop_site_mutes_of_gone_sites` uses `delete_topology_site_mutes_except`
-- Candidate tests: `tests/test_topology_mutes.py`, `tests/test_topology_mutes_api.py`, `tests/test_topology_availability.py`

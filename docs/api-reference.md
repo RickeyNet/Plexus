@@ -525,7 +525,7 @@ Not monitored rules ([what they do](meraki-topology.md#not-monitored-rules)). A 
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET    | `/api/availability/topology/rules` | `monitoring` feature. `rules`, oldest first: `id`, the conditions, `enabled`, `reason`, `created_by`, `created_at`, `updated_at` (UTC). A caller limited to inventory groups gets the rules that match an entity it may read |
+| GET    | `/api/availability/topology/rules` | `monitoring` feature. `rules`, oldest first: `id`, the conditions, `enabled`, `reason`, `created_by`, `created_at`, `updated_at` (UTC), `match_count` (tracked entities the caller may read that it matches now; for a rule turned off, would match) and `match_names` (the first 5). A caller limited to inventory groups gets the rules that match an entity it may read |
 | POST   | `/api/availability/topology/rules/preview` | The conditions. Saves nothing. Returns `count` (tracked entities the rule would match now) and `entities`, the first 50: `provider`, `org_ref`, `org_name`, `entity_type`, `entity_id`, `name`, `site`, `raw_status`, `state`, `state_since` |
 | POST   | `/api/availability/topology/rules` | The conditions and `reason` (optional, up to 500 characters). Returns `201` with `rule` and `closed` (open alerts closed) |
 | PUT    | `/api/availability/topology/rules/{id}` | As for `POST`; replaces the conditions and reason (one not sent is no longer set) and leaves the rule on or off. Returns `rule` and `closed`; `404` when absent |

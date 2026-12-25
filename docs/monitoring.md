@@ -21,7 +21,7 @@ Related guides: [SLA monitoring](sla-monitoring.md),
   and **Configure**; what each holds is in
   [The tabs at a glance](#the-tabs-at-a-glance). **Configure** has the
   sub-tabs **Rules** (metric, syslog and trap rules and the vendor alert
-  feeds, by a **Kind** filter), **Suppressions**, **SLA Targets**, **OID
+  feeds, by a **Kind** filter), **Suppressions**, **Not monitored**, **SLA Targets**, **OID
   Profiles** and **Graphs** (graph templates, host templates, graph trees;
   see [Configure](#configure)).
 - Every device a list names opens its device page in one click, every row
@@ -2262,7 +2262,7 @@ a line that says what it shows.
 | **Availability & SLA** | **Devices** (`/monitoring/availability`), **Integrations** (`/monitoring/availability/integrations`), **SLA** (`/monitoring/availability/sla`) | When each inventory device and each site, uplink, tunnel or cloud connection the integrations report was up or down, with its outages ([Availability](#availability)); uptime, latency, jitter and loss against the SLA targets ([SLA Monitoring](sla-monitoring.md)) |
 | **Services** | **Services**, **Probes**, **Path tests** (`/monitoring/services`, `/monitoring/services/probes`, `/monitoring/services/path-tests`) | Services built from hosts, interfaces and probes, the synthetic probes and the scheduled traceroutes ([Synthetic probes and services](#synthetic-probes-and-services), [Path tests](#path-tests)) |
 | **Capacity** | none (`/monitoring/capacity`) | Each host's trend of a metric projected to a threshold, each interface's utilization trend and days to its threshold, and the DHCP pools ([Capacity](#capacity)) |
-| **Configure** | **Rules** (`/monitoring/configure`), **Suppressions**, **SLA Targets**, **OID Profiles**, **Graphs** (`/monitoring/configure/<sub>`) | The setup behind the other tabs ([Configure](#configure)): **Rules** lists the metric, syslog and trap rules and the vendor alert feeds (settings, **Poll Now**, the Cato checks' **Run Check**; [Vendor alerts](#vendor-alerts)) by a **Kind** filter, each rule with its open alerts; **Graphs** holds the graph templates, host templates and graph trees |
+| **Configure** | **Rules** (`/monitoring/configure`), **Suppressions**, **Not monitored**, **SLA Targets**, **OID Profiles**, **Graphs** (`/monitoring/configure/<sub>`) | The setup behind the other tabs ([Configure](#configure)): **Rules** lists the metric, syslog and trap rules and the vendor alert feeds (settings, **Poll Now**, the Cato checks' **Run Check**; [Vendor alerts](#vendor-alerts)) by a **Kind** filter, each rule with its open alerts; **Graphs** holds the graph templates, host templates and graph trees |
 
 **Events, Security and Alerts.** **Syslog & traps** lists every message and
 trap as it arrived, most of which raise nothing; **Security (IDS)** lists
@@ -2349,7 +2349,7 @@ where its content went.
 
 ### Configure
 
-**Configure** has five sub-tabs. **Rules** (`/monitoring/configure`) lists
+**Configure** has six sub-tabs. **Rules** (`/monitoring/configure`) lists
 everything that raises an alert, one section per kind: **Metric rules**
 (the alert rules on polled values, below), **Baseline rules** (a polled
 value against what is normal for its hour, see
@@ -2366,7 +2366,10 @@ syslog or trap rule or a running state check by its alert metric (`?metric=basel
 `syslog_<key>`, `trap_<key>`); the
 list's **Rule** or **Metric** chip clears it. A rule, suppression or SLA
 target scoped to one device names it as a link to its device page.
-**Suppressions**, **SLA Targets** and **OID Profiles** follow; **Graphs**
+**Suppressions**, **Not monitored** (the
+[rules](meraki-topology.md#not-monitored-rules) that leave what the
+integrations collect out of monitoring), **SLA Targets** and **OID Profiles**
+follow; **Graphs**
 (`/monitoring/configure/graphs`) holds the graph templates, host templates
 and graph trees, one section each. The sub-tabs of the **monitoring**
 feature show to a user who has it, **Graphs** to one with
@@ -3342,6 +3345,17 @@ metrics or `ids_alert`), covers these alerts. Events older than the
 monitoring retention (**Retention days**) are deleted, and at most 50,000
 are kept per source.
 
+#### Mute or not monitored rule
+
+For what the integrations collect there are two ways to stop the noise.
+**Mute** it (on its row) when you still care about it and expect it back: one
+entity or one site, for a while, with its history kept true. Add a **Not
+monitored** rule (**Configure > Not monitored**, or **Stop monitoring these**
+on the Integrations list) when you do not want it monitored at all: everything
+that meets the conditions, now and later, until the rule is turned off or
+deleted. [Suppressions](#suppressions-configure--suppressions) are for
+inventory devices and a time window.
+
 ### Availability
 
 **Availability & SLA** has three sub-tabs: **Devices**, **Integrations**
@@ -3375,7 +3389,9 @@ prefixed with an apostrophe.
 for what Meraki, Cato, FMC, Panorama, Appgate, OPNsense, AWS, Azure and GCP
 report (sites, devices, uplinks, tunnels, cloud connections, each named by
 its type), with **Tracked**, **Up**, **Degraded**, **Down**, **Avg Uptime**
-and **Outages**, filtered by **Source**, **Type**, **State** and a search;
+and **Outages**, filtered by **Source**, **Type**, **State** and a search
+(**Stop monitoring these** opens a
+[not monitored rule](#mute-or-not-monitored-rule) filled in from them);
 see [Availability tracking](meraki-topology.md#availability-tracking). A
 table lists each source's last full collection and last
 [status read](#source-status-reads) (**Failed** with the reason when the
@@ -3790,6 +3806,7 @@ A link to a tab of the older page (`/devices/<id>/alerts`, `syslog`,
 |---|---|
 | See every Monitoring tab and the device detail page | `monitoring` |
 | Poll Now, acknowledge alerts, manage rules and suppressions, mute entities | `monitoring.write` |
+| Add, change, turn off and delete not monitored rules | `monitoring.write`, not limited to inventory groups |
 | Flag the critical interfaces of a host | `monitoring.write` and write access to the host |
 | Change the watched prefixes of a host or a group | `monitoring.write` and write access to the host or group |
 | See OID profiles and REST pollers (never a REST poller's secret) | `monitoring` |
