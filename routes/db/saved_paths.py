@@ -36,6 +36,7 @@ __all__ = [
     "fail_saved_path_run",
     "get_saved_path",
     "get_saved_path_run",
+    "list_saved_path_last_results",
     "list_saved_path_runs",
     "list_saved_paths",
     "purge_saved_path_runs",
@@ -348,6 +349,19 @@ async def get_saved_path_run(path_id: int, run_id: int) -> dict | None:
         )
         row = row_to_dict(await cursor.fetchone())
         return _run_row(row) if row else None
+    finally:
+        await db.close()
+
+
+async def list_saved_path_last_results() -> dict[int, dict]:
+    """The result of the newest run over today's data of every saved path
+    that has one, by path id."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            "SELECT p.id, r.result FROM saved_paths p JOIN saved_path_runs r ON r.id = p.last_run_id"
+        )
+        return {int(r["id"]): json.loads(r["result"] or "{}") for r in rows_to_list(await cursor.fetchall())}
     finally:
         await db.close()
 

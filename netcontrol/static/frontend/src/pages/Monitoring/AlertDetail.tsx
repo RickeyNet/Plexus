@@ -8,7 +8,8 @@
 // (the server's catalog, `WhatToCheck`), its show commands and their kept
 // output (`AlertCommands`, with the jobs feature), diagnosis
 // runbook runs on its device (`DeviceDiagnosis`, jobs too) and the related
-// deployments, drift and alerts; Suppress, Open device and, for route churn,
+// deployments, drift and alerts; Path Mode already filled in and the saved
+// paths crossing its device (`AlertPathMode`); Suppress, Open device and, for route churn,
 // Route history act on it. An id that is not a number, unknown or out of the caller's scope
 // shows a not-found state.
 import type { ReactNode } from 'react';
@@ -46,6 +47,7 @@ import { DeploymentCorrelationModal } from '@/pages/Deployments/DeploymentCorrel
 
 import { AlertCommands } from './AlertCommands';
 import { AlertLifecyclePanel } from './AlertLifecyclePanel';
+import { AlertPathMode } from './AlertPathMode';
 import { alertChartRange, alertCompareTo, alertFlowLink, alertSampleMetric, alertTimeline, alertValueSeries } from './alertDetailParts';
 import { alertOrigin } from './alertOrigin';
 import { ProblemMap } from './ProblemMap';
@@ -245,6 +247,8 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
       </section>
 
       <ProblemMap kind="alerts" id={alert.id} centerHostId={alert.host_id} />
+
+      <AlertPathMode key={alert.id} alert={alert} host={host} />
 
       <AlertLifecyclePanel detail={detail} canWrite={canWrite} username={authStatus?.username ?? ''} />
 

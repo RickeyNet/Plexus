@@ -16,20 +16,21 @@ Tables from s to z (part 1 of 8). Per table, what a change to it moves, first or
 ## `saved_path_runs`
 
 - Created in: base schema, 0220_saved_paths
-- Queries (6):
-  - `routes/db/saved_paths.py`: `_insert_run`, `_stored_run`, `get_saved_path_run`, `list_saved_path_runs`, `purge_saved_path_runs`, `record_saved_path_run`
-- Callers (4):
+- Queries (7):
+  - `routes/db/saved_paths.py`: `_insert_run`, `_stored_run`, `get_saved_path_run`, `list_saved_path_last_results`, `list_saved_path_runs`, `purge_saved_path_runs`, `record_saved_path_run`
+- Callers (5):
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_saved_path_runs`
   - `netcontrol/routes/saved_paths.py:_record` uses `record_saved_path_run`
   - `netcontrol/routes/saved_paths.py:_run_or_404` uses `get_saved_path_run`
   - `netcontrol/routes/saved_paths.py:list_saved_path_runs_api` uses `list_saved_path_runs` · `GET /api/topology/saved-paths/{path_id}/runs` ← `api/savedPaths.ts:useSavedPathRuns` (used by `pages/Topology/SavedPathsModal.tsx`)
+  - `netcontrol/routes/saved_paths.py:list_saved_paths_api` uses `list_saved_path_last_results` · `GET /api/topology/saved-paths` ← `api/savedPaths.ts:useSavedPaths` (used by `pages/Monitoring/AlertPathMode.tsx`, `pages/Topology/SavedPathsModal.tsx`)
 - Candidate tests: `tests/test_saved_paths.py`, `tests/test_command_runs.py`
 
 ## `saved_paths`
 
 - Created in: base schema, 0220_saved_paths
-- Queries (13):
-  - `routes/db/saved_paths.py`: `accept_saved_path_run`, `claim_due_saved_paths`, `count_saved_paths`, `create_saved_path`, `delete_saved_path`, `fail_saved_path_run`, `get_saved_path`, `list_saved_paths`, `purge_saved_path_runs`, `record_saved_path_run`, `saved_path_name_taken`, `set_saved_path_alerted`, `update_saved_path`
+- Queries (14):
+  - `routes/db/saved_paths.py`: `accept_saved_path_run`, `claim_due_saved_paths`, `count_saved_paths`, `create_saved_path`, `delete_saved_path`, `fail_saved_path_run`, `get_saved_path`, `list_saved_path_last_results`, `list_saved_paths`, `purge_saved_path_runs`, `record_saved_path_run`, `saved_path_name_taken`, `set_saved_path_alerted`, `update_saved_path`
 - Callers (12):
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_saved_path_runs`
   - `netcontrol/routes/saved_paths.py:_apply_alert` uses `set_saved_path_alerted`
@@ -40,7 +41,7 @@ Tables from s to z (part 1 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/saved_paths.py:accept_saved_path_api` uses `accept_saved_path_run` · `POST /api/topology/saved-paths/{path_id}/accept` ← `api/savedPaths.ts:useAcceptSavedPath`
   - `netcontrol/routes/saved_paths.py:create_saved_path_api` uses `count_saved_paths`, `create_saved_path` · `POST /api/topology/saved-paths` ← `api/savedPaths.ts:useCreateSavedPath`
   - `netcontrol/routes/saved_paths.py:delete_saved_path_api` uses `delete_saved_path` · `DELETE /api/topology/saved-paths/{path_id}` ← `api/savedPaths.ts:useDeleteSavedPath`
-  - `netcontrol/routes/saved_paths.py:list_saved_paths_api` uses `list_saved_paths` · `GET /api/topology/saved-paths` ← `api/savedPaths.ts:useSavedPaths`
+  - `netcontrol/routes/saved_paths.py:list_saved_paths_api` uses `list_saved_path_last_results`, `list_saved_paths` · `GET /api/topology/saved-paths` ← `api/savedPaths.ts:useSavedPaths`
   - `netcontrol/routes/saved_paths.py:run_due_saved_paths` uses `claim_due_saved_paths`, `fail_saved_path_run`
   - `netcontrol/routes/saved_paths.py:update_saved_path_api` uses `update_saved_path` · `PUT /api/topology/saved-paths/{path_id}` ← `api/savedPaths.ts:useUpdateSavedPath`
 - Candidate tests: `tests/test_saved_paths.py`
@@ -171,15 +172,3 @@ Tables from s to z (part 1 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `delete_old_sla_metrics`
   - `netcontrol/routes/monitoring.py:run_sla_cycle` uses `rollup_sla_metrics`
 - Candidate tests: `tests/test_retention_latest_rows.py`, `tests/test_sla_evaluation.py`, `tests/test_load_scratch.py`, `tests/test_sla_summary.py`
-
-## `sla_target_status`
-
-- Created in: 0074_sla_rollups_and_target_status
-- Queries (3):
-  - `routes/db/host_health.py`: `list_sla_misses_for_hosts`
-  - `routes/db/monitoring.py`: `_sla_compliance`, `get_sla_compliance`
-- Callers (3):
-  - `netcontrol/host_health.py:_reads` uses `list_sla_misses_for_hosts`
-  - `netcontrol/mcp/tools/monitoring.py:get_sla_status` uses `get_sla_compliance`
-  - `netcontrol/routes/monitoring.py:sla_compliance` uses `get_sla_compliance` · `GET /api/sla/compliance` ← `api/monitoring.ts:useSlaCompliance` (used by `pages/Monitoring/SlaTab.tsx`)
-- Candidate tests: `tests/test_sla_evaluation.py`, `tests/test_topology_availability.py`, `tests/test_dashboard_checks.py`, `tests/test_host_health.py`

@@ -6,6 +6,7 @@ Monitoring, dashboard, reports and graph pages (part 3 of 3). One line per sourc
 
 ## netcontrol/static/frontend/src/pages/Monitoring/ (continued)
 
+- `oidProfiles.ts`: Custom OID profiles (Monitoring -> Configure -> OID Profiles).
 - `pathTests.ts`: Path tests (Monitoring -> Services -> Path tests): the form (defaults, validation, request body) and the hop view (unanswered hops, which h…
 - `pollNowStore.ts`: exports PollProgressLine, PollProgress, STORAGE_KEY, bindQueryClient, getPollProgress, subscribePollProgress, isPollRunning, dismissPollProgress, clearPollProgress, startPollNow
 - `probes.ts`: Synthetic probes (Monitoring -> Services -> Probes): the form per probe type (defaults, validation, request body), certificate expiry and t…

@@ -4,6 +4,17 @@
 
 Tables from s to z (part 3 of 8). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `source_status_reads`
+
+- Created in: 0168_source_status_reads
+- Queries (4):
+  - `routes/db/source_status.py`: `delete_source_status_read`, `list_source_status_reads`, `record_source_status_read`
+  - `routes/db/topology_availability.py`: `_add_read_times`
+- Callers (2):
+  - `netcontrol/routes/meraki_topology.py:delete_meraki_org_api` uses `delete_source_status_read` · `DELETE /api/sources/{org_ref}` ← `api/meraki.ts:useDeleteMerakiOrg` (used by `pages/Topology/SourcesModal.tsx`)
+  - `netcontrol/routes/source_status.py:_record` uses `record_source_status_read`
+- Candidate tests: `tests/test_source_status_read.py`, `tests/test_ap_planner.py`, `tests/test_appgate_topology.py`, `tests/test_aws_services.py`, `tests/test_aws_topology.py`, `tests/test_azure_topology.py` (+22)
+
 ## `state_capture_hosts`
 
 - Created in: base schema, 0218_state_captures
@@ -170,15 +181,3 @@ Tables from s to z (part 3 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/services.py:_availability` uses `get_synthetic_probe_metric_sums`
   - `netcontrol/routes/synthetic_probes.py:record_check` uses `record_synthetic_probe_check`
 - Candidate tests: `tests/test_synthetic_probes.py`, `tests/test_app_monitors.py`, `tests/test_services.py`
-
-## `synthetic_probe_results`
-
-- Created in: base schema, 0155_probes_and_services
-- Queries (4):
-  - `routes/db/synthetic_probes.py`: `get_synthetic_probe_metric_sums`, `get_synthetic_probe_results`, `purge_synthetic_probe_data`, `record_synthetic_probe_check`
-- Callers (4):
-  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_synthetic_probe_data`
-  - `netcontrol/routes/services.py:_availability` uses `get_synthetic_probe_metric_sums`
-  - `netcontrol/routes/synthetic_probes.py:probe_results` uses `get_synthetic_probe_results` · `GET /api/monitoring/probes/{probe_id}/results` ← `api/serviceMonitoring.ts:useProbeResults` (used by `pages/Monitoring/ProbeResultsModal.tsx`)
-  - `netcontrol/routes/synthetic_probes.py:record_check` uses `record_synthetic_probe_check`
-- Candidate tests: `tests/test_synthetic_probes.py`, `tests/test_app_monitors.py`, `tests/test_remote_poller_checks.py`, `tests/test_services.py`
