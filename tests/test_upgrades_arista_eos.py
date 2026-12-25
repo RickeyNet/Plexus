@@ -255,6 +255,21 @@ async def test_prestage_warns_about_an_mlag_pair(run) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["prestage", "transfer"])
+@pytest.mark.parametrize(
+    ("reply", "warns"),
+    [("% Unavailable command (not supported on this hardware platform)\n", False), ("% Invalid input\n", True)],
+)
+async def test_a_switch_without_show_module_gets_no_warning(run, phase: str, reply: str, warns: bool) -> None:
+    switch = _Switch()
+    switch.modules = reply
+    rec = await run(phase, switch)
+    assert rec["updates"][f"{phase}_status"] == "completed", rec["log"]
+    assert "show module" in switch.commands
+    assert _said(rec, "warn", "modules could not be read") is warns
+
+
+@pytest.mark.asyncio
 async def test_transfer_passes(run) -> None:
     switch = _Switch()
     rec = await run("transfer", switch)
