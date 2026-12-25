@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Monitoring: the Devices tab sets the monitoring mode of many devices at once: tick them, or **Select all matching** for every device the search and filters match. A confirmation gives the count, and devices you may not change are skipped and counted. Setting a device to **Off** on the device now closes its open poll alerts, with no recovery notice. See [Devices](docs/monitoring.md#devices).
 - Monitoring: **Resolve all matching** on the Alerts tab resolves every open or acknowledged alert the filters match, on every page, after a confirmation that gives the count. An alert whose condition is still there opens again at the next check. See [Alerts](docs/monitoring.md#alerts).
 - Fixed: Monitoring: **Acknowledge all matching** on a list narrowed to one thing (**About:**) now acknowledges only that thing's alerts. It also acknowledged the other alerts matching the rest of the filters.
 - Docs: the upgrade guide's [Arista EOS](docs/upgrade-tool-guide.md#arista-eos) section now describes what an Arista switch upgrade checks and sends at each step, how a rollback works, and what is refused: MLAG pairs, modular chassis and the ISSU option. Hold before commit has no effect on these switches.

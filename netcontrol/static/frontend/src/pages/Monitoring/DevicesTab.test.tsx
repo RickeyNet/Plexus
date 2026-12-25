@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -5,6 +6,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MONITORING_PAGE_SIZE, type MonitoringPoll, monitoringPollsExportPath, monitoringPollsPath } from '@/api/monitoring';
 
 import { DevicesTab } from './DevicesTab';
+import { monitoringModeConfirm, monitoringModeResult } from './devicesList';
+import { resolvedByText } from './helpers';
 
 // The tests render without a DOM, so the URL stands in for typing and
 // clicking: the search, filters and page are read from the query string, and
@@ -22,6 +25,10 @@ const READ_ONLY = { role: 'viewer', feature_access: ['monitoring'] };
 vi.mock('@/api/auth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/auth')>()),
   useAuthStatus: () => ({ data: auth.current }),
+}));
+
+vi.mock('@/components/DialogProvider-context', () => ({
+  useDialogs: () => ({ confirm: vi.fn(), alert: vi.fn() }),
 }));
 
 vi.mock('@/lib/useDebouncedValue', () => ({ useDebouncedValue: (v: unknown) => v }));
@@ -102,9 +109,11 @@ vi.mock('@/api/monitoring', async (importOriginal) => {
 
 function render(url = '/monitoring'): string {
   return renderToStaticMarkup(
-    <MemoryRouter initialEntries={[url]}>
-      <DevicesTab />
-    </MemoryRouter>,
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter initialEntries={[url]}>
+        <DevicesTab />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
@@ -209,5 +218,31 @@ describe('DevicesTab', () => {
     );
     expect(html).toContain('download="devices.csv"');
     expect(monitoringPollsExportPath({ all_hosts: true })).toBe('/api/monitoring/polls/export?all_hosts=true');
+  });
+});
+
+describe('setting the monitoring mode of many devices', () => {
+  it('offers ticking devices and all matching only to a user who may change inventory', () => {
+    const html = render();
+    expect(html).toContain('aria-label="Select edge-sw-09.example.com"');
+    expect(html).toContain('Select all matching (450)');
+    auth.current = READ_ONLY;
+    expect(render()).not.toContain('aria-label="Select edge-sw-09.example.com"');
+    expect(render()).not.toContain('Select all matching');
+  });
+
+  it('confirms with the count, what Off does and the devices left out', () => {
+    expect(monitoringModeConfirm(450, 2, 'off')).toBe(
+      'Set monitoring of 450 devices to Off (inventory only)? Off devices are never polled or reported down and are not counted in availability. Their open poll alerts are closed without a recovery notice. 2 selected devices you may not change are left as they are.',
+    );
+    expect(monitoringModeConfirm(1, 0, 'ping')).toBe('Set monitoring of 1 device to Ping only?');
+    expect(monitoringModeConfirm(3, 1, null)).toContain('A device whose group is Off is no longer polled');
+    expect(monitoringModeResult(3, 1, 2)).toBe(
+      'Monitoring was set on 3 devices. 2 open alerts were closed. 1 selected device you may not change is left as it is.',
+    );
+  });
+
+  it('says Plexus closed an alert of a device turned off, not its source', () => {
+    expect(resolvedByText('auto-resolved (monitoring off)')).toBe('Plexus (monitoring of the device was turned off)');
   });
 });

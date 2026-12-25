@@ -1029,6 +1029,20 @@ export function monitoringPollsExportPath(q: Pick<MonitoringPollsQuery, 'group_i
   })}`;
 }
 
+/** The host ids of the Devices list with these filters, every page. */
+export function monitoringPollHostIds(
+  q: Pick<MonitoringPollsQuery, 'q' | 'monitored_by' | 'down' | 'problems'>,
+): Promise<{ host_ids: number[] }> {
+  return apiRequest(
+    `/monitoring/polls/host-ids${queryString({
+      q: q.q ?? '',
+      monitored_by: q.monitored_by ?? null,
+      down: q.down ?? null,
+      problems: q.problems || null,
+    })}`,
+  );
+}
+
 /** The latest poll per host, one server page (searched on the server). */
 export function useMonitoringPolls(q: MonitoringPollsQuery = {}) {
   const query = {

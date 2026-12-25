@@ -91,25 +91,25 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
 ## `monitoring_alerts`
 
 - Created in: base schema
-- Queries (46):
+- Queries (47):
   - `routes/db/monitoring.py` (31): `_bump_or_continue_alert`, `_continue_closed_alert`, `_notice_from_row` (+28)
   - `routes/db/incidents.py` (4): `_group_locked`, `_scope`, `_select` (+1)
   - `routes/db/escalation_policies.py`: `list_last_escalation_steps`, `list_open_alerts_for_policies`, `record_escalation_step`
   - `routes/db/topology_overlay.py`: `count_open_alerts_by_host`, `list_open_interface_alerts`
   - `routes/db/alert_tickets.py`: `get_unresolved_alert_by_dedup_key`
   - `routes/db/host_dependencies.py`: `list_open_monitoring_alert_metrics`
-  - (+4 files)
-- Callers (80 in 37 files):
+  - (+5 files)
+- Callers (84 in 39 files):
   - `netcontrol/routes/monitoring.py` (32): `_claimed_escalation_pass`, `_evaluate_alerts_for_poll`, `_evaluate_host_reachability` (+29)
   - `netcontrol/routes/host_monitor.py`: `apply_conditions`, `evaluate_host_monitor`, `update_host_monitor_settings`
+  - `netcontrol/routes/inventory.py`: `_insert_host`, `set_hosts_monitoring_mode`, `update_host`
   - `netcontrol/escalation_policies.py`: `_send_step`, `run_policy_pass`
   - `netcontrol/event_alerts.py`: `attach_alerts`, `attach_security_alerts`
   - `netcontrol/incidents.py`: `_down_subject`, `close_finished`
-  - `netcontrol/mcp/tools/monitoring.py`: `get_sla_status`, `list_alerts`
-  - (+31 files)
-- Routes (25): `PUT /api/admin/host-monitor/settings`, `GET /api/availability/topology/entity`, `GET /api/dashboard/top-device-alerts`, `GET /api/deployments/{deployment_id}/correlation`, `GET /api/monitoring/alert-counts/by-rule`, `GET /api/monitoring/alerts` (+19)
-- Requested by (26): `api/dashboard.ts:hostAlertMarksQuery`, `api/dashboard.ts:useHostAlertMarks`, `api/dashboard.ts:useTopDeviceAlerts`, `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useDeploymentCorrelation`, `api/deviceDetail.ts:useMonitoringAlerts` (+20)
-- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_hostless_alerts.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py`, `tests/test_monitoring_list_paging.py`, `tests/test_alert_subject_filter.py` (+82)
+  - (+33 files)
+- Routes (28): `PUT /api/admin/host-monitor/settings`, `GET /api/availability/topology/entity`, `GET /api/dashboard/top-device-alerts`, `GET /api/deployments/{deployment_id}/correlation`, `POST /api/hosts/monitoring-mode`, `PUT /api/hosts/{host_id}` (+22)
+- Requested by (31): `api/dashboard.ts:hostAlertMarksQuery`, `api/dashboard.ts:useHostAlertMarks`, `api/dashboard.ts:useTopDeviceAlerts`, `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useDeploymentCorrelation`, `api/deviceDetail.ts:useMonitoringAlerts` (+25)
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_hostless_alerts.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py`, `tests/test_monitoring_list_paging.py`, `tests/test_alert_subject_filter.py` (+103)
 
 ## `monitoring_incidents`
 

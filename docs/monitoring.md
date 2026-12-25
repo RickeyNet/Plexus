@@ -429,7 +429,13 @@ own (`netcontrol/monitoring_mode.py`, migration 0167):
   **Inherit from group** (`null`) uses its group's mode. A sub-group does not
   inherit its parent group's mode (the interval rule). **Set monitoring…**
   in a group's host selection sets the mode of the selected hosts at once
-  (`POST /api/hosts/monitoring-mode`).
+  (`POST /api/hosts/monitoring-mode`). On the Devices tab,
+  [many devices can be set at once](#devices).
+- **Off closes poll alerts.** When a host is set to **Off** on the host
+  itself (the host form or **Set monitoring**), its unresolved alerts raised
+  by polling are resolved by Plexus, acknowledged ones too, with no recovery
+  notice. Alerts from syslog, traps, security events and vendor feeds stay.
+  Changing a group's mode closes nothing.
 - **Source state.** A `source` host's state is its entity's: `up` and
   `degraded` show up (degraded counts as available, as in the availability
   tracker), `down` shows the host down since the entity went down, `unknown`
@@ -2383,6 +2389,14 @@ The card, or the device's name, opens the device page, whose **Overview**
 ends with the last 50 polls; **Problems only** keeps the devices whose
 state is not OK (see
 [Monitoring mode per group and host](#monitoring-mode-per-group-and-host)).
+With the right to change inventory, each card has a tick box. **Select
+page** ticks the page, ticks are kept from page to page, and **Select all
+matching** takes every device the search and filters match, on every page. A
+new search or filter clears the selection. **Set monitoring** asks for the
+mode (**Full**, **Ping only**, **From topology source**, **Off** or
+**Inherit from group**), then confirms with the number of devices that will
+change, what **Off** does and how many selected devices you may not change;
+those are left as they are.
 A host reported down shows **Down**, or
 **Unreachable behind** and the down host it is behind (see
 [Host down and unreachable hosts](#host-down-and-unreachable-hosts)).

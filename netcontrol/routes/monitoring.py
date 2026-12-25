@@ -3589,6 +3589,26 @@ async def _poll_page(
     return polls, len(flagged)
 
 
+@router.get("/api/monitoring/polls/host-ids")
+@scoped("list")
+async def monitoring_poll_host_ids(
+    request: Request,
+    q: str = Query(default="", max_length=200),
+    monitored_by: str | None = Query(default=None, pattern=r"^(poll|remote|ping|source|off)$"),
+    down: str | None = Query(default=None, pattern=r"^(if_down|vpn_down)$"),
+    problems: bool = Query(default=False),
+):
+    """The host ids of the Devices list with these filters, every page: what
+    "all matching" selects there."""
+    scope = await group_filter(request)
+    filters = {"search": q, "all_hosts": True, "monitored_by": monitored_by, "down": down, **scope}
+    if problems:
+        flagged, _health = await _flagged_hosts(request, scope, filters, None)
+        return {"host_ids": list(flagged)}
+    hosts = await db.get_latest_monitoring_polls(None, None, health_only=True, **filters)
+    return {"host_ids": [host["host_id"] for host in hosts]}
+
+
 # The Devices list as a CSV: one column per thing the list shows.
 _POLL_CSV_COLUMNS = (
     "Hostname",

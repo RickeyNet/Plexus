@@ -1787,3 +1787,156 @@ def test_device_neighbors_list_both_ends_and_omit_unreadable_ones(monkeypatch, r
     )
     assert other.get(url).status_code == 404
     assert admin.get("/api/monitoring/hosts/999999/neighbors").status_code == 404
+
+
+# ── Monitoring mode of many devices ──────────────────────────────────────────
+
+
+def _fleet_beyond_one_page(count: int = 205) -> dict:
+    """Groups east (``count`` hosts, past one page of the Devices list) and west (two)."""
+
+    async def _seed() -> dict:
+        east = await db.create_group("mode-east")
+        west = await db.create_group("mode-west")
+        return {
+            "east": east,
+            "west": west,
+            "easthosts": [
+                await db.add_host(east, f"bulk-{n:03d}.example.com", f"192.0.2.{n + 1}") for n in range(count)
+            ],
+            "westhosts": [
+                await db.add_host(west, f"bulk-w{n}.example.com", f"198.51.100.{n + 1}") for n in range(2)
+            ],
+        }
+
+    return asyncio.run(_seed())
+
+
+def _host_modes() -> dict[int, str | None]:
+    return {int(r["id"]): r["monitoring_mode"] for r in asyncio.run(pg_raw.fetch("SELECT * FROM hosts"))}
+
+
+def test_all_matching_devices_reaches_past_one_page_and_skips_what_the_user_may_not_change(monkeypatch, request):
+    admin = _auth_client(monkeypatch, request)
+    w = _fleet_beyond_one_page()
+    scoped = user_client(
+        admin,
+        "mode-east-writer",
+        features=["monitoring", "inventory", "inventory.write"],
+        read_groups=[w["east"], w["west"]],
+        write_groups=[w["east"]],
+    )
+    page = scoped.get("/api/monitoring/polls?all_hosts=true&with_total=true&q=bulk-&limit=200").json()
+    assert (len(page["polls"]), page["total"]) == (200, 207)
+    ids = scoped.get("/api/monitoring/polls/host-ids?q=bulk-").json()["host_ids"]
+    assert sorted(ids) == sorted(w["easthosts"] + w["westhosts"])
+    assert scoped.get("/api/monitoring/polls/host-ids?q=bulk-w").json()["host_ids"] == w["westhosts"]
+
+    body = {"host_ids": ids, "monitoring_mode": "off", "skip_denied": True}
+    preview = scoped.post("/api/hosts/monitoring-mode", json={**body, "preview": True}).json()
+    assert (sorted(preview["host_ids"]), preview["skipped"]) == (sorted(w["easthosts"]), 2)
+    assert set(_host_modes().values()) == {None}
+    # Without skip_denied the request is still refused whole.
+    assert scoped.post("/api/hosts/monitoring-mode", json={**body, "skip_denied": False}).status_code == 403
+    assert scoped.post("/api/hosts/monitoring-mode", json={**body, "skip_denied": False, "preview": True}).status_code == 400
+
+    done = scoped.post("/api/hosts/monitoring-mode", json=body).json()
+    assert (done["updated"], done["skipped"]) == (205, 2)
+    modes = _host_modes()
+    assert {modes[h] for h in w["easthosts"]} == {"off"}
+    assert {modes[h] for h in w["westhosts"]} == {None}
+    # The list's "Monitored by: Off" filter now matches them, and only them.
+    off = scoped.get("/api/monitoring/polls/host-ids?monitored_by=off").json()["host_ids"]
+    assert sorted(off) == sorted(w["easthosts"])
+
+
+def test_the_matching_host_ids_stay_inside_the_readable_groups(monkeypatch, request):
+    admin = _auth_client(monkeypatch, request)
+    w = _fleet_beyond_one_page(count=2)
+    reader = user_client(admin, "mode-west-reader", features=["monitoring"], read_groups=[w["west"]])
+    assert reader.get("/api/monitoring/polls/host-ids").json()["host_ids"] == w["westhosts"]
+    assert reader.get("/api/monitoring/polls/host-ids?problems=true").json()["host_ids"] == []
+    # Changing the mode takes inventory write.
+    body = {"host_ids": w["westhosts"], "monitoring_mode": "off", "skip_denied": True}
+    assert reader.post("/api/hosts/monitoring-mode", json=body).status_code == 403
+
+
+def test_setting_devices_to_off_closes_their_poll_alerts_without_a_recovery_notice(monkeypatch, request):
+    admin = _auth_client(monkeypatch, request)
+    w = _fleet_beyond_one_page(count=2)
+    host, other = w["easthosts"]
+
+    async def _seed() -> dict[str, int]:
+        async def _alert(host_id: int, name: str, alert_type: str, metric: str = "") -> int:
+            return await db.create_monitoring_alert(
+                host_id=host_id,
+                poll_id=None,
+                alert_type=alert_type,
+                metric=metric or name,
+                message=name,
+                severity="warning",
+                dedup_key=f"{host_id}:{name}",
+                hold_acknowledged=True,
+            )
+
+        made = {
+            "cpu": await _alert(host, "cpu", "threshold"),
+            "down": await _alert(host, "host_down", "status"),
+            "held": await _alert(host, "memory", "threshold"),
+            "syslog": await _alert(host, "power", "syslog"),
+            "vendor": await _alert(host, "meraki wireless", "status"),
+            "other": await _alert(other, "cpu", "threshold"),
+        }
+        await db.acknowledge_monitoring_alert(made["held"], "noc-op")
+        return made
+
+    alerts = asyncio.run(_seed())
+    notices: list[dict] = []
+
+    async def _notice(event: dict) -> None:
+        notices.append(event)
+
+    monkeypatch.setattr("routes.db.monitoring._alert_resolved_hook", _notice)
+
+    # A mode that keeps the device polled closes nothing.
+    ping = admin.post("/api/hosts/monitoring-mode", json={"host_ids": [host], "monitoring_mode": "ping"}).json()
+    assert ping == {"ok": True, "updated": 1, "skipped": 0, "alerts_closed": 0}
+
+    off = admin.post("/api/hosts/monitoring-mode", json={"host_ids": [host], "monitoring_mode": "off"}).json()
+    assert off["alerts_closed"] == 3
+    rows = _alert_rows()
+    for name in ("cpu", "down", "held"):
+        row = rows[alerts[name]]
+        assert (row["state"], row["resolved_by"]) == ("resolved", "auto-resolved (monitoring off)")
+        assert row["cleared_at"]
+    assert rows[alerts["held"]]["acknowledged_by"] == "noc-op"
+    for name in ("syslog", "vendor", "other"):
+        assert rows[alerts[name]]["state"] == "open"
+    assert notices == []
+
+
+def test_inheriting_an_off_group_closes_the_alerts_and_both_happen_or_neither(monkeypatch, request):
+    admin = _auth_client(monkeypatch, request)
+    w = _fleet_beyond_one_page(count=1)
+    host = w["easthosts"][0]
+
+    async def _seed() -> int:
+        await db.set_hosts_monitoring_mode([host], "full")
+        await db.set_group_monitoring_mode(w["east"], "off")
+        return await db.create_monitoring_alert(
+            host_id=host, poll_id=None, alert_type="threshold", metric="cpu", message="cpu", severity="warning"
+        )
+
+    alert = asyncio.run(_seed())
+    # A failure while closing leaves the mode as it was (one transaction).
+    with monkeypatch.context() as broken:
+        broken.setattr("routes.db.monitoring_modes.MONITORING_OFF_RESOLVED_BY", object())
+        with pytest.raises(Exception):  # noqa: B017, PT011 - the driver's own error type
+            asyncio.run(db.set_hosts_monitoring_mode([host], None))
+    assert _host_modes()[host] == "full"
+    assert _alert_rows()[alert]["state"] == "open"
+
+    done = admin.post("/api/hosts/monitoring-mode", json={"host_ids": [host], "monitoring_mode": None}).json()
+    assert done["alerts_closed"] == 1
+    assert _host_modes()[host] is None
+    assert _alert_rows()[alert]["state"] == "resolved"

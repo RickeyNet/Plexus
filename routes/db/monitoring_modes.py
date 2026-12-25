@@ -23,6 +23,7 @@ from routes.db.inventory import group_ids_condition
 __all__ = [
     "EFFECTIVE_MODE_SQL",
     "MONITORED_BY_SQL",
+    "MONITORING_OFF_RESOLVED_BY",
     "POLLED_HOST_SQL",
     "get_monitoring_mode_hosts",
     "set_group_monitoring_mode",
@@ -55,6 +56,27 @@ MONITORED_BY_SQL = (
 )
 
 
+# Who resolved a poll alert of a host that was set to off.
+MONITORING_OFF_RESOLVED_BY = "auto-resolved (monitoring off)"
+# The alerts polling a device raises, which nothing clears once it is not
+# polled. Alerts from syslog, traps, security events and vendor feeds stay.
+_POLL_ALERT_TYPES = (
+    "threshold",
+    "status",
+    "event",
+    "rate_of_change",
+    "no_data",
+    "baseline_deviation",
+    "churn",
+    "running_check",
+    "sla_breach",
+)
+# Metrics of an integration start with its name: its collection raised them.
+_INTEGRATION_METRIC_PREFIXES = ("meraki ", "cato ", "aws ", "azure ", "topology ")
+# Ids per statement, under the driver's limit of bound values.
+_IDS_PER_STATEMENT = 10_000
+
+
 async def set_group_monitoring_mode(group_id: int, mode: str) -> None:
     """Set the monitoring mode of a group's hosts (those with none of their own)."""
     db = await _dbcore.get_db()
@@ -68,21 +90,50 @@ async def set_group_monitoring_mode(group_id: int, mode: str) -> None:
         await db.close()
 
 
-async def set_hosts_monitoring_mode(host_ids: Iterable[int], mode: str | None) -> int:
-    """Set the hosts' own monitoring mode (None: their group's). Returns how
-    many hosts were written; unknown ids are skipped."""
+async def set_hosts_monitoring_mode(host_ids: Iterable[int], mode: str | None) -> tuple[int, int]:
+    """Set the hosts' own monitoring mode (None: their group's). Of those that
+    are now off, the unresolved poll alerts are resolved in the same
+    transaction, with no recovery notice. Returns how many hosts were written
+    (unknown ids are skipped) and how many alerts were closed."""
     ids = sorted({int(h) for h in host_ids})
     if not ids:
-        return 0
-    marks = ", ".join("?" for _ in ids)
+        return 0, 0
+    types = ", ".join("?" for _ in _POLL_ALERT_TYPES)
+    not_integration = " AND ".join("metric NOT LIKE ?" for _ in _INTEGRATION_METRIC_PREFIXES)
+    updated = closed = 0
     db = await _dbcore.get_db()
     try:
-        cursor = await db.execute(
-            f"UPDATE hosts SET monitoring_mode = ? WHERE id IN ({marks})",  # noqa: S608 - placeholders only
-            (mode, *ids),
-        )
+        for start in range(0, len(ids), _IDS_PER_STATEMENT):
+            chunk = ids[start : start + _IDS_PER_STATEMENT]
+            marks = ", ".join("?" for _ in chunk)
+            cursor = await db.execute(
+                f"UPDATE hosts SET monitoring_mode = ? WHERE id IN ({marks})",  # noqa: S608 - placeholders only
+                (mode, *chunk),
+            )
+            updated += int(cursor.rowcount or 0)
+            # An open alert is acknowledged by Plexus; one an operator
+            # acknowledged keeps their name.
+            cursor = await db.execute(
+                f"""UPDATE monitoring_alerts
+                    SET acknowledged_by = CASE WHEN acknowledged = 0 THEN ? ELSE acknowledged_by END,
+                        acknowledged_at = CASE WHEN acknowledged = 0 THEN datetime('now') ELSE acknowledged_at END,
+                        acknowledged = 1, state = 'resolved', ack_expires_at = NULL,
+                        resolved_at = datetime('now'), resolved_by = ?, cleared_at = datetime('now')
+                    WHERE state <> 'resolved' AND subject_kind = '' AND alert_type IN ({types})
+                      AND {not_integration}
+                      AND host_id IN (SELECT h.id FROM hosts h
+                                      WHERE h.id IN ({marks}) AND {EFFECTIVE_MODE_SQL} = 'off')""",  # noqa: S608 - fixed fragments, placeholders only
+                (
+                    MONITORING_OFF_RESOLVED_BY,
+                    MONITORING_OFF_RESOLVED_BY,
+                    *_POLL_ALERT_TYPES,
+                    *(f"{prefix}%" for prefix in _INTEGRATION_METRIC_PREFIXES),
+                    *chunk,
+                ),
+            )
+            closed += int(cursor.rowcount or 0)
         await db.commit()
-        return int(cursor.rowcount or 0)
+        return updated, closed
     except Exception:
         await db.rollback()
         raise
