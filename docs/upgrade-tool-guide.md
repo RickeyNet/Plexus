@@ -977,15 +977,22 @@ One `install replace` of an ISO or golden ISO stages, installs and reloads. Ther
 |---|---|
 | Prestage | `show version`, `show platform`, `show redundancy summary`, `show install request`, the two install summaries (an open install fails Prestage), `show install upgrade-matrix` when the image is already on `harddisk:` (logged only), `show hw-module fpd` (warns) |
 | Transfer | `show media` (refused above 92 % used on `rootfs:`, with less free there than twice the image, or less on `harddisk:` than the image plus 1 GB), `show md5 file` |
-| Activate | `show install request`, the two install summaries, `install replace /harddisk:/<file> noprompt` |
-| Commit | `install commit` |
+| Activate | `show install request`, the two install summaries, `install replace /harddisk:/<file> noprompt`, then `show install request` every minute until the router reloads |
+| Verify | `show version` (release and label), `show platform`, `show redundancy summary`, `show hw-module fpd`, the two install summaries, `show install history last transaction verbose` (logged only). Changes nothing on the router |
+| Commit | `install commit`, then the two install summaries until they agree (up to 10 minutes) |
 
-- The router reloads when it is ready, not at once. The tool waits up to 60 minutes for it to go offline, so plan the maintenance window for the whole install. It does not yet read a failed install request during that wait: check `show install request` on a device that did not go offline.
-- There is no auto-abort timer. A held device stays uncommitted until **Commit** or a reload; the log says what a reload would do.
+- The router reloads when it is ready, not at once. The tool follows the install for up to 60 minutes, so plan the maintenance window for all of it. A campaign created through the API can set `xr_install_timeout` (60 to 7200 seconds). An install that fails, or that ends on the old release without a reload, fails the device with the router's text.
+- After the reload the tool waits for every node, the standby route processor and firmware the router upgrades by itself, then compares the state. It never upgrades firmware or reloads for it.
+- There is no auto-abort timer. A held device stays uncommitted until **Commit** or a reload; the device row and the log say what a reload would do. **Cancel** sends nothing to the router.
+- A failed comparison holds the device, and only **Commit** with a reason keeps the new release. When the router has committed the release itself, there is nothing to hold: a passed comparison makes it verified, a failed one fails the device, and going back is a new campaign with the previous ISO.
+- An install state that cannot be read after the reload holds the device too.
+- **Activate** or **Verify** on a router found on the target (Plexus restarted during the reload, for example) installs nothing and never commits: it compares, then waits for **Commit** while the release is uncommitted.
+- Two routers that share an HSRP or VRRP address in one campaign get a warning: activate them in separate runs.
 - Some upgrades commit themselves (on a Cisco 8000, moving between releases below and above 25.2.1, or a downgrade to a release below 25.4.1). With **Hold before commit** on, Activate refuses them before anything is sent.
 - The tool sends no rollback. To go back after a commit, run a new campaign with the previous ISO.
 - Transfer compares the MD5 of the image on `harddisk:`, or its size with **Skip MD5 verification** on. A golden ISO with a new label on the running release is still copied.
-- Not yet checked, so check by hand: Activate counts a golden ISO with new fixes on the release already running as already on target; multi-chassis systems, several SDRs and optional packages.
+- A golden ISO counts as installed only when the router also shows its label.
+- Multi-chassis systems (nodes in more than one rack) are refused. Not checked, so check by hand: several SDRs, and optional packages the ISO does not hold.
 
 ## Juniper Junos
 

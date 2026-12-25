@@ -813,9 +813,23 @@ class Driver:
         """What the operator must know before this install; nothing refused."""
         return []
 
-    def upgrade_reload_rollback_text(self, running: str | None, target: str | None, model: str | None = None) -> str:
-        """What a reload of the router does while the install is uncommitted."""
+    def upgrade_reload_rollback_text(
+        self, running: str | None, target: str | None, model: str | None = None, *, still_open: bool = False
+    ) -> str:
+        """What a reload of the router does before ``install commit``.
+        ``still_open``: the router was read and the install is uncommitted,
+        whatever ``upgrade_self_commit`` expected."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_reload_rollback_text()")
+
+    def upgrade_running_label(self, output: str) -> str:
+        """The label of the running image in the ``show version`` output, on a
+        platform where one release comes with several; ``""`` when none is shown."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_running_label()")
+
+    def upgrade_install_history_show_command(self) -> str:
+        """The command whose reply the operator reads to see how the last
+        install went, logged as it is after the reload; ``""`` for none."""
+        return ""
 
     def upgrade_no_return_advice(self, running: str | None, target: str | None) -> str:
         """What to add when the device does not come back, or ``""``."""
@@ -925,7 +939,8 @@ class Driver:
           distinct package line, state one of ``I``/``U``/``C``/``D``
         - ``committed`` / ``uncommitted`` / ``inactive`` /
           ``deactivated`` (list[str]): versions per state
-        - ``auto_abort_timer`` (``"active"`` | ``"inactive"`` | None)
+        - ``auto_abort_timer`` (``"active"`` | ``"inactive"`` | None, or
+          ``"none"`` on a platform that has no such timer)
         - ``rollback_in`` (``"HH:MM:SS"`` | None): time left on an
           active timer
 
@@ -997,6 +1012,7 @@ class Driver:
         or None).  An empty dict means the output was not recognised.
         A driver with ``upgrade_running_version`` writes ``sw`` the same
         way, None when it is not a release: the target must equal it.
+        An optional ``refusal`` says why the system is not upgraded at all.
         """
         raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_module_state()")
 
@@ -1099,7 +1115,8 @@ class Driver:
         raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_firmware_show_command()")
 
     def parse_firmware_state(self, output: str) -> dict:
-        """``{"not_current": [text, ...]}``, or ``{}`` when not recognised."""
+        """``{"not_current": [text, ...], "upgrading": [text, ...]}`` (the
+        second is part of the first), or ``{}`` when not recognised."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_firmware_state()")
 
     def upgrade_transfer_show_command(self) -> str:

@@ -69,13 +69,10 @@ privately.
   Needs captures from a lab router.
 - **IOS-XR upgrades cover part of their design**
   (`docs/superpowers/specs/2026-12-21-upgrade-cisco-iosxr-design.md`;
-  `netcontrol/routes/upgrades.py`): no poll of `show install request` while the
-  router installs (only a 60 minute wait to go offline, no `xr_install_timeout`);
-  a router that committed by itself is held or sent `install commit` instead of
-  being reported as such; Activate's "already on target" ignores the golden ISO
-  label (only Transfer calls `upgrade_on_target`); Verify does not wait for
-  FPDs; multi-rack, multi-SDR and optional packages are not refused. No command
-  output has been seen from a router.
+  `netcontrol/routes/upgrades.py`): several SDRs are not refused (`show sdr`
+  lists nodes, not SDR names, so nothing read tells them apart), and optional
+  packages a plain ISO lacks are a warning. No command output has been seen
+  from a router.
 
 ## CI gaps
 

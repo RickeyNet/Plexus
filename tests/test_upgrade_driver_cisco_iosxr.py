@@ -318,8 +318,14 @@ class _Router:
         self.down = False
         self.unread: list[str] = []
         self.base_prompt = PROMPT
+        # What `show install request` says while the install runs; the
+        # session drops when nothing is left.
+        self.requests: list[str] | None = None
+        self.during_install = [f"{STAMP}State: In progress since 00:00\n"]
+        self.alive = True
 
     def login(self, **_params) -> _Router:
+        self.alive, self.requests = True, None
         if self.down:
             self.down = False
             self.replies.update(self.after_reload)
@@ -329,7 +335,7 @@ class _Router:
         return None
 
     def is_alive(self) -> bool:
-        return True
+        return self.alive
 
     def disconnect(self) -> None:
         return None
@@ -338,12 +344,18 @@ class _Router:
         self.written.append(text)
         self.commands.append(text.strip())
         self.unread = [self.install_output]
+        self.requests = list(self.during_install)
 
     def read_channel(self) -> str:
         return self.unread.pop(0) if self.unread else ""
 
     def send_command(self, command: str, **_kwargs) -> str:
         self.commands.append(command)
+        if command == "show install request" and self.requests is not None:
+            self.alive = bool(self.requests)
+            if not self.alive:
+                raise OSError("Socket is closed")
+            return self.requests.pop(0)
         if command == "install commit":
             self.replies.update(self.after_commit)
             return f"{STAMP}Install commit operation has started\n"
@@ -357,17 +369,23 @@ class _Run:
         self.log: list[tuple[str, str]] = []
         self.went_down = True
         self.down_windows: list[int] = []
+        # The states stored before and read after the reload.
+        self.before: dict | None = {}
+        self.after: dict = {}
+        self.audits: list[tuple[str, str]] = []
 
     async def phase(self, phase: str, **options) -> None:
         login = {"username": "lab", "password": "lab"}
         options = {"dest_path": "flash:", "retries": 1, **options}
         if phase == "commit":
-            await upgrades._device_commit(1, dict(self.row), login, options)
+            reason = options.pop("reason", None)
+            await upgrades._device_commit(1, dict(self.row), login, options, override_reason=reason, user="lab-admin")
         else:
             step = {
                 "prestage": upgrades._device_prestage,
                 "transfer": upgrades._device_transfer,
                 "activate": upgrades._device_activate,
+                "verify": upgrades._device_verify,
             }[phase]
             await step(1, dict(self.row), login, [("8201", ISO)], options)
         await asyncio.sleep(0)
@@ -400,11 +418,15 @@ def run(monkeypatch: pytest.MonkeyPatch, tmp_path) -> _Run:
     async def stored_row(_dev_id):
         return dict(run.row)
 
-    async def capture(*_args, **_kwargs):
-        return {"capture_id": 1, "status": "ok", "error": "", "state": {}}
+    async def capture(_dev_id, phase, *_args, **_kwargs):
+        run.router.commands.append(f"({phase} snapshot)")
+        return {"capture_id": 1, "status": "ok", "error": "", "state": run.before if phase == "before" else run.after}
+
+    async def audit(_category, action, *, detail="", **_kwargs):
+        run.audits.append((action, detail))
 
     async def before_state(_dev_id):
-        return {}
+        return run.before
 
     async def went_down(*_args, **kwargs):
         run.down_windows.append(kwargs["timeout"])
@@ -417,7 +439,9 @@ def run(monkeypatch: pytest.MonkeyPatch, tmp_path) -> _Run:
     monkeypatch.setattr(db, "get_upgrade_device", stored_row)
     monkeypatch.setattr(db, "get_upgrade_before_state", before_state)
     monkeypatch.setattr(db, "update_upgrade_device", update)
+    monkeypatch.setattr(db, "delete_upgrade_state_capture", quiet)
     monkeypatch.setattr(db, "get_host", host)
+    monkeypatch.setattr(upgrades, "_audit", audit)
     monkeypatch.setattr(upgrades, "capture_for_upgrade", capture)
     monkeypatch.setattr(upgrades, "_wait_for_down", went_down)
     monkeypatch.setattr(upgrades, "_emit", emit)

@@ -50,6 +50,8 @@ from netcontrol.drivers.show_version import parse_show_version
 # ── Tables read by the upgrade checks and by a state capture ──────────────────
 
 _NODE = re.compile(r"^\d+/[A-Z0-9]+(?:/[A-Z0-9]+)*$")
+# The rack a node is in; a fabric rack has a letter (``F0``).
+_RACK = re.compile(r"^\s*([A-Z]?\d+)/[A-Z]", re.MULTILINE)
 _ROLE = re.compile(r"\s*\((Active|Standby)\)")
 # The states of a node that is running (``show platform``).
 RUNNING_NODE_STATES = ("IOS XR RUN", "OPERATIONAL")
@@ -130,6 +132,9 @@ _FPD_ROW = re.compile(
     r"(?P<status>[A-Z]{2,}(?: [A-Z]+)*)(?=\s|$)",
     re.MULTILINE,
 )
+
+# The states of a firmware upgrade that has not ended.
+_FPD_UPGRADING = ("UPGRADING", "UPGD PREP", "IN QUEUE", "IN PROGRESS")
 
 # ── Storage and install state ─────────────────────────────────────────────────
 
@@ -377,6 +382,10 @@ class CiscoXRDriver(CiscoShowInventory, Driver):
             return None
         return facts.software_version
 
+    def upgrade_running_label(self, output: str) -> str:
+        found = _LABEL.search(output or "")
+        return found[1] if found else ""
+
     def upgrade_on_target(self, image_name: str, state: Any) -> bool:
         """``state`` is the ``show version`` output. A golden ISO can carry new
         fixes on the same release, so its label must be the running one too."""
@@ -386,8 +395,7 @@ class CiscoXRDriver(CiscoShowInventory, Driver):
         label = _image_label(image_name)
         if not label:
             return True
-        running = _LABEL.search(state)
-        return bool(running and running[1] in (label, f"{release}-{label}"))
+        return self.upgrade_running_label(state) in (label, f"{release}-{label}")
 
     def upgrade_image_problem(self, filename: str, model: str | None = None) -> str:
         if not self.upgrade_image_version(filename):
@@ -513,7 +521,10 @@ class CiscoXRDriver(CiscoShowInventory, Driver):
         return {
             "not_current": [
                 f"{row['node']} {row['device']} {row['status']}" for row in rows if row["status"] != "CURRENT"
-            ]
+            ],
+            "upgrading": [
+                f"{row['node']} {row['device']} {row['status']}" for row in rows if row["status"] in _FPD_UPGRADING
+            ],
         }
 
     def upgrade_redundancy_show_command(self) -> str:
@@ -561,7 +572,11 @@ class CiscoXRDriver(CiscoShowInventory, Driver):
                     "role": role[1].lower() if role else None,
                 }
             )
-        return {"modular": True, "chassis_type": None, "modules": modules}
+        racks = sorted(set(_RACK.findall(output)))
+        refusal = ""
+        if len(racks) > 1:
+            refusal = f"This is a multi-chassis system (racks {', '.join(racks)}). Upgrade this system by hand"
+        return {"modular": True, "chassis_type": None, "modules": modules, "refusal": refusal}
 
     def upgrade_install_status_show_command(self) -> str:
         return "show install request"
@@ -596,7 +611,7 @@ class CiscoXRDriver(CiscoShowInventory, Driver):
             "uncommitted": [] if same else [active[0]],
             "inactive": [],
             "deactivated": [],
-            "auto_abort_timer": None,
+            "auto_abort_timer": "none",
             "rollback_in": None,
         }
 
@@ -626,6 +641,15 @@ class CiscoXRDriver(CiscoShowInventory, Driver):
     def upgrade_commit_command(self) -> str:
         return "install commit"
 
+    def upgrade_install_history_show_command(self) -> str:
+        return "show install history last transaction verbose"
+
+    def upgrade_unsettled_advice(self, running_version: str, timer: str) -> str:
+        return (
+            "Plexus did not send install commit. Check the router, then run Verify: it compares the state and, "
+            f"while {running_version} is uncommitted, waits for Commit"
+        )
+
     def upgrade_self_commit(self, running: str | None, target: str | None, model: str | None = None) -> SelfCommit:
         now, then = _numbers(running), _numbers(target)
         case = ""
@@ -643,8 +667,11 @@ class CiscoXRDriver(CiscoShowInventory, Driver):
 
     # Rollback: by hand, Plexus sends none
 
-    def upgrade_reload_rollback_text(self, running: str | None, target: str | None, model: str | None = None) -> str:
-        if self.upgrade_self_commit(running, target, model).case and _numbers(running) and _numbers(target):
+    def upgrade_reload_rollback_text(
+        self, running: str | None, target: str | None, model: str | None = None, *, still_open: bool = False
+    ) -> str:
+        expected = not still_open and self.upgrade_self_commit(running, target, model).case
+        if expected and _numbers(running) and _numbers(target):
             return "Already committed: a reload will not undo it"
         now, then = _numbers(running), _numbers(target)
         if now and then and now < _ENCRYPTED and then < _ENCRYPTED:
