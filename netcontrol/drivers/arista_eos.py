@@ -55,6 +55,16 @@ _SWI_LISTED = re.compile(r"^\s*-[rwx-]+\s.*?\s([\w.-]+\.swi)\s*$", re.MULTILINE 
 _BOOT_IMAGE = re.compile(r"^[ \t]*Software image:[ \t]*(\S+)[ \t]*\r?$", re.MULTILINE)
 _SHA512 = re.compile(r"(?<![0-9A-Za-z])[0-9A-Fa-f]{128}(?![0-9A-Za-z])")
 _RELOAD_CONFIRM = re.compile(r"Proceed with reload\?\s*\[confirm\]\s*$")
+_CPU_IDLE = re.compile(r"^%?Cpu\(s\):.*?([\d.]+)[ %]*id\b", re.MULTILINE)
+_MEMORY_TOTAL = re.compile(r"^[KMG]iB Mem\s*:\s*([\d.]+)\+?\s*total", re.MULTILINE)
+_MEMORY_AVAILABLE = re.compile(r"([\d.]+)\+?\s*avail Mem")
+# The ``show mlag`` lines of a healthy pair.
+_MLAG_HEALTHY = {
+    "state": "active",
+    "negotiation status": "connected",
+    "peer-link status": "up",
+    "local-int status": "up",
+}
 
 
 def _image_name(path: str) -> str:
@@ -208,6 +218,8 @@ class AristaEOSDriver(CiscoStyleTables, Driver):
     # has been seen on a switch.
 
     image_checksum = "sha512"
+    # The library checks the copy with Linux commands from the switch's shell.
+    transfer_filesystem = "/mnt/flash"
 
     def _image_path(self, image_path: str) -> str:
         prefix = next((p for p in (f"{FLASH}/", FLASH) if image_path.startswith(p)), "")
@@ -319,6 +331,63 @@ class AristaEOSDriver(CiscoStyleTables, Driver):
             return {}
         entry = {"scope": "active", "boot": match.group(1), "manual_boot": None, "config_register": None}
         return {"entries": [entry]}
+
+    def upgrade_boot_image_missing(self, state: dict, listing: str) -> str:
+        boot = state["entries"][0]["boot"]
+        if self.parse_image_size(listing, _image_name(boot)) is not None:
+            return ""
+        return f"boot-config names {boot}, which dir flash: does not list, so a reload would not boot it"
+
+    # Health
+
+    def upgrade_resources_show_command(self) -> str:
+        return "show processes top once"
+
+    def parse_resources(self, output: str) -> dict[str, float | None]:
+        # Memory in use is what is not available: "used" alone leaves out the
+        # cache on some releases and counts it on others.
+        idle = _CPU_IDLE.search(output or "")
+        total, available = (pattern.search(output or "") for pattern in (_MEMORY_TOTAL, _MEMORY_AVAILABLE))
+        memory = None
+        if total and available and float(total[1]):
+            memory = round(100 * (1 - float(available[1]) / float(total[1])), 1)
+        return {"cpu_pct": round(100 - float(idle[1]), 1) if idle else None, "memory_pct": memory}
+
+    def upgrade_advisory_show_commands(self) -> list[str]:
+        return ["show mlag", "show module"]
+
+    def parse_upgrade_advisories(self, outputs: dict[str, str]) -> list[str]:
+        warnings = []
+        mlag = outputs.get("show mlag", "")
+        said: dict[str, str] = {}
+        for line in mlag.splitlines():
+            key, _, value = line.partition(":")
+            said.setdefault(key.strip().lower(), value.strip())
+        if _error_line(mlag) or "mlag" not in mlag.lower():
+            warnings.append("Whether this switch is in an MLAG pair could not be read")
+        elif said.get("domain-id"):
+            wrong = [
+                f"{key} is {said.get(key) or 'not shown'}"
+                for key, healthy in _MLAG_HEALTHY.items()
+                if said.get(key, "").lower() != healthy
+            ]
+            if said.get("active-partial", "0") != "0":
+                wrong.append(f"{said['active-partial']} port(s) active-partial")
+            health = "not healthy: " + ", ".join(wrong) if wrong else "healthy"
+            warnings.append(
+                f"This switch is in MLAG pair {said['domain-id']} ({health}). "
+                "Do not reload both switches of the pair at once"
+            )
+        # How many supervisors a chassis holds is not read: no confirmed layout.
+        modules = outputs.get("show module", "")
+        if _error_line(modules):
+            warnings.append("The modules could not be read")
+        elif re.search(r"\bSupervisor", modules, re.IGNORECASE):
+            warnings.append(
+                "Modular chassis: whether it has a second supervisor is not read, "
+                "and standby flash space could not be read"
+            )
+        return warnings
 
     # Activate and reload
 

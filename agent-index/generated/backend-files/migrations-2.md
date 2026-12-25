@@ -90,3 +90,4 @@
 - `0234_upgrade_device_previous_boot.py`: Migration 0234: the way back of an upgraded device that boots an image file.
 - `0235_upgrade_device_stack_members.py`: Migration 0235: how many stack members reload with an upgrade device.
 - `0236_software_versions_hardware_eox.py`: Migration 0236: tracked devices, the vendor's hardware end-of-life status.
+- `0237_upgrade_image_sha512.py`: Migration 0237: the SHA-512 of an upgrade image.

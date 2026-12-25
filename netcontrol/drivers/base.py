@@ -1051,6 +1051,23 @@ class Driver:
         """``{"cpu_pct", "memory_pct"}`` in use, None for one not shown."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_resources()")
 
+    # Where the SCP copy goes when the library needs another spelling than the
+    # device's own, one it reads from a shell on the device ("": the destination).
+    transfer_filesystem: str = ""
+
+    def upgrade_boot_image_missing(self, state: dict, listing: str) -> str:
+        """Why the image the boot settings name (``parse_boot_vars``) is not in
+        ``listing`` (the reply of the storage command), or ``""``."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_boot_image_missing()")
+
+    def upgrade_advisory_show_commands(self) -> list[str]:
+        """Commands whose answers Prestage and Transfer report as warnings."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_advisory_show_commands()")
+
+    def parse_upgrade_advisories(self, outputs: dict[str, str]) -> list[str]:
+        """The warnings in the replies of ``upgrade_advisory_show_commands()``."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_upgrade_advisories()")
+
     def upgrade_session_show_command(self) -> str:
         """The command that lists open configuration sessions."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_session_show_command()")

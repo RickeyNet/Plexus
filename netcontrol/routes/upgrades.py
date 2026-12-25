@@ -1257,6 +1257,7 @@ async def _store_uploaded_image(request: Request, file: UploadFile) -> dict:
     # a concurrent upload of the same name never truncates or deletes the
     # file a stored image row points to.
     md5 = hashlib.md5(usedforsecurity=False)
+    sha512 = hashlib.sha512()
     size = 0
     try:
         handle, upload_path = tempfile.mkstemp(prefix=".upload-", suffix=".partial", dir=SOFTWARE_IMAGES_DIR)
@@ -1277,6 +1278,7 @@ async def _store_uploaded_image(request: Request, file: UploadFile) -> dict:
                     )
                 f.write(chunk)
                 md5.update(chunk)
+                sha512.update(chunk)
     except HTTPException:
         _remove_partial_upload(upload_path)
         raise
@@ -1288,6 +1290,7 @@ async def _store_uploaded_image(request: Request, file: UploadFile) -> dict:
     stored_from = upload_path
 
     md5_hash = md5.hexdigest()
+    sha512_hash = sha512.hexdigest()
     original_name = filename
 
     # Auto-detect version from filename
@@ -1327,6 +1330,7 @@ async def _store_uploaded_image(request: Request, file: UploadFile) -> dict:
             _remove_partial_upload(upload_path)
             stored_from = ups.staged_path
         filename, size, md5_hash = ups.filename, ups.size, ups.md5_hash
+        sha512_hash = ""  # of the upload, not of the file extracted from it
         version, model_pattern = ups.image.version, ups.image.ups_id
         platform, notes = apc_upgrade.IMAGE_PLATFORM, ups.notes
     dest = os.path.join(SOFTWARE_IMAGES_DIR, filename)
@@ -1342,6 +1346,7 @@ async def _store_uploaded_image(request: Request, file: UploadFile) -> dict:
             platform=platform,
             notes=notes,
             uploaded_by=user,
+            sha512_hash=sha512_hash,
         )
     except Exception as exc:
         # Only this request's own temporary file is removed: when another
@@ -4699,6 +4704,60 @@ async def _open_change_gate(conn, device_type) -> str:
     return problem
 
 
+async def _boot_image_missing(conn, device_type) -> str:
+    """Why the image the device boots is not shown to be on it, or ``""``,
+    where the driver can tell."""
+    driver = get_driver(device_type)
+    if not driver.implements("upgrade_boot_image_missing"):
+        return ""
+    state, note = await _read_upgrade_show(conn, device_type, "upgrade_boot_vars_show_command", "parse_boot_vars")
+    if state is None:
+        return f"The boot settings could not be read ({note})"
+    listing = driver.upgrade_storage_commands()[0]
+    return await _read_problem(conn, listing, functools.partial(driver.upgrade_boot_image_missing, state))
+
+
+async def _emit_upgrade_advisories(conn, campaign_id, dev_id, ip, device_type) -> None:
+    """Log what the driver only warns about. A command that fails is a warning
+    too, never a stop."""
+    driver = get_driver(device_type)
+    if not driver.implements("upgrade_advisory_show_commands"):
+        return
+    outputs = {}
+    for command in driver.upgrade_advisory_show_commands():
+        try:
+            outputs[command] = await asyncio.to_thread(conn.send_command, command, read_timeout=60) or ""
+        except Exception as exc:
+            await _emit(campaign_id, dev_id, "warn", f"{command} failed ({exc})", host=ip)
+            await _require_session(conn)
+    for warning in driver.parse_upgrade_advisories(outputs):
+        await _emit(campaign_id, dev_id, "warn", warning, host=ip)
+
+
+async def _boot_overwrite_refusal(conn, device_type, path: str) -> str:
+    """Why the file at ``path``, which is not the server's copy, must not be
+    copied over, or ``""``."""
+    driver = get_driver(device_type)
+    if not driver.implements("upgrade_overwrite_refusal"):
+        return ""
+    state, _note = await _read_upgrade_show(conn, device_type, "upgrade_boot_vars_show_command", "parse_boot_vars")
+    refusal = driver.upgrade_overwrite_refusal(path, state)
+    return refusal and f"{refusal}. The {os.path.basename(path.replace(':', '/'))} on flash is not the server's copy"
+
+
+async def _server_checksum(image_path: str, algorithm: str) -> str:
+    """The server copy's SHA-512 as recorded for the image. One stored before
+    that was kept is computed from the file and recorded now."""
+    image = await db.get_upgrade_image_by_filename(os.path.basename(image_path))
+    stored = (image or {}).get(f"{algorithm}_hash")
+    if stored:
+        return stored
+    digest = await asyncio.to_thread(_compute_checksum, image_path, algorithm)
+    if image:
+        await db.update_upgrade_image(image["id"], **{f"{algorithm}_hash": digest})
+    return digest
+
+
 async def _save_running_config(conn, device_type) -> str:
     """Save the running configuration. Returns why the reply does not show it
     was saved, where the driver can tell, else ``""``; raises when the
@@ -4842,7 +4901,7 @@ async def _copied_image_problem(
     command = command or driver.upgrade_checksum_show_command(f"{dest_path}{image_name}")
     name, wanted = _checksum_name(driver), local_md5.lower()
     if driver.image_checksum != "md5":
-        wanted = await asyncio.to_thread(_compute_checksum, image_path, driver.image_checksum)
+        wanted = await _server_checksum(image_path, driver.image_checksum)
     output = await asyncio.to_thread(conn.send_command, command, read_timeout=900) or ""
     digest = driver.parse_checksum(output)
     if digest is None:
@@ -5252,6 +5311,8 @@ async def _device_prestage(campaign_id, dev, credentials, image_map, options):
             boot_err = f"show version does not show a {driver.display_name} release, so the device is not upgraded"
         if not boot_err:
             boot_err = await _open_change_gate(conn, device_type)
+        if not boot_err:
+            boot_err = await _boot_image_missing(conn, device_type)
         if boot_err:
             await _fail_upgrade_device(campaign_id, dev_id, ip, boot_err, status_keys=("prestage_status",))
             return
@@ -5306,6 +5367,8 @@ async def _device_prestage(campaign_id, dev, credentials, image_map, options):
                 if warnings:
                     status_msg += f" (warnings: {'; '.join(warnings)})"
                 await _emit(campaign_id, dev_id, "success", status_msg, host=ip)
+
+        await _emit_upgrade_advisories(conn, campaign_id, dev_id, ip, device_type)
 
         # Backup config
         if not options.get("skip_backup"):
@@ -5747,18 +5810,24 @@ async def _device_transfer(campaign_id, dev, credentials, image_map, options):
             return
         image_path = local_image
 
-        # Compute local MD5
+        await _emit_upgrade_advisories(conn, campaign_id, dev_id, ip, device_type)
+
+        # Compute local MD5 (or the hash this platform compares instead)
         local_md5 = None
-        if not options.get("skip_md5"):
+        if not options.get("skip_md5") and driver.image_checksum != "md5":
+            name = _checksum_name(driver)
+            local_md5 = await _server_checksum(image_path, driver.image_checksum)
+            await _emit(campaign_id, dev_id, "info", f"Server {name}: {local_md5}", host=ip)
+        elif not options.get("skip_md5"):
             await _emit(campaign_id, dev_id, "info", "Computing local MD5 hash...", host=ip)
             local_md5 = await asyncio.to_thread(_compute_md5, image_path)
             await _emit(campaign_id, dev_id, "info", f"Local MD5: {local_md5}", host=ip)
-        elif state is not None:
+        elif state is not None or driver.image_checksum != "md5":
             await _emit(
                 campaign_id,
                 dev_id,
                 "warn",
-                "MD5 check skipped by campaign options - comparing only the file size with the server copy",
+                f"{_checksum_name(driver)} check skipped by campaign options - comparing only the file size with the server copy",
                 host=ip,
             )
 
@@ -5818,6 +5887,8 @@ async def _device_transfer(campaign_id, dev, credentials, image_map, options):
             copy_err = await _storage_gate(
                 conn, device_type, red, image_name, os.path.getsize(image_path), image_ready=image_ready
             )
+            if not copy_err and exists and not image_ready:
+                copy_err = await _boot_overwrite_refusal(conn, device_type, f"{dest_path}{image_name}")
             if not copy_err and not image_ready and driver.implements("upgrade_transfer_show_command"):
                 copy_err = await _read_problem(
                     conn, driver.upgrade_transfer_show_command(), driver.parse_transfer_problem
@@ -5887,7 +5958,7 @@ async def _device_transfer(campaign_id, dev, credentials, image_map, options):
             options,
             campaign_id=campaign_id,
             dev_id=dev_id,
-            find_on_device=package is None,
+            find_on_device=package is None and not driver.transfer_filesystem,
             driver=driver,
         )
         elapsed = time.time() - start_time
@@ -5972,6 +6043,8 @@ async def _device_transfer(campaign_id, dev, credentials, image_map, options):
             err_detail = f"SCP transfer failed: {transfer_err}" if transfer_err else "SCP transfer failed"
             if package and "pattern not detected" in str(transfer_err).lower():
                 err_detail += ". The copy opens a shell on the device: check that this account may use it"
+            elif driver.transfer_filesystem:
+                err_detail += ". Check that the switch allows SCP and that this account may enter its shell (bash)"
             await db.update_upgrade_device(dev_id, transfer_status="failed", phase="failed", error_message=err_detail)
             await _emit_device_status(campaign_id, dev_id, transfer_status="failed", error_message=err_detail)
             await _emit(
@@ -10459,6 +10532,7 @@ async def _transfer_image(
     last_error = None
     # A folder is named as it is; a file system ends in one colon.
     file_system = dest_path.rstrip("/") if dest_path.startswith("/") else dest_path.rstrip("/:") + ":"
+    file_system = driver.transfer_filesystem or file_system
 
     for attempt in range(1, max_attempts + 1):
         if attempt > 1:

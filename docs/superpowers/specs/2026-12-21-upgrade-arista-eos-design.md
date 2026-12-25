@@ -1,7 +1,7 @@
 # Arista EOS upgrades with the upgrade tool
 
-Status: design. [Snapshot commands](#snapshot-commands) and the driver's methods
-are built; the upgrade route uses only part of them (see
+Status: design. [Snapshot commands](#snapshot-commands), the driver's methods,
+Prestage and Transfer are built; Activate and Verify are not (see
 `agent-index/known-issues.md`). The design calls were made by the assistant under the
 "fewer questions, just build" rule and have not been reviewed by the owner.
 
@@ -31,7 +31,7 @@ Pages the excerpts came from:
 - [EOS Hardening Guide](https://arista.my.site.com/AristaCommunity/s/article/arista-eos-hardening-guide)
 - [Community question on a checksum that changed after a reload](https://arista.my.site.com/AristaCommunity/s/question/0D5Uw00000CVB3fKAH/what-is-md5-value-of-eos4313mswi)
 
-## What the driver has today
+## What the driver had before this design was built
 
 `netcontrol/drivers/arista_eos.py` **[code]**:
 

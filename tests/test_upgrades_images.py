@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 
 import netcontrol.app as app_module
@@ -103,6 +104,7 @@ def test_upload_and_delete_image(image_client):
     listed = client.get("/api/upgrades/images")
     assert listed.status_code == 200
     assert len(listed.json()) == 1
+    assert listed.json()[0]["sha512_hash"] == hashlib.sha512(payload).hexdigest()
 
     delete_resp = client.delete(f"/api/upgrades/images/{body['id']}")
     assert delete_resp.status_code == 200, delete_resp.text

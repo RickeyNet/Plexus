@@ -318,6 +318,7 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 - `(module)`: After the switchover `install commit` must not run until the former active is back as STANDBY HOT - committing mid-ISSU aborts the operation and the chassis rolls back.
 - `_probe_redundancy`: Best-effort `show redundancy` read for the transfer phase. Returns the parsed dict, or `None` when the platform has no redundancy concept *or* the read failed - a flaky `show redundancy` must never block a transfer on its own. Callers use it to widen timeouts and to run `_transfer_standby_gate`.
 - `_send_package_activate`: Send an install that reloads the device by itself and read it to its end (`_read_activate_reply`). The output is read from the first line: a question or a failure in it must not be lost to a prompt timeout.
+- `_boot_overwrite_refusal`: Why the file at `path`, which is not the server's copy, must not be copied over, or `""`.
 - `_image_refusal`: Why this image must not be copied to or installed on this device, or `""`: its name, the model, the release step or the filesystem. `_package_gate` decides that for a platform with the package checks.
 - `_require_session`: Raise when the session is gone: the best-effort steps of Prestage log a failed read and go on, which must not pass a device nobody reached.
 - `_image_file_refusal`: Why the image must not be activated, or `""`. Read before any change. `extracted`: an interrupted run already unpacked the archive.

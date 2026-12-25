@@ -2949,6 +2949,7 @@ CREATE TABLE IF NOT EXISTS upgrade_images (
     original_name   TEXT    NOT NULL DEFAULT '',
     file_size       INTEGER NOT NULL DEFAULT 0,
     md5_hash        TEXT    NOT NULL DEFAULT '',
+    sha512_hash     TEXT    NOT NULL DEFAULT '',
     model_pattern   TEXT    NOT NULL DEFAULT '',
     version         TEXT    NOT NULL DEFAULT '',
     platform        TEXT    NOT NULL DEFAULT 'iosxe',

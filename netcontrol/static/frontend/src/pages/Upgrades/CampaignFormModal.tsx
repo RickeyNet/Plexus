@@ -59,7 +59,7 @@ type BooleanOptionKey =
 
 const BOOLEAN_OPTIONS: { key: BooleanOptionKey; label: string; help?: string }[] = [
   { key: 'skip_backup', label: 'Skip config backup' },
-  { key: 'skip_md5', label: 'Skip MD5 verification' },
+  { key: 'skip_md5', label: 'Skip image checksum' },
   {
     key: 'skip_health_check',
     label: 'Skip health check',
