@@ -36,6 +36,11 @@ def admin(monkeypatch, request):
     return admin_client(monkeypatch, request)
 
 
+def custom(client, query=""):
+    """The runbooks listed, without the built-in ones."""
+    return [r for r in client.get(API + query).json()["runbooks"] if not r["built_in"]]
+
+
 def writer(admin, name="writer"):
     return user_client(admin, name, features=["jobs", "jobs.write"])
 
@@ -55,9 +60,9 @@ def test_create_read_change_and_delete(admin):
     url = f"{API}/{runbook['id']}"
 
     assert admin.get(url).json() == runbook
-    assert [r["id"] for r in admin.get(API).json()["runbooks"]] == [runbook["id"]]
-    assert admin.get(API + "?device_type=cisco_ios").json()["runbooks"] == [runbook]
-    assert admin.get(API + "?device_type=juniper_junos").json()["runbooks"] == []
+    assert [r["id"] for r in custom(admin)] == [runbook["id"]]
+    assert custom(admin, "?device_type=cisco_ios") == [runbook]
+    assert custom(admin, "?device_type=juniper_junos") == []
 
     changed = admin.put(url, json=body(name="Port down", steps=body()["steps"][1:], version=1))
     assert changed.status_code == 200, changed.text
@@ -80,7 +85,7 @@ def test_a_refused_step_says_why_and_stores_and_changes_nothing(admin):
         assert answer.json()["error"]["message"] == (
             "Step 1: 'reload' is not on the allow list of any device type of this runbook"
         )
-    assert admin.get(API).json()["runbooks"] == [before]
+    assert custom(admin) == [before]
 
 
 def test_a_save_over_someone_elses_newer_version_is_refused(admin):
@@ -134,7 +139,7 @@ def test_a_user_limited_to_some_device_groups_can_use_runbooks(admin):
     assert group.status_code == 201, group.text
     limited = user_client(admin, "limited", features=["jobs", "jobs.write"], write_groups=[group.json()["id"]])
     assert limited.post(API, json=body()).status_code == 201
-    assert len(limited.get(API).json()["runbooks"]) == 1
+    assert len(custom(limited)) == 1
 
 
 async def test_a_built_in_runbook_is_read_only_even_for_an_admin(admin):
