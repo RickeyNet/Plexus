@@ -5203,6 +5203,72 @@ async def _copy_to_alternate(conn, campaign_id, dev_id, ip, package: Driver, mod
     return ""
 
 
+async def _open_install_gate(conn, campaign_id, dev_id, ip, device_type, running_version, options) -> str | None:
+    """Why Prestage stops at an install left open on the device, or None.
+    A state that cannot be read is a warning, a lost session raises."""
+    state, note = await _read_install_state(conn, device_type)
+    if state is None:
+        await _require_session(conn)
+        if note:
+            await _emit(campaign_id, dev_id, "warn", f"Install state check skipped: {note} - continuing", host=ip)
+        return None
+    await _emit(campaign_id, dev_id, "info", f"Install state: {_install_state_text(state)}", host=ip)
+    if not _install_pending(state):
+        return None
+    if options.get("commit_pending_install") and _can_commit_pending(state, running_version):
+        await _emit(
+            campaign_id,
+            dev_id,
+            "warn",
+            f"Running version {running_version} is not committed; Activate commits it first",
+            host=ip,
+        )
+        return None
+    return (
+        f"An install is left open on the device ({_install_state_text(state)}); commit it or reload first. "
+        "Nothing was changed"
+    )
+
+
+async def _report_upgrade_path(conn, campaign_id, dev_id, ip, driver, image_name, dest_path, model) -> None:
+    """Log what the device says about moving to an image it already holds.
+    Nothing is refused on it."""
+    if not image_name or driver.upgrade_image_problem(image_name, model):
+        return
+    try:
+        command = driver.upgrade_path_show_command(f"{dest_path}{image_name}")
+        if not await asyncio.to_thread(_image_on_flash, conn, driver, image_name, dest_path):
+            await _emit(
+                campaign_id,
+                dev_id,
+                "info",
+                f"{image_name} is not on the device yet: the upgrade path is not checked",
+                host=ip,
+            )
+            return
+        output = await asyncio.to_thread(conn.send_command, command, read_timeout=300)
+        answer = driver.parse_upgrade_path(output or "")
+    except Exception as exc:
+        await _emit(campaign_id, dev_id, "warn", f"The upgrade path could not be checked: {exc}", host=ip)
+        return
+    if answer:
+        await _emit(campaign_id, dev_id, "info", f"{command}:\n{answer[:2000]}", host=ip)
+    else:
+        await _emit(campaign_id, dev_id, "warn", "The upgrade path could not be read", host=ip)
+
+
+async def _report_firmware(conn, campaign_id, dev_id, ip, device_type) -> None:
+    """Warn about hardware firmware that is not current."""
+    state, note = await _read_upgrade_show(conn, device_type, "upgrade_firmware_show_command", "parse_firmware_state")
+    if state is None:
+        if note:
+            await _emit(campaign_id, dev_id, "warn", f"Firmware state could not be read: {note}", host=ip)
+    elif state["not_current"]:
+        await _emit(
+            campaign_id, dev_id, "warn", f"Firmware not current: {'; '.join(state['not_current'][:10])}", host=ip
+        )
+
+
 async def _device_prestage(campaign_id, dev, credentials, image_map, options):
     """Prestage: health check, backup config, save it, and where ``install add``
     is a step of its own, remove inactive packages.
@@ -5279,6 +5345,8 @@ async def _device_prestage(campaign_id, dev, credentials, image_map, options):
             boot_err = f"show version does not show a {driver.display_name} release, so the device is not upgraded"
         if not boot_err:
             boot_err = await _open_change_gate(conn, device_type)
+        if not boot_err and driver.upgrade_install_state_show_commands():
+            boot_err = await _open_install_gate(conn, campaign_id, dev_id, ip, device_type, current_version, options)
         if boot_err:
             await _fail_upgrade_device(campaign_id, dev_id, ip, boot_err, status_keys=("prestage_status",))
             return
@@ -5379,6 +5447,14 @@ async def _device_prestage(campaign_id, dev, credentials, image_map, options):
                 await _fail_upgrade_device(campaign_id, dev_id, ip, save_err, status_keys=("prestage_status",))
                 return
             await _emit(campaign_id, dev_id, "success", "Configuration saved", host=ip)
+
+        # Read only, and only where the driver names the commands.
+        if driver.implements("upgrade_path_show_command"):
+            await _report_upgrade_path(conn, campaign_id, dev_id, ip, driver, image_name, dest_path, model)
+            await _require_session(conn)
+        if driver.implements("upgrade_firmware_show_command"):
+            await _report_firmware(conn, campaign_id, dev_id, ip, device_type)
+            await _require_session(conn)
 
         # Free storage: the platform's own cleanup, or the inactive packages,
         # which only install add leaves behind.
@@ -5656,6 +5732,10 @@ async def _device_transfer(campaign_id, dev, credentials, image_map, options):
             if det_model:
                 await db.update_upgrade_device(dev_id, model=det_model, current_version=running_version or "")
             on_target = _runs_release(running_version, expected_version, device_type)
+            if on_target and driver.implements("upgrade_on_target"):
+                # The same release can carry new fixes (a golden ISO's label).
+                output = await asyncio.to_thread(conn.send_command, driver.show_version_command(), read_timeout=60)
+                on_target = driver.upgrade_on_target(image_name, output or "")
             if earlier.install_until and not on_target:
                 await _fail_upgrade_device(
                     campaign_id,
@@ -10352,6 +10432,8 @@ async def _health_check(conn, hostname, device_type="cisco_xe", issu=False, upgr
         for problem in _redundancy_problems(red, issu and not driver.implements("upgrade_impact_problem")):
             warnings.append(problem)
             critical = True
+        if red and red.get("nsr_ready") is False:
+            warnings.append("NSR is not ready on the standby")
     except Exception as exc:
         if issu:
             warnings.append(f"Redundancy check failed (required for ISSU): {exc}")

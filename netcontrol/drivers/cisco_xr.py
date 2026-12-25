@@ -123,6 +123,14 @@ def _image_label(filename: str) -> str:
     return filename[release.end() : -len(".iso")].lstrip("-_")
 
 
+# A row of ``show hw-module fpd``: location, card, hardware version, device,
+# attributes (may be blank), status.
+_FPD_ROW = re.compile(
+    r"^\s*(?P<node>\d+/[\w/]+)\s+\S+\s+\d+\.\d+\s+(?P<device>\S+)\s+(?:[BSP*]{1,3}\s+)?"
+    r"(?P<status>[A-Z]{2,}(?: [A-Z]+)*)(?=\s|$)",
+    re.MULTILINE,
+)
+
 # ── Storage and install state ─────────────────────────────────────────────────
 
 _GIB = 1024**3
@@ -477,7 +485,36 @@ class CiscoXRDriver(CiscoShowInventory, Driver):
         found = {value.lower() for value in re.findall(r"^\s*([0-9A-Fa-f]{32})(?:\s|$)", output or "", re.MULTILINE)}
         return found.pop() if len(found) == 1 else None
 
+    def parse_image_size(self, output: str, filename: str) -> int | None:
+        # ``<inode> <mode> [<links>] <size> [<date>] <name>``
+        for words in (line.split() for line in (output or "").splitlines()):
+            if len(words) < 4 or not words[1].startswith("-") or re.split(r"[/:]", words[-1])[-1] != filename:
+                continue
+            numbers = words[2:4]
+            size = numbers[1] if numbers[1].isdecimal() else numbers[0]
+            return int(size) if size.isdecimal() else None
+        return None
+
     # Prestage
+
+    def upgrade_path_show_command(self, image_path: str) -> str:
+        return f"show install upgrade-matrix iso {self._image_path(image_path)}"
+
+    def parse_upgrade_path(self, output: str) -> str:
+        return "" if show.command_rejected(output) else (output or "").strip()
+
+    def upgrade_firmware_show_command(self) -> str:
+        return "show hw-module fpd"
+
+    def parse_firmware_state(self, output: str) -> dict:
+        rows = list(_FPD_ROW.finditer(output or ""))
+        if not rows:
+            return {}
+        return {
+            "not_current": [
+                f"{row['node']} {row['device']} {row['status']}" for row in rows if row["status"] != "CURRENT"
+            ]
+        }
 
     def upgrade_redundancy_show_command(self) -> str:
         return "show redundancy summary"

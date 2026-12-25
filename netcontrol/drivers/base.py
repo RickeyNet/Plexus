@@ -1085,6 +1085,23 @@ class Driver:
         the reply does not list it."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_image_size()")
 
+    def upgrade_path_show_command(self, image_path: str) -> str:
+        """The command that says whether the running release can move to the
+        image at ``image_path``. Its answer is logged by Prestage."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_path_show_command()")
+
+    def parse_upgrade_path(self, output: str) -> str:
+        """The answer in ``output``, or ``""`` when the command gave none."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_upgrade_path()")
+
+    def upgrade_firmware_show_command(self) -> str:
+        """The command that lists the hardware firmware and its state."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_firmware_show_command()")
+
+    def parse_firmware_state(self, output: str) -> dict:
+        """``{"not_current": [text, ...]}``, or ``{}`` when not recognised."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_firmware_state()")
+
     def upgrade_transfer_show_command(self) -> str:
         """The command that shows whether the device accepts an SCP copy."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_transfer_show_command()")

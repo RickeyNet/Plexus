@@ -72,10 +72,10 @@ privately.
   `netcontrol/routes/upgrades.py`): no poll of `show install request` while the
   router installs (only a 60 minute wait to go offline, no `xr_install_timeout`);
   a router that committed by itself is held or sent `install commit` instead of
-  being reported as such; "already on target" ignores the golden ISO label
-  (`upgrade_on_target` is not called); Prestage reads no upgrade matrix or FPD
-  state and Verify does not wait for FPDs; multi-rack, multi-SDR and optional
-  packages are not refused. No command output has been seen from a router.
+  being reported as such; Activate's "already on target" ignores the golden ISO
+  label (only Transfer calls `upgrade_on_target`); Verify does not wait for
+  FPDs; multi-rack, multi-SDR and optional packages are not refused. No command
+  output has been seen from a router.
 
 ## CI gaps
 

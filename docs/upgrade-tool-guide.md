@@ -975,6 +975,7 @@ One `install replace` of an ISO or golden ISO stages, installs and reloads. Ther
 
 | Step | Commands |
 |---|---|
+| Prestage | `show version`, `show platform`, `show redundancy summary`, `show install request`, the two install summaries (an open install fails Prestage), `show install upgrade-matrix` when the image is already on `harddisk:` (logged only), `show hw-module fpd` (warns) |
 | Transfer | `show media` (refused above 92 % used on `rootfs:`, with less free there than twice the image, or less on `harddisk:` than the image plus 1 GB), `show md5 file` |
 | Activate | `show install request`, the two install summaries, `install replace /harddisk:/<file> noprompt` |
 | Commit | `install commit` |
@@ -983,7 +984,8 @@ One `install replace` of an ISO or golden ISO stages, installs and reloads. Ther
 - There is no auto-abort timer. A held device stays uncommitted until **Commit** or a reload; the log says what a reload would do.
 - Some upgrades commit themselves (on a Cisco 8000, moving between releases below and above 25.2.1, or a downgrade to a release below 25.4.1). With **Hold before commit** on, Activate refuses them before anything is sent.
 - The tool sends no rollback. To go back after a commit, run a new campaign with the previous ISO.
-- Not yet checked, so check by hand: a golden ISO with new fixes on the release already running counts as already on target; `show install upgrade-matrix`, `show hw-module fpd`, multi-chassis systems, several SDRs and optional packages.
+- Transfer compares the MD5 of the image on `harddisk:`, or its size with **Skip MD5 verification** on. A golden ISO with a new label on the running release is still copied.
+- Not yet checked, so check by hand: Activate counts a golden ISO with new fixes on the release already running as already on target; multi-chassis systems, several SDRs and optional packages.
 
 ## Juniper Junos
 
