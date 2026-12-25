@@ -1313,6 +1313,8 @@ Plexus does not use the vendor's published checksum for an optimized image: no s
 
 **Check status** on a switch that runs the target only notes a checksum that differs from the server copy: "The image on flash differs from the server copy. The switch can optimize an image when it reloads, so this alone is not a fault". On another release a checksum that is not accepted fails the device and asks for Transfer.
 
+**Transfer** and **Check status** on a switch that already runs the target copy nothing and do not verify it. A verified switch stays verified, and a failed one stays failed with its reason.
+
 ### Hold before commit
 
 EOS has no commit. Once boot-config names the image and the switch reloads, that release stays. So **Hold before commit** has no effect on `arista_eos`: the campaign logs "This platform commits during the activate; there is nothing to hold", no device waits, and **Commit** has nothing to do.
@@ -1352,7 +1354,7 @@ Each refusal happens before any reload, and the message says so. Where boot-conf
 | The switch is in an MLAG pair | The pair and its health |
 | The switch is a modular chassis | "Plexus cannot tell that it has only one supervisor" |
 | The ISSU option is on | Refused |
-| The switch already runs the target | Not a refusal: marked verified without a reload, unless this campaign started its upgrade and the comparison has not passed |
+| The switch already runs the target | Not a refusal: nothing is copied or reloaded. It is marked verified only when a comparison of the state before and after its upgrade has passed. Activate and Verify show a switch with no stored state as "On target, not compared" |
 
 Earlier steps refuse some of this sooner. Prestage refuses an unreadable boot-config and a boot image that is not on flash. Transfer refuses space and boot-config problems before anything is copied. The MLAG and chassis refusals are checked again at Activate.
 
