@@ -56,8 +56,8 @@ Tables from d to h (part 2 of 6). Per table, what a change to it moves, first or
   - `routes/db/diagnosis.py`: `_insert_steps`, `get_diagnosis_runbook`, `list_diagnosis_runbooks`, `update_diagnosis_runbook`
 - Callers (3):
   - `netcontrol/routes/diagnosis.py:_runbook` uses `get_diagnosis_runbook`
-  - `netcontrol/routes/diagnosis.py:list_runbooks` uses `list_diagnosis_runbooks` · `GET /api/diagnosis/runbooks`
-  - `netcontrol/routes/diagnosis.py:update_runbook` uses `update_diagnosis_runbook` · `PUT /api/diagnosis/runbooks/{runbook_id}`
+  - `netcontrol/routes/diagnosis.py:list_runbooks` uses `list_diagnosis_runbooks` · `GET /api/diagnosis/runbooks` ← `api/diagnosis.ts:useRunbooks` (used by `pages/Jobs/RunbooksTab.tsx`)
+  - `netcontrol/routes/diagnosis.py:update_runbook` uses `update_diagnosis_runbook` · `PUT /api/diagnosis/runbooks/{runbook_id}` ← `api/diagnosis.ts:useSaveRunbook` (used by `pages/Jobs/RunbookEditor.tsx`)
 - Candidate tests: `tests/test_diagnosis_routes.py`, `tests/test_diagnosis_runner.py`
 
 ## `diagnosis_runbooks`
@@ -67,10 +67,10 @@ Tables from d to h (part 2 of 6). Per table, what a change to it moves, first or
   - `routes/db/diagnosis.py`: `create_diagnosis_runbook`, `delete_diagnosis_runbook`, `get_diagnosis_runbook`, `list_diagnosis_runbooks`, `update_diagnosis_runbook`
 - Callers (5):
   - `netcontrol/routes/diagnosis.py:_runbook` uses `get_diagnosis_runbook`
-  - `netcontrol/routes/diagnosis.py:create_runbook` uses `create_diagnosis_runbook` · `POST /api/diagnosis/runbooks`
+  - `netcontrol/routes/diagnosis.py:create_runbook` uses `create_diagnosis_runbook` · `POST /api/diagnosis/runbooks` ← `api/diagnosis.ts:useSaveRunbook` (used by `pages/Jobs/RunbookEditor.tsx`)
   - `netcontrol/routes/diagnosis.py:delete_runbook` uses `delete_diagnosis_runbook` · `DELETE /api/diagnosis/runbooks/{runbook_id}`
-  - `netcontrol/routes/diagnosis.py:list_runbooks` uses `list_diagnosis_runbooks` · `GET /api/diagnosis/runbooks`
-  - `netcontrol/routes/diagnosis.py:update_runbook` uses `update_diagnosis_runbook` · `PUT /api/diagnosis/runbooks/{runbook_id}`
+  - `netcontrol/routes/diagnosis.py:list_runbooks` uses `list_diagnosis_runbooks` · `GET /api/diagnosis/runbooks` ← `api/diagnosis.ts:useRunbooks` (used by `pages/Jobs/RunbooksTab.tsx`)
+  - `netcontrol/routes/diagnosis.py:update_runbook` uses `update_diagnosis_runbook` · `PUT /api/diagnosis/runbooks/{runbook_id}` ← `api/diagnosis.ts:useSaveRunbook` (used by `pages/Jobs/RunbookEditor.tsx`)
 - Candidate tests: `tests/test_diagnosis_routes.py`, `tests/test_diagnosis_runner.py`
 
 ## `diagnosis_runs`

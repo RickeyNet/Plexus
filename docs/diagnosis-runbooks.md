@@ -1,0 +1,87 @@
+# Diagnosis runbooks
+
+A diagnosis runbook is a list of up to 15 steps that look for the cause of a
+problem on a device. Each step reads one thing, and its result says which step
+comes next or which finding ends the run. A run ends with one finding.
+
+It only reads. A step cannot change a device: show commands must be on the
+allow list of the device type, and there is no step for configuration.
+
+## Where it is and what you need
+
+Open **Change > Delegator > Diagnosis**. Seeing runbooks needs the `jobs`
+feature; creating and saving them needs **Modify** on it (`jobs.write`).
+Without it, and on a built-in runbook, **View** opens the runbook read only.
+
+The page lists, creates and edits runbooks. Plexus does not yet come with
+built-in runbooks, and a runbook cannot yet be run or deleted from a page;
+both are done through the [API](#api).
+
+## Creating or editing a runbook
+
+Choose **+ New Runbook**, or **Edit** beside one.
+
+| Field | What it is |
+|---|---|
+| **Name**, **Description** | Shown in the list |
+| **Device types** | The devices the runbook is for |
+| **Findings** | What a run can end with: a short code, such as `interface_down`, and a sentence a person reads. The codes `cancelled` and `interrupted` are used by Plexus |
+| **Default finding** | Used when the steps run out |
+| **Steps** | Run from the top, in the order shown |
+
+**+ Add Step** adds a step at the end. **Up** and **Down** move one, and
+**Remove** takes it out.
+
+## Steps
+
+| What it does | What you fill in | Result |
+|---|---|---|
+| Read show commands | Up to 5 commands, one per line | Passes when they were read; it never fails |
+| Check the running state | Routing neighbors, active gateway, a route or the matching lines of a show command, and the value expected | Passes or fails |
+| Check a polled value | A value from the newest poll and what it should be. Nothing is sent to the device | Passes or fails |
+| Ping | The device, or the first silent hop of the path test (only after a step that reads the path test) | Passes or fails |
+| Read the path test | Nothing. The path test is chosen when the run starts | Passes when its newest run reached the target |
+
+A step that could not be read (no sign-in, no answer, a result too old) is
+neither passed nor failed. A runbook sends at most 20 commands in all.
+
+## Where each result leads
+
+Each step has three choices: **If it passes**, **If it fails** and **If it
+cannot be read**. Each one goes to the next step, goes to a later step, or
+ends the run with a finding. A run never goes back to an earlier step.
+
+A choice stays with its step or finding when you move steps or rename a code.
+If you move the target above the step that leads to it, or remove it, the
+choice says so; pick another before saving.
+
+## Saving
+
+Nothing is stored until you choose **Save Runbook** or **Create Runbook**.
+When Plexus refuses a save, the reason is shown at the step it is about, or at
+the top when it is about the whole runbook, and what you typed stays.
+
+If someone else saved the same runbook after you opened it, your save is
+refused. Close the runbook and open it again to see their version; your changes
+are not merged. Closing with unsaved changes asks first. Reloading the page
+loses them.
+
+A run already going on keeps the steps it started with.
+
+## API
+
+See [API reference](api-reference.md).
+
+```
+GET    /api/diagnosis/runbooks?device_type=
+GET    /api/diagnosis/runbooks/{id}
+POST   /api/diagnosis/runbooks
+PUT    /api/diagnosis/runbooks/{id}
+DELETE /api/diagnosis/runbooks/{id}
+POST   /api/diagnosis/runs
+GET    /api/diagnosis/runs?host_id=&alert_id=
+GET    /api/diagnosis/runs/{id}
+POST   /api/diagnosis/runs/{id}/cancel
+```
+
+Only the runbook's creator or an admin may delete it.

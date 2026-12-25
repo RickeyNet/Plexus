@@ -293,6 +293,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `ApprovalsTab.test.tsx`
 - `CommandsTab.test.tsx`: Delegator > Show Commands: the run list, a run's output, a comparison and the helpers behind them.
 - `JobOutputModal.test.tsx`
+- `RunbooksTab.test.tsx`: @vitest-environment jsdom Delegator > Diagnosis, used like a person would: steps are added, moved and removed, and the server's refusals la…
 - `formModals.test.tsx`
 - `helpers.test.ts`
 - `jobInputs.test.ts`

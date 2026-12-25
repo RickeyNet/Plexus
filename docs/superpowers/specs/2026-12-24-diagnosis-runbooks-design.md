@@ -1,7 +1,8 @@
 # Diagnosis runbooks: read-only, step by step
 
-Status: runbooks and runs are built (API only); the built-in runbooks and the
-screen are not. "As built" at the end lists where the runs differ. The decisions below were made by the assistant
+Status: runbooks and runs are built, and runbooks are listed, created and edited
+under Delegator > Diagnosis. The built-in runbooks and the screen for runs are
+not. "As built" at the end lists where the runs differ. The decisions below were made by the assistant
 from the existing command runner, running checks and path tests. They have not
 been reviewed by the owner.
 

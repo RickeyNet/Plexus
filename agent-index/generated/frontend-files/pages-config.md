@@ -101,11 +101,15 @@ Configuration, compliance, jobs, deployments, change and audit pages. One line p
 - `PlaybooksTab.tsx`: exports PlaybooksTab
 - `RunCommandsModal.tsx`: Start a command run: the devices, the commands and the credential.
 - `RunCredentialField.tsx`: The credential a command run signs in with; '' is the default credential.
+- `RunbookEditor.tsx`: exports RunbookEditor
+- `RunbookStepFields.tsx`: One step of a runbook draft: what it reads, and where each result leads.
+- `RunbooksTab.tsx`: exports RunbooksTab
 - `TemplateFormModal.tsx`: exports TemplateFormModal
 - `TemplatesTab.tsx`: exports TemplatesTab
 - `commandRuns.ts`: Pure helpers of the Show Commands tab: what a run is called, what it covered, the body a new one sends, and the summary of a comparison.
 - `helpers.ts`: exports priorityLabel, priorityTone, isJobCancellable, isJobFinished, isJobRetryable, jobDeviceCounts, jobTargetLabel, JobStreamLine, JobStreamFrame, classifyJobFrame (+11)
 - `jobInputs.ts`: Typed job inputs: the run dialog's values and checks, and the schema editor's rows.
+- `runbooks.ts`: The draft of a diagnosis runbook in the editor, kept apart from the components so it is unit tested.
 
 ## netcontrol/static/frontend/src/pages/MaintenanceWindows/
 
