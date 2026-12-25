@@ -175,12 +175,16 @@ def run(monkeypatch: pytest.MonkeyPatch, tmp_path):
         async def connect(*args, **kwargs):
             if connections and not reconnect:
                 raise OSError("Connection refused")
+            if connections:
+                switch.dropped = False  # a new session answers
             connections.append(switch)
             return switch
 
         def scp(conn, **kwargs):
             rec["copies"].append(kwargs)
-            if copy == "drop":
+            if copy in ("drop", "cut"):
+                if copy == "cut":  # part of the image got to flash
+                    switch.files[IMAGE] = (10, "c" * 128)
                 switch.dropped = True
                 raise OSError("Socket is closed")
             if copy == "refused":
@@ -317,6 +321,17 @@ async def test_transfer_fails_on_a_dropped_session(run, reconnect: bool) -> None
     rec = await run("transfer", _Switch(), copy="drop", reconnect=reconnect)
     assert rec["updates"]["transfer_status"] == "failed"
     assert "Socket is closed" in rec["updates"]["error_message"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("options", "why"), [({}, "SHA-512 mismatch after"), ({"skip_md5": True}, "size mismatch: 10 bytes")]
+)
+async def test_transfer_fails_a_cut_short_image_after_reconnecting(run, options: dict, why: str) -> None:
+    rec = await run("transfer", _Switch(), copy="cut", options=options)
+    assert _said(rec, "success", "Image found on flash despite SCP error")
+    assert rec["updates"]["transfer_status"] == "failed"
+    assert why in rec["updates"]["error_message"]
 
 
 @pytest.mark.asyncio
