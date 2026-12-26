@@ -898,6 +898,8 @@ PALOALTO_PANOS = ShowCommands(
 ARUBA_AOSCX = ShowCommands(
     (
         "show version",
+        "show images",
+        "show needed-updates",
         "show system",
         "show clock",
         "show module",
