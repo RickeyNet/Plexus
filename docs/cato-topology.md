@@ -779,6 +779,27 @@ list has not been confirmed, so no Cato health values are stored and no alert
 comes from SNMP. Routing, HA, module, sensor and component tables are not read
 for this type.
 
+**One outage, one alert.** A polled Socket is also the Socket that the Cato
+account reports. When its host is down, Plexus raises one alert, the host's
+`host_down`. The matched Cato Socket, its site and its tunnels are behind that
+host: the alert counts them, and they raise no entity-down alert or
+notification of their own (see
+[Down root cause of collected entities](monitoring.md#down-root-cause-of-collected-entities)).
+An HA site's entity is behind its hosts only when all its matched Sockets are
+down. Two cases raise a second alert:
+
+- a collection or status read sees the Socket down before Plexus has reported
+  the host down (**Host down after (polls)**);
+- the [Cato events feed](cato-alerts.md) delivers the disconnect before any
+  collection has seen it.
+
+**Uptime and SLA** of a Socket are kept in two places. The host's come from
+Plexus's own poll: **Monitoring > Availability & SLA > Devices**, with SLA
+targets on the device or its group. The Cato Socket's come from what the
+account reports: **Availability & SLA > Integrations**, with
+[targets on integrations](sla-monitoring.md#targets-on-integrations). Both
+count the outage as down.
+
 ## Availability tracking
 
 Each collection also records the state of what it reports, shown under **Monitoring > Availability & SLA > Integrations** with uptime, outages and alerts: Sockets and IPsec sites (devices), sites (from their connectivity status: connected is up, degraded is degraded, disconnected is down), Socket WAN uplinks and the Socket and IPsec site tunnels. Remote users, PoPs and the Cato Cloud are left out. The state mapping, alerting and retention are described in [Meraki in the Topology Map](meraki-topology.md#availability-tracking).
