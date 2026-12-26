@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Monitoring: an incident's page opens Path Mode already filled in, from the root cause device to a destination you type, or between both ends of a path test or probe its alerts are about. See [From an incident](docs/path-trace.md#from-an-incident).
 - Upgrades, Aruba AOS-CX: an uploaded `.swi` image with an AOS-CX name is now listed as an AOS-CX image with its release, and is offered to AOS-CX switches only. Ones uploaded earlier are recognised without a new upload.
 - Upgrades, Aruba AOS-CX: a switch added by address only is refused before anything is changed, with a message to add it to the inventory as an `aruba_aoscx` device. VSX pairs and ISSU are refused with their reasons, and the upgrade guide lists what each step sends to the switch.
 - Upgrades, Aruba AOS-CX: campaigns now run **Prestage**, **Transfer**, **Activate**, **Verify** and **Check status**. Transfer uploads the image over the switch's REST API into the slot the switch is not booted from, shows progress, and checks the release, SHA-256 and signature. A new option, **Skip HTTPS certificate check**, covers switches with self-signed certificates. See [the upgrade guide](docs/upgrade-tool-guide.md#aruba-aos-cx).
