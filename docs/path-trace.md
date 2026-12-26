@@ -198,6 +198,19 @@ for users with the `topology` feature:
   over today's data crosses the device, with its status, verdict, summary and
   the time it last ran. Users limited to selected inventory groups have none.
 
+## From an incident
+
+The page of one incident has a **Path Mode** section too, for users with the
+`topology` feature:
+
+- When the incident has a root cause device, type a destination and select
+  **Trace from this device**. Path Mode opens with that device's address as the
+  source. Users who may not read the device have no such control.
+- For each path test or probe its alerts are about, **Trace the path of this
+  path test** (or **probe**) opens with both ends, as on the alert page.
+
+An incident with neither has no section.
+
 ## A path test run on the map
 
 **Show on map** in a path test's detail opens the map with the hops of the

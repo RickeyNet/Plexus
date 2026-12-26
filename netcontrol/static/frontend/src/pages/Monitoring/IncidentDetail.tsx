@@ -2,8 +2,9 @@
 // alerts of one event grouped into one incident (GET
 // /api/monitoring/incidents/{id}): what grouped them (the down root cause, or
 // the site and time window), its state, severity and counts, and every alert
-// in it, newest first, each linked to its own page. An id that is not a
-// number, unknown or with no alert in the caller's scope shows a not-found state.
+// in it, newest first, each linked to its own page, and Path Mode from the
+// root cause device (AlertPathMode.tsx). An id that is not a number, unknown
+// or with no alert in the caller's scope shows a not-found state.
 import type { ReactNode } from 'react';
 import { Link, useParams } from 'react-router';
 
@@ -20,6 +21,7 @@ import { formatBackendDateTime } from '@/lib/datetime';
 import { alertSubjectName, reasonLine } from '@/lib/healthReason';
 import { severityTone, toneColor } from '@/lib/severity';
 
+import { IncidentPathMode } from './AlertPathMode';
 import { ALERT_SOURCES, alertDetailLink, alertState, parseAlertId } from './helpers';
 import { incidentCause, incidentCounts, incidentState } from './incidents';
 import { ProblemMap } from './ProblemMap';
@@ -116,6 +118,8 @@ function IncidentBody({ detail }: { detail: MonitoringIncidentDetail }) {
       </section>
 
       <ProblemMap kind="incidents" id={incident.id} centerHostId={incident.root_host_id} />
+
+      <IncidentPathMode key={incident.id} detail={detail} />
 
       <section className="card" aria-label="Alerts of the incident">
         <h3 style={SECTION_HEADING}>Alerts</h3>

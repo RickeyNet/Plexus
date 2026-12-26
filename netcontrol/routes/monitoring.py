@@ -2439,6 +2439,14 @@ async def _process_poll_result(
             LOGGER.debug("monitoring: restart check failed for host %s: %s", res["host_id"], redact_value(str(exc)))
         if res.get("restart"):
             monitoring_repoll.mark_hardware_stale(res["host_id"])
+            # Its counters began again: no rate spans the restart. Done before
+            # the poll row is stored, so a stop in between finds it again.
+            try:
+                await db.forget_interface_counter_baselines(res["host_id"])
+            except Exception as exc:
+                LOGGER.warning(
+                    "monitoring: interface baselines of host %s not reset: %s", res["host_id"], redact_value(str(exc))
+                )
 
     # Store poll result
     vpn_details = json.dumps(res["vpn_details"])
@@ -4313,13 +4321,21 @@ async def monitoring_incidents(
 async def monitoring_incident_detail(incident_id: int, request: Request):
     """One incident with its alerts, newest first (those the caller may
     read, at most ``_INCIDENT_ALERTS_MAX``): the incident page. An incident
-    none of whose alerts the caller may read is a 404, as an unknown one."""
+    none of whose alerts the caller may read is a 404, as an unknown one.
+    ``root_ip_address`` is the root cause device's address (where the page's
+    path trace starts), '' when there is none or the caller may not read it."""
     scope = await group_filter(request)
     incident = await db.get_incident(incident_id, **scope)
     if not incident:
         raise HTTPException(status_code=404, detail=_INCIDENT_NOT_FOUND)
     alerts = await db.get_monitoring_alerts(limit=_INCIDENT_ALERTS_MAX, incident_id=incident_id, **scope)
     _annotate_alert_rows(alerts)
+    root_id = incident.get("root_host_id")
+    readable = await readable_host_ids(request)
+    root = None
+    if root_id is not None and (readable is None or root_id in readable):
+        root = await db.get_host(root_id)
+    incident["root_ip_address"] = (root or {}).get("ip_address") or ""
     return {"incident": incident, "alerts": alerts}
 
 

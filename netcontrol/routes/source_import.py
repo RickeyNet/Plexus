@@ -16,9 +16,10 @@ with them:
 
 Nothing is imported automatically. A device already in the inventory is
 skipped and reported; its link to the source device is recorded when it has
-none, and a Cato Socket among them gets the Cato Socket device type. Its poll
-mode is never changed, and no credential or SNMP community is ever created
-here.
+none, and a Cato Socket among them gets the Cato Socket device type. Such a
+Socket in mode ``source`` (imported before Sockets were polled) is set to
+``full``; a mode of ``off`` or ``ping`` is kept. No credential or SNMP
+community is ever created here.
 
 Each host added or found is linked to the source device it is
 (``hosts.source_provider`` / ``source_org_ref`` / ``source_device_id``,
@@ -250,7 +251,7 @@ async def import_devices_api(org_ref: int, body: ImportDevicesRequest, request: 
     except Exception:  # noqa: BLE001 - best effort; the import itself is done
         backfill = {"checked": 0, "linked": 0}
 
-    # A Cato Socket already in the inventory gets its device type; its address, group and poll mode stay.
+    # A Cato Socket already in the inventory gets its device type, and mode full instead of source.
     socket_keys = {d["key"] for d in selected if d["device_type"] == CATO_SOCKET_DEVICE_TYPE}
     already_socket_ids = sorted(h for h, key in links.items() if key in socket_keys and h not in added_ids)
     updated = await _mark_cato_sockets(already_socket_ids)
@@ -324,30 +325,43 @@ async def import_devices_api(org_ref: int, body: ImportDevicesRequest, request: 
 
 async def _mark_cato_sockets(host_ids: list[int]) -> list[dict]:
     """Give each of these hosts the Cato Socket device type when it has
-    another; a host that has it already is not written. Returns the hosts
-    changed, with their previous device type and the monitoring mode they
-    keep (``monitoring_mode``: a Socket imported before Sockets were polled
-    stays in mode ``source``, which the import cannot tell from a mode the
-    user chose, so the result tells the user to check it)."""
+    another, and mode ``full`` when its effective mode is ``source`` (its own
+    or its group's: earlier imports set it, and such a host is never polled
+    over SNMP). ``off`` and ``ping`` are the user's choice and are kept; a
+    host that needs neither change is not written. Returns the hosts changed,
+    with their previous device type, their monitoring mode now
+    (``monitoring_mode``) and, for those switched, the mode they had
+    (``previous_monitoring_mode``)."""
     if not host_ids:
         return []
     current = {int(h["host_id"]): h for h in await db.get_monitoring_mode_hosts(host_ids=host_ids)}
     changed: list[dict] = []
+    polled_ids: list[int] = []
     for host_id in host_ids:
         host = current.get(host_id)
-        if host is None or host.get("device_type") == CATO_SOCKET_DEVICE_TYPE:
+        if host is None:
             continue
-        await db.set_host_device_type(host_id, CATO_SOCKET_DEVICE_TYPE)
-        kept_mode, _ = monitoring_mode.effective_mode(host.get("host_monitoring_mode"), host.get("group_monitoring_mode"))
-        changed.append(
-            {
-                "host_id": host_id,
-                "hostname": str(host.get("hostname") or ""),
-                "previous_device_type": str(host.get("device_type") or ""),
-                "device_type": CATO_SOCKET_DEVICE_TYPE,
-                "monitoring_mode": kept_mode,
-            }
-        )
+        mode, _ = monitoring_mode.effective_mode(host.get("host_monitoring_mode"), host.get("group_monitoring_mode"))
+        retype = host.get("device_type") != CATO_SOCKET_DEVICE_TYPE
+        from_source = mode == monitoring_mode.MODE_SOURCE
+        if not retype and not from_source:
+            continue
+        if retype:
+            await db.set_host_device_type(host_id, CATO_SOCKET_DEVICE_TYPE)
+        entry = {
+            "host_id": host_id,
+            "hostname": str(host.get("hostname") or ""),
+            "previous_device_type": str(host.get("device_type") or ""),
+            "device_type": CATO_SOCKET_DEVICE_TYPE,
+            "monitoring_mode": mode,
+        }
+        if from_source:
+            polled_ids.append(host_id)
+            entry["monitoring_mode"] = monitoring_mode.MODE_FULL
+            entry["previous_monitoring_mode"] = mode
+        changed.append(entry)
+    if polled_ids:
+        await db.set_hosts_monitoring_mode(polled_ids, monitoring_mode.MODE_FULL)
     return changed
 
 
