@@ -76,7 +76,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from netcontrol import endpoint_watch, xlsx
+from netcontrol import endpoint_watch, interface_rules, port_links, xlsx
 from netcontrol.bounded_map import BoundedDict
 from netcontrol.integrations.appgate.client import (
     AppgateApiError,
@@ -127,7 +127,7 @@ from netcontrol.integrations.gcp.normalize import build_snapshot as build_gcp_sn
 from netcontrol.integrations.gcp.reachability import Reachability as GcpReachability
 from netcontrol.integrations.gcp.sample import build_sample as build_gcp_sample
 from netcontrol.integrations.http_common import guard_api_host
-from netcontrol.integrations.meraki import payload_cache
+from netcontrol.integrations.meraki import payload_cache, switch_diagnostics
 from netcontrol.integrations.meraki.client import (
     DEFAULT_BASE_URL,
     MerakiApiError,
@@ -479,6 +479,22 @@ async def latest_snapshot_of(org_ref: int) -> tuple[dict, dict] | None:
         return meta, entry["snapshot"]
     row = await db.get_meraki_snapshot(meta["id"])
     return (meta, row["snapshot"] or {}) if row else None
+
+
+async def switch_port_verdicts(host_id: int, critical: interface_rules.CriticalSet) -> dict[str, port_links.Verdict]:
+    """Whether each port of the Meraki switch an inventory host is counts
+    when it is down, by port id: the ports of the last collection. Empty for
+    a host that is no Meraki switch."""
+    host = await db.get_host(host_id)
+    index = await port_links.load()
+    device = index.host_device.get(host_id) or port_links.meraki_device_of(host or {})
+    latest = await latest_snapshot_of(device[0]) if device else None
+    if device is None or latest is None:
+        return {}
+    org_ref, serial = device
+    node = next((n for n in latest[1].get("nodes") or [] if str(n.get("id") or "").upper() == f"D:{serial}"), None)
+    table = switch_diagnostics.parse_ports(node)
+    return {port: index.device_verdict(org_ref, serial, port, critical) for port in (table or {}).get("ports") or {}}
 
 
 async def latest_snapshots() -> list[tuple[int, dict]]:
@@ -1537,6 +1553,10 @@ async def _resolve_org_id(client: MerakiClient, org: dict) -> str:
 
 async def _store_snapshot(org: dict, snapshot: dict, *, user: str, started: float) -> dict:
     duration = round(time.monotonic() - started, 1)
+    # What each port connects to is remembered on its own, not in the snapshot.
+    links = snapshot.pop("port_links", None)
+    if links:
+        await port_links.record_meraki(org["id"], links)
     # Every remote user the source knows, connected now or not: the users
     # earlier collections saw are carried forward (``remote_users``).
     previous = await latest_snapshot_of(org["id"])

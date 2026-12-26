@@ -410,6 +410,36 @@ describe('InterfaceTab critical interfaces', () => {
   });
 });
 
+describe('InterfaceTab ports that count when down', () => {
+  const ports: CriticalInterfaces['ports'] = [
+    { if_name: 'Gi1/0/1', counts: false, reason: 'unknown', neighbor: '' },
+    { if_name: 'Po1', counts: true, reason: 'port_channel', neighbor: '' },
+  ];
+
+  it('says for each port whether it counts, and which are not classified', () => {
+    state.critical = { ...CRITICAL, ports };
+    const html = renderDevice();
+    expect(html).toContain('<th>Counts when down</th>');
+    expect(html).toContain('No: not classified');
+    expect(html).toContain('Yes: port-channel');
+  });
+
+  it('has no such column with the other choices', () => {
+    expect(renderDevice()).not.toContain('Counts when down');
+  });
+
+  it('lists the ports of a switch without an interface table', () => {
+    state.critical = { ...CRITICAL, ports: [{ if_name: '24', counts: true, reason: 'network', neighbor: 'core-a' }] };
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <InterfaceTab ifData={{ data: [] }} latestPoll={null} hostId={7} />
+      </MemoryRouter>,
+    );
+    expect(html).toContain('Switch Ports (1)');
+    expect(html).toContain('Yes: links to core-a');
+  });
+});
+
 describe('InterfaceTab row detail links', () => {
   it('makes each name a link to its detail and marks the open one', () => {
     const html = renderToStaticMarkup(

@@ -110,6 +110,7 @@
 - `useFilterOffset.ts`: The page offset of a server-paged list, back at 0 whenever `filter` changes (compared as JSON), so a new search or filter starts on the fir…
 - `useFlashMessage.ts`: A short-lived action result ("Settings saved", "Pull failed: ..."): `flash` shows it and clears it after `timeoutMs`; a new flash restarts…
 - `useJobSocket.ts`: exports jobSocketUrl, parseSocketMessage, JobSocketHandlers, useJobSocket
+- `useLinkedId.ts`: A link to one record as `?<name>=<id>`: the id while the parameter is in the URL, and `clear` to drop it when the record is closed.
 - `useLinkedParam.ts`: exports useLinkedParam, useSetParams, useParamFilter, useDetailParam, useParamText
 - `useMediaQuery.ts`: True while the viewport matches `query`; re-renders when that changes.
 - `useMountedRef.ts`: True while the component is mounted.
@@ -123,4 +124,3 @@
 - `useShowMore.ts`: Caps how many rows a table renders at once.
 - `useTableSort.ts`: Client-side column sorting for a table: which column, which direction, and the rows in that order.
 - `userActivity.ts`: When the user last touched the page.
-- `virtualization.ts`: Pure helpers of the Virtualization page: VM status labels and tones, the optional number inputs, the address list input, and size formattin…

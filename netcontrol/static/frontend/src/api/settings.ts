@@ -344,8 +344,8 @@ export interface MonitoringConfig {
   poller_offline_after_intervals: number;
   /** Poll intervals without a finished scheduled sweep before this server's poll loop raises its behind alert (2 to 20). */
   poll_behind_after_intervals: number;
-  /** "all": the per-host "N interfaces down" warning; "critical": only critical interfaces and rules alert. */
-  interface_down_alert_scope: 'all' | 'critical';
+  /** "all": the per-host "N interfaces down" warning; "critical": only critical interfaces and rules alert; "network_links": the warning counts only links between network devices. */
+  interface_down_alert_scope: 'all' | 'critical' | 'network_links';
   /** Interfaces with a CDP/LLDP link to another inventory device count as critical. */
   critical_links_auto: boolean;
   /** Days received syslog messages and SNMP traps are kept (1 to 3650; Monitoring > Events). */

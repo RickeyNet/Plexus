@@ -64,6 +64,34 @@ def normalize_interface_name(name: str) -> str:
     return n
 
 
+# Short forms ``show cdp neighbors`` and SNMP print that the list above leaves
+# (``Gig 1/0/1``, ``Twe1/0/1``), by what the long name becomes.
+_SHORT_PREFIXES = {
+    "gig": "gi",
+    "ten": "te",
+    "fas": "fa",
+    "et": "eth",
+    "tw": "2g",
+    "two": "2g",
+    "fi": "5g",
+    "fiv": "5g",
+    "twe": "25g",
+    "fo": "40g",
+    "for": "40g",
+    "hu": "100g",
+    "hun": "100g",
+}
+_LEADING_LETTERS = re.compile(r"[a-z]+(?=\d)")
+
+
+def port_key(name: str) -> str:
+    """The key a port is remembered by (``netcontrol.port_links``):
+    ``normalize_interface_name`` with the short forms neighbor tables print
+    folded in, so ``Gig 1/0/1`` and ``GigabitEthernet1/0/1`` are one port."""
+    key = normalize_interface_name(name)
+    return _LEADING_LETTERS.sub(lambda m: _SHORT_PREFIXES.get(m.group(0), m.group(0)), key, count=1)
+
+
 # ── Metrics ──────────────────────────────────────────────────────────────────
 
 IF_DOWN_METRIC: Final = "if_down"
@@ -95,6 +123,8 @@ MAX_ALERTS_PER_RULE: Final = 25
 # A rule's interface selection.
 SCOPE_ALL: Final = "all"
 SCOPE_CRITICAL: Final = "critical"
+# A value of the interface_down_alert_scope setting only, not of a rule.
+SCOPE_NETWORK_LINKS: Final = "network_links"
 SCOPES: tuple[str, ...] = (SCOPE_ALL, SCOPE_CRITICAL)
 MAX_MATCH_LENGTH: Final = 128
 

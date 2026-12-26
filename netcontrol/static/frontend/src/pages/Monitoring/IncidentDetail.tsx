@@ -22,6 +22,7 @@ import { severityTone, toneColor } from '@/lib/severity';
 
 import { ALERT_SOURCES, alertDetailLink, alertState, parseAlertId } from './helpers';
 import { incidentCause, incidentCounts, incidentState } from './incidents';
+import { ProblemMap } from './ProblemMap';
 
 const SECTION_HEADING = { marginBottom: '0.5rem' } as const;
 
@@ -113,6 +114,8 @@ function IncidentBody({ detail }: { detail: MonitoringIncidentDetail }) {
         <h3 style={SECTION_HEADING}>Incident</h3>
         <DefinitionList label="Incident facts" rows={rows} />
       </section>
+
+      <ProblemMap kind="incidents" id={incident.id} centerHostId={incident.root_host_id} />
 
       <section className="card" aria-label="Alerts of the incident">
         <h3 style={SECTION_HEADING}>Alerts</h3>

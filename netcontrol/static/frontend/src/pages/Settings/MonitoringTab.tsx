@@ -274,14 +274,21 @@ export function MonitoringTab() {
                 value={draft.interface_down_alert_scope}
                 aria-describedby={`${fid}-if-down-scope-help`}
                 onChange={(e) =>
-                  setDraft({ ...draft, interface_down_alert_scope: e.target.value === 'critical' ? 'critical' : 'all' })
+                  setDraft({
+                    ...draft,
+                    interface_down_alert_scope: e.target.value as MonitoringConfig['interface_down_alert_scope'],
+                  })
                 }
               >
                 <option value="all">All interfaces (count per device)</option>
                 <option value="critical">Critical interfaces only</option>
+                <option value="network_links">Links between network devices</option>
               </select>
               <div className="form-help" id={`${fid}-if-down-scope-help`}>
                 Critical only: no &quot;N interfaces down&quot; warning; critical interfaces and interface rules still alert.
+                Links between network devices: a down port counts only if it is critical, in a port-channel, or its last
+                known CDP/LLDP neighbor is a switch, router, firewall or access point. An unplugged computer, printer or
+                phone does not. Needs topology discovery or a Meraki source.
                 The Dashboard and Alerts &gt; Right now count interfaces down the same way.
               </div>
             </div>

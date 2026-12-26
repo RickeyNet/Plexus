@@ -230,7 +230,7 @@ def device_op_semaphore() -> asyncio.Semaphore:
 # ── Monitoring defaults ─────────────────────────────────────────────────────
 
 # The values of the interface_down_alert_scope setting (see below).
-INTERFACE_DOWN_ALERT_SCOPES: tuple[str, ...] = ("all", "critical")
+INTERFACE_DOWN_ALERT_SCOPES: tuple[str, ...] = ("all", "critical", "network_links")
 
 # Interface history tiers (netcontrol/interface_history.py): the per-poll
 # samples (detail; outlast the longest billing period, 31 days, by a few
@@ -329,9 +329,12 @@ MONITORING_DEFAULTS = {
     "poll_behind_after_intervals": 3,
     # The built-in per-host interface_down alert (a count of the down
     # interfaces): "all" raises it for any down interface, "critical" does
-    # not raise it (each critical interface raises its own alert). The
-    # Dashboard's interfaces down count follows it
-    # (monitoring.annotate_interface_down_scope).
+    # not raise it (each critical interface raises its own alert),
+    # "network_links" counts only the ports that link network devices
+    # (netcontrol/port_links.py). The Dashboard's interfaces down count
+    # follows it (monitoring.annotate_interface_down_scope). "all" is what a
+    # missing setting means, so an updated install keeps it; a new install
+    # starts on "network_links" (migration 0245).
     "interface_down_alert_scope": "all",
     # Every interface with a CDP / LLDP neighbor that is an inventory host
     # counts as critical, besides the ones an operator flagged.

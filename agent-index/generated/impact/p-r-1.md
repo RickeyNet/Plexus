@@ -74,6 +74,17 @@ Tables from p to r (part 1 of 3). Per table, what a change to it moves, first or
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `delete_old_poll_sweeps`
 - Candidate tests: `tests/test_poller_health.py`
 
+## `port_last_links`
+
+- Created in: base schema, 0244_port_last_links
+- Queries (2):
+  - `routes/db/port_links.py`: `_save`, `list_port_last_links`
+- Callers (3):
+  - `netcontrol/port_links.py:_build` uses `list_port_last_links`
+  - `netcontrol/port_links.py:record_meraki` uses `list_port_last_links`
+  - `netcontrol/port_links.py:record_neighbors` uses `list_port_last_links`
+- Candidate tests: `tests/test_port_links.py`, `tests/test_report_definition_delete.py`, `tests/test_report_definition_update.py`, `tests/test_secret_reference_authoring.py`, `tests/test_sign_in_transport_defaults.py`, `tests/test_unused_sign_in.py`
+
 ## `power_feeds`
 
 - Created in: 0102_add_dcim

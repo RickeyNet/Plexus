@@ -4,6 +4,20 @@
 
 Tables from a to c (part 3 of 6). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `cdef_definitions`
+
+- Created in: base schema
+- Queries (6):
+  - `routes/db/graphs.py`: `create_cdef_definition`, `delete_cdef_definition`, `get_cdef_definition`, `list_cdef_definitions`, `seed_built_in_cdefs`, `update_cdef_definition`
+- Callers (6):
+  - `netcontrol/app.py:lifespan` uses `seed_built_in_cdefs`
+  - `netcontrol/routes/cdef_engine.py:create_cdef` uses `create_cdef_definition` · `POST /api/cdefs`
+  - `netcontrol/routes/cdef_engine.py:delete_cdef` uses `delete_cdef_definition`, `get_cdef_definition` · `DELETE /api/cdefs/{cdef_id}`
+  - `netcontrol/routes/cdef_engine.py:get_cdef` uses `get_cdef_definition` · `GET /api/cdefs/{cdef_id}`
+  - `netcontrol/routes/cdef_engine.py:list_cdefs` uses `list_cdef_definitions` · `GET /api/cdefs`
+  - `netcontrol/routes/cdef_engine.py:update_cdef` uses `get_cdef_definition`, `update_cdef_definition` · `PUT /api/cdefs/{cdef_id}`
+- Candidate tests: `tests/test_feature_write_permissions.py`, `tests/test_cdef_evaluate_limits.py`, `tests/test_db_error_responses.py`
+
 ## `chatops_bots`
 
 - Created in: 0105_add_chatops
@@ -158,20 +172,3 @@ Tables from a to c (part 3 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/cloud_flow_pullers.py:_set_cursor` uses `upsert_cloud_flow_sync_cursor`
   - `netcontrol/routes/cloud_visibility.py:get_cloud_flow_sync_cursors_api` uses `list_cloud_flow_sync_cursors` · `GET /api/cloud/flow-sync/cursors` ← `api/cloud.ts:useCloudFlowSyncCursors` (used by `pages/CloudVisibility/FlowTab.tsx`)
 - Candidate tests: `tests/test_cloud_flow_pullers.py`
-
-## `cloud_hybrid_links`
-
-- Created in: base schema, 0011_add_cloud_visibility_tables
-- Queries (4):
-  - `routes/db/cloud.py` (4): `get_cloud_account`, `get_cloud_hybrid_links`, `list_cloud_accounts` (+1)
-- Callers (22 in 7 files):
-  - `netcontrol/routes/cloud_alert_feeds.py`: `cloud_sources`, `load_account`
-  - `netcontrol/routes/cloud_flow_pullers.py`: `pull_flow_logs_all_accounts`
-  - `netcontrol/routes/cloud_metric_pullers.py`: `pull_traffic_metrics_all_accounts`
-  - `netcontrol/routes/cloud_visibility.py` (11): `_discover_cloud_account`, `cloud_accounts_api`, `cloud_hybrid_links_api` (+8)
-  - `netcontrol/routes/meraki_topology.py`: `_build_cloud_sample`, `_discovered_accounts`, `list_topology_sources_api`
-  - `netcontrol/routes/source_status.py`: `_cloud_sources`, `_read_cloud`
-  - `netcontrol/routes/virtualization.py`: `sync_cloud`, `sync_cloud_virtual_machines`
-- Routes (11): `GET /api/cloud/accounts`, `DELETE /api/cloud/accounts/{account_id}`, `PUT /api/cloud/accounts/{account_id}`, `POST /api/cloud/accounts/{account_id}/flow-logs/ingest`, `POST /api/cloud/accounts/{account_id}/traffic-metrics/ingest`, `POST /api/cloud/accounts/{account_id}/validate` (+5)
-- Requested by (8): `api/cloud.ts:useCloudAccounts`, `api/cloud.ts:useDeleteCloudAccount`, `api/cloud.ts:useTriggerCloudFlowPull`, `api/cloud.ts:useTriggerCloudTrafficPull`, `api/cloud.ts:useUpdateCloudAccount`, `api/cloud.ts:useValidateCloudAccount` (+2)
-- Candidate tests: `tests/test_aws_topology.py`, `tests/test_azure_topology.py`, `tests/test_gcp_topology.py`, `tests/test_cloud_visibility.py`, `tests/test_postgres_backend.py`, `tests/test_appgate_topology.py` (+12)

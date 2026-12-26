@@ -8,6 +8,7 @@
 import { keepPreviousData, type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiRequest, errorMessage, getCsrfToken, queryString } from './client';
+import type { TopologyAlertCounts } from './topology';
 import type { PollRowPoller } from './remotePollers';
 import { readStreamChunks, sseEventData } from './stream';
 
@@ -1278,6 +1279,71 @@ export function useMonitoringIncident(incidentId: number | null) {
   });
 }
 
+/** One device of the problem map: the topology around an alert or incident. */
+export interface ProblemNode extends TopologyAlertCounts {
+  /** The topology map's node id: the host id of an inventory device. */
+  id: number | string;
+  host_id: number | null;
+  label: string;
+  ip: string;
+  device_category: string;
+  in_inventory: boolean;
+  /** Hops from the closest affected device. */
+  distance: number;
+  /** An alert is about it, or it is down behind one that is. */
+  affected: boolean;
+  /** An alert is about it. */
+  subject: boolean;
+  state: string;
+  down_since?: string | null;
+  unreachable_behind?: string[];
+  suppressed?: boolean;
+  suppressed_metrics?: string[];
+  maintenance?: string[];
+}
+
+export interface ProblemLink {
+  from: number | string;
+  to: number | string;
+  protocol: string;
+  source_interface: string;
+  target_interface: string;
+  status: string;
+  down: boolean;
+  critical: boolean;
+}
+
+export interface ProblemChange {
+  kind: 'config' | 'deployment' | 'upgrade' | 'topology';
+  id: number;
+  at: string;
+  title: string;
+  devices: string[];
+  status: string;
+}
+
+export interface ProblemTopology {
+  changes: ProblemChange[];
+  changes_total: number;
+  changes_hours: number;
+  nodes: ProblemNode[];
+  links: ProblemLink[];
+  total: number;
+  limit: number;
+  truncated: boolean;
+  omitted: number;
+}
+
+/** The devices around one alert or incident and the links among them. */
+export function useProblemTopology(kind: 'alerts' | 'incidents', id: number, enabled = true) {
+  return useQuery<ProblemTopology>({
+    queryKey: ['monitoring-alerts', 'topology', kind, id],
+    queryFn: ({ signal }) => apiRequest(`/monitoring/${kind}/${id}/topology`, { signal }),
+    enabled,
+    refetchInterval: 60_000,
+  });
+}
+
 export function useMonitoringRouteSnapshots(hostId: number | null, limit = 10) {
   return useQuery<MonitoringRouteSnapshot[]>({
     queryKey: ['monitoring-route-snapshots', hostId, limit],
@@ -1732,12 +1798,31 @@ export interface CriticalInterface {
   source: CriticalInterfaceSource;
 }
 
+/** Why a port counts when it is down (the first four), or does not. */
+export type PortDownReason =
+  | 'critical'
+  | 'port_channel'
+  | 'port_channel_member'
+  | 'network'
+  | 'end_device'
+  | 'unknown';
+
+export interface PortDownVerdict {
+  if_name: string;
+  counts: boolean;
+  reason: PortDownReason;
+  /** The last known neighbor's name, or ''. */
+  neighbor: string;
+}
+
 /** GET/PUT /api/monitoring/hosts/{host_id}/critical-interfaces. */
 export interface CriticalInterfaces {
   host_id: number;
   /** Echoes the `critical_links_auto` monitoring setting. */
   auto_links: boolean;
   interfaces: CriticalInterface[];
+  /** Whether each port counts when it is down; only with the interface down alert scope `network_links`. */
+  ports?: PortDownVerdict[];
 }
 
 export const criticalInterfacesKey = (hostId: number | null) => ['critical-interfaces', hostId] as const;
