@@ -2056,13 +2056,14 @@ def parse_state(
 ) -> dict[str, dict[str, Any]]:
     """The state of a device from ``{command: (output, error type)}``: the
     ``areas`` asked for only (the others are left out, not ``absent``)."""
-    reads = get_driver(device_type).show_commands.state
+    driver = get_driver(device_type)
+    reads = driver.show_commands.state
     plain = {command: (text.replace("\r", "").replace("\x00", ""), error) for command, (text, error) in outputs.items()}
     own = _PLATFORM_READERS.get(str(device_type or "").lower(), {})
     if "stp" in own:  # the per-VLAN reads follow_up_commands added
         more = tuple(sorted(c for c in plain if c.startswith(f"{_NG_VLAN_STP} ")))
         reads = {**reads, "stp": (*reads["stp"], *more)}
-    readers = {**_READERS, **own}
+    readers = {**_READERS, **own, **driver.state_parsers()}
     state = {
         "routes": _routes(str(device_type or ""), plain),
         "neighbors": _neighbors(reads, plain),
@@ -2109,6 +2110,9 @@ def _trunk_worse(before: str, after: str | None) -> bool:
     if after is None:
         return True
     old, new = before.split(), after.split()
+    if old[0] == "untagged":  # an AOS-Switch tagged port: "untagged 1 tagged 20"
+        # ``multi`` names no VLAN: one that becomes several may have kept it.
+        return old[1] != new[1] or new[3] not in (old[3], "multi")
     if "native" not in old or "native" not in new:
         return False
     was, now = old.index("native"), new.index("native")
@@ -2133,6 +2137,8 @@ def _channel_worse(before: str, after: str | None) -> bool:
     if after is None:
         return True
     old, new = before.split(), after.split()
+    if re.match(r"(?:Trk|Dt|Dyn)\d", before):  # an AOS-Switch member port: "Trk1 up success"
+        return old[0] != new[0] or bool({"up", "success"} & set(old[1:]) - set(new[1:]))
     if "U" in old[0] and "U" not in new[0]:
         return True
     now = {name: flag for name, flag in _MEMBER.findall(" ".join(new[2:]))}
