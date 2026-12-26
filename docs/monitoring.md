@@ -356,6 +356,11 @@ read to read). A rate is left empty, never made up:
   `clear counters`): no rate at that poll. A 64-bit counter takes years to
   wrap. An error or discard counter that went down wrapped at 2^32 and is
   counted through the wrap.
+- **The device restarted** (see [Device restarts](#device-restarts)): every
+  counter began again, so no traffic, error, discard or packet rate is
+  taken at that poll, whether the counter went down or up. The stored
+  counters of all its interfaces are forgotten, also those that poll did
+  not read, and the next rates start from the readings after the restart.
 - **The first read after topology discovery wrote the counters.** Topology
   discovery reads the same counters (the 32-bit ones on a device without
   64-bit counters) for the link utilization on the map. Its reads and the
@@ -453,10 +458,13 @@ own (`netcontrol/monitoring_mode.py`, migration 0167):
   when the import creates it (one switch then changes every imported host),
   and each added host gets its own `source` mode when it goes into an
   existing group (the group's other hosts keep theirs). A Cato Socket is the
-  exception: it is polled (mode `full`), and a Socket already in the inventory
-  gets the `cato_socket` device type with its own mode kept (the result's
-  `updated` entries carry that `monitoring_mode`, and the import panel tells
-  the user to switch a Socket still in `source` to `full`). Hosts imported
+  exception: it is polled (mode `full`). A Socket already in the inventory
+  that the import request includes gets the `cato_socket` device type, and is
+  set to `full` when its effective mode is `source`, its own or its group's;
+  `off` and `ping` are kept. The result's `updated` entries carry the
+  `monitoring_mode` it has now and, when switched, `previous_monitoring_mode`.
+  **Import devices** in the app does not let you select a device already in
+  the inventory: switch such a Socket to `full` there. Hosts imported
   before links existed are linked best effort to a device of the stored
   collections: the device the collection matched to the host, else the only
   one with its address, else the only one with its name; this runs at every

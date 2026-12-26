@@ -2439,6 +2439,14 @@ async def _process_poll_result(
             LOGGER.debug("monitoring: restart check failed for host %s: %s", res["host_id"], redact_value(str(exc)))
         if res.get("restart"):
             monitoring_repoll.mark_hardware_stale(res["host_id"])
+            # Its counters began again: no rate spans the restart. Done before
+            # the poll row is stored, so a stop in between finds it again.
+            try:
+                await db.forget_interface_counter_baselines(res["host_id"])
+            except Exception as exc:
+                LOGGER.warning(
+                    "monitoring: interface baselines of host %s not reset: %s", res["host_id"], redact_value(str(exc))
+                )
 
     # Store poll result
     vpn_details = json.dumps(res["vpn_details"])

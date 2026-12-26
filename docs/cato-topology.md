@@ -734,11 +734,19 @@ them up in the Cato Management Application and in Plexus first.
 
 Import the Sockets with **Import devices** after the account is added (see
 [After adding a source](meraki-topology.md#after-adding-a-source)). Nothing is
-imported automatically, and a Socket already in the inventory only gets the
-Cato Socket device type and keeps its monitoring mode. A Socket imported
-before Sockets were polled is still in mode `source`: the import result then
-tells you to switch it to **Full** in the inventory. The **SNMP profile** choice of that step (for the
+imported automatically. The **SNMP profile** choice of that step (for the
 group the Sockets go into) is what makes the poller read them over SNMP.
+
+A Socket already in the inventory that an import includes gets the Cato Socket
+device type. If it is in mode `source`, its own or its group's (a Socket
+imported before Sockets were polled), it is set to **Full** and the import
+result names it. **Off** and **Ping only** are kept. **Import devices** does
+not let you select a device that is already in the inventory, so switch an
+earlier imported Socket to **Full** in the inventory; the automatic switch
+applies to an import request that names it
+(`POST /api/sources/{org_ref}/import-devices`). An SNMP profile chosen in
+that request goes to the request's group, so check the profile of a Socket
+that sits in another group.
 
 **Requirements (set by Cato):**
 
@@ -770,6 +778,27 @@ traffic spike is charted. Cato's own private MIB is not read yet: its object
 list has not been confirmed, so no Cato health values are stored and no alert
 comes from SNMP. Routing, HA, module, sensor and component tables are not read
 for this type.
+
+**One outage, one alert.** A polled Socket is also the Socket that the Cato
+account reports. When its host is down, Plexus raises one alert, the host's
+`host_down`. The matched Cato Socket, its site and its tunnels are behind that
+host: the alert counts them, and they raise no entity-down alert or
+notification of their own (see
+[Down root cause of collected entities](monitoring.md#down-root-cause-of-collected-entities)).
+An HA site's entity is behind its hosts only when all its matched Sockets are
+down. Two cases raise a second alert:
+
+- a collection or status read sees the Socket down before Plexus has reported
+  the host down (**Host down after (polls)**);
+- the [Cato events feed](cato-alerts.md) delivers the disconnect before any
+  collection has seen it.
+
+**Uptime and SLA** of a Socket are kept in two places. The host's come from
+Plexus's own poll: **Monitoring > Availability & SLA > Devices**, with SLA
+targets on the device or its group. The Cato Socket's come from what the
+account reports: **Availability & SLA > Integrations**, with
+[targets on integrations](sla-monitoring.md#targets-on-integrations). Both
+count the outage as down.
 
 ## Availability tracking
 

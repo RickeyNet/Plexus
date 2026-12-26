@@ -173,12 +173,12 @@ describe('describeImportResult', () => {
     const lines = describeImportResult({
       ...base,
       updated: [
-        { ...upd, monitoring_mode: 'source' },
+        { ...upd, monitoring_mode: 'full', previous_monitoring_mode: 'source' },
         { ...upd, host_id: 2, hostname: 'sock-b', monitoring_mode: 'full' },
       ],
     });
     expect(lines).toContain(
-      '1 Cato Socket already in the inventory (sock-a) is monitored from the source and not polled over SNMP: switch its monitoring mode to Full in the inventory.',
+      '1 Cato Socket already in the inventory (sock-a) switched from monitored from the source to Full, so Plexus polls it.',
     );
     expect(describeImportResult({ ...base, updated: [{ ...upd, monitoring_mode: 'full' }] })).toHaveLength(4);
   });
