@@ -47,6 +47,9 @@ Monitoring, dashboard, reports and graph pages (part 2 of 3). One line per sourc
 - `EventVolumeChart.tsx`: exports EventVolumeChart
 - `EventsTab.tsx`: exports EventsTab
 - `GraphsTab.tsx`: Monitoring > Configure > Graphs: the graph templates, host templates and graph trees, one section each (formerly three sub-tabs; their old…
+- `GroupingRuleModal.tsx`: Create (rule null) or edit a grouping rule, and test it before it is saved; mounted anew for each.
+- `GroupingRulesTab.tsx`: exports GroupingRulesTab
+- `GroupingTestResults.tsx`: What a tested grouping rule would have grouped, newest incident first.
 - `IncidentDetail.tsx`: Monitoring > Alerts > one incident (/monitoring/incidents/:incidentId): the alerts of one event grouped into one incident (GET /api/monitor…
 - `IncidentsPanel.tsx`: Monitoring > Alerts, above the alert list: the incidents, each the alerts of one event (a down root cause and the devices behind it, or one…
 - `InterfaceCapacityPanel.tsx`: Interface capacity estimates (Monitoring > Capacity): a straight line through each interface's daily utilization over the toolbar's history…
@@ -126,7 +129,5 @@ Monitoring, dashboard, reports and graph pages (part 2 of 3). One line per sourc
 - `dhcpPools.ts`: exports DHCP_LEVEL_LABELS, dhcpLevelTone, dhcpPoolLabel, dhcpPoolWhere, dhcpPoolReason, parseDhcpLevel, parsePoolId, filterDhcpPools, dhcpLevelCounts, dhcpHistoryPoints
 - `downInterfaces.ts`: The Interfaces down list: its URL, names and messages.
 - `events.ts`: Pure helpers of Monitoring -> Events, kept apart from the component so they can be unit tested.
+- `groupingRules.ts`: The form of an alert grouping rule (GroupingRulesTab.tsx).
 - `guidanceLink.ts`: The device page tab a "what to check" entry (`AlertGuidance`) points at, as a link target and label; null with no device or no known tab.
-- `helpers.ts`: exports reachabilityBadge, countTone, AVAILABILITY_TABLE_MAX_HEIGHT, AVAILABILITY_PERIODS, AVAILABILITY_DAYS_PARAM, parseAvailabilityDays, AVAILABILITY_HOST_PARAM, parseAvailabilityHost, ENTITY_PARAM, topologyEntityKeyPath (+70)
-- `incidents.ts`: Incidents (GET /api/monitoring/incidents): the alerts of one event grouped by root cause, site and time window (netcontrol/incidents.py).
-- `interfaceRules.ts`: Per-interface alert rule metrics.

@@ -6,6 +6,9 @@ Monitoring, dashboard, reports and graph pages (part 3 of 3). One line per sourc
 
 ## netcontrol/static/frontend/src/pages/Monitoring/ (continued)
 
+- `helpers.ts`: exports reachabilityBadge, countTone, AVAILABILITY_TABLE_MAX_HEIGHT, AVAILABILITY_PERIODS, AVAILABILITY_DAYS_PARAM, parseAvailabilityDays, AVAILABILITY_HOST_PARAM, parseAvailabilityHost, ENTITY_PARAM, topologyEntityKeyPath (+70)
+- `incidents.ts`: Incidents (GET /api/monitoring/incidents): the alerts of one event grouped by root cause, site and time window (netcontrol/incidents.py).
+- `interfaceRules.ts`: Per-interface alert rule metrics.
 - `monitoringKinds.ts`: Words and choices of the "do not monitor a kind of device" form.
 - `monitoringTabs.ts`: Sub-tabs of the Monitoring tabs that group several views (Devices, Alerts, Events, Availability & SLA; Alerts is one list), and the paths t…
 - `oidProfiles.ts`: Custom OID profiles (Monitoring -> Configure -> OID Profiles).

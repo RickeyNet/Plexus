@@ -1,5 +1,5 @@
 """
-Migration 0246: standing choices not to monitor a kind of inventory device.
+Migration 0247: standing choices not to monitor a kind of inventory device.
 
 Adds ``monitoring_kind_rules``: a device type, a device category, a model or
 several of them; every host that has them all is treated as monitoring mode
@@ -8,7 +8,7 @@ off (``routes.db.monitoring_kinds``). Starts empty. Idempotent.
 
 from __future__ import annotations
 
-VERSION = 246
+VERSION = 247
 DESCRIPTION = "Stop monitoring kinds of inventory devices"
 
 

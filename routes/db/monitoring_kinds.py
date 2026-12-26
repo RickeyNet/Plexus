@@ -2,7 +2,7 @@
 hosts, as the SQL that matches them (storage and writes:
 ``routes.db.monitoring_modes``).
 
-A choice (table ``monitoring_kind_rules``, migration 0246) names a device
+A choice (table ``monitoring_kind_rules``, migration 0247) names a device
 type, a device category, a model, or several of them; a host matches when it
 has every one the choice sets (``''`` is not set; the model in any case).
 Matching is done on every read, so a host added later matches and nothing is

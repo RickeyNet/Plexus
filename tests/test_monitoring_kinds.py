@@ -1,5 +1,5 @@
 """Tests for the standing "do not monitor this kind of device" choices
-(``monitoring_kind_rules``, migration 0246). Invented data only.
+(``monitoring_kind_rules``, migration 0247). Invented data only.
 """
 
 from __future__ import annotations

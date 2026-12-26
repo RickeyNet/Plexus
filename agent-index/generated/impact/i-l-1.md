@@ -4,6 +4,20 @@
 
 Tables from i to l (part 1 of 4). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `incident_correlation_rules`
+
+- Created in: base schema, 0246_incident_correlation_rules
+- Queries (6):
+  - `routes/db/correlation_rules.py`: `create_correlation_rule`, `delete_correlation_rule`, `get_correlation_rule`, `list_correlation_rules`, `set_correlation_rule_enabled`, `update_correlation_rule`
+- Callers (6):
+  - `netcontrol/incidents.py:_rules_for` uses `list_correlation_rules`
+  - `netcontrol/routes/correlation_rules.py:create_correlation_rule_api` uses `create_correlation_rule`, `list_correlation_rules` · `POST /api/monitoring/correlation-rules` ← `api/groupingRules.ts:useCreateGroupingRule` (used by `pages/Monitoring/GroupingRuleModal.tsx`)
+  - `netcontrol/routes/correlation_rules.py:delete_correlation_rule_api` uses `delete_correlation_rule` · `DELETE /api/monitoring/correlation-rules/{rule_id}` ← `api/groupingRules.ts:useDeleteGroupingRule` (used by `pages/Monitoring/GroupingRulesTab.tsx`)
+  - `netcontrol/routes/correlation_rules.py:enable_correlation_rule_api` uses `set_correlation_rule_enabled` · `POST /api/monitoring/correlation-rules/{rule_id}/enabled` ← `api/groupingRules.ts:useEnableGroupingRule` (used by `pages/Monitoring/GroupingRulesTab.tsx`)
+  - `netcontrol/routes/correlation_rules.py:list_correlation_rules_api` uses `list_correlation_rules` · `GET /api/monitoring/correlation-rules` ← `api/groupingRules.ts:useGroupingRules` (used by `pages/Monitoring/GroupingRulesTab.tsx`)
+  - `netcontrol/routes/correlation_rules.py:update_correlation_rule_api` uses `update_correlation_rule` · `PUT /api/monitoring/correlation-rules/{rule_id}` ← `api/groupingRules.ts:useUpdateGroupingRule` (used by `pages/Monitoring/GroupingRuleModal.tsx`)
+- Candidate tests: `tests/test_correlation_rules.py`
+
 ## `intended_configs`
 
 - Created in: 0087_add_intended_configs
@@ -139,32 +153,3 @@ Tables from i to l (part 1 of 4). Per table, what a change to it moves, first or
 - Routes (2): `GET /api/routing/suggestions`, `GET /api/search`
 - Requested by (2): `api/routing.ts:useRoutingSuggestions`, `api/search.ts:useGlobalSearch`
 - Candidate tests: `tests/test_metrics_rate_calc.py`, `tests/test_circuits.py`, `tests/test_global_search.py`, `tests/test_opnsense_netflow.py`, `tests/test_path_trace_paths.py`, `tests/test_telemetry_receiver.py` (+4)
-
-## `interface_ts`
-
-- Created in: base schema, 0200_interface_history_tiers
-- Queries (21):
-  - `routes/db/billing.py`: `get_billing_samples_for_period`, `get_billing_samples_start`
-  - `routes/db/interface_history.py`: `interface_ts_heaps_before`, `interface_window_p95`, `rollup_interface_tier`
-  - `routes/db/metrics.py` (14): `_interface_latest`, `_interface_parts_sql`, `_top_interfaces_from_rollups` (+11)
-  - `routes/db/monitoring.py`: `get_top_flapping_interfaces`
-  - `routes/db/reporting.py`: `generate_interface_report_data`
-- Callers (14 in 6 files):
-  - `netcontrol/interface_history.py`: `run_tier_rollup`
-  - `netcontrol/routes/billing.py`: `_partial_from`, `generate_billing_for_circuit`, `get_period_usage`
-  - `netcontrol/routes/dashboards.py`: `dashboard_top_interface_flaps_api`, `dashboard_top_interface_utilization_api`, `dashboard_top_interfaces_api`
-  - `netcontrol/routes/metrics_engine.py`: `interface_timeseries`, `run_interface_rollup`, `store_interface_ts_from_poll`
-  - `netcontrol/routes/monitoring.py`: `interface_utilization_summary_api`, `port_detail_api`
-  - `netcontrol/routes/reporting.py`: `_generate_report_rows`, `export_interface_csv`
-- Routes (8): `GET /api/billing/periods/{period_id}/usage`, `GET /api/dashboard/top-interface-flaps`, `GET /api/dashboard/top-interface-utilization`, `GET /api/dashboard/top-interfaces`, `GET /api/interfaces/{host_id}/port/{if_index}`, `GET /api/interfaces/{host_id}/summary` (+2)
-- Requested by (6): `api/dashboard.ts:useTopInterfaceFlaps`, `api/dashboard.ts:useTopInterfaceUtilization`, `api/dashboard.ts:useTopInterfaces`, `api/deviceDetail.ts:useInterfaceTimeSeries`, `api/metricCompare.ts:useCompareData`, `api/reports.ts:useBillingPeriodUsage`
-- Candidate tests: `tests/test_interface_ts_rollups.py`, `tests/test_interface_ts_multi.py`, `tests/test_sample_timestamptz.py`, `tests/test_interface_history_tiers.py`, `tests/test_metrics_set_based_queries.py`, `tests/test_billing_interface_match.py` (+13)
-
-## `interface_ts_rollup_coverage`
-
-- Created in: base schema, 0146_interface_ts_rollups
-- Queries (3):
-  - `routes/db/metrics.py`: `_interface_rollup_span`, `get_interface_rollup_coverage`, `rollup_interface_ts`
-- Callers (1):
-  - `netcontrol/routes/metrics_engine.py:run_interface_rollup` uses `get_interface_rollup_coverage`, `rollup_interface_ts`
-- Candidate tests: `tests/test_interface_ts_rollups.py`

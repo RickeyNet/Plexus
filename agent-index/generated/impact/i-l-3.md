@@ -4,6 +4,39 @@
 
 Tables from i to l (part 3 of 4). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `ipam_prefixes`
+
+- Created in: base schema, 0018_add_ipam_sync_tables
+- Queries (21):
+  - `routes/db/ipam.py` (12): `create_ipam_prefix`, `delete_ipam_prefix`, `generate_ipam_utilization_report_data` (+9)
+  - `routes/db/ipam_model.py` (4): `find_namespace_prefix`, `get_aggregate_detail`, `get_namespace_detail` (+1)
+  - `routes/db/network_objects.py` (4): `_scoped_vrf_counts`, `get_vrf`, `get_vrf_detail` (+1)
+  - `routes/db/organization.py`: `set_prefix_tenant`
+- Callers (49 in 16 files):
+  - `netcontrol/routes/ipam.py` (14): `allocate_ip_api`, `define_local_prefix`, `delete_ipam_prefix_api` (+11)
+  - `netcontrol/routes/ipam_model.py` (6): `get_aggregate`, `get_namespace`, `get_vrf_route_targets` (+3)
+  - `netcontrol/bulk_import.py` (5): `AddressAdapter.load`, `HostAdapter.load`, `PrefixAdapter.apply` (+2)
+  - `netcontrol/routes/network_objects.py` (4): `delete_vrf`, `get_vrf`, `list_vrfs` (+1)
+  - `netcontrol/routes/reporting.py`: `_generate_report_rows`, `export_ipam_utilization_csv`, `export_ipam_utilization_pdf`
+  - `netcontrol/sync/adapters/plexus.py`: `PlexusAdapter._delete`, `PlexusAdapter._load_prefixes`, `PlexusAdapter._load_vrfs`
+  - (+10 files)
+- Routes (21): `GET /api/ipam/aggregates/{aggregate_id}`, `POST /api/ipam/allocate`, `GET /api/ipam/export`, `GET /api/ipam/namespaces/{namespace_id}`, `DELETE /api/ipam/prefixes/{prefix_id}`, `PATCH /api/ipam/prefixes/{prefix_id}` (+15)
+- Requested by (16): `api/dcim.ts:useDcimRecord`, `api/ipam.ts:ipamExportUrl`, `api/ipam.ts:useDeleteIpamPrefix`, `api/ipam.ts:useDeleteIpamSource`, `api/ipam.ts:useIpamSources`, `api/ipam.ts:useIpamSubnetDetail` (+10)
+- Candidate tests: `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_organization.py`, `tests/test_ipam_allocate.py`, `tests/test_network_objects_db.py`, `tests/test_validation_rules.py` (+30)
+
+## `ipam_reach_rules`
+
+- Created in: base schema, 0182_ipam_reach_rules
+- Queries (5):
+  - `routes/db/ipam_reach.py`: `create_ipam_reach_rule`, `delete_ipam_reach_rule`, `get_ipam_reach_rule`, `list_ipam_reach_rules`, `update_ipam_reach_rule`
+- Callers (5):
+  - `netcontrol/routes/ipam.py:read_overview` uses `list_ipam_reach_rules`
+  - `netcontrol/routes/ipam_model.py:create_reach_rule` uses `create_ipam_reach_rule` · `POST /api/ipam/reach-rules` ← `api/ipamReach.ts:useCreateReachRule` (used by `pages/Ipam/ReachRulesTab.tsx`)
+  - `netcontrol/routes/ipam_model.py:delete_reach_rule` uses `delete_ipam_reach_rule` · `DELETE /api/ipam/reach-rules/{rule_id}` ← `api/ipamReach.ts:useDeleteReachRule` (used by `pages/Ipam/ReachRulesTab.tsx`)
+  - `netcontrol/routes/ipam_model.py:list_reach_rules` uses `list_ipam_reach_rules` · `GET /api/ipam/reach-rules` ← `api/ipamReach.ts:useReachRules` (used by `pages/Ipam/ReachRulesTab.tsx`)
+  - `netcontrol/routes/ipam_model.py:update_reach_rule` uses `get_ipam_reach_rule`, `update_ipam_reach_rule` · `PUT /api/ipam/reach-rules/{rule_id}` ← `api/ipamReach.ts:useUpdateReachRule` (used by `pages/Ipam/ReachRulesTab.tsx`)
+- Candidate tests: `tests/test_ipam_reach_rules.py`
+
 ## `ipam_reconciliation_diffs`
 
 - Created in: base schema, 0023_add_ipam_reconciliation
@@ -151,17 +184,3 @@ Tables from i to l (part 3 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/lab_drift.py:list_drift_runs_endpoint` uses `list_lab_drift_runs` · `GET /api/lab/devices/{device_id}/drift/runs` ← `api/lab.ts:useDriftRuns` (used by `pages/Lab.tsx`)
   - `netcontrol/routes/lab_drift.py:run_drift_check_for_device` uses `create_lab_drift_run`
 - Candidate tests: `tests/test_lab_drift.py`, `tests/test_config_text_readers_masking.py`
-
-## `lab_environments`
-
-- Created in: base schema, 0029_add_lab_environments
-- Queries (5):
-  - `routes/db/lab.py` (5): `create_lab_environment`, `delete_lab_environment`, `get_lab_environment` (+2)
-- Callers (22 in 4 files):
-  - `netcontrol/routes/lab.py` (16): `apply_run_to_device`, `clone_host`, `create_device` (+13)
-  - `netcontrol/routes/lab_drift.py`: `_get_device_or_403`, `get_drift_run_endpoint`
-  - `netcontrol/routes/lab_runtime.py`: `_get_device_or_403`
-  - `netcontrol/routes/lab_topology.py`: `_resolve_topology_or_403`, `create_topology_endpoint`, `list_topologies_endpoint`
-- Routes (19): `DELETE /api/lab/devices/{device_id}`, `GET /api/lab/devices/{device_id}`, `PATCH /api/lab/devices/{device_id}`, `GET /api/lab/devices/{device_id}/runs`, `POST /api/lab/devices/{device_id}/simulate`, `GET /api/lab/drift/runs/{run_id}` (+13)
-- Requested by (14): `api/lab.ts:useCloneHost`, `api/lab.ts:useCreateDevice`, `api/lab.ts:useCreateEnvironment`, `api/lab.ts:useCreateTopology`, `api/lab.ts:useDeleteDevice`, `api/lab.ts:useDeleteEnvironment` (+8)
-- Candidate tests: `tests/test_lab.py`, `tests/test_config_text_readers_masking.py`, `tests/test_lab_runtime.py`, `tests/test_deployment_lab_access.py`, `tests/test_api_token_credential_routes.py`, `tests/test_lab_drift.py` (+8)
