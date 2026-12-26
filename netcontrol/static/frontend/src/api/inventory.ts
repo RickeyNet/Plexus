@@ -62,7 +62,7 @@ export interface InventoryHost {
   monitoring_mode?: MonitoringMode | null;
   /** The mode the host is monitored in, and whether it is its own or its group's. */
   effective_monitoring_mode?: MonitoringMode;
-  monitoring_mode_source?: 'host' | 'group';
+  monitoring_mode_source?: 'host' | 'group' | 'kind';
   /** Whether the host is linked to the topology source device it was imported from. */
   source_linked?: boolean;
   /**

@@ -26,6 +26,7 @@ vi.mock('react-router', async (importOriginal) => {
   };
 });
 vi.mock('./DevicesTab', () => ({ DevicesTab: () => 'devices-body' }));
+vi.mock('./DownInterfacesTab', () => ({ DownInterfacesTab: () => 'down-interfaces-body' }));
 vi.mock('./WirelessTab', () => ({ WirelessTab: () => 'wireless-body' }));
 vi.mock('./WirelessClientsTab', () => ({ WirelessClientsTab: () => 'clients-body' }));
 vi.mock('./CertificatesTab', () => ({ CertificatesTab: () => 'certificates-body' }));
@@ -51,13 +52,18 @@ function tabs(html: string): { labels: string[]; active: string | undefined } {
 }
 
 describe('Monitoring sub-tabs', () => {
-  it('Devices: the device list at /monitoring and /monitoring/devices, Wireless, Wireless clients and Certificates below it', async () => {
+  it('Devices: the device list at /monitoring and /monitoring/devices, Interfaces down, Wireless, Wireless clients and Certificates below it', async () => {
     const first = await renderAt('/monitoring', <DeviceViewsTab />);
-    expect(tabs(first)).toEqual({ labels: ['Devices', 'Wireless', 'Wireless clients', 'Certificates'], active: 'Devices' });
+    expect(tabs(first)).toEqual({ labels: ['Devices', 'Interfaces down', 'Wireless', 'Wireless clients', 'Certificates'], active: 'Devices' });
     expect(first).toContain('devices-body');
     expect(first).toContain('aria-label="Device views"');
     expect(first).toContain('Each inventory device with its latest poll');
     expect(await renderAt('/monitoring/devices', <DeviceViewsTab />)).toContain('devices-body');
+
+    const down = await renderAt('/monitoring/devices/interfaces', <DeviceViewsTab />);
+    expect(tabs(down).active).toBe('Interfaces down');
+    expect(down).toContain('down-interfaces-body');
+    expect(down).not.toContain('devices-body');
 
     const wireless = await renderAt('/monitoring/devices/wireless', <DeviceViewsTab />);
     expect(tabs(wireless).active).toBe('Wireless');
