@@ -141,7 +141,7 @@ Tables from s to z (part 1 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/services.py:create_service` uses `create_service` · `POST /api/monitoring/services` ← `api/serviceMonitoring.ts:useCreateService` (used by `pages/Monitoring/ServiceFormModal.tsx`)
   - `netcontrol/routes/services.py:evaluate_services` uses `apply_service_evaluation`
   - `netcontrol/routes/services.py:get_service` uses `get_service_history`, `get_service_periods` · `GET /api/monitoring/services/{service_id}` ← `api/serviceMonitoring.ts:useService` (used by `pages/Monitoring/ServiceDetailModal.tsx`)
-- Candidate tests: `tests/test_services.py`, `tests/test_dashboard_checks.py`, `tests/test_hostless_alerts.py`
+- Candidate tests: `tests/test_services.py`, `tests/test_dashboard_checks.py`, `tests/test_hostless_alerts.py`, `tests/test_problem_map.py`
 
 ## `services`
 
@@ -161,7 +161,7 @@ Tables from s to z (part 1 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/services.py:evaluate_services` uses `apply_service_evaluation`, `list_services`
   - `netcontrol/routes/services.py:list_services` uses `list_services` · `GET /api/monitoring/services` ← `api/serviceMonitoring.ts:useServices` (used by `pages/Monitoring/ServiceListTab.tsx`)
   - `netcontrol/routes/services.py:update_service` uses `service_name_taken`, `update_service` · `PUT /api/monitoring/services/{service_id}` ← `api/serviceMonitoring.ts:useUpdateService` (used by `pages/Monitoring/ServiceFormModal.tsx`)
-- Candidate tests: `tests/test_services.py`, `tests/test_dashboard_checks.py`, `tests/test_hostless_alerts.py`, `tests/test_health_history.py`, `tests/test_host_health.py`
+- Candidate tests: `tests/test_services.py`, `tests/test_dashboard_checks.py`, `tests/test_hostless_alerts.py`, `tests/test_health_history.py`, `tests/test_host_health.py`, `tests/test_problem_map.py`
 
 ## `sla_metrics`
 

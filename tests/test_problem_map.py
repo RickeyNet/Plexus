@@ -6,6 +6,7 @@ from __future__ import annotations
 import netcontrol.routes.state as state
 import pytest
 import routes.database as db
+from netcontrol import service_status
 from netcontrol.routes import problem_map, topology
 from netcontrol.routes.monitoring import _track_availability_from_poll
 
@@ -159,7 +160,8 @@ def test_service_alert_shows_its_member_devices(admin):
         group = await db.create_group("problem-service")
         hosts = [await db.add_host(group, f"svc-{n}", f"192.0.2.{n}", address_confirmed=True) for n in (31, 32)]
         members = [{"member_type": "host", "host_id": h} for h in hosts]
-        service = await db.create_service({"name": "Example service", "members": members})
+        fields = service_status.validate_service({"name": "Example service", "members": members})
+        service = await db.create_service(fields)
         return hosts, await _subject_alert("service", str(service))
 
     hosts, alert = admin.raw.portal.call(_setup)
