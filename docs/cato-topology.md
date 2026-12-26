@@ -734,11 +734,19 @@ them up in the Cato Management Application and in Plexus first.
 
 Import the Sockets with **Import devices** after the account is added (see
 [After adding a source](meraki-topology.md#after-adding-a-source)). Nothing is
-imported automatically, and a Socket already in the inventory only gets the
-Cato Socket device type and keeps its monitoring mode. A Socket imported
-before Sockets were polled is still in mode `source`: the import result then
-tells you to switch it to **Full** in the inventory. The **SNMP profile** choice of that step (for the
+imported automatically. The **SNMP profile** choice of that step (for the
 group the Sockets go into) is what makes the poller read them over SNMP.
+
+A Socket already in the inventory that an import includes gets the Cato Socket
+device type. If it is in mode `source`, its own or its group's (a Socket
+imported before Sockets were polled), it is set to **Full** and the import
+result names it. **Off** and **Ping only** are kept. **Import devices** does
+not let you select a device that is already in the inventory, so switch an
+earlier imported Socket to **Full** in the inventory; the automatic switch
+applies to an import request that names it
+(`POST /api/sources/{org_ref}/import-devices`). An SNMP profile chosen in
+that request goes to the request's group, so check the profile of a Socket
+that sits in another group.
 
 **Requirements (set by Cato):**
 

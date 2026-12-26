@@ -326,20 +326,30 @@ def test_an_ha_pair_imports_as_two_polled_cato_socket_hosts_and_a_second_run_cha
     assert _hosts_by_ip(api, group["id"])["192.0.2.12"]["effective_monitoring_mode"] == "off"
 
 
-def test_a_socket_kept_in_source_mode_is_reported_with_that_mode(api, cato_snapshot):  # noqa: F811
+@pytest.mark.parametrize("set_on", ["host", "group"])
+def test_reimporting_a_socket_in_source_mode_switches_it_to_full(api, cato_snapshot, set_on):  # noqa: F811
     org_ref = _sample(api, "cato")
     cato_snapshot["snapshot"] = _cato_snapshot(_socket("d:old", "Old Socket", "192.0.2.21", "X1500-0003-CCCC"))
-    group = api.post("/api/inventory", json={"name": "Old Sockets", "description": ""}).json()
-    manual = api.post(
-        f"/api/inventory/{group['id']}/hosts",
-        json={"hostname": "old-socket", "ip_address": "192.0.2.21", "device_type": "icmp_only"},
-    )
-    assert manual.status_code == 201, manual.text
-    # A Socket imported before Sockets were polled sits in a group with mode source.
-    mode = api.post("/api/hosts/monitoring-mode", json={"host_ids": [manual.json()["id"]], "monitoring_mode": "source"})
-    assert mode.status_code == 200, mode.text
     keys = [d["key"] for d in _importable(api, org_ref)["devices"]]
-    done = _import(api, org_ref, device_keys=keys, group_id=group["id"])
-    assert done.status_code == 200, done.text
-    assert [(u["hostname"], u["monitoring_mode"]) for u in done.json()["updated"]] == [("old-socket", "source")]
+    first = _import(api, org_ref, device_keys=keys, new_group_name="Old Sockets")
+    assert first.status_code == 200, first.text
+    group_id = first.json()["group"]["id"]
+    host_id = first.json()["added"][0]["id"]
+    # What an import before Sockets were polled left: mode source, on the host or inherited from the group.
+    if set_on == "host":
+        response = api.post("/api/hosts/monitoring-mode", json={"host_ids": [host_id], "monitoring_mode": "source"})
+    else:
+        response = api.put(f"/api/inventory/{group_id}", json={"name": "Old Sockets", "monitoring_mode": "source"})
+        assert response.status_code == 200, response.text
+        response = api.post("/api/hosts/monitoring-mode", json={"host_ids": [host_id], "monitoring_mode": None})
+    assert response.status_code == 200, response.text
+    assert _hosts_by_ip(api, group_id)["192.0.2.21"]["effective_monitoring_mode"] == "source"
 
+    again = _import(api, org_ref, device_keys=keys, group_id=group_id)
+    assert again.status_code == 200, again.text
+    assert [(u["host_id"], u["monitoring_mode"], u["previous_monitoring_mode"]) for u in again.json()["updated"]] == [
+        (host_id, "full", "source")
+    ]
+    host = _hosts_by_ip(api, group_id)["192.0.2.21"]
+    assert host["effective_monitoring_mode"] == "full"
+    assert host["device_type"] == "cato_socket"
