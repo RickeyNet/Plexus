@@ -1327,6 +1327,50 @@ ALERT_GROUP_BYS: tuple[str, ...] = ("type", "source", "site", "device_type", "de
 ALERT_GROUP_NONE = "none"
 
 
+# The alert subjects that are about something an integration collects, with
+# the site and type the integration reports for it: a tracked entity, and a
+# vendor feed alert (its tracked entity's site, else the feed's own).
+_COLLECTED_SUBJECTS_SQL = (
+    "SELECT 'entity' AS kind, t.provider || ':' || t.org_ref || ':' || t.entity_type || ':' || t.entity_id AS ref,"
+    " t.site AS site, t.entity_type AS device_type FROM topology_entity_state t"
+    " UNION ALL SELECT 'vendor_alert', v.provider || ':' || v.alert_key, COALESCE(NULLIF(t.site, ''), v.site),"
+    " v.entity_type FROM vendor_alerts v LEFT JOIN topology_entity_state t ON t.provider = v.provider"
+    " AND t.org_ref = v.org_ref AND t.entity_type = v.entity_type AND t.entity_id = v.entity_id"
+    " WHERE v.provider <> 'meraki'"
+    " UNION ALL SELECT 'vendor_alert', 'meraki:' || m.alert_key, COALESCE(NULLIF(t.site, ''), m.network_name),"
+    " CASE WHEN m.device_serial <> '' THEN 'device' ELSE '' END FROM meraki_alerts m"
+    " LEFT JOIN topology_entity_state t ON m.device_serial <> '' AND t.provider = 'meraki'"
+    " AND t.org_ref = m.org_ref AND t.entity_type = 'device' AND t.entity_id = 'd:' || m.device_serial"
+)
+# The groupings that take a collected item's own value when it has no
+# inventory host, and the start of such a group's key.
+_COLLECTED_GROUP_BYS: tuple[str, ...] = ("site", "device_type")
+_COLLECTED_KEY_PREFIX = "collected:"
+# The most of a site name a group key holds (the list takes 200 characters).
+_COLLECTED_KEY_CHARS = 150
+
+
+def _alert_group_condition(group_by: str, group_key: str, params: list) -> str:
+    """The clause keeping the alerts ``a`` (host ``h`` joined) of one group
+    of the grouped view, its parameters appended to ``params``."""
+    key_sql = _alert_group_key_sql(group_by)
+    if group_by not in _COLLECTED_GROUP_BYS:
+        params.append(group_key)
+        return f"{key_sql} = ?"
+    # Fixed module constants only, so they are written into the SQL.
+    subjects = (
+        f"a.host_id IS NULL AND (a.subject_kind, a.subject_ref) IN"
+        f" (SELECT c.kind, c.ref FROM ({_COLLECTED_SUBJECTS_SQL}) c WHERE"  # nosec B608
+    )
+    if group_key.startswith(_COLLECTED_KEY_PREFIX):
+        params.append(group_key[len(_COLLECTED_KEY_PREFIX) :])
+        return f"{subjects} SUBSTR(c.{group_by}, 1, {_COLLECTED_KEY_CHARS}) = ?)"
+    params.append(group_key)
+    if group_key != ALERT_GROUP_NONE:
+        return f"{key_sql} = ?"
+    return f"{key_sql} = ? AND NOT ({subjects} c.{group_by} <> ''))"
+
+
 def _alert_group_key_sql(group_by: str) -> str:
     """The SQL text expression giving the group of an alert row ``a`` (its
     host ``h`` joined). Every alert is in exactly one group of each kind, so
@@ -1415,12 +1459,11 @@ def _alerts_where(
     ``wireless_health.ap_alert_keys``); an empty list matches nothing.
 
     ``group_by`` with ``group_key`` keeps the alerts of one group of the
-    grouped view (``_alert_group_key_sql``)."""
+    grouped view (``_alert_group_condition``)."""
     clauses: list[str] = []
     params: list = []
     if group_by:
-        clauses.append(f"{_alert_group_key_sql(group_by)} = ?")
-        params.append(str(group_key))
+        clauses.append(_alert_group_condition(group_by, str(group_key), params))
     if max_id is not None:
         clauses.append("a.id <= ?")
         params.append(int(max_id))
@@ -1665,7 +1708,11 @@ async def group_monitoring_alerts(
     page, counted by ``group_by`` (one of ``ALERT_GROUP_BYS``), the largest
     group first: ``key`` (what the list takes as ``group_key``), ``name``
     (the site's or device's, else empty), ``total``, ``critical``,
-    ``warning``, ``info`` and ``oldest`` (when the oldest was raised)."""
+    ``warning``, ``info`` and ``oldest`` (when the oldest was raised).
+
+    By site and by device type, an alert with no inventory host about a
+    collected item (``_COLLECTED_SUBJECTS_SQL``) is in the group of the site
+    or type its integration reports, keyed ``collected:<value>``."""
     key_sql = _alert_group_key_sql(group_by)
     name_sql = {"site": "s.name", "device": "h.hostname"}.get(group_by, "''")
     where, params = _alerts_where(
@@ -1684,6 +1731,16 @@ async def group_monitoring_alerts(
         subject_ref=subject_ref,
         dedup_keys=dedup_keys,
     )
+    collected_join = ""
+    if group_by in _COLLECTED_GROUP_BYS:
+        value = f"SUBSTR(c.{group_by}, 1, {_COLLECTED_KEY_CHARS})"
+        key_sql = f"CASE WHEN c.{group_by} <> '' THEN '{_COLLECTED_KEY_PREFIX}' || {value} ELSE {key_sql} END"
+        if group_by == "site":
+            name_sql = f"COALESCE(s.name, {value})"
+        collected_join = (
+            f"LEFT JOIN ({_COLLECTED_SUBJECTS_SQL}) c"  # nosec B608 - a module constant
+            " ON a.host_id IS NULL AND c.kind = a.subject_kind AND c.ref = a.subject_ref"
+        )
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
@@ -1695,6 +1752,7 @@ async def group_monitoring_alerts(
                 FROM monitoring_alerts a
                 LEFT JOIN hosts h ON h.id = a.host_id
                 LEFT JOIN geo_sites s ON s.id = h.site_id
+                {collected_join}
                 WHERE {where}
                 GROUP BY 1
                 ORDER BY total DESC, name, key""",  # nosec B608 - fixed clauses, placeholders only

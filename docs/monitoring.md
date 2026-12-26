@@ -2560,6 +2560,12 @@ of the group that the filters match:
 An alert's own page has the same **Stop monitoring** button.
 
 A device's site is the one it is assigned to (**No site** without one).
+By **site** and by **device type**, an alert about something an integration
+collects that has no inventory device is grouped by the site or type the
+integration reports, on its own card marked **(integration)**, apart from the
+inventory sites and device types. It is in **No site** only when the
+integration reports no site. To count what is down or alerting among all
+collected items, use the [Integrations list](#availability).
 **Source** uses the choices of the source filter and puts each alert under
 one: a Cato check before Cato. Alerts that filter has no choice for, such as
 a service's, have groups of their own. Alerts with no device are under **No
@@ -3758,7 +3764,16 @@ its type), with **Tracked**, **Up**, **Degraded**, **Down**, **Avg Uptime**
 and **Outages**, filtered by **Source**, **Type**, **State** and a search
 (**Stop monitoring these** opens a
 [not monitored rule](#mute-or-not-monitored-rule) filled in from them);
-see [Availability tracking](meraki-topology.md#availability-tracking). A
+see [Availability tracking](meraki-topology.md#availability-tracking).
+**Down or alerting** above the list counts the items that are down, degraded
+or have an unresolved alert, one row per group, the largest first. **Count
+by** picks the group: **Site**, **Type**, **Source**, **Organization** or
+**Status reported**. It counts every item the filters list, only those you
+may read, and leaves out what is muted or not monitored. **Stop monitoring**
+on a row opens the not monitored rule form filled in with the filters and
+that group, with its match count; the rule also covers matching items that
+are up. A row for items with no site or status reported has no button, as a
+rule cannot name that. A
 table lists each source's last full collection and last
 [status read](#source-status-reads) (**Failed** with the reason when the
 last one did not work). An

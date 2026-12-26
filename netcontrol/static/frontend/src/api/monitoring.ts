@@ -2532,6 +2532,8 @@ export interface TopologyAvailabilityEntity {
   degraded_seconds: number;
   down_seconds: number;
   unknown_seconds: number;
+  /** An unresolved alert is about it (the summary list only). */
+  alerting?: boolean;
   /** Covered by a mute: left out of the state counts, the Dashboard and notifications. */
   muted: boolean;
   /**

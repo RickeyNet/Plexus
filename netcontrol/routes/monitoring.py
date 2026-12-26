@@ -6610,15 +6610,28 @@ async def topology_availability_summary_api(
     reports (``null`` when none: OPNsense gateways, Meraki uplinks and Cato
     WAN links report them), of its
     traffic in / out in bits per second (``avg_in_bps`` / ``avg_out_bps``,
-    ``null`` when none: OPNsense tunnels and OpenVPN servers today) and
+    ``null`` when none: OPNsense tunnels and OpenVPN servers today),
+    ``alerting`` (an unresolved alert the caller reads is about it) and
     ``sla_status``, the worst latest status of the SLA targets that apply
     to it (``null`` when none)."""
     host_ids = await readable_host_ids(request)
     summary = await db.get_topology_availability_summary(provider, org_ref, entity_type, days, host_ids=host_ids)
     await _add_topology_entity_facts(summary["entities"], days, provider, org_ref, entity_type)
+    await _mark_alerting_entities(request, summary["entities"])
     # The root causes it is behind: only those the caller reads are named.
     await entity_root_cause.scope_behind(summary["entities"], host_ids)
     return summary
+
+
+async def _mark_alerting_entities(request: Request, entities: list[dict]) -> None:
+    """Set ``alerting`` on each entity: whether an unresolved alert the caller
+    reads is about it."""
+    by_key = {topology_tracking.entity_subject_ref(e): e for e in entities}
+    for entity in entities:
+        entity["alerting"] = False
+    for row in await db.list_alert_subjects(state="unresolved", **await group_filter(request)):
+        if found := _alert_entity(row, by_key):
+            found["alerting"] = True
 
 
 _SLA_STATUS_RANK = {"breach": 3, "warn": 2, "met": 1, "no_data": 0}
