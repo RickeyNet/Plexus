@@ -767,6 +767,9 @@ class CampaignPhaseRequest(BaseModel):
     phase: str
     device_ids: list[int] = []  # empty = all devices in campaign
     scheduled_at: datetime | None = None  # optional future UTC/offset datetime (activate only)
+    # Verify only: accepts a failed state comparison on the listed devices
+    # (``_state_override_open``); checked again after trimming.
+    override_reason: str | None = Field(default=None, max_length=2000)
 
 
 class CampaignDeviceCancelRequest(BaseModel):
@@ -1662,6 +1665,7 @@ async def get_campaign(campaign_id: int, request: Request):
         dev_type = device_types.get(dev.get("host_id"), _DEFAULT_DEVICE_TYPE)
         dev["cpld_applies"] = _cpld_applies(dev_type, dev.get("model"))
         dev["upgrade_steps"] = sorted(upgrade_steps(dev_type))
+        dev["state_override"] = await _state_override_open(dev, dev_type)
     campaign["operations"] = await db.get_upgrade_operations(campaign_id)
     await _flag_can_manage(request, [campaign])
     return campaign
@@ -1957,6 +1961,13 @@ async def execute_phase(campaign_id: int, body: CampaignPhaseRequest, request: R
     # (_start_scheduled_phase): what is resolved here only checks the request.
     deferred = not session_owns_credential(session, cred)
 
+    reason = (body.override_reason or "").strip() or None
+    if reason is not None:
+        if body.phase != "verify" or not body.device_ids:
+            raise HTTPException(400, "An override reason applies only to Verify of listed devices")
+        if not 10 <= len(reason) <= 500:
+            raise HTTPException(400, "The override reason must be 10 to 500 characters")
+
     # Get devices
     all_devices = await db.get_upgrade_devices(campaign_id)
     if body.device_ids:
@@ -1966,6 +1977,11 @@ async def execute_phase(campaign_id: int, body: CampaignPhaseRequest, request: R
 
     if not devices:
         raise HTTPException(400, "No devices to process")
+
+    if reason is not None:
+        closed = [d["ip_address"] for d in devices if not await _state_override_open(d, await _resolve_device_type(d))]
+        if closed:
+            raise HTTPException(409, f"Device has no failed state comparison to accept: {', '.join(closed)}")
 
     # A device cancelled in a prior attempt keeps its per-phase status pinned to
     # "cancelled", which _run_phase treats as a permanent skip. Re-executing the
@@ -2054,7 +2070,8 @@ async def execute_phase(campaign_id: int, body: CampaignPhaseRequest, request: R
             "upgrades",
             "phase_execute",
             user=user,
-            detail=f"Executing {body.phase} on campaign {campaign_id} ({len(devices)} devices)",
+            detail=f"Executing {body.phase} on campaign {campaign_id} ({len(devices)} devices)"
+            + (f", accepting a failed state comparison: {reason}" if reason else ""),
         )
         task = asyncio.create_task(
             _run_phase(
@@ -2067,6 +2084,8 @@ async def execute_phase(campaign_id: int, body: CampaignPhaseRequest, request: R
                 operation_id=operation_id,
                 credential_row=cred,
                 deferred=deferred,
+                override_reason=reason,
+                requested_by=requester,
             )
         )
     _track_campaign_task(campaign_id, task, operation_id)
@@ -2605,7 +2624,8 @@ async def _run_phase(
     credential can type one into it (an admin's edit that keeps the
     credential is refused), and a campaign that runs with a service
     credential is an admin's. ``override_reason`` and ``requested_by`` are
-    the Commit phase's (``commit_devices``)."""
+    for Commit (``commit_devices``) and for a Verify that accepts a failed
+    state comparison."""
     max_workers = min(options.get("parallel", 4), 8)
     status_key = _phase_status_key(phase)
     phase_name = _phase_label(phase)
@@ -2731,7 +2751,15 @@ async def _run_phase(
                 elif phase == "activate":
                     await _device_activate(campaign_id, dev, credentials, device_images, options)
                 elif phase == "verify":
-                    await _device_verify(campaign_id, dev, credentials, device_images, options)
+                    await _device_verify(
+                        campaign_id,
+                        dev,
+                        credentials,
+                        device_images,
+                        options,
+                        override_reason=override_reason,
+                        user=requested_by,
+                    )
                 elif phase == "verify_prestage":
                     await _device_verify_prestage(campaign_id, dev, credentials, device_images, options)
             except asyncio.CancelledError:
@@ -6579,13 +6607,17 @@ async def _device_transfer(campaign_id, dev, credentials, image_map, options):
 
         # Check if image already exists: it decides how much room the
         # flash needs (the unpacked packages only, or the copy as well).
-        # A package counts only when its MD5 matches: a copy cut off earlier
-        # still needs the room of a whole one.
+        # A package counts only when its MD5 matches, also with skip_md5: a copy
+        # cut off earlier is copied again and needs the room of a whole one.
         if package:
             device_md5 = await _package_md5(conn, package, f"{dest_path}{image_name}")
-            exists = device_md5 is not None and local_md5 in (None, device_md5)
-            if device_md5 and not exists:
-                await _emit(campaign_id, dev_id, "warn", "Existing image does NOT match - will re-transfer", host=ip)
+            exists = False
+            if device_md5:
+                exists = device_md5 == (local_md5 or await asyncio.to_thread(_compute_md5, image_path))
+                if not exists:
+                    await _emit(
+                        campaign_id, dev_id, "warn", "Existing image does NOT match - will re-transfer", host=ip
+                    )
         else:
             exists = await asyncio.to_thread(_image_on_flash, conn, driver, image_name, dest_path)
 
@@ -7126,6 +7158,19 @@ async def _mark_committed(campaign_id, dev_id, ip, running_version, how: str = "
     await _share_running_version(campaign_id, dev_id, running_version)
 
 
+async def _state_override_open(dev: dict, device_type: str) -> bool:
+    """Whether a Verify with a reason may accept this device's failed state
+    comparison: it installs from a package file (so it has no Commit that
+    could take the reason), and a state from before Activate is stored."""
+    return (
+        dev.get("state_verdict") in ("failed", "unread")
+        and dev.get("verify_status") == "failed"
+        and dev.get("phase") not in _HELD_PHASES
+        and _package_driver(device_type) is not None
+        and await db.get_upgrade_before_state(dev["id"]) is not None
+    )
+
+
 # ── Pairs (NX-OS vPC) ──
 #
 # Two switches that carry each other's traffic are upgraded one at a time,
@@ -7513,6 +7558,8 @@ async def _finish_on_target(
     wide: bool = False,
     recheck: str = "",
     package: _PackageBaseline | None = None,
+    override_reason: str | None = None,
+    user: str = "",
 ) -> bool:
     """A device that runs the target after its reload: wait for the chassis,
     compare the state with ``before_state``, then hold or commit it.
@@ -7522,7 +7569,9 @@ async def _finish_on_target(
     itself: running the target says nothing about how the upgrade went there,
     so only a passed comparison makes it verified. Returns whether the device
     is verified; every other end is recorded on it. ``package`` is what a
-    platform with the package checks must be again."""
+    platform with the package checks must be again; there a Verify with
+    ``override_reason`` accepts the differences (audited, stored on the device
+    with ``user``, logged as a ``warn`` event)."""
     dev_id = dev["id"]
     driver = get_driver(device_type)
     commit_cmd = _commit_command(device_type)
@@ -7724,11 +7773,30 @@ async def _finish_on_target(
         elif unknown:
             state_reasons = [*state_reasons, unknown]
     if state_reasons:
+        if package and override_reason:
+            await _audit(
+                "upgrades",
+                "upgrade_state_override",
+                user=user,
+                detail=f"campaign {campaign_id} device {ip}: {override_reason}; failed: {'; '.join(state_reasons)}"[
+                    :2000
+                ],
+            )
+            judged = {"state_verdict": verdict, "state_reasons": json.dumps(state_reasons)}
+            await db.update_upgrade_device(
+                dev_id, **judged, commit_override_by=user, commit_override_reason=override_reason
+            )
+            await _emit_device_status(campaign_id, dev_id, **judged)
+            await _emit(campaign_id, dev_id, "warn", f"{differs} Accepted by {user}: {override_reason}", host=ip)
+            await _mark_verified(campaign_id, dev_id, ip, device_type, options, running_version, expected_version)
+            return True
         if not commit_cmd:
             # Nothing is left to hold back on this platform.
+            accept = " If the difference is expected, use Accept state and give a reason." if package else ""
             return await fail(
                 f"{differs} This platform committed {running_version} during the activate; check the switch. "
-                f"{package.rollback if package else ''}".strip(),
+                f"{package.rollback if package else ''}".strip()
+                + accept,
                 pair_state=PAIR_LOST,
                 state_verdict=verdict,
                 state_reasons=json.dumps(state_reasons),
@@ -7977,7 +8045,20 @@ async def _package_environment_gate(conn, campaign_id, dev_id, ip, device_type, 
 
 
 async def _verify_package_upgrade(
-    campaign_id, dev, stored, conn, device_type, package: Driver, ip, model, running_version, before_state, options
+    campaign_id,
+    dev,
+    stored,
+    conn,
+    device_type,
+    package: Driver,
+    ip,
+    model,
+    running_version,
+    before_state,
+    options,
+    *,
+    override_reason: str | None = None,
+    user: str = "",
 ) -> None:
     """Finish an upgrade whose reload was not followed to its end (Plexus
     restarted, the run was cancelled, or a check failed): the device runs
@@ -8029,6 +8110,8 @@ async def _verify_package_upgrade(
         baseline_modules=modules,
         wide=members > 1,
         package=_PackageBaseline(package, members, tuple(accepted), rollback),
+        override_reason=override_reason,
+        user=user,
     )
 
 
@@ -9307,6 +9390,8 @@ async def _device_activate(campaign_id, dev, credentials, image_map, options, *,
                 verify_status="pending",
                 state_verdict="",
                 state_reasons="[]",
+                commit_override_by="",
+                commit_override_reason="",
                 started_at=datetime.now(UTC).isoformat(),
             )
         earlier_request = ""
@@ -9920,7 +10005,7 @@ async def _upgrade_confirmed_peer(campaign_id, dev, credentials, options, reason
 # ── VERIFY ──────────────────────────────────────────────────────────────────
 
 
-async def _device_verify(campaign_id, dev, credentials, image_map, options):
+async def _device_verify(campaign_id, dev, credentials, image_map, options, *, override_reason=None, user=""):
     """Verify: connect to switch and check running version against target image."""
     ip = dev["ip_address"]
     dev_id = dev["id"]
@@ -10042,6 +10127,8 @@ async def _device_verify(campaign_id, dev, credentials, image_map, options):
                     running_version,
                     stored_before,
                     options,
+                    override_reason=override_reason,
+                    user=user,
                 )
                 return
             # The running release is not the whole chassis: a line card or

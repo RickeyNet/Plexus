@@ -32,7 +32,7 @@ export function UpgradeStateSection({ campaignId, deviceId }: { campaignId: numb
           <StateHostDiffs hosts={state.hosts} />
           {state.override && (
             <Muted>
-              Committed over a failed comparison by {state.override.by}: {state.override.reason}
+              Failed comparison accepted by {state.override.by}: {state.override.reason}
             </Muted>
           )}
           <ConfigBackups state={state} />

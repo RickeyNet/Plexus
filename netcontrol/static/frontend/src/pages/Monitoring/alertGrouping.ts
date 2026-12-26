@@ -6,6 +6,7 @@
  */
 import type { AlertGroup, AlertGroupBy } from '@/api/monitoring';
 import { deviceTypeName } from '@/lib/deviceTypes';
+import { entityTypeLabel } from '@/pages/Dashboard/sourceHealth';
 
 import { ALERT_SOURCE_FILTERS } from './helpers';
 
@@ -56,6 +57,11 @@ export function alertGroupName(groupBy: AlertGroupBy, group: Pick<AlertGroup, 'k
   if (groupBy === 'type') return words(key);
   if (groupBy === 'source') {
     return ALERT_SOURCE_FILTERS.find((choice) => choice.key === key)?.label ?? OTHER_SOURCES[key] ?? words(key);
+  }
+  // Collected items with no inventory device, by what their integration reports.
+  if ((groupBy === 'site' || groupBy === 'device_type') && key.startsWith('collected:')) {
+    const value = key.slice('collected:'.length);
+    return `${groupBy === 'site' ? value : entityTypeLabel(value)} (integration)`;
   }
   if (groupBy === 'site') return key === 'none' ? 'No site' : name || `Site #${key}`;
   if (groupBy === 'device') return key === 'none' ? 'No device' : name || `Device #${key}`;

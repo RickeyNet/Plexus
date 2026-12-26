@@ -689,6 +689,41 @@ async def test_failed_comparison_fails_until_the_state_is_back(ready: _Run, hold
 
 
 @pytest.mark.asyncio
+async def test_verify_with_a_reason_accepts_a_failed_comparison(ready: _Run, monkeypatch: pytest.MonkeyPatch) -> None:
+    audits: list[tuple[str, str, str]] = []
+
+    async def audit(_area, action, *, user="", detail="", **_kwargs):
+        audits.append((action, user, detail))
+
+    monkeypatch.setattr(upgrades, "_audit", audit)
+    ready.switch.after_reload = {"show version": _version(TARGET), "show interfaces terse": _ports("down")}
+    await ready.phase("activate", **ONE_READ)
+    assert "use Accept state and give a reason" in ready.row["error_message"]
+    assert await upgrades._state_override_open(ready.row, "juniper_junos")
+
+    login = {"username": "lab", "password": "lab"}
+    options = {"dest_path": "flash:", "retries": 1, **ONE_READ}
+    reason = "The port was retired"
+    await upgrades._device_verify(
+        1, dict(ready.row), login, [("EX4300", PACKAGE)], options, override_reason=reason, user="lab-admin"
+    )
+    row = ready.row
+    assert (row["phase"], row["verify_status"], row["activate_status"]) == ("verified", "completed", "completed")
+    # What was accepted stays on record.
+    assert (row["state_verdict"], row["commit_override_by"], row["commit_override_reason"]) == (
+        "failed",
+        "lab-admin",
+        reason,
+    )
+    assert "Interfaces down" in row["state_reasons"]
+    [(action, user, detail)] = audits
+    assert (action, user) == ("upgrade_state_override", "lab-admin") and reason in detail
+    assert ready.logged("warn", f"Accepted by lab-admin: {reason}")
+    assert not await upgrades._state_override_open(ready.row, "juniper_junos")
+    assert _installs(ready) == [INSTALL]
+
+
+@pytest.mark.asyncio
 async def test_state_that_cannot_be_read_after_the_reload_fails(ready: _Run) -> None:
     ready.switch.after_reload = {"show version": _version(TARGET), "show interfaces terse": ""}
     await ready.phase("activate", **ONE_READ)
@@ -810,6 +845,22 @@ async def test_activate_refused_before_the_install(ready: _Run, replies, held, o
     await ready.phase("activate", **options)
     assert ready.row["activate_status"] == "failed"
     assert reason in ready.row["error_message"]
+    assert _installs(ready) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("unsafe_name", [False, True])
+async def test_activate_cannot_compare_without_the_server_copy(
+    ready: _Run, monkeypatch: pytest.MonkeyPatch, unsafe_name: bool
+) -> None:
+    def lookup(_name: str) -> None:
+        if unsafe_name:
+            raise HTTPException(status_code=400, detail="Invalid filename")
+
+    monkeypatch.setattr(upgrades, "_local_image_path", lookup)
+    await ready.phase("activate")
+    assert ready.row["activate_status"] == "failed", ready.log
+    assert "not stored on the server, so its MD5 cannot be compared" in ready.row["error_message"]
     assert _installs(ready) == []
 
 
@@ -937,6 +988,30 @@ async def test_cut_off_on_the_old_release_waits_before_it_installs(
         assert started_at == began  # another restart does not extend the wait
     else:
         assert slept == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stored", [None, ""])
+async def test_cut_off_with_no_start_time_waits_the_whole_time(
+    ready: _Run, monkeypatch: pytest.MonkeyPatch, stored: str | None
+) -> None:
+    await _cut_off(ready, 5)
+    ready.row["started_at"] = stored
+    slept: list[tuple[float, str, int]] = []
+    plain = asyncio.sleep
+
+    async def sleep(seconds, *_args):
+        if seconds > 600:
+            slept.append((seconds, ready.row["started_at"], len(_installs(ready))))
+        await plain(0)
+
+    monkeypatch.setattr(upgrades.asyncio, "sleep", sleep)
+    began = datetime.now(UTC)
+    await ready.phase("activate")
+    [(seconds, started_at, installs)] = slept
+    assert 29 * 60 < seconds <= 30 * 60 and installs == 0  # one member: 30 minutes
+    assert datetime.fromisoformat(started_at) >= began  # another restart counts from here
+    assert _installs(ready) == [INSTALL]
 
 
 @pytest.mark.asyncio

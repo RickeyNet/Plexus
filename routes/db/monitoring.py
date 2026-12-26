@@ -27,11 +27,13 @@ from routes.database import (
     row_to_dict,
     rows_to_list,
 )
+from routes.db.alert_changes import mark_closed_since, record_bulk_change
 from routes.db.inventory import GROUP_SUBTREE_SQL as _GROUP_SUBTREE_SQL, group_ids_condition
 from routes.db.latest_rows import latest_row_lateral
 from routes.db.like import like_prefix, search_clause as _search_clause
 from routes.db.maintenance import list_monitoring_windows
 from routes.db.metrics import host_state_history, host_uptime_from_history
+from routes.db.monitoring_kinds import KIND_OFF_SQL
 from routes.db.monitoring_modes import MONITORED_BY_SQL, POLLED_HOST_SQL
 from routes.db.scalars import fetch_scalar
 
@@ -511,6 +513,7 @@ async def get_latest_monitoring_polls(
                        g.poll_interval_seconds AS group_poll_interval_seconds,
                        h.monitoring_mode AS host_monitoring_mode,
                        g.monitoring_mode AS group_monitoring_mode,
+                       {KIND_OFF_SQL} AS kind_off,
                        h.source_provider, h.source_org_ref, h.source_device_id,
                        {MONITORED_BY_SQL} AS monitored_by
                 FROM hosts h
@@ -1324,6 +1327,50 @@ ALERT_GROUP_BYS: tuple[str, ...] = ("type", "source", "site", "device_type", "de
 ALERT_GROUP_NONE = "none"
 
 
+# The alert subjects that are about something an integration collects, with
+# the site and type the integration reports for it: a tracked entity, and a
+# vendor feed alert (its tracked entity's site, else the feed's own).
+_COLLECTED_SUBJECTS_SQL = (
+    "SELECT 'entity' AS kind, t.provider || ':' || t.org_ref || ':' || t.entity_type || ':' || t.entity_id AS ref,"
+    " t.site AS site, t.entity_type AS device_type FROM topology_entity_state t"
+    " UNION ALL SELECT 'vendor_alert', v.provider || ':' || v.alert_key, COALESCE(NULLIF(t.site, ''), v.site),"
+    " v.entity_type FROM vendor_alerts v LEFT JOIN topology_entity_state t ON t.provider = v.provider"
+    " AND t.org_ref = v.org_ref AND t.entity_type = v.entity_type AND t.entity_id = v.entity_id"
+    " WHERE v.provider <> 'meraki'"
+    " UNION ALL SELECT 'vendor_alert', 'meraki:' || m.alert_key, COALESCE(NULLIF(t.site, ''), m.network_name),"
+    " CASE WHEN m.device_serial <> '' THEN 'device' ELSE '' END FROM meraki_alerts m"
+    " LEFT JOIN topology_entity_state t ON m.device_serial <> '' AND t.provider = 'meraki'"
+    " AND t.org_ref = m.org_ref AND t.entity_type = 'device' AND t.entity_id = 'd:' || m.device_serial"
+)
+# The groupings that take a collected item's own value when it has no
+# inventory host, and the start of such a group's key.
+_COLLECTED_GROUP_BYS: tuple[str, ...] = ("site", "device_type")
+_COLLECTED_KEY_PREFIX = "collected:"
+# The most of a site name a group key holds (the list takes 200 characters).
+_COLLECTED_KEY_CHARS = 150
+
+
+def _alert_group_condition(group_by: str, group_key: str, params: list) -> str:
+    """The clause keeping the alerts ``a`` (host ``h`` joined) of one group
+    of the grouped view, its parameters appended to ``params``."""
+    key_sql = _alert_group_key_sql(group_by)
+    if group_by not in _COLLECTED_GROUP_BYS:
+        params.append(group_key)
+        return f"{key_sql} = ?"
+    # Fixed module constants only, so they are written into the SQL.
+    subjects = (
+        f"a.host_id IS NULL AND (a.subject_kind, a.subject_ref) IN"
+        f" (SELECT c.kind, c.ref FROM ({_COLLECTED_SUBJECTS_SQL}) c WHERE"  # nosec B608
+    )
+    if group_key.startswith(_COLLECTED_KEY_PREFIX):
+        params.append(group_key[len(_COLLECTED_KEY_PREFIX) :])
+        return f"{subjects} SUBSTR(c.{group_by}, 1, {_COLLECTED_KEY_CHARS}) = ?)"
+    params.append(group_key)
+    if group_key != ALERT_GROUP_NONE:
+        return f"{key_sql} = ?"
+    return f"{key_sql} = ? AND NOT ({subjects} c.{group_by} <> ''))"
+
+
 def _alert_group_key_sql(group_by: str) -> str:
     """The SQL text expression giving the group of an alert row ``a`` (its
     host ``h`` joined). Every alert is in exactly one group of each kind, so
@@ -1412,12 +1459,11 @@ def _alerts_where(
     ``wireless_health.ap_alert_keys``); an empty list matches nothing.
 
     ``group_by`` with ``group_key`` keeps the alerts of one group of the
-    grouped view (``_alert_group_key_sql``)."""
+    grouped view (``_alert_group_condition``)."""
     clauses: list[str] = []
     params: list = []
     if group_by:
-        clauses.append(f"{_alert_group_key_sql(group_by)} = ?")
-        params.append(str(group_key))
+        clauses.append(_alert_group_condition(group_by, str(group_key), params))
     if max_id is not None:
         clauses.append("a.id <= ?")
         params.append(int(max_id))
@@ -1662,7 +1708,11 @@ async def group_monitoring_alerts(
     page, counted by ``group_by`` (one of ``ALERT_GROUP_BYS``), the largest
     group first: ``key`` (what the list takes as ``group_key``), ``name``
     (the site's or device's, else empty), ``total``, ``critical``,
-    ``warning``, ``info`` and ``oldest`` (when the oldest was raised)."""
+    ``warning``, ``info`` and ``oldest`` (when the oldest was raised).
+
+    By site and by device type, an alert with no inventory host about a
+    collected item (``_COLLECTED_SUBJECTS_SQL``) is in the group of the site
+    or type its integration reports, keyed ``collected:<value>``."""
     key_sql = _alert_group_key_sql(group_by)
     name_sql = {"site": "s.name", "device": "h.hostname"}.get(group_by, "''")
     where, params = _alerts_where(
@@ -1681,6 +1731,16 @@ async def group_monitoring_alerts(
         subject_ref=subject_ref,
         dedup_keys=dedup_keys,
     )
+    collected_join = ""
+    if group_by in _COLLECTED_GROUP_BYS:
+        value = f"SUBSTR(c.{group_by}, 1, {_COLLECTED_KEY_CHARS})"
+        key_sql = f"CASE WHEN c.{group_by} <> '' THEN '{_COLLECTED_KEY_PREFIX}' || {value} ELSE {key_sql} END"
+        if group_by == "site":
+            name_sql = f"COALESCE(s.name, {value})"
+        collected_join = (
+            f"LEFT JOIN ({_COLLECTED_SUBJECTS_SQL}) c"  # nosec B608 - a module constant
+            " ON a.host_id IS NULL AND c.kind = a.subject_kind AND c.ref = a.subject_ref"
+        )
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
@@ -1692,6 +1752,7 @@ async def group_monitoring_alerts(
                 FROM monitoring_alerts a
                 LEFT JOIN hosts h ON h.id = a.host_id
                 LEFT JOIN geo_sites s ON s.id = h.site_id
+                {collected_join}
                 WHERE {where}
                 GROUP BY 1
                 ORDER BY total DESC, name, key""",  # nosec B608 - fixed clauses, placeholders only
@@ -2086,6 +2147,7 @@ async def _resolve_alerts_where(
                 WHERE {held} AND acknowledged = 1 AND cleared_at IS NULL""",  # nosec B608 - as above
             (resolved_by, *params),
         )
+        await mark_closed_since(db, where, params)
         await db.commit()
     finally:
         await db.close()
@@ -3045,6 +3107,7 @@ async def escalate_alert(
     *,
     message: str | None = None,
     value: float | None = None,
+    notify: bool = True,
 ) -> bool:
     """Raise an alert to ``new_severity`` and send its ``escalated`` notice.
 
@@ -3052,7 +3115,7 @@ async def escalate_alert(
     when given, replace the alert's (the source's newer text). An alert
     already escalated to that severity is left alone, so two passes (or two
     processes) escalating the same alert change it, and notify, once.
-    Returns whether this call escalated it.
+    Returns whether this call escalated it. ``notify=False`` sends no notice.
 
     The notice goes through the alert-created hook (the notification
     channels) with ``event: escalated``, the new severity (each channel's
@@ -3083,7 +3146,7 @@ async def escalate_alert(
         await db.commit()
     finally:
         await db.close()
-    if changed:
+    if changed and notify:
         await _notify_escalated(int(alert_id), before, new_severity, message=message, value=value)
     return changed
 
@@ -3223,13 +3286,13 @@ async def acknowledge_matching_alerts(
     dedup_keys: Iterable[str] | None = None,
     group_by: str = "",
     group_key: str = "",
-) -> int:
+) -> tuple[int, int | None]:
     """Acknowledge every unacknowledged alert ``get_monitoring_alerts``
     lists with these filters, on every page (``_alerts_where``, so the list,
     its count and this update agree on what matches); ``group_ids`` keeps
     the alerts of hosts in those inventory groups (object scope);
     ``expires_minutes`` as ``acknowledge_monitoring_alert``. Returns how
-    many were acknowledged."""
+    many were acknowledged and the id to undo it by (None: none)."""
     where, params = _alerts_where(
         host_id,
         False,
@@ -3252,18 +3315,21 @@ async def acknowledge_matching_alerts(
     expiry_sql, expiry_params = _ack_expiry_sql(expires_minutes)
     db = await _dbcore.get_db()
     try:
-        cursor = await db.execute(
-            f"""UPDATE monitoring_alerts
-                SET acknowledged = 1, state = 'acknowledged', acknowledged_by = ?,
-                    acknowledged_at = datetime('now'), ack_expires_at = {expiry_sql}
-                WHERE acknowledged = 0 AND id IN (
-                    SELECT a.id FROM monitoring_alerts a
-                    LEFT JOIN hosts h ON h.id = a.host_id
-                    WHERE {where})""",  # nosec B608 - fixed clauses, placeholders only
-            (acknowledged_by, *expiry_params, *params),
+        result = await record_bulk_change(
+            db,
+            "acknowledge",
+            acknowledged_by,
+            matching=f"""acknowledged = 0 AND id IN (
+                SELECT a.id FROM monitoring_alerts a
+                LEFT JOIN hosts h ON h.id = a.host_id
+                WHERE {where})""",  # nosec B608 - fixed clauses, placeholders only
+            params=params,
+            set_sql=f"""acknowledged = 1, state = 'acknowledged', acknowledged_by = ?,
+                acknowledged_at = datetime('now'), ack_expires_at = {expiry_sql}""",
+            set_params=(acknowledged_by, *expiry_params),
         )
         await db.commit()
-        return cursor.rowcount
+        return result
     except Exception:
         await db.rollback()
         raise
@@ -3333,11 +3399,11 @@ async def count_resolvable_alerts(state: str = "", **filters: Any) -> tuple[int,
         await db.close()
 
 
-async def resolve_matching_alerts(resolved_by: str, state: str = "", **filters: Any) -> int:
+async def resolve_matching_alerts(resolved_by: str, state: str = "", **filters: Any) -> tuple[int, int | None]:
     """``resolve_alerts_by_operator`` for every alert the list's filters
     match, on every page, in one statement (``_resolvable_where``; ``group_ids``
     keeps the alerts of hosts in those inventory groups). Returns how many
-    were resolved."""
+    were resolved and the id to undo it by (None: none)."""
     where, params = _resolvable_where(state, **filters)
     # Checked again on the row itself: one that someone else resolved or
     # acknowledged while this ran is left as they set it.
@@ -3345,17 +3411,20 @@ async def resolve_matching_alerts(resolved_by: str, state: str = "", **filters: 
     state_params = (state,) if state in ("open", "acknowledged") else ()
     db = await _dbcore.get_db()
     try:
-        cursor = await db.execute(
-            f"""UPDATE monitoring_alerts
-                SET {_OPERATOR_RESOLVE_SET}
-                WHERE {state_sql} AND id IN (
-                    SELECT a.id FROM monitoring_alerts a
-                    LEFT JOIN hosts h ON h.id = a.host_id
-                    WHERE {where})""",  # nosec B608 - fixed clauses, placeholders only
-            (resolved_by, resolved_by, *state_params, *params),
+        result = await record_bulk_change(
+            db,
+            "resolve",
+            resolved_by,
+            matching=f"""{state_sql} AND id IN (
+                SELECT a.id FROM monitoring_alerts a
+                LEFT JOIN hosts h ON h.id = a.host_id
+                WHERE {where})""",  # nosec B608 - fixed clauses, placeholders only
+            params=(*state_params, *params),
+            set_sql=_OPERATOR_RESOLVE_SET,
+            set_params=(resolved_by, resolved_by),
         )
         await db.commit()
-        return int(cursor.rowcount or 0)
+        return result
     except Exception:
         await db.rollback()
         raise

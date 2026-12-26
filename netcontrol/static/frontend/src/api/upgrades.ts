@@ -292,6 +292,8 @@ export interface UpgradeDevice {
   pair_state?: string | null;
   commit_override_by?: string | null;
   commit_override_reason?: string | null;
+  // A failed comparison that Verify with a reason may accept (no Commit).
+  state_override?: boolean;
 }
 
 export interface UpgradeOperation {
@@ -361,6 +363,8 @@ export interface ExecutePhasePayload {
   phase: UpgradePhase;
   device_ids?: number[];
   scheduled_at?: string | null;
+  // Verify of listed devices: accepts their failed state comparison.
+  override_reason?: string;
 }
 
 export interface CancelUpgradeDevicesPayload {

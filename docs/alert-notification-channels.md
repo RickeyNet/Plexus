@@ -327,7 +327,9 @@ edit alert rules can pick a rule's policy.
   the last step was sent. It stops once the repeats are used up.
 - **While open and unacknowledged only.** The steps stop as soon as the
   alert is acknowledged or resolved. A step that came due while Plexus was
-  stopped is sent at the next check.
+  stopped is sent at the next check. When an [undo of a bulk acknowledge or
+  resolve](monitoring.md#alerts) opens an alert again, the steps that came due
+  meanwhile are listed on it as not sent.
 - **Which alerts.** A rule's **Escalation policy** (**Monitoring → Rules**)
   applies to its alerts; leave it on **Default** and the alert follows the
   default policy (tick **Default policy** on one policy). Alerts not raised

@@ -37,6 +37,7 @@ from netcontrol import (
     custom_oids,
     device_restart,
     dhcp_pools,
+    down_interfaces,
     escalation_policies,
     flapping,
     ha_health,
@@ -94,6 +95,7 @@ from netcontrol.object_scope import (
     refuse_scoped,
     register_model,
     request_scope,
+    require_hosts,
     require_new_row,
     require_object_host,
     require_row,
@@ -1868,7 +1870,11 @@ async def _run_alert_escalation() -> int:
             created = _parse_db_time(str(alert.get("created_at") or ""))
             if created is None or now - created < timedelta(minutes=wait):
                 continue
-        if not await db.escalate_alert(alert["id"], target):
+        # Due while an undone bulk change had it closed: raised quietly.
+        quiet = _parse_db_time(str(alert.get("notices_quiet_before") or ""))
+        created = _parse_db_time(str(alert.get("created_at") or ""))
+        notify = quiet is None or created is None or created + timedelta(minutes=wait) > quiet
+        if not await db.escalate_alert(alert["id"], target, notify=notify):
             continue  # another pass escalated it first: its notice is sent
         escalated += 1
         LOGGER.info(
@@ -1924,7 +1930,9 @@ async def _build_poll_targets() -> list[tuple[dict, dict | None, dict]]:
         # Every confirmed host is a target whatever its SNMP state, carrying
         # its own effective SNMP config.
         for h, snmp_cfg in state._hosts_with_snmp_config(hosts, group["id"], enabled_only=False):
-            mode, _origin = monitoring_mode.effective_mode(h.get("monitoring_mode"), group.get("monitoring_mode"))
+            mode, _origin = monitoring_mode.effective_mode(
+                h.get("monitoring_mode"), group.get("monitoring_mode"), h.get("kind_off")
+            )
             if not monitoring_mode.is_polled(mode):
                 continue
             if mode == monitoring_mode.MODE_PING:
@@ -2969,6 +2977,10 @@ async def _run_monitoring_poll_once(*, force: bool = False, host_ids: frozenset[
     # A scheduled sweep polls only the hosts due on their own interval
     # (netcontrol.poll_schedule); a manual one polls them all.
     sweep_at = time.time()
+    try:
+        await db.close_kind_off_alerts()
+    except Exception as exc:  # noqa: BLE001 - the sweep goes on; the next one closes them
+        LOGGER.warning("monitoring: closing alerts of unmonitored kinds failed: %s", redact_value(str(exc)))
     candidates = [t for t in await _build_poll_targets() if host_ids is None or int(t[0]["id"]) in host_ids]
     # Hosts a remote poller polls (netcontrol.remote_pollers) are never polled
     # here; a manual poll asks their poller to poll them at its next check-in.
@@ -5709,6 +5721,156 @@ async def put_interface_choice(host_id: int, body: InterfaceChoiceBody, request:
     return await _interface_choices_payload(host_id)
 
 
+# ── Down interfaces of every device (netcontrol/down_interfaces.py) ──────────
+
+_DOWN_KIND_RE = "^(" + "|".join(down_interfaces.KINDS) + ")$"
+_DOWN_SHOW_RE = f"^({down_interfaces.SHOW_MONITORED}|{down_interfaces.SHOW_NEVER})$"
+
+
+class DownInterfaceFilters(BaseModel):
+    group_id: int | None = None
+    q: str = Field(default="", max_length=200)
+    kind: str | None = Field(default=None, pattern=_DOWN_KIND_RE)
+    counted: bool = False
+    show: str = Field(default=down_interfaces.SHOW_MONITORED, pattern=_DOWN_SHOW_RE)
+
+
+class DownInterfaceTarget(BaseModel):
+    host_id: int
+    if_name: str = Field(min_length=1, max_length=interface_rules.MAX_NAME_LENGTH)
+
+
+class DownInterfaceMatching(DownInterfaceFilters):
+    # How many matched when the caller confirmed.
+    expected: int = Field(ge=0)
+
+
+class DownInterfaceChoiceBody(BaseModel):
+    action: Literal["never", "rules", "critical"]
+    interfaces: list[DownInterfaceTarget] | None = Field(default=None, max_length=down_interfaces.MAX_CHANGES)
+    all_matching: DownInterfaceMatching | None = None
+
+
+class DownInterfaceState(BaseModel):
+    monitored: bool | None
+    flags: list[str] = Field(max_length=20)
+
+
+class DownInterfaceUndoEntry(DownInterfaceTarget):
+    before: DownInterfaceState
+    after: DownInterfaceState
+
+
+class DownInterfaceUndoBody(BaseModel):
+    changes: list[DownInterfaceUndoEntry] = Field(max_length=down_interfaces.MAX_CHANGES)
+
+
+async def _down_interface_rows(request: Request, wanted: DownInterfaceFilters) -> list[dict]:
+    return await down_interfaces.list_rows(
+        down_interfaces.Filters(wanted.q, wanted.kind, wanted.counted, wanted.show),
+        alert_scope=interface_down_alert_scope(),
+        # Read afresh, not from the poll's cache, so a change shows at once.
+        critical=await _load_critical_sets(_critical_links_auto()),
+        group_id=wanted.group_id,
+        **await group_filter(request),
+    )
+
+
+@router.get("/api/monitoring/interfaces/down")
+@scoped("list")
+async def get_down_interfaces(
+    request: Request,
+    group_id: int | None = Query(default=None),
+    q: str = Query(default="", max_length=200),
+    kind: str | None = Query(default=None, pattern=_DOWN_KIND_RE),
+    counted: bool = Query(default=False),
+    show: str = Query(default=down_interfaces.SHOW_MONITORED, pattern=_DOWN_SHOW_RE),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+):
+    """One page of the down interfaces of every device the caller may read."""
+    wanted = DownInterfaceFilters(group_id=group_id, q=q, kind=kind, counted=counted, show=show)
+    rows = await _down_interface_rows(request, wanted)
+    page = rows[offset : offset + limit]
+    await down_interfaces.add_since(page)
+    writable = await readable_host_ids(request, write=True)
+    for row in page:
+        row["writable"] = writable is None or row["host_id"] in writable
+    return {"interfaces": page, "total": len(rows), "alert_scope": interface_down_alert_scope()}
+
+
+def _interface_choices_changed() -> None:
+    interface_choices.clear_settings_cache()
+    clear_critical_interface_cache()
+
+
+@router.post("/api/monitoring/interfaces/down/choice")
+@scoped("hosts")
+async def set_down_interface_choice(body: DownInterfaceChoiceBody, request: Request):
+    """Set the ticked interfaces, or all that match the filters, to never
+    monitored, back to by rules, or critical. ``skipped``: matching ones on
+    devices the caller may not change."""
+    if (body.interfaces is None) == (body.all_matching is None):
+        raise HTTPException(status_code=400, detail="Give either interfaces or all_matching")
+    skipped = 0
+    if body.all_matching is not None:
+        rows = await _down_interface_rows(request, body.all_matching)
+        if len(rows) > body.all_matching.expected:
+            raise HTTPException(
+                status_code=409, detail="More interfaces match now than you confirmed. Check the list and try again."
+            )
+        writable = await readable_host_ids(request, write=True)
+        targets = [(r["host_id"], r["if_name"]) for r in rows if writable is None or r["host_id"] in writable]
+        skipped = len(rows) - len(targets)
+        if len(targets) > down_interfaces.MAX_CHANGES:
+            raise HTTPException(status_code=400, detail="Too many interfaces at once; narrow the filters")
+    else:
+        targets = [(t.host_id, t.if_name) for t in body.interfaces or []]
+        await require_hosts(request, [host_id for host_id, _ in targets], write=True)
+        known = {int(h["id"]) for h in await db.get_hosts_by_ids(list({h for h, _ in targets}))}
+        targets = [t for t in targets if t[0] in known]
+    session = _get_session(request)
+    user = session["user"] if session else ""
+    try:
+        undo = await down_interfaces.set_choice(body.action, targets, updated_by=user)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    _interface_choices_changed()
+    await _audit(
+        "monitoring",
+        "interface_choice.bulk_updated",
+        user=user,
+        detail=f"action={body.action} changed={len(undo)} skipped={skipped}",
+        correlation_id=_corr_id(request),
+    )
+    return {"changed": len(undo), "skipped": skipped, "undo": undo}
+
+
+@router.post("/api/monitoring/interfaces/down/undo")
+@scoped("hosts")
+async def undo_down_interface_choice(body: DownInterfaceUndoBody, request: Request):
+    """Put back what a choice changed, where nothing changed it since."""
+    await require_hosts(request, [c.host_id for c in body.changes], write=True)
+    known = {int(h["id"]) for h in await db.get_hosts_by_ids(list({c.host_id for c in body.changes}))}
+    session = _get_session(request)
+    user = session["user"] if session else ""
+    try:
+        restored, left = await down_interfaces.undo_changes(
+            [c.model_dump() for c in body.changes if c.host_id in known], updated_by=user
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    _interface_choices_changed()
+    await _audit(
+        "monitoring",
+        "interface_choice.bulk_undone",
+        user=user,
+        detail=f"restored={restored} left={left}",
+        correlation_id=_corr_id(request),
+    )
+    return {"restored": restored, "left": left}
+
+
 # ── IPsec peers tracked by the SNMP tunnel read (netcontrol/ipsec_health.py) ─
 
 
@@ -5972,7 +6134,7 @@ async def acknowledge_matching_alerts_endpoint(body: AlertMatchFilter, request: 
     alert the caller may change (the UI confirms first)."""
     session = _get_session(request)
     user = session["user"] if session else ""
-    count = await db.acknowledge_matching_alerts(
+    count, change_id = await db.acknowledge_matching_alerts(
         user, expires_minutes=body.expires_minutes, **await _matching_filter(body, request)
     )
     await _audit(
@@ -5982,7 +6144,7 @@ async def acknowledge_matching_alerts_endpoint(body: AlertMatchFilter, request: 
         detail=f"count={count} filters: {_filters_used(body)}",
         correlation_id=_corr_id(request),
     )
-    return {"ok": True, "acknowledged": count}
+    return {"ok": True, "acknowledged": count, "change_id": change_id}
 
 
 @router.post("/api/monitoring/alerts/resolve-matching")
@@ -5997,7 +6159,7 @@ async def resolve_matching_alerts_endpoint(body: AlertResolveMatching, request: 
         count, newest = await db.count_resolvable_alerts(body.state, **filters)
         return {"ok": True, "matching": count, "max_id": newest}
     user = _session_user(request)
-    count = await db.resolve_matching_alerts(user, body.state, max_id=body.max_id, **filters)
+    count, change_id = await db.resolve_matching_alerts(user, body.state, max_id=body.max_id, **filters)
     await _audit(
         "monitoring",
         "alerts.matching_resolved",
@@ -6005,7 +6167,35 @@ async def resolve_matching_alerts_endpoint(body: AlertResolveMatching, request: 
         detail=f"count={count} filters: {_filters_used(body, 'preview', 'max_id')}",
         correlation_id=_corr_id(request),
     )
-    return {"ok": True, "resolved": count}
+    return {"ok": True, "resolved": count, "change_id": change_id}
+
+
+@router.get("/api/monitoring/alert-changes")
+@scoped("list")
+async def list_alert_bulk_changes(request: Request):
+    """The bulk acknowledges and resolves the caller can still undo, newest
+    first, with what an undo of each would restore and leave."""
+    return {"changes": await db.get_alert_bulk_changes(**await group_filter(request, write=True))}
+
+
+@router.post("/api/monitoring/alert-changes/{change_id}/undo")
+@scoped("hosts")
+async def undo_alert_bulk_change_endpoint(change_id: int, request: Request):
+    """Give the alerts a bulk acknowledge or resolve changed the state they
+    had before. Alerts the caller may not change, or changed since (by their
+    source or a user), stay as they are. No notice is sent."""
+    result = await db.undo_alert_bulk_change(change_id, **await group_filter(request, write=True))
+    if result is None:
+        raise HTTPException(status_code=404, detail="Change not found")
+    action = result.pop("action")
+    await _audit(
+        "monitoring",
+        "alerts.bulk_change_undone",
+        user=_session_user(request),
+        detail=f"change={change_id} action={action} " + " ".join(f"{k}={v}" for k, v in result.items()),
+        correlation_id=_corr_id(request),
+    )
+    return {"ok": True, **result}
 
 
 # Topology source types and tracked entity types (query parameter patterns).
@@ -6420,15 +6610,28 @@ async def topology_availability_summary_api(
     reports (``null`` when none: OPNsense gateways, Meraki uplinks and Cato
     WAN links report them), of its
     traffic in / out in bits per second (``avg_in_bps`` / ``avg_out_bps``,
-    ``null`` when none: OPNsense tunnels and OpenVPN servers today) and
+    ``null`` when none: OPNsense tunnels and OpenVPN servers today),
+    ``alerting`` (an unresolved alert the caller reads is about it) and
     ``sla_status``, the worst latest status of the SLA targets that apply
     to it (``null`` when none)."""
     host_ids = await readable_host_ids(request)
     summary = await db.get_topology_availability_summary(provider, org_ref, entity_type, days, host_ids=host_ids)
     await _add_topology_entity_facts(summary["entities"], days, provider, org_ref, entity_type)
+    await _mark_alerting_entities(request, summary["entities"])
     # The root causes it is behind: only those the caller reads are named.
     await entity_root_cause.scope_behind(summary["entities"], host_ids)
     return summary
+
+
+async def _mark_alerting_entities(request: Request, entities: list[dict]) -> None:
+    """Set ``alerting`` on each entity: whether an unresolved alert the caller
+    reads is about it."""
+    by_key = {topology_tracking.entity_subject_ref(e): e for e in entities}
+    for entity in entities:
+        entity["alerting"] = False
+    for row in await db.list_alert_subjects(state="unresolved", **await group_filter(request)):
+        if found := _alert_entity(row, by_key):
+            found["alerting"] = True
 
 
 _SLA_STATUS_RANK = {"breach": 3, "warn": 2, "met": 1, "no_data": 0}

@@ -161,7 +161,7 @@ async def test_exact_keys_and_acknowledge_matching():
     assert await _ids(dedup_keys=[f"{made['host']}:wireless_ap_down:aa:bb"]) == {made["ap"]}
     assert await _ids(dedup_keys=[]) == set()
     assert await _ids(dedup_key="tlscert:12") == {made["cert"]}
-    assert await db.acknowledge_matching_alerts("tester", subject_kind="probe", subject_ref="5") == 1
+    assert (await db.acknowledge_matching_alerts("tester", subject_kind="probe", subject_ref="5"))[0] == 1
     assert made["probe50"] in await _ids(acknowledged=False)
     assert made["probe5"] not in await _ids(acknowledged=False)
 
