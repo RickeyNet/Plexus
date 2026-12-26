@@ -18,6 +18,7 @@ import pytest
 import routes.database as db
 from netcontrol import diagnosis_runner as runner
 from netcontrol.diagnosis_runbooks import clean_runbook, follow
+from netcontrol.routes.diagnosis import OTHER_PATH_TEST
 
 from mcp_helpers import admin_client, user_client
 from pg_raw import execute as pg_execute, fetchval as pg_fetchval
@@ -288,6 +289,20 @@ def hop(ttl, address=None):
     return {"ttl": ttl, "address": address, "rtt_ms": 1.0 if address else None, "loss_pct": 0.0 if address else 100.0}
 
 
+async def path_test(name, target="198.51.100.9") -> int:
+    return await db.create_path_test(
+        {
+            "name": name,
+            "target": target,
+            "protocol": "icmp",
+            "max_hops": 9,
+            "interval_seconds": 300,
+            "enabled": True,
+            "failures_to_alert": 3,
+        }
+    )
+
+
 async def path_run(test_id, status, hops, minutes=0) -> int:
     return await db.record_path_test_run(
         test_id,
@@ -304,17 +319,7 @@ async def path_run(test_id, status, hops, minutes=0) -> int:
 
 
 async def test_a_path_step_reads_the_newest_run_and_pings_the_silent_hop(lab, pings):
-    test_id = await db.create_path_test(
-        {
-            "name": "to app",
-            "target": "198.51.100.9",
-            "protocol": "icmp",
-            "max_hops": 9,
-            "interval_seconds": 300,
-            "enabled": True,
-            "failures_to_alert": 3,
-        }
-    )
+    test_id = await path_test("to app")
     runbook = lab.runbook(PATH, ping("silent_hop"))
     assert lab.admin.post(RUNS, json=lab.body(runbook)).status_code == 400
     assert lab.admin.post(RUNS, json=lab.body(runbook, path_test_id=987654)).status_code == 404
@@ -372,6 +377,28 @@ async def test_of_two_servers_starting_at_once_one_gets_the_run(lab):
     host = await db.get_host(lab.host)
     ids = await asyncio.gather(*(db.create_diagnosis_run(runbook, host, started_by="a") for _ in range(4)))
     assert len([i for i in ids if i is not None]) == 1
+
+
+async def test_a_start_naming_another_path_test_than_the_run_going_on_is_refused(lab, devices):
+    first, second = await path_test("to app"), await path_test("to db", "198.51.100.10")
+    read = await path_run(first, "reached", [hop(1, "198.51.100.1")])
+    devices.hold()
+    runbook = lab.runbook(show("show version"), PATH)
+    run_id = lab.start(runbook, path_test_id=first)["id"]
+    assert devices.reached.wait(10)
+    before = lab.admin.get(f"{RUNS}/{run_id}").json()
+    assert before["status"] == "running" and before["path_test_id"] == first
+
+    refused = lab.admin.post(RUNS, json=lab.body(runbook, path_test_id=second))
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["error"]["message"] == OTHER_PATH_TEST
+    assert lab.admin.get(f"{RUNS}/{run_id}").json() == before
+    assert [r["id"] for r in lab.admin.get(RUNS).json()["runs"]] == [run_id]
+
+    devices.release.set()
+    run = lab.ended(run_id)
+    assert run["status"] == "finished" and run["path_test_id"] == first
+    assert run["steps"][1]["path_run_id"] == read and len(devices.sent) == 1
 
 
 def test_a_cancel_ends_the_run_before_its_next_step(lab, devices):
