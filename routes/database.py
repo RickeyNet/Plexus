@@ -15,10 +15,10 @@ Tables:
     jobs              - execution history
     job_events        - per-host log lines for each job
     command_runs      - read-only show commands run on hosts, with command_run_hosts and command_run_outputs
-    diagnosis_runbooks - read-only diagnosis step lists, with diagnosis_runbook_steps
-    diagnosis_runs    - a runbook run on one device and its finding, with diagnosis_run_steps
                         (what each host answered per command; migration 0216; alert_id, the alert
                         a run was made for: migration 0217)
+    diagnosis_runbooks - read-only diagnosis step lists, with diagnosis_runbook_steps
+    diagnosis_runs    - a runbook run on one device and its finding, with diagnosis_run_steps
     audit_events      - immutable audit trail for auth, CRUD, and operational actions
     topology_links    - discovered L2/L3 neighbor relationships between devices
     interface_stats   - SNMP interface counter snapshots for utilization calculation
