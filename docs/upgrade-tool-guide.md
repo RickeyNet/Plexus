@@ -653,7 +653,7 @@ The switch warns that a larger SSH window can raise CPU load and should be used 
 | Option | Default | Meaning |
 |---|---|---|
 | Skip config backup | off | Skips saving `show running-config` during Prestage |
-| Skip MD5 verification | off | Skips checksum verification after the image copy |
+| Skip MD5 verification | off | Skips checksum verification after the image copy. On Junos, Transfer still compares a package that is already on the device |
 | Skip health check | off | Skips the pre-flight health check in Prestage only. The standby supervisor, module and boot variable checks in Transfer and Activate still apply |
 | Allow a degraded chassis | off | Continue when the standby supervisor is not STANDBY HOT (Transfer and Activate) or a module is not `ok` before Activate. They are logged as warnings. A module that was already faulty before the reload is not counted against the upgrade afterwards. ISSU ignores this option. The boot variable check is never lifted |
 | Hold before commit | off | After the reload and every check pass, wait for someone to click **Commit** instead of running `install commit`. The switch rolls back on its own if nobody commits before its auto-abort timer runs out. IOS-XE install mode only. A failed state comparison holds a device whatever this option says. A campaign saved with the old option "Verify upgrade after reboot" off is verified and held |
@@ -814,7 +814,7 @@ The name must hold exactly one whole Junos release, such as `23.4R2.13`, `23.4R2
 
 - The campaign's flash destination is not used; packages go to `/var/tmp/` only.
 - It needs 2.2 times the package size free, or 1.1 times when the package is already there.
-- A package that is already there with the right MD5 is not copied again.
+- A package that is already there with the right MD5 is not copied again. One with another MD5, such as a copy that was cut off, is copied again, also with **Skip MD5 verification** on.
 
 **Check status**
 

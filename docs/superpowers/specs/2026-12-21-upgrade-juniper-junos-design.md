@@ -90,7 +90,9 @@ know, gives no release.
 3. Checksum: `file checksum md5 /var/tmp/<package>`, compared with the image's
    stored MD5. The same command decides whether the file is already there. Its
    output shape is **unconfirmed** for MD5 (the SHA-256 form prints
-   `SHA256 (path) = hex`). `skip_md5` behaves as for IOS-XE.
+   `SHA256 (path) = hex`). `skip_md5` skips the
+   comparison after a copy, not the one that decides whether the file is already
+   there: a cut-off copy must be copied again.
 4. Configuration check: `request system software validate /var/tmp/<package>`.
    A failure fails Transfer with the device's text. Exact syntax and the success
    and failure text are **unconfirmed**. It is skipped, with a `warn`, for the

@@ -12,6 +12,7 @@ privately.
 
 | Area | Issue | Where |
 |------|-------|-------|
+| Upgrades (Junos) | With **Skip MD5 verification** on, **Check status** and **Activate** accept any file of the package's name in `/var/tmp/`, a cut-off copy included. Check status can mark Transfer done when the configuration check does not apply (crossing 21.2R1, the SRX300-series move). Running Transfer does compare it. | `netcontrol/routes/upgrades.py` (`_device_verify_prestage` package path, `_package_file_problem`) |
 | Software/CVE | `AGENTS.md` names native cloud findings feeds (AWS Inspector, Security Hub, Azure Defender for Cloud) as advisory sources; none is implemented. The coverage matrix lists the gap. | `docs/vendor-monitoring-coverage.md` |
 | Settings | A non-admin who holds `credentials` sees the Secret variables section under Authentication, but its list call is admin only, so it shows "Failed to load secret variables: 403 Admin access required". The section should be hidden for non-admins. | `netcontrol/static/frontend/src/pages/Settings/DeviceCredentialsSections.tsx`, `netcontrol/routes/secret_variables.py` |
 | Remote pollers | A new poll result key is dropped by the central server unless it is added to `extra_result_keys()` (or `_CORE_KEYS`). Not a bug today; a trap for new metrics. | `netcontrol/remote_poller_protocol.py` |

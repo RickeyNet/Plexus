@@ -4919,13 +4919,17 @@ async def _device_transfer(campaign_id, dev, credentials, image_map, options):
 
         # Check if image already exists: it decides how much room the
         # flash needs (the unpacked packages only, or the copy as well).
-        # A package counts only when its MD5 matches: a copy cut off earlier
-        # still needs the room of a whole one.
+        # A package counts only when its MD5 matches, also with skip_md5: a copy
+        # cut off earlier is copied again and needs the room of a whole one.
         if package:
             device_md5 = await _package_md5(conn, package, f"{dest_path}{image_name}")
-            exists = device_md5 is not None and local_md5 in (None, device_md5)
-            if device_md5 and not exists:
-                await _emit(campaign_id, dev_id, "warn", "Existing image does NOT match - will re-transfer", host=ip)
+            exists = False
+            if device_md5:
+                exists = device_md5 == (local_md5 or await asyncio.to_thread(_compute_md5, image_path))
+                if not exists:
+                    await _emit(
+                        campaign_id, dev_id, "warn", "Existing image does NOT match - will re-transfer", host=ip
+                    )
         else:
             exists = await asyncio.to_thread(_check_image_exists, conn, image_name, dest_path)
 
