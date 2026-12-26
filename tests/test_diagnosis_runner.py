@@ -58,6 +58,7 @@ def devices(monkeypatch):
     fake = FakeDevices()
     monkeypatch.setattr(command_runs, "_read_show_commands", fake)
     monkeypatch.setattr(live_checks, "_read_show_commands", fake)
+    monkeypatch.setattr(live_checks, "_gate", asyncio.Semaphore(live_checks.HOST_CONCURRENCY))
     return fake
 
 
@@ -556,6 +557,46 @@ async def launched(lab, *steps) -> tuple[int, asyncio.Future]:
     run_id = await db.create_diagnosis_run(runbook, host, started_by="admin")
     run = runner.DiagnosisRun(id=run_id, runbook=runbook, host=host, user="admin", credential=credential)
     return run_id, runner.launch(run)
+
+
+async def test_diagnoses_open_no_more_sessions_than_running_checks_may(lab, devices):
+    limit = live_checks.HOST_CONCURRENCY
+    runbook = await db.get_diagnosis_runbook(lab.runbook(check()))
+    credential = await db.get_credential_raw(lab.credential)
+    hosts = [lab.host] + [lab.add_host(f"sw-{n}", f"192.0.2.{100 + n}") for n in range(limit + 1)]
+
+    async def begin(host_id):
+        host = await db.get_host(host_id)
+        run_id = await db.create_diagnosis_run(runbook, host, started_by="admin")
+        run = runner.DiagnosisRun(id=run_id, runbook=runbook, host=host, user="admin", credential=credential)
+        return run_id, runner.launch(run)
+
+    async def opened(count):
+        for _ in range(200):
+            if len(devices.sent) >= count:
+                break
+            await asyncio.sleep(0.05)
+        await asyncio.sleep(0.3)  # time for one too many to open
+        assert len(devices.sent) == count
+
+    devices.hold()
+    started = [await begin(host_id) for host_id in hosts[:limit]]
+    await opened(limit)
+    waiting_id, waiting = await begin(hosts[limit])
+    last_id, last = await begin(hosts[limit + 1])
+    await opened(limit)
+    # A run cancelled while it waits signs in to nothing; one cut off keeps its
+    # slot until its session has ended.
+    await db.finish_diagnosis_run(waiting_id, "cancelled", "cancelled", "Cancelled")
+    started[0][1].cancel()
+    await asyncio.gather(started[0][1], return_exceptions=True)
+    await opened(limit)
+
+    devices.release.set()
+    await asyncio.gather(*(task for _, task in started[1:]), waiting, last)
+    assert len(devices.sent) == limit + 1
+    assert (await db.get_diagnosis_run(waiting_id))["status"] == "cancelled"
+    assert (await db.get_diagnosis_run(last_id))["status"] == "finished"
 
 
 async def test_stopping_plexus_ends_its_runs_at_once(lab, devices):
