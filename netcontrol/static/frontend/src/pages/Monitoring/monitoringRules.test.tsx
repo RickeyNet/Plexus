@@ -913,7 +913,7 @@ const SURFACES: Surface[] = [
   },
   {
     name: '/monitoring/alerts/<id> (alert page)',
-    files: ['Monitoring/AlertDetail.tsx'],
+    files: ['Monitoring/AlertDetail.tsx', 'Monitoring/AlertPathMode.tsx'],
     render: () =>
       at(
         '/monitoring/alerts/42',

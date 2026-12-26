@@ -6,6 +6,8 @@ docs/superpowers/specs/2026-12-24-diagnosis-runbooks-design.md).
 - ``GET /api/diagnosis/runbooks/{id}``: one with its steps.
 - ``POST /api/diagnosis/runbooks``: a new custom runbook.
 - ``PUT /api/diagnosis/runbooks/{id}``: save a new version of one.
+- ``PUT /api/diagnosis/runbooks/{id}/on-alerts``: set only the alerts that
+  start one, a built-in included.
 - ``DELETE /api/diagnosis/runbooks/{id}``: delete one (its creator or an admin).
 - ``POST /api/diagnosis/runs``: run one on a device, or join the run of it
   already going on there.
@@ -13,7 +15,8 @@ docs/superpowers/specs/2026-12-24-diagnosis-runbooks-design.md).
 - ``POST /api/diagnosis/runs/{id}/cancel``: its starter or an admin.
 
 Feature ``jobs`` (changing and running: ``jobs.write``), gated where the router is
-mounted. Built-in runbooks cannot be changed or deleted. Runbooks are shared
+mounted. Built-in runbooks cannot be changed or deleted, apart from the alerts
+that start them. Runbooks are shared
 definitions that name no device, so object scope does not apply. A run is
 about a device: it needs write access to start one there and read access to
 see it, else it is an unknown run.
@@ -40,6 +43,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+import weakref
 from collections import deque
 from typing import Any
 
@@ -48,7 +52,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from netcontrol import diagnosis_runner, running_checks as rc
-from netcontrol.diagnosis_runbooks import RunbookError, clean_runbook
+from netcontrol.diagnosis_runbooks import RunbookError, clean_on_alerts, clean_runbook
 from netcontrol.object_scope import group_filter, require_host, require_row, scope_exempt, scoped
 from netcontrol.routes import alert_commands, command_runs, path_tests, running_checks, state
 from netcontrol.routes.monitoring import _ALERT_NOT_FOUND, _require_alert_row
@@ -67,7 +71,7 @@ LOGGER = configure_logging("plexus.diagnosis")
 router = APIRouter(prefix="/api/diagnosis")
 
 RUNBOOK_NOT_FOUND = "Runbook not found"
-BUILT_IN = "Built-in runbooks cannot be changed or deleted"
+BUILT_IN = "Built-in runbooks cannot be changed or deleted, apart from the alerts that start them"
 CHANGED = "This runbook was changed by someone else; open it again before saving"
 RUN_NOT_FOUND = "Diagnosis run not found"
 RUN_ENDED = "This run has already ended"
@@ -84,9 +88,12 @@ SUPPRESSED = "Not run: alerts of this device are suppressed."
 OVER_LIMIT = "Not run: too many alerts at once. Run it from here if the problem is still there."
 ALREADY_RUNNING = "Not run: this runbook was already running on this device."
 NO_ALERT_PATH_TEST = "Not run: this runbook checks a path test, and this alert is not about one."
+STOPPING = "Not run: Plexus was stopping. Run it from here if the problem is still there."
 
 _raised_gate = asyncio.Semaphore(alert_commands.RAISED_AT_ONCE)
 _raised_tasks: set[asyncio.Future[Any]] = set()
+# The alert and runbook of each task above, for ``stop``.
+_raised_for: weakref.WeakKeyDictionary[asyncio.Future[Any], tuple[dict, int]] = weakref.WeakKeyDictionary()
 _raised_starts: dict[int, deque[float]] = {}
 
 
@@ -106,6 +113,13 @@ class RunbookBody(BaseModel):
 class RunbookUpdate(RunbookBody):
     """``version``: the one that was edited; refused (409) if saved since."""
 
+    version: int | None = Field(default=None, ge=1, le=2**31 - 1)
+
+
+class RunbookAlerts(BaseModel):
+    """``version``: as in ``RunbookUpdate``."""
+
+    on_alerts: list[str] = Field(max_length=100)
     version: int | None = Field(default=None, ge=1, le=2**31 - 1)
 
 
@@ -178,6 +192,22 @@ async def update_runbook(runbook_id: int, body: RunbookUpdate, request: Request)
         raise HTTPException(409, CHANGED)
     saved = await _runbook(runbook_id)
     await _record(request, "update", runbook_id, saved["version"], saved["name"])
+    return saved
+
+
+@router.put("/runbooks/{runbook_id}/on-alerts")
+@scope_exempt(_SHARED)
+async def set_runbook_alerts(runbook_id: int, body: RunbookAlerts, request: Request) -> dict:
+    await _runbook(runbook_id)
+    try:
+        names = clean_on_alerts(body.on_alerts)
+    except RunbookError as exc:
+        raise HTTPException(400, exc.reason) from exc
+    if not await db.set_diagnosis_runbook_alerts(runbook_id, names, version=body.version):
+        await _runbook(runbook_id)  # deleted meanwhile: 404
+        raise HTTPException(409, CHANGED)
+    saved = await _runbook(runbook_id)
+    await _record(request, "set_alerts", runbook_id, saved["version"], saved["name"])
     return saved
 
 
@@ -265,7 +295,12 @@ async def start_run(body: RunCreate, request: Request) -> dict:
     # Someone else may start it, and even see it end, in the same moment.
     for _attempt in range(3):
         run_id = await db.create_diagnosis_run(
-            runbook, host, started_by=user, alert_id=body.alert_id, path_test_id=body.path_test_id
+            runbook,
+            host,
+            started_by=user,
+            alert_id=body.alert_id,
+            path_test_id=body.path_test_id,
+            server=diagnosis_runner.server_name(),
         )
         if run_id is not None:
             break
@@ -377,11 +412,12 @@ async def on_alert_raised(alert: dict) -> None:
             increment_metric("diagnosis.over_limit")
             await _skip(runbook, host, alert, OVER_LIMIT)
         else:
-            supervise_task(
+            task = supervise_task(
                 asyncio.ensure_future(run_for_alert(alert, int(runbook["id"]), path_test_id)),
                 f"alert {alert['alert_id']} diagnosis {runbook['id']}",
                 group=_raised_tasks,
             )
+            _raised_for[task] = (alert, int(runbook["id"]))
 
 
 async def run_for_alert(alert: dict, runbook_id: int, path_test_id: int | None = None) -> int | None:
@@ -399,7 +435,12 @@ async def run_for_alert(alert: dict, runbook_id: int, path_test_id: int | None =
                 return await _skip(runbook, host, alert, f"Not run: {refusal}")
         alert_id = int(alert["alert_id"])
         run_id = await db.create_diagnosis_run(
-            runbook, host, started_by="", alert_id=alert_id, path_test_id=path_test_id
+            runbook,
+            host,
+            started_by="",
+            alert_id=alert_id,
+            path_test_id=path_test_id,
+            server=diagnosis_runner.server_name(),
         )
         if run_id is None:
             return await _skip(runbook, host, alert, ALREADY_RUNNING)
@@ -425,11 +466,31 @@ async def run_for_alert(alert: dict, runbook_id: int, path_test_id: int | None =
         return run_id
 
 
+async def _skip_stopped(alert: dict, runbook_id: int) -> None:
+    """Say on the alert that a run cancelled by ``stop`` was not made, unless
+    it had been made by then."""
+    alert_id = int(alert["alert_id"])
+    made = await db.list_diagnosis_runs(alert_id=alert_id)
+    if any(r["runbook_id"] == runbook_id and not r["started_by"] for r in made):
+        return
+    runbook = await db.get_diagnosis_runbook(runbook_id)
+    host = await db.get_host(int(alert["host_id"]))
+    if runbook is not None and host is not None and host.get("device_type") in runbook["device_types"]:
+        await _skip(runbook, host, alert, STOPPING)
+
+
 async def stop() -> None:
-    """At shutdown: drop the runs waiting for their turn, so none starts now,
-    and end those going on as interrupted."""
-    tasks = list(_raised_tasks)
-    for task in tasks:
+    """At shutdown: cancel the runs waiting for their turn, so none starts now,
+    keep on their alerts why, and end those going on as interrupted."""
+    waiting = {task: _raised_for.get(task) for task in _raised_tasks}
+    for task in waiting:
         task.cancel()
-    await asyncio.gather(*tasks, return_exceptions=True)
+    await asyncio.gather(*waiting, return_exceptions=True)
+    for task, queued in waiting.items():
+        if queued is None or not task.cancelled():
+            continue
+        try:
+            await _skip_stopped(*queued)
+        except Exception as exc:  # the rest of shutdown must still happen
+            LOGGER.warning("alert %s: diagnosis skip not stored: %s", queued[0]["alert_id"], type(exc).__name__)
     await diagnosis_runner.stop()

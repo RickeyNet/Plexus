@@ -220,7 +220,8 @@ export interface MonitoringIncidentsPage {
 
 /** GET /api/monitoring/incidents/{id}: the incident page. */
 export interface MonitoringIncidentDetail {
-  incident: MonitoringIncident;
+  /** `root_ip_address`: the root cause device's address; '' when there is none or the caller may not read it. */
+  incident: MonitoringIncident & { root_ip_address?: string };
   /** Its alerts the caller may read, newest first. */
   alerts: MonitoringAlert[];
 }
@@ -313,6 +314,8 @@ export interface HostHealth {
   host_id: number;
   /** Its inventory address (the device page's answer only). */
   ip_address?: string;
+  /** Its inventory device type (the device page's answer only). */
+  device_type?: string;
   state: 'down' | 'unreachable' | 'critical' | 'warning' | 'ok' | string;
   reachability: string;
   reasons: HealthReason[];

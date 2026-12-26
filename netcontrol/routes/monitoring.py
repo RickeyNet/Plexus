@@ -74,6 +74,7 @@ from netcontrol.drivers import supports_cli
 from netcontrol.executors import run_long_blocking
 from netcontrol.integrations.apc import snmp as apc_snmp
 from netcontrol.integrations.availability import ENTITY_TYPES as TOPOLOGY_ENTITY_TYPES
+from netcontrol.integrations.cato import snmp as cato_snmp
 from netcontrol.integrations.opnsense import health as opnsense_health
 from netcontrol.integrations.synology import snmp as synology_snmp
 from netcontrol.maintenance_schedule import RECURRENCES, suppression_matches
@@ -837,6 +838,10 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
                             snmp_errors[-1] if snmp_errors else "the card answered none of the PowerNet-MIB objects"
                         ),
                     )
+            # A Cato Socket: its private MIB state (none confirmed yet, so
+            # nothing is asked of it); CPU and memory come from the profile.
+            elif device_type == cato_snmp.STATUS_KIND and (uptime_vals or if_oper):
+                result[cato_snmp.RESULT_KEY] = await cato_snmp.read_socket_status(_get, _walk_table)
             # A Synology NAS: system, disk, RAID / volume, expansion unit and
             # HA state (Synology MIBs). Not asked of a NAS that answered none
             # of the walks above.
@@ -2438,6 +2443,14 @@ async def _process_poll_result(
             LOGGER.debug("monitoring: restart check failed for host %s: %s", res["host_id"], redact_value(str(exc)))
         if res.get("restart"):
             monitoring_repoll.mark_hardware_stale(res["host_id"])
+            # Its counters began again: no rate spans the restart. Done before
+            # the poll row is stored, so a stop in between finds it again.
+            try:
+                await db.forget_interface_counter_baselines(res["host_id"])
+            except Exception as exc:
+                LOGGER.warning(
+                    "monitoring: interface baselines of host %s not reset: %s", res["host_id"], redact_value(str(exc))
+                )
 
     # Store poll result
     vpn_details = json.dumps(res["vpn_details"])
@@ -2497,7 +2510,12 @@ async def _process_poll_result(
     # by the per-interface alert rules and stored by the metrics engine ──
     if_rates: InterfaceRates | None = None
     try:
-        if_rates = await compute_interface_rates(res["host_id"], res.get("if_details", []), read_at=poll_read_time(res))
+        if_rates = await compute_interface_rates(
+            res["host_id"],
+            res.get("if_details", []),
+            read_at=poll_read_time(res),
+            restarted=bool(res.get("restart")),
+        )
     except Exception as exc:
         LOGGER.debug("metrics: interface rates failed for host %s: %s", res["host_id"], redact_value(str(exc)))
     res["if_rates"] = if_rates.rates if if_rates is not None else {}
@@ -2582,6 +2600,7 @@ def _ups_identity(ups: dict) -> tuple[str, str, str]:
 _VENDOR_STATES: tuple[tuple[str, str, Callable[[dict], tuple[str, str, str]]], ...] = (
     ("ups", apc_snmp.STATUS_KIND, _ups_identity),
     (synology_snmp.RESULT_KEY, synology_snmp.STATUS_KIND, synology_snmp.host_identity),
+    (cato_snmp.RESULT_KEY, cato_snmp.STATUS_KIND, cato_snmp.host_identity),
 )
 
 
@@ -4310,13 +4329,21 @@ async def monitoring_incidents(
 async def monitoring_incident_detail(incident_id: int, request: Request):
     """One incident with its alerts, newest first (those the caller may
     read, at most ``_INCIDENT_ALERTS_MAX``): the incident page. An incident
-    none of whose alerts the caller may read is a 404, as an unknown one."""
+    none of whose alerts the caller may read is a 404, as an unknown one.
+    ``root_ip_address`` is the root cause device's address (where the page's
+    path trace starts), '' when there is none or the caller may not read it."""
     scope = await group_filter(request)
     incident = await db.get_incident(incident_id, **scope)
     if not incident:
         raise HTTPException(status_code=404, detail=_INCIDENT_NOT_FOUND)
     alerts = await db.get_monitoring_alerts(limit=_INCIDENT_ALERTS_MAX, incident_id=incident_id, **scope)
     _annotate_alert_rows(alerts)
+    root_id = incident.get("root_host_id")
+    readable = await readable_host_ids(request)
+    root = None
+    if root_id is not None and (readable is None or root_id in readable):
+        root = await db.get_host(root_id)
+    incident["root_ip_address"] = (root or {}).get("ip_address") or ""
     return {"incident": incident, "alerts": alerts}
 
 

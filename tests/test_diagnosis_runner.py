@@ -18,9 +18,10 @@ import pytest
 import routes.database as db
 from netcontrol import diagnosis_runner as runner
 from netcontrol.diagnosis_runbooks import clean_runbook, follow
+from netcontrol.routes.diagnosis import OTHER_PATH_TEST
 
 from mcp_helpers import admin_client, user_client
-from pg_raw import execute as pg_execute
+from pg_raw import execute as pg_execute, fetchval as pg_fetchval
 
 BOOKS, RUNS = "/api/diagnosis/runbooks", "/api/diagnosis/runs"
 SW, OTHER = "192.0.2.11", "192.0.2.12"
@@ -57,6 +58,7 @@ def devices(monkeypatch):
     fake = FakeDevices()
     monkeypatch.setattr(command_runs, "_read_show_commands", fake)
     monkeypatch.setattr(live_checks, "_read_show_commands", fake)
+    monkeypatch.setattr(live_checks, "_gate", asyncio.Semaphore(live_checks.HOST_CONCURRENCY))
     return fake
 
 
@@ -288,6 +290,20 @@ def hop(ttl, address=None):
     return {"ttl": ttl, "address": address, "rtt_ms": 1.0 if address else None, "loss_pct": 0.0 if address else 100.0}
 
 
+async def path_test(name, target="198.51.100.9") -> int:
+    return await db.create_path_test(
+        {
+            "name": name,
+            "target": target,
+            "protocol": "icmp",
+            "max_hops": 9,
+            "interval_seconds": 300,
+            "enabled": True,
+            "failures_to_alert": 3,
+        }
+    )
+
+
 async def path_run(test_id, status, hops, minutes=0) -> int:
     return await db.record_path_test_run(
         test_id,
@@ -304,17 +320,7 @@ async def path_run(test_id, status, hops, minutes=0) -> int:
 
 
 async def test_a_path_step_reads_the_newest_run_and_pings_the_silent_hop(lab, pings):
-    test_id = await db.create_path_test(
-        {
-            "name": "to app",
-            "target": "198.51.100.9",
-            "protocol": "icmp",
-            "max_hops": 9,
-            "interval_seconds": 300,
-            "enabled": True,
-            "failures_to_alert": 3,
-        }
-    )
+    test_id = await path_test("to app")
     runbook = lab.runbook(PATH, ping("silent_hop"))
     assert lab.admin.post(RUNS, json=lab.body(runbook)).status_code == 400
     assert lab.admin.post(RUNS, json=lab.body(runbook, path_test_id=987654)).status_code == 404
@@ -374,6 +380,28 @@ async def test_of_two_servers_starting_at_once_one_gets_the_run(lab):
     assert len([i for i in ids if i is not None]) == 1
 
 
+async def test_a_start_naming_another_path_test_than_the_run_going_on_is_refused(lab, devices):
+    first, second = await path_test("to app"), await path_test("to db", "198.51.100.10")
+    read = await path_run(first, "reached", [hop(1, "198.51.100.1")])
+    devices.hold()
+    runbook = lab.runbook(show("show version"), PATH)
+    run_id = lab.start(runbook, path_test_id=first)["id"]
+    assert devices.reached.wait(10)
+    before = lab.admin.get(f"{RUNS}/{run_id}").json()
+    assert before["status"] == "running" and before["path_test_id"] == first
+
+    refused = lab.admin.post(RUNS, json=lab.body(runbook, path_test_id=second))
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["error"]["message"] == OTHER_PATH_TEST
+    assert lab.admin.get(f"{RUNS}/{run_id}").json() == before
+    assert [r["id"] for r in lab.admin.get(RUNS).json()["runs"]] == [run_id]
+
+    devices.release.set()
+    run = lab.ended(run_id)
+    assert run["status"] == "finished" and run["path_test_id"] == first
+    assert run["steps"][1]["path_run_id"] == read and len(devices.sent) == 1
+
+
 def test_a_cancel_ends_the_run_before_its_next_step(lab, devices):
     devices.hold()
     run_id = lab.start(lab.runbook(show("show version"), show("show vlan")))["id"]
@@ -428,10 +456,11 @@ def test_a_device_deleted_meanwhile_does_not_hang_the_run(lab, devices):
 # ── Restarts and runs that take too long ─────────────────────────────────────
 
 
-async def half_done(lab) -> int:
+async def half_done(lab, server="") -> int:
     """A run whose server died in its second step."""
     runbook = await db.get_diagnosis_runbook(lab.runbook(cpu(), show("show version"), cpu()))
-    run_id = await db.create_diagnosis_run(runbook, await db.get_host(lab.host), started_by="admin")
+    host = await db.get_host(lab.host)
+    run_id = await db.create_diagnosis_run(runbook, host, started_by="admin", server=server)
     assert await db.start_diagnosis_step(run_id, 1)
     assert await db.finish_diagnosis_step(run_id, 1, "pass", "kept")
     assert await db.start_diagnosis_step(run_id, 2)
@@ -460,6 +489,67 @@ async def test_a_dead_run_neither_hangs_nor_blocks_the_next_start(lab):
     assert await db.finish_diagnosis_step(run_id, 2, "pass", "too late") is False
 
 
+class Stops(list):
+    """Stands in for ``request``: the test itself stops the app."""
+
+    addfinalizer = list.append
+
+
+async def test_a_quick_restart_after_a_crash_closes_the_run_at_once(monkeypatch, request, devices, pings):
+    stops = Stops()
+    lab = Lab(admin_client(monkeypatch, stops))
+    assert runner.server_name()
+    # Not one of the app's own tasks, so its stop leaves the run as a crash does.
+    run_id = await half_done(lab, runner.server_name())
+    assert lab.admin.get(f"{RUNS}/{run_id}").json()["status"] == "running"
+    stops.pop()()
+    assert (await db.list_diagnosis_runs(run_id=run_id))[0]["status"] == "running"
+
+    lab.admin = admin_client(monkeypatch, request)  # now the only server
+    run = lab.admin.get(f"{RUNS}/{run_id}").json()
+    assert (run["status"], run["finding_code"]) == ("interrupted", "interrupted")
+    assert results(run) == ["pass", "not_read", "skipped"] and run["steps"][0]["summary"] == "kept"
+    started = lab.start(run["runbook_id"])
+    assert started["joined"] is False and started["id"] != run_id
+    assert lab.ended(started["id"])["status"] == "finished"
+
+
+async def test_a_start_leaves_the_runs_of_a_live_server_alone(lab, monkeypatch, request):
+    live = await half_done(lab, runner.server_name())  # lab's app goes on
+    unnamed = await half_done(lab)  # by a version that stored no server
+    again = admin_client(monkeypatch, request)
+    for run_id in (live, unnamed):
+        run = again.get(f"{RUNS}/{run_id}").json()
+        assert run["status"] == "running"
+        joined = made(again.post(RUNS, json=lab.body(run["runbook_id"])), 202)
+        assert joined["joined"] is True and joined["id"] == run_id
+
+
+async def test_a_server_takes_its_sign_again_when_its_connection_drops(lab, monkeypatch):
+    monkeypatch.setattr(runner, "SIGN_CHECK_SECONDS", 0.05)
+    sign = runner.ServerSign()
+    await sign.start()
+    holder = (
+        "SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND granted "
+        f"AND classid = {db.SERVER_LOCK_SPACE} AND objid = hashtext($1)::oid"
+    )
+    try:
+        run_id = await half_done(lab, sign.name)
+        first = await pg_fetchval(holder, sign.name)
+        await pg_execute("SELECT pg_terminate_backend($1)", first)
+        for _ in range(200):
+            if await pg_fetchval(holder, sign.name) not in (None, first):
+                break
+            await asyncio.sleep(0.05)
+        else:
+            raise AssertionError("the sign was not taken again")
+        assert await db.close_stale_diagnosis_runs(starting=True) == 0
+    finally:
+        await sign.stop()
+    assert await db.close_stale_diagnosis_runs(starting=True) == 1
+    assert (await db.list_diagnosis_runs(run_id=run_id))[0]["status"] == "interrupted"
+
+
 async def launched(lab, *steps) -> tuple[int, asyncio.Future]:
     runbook = await db.get_diagnosis_runbook(lab.runbook(*steps))
     host = await db.get_host(lab.host)
@@ -467,6 +557,46 @@ async def launched(lab, *steps) -> tuple[int, asyncio.Future]:
     run_id = await db.create_diagnosis_run(runbook, host, started_by="admin")
     run = runner.DiagnosisRun(id=run_id, runbook=runbook, host=host, user="admin", credential=credential)
     return run_id, runner.launch(run)
+
+
+async def test_diagnoses_open_no_more_sessions_than_running_checks_may(lab, devices):
+    limit = live_checks.HOST_CONCURRENCY
+    runbook = await db.get_diagnosis_runbook(lab.runbook(check()))
+    credential = await db.get_credential_raw(lab.credential)
+    hosts = [lab.host] + [lab.add_host(f"sw-{n}", f"192.0.2.{100 + n}") for n in range(limit + 1)]
+
+    async def begin(host_id):
+        host = await db.get_host(host_id)
+        run_id = await db.create_diagnosis_run(runbook, host, started_by="admin")
+        run = runner.DiagnosisRun(id=run_id, runbook=runbook, host=host, user="admin", credential=credential)
+        return run_id, runner.launch(run)
+
+    async def opened(count):
+        for _ in range(200):
+            if len(devices.sent) >= count:
+                break
+            await asyncio.sleep(0.05)
+        await asyncio.sleep(0.3)  # time for one too many to open
+        assert len(devices.sent) == count
+
+    devices.hold()
+    started = [await begin(host_id) for host_id in hosts[:limit]]
+    await opened(limit)
+    waiting_id, waiting = await begin(hosts[limit])
+    last_id, last = await begin(hosts[limit + 1])
+    await opened(limit)
+    # A run cancelled while it waits signs in to nothing; one cut off keeps its
+    # slot until its session has ended.
+    await db.finish_diagnosis_run(waiting_id, "cancelled", "cancelled", "Cancelled")
+    started[0][1].cancel()
+    await asyncio.gather(started[0][1], return_exceptions=True)
+    await opened(limit)
+
+    devices.release.set()
+    await asyncio.gather(*(task for _, task in started[1:]), waiting, last)
+    assert len(devices.sent) == limit + 1
+    assert (await db.get_diagnosis_run(waiting_id))["status"] == "cancelled"
+    assert (await db.get_diagnosis_run(last_id))["status"] == "finished"
 
 
 async def test_stopping_plexus_ends_its_runs_at_once(lab, devices):

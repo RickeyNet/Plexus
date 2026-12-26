@@ -153,6 +153,18 @@ VENDOR_OID_DEFAULTS: dict[str, dict] = {
         "mem_total_oid": "1.3.6.1.2.1.25.2.3.1.5",  # hrStorageSize
         "uptime_oid": "1.3.6.1.2.1.1.3",
     },
+    # Cato Socket: SNMP only; CPU, memory and uptime come from the standard
+    # HOST-RESOURCES entries (the private MIB is read by integrations/cato).
+    "cato_socket": {
+        "vendor": "Cato",
+        "device_type": "cato_socket",
+        "cpu_oid": "1.3.6.1.2.1.25.3.3.1.2",  # hrProcessorLoad
+        "cpu_walk": 1,
+        "mem_used_oid": "1.3.6.1.2.1.25.2.3.1.6",  # hrStorageUsed
+        "mem_free_oid": "",
+        "mem_total_oid": "1.3.6.1.2.1.25.2.3.1.5",  # hrStorageSize
+        "uptime_oid": "1.3.6.1.2.1.1.3",
+    },
     "fortinet": {
         "vendor": "Fortinet",
         "device_type": "fortinet",
@@ -310,7 +322,7 @@ def _parse_db_time(value) -> datetime | None:
     return parsed
 
 
-def _counter_delta(prev: int, cur: int, *, bits: int | None = None) -> int | None:
+def _counter_delta(prev: int, cur: int, *, bits: int | None = None, restarted: bool = False) -> int | None:
     """Width-aware delta between two monotonic SNMP counters.
 
     ``bits``: the counter's width when the caller knows it. A drop on a
@@ -319,11 +331,13 @@ def _counter_delta(prev: int, cur: int, *, bits: int | None = None) -> int | Non
     Unknown width (``None``): a wrap only when both samples fit in 32 bits.
     A reset (reboot / agent restart) leaves the interval unusable (``None``)
     rather than "corrected" into a fabricated multi-terabit spike.
+    ``restarted``: the device's uptime showed a restart since the previous
+    sample, so a drop on a 32-bit counter is a reset, not a wrap.
     """
     delta = cur - prev
     if delta >= 0:
         return delta
-    if bits == 64:
+    if bits == 64 or restarted:
         return None
     if prev < 2**32 and cur < 2**32:
         return delta + 2**32
@@ -412,6 +426,7 @@ async def compute_interface_rates(
     traffic: bool = True,
     errors: bool = True,
     read_at: datetime | None = None,
+    restarted: bool = False,
 ) -> InterfaceRates:
     """The rates of one poll's interfaces against the previous counters
     (``interface_stats`` for the octets, ``interface_error_stats`` for the
@@ -421,7 +436,9 @@ async def compute_interface_rates(
     ``errors``: compute only that part (a caller storing only one of them).
     ``read_at``: when the counters were read (``poll_read_time``); the
     interval runs from the previous read to it, not to when the result is
-    processed. A counter the poll did not read (None) gives no rate."""
+    processed. A counter the poll did not read (None) gives no rate.
+    ``restarted``: the poll's uptime showed a restart since the previous poll;
+    a counter that dropped is then a reset, never a 32-bit wrap."""
     now = read_at if read_at is not None else datetime.now(UTC)
     result = InterfaceRates(read_at=now)
     if not if_details:
@@ -437,20 +454,22 @@ async def compute_interface_rates(
         if_index = _if_index(iface, i)
         entry: dict[str, float | None] = result.rates.setdefault(if_index, {})
         if traffic:
-            entry.update(_traffic_rates(iface, prev_traffic.get(str(if_index)), now))
+            entry.update(_traffic_rates(iface, prev_traffic.get(str(if_index)), now, restarted=restarted))
         if errors:
             prev = prev_errors.get(str(if_index))
             for (field_name, metric_name), rate_metric in zip(
                 db.INTERFACE_ERROR_COUNTERS, interface_rules.ERROR_RATE_METRICS, strict=True
             ):
-                rate, baseline = _error_rate(iface.get(field_name), field_name, prev, now)
+                rate, baseline = _error_rate(iface.get(field_name), field_name, prev, now, restarted=restarted)
                 entry[rate_metric] = rate
                 if baseline is not None:
                     result.error_baselines[(if_index, metric_name)] = baseline
     return result
 
 
-def _traffic_rates(iface: dict, prev: dict | None, now: datetime) -> dict[str, float | None]:
+def _traffic_rates(
+    iface: dict, prev: dict | None, now: datetime, *, restarted: bool = False
+) -> dict[str, float | None]:
     """Bits per second in and out and utilization of one interface against
     its previous ``interface_stats`` row. None when either counter was not
     read this poll, or the row is not this poll's kind (topology discovery's
@@ -480,8 +499,8 @@ def _traffic_rates(iface: dict, prev: dict | None, now: datetime) -> dict[str, f
     if prev is not None and t_prev is not None and cur_in is not None and cur_out is not None:
         dt_sec = (now - t_prev).total_seconds()
         if dt_sec > 0:
-            delta_in = _counter_delta(prev["in_octets"], cur_in, bits=bits)
-            delta_out = _counter_delta(prev["out_octets"], cur_out, bits=bits)
+            delta_in = _counter_delta(prev["in_octets"], cur_in, bits=bits, restarted=restarted)
+            delta_out = _counter_delta(prev["out_octets"], cur_out, bits=bits, restarted=restarted)
             # A None delta means a counter reset this interval — skip it
             # rather than emit a fabricated spike.
             if delta_in is not None and delta_out is not None:
@@ -500,7 +519,7 @@ def _traffic_rates(iface: dict, prev: dict | None, now: datetime) -> dict[str, f
 
 
 def _error_rate(
-    counter_val: int | None, field_name: str, prev: dict | None, now: datetime
+    counter_val: int | None, field_name: str, prev: dict | None, now: datetime, *, restarted: bool = False
 ) -> tuple[float | None, float | None]:
     """One error counter's rate per second against its previous
     ``interface_error_stats`` row, and the rate of the interval before it
@@ -516,7 +535,7 @@ def _error_rate(
         return None, None
     bits = db.INTERFACE_COUNTER_BITS.get(field_name, 32)
     dt_sec = (now - t_prev).total_seconds()
-    delta = _counter_delta(prev[field_name], counter_val, bits=bits)
+    delta = _counter_delta(prev[field_name], counter_val, bits=bits, restarted=restarted)
     if dt_sec <= 0 or delta is None:
         return None, None
     rate = delta / dt_sec
@@ -2624,7 +2643,9 @@ async def metrics_query(
         range = "custom"
 
     start_time = since.strftime("%Y-%m-%d %H:%M:%S")
-    end_time = until.strftime("%Y-%m-%d %H:%M:%S")
+    # Stored sample times carry fractions of a second: an end cut to the whole
+    # second would leave out the samples of the second the query runs in.
+    end_time = until.strftime("%Y-%m-%d %H:%M:%S.%f")
 
     # Resolution: step=auto buckets on the server (_auto_resolution); an
     # explicit raw, hourly or daily step returns the stored rows, capped.

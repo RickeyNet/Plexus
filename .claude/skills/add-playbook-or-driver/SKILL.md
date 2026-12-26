@@ -7,6 +7,7 @@ description: Use when adding a Plexus playbook in templates/playbooks/ or an SSH
 
 ## Inputs
 
+- No `agent-index/generated/`? Run `python tools/build_agent_index.py` first.
 - `agent-index/backend/jobs-and-playbooks.md`: "Job lifecycle", "Output streaming
   and redaction", "Secrets and credentials", "Playbooks", "Device drivers"
   (`agent-index/generated/sections/backend-jobs-and-playbooks.md`).

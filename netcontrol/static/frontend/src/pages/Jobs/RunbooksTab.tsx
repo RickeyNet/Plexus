@@ -10,6 +10,7 @@ import { QueryError } from '@/components/QueryError';
 import { deviceTypeName } from '@/lib/deviceTypes';
 import { canWriteFeature } from '@/lib/tabGating';
 
+import { RunbookAlertsModal } from './RunbookAlertsModal';
 import { RunbookEditor } from './RunbookEditor';
 
 export function RunbooksTab() {
@@ -19,6 +20,8 @@ export function RunbooksTab() {
   // The runbook as it was when opened: a later refetch leaves the draft alone,
   // and its version lets the server refuse a save over someone else's.
   const [open, setOpen] = useState<{ runbook: Runbook | null; copyOf?: Runbook } | null>(null);
+
+  const [alertsOf, setAlertsOf] = useState<Runbook | null>(null);
 
   return (
     <div>
@@ -68,6 +71,14 @@ export function RunbooksTab() {
                         >
                           Copy
                         </button>{' '}
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-secondary"
+                          onClick={() => setAlertsOf(r)}
+                          aria-label={`Set alerts for ${r.name}`}
+                        >
+                          Set Alerts
+                        </button>{' '}
                       </>
                     )}
                     <button
@@ -85,6 +96,8 @@ export function RunbooksTab() {
           </tbody>
         </DataTable>
       ))}
+
+      {alertsOf && <RunbookAlertsModal runbook={alertsOf} onClose={() => setAlertsOf(null)} />}
 
       {open && (
         <RunbookEditor
