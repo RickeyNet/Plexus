@@ -106,9 +106,9 @@ The rules are those of the alert's show commands:
 A run that is not made is kept on the alert as **Not run**, with the reason:
 alerts of the device are suppressed (or it is in a maintenance window), there
 were too many alerts at once, the runbook was already running on the device,
-Plexus could not sign in, or the runbook checks a path test and the alert is
-not about one. A run still waiting for its turn when Plexus stops is dropped
-without a record.
+Plexus could not sign in, the runbook checks a path test and the alert is
+not about one, or Plexus was stopping while the run still waited for its turn.
+A crash leaves no record of the runs that were waiting.
 
 ## Creating or editing a runbook
 

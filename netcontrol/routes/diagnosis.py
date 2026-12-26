@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+import weakref
 from collections import deque
 from typing import Any
 
@@ -84,9 +85,12 @@ SUPPRESSED = "Not run: alerts of this device are suppressed."
 OVER_LIMIT = "Not run: too many alerts at once. Run it from here if the problem is still there."
 ALREADY_RUNNING = "Not run: this runbook was already running on this device."
 NO_ALERT_PATH_TEST = "Not run: this runbook checks a path test, and this alert is not about one."
+STOPPING = "Not run: Plexus was stopping. Run it from here if the problem is still there."
 
 _raised_gate = asyncio.Semaphore(alert_commands.RAISED_AT_ONCE)
 _raised_tasks: set[asyncio.Future[Any]] = set()
+# The alert and runbook of each task above, for ``stop``.
+_raised_for: weakref.WeakKeyDictionary[asyncio.Future[Any], tuple[dict, int]] = weakref.WeakKeyDictionary()
 _raised_starts: dict[int, deque[float]] = {}
 
 
@@ -382,11 +386,12 @@ async def on_alert_raised(alert: dict) -> None:
             increment_metric("diagnosis.over_limit")
             await _skip(runbook, host, alert, OVER_LIMIT)
         else:
-            supervise_task(
+            task = supervise_task(
                 asyncio.ensure_future(run_for_alert(alert, int(runbook["id"]), path_test_id)),
                 f"alert {alert['alert_id']} diagnosis {runbook['id']}",
                 group=_raised_tasks,
             )
+            _raised_for[task] = (alert, int(runbook["id"]))
 
 
 async def run_for_alert(alert: dict, runbook_id: int, path_test_id: int | None = None) -> int | None:
@@ -435,11 +440,31 @@ async def run_for_alert(alert: dict, runbook_id: int, path_test_id: int | None =
         return run_id
 
 
+async def _skip_stopped(alert: dict, runbook_id: int) -> None:
+    """Say on the alert that a run cancelled by ``stop`` was not made, unless
+    it had been made by then."""
+    alert_id = int(alert["alert_id"])
+    made = await db.list_diagnosis_runs(alert_id=alert_id)
+    if any(r["runbook_id"] == runbook_id and not r["started_by"] for r in made):
+        return
+    runbook = await db.get_diagnosis_runbook(runbook_id)
+    host = await db.get_host(int(alert["host_id"]))
+    if runbook is not None and host is not None and host.get("device_type") in runbook["device_types"]:
+        await _skip(runbook, host, alert, STOPPING)
+
+
 async def stop() -> None:
-    """At shutdown: drop the runs waiting for their turn, so none starts now,
-    and end those going on as interrupted."""
-    tasks = list(_raised_tasks)
-    for task in tasks:
+    """At shutdown: cancel the runs waiting for their turn, so none starts now,
+    keep on their alerts why, and end those going on as interrupted."""
+    waiting = {task: _raised_for.get(task) for task in _raised_tasks}
+    for task in waiting:
         task.cancel()
-    await asyncio.gather(*tasks, return_exceptions=True)
+    await asyncio.gather(*waiting, return_exceptions=True)
+    for task, queued in waiting.items():
+        if queued is None or not task.cancelled():
+            continue
+        try:
+            await _skip_stopped(*queued)
+        except Exception as exc:  # the rest of shutdown must still happen
+            LOGGER.warning("alert %s: diagnosis skip not stored: %s", queued[0]["alert_id"], type(exc).__name__)
     await diagnosis_runner.stop()

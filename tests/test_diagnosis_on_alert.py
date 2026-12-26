@@ -161,7 +161,9 @@ async def test_shutdown_starts_none_of_the_waiting_runs(raised, devices, monkeyp
     raised.runbook(check(), on_alerts=["cpu"])
     alert_id = await alert(raised.host)
     await diagnosis.stop()
-    assert await runs_of(alert_id) == [] and devices.sent == []
+    (run,) = await runs_of(alert_id)
+    assert (run["status"], run["finding_text"]) == ("skipped", diagnosis.STOPPING)
+    assert devices.sent == []
 
 
 def test_a_save_that_names_no_list_keeps_the_stored_one(lab):  # noqa: F811

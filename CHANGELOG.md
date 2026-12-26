@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Diagnosis: a run that an alert queued and that was still waiting for its turn when Plexus stopped now shows on the alert as **Not run**, saying Plexus was stopping. Before, the alert showed nothing about it. See [Starting a runbook when an alert is raised](docs/diagnosis-runbooks.md#starting-a-runbook-when-an-alert-is-raised).
 - Fixed: Diagnosis: a device page and an alert page no longer download the whole inventory to find out one device's type, so they load faster on a large inventory.
 - Fixed: Diagnosis: checks in diagnosis runs now share the limit of 8 sessions at once with [running state checks](docs/monitoring.md#running-state-checks), so many diagnoses started together no longer sign in to more devices at once than that. A check over the limit waits its turn.
 - Cato: a Cato Socket in the inventory is polled over SNMP once an SNMP profile is assigned to it, and shows CPU, memory, uptime and interface readings like other SNMP-polled devices. Each Socket is polled on its own LAN address; SNMP has to be switched on for the Socket in the Cato Management Application first. Cato's own health readings over SNMP are not shown yet. See [Cato Networks](docs/cato-topology.md#polling-sockets-over-snmp).
