@@ -129,6 +129,7 @@ export interface TopologyData {
 export type TopologyPositions = Record<string, { x: number; y: number }>;
 
 export interface TopologyChange {
+  id?: number;
   source_host_id?: number | null;
   source_hostname?: string | null;
   source_interface?: string | null;

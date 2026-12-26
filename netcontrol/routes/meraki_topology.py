@@ -76,7 +76,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from netcontrol import endpoint_watch, xlsx
+from netcontrol import endpoint_watch, interface_rules, port_links, xlsx
 from netcontrol.bounded_map import BoundedDict
 from netcontrol.integrations.appgate.client import (
     AppgateApiError,
@@ -127,7 +127,7 @@ from netcontrol.integrations.gcp.normalize import build_snapshot as build_gcp_sn
 from netcontrol.integrations.gcp.reachability import Reachability as GcpReachability
 from netcontrol.integrations.gcp.sample import build_sample as build_gcp_sample
 from netcontrol.integrations.http_common import guard_api_host
-from netcontrol.integrations.meraki import payload_cache
+from netcontrol.integrations.meraki import payload_cache, switch_diagnostics
 from netcontrol.integrations.meraki.client import (
     DEFAULT_BASE_URL,
     MerakiApiError,
@@ -153,7 +153,12 @@ from netcontrol.integrations.meraki.html_export import (
 )
 from netcontrol.integrations.meraki.normalize import build_snapshot
 from netcontrol.integrations.meraki.sample import build_sample_raw
-from netcontrol.integrations.meraki.subnets import hosts_named, subnet_index, subnets_containing
+from netcontrol.integrations.meraki.subnets import (
+    REMOTE_USER_FIELDS,
+    hosts_named,
+    subnet_index,
+    subnets_containing,
+)
 from netcontrol.integrations.meraki.unified import (
     build_search_index,
     graph_to_snapshot,
@@ -210,9 +215,10 @@ from netcontrol.integrations.pathtrace.offline import (
     inputs as offline_inputs,
     trace as offline_trace,
 )
-from netcontrol.integrations.pathtrace.source_user import clean_source_user
+from netcontrol.integrations.pathtrace.source_user import MAX_SOURCE_USER_CHARS, clean_source_user
 from netcontrol.integrations.provider_keys import LEGACY_PROVIDERS, provider_key
-from netcontrol.integrations.remote_users import apply_user_directory
+from netcontrol.integrations.remote_users import apply_user_directory, find_users
+from netcontrol.ipam_model import IPAM_SUBNET_KINDS
 from netcontrol.object_scope import (
     ObjectScope,
     group_filter,
@@ -475,6 +481,22 @@ async def latest_snapshot_of(org_ref: int) -> tuple[dict, dict] | None:
     return (meta, row["snapshot"] or {}) if row else None
 
 
+async def switch_port_verdicts(host_id: int, critical: interface_rules.CriticalSet) -> dict[str, port_links.Verdict]:
+    """Whether each port of the Meraki switch an inventory host is counts
+    when it is down, by port id: the ports of the last collection. Empty for
+    a host that is no Meraki switch."""
+    host = await db.get_host(host_id)
+    index = await port_links.load()
+    device = index.host_device.get(host_id) or port_links.meraki_device_of(host or {})
+    latest = await latest_snapshot_of(device[0]) if device else None
+    if device is None or latest is None:
+        return {}
+    org_ref, serial = device
+    node = next((n for n in latest[1].get("nodes") or [] if str(n.get("id") or "").upper() == f"D:{serial}"), None)
+    table = switch_diagnostics.parse_ports(node)
+    return {port: index.device_verdict(org_ref, serial, port, critical) for port in (table or {}).get("ports") or {}}
+
+
 async def latest_snapshots() -> list[tuple[int, dict]]:
     """``(org_ref, snapshot)`` for the newest snapshot of every organization."""
     return [(org_ref, entry["snapshot"]) for org_ref, entry in await _latest_entries()]
@@ -502,16 +524,6 @@ async def _subnets_of(entry: dict[str, Any]) -> list[dict[str, Any]]:
     if entry.get("subnets") is None:
         entry["subnets"] = await asyncio.to_thread(subnet_index, entry["snapshot"])
     return entry["subnets"]
-
-
-# The subnet index kinds IPAM lists: address space a platform has configured
-# on it. A Meraki VLAN, single LAN or switch SVI; the subnet of a firewall
-# interface (an FTD of a Cisco FMC, a Panorama or OPNsense firewall); a Cato
-# or Appgate network range (of a Cato site whose configuration was read, only
-# its configured ranges); a remote access VPN address pool (Cato's: the
-# ranges of its dynamic IP allocation policy); the range a Meraki VLAN is
-# advertised into the VPN as under VPN subnet translation (``vpn_nat``).
-IPAM_SUBNET_KINDS = ("vlan", "lan", "svi", "connected", "range", "pool", "vpn_nat")
 
 
 def _vpn_nat_row(row: dict[str, Any]) -> dict[str, Any] | None:
@@ -1541,6 +1553,10 @@ async def _resolve_org_id(client: MerakiClient, org: dict) -> str:
 
 async def _store_snapshot(org: dict, snapshot: dict, *, user: str, started: float) -> dict:
     duration = round(time.monotonic() - started, 1)
+    # What each port connects to is remembered on its own, not in the snapshot.
+    links = snapshot.pop("port_links", None)
+    if links:
+        await port_links.record_meraki(org["id"], links)
     # Every remote user the source knows, connected now or not: the users
     # earlier collections saw are carried forward (``remote_users``).
     previous = await latest_snapshot_of(org["id"])
@@ -1652,6 +1668,10 @@ async def _run_build(job_id: str, org: dict, user: str) -> None:
                     progress,
                     metrics_lookback_seconds=lookback,
                     remember=await _compliance_payload_sink(org_ref),
+                    firmware_status=(await db.get_software_settings()).get("meraki_firmware_status_enabled", "true")
+                    .strip()
+                    .lower()
+                    not in ("0", "false", "no", "off"),
                 )
 
         progress({"phase": "building map"})
@@ -2666,7 +2686,9 @@ async def topology_path_api(
     (``pathtrace.source_user``: trimmed, at most 128 characters, no control
     characters, else HTTP 400): rules that name users or users groups are
     decided for that user in the request, and the result carries it
-    (``source_user``). Empty or absent asks about no user.
+    (``source_user``). Empty or absent, a flow from the address of a user
+    connected to Cato is that user's to Cato's rules: ``source_user`` names
+    them, and ``source_user_from`` is ``connection``.
 
     Equal-cost routes are each followed (``paths`` of a direction), and
     ``routes.path_details`` adds the switch port of each end (``access``)
@@ -2735,6 +2757,24 @@ async def topology_path_apps_api(
     return {"items": trace_apps.suggest(trace_apps.names(snapshots), q, limit)}
 
 
+@router.get("/api/topology/path/users")
+@scoped("list")
+async def topology_path_users_api(
+    request: Request,
+    q: str = Query(default="", max_length=MAX_SOURCE_USER_CHARS),
+    limit: int = Query(default=20, ge=1, le=50),
+):
+    """Remote access users a path trace can be asked about by name
+    (``source_user``) whose name, e-mail address or device holds ``q``,
+    those it starts with first: every user the sources know, connected now
+    or not (``connected``). Only a connected one has an address of its own to
+    trace from. A scoped caller, whose traces read no source snapshot, gets
+    none."""
+    if (await request_scope(request)).restricted:
+        return {"items": []}
+    return {"items": find_users(await latest_snapshots(), q, limit)}
+
+
 def _reachability_file(
     report: dict[str, Any], fmt: str, verdict: str | None, source: str = "", source_user: str = ""
 ) -> Response:
@@ -2750,7 +2790,7 @@ def _reachability_file(
     one **Networks** tab and with no summary, in ``networks-<count>``."""
     listed = report.get("mode") == "list"
     columns = reach_sweep.LIST_COLUMNS if listed else reach_sweep.CSV_COLUMNS
-    summary: list[list[Any]] = [] if listed else reach_sweep.summary_rows(report["counts"])
+    summary: list[list[Any]] = [] if listed else reach_sweep.summary_rows(report["counts"], report["notes"])
     if fmt == "xlsx":
         sheets: list[xlsx.Sheet] = [] if listed else [xlsx.Sheet("Summary", reach_sweep.SUMMARY_COLUMNS, summary)]
         groups = [("Networks", report["rows"])] if listed else reach_sweep.sheet_groups(report["rows"], verdict)
@@ -2867,7 +2907,8 @@ async def topology_reachability_api(
     ``/api/topology/path`` (``pathtrace.source_user``: trimmed, at most 128
     characters, no control characters, else HTTP 400); the JSON then
     carries it (``source_user``) and a download's name ends ``-as-<user>``.
-    Empty or absent asks about no user.
+    Empty or absent, each request from a connected Cato user's address is
+    that user's, as there.
 
     ``list=1`` lists the networks the source filters keep without tracing
     them (``mode`` ``list``): ``source``, its owner, the ``to_*`` filters,
@@ -3082,6 +3123,7 @@ async def topology_reachability_api(
         "limit": reach_sweep.MAX_ROWS,
         "rows": report["rows"],
         "counts": report["counts"],
+        "notes": report["notes"],
     }
 
 
@@ -3392,7 +3434,7 @@ def _export_path_data(
         subnet = pick["subnet"]
         if not subnet:
             return None
-        in_vpn = subnet.get("in_vpn")
+        in_vpn, user = subnet.get("in_vpn"), subnet.get("user")
         return {
             "cidr": str(subnet["cidr"]).strip(),
             "name": str(subnet.get("name") or ""),
@@ -3400,6 +3442,8 @@ def _export_path_data(
             "site_name": str(subnet.get("site_name") or ""),
             "node_id": pick["export_node"],
             "in_vpn": in_vpn if isinstance(in_vpn, bool) else None,
+            # Who a remote user's address is (``subnet_index``): the viewer names the user.
+            **({"user": {k: str(user.get(k) or "") for k in REMOTE_USER_FIELDS}} if isinstance(user, dict) else {}),
         }
 
     return {

@@ -15,6 +15,7 @@ import { PollHistory } from './PollHistory';
 import { DeviceLifecycle } from '@/pages/Software/DeviceLifecycle';
 import { HostClusters } from '@/pages/Virtualization/HostClusters';
 import { LoadingState } from '@/components/LoadingState';
+import { DeviceDiagnosis } from '@/pages/Jobs/DeviceDiagnosis';
 import { PageHelp } from '@/components/PageHelp';
 import { PageLoader } from '@/components/PageLoader';
 import { ProgressBar } from '@/components/ProgressBar';
@@ -271,6 +272,7 @@ function DevicePage() {
         <DeviceInfoBar poll={latestPoll} hostId={hostId} />
         {isUps && <UpsStatusCard vendor={vendor.data} />}
         {isNas && <SynologyStatusCard vendor={vendor.data} />}
+        <DeviceDiagnosis key={hostId} hostId={hostId} deviceType={latestPoll?.device_type} />
         {ipamCtx.data && <IpamContext ctx={ipamCtx.data} vrf={vrf} />}
         <HostClusters hostId={hostId} />
         <HostDependencies hostId={hostId} />
@@ -483,6 +485,7 @@ function OverviewTab({
 
   return (
     <div
+      className="device-chart-grid"
       style={{
         display: 'grid',
         gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 360px), 1fr))',
@@ -552,6 +555,7 @@ function UpsOverviewTab({
 }) {
   return (
     <div
+      className="device-chart-grid"
       style={{
         display: 'grid',
         gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 360px), 1fr))',

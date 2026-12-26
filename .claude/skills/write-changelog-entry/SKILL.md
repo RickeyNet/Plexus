@@ -8,7 +8,7 @@ description: Use when writing a Plexus CHANGELOG.md entry or release notes, cutt
 ## Inputs
 
 - `agent-index/operations.md`: "Versioning and release notes"
-  (`agent-index/generated/sections/operations.md`).
+  (`python tools/outline.py <file>`).
 - `agent-index/conventions.md`: the "Changelog" and "Never commit" rows.
 - Files: `CHANGELOG.md`, `RELEASE_NOTES.md`, `netcontrol/version.py`, `VERSION`,
   `tools/check_release_consistency.py`, `.github/workflows/release.yml`.
@@ -17,7 +17,10 @@ description: Use when writing a Plexus CHANGELOG.md entry or release notes, cutt
 
 1. A user-visible change adds one bullet at the top of `## Unreleased` in
    `CHANGELOG.md`. A change only to CI, tests, refactors or dependency bumps
-   usually gets none; add one when operators notice it.
+   usually gets none; add one when operators notice it. Never edit an existing
+   bullet in the same change: `merge=union` (`.gitattributes`) has a local
+   merge keep both versions of a line. GitHub ignores it: a pull request
+   still conflicts; merge the base in locally.
 2. One line per bullet. Use a prefix in use: `- Fixed:`, `- Security:`,
    `- Upgrade guidance:`, `- Docs:`, `- Performance:`, or the area
    (`- Monitoring:`, `- IPAM:`, `- Jobs:`, `- Dashboard:`, `- Settings:`).
@@ -34,6 +37,8 @@ description: Use when writing a Plexus CHANGELOG.md entry or release notes, cutt
    `## X.Y.Z` heading must equal `_FALLBACK_VERSION` and the tag.
 7. When a tag goes on a commit after its section was cut, move the Unreleased
    entries into that section: `docs(changelog): fold unreleased entries into X.Y.Z`.
+   After merging a release or fold, reread both sections: the union merge
+   can leave a bullet in both or drop a heading's blank line.
 8. `RELEASE_NOTES.md` is an older free-form summary that lags `CHANGELOG.md`;
    nothing checks it. Leave it unless the user asks.
 9. Commit message for the user, in a code block; never run `git commit`.

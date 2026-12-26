@@ -20,6 +20,7 @@ from routes.database import (
     _LOGGER,
     _is_unique_violation,
     _safe_dynamic_update,
+    _time_compare,
     row_to_dict,
     rows_to_list,
 )
@@ -27,6 +28,7 @@ from routes.db.inventory import group_ids_condition
 from routes.db.scalars import fetch_required_scalar
 
 __all__ = [
+    "get_upgrade_activity",
     "upsert_metric_baseline",
     "get_metric_baseline",
     "get_baselines_for_host",
@@ -55,7 +57,14 @@ __all__ = [
     "get_upgrade_devices",
     "get_upgrade_device_counts",
     "get_upgrade_device",
+    "get_upgrade_pair_devices",
+    "get_upgrade_pair_rows_of",
     "update_upgrade_device",
+    "claim_upgrade_device_commit",
+    "set_upgrade_commit_timer",
+    "get_interrupted_boot_changes",
+    "get_recorded_boot_checksums",
+    "reset_interrupted_upgrade_commits",
     "add_upgrade_event",
     "add_upgrade_events",
     "get_upgrade_events",
@@ -262,15 +271,26 @@ async def delete_baseline_alert_rule(rule_id: int) -> bool:
 
 
 async def create_upgrade_image(
-    filename, original_name, file_size, md5_hash, model_pattern, version, platform, notes, uploaded_by
+    filename, original_name, file_size, md5_hash, model_pattern, version, platform, notes, uploaded_by, sha512_hash=""
 ):
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(
             "INSERT INTO upgrade_images (filename, original_name, file_size, md5_hash, "
-            "model_pattern, version, platform, notes, uploaded_by) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (filename, original_name, file_size, md5_hash, model_pattern, version, platform, notes, uploaded_by),
+            "model_pattern, version, platform, notes, uploaded_by, sha512_hash) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                filename,
+                original_name,
+                file_size,
+                md5_hash,
+                model_pattern,
+                version,
+                platform,
+                notes,
+                uploaded_by,
+                sha512_hash,
+            ),
         )
         await db.commit()
         return cursor.lastrowid
@@ -315,7 +335,7 @@ async def update_upgrade_image(image_id, **kwargs):
     try:
         sets, vals = [], []
         for k, v in kwargs.items():
-            if k in ("model_pattern", "version", "platform", "notes"):
+            if k in ("model_pattern", "version", "platform", "notes", "sha512_hash"):
                 sets.append(f"{k} = ?")
                 vals.append(v)
         if not sets:
@@ -375,6 +395,38 @@ async def get_all_upgrade_campaigns(*, group_ids: Iterable[int] | None = None):
         await db.close()
 
 
+async def get_upgrade_activity(
+    host_ids: Iterable[int], start: datetime, end: datetime, *, campaign_ids: Iterable[int] | None = None
+) -> list[dict]:
+    """The upgrade work logged on these hosts from ``start`` to ``end`` (both
+    kept; no zone: UTC), one row per campaign and host, newest first:
+    ``campaign_id``, ``name``, ``host_id`` and ``at``, the last event's time.
+    ``campaign_ids``: only these campaigns."""
+    ids = sorted({int(h) for h in host_ids})
+    wanted = None if campaign_ids is None else sorted({int(c) for c in campaign_ids})
+    if not ids or wanted == []:
+        return []
+    from_sql, from_args = _time_compare("e.timestamp", ">=", start)
+    to_sql, to_args = _time_compare("e.timestamp", "<=", end)
+    campaign_sql = "" if wanted is None else f" AND c.id IN ({','.join('?' for _ in wanted)})"
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT c.id AS campaign_id, c.name, d.host_id, MAX(e.timestamp::timestamptz) AS at
+               FROM upgrade_events e
+               JOIN upgrade_devices d ON d.id = e.device_id
+               JOIN upgrade_campaigns c ON c.id = d.campaign_id
+               WHERE d.host_id IN ({",".join("?" for _ in ids)})
+                 AND {from_sql} AND {to_sql}{campaign_sql}
+               GROUP BY c.id, c.name, d.host_id
+               ORDER BY at DESC""",  # nosec B608 - placeholders and _time_compare fragments only
+            (*ids, *from_args, *to_args, *(wanted or ())),
+        )
+        return [dict(r) for r in await cursor.fetchall()]
+    finally:
+        await db.close()
+
+
 async def get_upgrade_campaign(campaign_id):
     db = await _dbcore.get_db(read_only=True)
     try:
@@ -417,7 +469,10 @@ async def delete_upgrade_campaign(campaign_id):
 
 
 async def delete_upgrade_devices_by_campaign(campaign_id, keep_ips=None):
-    """Delete a campaign's non-running devices, except those in ``keep_ips``.
+    """Delete a campaign's idle devices, except those in ``keep_ips``.
+
+    A device with a phase running, or waiting for Commit (``awaiting_commit``,
+    ``committing``), is never deleted: its row holds what Commit needs.
 
     Kept rows retain their per-phase status and event history (events
     cascade-delete with the device row), so a campaign edit passes the IPs
@@ -429,12 +484,13 @@ async def delete_upgrade_devices_by_campaign(campaign_id, keep_ips=None):
     try:
         await db.execute(
             "DELETE FROM upgrade_devices WHERE campaign_id = ? "
-            "AND COALESCE(phase, 'pending') != 'running' "
+            "AND COALESCE(phase, 'pending') NOT IN ('running', 'awaiting_commit', 'committing') "
             "AND COALESCE(prestage_status, 'pending') != 'running' "
             "AND COALESCE(transfer_status, 'pending') != 'running' "
             "AND COALESCE(activate_status, 'pending') != 'running' "
             "AND COALESCE(verify_status, 'pending') != 'running' "
-            "AND COALESCE(cpld_status, 'pending') != 'running'" + keep_clause,
+            "AND COALESCE(cpld_status, 'pending') != 'running' "
+            "AND COALESCE(epld_status, 'pending') != 'running'" + keep_clause,
             (campaign_id, *keep),
         )
         await db.commit()
@@ -575,12 +631,27 @@ async def get_upgrade_devices(campaign_id):
         await db.close()
 
 
+# One rule for "this device's upgrade succeeded": the verify step completed and
+# the Firmware (CPLD) and Upgrade EPLD steps neither failed nor are still running
+# (nor, for EPLD, wait for the vPC peer: ``held``).  It reads the
+# status columns, not a phase name, because a finished device ends in
+# ``completed``, ``verified`` or a ``cpld_*`` phase depending on the steps run.
+UPGRADE_DEVICE_DONE_SQL = (
+    "(verify_status = 'completed' AND cpld_status NOT IN ('failed', 'running') "
+    "AND epld_status NOT IN ('failed', 'running', 'held'))"
+)
+UPGRADE_DEVICE_FAILED_SQL = (
+    f"(NOT {UPGRADE_DEVICE_DONE_SQL} AND (phase = 'failed' OR cpld_status = 'failed' OR epld_status = 'failed'))"
+)
+
+
 async def get_upgrade_device_counts():
     """Per-campaign device tallies via a single grouped query.
 
     Lets the campaigns list compute device_count / devices_completed /
     devices_failed without an N+1 over get_upgrade_devices (which fetched and
     materialized every device row of every campaign just to count them).
+    A device counts as completed by ``UPGRADE_DEVICE_DONE_SQL``.
     Returns ``{campaign_id: {device_count, devices_completed, devices_failed}}``.
     """
     db = await _dbcore.get_db(read_only=True)
@@ -588,8 +659,8 @@ async def get_upgrade_device_counts():
         cursor = await db.execute(
             "SELECT campaign_id, "
             "COUNT(*) AS device_count, "
-            "SUM(CASE WHEN phase = 'completed' THEN 1 ELSE 0 END) AS devices_completed, "
-            "SUM(CASE WHEN phase = 'failed' THEN 1 ELSE 0 END) AS devices_failed "
+            f"SUM(CASE WHEN {UPGRADE_DEVICE_DONE_SQL} THEN 1 ELSE 0 END) AS devices_completed, "
+            f"SUM(CASE WHEN {UPGRADE_DEVICE_FAILED_SQL} THEN 1 ELSE 0 END) AS devices_failed "
             "FROM upgrade_devices GROUP BY campaign_id"
         )
         out = {}
@@ -615,6 +686,36 @@ async def get_upgrade_device(device_id):
         await db.close()
 
 
+async def get_upgrade_pair_devices(group: str) -> list[dict]:
+    """The campaign devices, of every campaign, whose ``pair_key`` is
+    ``group`` or starts with it and a slash; the last one started first. The
+    caller has checked the campaign it works for and shows no more of
+    another one's device than its name."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            "SELECT * FROM upgrade_devices WHERE pair_key = ? OR substr(pair_key, 1, ?) = ? "
+            "ORDER BY COALESCE(started_at, '') DESC, id DESC",
+            (group, len(group) + 1, f"{group}/"),
+        )
+        return [dict(r) for r in await cursor.fetchall()]
+    finally:
+        await db.close()
+
+
+async def get_upgrade_pair_rows_of(ip_address: str) -> list[dict]:
+    """The campaign devices, of every campaign, at ``ip_address`` that were
+    seen in a pair. The same rule for callers as ``get_upgrade_pair_devices``."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            "SELECT * FROM upgrade_devices WHERE ip_address = ? AND pair_key <> '' ORDER BY id", (ip_address,)
+        )
+        return [dict(r) for r in await cursor.fetchall()]
+    finally:
+        await db.close()
+
+
 async def update_upgrade_device(device_id, **kwargs):
     db = await _dbcore.get_db()
     try:
@@ -631,7 +732,22 @@ async def update_upgrade_device(device_id, **kwargs):
             "activate_status",
             "verify_status",
             "cpld_status",
+            "epld_status",
+            "epld_state",
             "error_message",
+            "state_verdict",
+            "state_reasons",
+            "commit_deadline",
+            "held_at",
+            "commit_override_by",
+            "commit_override_reason",
+            "pair_key",
+            "pair_state",
+            "previous_image",
+            "previous_boot",
+            "previous_boot_sha512",
+            "restart_note",
+            "stack_members",
             "started_at",
             "completed_at",
             # APC Smart-UPS devices (netcontrol.integrations.apc.upgrade)
@@ -650,6 +766,96 @@ async def update_upgrade_device(device_id, **kwargs):
         await db.execute(sql, sql_params)
         await db.commit()
         return True
+    finally:
+        await db.close()
+
+
+async def claim_upgrade_device_commit(device_id: int) -> bool:
+    """Move a device that waits for Commit to ``committing``. Only one caller
+    wins: two clicks, or two servers, cannot both send the commit."""
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            "UPDATE upgrade_devices SET phase = 'committing' WHERE id = ? AND phase = 'awaiting_commit'",
+            (device_id,),
+        )
+        await db.commit()
+        return (cursor.rowcount or 0) == 1
+    finally:
+        await db.close()
+
+
+async def set_upgrade_commit_timer(
+    device_id: int, commit_deadline: str | None, phase_detail: str, read_at: str
+) -> bool:
+    """Store a fresh read of a held device's auto-abort timer. ``read_at``
+    goes to ``held_at``, which the held row shows as when the timer was read.
+    ``False`` when the device no longer waits for Commit: a Commit that
+    started meanwhile keeps its own state."""
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            "UPDATE upgrade_devices SET commit_deadline = ?, phase_detail = ?, held_at = ? "
+            "WHERE id = ? AND phase = 'awaiting_commit'",
+            (commit_deadline, phase_detail, read_at, device_id),
+        )
+        await db.commit()
+        return (cursor.rowcount or 0) == 1
+    finally:
+        await db.close()
+
+
+async def get_recorded_boot_checksums(device_id: int, image_path: str) -> set[str]:
+    """The SHA-512 values recorded, in any campaign, for the image at
+    ``image_path`` while the switch of this campaign device ran it. The
+    inventory host tells the switch, or the address where there is no host."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            "SELECT DISTINCT p.previous_boot_sha512 FROM upgrade_devices p"
+            " JOIN upgrade_devices d ON d.id = ?"
+            " WHERE p.previous_image = ? AND p.previous_boot_sha512 <> ''"
+            " AND (p.host_id = d.host_id"
+            " OR (d.host_id IS NULL AND p.host_id IS NULL AND p.ip_address = d.ip_address))",
+            (device_id, image_path),
+        )
+        return {row[0] for row in await cursor.fetchall()}
+    finally:
+        await db.close()
+
+
+async def get_interrupted_boot_changes() -> list[dict]:
+    """At start-up: every device whose Activate a stopped server left running
+    after it recorded the image the device booted before, and that no start
+    has told of it yet."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            "SELECT * FROM upgrade_devices WHERE activate_status = 'running' AND previous_image <> ''"
+            " AND restart_note <> 'told' ORDER BY id"
+        )
+        return [dict(r) for r in await cursor.fetchall()]
+    finally:
+        await db.close()
+
+
+async def reset_interrupted_upgrade_commits() -> list[dict]:
+    """At start-up: every device left ``committing`` by a stopped server
+    waits for Commit again. Returns the devices reset."""
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            "SELECT id, campaign_id, ip_address FROM upgrade_devices WHERE phase = 'committing' ORDER BY id"
+        )
+        rows = [dict(r) for r in await cursor.fetchall()]
+        for row in rows:
+            await db.execute(
+                "UPDATE upgrade_devices SET phase = 'awaiting_commit', verify_status = 'pending'"
+                " WHERE id = ? AND phase = 'committing'",
+                (row["id"],),
+            )
+        await db.commit()
+        return rows
     finally:
         await db.close()
 

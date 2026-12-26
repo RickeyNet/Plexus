@@ -17,8 +17,8 @@ export interface DashboardGroup {
   name: string;
 }
 
-/** Which down interfaces alert (Settings > Monitoring): every one, or only the critical ones. */
-export type InterfaceDownScope = 'all' | 'critical';
+/** Which down interfaces alert (Settings > Monitoring): every one, only the critical ones, or only the links between network devices. */
+export type InterfaceDownScope = 'all' | 'critical' | 'network_links';
 
 export interface DashboardMonitoring {
   /** How many unacknowledged alerts there are, all of them (`open_alerts` of the response lists the newest 50). */
@@ -43,7 +43,8 @@ export interface DeviceHealth {
   if_down_count?: number | null;
   /**
    * The down interfaces the alert scope counts: `if_down_count`, or only the
-   * critical ones with the scope `critical`. Absent from older servers.
+   * critical ones with the scope `critical`, or the links between network
+   * devices with `network_links`. Absent from older servers.
    */
   if_down_alert_count?: number | null;
   response_time_ms?: number | null;

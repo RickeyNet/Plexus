@@ -332,18 +332,24 @@ export interface MonitoringConfig {
   incident_window_minutes: number;
   /** Run a new alert's show commands and keep the output with it (netcontrol/routes/alert_commands.py). */
   alert_commands_on_raise: boolean;
+  /** Run the diagnosis runbooks that name a new alert (netcontrol/routes/diagnosis.py). */
+  diagnosis_on_alert_raise: boolean;
   /** The mildest alert they run for. */
   alert_commands_min_severity: 'info' | 'warning' | 'critical';
   /** Failed polls in a row before a host is reported down (1 to 10). */
   host_down_after_polls: number;
+  /** Changes between up and down within the window that make an item flapping (2 to 100; 0 is off). */
+  flap_change_count: number;
+  /** The flapping window, and how long without a change ends it (5 to 1440 minutes). */
+  flap_window_minutes: number;
   /** Own poll intervals without a stored poll before a centrally polled host raises its not polled alert (2 to 50). */
   not_polled_after_intervals: number;
   /** Global poll intervals without a check-in before a remote poller is offline (2 to 20, at least 5 minutes). */
   poller_offline_after_intervals: number;
   /** Poll intervals without a finished scheduled sweep before this server's poll loop raises its behind alert (2 to 20). */
   poll_behind_after_intervals: number;
-  /** "all": the per-host "N interfaces down" warning; "critical": only critical interfaces and rules alert. */
-  interface_down_alert_scope: 'all' | 'critical';
+  /** "all": the per-host "N interfaces down" warning; "critical": only critical interfaces and rules alert; "network_links": the warning counts only links between network devices. */
+  interface_down_alert_scope: 'all' | 'critical' | 'network_links';
   /** Interfaces with a CDP/LLDP link to another inventory device count as critical. */
   critical_links_auto: boolean;
   /** Days received syslog messages and SNMP traps are kept (1 to 3650; Monitoring > Events). */
@@ -1059,6 +1065,8 @@ export interface NotificationChannelsResponse {
   channels: NotificationChannel[];
   default_channel_ids: string[];
   routes?: NotificationRoute[];
+  /** New down alerts of one source in one collection from which one summary is sent; 0: off. */
+  down_summary_limit?: number;
   /** The `{variable}` names a notice template may use. */
   template_variables?: string[];
   stats: NotificationChannelStats[];
@@ -1132,6 +1140,18 @@ export function useSetNotificationDefaults() {
         '/admin/notification-channels-defaults',
         { method: 'PUT', body: { default_channel_ids } },
       ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'notification-channels'] }),
+  });
+}
+
+export function useSetDownSummaryLimit() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (limit: number) =>
+      apiRequest<{ down_summary_limit: number }>('/admin/notification-down-summary', {
+        method: 'PUT',
+        body: { limit },
+      }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'notification-channels'] }),
   });
 }

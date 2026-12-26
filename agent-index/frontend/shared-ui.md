@@ -3,7 +3,7 @@
 Read this before writing any component, hook or formatter in the frontend: the thing you need probably
 exists in `src/components/` or `src/lib/` (paths below are under `netcontrol/static/frontend/src/`).
 Reuse or extend it with a prop; never paste a second copy. Conventions and recipes: [overview.md](overview.md).
-Full file list with one-line purposes: [../generated/frontend-files/](../generated/frontend-files/README.md).
+Full file list with one-line purposes: [../generated/frontend-files/](../generated/frontend-files/README.md). No `generated/` folder? Run `python tools/build_agent_index.py` first.
 
 ## Components (`components/`)
 
@@ -139,7 +139,7 @@ Full file list with one-line purposes: [../generated/frontend-files/](../generat
 | `tabPath.ts` | `resolvePathTab`, `pathForTab`, `tabFromPath` (pure) |
 | `serviceMonitoringPaths.ts` | Detail URLs of Monitoring > Services: `servicePath`, `probePath`, `pathTestPath` (`?service=`, `?probe=`, `?path_test=`), `parseDetailId` |
 | `endpointPaths.ts` | MAC Tracking URLs: an address's search (`endpointPath`: `?mac=`), a tab (`?view=`) |
-| `tracePath.ts` | Topology map URLs: a trace (`tracePath`, `pathTestTrace`, `probeTrace`: `?trace_src=&trace_dst=&trace_traffic=`), a path test run (`runMapPath`: `?path_test=&path_run=`), a saved path (`savedPathPath`: `?saved_path=`); the link is `components/TracePathLink` |
+| `tracePath.ts` | Topology map URLs: a trace (`tracePath`, `pathTestTrace`, `probeTrace`: `?trace_src=&trace_dst=&trace_traffic=`), a path test run (`runMapPath`: `?path_test=&path_run=`), a saved path (`savedPathPath`: `?saved_path=`); the link is `components/TracePathLink`. The user of a trace is never in its URL: a link hands it over as router state (`TraceLinkState`, `traceLinkUser`) |
 | `devicePath.ts` | `devicePath(hostId, tab?)` (a device page path where a string is needed: `CountLink`, `navigate`), `DEVICE_TABS`, `DEVICE_ROUTE`, `deviceLabel` |
 | `healthReason.ts` | `reasonLine(reason, {sources, now})` (the one line of a host health reason: what was measured, against what, since when, what raised it), `reasonLink(reason, hostId)`, `healthState`, `healthWindows`, `alertOriginKind`, `alertDetailLink`: every reason line goes through it (`agent-index/frontend/monitoring-ux.md`) |
 | `clickable.ts` | `clickableProps(onActivate, opts?)`: keyboard-accessible clickable row/card |

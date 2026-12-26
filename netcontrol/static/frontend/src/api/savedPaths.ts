@@ -129,10 +129,11 @@ export function savedPathBody(query: PathTraceQuery, settings: SavedPathSettings
 
 const invalidate = (qc: QueryClient) => qc.invalidateQueries({ queryKey: ROOT });
 
-export function useSavedPaths() {
+/** Every saved path, or with `hostId` those whose last result crosses that device. */
+export function useSavedPaths(hostId: number | null = null) {
   return useQuery<SavedPathList>({
-    queryKey: [...ROOT, 'list'],
-    queryFn: ({ signal }) => apiRequest(BASE, { signal }),
+    queryKey: [...ROOT, 'list', hostId],
+    queryFn: ({ signal }) => apiRequest(hostId == null ? BASE : `${BASE}?host_id=${hostId}`, { signal }),
     refetchInterval: REFETCH_MS,
   });
 }
@@ -181,7 +182,10 @@ export function useDeleteSavedPath() {
   const qc = useQueryClient();
   return useMutation<unknown, Error, number>({
     mutationFn: (id) => apiRequest(`${BASE}/${id}`, { method: 'DELETE' }),
-    onSuccess: () => invalidate(qc),
+    // Refetch everything except the deleted path's own queries (its detail is
+    // still mounted until the dialog goes back): they would only return 404.
+    onSuccess: (_data, id) =>
+      qc.invalidateQueries({ queryKey: ROOT, predicate: (q) => q.queryKey[2] !== id }),
   });
 }
 

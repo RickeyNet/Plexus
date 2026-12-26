@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import sys
+
 import netcontrol.app as app_module
 import netcontrol.routes.ipam as ipam_routes
 import netcontrol.routes.ipam_push as ipam_push
@@ -29,6 +32,10 @@ class _AuthClient:
     def put(self, url, **kw):
         self._merge_headers(kw)
         return self._client.put(url, **kw)
+
+    def patch(self, url, **kw):
+        self._merge_headers(kw)
+        return self._client.patch(url, **kw)
 
     def delete(self, url, **kw):
         self._merge_headers(kw)
@@ -1971,3 +1978,207 @@ async def test_ipam_sync_loop_applies_a_new_interval_at_once(monkeypatch):
         loop_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await loop_task
+
+
+def test_patch_allocation_changes_host_name_and_description(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+    r_alloc = client.post(
+        "/api/ipam/subnets/192.0.2.0/24/allocations",
+        json={"address": "192.0.2.20", "hostname": "printer-a", "description": "Lobby", "vrf_name": "BLUE"},
+    )
+    assert r_alloc.status_code == 201, r_alloc.text
+    alloc_id = r_alloc.json()["allocation"]["id"]
+    url = f"/api/ipam/allocations/{alloc_id}"
+    tenant = client.post("/api/organization/tenants", json={"name": "Example Retail"}).json()["id"]
+
+    def stored() -> tuple:
+        row = asyncio.run(db_module.get_ipam_allocation(alloc_id))
+        return row["dns_name"], row["description"], row["tenant_id"]
+
+    def history() -> list[tuple]:
+        rows = asyncio.run(db_module.get_ip_history("192.0.2.20", "BLUE"))
+        return sorted((h["hostname"], h["ended_at"] is None, h["recorded_by"]) for h in rows)
+
+    def last_audit() -> tuple[str, str]:
+        events = asyncio.run(db_module.get_audit_events(limit=20, category="ipam"))
+        event = max(events, key=lambda e: e["id"])
+        return event["action"], event["detail"]
+
+    # Tenant only, as before; history and the text fields are left alone.
+    assert client.patch(url, json={"tenant_id": tenant}).status_code == 200
+    assert stored() == ("printer-a", "Lobby", tenant)
+    assert last_audit() == ("set_allocation_tenant", f"allocation_id={alloc_id},tenant_id={tenant}")
+    assert len(history()) == 1
+
+    # A field left out is unchanged; a description alone adds no history.
+    assert client.patch(url, json={"description": "Second floor"}).status_code == 200
+    assert stored() == ("printer-a", "Second floor", tenant)
+    assert last_audit() == ("update_allocation", f"allocation_id={alloc_id},description=Second floor")
+    assert len(history()) == 1
+
+    assert client.patch(url, json={"hostname": "printer-b"}).status_code == 200
+    assert stored() == ("printer-b", "Second floor", tenant)
+    assert last_audit() == ("update_allocation", f"allocation_id={alloc_id},hostname=printer-b")
+    user = history()[0][2]
+    assert user
+    assert history() == [("printer-a", False, user), ("printer-b", True, user)]
+    # The same name again adds nothing.
+    assert client.patch(url, json={"hostname": "printer-b"}).status_code == 200
+    assert len(history()) == 2
+
+    # An explicit null still clears the tenant, beside the other fields.
+    body = {"tenant_id": None, "hostname": "", "description": ""}
+    assert client.patch(url, json=body).status_code == 200
+    assert stored() == ("", "", None)
+    assert last_audit() == ("update_allocation", f"allocation_id={alloc_id},hostname=,description=,tenant_id=-")
+
+    for bad in ({}, {"hostname": None}, {"description": None}, {"address": "192.0.2.21"}):
+        assert client.patch(url, json=bad).status_code == 422, bad
+    assert client.patch(url, json={"hostname": "x", "tenant_id": 999}).status_code == 400
+    assert stored() == ("", "", None)
+    # As long a host name as the CSV import's dns_name takes, no longer.
+    assert client.patch(url, json={"hostname": "h" * 256}).status_code == 422
+    assert stored() == ("", "", None)
+    assert client.patch(url, json={"hostname": "h" * 255}).status_code == 200
+    assert stored() == ("h" * 255, "", None)
+    assert client.patch(url, json={"hostname": ""}).status_code == 200
+    assert client.patch("/api/ipam/allocations/99999", json={"hostname": "x"}).status_code == 404
+
+
+def test_a_repeated_rename_completes_an_interrupted_history(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+    r_alloc = client.post(
+        "/api/ipam/subnets/192.0.2.0/24/allocations",
+        json={"address": "192.0.2.30", "hostname": "camera-a"},
+    )
+    alloc_id = r_alloc.json()["allocation"]["id"]
+    record = db_module.record_ip_assignment
+
+    async def stopped(**_kwargs):
+        raise RuntimeError("stopped")
+
+    ipam_db = sys.modules[db_module.update_ipam_allocation.__module__]
+    url = f"/api/ipam/allocations/{alloc_id}"
+    monkeypatch.setattr(ipam_db, "record_ip_assignment", stopped)
+    assert client.patch(url, json={"hostname": "camera-b"}).status_code == 200
+    monkeypatch.setattr(ipam_db, "record_ip_assignment", record)
+    assert client.patch(url, json={"hostname": "camera-b"}).status_code == 200
+    rows = asyncio.run(db_module.get_ip_history("192.0.2.30"))
+    assert [h["hostname"] for h in rows if h["ended_at"] is None] == ["camera-b"]
+
+
+def test_patch_prefix_changes_description_site_and_vlan(monkeypatch, request):
+    """A Plexus prefix takes each of the three on its own or together; a
+    field left out stays, ``""`` clears it, and the CIDR and VRF are fixed."""
+    client = _auth_client(monkeypatch, request)
+    created = client.post(
+        "/api/ipam/prefixes",
+        json={"subnet": "198.51.100.0/24", "description": "Old name", "vrf": "blue"},
+    )
+    assert created.status_code == 201
+    url = f"/api/ipam/prefixes/{created.json()['prefix']['id']}"
+
+    def _values(response):
+        assert response.status_code == 200, response.text
+        prefix = response.json()["prefix"]
+        assert (prefix["subnet"], prefix["vrf"]) == ("198.51.100.0/24", "blue")
+        return prefix["description"], prefix["site"], prefix["vlan"]
+
+    assert _values(client.patch(url, json={"site": "Example Lab"})) == ("Old name", "Example Lab", "")
+    assert _values(client.patch(url, json={"vlan": "120"})) == ("Old name", "Example Lab", "120")
+    both = {"description": "Lab servers", "site": "", "vlan": "121"}
+    assert _values(client.patch(url, json=both)) == ("Lab servers", "", "121")
+    # The tenant-only body leaves the text alone.
+    assert _values(client.patch(url, json={"tenant_id": None})) == ("Lab servers", "", "121")
+
+    detail = client.get("/api/ipam/subnets/198.51.100.0/24?vrf=blue").json()
+    [record] = detail["prefixes"]
+    assert (record["description"], record["site"], record["vlan"]) == ("Lab servers", "", "121")
+
+    for body in ({}, {"subnet": "203.0.113.0/24"}, {"vrf": "red"}, {"description": None}):
+        assert client.patch(url, json=body).status_code == 422, body
+    assert client.patch("/api/ipam/prefixes/99999", json={"site": "x"}).status_code == 404
+
+
+def test_patch_external_prefix_takes_only_the_tenant(monkeypatch, request):
+    """An external source's next sync would undo a text change: 400, and
+    nothing (the tenant sent with it neither) is saved."""
+    client = _auth_client(monkeypatch, request)
+
+    async def _seed():
+        source = await db_module.create_ipam_source(provider="netbox", name="Example NetBox")
+        prefix = await db_module.create_ipam_prefix(source["id"], "203.0.113.0/24", "Synced")
+        return prefix["id"]
+
+    prefix_id = asyncio.run(_seed())
+    url = f"/api/ipam/prefixes/{prefix_id}"
+    tenant = client.post("/api/organization/tenants", json={"name": "Example Retail"})
+    assert tenant.status_code == 201, tenant.text
+    tenant_id = tenant.json()["id"]
+    for field in ("description", "site", "vlan"):
+        refused = client.patch(url, json={field: "Changed", "tenant_id": tenant_id})
+        assert refused.status_code == 400, refused.text
+        assert "Example NetBox" in refused.text
+    kept = asyncio.run(db_module.get_ipam_prefix(prefix_id))
+    assert (kept["description"], kept["site"], kept["vlan"], kept["tenant_id"]) == ("Synced", "", "", None)
+
+    allowed = client.patch(url, json={"tenant_id": tenant_id})
+    assert allowed.status_code == 200, allowed.text
+    assert allowed.json()["prefix"]["tenant_id"] == tenant_id
+
+
+def test_patch_external_allocation_takes_only_the_tenant(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+
+    async def _seed() -> dict:
+        source = await db_module.create_ipam_source(
+            provider="netbox", name="Example NetBox", base_url="https://netbox.example.com"
+        )
+        await db_module.replace_ipam_source_snapshot(
+            source["id"],
+            prefixes=[{"subnet": "198.51.100.0/24"}],
+            allocations=[{"address": "198.51.100.7", "dns_name": "ext-a", "description": "Synced"}],
+        )
+        [row] = await db_module.list_ipam_allocation_records(address="198.51.100.7")
+        return row
+
+    row = asyncio.run(_seed())
+    url = f"/api/ipam/allocations/{row['id']}"
+    for body in ({"hostname": "other"}, {"description": ""}, {"tenant_id": None, "hostname": "other"}):
+        resp = client.patch(url, json=body)
+        assert resp.status_code == 400, resp.text
+        assert "Example NetBox" in resp.text
+    after = asyncio.run(db_module.get_ipam_allocation(row["id"]))
+    assert (after["dns_name"], after["description"]) == ("ext-a", "Synced")
+    assert client.patch(url, json={"tenant_id": None}).status_code == 200
+
+
+def test_source_routes_accept_auto_reconcile(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+    body = {"provider": "netbox", "name": "Auto NetBox", "base_url": "https://netbox.example.com"}
+
+    plain = client.post("/api/ipam/sources", json=body)
+    assert plain.status_code == 201 and plain.json()["source"]["auto_reconcile"] is False
+    created = client.post("/api/ipam/sources", json={**body, "name": "Auto NetBox 2", "auto_reconcile": True})
+    assert created.json()["source"]["auto_reconcile"] is True
+
+    url = f"/api/ipam/sources/{created.json()['source']['id']}"
+    # An edit that leaves the setting out keeps it.
+    assert client.put(url, json={"notes": "kept"}).json()["source"]["auto_reconcile"] is True
+    assert client.put(url, json={"auto_reconcile": False}).json()["source"]["auto_reconcile"] is False
+    assert client.put(url, json={"auto_reconcile": True}).json()["source"]["auto_reconcile"] is True
+    listed = {s["name"]: s["auto_reconcile"] for s in client.get("/api/ipam/sources").json()["sources"]}
+    assert listed["Auto NetBox 2"] is True and listed["Auto NetBox"] is False
+
+    fed = asyncio.run(db_module.create_ipam_source(provider="opnsense", name="edge-fw (OPNsense)"))
+    refused = client.put(f"/api/ipam/sources/{fed['id']}", json={"auto_reconcile": True})
+    assert refused.status_code == 400
+
+
+def test_listed_and_overlap_checked_kinds_differ_only_as_stated():
+    """A kind is in both lists unless ``ipam_model`` says why not. A change to
+    either difference must be made here too, with docs/ipam.md."""
+    from netcontrol.ipam_model import IPAM_SUBNET_KINDS, OVERLAP_CHECKED_KINDS
+
+    assert set(IPAM_SUBNET_KINDS) - set(OVERLAP_CHECKED_KINDS) == {"connected"}
+    assert set(OVERLAP_CHECKED_KINDS) - set(IPAM_SUBNET_KINDS) == {"subnet"}

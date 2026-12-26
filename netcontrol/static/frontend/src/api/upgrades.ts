@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { ApiError, apiRequest, getCsrfToken } from './client';
 import { invalidateHostFacts } from './inventory';
+import type { StateCapture, StateHostDiff } from './stateCaptures';
 
 /**
  * Refetches what a campaign websocket event says the server changed.
@@ -92,6 +93,26 @@ export interface UploadImageResult {
   model_pattern: string;
   // 'apc_ups' for APC Smart-UPS firmware (model_pattern is then the UPS ID).
   platform?: string;
+}
+
+export interface UpgradeDeviceSupport {
+  steps: string[];
+  image_platform: string;
+  // Why the type cannot be upgraded; empty when it can.
+  refusal: string;
+}
+
+export interface UpgradeDeviceTypes {
+  default_device_type: string;
+  device_types: Record<string, UpgradeDeviceSupport>;
+}
+
+export function useUpgradeDeviceTypes() {
+  return useQuery({
+    queryKey: ['upgrade-device-types'],
+    queryFn: ({ signal }) => apiRequest<UpgradeDeviceTypes>('/upgrades/device-types', { signal }),
+    staleTime: Infinity,
+  });
 }
 
 export function useUpgradeImages() {
@@ -204,7 +225,8 @@ export type UpgradePhase =
   | 'activate'
   | 'verify'
   | 'verify_prestage'
-  | 'cpld';
+  | 'cpld'
+  | 'epld';
 
 export interface UpgradeCampaignSummary {
   id: number;
@@ -234,6 +256,9 @@ export interface UpgradeDevice {
   phase?: string | null;
   // 'install' | 'bundle' as read from the switch; '' when not read yet.
   boot_mode?: string | null;
+  // Members that reload together, as last read from a classic Cisco IOS
+  // device (1 for a single one); 0 when not read or on another platform.
+  stack_members?: number | null;
   prestage_status?: string | null;
   transfer_status?: string | null;
   activate_status?: string | null;
@@ -241,12 +266,32 @@ export interface UpgradeDevice {
   // Firmware (CPLD) phase: 'skipped' when it does not apply to the device,
   // 'manual' when the switchover is left to the operator.
   cpld_status?: string | null;
+  // False when the CPLD step does not apply to the device; absent from
+  // older servers.
+  cpld_applies?: boolean | null;
+  // Upgrade EPLD step (NX-OS): 'held' while it waits for the vPC pair.
+  epld_status?: string | null;
+  // The campaign steps this device's type supports.
+  upgrade_steps?: string[];
   error_message?: string | null;
   // APC Smart-UPS devices: the UPS ID read from the NMC, and who confirmed
   // the manual Logic Reset a Smart-UPS Ultra (UPS ID 1226/1227) needs.
   ups_id?: string | null;
   logic_reset_confirmed_by?: string | null;
   logic_reset_confirmed_at?: string | null;
+  // Hold before commit: the timer text kept when no deadline is known.
+  phase_detail?: string | null;
+  // 'passed', or anything else when the before/after comparison did not pass.
+  state_verdict?: string | null;
+  // Why it did not pass: a list, or JSON text of one.
+  state_reasons?: string[] | string | null;
+  // When the held switch rolls back on its own, and when the device was held.
+  commit_deadline?: string | null;
+  held_at?: string | null;
+  // 'waiting': a vPC pair's second switch, not upgraded until someone confirms.
+  pair_state?: string | null;
+  commit_override_by?: string | null;
+  commit_override_reason?: string | null;
 }
 
 export interface UpgradeOperation {
@@ -276,10 +321,20 @@ export interface UpgradeCampaign extends UpgradeCampaignSummary {
 export interface UpgradeCampaignOptions {
   skip_backup?: boolean;
   skip_md5?: boolean;
+  // AOS-CX: upload the image without checking the switch's certificate.
+  skip_tls_verify?: boolean;
+  // AOS-CX: let the reload update parts that cannot recover from a cut-off update.
+  allow_unsafe_updates?: boolean;
   skip_health_check?: boolean;
-  verify_upgrade?: boolean;
-  // In-service upgrade (install activate issu) - dual-sup chassis / SVL only.
+  // Wait for an operator's Commit after the reload and every check pass.
+  hold_before_commit?: boolean;
+  // In-service upgrade: IOS-XE dual-sup chassis / SVL (install activate issu),
+  // NX-OS where the switch's own impact check allows it (non-disruptive).
   issu?: boolean;
+  // NX-OS: leave the EPLD images as they are (install all ... skip-epld).
+  skip_epld?: boolean;
+  // NX-OS up to 10.5(2): model pattern -> the EPLD image Upgrade EPLD installs.
+  epld_image_map?: Record<string, string>;
   // Run install commit first when the running version was activated but
   // never committed (IOS-XE install mode); otherwise activate is refused.
   commit_pending_install?: boolean;
@@ -439,6 +494,74 @@ export function useCancelUpgradeDevices() {
         queryKey: ['upgrade-campaign', vars.campaignId],
       });
     },
+  });
+}
+
+// Commit the devices Activate held. No ids: every device that waits. A device
+// whose comparison did not pass needs a typed override reason.
+export function useCommitUpgradeDevices() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      campaignId,
+      deviceIds,
+      overrideReason,
+    }: {
+      campaignId: number;
+      deviceIds: number[];
+      overrideReason?: string;
+    }) =>
+      apiRequest<{ ok: boolean; phase: string; device_count: number; skipped: number[] }>(
+        `/upgrades/campaigns/${campaignId}/commit`,
+        {
+          method: 'POST',
+          body: { device_ids: deviceIds, override_reason: overrideReason?.trim() || null },
+        },
+      ),
+    onSuccess: (_data, vars) => {
+      qc.invalidateQueries({ queryKey: ['upgrade-campaigns'] });
+      qc.invalidateQueries({ queryKey: ['upgrade-campaign', vars.campaignId] });
+      qc.invalidateQueries({ queryKey: ['upgrade-device-state', vars.campaignId] });
+    },
+  });
+}
+
+// Read the held switch's auto-abort timer again; nothing changes on the switch.
+export function useReadUpgradeInstallState() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ campaignId, deviceId }: { campaignId: number; deviceId: number }) =>
+      apiRequest<{ commit_deadline: string | null; phase_detail?: string | null }>(
+        `/upgrades/campaigns/${campaignId}/devices/${deviceId}/install-state`,
+        { method: 'POST' },
+      ),
+    onSuccess: (_data, vars) => {
+      qc.invalidateQueries({ queryKey: ['upgrade-campaign', vars.campaignId] });
+      qc.invalidateQueries({ queryKey: ['upgrade-device-state', vars.campaignId, vars.deviceId] });
+    },
+  });
+}
+
+/** A device's state before and after the reload, compared. */
+export interface UpgradeDeviceState {
+  before: StateCapture | null;
+  after: StateCapture | null;
+  hosts: StateHostDiff[];
+  verdict: string;
+  reasons: string[];
+  commit_deadline: string | null;
+  override: { by: string; reason: string } | null;
+  /** Config Backups records taken with the two captures (null: none). */
+  before_backup_id: number | null;
+  after_backup_id: number | null;
+}
+
+export function useUpgradeDeviceState(campaignId: number, deviceId: number, enabled: boolean) {
+  return useQuery<UpgradeDeviceState>({
+    queryKey: ['upgrade-device-state', campaignId, deviceId],
+    queryFn: ({ signal }) =>
+      apiRequest(`/upgrades/campaigns/${campaignId}/devices/${deviceId}/state`, { signal }),
+    enabled,
   });
 }
 

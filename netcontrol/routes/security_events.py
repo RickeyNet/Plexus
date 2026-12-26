@@ -177,13 +177,16 @@ def _lock(provider: str, org_ref: int) -> asyncio.Lock:
 
 async def source_muted(provider: str, org_ref: int) -> bool:
     """Whether a mute of the availability tracker covers a device of the
-    source (the device itself or its site). A failure means "not muted"."""
+    source (the device itself or its site), or rules mark every device of it
+    as not monitored. A failure means "not muted"."""
     try:
         index = await db.load_topology_mute_index(provider, org_ref)
         if not index:
             return False
         devices = await db.list_topology_entity_states(provider, org_ref, "device")
-        return any(index.match(row) for row in devices)
+        return any(index.match(row) for row in devices) or (
+            bool(devices) and all(index.match_rule(row) for row in devices)
+        )
     except Exception as exc:  # noqa: BLE001 - an alert too many beats a silenced attack
         LOGGER.warning("security events: mutes of %s %s not read: %s", provider, org_ref, type(exc).__name__)
         return False
@@ -291,6 +294,30 @@ async def mute_source_alerts(provider: str, org_ref: int) -> int:
     """Acknowledge as ``muted`` the open security event alerts of a source
     whose device was just muted. Returns how many."""
     return await db.resolve_security_event_alerts(ALERT_TYPE, dedup_prefix(provider, org_ref), MUTED_BY)
+
+
+async def close_not_monitored(rows: list[dict]) -> int:
+    """Close, with no recovery notice, the open security event alerts of
+    the devices among ``rows`` (state rows a rule marks as not monitored):
+    every alert of a source none of whose devices is monitored, else those
+    raised on the devices' inventory hosts. Returns how many."""
+    from netcontrol.routes.topology_availability import NOT_MONITORED_BY
+
+    sources: dict[tuple[str, int], list[dict]] = {}
+    for row in rows:
+        if row.get("entity_type") == "device":
+            sources.setdefault((str(row["provider"]), int(row["org_ref"])), []).append(row)
+    if not sources or not await db.list_open_monitoring_alert_keys(None, alert_type=ALERT_TYPE, include_held=True):
+        return 0
+    closed = 0
+    for (provider, org_ref), devices in sources.items():
+        host_ids = None
+        if len(devices) < len(await db.list_topology_entity_states(provider, org_ref, "device")):
+            host_ids = [int(d["host_id"]) for d in devices if d.get("host_id")]
+        closed += await db.resolve_security_event_alerts(
+            ALERT_TYPE, dedup_prefix(provider, org_ref), NOT_MONITORED_BY, host_ids=host_ids
+        )
+    return closed
 
 
 # ── API ──────────────────────────────────────────────────────────────────────

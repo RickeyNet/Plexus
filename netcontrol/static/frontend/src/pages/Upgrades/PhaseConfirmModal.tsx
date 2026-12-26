@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 
 import {
+  type UpgradeDevice,
   type UpgradePhase,
   useExecuteUpgradePhase,
 } from '@/api/upgrades';
@@ -9,7 +10,7 @@ import { FieldError } from '@/components/FieldError';
 import { Modal } from '@/components/Modal';
 import { toLocalInputValue } from '@/lib/datetime';
 
-import { phaseLabel } from './helpers';
+import { phaseLabel, stackReloads } from './helpers';
 
 interface Props {
   campaignId: number;
@@ -17,6 +18,8 @@ interface Props {
   schedule: boolean;
   selectedDeviceIds: number[];
   explicitDeviceIds?: number[];
+  /** The campaign's devices, to name the stacks that reload; none for a UPS campaign. */
+  devices: UpgradeDevice[];
   onClose: () => void;
 }
 
@@ -34,6 +37,7 @@ export function PhaseConfirmModal({
   schedule,
   selectedDeviceIds,
   explicitDeviceIds,
+  devices,
   onClose,
 }: Props) {
   const execute = useExecuteUpgradePhase();
@@ -61,6 +65,8 @@ export function PhaseConfirmModal({
   const label = phaseLabel(phase);
   const isActivate = phase === 'activate';
   const isCpld = phase === 'cpld';
+  const isEpld = phase === 'epld';
+  const { stacks, unread } = stackReloads(isActivate ? devices : [], deviceIds);
   const title = schedule
     ? 'Schedule Reload (Activate)'
     : phase === 'verify'
@@ -69,7 +75,9 @@ export function PhaseConfirmModal({
         ? 'Check Status'
         : isCpld
           ? 'Upgrade Supervisor CPLD'
-          : `Execute ${label}`;
+          : isEpld
+            ? label
+            : `Execute ${label}`;
 
   const body = schedule
     ? `Schedule the activate/reload phase for ${targetText}.`
@@ -81,7 +89,9 @@ export function PhaseConfirmModal({
           ? `Connect to ${targetText} and update the checkmarks from what is on the switch: already on the target version, or the image fully transferred (MD5 matches the server copy) and expanded. Nothing is copied, installed or reloaded.`
           : isCpld
             ? `Upgrade the supervisor CPLD on ${targetText} where it is behind the running release (Catalyst 9400 only; other devices are skipped, and nothing is sent where it is current). A standby supervisor reloads and power cycles for about 5 minutes while the active keeps forwarding; a chassis with one supervisor reloads and stops forwarding. The switchover to finish the second supervisor is left to you. Are you sure?`
-            : `Run ${label} phase on ${targetText}?`;
+            : isEpld
+              ? `Upgrade the EPLDs on ${targetText} (NX-OS only; other devices are skipped, and nothing is sent where none needs it). A switch that needs it reloads and stops forwarding. The switches of a vPC pair go one at a time, and the second waits until the pair is healthy again. Are you sure?`
+              : `Run ${label} phase on ${targetText}?`;
 
   const confirmText = schedule
     ? 'Schedule Reload'
@@ -93,9 +103,11 @@ export function PhaseConfirmModal({
           ? 'Run Check'
           : isCpld
             ? 'Upgrade CPLD (reload)'
-            : `Run ${label}`;
+            : isEpld
+              ? 'Upgrade EPLD (reload)'
+              : `Run ${label}`;
 
-  const confirmClass = schedule || isActivate || isCpld ? 'btn-danger' : 'btn-primary';
+  const confirmClass = schedule || isActivate || isCpld || isEpld ? 'btn-danger' : 'btn-primary';
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -161,6 +173,23 @@ export function PhaseConfirmModal({
     >
       <form id={formId} onSubmit={handleSubmit}>
         <p style={{ margin: '0 0 0.75rem', opacity: 0.85 }}>{body}</p>
+        {stacks.length > 0 && (
+          <>
+            <p style={{ margin: '0 0 0.25rem' }}>All members of a stack reload together:</p>
+            <ul style={{ margin: '0 0 0.75rem', paddingLeft: '1.25rem' }}>
+              {stacks.map((s) => (
+                <li key={s.id}>
+                  <strong>{s.name}</strong>: all {s.members} members will reload
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        {unread > 0 && (
+          <p style={{ margin: '0 0 0.75rem', opacity: 0.85 }}>
+            {`The stack size of ${unread} device(s) has not been read yet. If one is a stack, all of its members reload. Check status reads the size of a Cisco IOS stack.`}
+          </p>
+        )}
         {schedule && (
           <div className="form-group">
             <label className="form-label" htmlFor={`${formId}-run-at`}>Run At ({timezone})</label>

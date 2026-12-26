@@ -530,6 +530,8 @@ security advisories. See [software-versions.md](software-versions.md).
 | Detail | Source |
 |---|---|
 | Sites, devices, model, serial, firmware, tags, address | Organization networks and devices |
+| Firmware status (running release, release type, latest stable, scheduled upgrade), shown in the **Firmware status** section of the device detail (setting *Read Meraki firmware status from the Dashboard*, on by default) | `GET /networks/{networkId}/firmwareUpgrades` for each network with products, and `GET /organizations/{organizationId}/firmware/upgrades` once per organization. A key refused for them gives an informational warning and the collection is not marked incomplete (see [Meraki firmware status](software-versions.md#meraki-firmware-status)) |
+| Hardware end of sale and end of support (status and dates), shown in the **Hardware end of life** section of the device detail and as a badge on Software Versions | `GET /organizations/{organizationId}/inventory/devices` with the `eoxStatuses` filter, once per organization (paginated). Only serial, status and dates are kept. A key refused for it gives an informational warning and the collection is not marked incomplete (see [Meraki hardware end of life](software-versions.md#meraki-hardware-end-of-life)) |
 | Online / alerting / offline status, LAN and public IP | Organization device statuses |
 | LAN links and ports | Network link-layer topology, per-device LLDP/CDP |
 | Non-Meraki neighbors (core switches, ISP routers) | LLDP/CDP |
@@ -541,7 +543,7 @@ security advisories. See [software-versions.md](software-versions.md).
 | Effective route table per site | Derived: connected VLANs + static routes + VPN peer subnets + WAN default |
 | Firewall, port forwarding, 1:1 NAT rules | Appliance firewall settings |
 | Switch ports (VLAN, trunk, PoE, STP guard), optional live status | Organization switch ports, per-switch port statuses |
-| Switch SVIs, static routes, OSPF, stacks, STP priorities | Switch routing and network switch settings |
+| Switch SVIs, static routes, OSPF, stacks, link aggregations, STP priorities | Switch routing and network switch settings |
 | SSIDs (auth mode, VLAN) | Wireless SSIDs (pre-shared keys are never collected) |
 | MR access points: clients online now, channel utilization per band over the last hour, radios set to Off or turned off by the RF profile (option *Wireless*, `include_wireless`) | Organization wireless clients overview, channel utilization, radio overrides and RF profile assignments by device, four calls, and the RF profiles of each network that uses one; failed client connections of each wireless network (with *Clients* on too) (see [below](#wireless-access-points)) |
 | DHCP subnets of the appliances, used and free counts (option *DHCP subnets*, `include_dhcp_subnets`, on by default) | `GET /devices/{serial}/appliance/dhcp/subnets`, one call per appliance network (the warm spare primary, at most 500 per collection); kept as [DHCP pools](monitoring.md#dhcp-pool-utilization) with history and exhaustion alerts. Not checked against a live organization |
@@ -776,7 +778,8 @@ Each one is `up`, `degraded`, `down` or `unknown`:
 |---|---|
 | Node `online` | up |
 | Node `alerting` (Meraki alerting, Cato degraded site, Appgate warning/busy) | degraded |
-| Node `offline`, `dormant` | down |
+| Node `offline` | down |
+| Node `dormant` (Meraki: not checked in for a week or more; an FMC disabled interface is also reported this way) | down. A Meraki device is shown as **Dormant**, and the built-in [not monitored rule](#not-monitored-rules) covers it when on |
 | Node `unknown` (not collected, pending) | unknown |
 | Uplink `active`, `ready` | up |
 | Uplink `connecting`, `degraded` (OPNsense gateway latency or loss alarm) | degraded |
@@ -1088,8 +1091,10 @@ a skipped one.
 
 ### Muting
 
-Some entities are down on purpose: a site that is not installed yet, an
-appliance being decommissioned. Mute them so they stop showing as problems.
+Some entities are down on purpose for a while: a site that is not installed
+yet, an appliance being decommissioned. Mute them so they stop showing as
+problems. For what should not be monitored at all, make a
+[not monitored rule](#not-monitored-rules) instead.
 **Mute** is on each row of the Dashboard's **Integrations and cloud** list and
 of **Monitoring > Availability & SLA > Integrations**. It asks what to
 mute and for a reason:
@@ -1179,6 +1184,56 @@ unmuted. Moving to another sub-tab clears the selection.
 The **Outages in the last N days** table under the list then no longer
 lists those tunnels. Tick **Show
 muted** to see their outages, marked **Muted**.
+
+### Not monitored rules
+
+A mute covers one entity or one site. A rule covers every entity that meets
+its conditions, one collected later included: source, organization, type,
+vendor status, site, name, and how many days it has been down. What a rule
+matches raises no alert, has its open alerts closed with no recovery notice
+and is left out of the problem and down counts, the uptime averages and the
+SLA targets. Deleting, turning off or narrowing a rule makes its entities
+monitored again, and nothing is raised for what was already down.
+
+**Mute or rule?** Mute what you still care about and expect back: a site not
+installed yet, a repair under way. It is one entity or one site, needs a
+reason, keeps the state in the history and is meant to be removed. Make a
+rule for what you do not want monitored at all, as a standing decision: every
+spare or lab device, tunnels to peers that were retired, whatever the vendor
+reports as dormant, anything down for more than 30 days, including what is
+collected later.
+
+**The built-in rule.** Meraki calls a device dormant when it has not checked
+in for a week or more, which is mostly old or shelved hardware. One rule comes
+with Plexus for it: **Source** Meraki, **Type** Device, **Status reported**
+`dormant`, added by `Plexus`. A new install has it **on**. An installation
+that is updated has it **off**, so the update hides nothing: the list shows
+how many devices it would match, and **Turn on** applies it. After that it is
+an ordinary rule: change, turn off or delete it (a deleted one is not added
+again). It does not cover offline devices, which count as down, and a dormant
+device that checks in again is monitored as before. While the rule is off a
+dormant device counts as down and is shown as **Dormant** where a status
+badge would read **Down**; its alert says it is dormant.
+
+The rules are listed under **Monitoring > Configure > Not monitored**, each
+with its conditions, what it matches now (for one that is off, would match),
+the reason, and who added it and when. **+ New rule** and **Edit** open the
+form, which shows how many entities the conditions match as you set them and
+saves only once that count is shown. **Turn off** keeps a rule without
+applying it; **Delete** removes it.
+
+On **Monitoring > Availability & SLA > Integrations**, **Stop monitoring
+these** opens the same form filled in from the filters. A rule has fewer
+conditions than the list has filters, so check the count: **State** becomes
+**Status reported** only when every row listed reports the same status (else
+it is left out), and the search becomes **Site** when it is exactly a site
+name, else **Name contains** (which does not search organizations). The
+**Period** is not carried over. What a rule covers carries a **Not
+monitored** badge, and the **Not monitored** state filter lists it.
+
+Writing a rule needs `monitoring.write`; an account limited to selected
+inventory groups cannot, because a rule reaches beyond them (it sees the rules
+that match what it may read). The [API](api-reference.md) does the same.
 
 ### Removed entities
 

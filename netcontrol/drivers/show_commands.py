@@ -43,6 +43,7 @@ TOPICS: tuple[str, ...] = (
     "log",
     "interface",
     "interfaces",
+    "counters",
     "err_disabled",
     "optics",
     "neighbors",
@@ -69,7 +70,26 @@ TOPICS: tuple[str, ...] = (
 # What a state capture reads (``netcontrol/device_state.py``), beside the
 # route table (``Driver.route_table_commands``). A platform leaves out what
 # it does not have: a firewall no MAC table.
-STATE_READS: tuple[str, ...] = ("bgp", "ospf", "isis", "eigrp", "interfaces", "mac", "arp")
+STATE_READS: tuple[str, ...] = (
+    "bgp",
+    "ospf",
+    "isis",
+    "eigrp",
+    "interfaces",
+    "mac",
+    "arp",
+    "stp",
+    "trunks",
+    "port_channels",
+    "modules",
+    "stack",
+    "environment",
+    "cdp_lldp",
+    "fhrp",
+    "vlans",
+    "poe",
+    "err_disabled",
+)
 
 # One word of a command. Letters, digits and what names, addresses, prefixes
 # and interfaces are written with; never ``| > < ; & ? ! " ' ` $ \``, a
@@ -80,7 +100,8 @@ _WORD = re.compile(r"[A-Za-z0-9*][A-Za-z0-9._:/,@+*-]*")
 @dataclass(frozen=True)
 class ShowCommands:
     """``allowed``: the commands a platform accepts (arguments may follow
-    each); ``sets``: set key -> the commands it runs, each one allowed;
+    each; a ``*`` in one stands for any one word); ``sets``: set key -> the
+    commands it runs, each one allowed;
     ``topics``: topic (``TOPICS``) -> the commands that show it, run for an
     alert (``netcontrol/alert_commands.py``). A topic command may name the
     alert's interface: ``{interface}`` (the command is left out when the
@@ -92,13 +113,26 @@ class ShowCommands:
     topics: dict[str, tuple[str, ...]] = field(default_factory=dict)
     state: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
+    def topic_commands(self, topics: list[str]) -> list[str]:
+        """The commands of ``topics`` when no interface is named, each once."""
+        found = (
+            normalise_command(template.replace("{interface?}", ""))
+            for topic in topics
+            for template in self.topics.get(topic, ())
+            if "{interface}" not in template
+        )
+        return list(dict.fromkeys(command for command in found if command))
+
     def allows(self, command: str) -> bool:
         """Whether ``command`` is on this platform's allow list."""
         words = command_words(command)
         if words is None:
             return False
         lowered = [word.lower() for word in words]
-        return any(lowered[: len(entry)] == entry for entry in (item.lower().split() for item in self.allowed))
+        return any(
+            len(lowered) >= len(entry) and all(want in ("*", word) for want, word in zip(entry, lowered, strict=False))
+            for entry in (item.lower().split() for item in self.allowed)
+        )
 
 
 def command_words(command: str) -> list[str] | None:
@@ -130,6 +164,7 @@ _REJECTIONS = (
     "syntax error",
     "command fail",
     "command parse error",
+    "unavailable command",  # EOS: not on this hardware
 )
 
 
@@ -206,6 +241,7 @@ _IOS_TOPICS = {
     "cpu": ("show processes cpu sorted",),
     "memory": ("show processes memory sorted", "show memory statistics"),
     "log": ("show logging",),
+    "counters": ("show interfaces",),
     "interface": ("show interfaces {interface}",),
     "interfaces": ("show ip interface brief",),
     "err_disabled": ("show interfaces status err-disabled",),
@@ -238,9 +274,26 @@ _IOS_STATE: dict[str, tuple[str, ...]] = {
     "interfaces": ("show interfaces description",),
     "mac": ("show mac address-table",),
     "arp": ("show ip arp",),
+    "stp": ("show spanning-tree root", "show spanning-tree"),
+    "trunks": ("show interfaces trunk",),
+    "port_channels": ("show etherchannel summary",),
+    "stack": ("show switch", "show redundancy"),
+    # A switch wants the keyword; a router may only know the bare command.
+    "environment": ("show environment all", "show environment"),
+    "cdp_lldp": ("show cdp neighbors", "show lldp neighbors"),
+    "fhrp": ("show standby brief", "show vrrp brief"),
+    "vlans": ("show vlan brief",),
+    "poe": ("show power inline",),
+    "err_disabled": ("show interfaces status err-disabled",),
 }
 
-CISCO_IOS = ShowCommands(_IOS_ALLOWED, {**_IOS_SETS, "environment": ("show environment",)}, _IOS_TOPICS, _IOS_STATE)
+CISCO_IOS = ShowCommands(
+    # The boot variable: ``show boot`` on a switch, ``show bootvar`` on a router.
+    (*_IOS_ALLOWED, "show boot", "show bootvar"),
+    {**_IOS_SETS, "environment": ("show environment",)},
+    _IOS_TOPICS,
+    _IOS_STATE,
+)
 
 CISCO_XE = ShowCommands(
     (*_IOS_ALLOWED, "show platform", "show module", "show install summary", "show stackwise-virtual"),
@@ -254,7 +307,11 @@ CISCO_XE = ShowCommands(
         "environment": ("show environment all",),
         "modules": ("show platform", "show module"),
     },
-    _IOS_STATE,
+    {
+        **_IOS_STATE,
+        "modules": ("show module",),
+        "environment": ("show environment status", "show environment all"),
+    },
 )
 
 CISCO_NXOS = ShowCommands(
@@ -296,6 +353,19 @@ CISCO_NXOS = ShowCommands(
         "show environment",
         "show ntp peer-status",
         "show logging",
+        "show system redundancy",
+        "show power inline",
+        # The upgrade tool's reads (``CiscoNXOSDriver``). ``show file`` alone
+        # would print any file, a saved configuration included, so only its
+        # checksum form is listed; the session summary names open sessions.
+        "show boot",
+        "show feature",
+        "show file * md5sum",
+        "show configuration session summary",
+        "show incompatibility-all nxos",
+        "show install all impact",
+        "show install all status",
+        "show install all failure-reason",
     ),
     {
         "system": ("show version", "show inventory", "show module", "show system resources"),
@@ -316,6 +386,7 @@ CISCO_NXOS = ShowCommands(
         "cpu": ("show system resources", "show processes cpu sort"),
         "memory": ("show system resources",),
         "log": ("show logging last 200",),
+        "counters": ("show interface",),
         "interface": ("show interface {interface}",),
         "interfaces": ("show interface brief",),
         "err_disabled": ("show interface status err-disabled",),
@@ -342,6 +413,17 @@ CISCO_NXOS = ShowCommands(
         "interfaces": ("show interface status",),
         "mac": ("show mac address-table",),
         "arp": ("show ip arp vrf all",),
+        "stp": ("show spanning-tree root", "show spanning-tree"),
+        "trunks": ("show interface trunk",),
+        "port_channels": ("show port-channel summary",),
+        "modules": ("show module",),
+        "stack": ("show system redundancy status", "show vpc brief"),
+        "environment": ("show environment",),
+        "cdp_lldp": ("show cdp neighbors", "show lldp neighbors"),
+        "fhrp": ("show hsrp brief", "show vrrp"),
+        "vlans": ("show vlan brief",),
+        "poe": ("show power inline",),
+        "err_disabled": ("show interface status err-disabled",),
     },
 )
 
@@ -380,6 +462,16 @@ CISCO_XR = ShowCommands(
         "show ntp associations",
         "show redundancy",
         "show logging",
+        # Read by the upgrade checks.
+        "show media",
+        "show md5 file",
+        "show install request",
+        "show install active summary",
+        "show install committed summary",
+        "show install upgrade-matrix iso",
+        "show install log",
+        "show install history",
+        "show hw-module fpd",
     ),
     {
         "system": ("show version", "show inventory", "show platform", "show ntp status"),
@@ -395,6 +487,7 @@ CISCO_XR = ShowCommands(
         "cpu": ("show processes cpu",),
         "memory": ("show memory summary",),
         "log": ("show logging",),
+        "counters": ("show interfaces",),
         "interface": ("show interfaces {interface}",),
         "interfaces": ("show ipv4 interface brief",),
         "neighbors": ("show cdp neighbors", "show arp"),
@@ -415,6 +508,12 @@ CISCO_XR = ShowCommands(
         "isis": ("show isis adjacency",),
         "interfaces": ("show interfaces description",),
         "arp": ("show arp vrf all",),
+        "port_channels": ("show bundle",),
+        "modules": ("show platform",),
+        "stack": ("show redundancy summary",),
+        "environment": ("show environment",),
+        "cdp_lldp": ("show cdp neighbors", "show lldp neighbors"),
+        "fhrp": ("show hsrp brief", "show vrrp brief"),
     },
 )
 
@@ -460,6 +559,7 @@ CISCO_ASA = ShowCommands(
         "cpu": ("show cpu usage", "show conn count"),
         "memory": ("show memory",),
         "log": ("show logging",),
+        "counters": ("show interface",),
         "interface": ("show interface {interface}",),
         "interfaces": ("show interface ip brief",),
         "neighbors": ("show arp",),
@@ -487,6 +587,7 @@ CISCO_ASA = ShowCommands(
 ARISTA_EOS = ShowCommands(
     (
         "show version",
+        "show boot-config",
         "show inventory",
         "show clock",
         "show module",
@@ -513,6 +614,7 @@ ARISTA_EOS = ShowCommands(
         "show port-channel",
         "show lacp",
         "show mlag",
+        "show poe",
         "show vxlan vtep",
         "show vxlan vni",
         "show environment",
@@ -535,6 +637,7 @@ ARISTA_EOS = ShowCommands(
         "cpu": ("show processes top once",),
         "memory": ("show version", "show processes top once"),
         "log": ("show logging",),
+        "counters": ("show interfaces",),
         "interface": ("show interfaces {interface}",),
         "interfaces": ("show ip interface brief",),
         "err_disabled": ("show interfaces status errdisabled",),
@@ -560,6 +663,17 @@ ARISTA_EOS = ShowCommands(
         "interfaces": ("show interfaces description",),
         "mac": ("show mac address-table",),
         "arp": ("show ip arp vrf all",),
+        "stp": ("show spanning-tree",),
+        "trunks": ("show interfaces trunk",),
+        "port_channels": ("show port-channel dense",),
+        "modules": ("show module",),
+        "stack": ("show mlag", "show mlag interfaces"),
+        "environment": ("show system environment all",),
+        "cdp_lldp": ("show lldp neighbors",),
+        "fhrp": ("show vrrp brief",),
+        "vlans": ("show vlan brief",),
+        "poe": ("show poe",),
+        "err_disabled": ("show interfaces status errdisabled",),
     },
 )
 
@@ -570,6 +684,7 @@ JUNIPER_JUNOS = ShowCommands(
         "show chassis alarms",
         "show chassis environment",
         "show chassis routing-engine",
+        "show chassis fpc",
         "show chassis cluster status",
         "show chassis cluster interfaces",
         "show virtual-chassis",
@@ -577,6 +692,7 @@ JUNIPER_JUNOS = ShowCommands(
         "show system alarms",
         "show system processes",
         "show system storage",
+        "show system snapshot",
         "show interfaces",
         "show lldp neighbors",
         "show route",
@@ -594,6 +710,9 @@ JUNIPER_JUNOS = ShowCommands(
         "show lacp interfaces",
         "show vlans",
         "show ethernet-switching table",
+        "show ethernet-switching interfaces",
+        "show ethernet-switching interface",
+        "show poe interface",
         "show spanning-tree bridge",
         "show spanning-tree interface",
         "show security ike security-associations",
@@ -618,6 +737,7 @@ JUNIPER_JUNOS = ShowCommands(
         "cpu": ("show chassis routing-engine", "show system processes extensive"),
         "memory": ("show chassis routing-engine", "show system processes extensive"),
         "log": ("show log messages",),
+        "counters": ("show interfaces",),
         "interface": ("show interfaces {interface} extensive",),
         "interfaces": ("show interfaces terse",),
         "optics": ("show interfaces diagnostics optics {interface}",),
@@ -645,6 +765,17 @@ JUNIPER_JUNOS = ShowCommands(
         "interfaces": ("show interfaces terse",),
         "mac": ("show ethernet-switching table",),
         "arp": ("show arp no-resolve",),
+        "stp": ("show spanning-tree bridge", "show spanning-tree interface"),
+        # Newer releases may spell it in the singular; the refused one is skipped.
+        "trunks": ("show ethernet-switching interfaces", "show ethernet-switching interface"),
+        "port_channels": ("show lacp interfaces",),
+        "modules": ("show chassis fpc",),
+        "stack": ("show virtual-chassis",),
+        "environment": ("show chassis environment",),
+        "cdp_lldp": ("show lldp neighbors",),
+        "fhrp": ("show vrrp summary",),
+        "vlans": ("show vlans",),
+        "poe": ("show poe interface",),
     },
 )
 
@@ -767,6 +898,8 @@ PALOALTO_PANOS = ShowCommands(
 ARUBA_AOSCX = ShowCommands(
     (
         "show version",
+        "show images",
+        "show needed-updates",
         "show system",
         "show clock",
         "show module",
@@ -789,6 +922,7 @@ ARUBA_AOSCX = ShowCommands(
         "show lacp",
         "show vsf",
         "show vsx status",
+        "show vsx brief",
         "show power-over-ethernet",
         "show environment",
         "show ntp status",
@@ -809,6 +943,7 @@ ARUBA_AOSCX = ShowCommands(
         "cpu": ("show system resource-utilization",),
         "memory": ("show system resource-utilization",),
         "log": ("show logging",),
+        "counters": ("show interface",),
         "interface": ("show interface {interface}",),
         "interfaces": ("show interface brief",),
         "optics": ("show interface {interface} transceiver detail",),
@@ -833,6 +968,16 @@ ARUBA_AOSCX = ShowCommands(
         "interfaces": ("show interface brief",),
         "mac": ("show mac-address-table",),
         "arp": ("show arp all-vrfs",),
+        "stp": ("show spanning-tree",),
+        "trunks": ("show interface",),
+        "port_channels": ("show lacp interfaces",),
+        "modules": ("show module",),
+        "stack": ("show vsf", "show vsx status", "show vsx brief"),
+        "environment": ("show environment power-supply", "show environment fan"),
+        "cdp_lldp": ("show lldp neighbor-info", "show cdp neighbor-info"),
+        "fhrp": ("show vrrp brief",),
+        "vlans": ("show vlan",),
+        "poe": ("show power-over-ethernet brief",),
     },
 )
 
@@ -878,6 +1023,7 @@ ARUBA_OSSWITCH = ShowCommands(
         "optics": ("show interfaces transceiver {interface} detail",),
         "neighbors": ("show lldp info remote-device", "show arp"),
         "routes": ("show ip route",),
+        "ospf": ("show ip ospf neighbor",),
         "spanning_tree": ("show spanning-tree",),
         "mac_table": ("show mac-address",),
         "port_channel": ("show lacp",),
@@ -919,6 +1065,9 @@ NETGEAR = ShowCommands(
         "show poe",
         "show environment",
         "show logging buffered",
+        "show interfaces switchport",
+        "show ip vrrp",
+        "show vrrp",
     ),
     {
         "system": ("show version", "show sysinfo", "show process cpu"),
@@ -952,5 +1101,15 @@ NETGEAR = ShowCommands(
         "interfaces": ("show port all",),
         "mac": ("show mac-addr-table",),
         "arp": ("show arp",),
+        "stp": ("show spanning-tree active",),
+        "trunks": ("show interfaces switchport trunk",),
+        "port_channels": ("show port-channel brief",),
+        "stack": ("show switch",),
+        "environment": ("show environment",),
+        "cdp_lldp": ("show isdp neighbors", "show lldp remote-device all"),
+        "fhrp": ("show ip vrrp interface brief", "show vrrp brief"),
+        "vlans": ("show vlan brief",),
+        "poe": ("show poe port info all",),
+        "err_disabled": ("show interfaces status err-disabled",),
     },
 )

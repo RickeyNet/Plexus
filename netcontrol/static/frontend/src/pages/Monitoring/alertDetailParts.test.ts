@@ -185,6 +185,23 @@ describe('alertTimeline', () => {
   });
 });
 
+describe('alertTimeline closed by Plexus', () => {
+  it.each([
+    ['auto-resolved (expired)', 'Closed by Plexus: it expired'],
+    ['auto-resolved (not monitored)', 'Closed by Plexus: a rule marks it as not monitored'],
+    ['auto-resolved (port not counted)', 'Closed by Plexus: the port is not a link between network devices'],
+    ['auto-resolved (source no longer polled)', 'Closed by Plexus: its source is no longer polled'],
+  ])('words %s as a Plexus close, not the source clearing it', (resolved_by, text) => {
+    const timeline = alertTimeline({
+      state: 'resolved',
+      resolved_by,
+      created_at: '2026-01-01 00:00:00',
+      cleared_at: '2026-01-02 00:00:00',
+    } as MonitoringAlert);
+    expect(timeline.find((e) => e.kind === 'cleared')?.text).toBe(text);
+  });
+});
+
 describe('alertCompareTo', () => {
   it('opens the comparison on the sample an alert is measured by', () => {
     expect(alertCompareTo({ host_id: 7, metric: 'cpu' })).toBe('/metric-compare?s=m:7:cpu_percent');

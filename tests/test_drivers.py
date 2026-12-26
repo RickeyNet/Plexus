@@ -641,17 +641,16 @@ def test_cisco_xe_commit_command() -> None:
 
 def test_cisco_ios_does_not_implement_install_mode() -> None:
     # Classic IOS uses copy + boot-system + reload, not install mode.
-    # The Plexus upgrade route only knows the install-mode flow, so the
-    # IOS driver intentionally leaves these unimplemented - a classic-IOS
-    # host attempting upgrade should fail loudly, not silently send
-    # IOS-XE syntax that classic IOS doesn't parse.
+    # A caller that knows only the install-mode flow records no way back,
+    # so its activate must fail loudly (tests/test_upgrade_driver_cisco_ios.py
+    # covers the classic flow).  There is nothing to commit.
     drv = get_driver("cisco_ios")
     with pytest.raises(DriverCapabilityError):
         drv.upgrade_install_add_command("flash:image.bin")
     with pytest.raises(DriverCapabilityError):
         drv.upgrade_activate_commands("flash:image.bin")
-    with pytest.raises(DriverCapabilityError):
-        drv.upgrade_commit_command()
+    assert drv.upgrade_commit_command() == ""
+    assert drv.upgrade_supports_commit_hold() is False
 
 
 def test_cisco_nxos_upgrade_is_single_phase() -> None:
@@ -683,11 +682,10 @@ def test_cisco_nxos_activate_uses_install_all_nxos() -> None:
 
 
 def test_cisco_nxos_activate_preserves_caller_path_format() -> None:
-    # NX-OS accepts a couple of device-side path prefixes (bootflash:,
-    # bootflash:/, volatile:) and the driver shouldn't second-guess
-    # which one the caller picked - it just stitches the path into
-    # the command verbatim.  Regression guard against the driver
-    # silently rewriting the path prefix.
+    # NX-OS accepts bootflash: and bootflash:/ and the driver shouldn't
+    # second-guess which one the caller picked.  Regression guard against
+    # the driver silently rewriting the path prefix.  Any other path is
+    # refused (tests/test_upgrade_driver_cisco_nxos.py).
     drv = get_driver("cisco_nxos")
     cmds = drv.upgrade_activate_commands("bootflash:/nxos.10.3.4a.M.bin")
     assert cmds == ["install all nxos bootflash:/nxos.10.3.4a.M.bin"]
@@ -709,7 +707,8 @@ def test_cisco_nxos_ssh_alias_shares_upgrade_methods() -> None:
     # instead of cisco_nxos could silently change the upgrade flow.
     a = get_driver("cisco_nxos")
     b = get_driver("cisco_nxos_ssh")
-    assert a.upgrade_activate_commands("bootflash:image.bin") == b.upgrade_activate_commands("bootflash:image.bin")
+    path = "bootflash:nxos.10.3.4a.M.bin"
+    assert a.upgrade_activate_commands(path) == b.upgrade_activate_commands(path)
     assert a.upgrade_commit_command() == b.upgrade_commit_command()
     assert a.upgrade_has_discrete_prestage() == b.upgrade_has_discrete_prestage()
 
@@ -733,16 +732,12 @@ def test_juniper_junos_upgrade_is_single_phase() -> None:
 
 
 def test_juniper_junos_activate_uses_single_combined_command() -> None:
-    # The Junos activate is a single command that validates, adds, and
-    # reboots in one shot.  ``no-validate`` is critical for non-
-    # interactive execution (without it Junos prompts for cross-platform
-    # validation confirmation and blocks the SSH session); the inline
-    # ``reboot`` keyword skips a second "reboot the system?" prompt.
-    # Both keywords being present is a regression guard - drop either
-    # and every Junos upgrade hangs at a prompt.
+    # One command validates (the device's default), installs and reboots, so
+    # no installed package is left waiting for some later reboot. The other
+    # forms are in tests/test_upgrade_driver_juniper_junos.py.
     drv = get_driver("juniper_junos")
     cmds = drv.upgrade_activate_commands("/var/tmp/jinstall-host-arm-22.4R3.tgz")
-    assert cmds == ["request system software add /var/tmp/jinstall-host-arm-22.4R3.tgz no-validate reboot"]
+    assert cmds == ["request system software add /var/tmp/jinstall-host-arm-22.4R3.tgz reboot"]
 
 
 def test_juniper_junos_commit_is_no_op() -> None:
@@ -931,10 +926,9 @@ def test_arista_eos_upgrade_is_single_phase() -> None:
         drv.upgrade_install_add_command("flash:EOS-4.30.5M.swi")
 
 
-def test_arista_eos_activate_uses_install_source_then_reload_now() -> None:
-    # The EOS activate is two commands: ``install source`` (validates +
-    # sets boot image, synchronous) and ``reload now`` (drops the SSH
-    # session).  ``reload now`` instead of bare ``reload`` skips the
+def test_arista_eos_activate_points_boot_config_saves_and_reloads() -> None:
+    # ``boot system`` names the image, the save keeps the configuration,
+    # and ``reload now`` drops the SSH session.  ``reload now`` instead of bare ``reload`` skips the
     # "Save current configuration?" / "Proceed with reload?" prompts -
     # dropping the ``now`` qualifier would hang the route forever
     # waiting on those prompts.  Order matters: the route iterates the
@@ -943,20 +937,19 @@ def test_arista_eos_activate_uses_install_source_then_reload_now() -> None:
     drv = get_driver("arista_eos")
     cmds = drv.upgrade_activate_commands("flash:EOS-4.30.5M.swi")
     assert cmds == [
-        "install source flash:EOS-4.30.5M.swi",
+        "configure terminal",
+        "boot system flash:EOS-4.30.5M.swi",
+        "end",
+        "copy running-config startup-config",
         "reload now",
     ]
 
 
-def test_arista_eos_activate_preserves_caller_path_format() -> None:
-    # EOS accepts paths in several forms (``flash:``, ``flash:/``,
-    # ``file:/mnt/flash/...``).  The driver passes whatever the caller
-    # supplied through verbatim instead of rewriting it - a regression
-    # where the driver normalized the prefix would silently change the
-    # boot path on platforms where the path matters.
+def test_arista_eos_activate_takes_flash_paths_only() -> None:
     drv = get_driver("arista_eos")
-    cmds = drv.upgrade_activate_commands("file:/mnt/flash/EOS-4.30.5M.swi")
-    assert cmds[0] == "install source file:/mnt/flash/EOS-4.30.5M.swi"
+    assert drv.upgrade_activate_commands("flash:/EOS-4.30.5M.swi")[1] == "boot system flash:EOS-4.30.5M.swi"
+    with pytest.raises(DriverInputError):
+        drv.upgrade_activate_commands("file:/mnt/flash/EOS-4.30.5M.swi")
 
 
 def test_arista_eos_commit_is_no_op() -> None:
@@ -1119,61 +1112,18 @@ def test_cisco_xr_parse_serial_rejects_unrelated_lines() -> None:
     assert drv.parse_serial_number(noise) is None
 
 
-def test_cisco_xr_upgrade_has_discrete_prestage() -> None:
-    # XR install mode has a real two-phase workflow: ``install add
-    # source`` pre-stages packages into the install repository, then
-    # ``install activate`` later flips to them and reboots.  The route
-    # uses this to keep transfer / add distinct from activate-and-reboot
-    # so the operator can approve activate in a maintenance window
-    # after the slow upload finishes (same shape as IOS-XE install
-    # mode).  Flipping this to False would collapse the two phases
-    # into one and remove the approval gate from the XR upgrade flow.
-    assert get_driver("cisco_xr").upgrade_has_discrete_prestage() is True
-
-
-def test_cisco_xr_install_add_command_uses_source_keyword() -> None:
-    # The ``source`` keyword is required - without it XR interprets
-    # the command as ``install add`` with a missing argument and
-    # prompts interactively.  Regression guard against dropping the
-    # keyword and hanging every XR upgrade at a prompt.  ``image_path``
-    # is the device-side full path (e.g. ``harddisk:asr9k-...iso``);
-    # the driver doesn't second-guess the caller's path format.
+def test_cisco_xr_upgrade_is_one_install_replace() -> None:
     drv = get_driver("cisco_xr")
-    assert (
+    assert drv.upgrade_has_discrete_prestage() is False
+    assert drv.upgrade_supports_commit_hold() is True
+    with pytest.raises(DriverCapabilityError):
         drv.upgrade_install_add_command("harddisk:asr9k-mini-x64-7.5.2.iso")
-        == "install add source harddisk:asr9k-mini-x64-7.5.2.iso"
-    )
-
-
-def test_cisco_xr_install_add_preserves_caller_path_format() -> None:
-    # XR's filesystem is ``harddisk:`` or ``disk0:`` rather than
-    # IOS-XE's ``flash:``, but the driver does not normalize the
-    # caller's prefix.  Regression guard against silently rewriting
-    # the path - if the caller picked ``disk0:`` for a reason (e.g.
-    # the active boot disk on this chassis differs from the default),
-    # the driver must not change it to ``harddisk:``.
-    drv = get_driver("cisco_xr")
-    assert (
-        drv.upgrade_install_add_command("disk0:asr9k-mini-x64-7.5.2.iso")
-        == "install add source disk0:asr9k-mini-x64-7.5.2.iso"
-    )
-
-
-def test_cisco_xr_activate_uses_synchronous_keyword() -> None:
-    # Bare ``install activate`` activates all newly-added inactive
-    # packages - no op-ID argument needed when stage and activate run
-    # back-to-back in the route.  ``synchronous`` makes the command
-    # block until activate completes (or the reload drops the SSH
-    # session), which is the XR equivalent of XE's ``prompt-level
-    # none`` - both suppress the interactive prompt that would
-    # otherwise hang the route.  Image path is not interpolated
-    # because the activate operates on whatever was just added.
-    drv = get_driver("cisco_xr")
-    cmds = drv.upgrade_activate_commands("harddisk:asr9k-mini-x64-7.5.2.iso")
-    assert cmds == ["install activate synchronous"]
-    # XE's ``prompt-level none`` noun must not leak into XR - it's
-    # not a valid XR keyword and would parse-error.
-    assert "prompt-level" not in cmds[0]
+    # No ``commit`` keyword: that would commit before the state is compared.
+    assert drv.upgrade_activate_commands("harddisk:asr9k-mini-x64-7.5.2.iso") == [
+        "install replace /harddisk:/asr9k-mini-x64-7.5.2.iso noprompt"
+    ]
+    with pytest.raises(DriverCapabilityError):
+        drv.upgrade_activate_commands("harddisk:asr9k-mini-x64-7.5.2.iso", issu=True)
 
 
 def test_cisco_xr_commit_command() -> None:
@@ -1561,17 +1511,19 @@ def test_cisco_xe_redundancy_parse_empty_is_standalone() -> None:
     assert red["redundant"] is False and red["standby_hot"] is False
 
 
-def test_non_xe_drivers_do_not_claim_issu() -> None:
-    for dt in ("cisco_nxos", "cisco_xr", "juniper_junos", "arista_eos", "cisco_ios"):
+def test_other_drivers_do_not_claim_issu() -> None:
+    # IOS XE and NX-OS have an in-service upgrade.
+    for dt in ("cisco_xr", "juniper_junos", "arista_eos", "cisco_ios"):
         drv = get_driver(dt)
         assert drv.upgrade_supports_issu() is False, dt
-        with pytest.raises(DriverCapabilityError):
-            drv.upgrade_redundancy_show_command()
+        # IOS-XR reads its route processor pairs; the others have no check.
+        if dt != "cisco_xr":
+            with pytest.raises(DriverCapabilityError):
+                drv.upgrade_redundancy_show_command()
         # Overrides accept the base-class ``issu`` kwarg (mypy override
         # compatibility) but must refuse it rather than silently reload.
-        if dt != "cisco_ios":
-            with pytest.raises(DriverCapabilityError, match="ISSU"):
-                drv.upgrade_activate_commands("flash:img.bin", issu=True)
+        with pytest.raises(DriverCapabilityError, match="ISSU"):
+            drv.upgrade_activate_commands("flash:img.bin", issu=True)
 
 
 # ── Boot mode (INSTALL vs BUNDLE) ────────────────────────────────────────
@@ -1721,8 +1673,10 @@ def test_non_xe_drivers_have_no_install_state_check() -> None:
         drv = get_driver(dt)
         assert drv.upgrade_install_state_show_command() == ""
         assert drv.parse_install_state(_xe_install_block("Switch 1", "IMG   C    17.09.04a.0.6\n")) == {}
-        assert drv.upgrade_install_log_show_command() == ""
-        assert drv.parse_install_log("[2|install_activate]: START x") == {}
+        # NX-OS explains a failed install with a command of its own.
+        if dt != "cisco_nxos":
+            assert drv.upgrade_install_log_show_command() == ""
+            assert drv.parse_install_log("[2|install_activate]: START x") == {}
 
 
 # ── Transfer receive windows (SCP throughput) ────────────────────────────

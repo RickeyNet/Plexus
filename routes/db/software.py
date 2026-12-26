@@ -18,7 +18,12 @@ import json
 from collections.abc import Iterable
 from datetime import UTC, datetime
 
-from netcontrol.integrations.software.versions import ADVISORY_KINDS, advisory_search_terms
+from netcontrol.integrations.software.versions import (
+    ADVISORY_KINDS,
+    UNCONFIRMED,
+    advisory_match_confidence,
+    advisory_search_terms,
+)
 
 import routes.database as _dbcore
 from routes.database import row_to_dict, rows_to_list
@@ -34,6 +39,7 @@ __all__ = [
     "get_software_advisory",
     "upsert_software_advisory",
     "delete_software_advisory",
+    "rename_software_advisory",
     "sync_software_alerts",
     "list_software_alerts",
     "acknowledge_software_alert",
@@ -63,6 +69,11 @@ _DEVICE_FIELDS = (
     "raw_version",
     # Migration 0130: a newer major release the device reports as available.
     "major_upgrade",
+    # Migration 0236: the hardware end-of-sale / end-of-support status the
+    # vendor reports for the device ('' when none), and its dates.
+    "eox_status",
+    "eox_end_of_sale",
+    "eox_end_of_support",
 )
 # ``device_keys`` (migration 0091): the tracked devices an advisory is
 # limited to; empty means every device it otherwise matches. ``bug_ids``
@@ -501,6 +512,36 @@ async def delete_software_advisory(advisory_id: str) -> bool:
         await db.close()
 
 
+async def rename_software_advisory(old_id: str, new_id: str) -> bool:
+    """Give an advisory a new ID, keeping everything stored with it: the KEV
+    and enrichment fields, and its alerts (acknowledgements included), which
+    follow it. When ``new_id`` is already taken that record stays as it is, the
+    old one's alerts that it has no alert for move over, and the old record goes.
+    Returns whether ``old_id`` existed."""
+    if old_id == new_id:
+        return False
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute("SELECT 1 FROM software_advisories WHERE advisory_id = ?", (old_id,))
+        if not await cursor.fetchone():
+            return False
+        cursor = await db.execute("SELECT 1 FROM software_advisories WHERE advisory_id = ?", (new_id,))
+        if await cursor.fetchone():
+            await db.execute("DELETE FROM software_advisories WHERE advisory_id = ?", (old_id,))
+            await db.execute(
+                """DELETE FROM software_alerts WHERE advisory_id = ? AND device_key IN
+                   (SELECT device_key FROM software_alerts WHERE advisory_id = ?)""",
+                (old_id, new_id),
+            )
+        else:
+            await db.execute("UPDATE software_advisories SET advisory_id = ? WHERE advisory_id = ?", (new_id, old_id))
+        await db.execute("UPDATE software_alerts SET advisory_id = ? WHERE advisory_id = ?", (new_id, old_id))
+        await db.commit()
+        return True
+    finally:
+        await db.close()
+
+
 # ── Alerts ───────────────────────────────────────────────────────────────────
 
 
@@ -508,7 +549,9 @@ async def sync_software_alerts(matches: list[dict]) -> dict:
     """Make ``matches`` (``device_key``, ``advisory_id``, ``severity``) the
     set of open alerts: a new match opens an alert, a match that was
     resolved earlier reopens it (unacknowledged again), and an open alert
-    that no longer matches is resolved. Returns what changed."""
+    that no longer matches is resolved. An open alert that was only information
+    (an unconfirmed advisory that Cisco later gave versions) and now has a
+    real severity is listed as ``escalated`` so it can be notified. Returns what changed."""
     now = _now()
     db = await _dbcore.get_db()
     try:
@@ -518,6 +561,7 @@ async def sync_software_alerts(matches: list[dict]) -> dict:
         existing = {(row["device_key"], row["advisory_id"]): row for row in rows_to_list(await cursor.fetchall())}
         new: list[dict] = []
         reopened: list[dict] = []
+        escalated: list[dict] = []
         seen: set[tuple[str, str]] = set()
         for match in matches:
             key = (str(match["device_key"]), str(match["advisory_id"]))
@@ -544,6 +588,10 @@ async def sync_software_alerts(matches: list[dict]) -> dict:
                 await db.execute(
                     "UPDATE software_alerts SET severity = ?, last_seen = ? WHERE id = ?", (severity, now, row["id"])
                 )
+                if row["severity"] == "info" and severity != "info":
+                    escalated.append(
+                        {"id": row["id"], "device_key": key[0], "advisory_id": key[1], "severity": severity}
+                    )
         resolved = 0
         for key, row in existing.items():
             if key not in seen and not row["resolved_at"]:
@@ -555,7 +603,7 @@ async def sync_software_alerts(matches: list[dict]) -> dict:
         raise
     finally:
         await db.close()
-    return {"new": new, "reopened": reopened, "resolved": resolved, "open": len(seen)}
+    return {"new": new, "reopened": reopened, "escalated": escalated, "resolved": resolved, "open": len(seen)}
 
 
 async def list_software_alerts(
@@ -563,13 +611,18 @@ async def list_software_alerts(
     limit: int = 500,
     *,
     alert_id: int | None = None,
+    device_key: str | None = None,
     group_ids: Iterable[int] | None = None,
 ) -> list[dict]:
     """Alerts with their advisory and device, most severe and newest first.
-    ``alert_id``: that alert only; ``group_ids``: only those of hosts in
-    these inventory groups (before the limit)."""
+    ``alert_id``: that alert only; ``device_key``: those of that tracked
+    device only; ``group_ids``: only those of hosts in these inventory groups
+    (all before the limit)."""
     clauses = [] if include_resolved else ["a.resolved_at = ''"]
     params: list = []
+    if device_key is not None:
+        clauses.append("a.device_key = ?")
+        params.append(str(device_key))
     if alert_id is not None:
         clauses.append("a.id = ?")
         params.append(int(alert_id))
@@ -586,7 +639,7 @@ async def list_software_alerts(
                        adv.title, adv.url, adv.cvss, adv.source AS advisory_source,
                        adv.fixed_versions_json, adv.cves_json, adv.severity_source, adv.cvss_source,
                        adv.known_exploited, adv.kev_date_added, adv.kev_due_date, adv.kev_ransomware,
-                       adv.kind, adv.bug_ids_json,
+                       adv.kind, adv.bug_ids_json, adv.affected_versions_json,
                        v.name AS device_name, v.model, v.version, v.platform, v.site, v.org_name,
                        v.source AS device_source, v.host_id
                 FROM software_alerts a
@@ -604,6 +657,14 @@ async def list_software_alerts(
         alert["fixed_versions"] = _parse_list(alert.pop("fixed_versions_json", "[]"))
         alert["cves"] = _parse_list(alert.pop("cves_json", "[]"))
         alert["bug_ids"] = _parse_list(alert.pop("bug_ids_json", "[]"))
+        # An advisory that names no affected version is an unconfirmed match.
+        alert["match_confidence"] = advisory_match_confidence(
+            {
+                "source": alert.get("advisory_source"),
+                "affected_versions": _parse_list(alert.pop("affected_versions_json", "[]")),
+            }
+        )
+        alert["match_note"] = "Affected version not stated by Cisco" if alert["match_confidence"] == UNCONFIRMED else ""
         alert["kind"] = alert.get("kind") or ADVISORY_KINDS[0]
         alert["title"] = alert.get("title") or alert["advisory_id"]
         alert["acknowledged"] = bool(alert.get("acknowledged_at"))

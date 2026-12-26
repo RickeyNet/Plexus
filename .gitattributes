@@ -1,2 +1,6 @@
 *.sh text eol=lf
 deploy/systemd/* text eol=lf
+# Branches each add a bullet at the top of 'Unreleased'; a union merge keeps both sides' lines.
+# Only git on a computer applies this. The hosting site ignores it: a pull request can still
+# report a CHANGELOG.md conflict, cleared by merging the base branch into the branch locally.
+CHANGELOG.md merge=union

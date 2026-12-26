@@ -33,6 +33,7 @@ import {
 import { EscalationPoliciesSection } from './EscalationPoliciesSection';
 import { NotificationRoutesSection } from './NotificationRoutesSection';
 import { CheckboxField, CheckboxRow, FormRow, NumberField, TextField } from './FormFields';
+import { DownSummarySection } from './DownSummarySection';
 import { PublicUrlSection } from './PublicUrlSection';
 import { AutoSaveNote } from './SaveBar';
 import type { FormStatus } from './StatusLine';
@@ -549,6 +550,8 @@ export function NotificationsTab() {
       <NotificationRoutesSection channels={channels} routes={query.data.routes ?? []} />
 
       <EscalationPoliciesSection channels={channels} />
+
+      <DownSummarySection limit={query.data.down_summary_limit} />
 
       <PublicUrlSection />
 

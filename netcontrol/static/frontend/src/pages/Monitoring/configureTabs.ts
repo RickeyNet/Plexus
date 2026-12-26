@@ -3,18 +3,19 @@
 // The old paths of the sub-tabs folded into the five: MOVED_MONITORING_PATHS
 // (monitoringTabs.ts).
 
-export type ConfigureSubTab = 'rules' | 'suppressions' | 'sla-targets' | 'oid-profiles' | 'graphs';
+export type ConfigureSubTab = 'rules' | 'suppressions' | 'not-monitored' | 'sla-targets' | 'oid-profiles' | 'graphs';
 
 /** Where Monitoring > Configure is: Rules (its first sub-tab) here, the others at `<base>/<key>`. */
 export const CONFIGURE_BASE = '/monitoring/configure';
 
 // Everything that configures what Monitoring collects and alerts on. The
-// first four are served by monitoring-gated endpoints; Graphs (the graph
+// first five are served by monitoring-gated endpoints; Graphs (the graph
 // templates, host templates and graph trees, formerly the standalone Graphs
 // page at /graph-templates) by the graph-templates router.
 export const CONFIGURE_TABS: { key: ConfigureSubTab; label: string; feature: string }[] = [
   { key: 'rules', label: 'Rules', feature: 'monitoring' },
   { key: 'suppressions', label: 'Suppressions', feature: 'monitoring' },
+  { key: 'not-monitored', label: 'Not monitored', feature: 'monitoring' },
   { key: 'sla-targets', label: 'SLA Targets', feature: 'monitoring' },
   { key: 'oid-profiles', label: 'OID Profiles', feature: 'monitoring' },
   { key: 'graphs', label: 'Graphs', feature: 'graph-templates' },
@@ -32,9 +33,10 @@ export const CONFIGURE_FEATURES: string[] = [...new Set(CONFIGURE_TABS.map((t) =
  * as normal for its hour), the running state checks (what a device reports
  * now against an expected value), the syslog rules, the SNMP trap rules, and the vendor alert feeds
  * (their settings, Poll Now and the Cato checks' Run Check; moved here from
- * the old Vendor alerts sub-tab of Alerts by MC-08). No `?kind=`: every kind.
+ * the old Vendor alerts sub-tab of Alerts by MC-08), and the grouping rules
+ * (which alerts share an incident). No `?kind=`: every kind.
  */
-export type RuleKind = 'metric' | 'baseline' | 'state' | 'syslog' | 'trap' | 'feed';
+export type RuleKind = 'metric' | 'baseline' | 'state' | 'syslog' | 'trap' | 'feed' | 'grouping';
 
 export const RULE_KINDS: readonly { key: RuleKind; label: string }[] = [
   { key: 'metric', label: 'Metric rules' },
@@ -43,6 +45,7 @@ export const RULE_KINDS: readonly { key: RuleKind; label: string }[] = [
   { key: 'syslog', label: 'Syslog rules' },
   { key: 'trap', label: 'Trap rules' },
   { key: 'feed', label: 'Vendor alert feeds' },
+  { key: 'grouping', label: 'Grouping rules' },
 ];
 
 /** The Kind filter's query parameter. */

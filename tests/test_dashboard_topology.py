@@ -117,10 +117,18 @@ async def test_count_states_keeps_two_orgs_of_one_provider_apart():
 async def test_dashboard_summary_counts_and_problems():
     await _seed()
     summary = await tracking.dashboard_topology_summary()
-    assert summary["entity_counts"] == {"up": 1, "degraded": 1, "down": 2, "unknown": 1, "muted": 0, "total": 5}
+    assert summary["entity_counts"] == {
+        "up": 1,
+        "degraded": 1,
+        "down": 2,
+        "unknown": 1,
+        "muted": 0,
+        "not_monitored": 0,
+        "total": 5,
+    }
     assert summary["by_provider"] == {
-        "aws": {"up": 1, "degraded": 0, "down": 0, "unknown": 1, "muted": 0},
-        "cato": {"up": 0, "degraded": 1, "down": 2, "unknown": 0, "muted": 0},
+        "aws": {"up": 1, "degraded": 0, "down": 0, "unknown": 1, "muted": 0, "not_monitored": 0},
+        "cato": {"up": 0, "degraded": 1, "down": 2, "unknown": 0, "muted": 0, "not_monitored": 0},
     }
     assert summary["by_source"] == [
         {
@@ -132,6 +140,7 @@ async def test_dashboard_summary_counts_and_problems():
             "down": 0,
             "unknown": 1,
             "muted": 0,
+            "not_monitored": 0,
         },
         {
             "provider": "cato",
@@ -142,6 +151,7 @@ async def test_dashboard_summary_counts_and_problems():
             "down": 1,
             "unknown": 0,
             "muted": 0,
+            "not_monitored": 0,
         },
         {
             "provider": "cato",
@@ -152,6 +162,7 @@ async def test_dashboard_summary_counts_and_problems():
             "down": 1,
             "unknown": 0,
             "muted": 0,
+            "not_monitored": 0,
         },
     ]
     assert summary["problem_count"] == 3
@@ -184,7 +195,7 @@ async def test_dashboard_summary_caps_problems_but_not_counts():
 async def test_dashboard_summary_empty():
     summary = await tracking.dashboard_topology_summary()
     assert summary == {
-        "entity_counts": {"up": 0, "degraded": 0, "down": 0, "unknown": 0, "muted": 0, "total": 0},
+        "entity_counts": {"up": 0, "degraded": 0, "down": 0, "unknown": 0, "muted": 0, "not_monitored": 0, "total": 0},
         "by_provider": {},
         "by_source": [],
         "problem_count": 0,
@@ -220,8 +231,23 @@ async def test_muted_problem_leaves_dashboard_counts_and_list():
     await _seed_branch()
     await _mute("d:Q2XX-AAAA-0001")
     summary = await tracking.dashboard_topology_summary()
-    assert summary["entity_counts"] == {"up": 1, "degraded": 0, "down": 1, "unknown": 0, "muted": 1, "total": 3}
-    assert summary["by_provider"]["meraki"] == {"up": 1, "degraded": 0, "down": 1, "unknown": 0, "muted": 1}
+    assert summary["entity_counts"] == {
+        "up": 1,
+        "degraded": 0,
+        "down": 1,
+        "unknown": 0,
+        "muted": 1,
+        "not_monitored": 0,
+        "total": 3,
+    }
+    assert summary["by_provider"]["meraki"] == {
+        "up": 1,
+        "degraded": 0,
+        "down": 1,
+        "unknown": 0,
+        "muted": 1,
+        "not_monitored": 0,
+    }
     assert summary["problem_count"] == 1
     assert [p["entity_id"] for p in summary["problems"]] == ["d:Q2XX-AAAA-0002"]
     (row,) = summary["by_source"]
@@ -232,7 +258,15 @@ async def test_muted_up_entity_is_still_counted_up():
     await _seed_branch()
     await _mute("d:Q2XX-AAAA-0003")
     summary = await tracking.dashboard_topology_summary()
-    assert summary["entity_counts"] == {"up": 1, "degraded": 0, "down": 2, "unknown": 0, "muted": 0, "total": 3}
+    assert summary["entity_counts"] == {
+        "up": 1,
+        "degraded": 0,
+        "down": 2,
+        "unknown": 0,
+        "muted": 0,
+        "not_monitored": 0,
+        "total": 3,
+    }
     assert summary["problem_count"] == 2
 
 

@@ -492,6 +492,32 @@ def test_orphaned_keys_only_of_sources_no_longer_polled():
     assert feeds.orphaned_keys("aws", stored, set()) == ["aws:7:cloudwatch:us-east-1:a", "aws:8:health:b"]
 
 
+async def test_orphaned_and_expired_alerts_close_without_a_recovery_notice(monkeypatch):
+    closed: list[tuple] = []
+
+    async def _resolve(key, resolved_by="auto-resolved", **kw):
+        closed.append((key, resolved_by, kw.get("notify", True)))
+        return 1
+
+    async def _keys(provider, prefix):
+        return ["aws:8:health:b"]
+
+    async def _done(provider, keys):
+        return [{"alert_key": k, "alert_state": "open"} for k in keys]
+
+    monkeypatch.setattr(feeds, "_CONFIG", {})
+    monkeypatch.setattr(db_monitoring, "resolve_monitoring_alerts", _resolve)
+    monkeypatch.setattr(feeds.db, "resolve_monitoring_alerts", _resolve)
+    monkeypatch.setattr(feeds.db, "list_open_vendor_alert_keys", _keys)
+    monkeypatch.setattr(feeds.db, "resolve_vendor_alerts", _done)
+    monkeypatch.setattr(feeds.db, "expire_vendor_alerts", lambda provider, hours: _done(provider, ["aws:9:x"]))
+
+    assert await feeds.resolve_orphaned("aws", {7}) == 1
+    assert await feeds.expire("aws") == 1
+    assert [(c[1], c[2]) for c in closed] == [(feeds.ORPHANED_BY, False), (feeds.EXPIRED_BY, False)]
+    assert all(c[1] != "auto-resolved" for c in closed)
+
+
 # ── Azure provider ───────────────────────────────────────────────────────────
 
 
@@ -512,7 +538,12 @@ def _azure(monkeypatch, answers: dict) -> list[str]:
     async def send(method: str, url: str, **kwargs) -> httpx.Response:
         assert method == "GET" and kwargs["headers"]["Authorization"] == "Bearer token-example"
         calls.append(url)
-        part = "alertsmanagement" if "AlertsManagement" in url else "resourcehealth"
+        if "/backupJobs" in url:
+            part = "backupjobs"
+        elif "AlertsManagement/alerts/" in url:
+            part = "alertdetail"
+        else:
+            part = "alertsmanagement" if "AlertsManagement" in url else "resourcehealth"
         answer = answers[part]
         answer = answer.pop(0) if isinstance(answer, list) else answer
         return answer if isinstance(answer, httpx.Response) else httpx.Response(200, json=answer)
@@ -549,6 +580,289 @@ async def test_azure_poll_resolves_per_part_and_keeps_unknown(monkeypatch, notif
     assert (await feeds.run_poll_cycle("azure", force=True))["resolved"] == 1
     assert await _open("azure") == {}
     assert (await _feed_row("azure", account["id"]))["feed_status"] == "ok"
+
+
+def _backup_detail(found: list[dict]) -> dict:
+    (event,) = found
+    return event["detail"]
+
+
+def test_azure_backup_failure_detail_keeps_sources_apart():
+    sub = azure_sample.ALERT_SUBSCRIPTION
+    alert = azure_sample.backup_alert()
+    plain = azure.monitor_alert_events(9, "Example Azure", sub, [alert], {})
+    job = azure_sample.backup_job()
+    context = {"JobId": azure_sample.BACKUP_JOB_ID, "ProtectedItemName": "app-vm-01"}
+    rich = azure.monitor_alert_events(
+        9, "Example Azure", sub, [alert], {}, {azure.alert_short_id(alert): {"context": context, "job": job}}
+    )
+    # Same identity and wording with or without the detail.
+    for key in ("key", "condition", "title", "message", "severity", "started_at"):
+        assert plain[0][key] == rich[0][key]
+    sparse, detail = _backup_detail(plain), _backup_detail(rich)
+    assert "backup_error_message" not in sparse and sparse["rule_description"].startswith("Fires when")
+    assert sparse["backup_vault"] == "example-vault" and "detail_sources" not in sparse
+    assert detail["backup_item"] == "app-vm-01" and detail["backup_operation"] == "Backup"
+    assert detail["backup_job_id"] == azure_sample.BACKUP_JOB_ID and detail["backup_job_time"] == "2026-11-20 08:00:00"
+    assert detail["backup_error_code"] == "400042" and "VM agent" in detail["backup_error_message"]
+    assert detail["backup_recommendations"] == ["Restart the VM agent service.", "Retry the backup."]
+    assert detail["rule_description"] == "Fires when a scheduled backup in the vault fails"
+    sources = dict(s.split("=") for s in detail["detail_sources"])
+    assert sources["rule_description"] == "alert_rule" and sources["backup_error_message"] == "backup_job"
+    # A context alone is labelled as the context, not as a job.
+    only = azure.monitor_alert_events(
+        9, "Example Azure", sub, [alert], {}, {azure.alert_short_id(alert): {"context": {"errorString": "Quota"}}}
+    )
+    only_detail = _backup_detail(only)
+    assert only_detail["backup_error_message"] == "Quota"
+    assert dict(s.split("=") for s in only_detail["detail_sources"])["backup_error_message"] == "alert_context"
+
+
+def test_azure_backup_job_matching_is_certain_or_nothing():
+    vault = azure_sample.ALERT_VAULT_ID
+    other = azure_sample.backup_job("22222222-0000-0000-0000-00000000000b", item="db-vm-02")
+    mine = azure_sample.backup_job()
+    started = "2026-11-20 08:30:00"
+    assert azure.match_job([other, mine], vault, {"job_id": azure_sample.BACKUP_JOB_ID}, started) is mine
+    assert azure.match_job([other], vault, {"job_id": azure_sample.BACKUP_JOB_ID}, started) is None
+    # A job of another vault, or one that did not fail, is not the alert's.
+    foreign = azure_sample.backup_job(vault=azure_sample.ALERT_VAULT_ID.replace("example-vault", "other-vault"))
+    assert azure.match_job([foreign], vault, {"job_id": azure_sample.BACKUP_JOB_ID}, started) is None
+    done = azure_sample.backup_job(status="Completed")
+    assert azure.match_job([done], vault, {"job_id": azure_sample.BACKUP_JOB_ID}, started) is None
+    # By item and time: the one failed job; two candidates, a far job or no item match nothing.
+    assert azure.match_job([other, mine], vault, {"item": "App-VM-01"}, started) is mine
+    twin = azure_sample.backup_job("22222222-0000-0000-0000-00000000000c")
+    assert azure.match_job([mine, twin], vault, {"item": "app-vm-01"}, started) is None
+    late = azure_sample.backup_job(start="2026-11-19T08:00:00Z")
+    assert azure.match_job([late], vault, {"item": "app-vm-01"}, started) is None
+    assert azure.match_job([mine], vault, {}, started) is None
+    assert azure.match_job([mine], vault, {"item": "app-vm-01"}, "") is None
+
+
+def test_ordinary_azure_alerts_and_foreign_vaults_are_not_backup_failures():
+    sub = azure_sample.ALERT_SUBSCRIPTION
+    assert not azure.is_backup_failure(azure_sample.monitor_alert())
+    assert not azure.is_backup_failure(azure_sample.backup_alert() | {"properties": {"essentials": {}}})
+    (event,) = azure.monitor_alert_events(9, "Example Azure", sub, [azure_sample.monitor_alert()], {})
+    assert not any(k.startswith("backup_") for k in event["detail"])
+    other_sub = azure_sample.ALERT_VAULT_ID.replace(sub, "99999999-0000-0000-0000-000000000000")
+    assert azure.vault_id(azure_sample.backup_alert(), sub) == azure_sample.ALERT_VAULT_ID
+    alert = azure_sample.backup_alert()
+    alert["properties"]["essentials"]["targetResource"] = other_sub
+    assert azure.vault_id(alert, sub) == ""
+
+
+async def test_azure_backup_failure_poll_adds_matched_job_detail(monkeypatch, notifications):
+    await _azure_account()
+    unrelated = azure_sample.backup_job("22222222-0000-0000-0000-00000000000b", item="db-vm-02")
+    answers: dict = {
+        "alertsmanagement": azure_sample.arm_page(
+            [azure_sample.backup_alert(), azure_sample.monitor_alert("ordinary")]
+        ),
+        "alertdetail": {
+            "properties": {"context": {"JobId": azure_sample.BACKUP_JOB_ID, "ProtectedItemName": "app-vm-01"}}
+        },
+        "backupjobs": azure_sample.backup_job(),
+        "resourcehealth": azure_sample.arm_page([]),
+    }
+    calls = _azure(monkeypatch, answers)
+    assert (await feeds.run_poll_cycle("azure"))["new"] == 2
+    assert any("/alerts/11111111-0000-0000-0000-0000000000b1?" in url for url in calls)
+    assert any(f"/backupJobs/{azure_sample.BACKUP_JOB_ID}?" in url for url in calls)
+    assert len(calls) == 4  # the ordinary alert cost no extra read
+    stored = await _open("azure")
+    (backup,) = (r for r in stored.values() if r["condition"] == "azure_monitor_alert" and "backup" in str(r))
+    assert "400042" in str(backup)
+
+    # Item-and-time matching lists the vault's failed jobs: the unrelated job is ignored.
+    answers["alertdetail"] = {"properties": {"context": {"BackupItemName": "app-vm-01"}}}
+    # Each job gets its own error code so the stored alert shows which job it came from.
+    unrelated["properties"]["errorDetails"][0]["errorCode"] = 500500
+    mine = azure_sample.backup_job()
+    mine["properties"]["errorDetails"][0]["errorCode"] = 400099
+    answers["backupjobs"] = azure_sample.arm_page([unrelated, mine])
+    assert (await feeds.run_poll_cycle("azure", force=True))["failed"] == 0
+    (backup,) = (r for r in (await _open("azure")).values() if "backup" in str(r))
+    assert "400099" in str(backup) and "500500" not in str(backup)
+
+
+async def test_azure_cut_off_vault_job_list_is_not_matched(monkeypatch):
+    sub = azure_sample.ALERT_SUBSCRIPTION
+    alert = azure_sample.backup_alert()
+    context = {"BackupItemName": "app-vm-01"}
+    page = azure_sample.arm_page([azure_sample.backup_job()])
+    answers: dict = {"alertsmanagement": None, "alertdetail": {"properties": {"context": context}}, "backupjobs": page}
+    _azure(monkeypatch, answers)
+    whole = await azure_routes.backup_enrichment("token-example", sub, [alert])
+    (entry,) = whole.values()
+    assert entry["job"]
+
+    # The list was cut off at the page limit: a second failed job may be hidden.
+    answers["backupjobs"] = [dict(page, nextLink="https://" + azure.ARM_HOST + "/backupJobs?page=2")] * 20
+    cut = await azure_routes.backup_enrichment("token-example", sub, [alert])
+    (entry,) = cut.values()
+    assert "job" not in entry and entry["context"]
+
+
+async def test_azure_denied_or_broken_backup_lookups_change_nothing(monkeypatch, notifications):
+    await _azure_account()
+    base = {
+        "alertsmanagement": azure_sample.arm_page(
+            [azure_sample.backup_alert(), azure_sample.monitor_alert("ordinary")]
+        ),
+        "resourcehealth": azure_sample.arm_page([]),
+    }
+    answers = dict(base, alertdetail=azure_sample.arm_page([]), backupjobs=azure_sample.arm_page([]))
+    _azure(monkeypatch, answers)
+    assert (await feeds.run_poll_cycle("azure"))["new"] == 2
+    before = {k: (r["title"], r["condition"]) for k, r in (await _open("azure")).items()}
+
+    denied = httpx.Response(403, json={"error": {"code": "AuthorizationFailed", "message": "no"}})
+    answers["alertdetail"] = denied
+    answers["backupjobs"] = denied
+    result = await feeds.run_poll_cycle("azure", force=True)
+    assert result["failed"] == 0 and result["new"] == 0 and result["resolved"] == 0
+    assert {k: (r["title"], r["condition"]) for k, r in (await _open("azure")).items()} == before
+
+    answers["alertdetail"] = httpx.Response(500, text="not json")
+    result = await feeds.run_poll_cycle("azure", force=True)
+    assert result["failed"] == 0 and len(await _open("azure")) == 2
+    # The alert resolves as before when Azure stops reporting it fired.
+    answers["alertsmanagement"] = azure_sample.arm_page([azure_sample.monitor_alert("ordinary")])
+    assert (await feeds.run_poll_cycle("azure", force=True))["resolved"] == 1
+
+
+async def test_azure_backup_context_survives_a_failed_job_read(monkeypatch, notifications):
+    await _azure_account()
+    context = {
+        "JobId": azure_sample.BACKUP_JOB_ID,
+        "ProtectedItemName": "app-vm-01",
+        "Operation": "Backup",
+        "ErrorCode": "UserErrorExample",
+        "ErrorMessage": "The context's own error",
+    }
+    answers: dict = {
+        "alertsmanagement": azure_sample.arm_page([azure_sample.backup_alert()]),
+        "alertdetail": {"properties": {"context": context}},
+        "backupjobs": httpx.Response(404, json={"error": {"code": "NotFound", "message": "no job"}}),
+        "resourcehealth": azure_sample.arm_page([]),
+    }
+    _azure(monkeypatch, answers)
+    assert (await feeds.run_poll_cycle("azure"))["new"] == 1
+    (stored,) = (await _open("azure")).values()
+    before = (stored["title"], stored["condition"])
+    assert "The context's own error" in str(stored) and "alert_context" in str(stored)
+    assert "backup_job" not in str(stored).replace("backup_job_id", "")
+
+    answers["backupjobs"] = httpx.Response(403, json={"error": {"code": "AuthorizationFailed", "message": "no"}})
+    result = await feeds.run_poll_cycle("azure", force=True)
+    assert result["failed"] == 0 and result["new"] == 0 and result["resolved"] == 0
+    (again,) = (await _open("azure")).values()
+    assert (again["title"], again["condition"]) == before and "The context's own error" in str(again)
+    answers["alertsmanagement"] = azure_sample.arm_page([])
+    assert (await feeds.run_poll_cycle("azure", force=True))["resolved"] == 1
+
+
+def _backup_events(enrichment=None):
+    alert = azure_sample.backup_alert()
+    learned = {azure.alert_short_id(alert): enrichment} if enrichment else None
+    return azure.monitor_alert_events(9, "Example Azure", azure_sample.ALERT_SUBSCRIPTION, [alert], {}, learned)
+
+
+def test_azure_backup_evidence_labels_who_said_what():
+    context = {"JobId": azure_sample.BACKUP_JOB_ID, "ProtectedItemName": "app-vm-01"}
+    (event,) = _backup_events({"context": context, "job": azure_sample.backup_job()})
+    ev = azure.backup_evidence(event["detail"], event["started_at"])
+    fields = {f["label"]: f for f in ev["fields"]}
+    assert fields["Vault"]["value"] == "example-vault" and fields["Backup item"]["value"] == "app-vm-01"
+    assert fields["Job ID"]["value"] == azure_sample.BACKUP_JOB_ID and fields["Job ID"]["source"] == "Azure Backup job"
+    assert fields["Job started"]["value"] == "2026-11-20 08:00:00" and "Alert fired" not in fields
+    assert fields["Job started"]["is_time"] is True and fields["Backup item"]["is_time"] is False
+    assert fields["Job ID"]["is_time"] is False and fields["Vault"]["is_time"] is False
+    assert ev["error"]["code"] == "400042" and "VM agent" in ev["error"]["message"]
+    assert ev["error"]["source"] == "Azure Backup job" and ev["has_reason"] and ev["jobs_hint"] == ""
+    assert ev["recommendations"] == ["Restart the VM agent service.", "Retry the backup."]
+    # The rule's description stays its own text, never the error.
+    assert ev["rule_description"] == "Fires when a scheduled backup in the vault fails"
+    assert ev["error"]["message"] != ev["rule_description"]
+    notice = azure.backup_notice(event["detail"])
+    assert "Azure reported: 400042" in notice and "Job ID: " + azure_sample.BACKUP_JOB_ID in notice
+    assert "Fires when" not in notice
+
+
+def test_azure_backup_evidence_of_a_sparse_alert_says_no_reason_was_given():
+    (event,) = _backup_events()
+    ev = azure.backup_evidence(event["detail"], event["started_at"])
+    assert ev["error"] is None and not ev["has_reason"] and ev["recommendations"] == []
+    assert [f["label"] for f in ev["fields"]] == ["Vault", "Alert fired"]
+    assert [f["is_time"] for f in ev["fields"]] == [False, True]
+    assert "Backup jobs" in ev["jobs_hint"] and "no specific reason" in ev["jobs_hint"].lower()
+    assert ev["rule_description"].startswith("Fires when")
+    notice = azure.backup_notice(event["detail"])
+    assert "no specific reason" in notice and "Backup Jobs view" in notice and "Azure reported" not in notice
+
+
+def test_azure_backup_evidence_keeps_the_context_when_the_job_is_missing():
+    context = {"JobId": azure_sample.BACKUP_JOB_ID, "ProtectedItemName": "app-vm-01", "ErrorMessage": "Quota"}
+    (event,) = _backup_events({"context": context, "job": None})
+    ev = azure.backup_evidence(event["detail"], event["started_at"])
+    assert ev["error"]["message"] == "Quota" and ev["error"]["source"] == "Azure alert"
+    # No source is the bare word "Azure" (the page reads "from the <source>").
+    sources = {f["label"]: f["source"] for f in ev["fields"]}
+    assert sources["Vault"] == "Azure alert rule" and sources["Job ID"] == "Azure alert"
+    assert "Azure" not in {f["source"] for f in ev["fields"]}
+    assert {f["label"]: f["value"] for f in ev["fields"]}["Job ID"] == azure_sample.BACKUP_JOB_ID
+
+
+def test_azure_backup_evidence_is_none_for_other_alerts():
+    (event,) = azure.monitor_alert_events(
+        9, "Example Azure", azure_sample.ALERT_SUBSCRIPTION, [azure_sample.monitor_alert()], {}
+    )
+    assert azure.backup_evidence(event["detail"]) is None and azure.backup_notice(event["detail"]) == ""
+    assert azure.backup_evidence(None) is None
+
+
+def test_vendor_alert_message_carries_the_backup_notice_before_the_rule_text():
+    from netcontrol.routes import vendor_alerts
+
+    (event,) = _backup_events()
+    row = dict(event, provider="azure")
+    text = vendor_alerts.message_of(row)
+    assert text.index("no specific reason") < text.index("Fires when")
+    assert "Rule description: Fires when" in text
+    other = vendor_alerts.message_of(dict(row, provider="aws"))
+    assert "no specific reason" not in other
+
+
+async def test_azure_backup_alert_page_evidence_reads_the_stored_row(monkeypatch, notifications):
+    from netcontrol.routes import azure_backup_evidence
+
+    await _azure_account()
+    answers: dict = {
+        "alertsmanagement": azure_sample.arm_page(
+            [azure_sample.backup_alert(), azure_sample.monitor_alert("ordinary")]
+        ),
+        "alertdetail": {"properties": {"context": {}}},
+        "backupjobs": azure_sample.arm_page([]),
+        "resourcehealth": azure_sample.arm_page([]),
+    }
+    _azure(monkeypatch, answers)
+    await feeds.run_poll_cycle("azure")
+    stored = await _open("azure")
+    backup_key = next(k for k, r in stored.items() if r["detail"].get("backup_vault"))
+    other_key = next(k for k in stored if k != backup_key)
+
+    def page_alert(key):
+        return {"alert_type": "vendor_alert", "dedup_key": f"vendor_alert:{key}"}
+
+    sparse = await azure_backup_evidence.alert_evidence(page_alert(backup_key))
+    assert sparse["error"] is None and "Backup jobs" in sparse["jobs_hint"]
+    assert await azure_backup_evidence.alert_evidence(page_alert(other_key)) is None
+    assert await azure_backup_evidence.alert_evidence({"alert_type": "threshold", "dedup_key": "7:cpu"}) is None
+    assert await azure_backup_evidence.alert_evidence(page_alert("azure:99:monitor_alerts:gone")) is None
+    # A caller who cannot read the alert's host gets nothing.
+    assert await azure_backup_evidence.alert_evidence(page_alert(backup_key), frozenset({1})) is None
 
 
 async def test_azure_one_part_refused_and_a_foreign_next_link(monkeypatch):
@@ -619,3 +933,8 @@ async def test_sample_accounts_are_not_polled():
     real = await _aws_account("Example AWS 2")
     sources = await aws_routes.PROVIDER.list_sources()
     assert [s["id"] for s in sources] == [real["id"]] and "auth_config_json" not in sources[0]
+
+
+def test_azure_backup_jobs_path_does_not_hide_jobs_the_matcher_accepts():
+    path = azure.backup_jobs_path("/subscriptions/s/resourceGroups/rg/providers/Microsoft.RecoveryServices/vaults/v")
+    assert "$filter" not in path and path.endswith("api-version=" + azure.BACKUP_API_VERSION)

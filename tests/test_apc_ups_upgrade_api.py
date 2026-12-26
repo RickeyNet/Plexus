@@ -7,6 +7,7 @@ import asyncio
 import io
 import zipfile
 
+import pytest
 import routes.database as db
 
 from test_upgrades_images import image_client  # noqa: F401 - shared fixture
@@ -33,6 +34,23 @@ def test_upload_enc_records_ups_id_and_version(image_client):  # noqa: F811
     image = client.get(f"/api/upgrades/images/{body['id']}").json()
     assert "UPS ID 1025" in image["notes"]
     assert (images_dir / "SRT1025UPS_15-0.enc").is_file()
+
+
+@pytest.mark.parametrize("sent", [{}, {"platform": None}, {"platform": ""}])
+def test_update_without_platform_keeps_the_stored_one(image_client, sent):  # noqa: F811
+    client, _ = image_client
+    image_id = _upload(client, "SRT1025UPS_15-0.enc", b"firmware").json()["id"]
+    url = f"/api/upgrades/images/{image_id}"
+    stored = client.get(url).json()
+    body = {"model_pattern": stored["model_pattern"], "version": stored["version"], "notes": "checked", **sent}
+
+    assert client.patch(url, json=body).status_code == 200
+    updated = client.get(url).json()
+    assert (updated["platform"], updated["notes"]) == ("apc_ups", "checked")
+
+    # A platform that is sent is still stored.
+    assert client.patch(url, json={**body, "platform": "iosxe"}).status_code == 200
+    assert client.get(url).json()["platform"] == "iosxe"
 
 
 def test_upload_zip_extracts_the_enc(image_client):  # noqa: F811

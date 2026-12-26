@@ -330,7 +330,7 @@ async def record_api_pools(
     alerts: one alert per level a pool enters (a pool seen first at
     warning or critical alerts at once), the alert of the level it left
     resolved, as are those of pools no longer reported. ``muted``: nothing
-    is raised (a muted Meraki device). Returns ``stored``, ``raised`` and
+    is raised (a Meraki device that is muted or not monitored). Returns ``stored``, ``raised`` and
     ``resolved`` counts. Never raises."""
     from netcontrol.routes.topology_availability import alert_suppressed, deliver_alert
 
@@ -445,6 +445,23 @@ async def record_server_scopes(server_id: int, *, host_id: int | None = None) ->
     )
 
 
+async def open_device_alert_keys(devices: list[dict]) -> list[str]:
+    """The open pool alerts of the Meraki devices among ``devices``
+    (topology state rows), by their dedup keys."""
+    refs = {
+        f"meraki:{int(d['org_ref'])}:{str(d['entity_id']).removeprefix('d:')}"
+        for d in devices
+        if d.get("provider") == SOURCE_MERAKI and d.get("entity_type") == "device"
+    }
+    if not refs:
+        return []
+    open_keys = set(await db.list_open_monitoring_alert_keys(None, alert_type=ALERT_TYPE, include_held=True))
+    if not open_keys:
+        return []
+    pools = [p for p in await db.list_dhcp_pools() if p.get("source_ref") in refs]
+    return sorted(open_keys & {alert_key(p["pool_key"], level) for p in pools for level in ALERT_LEVELS})
+
+
 async def _meraki_mutes(org_ref: int) -> Any:
     try:
         return await db.load_topology_mute_index("meraki", org_ref)
@@ -478,11 +495,12 @@ async def record_snapshot_pools(provider: str, org_ref: int, snapshot: dict | No
             "org_ref": int(org_ref),
             "entity_type": "device",
             "entity_id": node_id,
+            "name": str(node.get("label") or ""),
             "site": site,
             "meta": {},
         }
         try:
-            muted = bool(index and index.match(entity))
+            muted = bool(index and index.covered(entity))
         except Exception:  # noqa: BLE001 - not muted then
             muted = False
         counts = await record_api_pools(

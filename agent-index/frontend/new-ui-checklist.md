@@ -4,9 +4,9 @@ What each page offers, so the move to the new interface ([new-ui.md](new-ui.md))
 section per page, in the order of the sidebar sections. A row is ticked only after it has been seen
 working with the new interface switched on.
 
-Row format: `- [ ] <kind>: <name>` where kind is one of tab, action, dialog, filter, link or gate.
+Row format: a list item with an empty tick box, then `<kind>: <name>` where kind is one of tab, action, dialog, filter, link or gate.
 Take pages from [../generated/frontend-routes.md](../generated/frontend-routes.md) (skip redirects)
-and feature gates from [../generated/feature-keys/](../generated/feature-keys/README.md).
+and feature gates from [../generated/feature-keys/](../generated/feature-keys/README.md). No `generated/` folder? Run `python tools/build_agent_index.py` first.
 
 ## Sidebar behaviour
 

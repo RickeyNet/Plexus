@@ -46,6 +46,7 @@ or via the admin API:
 | DELETE | `/api/admin/notification-channels/{id}`           | Delete a channel                     |
 | POST   | `/api/admin/notification-channels/{id}/test`      | Deliver a synthetic probe alert      |
 | PUT    | `/api/admin/notification-channels-defaults`       | Set the default channel set          |
+| PUT    | `/api/admin/notification-down-summary`            | Set the [down summary](#down-summary) limit (`{"limit": 10}`, 0: off) |
 | PUT    | `/api/admin/notification-routes`                  | Replace the ordered [routing rules](#routing-rules) (`{"routes": [...]}`) |
 | GET    | `/api/admin/public-url`                           | The [public base URL](#public-base-url) (`base_url`, `""` when unset) |
 | PUT    | `/api/admin/public-url`                           | Set it (`{"base_url": ...}`), or clear it with `""` |
@@ -430,6 +431,42 @@ become spaces) and is the email subject, the Teams and chat card title and
 the PagerDuty summary; the text is the email body's message, the card's
 text and the webhook body's `message` (the webhook keeps its other
 fields). A digest (below) keeps its own wording.
+
+### Down summary
+
+When one availability collection (or status read) of a source, such as one
+Meraki organization or one cloud account, finds many things newly down, the
+channels get one summary instead of one notice each. **Settings →
+Notifications → Down summary** (API `PUT
+/api/admin/notification-down-summary`, `{"limit": 10}`) is the number of new
+down alerts from which this happens: 10 by default, 0 turns it off. Below it,
+nothing changes.
+
+- **What it says.** The title names the source and the count
+  (`[Plexus][CRITICAL] Meraki (Example Org): 14 newly down`); the text splits
+  the count by type and by site (the first 20 sites) and links to the Alerts
+  list kept to the source's unresolved availability alerts (under the
+  [public base URL](#public-base-url) when set).
+- **Critical alerts on inventory devices keep their own notice.** They are
+  counted in the summary, which says how many were also sent on their own.
+  When every new down alert is one of these, no summary is sent.
+- **Every alert is stored.** A thing with no inventory device, which normally
+  sends a notice only, is stored as an alert when a summary stands for it, so
+  the list has it. It can be acknowledged and is subject to escalation
+  policies like any alert; it closes on recovery without a recovery notice.
+  Its timeline shows the channel **(in a summary of 14 alerts)**, or why the
+  notice was not delivered.
+- **Channels.** Routing rules and each channel's severity floor apply to
+  every alert, and a channel's summary counts the ones it takes; a channel
+  that takes only one gets that alert's own notice. The summary is retried,
+  dropped and rate limited like any notice and keeps its own wording (no
+  notice templates). The webhook `event` is `monitoring.down_summary`, with
+  `summary_count`, `summary_by_type`, `summary_by_site` and `summary_url`.
+  PagerDuty, Opsgenie, ServiceNow and Jira open one incident or ticket for
+  it, which no recovery closes.
+- **SIEM sinks** still get every alert on its own.
+- Things already alerted by a vendor alert feed are not counted, and the
+  feeds' own alerts are sent one each.
 
 ### Rate limit and digest
 

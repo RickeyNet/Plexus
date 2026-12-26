@@ -27,8 +27,10 @@ feed from a cursor; everything else is shared:
     either way its subject is the feed entry (``subject_kind``
     ``vendor_alert``, ``subject_ref`` ``<provider>:<alert key>``), and
     clearing it sends a recovery notice. It is cleared (acknowledged ``auto-resolved``) when its row resolves: a
-    recovery event, a one-shot event's open TTL (``open_ttl_hours``) or the
-    condition clearing in the tracker (:func:`resolve_cleared`).
+    recovery event or the condition clearing in the tracker
+    (:func:`resolve_cleared`). A one-shot event's open TTL
+    (``open_ttl_hours``) or its source no longer being polled closes it
+    without a recovery notice, resolved by Plexus, not the source.
   - **No double notification with the availability tracker.** An alert
     whose ``tracker_scope`` is ``entity`` stands for that tracker entity
     (a Cato site); ``site_links`` for the uplinks, tunnels and links of its
@@ -108,11 +110,20 @@ import routes.database as db
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 
+from netcontrol.integrations.azure import alerts as azure_alerts
 from netcontrol.integrations.meraki.enrich import load_inventory_index
 from netcontrol.integrations.meraki.normalize import InventoryIndex
 from netcontrol.object_scope import readable_host_ids, scoped
 from netcontrol.routes.shared import _audit, _corr_id, _session_user, admin_session
-from netcontrol.routes.topology_availability import PROVIDER_LABELS, _mute_index, deliver_alert, entity_subject_ref
+from netcontrol.routes.topology_availability import (
+    NOT_MONITORED_BY,
+    PROVIDER_LABELS,
+    VIA_NOT_MONITORED,
+    _mute_index,
+    deliver_alert,
+    entity_subject_ref,
+    flapping_entities,
+)
 from netcontrol.telemetry import configure_logging
 
 router = APIRouter()
@@ -122,6 +133,9 @@ LOGGER = configure_logging("plexus.vendor_alerts")
 ALERT_TYPE = "vendor_alert"
 CONFIG_SETTING = "vendor_alert_feeds"
 MUTED_BY = "muted"
+# Closed without a recovery: no notice, and the page does not say the source cleared it.
+ORPHANED_BY = "auto-resolved (source no longer polled)"
+EXPIRED_BY = "auto-resolved (expired)"
 TICK_SECONDS = 15
 MIN_INTERVAL, MAX_INTERVAL = 30, 3600
 MAX_PAGES_PER_POLL = 5
@@ -239,14 +253,17 @@ def backoff_delay(failures: int, interval: int, cap: int) -> float:
     return float(min(cap, int(interval) * 2 ** int(min(max(1, failures), 10))))
 
 
-async def clear_monitoring_alerts(keys: list[str], resolved_by: str = "auto-resolved") -> int:
+async def clear_monitoring_alerts(
+    keys: list[str], resolved_by: str = "auto-resolved", *, notify: bool = True
+) -> int:
     """Acknowledge the open monitoring alerts with these dedup keys (their
-    condition cleared). Never raises; returns how many were open. Shared
+    condition cleared). ``notify=False`` for a close that is not a recovery
+    (no recovery notice). Never raises; returns how many were open. Shared
     with the Meraki alert feed."""
     cleared = 0
     for key in keys:
         try:
-            cleared += await db.resolve_monitoring_alerts(key, resolved_by)
+            cleared += await db.resolve_monitoring_alerts(key, resolved_by, notify=notify)
         except Exception as exc:  # noqa: BLE001
             LOGGER.warning("alert feeds: clearing an alert failed: %s", type(exc).__name__)
     return cleared
@@ -349,6 +366,18 @@ def muted(row: dict, index: db.TopologyMuteIndex | None) -> dict | None:
     return index.match(entity) or index.match_site(entity["provider"], entity["org_ref"], entity["site"])
 
 
+def not_monitored(row: dict, index: db.TopologyMuteIndex | None) -> dict | None:
+    """The rule marking what an alert row is about as not monitored: its
+    entity, or its site when it names no entity. An alert of the whole
+    account is about neither."""
+    if not index or not index.has_rules:
+        return None
+    entity = _entity(row)
+    if not entity["entity_type"] or not entity["entity_id"]:
+        return index.match_rule_site(entity["provider"], entity["org_ref"], entity["site"])
+    return index.match_rule({**entity, "name": str(row.get("entity_name") or "")})
+
+
 def tracker_covered(row: dict, tracked: list[dict]) -> bool:
     """Whether the availability tracker already alerted on what this alert
     stands for (its ``tracker_scope``). Pure."""
@@ -400,8 +429,15 @@ def message_of(row: dict) -> str:
     text = f"{where}: {row.get('title') or row.get('condition')}"
     if row.get("entity_name"):
         text += f" on {row['entity_name']}"
+    notice = azure_alerts.backup_notice(row.get("detail")) if row.get("provider") == "azure" else ""
+    if notice:
+        # What Azure reported of a failed backup, or that it gave no reason:
+        # before the rule's own description, which a long one could cut off.
+        text += f" ({notice})"
     if row.get("message") and row.get("message") != row.get("title"):
-        text += f": {row['message']}"
+        # After the Azure notice a bare ": ..." would read as more of what
+        # Azure said about the failure, so the rule's text is labelled.
+        text += f". Rule description: {row['message']}" if notice else f": {row['message']}"
     return text[:1000]
 
 
@@ -420,6 +456,15 @@ async def _raise(row: dict, index: InventoryIndex | None, tracked: list[dict]) -
     ``topology``) and the host it was raised on."""
     if tracker_covered(row, tracked):
         return "topology", None
+    if tracked and row.get("tracker_scope"):
+        held = await flapping_entities(str(row.get("provider")), int(row.get("org_ref") or 0), tracked)
+        flapping_rows = [
+            {**t, "state": "down", "alert_state": "down"}
+            for t in tracked
+            if (t.get("entity_type"), t.get("entity_id")) in held
+        ]
+        if tracker_covered(row, flapping_rows):
+            return "topology", None  # its flapping alert stands for it
     host_id = host_id_for(row, index, tracked)
     host = await db.get_host(host_id) if host_id else None
     name = str(row.get("entity_name") or row.get("site") or row.get("org_name") or "")
@@ -434,6 +479,7 @@ async def _raise(row: dict, index: InventoryIndex | None, tracked: list[dict]) -
         subject_kind="vendor_alert",
         subject_ref=f"{row.get('provider')}:{row['alert_key']}",
         subject_name=name,
+        escalate=True,
     )
     return via, (int(host["id"]) if host and via == "monitoring" else None)
 
@@ -454,6 +500,10 @@ async def ingest(provider: str, events: list[dict]) -> dict[str, Any]:
                 if muted(row, mutes):
                     # Stored and counted as raised, so unmuting does not notify it.
                     await db.set_vendor_alert_raised(provider, key, severity, MUTED_BY, None)
+                    muted_count += 1
+                    continue
+                if not_monitored(row, mutes):
+                    await db.set_vendor_alert_raised(provider, key, severity, VIA_NOT_MONITORED, None)
                     muted_count += 1
                     continue
                 if index is None:
@@ -558,7 +608,9 @@ async def resolve_orphaned(provider: str, source_ids: set[int]) -> int:
     async with _APPLY_LOCK:
         stored = await db.list_open_vendor_alert_keys(provider, f"{provider}:")
         done = await db.resolve_vendor_alerts(provider, orphaned_keys(provider, stored, source_ids))
-        await clear_monitoring_alerts([dedup_key(str(r["alert_key"])) for r in done if r.get("alert_state")])
+        await clear_monitoring_alerts(
+            [dedup_key(str(r["alert_key"])) for r in done if r.get("alert_state")], ORPHANED_BY, notify=False
+        )
     return len(done)
 
 
@@ -566,7 +618,9 @@ async def expire(provider: str) -> int:
     """Close the one-shot alerts older than the provider's open TTL."""
     async with _APPLY_LOCK:
         rows = await db.expire_vendor_alerts(provider, int(config(provider)["open_ttl_hours"]))
-        await clear_monitoring_alerts([dedup_key(str(r["alert_key"])) for r in rows if r.get("alert_state")])
+        await clear_monitoring_alerts(
+            [dedup_key(str(r["alert_key"])) for r in rows if r.get("alert_state")], EXPIRED_BY, notify=False
+        )
     return len(rows)
 
 
@@ -584,6 +638,25 @@ async def mute_covered(provider: str, org_ref: int, index: db.TopologyMuteIndex)
                 provider, key, str(row.get("severity") or ""), MUTED_BY, row.get("host_id")
             )
     return acknowledged
+
+
+async def close_not_monitored(
+    index: db.TopologyMuteIndex, provider: str | None = None, org_ref: int | None = None
+) -> int:
+    """Close, with no recovery notice, the open alerts about what the rules
+    of ``index`` mark as not monitored. Returns how many monitoring alerts
+    were open."""
+    closed = 0
+    async with _APPLY_LOCK:
+        for row in await db.list_vendor_alerts(provider=provider, org_ref=org_ref, limit=5000):
+            if row.get("alert_via") in (MUTED_BY, VIA_NOT_MONITORED) or not not_monitored(row, index):
+                continue
+            key = str(row["alert_key"])
+            closed += await db.resolve_monitoring_alerts(dedup_key(key), NOT_MONITORED_BY, notify=False)
+            await db.set_vendor_alert_raised(
+                str(row["provider"]), key, str(row.get("severity") or ""), VIA_NOT_MONITORED, row.get("host_id")
+            )
+    return closed
 
 
 # ── Security events ──────────────────────────────────────────────────────────
@@ -621,10 +694,11 @@ async def record_security(provider: str, source: dict, events: list[dict]) -> di
             "org_ref": org_ref,
             "entity_type": "site",
             "entity_id": str(found[0].get("site_id") or site),
+            "entity_name": site,
             "site": site,
             "serial": str(found[0].get("serial") or ""),
         }
-        groups.append((bool(muted(row, mutes)), site, row, found))
+        groups.append((bool(muted(row, mutes) or not_monitored(row, mutes)), site, row, found))
     for is_muted, site, row, found in sorted(groups, key=lambda g: (g[0], g[1])):
         host_id = host_id_for(row, index, tracked)
         try:

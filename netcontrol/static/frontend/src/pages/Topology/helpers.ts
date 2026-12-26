@@ -503,6 +503,22 @@ export function edgeProtocolColor(protocol: string | null | undefined, tc: TopoT
   return tc.edgeCdp;
 }
 
+const PROTOCOL_DASHES: Record<string, number[]> = {
+  lldp: [8, 5],
+  ospf: [12, 4, 4, 4],
+  bgp: [4, 4],
+  'inferred-fdb': [2, 4],
+  vpn: [10, 6],
+  'vpn-ipsec': [3, 5],
+  wan: [4, 4],
+  management: [2, 4],
+};
+
+/** The dash pattern a link of this protocol is drawn with; false for a solid line. */
+export function edgeProtocolDashes(protocol: string | null | undefined): number[] | false {
+  return PROTOCOL_DASHES[protocol ?? ''] ?? false;
+}
+
 /**
  * The status tone of an integration link (a VPN tunnel, WAN uplink or cloud
  * attachment): `danger` when its integration reports it down, `warning`

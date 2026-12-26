@@ -1,4 +1,5 @@
 import { Suspense, lazy, useState } from 'react';
+import type { ReactNode } from 'react';
 
 import { useAuthStatus } from '@/api/auth';
 import { DASHBOARD_REFRESH_MS, useDashboard } from '@/api/dashboard';
@@ -11,6 +12,7 @@ import { useScrollToHash } from '@/lib/useScrollToHash';
 import { useAddSource } from '@/components/AddSourceProvider-context';
 import { PageHeader } from '@/components/PageHeader';
 import { PageHelp } from '@/components/PageHelp';
+import { TimeRangeBar } from '@/components/TimeRangeBar';
 import { AlertsSection } from './AlertsSection';
 import { AvailabilityPanel } from './AvailabilityPanel';
 import { ChecksPanel } from './ChecksPanel';
@@ -65,6 +67,13 @@ function PanelSkeleton({ height = CHART_CARD_HEIGHT }: { height?: number }) {
   return <div className="skeleton skeleton-card" style={{ height }} />;
 }
 
+// Two panels side by side in the new interface on wide screens (style.css
+// .dashboard-pair). A panel that draws nothing leaves its partner the full
+// row; the legacy interface keeps its single column (display: contents).
+function PanelPair({ children }: { children: ReactNode }) {
+  return <div className="dashboard-pair">{children}</div>;
+}
+
 export function Dashboard() {
   const { data, isPending, error, isRefetchError, dataUpdatedAt } = useDashboard();
   // Topology sources are behind the topology feature: users without it never
@@ -95,7 +104,7 @@ export function Dashboard() {
   if (isPending) {
     return (
       <>
-        <PageHeader title="Dashboard" />
+        <PageHeader title="Dashboard">{newUi && <TimeRangeBar />}</PageHeader>
         {newUi && <DashboardHeadline loading />}
         <div className="stats-grid">
           <div className="skeleton skeleton-card" />
@@ -115,7 +124,7 @@ export function Dashboard() {
   if (error && !data) {
     return (
       <>
-        <PageHeader title="Dashboard" />
+        <PageHeader title="Dashboard">{newUi && <TimeRangeBar />}</PageHeader>
         <div className="glass-card card" style={{ borderColor: 'var(--danger)' }}>
           <strong>Failed to load dashboard:</strong> {(error as Error).message}
         </div>
@@ -144,9 +153,24 @@ export function Dashboard() {
   const showDevicePanels = panels.overview === 'shown';
   const showInterfaceErrors = panels.bandwidth === 'shown';
 
+  const helpBanner = (
+    <PageHelp
+      guide="Dashboard"
+      pageKey="dashboard"
+      title="Your Network at a Glance"
+      text="View device status, recent alerts, backup summaries, and quick stats. The header says when the data was last updated, with Refresh to reload every panel now; it turns into a warning when the last refresh failed or the data is out of date, since the page keeps showing what it had. The Needs attention banner gathers unreachable or critical devices, interfaces down, failed backups, critical alerts, down or degraded sites, uplinks, tunnels and cloud connections reported by the integrations, topology sources whose last collection failed, was partial, is overdue or has warnings, and access points new from Meraki or not placed in the AP Planner, per site; each row's count opens the panel or page with the list, each device, alert or integration item it names opens its own detail, and one line says why the first is listed, and All clear takes its place when nothing is wrong. These rows count what is wrong right now, whether or not it raised an alert; Monitoring > Alerts repeats the device, interface and integration rows above its alert list. For devices that are down it names the cause first, with the number of devices behind it. A panel with nothing in the selected time range says so and offers the next longer range. Every inventory device is pinged at each monitoring poll; SNMP adds CPU, memory and interfaces, and SSH adds VPN tunnels and routes. A device that answers the ping but gave no SNMP health shows as Reachable, and a line under Overall Health counts the devices that answer ping only. Network Health is the share of polled devices that are healthy now (no warning, critical, unreachable or down state), with its trend over the selected time range; devices with no stored health history yet are counted apart. Site Health lists each site (devices with no site together) with the share of its polled devices that are healthy now, its trend over the selected time range and how many are flagged; the flagged count opens those devices with why each is flagged. Device Type Health does the same for each device type (Cisco IOS, FortiOS and so on). The Availability panel shows the average uptime of the inventory devices over the last 24 hours and 7 days and lists the devices that are down now: for how long, and behind which down device when the cause is another device. When none is down it lists the devices with the least uptime in the last 7 days. The Checks row counts the services down or degraded, probes down, path tests failing, devices breaching their SLA and devices with open software advisories; a tile shows once you have that kind of check. Top CPU, Top Memory and Top Interface Errors list the 5 worst devices and interfaces of the devices polled over SNMP. Active Alerts sits right under Needs attention and lists the newest 20 open alerts (the device opens its page, the message the alert), with View all for the rest in Monitoring > Alerts; Acknowledge takes an alert off the list without leaving the page. The Devices panel lists every polled device as tiles or as a table (your choice is remembered), filtered by health and group; click a column header to sort the table, and a device name or tile to open the device. Until setup is done, the Get started card lists what to set up next (connect a source, add devices, turn on polling, SNMP polling, a service credential, a backup policy, a notification channel) with a button for each; Turn on polling switches polling on in place. Hide the card and bring it back with Setup guide in the header. Administrators can connect a new source with Add source in the header or the sidebar, from any page. The Integrations section has a card for each connected Meraki, Cato, FMC, Panorama, Appgate, AWS, Azure or GCP source with how its last collection went and how many of its sites, devices, uplinks, tunnels and other links are up, degraded or down, with links to its map and its availability. Every count is a link to exactly what it counted: a health bucket of the donut or a group tile opens the Devices panel with that filter selected, a backup count lists those devices, and an integration count opens Monitoring > Availability & SLA > Integrations filtered to its source, type and state. Panels whose data is not set up yet are folded into one Not set up yet card at the bottom. The page refreshes itself every 60 seconds while its browser tab is visible. Use the dashboard switcher above to open or manage custom dashboards with your own metric panels."
+    />
+  );
+
+  const responseTime = (
+    <Suspense fallback={<PanelSkeleton height={CHART_CARD_HEIGHT + RESPONSE_SUMMARY_HEIGHT} />}>
+      <ResponseTimePanel />
+    </Suspense>
+  );
+
   return (
     <>
-      <PageHeader title="Dashboard">
+      <PageHeader title="Dashboard" help={newUi ? helpBanner : undefined}>
         <DataFreshness updatedAt={dataUpdatedAt} refreshFailed={isRefetchError} />
         {setupOpen && setupHidden && (
           <button type="button" className="btn btn-sm btn-secondary" onClick={() => showSetupGuide(true)}>
@@ -164,13 +188,10 @@ export function Dashboard() {
           </button>
         )}
         <DashboardSwitcher current={null} />
+        {/* The new interface keeps the range with the other header controls. */}
+        {newUi && <TimeRangeBar />}
       </PageHeader>
-      <PageHelp
-        guide="Dashboard"
-        pageKey="dashboard"
-        title="Your Network at a Glance"
-        text="View device status, recent alerts, backup summaries, and quick stats. The header says when the data was last updated, with Refresh to reload every panel now; it turns into a warning when the last refresh failed or the data is out of date, since the page keeps showing what it had. The Needs attention banner gathers unreachable or critical devices, interfaces down, failed backups, critical alerts, down or degraded sites, uplinks, tunnels and cloud connections reported by the integrations, topology sources whose last collection failed, was partial, is overdue or has warnings, and access points new from Meraki or not placed in the AP Planner, per site; each row's count opens the panel or page with the list, each device, alert or integration item it names opens its own detail, and one line says why the first is listed, and All clear takes its place when nothing is wrong. These rows count what is wrong right now, whether or not it raised an alert; Monitoring > Alerts repeats the device, interface and integration rows above its alert list. For devices that are down it names the cause first, with the number of devices behind it. A panel with nothing in the selected time range says so and offers the next longer range. Every inventory device is pinged at each monitoring poll; SNMP adds CPU, memory and interfaces, and SSH adds VPN tunnels and routes. A device that answers the ping but gave no SNMP health shows as Reachable, and a line under Overall Health counts the devices that answer ping only. Network Health is the share of polled devices that are healthy now (no warning, critical, unreachable or down state), with its trend over the selected time range; devices with no stored health history yet are counted apart. Site Health lists each site (devices with no site together) with the share of its polled devices that are healthy now, its trend over the selected time range and how many are flagged; the flagged count opens those devices with why each is flagged. Device Type Health does the same for each device type (Cisco IOS, FortiOS and so on). The Availability panel shows the average uptime of the inventory devices over the last 24 hours and 7 days and lists the devices that are down now: for how long, and behind which down device when the cause is another device. When none is down it lists the devices with the least uptime in the last 7 days. The Checks row counts the services down or degraded, probes down, path tests failing, devices breaching their SLA and devices with open software advisories; a tile shows once you have that kind of check. Top CPU, Top Memory and Top Interface Errors list the 5 worst devices and interfaces of the devices polled over SNMP. Active Alerts sits right under Needs attention and lists the newest 20 open alerts (the device opens its page, the message the alert), with View all for the rest in Monitoring > Alerts; Acknowledge takes an alert off the list without leaving the page. The Devices panel lists every polled device as tiles or as a table (your choice is remembered), filtered by health and group; click a column header to sort the table, and a device name or tile to open the device. Until setup is done, the Get started card lists what to set up next (connect a source, add devices, turn on polling, SNMP polling, a service credential, a backup policy, a notification channel) with a button for each; Turn on polling switches polling on in place. Hide the card and bring it back with Setup guide in the header. Administrators can connect a new source with Add source in the header or the sidebar, from any page. The Integrations section has a card for each connected Meraki, Cato, FMC, Panorama, Appgate, AWS, Azure or GCP source with how its last collection went and how many of its sites, devices, uplinks, tunnels and other links are up, degraded or down, with links to its map and its availability. Every count is a link to exactly what it counted: a health bucket of the donut or a group tile opens the Devices panel with that filter selected, a backup count lists those devices, and an integration count opens Monitoring > Availability & SLA > Integrations filtered to its source, type and state. Panels whose data is not set up yet are folded into one Not set up yet card at the bottom. The page refreshes itself every 60 seconds while its browser tab is visible. Use the dashboard switcher above to open or manage custom dashboards with your own metric panels."
-      />
+      {!newUi && helpBanner}
       {newUi && <DashboardHeadline
           devices={devices}
           criticalAlertCount={criticalAlertCount}
@@ -216,8 +237,10 @@ export function Dashboard() {
                 <Suspense fallback={<PanelSkeleton />}>
                   <NetworkHealthPanel />
                 </Suspense>
-                <HealthRollupPanel by="site" />
-                <HealthRollupPanel by="device_type" />
+                <PanelPair>
+                  <HealthRollupPanel by="site" />
+                  <HealthRollupPanel by="device_type" />
+                </PanelPair>
               </>
             )}
             <div className="dashboard-overview-grid">
@@ -226,44 +249,51 @@ export function Dashboard() {
               </Suspense>
               <GroupHealthPanel groups={groups} devices={devices} />
             </div>
-            <AvailabilityPanel devices={devices} />
+            {/* The new interface pairs Availability with Response Time; the
+                legacy one keeps Response Time under the top five lists. */}
+            <PanelPair>
+              <AvailabilityPanel devices={devices} />
+              {newUi && responseTime}
+            </PanelPair>
             {/* CPU and memory come only from SNMP; so do the interface counters of the errors card. */}
             {(showInterfaceErrors || hasUsageData(devices)) && (
               <TopFivePanels devices={devices} showErrors={showInterfaceErrors} />
             )}
-            <Suspense fallback={<PanelSkeleton height={CHART_CARD_HEIGHT + RESPONSE_SUMMARY_HEIGHT} />}>
-              <ResponseTimePanel />
-            </Suspense>
+            {!newUi && responseTime}
           </>
         )}
-        {/* Interface counters come only from SNMP: hidden while every device answers ping only. */}
-        {panels.bandwidth === 'shown' && (
-          <Suspense fallback={<PanelSkeleton />}>
-            <BandwidthTrendPanel />
-          </Suspense>
-        )}
-        {panels.talkers === 'pending' && <PanelSkeleton />}
-        {panels.talkers === 'shown' && (
-          <Suspense fallback={<PanelSkeleton />}>
-            <TopTalkersPanel />
-          </Suspense>
-        )}
+        <PanelPair>
+          {/* Interface counters come only from SNMP: hidden while every device answers ping only. */}
+          {panels.bandwidth === 'shown' && (
+            <Suspense fallback={<PanelSkeleton />}>
+              <BandwidthTrendPanel />
+            </Suspense>
+          )}
+          {panels.talkers === 'pending' && <PanelSkeleton />}
+          {panels.talkers === 'shown' && (
+            <Suspense fallback={<PanelSkeleton />}>
+              <TopTalkersPanel />
+            </Suspense>
+          )}
+        </PanelPair>
         {showDevicePanels && (
           <div id={ISSUE_ANCHORS.devices}>
             <DevicesPanel devices={devices} groups={groups} />
           </div>
         )}
-        {panels.backups === 'pending' && <PanelSkeleton />}
-        {panels.backups === 'shown' && (
-          <div id={ISSUE_ANCHORS.backups}>
-            <Suspense fallback={<PanelSkeleton />}>
-              <BackupStatusPanel devices={devices} />
-            </Suspense>
-          </div>
-        )}
-        <Suspense fallback={<PanelSkeleton />}>
-          <EventsFeedPanel />
-        </Suspense>
+        <PanelPair>
+          {panels.backups === 'pending' && <PanelSkeleton />}
+          {panels.backups === 'shown' && (
+            <div id={ISSUE_ANCHORS.backups}>
+              <Suspense fallback={<PanelSkeleton />}>
+                <BackupStatusPanel devices={devices} />
+              </Suspense>
+            </div>
+          )}
+          <Suspense fallback={<PanelSkeleton />}>
+            <EventsFeedPanel />
+          </Suspense>
+        </PanelPair>
         <StatRings
           hosts={stats.total_hosts ?? 0}
           playbooks={stats.total_playbooks ?? 0}

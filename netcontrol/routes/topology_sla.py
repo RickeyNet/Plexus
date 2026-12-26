@@ -30,7 +30,10 @@ entity's inventory host when it has one, else with no host, listed under
 Alerts for unrestricted callers (a hostless entity is theirs only). A warning
 that turns into a breach escalates the open alert to critical with its
 ``escalated`` notice. A muted entity (``topology_mutes``) is evaluated and
-stored but raises nothing. An entity whose target is met again has its SLA
+stored but raises nothing. One a rule marks as not monitored
+(``routes.db.topology_rules``) is stored the same way, so that it alerts no
+sooner once the rule is gone, but is left out of the counts, the compliance
+list and the resolving of met targets. An entity whose target is met again has its SLA
 alert resolved, as a host's is, with a recovery notice; no data resolves
 nothing.
 """
@@ -75,6 +78,14 @@ def dedup_key(res: dict) -> str:
     return f"sla:topo:{res['target_id']}:{res['provider']}:{res['org_ref']}:{res['entity_type']}:{res['entity_id']}"
 
 
+def entity_ref_of(key: str) -> str:
+    """The entity (``entity_subject_ref``) of a ``dedup_key``; '' for the
+    key of another SLA alert (a host's, a service's)."""
+    if not key.startswith("sla:topo:"):
+        return ""
+    return key.split(":", 3)[-1]
+
+
 def _key(row: dict) -> tuple[str, int, str, str]:
     return (str(row["provider"]), int(row["org_ref"]), str(row["entity_type"]), str(row["entity_id"]))
 
@@ -113,7 +124,9 @@ async def evaluate_topology_sla_targets(targets: list[dict], now: datetime | Non
     windows: dict[tuple[bool, int], tuple[dict, dict]] = {}
     results: list[dict] = []
     rows: dict[tuple, dict] = {}
+    ruled: set[tuple] = set()
     by_target = {int(t["id"]): t for t in targets}
+    index = await _mute_index(now=now_text) if targets else None
 
     async def window_values(uptime: bool, days: int) -> tuple[dict, dict]:
         """The window and the values per entity key, read once per kind and length."""
@@ -133,6 +146,8 @@ async def evaluate_topology_sla_targets(targets: list[dict], now: datetime | Non
         for row in await _entities(target):
             key = _key(row)
             rows[key] = row
+            if index and index.match_rule(row):
+                ruled.add(key)
             values = values_of.get(key)
             value = values.get(_SLA_VALUE_KEYS[metric]) if values else None
             results.append(
@@ -164,11 +179,11 @@ async def evaluate_topology_sla_targets(targets: list[dict], now: datetime | Non
     worse = [
         r
         for r in recorded
-        if r["status"] in ("warn", "breach")
+        if _key(r) not in ruled
+        and r["status"] in ("warn", "breach")
         and r["value"] is not None
         and _RANK[r["status"]] > _RANK.get(r["previous_status"], 0)
     ]
-    index = await _mute_index() if worse else None
     for res in worse:
         row = rows.get(_key(res)) or {}
         if index and row and index.match(row):
@@ -199,6 +214,7 @@ async def evaluate_topology_sla_targets(targets: list[dict], now: datetime | Non
         except Exception as exc:  # noqa: BLE001 - one failed alert must not stop the pass
             LOGGER.warning("topology sla: alert %s failed: %s", dedup_key(res), type(exc).__name__)
 
+    results = [r for r in results if _key(r) not in ruled]
     resolved = await _resolve_met(results)
 
     counts = {"met": 0, "warn": 0, "breach": 0, "no_data": 0}

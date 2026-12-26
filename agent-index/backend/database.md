@@ -6,6 +6,7 @@ and direct SQL references (dynamically composed queries may be absent). Every `r
 summary in [../generated/backend-files/](../generated/backend-files/README.md). Before changing a table, grep
 [../generated/impact/](../generated/impact/README.md): its query functions, their callers, routes, hooks and
 candidate tests (for a large table, `python tools/build_agent_index.py --impact <table>`). Ops view: `docs/database-backends.md`.
+No `generated/` folder? Run `python tools/build_agent_index.py` first.
 
 ## Key files
 
@@ -60,6 +61,7 @@ finally:
 - sqlite3-style implicit transactions: the first write opens one; `await db.commit()` / `rollback()` end it. A failed statement undoes only itself (savepoint), so try/except upserts work. Releasing with an open transaction rolls it back (warning logged).
 - `async with db.atomic():` runs several statements as one unit without per-statement savepoints; do not commit inside it.
 - `cursor.lastrowid` is set only for `RETURNING` statements or tables in `_INSERT_ID_TABLES` (auto-appended `RETURNING id`). New tables: write `INSERT ... RETURNING id` and use `fetch_required_scalar`.
+- A lock held for longer than a transaction, across processes: `db.SessionLock(space, name)` (`routes/db/session_locks.py`), on a connection outside the pool; ask `held()` before the step it guards.
 - `cursor.rowcount` works for UPDATE/DELETE (parsed from the status).
 - `row_to_dict` / `rows_to_list` turn `asyncpg.Record` into dicts.
 - Postgres errors: `_is_unique_violation(exc)`, `_is_foreign_key_violation(exc)`; routes get 409/422 automatically via `netcontrol.db_errors.client_error_for`.

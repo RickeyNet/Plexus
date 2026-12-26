@@ -36,14 +36,23 @@ vi.mock('@/api/customData', async (importOriginal) => ({
 vi.mock('@/api/ipam', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/ipam')>()),
   useCreateIpamAllocation: () => mutation,
+  useUpdateIpamPrefix: () => mutation,
+  useDeleteIpamPrefix: () => mutation,
   useDeleteIpamAllocation: () => mutation,
   useCreateIpamReservation: () => mutation,
   useDeleteIpamReservation: () => mutation,
   useIpamUtilization: () => state.utilization,
   useIpamSnapshotConfig: () => state.snapshotConfig,
   useTakeUtilizationSnapshot: () => mutation,
+  useTakeNextIp: () => mutation,
+  useCommitNextIp: () => mutation,
+  useReleaseNextIp: () => mutation,
+  usePendingNextIps: () => query({ data: { allocations: [] } }),
 }));
-vi.mock('@/api/organization', () => ({ useSetIpamTenant: () => mutation }));
+vi.mock('@/api/organization', () => ({
+  useSetIpamTenant: () => mutation,
+  useTenants: () => query({ data: [] }),
+}));
 // The object change list has its own tests.
 vi.mock('@/components/ChangelogPanel', () => ({ ChangelogPanel: () => null }));
 vi.mock('@/components/DialogProvider-context', () => ({
@@ -141,6 +150,40 @@ describe('SubnetDrilldown address rows', () => {
     expect(html).toContain('Seen ');
     expect(html).toContain('aria-label="Remove allocation 192.0.2.30"');
     expect(html).not.toContain('aria-label="Remove allocation 192.0.2.20"');
+  });
+
+  it('offers Take next free IP to an admin only', () => {
+    expect(drilldown()).toContain('Take next free IP');
+    state.role = 'user';
+    expect(drilldown()).not.toContain('Take next free IP');
+  });
+
+  it('offers Edit on local allocation rows to an admin only', () => {
+    const html = drilldown();
+    expect(html).toContain('aria-label="Edit allocation 192.0.2.30"');
+    expect(html).not.toContain('aria-label="Edit allocation 192.0.2.20"');
+    expect(html).not.toContain('aria-label="Edit allocation 192.0.2.4"');
+    state.role = 'user';
+    expect(drilldown()).not.toContain('aria-label="Edit allocation');
+  });
+
+  it('offers the add and remove controls of allocations and reservations to an admin only', () => {
+    const detail: IpamSubnetDetail = {
+      ...DETAIL,
+      reservations: [{ id: 3, start_ip: '192.0.2.100', end_ip: '192.0.2.110', kind: 'custom', address_count: 11 }],
+    };
+    const admin = drilldown('', detail);
+    expect(admin).toContain('+ Add Reservation');
+    expect(admin).toContain('+ Add IP Allocation');
+    expect(admin).toContain('aria-label="Delete reservation 192.0.2.100"');
+    expect(admin).toContain('aria-label="Remove allocation 192.0.2.30"');
+    state.role = 'user';
+    const user = drilldown('', detail);
+    expect(user).toContain('192.0.2.100');
+    expect(user).not.toContain('+ Add Reservation');
+    expect(user).not.toContain('+ Add IP Allocation');
+    expect(user).not.toContain('aria-label="Delete reservation');
+    expect(user).not.toContain('aria-label="Remove allocation');
   });
 
   it('has a Utilization trend section', () => {
@@ -254,5 +297,35 @@ describe('UtilizationTrend', () => {
   it('reports a failed load', () => {
     state.utilization = query({ isError: true, error: new Error('boom') });
     expect(trend()).toContain('utilization snapshots');
+  });
+});
+
+describe('SubnetDrilldown prefix records', () => {
+  const record = { vrf: '', description: '', site: '', vlan: '', tenant_id: null, tenant_name: null };
+  const detail: IpamSubnetDetail = {
+    ...DETAIL,
+    prefixes: [
+      { ...record, id: 1, provider: 'plexus', source_name: 'Plexus (Built-in)' },
+      { ...record, id: 2, provider: 'netbox', source_name: 'Example NetBox', site: 'Example Lab', vlan: '120' },
+    ],
+  };
+  const html = () =>
+    renderToStaticMarkup(
+      <SubnetDrilldown subnet="192.0.2.0/24" detail={detail} isLoading={false} loadError={null} onRefresh={() => {}} />,
+    );
+
+  it('offers Edit subnet to an admin on the Plexus record only', () => {
+    state.role = 'admin';
+    expect(html().match(/Edit subnet/g)).toHaveLength(1);
+    expect(html()).toContain('Site Example Lab · VLAN 120');
+    state.role = 'viewer';
+    expect(html()).not.toContain('Edit subnet');
+  });
+
+  it('offers Delete subnet to an admin on the Plexus record only', () => {
+    state.role = 'admin';
+    expect(html().match(/Delete subnet/g)).toHaveLength(1);
+    state.role = 'viewer';
+    expect(html()).not.toContain('Delete subnet');
   });
 });

@@ -44,12 +44,17 @@ Shared here:
     that hold their address;
   - ``remote_access_use``: both for a source whose connected users and
     pools are all it feeds (Appgate, FMC, Panorama, Meraki), and
-    ``remote_user_rows``, the rows of its section.
+    ``remote_user_rows``, the rows of its section;
+  - ``kept_scopes``: for a builder that answers ``scopes`` ``None`` (it read
+    who is connected but not the pools: OPNsense without config.xml), the
+    scopes stored before with their use counted again from the new leases,
+    and those leases placed in them.
 """
 
 from __future__ import annotations
 
 import ipaddress
+import json
 from collections.abc import Iterable, Sequence
 from typing import Any
 
@@ -276,6 +281,50 @@ def remote_access_use(
         "vpn_pools": len(scopes),
     }
     return {"leases": list(leases.values()), "scopes": scopes, "counts": counts}
+
+
+def kept_scopes(
+    stored: Iterable[dict[str, Any]], leases: Sequence[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The scopes a collection that did not read the pools keeps:
+    ``stored`` (the server's ``dhcp_scopes`` rows) as records again, used =
+    the addresses of ``leases`` that hold theirs inside each; and ``leases``
+    with each one that names no scope placed in the most specific kept scope
+    holding its address. A stored row that is no range is dropped."""
+    taken = holding_addresses(leases)
+    scopes: list[dict[str, Any]] = []
+    for row in stored:
+        meta = row.get("metadata")
+        if meta is None:
+            try:
+                meta = json.loads(row.get("metadata_json") or "{}")
+            except ValueError:
+                meta = {}
+        try:
+            ipaddress.ip_network(_text(row.get("subnet")))
+            scopes.append(
+                range_scope(
+                    subnet=_text(row.get("subnet")),
+                    name=_text(row.get("name")),
+                    external_id=_text(row.get("external_id")),
+                    start=_text(row.get("range_start")),
+                    end=_text(row.get("range_end")),
+                    taken=taken,
+                    metadata=meta if isinstance(meta, dict) else {},
+                )
+            )
+        except ValueError:
+            continue
+    networks = by_specificity((s["subnet"], _text(s["metadata"].get("pool"))) for s in scopes)
+    placed: list[dict[str, Any]] = []
+    for lease in leases:
+        address = address_of(lease.get("address"))
+        if address is not None and not lease.get("scope_subnet"):
+            pool, name = holder(address, networks)
+            if pool:
+                lease = {**lease, "scope_subnet": pool, "metadata": {**(lease.get("metadata") or {}), "pool": name}}
+        placed.append(lease)
+    return scopes, placed
 
 
 def remote_user_rows(counts: dict[str, int]) -> list[tuple[str, Any]]:

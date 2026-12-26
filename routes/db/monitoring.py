@@ -56,6 +56,10 @@ __all__ = [
     "get_latest_monitoring_polls",
     "get_top_hosts_by_poll_metric",
     "get_top_flapping_interfaces",
+    "list_flapping_alerts",
+    "get_alert_closed_times",
+    "get_host_state_changes",
+    "get_entity_state_changes",
     "get_top_hosts_by_alert_count",
     "count_latest_monitoring_polls",
     "get_monitoring_poll_history",
@@ -70,10 +74,16 @@ __all__ = [
     "acknowledge_monitoring_alert",
     "ALERT_STATES",
     "ALERT_STATE_FILTERS",
+    "ALERT_GROUP_BYS",
+    "ALERT_GROUP_NONE",
+    "group_monitoring_alerts",
+    "list_alert_subjects",
     "MAX_ACK_EXPIRY_MINUTES",
     "MAX_ALERT_NOTE_LENGTH",
     "ACK_EXPIRED_RESOLVED_BY",
     "resolve_alerts_by_operator",
+    "count_resolvable_alerts",
+    "resolve_matching_alerts",
     "set_alert_owner",
     "add_alert_note",
     "list_alert_notes",
@@ -1308,6 +1318,40 @@ def _entity_alerts_condition(key: str, params: list) -> str:
     return "(" + " OR ".join(parts) + ")"
 
 
+# What the alert list can be grouped by.
+ALERT_GROUP_BYS: tuple[str, ...] = ("type", "source", "site", "device_type", "device")
+# The key of the alerts that have no site, device type or device.
+ALERT_GROUP_NONE = "none"
+
+
+def _alert_group_key_sql(group_by: str) -> str:
+    """The SQL text expression giving the group of an alert row ``a`` (its
+    host ``h`` joined). Every alert is in exactly one group of each kind, so
+    the counts of ``group_monitoring_alerts`` add up to the list, and the
+    list kept to one key (``_alerts_where``) holds exactly that group.
+
+    ``source`` uses the keys of the list's Source filter, each alert under
+    the first that fits (a Cato check before the Cato integration), and the
+    subject kind, else ``other``, for the alerts no Source filter covers."""
+    if group_by == "type":
+        return "a.alert_type"
+    if group_by == "site":
+        return f"COALESCE(CAST(h.site_id AS TEXT), '{ALERT_GROUP_NONE}')"
+    if group_by == "device_type":
+        return f"COALESCE(NULLIF(h.device_type, ''), '{ALERT_GROUP_NONE}')"
+    if group_by == "device":
+        return f"COALESCE(CAST(a.host_id AS TEXT), '{ALERT_GROUP_NONE}')"
+    if group_by == "source":
+        # Fixed module constants only, so they are written into the SQL.
+        whens = [f"WHEN a.subject_kind = '{kind}' THEN '{key}'" for key, kind in ALERT_SOURCE_SUBJECTS.items()]
+        whens += [f"WHEN a.alert_type = '{kind}' THEN '{key}'" for key, kind in ALERT_SOURCE_TYPES.items()]
+        whens += [f"WHEN a.metric LIKE '{name} %' THEN '{name}'" for name in _INTEGRATION_SOURCES]
+        whens.append("WHEN a.host_id IS NOT NULL AND a.subject_kind = '' THEN 'device'")
+        whens.append("WHEN a.subject_kind <> '' THEN a.subject_kind")
+        return f"CASE {' '.join(whens)} ELSE 'other' END"
+    raise ValueError(f"unknown alert grouping {group_by!r}")
+
+
 def _alerts_where(
     host_id: int | None,
     acknowledged: bool | None,
@@ -1328,6 +1372,8 @@ def _alerts_where(
     subject_ref: str = "",
     dedup_keys: Iterable[str] | None = None,
     max_id: int | None = None,
+    group_by: str = "",
+    group_key: str = "",
 ) -> tuple[str, list]:
     """The WHERE of the alert list and of its count, built once so the
     object scope (``group_ids``) and every filter narrow both alike.
@@ -1363,9 +1409,15 @@ def _alerts_where(
     itself by its subject (``ALERT_SUBJECT_KINDS``), an integration entity
     (``entity``, its key) by ``_entity_alerts_condition``. ``dedup_keys``
     keeps the alerts of those keys exactly (an access point's,
-    ``wireless_health.ap_alert_keys``); an empty list matches nothing."""
+    ``wireless_health.ap_alert_keys``); an empty list matches nothing.
+
+    ``group_by`` with ``group_key`` keeps the alerts of one group of the
+    grouped view (``_alert_group_key_sql``)."""
     clauses: list[str] = []
     params: list = []
+    if group_by:
+        clauses.append(f"{_alert_group_key_sql(group_by)} = ?")
+        params.append(str(group_key))
     if max_id is not None:
         clauses.append("a.id <= ?")
         params.append(int(max_id))
@@ -1470,6 +1522,8 @@ async def get_monitoring_alerts(
     subject_ref: str = "",
     dedup_keys: Iterable[str] | None = None,
     max_id: int | None = None,
+    group_by: str = "",
+    group_key: str = "",
 ) -> list[dict]:
     """Alerts, newest first; ``max_id`` leaves out alerts raised after that
     id (a stable window while alerts arrive); ``group_ids`` keeps the alerts of hosts in
@@ -1509,6 +1563,8 @@ async def get_monitoring_alerts(
             subject_ref=subject_ref,
             dedup_keys=dedup_keys,
             max_id=max_id,
+            group_by=group_by,
+            group_key=group_key,
         )
         page_sql = _limit_offset(limit, offset, params)
         cursor = await db.execute(
@@ -1545,6 +1601,8 @@ async def count_monitoring_alerts(
     subject_kind: str = "",
     subject_ref: str = "",
     dedup_keys: Iterable[str] | None = None,
+    group_by: str = "",
+    group_key: str = "",
 ) -> int:
     """How many alerts ``get_monitoring_alerts`` returns with the same
     filters and no limit."""
@@ -1566,6 +1624,8 @@ async def count_monitoring_alerts(
         subject_kind=subject_kind,
         subject_ref=subject_ref,
         dedup_keys=dedup_keys,
+        group_by=group_by,
+        group_key=group_key,
     )
     db = await _dbcore.get_db(read_only=True)
     try:
@@ -1576,6 +1636,109 @@ async def count_monitoring_alerts(
             tuple(params),
         )
         return int(await fetch_scalar(cursor, 0))
+    finally:
+        await db.close()
+
+
+async def group_monitoring_alerts(
+    group_by: str,
+    *,
+    host_id: int | None = None,
+    acknowledged: bool | None = None,
+    severity: str | None = None,
+    group_ids: Iterable[int] | None = None,
+    search: str = "",
+    metric: str | None = None,
+    source: str = "",
+    rule_id: int | None = None,
+    state: str = "",
+    owner: str | None = None,
+    dedup_key: str = "",
+    subject_kind: str = "",
+    subject_ref: str = "",
+    dedup_keys: Iterable[str] | None = None,
+) -> list[dict]:
+    """The alerts ``get_monitoring_alerts`` lists with these filters, every
+    page, counted by ``group_by`` (one of ``ALERT_GROUP_BYS``), the largest
+    group first: ``key`` (what the list takes as ``group_key``), ``name``
+    (the site's or device's, else empty), ``total``, ``critical``,
+    ``warning``, ``info`` and ``oldest`` (when the oldest was raised)."""
+    key_sql = _alert_group_key_sql(group_by)
+    name_sql = {"site": "s.name", "device": "h.hostname"}.get(group_by, "''")
+    where, params = _alerts_where(
+        host_id,
+        acknowledged,
+        severity,
+        group_ids,
+        search,
+        metric,
+        source=source,
+        dedup_key=dedup_key,
+        rule_id=rule_id,
+        state=state,
+        owner=owner,
+        subject_kind=subject_kind,
+        subject_ref=subject_ref,
+        dedup_keys=dedup_keys,
+    )
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT {key_sql} AS key, COALESCE(MAX({name_sql}), '') AS name, COUNT(*) AS total,
+                       COUNT(CASE WHEN a.severity = 'critical' THEN 1 END) AS critical,
+                       COUNT(CASE WHEN a.severity = 'warning' THEN 1 END) AS warning,
+                       COUNT(CASE WHEN a.severity = 'info' THEN 1 END) AS info,
+                       MIN(a.created_at) AS oldest
+                FROM monitoring_alerts a
+                LEFT JOIN hosts h ON h.id = a.host_id
+                LEFT JOIN geo_sites s ON s.id = h.site_id
+                WHERE {where}
+                GROUP BY 1
+                ORDER BY total DESC, name, key""",  # nosec B608 - fixed clauses, placeholders only
+            tuple(params),
+        )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def list_alert_subjects(*, alert_id: int | None = None, **filters) -> list[dict]:
+    """What the alerts of these filters (``_alerts_where`` keywords, or the
+    one alert ``alert_id``) are about, each combination once: ``host_id``,
+    ``dedup_key``, ``subject_kind``, ``subject_ref`` and, for a vendor feed
+    alert about an integration entity, that entity's ``org_ref``,
+    ``entity_type`` and ``entity_id`` (else NULL)."""
+    if alert_id is not None:
+        where, params = "a.id = ?", [int(alert_id)]
+    else:
+        args = {
+            "host_id": None,
+            "acknowledged": None,
+            "severity": None,
+            "group_ids": None,
+            "search": "",
+            "metric": None,
+            **filters,
+        }
+        where, params = _alerts_where(**args)
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT DISTINCT a.host_id, a.dedup_key, a.subject_kind, a.subject_ref,
+                       COALESCE(v.org_ref, m.org_ref) AS org_ref,
+                       COALESCE(v.entity_type, CASE WHEN m.device_serial <> '' THEN 'device' END) AS entity_type,
+                       COALESCE(v.entity_id, CASE WHEN m.device_serial <> '' THEN 'd:' || m.device_serial END)
+                           AS entity_id
+                FROM monitoring_alerts a
+                LEFT JOIN hosts h ON h.id = a.host_id
+                LEFT JOIN vendor_alerts v
+                  ON a.subject_kind = 'vendor_alert' AND a.subject_ref = v.provider || ':' || v.alert_key
+                LEFT JOIN meraki_alerts m
+                  ON a.subject_kind = 'vendor_alert' AND a.subject_ref = 'meraki:' || m.alert_key
+                WHERE {where}""",  # nosec B608 - fixed clauses, placeholders only
+            tuple(params),
+        )
+        return rows_to_list(await cursor.fetchall())
     finally:
         await db.close()
 
@@ -1707,6 +1870,15 @@ async def acknowledge_monitoring_alert(
         await db.close()
 
 
+# What an operator's resolve writes; its two parameters are the username, twice.
+# An open alert counts as acknowledged by them too.
+_OPERATOR_RESOLVE_SET = """acknowledged_by = CASE WHEN acknowledged = 0 THEN ? ELSE acknowledged_by END,
+                    acknowledged_at = CASE WHEN acknowledged = 0 THEN datetime('now') ELSE acknowledged_at END,
+                    acknowledged = 1, state = 'resolved', ack_expires_at = NULL,
+                    resolved_at = datetime('now'), resolved_by = ?,
+                    cleared_at = COALESCE(cleared_at, datetime('now'))"""
+
+
 async def resolve_alerts_by_operator(
     alert_ids: list[int], resolved_by: str, *, host_ids: Iterable[int] | None = None
 ) -> int:
@@ -1725,11 +1897,7 @@ async def resolve_alerts_by_operator(
     try:
         cursor = await db.execute(
             f"""UPDATE monitoring_alerts
-                SET acknowledged_by = CASE WHEN acknowledged = 0 THEN ? ELSE acknowledged_by END,
-                    acknowledged_at = CASE WHEN acknowledged = 0 THEN datetime('now') ELSE acknowledged_at END,
-                    acknowledged = 1, state = 'resolved', ack_expires_at = NULL,
-                    resolved_at = datetime('now'), resolved_by = ?,
-                    cleared_at = COALESCE(cleared_at, datetime('now'))
+                SET {_OPERATOR_RESOLVE_SET}
                 WHERE id IN ({placeholders}) AND state <> 'resolved'{scope_sql}""",  # nosec B608 - placeholders only
             (resolved_by, resolved_by, *[int(i) for i in alert_ids], *scope_params),
         )
@@ -2046,6 +2214,89 @@ async def list_open_monitoring_alerts_by_metric(metrics: Iterable[str], *, inclu
             tuple(wanted),
         )
         return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def list_flapping_alerts(metrics: Iterable[str]) -> list[dict]:
+    """The flapping alerts of these metrics that are open, or acknowledged
+    and not cleared: ``dedup_key``, ``host_id``, ``created_at``, ``message``."""
+    wanted = sorted({str(m) for m in metrics})
+    marks = ", ".join("?" for _ in wanted)
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT dedup_key, host_id, created_at, message FROM monitoring_alerts
+                WHERE {_OPEN_OR_HELD_SQL} AND metric IN ({marks})
+                ORDER BY id""",  # nosec B608 - a fixed clause, placeholders only
+            tuple(wanted),
+        )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def get_alert_closed_times(dedup_keys: Iterable[str]) -> dict[str, str]:
+    """When the newest resolved alert of each key was resolved."""
+    keys = sorted({str(k) for k in dedup_keys})
+    if not keys:
+        return {}
+    marks = ", ".join("?" for _ in keys)
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT dedup_key, MAX(resolved_at) AS closed_at FROM monitoring_alerts
+                WHERE state = 'resolved' AND dedup_key IN ({marks})
+                GROUP BY dedup_key""",  # nosec B608 - placeholders only
+            tuple(keys),
+        )
+        return {str(r["dedup_key"]): str(r["closed_at"] or "") for r in rows_to_list(await cursor.fetchall())}
+    finally:
+        await db.close()
+
+
+async def get_host_state_changes(since: str) -> dict[int, list[str]]:
+    """The times each host changed between up and down, from ``since``."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            """SELECT host_id, transition_at FROM availability_transitions
+               WHERE entity_type = 'host' AND entity_id = '' AND transition_at >= ?
+                 AND ((old_state = 'up' AND new_state = 'down') OR (old_state = 'down' AND new_state = 'up'))""",
+            (since,),
+        )
+        changes: dict[int, list[str]] = {}
+        for row in rows_to_list(await cursor.fetchall()):
+            changes.setdefault(int(row["host_id"]), []).append(str(row["transition_at"]))
+        return changes
+    finally:
+        await db.close()
+
+
+async def get_entity_state_changes(
+    since: str, provider: str | None = None, org_ref: int | None = None
+) -> dict[tuple[str, int, str, str], list[str]]:
+    """The times each collected entity went down or came back from down, from
+    ``since``, by ``(provider, org_ref, entity_type, entity_id)``."""
+    where, params = "", [since]
+    if provider is not None and org_ref is not None:
+        where = " AND provider = ? AND org_ref = ?"
+        params += [provider, int(org_ref)]
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT provider, org_ref, entity_type, entity_id, transition_at
+                FROM topology_availability_transitions
+                WHERE transition_at >= ?{where}
+                  AND ((new_state = 'down' AND old_state IN ('up', 'degraded'))
+                    OR (old_state = 'down' AND new_state IN ('up', 'degraded')))""",  # nosec B608 - fixed clause
+            tuple(params),
+        )
+        changes: dict[tuple[str, int, str, str], list[str]] = {}
+        for row in rows_to_list(await cursor.fetchall()):
+            key = (str(row["provider"]), int(row["org_ref"]), str(row["entity_type"]), str(row["entity_id"]))
+            changes.setdefault(key, []).append(str(row["transition_at"]))
+        return changes
     finally:
         await db.close()
 
@@ -2970,6 +3221,8 @@ async def acknowledge_matching_alerts(
     subject_kind: str = "",
     subject_ref: str = "",
     dedup_keys: Iterable[str] | None = None,
+    group_by: str = "",
+    group_key: str = "",
 ) -> int:
     """Acknowledge every unacknowledged alert ``get_monitoring_alerts``
     lists with these filters, on every page (``_alerts_where``, so the list,
@@ -2993,6 +3246,8 @@ async def acknowledge_matching_alerts(
         subject_kind=subject_kind,
         subject_ref=subject_ref,
         dedup_keys=dedup_keys,
+        group_by=group_by,
+        group_key=group_key,
     )
     expiry_sql, expiry_params = _ack_expiry_sql(expires_minutes)
     db = await _dbcore.get_db()
@@ -3009,6 +3264,98 @@ async def acknowledge_matching_alerts(
         )
         await db.commit()
         return cursor.rowcount
+    except Exception:
+        await db.rollback()
+        raise
+    finally:
+        await db.close()
+
+
+def _resolvable_where(
+    state: str,
+    *,
+    host_id: int | None = None,
+    severity: str | None = None,
+    search: str = "",
+    metric: str | None = None,
+    source: str = "",
+    group_ids: Iterable[int] | None = None,
+    rule_id: int | None = None,
+    owner: str | None = None,
+    dedup_key: str = "",
+    subject_kind: str = "",
+    subject_ref: str = "",
+    dedup_keys: Iterable[str] | None = None,
+    max_id: int | None = None,
+    group_by: str = "",
+    group_key: str = "",
+) -> tuple[str, list]:
+    """``_alerts_where`` for the alerts a resolve may change: those the list's
+    filters match whose state is not ``resolved``. ``state`` is the list's
+    state filter ('' : every state)."""
+    return _alerts_where(
+        host_id,
+        None,
+        severity,
+        group_ids,
+        search,
+        metric,
+        source=source,
+        state=state or "unresolved",
+        rule_id=rule_id,
+        owner=owner,
+        dedup_key=dedup_key,
+        subject_kind=subject_kind,
+        subject_ref=subject_ref,
+        dedup_keys=dedup_keys,
+        max_id=max_id,
+        group_by=group_by,
+        group_key=group_key,
+    )
+
+
+async def count_resolvable_alerts(state: str = "", **filters: Any) -> tuple[int, int]:
+    """How many alerts ``resolve_matching_alerts`` would resolve with these
+    filters, and the newest of their ids (0: none), to pass to it as
+    ``max_id`` so alerts raised meanwhile are left alone."""
+    where, params = _resolvable_where(state, **filters)
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT COUNT(*) AS n, COALESCE(MAX(a.id), 0) AS newest FROM monitoring_alerts a
+                LEFT JOIN hosts h ON h.id = a.host_id
+                WHERE ({where}) AND a.state <> 'resolved'""",  # nosec B608 - fixed clauses, placeholders only
+            tuple(params),
+        )
+        row = row_to_dict(await cursor.fetchone())
+        return int(row["n"]), int(row["newest"])
+    finally:
+        await db.close()
+
+
+async def resolve_matching_alerts(resolved_by: str, state: str = "", **filters: Any) -> int:
+    """``resolve_alerts_by_operator`` for every alert the list's filters
+    match, on every page, in one statement (``_resolvable_where``; ``group_ids``
+    keeps the alerts of hosts in those inventory groups). Returns how many
+    were resolved."""
+    where, params = _resolvable_where(state, **filters)
+    # Checked again on the row itself: one that someone else resolved or
+    # acknowledged while this ran is left as they set it.
+    state_sql = "state = ?" if state in ("open", "acknowledged") else "state <> 'resolved'"
+    state_params = (state,) if state in ("open", "acknowledged") else ()
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            f"""UPDATE monitoring_alerts
+                SET {_OPERATOR_RESOLVE_SET}
+                WHERE {state_sql} AND id IN (
+                    SELECT a.id FROM monitoring_alerts a
+                    LEFT JOIN hosts h ON h.id = a.host_id
+                    WHERE {where})""",  # nosec B608 - fixed clauses, placeholders only
+            (resolved_by, resolved_by, *state_params, *params),
+        )
+        await db.commit()
+        return int(cursor.rowcount or 0)
     except Exception:
         await db.rollback()
         raise

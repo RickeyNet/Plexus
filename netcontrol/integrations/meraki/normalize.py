@@ -32,6 +32,7 @@ import re
 from datetime import UTC, datetime
 from typing import Any
 
+from netcontrol.integrations.meraki import eox as meraki_eox, firmware as meraki_firmware
 from netcontrol.integrations.meraki.dhcp_subnets import snapshot_pools as dhcp_snapshot_pools
 from netcontrol.integrations.meraki.forwarding import appliance_block, canonical, peer_block, share, switch_block
 from netcontrol.integrations.meraki.wireless import access_points as wireless_access_points
@@ -409,12 +410,16 @@ class _Builder:
 
         self.nodes: dict[str, dict] = {}
         self.edges: list[dict] = []
+        # LLDP / CDP neighbors by serial and port (``port_links``).
+        self.port_neighbors: list[dict[str, str]] = []
         self._pair_edges: dict[frozenset, list[dict]] = {}
         self.device_by_mac: dict[str, str] = {}
         self.device_by_name: dict[str, str] = {}
         self.external_by_key: dict[tuple[str, str], str] = {}
         self.appliance_by_net: dict[str, str] = {}
 
+        # Hardware end of sale / end of support per serial (``meraki.eox``).
+        self.eox_by_serial = meraki_eox.by_serial(self.org_data.get(meraki_eox.ORG_KEY))
         self.status_by_serial = {
             s.get("serial"): s for s in self.org_data.get("device_statuses") or [] if isinstance(s, dict)
         }
@@ -626,6 +631,9 @@ class _Builder:
                 }
                 peer_id = self._resolve_neighbor(node["site"], mac=mac, name=str(name), ip=str(ip), info=info)
                 peer = self.nodes[peer_id]
+                self._add_port_neighbor(
+                    serial, local_port, peer, info, name=str(name), ip=str(ip), protocol="lldp" if lldp else "cdp"
+                )
                 rows.append(
                     [
                         local_port,
@@ -649,6 +657,52 @@ class _Builder:
                         edge[mine], edge[theirs] = str(local_port), remote_port
                         break
             node["_neighbors"] = rows
+
+    def _add_port_neighbor(
+        self, serial: str, port: Any, peer: dict, info: dict, *, name: str = "", ip: str = "", protocol: str = "lldp"
+    ) -> None:
+        self.port_neighbors.append(
+            {
+                "serial": serial,
+                "port": str(port),
+                "name": name or str(peer["label"]),
+                "ip": ip,
+                "platform": " ".join(t for t in (info.get("platform"), info.get("description")) if t),
+                "capabilities": info.get("capabilities") or "",
+                "protocol": protocol,
+                "product": "" if peer["kind"] == "external" else peer["kind"],
+            }
+        )
+
+    def port_links(self) -> dict[str, Any]:
+        """What the device ports connect to, for ``netcontrol.port_links``:
+        the LLDP / CDP ``neighbors`` by serial and port, with the ones only
+        the link layer topology named, and the ``channels`` (link
+        aggregations) of the switches whose aggregations were read. Run after
+        ``build_lldp_cdp`` and before the device sections take ``_info``."""
+        named = {(n["serial"], _norm_port(n["port"])) for n in self.port_neighbors}
+        for edge in self.edges:
+            if edge["kind"] != "lan":
+                continue
+            for mine, port, other in (("a", "a_port", "b"), ("b", "b_port", "a")):
+                node, peer = self.nodes[edge[mine]], self.nodes[edge[other]]
+                serial = node.get("serial")
+                if serial and edge[port] and (serial, _norm_port(edge[port])) not in named:
+                    self._add_port_neighbor(serial, edge[port], peer, peer.get("_info") or {})
+        channels: dict[str, dict[str, str]] = {}
+        for net_id, detail in self.net_detail.items():
+            aggregations = detail.get("link_aggregations")
+            if not isinstance(aggregations, list):
+                continue
+            for node in self.nodes.values():
+                if node["kind"] == "switch" and node["site"] == net_id:
+                    channels.setdefault(node["serial"], {})
+            for aggregation in aggregations:
+                for member in aggregation.get("switchPorts") or []:
+                    if member.get("serial") and member.get("portId"):
+                        ports = channels.setdefault(str(member["serial"]), {})
+                        ports[str(member["portId"])] = str(aggregation.get("id") or "1")
+        return {"neighbors": self.port_neighbors, "channels": channels}
 
     def build_stack_edges(self) -> None:
         for detail in self.net_detail.values():
@@ -695,6 +749,9 @@ class _Builder:
                             ("IP assigned by", uplink.get("ipAssignedBy")),
                             ("Provider", uplink.get("provider")),
                             ("Signal type", uplink.get("signalType")),
+                            ("Connection type", uplink.get("connectionType")),
+                            ("RSRP (dBm)", (uplink.get("signalStat") or {}).get("rsrp")),
+                            ("RSRQ (dB)", (uplink.get("signalStat") or {}).get("rsrq")),
                             ("Loss / latency", latest_text(samples)),
                         ],
                     ),
@@ -788,6 +845,57 @@ class _Builder:
 
     # ── Detail sections ────────────────────────────────────────────────────
 
+    def _firmware_status(self, node: dict, sections: list[dict]) -> None:
+        """The firmware status of a device's product in its network (see
+        ``meraki.firmware``): a node field for the software tracker and a
+        "Firmware status" section."""
+        status = meraki_firmware.device_status(
+            (self.net_detail.get(node["site"]) or {}).get(meraki_firmware.NETWORK_KEY),
+            (self.raw.get("org") or {}).get(meraki_firmware.ORG_KEY),
+            str(node["site"] or ""),
+            str(node["kind"] or ""),
+        )
+        if not status:
+            return
+        node["firmware_status"] = status
+        upcoming = status.get("next_upgrade") or {}
+        _add(
+            sections,
+            kv_section(
+                "Firmware status",
+                [
+                    ("Running release", status.get("current")),
+                    ("Release type", status.get("release_type")),
+                    ("Latest stable", status.get("latest_stable")),
+                    ("Behind latest stable", ("Yes" if status["behind"] else "No") if "behind" in status else ""),
+                    ("Release trains behind", status.get("trains_behind") if status.get("behind") else ""),
+                    ("Upgrade scheduled", upcoming.get("time")),
+                    ("Upgrade target", upcoming.get("to")),
+                ],
+            ),
+        )
+
+    def _hardware_eox(self, node: dict, sections: list[dict]) -> None:
+        """The end-of-sale and end-of-support status the Dashboard reports
+        for a device (see ``meraki.eox``): a node field for the software
+        tracker and a "Hardware end of life" section. Nothing when the
+        Dashboard gave no status."""
+        eox = self.eox_by_serial.get(str(node.get("serial") or ""))
+        if not eox:
+            return
+        node["hardware_eox"] = dict(eox)
+        _add(
+            sections,
+            kv_section(
+                "Hardware end of life",
+                [
+                    ("Status", meraki_eox.LABELS[eox["status"]]),
+                    ("End of sale", eox["end_of_sale"]),
+                    ("End of support", eox["end_of_support"]),
+                ],
+            ),
+        )
+
     def build_device_sections(self) -> None:
         devices = {d.get("serial"): d for d in self.raw.get("devices") or []}
         for node in self.nodes.values():
@@ -833,6 +941,8 @@ class _Builder:
                     ],
                 ),
             )
+            self._firmware_status(node, sections)
+            self._hardware_eox(node, sections)
             _add(
                 sections,
                 table_section(
@@ -1791,6 +1901,7 @@ def build_snapshot(raw: dict, inventory: InventoryIndex | None = None) -> dict[s
     builder.build_stack_edges()
     builder.build_uplinks()
     builder.build_vpn()
+    port_links = builder.port_links()
     builder.build_device_sections()
     sites = builder.build_sites()
     builder.build_forwarding()
@@ -1819,6 +1930,8 @@ def build_snapshot(raw: dict, inventory: InventoryIndex | None = None) -> dict[s
     return {
         "schema": SCHEMA_VERSION,
         "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        # Taken out before the snapshot is stored (netcontrol.port_links).
+        "port_links": port_links,
         "org": {
             "id": str(organization.get("id") or ""),
             "name": organization.get("name") or "Meraki organization",

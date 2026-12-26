@@ -52,6 +52,37 @@ def test_ipv6_64_snapshot_does_not_enumerate(snap_db):
     asyncio.run(_go())
 
 
+def test_ipv6_64_snapshot_stores_a_huge_reserved_range(snap_db):
+    """A reserved range of 2**63 addresses or more overflows the count
+    column: the stored count is clamped, in one snapshot and in the pass
+    over every subnet, and the percent keeps the true share."""
+    int64_max = 2**63 - 1
+
+    async def _go():
+        subnet = "2001:db8:0:7::/64"
+        # 2**63 addresses, then the whole subnet.
+        await db_module.create_ipam_reservation(subnet, start_ip="2001:db8:0:7::1", end_ip="2001:db8:0:7:8000::")
+        row = await asyncio.wait_for(db_module.snapshot_subnet_utilization(subnet), timeout=10)
+        assert row is not None
+        assert row["reserved"] == int64_max
+        assert row["utilization_pct"] == pytest.approx(50.0)
+
+        await db_module.create_ipam_reservation(
+            subnet, start_ip="2001:db8:0:7::", end_ip="2001:db8:0:7:ffff:ffff:ffff:ffff"
+        )
+        row = await asyncio.wait_for(db_module.snapshot_subnet_utilization(subnet), timeout=10)
+        assert (row["total"], row["reserved"], row["free"]) == (int64_max, int64_max, 0)
+        assert row["utilization_pct"] == pytest.approx(100.0)
+
+        # A host makes the pass over every subnet take this one in.
+        await _add_host("v6reserved", "2001:db8:0:7::5")
+        rows = await asyncio.wait_for(db_module.capture_subnet_utilization(), timeout=10)
+        stored = [r for r in rows if r["subnet"] == subnet]
+        assert [r["reserved"] for r in stored] == [int64_max]
+
+    asyncio.run(_go())
+
+
 def test_slash31_reports_two_usable_hosts(snap_db):
     async def _go():
         await _add_host("p2p-a", "10.10.0.0")

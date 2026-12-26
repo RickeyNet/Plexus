@@ -417,6 +417,8 @@ def test_mx_filters_without_zones():
     assert dscp.unresolved == ["dscp ef"]
     [pbr] = [e for e in protect if e.name == "pbr"]
     assert pbr.action == "allow" and pbr.unresolved == ["routing-instance OTHER (filter-based forwarding)"]
+    # What it matches on is read, what becomes of the traffic is not.
+    assert [e.name for e in protect if e.opaque] == ["pbr"] and not any(e.opaque for e in combined)
     statics = {(r.prefix, r.interface) for r in config.static_routes}
     assert ("10.8.0.0/16", "null (reject)") in statics
     assert config.routing == ["IS-IS", "OSPFv3"] and IPV6_FILTERS in config.notes
@@ -571,6 +573,54 @@ def test_srx_policies_decide_and_the_filter_lets_only_established_replies_in():
     assert dropped["status"] == "blocked" and dropped["rule"] == 7
 
 
+def test_srx_filter_term_with_an_effect_that_is_not_read_ends_the_filter():
+    def https(*lines: str) -> tuple[str, dict]:
+        # The users' network is a second address of the interface the filter is bound to.
+        applied = "set interfaces ge-0/0/1 unit 0 family inet filter input USERS-IN"
+        terms = [f"set firewall family inet filter USERS-IN {line}" for line in lines]
+        tracer = _srx_tracer(SRX + "\n".join([applied, *terms]) + "\n")
+        result = tracer.trace("10.10.0.20", "192.0.2.50", source_node=9, protocol="tcp", port=443)
+        return result["verdict"], _item(result["request"], "ACL USERS-IN in on trust (ge-0/0/1.0)")
+
+    def says(item: dict) -> tuple[str, int | None, str]:
+        return item["status"], item["rule"], item["text"].partition(")")[2].lstrip(": ")
+
+    users, rest = "term users from source-address 10.10.0.0/24", "term rest then accept"
+    # A condition Plexus cannot evaluate: the term may apply, and the last one accepts the traffic either way.
+    verdict, item = https(users, "term users from dscp ef", "term users then accept", rest)
+    assert verdict == "allowed" and says(item) == ("ok", 2, "allows it. Rule 1 may also apply, with the same result.")
+    # A term that leaves the traffic to the next one decides nothing.
+    verdict, item = https(users, "term users then next term", rest)
+    assert verdict == "allowed" and says(item) == ("ok", 2, "allows it.")
+    # Where the term sends the traffic is not known, whatever the terms after it say.
+    for effect, named in (
+        ("then routing-instance GUEST", "routing-instance GUEST (filter-based forwarding)"),
+        ("then next-ip 192.0.2.9/32", "next-ip 192.0.2.9/32 (filter-based forwarding)"),
+        ("then next-interface ge-0/0/4.0", "next-interface ge-0/0/4.0 (filter-based forwarding)"),
+        ("then logical-system LAB", "logical-system LAB"),
+        ("then decapsulate gre routing-instance GUEST", "decapsulate gre routing-instance GUEST"),
+        ("then ipsec-sa HQ", "ipsec-sa HQ"),
+        ("filter OTHER", "filter OTHER"),
+    ):
+        verdict, item = https(users, f"term users {effect}", rest)
+        assert verdict == "unknown", effect
+        assert says(item) == ("unknown", 1, f"also matches on {named}, which Plexus cannot evaluate.")
+    # Counting, logging or marking what it accepts changes nothing.
+    marks = [f"term users then {action}" for action in ("count USERS", "log", "forwarding-class EF", "accept")]
+    assert https(users, *marks, "term rest then discard")[0] == "allowed"
+    # Statements a group adds to the filter can be in any of its terms.
+    verdict, item = https("apply-groups EXTRA", users, "term users then accept", rest)
+    assert verdict == "unknown" and "apply-groups EXTRA" in item["text"]
+    # A filter the configuration does not hold, in a list of filters.
+    listed = SRX + (
+        "set interfaces ge-0/0/1 unit 0 family inet filter input-list NOWHERE\n"
+        "set interfaces ge-0/0/1 unit 0 family inet filter input-list USERS-OUT\n"
+    )
+    result = _srx_tracer(listed).trace("10.10.0.20", "192.0.2.50", source_node=9, protocol="tcp", port=443)
+    item = _item(result["request"], "ACL NOWHERE + USERS-OUT in on trust (ge-0/0/1.0)")
+    assert item["status"] == "unknown" and "filter NOWHERE (not in the configuration)" in item["text"]
+
+
 # ── Source identities ───────────────────────────────────────────────────────
 
 
@@ -627,7 +677,7 @@ def test_srx_trace_from_a_user_decides_source_identity():
     # Asked about no user: unknown, as it always was.
     verdict, status, text = _https_to_dmz(tracer)
     assert (verdict, status) == ("unknown", "unknown")
-    assert text.endswith("also matches on source-identity alice, which Plexus cannot evaluate.")
+    assert "also matches on source-identity alice, which Plexus cannot evaluate." in text
 
     # The user of that name, with a domain or without: allowed.
     for user in ("alice", "example.com\\alice"):
@@ -635,9 +685,13 @@ def test_srx_trace_from_a_user_decides_source_identity():
         assert (verdict, status) == ("allowed", "ok") and text.endswith("on source-identity alice.")
     # Anyone else may hold the role or group of that name: unknown, never no.
     verdict, _status, text = _https_to_dmz(tracer, "bob")
-    assert verdict == "unknown" and text.endswith(
-        "may match user bob: it names source-identity alice, which may be a role or a group whose members are "
-        "not collected."
+    assert (
+        verdict == "unknown"
+        and (
+            "may match user bob: it names source-identity alice, which may be a role or a group whose members are "
+            "not collected."
+        )
+        in text
     )
 
 

@@ -32,6 +32,10 @@ export function sourceLabel(source: string | null | undefined): string {
       return 'Imported';
     case 'cisco-psirt':
       return 'Cisco PSIRT';
+    case 'cisco-psirt-meraki':
+      return 'Cisco PSIRT (Meraki)';
+    case 'firmware':
+      return 'Meraki firmware status';
     case 'github-ghsa':
       return 'GitHub advisories';
     case 'probe':
@@ -306,6 +310,13 @@ export function barWidth(count: number, max: number): number {
   return Math.max(4, Math.round((count / max) * 100));
 }
 
+/** Tooltip and accessible name of a device row's Alerts cell, which opens the device's advisories. */
+export function deviceAlertsLabel(device: { name: string; alert_count?: number; unacknowledged_alerts?: number }): string {
+  const count = device.alert_count ?? 0;
+  if (count <= 0) return `Show advisories for ${device.name}: no open alerts`;
+  return `Show advisories for ${device.name}: ${count} open alert${count === 1 ? '' : 's'}, ${device.unacknowledged_alerts ?? 0} unacknowledged`;
+}
+
 export type SoftwareTab = 'versions' | 'upgrades' | 'lifecycle';
 
 // ── Software end of life (release series; not the hardware lifecycle) ──────
@@ -380,4 +391,46 @@ export function validateSoftwareEolEntry(input: SoftwareEolEntryPayload): Softwa
   const url = (input.url ?? '').trim();
   if (url && !/^https?:\/\//i.test(url)) errors.url = 'The URL must start with http:// or https://.';
   return errors;
+}
+
+// ── Meraki advisories and firmware status ───────────────────────────────────
+
+export const MERAKI_PAGES_MIN = 1;
+export const MERAKI_PAGES_MAX = 20;
+export const MERAKI_PAGES_DEFAULT = 5;
+
+interface MatchFields {
+  source?: string;
+  advisory_source?: string;
+  affected_versions?: readonly string[];
+  match_confidence?: string;
+  match_note?: string;
+}
+
+/**
+ * True when a Meraki advisory states no affected version, so it matches every
+ * device of its family. An alert carries the server's `match_confidence`; an
+ * advisory row is judged by its source and a lone `*` version.
+ */
+export function isUnconfirmedMatch(item: MatchFields | null | undefined): boolean {
+  if (!item) return false;
+  if (item.match_confidence) return item.match_confidence === 'unconfirmed';
+  return (item.source ?? item.advisory_source) === 'cisco-psirt-meraki' && (item.affected_versions ?? []).includes('*');
+}
+
+/** Tooltip of the "Unconfirmed" marker. */
+export function unconfirmedTitle(item: MatchFields | null | undefined): string {
+  return item?.match_note || 'Affected version not stated by Cisco: matched to every device of the family';
+}
+
+/** True for a generated firmware-status finding (behind stable, beta, upgrade scheduled). */
+export function isFirmwareFinding(item: MatchFields | null | undefined): boolean {
+  return (item?.source ?? item?.advisory_source) === 'firmware';
+}
+
+/** The Meraki page cap as a whole number in 1-20, or null when the text is not one. */
+export function parseMerakiPages(text: string): number | null {
+  const value = Number(text.trim());
+  if (!text.trim() || !Number.isInteger(value)) return null;
+  return value >= MERAKI_PAGES_MIN && value <= MERAKI_PAGES_MAX ? value : null;
 }

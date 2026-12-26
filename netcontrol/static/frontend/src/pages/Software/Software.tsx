@@ -1,11 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 
-import { Badge, SeverityBadge } from '@/components/Badge';
-import { BusyButton } from '@/components/BusyButton';
+import { SeverityBadge } from '@/components/Badge';
 import { DataTable } from '@/components/DataTable';
 import { DeleteButton } from '@/components/DeleteButton';
-import { LoadingState } from '@/components/LoadingState';
 import { Menu, MenuItem, MenuSeparator } from '@/components/Menu';
 import { PageHeader } from '@/components/PageHeader';
 import { PageHelp } from '@/components/PageHelp';
@@ -39,13 +37,16 @@ import { UpgradesContent } from '@/pages/Upgrades/Upgrades';
 import { formatBackendDateTime } from '@/lib/datetime';
 
 import { AdvisoryModal } from './AdvisoryModal';
+import { FieldNoticeBadge, KnownExploitedBadge, MerakiBadges, SoftwareAlertItem } from './AlertParts';
 import { ConnectivityModal } from './ConnectivityModal';
+import { DeviceAdvisoriesModal } from './DeviceAdvisoriesModal';
 import { DeviceHistoryModal } from './DeviceHistoryModal';
+import { DevicesCard } from './DevicesCard';
 import { BugIdLinks, CveLinks } from './EntryIds';
 import { ImportAdvisoriesModal } from './ImportAdvisoriesModal';
 import { LifecycleTab } from './LifecycleTab';
 import { SettingsModal } from './SettingsModal';
-import { SoftwareEolCard, SoftwareEolChip } from './SoftwareEol';
+import { SoftwareEolCard } from './SoftwareEol';
 import {
   ADVISORY_KIND_FILTERS,
   type AdvisoryKindFilter,
@@ -56,7 +57,6 @@ import {
   affectedVersionsText,
   barWidth,
   isFieldNotice,
-  knownExploitedTitle,
   matchesAdvisoryKind,
   matchesSoftwareEolFilter,
   searchMatchText,
@@ -71,7 +71,8 @@ type ModalState =
   | { kind: 'import' }
   | { kind: 'settings' }
   | { kind: 'connectivity' }
-  | { kind: 'history'; device: SoftwareDevice };
+  | { kind: 'history'; device: SoftwareDevice }
+  | { kind: 'device-advisories'; device: SoftwareDevice };
 
 const PLATFORM_FALLBACK = 'Other';
 
@@ -541,6 +542,10 @@ function VersionsTab() {
                   loading={overview.isPending}
                   filtered={Boolean(platform || source || search || eolFilter)}
                   onHistory={(device) => setModal({ kind: 'history', device })}
+                  onAdvisories={(device) => setModal({ kind: 'device-advisories', device })}
+                  coverage={data?.advisory_coverage}
+                  isAdmin={isAdmin}
+                  onOpenSettings={() => setModal({ kind: 'settings' })}
                 />
                 <AlertsCard
                   alerts={alerts}
@@ -593,120 +598,23 @@ function VersionsTab() {
       {modal.kind === 'history' && (
         <DeviceHistoryModal device={modal.device} onClose={() => setModal({ kind: 'none' })} />
       )}
+      {modal.kind === 'device-advisories' && (
+        <DeviceAdvisoriesModal
+          device={modal.device}
+          canWrite={canWrite}
+          onAcknowledge={(a) => void handleAcknowledge(a)}
+          isAcknowledging={acknowledging.isPending}
+          onClose={() => setModal({ kind: 'none' })}
+          coverage={data?.advisory_coverage}
+          isAdmin={isAdmin}
+          onOpenSettings={() => setModal({ kind: 'settings' })}
+        />
+      )}
     </div>
   );
 }
 
 // ── Cards ──────────────────────────────────────────────────────────────────
-
-interface DevicesCardProps {
-  devices: SoftwareDevice[];
-  loading: boolean;
-  filtered: boolean;
-  onHistory: (device: SoftwareDevice) => void;
-}
-
-function DevicesCard({ devices, loading, filtered, onHistory }: DevicesCardProps) {
-  return (
-    <div className="card">
-      <div style={{ marginBottom: '0.75rem' }}>
-        <h3 style={{ margin: 0 }}>Devices</h3>
-        <div className="text-muted" style={{ fontSize: '0.88em', marginTop: '0.2rem' }}>
-          {devices.length} device{devices.length === 1 ? '' : 's'}
-          {filtered ? ' matching the filter' : ''}
-        </div>
-      </div>
-      {loading ? (
-        <LoadingState text="Loading devices…" />
-      ) : devices.length === 0 ? (
-        <div className="empty-state">
-          <p>
-            {filtered
-              ? 'No device matches the filter.'
-              : 'No software versions yet. Poll your inventory (SNMP enrichment stores the version) or collect a Meraki, Cato or Cisco FMC topology, then Refresh.'}
-          </p>
-        </div>
-      ) : (
-        <DataTable>
-          <thead>
-            <tr>
-              <th>Device</th>
-              <th>Source</th>
-              <th>Platform</th>
-              <th>Model</th>
-              <th>Version</th>
-              <th>Alerts</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {devices.map((d) => (
-              <tr key={d.device_key}>
-                <td>
-                  <div style={{ fontWeight: 600 }}>{d.name}</div>
-                  <div className="text-muted" style={{ fontSize: '0.82em' }}>
-                    {[d.site, d.org_name, d.serial].filter(Boolean).join(' · ')}
-                  </div>
-                </td>
-                <td>{sourceLabel(d.source)}</td>
-                <td>{d.platform_label ?? d.platform}</td>
-                <td>{d.model || <span className="text-muted">-</span>}</td>
-                <td>
-                  <span style={{ fontWeight: 600 }}>{d.version}</span>
-                  {d.behind_newest && (
-                    <span
-                      className="badge badge-warning"
-                      style={{ fontSize: '0.7em', marginLeft: '0.4rem' }}
-                      title="A newer version of this platform is running elsewhere in the fleet"
-                    >
-                      behind
-                    </span>
-                  )}
-                  {d.update_available && (
-                    <span
-                      className="badge badge-warning"
-                      style={{ fontSize: '0.7em', marginLeft: '0.4rem' }}
-                      title="The application reports this release as available"
-                    >
-                      update {d.update_available}
-                    </span>
-                  )}
-                  {d.changed_at && (
-                    <div className="text-muted" style={{ fontSize: '0.8em' }} title={formatBackendDateTime(d.changed_at, 'Never')}>
-                      was {d.previous_version || '?'}
-                    </div>
-                  )}
-                  {d.lifecycle && d.lifecycle.status !== 'unknown' && (
-                    <div style={{ marginTop: '0.2rem' }}>
-                      <SoftwareEolChip status={d.lifecycle} />
-                    </div>
-                  )}
-                </td>
-                <td>
-                  {(d.alert_count ?? 0) > 0 ? (
-                    <SeverityBadge
-                      severity={d.worst_severity}
-                      title={`${d.unacknowledged_alerts ?? 0} unacknowledged`}
-                    >
-                      {d.alert_count} {severityLabel(d.worst_severity).toLowerCase()}
-                    </SeverityBadge>
-                  ) : (
-                    <span className="text-muted">-</span>
-                  )}
-                </td>
-                <td style={{ textAlign: 'right' }}>
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => onHistory(d)}>
-                    History
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </DataTable>
-      )}
-    </div>
-  );
-}
 
 function SpreadCard({ spread }: { spread: SoftwarePlatformSpread[] }) {
   return (
@@ -776,77 +684,18 @@ function AlertsCard({ alerts, search, canWrite, onAcknowledge, isAcknowledging }
             {alerts.length} open alert{alerts.length === 1 ? '' : 's'}, {open} unacknowledged
           </div>
           {alerts.map((a) => (
-            <div key={a.id} style={{ padding: '0.7rem 0', borderBottom: '1px solid var(--border)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.75rem', alignItems: 'flex-start' }}>
-                <div>
-                  <SeverityBadge
-                    severity={a.severity}
-                    title={severitySourceLabel(a.severity_source)}
-                    style={{ marginRight: '0.4rem' }}
-                  >
-                    {severityLabel(a.severity)}
-                    {a.cvss != null ? ` ${a.cvss}` : ''}
-                  </SeverityBadge>
-                  <FieldNoticeBadge item={a} />
-                  <KnownExploitedBadge item={a} />
-                  {a.url ? (
-                    <a href={a.url} target="_blank" rel="noreferrer">
-                      {a.advisory_id}
-                    </a>
-                  ) : (
-                    <strong>{a.advisory_id}</strong>
-                  )}
-                  <div style={{ fontSize: '0.9em', marginTop: '0.2rem' }}>{a.title}</div>
-                  <div className="text-muted" style={{ fontSize: '0.85em', marginTop: '0.2rem' }}>
-                    <strong>{a.device_name ?? a.device_key}</strong>
-                    {a.model ? ` (${a.model})` : ''} runs {a.version ?? '?'}
-                    {a.site ? ` · ${a.site}` : ''}
-                    {a.fixed_versions.length > 0 ? ` · fixed in ${a.fixed_versions.slice(0, 3).join(', ')}` : ''}
-                  </div>
-                  <CveLinks item={a} max={3} search={search} />
-                  <BugIdLinks ids={a.bug_ids} max={3} search={search} />
-                  {a.acknowledged && (
-                    <div className="text-muted" style={{ fontSize: '0.8em' }}>
-                      Acknowledged by {a.acknowledged_by || 'someone'} {formatBackendDateTime(a.acknowledged_at, 'Never')}
-                    </div>
-                  )}
-                </div>
-                {canWrite && !a.acknowledged && (
-                  <BusyButton
-                    className="btn btn-secondary btn-sm"
-                    busy={isAcknowledging(a.id)}
-                    onClick={() => onAcknowledge(a)}
-                  >
-                    Acknowledge
-                  </BusyButton>
-                )}
-              </div>
-            </div>
+            <SoftwareAlertItem
+              key={a.id}
+              alert={a}
+              search={search}
+              canWrite={canWrite}
+              busy={isAcknowledging(a.id)}
+              onAcknowledge={onAcknowledge}
+            />
           ))}
         </>
       )}
     </div>
-  );
-}
-
-/** "Known exploited" when a CVE of the advisory is in the CISA KEV catalogue, its dates in the tooltip. */
-function KnownExploitedBadge({ item }: { item: SoftwareAdvisory | SoftwareAlert }) {
-  const title = knownExploitedTitle(item);
-  if (!title) return null;
-  return (
-    <Badge tone="danger" size="sm" title={title} style={{ marginRight: '0.4rem' }}>
-      Known exploited
-    </Badge>
-  );
-}
-
-/** Marks a field notice's row; security advisories carry no marker. */
-function FieldNoticeBadge({ item }: { item: SoftwareAdvisory | SoftwareAlert }) {
-  if (!isFieldNotice(item)) return null;
-  return (
-    <Badge tone="info" size="sm" title="Cisco field notice" style={{ marginRight: '0.4rem' }}>
-      Field notice
-    </Badge>
   );
 }
 
@@ -957,6 +806,7 @@ function AdvisoriesCard({
                   {adv.cvss != null ? ` ${adv.cvss}` : ''}
                 </SeverityBadge>
                 <FieldNoticeBadge item={adv} />
+                <MerakiBadges item={adv} />
                 <KnownExploitedBadge item={adv} />
                 {adv.url ? (
                   <a href={adv.url} target="_blank" rel="noreferrer">

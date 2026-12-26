@@ -8,7 +8,9 @@ import {
   applyCampaignCacheEvent,
   useCancelUpgradeCampaign,
   useCancelUpgradeDevices,
+  useCommitUpgradeDevices,
   useConfirmUpgradeLogicReset,
+  useReadUpgradeInstallState,
   useUpgradeCampaign,
 } from '@/api/upgrades';
 import { Badge } from '@/components/Badge';
@@ -25,6 +27,7 @@ import { LOG_BUFFER_CAP, useBufferedLog } from '@/lib/logBuffer';
 
 import { DeviceUpgradeLogModal } from './DeviceUpgradeLogModal';
 import { PhaseConfirmModal } from './PhaseConfirmModal';
+import { UpgradeStateSection } from './UpgradeStateSection';
 import {
   bootModeDisplay,
   campaignStatusBadgeClass,
@@ -32,6 +35,17 @@ import {
   formatBytes,
   formatEta,
   formatScheduledTime,
+  campaignShowsCpld,
+  campaignShowsEpld,
+  campaignSupportsStep,
+  commitWaitText,
+  devicePhaseText,
+  isAwaitingCommit,
+  OVERRIDE_REASON_MAX,
+  overrideReasonError,
+  planCommit,
+  waitsForPeer,
+  stateReasons,
   isUpsCampaign,
   type LiveStreamState,
   liveStreamStatus,
@@ -61,6 +75,7 @@ interface DeviceStatusUpdate {
   activate_status?: string;
   verify_status?: string;
   cpld_status?: string;
+  epld_status?: string;
   error_message?: string | null;
 }
 
@@ -82,6 +97,7 @@ interface UpgradeEventMsg {
   activate_status?: string;
   verify_status?: string;
   cpld_status?: string;
+  epld_status?: string;
   error_message?: string | null;
   sent?: number;
   total?: number;
@@ -141,8 +157,8 @@ const WRAPPED_ERROR_STYLE: CSSProperties = {
 // the only scroll container. The full log is one click away.
 const LIVE_TAIL_LINES = 12;
 
-type ColumnPhase = 'prestage' | 'transfer' | 'activate' | 'verify' | 'cpld';
-const PHASE_COLUMNS: ColumnPhase[] = ['prestage', 'transfer', 'activate', 'verify', 'cpld'];
+type ColumnPhase = 'prestage' | 'transfer' | 'activate' | 'verify' | 'cpld' | 'epld';
+const PHASE_COLUMNS: ColumnPhase[] = ['prestage', 'transfer', 'activate', 'verify', 'cpld', 'epld'];
 
 function parseObject(value: unknown): Record<string, unknown> {
   if (typeof value === 'string') {
@@ -196,6 +212,12 @@ function statusIcon(s: string | null | undefined) {
           ✋
         </span>
       );
+    case 'held':
+      return (
+        <span title="Waiting (see the status)" style={{ color: 'var(--warning)' }}>
+          ⏸
+        </span>
+      );
     case 'waiting':
       return (
         <span title="Waiting for a confirmation (see the status)" style={{ color: 'var(--warning)' }}>
@@ -214,8 +236,9 @@ function statusIcon(s: string | null | undefined) {
 // Inline legend for the per-phase status glyphs rendered by statusIcon().
 // Waiting only occurs on APC Smart-UPS devices; Manual on a UPS, or a
 // supervisor CPLD that needs the operator's switchover; Not applicable on
-// a device the CPLD step skipped.
-function PhaseIconLegend({ ups }: { ups: boolean }) {
+// a device the CPLD or EPLD step skipped; Held in a campaign with NX-OS
+// switches, whose vPC peers wait for each other.
+function PhaseIconLegend({ ups, showCpld, showEpld }: { ups: boolean; showCpld: boolean; showEpld: boolean }) {
   const items: Array<[string, string]> = [
     ['completed', 'Completed'],
     ['running', 'Running'],
@@ -225,7 +248,10 @@ function PhaseIconLegend({ ups }: { ups: boolean }) {
     ['manual', 'Manual'],
     ...(ups
       ? ([['waiting', 'Waiting for Logic Reset']] as Array<[string, string]>)
-      : ([['skipped', 'Not applicable']] as Array<[string, string]>)),
+      : showCpld || showEpld
+        ? ([['skipped', 'Not applicable']] as Array<[string, string]>)
+        : []),
+    ...(showEpld ? ([['held', 'Waiting']] as Array<[string, string]>) : []),
   ];
   return (
     <div
@@ -416,6 +442,74 @@ function PhaseStep({
   );
 }
 
+/** A held device: its wait text, Read timer and Commit, or what the second switch of a vPC pair waits for. */
+function HeldDevice({
+  device,
+  now,
+  canAct,
+  busy,
+  onCommit,
+  onReadTimer,
+}: {
+  device: UpgradeDevice;
+  now: number;
+  canAct: boolean;
+  busy: boolean;
+  onCommit: () => void;
+  onReadTimer: () => void;
+}) {
+  const wait = commitWaitText(device.commit_deadline, device.held_at, device.phase_detail, now);
+  const reasons = stateReasons(device.state_reasons);
+  const failed = device.state_verdict !== 'passed';
+  if (waitsForPeer(device)) {
+    return (
+      <div onClick={(e) => e.stopPropagation()} style={{ marginTop: '0.35rem' }}>
+        <Badge tone="warning" size="sm">
+          Waiting for confirmation
+        </Badge>
+        <div style={{ marginTop: '0.25rem' }}>
+          <button type="button" className="btn btn-sm btn-primary" onClick={onCommit} disabled={!canAct || busy}>
+            Upgrade second peer
+          </button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div onClick={(e) => e.stopPropagation()} style={{ marginTop: '0.35rem' }}>
+      <Badge tone={failed ? 'warning' : 'info'} size="sm">
+        Waiting for Commit
+      </Badge>
+      <div
+        style={{
+          fontSize: '0.85em',
+          color:
+            wait.tone === 'danger'
+              ? 'var(--danger)'
+              : wait.tone === 'warning'
+                ? 'var(--warning)'
+                : 'var(--text-muted)',
+        }}
+      >
+        {wait.text}
+      </div>
+      {failed && (
+        <div style={{ fontSize: '0.85em', color: 'var(--warning)' }}>
+          State comparison did not pass{reasons.length ? `: ${reasons.join('; ')}` : ''}
+        </div>
+      )}
+      <div style={{ display: 'flex', gap: '0.35rem', marginTop: '0.25rem' }}>
+        <button type="button" className="btn btn-sm btn-primary" onClick={onCommit} disabled={!canAct || busy}>
+          Commit
+        </button>
+        <button type="button" className="btn btn-sm btn-secondary" onClick={onReadTimer} disabled={!canAct || busy}>
+          Read timer
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function CampaignViewerModal({ campaignId, onClose }: Props) {
   const qc = useQueryClient();
   const query = useUpgradeCampaign(campaignId);
@@ -423,6 +517,15 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
   const cancelDevices = useCancelUpgradeDevices();
   const confirmLogicReset = useConfirmUpgradeLogicReset();
   const [logicResetTarget, setLogicResetTarget] = useState<UpgradeDevice | null>(null);
+  const commit = useCommitUpgradeDevices();
+  const readTimer = useReadUpgradeInstallState();
+  // Devices a Commit click covers (null: no dialog), and the typed override reason.
+  const [commitIds, setCommitIds] = useState<number[] | null>(null);
+  const [overrideText, setOverrideText] = useState('');
+  const [overrideTouched, setOverrideTouched] = useState(false);
+  const [stateDevice, setStateDevice] = useState<UpgradeDevice | null>(null);
+  // Ticks so a held device's countdown follows the clock.
+  const [now, setNow] = useState(() => Date.now());
 
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [phaseReq, setPhaseReq] = useState<PhaseRequest | null>(null);
@@ -461,8 +564,10 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
   );
   const upsCampaign = isUpsCampaign(imageMap, devices);
   const steps = upgradeStepCopy(upsCampaign);
-  // A UPS has no supervisor CPLD: no CPLD column for a UPS campaign.
-  const tableColumns = upsCampaign ? PHASE_COLUMNS.filter((p) => p !== 'cpld') : PHASE_COLUMNS;
+  // No CPLD column or step unless a device in the campaign has one to upgrade.
+  const showCpld = campaignShowsCpld(devices, upsCampaign);
+  const showEpld = campaignShowsEpld(devices);
+  const tableColumns = PHASE_COLUMNS.filter((p) => (p !== 'cpld' || showCpld) && (p !== 'epld' || showEpld));
 
   const status = campaign?.status || 'created';
   const hasActiveTask = Boolean(campaign?.is_actively_running);
@@ -505,6 +610,7 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
       activate: make(),
       verify: make(),
       cpld: make(),
+      epld: make(),
     };
     for (const d of devices) {
       for (const p of PHASE_COLUMNS) {
@@ -716,6 +822,56 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
     });
   };
 
+  const commitPlan = planCommit(devices, commitIds ?? undefined);
+  const commitTitle = commitPlan.secondPeer
+    ? 'Upgrade second peer'
+    : commitPlan.needsOverride
+      ? 'Commit anyway'
+      : 'Commit';
+  const commitAll = planCommit(devices).ids;
+  const waitingCount = commitAll.length;
+  const closeCommit = () => {
+    setCommitIds(null);
+    setOverrideText('');
+    setOverrideTouched(false);
+  };
+  const overrideError = commitPlan.needsOverride ? overrideReasonError(overrideText) : undefined;
+  const handleCommitConfirm = () => {
+    if (commitPlan.ids.length === 0) {
+      closeCommit();
+      return;
+    }
+    if (overrideError) {
+      setOverrideTouched(true);
+      return;
+    }
+    commit.mutate(
+      {
+        campaignId,
+        deviceIds: commitPlan.ids,
+        overrideReason: commitPlan.needsOverride ? overrideText : undefined,
+      },
+      {
+        onSuccess: closeCommit,
+        onError: (e) => {
+          closeCommit();
+          setAlert({ title: 'Commit failed', message: (e as Error).message });
+        },
+      },
+    );
+  };
+  useEffect(() => {
+    if (waitingCount === 0) return undefined;
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, [waitingCount]);
+  const handleReadTimer = (deviceId: number) => {
+    readTimer.mutate(
+      { campaignId, deviceId },
+      { onError: (e) => setAlert({ title: 'Could not read the timer', message: (e as Error).message }) },
+    );
+  };
+
   const handleDeviceCancelConfirm = () => {
     const ids = Array.from(selectedIds);
     if (ids.length === 0) return;
@@ -784,6 +940,7 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
   // Another user's campaign: its progress and logs are shown, its controls are off.
   const readOnly = campaign?.can_manage === false;
   const selectedCount = selectedIds.size;
+  const anyWaiting = waitingCount > 0;
   const allSelected = devices.length > 0 && selectedCount === devices.length;
   const targetText =
     selectedCount > 0
@@ -945,11 +1102,21 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
                 <button
                   className="btn btn-sm btn-secondary"
                   onClick={() => requestPhase('verify_prestage')}
-                  disabled={isRunning}
+                  disabled={isRunning || !campaignSupportsStep(devices, 'verify')}
                   title="Read-only: re-check each switch (target version running, or image on flash with matching MD5 and expanded) and update its checkmarks. Nothing is copied or reloaded."
                 >
                   Check status
                 </button>
+                {anyWaiting && !readOnly && (
+                  <button
+                    className="btn btn-sm btn-primary"
+                    onClick={() => setCommitIds(commitAll)}
+                    disabled={isRunning || commit.isPending}
+                    title="Commit every device waiting for it. Each is checked again first."
+                  >
+                    Commit all waiting ({waitingCount})
+                  </button>
+                )}
                 {canCancelActivateDevices && (
                   <button
                     className="btn btn-sm btn-danger"
@@ -982,7 +1149,7 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
                   <button
                     className="btn btn-sm btn-primary"
                     onClick={() => requestPhase('prestage')}
-                    disabled={isRunning}
+                    disabled={isRunning || !campaignSupportsStep(devices, 'prestage')}
                   >
                     Run prestage
                   </button>
@@ -997,7 +1164,7 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
                   <button
                     className="btn btn-sm btn-primary"
                     onClick={() => requestPhase('transfer')}
-                    disabled={isRunning}
+                    disabled={isRunning || !campaignSupportsStep(devices, 'transfer')}
                   >
                     Run transfer
                   </button>
@@ -1023,14 +1190,14 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
                   <button
                     className="btn btn-sm btn-danger"
                     onClick={() => requestPhase('activate')}
-                    disabled={isRunning}
+                    disabled={isRunning || !campaignSupportsStep(devices, 'activate')}
                   >
                     {steps.activateNow}
                   </button>
                   <button
                     className="btn btn-sm btn-secondary"
                     onClick={() => requestPhase('activate', true)}
-                    disabled={isRunning}
+                    disabled={isRunning || !campaignSupportsStep(devices, 'activate')}
                   >
                     Schedule…
                   </button>
@@ -1045,13 +1212,13 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
                   <button
                     className="btn btn-sm btn-primary"
                     onClick={() => requestPhase('verify')}
-                    disabled={isRunning}
+                    disabled={isRunning || !campaignSupportsStep(devices, 'verify')}
                   >
                     Verify upgrade
                   </button>
                 </PhaseStep>
 
-                {!upsCampaign && (
+                {showCpld && (
                   <PhaseStep
                     n={5}
                     title="Firmware (CPLD)"
@@ -1068,11 +1235,29 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
                     </button>
                   </PhaseStep>
                 )}
+
+                {showEpld && (
+                  <PhaseStep
+                    n={showCpld ? 6 : 5}
+                    title="Upgrade EPLD"
+                    desc={steps.epld}
+                    status={<StepStatus c={phaseCounts.epld} />}
+                  >
+                    <button
+                      className="btn btn-sm btn-danger"
+                      onClick={() => requestPhase('epld')}
+                      disabled={isRunning}
+                      title="Run after Verify. Asks the switch first and sends nothing where no EPLD needs it."
+                    >
+                      Upgrade EPLD
+                    </button>
+                  </PhaseStep>
+                )}
               </div>
             </div>
             </fieldset>
 
-            <PhaseIconLegend ups={upsCampaign} />
+            <PhaseIconLegend ups={upsCampaign} showCpld={showCpld} showEpld={showEpld} />
 
             <div className="table-scroll">
               <table
@@ -1165,7 +1350,7 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
                           const status = (live?.[key] as string | undefined) ?? d[key];
                           return (
                             <td key={p} style={{ textAlign: 'center' }}>
-                              {statusIcon(status)}
+                              {statusIcon(p === 'cpld' && d.cpld_applies === false ? 'skipped' : status)}
                             </td>
                           );
                         })}
@@ -1178,8 +1363,31 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
                             </div>
                           ) : (
                             <span style={{ opacity: 0.5 }}>
-                              {d.phase || 'pending'}
+                              {devicePhaseText(d)}
                             </span>
+                          )}
+                          {isAwaitingCommit(d) && (
+                            <HeldDevice
+                              device={d}
+                              now={now}
+                              canAct={!readOnly && !isRunning}
+                              busy={commit.isPending || readTimer.isPending}
+                              onCommit={() => setCommitIds([d.id])}
+                              onReadTimer={() => handleReadTimer(d.id)}
+                            />
+                          )}
+                          {d.state_verdict && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-secondary"
+                              style={{ marginTop: '0.35rem', marginLeft: isAwaitingCommit(d) ? '0.35rem' : 0 }}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setStateDevice(d);
+                              }}
+                            >
+                              Before / after
+                            </button>
                           )}
                           {awaitingLogicReset && (
                             <button
@@ -1276,6 +1484,7 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
           schedule={phaseReq.schedule}
           selectedDeviceIds={Array.from(selectedIds)}
           explicitDeviceIds={phaseReq.explicitDeviceIds}
+          devices={upsCampaign ? [] : devices}
           onClose={() => setPhaseReq(null)}
         />
       )}
@@ -1333,6 +1542,89 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
         }}
         onConfirm={handleLogicResetConfirm}
       />
+      <Modal
+        isOpen={commitIds !== null}
+        onClose={() => {
+          if (!commit.isPending) closeCommit();
+        }}
+        title={commitTitle}
+        size="small"
+        footer={
+          <>
+            <button type="button" className="btn btn-secondary" onClick={closeCommit} disabled={commit.isPending}>
+              Not yet
+            </button>
+            <button
+              type="button"
+              className={`btn ${commitPlan.needsOverride ? 'btn-danger' : 'btn-primary'}`}
+              onClick={handleCommitConfirm}
+              disabled={commit.isPending || commitPlan.ids.length === 0}
+            >
+              {commit.isPending ? (commitPlan.secondPeer ? 'Starting…' : 'Committing…') : commitTitle}
+            </button>
+          </>
+        }
+      >
+        <div className="stack stack-sm">
+          <div>
+            {commitPlan.secondPeer ? 'Upgrade' : 'Commit'} {commitPlan.ids.length} device{commitPlan.ids.length === 1 ? '' : 's'}:{' '}
+            {commitPlan.ids
+              .map((id) => devices.find((d) => d.id === id))
+              .map((d) => d?.hostname || d?.ip_address)
+              .join(', ') || 'none are waiting any more'}
+            .{' '}
+            {commitPlan.secondPeer
+              ? 'This installs the new version and reloads the switch. Hosts may lose connectivity if the first switch of the pair is not forwarding for them.'
+              : 'Each is checked again first, then the new version is made permanent.'}
+          </div>
+          {commitPlan.failed.length > 0 && (
+            <>
+              <Callout tone="warning">
+                {commitPlan.secondPeer ? 'The vPC pair is not healthy:' : 'The state comparison did not pass for:'}
+                <ul style={{ margin: '0.25rem 0 0', paddingLeft: '1.25rem' }}>
+                  {commitPlan.failed.map((f) => {
+                    const d = devices.find((x) => x.id === f.id);
+                    return (
+                      <li key={f.id}>
+                        {d?.hostname || d?.ip_address}: {f.reasons.join('; ') || 'the state was not compared'}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </Callout>
+              <div className="form-group">
+                <label htmlFor="commit-override-reason">
+                  {commitPlan.secondPeer ? 'Reason for upgrading it anyway' : 'Reason for committing anyway'}
+                </label>
+                <textarea
+                  id="commit-override-reason"
+                  className="form-input"
+                  rows={3}
+                  maxLength={OVERRIDE_REASON_MAX}
+                  value={overrideText}
+                  onChange={(e) => setOverrideText(e.target.value)}
+                  onBlur={() => setOverrideTouched(true)}
+                  aria-invalid={overrideTouched && !!overrideError}
+                />
+                {overrideTouched && overrideError && (
+                  <div style={{ color: 'var(--danger)', fontSize: '0.85em' }}>{overrideError}</div>
+                )}
+                <div style={{ color: 'var(--text-muted)', fontSize: '0.85em' }}>
+                  Recorded in the campaign log and the audit log with your name.
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      </Modal>
+      <Modal
+        isOpen={stateDevice !== null}
+        onClose={() => setStateDevice(null)}
+        title={`State before and after: ${stateDevice?.hostname || stateDevice?.ip_address || ''}`}
+        size="large"
+      >
+        {stateDevice && <UpgradeStateSection campaignId={campaignId} deviceId={stateDevice.id} />}
+      </Modal>
       <AlertDialog
         isOpen={alert !== null}
         title={alert?.title ?? ''}

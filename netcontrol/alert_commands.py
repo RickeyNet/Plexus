@@ -81,6 +81,9 @@ ENTRY_TOPICS: dict[str, tuple[str, ...]] = {
     "rule:license_expiry": ("system", "log"),
     "rule:software_fault": ("system", "memory", "cpu", "log"),
     "metric:cpu": ("cpu", "interfaces", "log"),
+    # A flapping device answers some of the time, unlike a down one.
+    "metric:host_flapping": ("system", "interfaces", "log"),
+    "metric:topology flapping": ("interfaces", "neighbors", "log"),
     "metric:memory": ("memory", "log"),
     "metric:interface_down": ("interfaces", "err_disabled", "log"),
     "metric:interface_critical_down": ("interface", "interfaces", "optics", "err_disabled", "log"),
@@ -109,6 +112,7 @@ NO_COMMANDS: frozenset[str] = frozenset(
         "type:cato_shared_host",
         "type:opnsense_rule_change",
         "type:ipam_subnet_full",
+        "type:ipam_ip_conflict",
         "type:hardware_lifecycle",
         "type:software_vulnerability",
         "type:poller",

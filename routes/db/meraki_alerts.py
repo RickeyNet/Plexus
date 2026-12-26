@@ -24,22 +24,29 @@ from typing import Any
 
 import routes.database as _dbcore
 from routes.database import rows_to_list
+from routes.db.alert_evidence import merge_detail, parse_detail
 from routes.db.inventory import group_ids_condition
 from routes.db.like import search_clause
 from routes.db.vendor_alerts import SEVERITY_RANK as _RANK, merge_alert_events as _merge_events
 
 __all__ = [
+    "VIA_PORT_NOT_COUNTED",
     "apply_meraki_alert_events",
     "count_meraki_alerts",
     "expire_meraki_webhook_alerts",
+    "get_meraki_alert",
     "list_meraki_alert_sources",
     "list_meraki_alerts",
+    "list_meraki_alerts_active_since",
     "meraki_device_down_alerted",
     "purge_meraki_alerts",
     "resolve_missing_meraki_alerts",
     "set_meraki_alert_raised",
 ]
 
+# How an alert held back because the interface down alert scope does not count
+# its port was handled (``alert_via``).
+VIA_PORT_NOT_COUNTED = "port_not_counted"
 _FMT = "%Y-%m-%d %H:%M:%S"
 # Copied from an event onto its row on every update.
 _FIELDS = (
@@ -82,12 +89,13 @@ def _values(event: dict) -> tuple:
     return tuple(int(event.get(f) or 0) if f == "org_ref" else str(event.get(f) or "") for f in _FIELDS)
 
 
+def _dump(detail: dict) -> str:
+    return json.dumps(detail, sort_keys=True, default=str)
+
+
 def _row(row: dict) -> dict:
     item = dict(row)
-    try:
-        item["detail"] = json.loads(item.pop("detail_json", None) or "{}")
-    except TypeError, ValueError:
-        item["detail"] = {}
+    item["detail"] = parse_detail(item.pop("detail_json", None))
     item["seen_via"] = [v for v in str(item.get("seen_via") or "").split(",") if v]
     return item
 
@@ -216,10 +224,13 @@ async def apply_meraki_alert_events(events: list[dict], *, now: str | None = Non
 
     Returns ``{"new", "updated", "reopened", "resolved", "alerts",
     "clears"}``: ``alerts`` the open rows that need an alert raised (new,
-    reopened, or worse than the alert already raised), ``clears`` the rows
-    that were resolved with an alert raised (to be cleared)."""
+    reopened, or worse than the alert already raised; a row held back as
+    ``VIA_PORT_NOT_COUNTED`` on every event, with that event's own ``detail``,
+    since one row covers every port of a switch and the next event may be
+    about another one), ``clears`` the rows that were resolved with an alert
+    raised (to be cleared)."""
     now = now or _now()
-    events = _merge_events([e for e in events if e and e.get("key")])
+    events = [e for e in events if e and e.get("key")]
     if not events:
         return {"new": 0, "updated": 0, "reopened": 0, "resolved": 0, "alerts": [], "clears": []}
     keys = sorted({str(e["key"]) for e in events})
@@ -234,6 +245,9 @@ async def apply_meraki_alert_events(events: list[dict], *, now: str | None = Non
             tuple(keys),
         )
         stored = {str(r["alert_key"]): r for r in rows_to_list(await cursor.fetchall())}
+        # A stale delivery of a closed occurrence stays out of the merge.
+        closed = {k: str(r.get("resolved_at") or "") for k, r in stored.items() if r["status"] != "open"}
+        events = _merge_events(events, closed=closed)
         # Open events first, so a batch holding both ends of one alert closes it.
         for event in sorted(events, key=lambda e: 0 if e.get("state") != "resolved" else 1):
             key = str(event["key"])
@@ -247,9 +261,16 @@ async def apply_meraki_alert_events(events: list[dict], *, now: str | None = Non
                 await db.execute(
                     """UPDATE meraki_alerts
                        SET status = 'resolved', resolved_at = ?, last_seen = ?, last_source = ?,
-                           seen_via = ?, alert_state = ''
+                           seen_via = ?, alert_state = '', detail_json = ?
                        WHERE alert_key = ?""",
-                    (resolved_at, now, source, _merge_via(row["seen_via"], source), key),
+                    (
+                        resolved_at,
+                        now,
+                        source,
+                        _merge_via(row["seen_via"], source),
+                        _dump(merge_detail(row.get("detail_json"), event.get("detail"), prefer_old=True)),
+                        key,
+                    ),
                 )
                 counts["resolved"] += 1
                 if row.get("alert_state"):
@@ -307,14 +328,16 @@ async def apply_meraki_alert_events(events: list[dict], *, now: str | None = Non
                     source,
                     # A poll re-reading the same alert is not a new occurrence.
                     0 if source == "poll" and "poll" in str(row["seen_via"]).split(",") else 1,
-                    detail if detail != "{}" else str(row.get("detail_json") or "{}"),
+                    _dump(merge_detail(row.get("detail_json"), event.get("detail"))),
                     key,
                 ),
             )
             counts["updated"] += 1
-            alerted = str(row.get("alert_state") or "")
+            held = row.get("alert_via") == VIA_PORT_NOT_COUNTED
+            alerted = "" if held else str(row.get("alert_state") or "")
             if severity in _ALERTING and _RANK.get(severity, 0) > _RANK.get(alerted, 0):
-                alerts.append({**row, **merged, "alert_key": key, "org_ref": row["org_ref"], "status": "open"})
+                worse = {**row, **merged, "alert_key": key, "org_ref": row["org_ref"], "status": "open"}
+                alerts.append({**worse, "detail": event.get("detail") or {}} if held else worse)
         await db.commit()
     finally:
         await db.close()
@@ -406,6 +429,36 @@ async def meraki_device_down_alerted(org_ref: int, serial: str) -> bool:
             (int(org_ref), serial.upper()),
         )
         return (await cursor.fetchone()) is not None
+    finally:
+        await db.close()
+
+
+async def list_meraki_alerts_active_since(org_ref: int, since: str, *, limit: int = 500) -> list[dict]:
+    """The alerts of one organization that were open at or after ``since``
+    (UTC ``YYYY-MM-DD HH:MM:SS``): the open ones and those resolved since
+    then, open first, then the most recently seen, at most ``limit``. What may explain a topology
+    availability alert (``netcontrol.integrations.meraki.incident_match``)."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            """SELECT * FROM meraki_alerts
+               WHERE org_ref = ? AND (status = 'open' OR resolved_at >= ?)
+               ORDER BY CASE status WHEN 'open' THEN 0 ELSE 1 END, last_seen DESC, alert_key
+               LIMIT ?""",
+            (int(org_ref), str(since), max(1, int(limit))),
+        )
+        return [_row(r) for r in rows_to_list(await cursor.fetchall())]
+    finally:
+        await db.close()
+
+
+async def get_meraki_alert(alert_key: str) -> dict | None:
+    """One alert row by its key (``detail`` parsed), or ``None``."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute("SELECT * FROM meraki_alerts WHERE alert_key = ?", (str(alert_key),))
+        rows = rows_to_list(await cursor.fetchall())
+        return _row(rows[0]) if rows else None
     finally:
         await db.close()
 

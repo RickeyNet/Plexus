@@ -32,12 +32,13 @@ import { REACH_LABELS, REACH_TITLES } from './helpers';
 
 /**
  * The IPAM page's Reach rules tab: whether a range is routed across the
- * network or stays local at a site, for the sources that do not report it
+ * network or stays local at a site or cloud network, for the sources that do not report it
  * (read with IPAM access, changed by admins).
  */
 
 const NOTE_MAX = 500;
 const EVERY_SITE = 'Every site';
+const CLOUD_GROUP = 'Cloud networks';
 const REACH_ORDER: readonly RuleReach[] = ['local', 'routed'];
 // The form fields a server field error can name.
 const FIELDS = ['subnet', 'site_key', 'site_label', 'reach', 'note'];
@@ -51,6 +52,8 @@ function siteName(rule: Pick<ReachRule, 'site_key' | 'site_label'>): string {
 function ruleName(rule: ReachRule): string {
   return rule.site_key ? `${rule.subnet} at ${siteName(rule)}` : `${rule.subnet} for every site`;
 }
+
+const isCloudKey = (key: string) => key.startsWith('cloud:');
 
 function siteOptionLabel(site: ReachSite): string {
   return site.org_name ? `${site.label} (${site.org_name})` : site.label;
@@ -102,10 +105,18 @@ export function ReachRuleModal({
   const options = useMemo(() => {
     const list = sites.map((s) => ({ value: s.site_key, label: siteOptionLabel(s) }));
     if (rule?.site_key && !sites.some((s) => s.site_key === rule.site_key)) {
-      list.unshift({ value: rule.site_key, label: `${siteName(rule)} (not in the latest collections)` });
+      const where = isCloudKey(rule.site_key) ? 'discoveries' : 'collections';
+      list.unshift({ value: rule.site_key, label: `${siteName(rule)} (not in the latest ${where})` });
     }
     return list;
   }, [sites, rule]);
+  const cloudOptions = options.filter((o) => isCloudKey(o.value));
+
+  const optionElement = (o: (typeof options)[number]) => (
+    <option key={o.value} value={o.value}>
+      {o.label}
+    </option>
+  );
 
   const clearError = (key: string) => setErrors((prev) => ({ ...prev, [key]: '' }));
 
@@ -198,16 +209,13 @@ export function ReachRuleModal({
             }}
           >
             <option value="">{EVERY_SITE}</option>
-            {options.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
+            {options.filter((o) => !isCloudKey(o.value)).map(optionElement)}
+            {cloudOptions.length > 0 && <optgroup label={CLOUD_GROUP}>{cloudOptions.map(optionElement)}</optgroup>}
           </select>
           <div className="form-help">
             {sitesState === 'loading' && 'Loading the sites… '}
             {sitesState === 'failed' && 'The sites could not be loaded; only Every site is offered. '}
-            Every site makes the rule the template default; a site makes it that site&apos;s exception.
+            Every site makes the rule the template default; a site or cloud network makes it that one&apos;s exception.
           </div>
           <FieldError id={`${id}-site_key-error`}>{errors.site_key || errors.site_label}</FieldError>
         </div>
@@ -281,7 +289,7 @@ export function ReachRulesTab() {
         actions={addButton || undefined}
       />
       <p className="text-muted" style={{ margin: '0 0 0.75rem', fontSize: '0.9em' }}>
-        A rule sets whether a range is routed across the network or stays local at a site, for the sources that
+        A rule sets whether a range is routed across the network or stays local at a site or cloud network, for the sources that
         don&apos;t report it; a platform&apos;s own VPN settings win. A rule for every site is the template default, a
         rule naming a site is that site&apos;s exception, and a rule on a larger range covers every range inside
         it. <GuideLink guide="IPAM#reach-rules" />
