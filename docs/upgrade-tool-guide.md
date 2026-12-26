@@ -1514,7 +1514,8 @@ No step here has been tried on a lab switch: try one switch first. What is not c
 
 - The release is read from the file name and must be there: `FL_10_13_1000.swi` (platform code, then release) or `ArubaOS-CX_6400-6300_10_13_1000.swi` (family, then release). The release is `10.13.1000`. A file with no release in its name is refused, and so is a name that is not a `.swi` file.
 - For the short form, Plexus compares the code with the one in the running release (`FL.10.13.1000` in `show version`). A mismatch means the image is for another series. The long form is compared with the family words in the switch's **Product Name** from `show system`.
-- Plexus stores an uploaded `.swi` under the default IOS-XE image platform. The release comes from the file name, not from that platform.
+- Plexus stores an upload with one of these names as an `aos-cx` image, so it is offered to AOS-CX switches only. The release comes from the file name. The long form fills in the family (`6400-6300`) as the image's model pattern; for the short form, and to match a model such as `6300M` in the image list, fill in the pattern yourself.
+- An AOS-CX image uploaded earlier, stored as IOS-XE, is treated as `aos-cx` too. There is no need to upload it again.
 
 ### Steps and commands
 

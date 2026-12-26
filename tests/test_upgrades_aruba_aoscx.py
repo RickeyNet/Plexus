@@ -16,7 +16,7 @@ import routes.database as db
 from fastapi import HTTPException
 from netcontrol.device_state import _area
 from netcontrol.drivers import aoscx_rest
-from netcontrol.drivers.base import ImageUploadError
+from netcontrol.drivers.base import ImageUploadError, image_file_driver
 from netcontrol.routes import upgrades
 
 _IMAGE = "FL_10_13_1000.swi"
@@ -686,3 +686,28 @@ async def test_check_status_reads_the_slot(run) -> None:
     row = await run("verify_prestage")
     assert row["transfer_status"] == "completed"
     assert "activate_status" not in row
+
+
+# The image library
+
+
+@pytest.mark.parametrize(
+    ("filename", "pattern"), [("FL_10_13_1000.swi", ""), ("ArubaOS-CX_6400-6300_10_13_1000.swi", "6400-6300")]
+)
+def test_an_aos_cx_file_name_is_claimed(filename: str, pattern: str) -> None:
+    driver = image_file_driver(filename)
+    assert driver is not None and driver.image_platform == "aos-cx"
+    assert driver.upgrade_image_model_pattern(filename) == pattern
+
+
+def test_an_arista_image_name_is_not_claimed() -> None:
+    assert image_file_driver("EOS-4.32.1F.swi") is None
+
+
+@pytest.mark.parametrize("platform", ["iosxe", "", "aos-cx"])
+def test_an_image_stored_earlier_is_still_offered_to_aos_cx(platform: str) -> None:
+    listed = upgrades._with_version({"filename": _IMAGE, "platform": platform, "version": ""})
+    assert (listed["platform"], listed["version"]) == ("aos-cx", "10.13.1000")
+    platforms = {_IMAGE: listed["platform"]}
+    assert upgrades._images_for_device([("6300M", _IMAGE)], platforms, "aruba_aoscx") == [("6300M", _IMAGE)]
+    assert upgrades._images_for_device([("6300M", _IMAGE)], platforms, "cisco_xe") == []
