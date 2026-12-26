@@ -5,7 +5,10 @@ from __future__ import annotations
 
 import pytest
 import routes.database as db
+from netcontrol import running_checks as rc
 from netcontrol.diagnosis_builtins import built_in_runbooks
+from netcontrol.drivers import get_driver
+from netcontrol.drivers.show_commands import ShowCommands
 
 from test_device_state import IOS, NETGEAR_ANSWERS, REFUSED, XR
 from test_device_state_aoscx import ANSWERS as AOSCX
@@ -29,6 +32,34 @@ def run_built_in(lab, name, device_type="cisco_xe") -> dict:
     if device_type != "cisco_xe":
         host = lab.add_host("other", "192.0.2.20", device_type=device_type)
     return lab.ended(lab.start(stored(lab.admin)[name]["id"], host_id=host)["id"])
+
+
+def sent_by(step: dict, device_type: str) -> list[str]:
+    """Every command a step sends to a device of this type, before the allow
+    list drops any."""
+    params = step["params"]
+    if step["kind"] == "show":
+        named = get_driver(device_type).show_commands.topic_commands(params.get("topics") or [])
+        return [*named, *params["commands"]]
+    if step["kind"] != "check":
+        return []  # ping, poll and path send the device nothing
+    # A check leaves a command off the list out without a word, so let all through.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(ShowCommands, "allows", lambda self, command: True)
+        return [*rc.commands_for(params, device_type), *rc.more_commands(params, device_type, {})]
+
+
+def test_every_command_of_every_built_in_is_on_each_device_types_allow_list():
+    for book in built_in_runbooks():
+        for device_type in book["device_types"]:
+            allowed = get_driver(device_type).show_commands
+            for position, step in enumerate(book["steps"], start=1):
+                where = f"{book['name']}, step {position}, {device_type}"
+                commands = sent_by(step, device_type)
+                if step["kind"] in ("show", "check"):
+                    assert commands, f"{where}: no command to send"
+                refused = [command for command in commands if not allowed.allows(command)]
+                assert not refused, f"{where}: not on the allow list: {refused}"
 
 
 @pytest.mark.parametrize(
