@@ -256,7 +256,7 @@ def _findings(raw: Any, default: Any) -> tuple[dict[str, str], str]:
     return findings, code
 
 
-def _on_alerts(raw: Any) -> list[str]:
+def clean_on_alerts(raw: Any) -> list[str]:
     """The alerts that start the runbook: an alert's metric, its type or the
     name of its alert rule. Empty: none starts it."""
     if not isinstance(raw, list) or not all(isinstance(name, str) for name in raw):
@@ -315,7 +315,7 @@ def clean_runbook(data: Mapping[str, Any]) -> dict[str, Any]:
         "device_types": device_types,
         "findings": findings,
         "default_finding": default_finding,
-        "on_alerts": _on_alerts(data.get("on_alerts") or []),
+        "on_alerts": clean_on_alerts(data.get("on_alerts") or []),
         "steps": steps,
     }
 

@@ -7,6 +7,11 @@ import type { RunningCheckRead } from '@/api/runningChecks';
 import { BASELINE_METRICS } from '@/pages/Monitoring/baselineRules';
 import { isYesOrNo } from '@/pages/Monitoring/runningChecks';
 
+/** The names in a comma separated list of alerts. */
+export function alertNames(text: string): string[] {
+  return text.split(',').map((n) => n.trim()).filter(Boolean);
+}
+
 /** `netcontrol/diagnosis_runbooks.py` `MAX_STEPS`. */
 export const MAX_STEPS = 15;
 
@@ -294,7 +299,7 @@ export function bodyFromForm(form: RunbookForm): { body: RunbookBody } | { error
     body: {
       name: form.name.trim(),
       description: form.description.trim(),
-      on_alerts: form.on_alerts.split(',').map((n) => n.trim()).filter(Boolean),
+      on_alerts: alertNames(form.on_alerts),
       device_types: form.device_types,
       findings: Object.fromEntries(form.findings.map((f) => [f.code.trim(), f.sentence.trim()])),
       default_finding: defaultCode ?? '',
