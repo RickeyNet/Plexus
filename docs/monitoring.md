@@ -2870,6 +2870,9 @@ since when. Each alert of the list that is in an incident has an
 incident page (`/monitoring/incidents/<id>`) shows what grouped the alerts,
 the root cause device, the site, when it opened, its newest alert, when it
 was resolved, and every alert in it, newest first, each linked to its page.
+With the `topology` feature it also starts a path trace from the root cause
+device, or of a path test or probe its alerts are about
+([From an incident](path-trace.md#from-an-incident)).
 A user limited to some inventory groups sees an incident when one of its
 alerts is on a device they may read, and only those alerts and their counts.
 

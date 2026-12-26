@@ -156,7 +156,9 @@ async def _check(run: DiagnosisRun, params: dict) -> Outcome:
     if reason:
         return Outcome(NOT_READ, reason)
     login = {**credential, "secret": credential.get("secret") or ""}
-    return _judged(check, (await live_checks.read_live(run.host, [check], login))[0])
+    # A run cancelled while it waited for a session signs in to nothing.
+    readings = await live_checks.read_live(run.host, [check], login, wanted=lambda: db.touch_diagnosis_run(run.id))
+    return _judged(check, readings[0])
 
 
 def _judged(check: dict, reading: rc.Reading) -> Outcome:

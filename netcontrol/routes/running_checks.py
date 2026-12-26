@@ -31,6 +31,7 @@ from __future__ import annotations
 import asyncio
 import random
 import time
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -68,7 +69,8 @@ router = APIRouter(prefix="/api/monitoring/running-checks")
 NOT_FOUND = "Check not found"
 MAX_CHECKS = 200
 TICK_SECONDS = 15.0
-# Sessions at once for checks, in this process.
+# Sessions at once for checks (scheduled, run now, on an alert and in a
+# diagnosis), in this process.
 HOST_CONCURRENCY = 8
 # The shortest schedule of a check that signs in, and of one that does not.
 MIN_LIVE_INTERVAL, MIN_METRIC_INTERVAL, MAX_INTERVAL = 300, 60, 604_800
@@ -81,6 +83,7 @@ NO_CREDENTIAL = "No service credential is set, so Plexus cannot sign in"
 NOT_FULL = "The device's monitoring mode is not Full, so Plexus does not sign in to it"
 REMOTE = "A remote poller reads this device; Plexus does not sign in to it from here"
 NO_SAMPLE = "The last polls did not read this value"
+NOT_WANTED = "The device was not signed in to: the run had ended"
 
 _gate = asyncio.Semaphore(HOST_CONCURRENCY)
 _tasks: set[asyncio.Future[Any]] = set()
@@ -213,8 +216,12 @@ async def _check_metric(check: dict, hosts: list[dict], run_on: str) -> None:
         await _record_safely(check, host, readings[int(host["id"])], run_on, now)
 
 
-async def read_live(host: dict, checks: list[dict], credential: dict) -> dict[int, rc.Reading]:
-    """The reading of each live check of one device, over one session."""
+async def read_live(
+    host: dict, checks: list[dict], credential: dict, *, wanted: Callable[[], Awaitable[bool]] | None = None
+) -> dict[int, rc.Reading]:
+    """The reading of each live check of one device, over one session. It waits
+    while ``HOST_CONCURRENCY`` sessions are open; ``wanted`` is asked after the
+    wait, and no session is opened when it says no."""
     device_type = host.get("device_type")
 
     def then(outputs: dict[str, tuple[str, str]]) -> tuple[str, ...]:
@@ -223,18 +230,33 @@ async def read_live(host: dict, checks: list[dict], credential: dict) -> dict[in
 
     commands = tuple(dict.fromkeys(c for check in checks for c in rc.commands_for(check, device_type)))
     try:
-        outputs = await run_long_blocking(
-            "ssh",
-            _read_show_commands,
-            host,
-            credential,
-            commands,
-            read_timeout=READ_TIMEOUT_SECONDS,
-            then=then,
-            # The allow list checked is the inventory type's: no other is tried.
-            autodetect=False,
-            enable_optional=True,
-        )
+        gate = _gate
+        await gate.acquire()
+        session = None
+        try:
+            if wanted is not None and not await wanted():
+                return {check["id"]: rc.Reading(None, NOT_WANTED) for check in checks}
+            session = asyncio.ensure_future(
+                run_long_blocking(
+                    "ssh",
+                    _read_show_commands,
+                    host,
+                    credential,
+                    commands,
+                    read_timeout=READ_TIMEOUT_SECONDS,
+                    then=then,
+                    # The allow list checked is the inventory type's: no other is tried.
+                    autodetect=False,
+                    enable_optional=True,
+                )
+            )
+        finally:
+            if session is None:
+                gate.release()
+        # The thread outlives a cancelled caller, and so does its session: the
+        # slot is free only when the thread ends.
+        session.add_done_callback(lambda _done: gate.release())
+        outputs = await asyncio.shield(session)
     except Exception as exc:  # noqa: BLE001 - the device is not read; its checks say so
         LOGGER.warning("running checks: host %s not read: %s", host["id"], type(exc).__name__)
         return {check["id"]: rc.Reading(None, failure_text(exc)) for check in checks}
@@ -305,8 +327,7 @@ async def run_checks(checks: list[dict], run_on: str, *, only_host_id: int | Non
         if reason or credential is None:
             readings = {check["id"]: rc.Reading(None, reason) for check in its_checks}
         else:
-            async with _gate:
-                readings = await read_live(host, its_checks, credential)
+            readings = await read_live(host, its_checks, credential)
         at = datetime.now(UTC)
         for check in its_checks:
             await _record_safely(check, host, readings[check["id"]], run_on, at)
