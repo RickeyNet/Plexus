@@ -2604,10 +2604,16 @@ out when nothing is wrong or it cannot load.
 **Incidents** card lists them: the alerts of one event on one line, with
 how many are open. See [Incidents](#incidents).
 
+**Acknowledged alerts are counted.** On the **Open** filter, while the other
+filters match any acknowledged alert, a line above the list says how many,
+over all pages and only those you may read, with **Show acknowledged
+alerts**, which switches the filter to **Acknowledged** and keeps the other
+filters. With none, there is no line.
+
 **An empty list.** With the default **Open** filter and no other
-filter, an empty list says **No open alerts.** with **Show
-acknowledged alerts**, which switches the filter to **Acknowledged** (an
-acknowledged alert leaves the default list even while its condition lasts).
+filter, an empty list says **No open alerts.** (an acknowledged alert leaves
+the default list even while its condition lasts). It has a **Show
+acknowledged alerts** button when the line above is not shown.
 
 **Open, acknowledged and resolved.** Every alert is in one of three states:
 
