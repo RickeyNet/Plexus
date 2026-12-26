@@ -6,7 +6,7 @@ working with the new interface switched on.
 
 Row format: a list item with an empty tick box, then `<kind>: <name>` where kind is one of tab, action, dialog, filter, link or gate.
 Take pages from [../generated/frontend-routes.md](../generated/frontend-routes.md) (skip redirects)
-and feature gates from [../generated/feature-keys/](../generated/feature-keys/README.md).
+and feature gates from [../generated/feature-keys/](../generated/feature-keys/README.md). No `generated/` folder? Run `python tools/build_agent_index.py` first.
 
 ## Sidebar behaviour
 

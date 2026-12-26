@@ -1,11 +1,11 @@
 # Jobs, playbooks, secrets, credentials and device drivers
 
-Read this when you touch the job queue, job output/streaming, `{{secret.NAME}}` resolution or
+For the job queue, job output/streaming, `{{secret.NAME}}` resolution or
 redaction, credentials/encryption, a playbook in `templates/playbooks/`, the Ansible backend, or a
 Netmiko driver in `netcontrol/drivers/`, or configuration management (backups, drift, intended config,
 deployments, approvals, maintenance windows). User docs: `docs/jobs.md`, `docs/writing-playbooks.md`,
-`docs/secrets-providers.md`, `docs/config-backups-and-drift.md`. Routes: grep
-[../generated/api-routes/](../generated/api-routes/README.md) for `/api/jobs`.
+`docs/secrets-providers.md`, `docs/config-backups-and-drift.md`. Grep
+[routes](../generated/api-routes/README.md) for `/api/jobs` (missing? `python tools/build_agent_index.py`).
 
 ## Key files
 

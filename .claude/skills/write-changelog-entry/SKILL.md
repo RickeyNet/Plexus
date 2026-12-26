@@ -8,7 +8,7 @@ description: Use when writing a Plexus CHANGELOG.md entry or release notes, cutt
 ## Inputs
 
 - `agent-index/operations.md`: "Versioning and release notes"
-  (`agent-index/generated/sections/operations.md`).
+  (`python tools/outline.py <file>`).
 - `agent-index/conventions.md`: the "Changelog" and "Never commit" rows.
 - Files: `CHANGELOG.md`, `RELEASE_NOTES.md`, `netcontrol/version.py`, `VERSION`,
   `tools/check_release_consistency.py`, `.github/workflows/release.yml`.

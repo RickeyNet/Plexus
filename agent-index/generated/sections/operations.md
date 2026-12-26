@@ -4,7 +4,7 @@
 
 Each heading with its first line, its length in lines (subsections included) and its size. Read one section with offset (the line) and limit (the lines).
 
-- Operations: build, deploy, configure, release: line 1, 222 lines, 20.0 KB
+- Operations: build, deploy, configure, release: line 1, 222 lines, 19.9 KB
 - Image (`Dockerfile`): line 8, 21 lines, 2.2 KB
 - Compose: line 29, 18 lines, 1.8 KB
 - `deploy/`: line 47, 20 lines, 2.0 KB

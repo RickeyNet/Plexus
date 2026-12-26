@@ -3,9 +3,9 @@
 For the inventory poll, SNMP/ICMP/SSH health reads, alert
 rules/suppressions, SLA targets and rollups, SNMP traps, syslog rules, the flow
 collector, notification channels/webhooks/SIEM, remote pollers or retention.
-SLA, availability: [SLA workflows](#inventory-and-topology-sla-workflows).
+SLA: [SLA workflows](#inventory-and-topology-sla-workflows).
 Vendor collection: [integrations.md](integrations.md). [Routes and gates](../generated/api-routes/README.md),
-[tables](../generated/db-tables.md).
+[tables](../generated/db-tables.md) (missing? `python tools/build_agent_index.py`).
 
 ## Key files
 
@@ -141,8 +141,8 @@ server); new table: a `_retention_steps` row.
 
 Recipe: the `add-background-loop` skill. Every poller, collector, sync and
 prune job is an `async def *_loop()`; the loop contract is in
-[app-and-auth.md](app-and-auth.md) "Startup". Every loop, where it is
-started and its sleep: `agent-index/generated/background-loops.md`.
+[app-and-auth.md](app-and-auth.md) "Startup". All loops:
+`agent-index/generated/background-loops.md`.
 
 - **Started** from the `lifespan` tuple, or by a start/stop pair keeping the
   task in a module global (`notification_channels.start_dispatcher`).

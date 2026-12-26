@@ -7,7 +7,7 @@ description: Use when changing Plexus IPAM - which subnets it lists and who hold
 
 ## Inputs
 - `agent-index/backend/other-subsystems.md`: "Key files", "Gotchas, one per
-  subsystem" (`agent-index/generated/sections/backend-other-subsystems.md`).
+  subsystem" (`python tools/outline.py <file>`).
 - Rules: `netcontrol/routes/CLAUDE.md`, `routes/db/CLAUDE.md`,
   `netcontrol/integrations/CLAUDE.md`, `netcontrol/static/frontend/CLAUDE.md`.
 - Code: `netcontrol/routes/ipam.py`, `routes/db/ipam.py`,
