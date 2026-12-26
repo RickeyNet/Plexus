@@ -15,7 +15,7 @@ One map per hand-written guide: every heading with its first line, length and si
 | `agent-index/backend/monitoring.md` | 20.0 | [backend-monitoring](backend-monitoring.md) |
 | `agent-index/backend/other-subsystems.md` | 19.3 | [backend-other-subsystems](backend-other-subsystems.md) |
 | `agent-index/conventions.md` | 11.2 | [conventions](conventions.md) |
-| `agent-index/frontend/monitoring-ux.md` | 20.1 | [frontend-monitoring-ux](frontend-monitoring-ux.md) |
+| `agent-index/frontend/monitoring-ux.md` | 20.0 | [frontend-monitoring-ux](frontend-monitoring-ux.md) |
 | `agent-index/frontend/new-ui-checklist-assets.md` | 12.8 | [frontend-new-ui-checklist-assets](frontend-new-ui-checklist-assets.md) |
 | `agent-index/frontend/new-ui-checklist-change.md` | 12.0 | [frontend-new-ui-checklist-change](frontend-new-ui-checklist-change.md) |
 | `agent-index/frontend/new-ui-checklist-monitoring.md` | 16.2 | [frontend-new-ui-checklist-monitoring](frontend-new-ui-checklist-monitoring.md) |

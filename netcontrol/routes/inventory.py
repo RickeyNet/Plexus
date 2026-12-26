@@ -44,6 +44,7 @@ from netcontrol.managed_targets import (
 from netcontrol.object_scope import (
     READ_ONLY_DETAIL,
     ObjectScope,
+    group_filter,
     readable_host_ids,
     request_scope,
     require_group,
@@ -2651,10 +2652,10 @@ async def list_monitoring_kind_rules(request: Request):
     """The standing choices not to monitor a kind of device, each with the
     number of devices it matches, and ``kinds``: the type, category and model
     combinations in the inventory. Counts cover the caller's groups."""
-    scope = await request_scope(request)
+    groups = await group_filter(request)
     return {
-        "rules": await db.list_monitoring_kind_rules(group_ids=scope.read_groups),
-        "kinds": await db.get_monitoring_kind_values(group_ids=scope.read_groups),
+        "rules": await db.list_monitoring_kind_rules(**groups),
+        "kinds": await db.get_monitoring_kind_values(**groups),
     }
 
 
@@ -2662,8 +2663,8 @@ async def list_monitoring_kind_rules(request: Request):
 @scoped("list")
 async def preview_monitoring_kind(body: MonitoringKind, request: Request):
     """How many devices a choice with these conditions would match now."""
-    scope = await request_scope(request)
-    return {"match_count": await db.count_monitoring_kind_hosts(_kind_conditions(body), group_ids=scope.read_groups)}
+    groups = await group_filter(request)
+    return {"match_count": await db.count_monitoring_kind_hosts(_kind_conditions(body), **groups)}
 
 
 @router.post("/api/monitoring-kind-rules/shared")

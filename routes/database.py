@@ -286,6 +286,7 @@ _INSERT_ID_TABLES = {
     "vlan_definitions",
     "flow_app_definitions",
     "flow_alert_rules",
+    "monitoring_kind_rules",
 }
 
 # ── SQL safety helpers ────────────────────────────────────────────────────────
