@@ -17,8 +17,8 @@
   "dependencies": {
     "@codemirror/lang-python": "^6.2.1",
     "@codemirror/lang-yaml": "^6.1.4",
-    "@tanstack/react-query": "^5.108.7",
-    "@tanstack/react-virtual": "^3.15.2",
+    "@tanstack/react-query": "^5.108.9",
+    "@tanstack/react-virtual": "^3.15.4",
     "@uiw/codemirror-theme-dracula": "^4.25.14",
     "@uiw/react-codemirror": "^4.25.14",
     "echarts": "^6.1.0",
@@ -26,7 +26,7 @@
     "react-dom": "^19.3.1",
     "react-router": "^8.5.5",
     "vis-data": "^8.0.6",
-    "vis-network": "10.1.7"
+    "vis-network": "10.3.0"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
