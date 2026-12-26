@@ -715,6 +715,9 @@ class Driver:
     upgrade_as: str = ""
     # The software image platform this driver's upgrades take.
     image_platform: str = "iosxe"
+    # Whether a stored image with the default platform is this platform's when
+    # ``upgrade_claims_file`` says so: one uploaded before it claimed the name.
+    upgrade_adopts_default_images: bool = False
     # The filesystem an image is copied to.
     image_filesystem: str = "flash:"
     # What ``upgrade_checksum_show_command`` computes (a ``hashlib`` name).
@@ -1084,6 +1087,11 @@ class Driver:
         image that cannot be installed included. The platform then judges it
         (``upgrade_image_problem``) and names its release."""
         return False
+
+    def upgrade_image_model_pattern(self, filename: str) -> str:
+        """The model pattern an image file name carries, or "" when the
+        operator has to fill it in."""
+        return ""
 
     def upgrade_image_version(self, filename: str) -> str | None:
         """The release an image file name carries, written as ``show version``

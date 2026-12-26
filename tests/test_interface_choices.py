@@ -187,6 +187,17 @@ def test_32_bit_counters_give_rates_and_wrap():
     assert metrics_engine.is_poll_counter_source(POLL_32_COUNTER_SOURCE)
 
 
+def test_32_bit_counter_drop_after_a_restart_is_a_reset_not_a_wrap():
+    now = T0 + timedelta(seconds=100)
+    iface = _iface(1, "Fa0/1", in_octets=1_000, out_octets=2_000, counter_bits=32)
+    prev = _prev(2**32 - 249_000, 0, POLL_32_COUNTER_SOURCE)
+    # Same drop, but the uptime showed a restart: no rate, no fabricated spike.
+    rates = _traffic_rates(iface, prev, now, restarted=True)
+    assert rates["if_in_rate_bps"] is None and rates["if_out_rate_bps"] is None
+    assert metrics_engine._counter_delta(2**32 - 10, 5, bits=32, restarted=True) is None
+    assert metrics_engine._counter_delta(100, 500, bits=32, restarted=True) == 400
+
+
 # ── The poll's walks ─────────────────────────────────────────────────────────
 
 

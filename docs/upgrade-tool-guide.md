@@ -1499,7 +1499,7 @@ Earlier steps refuse some of this sooner. Prestage refuses an unreadable boot-co
 
 ## Aruba AOS-CX
 
-Campaigns run **Prestage**, **Transfer**, **Activate**, **Verify** and **Check status** on AOS-CX switches. The switch has two image slots, `primary` and `secondary`: Transfer writes the one it is not booted from, and Activate boots that one. The device has to be in the inventory with device type `aruba_aoscx`.
+Campaigns run **Prestage**, **Transfer**, **Activate**, **Verify** and **Check status** on AOS-CX switches. The switch has two image slots, `primary` and `secondary`. Transfer writes the one the switch is not booted from, and Activate boots that one. The device has to be in the inventory with device type `aruba_aoscx`. A device added by address only is refused (see [What is refused on AOS-CX](#what-is-refused-on-aos-cx)).
 
 No step here has been tried on a lab switch: try one switch first. What is not confirmed is listed in [the design](superpowers/specs/2026-12-21-upgrade-aruba-aoscx-design.md).
 
@@ -1507,47 +1507,82 @@ No step here has been tried on a lab switch: try one switch first. What is not c
 
 - Turn on the switch's HTTPS server and REST API on the VRF Plexus reaches (`https-server vrf NAME`), with read-write access (`https-server rest access-mode read-write`). Plexus signs in to it with the campaign credential on port 443.
 - A switch with a self-signed certificate is refused unless **Skip HTTPS certificate check** is on. With it on, the switch is not authenticated before the credential is sent to it.
-- Upload the `.swi` file to the image library. Its name must carry the release, as `FL_10_13_1000.swi` or `ArubaOS-CX_6400-6300_10_13_1000.swi`.
+- Upload the `.swi` file to the image library, named as described below.
 - The image map matches the **Product Name** that `show system` prints.
 
-### Prestage
+### Image names
 
-The health check reads CPU and memory use from `show system`. It does **not** check VSF members and VSX, which Activate does, nor power supplies and fans: check those yourself. Plexus then warns if the slot the image will go to is the default boot slot, backs up the configuration and runs `write memory`.
+- The release is read from the file name and must be there: `FL_10_13_1000.swi` (platform code, then release) or `ArubaOS-CX_6400-6300_10_13_1000.swi` (family, then release). The release is `10.13.1000`. A file with no release in its name is refused, and so is a name that is not a `.swi` file.
+- For the short form, Plexus compares the code with the one in the running release (`FL.10.13.1000` in `show version`). A mismatch means the image is for another series. The long form is compared with the family words in the switch's **Product Name** from `show system`.
+- Plexus stores an upload with one of these names as an `aos-cx` image, so it is offered to AOS-CX switches only. The release comes from the file name. The long form fills in the family (`6400-6300`) as the image's model pattern; for the short form, and to match a model such as `6300M` in the image list, fill in the pattern yourself.
+- An AOS-CX image uploaded earlier, stored as IOS-XE, is treated as `aos-cx` too. There is no need to upload it again.
 
-### Transfer
+### Steps and commands
 
-1. Refuses an image for another series, an older release, the **ISSU** option, and a switch whose release, booted slot or image slots cannot be read.
-2. Picks the slot the switch is **not** booted from. The booted slot is never written. The image there is replaced.
-3. Skips the upload when that slot already holds the release with the file's SHA-256 and passes `show images verify`. With **Skip image checksum** the image is always uploaded again.
-4. Uploads the file over the REST API, with progress. **SSH Retries** also repeats an upload whose connection failed. A full flash is reported with the switch's own reply.
-5. Reads `show images` and `show images verify` on a new SSH session: the slot must show the release, the SHA-256 of the file, and a signed and compatible image.
-6. Logs `show needed-updates next-boot` for the slot.
+Each step sends only these commands to the switch, apart from the upload itself, which goes over the REST API (`POST /rest/v10.04/login`, `POST /rest/v10.04/firmware?image=SLOT` and `POST /rest/v10.04/logout`).
 
-Neither step changes which slot the switch boots.
+| Step | What it does | Commands |
+|---|---|---|
+| Prestage | Reads CPU and memory use, the product name, the running release and the default slot. Backs up the configuration. | `show system`, `show version`, `show images`, `write memory` |
+| Transfer | Checks the target slot, uploads the file and checks the image in it. Logs the update preview for the slot. | `show version`, `show images`, the REST upload, then `show images`, `show images verify` and `show needed-updates next-boot SLOT` (logged, not judged) |
+| Activate | Repeats the checks, reads the stack and the parts that need a non-failsafe update, takes the before snapshot, saves the configuration and boots the target slot. | `show system`, `show version`, `show images`, `show vsf`, `show vsx status`, `show vsx brief`, `show needed-updates next-boot SLOT`, the snapshot commands, `write memory`, `boot system SLOT`. With **Allow non-failsafe component updates**, also `configure terminal` and `allow-unsafe-updates 30` first. |
+| Verify | After the switch answers again, reads the release and the booted slot, then compares the state with the one before Activate. Changes nothing. | `show version`, the snapshot commands |
+| Check status | Reads what is stored and what the switch runs. Changes nothing. | Read only |
 
-### Activate
+Notes on Activate:
 
-1. Repeats the slot and image checks of Transfer, and reads CPU and memory use (**Skip health check** skips that).
+1. Repeats the slot and image checks of Transfer, and the health check (**Skip health check** skips the health check).
 2. Refuses a member of a VSX pair, and a VSF stack with a member that is not ready (**Allow a degraded chassis** lifts the second).
 3. Reads `show needed-updates next-boot`. When it names a part that needs a non-failsafe update, Activate refuses unless **Allow non-failsafe component updates** is on. With it on, Plexus sends `allow-unsafe-updates 30` before the reload. The switch must not lose power then.
 4. Stores the switch state and a configuration backup. When nothing can be read, the device fails and is not reloaded.
 5. Runs `write memory`, and records the booted slot and its release.
-6. Sends `boot system primary` or `boot system secondary`, and answers yes only to the question to save the configuration and to `Continue (y/n)?`. At any other question the device fails with its text. The command sets the default slot before it asks, so the message also says which slot the next restart boots.
+6. Sends `boot system primary` or `boot system secondary`, and answers yes only to the question to save the configuration and to `Continue (y/n)?`. At any other question the device fails with its text.
 7. Waits up to 30 minutes for the switch to answer again. A whole VSF stack reloads together.
 
-After the reload the switch must run the exact release from the new slot, every VSF member that was ready must be back, and the state must match the one stored in step 4. Only then is the device verified.
+After the reload, the switch must not still be booted from the slot it ran before Activate, must run the exact target release, and the state must match the one stored in step 4. Only then is the device verified.
 
-### Verify and Check status
+**Verify** and **Check status** never send a change to the switch. When Plexus restarted during the reload, or the comparison failed, run **Verify** or **Activate** again: on a switch that already runs the target, both compare with the state stored before the reload. If that state is no longer stored, the device fails with "The reload was not compared". **Check status** and **Transfer** never mark a switch verified. On a switch that runs the target without a passed comparison they log a warning.
 
-**Verify** repeats the checks after the reload and changes nothing on the switch. When Plexus restarted during the reload, or the comparison failed, run **Verify** or **Activate** again: on a switch that already runs the target, both only compare with the state stored before the reload. If that state is no longer stored, the device fails with "The reload was not compared".
+### Hold before commit
 
-**Check status** and **Transfer** never verify a switch. On a switch that runs the target without a passed comparison they log a warning.
-
-**Hold before commit** has no effect: AOS-CX keeps the release it boots. The campaign logs "This platform commits during the activate; there is nothing to hold", and **Commit** has nothing to do.
+AOS-CX has no commit. `boot system` makes the slot the default, and no timer rolls it back. So **Hold before commit** has no effect: with the option on, the campaign logs "This platform commits during the activate; there is nothing to hold". The comparison after the reload decides the result, and a passed comparison marks the device verified. **Commit** has nothing to do.
 
 ### Rollback
 
-Plexus does not roll back by itself. When a check fails after the reload, the log names the slot and release from before: run `boot system primary` (or `secondary`) on the switch. The older release may not load a configuration saved by the newer one, so keep the backup from Activate. Do not copy one slot over the other until you accept the new release. **Activate** after a rollback starts again with a new snapshot.
+Plexus does not roll back by itself, and there is no roll-back button. When a check after the reload fails, the log gives three steps: run `boot system primary` (or `secondary`) on the switch to boot the slot it ran before, with the release it recorded; keep the configuration backup from Activate, because the older release may not load a configuration saved by the newer one; and do not copy one slot over the other until the new release is accepted. Plexus never sends that copy.
+
+### Stacks and HA pairs
+
+- **VSF stack.** The campaign device is the stack, at the address in the campaign. Transfer uploads the image to that address and checks the slot there only. Plexus does not check the other members' copies. Activate reads `show vsf` and refuses a member that is not ready, unless **Allow a degraded chassis** is on. The reload takes the whole stack down. Verify waits for the members that were ready before Activate to come back.
+- **VSX pair.** Activate refuses a switch that answers `show vsx status` as a member of a pair, and Plexus never sends `vsx update-software`. A pair cannot be upgraded with this tool yet, so upgrade it outside Plexus.
+
+### What is refused on AOS-CX
+
+Each refusal stops before anything is changed. None has an override unless it names one.
+
+| Refused | The message says |
+|---|---|
+| File name with no release, or not a `.swi` file | The image name is not an AOS-CX image name |
+| Platform code or family does not match the switch | The image is for another series |
+| Running release cannot be read | The current release is unknown |
+| Target release is older than the running one | Downgrades are done by hand: the target release is older than the running one |
+| ISSU option on | ISSU not supported on this platform |
+| Booted slot cannot be told, or the slots cannot be read | The booted slot is unknown; The image slots could not be read (show images) |
+| Target slot is the booted one | The switch is booted from the SLOT slot, which is never overwritten |
+| Target slot does not hold the target release, its SHA-256 does not match the file, or `show images verify` does not call it signed and compatible | Names the slot and the difference. Run Transfer first |
+| REST login or upload refused, or the connection fails | Names the switch's refusal and the HTTPS and REST settings to check |
+| A VSF member is not ready | Stack not healthy (**Allow a degraded chassis** lifts it) |
+| A VSX pair | VSX pairs cannot be upgraded yet |
+| Parts need a non-failsafe update and **Allow non-failsafe component updates** is off | Names the parts and the option |
+| Device added by address only | The switch is taken as an IOS-XE switch but reports AOS-CX. Nothing is changed on it. Add it to the inventory with device type `aruba_aoscx` and select it |
+
+### Not done by Plexus on AOS-CX
+
+- No SFTP or TFTP copy: the image goes over the REST API only.
+- No ISSU, and no `issu update-software` or confirm.
+- No `vsx update-software`, so no VSX pair.
+- No reboot back to the earlier slot, and no roll-back button.
+- No free-space check before a copy. A copy that runs out of room shows as the upload's error and as a failed image check.
 
 ## APC Smart-UPS (Network Management Card)
 

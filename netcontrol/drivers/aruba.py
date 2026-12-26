@@ -161,6 +161,8 @@ class ArubaAOSCXDriver(CiscoStyleTables, Driver):
     display_name = "Aruba AOS-CX"
     show_commands = show.ARUBA_AOSCX
     asks_before_install = True  # ``boot system`` asks before it reloads
+    image_platform = "aos-cx"
+    upgrade_adopts_default_images = True  # ``.swi`` rows stored as IOS-XE
 
     def route_table_commands(self) -> RouteTableCommands:
         # ``all-vrfs`` prints every VRF's table under a "VRF: NAME" header.
@@ -271,6 +273,14 @@ class ArubaAOSCXDriver(CiscoStyleTables, Driver):
         return slot
 
     # Releases and images
+
+    def upgrade_claims_file(self, filename: str) -> bool:
+        # Arista images end in ``.swi`` too, so only the two AOS-CX name forms.
+        return _image_match(filename) is not None
+
+    def upgrade_image_model_pattern(self, filename: str) -> str:
+        match = _image_match(filename)
+        return (match["family"] or "") if match else ""
 
     def upgrade_image_version(self, filename: str) -> str | None:
         match = _image_match(filename)

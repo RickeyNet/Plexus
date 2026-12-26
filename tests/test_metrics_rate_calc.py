@@ -185,6 +185,32 @@ def test_a_64bit_drop_below_2_pow_32_gives_no_rate(rate_db):
     asyncio.run(_go())
 
 
+def test_a_cato_socket_counter_reset_records_no_spike(rate_db):
+    """A Socket's counters restart from zero after a reboot, upgrade or HA
+    failover: the interval is skipped (no rate), and the next one is rated
+    from the new baseline."""
+
+    async def _go():
+        host_id = await _add_host("socket-a.example.com")
+        read = datetime.now(UTC)
+        await _seed_prev_stat(
+            host_id, 4, db_time_text(read - timedelta(seconds=120)), 9_000_000_000_000, 8_000_000_000_000
+        )
+        reset_row = [_iface(4, 5_000, 6_000)]
+        reset = await compute_interface_rates(host_id, reset_row, errors=False, read_at=read - timedelta(seconds=60))
+        assert reset.rates[4]["if_in_rate_bps"] is None
+        assert reset.rates[4]["if_out_rate_bps"] is None
+        assert reset.rates[4]["if_utilization_pct"] is None
+        # Store the reset poll: its counters become the new baseline.
+        await store_interface_ts_from_poll(host_id, reset_row, reset)
+        nxt = await compute_interface_rates(host_id, [_iface(4, 65_000, 126_000)], errors=False, read_at=read)
+        # 60_000 octets in 60 s = 8000 bit/s in; 120_000 octets = 16000 bit/s out.
+        assert nxt.rates[4]["if_in_rate_bps"] == pytest.approx(8_000)
+        assert nxt.rates[4]["if_out_rate_bps"] == pytest.approx(16_000)
+
+    asyncio.run(_go())
+
+
 def test_an_unread_counter_gives_no_rate_and_keeps_the_stored_counter(rate_db):
     """A column the walk did not return (None) is not a 0: no rate this
     poll, the stored counter and its time stay, and the next read is

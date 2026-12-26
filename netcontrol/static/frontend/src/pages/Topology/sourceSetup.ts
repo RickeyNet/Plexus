@@ -138,6 +138,13 @@ export function describeImportResult(result: ImportDevicesResult): string[] {
   ];
   if (result.counts.skipped) lines.push(`${plural(result.counts.skipped, 'device')} already in the inventory, left as they are.`);
   if (result.counts.errors) lines.push(`${plural(result.counts.errors, 'device')} could not be added.`);
+  // A Socket imported before Sockets were polled stays in mode `source`, so it is not polled until set to full.
+  const unpolled = (result.updated ?? []).filter((u) => u.monitoring_mode === 'source');
+  if (unpolled.length)
+    lines.push(
+      `${plural(unpolled.length, 'Cato Socket')} already in the inventory (${unpolled.map((u) => u.hostname).join(', ')}) ` +
+        `${unpolled.length === 1 ? 'is' : 'are'} monitored from the source and not polled over SNMP: switch ${unpolled.length === 1 ? 'its' : 'their'} monitoring mode to Full in the inventory.`,
+    );
   const snmp = result.snmp_profile;
   if (snmp.status === 'assigned') lines.push(`SNMP profile "${snmp.profile_name}" assigned to the group.`);
   if (snmp.status === 'kept')

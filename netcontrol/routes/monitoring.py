@@ -73,6 +73,7 @@ from netcontrol.drivers import supports_cli
 from netcontrol.executors import run_long_blocking
 from netcontrol.integrations.apc import snmp as apc_snmp
 from netcontrol.integrations.availability import ENTITY_TYPES as TOPOLOGY_ENTITY_TYPES
+from netcontrol.integrations.cato import snmp as cato_snmp
 from netcontrol.integrations.opnsense import health as opnsense_health
 from netcontrol.integrations.synology import snmp as synology_snmp
 from netcontrol.maintenance_schedule import RECURRENCES, suppression_matches
@@ -835,6 +836,10 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
                             snmp_errors[-1] if snmp_errors else "the card answered none of the PowerNet-MIB objects"
                         ),
                     )
+            # A Cato Socket: its private MIB state (none confirmed yet, so
+            # nothing is asked of it); CPU and memory come from the profile.
+            elif device_type == cato_snmp.STATUS_KIND and (uptime_vals or if_oper):
+                result[cato_snmp.RESULT_KEY] = await cato_snmp.read_socket_status(_get, _walk_table)
             # A Synology NAS: system, disk, RAID / volume, expansion unit and
             # HA state (Synology MIBs). Not asked of a NAS that answered none
             # of the walks above.
@@ -2493,7 +2498,12 @@ async def _process_poll_result(
     # by the per-interface alert rules and stored by the metrics engine ──
     if_rates: InterfaceRates | None = None
     try:
-        if_rates = await compute_interface_rates(res["host_id"], res.get("if_details", []), read_at=poll_read_time(res))
+        if_rates = await compute_interface_rates(
+            res["host_id"],
+            res.get("if_details", []),
+            read_at=poll_read_time(res),
+            restarted=bool(res.get("restart")),
+        )
     except Exception as exc:
         LOGGER.debug("metrics: interface rates failed for host %s: %s", res["host_id"], redact_value(str(exc)))
     res["if_rates"] = if_rates.rates if if_rates is not None else {}
@@ -2578,6 +2588,7 @@ def _ups_identity(ups: dict) -> tuple[str, str, str]:
 _VENDOR_STATES: tuple[tuple[str, str, Callable[[dict], tuple[str, str, str]]], ...] = (
     ("ups", apc_snmp.STATUS_KIND, _ups_identity),
     (synology_snmp.RESULT_KEY, synology_snmp.STATUS_KIND, synology_snmp.host_identity),
+    (cato_snmp.RESULT_KEY, cato_snmp.STATUS_KIND, cato_snmp.host_identity),
 )
 
 
