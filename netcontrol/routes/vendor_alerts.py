@@ -122,6 +122,7 @@ from netcontrol.routes.topology_availability import (
     _mute_index,
     deliver_alert,
     entity_subject_ref,
+    flapping_entities,
 )
 from netcontrol.telemetry import configure_logging
 
@@ -455,6 +456,15 @@ async def _raise(row: dict, index: InventoryIndex | None, tracked: list[dict]) -
     ``topology``) and the host it was raised on."""
     if tracker_covered(row, tracked):
         return "topology", None
+    if tracked and row.get("tracker_scope"):
+        held = await flapping_entities(str(row.get("provider")), int(row.get("org_ref") or 0), tracked)
+        flapping_rows = [
+            {**t, "state": "down", "alert_state": "down"}
+            for t in tracked
+            if (t.get("entity_type"), t.get("entity_id")) in held
+        ]
+        if tracker_covered(row, flapping_rows):
+            return "topology", None  # its flapping alert stands for it
     host_id = host_id_for(row, index, tracked)
     host = await db.get_host(host_id) if host_id else None
     name = str(row.get("entity_name") or row.get("site") or row.get("org_name") or "")

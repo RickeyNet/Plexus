@@ -6,13 +6,13 @@ One line per source file under `netcontrol/static/frontend/src/` (its leading co
 
 | File | Area | KB |
 |------|------|----|
-| [api.md](api.md) | `src/` root files and `src/api/` hooks | 14.6 |
+| [api.md](api.md) | `src/` root files and `src/api/` hooks | 14.7 |
 | [components.md](components.md) | `src/components/`: shared components | 10.3 |
 | [lib-1.md](lib-1.md) | `src/lib/`: shared helpers (part 1 of 2) | 15.0 |
 | [lib-2.md](lib-2.md) | `src/lib/`: shared helpers (part 2 of 2) | 0.7 |
 | [pages-monitoring-1.md](pages-monitoring-1.md) | Monitoring, dashboard, reports and graph pages (part 1 of 3) | 5.7 |
-| [pages-monitoring-2.md](pages-monitoring-2.md) | Monitoring, dashboard, reports and graph pages (part 2 of 3) | 15.0 |
-| [pages-monitoring-3.md](pages-monitoring-3.md) | Monitoring, dashboard, reports and graph pages (part 3 of 3) | 5.5 |
+| [pages-monitoring-2.md](pages-monitoring-2.md) | Monitoring, dashboard, reports and graph pages (part 2 of 3) | 15.1 |
+| [pages-monitoring-3.md](pages-monitoring-3.md) | Monitoring, dashboard, reports and graph pages (part 3 of 3) | 5.7 |
 | [pages-network-1.md](pages-network-1.md) | Topology, routing, IPAM, floor plan and network tool pages (part 1 of 2) | 10.1 |
 | [pages-network-2.md](pages-network-2.md) | Topology, routing, IPAM, floor plan and network tool pages (part 2 of 2) | 8.8 |
 | [pages-devices-1.md](pages-devices-1.md) | Inventory, device detail, hardware, software, upgrade, DCIM, circuit and cloud pages (part 1 of 2) | 14.9 |

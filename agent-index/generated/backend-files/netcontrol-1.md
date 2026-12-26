@@ -29,6 +29,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2)
 - `compliance_guidance.py`: compliance_guidance.py -- what a compliance rule's fix does and how risky it is.
 - `compliance_report.py`: The compliance exports: what a set of scanned devices needs changed to pass their profiles, as a workbook or a CSV.
 - `component_templates.py`: Device type component templates: the limits and rules, with no I/O.
+- `correlation_rules.py`: Correlation rules: alert A and alert B, raised within N minutes of each other on the same device, on linked devices or at the same site, be…
 - `cpu_memory.py`: CPU and memory from the poll's SNMP walks (``_poll_host_monitoring``).
 - `csp.py`: Content-Security-Policy helpers shared by the pages that set their own CSP.
 - `csv_cells.py`: CSV cells that are safe to open in a spreadsheet.
@@ -57,6 +58,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2)
 - `event_alerts.py`: The alert a stored syslog message or SNMP trap raised, and its decoded form.
 - `executors.py`: Dedicated thread pools for long blocking work, and process pools for CPU-bound work.
 - `export_templates.py`: Export templates: the object types, the validators and rendering, with no I/O.
+- `flapping.py`: Flapping: an item that goes down and up again and again.
 - `floor_geometry.py`: Floor plan geometry: where a GPS position lies on a floor plan image.
 - `floor_images.py`: Floor plan image storage, shared by the plan and image upload routes (``netcontrol/routes/geolocation.py``) and the Meraki floor plan impor…
 - `flow_asn.py`: Optional offline GeoLite2 ASN enrichment for ranked flow addresses.
@@ -141,5 +143,3 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2)
 - `snmp_trap_codec.py`: SNMPv1 / SNMPv2c trap and inform decoding: pure functions of bytes.
 - `snmpv3_engine.py`: The SNMP trap receiver's stored SNMPv3 state: its own engine (for informs) and the replay record of the engines that send it traps.
 - `snmpv3_traps.py`: SNMPv3 trap decoding: the USM checks a trap receiver makes before it believes an SNMPv3 SNMPv2-Trap.
-- `source_recollect.py`: Immediate re-collection of an OPNsense topology source, asked for by syslog.
-- `sso.py`: Single sign-on: the parts every protocol shares, with no FastAPI in it.

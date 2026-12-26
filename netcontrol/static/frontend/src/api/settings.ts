@@ -338,6 +338,10 @@ export interface MonitoringConfig {
   alert_commands_min_severity: 'info' | 'warning' | 'critical';
   /** Failed polls in a row before a host is reported down (1 to 10). */
   host_down_after_polls: number;
+  /** Changes between up and down within the window that make an item flapping (2 to 100; 0 is off). */
+  flap_change_count: number;
+  /** The flapping window, and how long without a change ends it (5 to 1440 minutes). */
+  flap_window_minutes: number;
   /** Own poll intervals without a stored poll before a centrally polled host raises its not polled alert (2 to 50). */
   not_polled_after_intervals: number;
   /** Global poll intervals without a check-in before a remote poller is offline (2 to 20, at least 5 minutes). */

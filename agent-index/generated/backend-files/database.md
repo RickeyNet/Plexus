@@ -33,6 +33,7 @@
 - `cloud.py`: Cloud persistence helpers.
 - `command_runs.py`: Command runs (migration 0216): read-only show commands sent to inventory hosts and what each host answered (``netcontrol/routes/command_run…
 - `component_templates.py`: Device type component templates and their instantiation on hosts.
+- `correlation_rules.py`: Correlation rules: which two alerts a user wants in one incident.
 - `credentials.py`: Credentials persistence helpers.
 - `critical_interfaces.py`: Critical interfaces: storage only (what they raise is ``netcontrol.interface_rules`` and the monitoring poll).
 - `custom_fields.py`: Custom fields, tags, computed fields and relationships on every object type of the registry (``netcontrol.custom_fields.OBJECT_TYPE_SPECS``…
