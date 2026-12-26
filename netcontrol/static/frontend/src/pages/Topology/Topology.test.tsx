@@ -110,6 +110,7 @@ beforeEach(() => {
     const url = String(input);
     if (USERS_GATE && /\/path\/users/.test(url)) await USERS_GATE;
     const body = /\/topology(\?|$)/.test(url) ? MAP
+      : /\/topology\/changes\?/.test(url) ? { changes: [{ id: 4, change_type: 'removed', source_hostname: 'core-1', target_ip: '192.0.2.9', detected_at: '2026-01-02 03:04:05', acknowledged: true }] }
       : /\/sources\/subnets/.test(url) ? { subnets: SUBNETS }
       : /\/path\/users/.test(url) ? { items: USERS }
       : /\/path\/apps/.test(url) ? { items: [] }
@@ -168,6 +169,21 @@ describe('Topology page', () => {
     expect(host.textContent).toContain('That device is not on the map with the current filters');
     const search = host.querySelector('[data-testid="search"]')!.textContent!;
     expect(search).not.toContain('host=');
+    expect(search).toContain('layout=circular');
+  });
+});
+
+describe('a link to a topology change', () => {
+  it('opens the Changes window for ?changes= and drops it from the address on close', async () => {
+    await open('/topology?layout=circular&changes=4');
+    // The window is a portal into the body, not into the test's own element.
+    const dialog = () => document.body.querySelector<HTMLElement>('[role="dialog"][aria-label="Topology Changes"]');
+    expect(dialog()?.textContent).toContain('192.0.2.9');
+
+    await act(async () => dialog()!.querySelector<HTMLButtonElement>('.modal-close')!.click());
+    expect(dialog()).toBeNull();
+    const search = host.querySelector('[data-testid="search"]')!.textContent!;
+    expect(search).not.toContain('changes=');
     expect(search).toContain('layout=circular');
   });
 });

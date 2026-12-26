@@ -137,6 +137,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `updateBanner.test.ts`
 - `useFilterOffset.test.ts`
 - `useJobSocket.test.ts`
+- `useLinkedId.test.tsx`: @vitest-environment jsdom The links the problem map's change list leads to: each page opens the record its address names, and closing that…
 - `useTableSort.test.ts`
 - `userActivity.test.ts`
 - `virtualization.test.ts`
