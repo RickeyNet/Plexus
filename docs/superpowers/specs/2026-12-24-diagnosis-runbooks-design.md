@@ -145,10 +145,16 @@ device the caller could not see) must not repeat here. The build makes
 `_scope_hops` a shared function (public name, same behaviour) and imports it
 from the diagnosis runner, rather than copying it.
 
-**Ping in a path runbook.** The "Path broken" runbook's second step pings the
-first hop that did not reply in the stored run, taken from that run's hops, not
-typed by the operator. A ping step may name only an address the device or a
-stored run already has. Reason: otherwise a runbook is a ping relay for any
+**Ping in a path runbook.** A hop that did not reply is stored with no address,
+so the run that found it silent gives nothing to ping. The "Path broken"
+runbook's second step takes the number of the first silent hop from the newest
+stored run, and pings the address the newest run of the last 7 days that has one
+at that hop number saw there, not one typed by the operator. The step is
+`not_read`, and nothing is pinged, when no stored run of those 7 days has an
+address at that hop number, or when every hop of the newest run replied (a
+target can be unreached without a silent hop). The step's summary gives the
+hop's number, not its address. A ping step may name only an address the device
+or a stored run already has. Reason: otherwise a runbook is a ping relay for any
 address.
 
 ## Step results: pass, fail and not read
@@ -350,7 +356,10 @@ Four runbooks ship with the app, each with its own finding codes:
 - **Device unreachable**: ping, then the device's last poll age, then SSH
   sign-in (a `show` of the system version).
 - **Path broken**: a path step on the chosen path test (reached or not), then,
-  when it did not reach, a ping of the first silent hop from that stored run.
+  when it did not reach, a ping of the first silent hop, at the address an
+  earlier stored run saw there (see "Ping in a path runbook"). With no such
+  address, or no silent hop, nothing is pinged and the run's finding says the
+  hop could not be read: check the hops of the stored run.
 
 Each step's commands come from the existing topic catalog
 (`ENTRY_TOPICS` in `netcontrol/alert_commands.py`), not from a new list.
@@ -433,9 +442,6 @@ via the user-docs rules) and `agent-index/known-issues.md` if anything is left.
   existing read routes mask the output and scope the hops for each reader, so
   `_scope_hops` stayed private to the path tests.
 - **A `show` step passes or is not read**, never fails: it states no expectation.
-- **A silent hop has no address in the run that found it silent.** The ping
-  uses the address an earlier run of the last 7 days saw at that hop; with
-  none, the step is `not_read`. Summaries give the hop's number only.
 - **Restarts.** A normal stop of Plexus ends its runs as `interrupted` at
   once. After a crash a run is closed once it is stale (10 minutes without a
   heartbeat), at start-up or when runs are next read or started, whichever
