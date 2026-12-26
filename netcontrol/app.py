@@ -43,6 +43,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from netcontrol import (
     authz_cache,
+    diagnosis_builtins,
     diagnosis_runner,
     host_health,
     idle_accounts,
@@ -2087,6 +2088,8 @@ async def lifespan(app: FastAPI):
     # Config templates (Delegator > Instructions) that ship with the app.
     # Each is inserted once per install; user edits and deletions stick.
     await db.seed_builtin_templates()
+    # Diagnosis runbooks that ship with the app: added or brought up to date.
+    await db.seed_built_in_diagnosis_runbooks(diagnosis_builtins.built_in_runbooks())
     await db.get_or_create_builtin_ipam_source()
     await _cleanup_expired_jobs()
     # Reconcile the job queue after a possible crash: fail jobs orphaned in

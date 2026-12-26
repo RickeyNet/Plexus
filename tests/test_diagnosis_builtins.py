@@ -1,0 +1,102 @@
+"""The built-in diagnosis runbooks: stored at start-up, read only, and each run
+on the sample outputs the parsers are tested with. SSH and ping are fakes."""
+
+from __future__ import annotations
+
+import pytest
+import routes.database as db
+from netcontrol.diagnosis_builtins import built_in_runbooks
+
+from test_device_state import IOS, NETGEAR_ANSWERS, REFUSED, XR
+from test_device_state_aoscx import ANSWERS as AOSCX
+from test_diagnosis_runner import BOOKS, SW, Lab, admin, devices, pings  # noqa: F401 - fixtures
+
+NAMES = ("Device down", "Interface errors", "BGP neighbor lost", "OSPF neighbor lost", "High CPU", "High packet loss")
+SILENT = {"alive": False, "packets_sent": 3, "packets_received": 0, "error": ""}
+
+
+@pytest.fixture
+def lab(admin):  # noqa: F811
+    return Lab(admin)
+
+
+def stored(client) -> dict[str, dict]:
+    return {r["name"]: r for r in client.get(BOOKS).json()["runbooks"] if r["built_in"]}
+
+
+def run_built_in(lab, name, device_type="cisco_xe") -> dict:
+    host = lab.host
+    if device_type != "cisco_xe":
+        host = lab.add_host("other", "192.0.2.20", device_type=device_type)
+    return lab.ended(lab.start(stored(lab.admin)[name]["id"], host_id=host)["id"])
+
+
+@pytest.mark.parametrize(
+    ("name", "finding"),
+    [
+        ("Device down", "answers"),
+        ("Interface errors", "review"),
+        ("BGP neighbor lost", "some_up"),
+        ("OSPF neighbor lost", "some_up"),
+        ("High CPU", "busy"),  # not polled: the processes are read all the same
+        ("High packet loss", "review"),
+    ],
+)
+def test_each_built_in_runs_on_an_ios_xe_switch(lab, devices, name, finding):  # noqa: F811
+    devices.answers.update({command: (text, "") for command, text in IOS.items()})
+    run = run_built_in(lab, name)
+    assert (run["status"], run["finding_code"]) == ("finished", finding), run
+
+
+@pytest.mark.parametrize(
+    ("device_type", "samples", "name"),
+    [
+        ("cisco_xr", XR, "BGP neighbor lost"),
+        ("cisco_xr", XR, "OSPF neighbor lost"),
+        ("aruba_aoscx", AOSCX, "BGP neighbor lost"),
+        ("aruba_aoscx", AOSCX, "OSPF neighbor lost"),
+        ("netgear_prosafe", NETGEAR_ANSWERS, "OSPF neighbor lost"),
+    ],
+)
+def test_the_neighbor_runbooks_read_each_platforms_own_output(lab, devices, device_type, samples, name):  # noqa: F811
+    devices.answers.update({command: (text, "") for command, text in samples.items()})
+    run = run_built_in(lab, name, device_type)
+    assert (run["status"], run["finding_code"]) == ("finished", "some_up"), run
+
+
+def test_a_device_without_bgp_has_no_neighbor_up(lab, devices):  # noqa: F811
+    devices.answers["show bgp all summary"] = (REFUSED, "")
+    assert run_built_in(lab, "BGP neighbor lost")["finding_code"] == "no_neighbor_up"
+
+
+def test_a_device_that_answers_nothing_is_unreachable(lab, devices, pings):  # noqa: F811
+    pings.answer = SILENT
+    devices.down = TimeoutError()
+    run = run_built_in(lab, "Device down")
+    assert (run["status"], run["finding_code"]) == ("finished", "unreachable")
+    assert pings == [SW]
+
+
+async def test_built_ins_are_stored_once_start_nothing_and_cannot_be_edited(admin):  # noqa: F811
+    books = stored(admin)
+    assert sorted(books) == sorted(NAMES)
+    assert all(book["on_alerts"] == [] for book in books.values())
+    assert await db.seed_built_in_diagnosis_runbooks(built_in_runbooks()) == 0
+    one = books["High CPU"]
+    url = f"{BOOKS}/{one['id']}"
+    assert admin.delete(url).status_code >= 400
+    assert admin.get(url).json() == one
+
+
+async def test_a_release_updates_a_built_in_and_leaves_a_copy_alone(admin):  # noqa: F811
+    one = stored(admin)["High CPU"]
+    copy = {key: one[key] for key in ("description", "device_types", "findings", "default_finding", "on_alerts")}
+    steps = [{key: value for key, value in step.items() if key != "position"} for step in one["steps"]]
+    made = admin.post(BOOKS, json={**copy, "name": "High CPU (copy)", "steps": steps}).json()
+    assert made["built_in"] is False
+
+    newer = [{**r, "description": "Changed."} if r["name"] == "High CPU" else r for r in built_in_runbooks()]
+    assert await db.seed_built_in_diagnosis_runbooks(newer) == 1
+    after = stored(admin)["High CPU"]
+    assert (after["id"], after["version"], after["description"]) == (one["id"], one["version"] + 1, "Changed.")
+    assert admin.get(f"{BOOKS}/{made['id']}").json() == made

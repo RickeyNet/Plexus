@@ -5,6 +5,7 @@
 import { useId, useState } from 'react';
 
 import { useAuthStatus } from '@/api/auth';
+import { isNotAvailable } from '@/api/client';
 import {
   type DiagnosisRun,
   type DiagnosisRunDetail,
@@ -18,17 +19,21 @@ import {
   useStartDiagnosis,
 } from '@/api/diagnosis';
 import { useInventoryGroupsFull, type InventoryGroupFull } from '@/api/inventory';
-import { usePathTests } from '@/api/serviceMonitoring';
-import { Badge } from '@/components/Badge';
+import { usePathTestRun, usePathTests } from '@/api/serviceMonitoring';
+import { Badge, StatusBadge } from '@/components/Badge';
 import { BusyButton } from '@/components/BusyButton';
 import { Callout } from '@/components/Callout';
 import { DataTable } from '@/components/DataTable';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
+import { Modal } from '@/components/Modal';
 import { QueryError } from '@/components/QueryError';
 import { formatBackendDateTime } from '@/lib/datetime';
 import type { Tone } from '@/lib/severity';
 import { canUseFeature, canWriteFeature } from '@/lib/tabGating';
+
+import { PathHopsTable } from '../Monitoring/PathHopsTable';
+import { formatMs } from '../Monitoring/serviceMonitoring';
 
 import { HostOutputModal } from './CommandRunView';
 import { RunCredentialField } from './RunCredentialField';
@@ -263,6 +268,9 @@ function RunView({ runId, canRun, username, isAdmin, joinedBy }: {
   const query = useDiagnosisRun(runId);
   const cancel = useCancelDiagnosis();
   const [output, setOutput] = useState<DiagnosisRunStep | null>(null);
+  const [pathStep, setPathStep] = useState<DiagnosisRunStep | null>(null);
+  // The stored path run is read through the path tests API.
+  const canReadPath = canUseFeature('monitoring', useAuthStatus().data);
   const run = query.data;
 
   if (!run) {
@@ -319,6 +327,16 @@ function RunView({ runId, canRun, username, isAdmin, joinedBy }: {
                       View Output
                     </button>
                   )}
+                  {canReadPath && step.result !== '' && run.path_test_id != null && step.path_run_id != null && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-secondary"
+                      aria-label={`View path of ${step.label}`}
+                      onClick={() => setPathStep(step)}
+                    >
+                      View Path
+                    </button>
+                  )}
                 </td>
               </tr>
             );
@@ -332,7 +350,47 @@ function RunView({ runId, canRun, username, isAdmin, joinedBy }: {
           onClose={() => setOutput(null)}
         />
       )}
+      {pathStep && (
+        <PathRunModal
+          testId={run.path_test_id!}
+          runId={pathStep.path_run_id!}
+          title={pathStep.label}
+          onClose={() => setPathStep(null)}
+        />
+      )}
     </div>
+  );
+}
+
+/** The stored path test run a path step read, with its hops. */
+function PathRunModal({ testId, runId, title, onClose }: {
+  testId: number;
+  runId: number;
+  title: string;
+  onClose: () => void;
+}) {
+  const query = usePathTestRun(testId, runId);
+  const stored = query.data;
+  return (
+    <Modal isOpen onClose={onClose} title={title} size="medium">
+      {stored ? (
+        <div className="stack stack-sm">
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 'var(--space-2)' }}>
+            <StatusBadge status={stored.status} size="sm" />
+            <span className="text-muted">
+              Path test run of {formatBackendDateTime(stored.started_at)} · round trip {formatMs(stored.rtt_ms)}
+            </span>
+          </div>
+          <PathHopsTable hops={stored.hops} />
+        </div>
+      ) : isNotAvailable(query.error) ? (
+        <p className="text-muted" style={{ margin: 0 }}>This path test run is no longer stored, or is not yours to see.</p>
+      ) : query.isError ? (
+        <QueryError what="the path test run" query={query} />
+      ) : (
+        <LoadingState />
+      )}
+    </Modal>
   );
 }
 

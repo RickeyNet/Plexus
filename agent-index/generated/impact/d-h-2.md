@@ -54,22 +54,24 @@ Tables from d to h (part 2 of 6). Per table, what a change to it moves, first or
 ## `diagnosis_runbook_steps`
 
 - Created in: base schema
-- Queries (4):
-  - `routes/db/diagnosis.py`: `_insert_steps`, `get_diagnosis_runbook`, `list_diagnosis_runbooks`, `update_diagnosis_runbook`
-- Callers (5):
+- Queries (5):
+  - `routes/db/diagnosis.py`: `_insert_steps`, `get_diagnosis_runbook`, `list_diagnosis_runbooks`, `seed_built_in_diagnosis_runbooks`, `update_diagnosis_runbook`
+- Callers (6):
+  - `netcontrol/app.py:lifespan` uses `seed_built_in_diagnosis_runbooks`
   - `netcontrol/routes/diagnosis.py:_runbook` uses `get_diagnosis_runbook`
   - `netcontrol/routes/diagnosis.py:list_runbooks` uses `list_diagnosis_runbooks` · `GET /api/diagnosis/runbooks` ← `api/diagnosis.ts:useRunbooks` (used by `pages/Jobs/DeviceDiagnosis.tsx`, `pages/Jobs/RunbooksTab.tsx`)
   - `netcontrol/routes/diagnosis.py:on_alert_raised` uses `list_diagnosis_runbooks`
   - `netcontrol/routes/diagnosis.py:run_for_alert` uses `get_diagnosis_runbook`
   - `netcontrol/routes/diagnosis.py:update_runbook` uses `update_diagnosis_runbook` · `PUT /api/diagnosis/runbooks/{runbook_id}` ← `api/diagnosis.ts:useSaveRunbook` (used by `pages/Jobs/RunbookEditor.tsx`)
-- Candidate tests: `tests/test_diagnosis_routes.py`, `tests/test_diagnosis_runner.py`, `tests/test_diagnosis_on_alert.py`
+- Candidate tests: `tests/test_diagnosis_routes.py`, `tests/test_diagnosis_runner.py`, `tests/test_diagnosis_builtins.py`, `tests/test_diagnosis_on_alert.py`
 
 ## `diagnosis_runbooks`
 
 - Created in: base schema
-- Queries (5):
-  - `routes/db/diagnosis.py`: `create_diagnosis_runbook`, `delete_diagnosis_runbook`, `get_diagnosis_runbook`, `list_diagnosis_runbooks`, `update_diagnosis_runbook`
-- Callers (7):
+- Queries (6):
+  - `routes/db/diagnosis.py`: `create_diagnosis_runbook`, `delete_diagnosis_runbook`, `get_diagnosis_runbook`, `list_diagnosis_runbooks`, `seed_built_in_diagnosis_runbooks`, `update_diagnosis_runbook`
+- Callers (8):
+  - `netcontrol/app.py:lifespan` uses `seed_built_in_diagnosis_runbooks`
   - `netcontrol/routes/diagnosis.py:_runbook` uses `get_diagnosis_runbook`
   - `netcontrol/routes/diagnosis.py:create_runbook` uses `create_diagnosis_runbook` · `POST /api/diagnosis/runbooks` ← `api/diagnosis.ts:useSaveRunbook` (used by `pages/Jobs/RunbookEditor.tsx`)
   - `netcontrol/routes/diagnosis.py:delete_runbook` uses `delete_diagnosis_runbook` · `DELETE /api/diagnosis/runbooks/{runbook_id}`
@@ -77,7 +79,7 @@ Tables from d to h (part 2 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/diagnosis.py:on_alert_raised` uses `list_diagnosis_runbooks`
   - `netcontrol/routes/diagnosis.py:run_for_alert` uses `get_diagnosis_runbook`
   - `netcontrol/routes/diagnosis.py:update_runbook` uses `update_diagnosis_runbook` · `PUT /api/diagnosis/runbooks/{runbook_id}` ← `api/diagnosis.ts:useSaveRunbook` (used by `pages/Jobs/RunbookEditor.tsx`)
-- Candidate tests: `tests/test_diagnosis_routes.py`, `tests/test_diagnosis_runner.py`, `tests/test_diagnosis_on_alert.py`
+- Candidate tests: `tests/test_diagnosis_routes.py`, `tests/test_diagnosis_runner.py`, `tests/test_diagnosis_on_alert.py`, `tests/test_diagnosis_builtins.py`
 
 ## `diagnosis_runs`
 
