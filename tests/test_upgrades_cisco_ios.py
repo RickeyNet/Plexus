@@ -144,8 +144,8 @@ def rig(monkeypatch: pytest.MonkeyPatch, tmp_path) -> Rig:
         with open(source_file, "rb") as handle:
             data = handle.read()
         progress4(dest_file.encode(), len(data), len(data))
-        rig.files[dest_file] = data[: len(data) // 2]  # replaced when the copy ends
-        rig.files[dest_file] = rig.scp(conn, data)
+        conn.files[dest_file] = data[: len(data) // 2]  # replaced when the copy ends
+        conn.files[dest_file] = rig.scp(conn, data)
 
     def local_image(name):
         path = tmp_path / name
@@ -627,6 +627,7 @@ class Box:
 
     def __init__(self, rig: Rig, *, members: int = 1, router: bool = False) -> None:
         self.rig, self.members, self.router = rig, members, router
+        self.files = rig.files  # a campaign (``Live.create``) gives each device its own
         self.old = f"flash0:{ios.RTR_OLD}" if router else OLD_PATH
         self.old_release = "15.7(3)M5" if router else "15.2(7)E2"
         self.image, self.release = self.old, self.old_release
@@ -658,7 +659,7 @@ class Box:
 
 class BoxConn(IosConn):
     def __init__(self, box: Box) -> None:
-        super().__init__(box.rig.files)
+        super().__init__(box.files)
         self.box, self.mode = box, "exec"
 
     def send_command(self, command: str, **kwargs) -> str:
@@ -1172,6 +1173,8 @@ class Live:
 
     def create(self, image_map: dict[str, str], options: dict | None = None, **targets) -> None:
         self.image_map, self.options = image_map, {**FAST, **(options or {})}
+        for box in self.boxes.values():
+            box.files = dict(self.rig.files)  # devices run side by side and share no flash
         created = self.admin.post(
             "/api/upgrades/campaigns",
             json={"name": "classic", "image_map": image_map, "options": self.options, **targets},
@@ -1205,8 +1208,9 @@ def live(rig: Rig, monkeypatch, request) -> Live:
 
     def local_image(name):
         path = os.path.join(rig.tmp, name)
-        with open(path, "wb") as handle:
-            handle.write(IMAGE)
+        if not os.path.exists(path):  # written once: another device may be hashing it
+            with open(path, "wb") as handle:
+                handle.write(IMAGE)
         return path
 
     def file_transfer(conn, **kwargs):
