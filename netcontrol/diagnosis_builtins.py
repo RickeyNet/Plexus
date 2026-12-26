@@ -150,6 +150,34 @@ _DEFINITIONS: tuple[dict[str, Any], ...] = (
             _show("Read interfaces and CPU", "counters", "interfaces", "cpu", on_not_read="finish:not_read"),
         ],
     },
+    {
+        "name": "Path broken",
+        "description": "Reads a path test and, when it did not reach its target, pings the first silent hop.",
+        "device_types": list(_ALL),
+        "findings": {
+            "path_reached": "The path test reached its target. The path was not broken when it last ran.",
+            "hop_answers": (
+                "The path test did not reach its target, but its first silent hop answers pings from Plexus. "
+                "That hop may only ignore path test probes, or has recovered; check from there onwards."
+            ),
+            "hop_silent": (
+                "The path test did not reach its target and its first silent hop does not answer pings. "
+                "Check that hop, the link to it, and whether it blocks ping."
+            ),
+            "path_not_read": "The path test run could not be read. Run the path test, then run this again.",
+            "hop_not_read": (
+                "The path test did not reach its target, but the first silent hop could not be read. "
+                "Check the hops of the stored run."
+            ),
+        },
+        "default_finding": "path_not_read",
+        "steps": [
+            _step("path", "The path test reached its target", {}, on_pass="finish:path_reached",
+                  on_not_read="finish:path_not_read"),
+            _step("ping", "Ping the first silent hop", {"target": "silent_hop"}, on_pass="finish:hop_answers",
+                  on_fail="finish:hop_silent", on_not_read="finish:hop_not_read"),
+        ],
+    },
 )
 
 
