@@ -4,6 +4,41 @@
 
 Tables from d to h (part 3 of 6). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `flow_alert_rules`
+
+- Created in: base schema, 0211_flow_depth
+- Queries (6):
+  - `routes/db/flows.py`: `create_flow_alert_rule`, `delete_flow_alert_rule`, `get_flow_alert_rule`, `list_flow_alert_rules`, `record_flow_alert_rule_value`, `update_flow_alert_rule`
+- Callers (5):
+  - `netcontrol/routes/flow_collector.py:api_create_flow_alert_rule` uses `create_flow_alert_rule`, `get_flow_alert_rule` · `POST /api/admin/flows/alert-rules` ← `api/networkTools.ts:useCreateFlowAlertRule` (used by `pages/NetworkTools/FlowDepthViews.tsx`)
+  - `netcontrol/routes/flow_collector.py:api_delete_flow_alert_rule` uses `delete_flow_alert_rule` · `DELETE /api/admin/flows/alert-rules/{rule_id}` ← `api/networkTools.ts:useDeleteFlowAlertRule` (used by `pages/NetworkTools/FlowDepthViews.tsx`)
+  - `netcontrol/routes/flow_collector.py:api_list_flow_alert_rules` uses `list_flow_alert_rules` · `GET /api/flows/alert-rules` ← `api/networkTools.ts:useFlowAlertRules` (used by `pages/NetworkTools/FlowDepthViews.tsx`)
+  - `netcontrol/routes/flow_collector.py:api_update_flow_alert_rule` uses `get_flow_alert_rule`, `update_flow_alert_rule` · `PUT /api/admin/flows/alert-rules/{rule_id}`
+  - `netcontrol/routes/flow_collector.py:evaluate_flow_alert_rules` uses `list_flow_alert_rules`, `record_flow_alert_rule_value`
+- Candidate tests: `tests/test_flow_depth.py`
+
+## `flow_app_definitions`
+
+- Created in: base schema, 0211_flow_depth
+- Queries (6):
+  - `routes/db/flows.py`: `_app_key_expr`, `create_flow_app_definition`, `delete_flow_app_definition`, `get_flow_app_definitions`, `list_flow_app_definitions`, `update_flow_app_definition`
+- Callers (5):
+  - `netcontrol/routes/flow_collector.py:_with_application_names` uses `get_flow_app_definitions`
+  - `netcontrol/routes/flow_collector.py:api_create_app_definition` uses `create_flow_app_definition` · `POST /api/admin/flows/applications/definitions` ← `api/networkTools.ts:useCreateFlowAppDefinition` (used by `pages/NetworkTools/FlowDepthViews.tsx`)
+  - `netcontrol/routes/flow_collector.py:api_delete_app_definition` uses `delete_flow_app_definition` · `DELETE /api/admin/flows/applications/definitions/{def_id}` ← `api/networkTools.ts:useDeleteFlowAppDefinition` (used by `pages/NetworkTools/FlowDepthViews.tsx`)
+  - `netcontrol/routes/flow_collector.py:api_list_app_definitions` uses `list_flow_app_definitions` · `GET /api/flows/applications/definitions` ← `api/networkTools.ts:useFlowAppDefinitions` (used by `pages/NetworkTools/FlowDepthViews.tsx`)
+  - `netcontrol/routes/flow_collector.py:api_update_app_definition` uses `update_flow_app_definition` · `PUT /api/admin/flows/applications/definitions/{def_id}`
+- Candidate tests: `tests/test_flow_depth.py`
+
+## `flow_applications`
+
+- Created in: base schema, 0211_flow_depth
+- Queries (2):
+  - `routes/db/flows.py`: `get_flow_application_names`, `upsert_flow_application_names`
+- Callers (2):
+  - `netcontrol/routes/flow_collector.py:_flush_application_names` uses `upsert_flow_application_names`
+  - `netcontrol/routes/flow_collector.py:_with_application_names` uses `get_flow_application_names`
+
 ## `flow_exporters`
 
 - Created in: base schema, 0036_add_flow_exporters
@@ -134,45 +169,3 @@ Tables from d to h (part 3 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/geolocation.py:get_geo_site_api` uses `list_geo_floors` · `GET /api/geo/sites/{site_id}` ← `api/floorPlan.ts:geoSiteQueryOptions`, `api/floorPlan.ts:useGeoSite`
   - `netcontrol/routes/geolocation.py:update_floor_plan_api` uses `update_geo_floor_plan` · `PUT /api/geo/floors/{floor_id}/plans/{plan_id}` ← `api/floorPlan.ts:floorPlanMutations`, `api/floorPlan.ts:useDeleteFloorPlacement`, `api/floorPlan.ts:useDeleteFloorPlan` (+4)
 - Candidate tests: `tests/test_geolocation.py`, `tests/test_ap_planner.py`, `tests/test_object_scope_features.py`, `tests/test_dcim.py`, `tests/test_body_limit.py`, `tests/test_device_state_areas.py` (+1)
-
-## `geo_floors`
-
-- Created in: base schema, 0020_add_geolocation_tables
-- Queries (28):
-  - `routes/db/geolocation.py` (15): `_lock_floor`, `_scoped_geo_sites`, `_sync_floor_image` (+12)
-  - `routes/db/dcim.py` (8): `_check_floor`, `_delete`, `_merged` (+5)
-  - `routes/db/geo_aps.py`: `clear_geo_ap_review_of_source`, `list_pending_geo_aps`, `resolve_geo_ap_alert`
-  - `routes/db/object_scope.py`: `get_group_scope_keys`
-  - `routes/db/organization.py`: `get_location_tree`
-- Callers (67 in 13 files):
-  - `netcontrol/routes/ipam_model.py` (21): `_aggregate_values`, `_next_prefix_target`, `_require_group` (+18)
-  - `netcontrol/routes/geolocation.py` (10): `_readable_sites`, `_require_floor`, `create_geo_floor_api` (+7)
-  - `netcontrol/routes/dcim.py` (8): `_EndpointScope.site_of`, `_EndpointScope.visible`, `_check_ref_scope` (+5)
-  - `netcontrol/ap_planner.py` (6): `_new_floor`, `_update_floor`, `alert_new_aps` (+3)
-  - `netcontrol/routes/device_model.py` (4): `delete_component_template`, `get_component_template`, `list_component_templates` (+1)
-  - `netcontrol/bulk_import.py`: `HostAdapter.load`, `PrefixAdapter.load`, `VlanAdapter.load`
-  - (+7 files)
-- Routes (35): `GET /api/circuits/choices`, `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/racks/{rack_id}/power` (+29)
-- Requested by (36): `api/apPlanner.ts:apPlannerApi.pending`, `api/apPlanner.ts:apPlannerApi.startImport`, `api/apPlanner.ts:apPlannerApi.updateSource`, `api/apPlanner.ts:apPlannerMutations`, `api/apPlanner.ts:pendingApsQueryOptions`, `api/apPlanner.ts:useAutoPlaceAps` (+30)
-- Candidate tests: `tests/test_ap_planner.py`, `tests/test_geolocation.py`, `tests/test_object_scope_features.py`, `tests/test_dcim.py`, `tests/test_device_model_db.py`, `tests/test_body_limit.py` (+12)
-
-## `geo_placements`
-
-- Created in: base schema, 0020_add_geolocation_tables
-- Queries (12):
-  - `routes/db/geolocation.py` (10): `_insert_plan`, `_scoped_geo_sites`, `delete_geo_floor_plan` (+7)
-  - `routes/db/object_scope.py`: `get_group_scope_keys`
-  - `routes/db/organization.py`: `get_location_tree`
-- Callers (21 in 9 files):
-  - `netcontrol/ap_planner.py`: `apply_network`
-  - `netcontrol/bulk_import.py`: `HostAdapter.load`, `PrefixAdapter.load`, `VlanAdapter.load`
-  - `netcontrol/floor_images.py`: `delete_floor_plan`
-  - `netcontrol/graphql_api/context.py`: `(module)`
-  - `netcontrol/object_scope.py`: `ObjectScope.reach`
-  - `netcontrol/routes/circuits.py`: `_check_new_terminations`, `choices`
-  - `netcontrol/routes/geolocation.py` (7): `_readable_sites`, `delete_floor_placement_api`, `geo_overview_api` (+4)
-  - `netcontrol/routes/organization.py`: `list_sites`, `location_tree`, `readable_site_ids`
-  - `netcontrol/sync/adapters/plexus.py`: `PlexusAdapter._load_devices`, `PlexusAdapter._load_sites`
-- Routes (9): `GET /api/circuits/choices`, `GET /api/geo/floors/{floor_id}/placements`, `DELETE /api/geo/floors/{floor_id}/placements/{host_id}`, `PUT /api/geo/floors/{floor_id}/placements/{host_id}`, `GET /api/geo/overview`, `GET /api/geo/sites/{site_id}` (+3)
-- Requested by (16): `api/circuits.ts:useCircuitChoices`, `api/floorPlan.ts:floorPlacementsQueryOptions`, `api/floorPlan.ts:floorPlanMutations`, `api/floorPlan.ts:geoSiteQueryOptions`, `api/floorPlan.ts:useDeleteFloorPlacement`, `api/floorPlan.ts:useDeleteFloorPlan` (+10)
-- Candidate tests: `tests/test_geolocation.py`, `tests/test_object_scope_features.py`, `tests/test_body_limit.py`, `tests/test_device_model_db.py`, `tests/test_ap_planner.py`, `tests/test_dcim.py` (+1)

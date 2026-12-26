@@ -663,7 +663,11 @@ resolved when it reads up or admin down). Alert rules can use the
 per-interface metrics `if_down`, `if_utilization_pct`, `if_in_rate_bps`,
 `if_out_rate_bps` and the error and discard rates, one alert per
 interface, at most 25 per host and rule plus a summary alert.
-`interface_down_alert_scope` `critical` quiets the per-host count alert.
+`interface_down_alert_scope` `critical` quiets the per-host count alert;
+`network_links` limits it, the `linkDown` trap alert and the Meraki switch
+port alerts to links between network devices, by the last CDP / LLDP neighbor
+of each port (`netcontrol/port_links.py`): every SNMP or SSH device topology
+discovery reads, and Meraki switches through their source.
 `netcontrol/interface_rules.py`;
 `docs/monitoring.md#critical-interfaces-and-per-interface-rules`.
 

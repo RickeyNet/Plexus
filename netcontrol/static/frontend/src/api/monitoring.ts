@@ -8,6 +8,7 @@
 import { keepPreviousData, type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiRequest, errorMessage, getCsrfToken, queryString } from './client';
+import type { TopologyAlertCounts } from './topology';
 import type { PollRowPoller } from './remotePollers';
 import { readStreamChunks, sseEventData } from './stream';
 
@@ -184,9 +185,9 @@ export interface MonitoringAlert {
  */
 export interface MonitoringIncident {
   id: number;
-  /** `site:<id>` or `root:<host id>`. */
+  /** `site:<id>`, `root:<host id>` or `rule:<correlation rule id>`. */
   group_key: string;
-  /** `site` (one site within the time window) or `root_cause` (a down host with no site). */
+  /** `site` (one site within the time window), `root_cause` (a down host with no site) or `rule` (a correlation rule). */
   cause: string;
   site_id: number | null;
   site_name: string;
@@ -1029,6 +1030,20 @@ export function monitoringPollsExportPath(q: Pick<MonitoringPollsQuery, 'group_i
   })}`;
 }
 
+/** The host ids of the Devices list with these filters, every page. */
+export function monitoringPollHostIds(
+  q: Pick<MonitoringPollsQuery, 'q' | 'monitored_by' | 'down' | 'problems'>,
+): Promise<{ host_ids: number[] }> {
+  return apiRequest(
+    `/monitoring/polls/host-ids${queryString({
+      q: q.q ?? '',
+      monitored_by: q.monitored_by ?? null,
+      down: q.down ?? null,
+      problems: q.problems || null,
+    })}`,
+  );
+}
+
 /** The latest poll per host, one server page (searched on the server). */
 export function useMonitoringPolls(q: MonitoringPollsQuery = {}) {
   const query = {
@@ -1058,7 +1073,26 @@ export function useMonitoringPollHistory(hostId: number | null, limit = 50) {
   });
 }
 
+export type AlertGroupBy = 'type' | 'source' | 'site' | 'device_type' | 'device';
+
+/** One group of GET /api/monitoring/alerts/groups. */
+export interface AlertGroup {
+  /** What the list takes as `group_key`. */
+  key: string;
+  /** The site's or device's name; '' for the other groupings. */
+  name: string;
+  total: number;
+  critical: number;
+  warning: number;
+  info: number;
+  /** When its oldest alert was raised. */
+  oldest: string;
+}
+
 export interface MonitoringAlertsQuery {
+  /** With `group_key`: only the alerts of that group. */
+  group_by?: AlertGroupBy | '';
+  group_key?: string;
   /** Only the alerts of this host. */
   host_id?: number | null;
   acknowledged?: boolean | null;
@@ -1088,7 +1122,8 @@ export interface MonitoringAlertsQuery {
  * What the alert list's exact subject filter names: a probe, path test or
  * service (its id), a vendor feed entry (`<provider>:<alert key>`), an
  * integration entity (its key: its state, SLA and feed alerts), an access
- * point (its id), a certificate (its key) or an endpoint (its MAC address).
+ * point (its id), a certificate (its key), an endpoint (its MAC address) or
+ * a source (`<provider>:<id>`: the availability alerts of all it reports).
  */
 export type AlertSubjectKind =
   | 'probe'
@@ -1101,7 +1136,8 @@ export type AlertSubjectKind =
   | 'certificate'
   | 'flow'
   | 'saved_path'
-  | 'endpoint';
+  | 'endpoint'
+  | 'source';
 
 export interface MonitoringAlertsPage {
   alerts: MonitoringAlert[];
@@ -1128,12 +1164,14 @@ export function monitoringAlertsExportPath(q: Omit<MonitoringAlertsQuery, 'limit
     q: q.q ?? '',
     metric: q.metric ?? '',
     source: q.source ?? '',
+    ...(q.group_by && q.group_key ? { group_by: q.group_by, group_key: q.group_key } : {}),
   })}`;
 }
 
 /** Monitoring alerts, newest first, one server page (filtered on the server). */
-export function useMonitoringAlerts(params: MonitoringAlertsQuery = {}) {
+export function useMonitoringAlerts(params: MonitoringAlertsQuery = {}, { enabled = true } = {}) {
   const query = {
+    ...(params.group_by && params.group_key ? { group_by: params.group_by, group_key: params.group_key } : {}),
     ...(params.host_id != null ? { host_id: params.host_id } : {}),
     ...(params.rule_id != null ? { rule_id: params.rule_id } : {}),
     ...(params.subject_kind && params.subject_ref
@@ -1153,9 +1191,55 @@ export function useMonitoringAlerts(params: MonitoringAlertsQuery = {}) {
   return useQuery<MonitoringAlertsPage>({
     queryKey: ['monitoring-alerts', query],
     queryFn: ({ signal }) => apiRequest(monitoringAlertsPath(query), { signal }),
+    enabled,
     refetchInterval: 60_000,
     // Keep the current page on screen while the next one or a new filter loads.
     placeholderData: keepPreviousData,
+  });
+}
+
+/**
+ * The alerts the list's filters match (every page), counted per group. Its key
+ * is under `['monitoring-alerts']`, so acknowledging refreshes it.
+ */
+export function useMonitoringAlertGroups(groupBy: AlertGroupBy, filter: MonitoringAlertsQuery) {
+  const query = { ...filter, group_by: groupBy, unowned: filter.unowned ? true : undefined };
+  return useQuery<{ groups: AlertGroup[]; total: number }>({
+    queryKey: ['monitoring-alerts', 'groups', query],
+    queryFn: ({ signal }) => apiRequest(`/monitoring/alerts/groups${queryString(query)}`, { signal }),
+    refetchInterval: 60_000,
+  });
+}
+
+/** An integration entity an alert with no inventory device is about. */
+export interface AlertStopEntity {
+  provider: string;
+  org_ref: number;
+  entity_type: string;
+  name: string;
+  site: string;
+  raw_status: string;
+}
+
+/** GET /api/monitoring/alerts/stop-targets: what "Stop monitoring" covers. */
+export interface AlertStopTargets {
+  host_ids: number[];
+  entities: AlertStopEntity[];
+}
+
+/** The targets of the alerts the filters match (a group's, with `group_by` and `group_key`). */
+export function fetchAlertStopTargets(filter: MonitoringAlertsQuery): Promise<AlertStopTargets> {
+  return apiRequest(
+    `/monitoring/alerts/stop-targets${queryString({ ...filter, unowned: filter.unowned ? true : undefined })}`,
+  );
+}
+
+/** The targets of one alert; off while `alertId` is null. */
+export function useAlertStopTargets(alertId: number | null) {
+  return useQuery<AlertStopTargets>({
+    queryKey: ['monitoring-alerts', 'stop-targets', alertId],
+    queryFn: ({ signal }) => apiRequest(`/monitoring/alerts/stop-targets?alert_id=${alertId}`, { signal }),
+    enabled: alertId != null,
   });
 }
 
@@ -1191,6 +1275,71 @@ export function useMonitoringIncident(incidentId: number | null) {
     queryKey: ['monitoring-alerts', 'incident', incidentId],
     queryFn: ({ signal }) => apiRequest(`/monitoring/incidents/${incidentId}`, { signal }),
     enabled: incidentId != null,
+    refetchInterval: 60_000,
+  });
+}
+
+/** One device of the problem map: the topology around an alert or incident. */
+export interface ProblemNode extends TopologyAlertCounts {
+  /** The topology map's node id: the host id of an inventory device. */
+  id: number | string;
+  host_id: number | null;
+  label: string;
+  ip: string;
+  device_category: string;
+  in_inventory: boolean;
+  /** Hops from the closest affected device. */
+  distance: number;
+  /** An alert is about it, or it is down behind one that is. */
+  affected: boolean;
+  /** An alert is about it. */
+  subject: boolean;
+  state: string;
+  down_since?: string | null;
+  unreachable_behind?: string[];
+  suppressed?: boolean;
+  suppressed_metrics?: string[];
+  maintenance?: string[];
+}
+
+export interface ProblemLink {
+  from: number | string;
+  to: number | string;
+  protocol: string;
+  source_interface: string;
+  target_interface: string;
+  status: string;
+  down: boolean;
+  critical: boolean;
+}
+
+export interface ProblemChange {
+  kind: 'config' | 'deployment' | 'upgrade' | 'topology';
+  id: number;
+  at: string;
+  title: string;
+  devices: string[];
+  status: string;
+}
+
+export interface ProblemTopology {
+  changes: ProblemChange[];
+  changes_total: number;
+  changes_hours: number;
+  nodes: ProblemNode[];
+  links: ProblemLink[];
+  total: number;
+  limit: number;
+  truncated: boolean;
+  omitted: number;
+}
+
+/** The devices around one alert or incident and the links among them. */
+export function useProblemTopology(kind: 'alerts' | 'incidents', id: number, enabled = true) {
+  return useQuery<ProblemTopology>({
+    queryKey: ['monitoring-alerts', 'topology', kind, id],
+    queryFn: ({ signal }) => apiRequest(`/monitoring/${kind}/${id}/topology`, { signal }),
+    enabled,
     refetchInterval: 60_000,
   });
 }
@@ -1465,8 +1614,8 @@ export function useBulkResolveAlerts() {
 }
 
 /**
- * The Alerts tab's filters an acknowledge-matching request applies (the
- * list's own, without the acknowledgement filter and paging).
+ * The Alerts tab's filters an acknowledge- or resolve-matching request
+ * applies (the list's own, without the state filter and paging).
  */
 export interface AlertMatchFilter {
   host_id?: number | null;
@@ -1480,6 +1629,53 @@ export interface AlertMatchFilter {
   /** The alerts about one thing (`MonitoringAlertsQuery`). */
   subject_kind?: AlertSubjectKind | '';
   subject_ref?: string;
+  /** The alerts of one group (`MonitoringAlertsQuery`). */
+  group_by?: AlertGroupBy | '';
+  group_key?: string;
+}
+
+/** The request body of the filters, for the actions on every matching alert. */
+export function matchFilterBody(filter: AlertMatchFilter) {
+  return {
+    host_id: filter.host_id ?? null,
+    rule_id: filter.rule_id ?? null,
+    severity: filter.severity || null,
+    q: filter.q ?? '',
+    metric: filter.metric || null,
+    source: filter.source ?? '',
+    ...(filter.owner != null ? { owner: filter.owner } : {}),
+    ...(filter.subject_kind && filter.subject_ref
+      ? { subject_kind: filter.subject_kind, subject_ref: filter.subject_ref }
+      : {}),
+    ...(filter.group_by && filter.group_key ? { group_by: filter.group_by, group_key: filter.group_key } : {}),
+  };
+}
+
+/** The filters and state filter a resolve-matching request applies. */
+export type AlertResolveMatch = AlertMatchFilter & { state: NonNullable<MonitoringAlertsQuery['state']> };
+
+/** Count the alerts "Resolve all matching" would resolve; nothing changes. */
+export function usePreviewResolveMatchingAlerts() {
+  return useMutation<{ matching: number; max_id: number }, Error, AlertResolveMatch>({
+    mutationFn: ({ state, ...filter }) =>
+      apiRequest('/monitoring/alerts/resolve-matching', {
+        method: 'POST',
+        body: { ...matchFilterBody(filter), state, preview: true },
+      }),
+  });
+}
+
+/** Resolve every alert the filters match, on every page, up to the preview's `max_id`. */
+export function useResolveMatchingAlerts() {
+  const qc = useQueryClient();
+  return useMutation<{ resolved: number }, Error, AlertResolveMatch & { max_id: number }>({
+    mutationFn: ({ state, max_id, ...filter }) =>
+      apiRequest('/monitoring/alerts/resolve-matching', {
+        method: 'POST',
+        body: { ...matchFilterBody(filter), state, max_id },
+      }),
+    onSuccess: () => invalidateAlerts(qc),
+  });
 }
 
 /** Acknowledge every unacknowledged alert the filters match, on every page. */
@@ -1489,15 +1685,7 @@ export function useAcknowledgeMatchingAlerts() {
     mutationFn: (filter) =>
       apiRequest('/monitoring/alerts/acknowledge-matching', {
         method: 'POST',
-        body: {
-          host_id: filter.host_id ?? null,
-          rule_id: filter.rule_id ?? null,
-          severity: filter.severity || null,
-          q: filter.q ?? '',
-          metric: filter.metric || null,
-          source: filter.source ?? '',
-          ...(filter.owner != null ? { owner: filter.owner } : {}),
-        },
+        body: matchFilterBody(filter),
       }),
     onSuccess: () => invalidateAlerts(qc),
   });
@@ -1610,12 +1798,31 @@ export interface CriticalInterface {
   source: CriticalInterfaceSource;
 }
 
+/** Why a port counts when it is down (the first four), or does not. */
+export type PortDownReason =
+  | 'critical'
+  | 'port_channel'
+  | 'port_channel_member'
+  | 'network'
+  | 'end_device'
+  | 'unknown';
+
+export interface PortDownVerdict {
+  if_name: string;
+  counts: boolean;
+  reason: PortDownReason;
+  /** The last known neighbor's name, or ''. */
+  neighbor: string;
+}
+
 /** GET/PUT /api/monitoring/hosts/{host_id}/critical-interfaces. */
 export interface CriticalInterfaces {
   host_id: number;
   /** Echoes the `critical_links_auto` monitoring setting. */
   auto_links: boolean;
   interfaces: CriticalInterface[];
+  /** Whether each port counts when it is down; only with the interface down alert scope `network_links`. */
+  ports?: PortDownVerdict[];
 }
 
 export const criticalInterfacesKey = (hostId: number | null) => ['critical-interfaces', hostId] as const;
@@ -2319,6 +2526,8 @@ export interface TopologyAvailabilityEntity {
    * null (or absent) when it is not behind anything.
    */
   behind?: { keys: string[]; names: string[]; hosts: number[] } | null;
+  /** The rule that marks it as not monitored (left out of the counts, raises nothing); null when none. */
+  not_monitored?: TopologyRule | null;
 }
 
 /** The latest evaluation of one SLA target for one integration entity. */
@@ -2408,6 +2617,8 @@ export interface TopologyAvailabilitySummary {
   unknown: number;
   /** Muted entities, in any state; up / degraded / down / unknown leave them out. */
   muted: number;
+  /** Entities a rule marks as not monitored (and no mute covers), in any state. */
+  not_monitored?: number;
   avg_uptime_pct: number | null;
   total_outages: number;
   orgs: TopologyAvailabilityOrg[];
@@ -2705,4 +2916,102 @@ export function useCatoSharedHostFindings(includeResolved = false) {
 /** Run the Cato shared hosts vs Azure check now. */
 export function useRunCatoSharedHostCheck() {
   return useRunCatoCheck('cato-shared-hosts');
+}
+
+// ── Not monitored rules ─────────────────────────────────────────────────────
+
+/** The conditions of a rule; an entity must meet every one set ('' and null: not set). */
+export interface TopologyRuleConditions {
+  provider: string;
+  org_ref: number | null;
+  entity_type: string;
+  raw_status: string;
+  site: string;
+  name_contains: string;
+  down_days: number | null;
+}
+
+export interface TopologyRuleBody extends TopologyRuleConditions {
+  reason: string;
+}
+
+export interface TopologyRule extends TopologyRuleBody {
+  id: number;
+  enabled: boolean;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** A rule as listed, with what it matches now (for one turned off: would match). */
+export interface ListedTopologyRule extends TopologyRule {
+  match_count: number;
+  /** The first few names of `match_count`. */
+  match_names: string[];
+}
+
+export interface TopologyRulePreview {
+  count: number;
+  /** The first 50. */
+  entities: Pick<
+    TopologyAvailabilityEntity,
+    'provider' | 'org_ref' | 'org_name' | 'entity_type' | 'entity_id' | 'name' | 'site' | 'raw_status'
+  >[];
+}
+
+const TOPOLOGY_RULES = '/availability/topology/rules';
+
+export function useTopologyRules() {
+  return useQuery<{ rules: ListedTopologyRule[] }>({
+    queryKey: ['topology-rules'],
+    queryFn: ({ signal }) => apiRequest(TOPOLOGY_RULES, { signal }),
+  });
+}
+
+/** What a rule with these conditions would match now; null sends nothing. Never served stale. */
+export function useTopologyRulePreview(conditions: TopologyRuleConditions | null) {
+  return useQuery<TopologyRulePreview>({
+    queryKey: ['topology-rule-preview', conditions],
+    queryFn: ({ signal }) =>
+      apiRequest(`${TOPOLOGY_RULES}/preview`, { method: 'POST', body: conditions, signal }),
+    enabled: conditions != null,
+    staleTime: 0,
+    gcTime: 0,
+  });
+}
+
+/** A rule changes what is counted, listed and alerted; a failed write (gone meanwhile) refreshes the list too. */
+function invalidateTopologyRules(qc: Pick<QueryClient, 'invalidateQueries'>) {
+  qc.invalidateQueries({ queryKey: ['topology-rules'] });
+  qc.invalidateQueries({ queryKey: ['monitoring-alerts'] });
+  invalidateTopologyMutes(qc);
+}
+
+/** Add a rule (`id` null) or replace one's conditions and reason. */
+export function useSaveTopologyRule() {
+  const qc = useQueryClient();
+  return useMutation<{ rule: TopologyRule; closed: number }, Error, { id: number | null; body: TopologyRuleBody }>({
+    mutationFn: ({ id, body }) =>
+      id == null
+        ? apiRequest(TOPOLOGY_RULES, { method: 'POST', body })
+        : apiRequest(`${TOPOLOGY_RULES}/${id}`, { method: 'PUT', body }),
+    onSettled: () => invalidateTopologyRules(qc),
+  });
+}
+
+export function useSetTopologyRuleEnabled() {
+  const qc = useQueryClient();
+  return useMutation<{ rule: TopologyRule; closed: number }, Error, { id: number; enabled: boolean }>({
+    mutationFn: ({ id, enabled }) =>
+      apiRequest(`${TOPOLOGY_RULES}/${id}/enabled`, { method: 'POST', body: { enabled } }),
+    onSettled: () => invalidateTopologyRules(qc),
+  });
+}
+
+export function useDeleteTopologyRule() {
+  const qc = useQueryClient();
+  return useMutation<{ ok: boolean }, Error, number>({
+    mutationFn: (id) => apiRequest(`${TOPOLOGY_RULES}/${id}`, { method: 'DELETE' }),
+    onSettled: () => invalidateTopologyRules(qc),
+  });
 }

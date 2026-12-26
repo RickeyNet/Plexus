@@ -277,7 +277,7 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 ## netcontrol/routes/notification_channels.py
 
 - `_finish`: Remove a sent or given-up row and keep the notice (`alert`, `ok`, `attempts`, `error`) on its alert's timeline. Shielded: a stop that arrives now must not leave a sent row to be sent again.
-- `_record_delivery`: Keep the notice on its alert's timeline (`monitoring_alert_notifications`): only a stored monitoring alert (a whole-number `alert_id`) has one. `channel` is its id, name and type. A dropped notice has no `attempts` (0). Never raises: a failed write must not stop the channel.
+- `_record_delivery`: Never raises: a failed write must not stop the channel.
 - `on_alert_created`: Never raises - alert inserts must not break.
 
 ## netcontrol/routes/outbound_http.py
@@ -308,6 +308,7 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 ## netcontrol/routes/state.py
 
+- `(module)`: Also how long it must not change before the alert resolves; 5 to 1440.
 - `(module)`: poll_concurrency is deliberately lower than SNMP's (each FTD caps at 5 shared HTTPS sessions, so we keep one session per host and a modest fan-out across the fleet).
 - `(module)`: Audit rows written for single sign-on callback failures that do not count toward the lockout (a request any website can make a browser send must not lock its address out).
 
@@ -324,6 +325,8 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 - `_require_session`: Raise when the session is gone: the best-effort steps of Prestage log a failed read and go on, which must not pass a device nobody reached.
 - `_image_file_refusal`: Why the image must not be activated, or `""`. Read before any change. `extracted`: an interrupted run already unpacked the archive.
 - `_boot_image_gate`: Why a switch that boots by boot-config must not be reloaded, or `""`: a pair, a chassis, an unreadable boot-config, no room for the copy the boot process makes. No campaign option lifts any of it.
+- `_boot_image_and_reload.reload`: Before the send: a restart during it must not advise pointing back.
+- `_boot_image_and_reload`: A cancel during this read must not skip the put back below.
 - `_device_verify`: Only an install that was sent went wrong. A switch Activate never touched, or one moved back since, must not count as its pair's failed first switch.
 - `_epld_pair_gate`: Whether this switch of a pair may be reloaded for its EPLDs now. Returns `(refusal, lacks, up)`: why not, what the pair still lacks, and the vPCs that are up now, as `epld_state` stores them. The peer is read too when this campaign holds it; `sign_in_refusal` says why Plexus must not sign in to it.
 
@@ -392,6 +395,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `add_audit_event`: The hash covers (timestamp, category, action, user, detail, correlation_id, prev_hash); `id` is intentionally excluded so the row can be inserted with row_hash already populated.
 - `add_audit_event`: Forwarding must never break audit ingestion. The DB row is already committed; downstream observability is best-effort — but a dropped event must not be invisible.
+
+## routes/db/diagnosis.py
+
+- `start_diagnosis_step`: Mark a step as begun, and those jumped over to get there as skipped. `False`: the run has ended, so the step must not be run.
 
 ## routes/db/ipam.py
 
@@ -475,6 +482,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `DocToken`: written ~~`like this`~~: a name that is gone on purpose
 
+## tools/migrate_sqlite_to_postgres.py
+
+- `migrate`: Old data makes this an update, not a new install: the built-in not monitored rule must not hide anything by itself.
+
 ## netcontrol/static/frontend/src/api/apPlanner.ts
 
 - `apPlannerKeys`: The Meraki lists and import jobs live outside ['geo']: a floor edit must not refetch a settled job, whose record the server drops a while after it ends.
@@ -534,6 +545,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 ## netcontrol/static/frontend/src/pages/Ipam/PrefixEditForm.tsx
 
 - `PrefixEditForm`: The values the form opened with: a reload of the record must not turn an untouched box into a change.
+
+## netcontrol/static/frontend/src/pages/Jobs/DeviceDiagnosis.tsx
+
+- `Diagnosis`: Asked by alert too: many later runs on the device must not hide its finding.
 
 ## netcontrol/static/frontend/src/pages/Jobs/jobInputs.ts
 

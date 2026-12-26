@@ -274,6 +274,7 @@ export function App() {
           <Route path="/assignments" element={<Jobs />} />
           <Route path="/approvals" element={<Jobs />} />
           <Route path="/show-commands" element={<Jobs />} />
+          <Route path="/diagnosis" element={<Jobs />} />
           <Route path="/tasks" element={<Jobs />} />
           <Route path="/instructions" element={<Jobs />} />
           {/* Credentials and secret variables moved to Settings > Authentication. */}

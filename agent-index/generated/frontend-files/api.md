@@ -35,6 +35,7 @@
 - `deviceModel.ts`: Device model: the manufacturer, device type, role and lifecycle status catalogues under /api/dcim, and bulk edit of those values (plus site…
 - `deviceNeighbors.ts`: The CDP / LLDP neighbors of a device (`GET /api/monitoring/hosts/{id}/neighbors`).
 - `dhcpPools.ts`: DHCP pool utilization (docs/monitoring.md#dhcp-pool-utilization): the pools of Cisco IOS DHCP servers, Meraki appliances and IPAM DHCP serv…
+- `diagnosis.ts`: Diagnosis runbooks and their runs: API types and hooks for /api/diagnosis (reads: jobs; create, save, run and cancel: jobs.write).
 - `discoveryCrawl.ts`: Discovery crawl API - the CDP / LLDP crawl from seed devices, its setting, last summary and the review list of what it found (admin only).
 - `dynamicGroups.ts`: Dynamic groups: named, saved host filters (/api/dynamic-groups) that resolve to the hosts matching them whenever they are used.
 - `endpointTracking.ts`: Endpoint tracking: the watched MAC addresses, the new-address rules, the free ports per switch and the collection schedule (`/api/mac-track…
@@ -44,6 +45,7 @@
 - `floorPlan.ts`: exports GeoFloorPlan, GeoFloor, GeoSiteSummary, GeoSiteRow, GeoApSource, GeoSite, FloorPlacement, SiteInput, FloorInput, FloorUpdateInput (+26)
 - `gitSources.ts`: Git data sources (admin only): repositories templates, playbooks and config contexts sync from.
 - `graphTemplates.ts`: exports GraphScope, GraphTemplateItem, GraphTemplateItemPayload, GraphTemplate, GraphTemplatePayload, HostTemplateGraphLink, HostTemplate, HostTemplatePayload, GraphTreeNodeType, GraphTreeNode (+28)
+- `groupingRules.ts`: The user's alert grouping rules (`netcontrol/routes/correlation_rules.py`; docs/monitoring.md#correlation-rules).
 - `hardware.ts`: Hardware components of a device (chassis, stack members, supervisors, line cards and other modules, power supplies, fans, transceivers) wit…
 - `help.ts`: Help under /api/help: the user guides (the same pages as the GitHub wiki), their sections, full-text search, and one page rendered to HTML…
 - `host-details.ts`: Per-host data hooks for the topology NodeDetails tabs.
@@ -62,7 +64,7 @@
 - `meraki.ts`: exports MerakiBuildOptions, CloudProvider, CloudAccountProvider, ORG_PROVIDERS, CLOUD_ACCOUNT_PROVIDERS, isCloudAccountProvider, CatoBuildOptions, FmcBuildOptions, PanoramaBuildOptions, AppgateBuildOptions (+83)
 - `merakiAlerts.ts`: Near-real-time Meraki alerts: the alert list (monitoring access) and the admin-only settings of the assurance-alert poll and the webhook re…
 - `metricCompare.ts`: What each series of the comparison page reads, in the order of `series`: a device metric from `/metrics/query`, an interface from the host'…
-- `monitoring.ts` **[large: ~2k lines]**: Monitoring, SLA, availability, capacity-planning, event-log and OID-profile API hooks.
+- `monitoring.ts` **[large: ~3k lines]**: Monitoring, SLA, availability, capacity-planning, event-log and OID-profile API hooks.
 - `networkObjects.ts`: VRF and VLAN records under /api/ipam, and the addresses a device's interfaces carry (read from its stored running configuration).
 - `networkTools.ts`: exports MacEntry, MacHistoryEntry, MacCollectResult, MacTrackingStats, useMacTrackingStats, MacHostRollup, useMacTrackingByHost, useMacSearch, useMacHistory, MacMoveEvent (+48)
 - `objectChanges.ts`: exports ObjectChangeAction, ObjectChangeType, FieldChange, ObjectChange, ObjectChangePage, ObjectChangeFilter, useObjectChanges
@@ -84,7 +86,7 @@
 - `securityEvents.ts`: Security events: the intrusion detection (Suricata) alerts integrations read from a device, today OPNsense firewalls.
 - `serverAgents.ts`: exports DockerReading, MdArray, StorageReading, SmartReading, AgentSummary, AgentDetail, AgentCredential, useServerAgents, useServerAgent, useChangeServerAgent
 - `serviceMonitoring.ts`: Synthetic probes, services and path tests: API types and hooks.
-- `settings.ts` **[large: ~1k lines]**: exports FeatureVisibilityEntry, FeatureVisibility, AdminCapabilities, AdminUser, ObjectScope, InventoryScopeGrant, AccessGroup, LoginRules, RadiusConfig, TacacsConfig (+133)
+- `settings.ts` **[large: ~1k lines]**: exports FeatureVisibilityEntry, FeatureVisibility, AdminCapabilities, AdminUser, ObjectScope, InventoryScopeGrant, AccessGroup, LoginRules, RadiusConfig, TacacsConfig (+134)
 - `software.ts`: Software version tracker API - the versions every tracked device runs, their spread per platform, the advisories and Cisco field notices th…
 - `softwareEol.ts`: Software end of life per release series - the status of the series a tracked device runs (carried by the software overview), and the admini…
 - `sourceImport.ts`: exports DeviceCapabilities, ExistingHost, ImportableDevice, ImportableDevices, ImportDevicesRequest, ImportSkipped, ImportDevicesResult, useImportableDevices, useImportSourceDevices

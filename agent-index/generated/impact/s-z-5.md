@@ -4,6 +4,17 @@
 
 Tables from s to z (part 5 of 8). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `tls_certificate_changes`
+
+- Created in: base schema, 0164_tls_certificates
+- Queries (3):
+  - `routes/db/tls_certificates.py`: `list_tls_certificate_changes`, `purge_tls_certificates`, `upsert_scanned_certificate`
+- Callers (3):
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_tls_certificates`
+  - `netcontrol/routes/tls_certificates.py:get_certificate` uses `list_tls_certificate_changes` · `GET /api/monitoring/certificates/{cert_id}` ← `api/certificates.ts:useCertificateDetail` (used by `pages/Monitoring/CertificateDetailModal.tsx`)
+  - `netcontrol/routes/tls_certificates.py:scan_host` uses `upsert_scanned_certificate`
+- Candidate tests: `tests/test_cert_inventory.py`, `tests/test_ipam_allocate.py`, `tests/test_retention_latest_rows.py`
+
 ## `tls_certificates`
 
 - Created in: base schema, 0164_tls_certificates
@@ -38,30 +49,33 @@ Tables from s to z (part 5 of 8). Per table, what a change to it moves, first or
 ## `topology_availability_transitions`
 
 - Created in: 0075_add_topology_availability_tables
-- Queries (4):
+- Queries (5):
+  - `routes/db/monitoring.py`: `get_entity_state_changes`
   - `routes/db/topology_availability.py`: `_window_history`, `apply_topology_entity_states`, `get_topology_transitions`, `purge_topology_availability`
-- Callers (4):
+- Callers (5):
   - `netcontrol/mcp/tools/monitoring.py:list_outages` uses `get_topology_transitions`
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_topology_availability`
   - `netcontrol/routes/monitoring.py:topology_availability_transitions_api` uses `get_topology_transitions` · `GET /api/availability/topology/transitions` ← `api/monitoring.ts:useTopologyAvailabilityTransitions` (used by `pages/Monitoring/TopologyEntityDetail.tsx`)
+  - `netcontrol/routes/topology_availability.py:evaluate_flapping` uses `get_entity_state_changes`
   - `netcontrol/routes/topology_availability.py:record_snapshot_states` uses `apply_topology_entity_states`
-- Candidate tests: `tests/test_topology_availability.py`, `tests/test_retention_latest_rows.py`, `tests/test_dashboard_topology.py`, `tests/test_down_root_cause.py`, `tests/test_meraki_alerts.py`, `tests/test_monitoring_api.py` (+5)
+- Candidate tests: `tests/test_topology_availability.py`, `tests/test_retention_latest_rows.py`, `tests/test_dashboard_topology.py`, `tests/test_down_root_cause.py`, `tests/test_meraki_alerts.py`, `tests/test_monitoring_api.py` (+6)
 
 ## `topology_changes`
 
 - Created in: base schema
-- Queries (6):
+- Queries (7):
   - `routes/db/metrics.py`: `get_topology_changes_in_range`
-  - `routes/db/topology.py`: `acknowledge_topology_changes`, `delete_old_topology_changes`, `get_topology_changes`, `get_topology_changes_count`, `insert_topology_change`
-- Callers (7):
+  - `routes/db/topology.py`: `acknowledge_topology_changes`, `delete_old_topology_changes`, `get_topology_changes`, `get_topology_changes_count`, `get_topology_changes_for_hosts`, `insert_topology_change`
+- Callers (8):
   - `netcontrol/mcp/tools/topology.py:list_topology_changes` uses `get_topology_changes`
   - `netcontrol/routes/metrics_engine.py:_create_correlated_error_event` uses `get_topology_changes_in_range`
+  - `netcontrol/routes/problem_map.py:_changes_before` uses `get_topology_changes_for_hosts`
   - `netcontrol/routes/topology.py:_change_count` uses `get_topology_changes_count`
   - `netcontrol/routes/topology.py:_record_topology_changes` uses `insert_topology_change`
   - `netcontrol/routes/topology.py:_scoped_changes` uses `get_topology_changes`
   - `netcontrol/routes/topology.py:acknowledge_topology_changes` uses `acknowledge_topology_changes` · `POST /api/topology/changes/acknowledge` ← `api/topology.ts:useAcknowledgeTopologyChanges` (used by `pages/Topology/ChangesModal.tsx`)
   - `netcontrol/routes/topology.py:get_topology_changes` uses `get_topology_changes` · `GET /api/topology/changes` ← `api/topology.ts:fetchTopologyChanges` (used by `pages/Topology/ChangesModal.tsx`, `pages/Topology/Topology.tsx`)
-- Candidate tests: `tests/test_retention_latest_rows.py`, `tests/test_mcp_tools_monitoring_topology.py`, `tests/test_topology.py`
+- Candidate tests: `tests/test_problem_map.py`, `tests/test_retention_latest_rows.py`, `tests/test_mcp_tools_monitoring_topology.py`, `tests/test_topology.py`
 
 ## `topology_entity_metric_daily`
 
@@ -99,17 +113,17 @@ Tables from s to z (part 5 of 8). Per table, what a change to it moves, first or
 - Queries (13):
   - `routes/db/topology_availability.py` (10): `_delete_state_rows`, `_muting_device_names`, `apply_topology_entity_states` (+7)
   - `routes/db/host_dependencies.py`: `count_topology_entities_behind_hosts`, `list_topology_entity_behind`, `set_topology_entities_behind`
-- Callers (34 in 15 files):
-  - `netcontrol/routes/monitoring.py` (8): `_evaluate_host_reachability`, `_require_tracked`, `_retention_steps` (+5)
-  - `netcontrol/routes/topology_availability.py` (5): `_stored_roles`, `_tracked_entities`, `dashboard_topology_summary` (+2)
+- Callers (42 in 17 files):
+  - `netcontrol/routes/monitoring.py` (11): `_evaluate_host_reachability`, `_require_tracked`, `_retention_steps` (+8)
+  - `netcontrol/routes/topology_availability.py` (6): `_stored_roles`, `_tracked_entities`, `dashboard_topology_summary` (+3)
   - `netcontrol/routes/vendor_alerts.py`: `_tracked`, `record_security`, `resolve_cleared`
   - `netcontrol/monitored_hosts.py`: `backfill_source_links`, `entity_states`
   - `netcontrol/routes/entity_root_cause.py`: `evaluate`, `scope_behind`
   - `netcontrol/routes/meraki_alerts.py`: `_topology_device`, `remove_vanished_devices`
-  - (+9 files)
-- Routes (6): `GET /api/availability/topology/entity`, `POST /api/availability/topology/mutes`, `GET /api/availability/topology/outages`, `GET /api/availability/topology/summary`, `GET /api/monitoring/certificates`, `GET /api/search`
-- Requested by (6): `api/certificates.ts:useCertificates`, `api/monitoring.ts:useMuteTopologyEntity`, `api/monitoring.ts:useTopologyAvailabilityOutages`, `api/monitoring.ts:useTopologyAvailabilitySummary`, `api/monitoring.ts:useTopologyEntityDetail`, `api/search.ts:useGlobalSearch`
-- Candidate tests: `tests/test_topology_availability.py`, `tests/test_dashboard_topology.py`, `tests/test_global_search.py`, `tests/test_meraki_alerts.py`, `tests/test_opnsense_certificates.py`, `tests/test_retention_latest_rows.py` (+14)
+  - (+11 files)
+- Routes (9): `GET /api/availability/topology/entity`, `POST /api/availability/topology/mutes`, `GET /api/availability/topology/outages`, `GET /api/availability/topology/rules`, `POST /api/availability/topology/rules/preview`, `GET /api/availability/topology/summary` (+3)
+- Requested by (10): `api/certificates.ts:useCertificates`, `api/monitoring.ts:fetchAlertStopTargets`, `api/monitoring.ts:useAlertStopTargets`, `api/monitoring.ts:useMuteTopologyEntity`, `api/monitoring.ts:useTopologyAvailabilityOutages`, `api/monitoring.ts:useTopologyAvailabilitySummary` (+4)
+- Candidate tests: `tests/test_topology_availability.py`, `tests/test_topology_rules.py`, `tests/test_dashboard_topology.py`, `tests/test_global_search.py`, `tests/test_alert_groups.py`, `tests/test_meraki_alerts.py` (+17)
 
 ## `topology_links`
 
@@ -120,38 +134,27 @@ Tables from s to z (part 5 of 8). Per table, what a change to it moves, first or
   - `routes/db/endpoint_tracking.py`: `list_switch_links`
   - `routes/db/reporting.py`: `generate_network_documentation_report_data`
   - `routes/db/routing.py`: `hosts_with_neighbor_discovery`
-- Callers (29 in 12 files):
+- Callers (31 in 14 files):
   - `netcontrol/routes/topology.py` (10): `_build_topology`, `_compute_util_map_and_links`, `_discovery_follow_up` (+7)
   - `netcontrol/routes/reporting.py` (4): `_build_network_doc_topology`, `_generate_report_rows`, `export_network_documentation_csv` (+1)
   - `netcontrol/routes/monitoring.py`: `_current_host_reachability`, `_load_critical_sets`, `monitoring_host_neighbors`
   - `netcontrol/routes/routing.py`: `_observed`, `compliance_report`, `suggestions`
   - `netcontrol/routes/audit.py`: `PortHygieneRule.evaluate`, `VlanConsistencyRule.evaluate`
   - `netcontrol/endpoint_watch.py`: `locate`
-  - (+6 files)
-- Routes (10): `GET /api/monitoring/hosts/{host_id}/neighbors`, `GET /api/reports/export/network_documentation`, `GET /api/reports/export/network_documentation.pdf`, `GET /api/routing/suggestions`, `POST /api/topology/discover`, `POST /api/topology/discover/stream` (+4)
-- Requested by (5): `api/deviceNeighbors.ts:useDeviceNeighbors`, `api/meraki.ts:useTopologySources`, `api/routing.ts:useRoutingSuggestions`, `api/topology.ts:discoverTopologyStream`, `pages/Reports/GenerateReportTab.tsx:ResultBlock`
-- Candidate tests: `tests/test_topology.py`, `tests/test_host_snmp_profile.py`, `tests/test_reporting_network_docs.py`, `tests/test_db_error_responses.py`, `tests/test_inventory_collection.py`, `tests/test_monitoring_api.py` (+26)
+  - (+8 files)
+- Routes (11): `POST /api/monitoring/correlation-rules/test`, `GET /api/monitoring/hosts/{host_id}/neighbors`, `GET /api/reports/export/network_documentation`, `GET /api/reports/export/network_documentation.pdf`, `GET /api/routing/suggestions`, `POST /api/topology/discover` (+5)
+- Requested by (6): `api/deviceNeighbors.ts:useDeviceNeighbors`, `api/groupingRules.ts:useTestGroupingRule`, `api/meraki.ts:useTopologySources`, `api/routing.ts:useRoutingSuggestions`, `api/topology.ts:discoverTopologyStream`, `pages/Reports/GenerateReportTab.tsx:ResultBlock`
+- Candidate tests: `tests/test_topology.py`, `tests/test_host_snmp_profile.py`, `tests/test_reporting_network_docs.py`, `tests/test_db_error_responses.py`, `tests/test_inventory_collection.py`, `tests/test_monitoring_api.py` (+29)
 
-## `topology_mutes`
+## `topology_monitoring_rules`
 
-- Created in: 0084_add_topology_mutes
+- Created in: base schema, 0240_topology_monitoring_rules
 - Queries (6):
-  - `routes/db/topology_availability.py`: `_delete_state_rows`, `create_topology_mutes`, `delete_topology_mutes`, `delete_topology_site_mutes_except`, `get_topology_mute`, `list_topology_mutes`
+  - `routes/db/topology_rules.py`: `create_topology_monitoring_rule`, `delete_topology_monitoring_rule`, `get_topology_monitoring_rule`, `list_topology_monitoring_rules`, `set_topology_monitoring_rule_enabled`, `update_topology_monitoring_rule`
 - Callers (5):
-  - `netcontrol/routes/monitoring.py:bulk_create_topology_mutes_api` uses `create_topology_mutes` · `POST /api/availability/topology/mutes/bulk` ← `api/monitoring.ts:useBulkMuteTopologyEntities` (used by `components/MuteEntityModal.tsx`)
-  - `netcontrol/routes/monitoring.py:bulk_delete_topology_mutes_api` uses `delete_topology_mutes`, `list_topology_mutes` · `POST /api/availability/topology/mutes/bulk-delete` ← `api/monitoring.ts:useBulkUnmuteTopologyEntities` (used by `pages/Monitoring/TopologyEntitiesView.tsx`)
-  - `netcontrol/routes/monitoring.py:delete_topology_mute_api` uses `get_topology_mute` · `DELETE /api/availability/topology/mutes/{mute_id}` ← `api/monitoring.ts:useUnmuteTopologyEntity` (used by `pages/Monitoring/useEntityMute.ts`)
-  - `netcontrol/routes/monitoring.py:list_topology_mutes_api` uses `list_topology_mutes` · `GET /api/availability/topology/mutes`
-  - `netcontrol/routes/topology_availability.py:_drop_site_mutes_of_gone_sites` uses `delete_topology_site_mutes_except`
-- Candidate tests: `tests/test_topology_mutes.py`, `tests/test_topology_mutes_api.py`, `tests/test_topology_availability.py`
-
-## `topology_node_positions`
-
-- Created in: base schema
-- Queries (3):
-  - `routes/db/topology.py`: `delete_topology_positions`, `get_topology_positions`, `save_topology_positions`
-- Callers (3):
-  - `netcontrol/routes/topology.py:delete_topology_positions` uses `delete_topology_positions`, `get_topology_positions`, `save_topology_positions` · `DELETE /api/topology/positions` ← `api/topology.ts:useDeleteTopologyPositions` (used by `pages/Topology/Topology.tsx`)
-  - `netcontrol/routes/topology.py:get_topology_positions` uses `get_topology_positions` · `GET /api/topology/positions` ← `api/topology.ts:useTopologyPositions` (used by `pages/Topology/Topology.tsx`)
-  - `netcontrol/routes/topology.py:save_topology_positions` uses `save_topology_positions` · `PUT /api/topology/positions` ← `api/topology.ts:useSaveTopologyPositions` (used by `pages/Topology/Topology.tsx`)
-- Candidate tests: `tests/test_topology_saved_views.py`
+  - `netcontrol/routes/monitoring.py:create_topology_rule_api` uses `create_topology_monitoring_rule` · `POST /api/availability/topology/rules` ← `api/monitoring.ts:useSaveTopologyRule` (used by `pages/Monitoring/TopologyRuleModal.tsx`)
+  - `netcontrol/routes/monitoring.py:delete_topology_rule_api` uses `delete_topology_monitoring_rule`, `get_topology_monitoring_rule` · `DELETE /api/availability/topology/rules/{rule_id}` ← `api/monitoring.ts:useDeleteTopologyRule` (used by `pages/Monitoring/NotMonitoredTab.tsx`)
+  - `netcontrol/routes/monitoring.py:enable_topology_rule_api` uses `set_topology_monitoring_rule_enabled` · `POST /api/availability/topology/rules/{rule_id}/enabled` ← `api/monitoring.ts:useSetTopologyRuleEnabled` (used by `pages/Monitoring/NotMonitoredTab.tsx`)
+  - `netcontrol/routes/monitoring.py:list_topology_rules_api` uses `list_topology_monitoring_rules` · `GET /api/availability/topology/rules` ← `api/monitoring.ts:useTopologyRules` (used by `pages/Monitoring/NotMonitoredTab.tsx`)
+  - `netcontrol/routes/monitoring.py:update_topology_rule_api` uses `update_topology_monitoring_rule` · `PUT /api/availability/topology/rules/{rule_id}` ← `api/monitoring.ts:useSaveTopologyRule` (used by `pages/Monitoring/TopologyRuleModal.tsx`)
+- Candidate tests: `tests/test_topology_rules.py`, `tests/test_topology_rules_dormant.py`, `tests/test_topology_mutes.py`

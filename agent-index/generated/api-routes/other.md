@@ -25,6 +25,27 @@ Not in any named area. Built-in FastAPI routes: method, full path, handler (rout
 - `GET /api/command-runs` → `list_runs` · deps: `require_auth`, `require_feature_method('jobs')`
 - `POST /api/command-runs` → `start_run` · deps: `require_auth`, `require_feature_method('jobs')`
 
+## netcontrol/routes/correlation_rules.py
+
+- `DELETE /api/monitoring/correlation-rules/{rule_id}` → `delete_correlation_rule_api` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/monitoring/correlation-rules` → `list_correlation_rules_api` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `POST /api/monitoring/correlation-rules/test` → `test_correlation_rule_api` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `POST /api/monitoring/correlation-rules/{rule_id}/enabled` → `enable_correlation_rule_api` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `POST /api/monitoring/correlation-rules` → `create_correlation_rule_api` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `PUT /api/monitoring/correlation-rules/{rule_id}` → `update_correlation_rule_api` · deps: `require_auth`, `require_feature_method('monitoring')`
+
+## netcontrol/routes/diagnosis.py
+
+- `DELETE /api/diagnosis/runbooks/{runbook_id}` → `delete_runbook` · deps: `require_auth`, `require_feature_method('jobs')`
+- `GET /api/diagnosis/runbooks/{runbook_id}` → `get_runbook` · deps: `require_auth`, `require_feature_method('jobs')`
+- `GET /api/diagnosis/runbooks` → `list_runbooks` · deps: `require_auth`, `require_feature_method('jobs')`
+- `GET /api/diagnosis/runs/{run_id}` → `get_run` · deps: `require_auth`, `require_feature_method('jobs')`
+- `GET /api/diagnosis/runs` → `list_runs` · deps: `require_auth`, `require_feature_method('jobs')`
+- `POST /api/diagnosis/runbooks` → `create_runbook` · deps: `require_auth`, `require_feature_method('jobs')`
+- `POST /api/diagnosis/runs/{run_id}/cancel` → `cancel_run` · deps: `require_auth`, `require_feature_method('jobs')`
+- `POST /api/diagnosis/runs` → `start_run` · deps: `require_auth`, `require_feature_method('jobs')`
+- `PUT /api/diagnosis/runbooks/{runbook_id}` → `update_runbook` · deps: `require_auth`, `require_feature_method('jobs')`
+
 ## netcontrol/routes/discovery_crawl.py
 
 - `GET /api/admin/discovery-crawl/finds` → `list_finds` · deps: `require_admin`
@@ -87,6 +108,11 @@ Not in any named area. Built-in FastAPI routes: method, full path, handler (rout
 ## netcontrol/routes/global_search.py
 
 - `GET /api/search` → `search` · deps: `require_auth`
+
+## netcontrol/routes/problem_map.py
+
+- `GET /api/monitoring/alerts/{alert_id}/topology` → `alert_topology` · deps: `require_auth`, `require_feature_method('monitoring')`, `require_feature_method('topology')`
+- `GET /api/monitoring/incidents/{incident_id}/topology` → `incident_topology` · deps: `require_auth`, `require_feature_method('monitoring')`, `require_feature_method('topology')`
 
 ## netcontrol/routes/rest_pollers.py
 

@@ -50,7 +50,7 @@ Decided 2026-12-11; a reason against a step: **Decisions**.
 | Monitoring > Availability & SLA | Devices, Integrations, SLA + table tabs | no third row; done (MC-11) |
 | Monitoring > Services | Services, Probes, Path tests | unchanged |
 | Monitoring > Capacity | one view | unchanged |
-| Monitoring > Configure | 9 sub-tabs | 5: Rules (by Kind), Suppressions, SLA Targets, OID Profiles, Graphs; done (MC-14) |
+| Monitoring > Configure | 9 sub-tabs | 5 (MC-14) |
 | Device page | 12 tabs | 7: Overview, Interfaces (errors and QoS per interface), Routes, Flow, Timeline (alerts, syslog, changes, up / down by kind), Compliance, Hardware (certificates with it); done (MC-05) |
 
 Tab sources: `pages/Monitoring/Monitoring.tsx` (TABS),
@@ -242,7 +242,7 @@ lists, dashboard lists and switcher, setup guide and Top Talkers (flow addresses
 - 2026-12-12 (MC-14; its map rows dropped: RulesTab, SuppressionsTab,
   SlaTargetsTab, SyslogRulesTab, TrapRulesSection): five sub-tabs
   (`CONFIGURE_TABS`): Rules (`ConfigureRulesTab.tsx`, `?kind=`
-  `metric|syslog|trap|feed`; the feeds are a Kind, not a sixth sub-tab),
+  `metric|syslog|trap|feed|grouping`; the feeds are a Kind, not a sixth sub-tab),
   Suppressions, SLA Targets, OID Profiles, Graphs (`GraphsTab.tsx`,
   sections; hash scroll waits for the lists through its target). Redirects
   may add a query or hash (`lib/redirectTarget.ts`). Counts: `GET
@@ -250,6 +250,7 @@ lists, dashboard lists and switcher, setup guide and Top Talkers (flow addresses
   unacknowledged, object scope; `RuleAlertCount`): an alert rule by id
   (Alerts `?rule=<id>`), a syslog or trap rule by metric (`?metric=`; no
   `rule_id`). One-device scope: `ScopeLabel`.
+- 2026-12-25: sixth sub-tab Not monitored (`NotMonitoredTab.tsx`).
 - 2026-12-12 (MC-17; its row dropped): the catalog
   `netcontrol/alert_guidance.py` gives alert detail and health reasons
   `guidance`, list rows `guidance_key` (`/api/monitoring/alert-guidance`);

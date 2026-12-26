@@ -109,7 +109,8 @@ def tracked(*patterns: str) -> list[str]:
         capture_output=True,
         text=True,
     ).stdout
-    return sorted(p for p in out.splitlines() if (ROOT / p).is_file())
+    # A file with an unresolved merge conflict is listed once per side.
+    return sorted(p for p in set(out.splitlines()) if (ROOT / p).is_file())
 
 
 def read(path: str) -> str:

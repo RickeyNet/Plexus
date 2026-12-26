@@ -160,6 +160,7 @@ class ArubaAOSCXDriver(CiscoStyleTables, Driver):
     vendor = "aruba"
     display_name = "Aruba AOS-CX"
     show_commands = show.ARUBA_AOSCX
+    asks_before_install = True  # ``boot system`` asks before it reloads
 
     def route_table_commands(self) -> RouteTableCommands:
         # ``all-vrfs`` prints every VRF's table under a "VRF: NAME" header.

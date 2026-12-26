@@ -4,6 +4,30 @@
 
 Tables from s to z (part 6 of 8). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `topology_mutes`
+
+- Created in: 0084_add_topology_mutes
+- Queries (6):
+  - `routes/db/topology_availability.py`: `_delete_state_rows`, `create_topology_mutes`, `delete_topology_mutes`, `delete_topology_site_mutes_except`, `get_topology_mute`, `list_topology_mutes`
+- Callers (5):
+  - `netcontrol/routes/monitoring.py:bulk_create_topology_mutes_api` uses `create_topology_mutes` · `POST /api/availability/topology/mutes/bulk` ← `api/monitoring.ts:useBulkMuteTopologyEntities` (used by `components/MuteEntityModal.tsx`)
+  - `netcontrol/routes/monitoring.py:bulk_delete_topology_mutes_api` uses `delete_topology_mutes`, `list_topology_mutes` · `POST /api/availability/topology/mutes/bulk-delete` ← `api/monitoring.ts:useBulkUnmuteTopologyEntities` (used by `pages/Monitoring/TopologyEntitiesView.tsx`)
+  - `netcontrol/routes/monitoring.py:delete_topology_mute_api` uses `get_topology_mute` · `DELETE /api/availability/topology/mutes/{mute_id}` ← `api/monitoring.ts:useUnmuteTopologyEntity` (used by `pages/Monitoring/useEntityMute.ts`)
+  - `netcontrol/routes/monitoring.py:list_topology_mutes_api` uses `list_topology_mutes` · `GET /api/availability/topology/mutes`
+  - `netcontrol/routes/topology_availability.py:_drop_site_mutes_of_gone_sites` uses `delete_topology_site_mutes_except`
+- Candidate tests: `tests/test_topology_mutes.py`, `tests/test_topology_mutes_api.py`, `tests/test_topology_availability.py`
+
+## `topology_node_positions`
+
+- Created in: base schema
+- Queries (3):
+  - `routes/db/topology.py`: `delete_topology_positions`, `get_topology_positions`, `save_topology_positions`
+- Callers (3):
+  - `netcontrol/routes/topology.py:delete_topology_positions` uses `delete_topology_positions`, `get_topology_positions`, `save_topology_positions` · `DELETE /api/topology/positions` ← `api/topology.ts:useDeleteTopologyPositions` (used by `pages/Topology/Topology.tsx`)
+  - `netcontrol/routes/topology.py:get_topology_positions` uses `get_topology_positions` · `GET /api/topology/positions` ← `api/topology.ts:useTopologyPositions` (used by `pages/Topology/Topology.tsx`)
+  - `netcontrol/routes/topology.py:save_topology_positions` uses `save_topology_positions` · `PUT /api/topology/positions` ← `api/topology.ts:useSaveTopologyPositions` (used by `pages/Topology/Topology.tsx`)
+- Candidate tests: `tests/test_topology_saved_views.py`
+
 ## `topology_saved_views`
 
 - Created in: base schema, 0226_topology_saved_views
@@ -23,7 +47,7 @@ Tables from s to z (part 6 of 8). Per table, what a change to it moves, first or
 - Callers (2):
   - `netcontrol/routes/monitoring.py:_add_topology_entity_facts` uses `get_topology_sla_compliance`
   - `netcontrol/routes/monitoring.py:sla_compliance` uses `get_topology_sla_compliance` · `GET /api/sla/compliance` ← `api/monitoring.ts:useSlaCompliance` (used by `pages/Monitoring/SlaTab.tsx`)
-- Candidate tests: `tests/test_topology_availability.py`, `tests/test_link_metrics.py`, `tests/test_link_traffic.py`, `tests/test_sla_evaluation.py`
+- Candidate tests: `tests/test_topology_availability.py`, `tests/test_link_metrics.py`, `tests/test_link_traffic.py`, `tests/test_sla_evaluation.py`, `tests/test_topology_rules.py`
 
 ## `topology_sla_target_status_history`
 
@@ -70,38 +94,41 @@ Tables from s to z (part 6 of 8). Per table, what a change to it moves, first or
 ## `upgrade_campaigns`
 
 - Created in: base schema
-- Queries (6):
-  - `routes/db/baselines.py` (5): `create_upgrade_campaign`, `delete_upgrade_campaign`, `get_all_upgrade_campaigns` (+2)
+- Queries (7):
+  - `routes/db/baselines.py` (6): `create_upgrade_campaign`, `delete_upgrade_campaign`, `get_all_upgrade_campaigns` (+3)
   - `routes/db/credentials.py`: `credential_usage`
-- Callers (17 in 2 files):
+- Callers (18 in 3 files):
   - `netcontrol/routes/credentials.py`: `_usage_report`
+  - `netcontrol/routes/problem_map.py`: `_changes_before`
   - `netcontrol/routes/upgrades.py` (16): `_mark_upgrade_operation_failed`, `_repair_stale_running_campaign`, `_require_backup_owner` (+13)
 - Routes (9): `GET /api/upgrades/campaigns`, `POST /api/upgrades/campaigns`, `DELETE /api/upgrades/campaigns/{campaign_id}`, `PATCH /api/upgrades/campaigns/{campaign_id}`, `POST /api/upgrades/campaigns/{campaign_id}/cancel`, `POST /api/upgrades/campaigns/{campaign_id}/commit` (+3)
 - Requested by (8): `api/upgrades.ts:useCancelUpgradeCampaign`, `api/upgrades.ts:useCancelUpgradeDevices`, `api/upgrades.ts:useCommitUpgradeDevices`, `api/upgrades.ts:useCreateUpgradeCampaign`, `api/upgrades.ts:useDeleteUpgradeCampaign`, `api/upgrades.ts:useExecuteUpgradePhase` (+2)
-- Candidate tests: `tests/test_upgrades_hold_commit.py`, `tests/test_upgrade_campaign_address_rule.py`, `tests/test_upgrades_cisco_nxos.py`, `tests/test_upgrades_owner_access.py`, `tests/test_api_token_credential_routes.py`, `tests/test_owner_names_follow_accounts.py` (+18)
+- Candidate tests: `tests/test_upgrades_hold_commit.py`, `tests/test_upgrade_campaign_address_rule.py`, `tests/test_upgrades_cisco_nxos.py`, `tests/test_upgrades_owner_access.py`, `tests/test_api_token_credential_routes.py`, `tests/test_owner_names_follow_accounts.py` (+19)
 
 ## `upgrade_devices`
 
 - Created in: base schema
-- Queries (14):
-  - `routes/db/baselines.py` (14): `add_upgrade_device`, `claim_upgrade_device_commit`, `delete_upgrade_devices_by_campaign` (+11)
-- Callers (62 in 2 files):
+- Queries (15):
+  - `routes/db/baselines.py` (15): `add_upgrade_device`, `claim_upgrade_device_commit`, `delete_upgrade_devices_by_campaign` (+12)
+- Callers (64 in 3 files):
   - `netcontrol/integrations/apc/upgrade.py` (6): `_Run.is_cancelled`, `_Run.read_about`, `_Run.set_status` (+3)
-  - `netcontrol/routes/upgrades.py` (56): `_activate_image_file`, `_boot_image_and_reload`, `_boot_mode_gate` (+53)
+  - `netcontrol/routes/problem_map.py`: `_changes_before`
+  - `netcontrol/routes/upgrades.py` (57): `_activate_image_file`, `_boot_image_and_reload`, `_boot_mode_gate` (+54)
 - Routes (9): `GET /api/upgrades/campaigns`, `POST /api/upgrades/campaigns`, `GET /api/upgrades/campaigns/{campaign_id}`, `PATCH /api/upgrades/campaigns/{campaign_id}`, `POST /api/upgrades/campaigns/{campaign_id}/commit`, `POST /api/upgrades/campaigns/{campaign_id}/devices/cancel` (+3)
 - Requested by (9): `api/upgrades.ts:useCancelUpgradeDevices`, `api/upgrades.ts:useCommitUpgradeDevices`, `api/upgrades.ts:useConfirmUpgradeLogicReset`, `api/upgrades.ts:useCreateUpgradeCampaign`, `api/upgrades.ts:useExecuteUpgradePhase`, `api/upgrades.ts:useReadUpgradeInstallState` (+3)
-- Candidate tests: `tests/test_upgrades_cisco_nxos.py`, `tests/test_upgrades_hold_commit.py`, `tests/test_upgrade_campaign_address_rule.py`, `tests/test_shared_credential_campaign_targets.py`, `tests/test_upgrades_cisco_ios.py`, `tests/test_upgrades_owner_access.py` (+22)
+- Candidate tests: `tests/test_upgrades_cisco_nxos.py`, `tests/test_upgrades_hold_commit.py`, `tests/test_upgrade_campaign_address_rule.py`, `tests/test_shared_credential_campaign_targets.py`, `tests/test_upgrades_cisco_ios.py`, `tests/test_upgrades_owner_access.py` (+25)
 
 ## `upgrade_events`
 
 - Created in: base schema
-- Queries (3):
-  - `routes/db/baselines.py`: `add_upgrade_event`, `add_upgrade_events`, `get_upgrade_events`
-- Callers (3):
+- Queries (4):
+  - `routes/db/baselines.py`: `add_upgrade_event`, `add_upgrade_events`, `get_upgrade_activity`, `get_upgrade_events`
+- Callers (4):
+  - `netcontrol/routes/problem_map.py:_changes_before` uses `get_upgrade_activity`
   - `netcontrol/routes/upgrades.py:_upgrade_event_writer_loop` uses `add_upgrade_events`
   - `netcontrol/routes/upgrades.py:get_campaign_events` uses `get_upgrade_events` · `GET /api/upgrades/campaigns/{campaign_id}/events` ← `api/upgrades.ts:useUpgradeDeviceEvents` (used by `pages/Upgrades/DeviceUpgradeLogModal.tsx`)
   - `netcontrol/routes/upgrades.py:upgrade_websocket` uses `get_upgrade_events` · `WS /ws/upgrades/{campaign_id}`
-- Candidate tests: `tests/test_upgrades_owner_access.py`, `tests/test_upgrades_transfer.py`
+- Candidate tests: `tests/test_upgrades_owner_access.py`, `tests/test_upgrades_transfer.py`, `tests/test_problem_map.py`
 
 ## `upgrade_images`
 
@@ -134,31 +161,3 @@ Tables from s to z (part 6 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/upgrades.py:get_campaign` uses `get_upgrade_operations` · `GET /api/upgrades/campaigns/{campaign_id}` ← `api/upgrades.ts:useUpgradeCampaign` (used by `pages/Upgrades/CampaignFormModal.tsx`, `pages/Upgrades/CampaignViewerModal.tsx`)
   - `netcontrol/routes/upgrades.py:rehydrate_scheduled_upgrades` uses `create_upgrade_operation`, `get_latest_upgrade_operation`, `update_upgrade_operation`
 - Candidate tests: `tests/test_upgrade_scheduled_credential_recheck.py`, `tests/test_upgrades_hold_commit.py`, `tests/test_upgrades_owner_access.py`, `tests/test_api_token_credential_routes.py`, `tests/test_upgrade_campaign_address_rule.py`, `tests/test_upgrades_cisco_ios.py` (+8)
-
-## `user_group_memberships`
-
-- Created in: base schema
-- Queries (7):
-  - `routes/db/object_scope.py`: `get_user_scope_rules`
-  - `routes/db/users.py` (6): `get_access_group`, `get_all_access_groups`, `get_user_effective_features` (+3)
-- Callers (17 in 7 files):
-  - `netcontrol/chatops/commands.py`: `_launch`
-  - `netcontrol/job_inputs.py`: `_role_and_groups`, `unknown_access_groups`
-  - `netcontrol/object_scope.py`: `_load_scope_parts`
-  - `netcontrol/routes/admin.py` (7): `_admin_user_payload`, `admin_create_access_group`, `admin_create_user` (+4)
-  - `netcontrol/routes/auth.py` (4): `_assign_default_groups`, `_existing_access_group_ids`, `_get_user_features` (+1)
-  - `netcontrol/routes/dashboards.py`: `_shareable_groups`
-  - `netcontrol/routes/scope_rules.py`: `_require_access_group`
-- Routes (6): `GET /api/admin/access-groups`, `POST /api/admin/access-groups`, `DELETE /api/admin/access-groups/{group_id}`, `PUT /api/admin/access-groups/{group_id}`, `POST /api/admin/users`, `PUT /api/admin/users/{user_id}/groups`
-- Requested by (6): `api/settings.ts:useAccessGroups`, `api/settings.ts:useCreateAccessGroup`, `api/settings.ts:useCreateAdminUser`, `api/settings.ts:useDeleteAccessGroup`, `api/settings.ts:useSetAdminUserGroups`, `api/settings.ts:useUpdateAccessGroup`
-- Candidate tests: `tests/test_authz_cache.py`, `tests/test_object_scope_features.py`, `tests/test_dashboard_sharing.py`, `tests/test_deployment_lab_access.py`, `tests/test_object_scope_db.py`, `tests/mcp_helpers.py` (+44)
-
-## `user_inventory_group_order`
-
-- Created in: base schema, 0028_add_user_inventory_group_order
-- Queries (3):
-  - `routes/db/inventory.py`: `get_all_groups_for_user`, `get_all_groups_with_hosts_for_user`, `set_user_group_order`
-- Callers (2):
-  - `netcontrol/routes/inventory.py:list_groups` uses `get_all_groups_for_user`, `get_all_groups_with_hosts_for_user` · `GET /api/inventory` ← `api/inventory.ts:inventoryGroupsQueryOptions`
-  - `netcontrol/routes/inventory.py:reorder_groups` uses `set_user_group_order` · `POST /api/inventory/groups/reorder` ← `api/inventory.ts:useReorderInventoryGroups` (used by `pages/Inventory/Inventory.tsx`)
-- Candidate tests: `tests/test_inventory.py`, `tests/test_alert_commands.py`, `tests/test_ansible_inventory.py`, `tests/test_api_rate_limit_sessions.py`, `tests/test_api_token_work_owner.py`, `tests/test_authz_cache.py` (+91)

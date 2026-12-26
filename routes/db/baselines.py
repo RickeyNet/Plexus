@@ -20,6 +20,7 @@ from routes.database import (
     _LOGGER,
     _is_unique_violation,
     _safe_dynamic_update,
+    _time_compare,
     row_to_dict,
     rows_to_list,
 )
@@ -27,6 +28,7 @@ from routes.db.inventory import group_ids_condition
 from routes.db.scalars import fetch_required_scalar
 
 __all__ = [
+    "get_upgrade_activity",
     "upsert_metric_baseline",
     "get_metric_baseline",
     "get_baselines_for_host",
@@ -393,6 +395,38 @@ async def get_all_upgrade_campaigns(*, group_ids: Iterable[int] | None = None):
         await db.close()
 
 
+async def get_upgrade_activity(
+    host_ids: Iterable[int], start: datetime, end: datetime, *, campaign_ids: Iterable[int] | None = None
+) -> list[dict]:
+    """The upgrade work logged on these hosts from ``start`` to ``end`` (both
+    kept; no zone: UTC), one row per campaign and host, newest first:
+    ``campaign_id``, ``name``, ``host_id`` and ``at``, the last event's time.
+    ``campaign_ids``: only these campaigns."""
+    ids = sorted({int(h) for h in host_ids})
+    wanted = None if campaign_ids is None else sorted({int(c) for c in campaign_ids})
+    if not ids or wanted == []:
+        return []
+    from_sql, from_args = _time_compare("e.timestamp", ">=", start)
+    to_sql, to_args = _time_compare("e.timestamp", "<=", end)
+    campaign_sql = "" if wanted is None else f" AND c.id IN ({','.join('?' for _ in wanted)})"
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT c.id AS campaign_id, c.name, d.host_id, MAX(e.timestamp::timestamptz) AS at
+               FROM upgrade_events e
+               JOIN upgrade_devices d ON d.id = e.device_id
+               JOIN upgrade_campaigns c ON c.id = d.campaign_id
+               WHERE d.host_id IN ({",".join("?" for _ in ids)})
+                 AND {from_sql} AND {to_sql}{campaign_sql}
+               GROUP BY c.id, c.name, d.host_id
+               ORDER BY at DESC""",  # nosec B608 - placeholders and _time_compare fragments only
+            (*ids, *from_args, *to_args, *(wanted or ())),
+        )
+        return [dict(r) for r in await cursor.fetchall()]
+    finally:
+        await db.close()
+
+
 async def get_upgrade_campaign(campaign_id):
     db = await _dbcore.get_db(read_only=True)
     try:
@@ -712,6 +746,7 @@ async def update_upgrade_device(device_id, **kwargs):
             "previous_image",
             "previous_boot",
             "previous_boot_sha512",
+            "restart_note",
             "stack_members",
             "started_at",
             "completed_at",
@@ -791,11 +826,13 @@ async def get_recorded_boot_checksums(device_id: int, image_path: str) -> set[st
 
 async def get_interrupted_boot_changes() -> list[dict]:
     """At start-up: every device whose Activate a stopped server left running
-    after it recorded the image the device booted before."""
+    after it recorded the image the device booted before, and that no start
+    has told of it yet."""
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
-            "SELECT * FROM upgrade_devices WHERE activate_status = 'running' AND previous_image <> '' ORDER BY id"
+            "SELECT * FROM upgrade_devices WHERE activate_status = 'running' AND previous_image <> ''"
+            " AND restart_note <> 'told' ORDER BY id"
         )
         return [dict(r) for r in await cursor.fetchall()]
     finally:

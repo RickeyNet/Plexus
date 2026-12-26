@@ -2,7 +2,7 @@
 
 # Hook endpoints: pages-monitoring
 
-Modules imported mostly by `pages-monitoring` files (part 2 of 4). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
+Modules imported mostly by `pages-monitoring` files (part 2 of 5). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
 
 ## netcontrol/static/frontend/src/api/graphTemplates.ts
 
@@ -30,6 +30,52 @@ Modules imported mostly by `pages-monitoring` files (part 2 of 4). Each exported
 - `useCreateGraphTreeNode`: `POST /api/graph-trees/{treeId}/nodes` → `netcontrol/routes/graph_templates.py:create_graph_tree_node_api` · used by `pages/GraphTemplates/GraphTreeNodeModal.tsx`
 - `useUpdateGraphTreeNode`: `PUT /api/graph-trees/{treeId}/nodes/{nodeId}` → `netcontrol/routes/graph_templates.py:update_graph_tree_node_api` · used by `pages/GraphTemplates/GraphTreeNodeModal.tsx`
 - `useDeleteGraphTreeNode`: `DELETE /api/graph-trees/{treeId}/nodes/{nodeId}` → `netcontrol/routes/graph_templates.py:delete_graph_tree_node_api` · used by `pages/GraphTemplates/GraphTreeDetailModal.tsx`
+
+## netcontrol/static/frontend/src/api/groupingRules.ts
+
+- `useGroupingRules`: `GET /api/monitoring/correlation-rules` → `netcontrol/routes/correlation_rules.py:list_correlation_rules_api` · used by `pages/Monitoring/GroupingRulesTab.tsx`
+- `useCreateGroupingRule`: `POST /api/monitoring/correlation-rules` → `netcontrol/routes/correlation_rules.py:create_correlation_rule_api` · used by `pages/Monitoring/GroupingRuleModal.tsx`
+- `useUpdateGroupingRule`: `PUT /api/monitoring/correlation-rules/{id}` → `netcontrol/routes/correlation_rules.py:update_correlation_rule_api` · used by `pages/Monitoring/GroupingRuleModal.tsx`
+- `useEnableGroupingRule`: `POST /api/monitoring/correlation-rules/{id}/enabled` → `netcontrol/routes/correlation_rules.py:enable_correlation_rule_api` · used by `pages/Monitoring/GroupingRulesTab.tsx`
+- `useDeleteGroupingRule`: `DELETE /api/monitoring/correlation-rules/{id}` → `netcontrol/routes/correlation_rules.py:delete_correlation_rule_api` · used by `pages/Monitoring/GroupingRulesTab.tsx`
+- `useTestGroupingRule`: `POST /api/monitoring/correlation-rules/test` → `netcontrol/routes/correlation_rules.py:test_correlation_rule_api` · used by `pages/Monitoring/GroupingRuleModal.tsx`
+
+## netcontrol/static/frontend/src/api/inventory.ts
+
+- `inventoryGroupsQueryOptions`: `GET /api/inventory` → `netcontrol/routes/inventory.py:list_groups`
+- `useSnmpProfiles`: `GET /api/admin/snmp-profiles` → `netcontrol/routes/inventory.py:admin_list_snmp_profiles` · used by `pages/Dashboard/useSetupGuide.ts`, `pages/Inventory/BulkSnmpProfileModal.tsx`, `pages/Inventory/HostModal.tsx` (+3)
+- `useGroupSnmpAssignments`: `GET /api/inventory/snmp-profile-assignments` → `netcontrol/routes/inventory.py:list_snmp_profile_assignments` · used by `pages/Inventory/Inventory.tsx`
+- `useReorderInventoryGroups`: `POST /api/inventory/groups/reorder` → `netcontrol/routes/inventory.py:reorder_groups` · used by `pages/Inventory/Inventory.tsx`
+- `useCreateInventoryGroup`: `POST /api/inventory` → `netcontrol/routes/inventory.py:create_group` · used by `pages/Inventory/GroupModal.tsx`, `pages/Topology/InventoryGroupPicker.tsx`
+- `useUpdateInventoryGroup`: `PUT /api/inventory/{id}` → `netcontrol/routes/inventory.py:update_group` · used by `pages/Inventory/GroupModal.tsx`
+- `useDeleteInventoryGroup`: `DELETE /api/inventory/{id}` → `netcontrol/routes/inventory.py:delete_group` · used by `pages/Inventory/Inventory.tsx`
+- `useAddHost`: `POST /api/inventory/{groupId}/hosts` → `netcontrol/routes/inventory.py:add_host` · used by `pages/Inventory/HostModal.tsx`, `pages/Topology/AddToInventoryModal.tsx`
+- `bulkAddHostsInChunks`: `POST /api/inventory/hosts/bulk` → `netcontrol/routes/inventory.py:bulk_add_hosts_grouped`
+- `useBulkAddHosts`: `POST /api/inventory/hosts/bulk` → `netcontrol/routes/inventory.py:bulk_add_hosts_grouped` · used by `pages/Topology/BulkAddToInventoryModal.tsx`
+- `useUpdateHost`: `PUT /api/hosts/{hostId}` → `netcontrol/routes/inventory.py:update_host` · used by `pages/Inventory/HostModal.tsx`
+- `useDeleteHost`: `DELETE /api/hosts/{hostId}` → `netcontrol/routes/inventory.py:remove_host` · used by `pages/Inventory/Inventory.tsx`
+- `useBulkDeleteHosts`: `POST /api/hosts/bulk-delete` → `netcontrol/routes/inventory.py:bulk_delete_hosts` · used by `pages/Inventory/Inventory.tsx`
+- `useConfirmHostAddresses`: `POST /api/admin/hosts/confirm-address` → `netcontrol/routes/inventory.py:admin_confirm_host_addresses` · used by `pages/Inventory/AddressConfirmation.tsx`
+- `useMoveHosts`: `POST /api/hosts/move` → `netcontrol/routes/inventory.py:move_hosts` · used by `pages/Inventory/BulkMoveModal.tsx`
+- `useCreateSnmpProfile`: `POST /api/admin/snmp-profiles` → `netcontrol/routes/inventory.py:admin_create_snmp_profile` · used by `pages/Inventory/SnmpProfilesModal.tsx`
+- `useUpdateSnmpProfile`: `PUT /api/admin/snmp-profiles/{id}` → `netcontrol/routes/inventory.py:admin_update_snmp_profile` · used by `pages/Inventory/SnmpProfilesModal.tsx`
+- `useDeleteSnmpProfile`: `DELETE /api/admin/snmp-profiles/{id}` → `netcontrol/routes/inventory.py:admin_delete_snmp_profile` · used by `pages/Inventory/SnmpProfilesModal.tsx`
+- `useAssignSnmpProfile`: `PUT /api/inventory/{groupId}/snmp-profile-assignment` → `netcontrol/routes/inventory.py:update_group_snmp_profile_assignment` · used by `pages/Inventory/Inventory.tsx`
+- `useSetHostsSnmpProfile`: `POST /api/hosts/snmp-profile` → `netcontrol/routes/inventory.py:set_hosts_snmp_profile` · used by `pages/Inventory/BulkSnmpProfileModal.tsx`
+- `useSetHostsMonitoringMode`: `POST /api/hosts/monitoring-mode` → `netcontrol/routes/inventory.py:set_hosts_monitoring_mode` · used by `pages/Inventory/BulkMonitoringModeModal.tsx`
+- `previewHostsMonitoringMode`: `POST /api/hosts/monitoring-mode` → `netcontrol/routes/inventory.py:set_hosts_monitoring_mode` · used by `pages/Monitoring/useApplyMonitoringMode.ts`
+- `useSetDevicesMonitoringMode`: `POST /api/hosts/monitoring-mode` → `netcontrol/routes/inventory.py:set_hosts_monitoring_mode` · used by `pages/Monitoring/useApplyMonitoringMode.ts`
+- `useTestHostSnmpProfile`: `POST /api/hosts/{hostId}/snmp-profile/test` → `netcontrol/routes/inventory.py:test_host_snmp_profile` · used by `pages/Inventory/HostModal.tsx`
+- `useDiscoverySshDefaults`: `GET /api/inventory/{groupId}/discovery/ssh-defaults` → `netcontrol/routes/inventory.py:group_discovery_ssh_defaults`; `GET /api/inventory/discovery/ssh-defaults` → `netcontrol/routes/inventory.py:discovery_ssh_defaults` · used by `pages/Inventory/DiscoveryModal.tsx`
+- `useScanInventoryGroup`: `POST /api/inventory/{groupId}/discovery/scan` → `netcontrol/routes/inventory.py:discovery_scan`
+- `useOnboardDiscoveredHosts`: `POST /api/inventory/{groupId}/discovery/onboard` → `netcontrol/routes/inventory.py:discovery_onboard` · used by `pages/Inventory/DiscoveryModal.tsx`
+- `useTestGroupSnmpProfile`: `POST /api/inventory/{groupId}/snmp-discovery-profile/test` → `netcontrol/routes/inventory.py:test_group_snmp_profile` · used by `pages/Inventory/DiscoveryModal.tsx`
+- `streamScanInventoryGroup`: `POST /api/inventory/{groupId}/discovery/scan/stream` → `netcontrol/routes/inventory.py:discovery_scan_stream` · used by `pages/Inventory/DiscoveryModal.tsx`
+- `streamSyncInventoryGroup`: `POST /api/inventory/{groupId}/discovery/sync/stream` → `netcontrol/routes/inventory.py:discovery_sync_stream` · used by `pages/Inventory/DiscoveryModal.tsx`
+- `useFetchHostSerial`: `POST /api/hosts/{hostId}/fetch-serial` → `netcontrol/routes/inventory.py:fetch_host_serial` · used by `pages/Inventory/SerialModal.tsx`
+- `useFetchGroupSerials`: `POST /api/groups/{groupId}/fetch-serials` → `netcontrol/routes/inventory.py:bulk_fetch_group_serials` · used by `pages/Inventory/SerialModal.tsx`
+- `inventoryCsvExportUrl`: `/api/inventory/export/csv` (link) → `netcontrol/routes/inventory.py:export_inventory_csv` · used by `pages/Inventory/Inventory.tsx`
+- `inventoryYamlExportUrl`: `/api/inventory/export/yaml` (link) → `netcontrol/routes/inventory.py:export_inventory_yaml` · used by `pages/Inventory/Inventory.tsx`
 
 ## netcontrol/static/frontend/src/api/merakiAlerts.ts
 

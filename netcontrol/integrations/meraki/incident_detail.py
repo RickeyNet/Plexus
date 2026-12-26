@@ -96,6 +96,14 @@ def _resources(detail: dict) -> tuple[list[dict], int]:
     return listed[:MAX_RESOURCES], cut + max(0, len(listed) - MAX_RESOURCES)
 
 
+def listed_devices(detail: Any) -> tuple[int, dict[str, str]]:
+    """How many devices an alert is about, and the name of each one listed
+    with a serial, by serial."""
+    detail = detail if isinstance(detail, dict) else {}
+    listed, cut = _resources(detail)
+    return _count(detail, len(listed), cut), {r["serial"]: r["name"] for r in listed if r["serial"]}
+
+
 def _count(detail: dict, listed: int, cut: int) -> int:
     declared = detail.get("device_count")
     declared = declared if isinstance(declared, int) and not isinstance(declared, bool) else 0

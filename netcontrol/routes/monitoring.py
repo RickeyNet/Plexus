@@ -18,6 +18,7 @@ import json
 import random
 import re
 import time
+from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -25,7 +26,7 @@ from typing import Any, Literal
 import routes.database as db
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 import netcontrol.routes.state as state
 from netcontrol import (
@@ -37,6 +38,7 @@ from netcontrol import (
     device_restart,
     dhcp_pools,
     escalation_policies,
+    flapping,
     ha_health,
     hardware_components,
     health_checks,
@@ -55,6 +57,7 @@ from netcontrol import (
     poll_schedule,
     poll_staleness,
     poller_health,
+    port_links,
     qos_health,
     remote_pollers,
     rest_pollers,
@@ -1309,7 +1312,8 @@ async def critical_interface_sets() -> dict[int, interface_rules.CriticalSet]:
 
 
 def interface_down_alert_scope() -> str:
-    """The ``interface_down_alert_scope`` setting: ``all`` or ``critical``."""
+    """The ``interface_down_alert_scope`` setting: ``all``, ``critical`` or
+    ``network_links``."""
     return str(
         state.MONITORING_CONFIG.get(
             "interface_down_alert_scope", state.MONITORING_DEFAULTS["interface_down_alert_scope"]
@@ -1317,26 +1321,55 @@ def interface_down_alert_scope() -> str:
     )
 
 
+async def port_verdicts(host_id: int, if_names: Iterable[str]) -> dict[str, port_links.Verdict]:
+    """Whether each of these interfaces of a host counts when it is down,
+    with the scope ``network_links``, and why."""
+    index = await port_links.load()
+    critical = (await _critical_sets()).get(host_id, _NO_CRITICAL)
+    return {name: index.verdict(host_id, name, critical) for name in if_names}
+
+
+async def interface_down_counts(host_id: int, if_index: int) -> bool:
+    """Whether the interface down alert scope counts a down interface a
+    device reported by its ifIndex (a ``linkDown`` trap). With ``all`` and
+    ``critical`` it does: they set the count alert only."""
+    if interface_down_alert_scope() != interface_rules.SCOPE_NETWORK_LINKS:
+        return True
+    rows = await db.get_interface_stats_for_host(host_id)
+    name = next((str(r.get("if_name") or "") for r in rows if int(r.get("if_index") or 0) == if_index), "")
+    return bool(name) and (await port_verdicts(host_id, [name]))[name].counts
+
+
 async def annotate_interface_down_scope(polls: list[dict]) -> str:
     """Add ``if_down_alert_count`` to each poll row and return the scope
     setting: the down interfaces the setting counts as a problem. With
     ``all`` that is ``if_down_count``; with ``critical`` only the down
     interfaces that are critical (flagged, or a neighbor link in the
-    automatic mode), so the unused ports of a switch are not counted. The
-    interface tables are read only for the hosts that have critical
-    interfaces and a down one."""
+    automatic mode), so the unused ports of a switch are not counted; with
+    ``network_links`` the ports that link network devices
+    (``port_verdicts``). The interface tables are read only for the hosts
+    with a down interface, with ``critical`` of those the ones that have
+    critical interfaces."""
     scope = interface_down_alert_scope()
-    if scope != interface_rules.SCOPE_CRITICAL:
+    if scope not in (interface_rules.SCOPE_CRITICAL, interface_rules.SCOPE_NETWORK_LINKS):
         for row in polls:
             row["if_down_alert_count"] = row.get("if_down_count")
         return scope
     critical = await _critical_sets() if polls else {}
     candidates = [
-        int(row["host_id"])
-        for row in polls
-        if row.get("host_id") is not None and (row.get("if_down_count") or 0) > 0 and int(row["host_id"]) in critical
+        int(row["host_id"]) for row in polls if row.get("host_id") is not None and (row.get("if_down_count") or 0) > 0
     ]
-    counts = interface_rules.count_critical_down(await db.list_down_interfaces(candidates), critical)
+    counts: dict[int, int]
+    if scope == interface_rules.SCOPE_CRITICAL:
+        candidates = [host_id for host_id in candidates if host_id in critical]
+        counts = interface_rules.count_critical_down(await db.list_down_interfaces(candidates), critical)
+    else:
+        index = await port_links.load()
+        counts = Counter(
+            host_id
+            for host_id, name in await db.list_down_interfaces(candidates)
+            if index.verdict(host_id, name, critical.get(host_id)).counts
+        )
     for row in polls:
         host_id = row.get("host_id")
         if row.get("if_down_count") is None or host_id is None:
@@ -1345,6 +1378,23 @@ async def annotate_interface_down_scope(polls: list[dict]) -> str:
         else:
             row["if_down_alert_count"] = counts.get(int(host_id), 0)
     return scope
+
+
+async def _close_uncounted_link_traps(host_id: int, if_details: list[dict], active_keys: Iterable[str]) -> None:
+    """Close, with no recovery notice, the host's open ``linkDown`` trap
+    alerts on ports the scope ``network_links`` does not count: raised under
+    another scope, or before the port's neighbor was known."""
+    from netcontrol import trap_rules
+
+    prefix = trap_rules.link_down_key(host_id, "")
+    open_ports = {key.removeprefix(prefix): key for key in active_keys if key.startswith(prefix)}
+    names = {str(i.get("if_index")): str(i.get("name") or "") for i in if_details}
+    found = {names[index]: key for index, key in open_ports.items() if names.get(index)}
+    if not found:
+        return
+    for name, verdict in (await port_verdicts(host_id, found)).items():
+        if not verdict.counts:
+            await db.resolve_monitoring_alerts(found[name], port_links.NOT_COUNTED_BY, notify=False)
 
 
 def _interface_table_read(res: dict) -> bool:
@@ -1517,8 +1567,15 @@ async def _evaluate_alerts_for_poll(
     # The per-host count of down interfaces; with interface_down_alert_scope
     # "critical" it is not raised (each critical interface raises its own,
     # below) and an open one resolves at the next poll that read the table.
-    if res["if_down_count"] > 0 and interface_down_alert_scope() != interface_rules.SCOPE_CRITICAL:
+    # With "network_links" it counts only the ports that link network devices.
+    down_scope = interface_down_alert_scope()
+    if _interface_table_read(res):
+        await port_links.record_members(host_id, res)
+    if res["if_down_count"] > 0 and down_scope != interface_rules.SCOPE_CRITICAL:
         down_names = [i["name"] for i in res["if_details"] if i.get("status") == "down"]
+        if down_scope == interface_rules.SCOPE_NETWORK_LINKS:
+            verdicts = await port_verdicts(host_id, down_names)
+            down_names = [name for name in down_names if verdicts[name].counts]
         if down_names:
             built_in_checks.append(
                 {
@@ -1605,6 +1662,8 @@ async def _evaluate_alerts_for_poll(
         built_in_checks.extend(critical_checks)
         for key in interface_rules.critical_down_cleared(host_id, critical_checks, await _active_keys()):
             await db.resolve_monitoring_alerts(key)
+        if down_scope == interface_rules.SCOPE_NETWORK_LINKS:
+            await _close_uncounted_link_traps(host_id, res["if_details"], await _active_keys())
 
     # CPU, memory, interfaces and VPN tunnels: an alert resolves at the first
     # poll that read the value and found the condition gone. A value the
@@ -2098,6 +2157,99 @@ def _host_reachability_message(
     return message
 
 
+async def _evaluate_host_flapping(
+    suppressions: list[dict] | None,
+    down: dict[int, dict],
+    classes: dict[int, host_reachability.Reachability],
+) -> tuple[set[int], set[int], int]:
+    """Start, keep and end the hosts' flapping alerts
+    (``netcontrol.flapping``). Returns the hosts flapping now (their down
+    alerts are held back), those that just stopped, and how many alerts
+    were raised or changed."""
+    open_alerts = {
+        int(a["host_id"]): a
+        for a in await db.list_flapping_alerts((flapping.HOST_METRIC,))
+        if a.get("host_id") is not None
+    }
+    threshold, window = flapping.settings()
+    if not open_alerts and threshold <= 0:
+        return set(), set(), 0
+    now = datetime.now(UTC)
+    opened = {h: flapping.parse_time(a.get("created_at")) for h, a in open_alerts.items()}
+    changes = await db.get_host_state_changes(flapping.history_start(now, window, opened.values()))
+    candidates = set(open_alerts) | {h for h, times in changes.items() if threshold > 0 and len(times) >= threshold}
+    if not candidates:
+        return set(), set(), 0
+    if suppressions is None:
+        suppressions = await db.get_active_alert_suppressions()
+    keys = {h: _host_alert_key(h, flapping.HOST_METRIC) for h in candidates}
+    closed = await db.get_alert_closed_times(keys.values())
+    held: set[int] = set()
+    ended: set[int] = set()
+    raised = 0
+    for host_id in sorted(candidates):
+        alert = open_alerts.get(host_id)
+        verdict = flapping.assess(
+            filter(None, map(flapping.parse_time, changes.get(host_id, []))),
+            now,
+            threshold,
+            window,
+            opened_at=opened.get(host_id),
+            closed_at=flapping.parse_time(closed.get(keys[host_id])),
+        )
+        if alert is None and not verdict.starts:
+            continue
+        host = await db.get_host(host_id)
+        if not host:
+            continue
+        suppressed = any(
+            _suppression_active_local(suppressions, host_id, m, host.get("group_id"))
+            for m in (flapping.HOST_METRIC, host_reachability.METRIC_DOWN)
+        )
+        if alert is not None and verdict.quiet:
+            # Down: the down alert follows in this sweep and is the notice.
+            # Only a host seen up again has recovered.
+            recovered = False
+            if host_id not in down and not suppressed:
+                last = await db.get_last_availability_state(host_id)
+                recovered = bool(last) and last["new_state"] == "up"
+            await db.resolve_monitoring_alerts(keys[host_id], "auto-resolved (stopped flapping)", notify=recovered)
+            ended.add(host_id)
+            continue
+        if alert is None:
+            cls = classes.get(host_id)
+            # Behind another host: that one is the cause.
+            if suppressed or (cls is not None and not cls.root_cause):
+                continue
+        held.add(host_id)
+        if suppressed:
+            continue
+        hostname = str(host.get("hostname") or host.get("ip_address") or f"host {host_id}")
+        text = flapping.message("Host", verdict)
+        if alert is None or alert.get("message") != text:
+            await db.create_monitoring_alert(
+                host_id=host_id,
+                poll_id=None,
+                alert_type=host_reachability.ALERT_TYPE,
+                metric=flapping.HOST_METRIC,
+                message=text,
+                severity="critical",
+                value=float(verdict.count),
+                threshold=float(threshold),
+                dedup_key=keys[host_id],
+                hostname=hostname,
+                hold_acknowledged=True,
+                root_host_id=host_id,
+            )
+            raised += 1
+        if alert is None:
+            for metric in host_reachability.METRICS:
+                await db.resolve_monitoring_alerts(
+                    _host_alert_key(host_id, metric), flapping.REPLACED_BY, notify=False
+                )
+    return held, ended, raised
+
+
 async def _evaluate_host_reachability(suppressions: list[dict] | None = None) -> int:
     """Raise and resolve the ``host_down`` / ``host_unreachable`` alerts
     from the hosts down now; run after each poll sweep. Returns how many
@@ -2116,11 +2268,12 @@ async def _evaluate_host_reachability(suppressions: list[dict] | None = None) ->
     async with _HOST_REACHABILITY_LOCK:
         _HOST_REACHABILITY_LAST[0] = time.monotonic()
         down, classes = await _current_host_reachability()
+        flapping_hosts, stopped_flapping, raised = await _evaluate_host_flapping(suppressions, down, classes)
         # Open, or acknowledged and held until the host answers: the held
         # ones are resolved (cleared) too, so the next outage alerts again.
         open_rows = await db.list_open_monitoring_alerts_by_metric(host_reachability.METRICS, include_held=True)
         if not classes and not open_rows:
-            return 0
+            return raised
         if suppressions is None:
             suppressions = await db.get_active_alert_suppressions()
         cooldown = int(
@@ -2131,12 +2284,12 @@ async def _evaluate_host_reachability(suppressions: list[dict] | None = None) ->
         open_by_key = {str(r.get("dedup_key") or ""): r for r in open_rows}
         entities_behind = await db.count_topology_entities_behind_hosts() if classes else {}
         keep: set[str] = set()
-        raised = 0
         for host_id, row in down.items():
             cls = classes.get(host_id)
             metric = host_reachability.METRIC_DOWN if cls and cls.root_cause else host_reachability.METRIC_UNREACHABLE
             if (
                 cls is None
+                or host_id in flapping_hosts
                 or not row["reported"]
                 or any(
                     _suppression_active_local(suppressions, host_id, m, row.get("group_id"))
@@ -2162,7 +2315,8 @@ async def _evaluate_host_reachability(suppressions: list[dict] | None = None) ->
                 dedup_key=key,
                 hostname=str(row.get("hostname") or ""),
                 notify=cls.root_cause,
-                cooldown_minutes=cooldown,
+                # After flapping, a host still down is a new alert with its notice.
+                cooldown_minutes=0 if host_id in stopped_flapping else cooldown,
                 hold_acknowledged=True,
                 # Its incident: the root cause's (netcontrol.incidents).
                 root_host_id=host_id if cls.root_cause else (cls.behind[0] if cls.behind else None),
@@ -3377,7 +3531,10 @@ _ALERT_STATE_PATTERN = rf"^({'|'.join(db.ALERT_STATE_FILTERS)})?$"
 _TARGET_NOT_FOUND = "Target not found"
 # What the alert list's subject filter takes (``_alert_subject_filter``):
 # the subject kinds of ``db.ALERT_SUBJECT_KINDS``, an access point, a certificate.
-_ALERT_SUBJECT_PATTERN = rf"^({'|'.join((*db.ALERT_SUBJECT_KINDS, 'ap', 'certificate'))})?$"
+_ALERT_GROUP_BY_PATTERN = rf"^({'|'.join(db.ALERT_GROUP_BYS)})?$"
+# Longer than any group key (an alert type, device type, source or id).
+_ALERT_GROUP_KEY_MAX = 200
+_ALERT_SUBJECT_PATTERN = rf"^({'|'.join((*db.ALERT_SUBJECT_KINDS, 'ap', 'certificate', 'source'))})?$"
 # A checked or manual certificate's key (``scan:12``, ``manual:3``) or id;
 # an OPNsense one's (``opnsense:<org_ref>:<entity id>``).
 _CERT_ID_KEY_RE = re.compile(r"^(?:(?:scan|manual):)?(\d{1,18})$")
@@ -3528,9 +3685,7 @@ async def monitoring_polls(
     return {"polls": polls, "total": total}
 
 
-async def _flagged_hosts(
-    request: Request, scope: dict, filters: dict, group_id: int | None
-) -> tuple[dict, dict]:
+async def _flagged_hosts(request: Request, scope: dict, filters: dict, group_id: int | None) -> tuple[dict, dict]:
     """The hosts whose health state is not ok (by host id, in list order) and
     their health. Reads and scores every matching host, so callers that page
     through the result compute it once."""
@@ -3587,6 +3742,26 @@ async def _poll_page(
     # The monitoring mode of each host, and a source host's entity state.
     await monitored_hosts.annotate_polls(polls)
     return polls, len(flagged)
+
+
+@router.get("/api/monitoring/polls/host-ids")
+@scoped("list")
+async def monitoring_poll_host_ids(
+    request: Request,
+    q: str = Query(default="", max_length=200),
+    monitored_by: str | None = Query(default=None, pattern=r"^(poll|remote|ping|source|off)$"),
+    down: str | None = Query(default=None, pattern=r"^(if_down|vpn_down)$"),
+    problems: bool = Query(default=False),
+):
+    """The host ids of the Devices list with these filters, every page: what
+    "all matching" selects there."""
+    scope = await group_filter(request)
+    filters = {"search": q, "all_hosts": True, "monitored_by": monitored_by, "down": down, **scope}
+    if problems:
+        flagged, _health = await _flagged_hosts(request, scope, filters, None)
+        return {"host_ids": list(flagged)}
+    hosts = await db.get_latest_monitoring_polls(None, None, health_only=True, **filters)
+    return {"host_ids": [host["host_id"] for host in hosts]}
 
 
 # The Devices list as a CSV: one column per thing the list shows.
@@ -3740,7 +3915,11 @@ async def monitoring_alerts(
     unowned: bool = Query(default=False),
     subject_kind: str = Query(default="", pattern=_ALERT_SUBJECT_PATTERN),
     subject_ref: str = Query(default="", max_length=db.SUBJECT_REF_MAX),
+    group_by: str = Query(default="", pattern=_ALERT_GROUP_BY_PATTERN),
+    group_key: str = Query(default="", max_length=_ALERT_GROUP_KEY_MAX),
 ):
+    # ``group_by`` with ``group_key`` keeps the alerts of one group of
+    # ``GET /api/monitoring/alerts/groups`` (``_alert_group_filter``).
     # ``subject_kind`` with ``subject_ref`` keeps the alerts about that one
     # thing, exactly (``_alert_subject_filter``), never by its name;
     # ``q`` matches hostname, message or metric; ``source`` keeps the alerts
@@ -3753,6 +3932,7 @@ async def monitoring_alerts(
     if unowned:
         owner = ""
     subject = await _alert_subject_filter(subject_kind, subject_ref)
+    group = _alert_group_filter(group_by, group_key)
     alerts = await db.get_monitoring_alerts(
         host_id,
         acknowledged,
@@ -3766,6 +3946,7 @@ async def monitoring_alerts(
         state=state,
         owner=owner,
         **subject,
+        **group,
         **scope,
     )
     _annotate_alert_rows(alerts)
@@ -3782,6 +3963,7 @@ async def monitoring_alerts(
         state=state,
         owner=owner,
         **subject,
+        **group,
         **scope,
     )
     return {"alerts": alerts, "total": total}
@@ -3856,6 +4038,8 @@ async def monitoring_alerts_export(
     unowned: bool = Query(default=False),
     subject_kind: str = Query(default="", pattern=_ALERT_SUBJECT_PATTERN),
     subject_ref: str = Query(default="", max_length=db.SUBJECT_REF_MAX),
+    group_by: str = Query(default="", pattern=_ALERT_GROUP_BY_PATTERN),
+    group_key: str = Query(default="", max_length=_ALERT_GROUP_KEY_MAX),
 ):
     """The alert list as a CSV file: every alert the caller may read that
     matches the same filters as ``GET /api/monitoring/alerts``, all pages,
@@ -3865,6 +4049,7 @@ async def monitoring_alerts_export(
     if unowned:
         owner = ""
     subject = await _alert_subject_filter(subject_kind, subject_ref)
+    group = _alert_group_filter(group_by, group_key)
     # The window is fixed by the newest id on the first page, so an alert
     # raised during the export does not shift the later pages and repeat a
     # row; each page becomes CSV cells at once, so only cells are kept.
@@ -3886,6 +4071,7 @@ async def monitoring_alerts_export(
             state=state,
             owner=owner,
             **subject,
+            **group,
             **scope,
         )
         if max_id is None and page:
@@ -3901,13 +4087,24 @@ async def monitoring_alerts_export(
     )
 
 
+def _alert_group_filter(group_by: str, group_key: str) -> dict[str, str]:
+    """The alert list filter of one group of the grouped view, as
+    ``db.get_monitoring_alerts`` keywords. One half without the other is
+    refused, so an action on every matching alert cannot widen to all."""
+    if bool(group_by) != bool(group_key):
+        raise HTTPException(status_code=400, detail="group_by and group_key are used together")
+    return {"group_by": group_by, "group_key": group_key} if group_by else {}
+
+
 async def _alert_subject_filter(kind: str, ref: str) -> dict[str, Any]:
     """The alert list filter of one subject, as ``db.get_monitoring_alerts``
     keywords: a probe, path test, service, feed entry or integration entity
     by its subject (``subject_kind``, ``subject_ref``); an access point
     (``ap``, its id) by its alerts' keys (``wireless_health.ap_alert_keys``);
     a certificate (``certificate``, its key or id) by its alerts' key
-    (``tlscert:<id>``), an OPNsense one as the entity it is. A subject that
+    (``tlscert:<id>``), an OPNsense one as the entity it is; a source
+    (``source``, ``<provider>:<org_ref>``: the availability alerts of
+    everything it reports, a down summary's link). A subject that
     is not found matches nothing. The object scope of the list still
     applies; the lookup itself returns nothing to the caller."""
     if not kind:
@@ -3923,6 +4120,12 @@ async def _alert_subject_filter(kind: str, ref: str) -> dict[str, Any]:
             return {"dedup_key": cert_inventory.alert_key_prefix(int(found.group(1)))}
         if found := _CERT_OPNSENSE_KEY_RE.match(ref):
             return {"subject_kind": "entity", "subject_ref": f"opnsense:{found.group(1)}:certificate:{found.group(2)}"}
+        return {"dedup_keys": []}
+    if kind == "source":
+        # No regular expression: CodeQL flags one run on the caller's value.
+        provider, _, org = ref.partition(":")
+        if provider.isascii() and provider.isalpha() and provider.islower() and org.isdecimal():
+            return {"dedup_key": f"topo:{ref}"}
         return {"dedup_keys": []}
     return {"subject_kind": kind, "subject_ref": ref}
 
@@ -3941,6 +4144,134 @@ def _annotate_alert_rows(alerts: list[dict]) -> None:
 _INCIDENT_NOT_FOUND = "Incident not found"
 # The most alerts the incident page lists.
 _INCIDENT_ALERTS_MAX = 1000
+
+
+@router.get("/api/monitoring/alerts/groups")
+@scoped("list")
+async def monitoring_alert_groups(
+    request: Request,
+    group_by: str = Query(pattern=rf"^({'|'.join(db.ALERT_GROUP_BYS)})$"),
+    host_id: int | None = Query(default=None),
+    acknowledged: bool | None = Query(default=None),
+    severity: str | None = Query(default=None),
+    q: str = Query(default="", max_length=200),
+    metric: str | None = Query(default=None, max_length=200),
+    source: str = Query(default="", max_length=32, pattern=r"^[a-z0-9_-]*$"),
+    rule_id: int | None = Query(default=None, ge=1),
+    state: str = Query(default="", pattern=_ALERT_STATE_PATTERN),
+    owner: str | None = Query(default=None, max_length=150),
+    unowned: bool = Query(default=False),
+    subject_kind: str = Query(default="", pattern=_ALERT_SUBJECT_PATTERN),
+    subject_ref: str = Query(default="", max_length=db.SUBJECT_REF_MAX),
+):
+    """The alerts ``GET /api/monitoring/alerts`` would list with the same
+    filters, all pages, grouped by alert type, source, site, device type or
+    device, the largest group first: ``{"groups": [{key, name, total,
+    critical, warning, info, oldest}], "total": <alerts>}``. The object scope
+    of the list applies. A group's ``key`` is the list's ``group_key``."""
+    scope = await group_filter(request)
+    if unowned:
+        owner = ""
+    subject = await _alert_subject_filter(subject_kind, subject_ref)
+    groups = await db.group_monitoring_alerts(
+        group_by,
+        host_id=host_id,
+        acknowledged=acknowledged,
+        severity=severity,
+        search=q,
+        metric=metric,
+        source=source,
+        rule_id=rule_id,
+        state=state,
+        owner=owner,
+        **subject,
+        **scope,
+    )
+    return {"groups": groups, "total": sum(g["total"] for g in groups)}
+
+
+def _alert_entity(row: dict, entities: dict[str, dict]) -> dict | None:
+    """The tracked integration entity an alert (a ``db.list_alert_subjects``
+    row) is about, out of ``entities`` by their key: its subject, a vendor
+    feed entry's entity, or the entity of its ``topo:<key>[:…]`` dedup key."""
+    if row.get("subject_kind") == "entity":
+        if found := entities.get(str(row.get("subject_ref") or "")):
+            return found
+    if row.get("entity_id"):
+        provider = str(row.get("subject_ref") or "").split(":", 1)[0]
+        key = topology_tracking.entity_subject_ref({**row, "provider": provider})
+        if found := entities.get(key):
+            return found
+    dedup = str(row.get("dedup_key") or "")
+    if not dedup.startswith("topo:"):
+        return None
+    key = dedup[len("topo:") :]
+    # The entity id may hold colons, so parts are cut from the end.
+    while key and key not in entities:
+        key = key.rpartition(":")[0]
+    return entities.get(key)
+
+
+@router.get("/api/monitoring/alerts/stop-targets")
+@scoped("list")
+async def monitoring_alert_stop_targets(
+    request: Request,
+    alert_id: int | None = Query(default=None, ge=1),
+    host_id: int | None = Query(default=None),
+    acknowledged: bool | None = Query(default=None),
+    severity: str | None = Query(default=None),
+    q: str = Query(default="", max_length=200),
+    metric: str | None = Query(default=None, max_length=200),
+    source: str = Query(default="", max_length=32, pattern=r"^[a-z0-9_-]*$"),
+    rule_id: int | None = Query(default=None, ge=1),
+    state: str = Query(default="", pattern=_ALERT_STATE_PATTERN),
+    owner: str | None = Query(default=None, max_length=150),
+    unowned: bool = Query(default=False),
+    subject_kind: str = Query(default="", pattern=_ALERT_SUBJECT_PATTERN),
+    subject_ref: str = Query(default="", max_length=db.SUBJECT_REF_MAX),
+    group_by: str = Query(default="", pattern=_ALERT_GROUP_BY_PATTERN),
+    group_key: str = Query(default="", max_length=_ALERT_GROUP_KEY_MAX),
+):
+    """What "Stop monitoring" covers for one alert (``alert_id``) or for the
+    alerts the list's filters match: ``{"host_ids": [...], "entities":
+    [{provider, org_ref, entity_type, name, site, raw_status}]}``, the
+    inventory devices the alerts are on, and the tracked integration
+    entities of the alerts with no device. A caller limited to some
+    inventory groups gets no entities (rules reach beyond groups)."""
+    if alert_id is not None:
+        alert = await db.get_monitoring_alert(alert_id)
+        if not alert:
+            raise HTTPException(status_code=404, detail=_ALERT_NOT_FOUND)
+        await _require_alert_row(request, alert)
+        rows = await db.list_alert_subjects(alert_id=alert_id)
+    else:
+        rows = await db.list_alert_subjects(
+            host_id=host_id,
+            acknowledged=acknowledged,
+            severity=severity,
+            search=q,
+            metric=metric,
+            source=source,
+            rule_id=rule_id,
+            state=state,
+            owner="" if unowned else owner,
+            **await _alert_subject_filter(subject_kind, subject_ref),
+            **_alert_group_filter(group_by, group_key),
+            **await group_filter(request),
+        )
+    host_ids = sorted({int(r["host_id"]) for r in rows if r.get("host_id") is not None})
+    others = [r for r in rows if r.get("host_id") is None]
+    found: dict[str, dict] = {}
+    if others and not (await request_scope(request)).restricted:
+        entities = {topology_tracking.entity_subject_ref(e): e for e in await db.list_topology_entity_states()}
+        for row in others:
+            if entity := _alert_entity(row, entities):
+                found[topology_tracking.entity_subject_ref(entity)] = entity
+    fields = ("provider", "org_ref", "entity_type", "name", "site", "raw_status")
+    return {
+        "host_ids": host_ids,
+        "entities": [{k: entity.get(k) for k in fields} for _, entity in sorted(found.items())],
+    }
 
 
 @router.get("/api/monitoring/incidents")
@@ -4631,8 +4962,16 @@ async def admin_get_monitoring_config():
 async def admin_update_monitoring_config(body: dict, request: Request):
     _check_poll_interval_settings(body)
     _check_interface_skip_settings(body)
-    state.MONITORING_CONFIG = state._sanitize_monitoring_config(body)
+    # A caller that does not send the scope does not change it (its default
+    # differs between a new and an updated install).
+    scope = interface_down_alert_scope()
+    state.MONITORING_CONFIG = state._sanitize_monitoring_config({"interface_down_alert_scope": scope, **body})
     await db.set_auth_setting("monitoring", state.MONITORING_CONFIG)
+    if interface_down_alert_scope() != scope:
+        # The Meraki port alerts have no poll that would close them.
+        from netcontrol.routes.meraki_alerts import close_ports_not_counted
+
+        await close_ports_not_counted()
     # critical_links_auto changes which interfaces are critical.
     clear_critical_interface_cache()
     # A changed status poll interval is read at once.
@@ -5219,7 +5558,22 @@ async def _critical_interfaces_payload(host_id: int) -> dict:
     known: list[str] = []
     if critical.links:
         known = [str(r.get("if_name") or "") for r in await db.get_interface_stats_for_host(host_id)]
-    return {"host_id": host_id, "auto_links": auto, "interfaces": critical.listing(known)}
+    payload = {"host_id": host_id, "auto_links": auto, "interfaces": critical.listing(known)}
+    if interface_down_alert_scope() == interface_rules.SCOPE_NETWORK_LINKS:
+        # Whether each interface counts when it is down, and why.
+        index = await port_links.load()
+        rows = await db.get_interface_stats_for_host(host_id)
+        found = {name: index.verdict(host_id, name, critical) for r in rows if (name := str(r.get("if_name") or ""))}
+        if not found:
+            # A Meraki switch watched through its source has no interface table.
+            from netcontrol.routes.meraki_topology import switch_port_verdicts
+
+            found = await switch_port_verdicts(host_id, critical)
+        payload["ports"] = [
+            {"if_name": name, "counts": v.counts, "reason": v.reason, "neighbor": v.neighbor}
+            for name, v in found.items()
+        ]
+    return payload
 
 
 async def _require_critical_host(request: Request, host_id: int, *, write: bool = False) -> None:
@@ -5524,9 +5878,9 @@ async def bulk_resolve_alerts_endpoint(body: dict, request: Request):
     return {"ok": True, "resolved": count}
 
 
-class AlertMatchFilter(BaseModel):
-    """The filters of the alert list (``GET /api/monitoring/alerts``) an
-    acknowledge-matching request applies; every one optional."""
+class AlertFilterBody(BaseModel):
+    """The filters of the alert list (``GET /api/monitoring/alerts``) a
+    request on every matching alert applies; every one optional."""
 
     host_id: int | None = None
     severity: str | None = Field(default=None, max_length=32)
@@ -5535,9 +5889,50 @@ class AlertMatchFilter(BaseModel):
     source: str = Field(default="", max_length=32, pattern=r"^[a-z0-9_-]*$")
     rule_id: int | None = Field(default=None, ge=1)
     owner: str | None = Field(default=None, max_length=150)
-    expires_minutes: int | None = Field(default=None, ge=0, le=db.MAX_ACK_EXPIRY_MINUTES)
     subject_kind: str = Field(default="", pattern=_ALERT_SUBJECT_PATTERN)
     subject_ref: str = Field(default="", max_length=db.SUBJECT_REF_MAX)
+    group_by: str = Field(default="", pattern=_ALERT_GROUP_BY_PATTERN)
+    group_key: str = Field(default="", max_length=_ALERT_GROUP_KEY_MAX)
+
+
+class AlertMatchFilter(AlertFilterBody):
+    """What an acknowledge-matching request takes."""
+
+    expires_minutes: int | None = Field(default=None, ge=0, le=db.MAX_ACK_EXPIRY_MINUTES)
+
+
+class AlertResolveMatching(AlertFilterBody):
+    """What a resolve-matching request takes. ``preview`` only counts;
+    ``max_id`` (from the preview) leaves out alerts raised after it."""
+
+    state: str = Field(default="", pattern=_ALERT_STATE_PATTERN)
+    preview: bool = False
+    max_id: int | None = Field(default=None, ge=0)
+
+
+async def _matching_filter(body: AlertFilterBody, request: Request) -> dict[str, Any]:
+    """The request's filters and the caller's writable object scope as the
+    keywords of the matching-alert queries."""
+    return {
+        "host_id": body.host_id,
+        "severity": body.severity or None,
+        "search": body.q,
+        "metric": body.metric or None,
+        "source": body.source,
+        "rule_id": body.rule_id,
+        "owner": body.owner,
+        **await _alert_subject_filter(body.subject_kind, body.subject_ref),
+        **_alert_group_filter(body.group_by, body.group_key),
+        **await group_filter(request, write=True),
+    }
+
+
+def _filters_used(body: AlertFilterBody, *skip: str) -> str:
+    """The filters of a request, for its audit entry."""
+    used = " ".join(
+        f"{key}={value!r}" for key, value in body.model_dump().items() if key not in skip and value not in (None, "")
+    )
+    return used or "none"
 
 
 @router.post("/api/monitoring/alerts/acknowledge-matching")
@@ -5550,29 +5945,40 @@ async def acknowledge_matching_alerts_endpoint(body: AlertMatchFilter, request: 
     alert the caller may change (the UI confirms first)."""
     session = _get_session(request)
     user = session["user"] if session else ""
-    filters = body.model_dump()
     count = await db.acknowledge_matching_alerts(
-        user,
-        host_id=body.host_id,
-        severity=body.severity or None,
-        search=body.q,
-        metric=body.metric or None,
-        source=body.source,
-        rule_id=body.rule_id,
-        owner=body.owner,
-        expires_minutes=body.expires_minutes,
-        **await _alert_subject_filter(body.subject_kind, body.subject_ref),
-        **await group_filter(request, write=True),
+        user, expires_minutes=body.expires_minutes, **await _matching_filter(body, request)
     )
-    used = " ".join(f"{key}={value!r}" for key, value in filters.items() if value not in (None, ""))
     await _audit(
         "monitoring",
         "alerts.matching_acknowledged",
         user=user,
-        detail=f"count={count} filters: {used or 'none'}",
+        detail=f"count={count} filters: {_filters_used(body)}",
         correlation_id=_corr_id(request),
     )
     return {"ok": True, "acknowledged": count}
+
+
+@router.post("/api/monitoring/alerts/resolve-matching")
+@scoped("hosts")
+async def resolve_matching_alerts_endpoint(body: AlertResolveMatching, request: Request):
+    """Resolve every open or acknowledged alert the list's filters match, on
+    every page, as ``bulk-resolve`` resolves the ids of one page. Object scope
+    as ``acknowledge-matching``. With ``preview`` nothing changes: the answer
+    is how many would be resolved and the ``max_id`` to send back."""
+    filters = await _matching_filter(body, request)
+    if body.preview:
+        count, newest = await db.count_resolvable_alerts(body.state, **filters)
+        return {"ok": True, "matching": count, "max_id": newest}
+    user = _session_user(request)
+    count = await db.resolve_matching_alerts(user, body.state, max_id=body.max_id, **filters)
+    await _audit(
+        "monitoring",
+        "alerts.matching_resolved",
+        user=user,
+        detail=f"count={count} filters: {_filters_used(body, 'preview', 'max_id')}",
+        correlation_id=_corr_id(request),
+    )
+    return {"ok": True, "resolved": count}
 
 
 # Topology source types and tracked entity types (query parameter patterns).
@@ -6351,9 +6757,7 @@ async def bulk_create_topology_mutes_api(body: TopologyMuteBulkCreate, request: 
     await _require_mutes(request, wanted, not_found=_ENTITY_NOT_FOUND)
     reason = _mute_reason(body.reason)
     await _require_tracked(wanted)
-    mutes = await db.create_topology_mutes(
-        wanted, reason=reason, created_by=_session_user(request), keep_existing=True
-    )
+    mutes = await db.create_topology_mutes(wanted, reason=reason, created_by=_session_user(request), keep_existing=True)
     acknowledged = await _acknowledge_muted(mutes)
     await _audit_mutes(request, "topology.muted", [m for m in mutes if m["created"]])
     return {"mutes": mutes, "acknowledged": acknowledged}
@@ -6384,6 +6788,179 @@ async def delete_topology_mute_api(mute_id: int, request: Request):
     if mute is None or not await db.delete_topology_mute(mute_id):
         raise HTTPException(status_code=404, detail=_MUTE_NOT_FOUND)
     await _audit_mutes(request, "topology.unmuted", [mute])
+    return {"ok": True}
+
+
+# Not monitored rules (``routes.db.topology_rules``). They cover entities
+# beyond any inventory group, so only an unrestricted caller may write one.
+_RULE_NOT_FOUND = "Rule not found"
+_RULE_PREVIEW_LIMIT = 50
+_RULE_NAMES_LIMIT = 5
+_RULE_PREVIEW_KEYS = (
+    "provider",
+    "org_ref",
+    "org_name",
+    "entity_type",
+    "entity_id",
+    "name",
+    "site",
+    "raw_status",
+    "state",
+    "state_since",
+)
+_DB_INT_MAX = 2**31 - 1
+
+
+class TopologyRuleConditions(BaseModel):
+    # An unknown field is refused: a misspelt condition would widen the rule.
+    model_config = ConfigDict(extra="forbid")
+
+    provider: str = Field(default="", pattern=_TOPOLOGY_PROVIDER_RE.replace("^(", "^(|", 1))
+    org_ref: int | None = Field(default=None, ge=0, le=_DB_INT_MAX)
+    entity_type: str = Field(default="", pattern=_TOPOLOGY_ENTITY_OR_EMPTY_RE)
+    raw_status: str = Field(default="", max_length=200)
+    site: str = Field(default="", max_length=200)
+    name_contains: str = Field(default="", max_length=200)
+    down_days: int | None = None
+
+
+class TopologyRuleBody(TopologyRuleConditions):
+    reason: str = Field(default="", max_length=_MUTE_REASON_MAX)
+
+
+class TopologyRuleEnabled(BaseModel):
+    enabled: bool
+
+
+def _rule_conditions(body: TopologyRuleConditions) -> dict:
+    """The stored form of the conditions of ``body``; 400 when no rule can be
+    made of them."""
+    try:
+        return db.clean_topology_rule_conditions(body.model_dump(exclude={"reason"}))
+    except ValueError as exc:  # its messages name the condition only
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+def _rule_out(rule: dict) -> dict:
+    return {**rule, "enabled": bool(rule["enabled"])}
+
+
+async def _audit_rule(request: Request, action: str, rule: dict) -> None:
+    # The reason is free text: kept out of the audit detail.
+    conditions = " ".join(f"{k}={rule[k]}" for k in db.TOPOLOGY_RULE_CONDITIONS if rule.get(k) not in ("", None))
+    await _audit(
+        "monitoring",
+        action,
+        user=_session_user(request),
+        detail=f"rule {rule['id']}: {conditions}",
+        correlation_id=_corr_id(request),
+    )
+
+
+async def _close_ruled_alerts() -> int:
+    """Close at once the open alerts of what the rules now cover. The rule is
+    already stored, so a failure is only logged: the minute pass closes them."""
+    try:
+        return await topology_tracking.close_not_monitored()
+    except Exception as exc:  # noqa: BLE001 - retried every minute
+        LOGGER.warning("monitoring: closing not monitored alerts failed: %s", type(exc).__name__)
+        return 0
+
+
+@router.get("/api/availability/topology/rules")
+@scoped("list")
+async def list_topology_rules_api(request: Request):
+    """Every rule, oldest first, with how many entities the caller may read
+    it matches now (one turned off: would match) and the first few names. A
+    scoped caller gets the rules that match an entity it may read."""
+    rules = await db.list_topology_monitoring_rules()
+    if not rules:
+        return {"rules": []}
+    restricted = (await request_scope(request)).restricted
+    rows = await db.list_topology_entity_states()
+    if restricted:
+        rows = await _filter_topology_rows(request, rows)
+    now = datetime.now(UTC).replace(tzinfo=None)
+    out = []
+    for rule in rules:
+        names = [str(row.get("name") or "") for row in rows if db.topology_rule_matches(rule, row, now)]
+        if names or not restricted:
+            out.append({**_rule_out(rule), "match_count": len(names), "match_names": names[:_RULE_NAMES_LIMIT]})
+    return {"rules": out}
+
+
+@router.post("/api/availability/topology/rules/preview")
+@scoped("refused")
+async def preview_topology_rule_api(body: TopologyRuleConditions, request: Request):
+    """How many tracked entities a rule with these conditions would match
+    now, and the first 50. Nothing is saved."""
+    await refuse_scoped(request)
+    rule = _rule_conditions(body)
+    now = datetime.now(UTC).replace(tzinfo=None)
+    matched = [
+        row
+        for row in await db.list_topology_entity_states(rule["provider"] or None, rule["org_ref"])
+        if db.topology_rule_matches(rule, row, now)
+    ]
+    return {
+        "count": len(matched),
+        "entities": [{k: row.get(k) for k in _RULE_PREVIEW_KEYS} for row in matched[:_RULE_PREVIEW_LIMIT]],
+    }
+
+
+@router.post("/api/availability/topology/rules", status_code=201)
+@scoped("refused")
+async def create_topology_rule_api(body: TopologyRuleBody, request: Request):
+    """Add a rule. The open alerts of what it matches are closed."""
+    await refuse_scoped(request)
+    rule = await db.create_topology_monitoring_rule(
+        reason=body.reason, created_by=_session_user(request), **_rule_conditions(body)
+    )
+    await _audit_rule(request, "topology.rule_created", rule)
+    return {"rule": _rule_out(rule), "closed": await _close_ruled_alerts()}
+
+
+@router.put("/api/availability/topology/rules/{rule_id}")
+@scoped("refused")
+async def update_topology_rule_api(rule_id: int, body: TopologyRuleBody, request: Request):
+    """Replace the conditions and reason of a rule (one not sent is no longer
+    set); it stays on or off. What it no longer matches is monitored again,
+    with nothing raised for what happened meanwhile."""
+    await refuse_scoped(request)
+    conditions = _rule_conditions(body)
+    rule = (
+        await db.update_topology_monitoring_rule(rule_id, reason=body.reason, **conditions)
+        if 0 < rule_id <= _DB_INT_MAX
+        else None
+    )
+    if rule is None:
+        raise HTTPException(status_code=404, detail=_RULE_NOT_FOUND)
+    await _audit_rule(request, "topology.rule_updated", rule)
+    return {"rule": _rule_out(rule), "closed": await _close_ruled_alerts()}
+
+
+@router.post("/api/availability/topology/rules/{rule_id}/enabled")
+@scoped("refused")
+async def enable_topology_rule_api(rule_id: int, body: TopologyRuleEnabled, request: Request):
+    """Turn a rule on or off. Off, it matches nothing, as if deleted."""
+    await refuse_scoped(request)
+    rule = await db.set_topology_monitoring_rule_enabled(rule_id, body.enabled) if 0 < rule_id <= _DB_INT_MAX else None
+    if rule is None:
+        raise HTTPException(status_code=404, detail=_RULE_NOT_FOUND)
+    await _audit_rule(request, "topology.rule_enabled" if body.enabled else "topology.rule_disabled", rule)
+    return {"rule": _rule_out(rule), "closed": await _close_ruled_alerts() if body.enabled else 0}
+
+
+@router.delete("/api/availability/topology/rules/{rule_id}")
+@scoped("refused")
+async def delete_topology_rule_api(rule_id: int, request: Request):
+    """Delete a rule. What it matched is monitored again; nothing is raised
+    for what was already down."""
+    await refuse_scoped(request)
+    rule = await db.get_topology_monitoring_rule(rule_id) if 0 < rule_id <= _DB_INT_MAX else None
+    if rule is None or not await db.delete_topology_monitoring_rule(rule_id):
+        raise HTTPException(status_code=404, detail=_RULE_NOT_FOUND)
+    await _audit_rule(request, "topology.rule_deleted", rule)
     return {"ok": True}
 
 

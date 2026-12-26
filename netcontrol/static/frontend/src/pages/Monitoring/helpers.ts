@@ -223,6 +223,7 @@ const ALERT_SUBJECT_KINDS: readonly AlertSubjectKind[] = [
   'flow',
   'saved_path',
   'endpoint',
+  'source',
 ];
 
 /** `?subject_kind=`: an ``AlertSubjectKind``, else null. */
@@ -345,12 +346,15 @@ export function alertState(
 
 /**
  * Why Plexus itself closed an alert that its source did not clear (no
- * recovery): the two vendor-feed reasons, else null. Shared by the
+ * recovery): the two vendor-feed reasons, a device set to off and a rule that stops monitoring it, else null. Shared by the
  * resolved-by text and the alert timeline.
  */
 export function plexusClosedReason(resolvedBy: string | null | undefined): string | null {
   if (resolvedBy === 'auto-resolved (source no longer polled)') return 'its source is no longer polled';
   if (resolvedBy === 'auto-resolved (expired)') return 'it expired';
+  if (resolvedBy === 'auto-resolved (monitoring off)') return 'monitoring of the device was turned off';
+  if (resolvedBy === 'auto-resolved (not monitored)') return 'a rule marks it as not monitored';
+  if (resolvedBy === 'auto-resolved (port not counted)') return 'the port is not a link between network devices';
   return null;
 }
 
@@ -622,9 +626,12 @@ export function alertMatchFilter(
     rule_id?: number | null;
     subject_kind?: AlertSubjectKind | '';
     subject_ref?: string;
+    group_by?: AlertMatchFilter['group_by'];
+    group_key?: string;
   },
 ): AlertMatchFilter {
   return {
+    ...(filter.group_by && filter.group_key ? { group_by: filter.group_by, group_key: filter.group_key } : {}),
     ...(filter.subject_kind && filter.subject_ref
       ? { subject_kind: filter.subject_kind, subject_ref: filter.subject_ref }
       : {}),
@@ -647,6 +654,40 @@ export function offersAckAllMatching(ackFilter: AlertsAck, total: number, shown:
   return ackFilter !== 'ack' && ackFilter !== 'resolved' && total > shown;
 }
 
+/** Whether any search or filter narrows the alerts (the state filter apart). */
+function hasMatchFilter(filter: AlertMatchFilter): boolean {
+  return Boolean(
+    filter.host_id != null ||
+      filter.rule_id != null ||
+      filter.severity ||
+      filter.q ||
+      filter.metric ||
+      filter.source ||
+      filter.owner != null ||
+      filter.subject_kind ||
+      filter.group_key,
+  );
+}
+
+/**
+ * Whether "Resolve all matching" is offered: more alerts match than the page
+ * shows (not with the Resolved filter).
+ */
+export function offersResolveAllMatching(ackFilter: AlertsAck, total: number, shown: number): boolean {
+  return ackFilter !== 'resolved' && total > shown;
+}
+
+/** The confirmation text of "Resolve all matching"; `count` is how many it resolves. */
+export function resolveAllMatchingMessage(ackFilter: AlertsAck, count: number, filter: AlertMatchFilter): string {
+  const state = ackFilter === 'open' ? 'open' : ackFilter === 'ack' ? 'acknowledged' : 'open or acknowledged';
+  const what = `${count === 1 ? '' : 'all '}${countLabel(count, `${state} alert`, `${state} alerts`)}`;
+  const reach = hasMatchFilter(filter)
+    ? 'This covers every page, not only the alerts shown.'
+    : 'No search or filter is set, so this is every one of them, on every page.';
+  const matching = hasMatchFilter(filter) ? ' matching the current filters' : '';
+  return `Resolve ${what}${matching}? ${reach} An alert whose condition is still there opens again at the next check.`;
+}
+
 /**
  * The confirmation text of "Acknowledge all matching". With the
  * Unacknowledged filter the count is `total`; with All the number of
@@ -654,15 +695,7 @@ export function offersAckAllMatching(ackFilter: AlertsAck, total: number, shown:
  * set, it says this is every open alert.
  */
 export function ackAllMatchingMessage(ackFilter: AlertsAck, total: number, filter: AlertMatchFilter): string {
-  const filtered = Boolean(
-    filter.host_id != null ||
-      filter.rule_id != null ||
-      filter.severity ||
-      filter.q ||
-      filter.metric ||
-      filter.source ||
-      filter.owner != null,
-  );
+  const filtered = hasMatchFilter(filter);
   const what =
     ackFilter === 'open'
       ? `all ${countLabel(total, 'unacknowledged alert', 'unacknowledged alerts')}`

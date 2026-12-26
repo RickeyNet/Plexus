@@ -51,7 +51,7 @@ Topology, routing, IPAM, floor plan and network tool pages (part 2 of 2). One li
 - `edgeCulling.ts`: Draw only the links in view.
 - `exporters.ts`: exports positionBounds, exportPNG, exportJSON, exportSVG
 - `filterlogEvidence.ts`: Pure helpers of the OPNsense firewall log evidence: the pass / block counts the firewall's filterlog lines give each rule (Rules tab) and a…
-- `helpers.ts`: exports TopoThemeColors, TopoStatusColors, VendorColor, EdgeColor, getTopoThemeColors, DEVICE_ROLES, isManagedNode, isIntegrationHost, isIntegrationNode, integrationProblem (+58)
+- `helpers.ts`: exports TopoThemeColors, TopoStatusColors, VendorColor, EdgeColor, getTopoThemeColors, DEVICE_ROLES, isManagedNode, isIntegrationHost, isIntegrationNode, integrationProblem (+59)
 - `history.ts`: The history of Path Mode, the Reachability sweep and Summarize: what each records and how a recorded run is opened again.
 - `inventoryAdd.ts`: Pure helpers for the Topology page's bulk "Add to inventory" dialog: which map nodes can be added, the device type and inventory group each…
 - `layout.ts`: Tidy top-down tree layout: the default arrangement of the map.

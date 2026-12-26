@@ -52,6 +52,7 @@ describe('resolvedByText', () => {
     expect(resolvedByText('auto-resolved')).toBe('its source');
     expect(resolvedByText('auto-resolved (expired)')).toBe('Plexus (it expired)');
     expect(resolvedByText('auto-resolved (source no longer polled)')).toBe('Plexus (its source is no longer polled)');
+    expect(resolvedByText('auto-resolved (not monitored)')).toBe('Plexus (a rule marks it as not monitored)');
     expect(resolvedByText('muted')).toBe('muted');
   });
 });

@@ -12,6 +12,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `compliance.test.ts`
 - `complianceScanPoll.test.ts`
 - `dashboardRefresh.test.ts`: The summary hook the status panel reads carries the Dashboard's refresh interval, so a status panel refreshes on it.
+- `diagnosis.test.tsx`
 - `floorPlan.test.ts`: Floor plan API: the plan routes, the plan-scoped pin routes and what each mutation refreshes or writes into the cached floor.
 - `intendedConfig.test.ts`
 - `inventoryBulkAdd.test.ts`
@@ -292,7 +293,9 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 
 - `ApprovalsTab.test.tsx`
 - `CommandsTab.test.tsx`: Delegator > Show Commands: the run list, a run's output, a comparison and the helpers behind them.
+- `DeviceDiagnosis.test.tsx`: @vitest-environment jsdom "Diagnosis" on a device and an alert page, used like a person would.
 - `JobOutputModal.test.tsx`
+- `RunbooksTab.test.tsx`: @vitest-environment jsdom Delegator > Diagnosis, used like a person would: steps are added, moved and removed, and the server's refusals la…
 - `formModals.test.tsx`
 - `helpers.test.ts`
 - `jobInputs.test.ts`

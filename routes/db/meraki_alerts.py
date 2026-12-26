@@ -30,6 +30,7 @@ from routes.db.like import search_clause
 from routes.db.vendor_alerts import SEVERITY_RANK as _RANK, merge_alert_events as _merge_events
 
 __all__ = [
+    "VIA_PORT_NOT_COUNTED",
     "apply_meraki_alert_events",
     "count_meraki_alerts",
     "expire_meraki_webhook_alerts",
@@ -43,6 +44,9 @@ __all__ = [
     "set_meraki_alert_raised",
 ]
 
+# How an alert held back because the interface down alert scope does not count
+# its port was handled (``alert_via``).
+VIA_PORT_NOT_COUNTED = "port_not_counted"
 _FMT = "%Y-%m-%d %H:%M:%S"
 # Copied from an event onto its row on every update.
 _FIELDS = (
@@ -220,8 +224,11 @@ async def apply_meraki_alert_events(events: list[dict], *, now: str | None = Non
 
     Returns ``{"new", "updated", "reopened", "resolved", "alerts",
     "clears"}``: ``alerts`` the open rows that need an alert raised (new,
-    reopened, or worse than the alert already raised), ``clears`` the rows
-    that were resolved with an alert raised (to be cleared)."""
+    reopened, or worse than the alert already raised; a row held back as
+    ``VIA_PORT_NOT_COUNTED`` on every event, with that event's own ``detail``,
+    since one row covers every port of a switch and the next event may be
+    about another one), ``clears`` the rows that were resolved with an alert
+    raised (to be cleared)."""
     now = now or _now()
     events = [e for e in events if e and e.get("key")]
     if not events:
@@ -326,9 +333,11 @@ async def apply_meraki_alert_events(events: list[dict], *, now: str | None = Non
                 ),
             )
             counts["updated"] += 1
-            alerted = str(row.get("alert_state") or "")
+            held = row.get("alert_via") == VIA_PORT_NOT_COUNTED
+            alerted = "" if held else str(row.get("alert_state") or "")
             if severity in _ALERTING and _RANK.get(severity, 0) > _RANK.get(alerted, 0):
-                alerts.append({**row, **merged, "alert_key": key, "org_ref": row["org_ref"], "status": "open"})
+                worse = {**row, **merged, "alert_key": key, "org_ref": row["org_ref"], "status": "open"}
+                alerts.append({**worse, "detail": event.get("detail") or {}} if held else worse)
         await db.commit()
     finally:
         await db.close()

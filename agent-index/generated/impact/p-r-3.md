@@ -4,6 +4,20 @@
 
 Tables from p to r (part 3 of 3). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `report_runs`
+
+- Created in: base schema
+- Queries (6):
+  - `routes/db/reporting.py`: `complete_report_run`, `create_report_run`, `delete_old_report_runs`, `get_report_run`, `get_report_runs`, `set_report_run_delivery`
+- Callers (6):
+  - `netcontrol/routes/reporting.py:_deliver_report_run` uses `set_report_run_delivery`
+  - `netcontrol/routes/reporting.py:_execute_report_run` uses `complete_report_run`, `create_report_run`
+  - `netcontrol/routes/reporting.py:_report_run` uses `get_report_run`
+  - `netcontrol/routes/reporting.py:_run_scheduled_reports_once` uses `delete_old_report_runs`
+  - `netcontrol/routes/reporting.py:download_report_artifact` uses `get_report_run` · `GET /api/reports/artifacts/{artifact_id}` ← `api/reports.ts:reportArtifactUrl` (used by `pages/Reports/ArtifactsModal.tsx`, `pages/Reports/GenerateReportTab.tsx`)
+  - `netcontrol/routes/reporting.py:list_report_runs` uses `get_report_runs` · `GET /api/reports/runs` ← `api/reports.ts:useReportRuns` (used by `pages/Reports/HistoryTab.tsx`)
+- Candidate tests: `tests/test_retention_latest_rows.py`, `tests/test_reporting_network_docs.py`, `tests/test_offloop_cpu_work.py`, `tests/test_report_delivery.py`, `tests/test_db_error_responses.py`
+
 ## `rest_pollers`
 
 - Created in: base schema, 0214_rest_pollers

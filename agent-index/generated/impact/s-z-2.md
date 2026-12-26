@@ -4,6 +4,18 @@
 
 Tables from s to z (part 2 of 8). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `sla_target_status`
+
+- Created in: 0074_sla_rollups_and_target_status
+- Queries (3):
+  - `routes/db/host_health.py`: `list_sla_misses_for_hosts`
+  - `routes/db/monitoring.py`: `_sla_compliance`, `get_sla_compliance`
+- Callers (3):
+  - `netcontrol/host_health.py:_reads` uses `list_sla_misses_for_hosts`
+  - `netcontrol/mcp/tools/monitoring.py:get_sla_status` uses `get_sla_compliance`
+  - `netcontrol/routes/monitoring.py:sla_compliance` uses `get_sla_compliance` · `GET /api/sla/compliance` ← `api/monitoring.ts:useSlaCompliance` (used by `pages/Monitoring/SlaTab.tsx`)
+- Candidate tests: `tests/test_sla_evaluation.py`, `tests/test_topology_availability.py`, `tests/test_dashboard_checks.py`, `tests/test_host_health.py`
+
 ## `sla_target_status_history`
 
 - Created in: 0074_sla_rollups_and_target_status
@@ -27,7 +39,7 @@ Tables from s to z (part 2 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/monitoring.py` (10): `_add_topology_entity_facts`, `_require_sla_target`, `evaluate_sla_targets` (+7)
 - Routes (6): `GET /api/sla/compliance`, `GET /api/sla/compliance/history`, `GET /api/sla/targets`, `POST /api/sla/targets`, `DELETE /api/sla/targets/{target_id}`, `PUT /api/sla/targets/{target_id}`
 - Requested by (6): `api/monitoring.ts:useCreateSlaTarget`, `api/monitoring.ts:useDeleteSlaTarget`, `api/monitoring.ts:useSlaComplianceHistory`, `api/monitoring.ts:useSlaCompliance`, `api/monitoring.ts:useSlaTargets`, `api/monitoring.ts:useUpdateSlaTarget`
-- Candidate tests: `tests/test_topology_availability.py`, `tests/test_sla_evaluation.py`, `tests/test_link_metrics.py`, `tests/test_link_traffic.py`, `tests/test_report_sla.py`, `tests/test_alert_lifecycle.py` (+4)
+- Candidate tests: `tests/test_topology_availability.py`, `tests/test_sla_evaluation.py`, `tests/test_link_metrics.py`, `tests/test_link_traffic.py`, `tests/test_topology_rules.py`, `tests/test_report_sla.py` (+5)
 
 ## `snmp_data_sources`
 
@@ -180,14 +192,3 @@ Tables from s to z (part 2 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/software.py:software_history_api` uses `list_software_versions` · `GET /api/software/history` ← `api/software.ts:useSoftwareHistory`
   - `netcontrol/routes/software_eol.py:sync_lifecycle_advisories` uses `list_software_versions`
 - Candidate tests: `tests/test_software.py`, `tests/test_mcp_tools_compliance_software.py`, `tests/test_meraki_firmware.py`, `tests/test_seeded_app_extras.py`, `tests/test_software_lifecycle.py`, `tests/test_software_meraki_advisories.py` (+7)
-
-## `source_status_reads`
-
-- Created in: 0168_source_status_reads
-- Queries (4):
-  - `routes/db/source_status.py`: `delete_source_status_read`, `list_source_status_reads`, `record_source_status_read`
-  - `routes/db/topology_availability.py`: `_add_read_times`
-- Callers (2):
-  - `netcontrol/routes/meraki_topology.py:delete_meraki_org_api` uses `delete_source_status_read` · `DELETE /api/sources/{org_ref}` ← `api/meraki.ts:useDeleteMerakiOrg` (used by `pages/Topology/SourcesModal.tsx`)
-  - `netcontrol/routes/source_status.py:_record` uses `record_source_status_read`
-- Candidate tests: `tests/test_source_status_read.py`, `tests/test_ap_planner.py`, `tests/test_appgate_topology.py`, `tests/test_aws_services.py`, `tests/test_aws_topology.py`, `tests/test_azure_topology.py` (+22)

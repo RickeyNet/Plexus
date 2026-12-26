@@ -8,7 +8,10 @@ one event, so a 50-alert outage is one line:
   the dead device): grouped whatever their time, under the root cause's
   site, or under the root cause itself when it has no site;
 - the alerts of the hosts at one site raised within a time window of each
-  other.
+  other;
+- the two alerts a correlation rule of the user names
+  (``routes/db/correlation_rules.py``). A rule goes first: it brings the new
+  alert to its partner's incident, or opens one, and gives it its title.
 
 The rules that pick the root cause and the window live in
 ``netcontrol/incidents.py``; this module stores and reads. An alert joins
@@ -18,11 +21,13 @@ open while any of its alerts is not resolved (``close_finished_incidents``).
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
+from datetime import datetime, timedelta
 from typing import Any
 
 import routes.database as _dbcore
 from routes.database import row_to_dict, rows_to_list
+from routes.db.correlation_rules import alert_name_condition
 from routes.db.inventory import group_ids_condition
 from routes.db.scalars import fetch_scalar
 
@@ -43,9 +48,13 @@ INCIDENT_STATES: tuple[str, ...] = ("open", "resolved")
 # group key (the second is the key's hash): two alerts of one site raised at
 # once open one incident, not two.
 _GROUP_LOCK_SPACE = 20606
-# The most alerts already open that one new incident takes in.
+# A lock taken before that one: alone by an alert a correlation rule names
+# (it may touch the alerts and incident of any key), shared by the others.
+_RULE_LOCK_SPACE = 20607
+# The most earlier alerts that one new alert's incident takes in.
 _MAX_GATHER = 500
 _SEVERITY_RANK = {"info": 0, "warning": 1, "critical": 2}
+_TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 
 def _worse(a: str, b: str) -> str:
@@ -69,6 +78,7 @@ async def group_alert_into_incident(
     *,
     root_host_id: int | None = None,
     window_minutes: int = 10,
+    rules: Sequence[Mapping[str, Any]] = (),
 ) -> dict | None:
     """Group a new alert into an incident; returns ``{"incident_id",
     "opened", "alert_count", "title", "severity"}`` (an incident it joined:
@@ -87,11 +97,19 @@ async def group_alert_into_incident(
     old. With none, an incident opens when the alert has a root cause other
     than its own host, or when other open alerts of the group (not in an
     incident, raised less than ``window_minutes`` ago) are there to take in.
+
+    ``rules``: the correlation rules that name the alert, in the order they
+    are tried, each ``{"id", "title", "relation", "window_minutes",
+    "partners": <names of the other alert>, "host_ids": <linked hosts>}``. The
+    first with a partner (``_rule_partners``) decides: the alert joins its
+    partner's open incident, else the root cause's, else a new one is opened
+    with the partners. The incident takes the rule's title, unless an
+    earlier rule named it. With no partner the grouping above applies.
     """
     db = await _dbcore.get_db()
     try:
         async with db.atomic():
-            result = await _group_locked(db, int(alert_id), root_host_id, window_minutes)
+            result = await _group_locked(db, int(alert_id), root_host_id, window_minutes, rules)
         # Also when nothing was written: ends the transaction and its lock.
         await db.commit()
         return result
@@ -99,11 +117,61 @@ async def group_alert_into_incident(
         await db.close()
 
 
-async def _group_locked(db, alert_id: int, root_host_id: int | None, window_minutes: int) -> dict | None:
+async def _rule_partners(db, alert: Mapping[str, Any], rule: Mapping[str, Any]) -> list[dict]:
+    """The alerts ``rule`` pairs a new alert with, raised at most its window
+    apart, resolved since or not; those in an incident of this rule first,
+    then those in another, then the rest, each newest first. An alert whose
+    incident is over (every alert of it resolved) is none. ``replay`` in
+    ``netcontrol/correlation_rules.py`` follows this: change both together."""
+    relation = rule["relation"]
+    if relation == "same_site":
+        if alert.get("site_id") is None:
+            return []
+        where, params = "h.site_id = ?", (int(alert["site_id"]),)
+    elif relation == "linked_devices":
+        where, params = f"a.host_id IN ({','.join('?' * len(rule['host_ids']))})", tuple(rule["host_ids"])
+        if not params:
+            return []
+    else:
+        where, params = "a.host_id = ?", (int(alert["host_id"]),)
+    named, name_params = alert_name_condition(rule["partners"])
+    raised = datetime.strptime(str(alert["created_at"])[:19].replace("T", " "), _TIME_FORMAT)
+    window = timedelta(minutes=int(rule["window_minutes"]))
+    cursor = await db.execute(
+        f"""SELECT a.id, a.severity, a.incident_id
+            FROM monitoring_alerts a
+            JOIN hosts h ON h.id = a.host_id
+            LEFT JOIN alert_rules r ON r.id = a.rule_id
+            LEFT JOIN monitoring_incidents i ON i.id = a.incident_id
+            WHERE {where} AND {named} AND a.id <> ? AND a.created_at >= ? AND a.created_at <= ?
+              AND (a.incident_id IS NULL OR (i.state = 'open' AND EXISTS (
+                   SELECT 1 FROM monitoring_alerts m WHERE m.incident_id = a.incident_id AND m.state <> 'resolved')))
+            ORDER BY CASE WHEN i.correlation_rule_id = ? THEN 0 WHEN i.id IS NOT NULL THEN 1 ELSE 2 END, a.id DESC
+            LIMIT ?""",  # nosec B608 - fixed conditions, values bound
+        (
+            *params,
+            *name_params,
+            int(alert["id"]),
+            (raised - window).strftime(_TIME_FORMAT),
+            (raised + window).strftime(_TIME_FORMAT),
+            int(rule["id"]),
+            _MAX_GATHER,
+        ),
+    )
+    return rows_to_list(await cursor.fetchall())
+
+
+async def _group_locked(
+    db, alert_id: int, root_host_id: int | None, window_minutes: int, rules: Sequence[Mapping[str, Any]]
+) -> dict | None:
     """``group_alert_into_incident`` inside its transaction."""
+    if rules:
+        await db.execute("SELECT pg_advisory_xact_lock(?, 0)", (_RULE_LOCK_SPACE,))
+    else:
+        await db.execute("SELECT pg_advisory_xact_lock_shared(?, 0)", (_RULE_LOCK_SPACE,))
     alert = await _one(
         db,
-        """SELECT a.id, a.host_id, a.severity, a.incident_id, h.site_id
+        """SELECT a.id, a.host_id, a.severity, a.incident_id, a.created_at, h.site_id
            FROM monitoring_alerts a LEFT JOIN hosts h ON h.id = a.host_id
            WHERE a.id = ?""",
         (int(alert_id),),
@@ -115,7 +183,20 @@ async def _group_locked(db, alert_id: int, root_host_id: int | None, window_minu
     if root_host_id is not None:
         root = await _one(db, "SELECT id, hostname, site_id FROM hosts WHERE id = ?", (int(root_host_id),))
     site_id = (root or alert).get("site_id")
-    if site_id is not None:
+    rule: Mapping[str, Any] | None = None
+    partners: list[dict] = []
+    for candidate in rules:
+        if partners := await _rule_partners(db, alert, candidate):
+            rule = candidate
+            break
+    # The incident of a partner, and the partners that are in none yet.
+    partner_incident = next((int(p["incident_id"]) for p in partners if p.get("incident_id") is not None), None)
+    loose = [p for p in partners if p.get("incident_id") is None]
+    if rule is not None and root is None:
+        key, cause = f"rule:{int(rule['id'])}", "rule"
+        # Linked devices may be at two sites: that incident is at none.
+        site_id = None if rule["relation"] == "linked_devices" else site_id
+    elif site_id is not None:
         key, cause = f"site:{int(site_id)}", "site"
     elif root is not None:
         key, cause = f"root:{int(root['id'])}", "root_cause"
@@ -124,14 +205,25 @@ async def _group_locked(db, alert_id: int, root_host_id: int | None, window_minu
     await db.execute("SELECT pg_advisory_xact_lock(?, hashtext(?))", (_GROUP_LOCK_SPACE, key))
     severity = str(alert.get("severity") or "warning")
     window = str(max(1, int(window_minutes)))
-    found = await _one(
-        db,
-        """SELECT id, severity, root_host_id, alert_count, title FROM monitoring_incidents
-           WHERE group_key = ? AND state = 'open'
-             AND (? = 1 OR last_alert_at >= datetime('now', '-' || ? || ' minutes'))
-           ORDER BY id DESC LIMIT 1""",
-        (key, 1 if root is not None else 0, window),
-    )
+    found = None
+    columns = "id, severity, root_host_id, alert_count, title, correlation_rule_id"
+    if partner_incident is not None:
+        found = await _one(
+            db,
+            f"SELECT {columns} FROM monitoring_incidents WHERE id = ? AND state = 'open' FOR UPDATE",  # nosec B608 - fixed columns
+            (partner_incident,),
+        )
+    if found is None and cause != "rule":
+        # Also an incident of a rule that this root cause's alerts joined.
+        found = await _one(
+            db,
+            f"""SELECT {columns} FROM monitoring_incidents
+                WHERE state = 'open'
+                  AND ((group_key = ? AND (? = 1 OR last_alert_at >= datetime('now', '-' || ? || ' minutes')))
+                       OR root_host_id = ?)
+                ORDER BY CASE WHEN group_key = ? THEN 0 ELSE 1 END, id DESC LIMIT 1 FOR UPDATE""",  # nosec B608 - fixed columns
+            (key, 1 if root is not None else 0, window, int(root["id"]) if root is not None else None, key),
+        )
     site_name = ""
     if site_id is not None:
         cursor = await db.execute("SELECT name FROM geo_sites WHERE id = ?", (int(site_id),))
@@ -140,57 +232,71 @@ async def _group_locked(db, alert_id: int, root_host_id: int | None, window_minu
     if found is not None:
         incident_id = int(found["id"])
         new_severity = _worse(str(found.get("severity") or "warning"), severity)
-        # A site's incident that learns its root cause is named after it.
-        named = found.get("root_host_id") is None and root is not None
+        for row in loose:
+            new_severity = _worse(new_severity, str(row.get("severity") or "warning"))
+        title = str(found.get("title") or "")
+        if found.get("correlation_rule_id") is None:  # else a rule's title stays
+            if rule is not None:
+                title = str(rule["title"])
+            elif found.get("root_host_id") is None and root is not None:
+                # A site's incident that learns its root cause is named after it.
+                title = _title(root_name, site_name)
+        alert_count = int(found.get("alert_count") or 0) + 1 + len(loose)
         await db.execute(
             """UPDATE monitoring_incidents
-               SET alert_count = alert_count + 1, last_alert_at = datetime('now'), severity = ?,
+               SET alert_count = ?, last_alert_at = datetime('now'), severity = ?, title = ?,
                    root_host_id = COALESCE(root_host_id, ?),
-                   title = CASE WHEN ? = 1 THEN ? ELSE title END
+                   correlation_rule_id = COALESCE(correlation_rule_id, ?)
                WHERE id = ?""",
             (
+                alert_count,
                 new_severity,
+                title,
                 int(root["id"]) if root is not None else None,
-                1 if named else 0,
-                _title(root_name, site_name),
+                int(rule["id"]) if rule is not None else None,
                 incident_id,
             ),
         )
-        await db.execute("UPDATE monitoring_alerts SET incident_id = ? WHERE id = ?", (incident_id, alert_id))
-        title = _title(root_name, site_name) if named else str(found.get("title") or "")
+        await _put_in(db, incident_id, [int(alert_id), *(int(r["id"]) for r in loose)])
         return {
             "incident_id": incident_id,
             "opened": False,
-            "alert_count": int(found.get("alert_count") or 0) + 1,
+            "alert_count": alert_count,
             "title": title,
             "severity": new_severity,
             "previous_severity": str(found.get("severity") or "warning"),
         }
     else:
-        # The open alerts of the group raised within the window.
-        if cause == "site":
+        # What it takes in: a rule's partners, and the open alerts of the
+        # site or root cause raised within the window.
+        others = list(loose)
+        if cause == "rule":
+            member_sql, member_params = "", ()
+        elif cause == "site":
             member_sql, member_params = "h.site_id = ?", (int(site_id),)  # type: ignore[arg-type]
         else:
             member_sql, member_params = "a.host_id = ?", (int(root["id"]),)  # type: ignore[index]
-        cursor = await db.execute(
-            f"""SELECT a.id, a.severity FROM monitoring_alerts a JOIN hosts h ON h.id = a.host_id
-                WHERE {member_sql} AND a.id <> ? AND a.state <> 'resolved' AND a.incident_id IS NULL
-                  AND a.created_at >= datetime('now', '-' || ? || ' minutes')
-                ORDER BY a.id LIMIT ?""",  # nosec B608 - a fixed condition, values bound
-            (*member_params, int(alert_id), window, _MAX_GATHER),
-        )
-        others = rows_to_list(await cursor.fetchall())
+        if member_sql:
+            cursor = await db.execute(
+                f"""SELECT a.id, a.severity FROM monitoring_alerts a JOIN hosts h ON h.id = a.host_id
+                    WHERE {member_sql} AND a.id <> ? AND a.state <> 'resolved' AND a.incident_id IS NULL
+                      AND a.created_at >= datetime('now', '-' || ? || ' minutes')
+                    ORDER BY a.id LIMIT ?""",  # nosec B608 - a fixed condition, values bound
+                (*member_params, int(alert_id), window, _MAX_GATHER),
+            )
+            taken = {int(r["id"]) for r in others}
+            others += [r for r in rows_to_list(await cursor.fetchall()) if int(r["id"]) not in taken]
         behind_root = root is not None and int(root["id"]) != host_id
         if not others and not behind_root:
             return None
         for row in others:
             severity = _worse(severity, str(row.get("severity") or "warning"))
-        title = _title(root_name, site_name)
+        title = str(rule["title"]) if rule is not None else _title(root_name, site_name)
         cursor = await db.execute(
             """INSERT INTO monitoring_incidents
                (group_key, cause, site_id, root_host_id, title, severity, alert_count,
-                state, opened_at, last_alert_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, 'open', datetime('now'), datetime('now'))""",
+                correlation_rule_id, state, opened_at, last_alert_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', datetime('now'), datetime('now'))""",
             (
                 key,
                 cause,
@@ -199,15 +305,12 @@ async def _group_locked(db, alert_id: int, root_host_id: int | None, window_minu
                 title,
                 severity,
                 len(others) + 1,
+                int(rule["id"]) if rule is not None else None,
             ),
         )
         incident_id = int(cursor.lastrowid)
         ids = [int(alert_id), *(int(r["id"]) for r in others)]
-        marks = ",".join("?" * len(ids))
-        await db.execute(
-            f"UPDATE monitoring_alerts SET incident_id = ? WHERE id IN ({marks})",  # nosec B608 - placeholders only
-            (incident_id, *ids),
-        )
+        await _put_in(db, incident_id, ids)
         return {
             "incident_id": incident_id,
             "opened": True,
@@ -215,6 +318,14 @@ async def _group_locked(db, alert_id: int, root_host_id: int | None, window_minu
             "title": title,
             "severity": severity,
         }
+
+
+async def _put_in(db, incident_id: int, alert_ids: Sequence[int]) -> None:
+    marks = ",".join("?" * len(alert_ids))
+    await db.execute(
+        f"UPDATE monitoring_alerts SET incident_id = ? WHERE id IN ({marks})",  # nosec B608 - placeholders only
+        (int(incident_id), *alert_ids),
+    )
 
 
 async def close_finished_incidents() -> int:

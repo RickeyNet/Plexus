@@ -8,7 +8,8 @@ every device, site, uplink, tunnel, VPN connection, circuit, peering, HA
 link and cloud managed service an integration's collection reported) and
 ``topology_availability_transitions`` (every state change). Migration 0084:
 ``topology_mutes`` (an entity or a whole site an operator muted; matched to
-the state rows by ``TopologyMuteIndex``).
+the state rows by ``TopologyMuteIndex``, as are the rules that mark entities
+as not monitored: ``routes.db.topology_rules``).
 
 Collections are sparse (an hourly cloud discovery, an on-demand Meraki build),
 so uptime is time-weighted from the transitions, never counted per sample.
@@ -39,6 +40,7 @@ from routes.db.inventory import group_ids_condition
 from routes.db.like import like_prefix, search_clause
 from routes.db.metrics import time_weighted_uptime
 from routes.db.monitoring import record_target_statuses
+from routes.db.topology_rules import list_topology_monitoring_rules, topology_rule_matches
 
 __all__ = [
     "search_topology_entities",
@@ -347,10 +349,27 @@ class TopologyMuteIndex:
        device at either end (a hub-to-branch tunnel is stored under the hub's
        site and is still covered by muting the branch).
 
-    ``states`` are ``topology_entity_state`` rows; only their devices' sites
-    are used (rule 4)."""
+    Next to the mutes it holds the not monitored rules
+    (``routes.db.topology_rules``): ``match_rule`` gives the oldest rule an
+    entity meets. A rule covers only what meets its own conditions, not the
+    uplinks and tunnels of a device it matches. ``covered`` asks for either.
 
-    def __init__(self, mutes: list[dict], states: list[dict]) -> None:
+    ``states`` are ``topology_entity_state`` rows: the devices' sites are
+    used for the mutes (rule 4), every row for the rules, which judge an
+    entity by its stored row, at ``now``."""
+
+    def __init__(
+        self, mutes: list[dict], states: list[dict], rules: Sequence[dict] = (), now: str | None = None
+    ) -> None:
+        self._rules = list(rules)
+        self._now = _parse(now) or datetime.now(UTC).replace(tzinfo=None)
+        self._rows = {_key(s): s for s in states} if self._rules else {}
+        self._site_rows = {
+            (str(s["provider"]), int(s["org_ref"]), str(s.get("name") or "")): s
+            for s in self._rows.values()
+            if s.get("entity_type") == "site"
+        }
+        self._ruled: dict[tuple[str, int, str, str], dict | None] = {}
         self._entity: dict[tuple[str, int, str, str], dict] = {}
         self._site: dict[tuple[str, int, str], dict] = {}
         for mute in mutes:
@@ -366,7 +385,54 @@ class TopologyMuteIndex:
         }
 
     def __bool__(self) -> bool:
-        return bool(self._entity or self._site)
+        return bool(self._entity or self._site or self._rules)
+
+    @property
+    def has_rules(self) -> bool:
+        return bool(self._rules)
+
+    def _first_rule(self, entity: dict) -> dict | None:
+        return next((r for r in self._rules if topology_rule_matches(r, entity, self._now)), None)
+
+    def match_rule(self, entity: dict) -> dict | None:
+        """The rule that marks an entity as not monitored. An entity that is
+        not tracked is judged by what ``entity`` says of it."""
+        if not self._rules:
+            return None
+        key = _key(entity)
+        row = self._rows.get(key)
+        if row is None and entity.get("entity_type") == "site":
+            row = self._site_rows.get((key[0], key[1], str(entity.get("name") or "")))
+        if row is None:
+            return self._first_rule(entity)
+        key = _key(row)  # a site found by its name has no id in ``entity``
+        if key not in self._ruled:
+            self._ruled[key] = self._first_rule(row)
+        return self._ruled[key]
+
+    def match_rule_site(self, provider: str, org_ref: int, site: str) -> dict | None:
+        """The rule that marks a site, known by its name only, as not
+        monitored."""
+        if not site:
+            return None
+        return self.match_rule(
+            {
+                "provider": provider,
+                "org_ref": org_ref,
+                "entity_type": "site",
+                "entity_id": "",
+                "name": site,
+                "site": site,
+            }
+        )
+
+    def not_monitored(self) -> list[dict]:
+        """The state rows a rule marks as not monitored."""
+        return [row for row in self._rows.values() if self.match_rule(row)]
+
+    def covered(self, entity: dict) -> bool:
+        """Whether a mute or a rule covers an entity: it raises nothing."""
+        return self.match(entity) is not None or self.match_rule(entity) is not None
 
     def match_site(self, provider: str, org_ref: int, site: str) -> dict | None:
         if not site:
@@ -448,16 +514,20 @@ def _entity_mute(row: dict, mute: dict, device_names: dict[tuple[str, int, str, 
     }
 
 
-async def load_topology_mute_index(provider: str | None = None, org_ref: int | None = None) -> TopologyMuteIndex:
-    """The mutes of every source (or of one), ready to match state rows.
-    Without mutes, no second query is made."""
+async def load_topology_mute_index(
+    provider: str | None = None, org_ref: int | None = None, *, now: str | None = None
+) -> TopologyMuteIndex:
+    """The mutes of every source (or of one) and the not monitored rules,
+    ready to match state rows (the rules as of ``now``). The states are read
+    only when a site mute or a rule needs them."""
     mutes = await list_topology_mutes(provider, org_ref)
-    if not mutes:
-        return TopologyMuteIndex([], [])
+    rules = [r for r in await list_topology_monitoring_rules() if r["enabled"]]
     states: list[dict] = []
-    if any(m["scope"] == "site" for m in mutes):
+    if rules:
+        states = await list_topology_entity_states(provider, org_ref)
+    elif any(m["scope"] == "site" for m in mutes):
         states = await list_topology_entity_states(provider, org_ref, "device")
-    return TopologyMuteIndex(mutes, states)
+    return TopologyMuteIndex(mutes, states, rules, now)
 
 
 # ── Recording ────────────────────────────────────────────────────────────────
@@ -625,6 +695,7 @@ async def apply_topology_entity_states(
                 "site": entity.get("site") or "",
                 "model": entity.get("model") or "",
                 "host_id": entity.get("host_id"),
+                "raw_status": str(entity.get("raw_status") or ""),
                 "old_state": old,
                 "new_state": new,
                 "transition_at": now,
@@ -963,13 +1034,15 @@ async def get_topology_availability_summary(
     accounts tracked (unfiltered, for the filter). A muted entity carries
     its ``mute`` (see ``_entity_mute``) and is left out of the state counts, the average uptime
     and the outage total (``muted`` counts it; ``entity_count`` still does).
+    So is one a rule marks as not monitored: it carries the rule in
+    ``not_monitored`` and, when no mute covers it too, is counted there.
     Each entity carries ``behind``: what it is down behind (the root
     causes' ``keys``, ``names`` and inventory ``hosts``), else ``None``.
     ``host_ids`` keeps only the entities matched to those inventory hosts,
     for the entities, the totals and the organizations (object scope);
     ``entity_id`` (with the other filters) only that entity."""
     window_start, now = _window(days, now)
-    index = await load_topology_mute_index(provider, org_ref)
+    index = await load_topology_mute_index(provider, org_ref, now=now)
     scope_sql, scope_params = group_ids_condition("host_id", host_ids)
     db = await _dbcore.get_db(read_only=True)
     try:
@@ -1001,13 +1074,16 @@ async def get_topology_availability_summary(
         await db.close()
 
     entities: list[dict] = []
-    counts = {"up": 0, "degraded": 0, "down": 0, "unknown": 0, "muted": 0}
+    counts = {"up": 0, "degraded": 0, "down": 0, "unknown": 0, "muted": 0, "not_monitored": 0}
     for row, mute in matched:
         key = _key(row)
+        rule = index.match_rule(row)
         stats = topology_uptime(before.get(key, "unknown"), inside.get(key, []), window_start=window_start, now=now)
         outages = stats.pop("outages")
         if mute:
             counts["muted"] += 1
+        elif rule:
+            counts["not_monitored"] += 1
         else:
             counts[row["state"] if row["state"] in _STATES else "unknown"] += 1
         entities.append(
@@ -1022,10 +1098,11 @@ async def get_topology_availability_summary(
                 **stats,
                 "muted": mute is not None,
                 "mute": _entity_mute(row, mute, device_names) if mute else None,
+                "not_monitored": rule,
                 "behind": _behind(row.get("behind_json")),
             }
         )
-    counted = [e for e in entities if not e["muted"]]
+    counted = [e for e in entities if not e["muted"] and not e["not_monitored"]]
     rated = [e["uptime_pct"] for e in counted if e["uptime_pct"] is not None]
     return {
         "period_days": int(days),
@@ -1037,6 +1114,7 @@ async def get_topology_availability_summary(
         "down": counts["down"],
         "unknown": counts["unknown"],
         "muted": counts["muted"],
+        "not_monitored": counts["not_monitored"],
         "avg_uptime_pct": round(sum(rated) / len(rated), 3) if rated else None,
         "total_outages": sum(e["outage_count"] for e in counted),
         "orgs": orgs,
@@ -1059,10 +1137,11 @@ async def get_topology_outages(
     """The down intervals inside the last ``days``, newest first. An outage
     still under way has no ``ended_at``. ``host_ids`` keeps the entities
     matched to those inventory hosts (object scope). Each outage says
-    whether a mute covers its entity now (``muted``); ``include_muted``
-    False leaves those outages out before ``limit`` is applied."""
+    whether a mute covers its entity now (``muted``) and whether a rule
+    marks it as not monitored (``not_monitored``); ``include_muted`` False
+    leaves both out before ``limit`` is applied."""
     window_start, now = _window(days, now)
-    index = await load_topology_mute_index(provider, org_ref)
+    index = await load_topology_mute_index(provider, org_ref, now=now)
     db = await _dbcore.get_db(read_only=True)
     try:
         clauses, params = _filters("s", provider, org_ref, entity_type, entity_id)
@@ -1081,7 +1160,8 @@ async def get_topology_outages(
     outages: list[dict] = []
     for key, row in states.items():
         muted = index.match(row) is not None
-        if muted and not include_muted:
+        not_monitored = index.match_rule(row) is not None
+        if (muted or not_monitored) and not include_muted:
             continue
         stats = topology_uptime(before.get(key, "unknown"), inside.get(key, []), window_start=window_start, now=now)
         for started, ended in stats["outages"]:
@@ -1096,6 +1176,7 @@ async def get_topology_outages(
                     "ongoing": ended is None,
                     "duration_seconds": round((stop - began).total_seconds()) if began and stop else None,
                     "muted": muted,
+                    "not_monitored": not_monitored,
                 }
             )
     outages.sort(key=lambda o: o["started_at"], reverse=True)
@@ -1482,7 +1563,9 @@ async def get_topology_sla_compliance(
     entity_id: str | None = None,
     target_id: int | None = None,
 ) -> list[dict]:
-    """The latest evaluation of every (topology target, entity), worst first."""
+    """The latest evaluation of every (topology target, entity), worst
+    first. An entity a rule marks as not monitored has none."""
+    index = await load_topology_mute_index(provider, org_ref)
     clauses, params = _filters("s", provider, org_ref, entity_type, entity_id)
     if target_id is not None:
         clauses.append("s.target_id = ?")
@@ -1498,7 +1581,7 @@ async def get_topology_sla_compliance(
                          s.provider, s.org_ref, s.name, t.name""",
             tuple(params),
         )
-        return rows_to_list(await cursor.fetchall())
+        return [r for r in rows_to_list(await cursor.fetchall()) if not index.match_rule(r)]
     finally:
         await db.close()
 

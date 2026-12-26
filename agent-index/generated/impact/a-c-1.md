@@ -76,7 +76,7 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/escalation_policies.py:_send_step` uses `record_escalation_step`
   - `netcontrol/escalation_policies.py:run_policy_pass` uses `list_last_escalation_steps`
   - `netcontrol/routes/monitoring.py:get_alert_detail` uses `list_alert_escalation_steps` · `GET /api/monitoring/alerts/{alert_id}` ← `api/monitoring.ts:useMonitoringAlert` (used by `pages/Monitoring/AlertDetail.tsx`)
-- Candidate tests: `tests/test_escalation_policies.py`, `tests/test_alert_one_list.py`, `tests/test_alert_subject_filter.py`, `tests/test_global_search.py`, `tests/test_host_health.py`, `tests/test_hostless_alerts.py` (+5)
+- Candidate tests: `tests/test_escalation_policies.py`, `tests/test_alert_groups.py`, `tests/test_alert_one_list.py`, `tests/test_alert_subject_filter.py`, `tests/test_global_search.py`, `tests/test_host_health.py` (+6)
 
 ## `alert_external_tickets`
 
@@ -101,42 +101,39 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
 ## `alert_rules`
 
 - Created in: base schema
-- Queries (14):
-  - `routes/db/escalation_policies.py`: `delete_escalation_policy`, `list_escalation_policies`, `list_open_alerts_for_policies`
-  - `routes/db/host_health.py`: `list_open_alerts_for_hosts`
+- Queries (16):
   - `routes/db/monitoring.py` (10): `_notice_from_row`, `_resolve_alerts_where`, `create_alert_rule` (+7)
-- Callers (29 in 12 files):
-  - `netcontrol/app.py`: `_build_dashboard`
+  - `routes/db/escalation_policies.py`: `delete_escalation_policy`, `list_escalation_policies`, `list_open_alerts_for_policies`
+  - `routes/db/correlation_rules.py`: `list_correlation_rule_alerts`
+  - `routes/db/host_health.py`: `list_open_alerts_for_hosts`
+  - `routes/db/incidents.py`: `_rule_partners`
+- Callers (31 in 14 files):
+  - `netcontrol/routes/monitoring.py` (15): `_alert_rule_summary`, `_evaluate_alerts_for_poll`, `_raise_sla_alert` (+12)
+  - `netcontrol/routes/escalation_policies.py`: `delete_escalation_policy`, `delete_oncall_rotation`, `list_escalation_policies`
   - `netcontrol/escalation_policies.py`: `_send_step`, `run_policy_pass`
+  - `netcontrol/app.py`: `_build_dashboard`
   - `netcontrol/host_health.py`: `_reads`
   - `netcontrol/integrations/cisco_fdm/collector.py`: `run_fdm_poll_once`
-  - `netcontrol/ipam_snapshots.py`: `evaluate_fill_alerts`
-  - `netcontrol/mcp/tools/monitoring.py`: `list_alerts`
-  - `netcontrol/routes/escalation_policies.py`: `delete_escalation_policy`, `delete_oncall_rotation`, `list_escalation_policies`
-  - `netcontrol/routes/monitoring.py` (15): `_alert_rule_summary`, `_evaluate_alerts_for_poll`, `_raise_sla_alert` (+12)
-  - `netcontrol/routes/remote_pollers.py`: `_store_results`
-  - `netcontrol/routes/running_checks.py`: `_alert_names`
-  - `netcontrol/routes/topology_availability.py`: `deliver_alert`
-  - `netcontrol/scoped_dashboard.py`: `scoped_dashboard_data`
-- Routes (13): `GET /api/availability/topology/entity`, `GET /api/escalation-policies`, `DELETE /api/escalation-policies/{policy_id}`, `GET /api/monitoring/alerts`, `GET /api/monitoring/alerts/export`, `GET /api/monitoring/incidents/{incident_id}` (+7)
-- Requested by (13): `api/deviceDetail.ts:useMonitoringAlerts`, `api/escalation.ts:useDeleteEscalationPolicy`, `api/escalation.ts:useDeleteOncallRotation`, `api/escalation.ts:useEscalationPolicies`, `api/monitoring.ts:monitoringAlertsExportPath`, `api/monitoring.ts:streamPollNow` (+7)
-- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_escalation_policies.py`, `tests/test_interface_rules.py`, `tests/test_alert_lifecycle.py`, `tests/test_hostless_alerts.py`, `tests/test_monitoring_list_paging.py` (+59)
+  - (+8 files)
+- Routes (15): `GET /api/availability/topology/entity`, `GET /api/escalation-policies`, `DELETE /api/escalation-policies/{policy_id}`, `GET /api/monitoring/alerts`, `GET /api/monitoring/alerts/export`, `POST /api/monitoring/correlation-rules/test` (+9)
+- Requested by (15): `api/deviceDetail.ts:useMonitoringAlerts`, `api/escalation.ts:useDeleteEscalationPolicy`, `api/escalation.ts:useDeleteOncallRotation`, `api/escalation.ts:useEscalationPolicies`, `api/groupingRules.ts:useTestGroupingRule`, `api/monitoring.ts:monitoringAlertsExportPath` (+9)
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_escalation_policies.py`, `tests/test_interface_rules.py`, `tests/test_alert_lifecycle.py`, `tests/test_hostless_alerts.py`, `tests/test_monitoring_list_paging.py` (+68)
 
 ## `alert_suppressions`
 
 - Created in: base schema
 - Queries (5):
   - `routes/db/monitoring.py` (5): `create_alert_suppression`, `delete_alert_suppression`, `delete_expired_suppressions` (+2)
-- Callers (13 in 6 files):
+- Callers (14 in 6 files):
   - `netcontrol/host_health.py`: `_reads`
   - `netcontrol/poller_health.py`: `evaluate_poll_loop`
   - `netcontrol/routes/hardware_lifecycle.py`: `run_lifecycle_check`
-  - `netcontrol/routes/monitoring.py` (8): `_evaluate_host_reachability`, `_retention_steps`, `_run_monitoring_poll_once` (+5)
+  - `netcontrol/routes/monitoring.py` (9): `_evaluate_host_flapping`, `_evaluate_host_reachability`, `_retention_steps` (+6)
   - `netcontrol/routes/remote_pollers.py`: `_store_results`
   - `netcontrol/routes/topology_monitoring.py`: `monitoring_overlay`
 - Routes (4): `POST /api/monitoring/poll-now/stream`, `GET /api/monitoring/suppressions`, `POST /api/monitoring/suppressions`, `DELETE /api/monitoring/suppressions/{suppression_id}`
 - Requested by (4): `api/monitoring.ts:streamPollNow`, `api/monitoring.ts:useAlertSuppressions`, `api/monitoring.ts:useCreateSuppression`, `api/monitoring.ts:useDeleteSuppression`
-- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_maintenance_windows.py`, `tests/test_baseline_learning.py`, `tests/test_ap_planner.py`, `tests/test_environment_health.py`, `tests/test_hardware_lifecycle.py` (+24)
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_maintenance_windows.py`, `tests/test_baseline_learning.py`, `tests/test_ap_planner.py`, `tests/test_environment_health.py`, `tests/test_hardware_lifecycle.py` (+25)
 
 ## `arp_table`
 
@@ -168,7 +165,7 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/dashboards.py:get_annotations_api` uses `get_annotations_in_range` · `GET /api/annotations` ← `api/dashboard.ts:useAnnotations` (used by `pages/Dashboard/EventsFeedPanel.tsx`, `pages/Dashboard/Panel.tsx`)
   - `netcontrol/routes/deployments.py:get_deployment_correlation` uses `get_audit_events_for_deployment` · `GET /api/deployments/{deployment_id}/correlation` ← `api/deployments.ts:useDeploymentCorrelation` (used by `pages/Deployments/DeploymentCorrelationModal.tsx`)
   - `netcontrol/routes/shared.py:_audit` uses `add_audit_event`
-- Candidate tests: `tests/test_audit_chain.py`, `tests/test_db_savepoint_elision.py`, `tests/test_postgres_backend.py`, `tests/test_dashboard_panels.py`, `tests/test_mcp_tools_traffic_audit.py`, `tests/test_siem_forwarder.py` (+67)
+- Candidate tests: `tests/test_audit_chain.py`, `tests/test_db_savepoint_elision.py`, `tests/test_postgres_backend.py`, `tests/test_dashboard_panels.py`, `tests/test_mcp_tools_traffic_audit.py`, `tests/test_siem_forwarder.py` (+71)
 
 ## `audit_findings`
 

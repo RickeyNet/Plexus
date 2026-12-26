@@ -43,6 +43,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from netcontrol import (
     authz_cache,
+    diagnosis_builtins,
+    diagnosis_runner,
     host_health,
     idle_accounts,
     incidents,
@@ -71,6 +73,7 @@ from netcontrol.plugins import registry as plugin_registry
 from netcontrol.remote_poller_protocol import PATHS as REMOTE_POLLER_PATHS
 from netcontrol.routes import (
     alert_commands,
+    diagnosis,
     global_search,
     notification_channels,
     object_changes,
@@ -187,6 +190,7 @@ from netcontrol.routes.config_drift import (
     router as config_drift_router,
     ws_router as config_drift_ws_router,
 )
+from netcontrol.routes.correlation_rules import router as correlation_rules_router
 from netcontrol.routes.credentials import CredentialCreate, CredentialUpdate, router as credentials_router
 from netcontrol.routes.custom_fields import (
     admin_router as custom_fields_admin_router,
@@ -222,6 +226,7 @@ from netcontrol.routes.dhcp import (
 )
 from netcontrol.routes.dhcp_adapters import DhcpAdapterError, collect_dhcp_snapshot, is_collection_fed
 from netcontrol.routes.dhcp_pools import router as dhcp_pools_router
+from netcontrol.routes.diagnosis import router as diagnosis_router
 from netcontrol.routes.discovery_crawl import router as discovery_crawl_router
 from netcontrol.routes.dynamic_groups import router as dynamic_groups_router
 from netcontrol.routes.endpoint_tracking import (
@@ -396,6 +401,7 @@ from netcontrol.routes.playbooks import (
     write_playbook_file,
 )
 from netcontrol.routes.plugins import mount_plugin_routers, router as plugins_router
+from netcontrol.routes.problem_map import init_problem_map, router as problem_map_router
 from netcontrol.routes.qos import router as qos_router
 from netcontrol.routes.remote_pollers import (
     admin_router as remote_pollers_admin_router,
@@ -1357,6 +1363,9 @@ async def _cleanup_expired_jobs() -> int:
     runs = await db.delete_expired_command_runs(retention_days)
     if runs:
         LOGGER.info("Deleted %s expired command run(s) older than %s day(s)", runs, retention_days)
+    diagnoses = await db.delete_expired_diagnosis_runs(retention_days)
+    if diagnoses:
+        LOGGER.info("Deleted %s expired diagnosis run(s) older than %s day(s)", diagnoses, retention_days)
     captures = await db.delete_expired_state_captures(retention_days)
     if captures:
         LOGGER.info("Deleted %s expired state capture(s) older than %s day(s)", captures, retention_days)
@@ -1463,10 +1472,14 @@ async def _load_persisted_security_settings():
             str(c).strip() for c in (notify_raw.get("default_channel_ids") or []) if str(c).strip() in valid_ids
         ]
         state.NOTIFICATION_ROUTES = notification_channels.sanitize_routes(notify_raw.get("routes"), valid_ids)
+        state.NOTIFICATION_DOWN_SUMMARY_LIMIT = notification_channels.down_summary_limit_of(
+            notify_raw.get("down_summary_limit")
+        )
     else:
         state.NOTIFICATION_CHANNELS = []
         state.NOTIFICATION_DEFAULT_CHANNEL_IDS = []
         state.NOTIFICATION_ROUTES = []
+        state.NOTIFICATION_DOWN_SUMMARY_LIMIT = notification_channels.DEFAULT_DOWN_SUMMARY_LIMIT
     cloud_flow_sync = await db.get_auth_setting("cloud_flow_sync")
     state.CLOUD_FLOW_SYNC_CONFIG = _sanitize_cloud_flow_sync_config(cloud_flow_sync)
     cloud_flow_sync_status = await db.get_auth_setting("cloud_flow_sync_status")
@@ -2036,7 +2049,7 @@ _mcp_app, _run_mcp = build_mcp_app()
 
 async def _on_alert_raised(alert: dict) -> None:
     """What a new alert starts on its device; one that fails stops no other."""
-    for hook in (alert_commands.on_alert_raised, running_checks.on_alert_raised):
+    for hook in (alert_commands.on_alert_raised, running_checks.on_alert_raised, diagnosis.on_alert_raised):
         try:
             await hook(alert)
         except Exception as exc:  # noqa: BLE001 - the alert itself is stored already
@@ -2076,12 +2089,15 @@ async def lifespan(app: FastAPI):
     # Config templates (Delegator > Instructions) that ship with the app.
     # Each is inserted once per install; user edits and deletions stick.
     await db.seed_builtin_templates()
+    # Diagnosis runbooks that ship with the app: added or brought up to date.
+    await db.seed_built_in_diagnosis_runbooks(diagnosis_builtins.built_in_runbooks())
     await db.get_or_create_builtin_ipam_source()
     await _cleanup_expired_jobs()
     # Reconcile the job queue after a possible crash: fail jobs orphaned in
     # 'running' (they would block the concurrency gate forever) and drain any
     # jobs left 'queued' from before the restart.
     await reap_and_resume_jobs()
+    diagnosis_sign = await diagnosis_runner.start()
     await rehydrate_scheduled_upgrades()
     try:
         recon = await reconcile_running_labs()
@@ -2248,7 +2264,10 @@ async def lifespan(app: FastAPI):
     # recovery of those with a subject, out to them.
     try:
         await notification_channels.start_dispatcher(
-            state.NOTIFICATION_CHANNELS, state.NOTIFICATION_DEFAULT_CHANNEL_IDS, state.NOTIFICATION_ROUTES
+            state.NOTIFICATION_CHANNELS,
+            state.NOTIFICATION_DEFAULT_CHANNEL_IDS,
+            state.NOTIFICATION_ROUTES,
+            state.NOTIFICATION_DOWN_SUMMARY_LIMIT,
         )
         db.set_alert_created_hook(notification_channels.on_alert_created)
         db.set_alert_resolved_hook(notification_channels.on_alert_resolved)
@@ -2331,6 +2350,8 @@ async def lifespan(app: FastAPI):
             await drain_running_jobs()
         except Exception as exc:
             LOGGER.warning("shutdown: job drain failed: %s", type(exc).__name__)
+        await diagnosis.stop()
+        await diagnosis_sign.stop()
         try:
             await plugin_registry.stop()
         except Exception as exc:
@@ -3015,6 +3036,7 @@ async def dashboard(request: Request) -> dict:
 
 # Initialize late-binding dependencies for modules that need them
 init_meraki_topology(_has_feature)
+init_problem_map(_has_feature)
 init_upgrades()
 
 # Jobs
@@ -3031,6 +3053,11 @@ app.include_router(jobs_ws_router)  # WebSocket - handles its own auth
 # Command runner: reading runs needs jobs, starting one jobs.write.
 app.include_router(
     command_runs_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("jobs"))],
+)
+# Diagnosis runbooks and their runs: reading needs jobs, changing or running them jobs.write.
+app.include_router(
+    diagnosis_router,
     dependencies=[Depends(require_auth), Depends(require_feature_method("jobs"))],
 )
 # An alert's show commands: reading them needs monitoring and jobs, running
@@ -3340,6 +3367,15 @@ app.include_router(
     monitoring_router,
     dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
 )
+# The topology around an alert or incident shows what the map shows, so it needs both.
+app.include_router(
+    problem_map_router,
+    dependencies=[
+        Depends(require_auth),
+        Depends(require_feature_method("monitoring")),
+        Depends(require_feature_method("topology")),
+    ],
+)
 app.include_router(
     monitoring_admin_router,
     dependencies=[Depends(require_admin)],
@@ -3359,6 +3395,11 @@ app.include_router(
     dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
 )
 app.include_router(escalation_policies_admin_router, dependencies=[Depends(require_admin)])
+# Alert correlation rules (docs/monitoring.md, "Correlation rules").
+app.include_router(
+    correlation_rules_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
+)
 # QoS class statistics (docs/monitoring.md#qos-policy-monitoring): reads only,
 # following monitoring access and the host's object scope.
 app.include_router(

@@ -85,8 +85,10 @@ const BOOLEAN_OPTIONS: { key: BooleanOptionKey; label: string; help?: string }[]
     help:
       'After the reload and every check pass, wait for someone to click Commit ' +
       'instead of committing. The switch rolls back on its own if nobody commits ' +
-      'before its auto-abort timer runs out. IOS-XE install mode only: it has no ' +
-      'effect on NX-OS, Arista EOS and Aruba AOS-CX, which keep the release they boot.',
+      'before its auto-abort timer runs out. IOS-XE install mode and IOS-XR ' +
+      'only: it has no effect on NX-OS, Arista EOS and Aruba AOS-CX, which keep ' +
+      'the release they boot. IOS-XR has no auto-abort timer, and refuses a held ' +
+      'upgrade that would commit itself.',
   },
   {
     key: 'issu',

@@ -40,6 +40,7 @@ import { CapacityTab } from './CapacityTab';
 import { CertificatesTab } from './CertificatesTab';
 import { DevicesTab } from './DevicesTab';
 import { EventsTab } from './EventsTab';
+import { GroupingTestResults } from './GroupingTestResults';
 import { IncidentDetail } from './IncidentDetail';
 import { PathTestsTab } from './PathTestsTab';
 import { ProbesTab } from './ProbesTab';
@@ -489,6 +490,7 @@ vi.mock('@/api/monitoring', async (importOriginal) => ({
   useMonitoringAlerts: () => query({ alerts: [ALERT], total: 1 }),
   useMonitoringAlert: () => query(ALERT_DETAIL),
   useMonitoringRouteSnapshots: () => query([]),
+  useProblemTopology: () => query({ nodes: [], links: [], total: 0, limit: 150, truncated: false, omitted: 0 }),
   useMonitoringIncident: () =>
     query({
       incident: {
@@ -890,7 +892,7 @@ const SURFACES: Surface[] = [
   },
   {
     name: '/monitoring/alerts/<id> (alert page)',
-    files: ['Monitoring/AlertDetail.tsx'],
+    files: ['Monitoring/AlertDetail.tsx', 'Monitoring/AlertPathMode.tsx'],
     render: () =>
       at(
         '/monitoring/alerts/42',
@@ -1084,6 +1086,38 @@ const SURFACES: Surface[] = [
       ),
     devices: [{ id: 37, name: 'core-b.example.com' }],
     reasons: ['Would have fired 1 time on 1 device'],
+  },
+  {
+    name: '/monitoring/configure?kind=grouping (a grouping rule\'s Test)',
+    files: ['Monitoring/GroupingTestResults.tsx'],
+    render: () =>
+      at(
+        '/monitoring/configure?kind=grouping',
+        <GroupingTestResults
+          rule={{ title: 'Uplink lost', alert_a: 'interface_down', alert_b: 'bgp_down', relation: 'same_device', window_minutes: 5 }}
+          result={{
+            days: 7,
+            alerts_a: 1,
+            alerts_b: 1,
+            alert_count: 2,
+            group_count: 1,
+            truncated: false,
+            groups: [
+              {
+                title: 'Uplink lost',
+                opened_at: '2026-11-20 09:00:00',
+                severity: 'critical',
+                hosts: 1,
+                alert_count: 2,
+                alerts: [
+                  { id: 1, host_id: 38, hostname: 'edge-c.example.com', metric: 'interface_down', alert_type: 'threshold', rule_name: '', message: 'Port 1 is down', created_at: '2026-11-20 09:00:00' },
+                ],
+              },
+            ],
+          }}
+        />,
+      ),
+    devices: [{ id: 38, name: 'edge-c.example.com' }],
   },
   {
     name: '/ (Dashboard: rings, group health, needs attention)',

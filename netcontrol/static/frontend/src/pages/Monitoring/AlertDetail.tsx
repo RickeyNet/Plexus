@@ -6,8 +6,10 @@
 // acknowledge for a while or until resolved, resolve, notes), its host (inventory record, monitoring
 // mode, the topology source device it is linked to), what to check next
 // (the server's catalog, `WhatToCheck`), its show commands and their kept
-// output (`AlertCommands`, with the jobs feature) and the related
-// deployments, drift and alerts; Suppress, Open device and, for route churn,
+// output (`AlertCommands`, with the jobs feature), diagnosis
+// runbook runs on its device (`DeviceDiagnosis`, jobs too) and the related
+// deployments, drift and alerts; Path Mode already filled in and the saved
+// paths crossing its device (`AlertPathMode`); Suppress, Open device and, for route churn,
 // Route history act on it. An id that is not a number, unknown or out of the caller's scope
 // shows a not-found state.
 import type { ReactNode } from 'react';
@@ -21,6 +23,7 @@ import {
   type AlertHostContext,
   type MonitoringAlertDetail,
   useAcknowledgeAlert,
+  useAlertStopTargets,
   useMonitoringAlert,
 } from '@/api/monitoring';
 import { AlertCorrelationLists } from '@/components/AlertCorrelationLists';
@@ -39,12 +42,15 @@ import { useBaselineBand } from '@/lib/useBaselineBand';
 import { alertSubjectName } from '@/lib/healthReason';
 import { MONITORING_MODE_LABELS, monitoredByLabel, providerLabel, sourceDeviceBadge } from '@/lib/monitoringMode';
 import { canUseFeature, canWriteFeature } from '@/lib/tabGating';
+import { DeviceDiagnosis } from '@/pages/Jobs/DeviceDiagnosis';
 import { DeploymentCorrelationModal } from '@/pages/Deployments/DeploymentCorrelationModal';
 
 import { AlertCommands } from './AlertCommands';
 import { AlertLifecyclePanel } from './AlertLifecyclePanel';
+import { AlertPathMode } from './AlertPathMode';
 import { alertChartRange, alertCompareTo, alertFlowLink, alertSampleMetric, alertTimeline, alertValueSeries } from './alertDetailParts';
 import { alertOrigin } from './alertOrigin';
+import { ProblemMap } from './ProblemMap';
 import { baselineMetricOfAlert } from './baselineRules';
 import {
   ROUTE_CHURN,
@@ -62,6 +68,8 @@ import { BackupFailure, BACKUP_SUGGESTION_NOTE } from './BackupFailure';
 import { VendorEvidence } from './VendorEvidence';
 import { WhatToCheck } from './WhatToCheck';
 import { CreateSuppressionModal } from './SuppressionsTab';
+import { StopMonitoringDialogs } from './StopMonitoring';
+import { useStopMonitoringAccess } from './useStopMonitoringAccess';
 import { DeviceLink } from '@/components/DeviceLink';
 import { TracePathLink } from '@/components/TracePathLink';
 import { deviceMapPath } from '@/lib/mapPath';
@@ -127,6 +135,18 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
   const [deploymentId, setDeploymentId] = useState<number | null>(null);
   const [suppressing, setSuppressing] = useState(false);
   const [routeHistory, setRouteHistory] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  // On a device: its monitoring mode. With none: a rule for what an integration collects.
+  const access = useStopMonitoringAccess();
+  const collected = useAlertStopTargets(alert.host_id == null && access.entities ? alert.id : null).data?.entities;
+  const targets =
+    alert.host_id != null
+      ? access.devices
+        ? { host_ids: [alert.host_id], entities: [] }
+        : null
+      : access.entities && collected?.length
+        ? { host_ids: [], entities: collected }
+        : null;
   const state = alertState(alert);
   const hostName = host?.hostname || alertSubjectName(alert);
   // No device: its probe, path test or feed; on a device: the probe or path test too.
@@ -185,6 +205,11 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
             )}
           </>
         )}
+        {targets && (
+          <button type="button" className="btn btn-sm btn-secondary" onClick={() => setStopping(true)}>
+            Stop monitoring
+          </button>
+        )}
         {subjectLink && (
           <Link className="btn btn-sm btn-secondary" to={subjectLink}>
             Open {subjectName}
@@ -221,6 +246,10 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
         )}
       </section>
 
+      <ProblemMap kind="alerts" id={alert.id} centerHostId={alert.host_id} />
+
+      <AlertPathMode key={alert.id} alert={alert} host={host} />
+
       <AlertLifecyclePanel detail={detail} canWrite={canWrite} username={authStatus?.username ?? ''} />
 
       <section className="card">
@@ -248,6 +277,10 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
 
       {host && alert.host_id != null && canUseFeature('jobs', authStatus) && (
         <AlertCommands alertId={alert.id} deviceName={hostName} canRun={canWriteFeature('jobs', authStatus)} />
+      )}
+
+      {host && alert.host_id != null && (
+        <DeviceDiagnosis key={alert.id} hostId={alert.host_id} deviceType={host.device_type} alertId={alert.id} />
       )}
 
       <AlertValueSection alert={alert} />
@@ -301,6 +334,7 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
           }}
         />
       )}
+      {stopping && targets && <StopMonitoringDialogs targets={targets} onClose={() => setStopping(false)} />}
       {routeHistory && alert.host_id != null && (
         <RouteSnapshotsModal hostId={alert.host_id} hostname={hostName} onClose={() => setRouteHistory(false)} />
       )}

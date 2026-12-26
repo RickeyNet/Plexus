@@ -103,6 +103,11 @@ def _error_line(output: str) -> str:
     return next((line.strip() for line in (output or "").splitlines() if line.lstrip().startswith("%")), "")
 
 
+def _no_module_command(output: str) -> bool:
+    """``show module`` on hardware that has no modules to show (a fixed switch)."""
+    return "unavailable command" in output.lower()
+
+
 @register_driver
 class AristaEOSDriver(CiscoStyleTables, Driver):
     device_types = ("arista_eos",)
@@ -395,7 +400,7 @@ class AristaEOSDriver(CiscoStyleTables, Driver):
             )
         # How many supervisors a chassis holds is not read: no confirmed layout.
         modules = outputs.get("show module", "")
-        if _error_line(modules):
+        if _error_line(modules) and not _no_module_command(modules):
             warnings.append("The modules could not be read")
         elif re.search(r"\bSupervisor", modules, re.IGNORECASE):
             warnings.append(
@@ -428,7 +433,7 @@ class AristaEOSDriver(CiscoStyleTables, Driver):
             blockers.append(
                 "This is a modular chassis, and Plexus cannot tell that it has only one supervisor (show module)"
             )
-        elif not _MODULE_TABLE.search(modules) and "unavailable command" not in modules.lower():
+        elif not _MODULE_TABLE.search(modules) and not _no_module_command(modules):
             blockers.append("Whether this is a modular chassis could not be read (show module)")
         return blockers
 

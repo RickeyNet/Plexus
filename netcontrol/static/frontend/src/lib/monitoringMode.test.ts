@@ -58,6 +58,14 @@ describe('sourceStateBadge', () => {
     );
     expect(sourceStateBadge({ monitored_by: 'poll', source })).toBeNull();
   });
+
+  it('says Dormant for a dormant Meraki device, Down for an offline one', () => {
+    const label = (raw_status: string, provider = 'meraki') =>
+      sourceStateBadge({ monitored_by: 'source', source: { ...source, provider, raw_status, state: 'down' } })?.label;
+    expect(label('dormant')).toBe('Dormant (source)');
+    expect(label('offline')).toBe('Down (source)');
+    expect(label('dormant', 'fmc')).toBe('Down (source)');
+  });
 });
 
 describe('form helpers', () => {
