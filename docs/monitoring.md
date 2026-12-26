@@ -356,6 +356,11 @@ read to read). A rate is left empty, never made up:
   `clear counters`): no rate at that poll. A 64-bit counter takes years to
   wrap. An error or discard counter that went down wrapped at 2^32 and is
   counted through the wrap.
+- **The device restarted** (see [Device restarts](#device-restarts)): every
+  counter began again, so no traffic, error, discard or packet rate is
+  taken at that poll, whether the counter went down or up. The stored
+  counters of all its interfaces are forgotten, also those that poll did
+  not read, and the next rates start from the readings after the restart.
 - **The first read after topology discovery wrote the counters.** Topology
   discovery reads the same counters (the 32-bit ones on a device without
   64-bit counters) for the link utilization on the map. Its reads and the

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Monitoring: after a device restarts, its interface error and discard rates no longer show a false spike on the following polls, including for an interface that could not be read right after the restart.
 - Cato: a Cato Socket in the inventory is polled over SNMP once an SNMP profile is assigned to it, and shows CPU, memory, uptime and interface readings like other SNMP-polled devices. Each Socket is polled on its own LAN address; SNMP has to be switched on for the Socket in the Cato Management Application first. Cato's own health readings over SNMP are not shown yet. See [Cato Networks](docs/cato-topology.md#polling-sockets-over-snmp).
 - Upgrades, Aruba AOS-CX: an uploaded `.swi` image with an AOS-CX name is now listed as an AOS-CX image with its release, and is offered to AOS-CX switches only. Ones uploaded earlier are recognised without a new upload.
 - Upgrades, Aruba AOS-CX: a switch added by address only is refused before anything is changed, with a message to add it to the inventory as an `aruba_aoscx` device. VSX pairs and ISSU are refused with their reasons, and the upgrade guide lists what each step sends to the switch.

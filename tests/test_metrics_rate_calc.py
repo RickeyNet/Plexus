@@ -22,6 +22,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import routes.database as db_module
 from netcontrol import remote_poller_protocol
+from netcontrol.routes import monitoring
 from netcontrol.routes.metrics_engine import (
     POLL_COUNTER_SOURCE,
     TOPOLOGY_32_COUNTER_SOURCE,
@@ -414,3 +415,76 @@ def test_a_remote_result_keeps_unread_counters_and_its_read_time():
     assert "read_at" not in remote_poller_protocol.clean_result(1, ahead, frozenset())[0]
     from_epoch = _parse_db_time(remote_poller_protocol.read_time(now.timestamp()))
     assert from_epoch is not None and abs((from_epoch - now).total_seconds()) < 0.001
+
+
+async def _add_socket(hostname: str) -> dict:
+    group_id = await db_module.create_group(f"{hostname}-group")
+    host_id = await db_module.add_host(group_id, hostname, "192.0.2.10", "cato_socket")
+    return await db_module.get_host(host_id)
+
+
+async def _poll_socket(host: dict, uptime: int, read_at: datetime, details: list[dict]) -> dict:
+    res = monitoring._blank_poll_result(host["id"])
+    res.update(uptime_seconds=uptime, read_at=db_time_text(read_at), if_details=details)
+    await monitoring._process_poll_result(host, res, [], evaluate=False)
+    return res["if_rates"]
+
+
+def _socket_iface(if_index: int, octets: int, in_count: int, out_count: int) -> dict:
+    """A Socket interface with 32-bit octet, error and discard counters."""
+    row = _iface(if_index, octets, octets, in_errors=in_count, out_errors=out_count)
+    row.update(in_discards=in_count, out_discards=out_count, counter_bits=32)
+    return row
+
+
+_ERROR_RATE_KEYS = ("if_in_errors_rate", "if_out_errors_rate", "if_in_discards_rate", "if_out_discards_rate")
+
+
+def test_a_cato_socket_restart_records_no_error_or_discard_spike(rate_db):
+    """After a restart (sysUpTime went back) the interval is skipped for
+    every 32-bit counter, those that dropped and those that rose, and the
+    next one is rated from the new readings with no earlier rate to compare."""
+
+    async def _go():
+        host = await _add_socket("socket-b.example.com")
+        t0 = datetime.now(UTC) - timedelta(seconds=180)
+        step = timedelta(seconds=60)
+        await _poll_socket(host, 864_000, t0, [_socket_iface(1, 50_000, 1_000, 3)])
+        await _poll_socket(host, 864_060, t0 + step, [_socket_iface(1, 60_000, 1_000, 3)])
+
+        # In counters dropped (1000 to 5), out counters rose (3 to 9).
+        rates = await _poll_socket(host, 30, t0 + 2 * step, [_socket_iface(1, 500, 5, 9)])
+        assert [rates[1][key] for key in _ERROR_RATE_KEYS] == [None] * 4
+        assert rates[1]["if_in_rate_bps"] is None
+
+        following = [_socket_iface(1, 6_500, 65, 69)]
+        computed = await compute_interface_rates(host["id"], following, read_at=t0 + 3 * step)
+        assert computed.error_baselines == {}
+        rates = await _poll_socket(host, 90, t0 + 3 * step, following)
+        assert [rates[1][key] for key in _ERROR_RATE_KEYS] == [pytest.approx(1.0)] * 4
+        assert rates[1]["if_in_rate_bps"] == pytest.approx(800)
+
+    asyncio.run(_go())
+
+
+def test_an_interface_not_read_at_the_restart_poll_loses_its_old_counters(rate_db):
+    """A restart poll without the interface table still ends the old
+    readings: the next poll's drop is not taken for a 32-bit wrap."""
+
+    async def _go():
+        host = await _add_socket("socket-c.example.com")
+        t0 = datetime.now(UTC) - timedelta(seconds=240)
+        step = timedelta(seconds=60)
+        await _poll_socket(host, 864_000, t0, [_socket_iface(1, 50_000, 1_000, 1_000)])
+        await _poll_socket(host, 864_060, t0 + step, [_socket_iface(1, 60_000, 1_000, 1_000)])
+        await _poll_socket(host, 30, t0 + 2 * step, [])
+
+        rates = await _poll_socket(host, 90, t0 + 3 * step, [_socket_iface(1, 500, 5, 5)])
+        assert [rates[1][key] for key in _ERROR_RATE_KEYS] == [None] * 4
+        assert rates[1]["if_in_rate_bps"] is None
+
+        rates = await _poll_socket(host, 150, t0 + 4 * step, [_socket_iface(1, 6_500, 65, 65)])
+        assert [rates[1][key] for key in _ERROR_RATE_KEYS] == [pytest.approx(1.0)] * 4
+        assert rates[1]["if_in_rate_bps"] == pytest.approx(800)
+
+    asyncio.run(_go())
