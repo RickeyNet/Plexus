@@ -814,6 +814,22 @@ async def test_activate_refused_before_the_install(ready: _Run, replies, held, o
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("unsafe_name", [False, True])
+async def test_activate_cannot_compare_without_the_server_copy(
+    ready: _Run, monkeypatch: pytest.MonkeyPatch, unsafe_name: bool
+) -> None:
+    def lookup(_name: str) -> None:
+        if unsafe_name:
+            raise HTTPException(status_code=400, detail="Invalid filename")
+
+    monkeypatch.setattr(upgrades, "_local_image_path", lookup)
+    await ready.phase("activate")
+    assert ready.row["activate_status"] == "failed", ready.log
+    assert "not stored on the server, so its MD5 cannot be compared" in ready.row["error_message"]
+    assert _installs(ready) == []
+
+
+@pytest.mark.asyncio
 async def test_accepted_alarm_is_not_held_against_the_upgrade_but_a_new_one_is(ready: _Run) -> None:
     ready.switch.replies["show chassis alarms"] = MAJOR
     # The same alarm again, raised at the boot.
@@ -937,6 +953,30 @@ async def test_cut_off_on_the_old_release_waits_before_it_installs(
         assert started_at == began  # another restart does not extend the wait
     else:
         assert slept == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stored", [None, ""])
+async def test_cut_off_with_no_start_time_waits_the_whole_time(
+    ready: _Run, monkeypatch: pytest.MonkeyPatch, stored: str | None
+) -> None:
+    await _cut_off(ready, 5)
+    ready.row["started_at"] = stored
+    slept: list[tuple[float, str, int]] = []
+    plain = asyncio.sleep
+
+    async def sleep(seconds, *_args):
+        if seconds > 600:
+            slept.append((seconds, ready.row["started_at"], len(_installs(ready))))
+        await plain(0)
+
+    monkeypatch.setattr(upgrades.asyncio, "sleep", sleep)
+    began = datetime.now(UTC)
+    await ready.phase("activate")
+    [(seconds, started_at, installs)] = slept
+    assert 29 * 60 < seconds <= 30 * 60 and installs == 0  # one member: 30 minutes
+    assert datetime.fromisoformat(started_at) >= began  # another restart counts from here
+    assert _installs(ready) == [INSTALL]
 
 
 @pytest.mark.asyncio
