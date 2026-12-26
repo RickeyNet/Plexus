@@ -1,12 +1,11 @@
 # Monitoring, alerting and notification
 
-Read this for the inventory poll, SNMP/ICMP/SSH health reads, alert
+For the inventory poll, SNMP/ICMP/SSH health reads, alert
 rules/suppressions, SLA targets and rollups, SNMP traps, syslog rules, the flow
 collector, notification channels/webhooks/SIEM, remote pollers or retention.
-SLA or availability: start at [SLA workflows](#inventory-and-topology-sla-workflows).
-Vendor collection: [integrations.md](integrations.md). Route list and gates:
-[../generated/api-routes/](../generated/api-routes/README.md); tables:
-[../generated/db-tables.md](../generated/db-tables.md).
+SLA, availability: [SLA workflows](#inventory-and-topology-sla-workflows).
+Vendor collection: [integrations.md](integrations.md). [Routes and gates](../generated/api-routes/README.md),
+[tables](../generated/db-tables.md).
 
 ## Key files
 
@@ -37,10 +36,11 @@ Vendor collection: [integrations.md](integrations.md). Route list and gates:
 | Remote pollers | `netcontrol/remote_poller.py` (agent), `remote_poller_relay.py`, `remote_poller_protocol.py`, `remote_pollers.py` (split, `CheckPlan`), `netcontrol/routes/remote_pollers.py` |
 | FDM API poll | `netcontrol/integrations/cisco_fdm/collector.py` (`fdm_poll_loop` -> `_process_poll_result`) |
 | Topology overlay of alerts | `netcontrol/routes/topology_monitoring.py`, `routes/db/topology_overlay.py` |
-| A poll that did not happen | `netcontrol/routes/monitoring.py`: `failed_poll_result`, `poll_failure_text`, `_store_failed_poll`, `_backoff_skip_text`; `netcontrol/poll_staleness.py` (`not_polled` alert, `evaluate`); `routes/db/poll_intervals.py` `get_last_poll_states` |
+| A poll that did not happen | `netcontrol/routes/monitoring.py`: `failed_poll_result`, `_store_failed_poll`; `netcontrol/poll_staleness.py` (`not_polled` alert, `evaluate`); `routes/db/poll_intervals.py` `get_last_poll_states` |
 | Own poller health, `poller_behind` | `netcontrol/poller_health.py` |
 | Incidents (root cause, site, window) | `netcontrol/incidents.py` (`group_new_alert`: `db.set_alert_grouping_hook`), `routes/db/incidents.py` |
-| Host health | `netcontrol/host_health.py`, `health_history.py`, `routes/db/host_health.py`; `/api/monitoring/hosts/{id}/health`, `/health-history`, `/health-rollup`, `/health-trend`, `health` of poll and Dashboard rows, alert `reason` |
+| Correlation rules | `correlation_rules.py` in `netcontrol/` (`replay`), its `routes/`, `routes/db/` |
+| Host health | `netcontrol/host_health.py`, `health_history.py`, `routes/db/host_health.py`; `/api/monitoring/hosts/{id}/health*`, `/health-rollup`, `/health-trend`, alert `reason` |
 
 Docs (`docs/`): `monitoring.md`, `sla-monitoring.md`, `snmp-traps.md`, `syslog-rules.md`,
 `flow-collector.md`, `alert-notification-channels.md`, `webhooks.md`,
@@ -68,7 +68,9 @@ _monitoring_poll_loop (app.py; sleep _poll_sleep_seconds(elapsed), from the last
             -> db.create_monitoring_alert(dedup_key, cooldown, hold_acknowledged)   ALERT
         emit_metric_samples_from_poll -> metric_samples; interface_ts
         baseline_alerting.evaluate_baseline_alerts_for_poll; route_monitor.process_capture
-    _evaluate_host_reachability (host_down / host_unreachable root cause)
+    _evaluate_host_reachability (host_down / host_unreachable root cause;
+        first _evaluate_host_flapping: netcontrol/flapping.py, also
+        topology_availability.evaluate_flapping, tests/test_flapping.py)
     _evaluate_not_polled -> poll_staleness.evaluate (not_polled; full sweeps only)
     remote_pollers.evaluate_offline; _resolve_expired_poll_events
     health_history.record -> host_health_transitions
@@ -187,7 +189,7 @@ Steps: skill `add-monitoring-metric-or-alert`.
 - Window `silence_alerts` suppresses while open; `exclude_from_sla` spans: `host_state_history`.
 - Notices wait in `notification_outbox`; a drop or give-up is a `monitoring_alert_notifications` row (`attempts` 0: dropped).
 - Notice routing `target_channel_ids`; rate limit, digest `_claim_pass`; syslog/trap scope `Rule.covers`.
-- A NEW alert joins its incident before its notice; pass `root_host_id` when the down host it is behind is known. An opening alert sends `event: incident` instead of its own notice.
+- A NEW alert joins its incident before its notice (`root_host_id` when known); an opening one sends `event: incident`.
 - A source resolve sends a recovery notice; a close that is none (mute, rule removed) passes `notify=False`. A hostless alert takes a `subject_kind`.
 - Alert `state` (open/acknowledged/resolved, 0205): `acknowledged = 0` iff open; each write sets both (`resolve_alerts_by_operator`, `expire_alert_acknowledgements`)
 - The notification hook fires only on a NEW alert row (no dedup bump or reopen in cooldown), except `db.escalate_alert`: one `event: escalated` notice each (new severity vs channel floor, rule's `channel_ids`); never UPDATE `severity` directly.

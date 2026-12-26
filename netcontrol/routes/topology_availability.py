@@ -55,7 +55,9 @@ from typing import Any
 from urllib.parse import urlencode
 
 import routes.database as db
+from routes.db.host_dependencies import parse_behind
 
+from netcontrol import flapping
 from netcontrol.integrations.availability import (
     CERTIFICATE_CRITICAL_DAYS,
     CERTIFICATE_TIER_RANK,
@@ -67,6 +69,7 @@ from netcontrol.integrations.availability import (
     extract_entity_states,
 )
 from netcontrol.integrations.link_metrics import SAMPLE_KEYS, lookback_since, new_samples
+from netcontrol.integrations.meraki.alerts import DEVICE_DOWN
 from netcontrol.integrations.meraki.incident_match import summary_text
 from netcontrol.public_url import absolute_url, load_base_url
 from netcontrol.routes import entity_root_cause, meraki_incident_evidence, notification_channels, siem_forwarder
@@ -114,6 +117,10 @@ def entity_subject_ref(t: dict) -> str:
     return f"{t['provider']}:{t['org_ref']}:{t['entity_type']}:{t['entity_id']}"
 
 
+def flapping_dedup_key(t: dict) -> str:
+    return f"{dedup_key(t)}:flapping"
+
+
 def failover_dedup_key(t: dict, role: str) -> str:
     """The dedup key of a failover alert of entity ``t`` into ``role``: one
     per direction, so a failover is raised again once the last one into the
@@ -132,7 +139,7 @@ def alert_keys(row: dict) -> list[str]:
     """Every dedup key an entity's open alerts may have: its state alert's
     and, for a role-tracked entity, its failover alerts', for a
     certificate its expiry alerts'."""
-    keys = [dedup_key(row)]
+    keys = [dedup_key(row), flapping_dedup_key(row)]
     if "role" in (row.get("meta") or {}):
         keys += [failover_dedup_key(row, role) for role in FAILOVER_ROLES]
     if row.get("entity_type") == "certificate":
@@ -362,6 +369,165 @@ async def alert_suppressed(host: dict | None, metric: str) -> bool:
     except Exception as exc:  # noqa: BLE001 - an alert too many beats a silenced one
         LOGGER.warning("alert suppression lookup for %s failed: %s", metric, type(exc).__name__)
         return False
+
+
+# What can flap: devices, links and tunnels (not sites, services, certificates).
+FLAPPING_TYPES = frozenset({"device", "uplink", "link", "tunnel", "vpn_connection", "circuit", "peering"})
+
+
+async def flapping_entities(provider: str, org_ref: int, rows: list[dict]) -> set[tuple[str, str]]:
+    """Of the state ``rows`` of one source, ``(entity_type, entity_id)`` of
+    those with an open flapping alert: a vendor alert feed holds back what
+    it would raise for them. Never raises."""
+    try:
+        keys = {str(a["dedup_key"]) for a in await db.list_flapping_alerts((flapping.ENTITY_METRIC,))}
+    except Exception as exc:  # noqa: BLE001 - then nothing is held back
+        LOGGER.warning("topology availability: flapping alerts not read: %s", type(exc).__name__)
+        return set()
+    return {
+        (str(r["entity_type"]), str(r["entity_id"]))
+        for r in rows
+        if flapping_dedup_key({**r, "provider": provider, "org_ref": org_ref}) in keys
+    }
+
+
+async def _close_feed_down_alerts(row: dict) -> None:
+    """Close, with no notice, the open vendor feed alerts that say a now
+    flapping entity is down, so their clear sends no recovery notice."""
+    # Imported here: they import this module.
+    from netcontrol.routes import meraki_alerts, vendor_alerts
+
+    provider, org_ref = str(row["provider"]), int(row["org_ref"])
+    keys: list[str] = []
+    if provider == meraki_alerts.PROVIDER_MERAKI:
+        entity_id = str(row["entity_id"])
+        if row["entity_type"] == "device" and entity_id.startswith("d:"):
+            keys = [
+                meraki_alerts.dedup_key(str(a["alert_key"]))
+                for a in await db.list_meraki_alerts(org_ref=org_ref, limit=5000)
+                if a.get("condition") == DEVICE_DOWN
+                and str(a.get("device_serial") or "") == entity_id[2:]
+            ]
+    else:
+        keys = [
+            vendor_alerts.dedup_key(str(a["alert_key"]))
+            for a in await db.list_vendor_alerts(provider=provider, org_ref=org_ref, limit=5000)
+            if vendor_alerts.tracker_covered(a, [{**row, "state": "down", "alert_state": "down"}])
+        ]
+    for key in keys:
+        await db.resolve_monitoring_alerts(key, flapping.REPLACED_BY, notify=False)
+
+
+async def evaluate_flapping(
+    provider: str | None = None,
+    org_ref: int | None = None,
+    *,
+    now: str | None = None,
+    behind: set[tuple[str, str]] | None = None,
+) -> set[tuple[str, str]]:
+    """Start, keep and end the flapping alerts of collected devices, links
+    and tunnels (``netcontrol.flapping``), of one source when given. Run
+    after each collection and every minute (``netcontrol.routes.
+    metrics_engine``), which ends them when nothing is collected. ``behind``:
+    entities held behind another that is down; they do not start flapping.
+    Returns ``(entity_type, entity_id)`` of those flapping now. Never
+    raises."""
+    held: set[tuple[str, str]] = set()
+    try:
+        prefix = f"topo:{provider}:{org_ref}:" if provider is not None else "topo:"
+        open_alerts = {
+            str(a["dedup_key"]): a
+            for a in await db.list_flapping_alerts((flapping.ENTITY_METRIC,))
+            if str(a["dedup_key"]).startswith(prefix)
+        }
+        threshold, window = flapping.settings()
+        if not open_alerts and threshold <= 0:
+            return held
+        moment = flapping.parse_time(now) or datetime.now(UTC)
+        opened = {k: flapping.parse_time(a.get("created_at")) for k, a in open_alerts.items()}
+        changes = await db.get_entity_state_changes(
+            flapping.history_start(moment, window, opened.values()), provider, org_ref
+        )
+        busy = {
+            key
+            for key, times in changes.items()
+            if threshold > 0 and len(times) >= threshold and key[2] in FLAPPING_TYPES
+        }
+        if not open_alerts and not busy:
+            return held
+        rows = {flapping_dedup_key(r): r for r in await db.list_topology_entity_states(provider, org_ref)}
+        candidates = set(open_alerts) | {
+            flapping_dedup_key({"provider": p, "org_ref": o, "entity_type": t, "entity_id": i}) for p, o, t, i in busy
+        }
+        closed = await db.get_alert_closed_times(candidates)
+        index = await _mute_index(provider, org_ref, now=now)
+    except Exception as exc:  # noqa: BLE001 - a collection must not fail on it
+        LOGGER.warning("topology availability: flapping not checked: %s", type(exc).__name__)
+        return held
+    for key in sorted(candidates):
+        try:
+            row, alert = rows.get(key), open_alerts.get(key)
+            if row is None:  # gone at the vendor
+                await db.resolve_monitoring_alerts(key, "auto-resolved", notify=False)
+                continue
+            ident = (str(row["entity_type"]), str(row["entity_id"]))
+            times = changes.get((str(row["provider"]), int(row["org_ref"]), *ident), [])
+            verdict = flapping.assess(
+                filter(None, map(flapping.parse_time, times)),
+                moment,
+                threshold,
+                window,
+                opened_at=opened.get(key),
+                closed_at=flapping.parse_time(closed.get(key)),
+            )
+            if alert is None and not verdict.starts:
+                continue
+            muted = bool(index and index.covered(row))
+            is_behind = ident in (behind or set()) or any(
+                parse_behind(row.get("behind_json")).get(part) for part in ("keys", "hosts")
+            )
+            if alert is not None and verdict.quiet:
+                state = str(row.get("state") or "")
+                await db.resolve_monitoring_alerts(
+                    key, "auto-resolved (stopped flapping)", notify=state == "up" and not muted
+                )
+                if state in ("down", "degraded") and not muted and not is_behind:
+                    await deliver_alert(
+                        host_id=row.get("host_id"),
+                        name=row["name"],
+                        alert_type=ALERT_TYPE,
+                        metric=f"topology {row['entity_type']}",
+                        message=_message({**row, "old_state": "up", "new_state": state}),
+                        severity="critical" if state == "down" else "warning",
+                        dedup_key=dedup_key(row),
+                    )
+                continue
+            if alert is None and (muted or is_behind):
+                continue
+            held.add(ident)
+            label = f"{TYPE_LABELS.get(row['entity_type'], row['entity_type'])} {_subject(row)}"
+            text = flapping.message(label, verdict)
+            if not muted and (alert is None or alert.get("message") != text):
+                await deliver_alert(
+                    host_id=row.get("host_id"),
+                    name=row["name"],
+                    alert_type=ALERT_TYPE,
+                    metric=flapping.ENTITY_METRIC,
+                    message=text,
+                    severity="critical",
+                    dedup_key=key,
+                    value=float(verdict.count),
+                    threshold=float(threshold),
+                    hold_acknowledged=True,
+                    subject_kind=ENTITY_SUBJECT_KIND,
+                    subject_ref=entity_subject_ref(row),
+                )
+            if alert is None:
+                await db.resolve_monitoring_alerts(dedup_key(row), flapping.REPLACED_BY, notify=False)
+                await _close_feed_down_alerts(row)
+        except Exception as exc:  # noqa: BLE001 - one entity must not stop the rest
+            LOGGER.warning("topology availability: flapping of %s failed: %s", key, type(exc).__name__)
+    return held
 
 
 async def _raise_alert(t: dict, *, folded: bool = False) -> str:
@@ -689,6 +855,8 @@ async def record_snapshot_states(
         await close_not_monitored(provider, org_ref, now=now)
     except Exception as exc:  # noqa: BLE001 - the next pass closes them
         LOGGER.warning("topology availability: not monitored alerts not closed: %s", type(exc).__name__)
+    # Before the alerts and recoveries: a flapping entity raises neither.
+    flapping_now = await evaluate_flapping(provider, org_ref, now=now, behind=cause.held)
     index = await _mute_index(provider, org_ref, now=now) if alerts or changes or expiries else None
     metas = {(e["entity_type"], e["entity_id"]): e.get("meta") or {} for e in entities}
     # The Meraki alerts that may explain a Meraki state alert, read once.
@@ -703,6 +871,7 @@ async def record_snapshot_states(
         if t["entity_type"] != "certificate"
         and t["new_state"] == "down"
         and (t["entity_type"], t["entity_id"]) not in cause.held
+        and (t["entity_type"], t["entity_id"]) not in flapping_now
         and not (index and index.covered({**t, "meta": metas.get((t["entity_type"], t["entity_id"]), {})}))
     ]
     org_name = str((snapshot.get("org") or {}).get("name") or "")
@@ -727,6 +896,8 @@ async def record_snapshot_states(
         if (t["entity_type"], t["entity_id"]) in cause.held:
             held += 1  # down behind another: the root cause's alert names it
             continue
+        if (t["entity_type"], t["entity_id"]) in flapping_now:
+            continue  # its flapping alert stands for it
         if index and index.covered({**t, "meta": metas.get((t["entity_type"], t["entity_id"]), {})}):
             # Muted or not monitored: the transition and alert_state are stored; nothing is raised.
             muted += 1

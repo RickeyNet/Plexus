@@ -20,8 +20,8 @@ Related guides: [SLA monitoring](sla-monitoring.md),
   **Alerts**, **Events**, **Availability & SLA**, **Services**, **Capacity**
   and **Configure**; what each holds is in
   [The tabs at a glance](#the-tabs-at-a-glance). **Configure** has the
-  sub-tabs **Rules** (metric, syslog and trap rules and the vendor alert
-  feeds, by a **Kind** filter), **Suppressions**, **Not monitored**, **SLA Targets**, **OID
+  sub-tabs **Rules** (metric, syslog and trap rules, the vendor alert
+  feeds and the [grouping rules](#correlation-rules), by a **Kind** filter), **Suppressions**, **Not monitored**, **SLA Targets**, **OID
   Profiles** and **Graphs** (graph templates, host templates, graph trees;
   see [Configure](#configure)).
 - Every device a list names opens its device page in one click, every row
@@ -1786,6 +1786,38 @@ A restart may also raise the trap rule `trap_device_restart` (coldStart,
 warmStart) and the syslog reload rules: those are separate alert families
 and stay independent, so one reboot can show as one alert in each.
 
+### Flapping
+
+A device that goes down and up again and again raises one **flapping**
+alert instead of a new down alert and notice each time. It covers inventory
+hosts (polled) and the devices, links (uplinks, circuits, peerings) and
+tunnels (VPN connections) that integrations collect; not sites, services or
+certificates.
+
+- **Start:** **Flapping after (changes)** changes between up and down
+  (`flap_change_count`, default 4, 2 to 100, 0 turns it off) within
+  **Flapping window (minutes)** (`flap_window_minutes`, default 30, 5 to
+  1440), both in **Settings > Monitoring**. Going down is one change and
+  coming back another. The down alerts before that are raised as usual.
+- **While flapping:** the alert (critical; `host_flapping` or `topology
+  flapping`) gives the number of changes. The open down alert is closed
+  without a notice, and no down or recovery notice is sent for the item,
+  also not by the Meraki or vendor alert feeds that report it down.
+- **End:** once the item has not changed for the same number of minutes. If
+  it is up, the flapping alert resolves and sends its recovery notice. If it
+  is down, the flapping alert closes without one and the normal down alert
+  is raised with its notice.
+- **Suppressed, muted or behind another:** a suppression of `host_down` or
+  `host_flapping` on a host, or a mute of a collected entity (or a rule that
+  leaves it unmonitored), raises no flapping alert; neither does an item
+  that is down behind another that is down.
+- **Acknowledge** keeps the alert and the hold. **Resolve** ends it: it
+  takes the same number of new changes to start again.
+
+The changes are counted from the stored state history, so a restart of
+Plexus changes nothing. A change between two polls or collections is not
+seen: with polls 5 minutes apart, 4 changes need at least 15 minutes.
+
 ### Host down and unreachable hosts
 
 A host whose poll fails (no SNMP, SSH or ping answer) is recorded as down
@@ -2262,7 +2294,7 @@ a line that says what it shows.
 | **Availability & SLA** | **Devices** (`/monitoring/availability`), **Integrations** (`/monitoring/availability/integrations`), **SLA** (`/monitoring/availability/sla`) | When each inventory device and each site, uplink, tunnel or cloud connection the integrations report was up or down, with its outages ([Availability](#availability)); uptime, latency, jitter and loss against the SLA targets ([SLA Monitoring](sla-monitoring.md)) |
 | **Services** | **Services**, **Probes**, **Path tests** (`/monitoring/services`, `/monitoring/services/probes`, `/monitoring/services/path-tests`) | Services built from hosts, interfaces and probes, the synthetic probes and the scheduled traceroutes ([Synthetic probes and services](#synthetic-probes-and-services), [Path tests](#path-tests)) |
 | **Capacity** | none (`/monitoring/capacity`) | Each host's trend of a metric projected to a threshold, each interface's utilization trend and days to its threshold, and the DHCP pools ([Capacity](#capacity)) |
-| **Configure** | **Rules** (`/monitoring/configure`), **Suppressions**, **Not monitored**, **SLA Targets**, **OID Profiles**, **Graphs** (`/monitoring/configure/<sub>`) | The setup behind the other tabs ([Configure](#configure)): **Rules** lists the metric, syslog and trap rules and the vendor alert feeds (settings, **Poll Now**, the Cato checks' **Run Check**; [Vendor alerts](#vendor-alerts)) by a **Kind** filter, each rule with its open alerts; **Graphs** holds the graph templates, host templates and graph trees |
+| **Configure** | **Rules** (`/monitoring/configure`), **Suppressions**, **Not monitored**, **SLA Targets**, **OID Profiles**, **Graphs** (`/monitoring/configure/<sub>`) | The setup behind the other tabs ([Configure](#configure)): **Rules** lists the metric, syslog and trap rules and the vendor alert feeds (settings, **Poll Now**, the Cato checks' **Run Check**; [Vendor alerts](#vendor-alerts)) and the [grouping rules](#correlation-rules) by a **Kind** filter, each rule that raises alerts with its open alerts; **Graphs** holds the graph templates, host templates and graph trees |
 
 **Events, Security and Alerts.** **Syslog & traps** lists every message and
 trap as it arrived, most of which raise nothing; **Security (IDS)** lists
@@ -2795,6 +2827,9 @@ groups on its own. An alert of a device with no site and no down root cause,
 and an alert with no device (a probe, path test or vendor feed entry with no
 inventory device), is in no incident.
 
+**By your own rules.** A [correlation rule](#correlation-rules) goes before
+both: the two alerts it names share one incident under the title you chose.
+
 **When one opens.** An incident opens with the second alert of a site within
 the window, taking in the open alerts of the site raised in the window, or
 with the first alert behind a down device. A lone alert stays a lone alert.
@@ -2829,6 +2864,57 @@ alerts is on a device they may read, and only those alerts and their counts.
 **Settings.** **Settings > Monitoring > Alerting and escalation**: **Group
 alerts into incidents** (on by default; off: every alert stands alone and is
 notified) and **Incident window (min)** (1 to 240).
+
+#### Correlation rules
+
+A correlation rule says that two alerts belong together: when alert A and
+alert B are raised within so many minutes of each other, in either order,
+they share one incident with the title you choose. Example: `interface_down`
+and `bgp_down` on the same device within 5 minutes are "Uplink lost". Rules
+are under **Monitoring > Configure > Rules**, Kind **Grouping rules**
+(`?kind=grouping`). Without rules, alerts are grouped as described above.
+
+**The list** shows each rule's incident title, its two alerts, where they must
+be raised and within how long, oldest first. **+ New Grouping Rule** adds one
+(turned on) and **Edit** changes one. **Turn off** keeps a rule that then
+groups nothing, **Turn on** brings it back, and **Delete** removes it after a
+confirmation. Changing rules takes Modify on `monitoring`. Because a rule
+applies to every device, a user limited to some inventory groups sees the list
+only, as does a user with read access.
+
+A rule is:
+
+- `title`: what the incident is called (up to 200 characters);
+- `alert_a` and `alert_b`: each an alert's metric (`host_down`), its type
+  (`threshold`) or the name of its alert rule, any case. Both may be the same;
+- `relation`: `same_device`; `linked_devices` (two devices joined by a CDP,
+  LLDP or MAC-table neighbor link); or `same_site` (the devices' **Site** in
+  the inventory, the same device included);
+- `window_minutes`: how far apart the two may be raised (1 to 1440, default 5).
+  An alert that was resolved in the meantime still counts.
+
+Rules are tried oldest first, and the first that finds the other alert
+decides. The new alert joins the other one's open incident, whichever way that
+was made; else the incident of its down root cause; else a new incident opens
+with the two. The incident takes the rule's title unless an earlier rule gave
+it one. An incident a rule opened takes in only what a rule or its root cause
+brings: other alerts of the site are grouped by site as before. An incident
+whose alerts are all resolved is over and is not joined.
+
+A rule applies to alerts raised after it was made or changed. Changing it,
+turning it off or deleting it leaves the incidents it made, and their titles,
+as they are. Rules do nothing while **Group alerts into incidents** is off.
+An alert with no inventory device is never matched.
+
+**Test a rule** before you save it: the **Test** button of the form (`POST
+/api/monitoring/correlation-rules/test`) plays the rule over the alerts of the last 7 days and lists the
+incidents it would have made with their alerts, and how many alerts go by each
+name (0 for a misspelt one). It saves nothing. It plays that rule on its own,
+with today's sites and links, so alerts the built-in grouping would have added
+are not in it, and reads at most the newest 5000 alerts with those names
+(the page says so when there were more). The page shows the newest 100
+incidents and up to 100 alerts of each; the counts are of all. A result is
+cleared from view when you change the form.
 
 ### Topology around an alert or incident
 
@@ -3895,6 +3981,9 @@ A link to a tab of the older page (`/devices/<id>/alerts`, `syslog`,
   confirmed. The legacy default credential is used for the SSH part only
   when it is itself a service credential.
 - **Poll Now** runs even when polling is not enabled.
+- **Flapping after (changes)** and **Flapping window (minutes)**
+  (`flap_change_count`, default 4; `flap_window_minutes`, default 30): see
+  [Flapping](#flapping).
 - **Host down after (polls)** (`host_down_after_polls`, default 2, 1 to
   10): how many failed polls in a row report a host down and raise its
   `host_down` or `host_unreachable` alert (see

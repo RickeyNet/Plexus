@@ -38,6 +38,7 @@ from netcontrol import (
     device_restart,
     dhcp_pools,
     escalation_policies,
+    flapping,
     ha_health,
     hardware_components,
     health_checks,
@@ -2156,6 +2157,99 @@ def _host_reachability_message(
     return message
 
 
+async def _evaluate_host_flapping(
+    suppressions: list[dict] | None,
+    down: dict[int, dict],
+    classes: dict[int, host_reachability.Reachability],
+) -> tuple[set[int], set[int], int]:
+    """Start, keep and end the hosts' flapping alerts
+    (``netcontrol.flapping``). Returns the hosts flapping now (their down
+    alerts are held back), those that just stopped, and how many alerts
+    were raised or changed."""
+    open_alerts = {
+        int(a["host_id"]): a
+        for a in await db.list_flapping_alerts((flapping.HOST_METRIC,))
+        if a.get("host_id") is not None
+    }
+    threshold, window = flapping.settings()
+    if not open_alerts and threshold <= 0:
+        return set(), set(), 0
+    now = datetime.now(UTC)
+    opened = {h: flapping.parse_time(a.get("created_at")) for h, a in open_alerts.items()}
+    changes = await db.get_host_state_changes(flapping.history_start(now, window, opened.values()))
+    candidates = set(open_alerts) | {h for h, times in changes.items() if threshold > 0 and len(times) >= threshold}
+    if not candidates:
+        return set(), set(), 0
+    if suppressions is None:
+        suppressions = await db.get_active_alert_suppressions()
+    keys = {h: _host_alert_key(h, flapping.HOST_METRIC) for h in candidates}
+    closed = await db.get_alert_closed_times(keys.values())
+    held: set[int] = set()
+    ended: set[int] = set()
+    raised = 0
+    for host_id in sorted(candidates):
+        alert = open_alerts.get(host_id)
+        verdict = flapping.assess(
+            filter(None, map(flapping.parse_time, changes.get(host_id, []))),
+            now,
+            threshold,
+            window,
+            opened_at=opened.get(host_id),
+            closed_at=flapping.parse_time(closed.get(keys[host_id])),
+        )
+        if alert is None and not verdict.starts:
+            continue
+        host = await db.get_host(host_id)
+        if not host:
+            continue
+        suppressed = any(
+            _suppression_active_local(suppressions, host_id, m, host.get("group_id"))
+            for m in (flapping.HOST_METRIC, host_reachability.METRIC_DOWN)
+        )
+        if alert is not None and verdict.quiet:
+            # Down: the down alert follows in this sweep and is the notice.
+            # Only a host seen up again has recovered.
+            recovered = False
+            if host_id not in down and not suppressed:
+                last = await db.get_last_availability_state(host_id)
+                recovered = bool(last) and last["new_state"] == "up"
+            await db.resolve_monitoring_alerts(keys[host_id], "auto-resolved (stopped flapping)", notify=recovered)
+            ended.add(host_id)
+            continue
+        if alert is None:
+            cls = classes.get(host_id)
+            # Behind another host: that one is the cause.
+            if suppressed or (cls is not None and not cls.root_cause):
+                continue
+        held.add(host_id)
+        if suppressed:
+            continue
+        hostname = str(host.get("hostname") or host.get("ip_address") or f"host {host_id}")
+        text = flapping.message("Host", verdict)
+        if alert is None or alert.get("message") != text:
+            await db.create_monitoring_alert(
+                host_id=host_id,
+                poll_id=None,
+                alert_type=host_reachability.ALERT_TYPE,
+                metric=flapping.HOST_METRIC,
+                message=text,
+                severity="critical",
+                value=float(verdict.count),
+                threshold=float(threshold),
+                dedup_key=keys[host_id],
+                hostname=hostname,
+                hold_acknowledged=True,
+                root_host_id=host_id,
+            )
+            raised += 1
+        if alert is None:
+            for metric in host_reachability.METRICS:
+                await db.resolve_monitoring_alerts(
+                    _host_alert_key(host_id, metric), flapping.REPLACED_BY, notify=False
+                )
+    return held, ended, raised
+
+
 async def _evaluate_host_reachability(suppressions: list[dict] | None = None) -> int:
     """Raise and resolve the ``host_down`` / ``host_unreachable`` alerts
     from the hosts down now; run after each poll sweep. Returns how many
@@ -2174,11 +2268,12 @@ async def _evaluate_host_reachability(suppressions: list[dict] | None = None) ->
     async with _HOST_REACHABILITY_LOCK:
         _HOST_REACHABILITY_LAST[0] = time.monotonic()
         down, classes = await _current_host_reachability()
+        flapping_hosts, stopped_flapping, raised = await _evaluate_host_flapping(suppressions, down, classes)
         # Open, or acknowledged and held until the host answers: the held
         # ones are resolved (cleared) too, so the next outage alerts again.
         open_rows = await db.list_open_monitoring_alerts_by_metric(host_reachability.METRICS, include_held=True)
         if not classes and not open_rows:
-            return 0
+            return raised
         if suppressions is None:
             suppressions = await db.get_active_alert_suppressions()
         cooldown = int(
@@ -2189,12 +2284,12 @@ async def _evaluate_host_reachability(suppressions: list[dict] | None = None) ->
         open_by_key = {str(r.get("dedup_key") or ""): r for r in open_rows}
         entities_behind = await db.count_topology_entities_behind_hosts() if classes else {}
         keep: set[str] = set()
-        raised = 0
         for host_id, row in down.items():
             cls = classes.get(host_id)
             metric = host_reachability.METRIC_DOWN if cls and cls.root_cause else host_reachability.METRIC_UNREACHABLE
             if (
                 cls is None
+                or host_id in flapping_hosts
                 or not row["reported"]
                 or any(
                     _suppression_active_local(suppressions, host_id, m, row.get("group_id"))
@@ -2220,7 +2315,8 @@ async def _evaluate_host_reachability(suppressions: list[dict] | None = None) ->
                 dedup_key=key,
                 hostname=str(row.get("hostname") or ""),
                 notify=cls.root_cause,
-                cooldown_minutes=cooldown,
+                # After flapping, a host still down is a new alert with its notice.
+                cooldown_minutes=0 if host_id in stopped_flapping else cooldown,
                 hold_acknowledged=True,
                 # Its incident: the root cause's (netcontrol.incidents).
                 root_host_id=host_id if cls.root_cause else (cls.behind[0] if cls.behind else None),
