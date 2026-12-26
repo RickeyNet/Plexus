@@ -110,13 +110,13 @@ Tables from s to z (part 6 of 8). Per table, what a change to it moves, first or
 - Created in: base schema
 - Queries (15):
   - `routes/db/baselines.py` (15): `add_upgrade_device`, `claim_upgrade_device_commit`, `delete_upgrade_devices_by_campaign` (+12)
-- Callers (63 in 3 files):
+- Callers (64 in 3 files):
   - `netcontrol/integrations/apc/upgrade.py` (6): `_Run.is_cancelled`, `_Run.read_about`, `_Run.set_status` (+3)
   - `netcontrol/routes/problem_map.py`: `_changes_before`
-  - `netcontrol/routes/upgrades.py` (56): `_activate_image_file`, `_boot_image_and_reload`, `_boot_mode_gate` (+53)
+  - `netcontrol/routes/upgrades.py` (57): `_activate_image_file`, `_boot_image_and_reload`, `_boot_mode_gate` (+54)
 - Routes (9): `GET /api/upgrades/campaigns`, `POST /api/upgrades/campaigns`, `GET /api/upgrades/campaigns/{campaign_id}`, `PATCH /api/upgrades/campaigns/{campaign_id}`, `POST /api/upgrades/campaigns/{campaign_id}/commit`, `POST /api/upgrades/campaigns/{campaign_id}/devices/cancel` (+3)
 - Requested by (9): `api/upgrades.ts:useCancelUpgradeDevices`, `api/upgrades.ts:useCommitUpgradeDevices`, `api/upgrades.ts:useConfirmUpgradeLogicReset`, `api/upgrades.ts:useCreateUpgradeCampaign`, `api/upgrades.ts:useExecuteUpgradePhase`, `api/upgrades.ts:useReadUpgradeInstallState` (+3)
-- Candidate tests: `tests/test_upgrades_cisco_nxos.py`, `tests/test_upgrades_hold_commit.py`, `tests/test_upgrade_campaign_address_rule.py`, `tests/test_shared_credential_campaign_targets.py`, `tests/test_upgrades_cisco_ios.py`, `tests/test_upgrades_owner_access.py` (+24)
+- Candidate tests: `tests/test_upgrades_cisco_nxos.py`, `tests/test_upgrades_hold_commit.py`, `tests/test_upgrade_campaign_address_rule.py`, `tests/test_shared_credential_campaign_targets.py`, `tests/test_upgrades_cisco_ios.py`, `tests/test_upgrades_owner_access.py` (+25)
 
 ## `upgrade_events`
 

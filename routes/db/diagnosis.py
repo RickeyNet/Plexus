@@ -12,7 +12,9 @@ A run (``netcontrol/diagnosis_runner.py``) holds a copy of its steps. A step's
 ``skipped``. Every write of a run first takes its row while it is ``running``,
 so once a run has ended (finished, cancelled, interrupted) nothing changes it.
 A run whose server gave no sign for the command runs' ``STALE_SECONDS`` is
-closed as interrupted: at start-up and before runs are read or started.
+closed as interrupted: at start-up and before runs are read or started. At
+start-up a run is also closed when its ``server`` no longer holds its lock
+(``SERVER_LOCK_SPACE``), however short ago it gave a sign.
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ from routes.database import rows_to_list
 from routes.db.command_runs import STALE_SECONDS
 
 __all__ = [
+    "SERVER_LOCK_SPACE",
     "close_stale_diagnosis_runs",
     "create_diagnosis_run",
     "create_diagnosis_runbook",
@@ -234,6 +237,13 @@ _RUN_SELECT = (
 STALE_FINDING = "Plexus stopped working on this run before it finished, for example because it was restarted."
 _CUT_OFF = "The run ended before this step did"
 
+# A server working on runs holds the ``SessionLock`` of this space and its name.
+SERVER_LOCK_SPACE = 0x44495356  # "DISV"
+_SERVER_GONE = (
+    "(server <> '' AND NOT EXISTS (SELECT 1 FROM pg_locks l WHERE l.locktype = 'advisory' AND l.granted "
+    f"AND l.classid = {SERVER_LOCK_SPACE} AND l.objid = hashtext(server)::oid AND l.objsubid = 2))"
+)
+
 
 async def create_diagnosis_run(
     runbook: dict,
@@ -243,19 +253,21 @@ async def create_diagnosis_run(
     alert_id: int | None = None,
     path_test_id: int | None = None,
     skip: str = "",
+    server: str = "",
 ) -> int | None:
     """Store a running run of ``runbook`` (as ``get_diagnosis_runbook`` gives
     it) on ``host`` with a copy of its steps; its id, or ``None`` when that
     runbook is already running on that device.
 
+    ``server``: whose lock says the run is worked on; empty when it has none.
     ``skip``: why it is not run; it is stored as ``skipped``, with that as its
     finding and every step skipped."""
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(
             "INSERT INTO diagnosis_runs "
-            "(runbook_id, runbook_name, runbook_version, host_id, hostname, alert_id, path_test_id, started_by, status) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "(runbook_id, runbook_name, runbook_version, host_id, hostname, alert_id, path_test_id, started_by, server, "
+            "status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT (runbook_id, host_id) WHERE status = 'running' DO NOTHING RETURNING id",
             (
                 runbook["id"],
@@ -266,6 +278,7 @@ async def create_diagnosis_run(
                 alert_id,
                 path_test_id,
                 started_by,
+                server,
                 "skipped" if skip else "running",
             ),
         )
@@ -398,9 +411,15 @@ async def finish_diagnosis_run(run_id: int, status: str, code: str, text: str) -
     return bool(await _close_runs("id = ?", (run_id,), status, code, text))
 
 
-async def close_stale_diagnosis_runs() -> int:
-    """End the runs whose server is gone as interrupted; how many."""
+async def close_stale_diagnosis_runs(*, starting: bool = False) -> int:
+    """End the runs whose server is gone as interrupted; how many.
+
+    ``starting``: Plexus starts, so do not wait for the runs of a server whose
+    lock is gone to become stale. Only then: a server that lost its database
+    connection for a moment is without its lock until it has a new one."""
     where = f"updated_at < datetime('now', '-{STALE_SECONDS} seconds')"
+    if starting:
+        where = f"({where} OR {_SERVER_GONE})"
     return len(await _close_runs(where, (), "interrupted", "interrupted", STALE_FINDING))
 
 

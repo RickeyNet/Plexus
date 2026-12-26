@@ -24,6 +24,7 @@
 - [Juniper Junos](#juniper-junos)
 - [Cisco IOS](#cisco-ios)
 - [Arista EOS](#arista-eos)
+- [Aruba AOS-CX](#aruba-aos-cx)
 - [APC Smart-UPS (Network Management Card)](#apc-smart-ups-network-management-card)
 - [External Documentation](#external-documentation)
 
@@ -667,6 +668,7 @@ The switch warns that a larger SSH window can raise CPU load and should be used 
 |---|---|---|
 | Skip config backup | off | Skips saving `show running-config` during Prestage. With it off, a backup that fails fails Prestage |
 | Skip image checksum | off | Skips checksum verification after the image copy |
+| Skip HTTPS certificate check | off | [Aruba AOS-CX](#aruba-aos-cx) only: upload the image without checking the switch's certificate |
 | Skip health check | off | Skips the pre-flight health check in Prestage only. The standby supervisor, module and boot variable checks in Transfer and Activate still apply |
 | Allow a degraded chassis | off | Continue when the standby supervisor is not STANDBY HOT (Transfer and Activate) or a module is not `ok` before Activate. They are logged as warnings. A module that was already faulty before the reload is not counted against the upgrade afterwards. ISSU ignores this option. The boot variable check is never lifted |
 | Hold before commit | off | After the reload and every check pass, wait for someone to click **Commit** instead of running `install commit`. The switch rolls back on its own if nobody commits before its auto-abort timer runs out. IOS-XE install mode only. A failed state comparison holds a device whatever this option says. A campaign saved with the old option "Verify upgrade after reboot" off is verified and held |
@@ -674,6 +676,7 @@ The switch warns that a larger SSH window can raise CPU load and should be used 
 | Skip EPLD upgrade (NX-OS) | off | From 10.5(3) an NX-OS image also upgrades the EPLDs of the switch. This adds `skip-epld` to the install, which leaves them as they are. Other platforms ignore it |
 | EPLD images (NX-OS) | none | Shown when the image library holds an EPLD image. Maps model patterns to the EPLD image that [Upgrade EPLD](#upgrade-epld) installs, for releases up to 10.5(2) |
 | Commit a pending install before activating | off | IOS-XE install mode. If the switch runs a version that was activated but never committed, run `install commit` before the activate (no reload). Only the running version is committed. Without this option the activate is refused and you close the install by hand |
+| Allow non-failsafe component updates | off | [Aruba AOS-CX](#aruba-aos-cx) only: let the reload update parts of the switch that cannot recover when their update is cut off. Without it Activate refuses a switch that needs one |
 | Parallel Workers | 4 (max 8) | Devices upgraded concurrently |
 | SSH Retries | 2 | Connection retry attempts per device |
 
@@ -694,6 +697,10 @@ NX-OS switches use the same campaigns with other commands and checks, and have n
 #### Juniper Junos devices
 
 Prestage, Transfer, Check status, Activate and Verify run on Juniper Junos devices (`juniper_junos`), with their own commands, checks and refusals. There is no Commit, and rollback is by hand. See [Juniper Junos](#juniper-junos) before you add one to a campaign.
+
+#### Aruba AOS-CX switches
+
+AOS-CX switches (`aruba_aoscx`) boot one of two image slots, so their steps differ, and they have no **Commit**. A VSX pair is refused. See [Aruba AOS-CX](#aruba-aos-cx).
 
 #### Shared credentials and confirmed addresses
 
@@ -1489,6 +1496,58 @@ Each refusal happens before any reload, and the message says so. Where boot-conf
 | The switch already runs the target | Not a refusal: nothing is copied or reloaded. It is marked verified only when a comparison of the state before and after its upgrade has passed. Activate and Verify show a switch with no stored state as "On target, not compared" |
 
 Earlier steps refuse some of this sooner. Prestage refuses an unreadable boot-config and a boot image that is not on flash. Transfer refuses space and boot-config problems before anything is copied. The MLAG and chassis refusals are checked again at Activate.
+
+## Aruba AOS-CX
+
+Campaigns run **Prestage**, **Transfer**, **Activate**, **Verify** and **Check status** on AOS-CX switches. The switch has two image slots, `primary` and `secondary`: Transfer writes the one it is not booted from, and Activate boots that one. The device has to be in the inventory with device type `aruba_aoscx`.
+
+No step here has been tried on a lab switch: try one switch first. What is not confirmed is listed in [the design](superpowers/specs/2026-12-21-upgrade-aruba-aoscx-design.md).
+
+### Before you start
+
+- Turn on the switch's HTTPS server and REST API on the VRF Plexus reaches (`https-server vrf NAME`), with read-write access (`https-server rest access-mode read-write`). Plexus signs in to it with the campaign credential on port 443.
+- A switch with a self-signed certificate is refused unless **Skip HTTPS certificate check** is on. With it on, the switch is not authenticated before the credential is sent to it.
+- Upload the `.swi` file to the image library. Its name must carry the release, as `FL_10_13_1000.swi` or `ArubaOS-CX_6400-6300_10_13_1000.swi`.
+- The image map matches the **Product Name** that `show system` prints.
+
+### Prestage
+
+The health check reads CPU and memory use from `show system`. It does **not** check VSF members and VSX, which Activate does, nor power supplies and fans: check those yourself. Plexus then warns if the slot the image will go to is the default boot slot, backs up the configuration and runs `write memory`.
+
+### Transfer
+
+1. Refuses an image for another series, an older release, the **ISSU** option, and a switch whose release, booted slot or image slots cannot be read.
+2. Picks the slot the switch is **not** booted from. The booted slot is never written. The image there is replaced.
+3. Skips the upload when that slot already holds the release with the file's SHA-256 and passes `show images verify`. With **Skip image checksum** the image is always uploaded again.
+4. Uploads the file over the REST API, with progress. **SSH Retries** also repeats an upload whose connection failed. A full flash is reported with the switch's own reply.
+5. Reads `show images` and `show images verify` on a new SSH session: the slot must show the release, the SHA-256 of the file, and a signed and compatible image.
+6. Logs `show needed-updates next-boot` for the slot.
+
+Neither step changes which slot the switch boots.
+
+### Activate
+
+1. Repeats the slot and image checks of Transfer, and reads CPU and memory use (**Skip health check** skips that).
+2. Refuses a member of a VSX pair, and a VSF stack with a member that is not ready (**Allow a degraded chassis** lifts the second).
+3. Reads `show needed-updates next-boot`. When it names a part that needs a non-failsafe update, Activate refuses unless **Allow non-failsafe component updates** is on. With it on, Plexus sends `allow-unsafe-updates 30` before the reload. The switch must not lose power then.
+4. Stores the switch state and a configuration backup. When nothing can be read, the device fails and is not reloaded.
+5. Runs `write memory`, and records the booted slot and its release.
+6. Sends `boot system primary` or `boot system secondary`, and answers yes only to the question to save the configuration and to `Continue (y/n)?`. At any other question the device fails with its text. The command sets the default slot before it asks, so the message also says which slot the next restart boots.
+7. Waits up to 30 minutes for the switch to answer again. A whole VSF stack reloads together.
+
+After the reload the switch must run the exact release from the new slot, every VSF member that was ready must be back, and the state must match the one stored in step 4. Only then is the device verified.
+
+### Verify and Check status
+
+**Verify** repeats the checks after the reload and changes nothing on the switch. When Plexus restarted during the reload, or the comparison failed, run **Verify** or **Activate** again: on a switch that already runs the target, both only compare with the state stored before the reload. If that state is no longer stored, the device fails with "The reload was not compared".
+
+**Check status** and **Transfer** never verify a switch. On a switch that runs the target without a passed comparison they log a warning.
+
+**Hold before commit** has no effect: AOS-CX keeps the release it boots. The campaign logs "This platform commits during the activate; there is nothing to hold", and **Commit** has nothing to do.
+
+### Rollback
+
+Plexus does not roll back by itself. When a check fails after the reload, the log names the slot and release from before: run `boot system primary` (or `secondary`) on the switch. The older release may not load a configuration saved by the newer one, so keep the backup from Activate. Do not copy one slot over the other until you accept the new release. **Activate** after a rollback starts again with a new snapshot.
 
 ## APC Smart-UPS (Network Management Card)
 

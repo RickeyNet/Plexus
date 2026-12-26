@@ -65,8 +65,11 @@ the page does not stop a run.
 - If the runbook is already running on the device, you are shown that run and
   who started it.
 - **Cancel Run** is for the person who started it and for admins.
-- A run cut off by a restart of Plexus ends as **Interrupted** (after a crash,
-  once Plexus has had no sign of it for 10 minutes).
+- A run cut off by a restart of Plexus ends as **Interrupted**, also after a
+  crash, and you can start it again at once. A run another Plexus server on the
+  same database is working on goes on. If the crashed server is not started
+  again, or the database has not yet noticed that it is gone, its run ends once
+  there was no sign of it for 10 minutes.
 - Earlier runs on the device are listed underneath; **View** opens one. An
   alert page marks the runs started for that alert, and puts a finding on top
   only for such a run, one going on, or one you open.
