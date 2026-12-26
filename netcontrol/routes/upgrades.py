@@ -4281,7 +4281,7 @@ async def _confirm_assumed_type(conn, dev) -> str:
             "Run the step again, or select it from the inventory with its device type"
         )
     message = f"{why}, so it was taken as an IOS-XE switch, but it reports {reported}. Nothing was changed on it. "
-    if not get_driver(reported).implements("upgrade_activate_commands"):
+    if not upgrade_steps(reported):
         advice = "Plexus cannot upgrade that platform"
     elif dev.get("host_id"):
         advice = f"Check that its device type in the inventory is {reported}, then run the step again"

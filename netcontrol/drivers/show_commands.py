@@ -1037,6 +1037,7 @@ NETGEAR = ShowCommands(
         "show interfaces switchport",
         "show ip vrrp",
         "show vrrp",
+        "show bootvar",
     ),
     {
         "system": ("show version", "show sysinfo", "show process cpu"),

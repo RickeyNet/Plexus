@@ -683,6 +683,10 @@ class Driver:
     # What ``upgrade_checksum_show_command`` computes (a ``hashlib`` name).
     image_checksum: str = "md5"
 
+    # False while a platform has upgrade methods but the campaign steps that
+    # use them safely are not built: the upgrade tool then refuses it.
+    upgrade_ready: bool = True
+
     def implements(self, method: str) -> bool:
         """Whether this driver has its own ``method``, so that a caller can
         branch on what the platform can do instead of on its name."""
@@ -1340,6 +1344,53 @@ class Driver:
         operator of a failed device. Plexus sends none of them."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_rollback_advice()")
 
+    # ── Devices with two named image slots ──
+
+    def upgrade_transfer_method(self, model: str) -> str:
+        """ "scp" when Plexus pushes the image to the model, "tftp" when the
+        device pulls it."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_transfer_method()")
+
+    def upgrade_scp_server_commands(self, *, enable: bool) -> list[str]:
+        """The lines that turn the device's SCP server on or off."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_scp_server_commands()")
+
+    def upgrade_pull_copy_command(self, server_url: str, image_name: str, slot: str) -> str:
+        """The command that makes the device fetch the image into ``slot``."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_pull_copy_command()")
+
+    def upgrade_pull_copy_prompt(self, output: str) -> UpgradeAnswer | None:
+        """What to answer the question the copy asks. None while none is waiting."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_pull_copy_prompt()")
+
+    def parse_pull_copy_problem(self, output: str) -> str:
+        """Why the copy's output does not show success, or ``""``."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_pull_copy_problem()")
+
+    def upgrade_image_verify_command(self, slot: str, model: str) -> str:
+        """The command that has the device check the image in ``slot``."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_image_verify_command()")
+
+    def parse_image_verify_problem(self, output: str) -> str:
+        """Why the check's reply does not report success, or ``""``."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_image_verify_problem()")
+
+    def upgrade_bootcode_command(self) -> str:
+        """The command that updates the boot code to match the selected image."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_bootcode_command()")
+
+    def parse_bootcode_problem(self, output: str) -> str:
+        """Why the boot code update's output does not show success, or ``""``."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_bootcode_problem()")
+
+    def upgrade_backup_slot(self, state: dict) -> str:
+        """The image slot an upgrade may write, or ``""``."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_backup_slot()")
+
+    def upgrade_slot_problem(self, state: dict, slot: str, target: str) -> str:
+        """Why ``slot`` does not hold ``target`` on every unit, or ``""``."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_slot_problem()")
+
     # ── Upgrades that boot an image file (no install step) ──
     #
     # A platform whose new release is one file on flash, chosen by the boot
@@ -1670,7 +1721,7 @@ def upgrade_steps(device_type: str | None) -> frozenset[str]:
     uncommitted until then (``upgrade_supports_commit_hold``).
     """
     driver = _upgrade_driver(device_type)
-    if type(driver).upgrade_activate_commands is Driver.upgrade_activate_commands:
+    if not driver.upgrade_ready or type(driver).upgrade_activate_commands is Driver.upgrade_activate_commands:
         return frozenset()
     steps = {"prestage", "transfer", "activate", "verify"}
     if type(driver).upgrade_commit_command is not Driver.upgrade_commit_command and driver.upgrade_commit_command():
@@ -1688,7 +1739,10 @@ def upgrade_refusal(device_type: str | None) -> str:
     """Why a ``device_type`` cannot be upgraded, or ``""`` when it can."""
     if upgrade_steps(device_type):
         return ""
-    name = type(_upgrade_driver(device_type)).__name__
+    driver = _upgrade_driver(device_type)
+    name = type(driver).__name__
+    if not driver.upgrade_ready:
+        return f"Upgrades are not available on this platform yet: {driver.display_name}"
     return f"Activate not supported on this platform: {name} does not implement upgrade_activate_commands()"
 
 
