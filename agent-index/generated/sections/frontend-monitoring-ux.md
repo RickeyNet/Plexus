@@ -12,4 +12,4 @@ Each heading with its first line, its length in lines (subsections included) and
   - Dashboard (`pages/Dashboard/`): line 86, 7 lines, 0.4 KB
   - Device page (`pages/DeviceDetail/`, `/devices/<id>`): line 93, 13 lines, 1.9 KB
   - Topology, Inventory and Floor Plans: line 106, 8 lines, 0.7 KB
-- Decisions: line 114, 165 lines, 10.7 KB
+- Decisions: line 114, 165 lines, 10.8 KB

@@ -131,7 +131,7 @@ Tables from s to z (part 5 of 8). Per table, what a change to it moves, first or
   - `netcontrol/endpoint_watch.py`: `locate`
   - (+8 files)
 - Routes (11): `POST /api/monitoring/correlation-rules/test`, `GET /api/monitoring/hosts/{host_id}/neighbors`, `GET /api/reports/export/network_documentation`, `GET /api/reports/export/network_documentation.pdf`, `GET /api/routing/suggestions`, `POST /api/topology/discover` (+5)
-- Requested by (5): `api/deviceNeighbors.ts:useDeviceNeighbors`, `api/meraki.ts:useTopologySources`, `api/routing.ts:useRoutingSuggestions`, `api/topology.ts:discoverTopologyStream`, `pages/Reports/GenerateReportTab.tsx:ResultBlock`
+- Requested by (6): `api/deviceNeighbors.ts:useDeviceNeighbors`, `api/groupingRules.ts:useTestGroupingRule`, `api/meraki.ts:useTopologySources`, `api/routing.ts:useRoutingSuggestions`, `api/topology.ts:discoverTopologyStream`, `pages/Reports/GenerateReportTab.tsx:ResultBlock`
 - Candidate tests: `tests/test_topology.py`, `tests/test_host_snmp_profile.py`, `tests/test_reporting_network_docs.py`, `tests/test_db_error_responses.py`, `tests/test_inventory_collection.py`, `tests/test_monitoring_api.py` (+27)
 
 ## `topology_monitoring_rules`

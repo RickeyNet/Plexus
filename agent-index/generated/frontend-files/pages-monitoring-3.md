@@ -6,6 +6,8 @@ Monitoring, dashboard, reports and graph pages (part 3 of 3). One line per sourc
 
 ## netcontrol/static/frontend/src/pages/Monitoring/ (continued)
 
+- `pollNowStore.ts`: exports PollProgressLine, PollProgress, STORAGE_KEY, bindQueryClient, getPollProgress, subscribePollProgress, isPollRunning, dismissPollProgress, clearPollProgress, startPollNow
+- `probes.ts`: Synthetic probes (Monitoring -> Services -> Probes): the form per probe type (defaults, validation, request body), certificate expiry and t…
 - `restPollers.ts`: REST pollers (Monitoring -> Configure -> OID Profiles -> REST pollers).
 - `ruleAlerts.ts`: The open alerts `rule` raised and the Alerts list filtered to them; null when none (or not loaded).
 - `ruleConditions.ts`: exports RULE_TYPE_OPTIONS, ORDERED_OPERATORS, RULE_TEST_MAX_HOURS, optionalNumber, ruleConditionText, MATCH_OPTIONS, MAX_CONDITION_GROUPS, MAX_GROUP_CONDITIONS, ConditionDraft, GroupDraft (+7)

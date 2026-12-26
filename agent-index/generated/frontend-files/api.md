@@ -45,6 +45,7 @@
 - `floorPlan.ts`: exports GeoFloorPlan, GeoFloor, GeoSiteSummary, GeoSiteRow, GeoApSource, GeoSite, FloorPlacement, SiteInput, FloorInput, FloorUpdateInput (+26)
 - `gitSources.ts`: Git data sources (admin only): repositories templates, playbooks and config contexts sync from.
 - `graphTemplates.ts`: exports GraphScope, GraphTemplateItem, GraphTemplateItemPayload, GraphTemplate, GraphTemplatePayload, HostTemplateGraphLink, HostTemplate, HostTemplatePayload, GraphTreeNodeType, GraphTreeNode (+28)
+- `groupingRules.ts`: The user's alert grouping rules (`netcontrol/routes/correlation_rules.py`; docs/monitoring.md#correlation-rules).
 - `hardware.ts`: Hardware components of a device (chassis, stack members, supervisors, line cards and other modules, power supplies, fans, transceivers) wit…
 - `help.ts`: Help under /api/help: the user guides (the same pages as the GitHub wiki), their sections, full-text search, and one page rendered to HTML…
 - `host-details.ts`: Per-host data hooks for the topology NodeDetails tabs.

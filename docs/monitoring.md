@@ -20,8 +20,8 @@ Related guides: [SLA monitoring](sla-monitoring.md),
   **Alerts**, **Events**, **Availability & SLA**, **Services**, **Capacity**
   and **Configure**; what each holds is in
   [The tabs at a glance](#the-tabs-at-a-glance). **Configure** has the
-  sub-tabs **Rules** (metric, syslog and trap rules and the vendor alert
-  feeds, by a **Kind** filter), **Suppressions**, **Not monitored**, **SLA Targets**, **OID
+  sub-tabs **Rules** (metric, syslog and trap rules, the vendor alert
+  feeds and the [grouping rules](#correlation-rules), by a **Kind** filter), **Suppressions**, **Not monitored**, **SLA Targets**, **OID
   Profiles** and **Graphs** (graph templates, host templates, graph trees;
   see [Configure](#configure)).
 - Every device a list names opens its device page in one click, every row
@@ -2294,7 +2294,7 @@ a line that says what it shows.
 | **Availability & SLA** | **Devices** (`/monitoring/availability`), **Integrations** (`/monitoring/availability/integrations`), **SLA** (`/monitoring/availability/sla`) | When each inventory device and each site, uplink, tunnel or cloud connection the integrations report was up or down, with its outages ([Availability](#availability)); uptime, latency, jitter and loss against the SLA targets ([SLA Monitoring](sla-monitoring.md)) |
 | **Services** | **Services**, **Probes**, **Path tests** (`/monitoring/services`, `/monitoring/services/probes`, `/monitoring/services/path-tests`) | Services built from hosts, interfaces and probes, the synthetic probes and the scheduled traceroutes ([Synthetic probes and services](#synthetic-probes-and-services), [Path tests](#path-tests)) |
 | **Capacity** | none (`/monitoring/capacity`) | Each host's trend of a metric projected to a threshold, each interface's utilization trend and days to its threshold, and the DHCP pools ([Capacity](#capacity)) |
-| **Configure** | **Rules** (`/monitoring/configure`), **Suppressions**, **Not monitored**, **SLA Targets**, **OID Profiles**, **Graphs** (`/monitoring/configure/<sub>`) | The setup behind the other tabs ([Configure](#configure)): **Rules** lists the metric, syslog and trap rules and the vendor alert feeds (settings, **Poll Now**, the Cato checks' **Run Check**; [Vendor alerts](#vendor-alerts)) by a **Kind** filter, each rule with its open alerts; **Graphs** holds the graph templates, host templates and graph trees |
+| **Configure** | **Rules** (`/monitoring/configure`), **Suppressions**, **Not monitored**, **SLA Targets**, **OID Profiles**, **Graphs** (`/monitoring/configure/<sub>`) | The setup behind the other tabs ([Configure](#configure)): **Rules** lists the metric, syslog and trap rules and the vendor alert feeds (settings, **Poll Now**, the Cato checks' **Run Check**; [Vendor alerts](#vendor-alerts)) and the [grouping rules](#correlation-rules) by a **Kind** filter, each rule that raises alerts with its open alerts; **Graphs** holds the graph templates, host templates and graph trees |
 
 **Events, Security and Alerts.** **Syslog & traps** lists every message and
 trap as it arrived, most of which raise nothing; **Security (IDS)** lists
@@ -2870,8 +2870,16 @@ A correlation rule says that two alerts belong together: when alert A and
 alert B are raised within so many minutes of each other, in either order,
 they share one incident with the title you choose. Example: `interface_down`
 and `bgp_down` on the same device within 5 minutes are "Uplink lost". Rules
-are kept through the API; there is no page for them yet. Without rules,
-alerts are grouped as described above.
+are under **Monitoring > Configure > Rules**, Kind **Grouping rules**
+(`?kind=grouping`). Without rules, alerts are grouped as described above.
+
+**The list** shows each rule's incident title, its two alerts, where they must
+be raised and within how long, oldest first. **+ New Grouping Rule** adds one
+(turned on) and **Edit** changes one. **Turn off** keeps a rule that then
+groups nothing, **Turn on** brings it back, and **Delete** removes it after a
+confirmation. Changing rules takes Modify on `monitoring`. Because a rule
+applies to every device, a user limited to some inventory groups sees the list
+only, as does a user with read access.
 
 A rule is:
 
@@ -2897,13 +2905,15 @@ turning it off or deleting it leaves the incidents it made, and their titles,
 as they are. Rules do nothing while **Group alerts into incidents** is off.
 An alert with no inventory device is never matched.
 
-**Test a rule** (`POST /api/monitoring/correlation-rules/test`) before you
-save it: it plays the rule over the alerts of the last 7 days and lists the
+**Test a rule** before you save it: the **Test** button of the form (`POST
+/api/monitoring/correlation-rules/test`) plays the rule over the alerts of the last 7 days and lists the
 incidents it would have made with their alerts, and how many alerts go by each
 name (0 for a misspelt one). It saves nothing. It plays that rule on its own,
 with today's sites and links, so alerts the built-in grouping would have added
 are not in it, and reads at most the newest 5000 alerts with those names
-(`truncated` when there were more).
+(the page says so when there were more). The page shows the newest 100
+incidents and up to 100 alerts of each; the counts are of all. A result is
+cleared from view when you change the form.
 
 ### Alert rules (Configure > Rules, Kind Metric rules)
 

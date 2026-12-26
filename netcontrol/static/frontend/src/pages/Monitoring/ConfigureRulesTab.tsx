@@ -14,6 +14,7 @@ const RunningChecksTab = lazyNamed(() => import('./RunningChecksTab'), 'RunningC
 const SyslogRulesTab = lazyNamed(() => import('./SyslogRulesTab'), 'SyslogRulesTab');
 const TrapRulesSection = lazyNamed(() => import('./TrapRulesSection'), 'TrapRulesSection');
 const AlertFeedsTab = lazyNamed(() => import('./AlertFeedsTab'), 'AlertFeedsTab');
+const GroupingRulesTab = lazyNamed(() => import('./GroupingRulesTab'), 'GroupingRulesTab');
 
 const SECTIONS: Record<RuleKind, () => ReactNode> = {
   metric: () => <RulesTab />,
@@ -22,6 +23,7 @@ const SECTIONS: Record<RuleKind, () => ReactNode> = {
   syslog: () => <SyslogRulesTab />,
   trap: () => <TrapRulesSection />,
   feed: () => <AlertFeedsTab />,
+  grouping: () => <GroupingRulesTab />,
 };
 
 /**
@@ -29,8 +31,9 @@ const SECTIONS: Record<RuleKind, () => ReactNode> = {
  * (`?kind=`, `RULE_KINDS`): the alert rules on polled metrics, the
  * baseline deviation rules, the running state checks, the syslog
  * rules (with the messages received), the SNMP trap rules and the vendor
- * alert feeds. No Kind: every kind, one section each. Each rule shows its
- * open alerts as a link to the Alerts list filtered to them.
+ * alert feeds; and the grouping rules, which join alerts into incidents.
+ * No Kind: every kind, one section each. Each rule that raises alerts shows
+ * its open ones as a link to the Alerts list filtered to them.
  */
 export function ConfigureRulesTab() {
   const id = useId();

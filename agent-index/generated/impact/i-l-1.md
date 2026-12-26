@@ -11,11 +11,11 @@ Tables from i to l (part 1 of 4). Per table, what a change to it moves, first or
   - `routes/db/correlation_rules.py`: `create_correlation_rule`, `delete_correlation_rule`, `get_correlation_rule`, `list_correlation_rules`, `set_correlation_rule_enabled`, `update_correlation_rule`
 - Callers (6):
   - `netcontrol/incidents.py:_rules_for` uses `list_correlation_rules`
-  - `netcontrol/routes/correlation_rules.py:create_correlation_rule_api` uses `create_correlation_rule`, `list_correlation_rules` · `POST /api/monitoring/correlation-rules`
-  - `netcontrol/routes/correlation_rules.py:delete_correlation_rule_api` uses `delete_correlation_rule` · `DELETE /api/monitoring/correlation-rules/{rule_id}`
-  - `netcontrol/routes/correlation_rules.py:enable_correlation_rule_api` uses `set_correlation_rule_enabled` · `POST /api/monitoring/correlation-rules/{rule_id}/enabled`
-  - `netcontrol/routes/correlation_rules.py:list_correlation_rules_api` uses `list_correlation_rules` · `GET /api/monitoring/correlation-rules`
-  - `netcontrol/routes/correlation_rules.py:update_correlation_rule_api` uses `update_correlation_rule` · `PUT /api/monitoring/correlation-rules/{rule_id}`
+  - `netcontrol/routes/correlation_rules.py:create_correlation_rule_api` uses `create_correlation_rule`, `list_correlation_rules` · `POST /api/monitoring/correlation-rules` ← `api/groupingRules.ts:useCreateGroupingRule` (used by `pages/Monitoring/GroupingRuleModal.tsx`)
+  - `netcontrol/routes/correlation_rules.py:delete_correlation_rule_api` uses `delete_correlation_rule` · `DELETE /api/monitoring/correlation-rules/{rule_id}` ← `api/groupingRules.ts:useDeleteGroupingRule` (used by `pages/Monitoring/GroupingRulesTab.tsx`)
+  - `netcontrol/routes/correlation_rules.py:enable_correlation_rule_api` uses `set_correlation_rule_enabled` · `POST /api/monitoring/correlation-rules/{rule_id}/enabled` ← `api/groupingRules.ts:useEnableGroupingRule` (used by `pages/Monitoring/GroupingRulesTab.tsx`)
+  - `netcontrol/routes/correlation_rules.py:list_correlation_rules_api` uses `list_correlation_rules` · `GET /api/monitoring/correlation-rules` ← `api/groupingRules.ts:useGroupingRules` (used by `pages/Monitoring/GroupingRulesTab.tsx`)
+  - `netcontrol/routes/correlation_rules.py:update_correlation_rule_api` uses `update_correlation_rule` · `PUT /api/monitoring/correlation-rules/{rule_id}` ← `api/groupingRules.ts:useUpdateGroupingRule` (used by `pages/Monitoring/GroupingRuleModal.tsx`)
 - Candidate tests: `tests/test_correlation_rules.py`
 
 ## `intended_configs`
