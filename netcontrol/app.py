@@ -43,6 +43,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from netcontrol import (
     authz_cache,
+    diagnosis_builtins,
     diagnosis_runner,
     host_health,
     idle_accounts,
@@ -189,6 +190,7 @@ from netcontrol.routes.config_drift import (
     router as config_drift_router,
     ws_router as config_drift_ws_router,
 )
+from netcontrol.routes.correlation_rules import router as correlation_rules_router
 from netcontrol.routes.credentials import CredentialCreate, CredentialUpdate, router as credentials_router
 from netcontrol.routes.custom_fields import (
     admin_router as custom_fields_admin_router,
@@ -2087,6 +2089,8 @@ async def lifespan(app: FastAPI):
     # Config templates (Delegator > Instructions) that ship with the app.
     # Each is inserted once per install; user edits and deletions stick.
     await db.seed_builtin_templates()
+    # Diagnosis runbooks that ship with the app: added or brought up to date.
+    await db.seed_built_in_diagnosis_runbooks(diagnosis_builtins.built_in_runbooks())
     await db.get_or_create_builtin_ipam_source()
     await _cleanup_expired_jobs()
     # Reconcile the job queue after a possible crash: fail jobs orphaned in
@@ -3390,6 +3394,11 @@ app.include_router(
     dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
 )
 app.include_router(escalation_policies_admin_router, dependencies=[Depends(require_admin)])
+# Alert correlation rules (docs/monitoring.md, "Correlation rules").
+app.include_router(
+    correlation_rules_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
+)
 # QoS class statistics (docs/monitoring.md#qos-policy-monitoring): reads only,
 # following monitoring access and the host's object scope.
 app.include_router(

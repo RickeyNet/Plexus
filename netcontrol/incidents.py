@@ -13,6 +13,11 @@ an incident (``routes/db/incidents.py``) by:
 - **site and time window**: the alerts of the hosts at one site raised
   within ``incident_window_minutes`` of each other share one.
 
+A **correlation rule** of the user (``netcontrol.correlation_rules``) goes
+before both: alert A and alert B, raised within its minutes on the same
+device, on linked devices or at the same site, share one incident under the
+rule's title. With no rule, or no partner, the grouping is as above.
+
 An incident opens with its second alert, or with the first alert behind a
 down root cause. Its notice (``event: incident``) replaces the notice of
 the alert that opened it; an alert that joins an open incident sends no
@@ -27,7 +32,7 @@ from typing import Any
 
 import routes.database as db
 
-from netcontrol import host_reachability, neighbor_alerts
+from netcontrol import correlation_rules, host_reachability, neighbor_alerts
 from netcontrol.routes import state
 
 LOGGER = logging.getLogger(__name__)
@@ -59,6 +64,30 @@ async def _down_subject(alert: dict) -> int | None:
     rows = await db.list_open_monitoring_alerts_by_metric((host_reachability.METRIC_DOWN,), include_held=True)
     down = sorted(int(r["host_id"]) for r in rows if r.get("host_id") is not None and int(r["host_id"]) in about)
     return down[0] if down else None
+
+
+async def _rules_for(alert: dict) -> list[dict[str, Any]]:
+    """The correlation rules that name a new alert, oldest first, as
+    ``db.group_alert_into_incident`` takes them."""
+    rules = await db.list_correlation_rules(enabled_only=True)
+    if not rules:
+        return []
+    # Imported here: that module imports the monitoring routes, which import this one.
+    from netcontrol.routes.running_checks import alert_names
+
+    names = await alert_names(alert)
+    host_id = int(alert["host_id"])
+    linked: list[int] | None = None
+    found = []
+    for rule in rules:
+        partners = correlation_rules.partner_names(rule, names)
+        if not partners:
+            continue
+        if rule["relation"] == "linked_devices" and linked is None:
+            pairs = await db.get_topology_host_pairs(host_reachability.LINK_PROTOCOLS, host_id)
+            linked = sorted(host_reachability.neighbor_map(pairs).get(host_id, set()))
+        found.append({**rule, "partners": sorted(partners), "host_ids": linked or []})
+    return found
 
 
 def incident_notice(alert: dict, grouped: dict) -> dict[str, Any]:
@@ -95,7 +124,10 @@ async def group_new_alert(alert: dict, root_host_id: int | None = None) -> dict 
     if root_host_id is None and neighbor_alerts.is_neighbor_alert(alert):
         root_host_id = await _down_subject(alert)
     grouped = await db.group_alert_into_incident(
-        int(alert["alert_id"]), root_host_id=root_host_id, window_minutes=window_minutes()
+        int(alert["alert_id"]),
+        root_host_id=root_host_id,
+        window_minutes=window_minutes(),
+        rules=await _rules_for(alert),
     )
     if grouped is None:
         return None

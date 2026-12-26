@@ -37,6 +37,7 @@ __all__ = [
     "get_running_diagnosis_run_id",
     "list_diagnosis_runbooks",
     "list_diagnosis_runs",
+    "seed_built_in_diagnosis_runbooks",
     "set_diagnosis_step_command_run",
     "start_diagnosis_step",
     "touch_diagnosis_run",
@@ -171,6 +172,53 @@ async def delete_diagnosis_runbook(runbook_id: int) -> bool:
         deleted = await cursor.fetchone() is not None
         await db.commit()
         return deleted
+    finally:
+        await db.close()
+
+
+# Held while the built-ins are written, so two servers starting at once add one.
+_SEED_LOCK_KEY = 0x44494147
+
+
+async def seed_built_in_diagnosis_runbooks(runbooks: list[dict]) -> int:
+    """Add the built-in runbooks that are not stored, and save a new version of
+    those a release has changed; each is found by its name among the built-ins.
+    ``runbooks`` are as ``clean_runbook`` gives them. Returns how many were
+    written. Custom runbooks, copies included, are never touched."""
+    db = await _dbcore.get_db()
+    try:
+        # A SELECT alone opens no transaction: the lock would be let go at once.
+        async with db.atomic():
+            await db.execute("SELECT pg_advisory_xact_lock(?)", (_SEED_LOCK_KEY,))
+        cursor = await db.execute(_SELECT + " WHERE r.built_in = 1 ORDER BY r.id, s.position")
+        stored = {found["name"]: found for found in _assemble(rows_to_list(await cursor.fetchall()))}
+        written = 0
+        for runbook in runbooks:
+            old = stored.get(runbook["name"])
+            if old is None:
+                cursor = await db.execute(
+                    "INSERT INTO diagnosis_runbooks "
+                    "(name, description, device_types_json, findings_json, default_finding, on_alerts_json, "
+                    "built_in, created_by) VALUES (?, ?, ?, ?, ?, ?, 1, 'system') RETURNING id",
+                    _values(runbook),
+                )
+                runbook_id = int((await cursor.fetchone())[0])
+            else:
+                steps = [{key: value for key, value in step.items() if key != "position"} for step in old["steps"]]
+                if {**old, "steps": steps} == {**old, **runbook}:
+                    continue
+                runbook_id = old["id"]
+                await db.execute(
+                    "UPDATE diagnosis_runbooks SET name = ?, description = ?, device_types_json = ?, "
+                    "findings_json = ?, default_finding = ?, on_alerts_json = ?, version = version + 1, "
+                    "updated_at = datetime('now') WHERE id = ?",
+                    (*_values(runbook), runbook_id),
+                )
+                await db.execute("DELETE FROM diagnosis_runbook_steps WHERE runbook_id = ?", (runbook_id,))
+            await _insert_steps(db, runbook_id, runbook["steps"])
+            written += 1
+        await db.commit()
+        return written
     finally:
         await db.close()
 

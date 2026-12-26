@@ -185,9 +185,9 @@ export interface MonitoringAlert {
  */
 export interface MonitoringIncident {
   id: number;
-  /** `site:<id>` or `root:<host id>`. */
+  /** `site:<id>`, `root:<host id>` or `rule:<correlation rule id>`. */
   group_key: string;
-  /** `site` (one site within the time window) or `root_cause` (a down host with no site). */
+  /** `site` (one site within the time window), `root_cause` (a down host with no site) or `rule` (a correlation rule). */
   cause: string;
   site_id: number | null;
   site_name: string;
@@ -1798,12 +1798,31 @@ export interface CriticalInterface {
   source: CriticalInterfaceSource;
 }
 
+/** Why a port counts when it is down (the first four), or does not. */
+export type PortDownReason =
+  | 'critical'
+  | 'port_channel'
+  | 'port_channel_member'
+  | 'network'
+  | 'end_device'
+  | 'unknown';
+
+export interface PortDownVerdict {
+  if_name: string;
+  counts: boolean;
+  reason: PortDownReason;
+  /** The last known neighbor's name, or ''. */
+  neighbor: string;
+}
+
 /** GET/PUT /api/monitoring/hosts/{host_id}/critical-interfaces. */
 export interface CriticalInterfaces {
   host_id: number;
   /** Echoes the `critical_links_auto` monitoring setting. */
   auto_links: boolean;
   interfaces: CriticalInterface[];
+  /** Whether each port counts when it is down; only with the interface down alert scope `network_links`. */
+  ports?: PortDownVerdict[];
 }
 
 export const criticalInterfacesKey = (hostId: number | null) => ['critical-interfaces', hostId] as const;

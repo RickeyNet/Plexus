@@ -15,7 +15,7 @@ Tables from p to r (part 1 of 3). Per table, what a change to it moves, first or
   - `netcontrol/diagnosis_runner.py:_silent_hop` uses `list_path_test_runs`
   - `netcontrol/diagnosis_runner.py:_walk` uses `finish_diagnosis_step`
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_path_test_runs`
-  - `netcontrol/routes/path_tests.py:get_path_test_run` uses `get_path_test_run` · `GET /api/monitoring/path-tests/{test_id}/runs/{run_id}` ← `api/serviceMonitoring.ts:usePathTestRun` (used by `pages/Topology/RunOnMapCard.tsx`)
+  - `netcontrol/routes/path_tests.py:get_path_test_run` uses `get_path_test_run` · `GET /api/monitoring/path-tests/{test_id}/runs/{run_id}` ← `api/serviceMonitoring.ts:usePathTestRun` (used by `pages/Jobs/DeviceDiagnosis.tsx`, `pages/Topology/RunOnMapCard.tsx`)
   - `netcontrol/routes/path_tests.py:list_path_test_runs` uses `list_path_test_runs` · `GET /api/monitoring/path-tests/{test_id}/runs` ← `api/serviceMonitoring.ts:usePathTestRuns` (used by `pages/Monitoring/PathTestDetailModal.tsx`)
   - `netcontrol/routes/path_tests.py:record_run` uses `record_path_test_run`
 - Candidate tests: `tests/test_path_tests.py`, `tests/test_diagnosis_runner.py`
@@ -32,7 +32,7 @@ Tables from p to r (part 1 of 3). Per table, what a change to it moves, first or
   - `netcontrol/routes/remote_pollers.py`: `_store_checks`, `_work_checks`, `delete_poller`
 - Routes (7): `DELETE /api/admin/remote-pollers/{poller_id}`, `GET /api/monitoring/path-tests`, `POST /api/monitoring/path-tests`, `DELETE /api/monitoring/path-tests/{test_id}`, `PUT /api/monitoring/path-tests/{test_id}`, `GET /api/monitoring/path-tests/{test_id}/runs` (+1)
 - Requested by (7): `api/remotePollers.ts:useDeleteRemotePoller`, `api/serviceMonitoring.ts:useCreatePathTest`, `api/serviceMonitoring.ts:useDeletePathTest`, `api/serviceMonitoring.ts:usePathTestRun`, `api/serviceMonitoring.ts:usePathTestRuns`, `api/serviceMonitoring.ts:usePathTests` (+1)
-- Candidate tests: `tests/test_path_tests.py`, `tests/test_remote_poller_checks.py`, `tests/test_dashboard_checks.py`, `tests/test_diagnosis_runner.py`, `tests/test_remote_poller_failover.py`, `tests/test_remote_pollers.py`
+- Candidate tests: `tests/test_path_tests.py`, `tests/test_remote_poller_checks.py`, `tests/test_dashboard_checks.py`, `tests/test_diagnosis_runner.py`, `tests/test_diagnosis_builtins.py`, `tests/test_remote_poller_failover.py` (+1)
 
 ## `playbooks`
 
@@ -73,6 +73,17 @@ Tables from p to r (part 1 of 3). Per table, what a change to it moves, first or
   - `netcontrol/poller_health.py:snapshot` uses `list_poll_sweeps`
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `delete_old_poll_sweeps`
 - Candidate tests: `tests/test_poller_health.py`
+
+## `port_last_links`
+
+- Created in: base schema, 0244_port_last_links
+- Queries (2):
+  - `routes/db/port_links.py`: `_save`, `list_port_last_links`
+- Callers (3):
+  - `netcontrol/port_links.py:_build` uses `list_port_last_links`
+  - `netcontrol/port_links.py:record_meraki` uses `list_port_last_links`
+  - `netcontrol/port_links.py:record_neighbors` uses `list_port_last_links`
+- Candidate tests: `tests/test_port_links.py`, `tests/test_report_definition_delete.py`, `tests/test_report_definition_update.py`, `tests/test_secret_reference_authoring.py`, `tests/test_sign_in_transport_defaults.py`, `tests/test_unused_sign_in.py`
 
 ## `power_feeds`
 

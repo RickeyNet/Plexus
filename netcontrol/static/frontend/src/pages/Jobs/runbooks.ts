@@ -21,6 +21,17 @@ export const STEP_KINDS: readonly { value: RunbookStepKind; label: string }[] = 
 /** The metrics a poll step may read (`running_checks.POLL_METRICS`). */
 export const POLL_METRICS = [...BASELINE_METRICS, { value: 'uptime_seconds', label: 'Uptime (seconds)' }];
 
+/** What a show step may read by name (`diagnosis_runbooks.SHOW_TOPICS`). */
+export const SHOW_TOPICS = [
+  ['system', 'Version and uptime'], ['cpu', 'CPU'], ['memory', 'Memory'], ['log', 'Log'],
+  ['interfaces', 'Interface state'], ['counters', 'Interface error counters'], ['err_disabled', 'Error-disabled ports'],
+  ['neighbors', 'Neighbors and ARP'], ['routes', 'Routes'], ['bgp', 'BGP'], ['ospf', 'OSPF'], ['eigrp', 'EIGRP'],
+  ['isis', 'IS-IS'], ['vpn', 'VPN'], ['qos', 'QoS'], ['spanning_tree', 'Spanning tree'], ['mac_table', 'MAC table'],
+  ['port_channel', 'Port channels'], ['environment', 'Environment'], ['modules', 'Modules'],
+  ['redundancy', 'Redundancy'], ['gateway', 'Gateway redundancy'], ['ntp', 'Time sync'], ['poe', 'PoE'],
+  ['dhcp', 'DHCP'], ['sessions', 'Sessions'],
+].map(([value, label]) => ({ value, label }));
+
 export const OUTCOMES = [
   { key: 'on_pass', label: 'If it passes' },
   { key: 'on_fail', label: 'If it fails' },
@@ -38,6 +49,8 @@ export interface StepDraft extends Record<Outcome, Target> {
   label: string;
   /** One command per line. */
   commands: string;
+  /** What a show step reads with each device type's own commands. */
+  topics: string[];
   read: Exclude<RunningCheckRead, 'metric'>;
   command: string;
   pattern: string;
@@ -80,6 +93,7 @@ export function newStep(): StepDraft {
     kind: 'show',
     label: '',
     commands: '',
+    topics: [],
     read: 'neighbors',
     command: '',
     pattern: '',
@@ -125,6 +139,7 @@ function draftStep(step: RunbookStep): StepDraft {
     kind: step.kind,
     label: step.label,
     commands: Array.isArray(p.commands) ? p.commands.join('\n') : '',
+    topics: Array.isArray(p.topics) ? p.topics.map(String) : [],
     read: (p.read as StepDraft['read'] | undefined) ?? draft.read,
     command: text(read.command),
     pattern: text(read.pattern),
@@ -207,7 +222,10 @@ const number = (value: string) => (value.trim() === '' || !Number.isFinite(Numbe
 function paramsFor(step: StepDraft): Record<string, unknown> {
   switch (step.kind) {
     case 'show':
-      return { commands: step.commands.split('\n').map((c) => c.trim()).filter(Boolean) };
+      return {
+        commands: step.commands.split('\n').map((c) => c.trim()).filter(Boolean),
+        ...(step.topics.length && { topics: step.topics }),
+      };
     case 'check': {
       const params = {
         command: { command: step.command.trim(), pattern: step.pattern, regex: step.regex },

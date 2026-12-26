@@ -230,7 +230,7 @@ def device_op_semaphore() -> asyncio.Semaphore:
 # ── Monitoring defaults ─────────────────────────────────────────────────────
 
 # The values of the interface_down_alert_scope setting (see below).
-INTERFACE_DOWN_ALERT_SCOPES: tuple[str, ...] = ("all", "critical")
+INTERFACE_DOWN_ALERT_SCOPES: tuple[str, ...] = ("all", "critical", "network_links")
 
 # Interface history tiers (netcontrol/interface_history.py): the per-poll
 # samples (detail; outlast the longest billing period, 31 days, by a few
@@ -315,6 +315,13 @@ MONITORING_DEFAULTS = {
     # A host is reported down (the host_down / host_unreachable alerts) once
     # this many of its last polls in a row failed.
     "host_down_after_polls": 2,
+    # An inventory host, or a collected device, link or tunnel, that changes
+    # between up and down this many times within flap_window_minutes raises
+    # one flapping alert that holds back its down and recovery notices
+    # (netcontrol/flapping.py). 0 turns it off; 2 to 100.
+    "flap_change_count": 4,
+    # Also how long it must not change before the alert resolves; 5 to 1440.
+    "flap_window_minutes": 30,
     # A host the central server polls whose newest stored poll is older
     # than this many of its own poll intervals raises one not_polled alert
     # (netcontrol/poll_staleness.py); 2 to 50.
@@ -329,9 +336,12 @@ MONITORING_DEFAULTS = {
     "poll_behind_after_intervals": 3,
     # The built-in per-host interface_down alert (a count of the down
     # interfaces): "all" raises it for any down interface, "critical" does
-    # not raise it (each critical interface raises its own alert). The
-    # Dashboard's interfaces down count follows it
-    # (monitoring.annotate_interface_down_scope).
+    # not raise it (each critical interface raises its own alert),
+    # "network_links" counts only the ports that link network devices
+    # (netcontrol/port_links.py). The Dashboard's interfaces down count
+    # follows it (monitoring.annotate_interface_down_scope). "all" is what a
+    # missing setting means, so an updated install keeps it; a new install
+    # starts on "network_links" (migration 0245).
     "interface_down_alert_scope": "all",
     # Every interface with a CDP / LLDP neighbor that is an inventory host
     # counts as critical, besides the ones an operator flagged.
@@ -1985,6 +1995,11 @@ def _sanitize_monitoring_config(data: dict | None) -> dict:
             cfg["alert_commands_min_severity"] = severity
         cfg["host_down_after_polls"] = max(
             1, min(10, int(data.get("host_down_after_polls", cfg["host_down_after_polls"])))
+        )
+        flap_changes = int(data.get("flap_change_count", cfg["flap_change_count"]))
+        cfg["flap_change_count"] = 0 if flap_changes <= 0 else max(2, min(100, flap_changes))
+        cfg["flap_window_minutes"] = max(
+            5, min(1440, int(data.get("flap_window_minutes", cfg["flap_window_minutes"])))
         )
         cfg["not_polled_after_intervals"] = max(
             2, min(50, int(data.get("not_polled_after_intervals", cfg["not_polled_after_intervals"])))

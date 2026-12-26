@@ -31,6 +31,15 @@ Modules imported mostly by `pages-monitoring` files (part 2 of 5). Each exported
 - `useUpdateGraphTreeNode`: `PUT /api/graph-trees/{treeId}/nodes/{nodeId}` → `netcontrol/routes/graph_templates.py:update_graph_tree_node_api` · used by `pages/GraphTemplates/GraphTreeNodeModal.tsx`
 - `useDeleteGraphTreeNode`: `DELETE /api/graph-trees/{treeId}/nodes/{nodeId}` → `netcontrol/routes/graph_templates.py:delete_graph_tree_node_api` · used by `pages/GraphTemplates/GraphTreeDetailModal.tsx`
 
+## netcontrol/static/frontend/src/api/groupingRules.ts
+
+- `useGroupingRules`: `GET /api/monitoring/correlation-rules` → `netcontrol/routes/correlation_rules.py:list_correlation_rules_api` · used by `pages/Monitoring/GroupingRulesTab.tsx`
+- `useCreateGroupingRule`: `POST /api/monitoring/correlation-rules` → `netcontrol/routes/correlation_rules.py:create_correlation_rule_api` · used by `pages/Monitoring/GroupingRuleModal.tsx`
+- `useUpdateGroupingRule`: `PUT /api/monitoring/correlation-rules/{id}` → `netcontrol/routes/correlation_rules.py:update_correlation_rule_api` · used by `pages/Monitoring/GroupingRuleModal.tsx`
+- `useEnableGroupingRule`: `POST /api/monitoring/correlation-rules/{id}/enabled` → `netcontrol/routes/correlation_rules.py:enable_correlation_rule_api` · used by `pages/Monitoring/GroupingRulesTab.tsx`
+- `useDeleteGroupingRule`: `DELETE /api/monitoring/correlation-rules/{id}` → `netcontrol/routes/correlation_rules.py:delete_correlation_rule_api` · used by `pages/Monitoring/GroupingRulesTab.tsx`
+- `useTestGroupingRule`: `POST /api/monitoring/correlation-rules/test` → `netcontrol/routes/correlation_rules.py:test_correlation_rule_api` · used by `pages/Monitoring/GroupingRuleModal.tsx`
+
 ## netcontrol/static/frontend/src/api/inventory.ts
 
 - `inventoryGroupsQueryOptions`: `GET /api/inventory` → `netcontrol/routes/inventory.py:list_groups`

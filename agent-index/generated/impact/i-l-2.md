@@ -4,6 +4,45 @@
 
 Tables from i to l (part 2 of 4). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `interface_ts`
+
+- Created in: base schema, 0200_interface_history_tiers
+- Queries (21):
+  - `routes/db/billing.py`: `get_billing_samples_for_period`, `get_billing_samples_start`
+  - `routes/db/interface_history.py`: `interface_ts_heaps_before`, `interface_window_p95`, `rollup_interface_tier`
+  - `routes/db/metrics.py` (14): `_interface_latest`, `_interface_parts_sql`, `_top_interfaces_from_rollups` (+11)
+  - `routes/db/monitoring.py`: `get_top_flapping_interfaces`
+  - `routes/db/reporting.py`: `generate_interface_report_data`
+- Callers (14 in 6 files):
+  - `netcontrol/interface_history.py`: `run_tier_rollup`
+  - `netcontrol/routes/billing.py`: `_partial_from`, `generate_billing_for_circuit`, `get_period_usage`
+  - `netcontrol/routes/dashboards.py`: `dashboard_top_interface_flaps_api`, `dashboard_top_interface_utilization_api`, `dashboard_top_interfaces_api`
+  - `netcontrol/routes/metrics_engine.py`: `interface_timeseries`, `run_interface_rollup`, `store_interface_ts_from_poll`
+  - `netcontrol/routes/monitoring.py`: `interface_utilization_summary_api`, `port_detail_api`
+  - `netcontrol/routes/reporting.py`: `_generate_report_rows`, `export_interface_csv`
+- Routes (8): `GET /api/billing/periods/{period_id}/usage`, `GET /api/dashboard/top-interface-flaps`, `GET /api/dashboard/top-interface-utilization`, `GET /api/dashboard/top-interfaces`, `GET /api/interfaces/{host_id}/port/{if_index}`, `GET /api/interfaces/{host_id}/summary` (+2)
+- Requested by (6): `api/dashboard.ts:useTopInterfaceFlaps`, `api/dashboard.ts:useTopInterfaceUtilization`, `api/dashboard.ts:useTopInterfaces`, `api/deviceDetail.ts:useInterfaceTimeSeries`, `api/metricCompare.ts:useCompareData`, `api/reports.ts:useBillingPeriodUsage`
+- Candidate tests: `tests/test_interface_ts_rollups.py`, `tests/test_interface_ts_multi.py`, `tests/test_sample_timestamptz.py`, `tests/test_interface_history_tiers.py`, `tests/test_metrics_set_based_queries.py`, `tests/test_billing_interface_match.py` (+13)
+
+## `interface_ts_rollup_coverage`
+
+- Created in: base schema, 0146_interface_ts_rollups
+- Queries (3):
+  - `routes/db/metrics.py`: `_interface_rollup_span`, `get_interface_rollup_coverage`, `rollup_interface_ts`
+- Callers (1):
+  - `netcontrol/routes/metrics_engine.py:run_interface_rollup` uses `get_interface_rollup_coverage`, `rollup_interface_ts`
+- Candidate tests: `tests/test_interface_ts_rollups.py`
+
+## `interface_ts_rollups`
+
+- Created in: base schema, 0146_interface_ts_rollups
+- Queries (4):
+  - `routes/db/metrics.py`: `_interface_parts_sql`, `_top_interfaces_from_rollups`, `delete_old_interface_ts_rollups`, `rollup_interface_ts`
+- Callers (2):
+  - `netcontrol/routes/metrics_engine.py:run_interface_rollup` uses `rollup_interface_ts`
+  - `netcontrol/routes/metrics_engine.py:run_retention_cleanup` uses `delete_old_interface_ts_rollups`
+- Candidate tests: `tests/test_interface_ts_rollups.py`, `tests/test_load_scratch.py`
+
 ## `interface_ts_tier_coverage`
 
 - Created in: base schema, 0200_interface_history_tiers
@@ -47,7 +86,7 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - (+44 files)
 - Routes (62): `POST /api/admin/chatops/presets`, `PUT /api/admin/discovery-crawl`, `POST /api/admin/discovery-crawl/finds/add`, `POST /api/admin/hosts/confirm-address`, `GET /api/admin/monitoring/certificates/overrides`, `PUT /api/admin/monitoring/certificates/overrides/{scope}/{ref_id}` (+56)
 - Requested by (57): `api/certificates.ts:useCertificateOverrides`, `api/certificates.ts:useSetCertificateOverride`, `api/chatops.ts:useCreateChatJobPreset`, `api/compliance.ts:useBulkCreateAssignments`, `api/compliance.ts:useComplianceAssignments`, `api/compliance.ts:useScanAssignmentsBulk` (+51)
-- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_monitoring_mode.py`, `tests/test_api_token_credential_routes.py`, `tests/test_object_scope_api.py`, `tests/test_poll_intervals.py`, `tests/test_object_scope_features.py` (+299)
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_monitoring_mode.py`, `tests/test_api_token_credential_routes.py`, `tests/test_object_scope_api.py`, `tests/test_poll_intervals.py`, `tests/test_object_scope_features.py` (+302)
 
 ## `ipam_allocations`
 
@@ -123,36 +162,3 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/ipam.py:snapshot_utilization_api` uses `snapshot_subnet_utilization` · `POST /api/ipam/utilization/snapshot` ← `api/ipam.ts:useTakeUtilizationSnapshot` (used by `pages/Ipam/UtilizationTrend.tsx`)
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `expire_stale_pending_allocations`
 - Candidate tests: `tests/test_ipam_allocate.py`, `tests/test_ipam_history.py`, `tests/test_ipam_seen.py`, `tests/test_opnsense_names.py`, `tests/test_ipam_snapshot.py`, `tests/test_hot_handler_json_path.py` (+1)
-
-## `ipam_prefixes`
-
-- Created in: base schema, 0018_add_ipam_sync_tables
-- Queries (21):
-  - `routes/db/ipam.py` (12): `create_ipam_prefix`, `delete_ipam_prefix`, `generate_ipam_utilization_report_data` (+9)
-  - `routes/db/ipam_model.py` (4): `find_namespace_prefix`, `get_aggregate_detail`, `get_namespace_detail` (+1)
-  - `routes/db/network_objects.py` (4): `_scoped_vrf_counts`, `get_vrf`, `get_vrf_detail` (+1)
-  - `routes/db/organization.py`: `set_prefix_tenant`
-- Callers (49 in 16 files):
-  - `netcontrol/routes/ipam.py` (14): `allocate_ip_api`, `define_local_prefix`, `delete_ipam_prefix_api` (+11)
-  - `netcontrol/routes/ipam_model.py` (6): `get_aggregate`, `get_namespace`, `get_vrf_route_targets` (+3)
-  - `netcontrol/bulk_import.py` (5): `AddressAdapter.load`, `HostAdapter.load`, `PrefixAdapter.apply` (+2)
-  - `netcontrol/routes/network_objects.py` (4): `delete_vrf`, `get_vrf`, `list_vrfs` (+1)
-  - `netcontrol/routes/reporting.py`: `_generate_report_rows`, `export_ipam_utilization_csv`, `export_ipam_utilization_pdf`
-  - `netcontrol/sync/adapters/plexus.py`: `PlexusAdapter._delete`, `PlexusAdapter._load_prefixes`, `PlexusAdapter._load_vrfs`
-  - (+10 files)
-- Routes (21): `GET /api/ipam/aggregates/{aggregate_id}`, `POST /api/ipam/allocate`, `GET /api/ipam/export`, `GET /api/ipam/namespaces/{namespace_id}`, `DELETE /api/ipam/prefixes/{prefix_id}`, `PATCH /api/ipam/prefixes/{prefix_id}` (+15)
-- Requested by (16): `api/dcim.ts:useDcimRecord`, `api/ipam.ts:ipamExportUrl`, `api/ipam.ts:useDeleteIpamPrefix`, `api/ipam.ts:useDeleteIpamSource`, `api/ipam.ts:useIpamSources`, `api/ipam.ts:useIpamSubnetDetail` (+10)
-- Candidate tests: `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_organization.py`, `tests/test_ipam_allocate.py`, `tests/test_network_objects_db.py`, `tests/test_validation_rules.py` (+30)
-
-## `ipam_reach_rules`
-
-- Created in: base schema, 0182_ipam_reach_rules
-- Queries (5):
-  - `routes/db/ipam_reach.py`: `create_ipam_reach_rule`, `delete_ipam_reach_rule`, `get_ipam_reach_rule`, `list_ipam_reach_rules`, `update_ipam_reach_rule`
-- Callers (5):
-  - `netcontrol/routes/ipam.py:read_overview` uses `list_ipam_reach_rules`
-  - `netcontrol/routes/ipam_model.py:create_reach_rule` uses `create_ipam_reach_rule` · `POST /api/ipam/reach-rules` ← `api/ipamReach.ts:useCreateReachRule` (used by `pages/Ipam/ReachRulesTab.tsx`)
-  - `netcontrol/routes/ipam_model.py:delete_reach_rule` uses `delete_ipam_reach_rule` · `DELETE /api/ipam/reach-rules/{rule_id}` ← `api/ipamReach.ts:useDeleteReachRule` (used by `pages/Ipam/ReachRulesTab.tsx`)
-  - `netcontrol/routes/ipam_model.py:list_reach_rules` uses `list_ipam_reach_rules` · `GET /api/ipam/reach-rules` ← `api/ipamReach.ts:useReachRules` (used by `pages/Ipam/ReachRulesTab.tsx`)
-  - `netcontrol/routes/ipam_model.py:update_reach_rule` uses `get_ipam_reach_rule`, `update_ipam_reach_rule` · `PUT /api/ipam/reach-rules/{rule_id}` ← `api/ipamReach.ts:useUpdateReachRule` (used by `pages/Ipam/ReachRulesTab.tsx`)
-- Candidate tests: `tests/test_ipam_reach_rules.py`

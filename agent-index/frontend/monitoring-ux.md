@@ -242,7 +242,7 @@ lists, dashboard lists and switcher, setup guide and Top Talkers (flow addresses
 - 2026-12-12 (MC-14; its map rows dropped: RulesTab, SuppressionsTab,
   SlaTargetsTab, SyslogRulesTab, TrapRulesSection): five sub-tabs
   (`CONFIGURE_TABS`): Rules (`ConfigureRulesTab.tsx`, `?kind=`
-  `metric|syslog|trap|feed`; the feeds are a Kind, not a sixth sub-tab),
+  `metric|syslog|trap|feed|grouping`; the feeds are a Kind, not a sixth sub-tab),
   Suppressions, SLA Targets, OID Profiles, Graphs (`GraphsTab.tsx`,
   sections; hash scroll waits for the lists through its target). Redirects
   may add a query or hash (`lib/redirectTarget.ts`). Counts: `GET

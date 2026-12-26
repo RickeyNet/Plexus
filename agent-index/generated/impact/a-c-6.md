@@ -89,7 +89,7 @@ Tables from a to c (part 6 of 6). Per table, what a change to it moves, first or
 - Callers (2):
   - `netcontrol/routes/monitoring.py:_load_critical_sets` uses `list_critical_interfaces`
   - `netcontrol/routes/monitoring.py:put_critical_interfaces` uses `replace_critical_interfaces` · `PUT /api/monitoring/hosts/{host_id}/critical-interfaces` ← `api/monitoring.ts:useSetCriticalInterfaces` (used by `pages/DeviceDetail/InterfaceTab.tsx`)
-- Candidate tests: `tests/test_interface_rules.py`, `tests/test_host_health.py`, `tests/test_topology_monitoring_overlay.py`
+- Candidate tests: `tests/test_interface_rules.py`, `tests/test_host_health.py`, `tests/test_port_links.py`, `tests/test_topology_monitoring_overlay.py`
 
 ## `custom_field_values`
 

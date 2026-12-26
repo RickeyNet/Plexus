@@ -54,6 +54,7 @@ Tables:
     monitoring_alert_reopens - each time an alert cleared and came back inside the cooldown (migration 0228)
     monitoring_incidents   - alerts of one event (a down root cause, one site in a time window) grouped
                              into one incident; monitoring_alerts.incident_id (migration 0206)
+    incident_correlation_rules - which two alerts a user wants in one incident (migration 0246)
     notification_outbox    - notices waiting for their notification channel, claimed by row (migration 0197)
     alert_external_tickets - the ticket or incident a ticketing channel opened for an alert (migration 0208)
     event_saved_searches   - a user's named searches of Monitoring > Events (migration 0209)
@@ -71,6 +72,7 @@ Tables:
     rest_pollers           - user-defined polls of a JSON endpoint whose values are custom metrics,
                              secret header encrypted (netcontrol/rest_pollers.py; migration 0214)
     critical_interfaces    - interfaces an operator flagged as critical, by host and name (migration 0152)
+    port_last_links        - the last neighbors and port-channel of each port (migration 0244)
     path_tests             - scheduled traceroutes from the Plexus server, with path_test_runs (migration 0154)
     saved_paths            - path traces kept under a name and run on a schedule, with saved_path_runs (migration 0220)
     mac_watches            - the watched MAC addresses and where each was last seen, with mac_new_rules (where
@@ -1185,7 +1187,7 @@ CREATE TABLE IF NOT EXISTS monitoring_incidents (
     id              BIGINT PRIMARY KEY AUTOINCREMENT,
     group_key       TEXT    NOT NULL,
     -- site: grouped by site and time window; root_cause: a down host and
-    -- the alerts behind it (with no site).
+    -- the alerts behind it (with no site); rule: a correlation rule.
     cause           TEXT    NOT NULL DEFAULT 'site',
     -- geo_sites(id); no foreign key: that table is made further down.
     site_id         INTEGER DEFAULT NULL,
@@ -1199,12 +1201,33 @@ CREATE TABLE IF NOT EXISTS monitoring_incidents (
     state           TEXT    NOT NULL DEFAULT 'open',
     opened_at       TEXT    NOT NULL DEFAULT (datetime('now')),
     last_alert_at   TEXT    NOT NULL DEFAULT (datetime('now')),
-    resolved_at     TEXT
+    resolved_at     TEXT,
+    -- The incident_correlation_rules row that named it (NULL: none; migration
+    -- 0246). No foreign key: the title outlives a deleted rule.
+    correlation_rule_id INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_monitoring_incidents_open_key
     ON monitoring_incidents (group_key) WHERE state = 'open';
 CREATE INDEX IF NOT EXISTS idx_monitoring_incidents_state
     ON monitoring_incidents (state, id);
+
+-- Which two alerts a user wants in one incident (migration 0246,
+-- netcontrol/correlation_rules.py).
+CREATE TABLE IF NOT EXISTS incident_correlation_rules (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    -- The title of the incident.
+    title          TEXT    NOT NULL,
+    -- An alert's metric, its type or the name of its alert rule.
+    alert_a        TEXT    NOT NULL,
+    alert_b        TEXT    NOT NULL,
+    -- same_device, linked_devices or same_site.
+    relation       TEXT    NOT NULL,
+    window_minutes INTEGER NOT NULL DEFAULT 5,
+    enabled        INTEGER NOT NULL DEFAULT 1,
+    created_by     TEXT    NOT NULL DEFAULT '',
+    created_at     TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at     TEXT    NOT NULL DEFAULT (datetime('now'))
+);
 
 CREATE TABLE IF NOT EXISTS monitoring_alerts (
     id              BIGINT PRIMARY KEY AUTOINCREMENT,
@@ -1971,6 +1994,22 @@ CREATE TABLE IF NOT EXISTS critical_interfaces (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
     PRIMARY KEY (host_id, if_name)
 );
+
+-- 0244: what each port was last connected to (netcontrol/port_links.py). The
+-- migration adds the foreign key of org_ref (meraki_orgs is a migration table).
+CREATE TABLE IF NOT EXISTS port_last_links (
+    owner       TEXT    NOT NULL,
+    host_id     INTEGER DEFAULT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    org_ref     INTEGER DEFAULT NULL,
+    device_id   TEXT    NOT NULL DEFAULT '',
+    port_key    TEXT    NOT NULL,
+    neighbors   TEXT    NOT NULL DEFAULT '[]',
+    channel     TEXT    NOT NULL DEFAULT '',
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (owner, port_key)
+);
+CREATE INDEX IF NOT EXISTS idx_port_last_links_host ON port_last_links (host_id);
+CREATE INDEX IF NOT EXISTS idx_port_last_links_org ON port_last_links (org_ref);
 
 -- 0155: synthetic probes and services (netcontrol/synthetic_probes.py,
 -- netcontrol/routes/services.py, docs/service-monitoring.md).
@@ -5001,6 +5040,7 @@ from routes.db.circuits import *  # noqa: E402,F403
 from routes.db.cloud import *  # noqa: E402,F403
 from routes.db.command_runs import *  # noqa: E402,F403
 from routes.db.component_templates import *  # noqa: E402,F403
+from routes.db.correlation_rules import *  # noqa: E402,F403
 from routes.db.credentials import *  # noqa: E402,F403
 from routes.db.critical_interfaces import *  # noqa: E402,F403
 from routes.db.custom_fields import *  # noqa: E402,F403
@@ -5053,6 +5093,7 @@ from routes.db.path_tests import *  # noqa: E402,F403
 from routes.db.playbooks import *  # noqa: E402,F403
 from routes.db.poll_intervals import *  # noqa: E402,F403
 from routes.db.poller_health import *  # noqa: E402,F403
+from routes.db.port_links import *  # noqa: E402,F403
 from routes.db.qos import *  # noqa: E402,F403
 from routes.db.remote_pollers import *  # noqa: E402,F403
 from routes.db.reporting import *  # noqa: E402,F403

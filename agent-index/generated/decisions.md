@@ -308,6 +308,7 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 ## netcontrol/routes/state.py
 
+- `(module)`: Also how long it must not change before the alert resolves; 5 to 1440.
 - `(module)`: poll_concurrency is deliberately lower than SNMP's (each FTD caps at 5 shared HTTPS sessions, so we keep one session per host and a modest fan-out across the fleet).
 - `(module)`: Audit rows written for single sign-on callback failures that do not count toward the lockout (a request any website can make a browser send must not lock its address out).
 

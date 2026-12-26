@@ -18,6 +18,7 @@ import json
 import random
 import re
 import time
+from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -37,6 +38,7 @@ from netcontrol import (
     device_restart,
     dhcp_pools,
     escalation_policies,
+    flapping,
     ha_health,
     hardware_components,
     health_checks,
@@ -55,6 +57,7 @@ from netcontrol import (
     poll_schedule,
     poll_staleness,
     poller_health,
+    port_links,
     qos_health,
     remote_pollers,
     rest_pollers,
@@ -1309,7 +1312,8 @@ async def critical_interface_sets() -> dict[int, interface_rules.CriticalSet]:
 
 
 def interface_down_alert_scope() -> str:
-    """The ``interface_down_alert_scope`` setting: ``all`` or ``critical``."""
+    """The ``interface_down_alert_scope`` setting: ``all``, ``critical`` or
+    ``network_links``."""
     return str(
         state.MONITORING_CONFIG.get(
             "interface_down_alert_scope", state.MONITORING_DEFAULTS["interface_down_alert_scope"]
@@ -1317,26 +1321,55 @@ def interface_down_alert_scope() -> str:
     )
 
 
+async def port_verdicts(host_id: int, if_names: Iterable[str]) -> dict[str, port_links.Verdict]:
+    """Whether each of these interfaces of a host counts when it is down,
+    with the scope ``network_links``, and why."""
+    index = await port_links.load()
+    critical = (await _critical_sets()).get(host_id, _NO_CRITICAL)
+    return {name: index.verdict(host_id, name, critical) for name in if_names}
+
+
+async def interface_down_counts(host_id: int, if_index: int) -> bool:
+    """Whether the interface down alert scope counts a down interface a
+    device reported by its ifIndex (a ``linkDown`` trap). With ``all`` and
+    ``critical`` it does: they set the count alert only."""
+    if interface_down_alert_scope() != interface_rules.SCOPE_NETWORK_LINKS:
+        return True
+    rows = await db.get_interface_stats_for_host(host_id)
+    name = next((str(r.get("if_name") or "") for r in rows if int(r.get("if_index") or 0) == if_index), "")
+    return bool(name) and (await port_verdicts(host_id, [name]))[name].counts
+
+
 async def annotate_interface_down_scope(polls: list[dict]) -> str:
     """Add ``if_down_alert_count`` to each poll row and return the scope
     setting: the down interfaces the setting counts as a problem. With
     ``all`` that is ``if_down_count``; with ``critical`` only the down
     interfaces that are critical (flagged, or a neighbor link in the
-    automatic mode), so the unused ports of a switch are not counted. The
-    interface tables are read only for the hosts that have critical
-    interfaces and a down one."""
+    automatic mode), so the unused ports of a switch are not counted; with
+    ``network_links`` the ports that link network devices
+    (``port_verdicts``). The interface tables are read only for the hosts
+    with a down interface, with ``critical`` of those the ones that have
+    critical interfaces."""
     scope = interface_down_alert_scope()
-    if scope != interface_rules.SCOPE_CRITICAL:
+    if scope not in (interface_rules.SCOPE_CRITICAL, interface_rules.SCOPE_NETWORK_LINKS):
         for row in polls:
             row["if_down_alert_count"] = row.get("if_down_count")
         return scope
     critical = await _critical_sets() if polls else {}
     candidates = [
-        int(row["host_id"])
-        for row in polls
-        if row.get("host_id") is not None and (row.get("if_down_count") or 0) > 0 and int(row["host_id"]) in critical
+        int(row["host_id"]) for row in polls if row.get("host_id") is not None and (row.get("if_down_count") or 0) > 0
     ]
-    counts = interface_rules.count_critical_down(await db.list_down_interfaces(candidates), critical)
+    counts: dict[int, int]
+    if scope == interface_rules.SCOPE_CRITICAL:
+        candidates = [host_id for host_id in candidates if host_id in critical]
+        counts = interface_rules.count_critical_down(await db.list_down_interfaces(candidates), critical)
+    else:
+        index = await port_links.load()
+        counts = Counter(
+            host_id
+            for host_id, name in await db.list_down_interfaces(candidates)
+            if index.verdict(host_id, name, critical.get(host_id)).counts
+        )
     for row in polls:
         host_id = row.get("host_id")
         if row.get("if_down_count") is None or host_id is None:
@@ -1345,6 +1378,23 @@ async def annotate_interface_down_scope(polls: list[dict]) -> str:
         else:
             row["if_down_alert_count"] = counts.get(int(host_id), 0)
     return scope
+
+
+async def _close_uncounted_link_traps(host_id: int, if_details: list[dict], active_keys: Iterable[str]) -> None:
+    """Close, with no recovery notice, the host's open ``linkDown`` trap
+    alerts on ports the scope ``network_links`` does not count: raised under
+    another scope, or before the port's neighbor was known."""
+    from netcontrol import trap_rules
+
+    prefix = trap_rules.link_down_key(host_id, "")
+    open_ports = {key.removeprefix(prefix): key for key in active_keys if key.startswith(prefix)}
+    names = {str(i.get("if_index")): str(i.get("name") or "") for i in if_details}
+    found = {names[index]: key for index, key in open_ports.items() if names.get(index)}
+    if not found:
+        return
+    for name, verdict in (await port_verdicts(host_id, found)).items():
+        if not verdict.counts:
+            await db.resolve_monitoring_alerts(found[name], port_links.NOT_COUNTED_BY, notify=False)
 
 
 def _interface_table_read(res: dict) -> bool:
@@ -1517,8 +1567,15 @@ async def _evaluate_alerts_for_poll(
     # The per-host count of down interfaces; with interface_down_alert_scope
     # "critical" it is not raised (each critical interface raises its own,
     # below) and an open one resolves at the next poll that read the table.
-    if res["if_down_count"] > 0 and interface_down_alert_scope() != interface_rules.SCOPE_CRITICAL:
+    # With "network_links" it counts only the ports that link network devices.
+    down_scope = interface_down_alert_scope()
+    if _interface_table_read(res):
+        await port_links.record_members(host_id, res)
+    if res["if_down_count"] > 0 and down_scope != interface_rules.SCOPE_CRITICAL:
         down_names = [i["name"] for i in res["if_details"] if i.get("status") == "down"]
+        if down_scope == interface_rules.SCOPE_NETWORK_LINKS:
+            verdicts = await port_verdicts(host_id, down_names)
+            down_names = [name for name in down_names if verdicts[name].counts]
         if down_names:
             built_in_checks.append(
                 {
@@ -1605,6 +1662,8 @@ async def _evaluate_alerts_for_poll(
         built_in_checks.extend(critical_checks)
         for key in interface_rules.critical_down_cleared(host_id, critical_checks, await _active_keys()):
             await db.resolve_monitoring_alerts(key)
+        if down_scope == interface_rules.SCOPE_NETWORK_LINKS:
+            await _close_uncounted_link_traps(host_id, res["if_details"], await _active_keys())
 
     # CPU, memory, interfaces and VPN tunnels: an alert resolves at the first
     # poll that read the value and found the condition gone. A value the
@@ -2098,6 +2157,99 @@ def _host_reachability_message(
     return message
 
 
+async def _evaluate_host_flapping(
+    suppressions: list[dict] | None,
+    down: dict[int, dict],
+    classes: dict[int, host_reachability.Reachability],
+) -> tuple[set[int], set[int], int]:
+    """Start, keep and end the hosts' flapping alerts
+    (``netcontrol.flapping``). Returns the hosts flapping now (their down
+    alerts are held back), those that just stopped, and how many alerts
+    were raised or changed."""
+    open_alerts = {
+        int(a["host_id"]): a
+        for a in await db.list_flapping_alerts((flapping.HOST_METRIC,))
+        if a.get("host_id") is not None
+    }
+    threshold, window = flapping.settings()
+    if not open_alerts and threshold <= 0:
+        return set(), set(), 0
+    now = datetime.now(UTC)
+    opened = {h: flapping.parse_time(a.get("created_at")) for h, a in open_alerts.items()}
+    changes = await db.get_host_state_changes(flapping.history_start(now, window, opened.values()))
+    candidates = set(open_alerts) | {h for h, times in changes.items() if threshold > 0 and len(times) >= threshold}
+    if not candidates:
+        return set(), set(), 0
+    if suppressions is None:
+        suppressions = await db.get_active_alert_suppressions()
+    keys = {h: _host_alert_key(h, flapping.HOST_METRIC) for h in candidates}
+    closed = await db.get_alert_closed_times(keys.values())
+    held: set[int] = set()
+    ended: set[int] = set()
+    raised = 0
+    for host_id in sorted(candidates):
+        alert = open_alerts.get(host_id)
+        verdict = flapping.assess(
+            filter(None, map(flapping.parse_time, changes.get(host_id, []))),
+            now,
+            threshold,
+            window,
+            opened_at=opened.get(host_id),
+            closed_at=flapping.parse_time(closed.get(keys[host_id])),
+        )
+        if alert is None and not verdict.starts:
+            continue
+        host = await db.get_host(host_id)
+        if not host:
+            continue
+        suppressed = any(
+            _suppression_active_local(suppressions, host_id, m, host.get("group_id"))
+            for m in (flapping.HOST_METRIC, host_reachability.METRIC_DOWN)
+        )
+        if alert is not None and verdict.quiet:
+            # Down: the down alert follows in this sweep and is the notice.
+            # Only a host seen up again has recovered.
+            recovered = False
+            if host_id not in down and not suppressed:
+                last = await db.get_last_availability_state(host_id)
+                recovered = bool(last) and last["new_state"] == "up"
+            await db.resolve_monitoring_alerts(keys[host_id], "auto-resolved (stopped flapping)", notify=recovered)
+            ended.add(host_id)
+            continue
+        if alert is None:
+            cls = classes.get(host_id)
+            # Behind another host: that one is the cause.
+            if suppressed or (cls is not None and not cls.root_cause):
+                continue
+        held.add(host_id)
+        if suppressed:
+            continue
+        hostname = str(host.get("hostname") or host.get("ip_address") or f"host {host_id}")
+        text = flapping.message("Host", verdict)
+        if alert is None or alert.get("message") != text:
+            await db.create_monitoring_alert(
+                host_id=host_id,
+                poll_id=None,
+                alert_type=host_reachability.ALERT_TYPE,
+                metric=flapping.HOST_METRIC,
+                message=text,
+                severity="critical",
+                value=float(verdict.count),
+                threshold=float(threshold),
+                dedup_key=keys[host_id],
+                hostname=hostname,
+                hold_acknowledged=True,
+                root_host_id=host_id,
+            )
+            raised += 1
+        if alert is None:
+            for metric in host_reachability.METRICS:
+                await db.resolve_monitoring_alerts(
+                    _host_alert_key(host_id, metric), flapping.REPLACED_BY, notify=False
+                )
+    return held, ended, raised
+
+
 async def _evaluate_host_reachability(suppressions: list[dict] | None = None) -> int:
     """Raise and resolve the ``host_down`` / ``host_unreachable`` alerts
     from the hosts down now; run after each poll sweep. Returns how many
@@ -2116,11 +2268,12 @@ async def _evaluate_host_reachability(suppressions: list[dict] | None = None) ->
     async with _HOST_REACHABILITY_LOCK:
         _HOST_REACHABILITY_LAST[0] = time.monotonic()
         down, classes = await _current_host_reachability()
+        flapping_hosts, stopped_flapping, raised = await _evaluate_host_flapping(suppressions, down, classes)
         # Open, or acknowledged and held until the host answers: the held
         # ones are resolved (cleared) too, so the next outage alerts again.
         open_rows = await db.list_open_monitoring_alerts_by_metric(host_reachability.METRICS, include_held=True)
         if not classes and not open_rows:
-            return 0
+            return raised
         if suppressions is None:
             suppressions = await db.get_active_alert_suppressions()
         cooldown = int(
@@ -2131,12 +2284,12 @@ async def _evaluate_host_reachability(suppressions: list[dict] | None = None) ->
         open_by_key = {str(r.get("dedup_key") or ""): r for r in open_rows}
         entities_behind = await db.count_topology_entities_behind_hosts() if classes else {}
         keep: set[str] = set()
-        raised = 0
         for host_id, row in down.items():
             cls = classes.get(host_id)
             metric = host_reachability.METRIC_DOWN if cls and cls.root_cause else host_reachability.METRIC_UNREACHABLE
             if (
                 cls is None
+                or host_id in flapping_hosts
                 or not row["reported"]
                 or any(
                     _suppression_active_local(suppressions, host_id, m, row.get("group_id"))
@@ -2162,7 +2315,8 @@ async def _evaluate_host_reachability(suppressions: list[dict] | None = None) ->
                 dedup_key=key,
                 hostname=str(row.get("hostname") or ""),
                 notify=cls.root_cause,
-                cooldown_minutes=cooldown,
+                # After flapping, a host still down is a new alert with its notice.
+                cooldown_minutes=0 if host_id in stopped_flapping else cooldown,
                 hold_acknowledged=True,
                 # Its incident: the root cause's (netcontrol.incidents).
                 root_host_id=host_id if cls.root_cause else (cls.behind[0] if cls.behind else None),
@@ -4808,8 +4962,16 @@ async def admin_get_monitoring_config():
 async def admin_update_monitoring_config(body: dict, request: Request):
     _check_poll_interval_settings(body)
     _check_interface_skip_settings(body)
-    state.MONITORING_CONFIG = state._sanitize_monitoring_config(body)
+    # A caller that does not send the scope does not change it (its default
+    # differs between a new and an updated install).
+    scope = interface_down_alert_scope()
+    state.MONITORING_CONFIG = state._sanitize_monitoring_config({"interface_down_alert_scope": scope, **body})
     await db.set_auth_setting("monitoring", state.MONITORING_CONFIG)
+    if interface_down_alert_scope() != scope:
+        # The Meraki port alerts have no poll that would close them.
+        from netcontrol.routes.meraki_alerts import close_ports_not_counted
+
+        await close_ports_not_counted()
     # critical_links_auto changes which interfaces are critical.
     clear_critical_interface_cache()
     # A changed status poll interval is read at once.
@@ -5396,7 +5558,22 @@ async def _critical_interfaces_payload(host_id: int) -> dict:
     known: list[str] = []
     if critical.links:
         known = [str(r.get("if_name") or "") for r in await db.get_interface_stats_for_host(host_id)]
-    return {"host_id": host_id, "auto_links": auto, "interfaces": critical.listing(known)}
+    payload = {"host_id": host_id, "auto_links": auto, "interfaces": critical.listing(known)}
+    if interface_down_alert_scope() == interface_rules.SCOPE_NETWORK_LINKS:
+        # Whether each interface counts when it is down, and why.
+        index = await port_links.load()
+        rows = await db.get_interface_stats_for_host(host_id)
+        found = {name: index.verdict(host_id, name, critical) for r in rows if (name := str(r.get("if_name") or ""))}
+        if not found:
+            # A Meraki switch watched through its source has no interface table.
+            from netcontrol.routes.meraki_topology import switch_port_verdicts
+
+            found = await switch_port_verdicts(host_id, critical)
+        payload["ports"] = [
+            {"if_name": name, "counts": v.counts, "reason": v.reason, "neighbor": v.neighbor}
+            for name, v in found.items()
+        ]
+    return payload
 
 
 async def _require_critical_host(request: Request, host_id: int, *, write: bool = False) -> None:

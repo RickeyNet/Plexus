@@ -33,6 +33,7 @@ Database layer, app, wiki, tooling and test helpers. Backend tests (`tests/`, py
 - `test_db_like.py`: The shared LIKE substring helpers (``routes.db.like``).
 - `test_db_savepoint_elision.py`: SQLite-style failure semantics of the Postgres compat layer, on a real database, after the per-statement savepoint was dropped where it is…
 - `test_db_scalars.py`: The shared first-row readers (``routes.db.scalars``).
+- `test_diagnosis_builtins.py`: The built-in diagnosis runbooks: stored at start-up, read only, and each run on the sample outputs the parsers are tested with.
 - `test_diagnosis_routes.py`: The diagnosis runbook API: create, read, change and delete, who may do each, what is refused and what is audited.
 - `test_diagnosis_runbooks.py`: Diagnosis runbooks: what a step may be.
 - `test_diagnosis_runner.py`: Running a diagnosis runbook on a device: each step stored as it ends, the branches, the finding, and that every run ends: a device that doe…
@@ -50,6 +51,7 @@ Database layer, app, wiki, tooling and test helpers. Backend tests (`tests/`, py
 - `test_pagination_limits.py`: Negative-limit rejection on capped list endpoints.
 - `test_payload_cache.py`: The shared payload cache (``netcontrol.payload_cache``): one build per key for concurrent callers, TTL, size bound, invalidation by key, pr…
 - `test_perf_batch.py`: Unit tests for the performance-batch helpers:
+- `test_port_links.py`: The interface down alert scope "Links between network devices" (netcontrol/port_links.py, netcontrol/neighbor_kind.py): an unplugged end de…
 - `test_postgres_backend.py`: Postgres backend round-trips through the real database facade.
 - `test_postgres_compat.py`: Unit tests for the Postgres compat layer that don't need a real database.
 - `test_problem_map.py`: The topology around one alert or incident (``netcontrol.routes.problem_map``).

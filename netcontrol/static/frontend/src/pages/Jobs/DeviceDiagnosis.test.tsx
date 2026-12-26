@@ -3,6 +3,7 @@
 // hooks are mocked with invented data.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { DiagnosisRunDetail, DiagnosisRunStep, DiagnosisStart, Runbook } from '@/api/diagnosis';
@@ -18,6 +19,7 @@ const state = vi.hoisted(() => ({
   sent: [] as unknown[],
   answer: null as unknown,
   cancelled: [] as number[],
+  pathRead: [] as unknown[],
 }));
 
 vi.mock('@/api/auth', () => ({ useAuthStatus: () => ({ data: state.auth }) }));
@@ -50,6 +52,24 @@ vi.mock('@/api/serviceMonitoring', () => ({
     data: { path_tests: [{ id: 4, name: 'To data centre', host_id: 7 }] },
     isError: false,
   }),
+  usePathTestRun: (testId: number, runId: number) => {
+    state.pathRead.push([testId, runId]);
+    return {
+      data: {
+        id: runId,
+        started_at: '2026-01-02 02:59:00',
+        status: 'unreached',
+        rtt_ms: null,
+        // As the server scopes it: the second hop's host is not the reader's.
+        hops: [
+          { ttl: 1, address: '192.0.2.1', host_id: 7, hostname: 'edge-a', rtt_ms: 1.2, loss_pct: 0 },
+          { ttl: 2, address: '198.51.100.2', host_id: null, hostname: null, rtt_ms: 3.4, loss_pct: 0 },
+        ],
+      },
+      isError: false,
+      error: null,
+    };
+  },
 }));
 vi.mock('@/api/jobs', () => ({ useJobCredentials: () => ({ data: [{ id: 5, name: 'Lab login' }], isError: false }) }));
 
@@ -76,6 +96,7 @@ const step = (position: number, over: Partial<DiagnosisRunStep> = {}): Diagnosis
   summary: '',
   command_run_id: null,
   command_run_host_id: null,
+  path_run_id: null,
   started_at: null,
   ...over,
 });
@@ -123,6 +144,7 @@ beforeEach(() => {
     sent: [],
     answer: null,
     cancelled: [],
+    pathRead: [],
   });
   host = document.createElement('div');
   document.body.append(host);
@@ -225,6 +247,25 @@ describe('DeviceDiagnosis', () => {
     });
     click('Run Diagnosis');
     expect(state.sent).toEqual([{ runbook_id: 3, host_id: 7, path_test_id: 4 }]);
+  });
+
+  it('shows the stored hops a path step read, to a monitoring user only', () => {
+    state.runs = [run(1, { path_test_id: 4, steps: [step(1, { kind: 'path', result: 'fail', path_run_id: 21 })] })];
+    const render = () =>
+      act(() => root.render(<MemoryRouter><DeviceDiagnosis hostId={7} deviceType="cisco_ios" /></MemoryRouter>));
+    render();
+    click('View path of Look 1');
+    expect(state.pathRead[0]).toEqual([4, 21]);
+    const rows = [...document.querySelectorAll('[aria-label="Hops"] tbody tr')].map((r) =>
+      [...r.querySelectorAll('td')].slice(0, 3).map((c) => c.textContent),
+    );
+    expect(rows).toEqual([['1', '192.0.2.1', 'edge-a'], ['2', '198.51.100.2', '-']]);
+
+    state.auth = { username: 'alex', feature_access: ['jobs'] };
+    act(() => root.unmount());
+    root = createRoot(host);
+    render();
+    expect(button('View path of Look 1')).toBeUndefined();
   });
 
   it('shows earlier runs, and on an alert page no other run as its finding', () => {

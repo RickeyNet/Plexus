@@ -338,14 +338,18 @@ export interface MonitoringConfig {
   alert_commands_min_severity: 'info' | 'warning' | 'critical';
   /** Failed polls in a row before a host is reported down (1 to 10). */
   host_down_after_polls: number;
+  /** Changes between up and down within the window that make an item flapping (2 to 100; 0 is off). */
+  flap_change_count: number;
+  /** The flapping window, and how long without a change ends it (5 to 1440 minutes). */
+  flap_window_minutes: number;
   /** Own poll intervals without a stored poll before a centrally polled host raises its not polled alert (2 to 50). */
   not_polled_after_intervals: number;
   /** Global poll intervals without a check-in before a remote poller is offline (2 to 20, at least 5 minutes). */
   poller_offline_after_intervals: number;
   /** Poll intervals without a finished scheduled sweep before this server's poll loop raises its behind alert (2 to 20). */
   poll_behind_after_intervals: number;
-  /** "all": the per-host "N interfaces down" warning; "critical": only critical interfaces and rules alert. */
-  interface_down_alert_scope: 'all' | 'critical';
+  /** "all": the per-host "N interfaces down" warning; "critical": only critical interfaces and rules alert; "network_links": the warning counts only links between network devices. */
+  interface_down_alert_scope: 'all' | 'critical' | 'network_links';
   /** Interfaces with a CDP/LLDP link to another inventory device count as critical. */
   critical_links_auto: boolean;
   /** Days received syslog messages and SNMP traps are kept (1 to 3650; Monitoring > Events). */

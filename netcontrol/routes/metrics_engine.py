@@ -1296,6 +1296,14 @@ async def _downsampling_minute() -> None:
     except Exception as exc:
         LOGGER.warning("metrics: security event alert auto-resolve failed: %s", type(exc).__name__)
 
+    # Flapping alerts of collected entities that went quiet with no collection.
+    try:
+        from netcontrol.routes.topology_availability import evaluate_flapping
+
+        await evaluate_flapping()
+    except Exception as exc:
+        LOGGER.warning("metrics: flapping check failed: %s", type(exc).__name__)
+
     # Alerts of what a rule marks as not monitored (one can start to match with no collection).
     try:
         from netcontrol.routes.topology_availability import close_not_monitored

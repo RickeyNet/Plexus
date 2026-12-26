@@ -20,8 +20,8 @@ Related guides: [SLA monitoring](sla-monitoring.md),
   **Alerts**, **Events**, **Availability & SLA**, **Services**, **Capacity**
   and **Configure**; what each holds is in
   [The tabs at a glance](#the-tabs-at-a-glance). **Configure** has the
-  sub-tabs **Rules** (metric, syslog and trap rules and the vendor alert
-  feeds, by a **Kind** filter), **Suppressions**, **Not monitored**, **SLA Targets**, **OID
+  sub-tabs **Rules** (metric, syslog and trap rules, the vendor alert
+  feeds and the [grouping rules](#correlation-rules), by a **Kind** filter), **Suppressions**, **Not monitored**, **SLA Targets**, **OID
   Profiles** and **Graphs** (graph templates, host templates, graph trees;
   see [Configure](#configure)).
 - Every device a list names opens its device page in one click, every row
@@ -1786,6 +1786,38 @@ A restart may also raise the trap rule `trap_device_restart` (coldStart,
 warmStart) and the syslog reload rules: those are separate alert families
 and stay independent, so one reboot can show as one alert in each.
 
+### Flapping
+
+A device that goes down and up again and again raises one **flapping**
+alert instead of a new down alert and notice each time. It covers inventory
+hosts (polled) and the devices, links (uplinks, circuits, peerings) and
+tunnels (VPN connections) that integrations collect; not sites, services or
+certificates.
+
+- **Start:** **Flapping after (changes)** changes between up and down
+  (`flap_change_count`, default 4, 2 to 100, 0 turns it off) within
+  **Flapping window (minutes)** (`flap_window_minutes`, default 30, 5 to
+  1440), both in **Settings > Monitoring**. Going down is one change and
+  coming back another. The down alerts before that are raised as usual.
+- **While flapping:** the alert (critical; `host_flapping` or `topology
+  flapping`) gives the number of changes. The open down alert is closed
+  without a notice, and no down or recovery notice is sent for the item,
+  also not by the Meraki or vendor alert feeds that report it down.
+- **End:** once the item has not changed for the same number of minutes. If
+  it is up, the flapping alert resolves and sends its recovery notice. If it
+  is down, the flapping alert closes without one and the normal down alert
+  is raised with its notice.
+- **Suppressed, muted or behind another:** a suppression of `host_down` or
+  `host_flapping` on a host, or a mute of a collected entity (or a rule that
+  leaves it unmonitored), raises no flapping alert; neither does an item
+  that is down behind another that is down.
+- **Acknowledge** keeps the alert and the hold. **Resolve** ends it: it
+  takes the same number of new changes to start again.
+
+The changes are counted from the stored state history, so a restart of
+Plexus changes nothing. A change between two polls or collections is not
+seen: with polls 5 minutes apart, 4 changes need at least 15 minutes.
+
 ### Host down and unreachable hosts
 
 A host whose poll fails (no SNMP, SSH or ping answer) is recorded as down
@@ -2262,7 +2294,7 @@ a line that says what it shows.
 | **Availability & SLA** | **Devices** (`/monitoring/availability`), **Integrations** (`/monitoring/availability/integrations`), **SLA** (`/monitoring/availability/sla`) | When each inventory device and each site, uplink, tunnel or cloud connection the integrations report was up or down, with its outages ([Availability](#availability)); uptime, latency, jitter and loss against the SLA targets ([SLA Monitoring](sla-monitoring.md)) |
 | **Services** | **Services**, **Probes**, **Path tests** (`/monitoring/services`, `/monitoring/services/probes`, `/monitoring/services/path-tests`) | Services built from hosts, interfaces and probes, the synthetic probes and the scheduled traceroutes ([Synthetic probes and services](#synthetic-probes-and-services), [Path tests](#path-tests)) |
 | **Capacity** | none (`/monitoring/capacity`) | Each host's trend of a metric projected to a threshold, each interface's utilization trend and days to its threshold, and the DHCP pools ([Capacity](#capacity)) |
-| **Configure** | **Rules** (`/monitoring/configure`), **Suppressions**, **Not monitored**, **SLA Targets**, **OID Profiles**, **Graphs** (`/monitoring/configure/<sub>`) | The setup behind the other tabs ([Configure](#configure)): **Rules** lists the metric, syslog and trap rules and the vendor alert feeds (settings, **Poll Now**, the Cato checks' **Run Check**; [Vendor alerts](#vendor-alerts)) by a **Kind** filter, each rule with its open alerts; **Graphs** holds the graph templates, host templates and graph trees |
+| **Configure** | **Rules** (`/monitoring/configure`), **Suppressions**, **Not monitored**, **SLA Targets**, **OID Profiles**, **Graphs** (`/monitoring/configure/<sub>`) | The setup behind the other tabs ([Configure](#configure)): **Rules** lists the metric, syslog and trap rules and the vendor alert feeds (settings, **Poll Now**, the Cato checks' **Run Check**; [Vendor alerts](#vendor-alerts)) and the [grouping rules](#correlation-rules) by a **Kind** filter, each rule that raises alerts with its open alerts; **Graphs** holds the graph templates, host templates and graph trees |
 
 **Events, Security and Alerts.** **Syslog & traps** lists every message and
 trap as it arrived, most of which raise nothing; **Security (IDS)** lists
@@ -2466,7 +2498,8 @@ device raise one alert for the device (none when a suppression covers it),
 and an acknowledged alert leaves the default list. The interfaces down row
 follows the interface alert scope: with **Critical interfaces only** it
 counts the critical interfaces that are down and reads "critical interfaces
-down", so the unused ports of the switches are not counted
+down", with **Links between network devices** it counts those links and reads
+"network links down", so the unused ports of the switches are not counted
 ([the count alert](#critical-interfaces-and-per-interface-rules)). Each row
 opens the list of what it counts: the devices rows **Devices** filtered to
 the devices not OK (`/monitoring?problems=1`), the interfaces row the
@@ -2679,7 +2712,7 @@ Alerts come from these sources:
 |---|---|---|
 | CPU or memory at or above the threshold in **Settings > Monitoring** (default 90%) | `cpu`, `memory` | Warning, critical at 95% or more |
 | A host that stopped answering polls, as the root cause or behind one (one alert per host) | `host_down`, `host_unreachable` | Critical; info, not notified; see [Host down and unreachable hosts](#host-down-and-unreachable-hosts) |
-| Interfaces down but not admin down (one alert per host; not raised when `interface_down_alert_scope` is `critical`) | `interface_down` | Warning |
+| Interfaces down but not admin down (one alert per host; not raised when `interface_down_alert_scope` is `critical`, only for links between network devices when it is `network_links`) | `interface_down` | Warning |
 | A critical interface down, or flagged and missing from the interface table (one alert per interface) | `interface_critical_down` | Critical; see [Critical interfaces and per-interface rules](#critical-interfaces-and-per-interface-rules) |
 | VPN tunnels down (one alert per host from the SSH read; one per peer from the [Cisco IPsec tunnel](#cisco-ipsec-tunnels) read) | `vpn_down` | Warning |
 | A hardware module not working (one alert per module) | `module_down` | Critical; see [Hardware module health](#hardware-module-health) |
@@ -2794,6 +2827,9 @@ groups on its own. An alert of a device with no site and no down root cause,
 and an alert with no device (a probe, path test or vendor feed entry with no
 inventory device), is in no incident.
 
+**By your own rules.** A [correlation rule](#correlation-rules) goes before
+both: the two alerts it names share one incident under the title you chose.
+
 **When one opens.** An incident opens with the second alert of a site within
 the window, taking in the open alerts of the site raised in the window, or
 with the first alert behind a down device. A lone alert stays a lone alert.
@@ -2828,6 +2864,57 @@ alerts is on a device they may read, and only those alerts and their counts.
 **Settings.** **Settings > Monitoring > Alerting and escalation**: **Group
 alerts into incidents** (on by default; off: every alert stands alone and is
 notified) and **Incident window (min)** (1 to 240).
+
+#### Correlation rules
+
+A correlation rule says that two alerts belong together: when alert A and
+alert B are raised within so many minutes of each other, in either order,
+they share one incident with the title you choose. Example: `interface_down`
+and `bgp_down` on the same device within 5 minutes are "Uplink lost". Rules
+are under **Monitoring > Configure > Rules**, Kind **Grouping rules**
+(`?kind=grouping`). Without rules, alerts are grouped as described above.
+
+**The list** shows each rule's incident title, its two alerts, where they must
+be raised and within how long, oldest first. **+ New Grouping Rule** adds one
+(turned on) and **Edit** changes one. **Turn off** keeps a rule that then
+groups nothing, **Turn on** brings it back, and **Delete** removes it after a
+confirmation. Changing rules takes Modify on `monitoring`. Because a rule
+applies to every device, a user limited to some inventory groups sees the list
+only, as does a user with read access.
+
+A rule is:
+
+- `title`: what the incident is called (up to 200 characters);
+- `alert_a` and `alert_b`: each an alert's metric (`host_down`), its type
+  (`threshold`) or the name of its alert rule, any case. Both may be the same;
+- `relation`: `same_device`; `linked_devices` (two devices joined by a CDP,
+  LLDP or MAC-table neighbor link); or `same_site` (the devices' **Site** in
+  the inventory, the same device included);
+- `window_minutes`: how far apart the two may be raised (1 to 1440, default 5).
+  An alert that was resolved in the meantime still counts.
+
+Rules are tried oldest first, and the first that finds the other alert
+decides. The new alert joins the other one's open incident, whichever way that
+was made; else the incident of its down root cause; else a new incident opens
+with the two. The incident takes the rule's title unless an earlier rule gave
+it one. An incident a rule opened takes in only what a rule or its root cause
+brings: other alerts of the site are grouped by site as before. An incident
+whose alerts are all resolved is over and is not joined.
+
+A rule applies to alerts raised after it was made or changed. Changing it,
+turning it off or deleting it leaves the incidents it made, and their titles,
+as they are. Rules do nothing while **Group alerts into incidents** is off.
+An alert with no inventory device is never matched.
+
+**Test a rule** before you save it: the **Test** button of the form (`POST
+/api/monitoring/correlation-rules/test`) plays the rule over the alerts of the last 7 days and lists the
+incidents it would have made with their alerts, and how many alerts go by each
+name (0 for a misspelt one). It saves nothing. It plays that rule on its own,
+with today's sites and links, so alerts the built-in grouping would have added
+are not in it, and reads at most the newest 5000 alerts with those names
+(the page says so when there were more). The page shows the newest 100
+incidents and up to 100 alerts of each; the counts are of all. A result is
+cleared from view when you change the form.
 
 ### Topology around an alert or incident
 
@@ -3056,8 +3143,11 @@ the chart says how wide the shading is and which rule it comes from. An
 hour with no baseline is not shaded, and a chart over a metric with no
 baseline has no shading.
 
-Deleting or disabling a baseline rule leaves its open alerts open until
-they are resolved by hand.
+Turning off or deleting a baseline rule, or changing its metric or scope,
+resolves at once the open alerts of that metric on every device no enabled
+baseline rule on it still covers, with no recovery notice
+(`auto-resolved (rule removed)`). A device another such rule covers keeps
+its alert.
 
 ### Running state checks
 
@@ -3173,10 +3263,14 @@ are cached for up to 5 minutes; a change through the API or the settings
 clears the cache, while a new neighbor link is seen within 5 minutes.
 
 **The count alert.** `interface_down_alert_scope` in **Settings >
-Monitoring**: `all` (the default) raises the per-host `interface_down`
-count as before; `critical` does not raise it, and an open one resolves at
-the next poll that read the interface table. A rule on the metric
-`interface_down` (the count) works either way.
+Monitoring** (**Interface down alerts**): `all` raises the per-host
+`interface_down` count for every interface that is down; `critical` does not
+raise it, and an open one resolves at the next poll that read the interface
+table; `network_links` raises it for the
+[links between network devices](#interface-down-alerts-links-between-network-devices)
+only. A new install starts on `network_links`. An update keeps what was
+chosen, and stays on `all` where nothing was. A rule on the metric
+`interface_down` (the count of every down interface) works in any case.
 
 The Dashboard and **Alerts > Right now** follow the same setting. With
 `all` the **interfaces down** row counts every interface that is down and
@@ -3184,8 +3278,63 @@ not admin down, and a device with one is a **Warning** on the Dashboard.
 With `critical` the row counts only the critical interfaces that are down
 (a critical row, "critical interfaces down"), and a device whose only down
 interfaces are not critical is no longer a warning: the unused ports of an
-access switch stop adding up. The interface counts of a device (**IF
-Down**, the **Interfaces** column) stay every down interface either way.
+access switch stop adding up. With `network_links` the row counts the links
+between network devices that are down (a warning row, "network links down"),
+and only they make a device a warning. The interface counts of a device (**IF
+Down**, the **Interfaces** column) stay every down interface in any case.
+
+#### Interface down alerts: links between network devices
+
+With **Links between network devices** an unplugged or switched-off computer,
+printer or phone is never a problem, not even right after it disconnects. A
+port that is down counts only when one of these holds:
+
+- it is a critical interface (flagged, or linked with **Linked interfaces are
+  critical**);
+- it is a port-channel, or a member of one (LACP; on a Meraki switch a link
+  aggregation);
+- its last known CDP / LLDP neighbor is a switch, router, firewall, access
+  point or wireless controller.
+
+**The last known neighbor.** Plexus remembers, port by port, the neighbors
+each read of a device found, so an uplink still counts after its CDP / LLDP
+entry aged out, and after a restart of Plexus. The memory changes only when
+another neighbor is seen on the port. It is filled by topology discovery and
+the inventory collection (Cisco Catalyst and the other SNMP and SSH devices)
+and by the collection of a Meraki source. Topology discovery is off by
+default: turn it on, or most uplinks stay unknown. An update starts with the
+neighbors the topology map has at that moment.
+
+**What a neighbor is** is decided by, in this order: the inventory device or
+Meraki device it is; what its platform or system description says; the
+capabilities it advertises. A phone or a server that also bridges is an end
+device. An LLDP neighbor that sends nothing but its name is a computer.
+
+**Not classified.** A port with no neighbor seen yet, or one that does not say
+what it is, does not count. The device's **Interfaces** tab shows it in the
+**Counts when down** column as **No: not classified**, next to **Yes:** or
+**No:** and the reason for every other port. Mark such a port critical to
+count it. For a Meraki switch watched through its source, which has no
+interface table, the tab lists the ports of the last collection.
+
+**What follows the choice:** the `interface_down` alert, the Dashboard,
+**Alerts > Right now**, the device's **Warning** state, the built-in
+[SNMP trap](snmp-traps.md) rule **Interface down**, and the Meraki alerts that
+say only that a switch port lost its link
+([meraki-alerts.md](meraki-alerts.md#ports-that-do-not-count)). An open alert
+the new choice does not count closes with no recovery notice: the poll and
+trap alerts at the next poll that read the interface table, the Meraki alerts
+at once.
+
+Limits of this choice:
+
+- The last neighbor is taken literally. A port that led to a switch and now
+  has a computer that sends no LLDP still counts as an uplink, until another
+  neighbor is seen on it.
+- A link to a network device that speaks neither CDP nor LLDP is not
+  classified. Mark it critical.
+- The syslog rule **Interface flapping**, alert rules of your own and custom
+  trap rules are not affected.
 
 **Per-interface rule metrics.** A rule on one of these metrics is checked
 once per interface, with one alert per interface (dedup key
@@ -3832,6 +3981,9 @@ A link to a tab of the older page (`/devices/<id>/alerts`, `syslog`,
   confirmed. The legacy default credential is used for the SSH part only
   when it is itself a service credential.
 - **Poll Now** runs even when polling is not enabled.
+- **Flapping after (changes)** and **Flapping window (minutes)**
+  (`flap_change_count`, default 4; `flap_window_minutes`, default 30): see
+  [Flapping](#flapping).
 - **Host down after (polls)** (`host_down_after_polls`, default 2, 1 to
   10): how many failed polls in a row report a host down and raise its
   `host_down` or `host_unreachable` alert (see
@@ -3868,8 +4020,8 @@ A link to a tab of the older page (`/devices/<id>/alerts`, `syslog`,
   default off) and **Run them for** (`alert_commands_min_severity`, default
   `critical`; an unknown value is ignored): see
   [Run the show commands of an alert](#run-the-show-commands-of-an-alert).
-- **Interface alerts** (`interface_down_alert_scope`, `all` or `critical`,
-  default `all`; `critical_links_auto`, default off): see
+- **Interface alerts** (`interface_down_alert_scope`, `all`, `critical` or
+  `network_links`, which a new install starts on; `critical_links_auto`, default off): see
   [Critical interfaces and per-interface rules](#critical-interfaces-and-per-interface-rules).
   An unknown scope value is stored as `all`.
 - **Spanning tree health**, **LACP member health** (`stp_health_enabled`,

@@ -45,6 +45,7 @@
 - `floorPlan.ts`: exports GeoFloorPlan, GeoFloor, GeoSiteSummary, GeoSiteRow, GeoApSource, GeoSite, FloorPlacement, SiteInput, FloorInput, FloorUpdateInput (+26)
 - `gitSources.ts`: Git data sources (admin only): repositories templates, playbooks and config contexts sync from.
 - `graphTemplates.ts`: exports GraphScope, GraphTemplateItem, GraphTemplateItemPayload, GraphTemplate, GraphTemplatePayload, HostTemplateGraphLink, HostTemplate, HostTemplatePayload, GraphTreeNodeType, GraphTreeNode (+28)
+- `groupingRules.ts`: The user's alert grouping rules (`netcontrol/routes/correlation_rules.py`; docs/monitoring.md#correlation-rules).
 - `hardware.ts`: Hardware components of a device (chassis, stack members, supervisors, line cards and other modules, power supplies, fans, transceivers) wit…
 - `help.ts`: Help under /api/help: the user guides (the same pages as the GitHub wiki), their sections, full-text search, and one page rendered to HTML…
 - `host-details.ts`: Per-host data hooks for the topology NodeDetails tabs.
@@ -63,7 +64,7 @@
 - `meraki.ts`: exports MerakiBuildOptions, CloudProvider, CloudAccountProvider, ORG_PROVIDERS, CLOUD_ACCOUNT_PROVIDERS, isCloudAccountProvider, CatoBuildOptions, FmcBuildOptions, PanoramaBuildOptions, AppgateBuildOptions (+83)
 - `merakiAlerts.ts`: Near-real-time Meraki alerts: the alert list (monitoring access) and the admin-only settings of the assurance-alert poll and the webhook re…
 - `metricCompare.ts`: What each series of the comparison page reads, in the order of `series`: a device metric from `/metrics/query`, an interface from the host'…
-- `monitoring.ts` **[large: ~2k lines]**: Monitoring, SLA, availability, capacity-planning, event-log and OID-profile API hooks.
+- `monitoring.ts` **[large: ~3k lines]**: Monitoring, SLA, availability, capacity-planning, event-log and OID-profile API hooks.
 - `networkObjects.ts`: VRF and VLAN records under /api/ipam, and the addresses a device's interfaces carry (read from its stored running configuration).
 - `networkTools.ts`: exports MacEntry, MacHistoryEntry, MacCollectResult, MacTrackingStats, useMacTrackingStats, MacHostRollup, useMacTrackingByHost, useMacSearch, useMacHistory, MacMoveEvent (+48)
 - `objectChanges.ts`: exports ObjectChangeAction, ObjectChangeType, FieldChange, ObjectChange, ObjectChangePage, ObjectChangeFilter, useObjectChanges

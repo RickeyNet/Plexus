@@ -24,11 +24,13 @@ import routes.database as db
 from fastapi import APIRouter, HTTPException, Query, Request
 
 import netcontrol.routes.state as state
+from netcontrol import port_links
 from netcontrol.db_errors import client_error_for
 from netcontrol.device_neighbors import name_key as _name_key
 from netcontrol.integrations.meraki.unified import external_key, external_keys
 from netcontrol.interface_rules import normalize_interface_name as _normalize_iface
 from netcontrol.managed_targets import ADDRESS_AWAITING_CONFIRMATION, split_by_confirmation
+from netcontrol.neighbor_kind import PHONE_CAPABILITIES, capability_words, neighbor_is_end_device
 from netcontrol.object_scope import (
     ObjectScope,
     group_filter,
@@ -88,53 +90,14 @@ def _normalize_link_key(
     )
 
 
-# CDP words ("Host Phone Two-port Mac Relay") and LLDP letters ("B,T") that
-# name an end device, and the ones that name nothing in particular.
-_PHONE_CAPABILITIES = {"phone", "telephone", "t"}
-_STATION_CAPABILITIES = {
-    "host",
-    "h",
-    "station",
-    "s",
-    "other",
-    "o",
-    "igmp",
-    "remote",
-    "cvta",
-    "two-port",
-    "mac",
-    "relay",
-}
-
-
-def _capability_words(capabilities: str) -> set[str]:
-    return {w for w in re.split(r"[\s,]+", str(capabilities or "").strip().lower()) if w}
-
-
-def neighbor_is_end_device(capabilities: str, *, platform: str = "", ip: str = "", protocol: str = "") -> bool:
-    """Whether what a neighbor advertises over CDP / LLDP describes an end
-    device (a phone, or a station such as a server or a camera) rather than
-    network infrastructure (a bridge, router, access point or repeater).
-    Capabilities decide; a phone's bridge capability is its PC port, so a
-    phone counts as an end device even when it also bridges. An LLDP
-    neighbor that advertises nothing but its name (no capabilities, no
-    system description, no management address) is a workstation or server
-    running a host LLDP agent: every switch, router and AP advertises at
-    least its capabilities. Otherwise a neighbor whose capabilities were not
-    read is not an end device: the map draws what it cannot classify."""
-    words = _capability_words(capabilities)
-    if not words:
-        return protocol == "lldp" and not str(platform or "").strip() and not str(ip or "").strip()
-    if words & _PHONE_CAPABILITIES:
-        return True
-    return words <= _STATION_CAPABILITIES
-
-
 async def _write_links_and_stats(host_id: int, neighbors: list[dict], if_stats: list[dict]) -> None:
     """Persist one host's discovered neighbors and interface counters.
 
-    Two batched writes instead of a delete plus one round-trip per row.
+    Two batched writes instead of a delete plus one round-trip per row. The
+    neighbors are remembered per port first (``port_links``): the links hold
+    only what this read saw, so a lost uplink is gone from them.
     """
+    await port_links.record_neighbors(host_id, neighbors)
     await db.replace_topology_links_for_host(
         host_id,
         [
@@ -1750,7 +1713,7 @@ async def _build_topology(group_id: int | None, links_scope: LinkScope | None = 
                             ip=tgt_ip,
                             protocol=str(link.get("protocol") or ""),
                         )
-                        if end_device and not ext_category and _PHONE_CAPABILITIES & _capability_words(capabilities):
+                        if end_device and not ext_category and PHONE_CAPABILITIES & capability_words(capabilities):
                             ext_category = "phone"
                         ipam_match = _match_ipam_subnet(tgt_ip, ipam_subnet_index)
                         nodes_by_id[ext_key] = {

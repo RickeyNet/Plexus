@@ -33,6 +33,7 @@
 - `cloud.py`: Cloud persistence helpers.
 - `command_runs.py`: Command runs (migration 0216): read-only show commands sent to inventory hosts and what each host answered (``netcontrol/routes/command_run…
 - `component_templates.py`: Device type component templates and their instantiation on hosts.
+- `correlation_rules.py`: Correlation rules: which two alerts a user wants in one incident.
 - `credentials.py`: Credentials persistence helpers.
 - `critical_interfaces.py`: Critical interfaces: storage only (what they raise is ``netcontrol.interface_rules`` and the monitoring poll).
 - `custom_fields.py`: Custom fields, tags, computed fields and relationships on every object type of the registry (``netcontrol.custom_fields.OBJECT_TYPE_SPECS``…
@@ -89,6 +90,7 @@
 - `playbooks.py`: Playbooks persistence helpers.
 - `poll_intervals.py`: Monitoring poll interval overrides: storage only (the effective interval and the due decision are ``netcontrol.poll_schedule``, the schedul…
 - `poller_health.py`: Plexus's own poller: stored sweep figures and background loop heartbeats (migration 0196).
+- `port_links.py`: What each switch port was last connected to: storage only (what it means and when it is written is ``netcontrol.port_links``).
 - `qos.py`: QoS policy monitoring storage (``netcontrol.qos_health``): the newest read of each host and the history of one class.
 - `remote_pollers.py`: Remote polling agents: storage only (the assignment rules and the offline check are ``netcontrol.remote_pollers``, the API ``netcontrol.rou…
 - `reporting.py`: Reporting persistence helpers.

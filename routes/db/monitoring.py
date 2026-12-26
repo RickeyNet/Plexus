@@ -56,6 +56,10 @@ __all__ = [
     "get_latest_monitoring_polls",
     "get_top_hosts_by_poll_metric",
     "get_top_flapping_interfaces",
+    "list_flapping_alerts",
+    "get_alert_closed_times",
+    "get_host_state_changes",
+    "get_entity_state_changes",
     "get_top_hosts_by_alert_count",
     "count_latest_monitoring_polls",
     "get_monitoring_poll_history",
@@ -2210,6 +2214,89 @@ async def list_open_monitoring_alerts_by_metric(metrics: Iterable[str], *, inclu
             tuple(wanted),
         )
         return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def list_flapping_alerts(metrics: Iterable[str]) -> list[dict]:
+    """The flapping alerts of these metrics that are open, or acknowledged
+    and not cleared: ``dedup_key``, ``host_id``, ``created_at``, ``message``."""
+    wanted = sorted({str(m) for m in metrics})
+    marks = ", ".join("?" for _ in wanted)
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT dedup_key, host_id, created_at, message FROM monitoring_alerts
+                WHERE {_OPEN_OR_HELD_SQL} AND metric IN ({marks})
+                ORDER BY id""",  # nosec B608 - a fixed clause, placeholders only
+            tuple(wanted),
+        )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def get_alert_closed_times(dedup_keys: Iterable[str]) -> dict[str, str]:
+    """When the newest resolved alert of each key was resolved."""
+    keys = sorted({str(k) for k in dedup_keys})
+    if not keys:
+        return {}
+    marks = ", ".join("?" for _ in keys)
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT dedup_key, MAX(resolved_at) AS closed_at FROM monitoring_alerts
+                WHERE state = 'resolved' AND dedup_key IN ({marks})
+                GROUP BY dedup_key""",  # nosec B608 - placeholders only
+            tuple(keys),
+        )
+        return {str(r["dedup_key"]): str(r["closed_at"] or "") for r in rows_to_list(await cursor.fetchall())}
+    finally:
+        await db.close()
+
+
+async def get_host_state_changes(since: str) -> dict[int, list[str]]:
+    """The times each host changed between up and down, from ``since``."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            """SELECT host_id, transition_at FROM availability_transitions
+               WHERE entity_type = 'host' AND entity_id = '' AND transition_at >= ?
+                 AND ((old_state = 'up' AND new_state = 'down') OR (old_state = 'down' AND new_state = 'up'))""",
+            (since,),
+        )
+        changes: dict[int, list[str]] = {}
+        for row in rows_to_list(await cursor.fetchall()):
+            changes.setdefault(int(row["host_id"]), []).append(str(row["transition_at"]))
+        return changes
+    finally:
+        await db.close()
+
+
+async def get_entity_state_changes(
+    since: str, provider: str | None = None, org_ref: int | None = None
+) -> dict[tuple[str, int, str, str], list[str]]:
+    """The times each collected entity went down or came back from down, from
+    ``since``, by ``(provider, org_ref, entity_type, entity_id)``."""
+    where, params = "", [since]
+    if provider is not None and org_ref is not None:
+        where = " AND provider = ? AND org_ref = ?"
+        params += [provider, int(org_ref)]
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT provider, org_ref, entity_type, entity_id, transition_at
+                FROM topology_availability_transitions
+                WHERE transition_at >= ?{where}
+                  AND ((new_state = 'down' AND old_state IN ('up', 'degraded'))
+                    OR (old_state = 'down' AND new_state IN ('up', 'degraded')))""",  # nosec B608 - fixed clause
+            tuple(params),
+        )
+        changes: dict[tuple[str, int, str, str], list[str]] = {}
+        for row in rows_to_list(await cursor.fetchall()):
+            key = (str(row["provider"]), int(row["org_ref"]), str(row["entity_type"]), str(row["entity_id"]))
+            changes.setdefault(key, []).append(str(row["transition_at"]))
+        return changes
     finally:
         await db.close()
 

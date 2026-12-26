@@ -311,3 +311,16 @@ describe('who may change what', () => {
     expect(host.querySelector('[role="dialog"]')).toBeNull();
   });
 });
+
+describe('copying a built-in runbook', () => {
+  it('saves a new runbook with its steps, topics included', async () => {
+    const show = step('Alpha', { params: { commands: [], topics: ['bgp', 'log'] } });
+    state.runbooks = [{ ...RUNBOOK, built_in: true, steps: [show] }];
+    await render();
+    await click('Copy Neighbor gone');
+    await click('Create Runbook');
+    expect(sent().id).toBeNull();
+    expect(sent().body.name).toBe('Neighbor gone (copy)');
+    expect(sent().body.steps[0].params).toEqual({ commands: [], topics: ['bgp', 'log'] });
+  });
+});

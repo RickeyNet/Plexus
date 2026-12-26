@@ -49,7 +49,7 @@ Tables from s to z (part 7 of 8). Per table, what a change to it moves, first or
   - (+16 files)
 - Routes (23): `GET /api/admin/chatops/mappings`, `POST /api/admin/chatops/mappings`, `GET /api/admin/mcp/tokens`, `POST /api/admin/mcp/tokens`, `PUT /api/admin/mcp/tokens/{token_id}`, `GET /api/admin/users` (+17)
 - Requested by (22): `api/auth.ts:authStatusQueryOptions`, `api/auth.ts:useAuthStatus`, `api/auth.ts:useChangePassword`, `api/auth.ts:useIsAdmin`, `api/auth.ts:useLogout`, `api/auth.ts:useRegister` (+16)
-- Candidate tests: `tests/test_authz_cache.py`, `tests/test_admin_user_mgmt.py`, `tests/test_account_disabled.py`, `tests/test_account_profile_fields.py`, `tests/test_idle_accounts.py`, `tests/test_local_password_scope.py` (+96)
+- Candidate tests: `tests/test_authz_cache.py`, `tests/test_admin_user_mgmt.py`, `tests/test_account_disabled.py`, `tests/test_account_profile_fields.py`, `tests/test_idle_accounts.py`, `tests/test_local_password_scope.py` (+97)
 
 ## `validation_rules`
 
@@ -82,12 +82,12 @@ Tables from s to z (part 7 of 8). Per table, what a change to it moves, first or
 - Queries (12):
   - `routes/db/monitoring.py`: `_entity_alerts_condition`, `list_alert_subjects`
   - `routes/db/vendor_alerts.py` (10): `_resolve_where`, `apply_vendor_alert_events`, `count_vendor_alerts` (+7)
-- Callers (13 in 6 files):
+- Callers (14 in 6 files):
   - `netcontrol/mcp/tools/monitoring.py`: `list_alerts`
   - `netcontrol/routes/azure_backup_evidence.py`: `alert_evidence`
   - `netcontrol/routes/cloud_alert_feeds.py`: `dropped_scopes`
   - `netcontrol/routes/monitoring.py`: `_retention_steps`, `monitoring_alert_stop_targets`
-  - `netcontrol/routes/topology_availability.py`: `_vendor_alert_already_raised`
+  - `netcontrol/routes/topology_availability.py`: `_close_feed_down_alerts`, `_vendor_alert_already_raised`
   - `netcontrol/routes/vendor_alerts.py` (7): `close_not_monitored`, `ingest`, `list_vendor_alerts_api` (+4)
 - Routes (2): `GET /api/monitoring/alerts/stop-targets`, `GET /api/monitoring/vendor-alerts`
 - Requested by (3): `api/monitoring.ts:fetchAlertStopTargets`, `api/monitoring.ts:useAlertStopTargets`, `api/vendorAlerts.ts:useVendorAlerts`
