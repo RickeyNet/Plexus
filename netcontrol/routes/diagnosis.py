@@ -265,7 +265,12 @@ async def start_run(body: RunCreate, request: Request) -> dict:
     # Someone else may start it, and even see it end, in the same moment.
     for _attempt in range(3):
         run_id = await db.create_diagnosis_run(
-            runbook, host, started_by=user, alert_id=body.alert_id, path_test_id=body.path_test_id
+            runbook,
+            host,
+            started_by=user,
+            alert_id=body.alert_id,
+            path_test_id=body.path_test_id,
+            server=diagnosis_runner.server_name(),
         )
         if run_id is not None:
             break
@@ -399,7 +404,12 @@ async def run_for_alert(alert: dict, runbook_id: int, path_test_id: int | None =
                 return await _skip(runbook, host, alert, f"Not run: {refusal}")
         alert_id = int(alert["alert_id"])
         run_id = await db.create_diagnosis_run(
-            runbook, host, started_by="", alert_id=alert_id, path_test_id=path_test_id
+            runbook,
+            host,
+            started_by="",
+            alert_id=alert_id,
+            path_test_id=path_test_id,
+            server=diagnosis_runner.server_name(),
         )
         if run_id is None:
             return await _skip(runbook, host, alert, ALREADY_RUNNING)

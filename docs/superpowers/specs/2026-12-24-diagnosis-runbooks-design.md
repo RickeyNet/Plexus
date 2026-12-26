@@ -278,8 +278,8 @@ finding; `not_read` says what happened and lets the rest of the path finish.
 ## Concurrency and restarts
 
 - **Restart partway.** A run's steps are saved as each one finishes. On start,
-  a run still `running` whose `updated_at` is older than the command runner's
-  stale window is set to `interrupted`, with finding `interrupted` and the
+  a run still `running` whose server is gone (it no longer holds its lock), or
+  whose `updated_at` is older than the command runner's stale window, is set to `interrupted`, with finding `interrupted` and the
   steps already finished kept. Reason: a run is never resumed silently; a
   person starts a new one, which reads the device again.
 - **Changing a runbook while a run is in progress.** The run copies its steps
@@ -442,9 +442,12 @@ via the user-docs rules) and `agent-index/known-issues.md` if anything is left.
   `_scope_hops` stayed private to the path tests.
 - **A `show` step passes or is not read**, never fails: it states no expectation.
 - **Restarts.** A normal stop of Plexus ends its runs as `interrupted` at
-  once. After a crash a run is closed once it is stale (10 minutes without a
-  heartbeat), at start-up or when runs are next read or started, whichever
-  comes first. A run another server still works on is left alone.
+  once. Each server holds a lock on a database connection of its own
+  (`ServerSign`), and a run stores its name (`diagnosis_runs.server`). After a
+  crash the next start-up closes the runs whose server holds no lock; without a
+  start-up, a run is closed when runs are next read or started once it is stale
+  (10 minutes without a heartbeat). A run another server still works on is left
+  alone.
 - **Joining** a run that checks another path test is refused (409).
 - **Sessions to one device are not serialised**: the command runner does not
   do it either (`routes/db/session_locks.py` is a lock across servers for

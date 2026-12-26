@@ -2097,7 +2097,7 @@ async def lifespan(app: FastAPI):
     # 'running' (they would block the concurrency gate forever) and drain any
     # jobs left 'queued' from before the restart.
     await reap_and_resume_jobs()
-    await db.close_stale_diagnosis_runs()
+    diagnosis_sign = await diagnosis_runner.start()
     await rehydrate_scheduled_upgrades()
     try:
         recon = await reconcile_running_labs()
@@ -2351,6 +2351,7 @@ async def lifespan(app: FastAPI):
         except Exception as exc:
             LOGGER.warning("shutdown: job drain failed: %s", type(exc).__name__)
         await diagnosis.stop()
+        await diagnosis_sign.stop()
         try:
             await plugin_registry.stop()
         except Exception as exc:

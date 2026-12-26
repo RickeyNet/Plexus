@@ -20,7 +20,7 @@ from netcontrol import diagnosis_runner as runner
 from netcontrol.diagnosis_runbooks import clean_runbook, follow
 
 from mcp_helpers import admin_client, user_client
-from pg_raw import execute as pg_execute
+from pg_raw import execute as pg_execute, fetchval as pg_fetchval
 
 BOOKS, RUNS = "/api/diagnosis/runbooks", "/api/diagnosis/runs"
 SW, OTHER = "192.0.2.11", "192.0.2.12"
@@ -428,10 +428,11 @@ def test_a_device_deleted_meanwhile_does_not_hang_the_run(lab, devices):
 # ── Restarts and runs that take too long ─────────────────────────────────────
 
 
-async def half_done(lab) -> int:
+async def half_done(lab, server="") -> int:
     """A run whose server died in its second step."""
     runbook = await db.get_diagnosis_runbook(lab.runbook(cpu(), show("show version"), cpu()))
-    run_id = await db.create_diagnosis_run(runbook, await db.get_host(lab.host), started_by="admin")
+    host = await db.get_host(lab.host)
+    run_id = await db.create_diagnosis_run(runbook, host, started_by="admin", server=server)
     assert await db.start_diagnosis_step(run_id, 1)
     assert await db.finish_diagnosis_step(run_id, 1, "pass", "kept")
     assert await db.start_diagnosis_step(run_id, 2)
@@ -458,6 +459,67 @@ async def test_a_dead_run_neither_hangs_nor_blocks_the_next_start(lab):
     assert started["joined"] is False and started["id"] != run_id
     assert lab.admin.get(f"{RUNS}/{run_id}").json()["status"] == "interrupted"
     assert await db.finish_diagnosis_step(run_id, 2, "pass", "too late") is False
+
+
+class Stops(list):
+    """Stands in for ``request``: the test itself stops the app."""
+
+    addfinalizer = list.append
+
+
+async def test_a_quick_restart_after_a_crash_closes_the_run_at_once(monkeypatch, request, devices, pings):
+    stops = Stops()
+    lab = Lab(admin_client(monkeypatch, stops))
+    assert runner.server_name()
+    # Not one of the app's own tasks, so its stop leaves the run as a crash does.
+    run_id = await half_done(lab, runner.server_name())
+    assert lab.admin.get(f"{RUNS}/{run_id}").json()["status"] == "running"
+    stops.pop()()
+    assert (await db.list_diagnosis_runs(run_id=run_id))[0]["status"] == "running"
+
+    lab.admin = admin_client(monkeypatch, request)  # now the only server
+    run = lab.admin.get(f"{RUNS}/{run_id}").json()
+    assert (run["status"], run["finding_code"]) == ("interrupted", "interrupted")
+    assert results(run) == ["pass", "not_read", "skipped"] and run["steps"][0]["summary"] == "kept"
+    started = lab.start(run["runbook_id"])
+    assert started["joined"] is False and started["id"] != run_id
+    assert lab.ended(started["id"])["status"] == "finished"
+
+
+async def test_a_start_leaves_the_runs_of_a_live_server_alone(lab, monkeypatch, request):
+    live = await half_done(lab, runner.server_name())  # lab's app goes on
+    unnamed = await half_done(lab)  # by a version that stored no server
+    again = admin_client(monkeypatch, request)
+    for run_id in (live, unnamed):
+        run = again.get(f"{RUNS}/{run_id}").json()
+        assert run["status"] == "running"
+        joined = made(again.post(RUNS, json=lab.body(run["runbook_id"])), 202)
+        assert joined["joined"] is True and joined["id"] == run_id
+
+
+async def test_a_server_takes_its_sign_again_when_its_connection_drops(lab, monkeypatch):
+    monkeypatch.setattr(runner, "SIGN_CHECK_SECONDS", 0.05)
+    sign = runner.ServerSign()
+    await sign.start()
+    holder = (
+        "SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND granted "
+        f"AND classid = {db.SERVER_LOCK_SPACE} AND objid = hashtext($1)::oid"
+    )
+    try:
+        run_id = await half_done(lab, sign.name)
+        first = await pg_fetchval(holder, sign.name)
+        await pg_execute("SELECT pg_terminate_backend($1)", first)
+        for _ in range(200):
+            if await pg_fetchval(holder, sign.name) not in (None, first):
+                break
+            await asyncio.sleep(0.05)
+        else:
+            raise AssertionError("the sign was not taken again")
+        assert await db.close_stale_diagnosis_runs(starting=True) == 0
+    finally:
+        await sign.stop()
+    assert await db.close_stale_diagnosis_runs(starting=True) == 1
+    assert (await db.list_diagnosis_runs(run_id=run_id))[0]["status"] == "interrupted"
 
 
 async def launched(lab, *steps) -> tuple[int, asyncio.Future]:

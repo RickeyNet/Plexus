@@ -1770,6 +1770,7 @@ CREATE TABLE IF NOT EXISTS diagnosis_runs (
     alert_id        BIGINT  REFERENCES monitoring_alerts(id) ON DELETE CASCADE,
     path_test_id    INTEGER REFERENCES path_tests(id) ON DELETE SET NULL,
     started_by      TEXT    NOT NULL DEFAULT '',
+    server          TEXT    NOT NULL DEFAULT '',
     status          TEXT    NOT NULL DEFAULT 'running',
     finding_code    TEXT    NOT NULL DEFAULT '',
     finding_text    TEXT    NOT NULL DEFAULT '',
