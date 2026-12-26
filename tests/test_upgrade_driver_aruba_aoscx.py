@@ -13,7 +13,6 @@ from netcontrol.drivers.base import (
     get_driver,
     upgrade_refusal,
     upgrade_steps,
-    upgrade_unbuilt_phase,
 )
 
 CX = get_driver("aruba_aoscx")
@@ -168,7 +167,7 @@ def test_every_show_command_is_allowed():
 
 
 def test_activate_commands():
-    assert CX.upgrade_activate_commands(PATH) == ["write memory", "boot system secondary"]
+    assert CX.upgrade_activate_commands(PATH) == ["boot system secondary"]
     assert CX.upgrade_reboot_wait() == 1800
     with pytest.raises(DriverCapabilityError):
         CX.upgrade_activate_commands(PATH, issu=True)
@@ -178,6 +177,7 @@ def test_activate_commands():
 def test_the_two_expected_prompts_are_answered(prompt):
     answer = CX.upgrade_activate_prompt(f"Default boot image set.\n{prompt}")
     assert (answer.answer, answer.reason) == ("y", "")
+    assert answer.more == ("save" in prompt)
 
 
 @pytest.mark.parametrize(
@@ -196,6 +196,34 @@ def test_unexpected_prompt_is_not_accepted(prompt, typed):
     assert prompt.strip() in answer.reason
 
 
+def test_parts_that_would_not_be_updated_stop_the_reload():
+    text = "1 non-failsafe device(s) also need to be updated.\nContinue (y/n)?"
+    answer = CX.upgrade_activate_prompt(text)
+    assert answer.answer == "n" and "non-failsafe" in answer.reason
+
+
+def test_unsafe_updates_in_the_preview():
+    assert CX.upgrade_unsafe_updates("No component updates are needed\n") == []
+    assert CX.upgrade_unsafe_updates("0 non-failsafe devices\nNon-failsafe updates : none\n") == []
+    assert CX.upgrade_unsafe_updates("Module 1/1 CPLD  non-failsafe\nBoot ROM  failsafe\n") == [
+        "Module 1/1 CPLD  non-failsafe"
+    ]
+
+
+@pytest.mark.parametrize("reply", ["", "Invalid input: vsx\n", "VSX is not configured\n"])
+def test_a_switch_without_vsx(reply):
+    assert CX.upgrade_pair_refusal(reply) == ""
+
+
+def test_a_vsx_member_is_refused():
+    assert "VSX pairs" in CX.upgrade_pair_refusal("ISL channel : In-Sync\n")
+
+
+def test_release_of_a_slot():
+    assert CX.upgrade_slot_release(PATH, show_images()) == "10.13.1000"
+    assert CX.upgrade_slot_release(PATH, "") == ""
+
+
 def test_no_prompt_and_failures():
     assert CX.upgrade_activate_prompt("Copying configuration: [Success]\nswitch#") is None
     assert CX.upgrade_activate_prompt("") is None
@@ -208,7 +236,9 @@ def test_no_commit_and_rollback_by_hand():
     assert not CX.upgrade_supports_commit_hold()
     assert not CX.upgrade_supports_issu()
     assert not CX.upgrade_has_discrete_prestage()
-    assert CX.upgrade_rollback_steps("primary", router=False, stacked=False) == ["boot system primary"]
+    step = CX.upgrade_rollback_steps("primary:10.12.0006", router=False, stacked=False)[0]
+    assert step == "To go back to 10.12.0006, run 'boot system primary' on the switch"
+    assert "commit" not in CX.upgrade_unsettled_advice("10.13.1000", "").replace("no commit", "")
     with pytest.raises(DriverInputError):
         CX.upgrade_rollback_steps("flash", router=False, stacked=False)
 
@@ -222,11 +252,6 @@ def test_what_does_not_apply_stays_unimplemented():
         assert type(get_driver(other)).upgrade_activate_commands is Driver.upgrade_activate_commands
 
 
-def test_a_campaign_runs_prestage_and_transfer_only():
-    assert upgrade_steps("aruba_aoscx") == frozenset({"prestage", "transfer"})
+def test_campaign_steps():
+    assert upgrade_steps("aruba_aoscx") == frozenset({"prestage", "transfer", "activate", "verify"})
     assert upgrade_refusal("aruba_aoscx") == ""
-    for phase in ("prestage", "transfer"):
-        assert upgrade_unbuilt_phase("aruba_aoscx", phase) == ""
-    for phase in ("activate", "verify", "verify_prestage"):
-        assert "only run Prestage and Transfer" in upgrade_unbuilt_phase("aruba_aoscx", phase)
-    assert upgrade_unbuilt_phase("cisco_xe", "activate") == ""

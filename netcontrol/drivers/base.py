@@ -58,10 +58,12 @@ class BootImageCommands(NamedTuple):
 
 class UpgradeAnswer(NamedTuple):
     """What to type at a question an install asks. ``answer`` is empty when
-    nothing may be typed at it; ``reason`` is empty only for a go-ahead."""
+    nothing may be typed at it; ``reason`` is empty only for a go-ahead.
+    ``more``: this is not the go-ahead yet, the install asks again."""
 
     answer: str
     reason: str = ""
+    more: bool = False
 
 
 def flash_free_bytes(output: str | None) -> int | None:
@@ -693,9 +695,6 @@ class Driver:
     image_filesystem: str = "flash:"
     # What ``upgrade_checksum_show_command`` computes (a ``hashlib`` name).
     image_checksum: str = "md5"
-    # The campaign steps built for a platform whose driver has more upgrade
-    # methods than the campaign calls yet; None: all the driver supports.
-    upgrade_built_steps: frozenset[str] | None = None
 
     def implements(self, method: str) -> bool:
         """Whether this driver has its own ``method``, so that a caller can
@@ -1106,8 +1105,28 @@ class Driver:
         *,
         skip_checksum: bool = False,
     ) -> str:
-        """Why the slot of ``image_path`` does not hold the image, or ""."""
+        """Why the slot of ``image_path`` does not hold the image, or "".
+        A driver with this boots one of two slots: Activate boots the other
+        one, and the methods below go with it."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_slot_problem()")
+
+    def upgrade_slot_release(self, image_path: str, images_output: str) -> str:
+        """The release in the slot of ``image_path``, "" when none is shown."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_slot_release()")
+
+    def upgrade_pair_refusal(self, output: str) -> str:
+        """Why a device that answers ``show vsx status`` with ``output`` is
+        not upgraded, or ""."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_pair_refusal()")
+
+    def upgrade_unsafe_updates(self, output: str) -> list[str]:
+        """The lines of ``upgrade_impact_show_command()`` that name a part
+        which cannot recover from an update that is cut off."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_unsafe_updates()")
+
+    def upgrade_allow_unsafe_command(self) -> str:
+        """The configuration command that lets the next reload update them."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_allow_unsafe_command()")
 
     def upgrade_resources_show_command(self) -> str:
         """The command that shows CPU and memory use."""
@@ -1747,20 +1766,7 @@ def upgrade_steps(device_type: str | None) -> frozenset[str]:
         steps.add("issu")
     if driver.implements("upgrade_epld_command"):
         steps.add("epld")
-    if driver.upgrade_built_steps is not None:
-        steps &= driver.upgrade_built_steps
     return frozenset(steps)
-
-
-def upgrade_unbuilt_phase(device_type: str | None, phase: str) -> str:
-    """Why a campaign ``phase`` is not run on a ``device_type`` whose upgrade
-    is only partly built (``Driver.upgrade_built_steps``), or ``""``."""
-    driver = _upgrade_driver(device_type)
-    built = driver.upgrade_built_steps
-    if built is None or phase in built:
-        return ""
-    names = " and ".join(step.title() for step in ("prestage", "transfer", "activate", "verify") if step in built)
-    return f"{driver.display_name} upgrades can only run {names} in a campaign yet. Nothing was changed"
 
 
 def upgrade_refusal(device_type: str | None) -> str:

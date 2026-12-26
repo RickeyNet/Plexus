@@ -1,13 +1,15 @@
 # Upgrading Aruba AOS-CX with the upgrade tool
 
-Status: campaigns run Prestage and Transfer (`upgrade_built_steps`), with the
-REST upload in `netcontrol/drivers/aoscx_rest.py`. The gates, snapshots,
-Activate, Verify, Check status, the `.swi` upload rules (platform `aos-cx`,
+Status: campaigns run Prestage, Transfer, Activate, Verify and Check status,
+with the REST upload in `netcontrol/drivers/aoscx_rest.py`. VSX pairs are
+refused. The `.swi` upload rules (platform `aos-cx`,
 stored SHA-256) and detecting a device added by address are not built; the
 SHA-256 is computed from the file at each Transfer. The health check reads CPU
 and memory only, and a certificate check can be skipped per campaign
 (`skip_tls_verify`). The image path is `<slot>:<file>`, and the prompts
 are answered by `upgrade_activate_prompt` (no `upgrade_activate_dialogue`).
+The previous slot and release are one value, `primary:10.12.0006`, in the
+existing column `previous_image` (no `previous_slot` or `previous_release`).
 The design calls were made by the assistant under the
 "fewer questions, just build" rule and have not been reviewed by the owner.
 
@@ -171,7 +173,7 @@ a slot, and there is no later add step. So:
   packages to remove.
 - **Transfer** does the storage check, the upload and the image check, then runs
   the read-only update preview:
-  `show needed-updates primary|secondary` (named in the vendor's 10.13 release
+  `show needed-updates next-boot primary|secondary` (named in the vendor's 10.13 release
   notes for 6300 and 6400; its output and its presence on other series are
   **unconfirmed**). What it lists is written to the device log.
 

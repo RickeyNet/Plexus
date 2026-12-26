@@ -44,6 +44,7 @@ const DEFAULT_OPTIONS: FormOptions = {
   commit_pending_install: false,
   allow_degraded_chassis: false,
   skip_tls_verify: false,
+  allow_unsafe_updates: false,
   parallel: 4,
   retries: 2,
 };
@@ -57,7 +58,8 @@ type BooleanOptionKey =
   | 'skip_epld'
   | 'commit_pending_install'
   | 'allow_degraded_chassis'
-  | 'skip_tls_verify';
+  | 'skip_tls_verify'
+  | 'allow_unsafe_updates';
 
 const BOOLEAN_OPTIONS: { key: BooleanOptionKey; label: string; help?: string }[] = [
   { key: 'skip_backup', label: 'Skip config backup' },
@@ -84,7 +86,7 @@ const BOOLEAN_OPTIONS: { key: BooleanOptionKey; label: string; help?: string }[]
       'After the reload and every check pass, wait for someone to click Commit ' +
       'instead of committing. The switch rolls back on its own if nobody commits ' +
       'before its auto-abort timer runs out. IOS-XE install mode only: it has no ' +
-      'effect on NX-OS and Arista EOS, which keep the release they boot.',
+      'effect on NX-OS, Arista EOS and Aruba AOS-CX, which keep the release they boot.',
   },
   {
     key: 'issu',
@@ -117,6 +119,14 @@ const BOOLEAN_OPTIONS: { key: BooleanOptionKey; label: string; help?: string }[]
       'Continue when the standby supervisor is not STANDBY HOT or a module is ' +
       'not ok before the reload. Leave off unless the fault is known and accepted. ' +
       'ISSU ignores this.',
+  },
+  {
+    key: 'allow_unsafe_updates',
+    label: 'Allow non-failsafe component updates',
+    help:
+      'Aruba AOS-CX only: some parts of the switch cannot recover if their update is ' +
+      'cut off. Without this, Activate refuses a switch that needs one. Turn it on ' +
+      'only when the switch cannot lose power during the reload.',
   },
 ];
 
@@ -328,6 +338,7 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
           commit_pending_install: Boolean(opts.commit_pending_install),
           allow_degraded_chassis: Boolean(opts.allow_degraded_chassis),
           skip_tls_verify: Boolean(opts.skip_tls_verify),
+          allow_unsafe_updates: Boolean(opts.allow_unsafe_updates),
           parallel,
           retries,
         });

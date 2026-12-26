@@ -22,11 +22,9 @@ Three product lines that share a vendor and little else:
 Not implemented, so the callers report it instead of sending another
 vendor's syntax: NetFlow export (these switches export sFlow, and AOS-CX
 IPFIX only on some models) and the software upgrade workflow of AOS-Switch
-and Instant On. An upgrade campaign runs Prestage and Transfer on AOS-CX (the
-image goes over the REST API, ``aoscx_rest.py``). Activate and Verify are not
-run yet (``upgrade_built_steps``): the gates and state snapshots of
-``docs/superpowers/specs/2026-12-21-upgrade-aruba-aoscx-design.md`` are not
-built.
+and Instant On. On AOS-CX an upgrade campaign sends the image over the REST
+API (``aoscx_rest.py``) and boots the slot it went to; a VSX pair is refused
+(``docs/superpowers/specs/2026-12-21-upgrade-aruba-aoscx-design.md``).
 """
 
 from __future__ import annotations
@@ -90,6 +88,11 @@ _SAVE = re.compile(
 )
 _YES_NO = re.compile(r"[\[(]\s*y(?:es)?\s*/\s*n(?:o)?\s*[\])]\s*[?:]?$", re.IGNORECASE)
 _OTHER_QUESTION = re.compile(r"(?:\?|password:|\[[^\]]*\]:?)$", re.IGNORECASE)
+# ``boot system`` says so before its last question when parts stay behind.
+_UNSAFE_LEFT_OUT = re.compile(r"non-?failsafe device\(s\) also need|run the '?allow-unsafe-updates", re.IGNORECASE)
+_UNSAFE_PART = re.compile(r"non-?failsafe|unsafe", re.IGNORECASE)
+_NO_PART = re.compile(r"^\s*(?:no|0)\b|:\s*(?:none|no|0)\s*$", re.IGNORECASE)
+_NO_VSX = re.compile(r"\b(?:not (?:configured|enabled|supported|present)|no vsx)\b", re.IGNORECASE)
 _FAILURE = re.compile(r"^\s*(?:%|Invalid input|Error\b)|\b(?:failed|aborted)\b", re.IGNORECASE)
 
 
@@ -258,9 +261,6 @@ class ArubaAOSCXDriver(CiscoStyleTables, Driver):
     # parts only. There is no default destination: the slot is the one the
     # switch is not booted from (``upgrade_target_slot``). A full reload has no
     # commit, so the commit, hold and ISSU defaults stand.
-
-    # Activate and Verify wait for the gates and snapshots.
-    upgrade_built_steps = frozenset({"prestage", "transfer"})
 
     def _image_slot(self, image_path: str) -> str:
         slot, _, name = image_path.partition(":")
@@ -433,8 +433,26 @@ class ArubaAOSCXDriver(CiscoStyleTables, Driver):
             return f"show images verify does not report the {slot} image as signed and compatible"
         return ""
 
+    def upgrade_slot_release(self, image_path: str, images_output: str) -> str:
+        return (_slot_images(images_output).get(self._image_slot(image_path)) or {}).get("release", "")
+
     def upgrade_impact_show_command(self, image_path: str, *, issu: bool = False) -> str:
-        return f"show needed-updates {self._image_slot(image_path)}"
+        return f"show needed-updates next-boot {self._image_slot(image_path)}"
+
+    def upgrade_unsafe_updates(self, output: str) -> list[str]:
+        lines = [line.strip() for line in (output or "").splitlines()]
+        return [line for line in lines if _UNSAFE_PART.search(line) and not _NO_PART.search(line)]
+
+    def upgrade_allow_unsafe_command(self) -> str:
+        # Minutes until the reload has to have started.
+        return "allow-unsafe-updates 30"
+
+    def upgrade_pair_refusal(self, output: str) -> str:
+        """The prompts of ``vsx update-software`` were not seen on a pair yet,
+        so any answer that does not deny VSX refuses the switch."""
+        if not (output or "").strip() or show.command_rejected(output) or _NO_VSX.search(output):
+            return ""
+        return "VSX pairs cannot be upgraded yet: this switch answers show vsx status as a member of one"
 
     # Prestage
 
@@ -467,12 +485,18 @@ class ArubaAOSCXDriver(CiscoStyleTables, Driver):
     def upgrade_activate_commands(self, image_path: str, *, issu: bool = False) -> list[str]:
         if issu:
             raise DriverCapabilityError("AOS-CX driver has no in-service (ISSU) activate; use a full reload")
-        return [*self.save_config_commands(), f"boot system {self._image_slot(image_path)}"]
+        # The campaign saves the configuration before this.
+        return [f"boot system {self._image_slot(image_path)}"]
 
     def upgrade_activate_prompt(self, output: str, *, issu: bool = False) -> UpgradeAnswer | None:
         lines = (output or "").rstrip().splitlines()
         line = lines[-1].strip() if lines else ""
-        if _CONTINUE.match(line) or _SAVE.match(line):
+        if _SAVE.match(line):
+            return UpgradeAnswer("y", more=True)  # ``Continue`` comes after it
+        if _CONTINUE.match(line):
+            left_out = next((text.strip() for text in lines if _UNSAFE_LEFT_OUT.search(text)), "")
+            if left_out:
+                return UpgradeAnswer("n", f"Parts need an update that is not allowed, answered no: {left_out}")
             return UpgradeAnswer("y")
         if _YES_NO.search(line):
             return UpgradeAnswer("n", f"Unexpected question, answered no: {line}")
@@ -493,14 +517,26 @@ class ArubaAOSCXDriver(CiscoStyleTables, Driver):
         # ``boot system`` makes the slot the default: nothing to commit.
         return ""
 
+    def upgrade_unsettled_advice(self, running_version: str, timer: str) -> str:
+        return (
+            f"The switch keeps {running_version}: this platform has no commit and no timer that rolls it back. "
+            "Fix the stack, then run Verify."
+        )
+
     # Rollback: by hand
 
     def upgrade_rollback_steps(self, previous_image: str, *, router: bool, stacked: bool) -> list[str]:
-        """``previous_image``: the slot booted before, or an image path in it."""
-        slot = _slot_of(previous_image.partition(":")[0])
+        """``previous_image``: the slot booted before and its release, as
+        ``primary:10.12.0006``."""
+        name, _, release = previous_image.partition(":")
+        slot = _slot_of(name)
         if not slot:
             raise DriverInputError("The slot booted before the upgrade is unknown")
-        return [f"boot system {slot}"]
+        return [
+            f"To go back to {release or 'the previous release'}, run 'boot system {slot}' on the switch",
+            "It may not load a configuration saved by the newer release: keep the backup taken before Activate at hand",
+            "Until the new release is accepted, do not copy one image slot over the other: that overwrites the way back",
+        ]
 
 
 @register_driver
