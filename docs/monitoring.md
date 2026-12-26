@@ -2446,6 +2446,22 @@ mode (**Full**, **Ping only**, **From topology source**, **Off** or
 **Inherit from group**), then confirms with the number of devices that will
 change, what **Off** does and how many selected devices you may not change;
 those are left as they are.
+
+**Undoing a monitoring change.** A change of many devices at once (**Set
+monitoring** here or in an inventory group's host selection, and **Stop
+monitoring** on alerts) can be taken back. Choose **Undo…** on the message
+that reports the change, or later **Undo monitoring change** on the Devices
+tab and pick the change. A confirmation names the number of devices that will
+change. Each then has the mode of its own that it had before, **Inherit from
+group** included. Devices you may not change stay as they are and are
+counted, and so are devices whose mode was changed again since (when that was
+another bulk change, undo it first). A device that returns to **Off** has its
+open poll alerts closed. Alerts the original change closed are not reopened:
+the next poll raises what is still wrong. Plexus keeps the last 50 changes
+that altered a device. A change of one device on its host form, or of a
+group's mode, has no undo, nor do changes made before this was added. The API
+is `GET /api/hosts/monitoring-mode/changes` and `POST
+/api/hosts/monitoring-mode/changes/{id}/undo`.
 A host reported down shows **Down**, or
 **Unreachable behind** and the down host it is behind (see
 [Host down and unreachable hosts](#host-down-and-unreachable-hosts)).

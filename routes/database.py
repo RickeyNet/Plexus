@@ -108,6 +108,8 @@ Tables:
                              of a group, for the host down root cause (migration 0159)
     remote_pollers         - remote polling agents (token hash, last check-in), with group_poller_assignments
                              and host_poller_assignments (migration 0166)
+    monitoring_mode_changes - bulk monitoring mode changes that can be undone, with
+                             monitoring_mode_change_hosts (migration 0249)
     report_artifacts       - persisted report outputs (CSV/SVG/etc) by run
     meraki_alerts          - Meraki alerts from the assurance poll and the webhook receiver
     vendor_alerts          - alerts of vendor alert feeds (the Cato events feed), with vendor_alert_feeds (migration 0132)
@@ -2375,6 +2377,24 @@ CREATE TABLE IF NOT EXISTS host_poller_assignments (
     poller_id  INTEGER REFERENCES remote_pollers(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_host_poller_assignments_poller ON host_poller_assignments (poller_id);
+
+-- 0249: what each bulk monitoring mode change replaced, so it can be undone.
+-- mode is what the change set (NULL means inherit) and previous_mode what the
+-- host had before. A host row goes when it is undone.
+CREATE TABLE IF NOT EXISTS monitoring_mode_changes (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    mode        TEXT DEFAULT NULL,
+    created_by  TEXT NOT NULL DEFAULT '',
+    created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS monitoring_mode_change_hosts (
+    change_id     INTEGER NOT NULL REFERENCES monitoring_mode_changes(id) ON DELETE CASCADE,
+    host_id       INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    previous_mode TEXT DEFAULT NULL,
+    PRIMARY KEY (change_id, host_id)
+);
+CREATE INDEX IF NOT EXISTS idx_monitoring_mode_change_hosts_host ON monitoring_mode_change_hosts (host_id);
 
 -- Which app server polls a host (migration 0199, db.claim_poll_hosts): servers
 -- that share the database claim each due host here before polling it, so a

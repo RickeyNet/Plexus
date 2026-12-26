@@ -71,6 +71,7 @@ vi.mock('@/api/inventory', async (importOriginal) => ({
       return Promise.resolve({ updated: 2, skipped: 0, alerts_closed: 3 });
     },
   }),
+  useUndoMonitoringModeChange: () => ({ mutateAsync: vi.fn() }),
   useSetHostsMonitoringMode: () => ({ isPending: false, error: null, mutate: vi.fn() }),
 }));
 // The two existing dialogs, shown by what they were opened with.

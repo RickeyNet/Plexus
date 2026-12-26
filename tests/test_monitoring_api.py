@@ -1850,6 +1850,58 @@ def test_all_matching_devices_reaches_past_one_page_and_skips_what_the_user_may_
     assert sorted(off) == sorted(w["easthosts"])
 
 
+def test_undoing_a_bulk_mode_change_gives_every_device_the_mode_it_had(monkeypatch, request):
+    admin = _auth_client(monkeypatch, request)
+    w = _fleet_beyond_one_page(count=4)
+    full, ping, inherit, off = w["easthosts"]
+
+    def _set(client, ids, mode):
+        body = {"host_ids": ids, "monitoring_mode": mode, "skip_denied": True}
+        response = client.post("/api/hosts/monitoring-mode", json=body)
+        assert response.status_code == 200
+        return response.json()
+
+    for host, mode in ((full, "full"), (ping, "ping"), (off, "off")):
+        _set(admin, [host], mode)
+    before = _host_modes()
+    assert [before[h] for h in (full, ping, inherit, off)] == ["full", "ping", None, "off"]
+
+    change = _set(admin, w["easthosts"] + w["westhosts"], "off")["change_id"]
+    url = f"/api/hosts/monitoring-mode/changes/{change}/undo"
+
+    # A user who may not write the west group leaves it alone and is told how many.
+    scoped = user_client(
+        admin,
+        "undo-east-writer",
+        features=["monitoring", "inventory", "inventory.write"],
+        read_groups=[w["east"], w["west"]],
+        write_groups=[w["east"]],
+    )
+    listed = scoped.get("/api/hosts/monitoring-mode/changes").json()["changes"][0]
+    assert (listed["id"], listed["devices"], listed["skipped"], listed["changed_since"]) == (change, 3, 2, 0)
+    done = scoped.post(url).json()
+    assert (done["restored"], done["skipped"], done["changed_since"]) == (3, 2, 0)
+    modes = _host_modes()
+    assert {h: modes[h] for h in w["easthosts"]} == {h: before[h] for h in w["easthosts"]}
+    assert {modes[h] for h in w["westhosts"]} == {"off"}
+
+    # A mode chosen since is kept; the rest goes back.
+    chosen, *rest = w["westhosts"]
+    _set(admin, [chosen], "ping")
+    done = admin.post(url).json()
+    assert (done["restored"], done["changed_since"]) == (1, 1)
+    modes = _host_modes()
+    assert modes[chosen] == "ping"
+    assert {h: modes[h] for h in rest} == {h: before[h] for h in rest}
+
+    # Undoing the later change brings the earlier one back into reach.
+    later = admin.get("/api/hosts/monitoring-mode/changes").json()["changes"][0]["id"]
+    admin.post(f"/api/hosts/monitoring-mode/changes/{later}/undo")
+    assert admin.post(url).json()["restored"] == 1
+    assert _host_modes() == before
+    assert admin.post(url).status_code == 404
+
+
 def test_the_matching_host_ids_stay_inside_the_readable_groups(monkeypatch, request):
     admin = _auth_client(monkeypatch, request)
     w = _fleet_beyond_one_page(count=2)
