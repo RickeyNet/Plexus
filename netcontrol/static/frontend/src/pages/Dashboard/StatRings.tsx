@@ -2,6 +2,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 
 import type { TopologyStateCounts } from '@/api/dashboard';
 
+import { devicesListLink } from '@/pages/Monitoring/devicesList';
 import { CountLink } from './CountLink';
 import {
   ASSIGNMENTS_LINK,
@@ -102,6 +103,8 @@ function Ring({ label, value, max, detail, title, to, linkLabel }: RingProps) {
 
 interface StatRingsProps {
   hosts: number;
+  /** Devices of `hosts` with monitoring Off; omitted without the monitoring feature. */
+  offHosts?: number;
   playbooks: number;
   jobs: number;
   /** Topology sources by health; omitted for users without the topology feature. */
@@ -134,7 +137,7 @@ function EntityLine({ entities, linked }: { entities: TopologyStateCounts; linke
   );
 }
 
-export function StatRings({ hosts, playbooks, jobs, sources, entities, access }: StatRingsProps) {
+export function StatRings({ hosts, offHosts, playbooks, jobs, sources, entities, access }: StatRingsProps) {
   const entityLine = entities ? <EntityLine entities={entities} linked={access.monitoring} /> : undefined;
   return (
     <div className="stats-grid">
@@ -146,6 +149,16 @@ export function StatRings({ hosts, playbooks, jobs, sources, entities, access }:
         max={hosts}
         to={access.inventory ? INVENTORY_LINK : null}
         linkLabel={`Open Inventory: ${countNoun(hosts, 'device', 'devices')}`}
+        detail={
+          offHosts ? (
+            <CountLink
+              to={access.monitoring ? devicesListLink({ by: 'off' }) : null}
+              label={`Show the ${countNoun(offHosts, 'device', 'devices')} with monitoring Off`}
+            >
+              {offHosts} not monitored
+            </CountLink>
+          ) : undefined
+        }
       />
       <Ring
         label="Playbooks"

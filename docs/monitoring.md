@@ -479,6 +479,15 @@ own (`netcontrol/monitoring_mode.py`, migration 0167):
   availability report and SLA targets of inventory hosts cover only polled
   hosts (`full` and `ping`): the old polls of a host since set to `source`
   or `off` are not its state.
+- **Off devices are counted.** While any device is **Off** (its own mode, its
+  group's or a [kind choice](#stop-monitoring-a-kind-of-device)), a **Not
+  monitored** tile on the **Devices** tab and on **Availability & SLA >
+  Devices** (with **All Groups**), and a line under **Total Devices** on the
+  Dashboard, give their number (`off_hosts` of `GET /api/monitoring/summary`,
+  only the devices you may read). It opens the Devices list filtered to them
+  (`?by=off`), where **Set monitoring…** turns them back on. A device that is
+  Off because of a kind choice links to **Configure > Not monitored** instead,
+  where that choice is turned off.
 - The **Devices** tab lists every inventory host once (`GET
   /api/monitoring/polls?all_hosts=true`), with **Monitored by**: Poll
   (central), Remote poller *name*, Ping only, Source: *provider source

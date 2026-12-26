@@ -266,6 +266,10 @@ async def test_an_off_host_is_not_counted_or_reported_down():
     assert ids["full"] in shown and ids["off"] not in shown
     summary = await db.get_monitoring_summary()
     assert summary["monitored_hosts"] == 1
+    # The Off count is the Off list's, within the caller's groups.
+    listed = await db.get_latest_monitoring_polls(limit=None, all_hosts=True, monitored_by="off")
+    assert summary["off_hosts"] == len(listed) > 0
+    assert (await db.get_monitoring_summary(group_ids=[]))["off_hosts"] == 0
     down = {r["host_id"] for r in await db.get_down_host_states(1)}
     assert down == {ids["full"]}
     availability = {h["host_id"] for h in (await db.get_availability_summary())["hosts"]}

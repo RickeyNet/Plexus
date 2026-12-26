@@ -60,6 +60,7 @@ import { devicePath } from '@/lib/devicePath';
 import { BulkMonitoringModeModal } from '@/pages/Inventory/BulkMonitoringModeModal';
 import { KindRuleModal } from '@/pages/Monitoring/KindRuleModal';
 import { canChangeKinds } from '@/pages/Monitoring/monitoringKinds';
+import { CONFIGURE_BASE } from './configureTabs';
 import { UndoMonitoringMenu } from './UndoMonitoringMenu';
 import { useApplyMonitoringMode } from './useApplyMonitoringMode';
 
@@ -492,6 +493,15 @@ function PollRow({ poll, onOpen, selection }: { poll: MonitoringPoll; onOpen: ()
       )}
       <div className="text-muted" style={{ marginTop: '0.4rem', fontSize: '0.8em' }}>
         Monitored by: {monitoredBy}
+        {poll.monitoring_mode_source === 'kind' && (
+          // A choice for the whole kind wins over Set monitoring: it is undone there.
+          <>
+            {' · '}
+            <Link to={`${CONFIGURE_BASE}/not-monitored`} onClick={(e) => e.stopPropagation()}>
+              Off for its kind: change under Not monitored
+            </Link>
+          </>
+        )}
         {poll.monitored_by === 'source' ? (
           poll.source && <> · Last collection: {formatBackendDateTime(poll.source.last_collected_at)}</>
         ) : poll.monitored_by === 'off' ? null : (

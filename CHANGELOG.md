@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Monitoring: devices with monitoring **Off** are now counted in a **Not monitored** tile on the **Devices** and **Availability** tabs and under **Total Devices** on the Dashboard. The count opens the list of those devices. See [Monitoring mode per group and host](docs/monitoring.md#monitoring-mode-per-group-and-host).
 - Monitoring: **Availability & SLA > Integrations** counts what is down or alerting by site, type, source, organization or status reported, largest first, with **Stop monitoring** on each row. Alerts grouped by site or device type now put items with no inventory device under the site and type their integration reports
 - Monitoring: **Acknowledge all** and **Resolve all** on a group of alerts, and **Acknowledge all matching** and **Resolve all matching**, can now be undone, from the message after the action or later with **Undo alert change** on the Alerts tab. Alerts changed since are left as they are, and no notices are sent. See [Alerts](docs/monitoring.md#alerts).
 - Monitoring: a monitoring mode change to many devices (**Set monitoring** or **Stop monitoring**) can now be undone, from the message after the change or later with **Undo monitoring change** on the **Devices** tab. Each device gets back the mode it had before. Devices you may not change, or changed again since, are left and counted. Changes made before this update cannot be undone. See [Monitoring mode per group and host](docs/monitoring.md#monitoring-mode-per-group-and-host).
