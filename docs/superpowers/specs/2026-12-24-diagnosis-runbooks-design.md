@@ -261,18 +261,17 @@ finding; `not_read` says what happened and lets the rest of the path finish.
   log line, one setting.
 - **Command runs and the link.** A `show` step's command run follows the existing
   rule in `delete_expired_command_runs` (job history retention, alert-tied runs
-  kept with their alert). Both are cut at the same retention, so a diagnosis
-  never outlives its command output by a different measure. `command_run_id` is
-  set null only if the command run is removed first, which the same cut prevents
-  in practice; the step then still shows its result and summary, and the output
-  link is empty.
+  kept with their alert). For a run with no alert both are cut at the same
+  retention. `command_run_id` is set null only if the command run is removed
+  first, which the same cut prevents in practice; the step then still shows its
+  result and summary, and the output link is empty.
 - **Poll, ping and path-only runs.** They have no command run, so the diagnosis
   row's own `created_at` is the only rule that applies to them, and it is the
   same as for the others.
-- **Alert-tied runs.** A run with `alert_id` is removed when the alert is removed
-  (cascade), as command runs are; the retention pass does not treat an alert-tied
-  run differently. Reason: the alert keeps its evidence while it exists; the
-  retention window is for runs not attached to an alert.
+- **Alert-tied runs.** `delete_expired_diagnosis_runs` deletes a run with an
+  `alert_id` by age, like any other run, and removing the alert removes it
+  sooner (cascade). The command runs of its `show` steps are kept with the
+  alert, so that output outlasts the diagnosis run.
 - **Stale steps.** A run whose steps have expired is removed whole, so the job
   history never shows an empty step.
 
