@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 import routes.database as db_module
+from netcontrol import app as app_module
 from netcontrol.integrations.aws.sample import build_sample as build_aws_sample
 from netcontrol.integrations.azure.sample import build_sample as build_azure_sample
 from netcontrol.integrations.cloud_addresses import ADDRESS_HOLDER_TYPES, held_addresses
@@ -43,8 +44,15 @@ def _fresh_limits(monkeypatch):
     monkeypatch.setattr(state, "API_RATE_LIMIT_TRACKER", {})
 
 
+async def _never(_loop_fn) -> None:
+    """Stands in for ``_start_jittered``: the delayed background loops never
+    start, so their statements are not counted with a route's or a snapshot's."""
+    return None
+
+
 @pytest.fixture
 def admin(monkeypatch, request) -> CsrfClient:
+    monkeypatch.setattr(app_module, "_start_jittered", _never)
     return admin_client(monkeypatch, request)
 
 
@@ -278,9 +286,11 @@ def test_the_overview_counts_seen_unrecorded_and_in_use(admin, live):
     # 254 usable - 10 reserved - 6 in use outside the reserved range.
     assert sub["available_address_count"] == 238
     assert sub["utilization_pct"] == round(7 / 254 * 100, 1)
-    # The same range in VRF blue holds blue's address only.
+    # The same range in VRF blue holds blue's address only; its SVI's
+    # address .1, which nothing records or sees, is in use there too.
     blue = subnets[(SUBNET, "blue")]
-    assert (blue["seen_address_count"], blue["unrecorded_address_count"], blue["in_use_address_count"]) == (1, 1, 1)
+    assert (blue["seen_address_count"], blue["unrecorded_address_count"], blue["in_use_address_count"]) == (1, 1, 2)
+    assert blue["available_address_count"] == 254 - 10 - 2
     # NDP: an IPv6 address in the /64; the link-local one in no subnet.
     v6 = subnets[(V6_SUBNET, "")]
     assert (v6["seen_address_count"], v6["unrecorded_address_count"]) == (1, 1)
@@ -428,7 +438,9 @@ def test_the_drilldown_of_a_vrf_lists_that_vrfs_addresses_only(admin, live):
     summary = detail["summary"]
     assert (summary["inventory_host_count"], summary["external_allocation_count"]) == (0, 0)
     assert (summary["seen_address_count"], summary["unrecorded_address_count"]) == (1, 1)
-    assert summary["in_use_address_count"] == 1
+    # The ARP row .50 and the SVI's own address .1, which nothing records.
+    assert summary["in_use_address_count"] == 2
+    assert summary["available_address_count"] == 254 - 10 - 2
     # Reserved ranges have no VRF: they hold the range in every VRF.
     assert summary["reserved_address_count"] == 10 and len(detail["reservations"]) == 1
     # The free addresses of blue: global hosts and leases take none of them.
@@ -470,9 +482,9 @@ def test_the_drilldown_counts_what_the_subnet_list_counts_in_each_vrf(admin, liv
         assert {k: detail["summary"][k] for k in _AGREE} == {k: row[k] for k in _AGREE}, vrf
         assert {a["vrf_name"] for a in detail["allocations"] if a["source_type"] != "seen"} == {vrf}
     blue = subnets[(SUBNET, "blue")]
-    # The host .80, the allocation .30 and the ARP row .50.
+    # The host .80, the allocation .30, the ARP row .50 and the SVI's address .1.
     assert (blue["in_use_address_count"], blue["unrecorded_address_count"], blue["external_allocation_count"]) == (
-        3,
+        4,
         1,
         1,
     )
@@ -596,7 +608,7 @@ def test_meraki_clients_count_as_seen_in_the_global_table(admin, live, clients):
     assert sub["utilization_pct"] == round(10 / 254 * 100, 1)
     # A Meraki client has no VRF: blue's row is as it was.
     blue = subnets[(SUBNET, "blue")]
-    assert (blue["seen_address_count"], blue["unrecorded_address_count"], blue["in_use_address_count"]) == (1, 1, 1)
+    assert (blue["seen_address_count"], blue["unrecorded_address_count"], blue["in_use_address_count"]) == (1, 1, 2)
     assert (summary["seen_address_count"], summary["unrecorded_address_count"]) == (9 + 3, 5 + 3)
 
 
@@ -772,8 +784,8 @@ def test_meraki_clients_count_their_ipv6_addresses_as_seen(admin, live, v6_clien
     v6 = subnets[(V6_SUBNET, "")]
     # The NDP row ::40 (a client has it too: one address), ::41 (an ARP row in
     # another spelling and a client: one), ::120 and the IPv6-only ::121; not
-    # the stale ::122 or a link-local address.
-    assert (v6["seen_address_count"], v6["unrecorded_address_count"], v6["in_use_address_count"]) == (4, 4, 4)
+    # the stale ::122 or a link-local address. In use: those and the SVI's ::1.
+    assert (v6["seen_address_count"], v6["unrecorded_address_count"], v6["in_use_address_count"]) == (4, 4, 5)
     assert not any(key[0].startswith("fe80") for key in subnets)
     # The dual-stack client's IPv4 address is seen in its own subnet.
     sub = subnets[(SUBNET, "")]
@@ -1016,7 +1028,7 @@ def test_cloud_resources_count_as_seen_in_the_global_table(admin, live, cloud):
     assert cloud_sub["in_use_address_count"] == 4 and cloud_sub["utilization_pct"] == round(4 / 62 * 100, 1)
     # A cloud resource has no VRF: blue's row is as it was.
     blue = subnets[(SUBNET, "blue")]
-    assert (blue["seen_address_count"], blue["unrecorded_address_count"], blue["in_use_address_count"]) == (1, 1, 1)
+    assert (blue["seen_address_count"], blue["unrecorded_address_count"], blue["in_use_address_count"]) == (1, 1, 2)
     # app-01's IPv6 address beside the NDP row ::40.
     v6 = subnets[(V6_SUBNET, "")]
     assert (v6["seen_address_count"], v6["unrecorded_address_count"]) == (2, 2)

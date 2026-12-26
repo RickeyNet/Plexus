@@ -42,6 +42,8 @@ export interface VendorAlert {
   muted?: boolean;
   /** The tracked entity it is about (`<provider>:<org_ref>:<type>:<id>`, its detail `?entity=`); '' for none. */
   entity_key?: string;
+  /** What the vendor sent with the alert (keys vary by feed); absent from older servers. */
+  detail?: Record<string, unknown>;
 }
 
 export interface VendorAlertConfig {

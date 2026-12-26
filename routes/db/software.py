@@ -69,6 +69,11 @@ _DEVICE_FIELDS = (
     "raw_version",
     # Migration 0130: a newer major release the device reports as available.
     "major_upgrade",
+    # Migration 0236: the hardware end-of-sale / end-of-support status the
+    # vendor reports for the device ('' when none), and its dates.
+    "eox_status",
+    "eox_end_of_sale",
+    "eox_end_of_support",
 )
 # ``device_keys`` (migration 0091): the tracked devices an advisory is
 # limited to; empty means every device it otherwise matches. ``bug_ids``
@@ -606,13 +611,18 @@ async def list_software_alerts(
     limit: int = 500,
     *,
     alert_id: int | None = None,
+    device_key: str | None = None,
     group_ids: Iterable[int] | None = None,
 ) -> list[dict]:
     """Alerts with their advisory and device, most severe and newest first.
-    ``alert_id``: that alert only; ``group_ids``: only those of hosts in
-    these inventory groups (before the limit)."""
+    ``alert_id``: that alert only; ``device_key``: those of that tracked
+    device only; ``group_ids``: only those of hosts in these inventory groups
+    (all before the limit)."""
     clauses = [] if include_resolved else ["a.resolved_at = ''"]
     params: list = []
+    if device_key is not None:
+        clauses.append("a.device_key = ?")
+        params.append(str(device_key))
     if alert_id is not None:
         clauses.append("a.id = ?")
         params.append(int(alert_id))

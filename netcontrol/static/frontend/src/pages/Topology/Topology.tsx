@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { isCancelledError, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import type { DataSet, Network } from 'vis-network/standalone';
 import type { Edge as VisEdge, Node as VisNode, Options as VisOptions } from 'vis-network';
@@ -30,8 +30,9 @@ import {
   type TopologyNode,
   type UtilizationStreamEdge,
 } from '@/api/topology';
+import { useLinkedId } from '@/lib/useLinkedId';
 import { groupLabel, useInventoryGroups } from '@/api/inventory';
-import { topologyExportUrl, useMerakiSubnets, usePathAppSuggestions, useTopologyDeepSearch, type MerakiSubnet, type PathTraceQuery, type TopologyExportPath } from '@/api/meraki';
+import { pathUserSuggestionsQuery, topologyExportUrl, useMerakiSubnets, useTopologyDeepSearch, useTopologySources, type MerakiSubnet, type PathTraceQuery, type PathUserSuggestion, type TopologyExportPath } from '@/api/meraki';
 import { useAuthStatus } from '@/api/auth';
 import { useRecordToolHistory } from '@/api/toolHistory';
 import { useDialogs } from '@/components/DialogProvider-context';
@@ -46,7 +47,7 @@ import { sourceUserError } from '@/lib/sourceUser';
 import { canWriteFeature } from '@/lib/tabGating';
 import { mixColors, themeColor, withAlpha } from '@/lib/themeColors';
 import { parseDetailId, PATH_TEST_PARAM } from '@/lib/serviceMonitoringPaths';
-import { PATH_RUN_PARAM, readRunUrl, readTraceUrl, SAVED_PATH_PARAM, writeTraceUrl } from '@/lib/tracePath';
+import { PATH_RUN_PARAM, readRunUrl, readTraceUrl, SAVED_PATH_PARAM, traceLinkUser, writeTraceUrl } from '@/lib/tracePath';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { useDetailParam, useLinkedParam, useSetParams } from '@/lib/useLinkedParam';
 import { AddToInventoryModal } from './AddToInventoryModal';
@@ -55,13 +56,14 @@ import { buildInventoryAddRows } from './inventoryAdd';
 import { ChangesModal } from './ChangesModal';
 import { DiscoveryProgressModal } from './DiscoveryProgressModal';
 import { ExportMenu } from './ExportMenu';
-import { HostSuggestions } from './HostSuggestions';
+import { HostInput } from './HostInput';
 import { searchTerms } from './merakiHelpers';
 import { exportJSON, exportPNG, exportSVG } from './exporters';
 import {
   abbreviateInterface,
   carriedPositions,
   edgeProtocolColor,
+  edgeProtocolDashes,
   edgeStatusLinkColor,
   filterBySource,
   formerNodeIds,
@@ -109,7 +111,7 @@ import { MonitoringLegend } from './MonitoringLegend';
 import { TopologyNetwork, seedPosition } from './networkSync';
 import { distanceToRoute, routeSourceLinks, traceRoute } from './routes';
 import { EdgeDetails } from './EdgeDetails';
-import { MAX_PATH_ENDPOINTS, appCandidate, appOptions, appPick, connectPicks, findNamedHosts, findSubnets, hostAddress, isAddressText, pickEnd, pickNodes, suggestHosts, parseTraffic, pathModeHint, pathSites, severalPlacesNote, subnetChoiceLabel, subnetOptionLabel, subnetPick, userPick, type PathPick } from './paths';
+import { MAX_PATH_ENDPOINTS, MAX_APP_LENGTH, USER_LOOKUP_LIMIT, appCandidate, appPick, connectPicks, currentPicks, findNamedHosts, findSubnets, findUsers, hostAddress, isAddressBeingTyped, isAddressText, knownUser, offlineUsers, offlineUsersNote, ownedSubnetPick, pickEnd, pickNodes, suggestHosts, parseTraffic, pathModeHint, pathSites, severalPlacesNote, severalUsersNote, sourceNames, subnetChoiceLabel, subnetKey, subnetOptionLabel, subnetsLabelled, userNotOnMapNote, userPick, type PathPick } from './paths';
 import { OffMapLegNote, PathTrace } from './PathTracePanel';
 import { RunOnMapCard } from './RunOnMapCard';
 import { SavedPathFormModal } from './SavedPathFormModal';
@@ -120,6 +122,7 @@ import { HistoryMenu } from './HistoryMenu';
 import { legKey, mergeHighlights, pathTraceQuery, reverseTraceQuery, uncheckedTraceNote, type TraceHighlight } from './pathTrace';
 import { NodeDetails } from './NodeDetails';
 import { SourcesModal } from './SourcesModal';
+import { UserNameOptions } from './UserNameOptions';
 import { StpEventsModal } from './StpEventsModal';
 import {
   TopologySearchPanel,
@@ -245,8 +248,10 @@ export function Topology() {
   const [pathPicks, setPathPicks] = useState<PathPick[]>([]);
   // Traffic the trace of a path is asked about: 'tcp/443', empty for any.
   const [pathTraffic, setPathTraffic] = useState('');
-  // The user the traced flows are from (a name or an email), empty for none.
+  // The user the traced flows are from (a name or an email), empty for none,
+  // and the one a link or the history opened a trace as.
   const [pathUser, setPathUser] = useState('');
+  const [openedUser, setOpenedUser] = useState<string | null>(null);
   // The past date the legs are traced as of, as the input has it (local time); '' for today.
   const [pathAsOf, setPathAsOf] = useState('');
   const [savedPathsOpen, setSavedPathsOpen] = useState(false);
@@ -266,6 +271,8 @@ export function Topology() {
   const [pathLastKey, setPathLastKey] = useState('');
   // The destination of a linked trace, looked up once its source is chosen in "is at".
   const [pathNextEnd, setPathNextEnd] = useState('');
+  // Counts the entries of the subnet box, so a lookup that answers after a newer one is dropped.
+  const pathEntryRef = useRef(0);
   // The picks of the last trace opened from a URL: the view moves to them.
   const [linkedPicks, setLinkedPicks] = useState<PathPick[] | null>(null);
   // Map highlight of the path test run the URL names.
@@ -283,6 +290,8 @@ export function Topology() {
   const [bulkAddOpen, setBulkAddOpen] = useState(false);
   const [discoveryOpen, setDiscoveryOpen] = useState(false);
   const [changesOpen, setChangesOpen] = useState(false);
+  // `?changes=<id>` (a problem map's change list) opens Changes on that one.
+  const [linkedChange, clearLinkedChange] = useLinkedId('changes');
   const [stpEventsOpen, setStpEventsOpen] = useState(false);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
   const [changeBadge, setChangeBadge] = useState(0);
@@ -329,16 +338,21 @@ export function Topology() {
   }, [setSearchParams]);
   // `?trace_src=&trace_dst=` (lib/tracePath.ts) opens Path Mode on that trace
   // once the map and its subnets are in. Path Mode writes the same parameters
-  // for the trace it has open, so only a URL it did not write is opened.
+  // for the trace it has open, so only a URL it did not write is opened. A
+  // link that says whose trace it is is opened each time it is followed: the
+  // trace may be open already, as somebody else.
   const location = useLocation();
+  const linkUser = traceLinkUser(location.state);
   const urlTrace = useMemo(() => readTraceUrl(searchParams), [searchParams]);
   const urlTraceKey = urlTrace ? JSON.stringify(urlTrace) : '';
-  const [seenTraceKey, setSeenTraceKey] = useState(urlTraceKey);
-  const [pendingTrace, setPendingTrace] = useState(urlTrace);
-  if (urlTraceKey !== seenTraceKey) {
-    setSeenTraceKey(urlTraceKey);
+  const [seenTrace, setSeenTrace] = useState({ url: urlTraceKey, location });
+  const [pendingTrace, setPendingTrace] = useState(urlTrace ? { ...urlTrace, user: linkUser ?? '' } : null);
+  if (urlTraceKey !== seenTrace.url || location !== seenTrace.location) {
+    setSeenTrace({ url: urlTraceKey, location });
     const own = (location.state as Partial<typeof OWN_TRACE_STATE> | null)?.ownTrace === true;
-    if (urlTrace && !own) setPendingTrace(urlTrace);
+    if (urlTrace && !own && (urlTraceKey !== seenTrace.url || linkUser !== null)) {
+      setPendingTrace({ ...urlTrace, user: linkUser ?? '' });
+    }
   }
   // `?path_test=&path_run=` draws the hops of a path test run on the map.
   const setUrlParams = useSetParams();
@@ -1046,15 +1060,7 @@ export function Topology() {
     const baseProtocolShadow = withAlpha(protocolColor.color, edge.protocol === 'inferred-fdb' ? 0.25 : 0.3);
     const protoDash: false | number[] = stpStl ? stpStl.dashes
       : flat ? flat.dashes
-      : edge.protocol === 'lldp' ? [8, 5]
-      : edge.protocol === 'ospf' ? [12, 4, 4, 4]
-      : edge.protocol === 'bgp' ? [4, 4]
-      : edge.protocol === 'inferred-fdb' ? [2, 4]
-      : edge.protocol === 'vpn' ? [10, 6]
-      : edge.protocol === 'vpn-ipsec' ? [3, 5]
-      : edge.protocol === 'wan' ? [4, 4]
-      : edge.protocol === 'management' ? [2, 4]
-      : false;
+      : edgeProtocolDashes(edge.protocol);
     // An integration VPN tunnel / WAN uplink reported down (danger) or degraded (warning).
     const linkStatusColor = edgeStatusLinkColor(edge, tc.status);
     const plainWidth = flat && !hasUtil ? flat.width : utilWidth;
@@ -1906,6 +1912,9 @@ export function Topology() {
   // Inventory hosts have subnets too (SVIs, routed ports), so the index is
   // read even when the map has no integration sites.
   const subnetsQuery = useMerakiSubnets(pathMode || pendingTrace !== null);
+  // The "is at" entries, and the rows below the box that read alike, name the source of each subnet.
+  const pathSourcesQuery = useTopologySources(pathMode || pendingTrace !== null);
+  const pathSourceNames = useMemo(() => sourceNames(pathSourcesQuery.data?.sources ?? []), [pathSourcesQuery.data]);
   // Map node of every snapshot reference and inventory host (a Meraki device
   // that is also an inventory host resolves to the host's node).
   const merakiNodes = useMemo(() => merakiNodeIndex(data?.nodes ?? []), [data]);
@@ -1919,7 +1928,7 @@ export function Topology() {
     const list = (subnetsQuery.data?.subnets ?? []).filter((s) => {
       const node = merakiNodes.get(merakiNodeKey(s.org_ref, s.node_id));
       if (node === undefined) return false;
-      owners.set(subnetOptionLabel(s), node.id);
+      owners.set(subnetKey(s), node.id);
       return true;
     });
     return { list, owners };
@@ -1937,7 +1946,8 @@ export function Topology() {
     setPathLastKey(opened.lastKey);
     setPathNextEnd(opened.next);
     setPathTraffic(pendingTrace.traffic);
-    setPathUser('');
+    setPathUser(pendingTrace.user);
+    setOpenedUser(pendingTrace.user);
     setPathSiteInput('');
     setPathSubnetInput(opened.input);
     setPathSubnetChoices(opened.choices);
@@ -1950,8 +1960,10 @@ export function Topology() {
   const pathResult = useMemo(() => connectPicks(pathPicks, data?.edges ?? []), [pathPicks, data]);
   const trafficFilter = useMemo(() => parseTraffic(pathTraffic), [pathTraffic]);
   const pathUserError = sourceUserError(pathUser);
-  // The user the legs are traced for, once typing stops: every trace walks the whole map.
-  const tracedUser = useDebouncedValue(pathUser.trim(), 500);
+  // The user the legs are traced for, once typing stops: every trace walks
+  // the whole map. A trace that was opened as a user has nothing to wait for.
+  const typedUser = useDebouncedValue(pathUser.trim(), 500);
+  const tracedUser = pathUser === openedUser ? pathUser.trim() : typedUser;
   const tracedUserOk = sourceUserError(tracedUser) === null;
   const tracedAsOf = useDebouncedValue(localInputToIso(pathAsOf), 500);
   // Legs between two subnets or addresses, which the server traces hop by hop.
@@ -2240,6 +2252,7 @@ export function Topology() {
   }
 
   function clearPathPicks() {
+    pathEntryRef.current += 1;
     setPathPicks([]);
     setPathLastKey('');
     setPathNextEnd('');
@@ -2268,12 +2281,15 @@ export function Topology() {
   // that have left the map since.
   function openHistoryTrace(entry: PathHistoryData) {
     const nodes = new Set<number | string>((data?.nodes ?? []).map((n) => n.id));
-    const { picks, dropped } = restorePicks(entry.picks ?? [], (node) => nodes.has(node));
+    const restored = restorePicks(entry.picks ?? [], (node) => nodes.has(node));
+    const picks = currentPicks(restored.picks, pathSubnets.list);
+    const { dropped } = restored;
     pathPicksRef.current = picks;
     clearPathPicks();
     setPathPicks(picks);
     setPathTraffic(entry.traffic ?? '');
     setPathUser(entry.user ?? '');
+    setOpenedUser(entry.user ?? '');
     setPathAsOf('');
     setPathSiteInput('');
     setPathSubnetInput('');
@@ -2317,42 +2333,24 @@ export function Topology() {
     addPathPick(nodePick(site.gateway));
   }
 
-  // The hosts whose DNS name or resource name holds what is being typed in the
-  // subnet box, offered under it while it is being typed in.
-  const [pathSubnetFocused, setPathSubnetFocused] = useState(false);
-  const pathHostSuggestions = useMemo(
-    () => (pathSubnetFocused ? suggestHosts(pathSubnetInput, pathSubnets.list) : []),
-    [pathSubnetFocused, pathSubnetInput, pathSubnets],
-  );
-  // The internet application or domain the text in the subnet box can be
-  // traced to, when it is none of the subnets, addresses or host names the
-  // map knows, offered after the hosts with the server's matching names.
-  const pathAppCandidate = useMemo(
-    () => (pathSubnetFocused && !subnetsQuery.isPending ? appCandidate(pathSubnetInput, pathSubnets.list) : null),
-    [pathSubnetFocused, pathSubnetInput, pathSubnets, subnetsQuery.isPending],
-  );
-  const pathAppQuery = usePathAppSuggestions(useDebouncedValue(pathAppCandidate ?? ''));
-  const pathAppItems = pathAppQuery.data?.items;
-  const pathAppOptions = useMemo(() => appOptions(pathAppCandidate, pathAppItems ?? []), [pathAppCandidate, pathAppItems]);
-
   // `typed` is a finished entry (Enter) rather than a keystroke: then an
-  // address or network is resolved to the subnet that contains it. Returns
-  // whether a subnet was added.
-  function handlePathSubnetInput(value: string, typed = false): boolean {
+  // address or network is resolved to the subnet that contains it. An entry
+  // of the list is finished as it stands; one that several subnets spell out
+  // alike is chosen among in "is at". Returns whether a subnet was added.
+  function handlePathSubnetInput(value: string, entered = false): boolean {
+    pathEntryRef.current += 1;
     setPathNextEnd('');
-    const node = pathSubnets.owners.get(value.trim());
-    const inSubnets = node !== undefined || typed ? findSubnets(value, pathSubnets.list) : [];
-    // A DNS name or URL stands for the addresses of the host that answers to it.
+    const listed = subnetsLabelled(value, pathSubnets.list);
+    const typed = entered || listed.length > 1;
+    const inSubnets = entered ? findSubnets(value, pathSubnets.list) : listed;
+    // A DNS name or URL stands for the addresses of the host that answers to it,
+    // a user's name, email or device for the address of the connected user.
     const named = typed && !inSubnets.length ? findNamedHosts(value, pathSubnets.list) : [];
-    const found = named.length ? named : inSubnets;
-    if (typed && !found.length && !subnetsQuery.isPending) {
-      // Nothing on the map: an application or domain is traced to the
-      // internet, unless hosts whose names hold the text are offered first.
-      const app = appCandidate(value, pathSubnets.list);
-      if (app && !suggestHosts(value, pathSubnets.list, 1).length) {
-        addPathApp(app);
-        return false;
-      }
+    const users = typed && !inSubnets.length && !named.length ? findUsers(value, pathSubnets.list) : [];
+    const found = named.length ? named : users.length ? users : inSubnets;
+    if (typed && !found.length && value.trim() && !subnetsQuery.isPending) {
+      finishUnplacedEntry(value);
+      return false;
     }
     if (found.length !== 1) {
       setPathSubnetInput(value);
@@ -2363,13 +2361,11 @@ export function Topology() {
         setPathNote(
           named.length
             ? `${named[0].name} has ${named.length} addresses (${addresses.slice(0, 4).join(', ')}${addresses.length > 4 ? ', ...' : ''}) - pick the one to trace in "is at".`
-            : found.length
-              ? severalPlacesNote(value, found)
-              : subnetsQuery.isPending
-                ? 'Subnets are still loading - try again in a moment.'
-                : appCandidate(value, pathSubnets.list)
-                  ? `Hosts on the map have names holding "${value.trim()}" - pick one below, or the name as typed at the end of the list.`
-                  : `No collected subnet contains ${value.trim()}, and no collected host has that DNS name.`,
+            : users.length
+              ? severalUsersNote(value, users)
+              : found.length
+                ? severalPlacesNote(value, found)
+                : 'Subnets are still loading - try again in a moment.',
         );
       }
       return false;
@@ -2377,20 +2373,70 @@ export function Topology() {
     return addPathSubnet(found[0], value);
   }
 
+  // An entry nothing on the map holds: it may name a user who is not
+  // connected, which the lookup says. A name is not taken as an application
+  // before the lookup for exactly that text has answered.
+  function finishUnplacedEntry(value: string) {
+    const text = value.trim();
+    setPathSubnetInput(value);
+    setPathSubnetChoices([]);
+    const lookup = pathUserSuggestionsQuery(text, USER_LOOKUP_LIMIT);
+    const answered = qc.getQueryData(lookup.queryKey);
+    if (answered || !lookup.enabled || isAddressBeingTyped(text) || text.length > MAX_APP_LENGTH) {
+      placeUnknownEntry(value, answered?.items ?? []);
+      return;
+    }
+    const entry = pathEntryRef.current;
+    // The box's own lookup is this same query, and leaving the box cancels it:
+    // that says nothing about the name, so it is asked again.
+    const ask = (): Promise<PathUserSuggestion[]> =>
+      qc.fetchQuery(lookup).then(
+        (answer) => answer.items ?? [],
+        // Without an answer the text is taken as it would be with no user of that name.
+        (error: unknown) => (isCancelledError(error) && pathEntryRef.current === entry ? ask() : []),
+      );
+    void ask().then((items) => {
+      if (pathEntryRef.current === entry) placeUnknownEntry(value, items);
+    });
+  }
+
+  function placeUnknownEntry(value: string, items: PathUserSuggestion[]) {
+    const text = value.trim();
+    const user = knownUser(text, items);
+    if (user) {
+      setPathNote(userNotOnMapNote(user));
+      return;
+    }
+    // An application or domain is traced to the internet, unless hosts or
+    // users whose names hold the text are listed first.
+    const app = appCandidate(value, pathSubnets.list);
+    if (suggestHosts(value, pathSubnets.list).rows.some(({ host }) => host.kind === 'host' || host.kind === 'user')) {
+      setPathNote(`Users or hosts on the map have names holding "${text}" - pick one below${app ? ', or the name as typed at the end of the list' : ''}.`);
+    } else if (offlineUsers(items, pathSubnets.list).length) {
+      setPathNote(offlineUsersNote(text, app !== null));
+    } else if (app) {
+      addPathApp(app);
+    } else {
+      setPathNote(`No collected subnet contains ${text}, and no collected host has that DNS name.`);
+    }
+  }
+
   // Add `subnet`, found for the typed `value`, at its owner on the map.
   function addPathSubnet(subnet: MerakiSubnet, value: string): boolean {
-    const owner = pathSubnets.owners.get(subnetOptionLabel(subnet));
-    if (owner === undefined) return false;
-    setPathSubnetInput('');
-    setPathSubnetChoices([]);
     // A typed address inside the subnet is kept: the trace matches rules against
     // it, and the security groups of the instance that has it.
-    addPathPick(subnetPick(subnet, owner, value));
+    const pick = ownedSubnetPick(subnet, pathSubnets.owners, value);
+    if (!pick) return false;
+    pathEntryRef.current += 1;
+    setPathSubnetInput('');
+    setPathSubnetChoices([]);
+    addPathPick(pick);
     return true;
   }
 
   // An internet application or domain, typed or picked under the subnet box.
   function addPathApp(name: string) {
+    pathEntryRef.current += 1;
     setPathSubnetInput('');
     setPathSubnetChoices([]);
     addPathPick(appPick(name));
@@ -2398,7 +2444,7 @@ export function Topology() {
 
   // One of the "is at" choices picked for the typed address.
   function pickPathSubnetChoice(key: string) {
-    const subnet = pathSubnetChoices.find((s) => `${s.org_ref}|${s.node_id}|${s.cidr}` === key);
+    const subnet = pathSubnetChoices.find((s) => subnetKey(s) === key);
     // A linked trace whose two ends are both at several places: now the other one.
     if (subnet && addPathSubnet(subnet, pathSubnetInput) && pathNextEnd) handlePathSubnetInput(pathNextEnd, true);
   }
@@ -3059,32 +3105,24 @@ export function Topology() {
               )}
               {showPathSubnets && (
                 <>
-                  <div style={{ position: 'relative' }}>
-                  <input
-                    className="form-input form-input-sm"
-                    // The hosts found for a typed name take the place of the subnet list.
-                    list={pathHostSuggestions.length || pathAppOptions.length ? undefined : 'topology-path-subnets'}
-                    onFocus={() => setPathSubnetFocused(true)}
-                    onBlur={() => setPathSubnetFocused(false)}
-                    placeholder={pathSubnetInput ? undefined : subnetsQuery.isPending ? 'Loading subnets…' : 'Add a subnet, IP address, DNS name or internet application…'}
-                    aria-label="Add a subnet, address or internet application to the path"
-                    title="Pick a subnet from the list, type an IP address or network and press Enter, type part of the DNS name or URL of a cloud resource and pick it below, or type an internet application or domain (YouTube, youtube.com) to trace to it as the destination"
+                  <HostInput
+                    label="Add a subnet, address, remote user or internet application to the path"
+                    placeholder={pathSubnetInput ? undefined : subnetsQuery.isPending ? 'Loading subnets…' : 'Add a subnet, IP address, DNS name, remote user or internet application…'}
+                    title="Pick a subnet from the list, type an IP address or network and press Enter, type part of the DNS name or URL of a cloud resource and pick it below, type a remote user's name, email or device, or type an internet application or domain (YouTube, youtube.com) to trace to it as the destination"
                     value={pathSubnetInput}
-                    onChange={(e) => handlePathSubnetInput(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === 'Enter') handlePathSubnetInput(e.currentTarget.value, true); }}
+                    onChange={(text) => handlePathSubnetInput(text)}
+                    onEnter={(text) => handlePathSubnetInput(text, true)}
+                    subnets={pathSubnets.list}
+                    sourceNames={pathSourceNames}
+                    datalistId="topology-path-subnets"
+                    onPick={(host) => addPathSubnet(host, '')}
+                    onPickApp={subnetsQuery.isPending ? undefined : addPathApp}
                     style={{ minWidth: 260 }}
                   />
-                  <HostSuggestions
-                    suggestions={pathHostSuggestions}
-                    onPick={(host) => addPathSubnet(host, '')}
-                    apps={pathAppOptions}
-                    onPickApp={addPathApp}
-                  />
-                  </div>
                   <datalist id="topology-path-subnets">
                     {pathSubnets.list.map((s) => {
                       const text = subnetOptionLabel(s);
-                      return <option key={`${s.org_ref}|${s.node_id}|${s.cidr}`} value={text} />;
+                      return <option key={subnetKey(s)} value={text} />;
                     })}
                   </datalist>
                   {pathSubnetChoices.length > 1 && (
@@ -3098,7 +3136,7 @@ export function Topology() {
                     >
                       <option value="">{pathSubnetInput.trim()} is at…</option>
                       {pathSubnetChoices.map((s) => (
-                        <option key={`${s.org_ref}|${s.node_id}|${s.cidr}`} value={`${s.org_ref}|${s.node_id}|${s.cidr}`}>{subnetChoiceLabel(s)}</option>
+                        <option key={subnetKey(s)} value={subnetKey(s)}>{subnetChoiceLabel(s, pathSourceNames)}</option>
                       ))}
                     </select>
                   )}
@@ -3121,7 +3159,8 @@ export function Topology() {
                   className="form-input form-input-sm"
                   placeholder={pathUser ? undefined : 'User name (optional)'}
                   aria-label="User name (optional): the user the traced flow is from"
-                  title="The user the flow is from, a name or an email (a Cato user, or a Panorama User-ID name such as example\alice): rules that name users or user groups are decided for that user. It applies from the first of two picks to the second; Reverse is traced with no user. Empty decides them by address only."
+                  title="The user the flow is from, a name or an email (a Cato user, or a Panorama User-ID name such as example\alice): rules that name users or user groups are decided for that user. It applies from the first of two picks to the second; Reverse is traced without it. Left empty, a Cato user picked as the source is already traced as that user; a name typed here replaces it."
+                  list="topology-path-users"
                   value={pathUser}
                   onChange={(e) => setPathUser(e.target.value)}
                   autoComplete="off"
@@ -3131,6 +3170,7 @@ export function Topology() {
                   style={{ width: 210 }}
                 />
               )}
+              {pathHasTraceLeg && <UserNameOptions id="topology-path-users" text={pathUser} />}
               {pathHasTraceLeg && (
                 <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
                   As of
@@ -3233,7 +3273,7 @@ export function Topology() {
                 {pathHasTraceLeg && ' A traced leg lists the hops of its trace instead.'} A subnet is placed on the device that
                 owns it (appliance, L3 switch, VPC or VPN peer).
                 {pathHasTraceLeg &&
-                  ' Between two subnets or addresses the server traces the flow hop by hop and lists, at every device, the policies, ACLs, security groups, NAT rules and routes it hits, for the request and for the replies, and says whether routing is asymmetric. Reverse swaps the ends. An internet application or domain is traced as the destination from a subnet or address, out to the internet, so application, category and domain rules on the way are checked; it has no Reverse. A user name traces the request as that user, so rules that name users or user groups are decided for it; Reverse is traced with no user. Anything a source does not collect is reported as unknown, never as allowed.'}
+                  ' Between two subnets or addresses the server traces the flow hop by hop and lists, at every device, the policies, ACLs, security groups, NAT rules and routes it hits, for the request and for the replies, and says whether routing is asymmetric. Reverse swaps the ends. An internet application or domain is traced as the destination from a subnet or address, out to the internet, so application, category and domain rules on the way are checked; it has no Reverse. A user name traces the request as that user, so rules that name users or user groups are decided for it; Reverse is traced without it. A Cato user picked as the source is already traced as that user when the box is empty, and a name typed there replaces it. Anything a source does not collect is reported as unknown, never as allowed.'}
               </div>
             )}
           </div>
@@ -3521,8 +3561,12 @@ export function Topology() {
         groupId={groupId}
       />
       <ChangesModal
-        isOpen={changesOpen}
-        onClose={() => setChangesOpen(false)}
+        isOpen={changesOpen || linkedChange != null}
+        linkedId={linkedChange}
+        onClose={() => {
+          setChangesOpen(false);
+          clearLinkedChange();
+        }}
         onAcknowledged={() => {
           setChangeBadge(0);
           fetchTopologyChanges(true, 1).catch(() => {});

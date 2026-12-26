@@ -2,52 +2,13 @@
 
 # Hook endpoints: pages-devices
 
-Modules imported mostly by `pages-devices` files (part 3 of 4). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
-
-## netcontrol/static/frontend/src/api/ipsecPeers.ts
-
-- `useIpsecPeers`: `GET /api/monitoring/hosts/{hostId}/ipsec-peers` → `netcontrol/routes/monitoring.py:get_ipsec_peers` · used by `pages/DeviceDetail/IpsecPeersSection.tsx`
-- `useForgetIpsecPeer`: `DELETE /api/monitoring/hosts/{hostId}/ipsec-peers/{peer}` → `netcontrol/routes/monitoring.py:forget_ipsec_peer` · used by `pages/DeviceDetail/IpsecPeersSection.tsx`
-
-## netcontrol/static/frontend/src/api/lifecycle.ts
-
-- `useFleetLifecycle`: `GET /api/lifecycle/status` → `netcontrol/routes/hardware_lifecycle.py:fleet_status` · used by `pages/Software/LifecycleTab.tsx`
-- `useHardwareNotices`: `GET /api/lifecycle/notices` → `netcontrol/routes/hardware_lifecycle.py:list_notices` · used by `pages/Software/LifecycleTab.tsx`
-- `useHardwareNotice`: `GET /api/lifecycle/notices/{id}` → `netcontrol/routes/hardware_lifecycle.py:get_notice`
-- `useSupportContracts`: `GET /api/lifecycle/contracts` → `netcontrol/routes/hardware_lifecycle.py:list_contracts` · used by `pages/Software/LifecycleTab.tsx`
-- `useHostLifecycle`: `GET /api/lifecycle/hosts/{hostId}` → `netcontrol/routes/hardware_lifecycle.py:host_lifecycle` · used by `pages/Software/DeviceLifecycle.tsx`
-- `useLifecycleChoices`: `GET /api/lifecycle/choices` → `netcontrol/routes/hardware_lifecycle.py:choices` · used by `pages/Software/LifecycleModals.tsx`
-- `useLifecycleSettings`: `GET /api/lifecycle/settings` → `netcontrol/routes/hardware_lifecycle.py:get_settings`
-- `useSaveNotice`: `POST /api/lifecycle/notices` → `netcontrol/routes/hardware_lifecycle.py:create_notice`; `PUT /api/lifecycle/notices/{id}` → `netcontrol/routes/hardware_lifecycle.py:update_notice` · used by `pages/Software/LifecycleModals.tsx`
-- `useDeleteNotice`: `DELETE /api/lifecycle/notices/{id}` → `netcontrol/routes/hardware_lifecycle.py:delete_notice` · used by `pages/Software/LifecycleTab.tsx`
-- `useSaveContract`: `POST /api/lifecycle/contracts` → `netcontrol/routes/hardware_lifecycle.py:create_contract`; `PUT /api/lifecycle/contracts/{id}` → `netcontrol/routes/hardware_lifecycle.py:update_contract` · used by `pages/Software/LifecycleModals.tsx`
-- `useDeleteContract`: `DELETE /api/lifecycle/contracts/{id}` → `netcontrol/routes/hardware_lifecycle.py:delete_contract` · used by `pages/Software/LifecycleTab.tsx`
-- `useSaveLifecycleSettings`: `PUT /api/lifecycle/settings` → `netcontrol/routes/hardware_lifecycle.py:update_settings` · used by `pages/Software/LifecycleModals.tsx`
-- `useRunLifecycleCheck`: `POST /api/lifecycle/check` → `netcontrol/routes/hardware_lifecycle.py:check_now` · used by `pages/Software/LifecycleTab.tsx`
-- `lifecycleExportUrl`: `/api/lifecycle/status/export` (link) → `netcontrol/routes/hardware_lifecycle.py:export_status_csv` · used by `pages/Software/LifecycleTab.tsx`
-
-## netcontrol/static/frontend/src/api/objectChanges.ts
-
-- `useObjectChanges`: `GET /api/changes` → `netcontrol/routes/object_changes.py:list_changes` · used by `components/ChangelogPanel.tsx`, `pages/DeviceDetail/TimelineTab.tsx`
-
-## netcontrol/static/frontend/src/api/qos.ts
-
-- `useHostQos`: `GET /api/monitoring/hosts/{hostId}/qos` → `netcontrol/routes/qos.py:get_host_qos` · used by `pages/DeviceDetail/ErrorTrendingTab.tsx`, `pages/DeviceDetail/InterfaceDetail.tsx`, `pages/DeviceDetail/QosTab.tsx`
-- `useQosClassHistory`: `GET /api/monitoring/hosts/{hostId}/qos/history` → `netcontrol/routes/qos.py:get_host_qos_history` · used by `pages/DeviceDetail/QosTab.tsx`
-- `useQosTopDrops`: `GET /api/monitoring/qos/top-drops` → `netcontrol/routes/qos.py:get_qos_top_drops` · used by `pages/Monitoring/QosTopDropsPanel.tsx`
-
-## netcontrol/static/frontend/src/api/routeMonitor.ts
-
-- `useHostRoutes`: `GET /api/monitoring/hosts/{hostId}/routes` → `netcontrol/routes/route_monitoring.py:get_host_routes` · used by `pages/DeviceDetail/RoutesTab.tsx`
-- `useRouteHistory`: `GET /api/monitoring/hosts/{hostId}/routes/history` → `netcontrol/routes/route_monitoring.py:get_host_route_history` · used by `pages/DeviceDetail/RoutesTab.tsx`
-- `useRouteDiff`: `GET /api/monitoring/hosts/{hostId}/routes/diff` → `netcontrol/routes/route_monitoring.py:get_host_route_diff` · used by `pages/DeviceDetail/RoutesTab.tsx`
-- `useRouteWatches`: `GET /api/monitoring/hosts/{hostId}/route-watches` → `netcontrol/routes/route_monitoring.py:get_host_route_watches` · used by `pages/DeviceDetail/RoutesTab.tsx`
-- `useSaveRouteWatches`: `PUT /api/monitoring/groups/{groupId}/route-watches` → `netcontrol/routes/route_monitoring.py:put_group_route_watches`; `PUT /api/monitoring/hosts/{hostId}/route-watches` → `netcontrol/routes/route_monitoring.py:put_host_route_watches` · used by `pages/DeviceDetail/RoutesTab.tsx`
+Modules imported mostly by `pages-devices` files (part 3 of 3). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
 
 ## netcontrol/static/frontend/src/api/software.ts
 
 - `useSoftwareOverview`: `GET /api/software/overview` → `netcontrol/routes/software.py:software_overview_api` · used by `pages/Software/Software.tsx`
 - `useSoftwareHistory`: `GET /api/software/history` → `netcontrol/routes/software.py:software_history_api` · used by `pages/Software/DeviceHistoryModal.tsx`
+- `useSoftwareDeviceAlerts`: `GET /api/software/alerts` → `netcontrol/routes/software.py:list_alerts_api` · used by `pages/Software/DeviceAdvisoriesModal.tsx`
 - `useSoftwareSettings`: `GET /api/software/settings` → `netcontrol/routes/software.py:get_settings_api` · used by `pages/Software/ConnectivityModal.tsx`
 - `usePsirtSyncJob`: `GET /api/software/psirt/jobs/{jobId}` → `netcontrol/routes/software.py:get_psirt_job_api` · used by `pages/Software/Software.tsx`
 - `useCveEnrichmentJob`: `GET /api/software/cve-enrichment/jobs/{jobId}` → `netcontrol/routes/software.py:get_cve_enrichment_job_api` · used by `pages/Software/SettingsModal.tsx`, `pages/Software/Software.tsx`
@@ -73,7 +34,8 @@ Modules imported mostly by `pages-devices` files (part 3 of 4). Each exported `s
 
 - `useUpgradeBackups`: `GET /api/upgrades/backups` → `netcontrol/routes/upgrades.py:list_backups` · used by `pages/Upgrades/BackupsTab.tsx`
 - `useDeleteUpgradeBackup`: `DELETE /api/upgrades/backups/{filename}` → `netcontrol/routes/upgrades.py:delete_backup` · used by `pages/Upgrades/BackupsTab.tsx`
-- `upgradeBackupDownloadUrl`: `/api/upgrades/backups/{filename}` (link) → `netcontrol/routes/upgrades.py:download_backup` · used by `pages/Upgrades/BackupsTab.tsx`, `pages/Upgrades/UpgradeStateSection.tsx`
+- `upgradeBackupDownloadUrl`: `/api/upgrades/backups/{filename}` (link) → `netcontrol/routes/upgrades.py:download_backup` · used by `pages/Upgrades/BackupsTab.tsx`
+- `useUpgradeDeviceTypes`: `GET /api/upgrades/device-types` → `netcontrol/routes/upgrades.py:list_upgrade_device_types` · used by `pages/Upgrades/CampaignFormModal.tsx`
 - `useUpgradeImages`: `GET /api/upgrades/images` → `netcontrol/routes/upgrades.py:list_images` · used by `pages/Upgrades/CampaignFormModal.tsx`, `pages/Upgrades/ImagesTab.tsx`
 - `useUpdateUpgradeImage`: `PATCH /api/upgrades/images/{id}` → `netcontrol/routes/upgrades.py:update_image` · used by `pages/Upgrades/EditImageModal.tsx`
 - `useDeleteUpgradeImage`: `DELETE /api/upgrades/images/{id}` → `netcontrol/routes/upgrades.py:delete_image` · used by `pages/Upgrades/ImagesTab.tsx`
@@ -86,7 +48,31 @@ Modules imported mostly by `pages-devices` files (part 3 of 4). Each exported `s
 - `useCancelUpgradeCampaign`: `POST /api/upgrades/campaigns/{campaignId}/cancel` → `netcontrol/routes/upgrades.py:cancel_campaign` · used by `pages/Upgrades/CampaignViewerModal.tsx`
 - `useCancelUpgradeDevices`: `POST /api/upgrades/campaigns/{campaignId}/devices/cancel` → `netcontrol/routes/upgrades.py:cancel_campaign_devices` · used by `pages/Upgrades/CampaignViewerModal.tsx`
 - `useCommitUpgradeDevices`: `POST /api/upgrades/campaigns/{campaignId}/commit` → `netcontrol/routes/upgrades.py:commit_devices` · used by `pages/Upgrades/CampaignViewerModal.tsx`
-- `useReadUpgradeInstallState`: `POST /api/upgrades/campaigns/{campaignId}/devices/{deviceId}/install-state` → no registered route · used by `pages/Upgrades/CampaignViewerModal.tsx`
-- `useUpgradeDeviceState`: `GET /api/upgrades/campaigns/{campaignId}/devices/{deviceId}/state` → no registered route · used by `pages/Upgrades/UpgradeStateSection.tsx`
+- `useReadUpgradeInstallState`: `POST /api/upgrades/campaigns/{campaignId}/devices/{deviceId}/install-state` → `netcontrol/routes/upgrades.py:read_device_install_state` · used by `pages/Upgrades/CampaignViewerModal.tsx`
+- `useUpgradeDeviceState`: `GET /api/upgrades/campaigns/{campaignId}/devices/{deviceId}/state` → `netcontrol/routes/upgrades.py:get_device_state` · used by `pages/Upgrades/UpgradeStateSection.tsx`
 - `useConfirmUpgradeLogicReset`: `POST /api/upgrades/campaigns/{campaignId}/devices/{deviceId}/logic-reset-confirm` → `netcontrol/routes/upgrades.py:confirm_device_logic_reset` · used by `pages/Upgrades/CampaignViewerModal.tsx`
 - `useUpgradeDeviceEvents`: `GET /api/upgrades/campaigns/{campaignId}/events` → `netcontrol/routes/upgrades.py:get_campaign_events` · used by `pages/Upgrades/DeviceUpgradeLogModal.tsx`
+
+## netcontrol/static/frontend/src/api/virtualization.ts
+
+- `useClusterTypes`: `GET /api/virtualization/cluster-types` → `netcontrol/routes/virtualization.py:list_cluster_types` · used by `pages/Virtualization/CatalogTab.tsx`, `pages/Virtualization/VirtualizationModals.tsx`
+- `useClusterGroups`: `GET /api/virtualization/cluster-groups` → `netcontrol/routes/virtualization.py:list_cluster_groups` · used by `pages/Virtualization/CatalogTab.tsx`, `pages/Virtualization/VirtualizationModals.tsx`
+- `useClusters`: `GET /api/virtualization/clusters` → `netcontrol/routes/virtualization.py:list_clusters` · used by `pages/Virtualization/ClustersTab.tsx`, `pages/Virtualization/VirtualMachinesTab.tsx`, `pages/Virtualization/VirtualizationModals.tsx`
+- `useCluster`: `GET /api/virtualization/clusters/{id}` → `netcontrol/routes/virtualization.py:get_cluster` · used by `pages/Virtualization/ClustersTab.tsx`
+- `useVirtualMachines`: `GET /api/virtualization/virtual-machines` → `netcontrol/routes/virtualization.py:list_virtual_machines` · used by `pages/Virtualization/VirtualMachinesTab.tsx`
+- `useVirtualMachine`: `GET /api/virtualization/virtual-machines/{id}` → `netcontrol/routes/virtualization.py:get_virtual_machine` · used by `pages/Virtualization/VirtualMachinesTab.tsx`
+- `useHostClusters`: `GET /api/virtualization/hosts/{hostId}/clusters` → `netcontrol/routes/virtualization.py:host_clusters` · used by `pages/Virtualization/HostClusters.tsx`
+- `useTenantChoices`: `GET /api/virtualization/tenants` → `netcontrol/routes/virtualization.py:tenant_choices` · used by `pages/Virtualization/VirtualizationModals.tsx`
+- `useSaveClusterType`: `POST /api/virtualization/cluster-types` → `netcontrol/routes/virtualization.py:create_cluster_type`; `PUT /api/virtualization/cluster-types/{id}` → `netcontrol/routes/virtualization.py:update_cluster_type` · used by `pages/Virtualization/VirtualizationModals.tsx`
+- `useDeleteClusterType`: `DELETE /api/virtualization/cluster-types/{id}` → `netcontrol/routes/virtualization.py:delete_cluster_type` · used by `pages/Virtualization/CatalogTab.tsx`
+- `useSaveClusterGroup`: `POST /api/virtualization/cluster-groups` → `netcontrol/routes/virtualization.py:create_cluster_group`; `PUT /api/virtualization/cluster-groups/{id}` → `netcontrol/routes/virtualization.py:update_cluster_group` · used by `pages/Virtualization/VirtualizationModals.tsx`
+- `useDeleteClusterGroup`: `DELETE /api/virtualization/cluster-groups/{id}` → `netcontrol/routes/virtualization.py:delete_cluster_group` · used by `pages/Virtualization/CatalogTab.tsx`
+- `useSaveCluster`: `POST /api/virtualization/clusters` → `netcontrol/routes/virtualization.py:create_cluster`; `PUT /api/virtualization/clusters/{id}` → `netcontrol/routes/virtualization.py:update_cluster` · used by `pages/Virtualization/VirtualizationModals.tsx`
+- `useDeleteCluster`: `DELETE /api/virtualization/clusters/{id}` → `netcontrol/routes/virtualization.py:delete_cluster` · used by `pages/Virtualization/ClustersTab.tsx`
+- `useSaveVirtualMachine`: `POST /api/virtualization/virtual-machines` → `netcontrol/routes/virtualization.py:create_virtual_machine`; `PUT /api/virtualization/virtual-machines/{id}` → `netcontrol/routes/virtualization.py:update_virtual_machine` · used by `pages/Virtualization/VirtualizationModals.tsx`
+- `useDeleteVirtualMachine`: `DELETE /api/virtualization/virtual-machines/{id}` → `netcontrol/routes/virtualization.py:delete_virtual_machine` · used by `pages/Virtualization/VirtualMachinesTab.tsx`
+- `useSaveVmInterface`: `POST /api/virtualization/virtual-machines/{vmId}/interfaces` → `netcontrol/routes/virtualization.py:create_vm_interface`; `PUT /api/virtualization/virtual-machines/{vmId}/interfaces/{id}` → `netcontrol/routes/virtualization.py:update_vm_interface` · used by `pages/Virtualization/VirtualizationModals.tsx`
+- `useDeleteVmInterface`: `DELETE /api/virtualization/virtual-machines/{vmId}/interfaces/{id}` → `netcontrol/routes/virtualization.py:delete_vm_interface` · used by `pages/Virtualization/VirtualMachinesTab.tsx`
+- `useAddClusterHost`: `POST /api/virtualization/clusters/{clusterId}/hosts` → `netcontrol/routes/virtualization.py:add_cluster_host` · used by `pages/Virtualization/VirtualizationModals.tsx`
+- `useRemoveClusterHost`: `DELETE /api/virtualization/clusters/{clusterId}/hosts/{hostId}` → `netcontrol/routes/virtualization.py:remove_cluster_host` · used by `pages/Virtualization/ClustersTab.tsx`
+- `useSyncCloudVms`: `POST /api/virtualization/sync-cloud` → `netcontrol/routes/virtualization.py:sync_cloud` · used by `pages/Virtualization/VirtualMachinesTab.tsx`

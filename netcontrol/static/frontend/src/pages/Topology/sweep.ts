@@ -12,7 +12,7 @@ import {
 import { sourceUserError } from '@/lib/sourceUser';
 
 import { INVENTORY_ORG_REF, providerLabel, PROVIDER_INVENTORY, PROVIDER_ORDER } from './helpers';
-import { findNamedHosts, findSubnets, hostAddress, parseTraffic } from './paths';
+import { findByName, findNamedHosts, findSubnets, hostAddress, parseTraffic, subnetKey, subnetsLabelled } from './paths';
 
 // Reachability sweep: one destination traced from every source network the
 // filters keep, or (matrix mode, no destination) every kept source traced to
@@ -173,39 +173,60 @@ export function endOwnerPatch(side: SweepEnd, owner?: EndOwner): Partial<Reachab
 }
 
 /**
+ * The form fields and the picked owner (a subnet key, '' for none) of an end
+ * as its box now reads. A list entry stands for its whole subnet, at its
+ * owner; one that several subnets spell out alike (two sources may name a
+ * subnet the same) has no owner until one is picked in "is at".
+ */
+export function listedEndPatch(
+  side: SweepEnd,
+  value: string,
+  subnets: MerakiSubnet[],
+): { patch: Partial<ReachabilityForm>; picked: string } {
+  const listed = subnetsLabelled(value, subnets);
+  if (!listed.length) return { patch: endPatch(side, value), picked: '' };
+  const owner = listed.length === 1 ? listed[0] : undefined;
+  return { patch: endPatch(side, listed[0].cidr, owner), picked: owner ? subnetKey(owner) : '' };
+}
+
+/**
  * The subnets a typed end stands for: those that hold its address, else the
- * hosts that answer to its DNS name or URL (one per address).
+ * hosts that answer to its DNS name or URL (one per address), else the
+ * connected remote users of that name, email or device.
  */
 export function endOwners(text: string, subnets: MerakiSubnet[]): MerakiSubnet[] {
   const held = findSubnets(text, subnets);
-  return held.length ? held : findNamedHosts(text, subnets);
+  return held.length ? held : findByName(text, subnets);
 }
 
 /**
  * The form fields of the owner picked for a typed end. An end typed as a DNS
- * name gets the owner's address in its place: the server traces addresses.
+ * name or a user's name gets the owner's address in its place: the server
+ * traces addresses.
  */
 export function pickedOwnerPatch(side: SweepEnd, text: string, owner?: MerakiSubnet): Partial<ReachabilityForm> {
-  return owner && findNamedHosts(text, [owner]).length
+  return owner && findByName(text, [owner]).length
     ? endPatch(side, hostAddress(owner), owner)
     : endOwnerPatch(side, owner);
 }
 
-/** Why a form cannot be run as typed: an end is a DNS name with several addresses and none picked. Null otherwise. */
+/** Why a form cannot be run as typed: an end is a DNS name or a user's name with several addresses and none picked. Null otherwise. */
 export function namedEndError(form: ReachabilityForm, subnets: MerakiSubnet[]): string | null {
   for (const side of ['source', 'destination'] as const) {
-    const hosts = findNamedHosts(form[side], subnets);
-    if (hosts.length > 1) {
+    const found = findByName(form[side], subnets);
+    if (found.length > 1) {
       const label = side === 'source' ? 'Source' : 'Destination';
-      return `${label}: ${hosts[0].name} has ${hosts.length} addresses - pick the one to trace in "${label} is at".`;
+      // A host is named as collected; a user as typed, which may be an email or a device.
+      const name = findNamedHosts(form[side], subnets).length ? found[0].name : form[side].trim();
+      return `${label}: ${name} has ${found.length} addresses - pick the one to trace in "${label} is at".`;
     }
   }
   return null;
 }
 
 /**
- * The form with each typed end that exactly one subnet holds (or, for a DNS
- * name, exactly one host answers to) placed at that subnet's owner, as in
+ * The form with each typed end that exactly one subnet holds (or, for a name,
+ * exactly one host or connected user answers to) placed at that subnet's owner, as in
  * Path Mode; an end with an owner already, or with none or several subnets,
  * is left as it is.
  */
@@ -395,6 +416,13 @@ export function isMatrixQuery(query: ReachabilityQuery): boolean {
 
 function sameSet(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every((value) => b.includes(value));
+}
+
+/** The notes of a result row, for its Notes cell: how the trace placed an end
+ *  or a next hop when collected data alone did not. A report kept from before
+ *  rows carried notes has none. */
+export function rowNotes(row: Pick<ReachabilityRow, 'notes'>): string[] {
+  return row.notes ?? [];
 }
 
 /** The rows of one verdict, or every row for null. */

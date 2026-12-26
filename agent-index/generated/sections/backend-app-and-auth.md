@@ -4,18 +4,18 @@
 
 Each heading with its first line, its length in lines (subsections included) and its size. Read one section with offset (the line) and limit (the lines).
 
-- App startup, routing and auth: line 1, 123 lines, 12.9 KB
-- Key files: line 8, 14 lines, 1.1 KB
-- Startup (`lifespan` in `netcontrol/app.py`): line 22, 13 lines, 1.7 KB
-- Late-binding `init_*()`: line 35, 10 lines, 0.7 KB
-- Auth dependencies (mount-time gates): line 45, 13 lines, 1.5 KB
-- Sessions and CSRF: line 58, 6 lines, 0.8 KB
-- Features and access groups: line 64, 6 lines, 0.6 KB
-- Object scope (inventory scoping): line 70, 9 lines, 1.2 KB
-- Secrets in responses (read-only masking): line 79, 9 lines, 1.1 KB
-- Errors: line 88, 7 lines, 0.7 KB
-- Audit and change events: line 95, 5 lines, 0.5 KB
-- Security rules from AGENTS.md, in code: line 100, 8 lines, 1.0 KB
-- Recipe: add an API endpoint / router: line 108, 4 lines, 0.1 KB
-- Reuse, don't rewrite: line 112, 4 lines, 0.8 KB
-- Gotchas: line 116, 8 lines, 0.7 KB
+- App startup, routing and auth: line 1, 124 lines, 12.9 KB
+- Key files: line 9, 14 lines, 1.1 KB
+- Startup (`lifespan` in `netcontrol/app.py`): line 23, 13 lines, 1.7 KB
+- Late-binding `init_*()`: line 36, 10 lines, 0.7 KB
+- Auth dependencies (mount-time gates): line 46, 13 lines, 1.5 KB
+- Sessions and CSRF: line 59, 6 lines, 0.8 KB
+- Features and access groups: line 65, 6 lines, 0.6 KB
+- Object scope (inventory scoping): line 71, 9 lines, 1.2 KB
+- Secrets in responses (read-only masking): line 80, 9 lines, 1.1 KB
+- Errors: line 89, 7 lines, 0.7 KB
+- Audit and change events: line 96, 5 lines, 0.5 KB
+- Security rules from AGENTS.md, in code: line 101, 8 lines, 1.0 KB
+- Recipe: add an API endpoint / router: line 109, 4 lines, 0.1 KB
+- Reuse, don't rewrite: line 113, 4 lines, 0.8 KB
+- Gotchas: line 117, 8 lines, 0.7 KB

@@ -9,8 +9,9 @@ Tables from a to c (part 5 of 6). Per table, what a change to it moves, first or
 - Created in: base schema, 0216_command_runs
 - Queries (9):
   - `routes/db/command_runs.py`: `_runs`, `count_active_command_runs`, `create_command_run`, `delete_expired_command_runs`, `finish_command_run`, `get_command_run`, `get_command_run_host`, `list_alert_command_runs`, `touch_command_run`
-- Callers (12):
+- Callers (13):
   - `netcontrol/app.py:_cleanup_expired_jobs` uses `delete_expired_command_runs`
+  - `netcontrol/diagnosis_runner.py:_show` uses `create_command_run`, `finish_command_run`, `get_command_run_host`
   - `netcontrol/routes/alert_commands.py:_store` uses `create_command_run`
   - `netcontrol/routes/alert_commands.py:collect_for_alert` uses `finish_command_run`
   - `netcontrol/routes/alert_commands.py:get_alert_commands` uses `list_alert_command_runs` · `GET /api/monitoring/alerts/{alert_id}/commands` ← `api/commandRuns.ts:useAlertCommands`
@@ -22,7 +23,7 @@ Tables from a to c (part 5 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/command_runs.py:get_run_host` uses `get_command_run_host` · `GET /api/command-runs/{run_id}/hosts/{run_host_id}` ← `api/commandRuns.ts:useCommandRunOutput`
   - `netcontrol/routes/command_runs.py:require_run_slot` uses `count_active_command_runs`
   - `netcontrol/routes/command_runs.py:start_run` uses `create_command_run` · `POST /api/command-runs` ← `api/commandRuns.ts:useStartCommandRun`
-- Candidate tests: `tests/test_command_runs.py`, `tests/test_alert_commands.py`
+- Candidate tests: `tests/test_command_runs.py`, `tests/test_alert_commands.py`, `tests/test_diagnosis_runner.py`
 
 ## `compliance_profile_assignments`
 
@@ -115,7 +116,7 @@ Tables from a to c (part 5 of 6). Per table, what a change to it moves, first or
   - (+11 files)
 - Routes (11): `POST /api/compliance/remediate`, `GET /api/compliance/remediation/hosts`, `GET /api/config-backups`, `GET /api/config-backups/download`, `GET /api/config-backups/search`, `GET /api/config-backups/summary` (+5)
 - Requested by (13): `api/complianceRemediation.ts:useRemediateFinding`, `api/complianceRemediation.ts:useRemediationHosts`, `api/configuration.ts:configBackupBulkDownloadUrl`, `api/configuration.ts:useConfigBackupDiff`, `api/configuration.ts:useConfigBackupSearch`, `api/configuration.ts:useConfigBackupSummary` (+7)
-- Candidate tests: `tests/test_config_backups_api.py`, `tests/test_config_backup_search.py`, `tests/test_object_scope_config_api.py`, `tests/test_opnsense_backup_encryption.py`, `tests/test_offloop_cpu_work.py`, `tests/test_config_backup_secrets.py` (+34)
+- Candidate tests: `tests/test_config_backups_api.py`, `tests/test_config_backup_search.py`, `tests/test_object_scope_config_api.py`, `tests/test_opnsense_backup_encryption.py`, `tests/test_offloop_cpu_work.py`, `tests/test_config_backup_secrets.py` (+35)
 
 ## `config_baselines`
 

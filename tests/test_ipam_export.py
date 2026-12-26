@@ -6,12 +6,26 @@ Every name and address below is invented test data.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import importlib
+import io
 import ipaddress
+import os
+import zipfile
 
 import netcontrol.routes.ipam as ipam_routes
 import pytest
 import routes.database as db_module
-from netcontrol.ipam_export import MAX_NAMES, SUBNET_COLUMNS, subnet_columns, subnet_rows, summary_rows
+from netcontrol import xlsx
+from netcontrol.ipam_export import (
+    MAX_NAMES,
+    SUBNET_COLUMNS,
+    source_rows,
+    subnet_columns,
+    subnet_rows,
+    subnets_workbook,
+    summary_rows,
+)
 from netcontrol.routes import state
 from netcontrol.xlsx import XLSX_MEDIA_TYPE, capped
 
@@ -195,6 +209,270 @@ def test_summary_names_the_selection_and_the_counts():
 # ── The route ────────────────────────────────────────────────────────────────
 
 
+def _parts(payload: bytes) -> dict[str, str]:
+    with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+        return {name: archive.read(name).decode("utf-8") for name in archive.namelist()}
+
+
+def _overview(count: int) -> dict:
+    return {"subnets": [{"subnet": f"192.0.2.{n * 8}/29", "version": 4, "prefix_length": 29} for n in range(count)]}
+
+
+def test_workbook_shades_every_other_row_of_both_tabs():
+    payload = subnets_workbook(_overview(5), generated_at="2026-01-01 00:00")
+    rule = "MOD(SUBTOTAL(103,$A$2:$A2),2)=0"
+    last = xlsx.column_name(len(SUBNET_COLUMNS) - 1)
+    summary_rows_count = len(xlsx_reader.sheets(payload)["Summary"])
+    # The rule covers the data rows only (never the header), counts the rows
+    # in view in a column with no empty cell, and fills with the light shade.
+    assert xlsx_reader.banding(payload) == {
+        "Subnets": {"range": f"A2:{last}6", "formula": rule, "fill": xlsx.BAND_FILL},
+        "Summary": {"range": f"A2:B{summary_rows_count}", "formula": rule, "fill": xlsx.BAND_FILL},
+    }
+    assert xlsx.BAND_FILL not in (xlsx.SHEET_FILL, xlsx.HEADER_FILL)
+    parts = _parts(payload)
+    for name in ("xl/worksheets/sheet1.xml", "xl/worksheets/sheet2.xml"):
+        sheet = parts[name]
+        # The header stays frozen and filtered, the widths fitted, and no cell
+        # carries the shade itself: every data cell keeps the one cell style.
+        assert '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>' in sheet
+        assert "<autoFilter ref=" in sheet and 'customWidth="1"' in sheet
+        assert sheet.index("</sheetData>") < sheet.index("<autoFilter") < sheet.index("<conditionalFormatting")
+        assert {s for s in sheet.split("<row ")[2].split('s="')[1:] if not s.startswith("2")} == set()
+    assert parts["xl/styles.xml"].index("</cellStyles>") < parts["xl/styles.xml"].index("<dxfs ")
+
+
+def test_banding_counts_a_column_with_no_empty_cell():
+    # Column A has an empty cell, so the count goes by column B; with no full
+    # column the rule goes by the row number.
+    by_b = xlsx.workbook_of([xlsx.Sheet("T", ("A", "B"), [["x", 0], [None, 1], ["", 2]], banded=True)])
+    assert xlsx_reader.banding(by_b)["T"] == {
+        "range": "A2:B4",
+        "formula": "MOD(SUBTOTAL(103,$B$2:$B2),2)=0",
+        "fill": xlsx.BAND_FILL,
+    }
+    by_row = xlsx.workbook_of([xlsx.Sheet("T", ("A", "B"), [["x", None], [None, 1], ["y"]], banded=True)])
+    assert xlsx_reader.banding(by_row)["T"]["formula"] == "MOD(ROW(),2)=1"
+
+
+def test_banding_of_a_long_sheet_counts_in_spans(monkeypatch):
+    # One rule over a whole sheet counts from the first data row down to
+    # every row it shades, which slows a spreadsheet the further down it is
+    # scrolled. Past the span each rule counts from its own first row.
+    assert xlsx.BAND_SPAN % 2 == 0 and xlsx.BAND_SPAN >= 1000
+    monkeypatch.setattr(xlsx, "BAND_SPAN", 4)
+    rows = [[f"192.0.2.{n}", None] for n in range(9)]
+    long = xlsx.workbook_of([xlsx.Sheet("T", ("A", "B"), rows, banded=True)])
+    assert xlsx_reader.band_rules(long)["T"] == [
+        {"range": "A2:B5", "formula": "MOD(SUBTOTAL(103,$A$2:$A2),2)=0", "priority": "1", "fill": xlsx.BAND_FILL},
+        {"range": "A6:B9", "formula": "MOD(SUBTOTAL(103,$A$6:$A6),2)=0", "priority": "2", "fill": xlsx.BAND_FILL},
+        {"range": "A10:B10", "formula": "MOD(SUBTOTAL(103,$A$10:$A10),2)=0", "priority": "3", "fill": xlsx.BAND_FILL},
+    ]
+    sheet = _parts(long)["xl/worksheets/sheet1.xml"]
+    assert sheet.index("<autoFilter") < sheet.index("<conditionalFormatting") and sheet.endswith("</worksheet>")
+    # Exactly one span of rows is still one rule, and the row-number rule,
+    # which costs the same on every row, stays one rule however long.
+    exact = xlsx.workbook_of([xlsx.Sheet("T", ("A",), [["x"]] * 4, banded=True)])
+    assert [rule["range"] for rule in xlsx_reader.band_rules(exact)["T"]] == ["A2:A5"]
+    by_row = xlsx.workbook_of([xlsx.Sheet("T", ("A",), [[None]] * 9, banded=True)])
+    assert xlsx_reader.banding(by_row)["T"] == {"range": "A2:A10", "formula": "MOD(ROW(),2)=1", "fill": xlsx.BAND_FILL}
+
+
+def test_spreadsheet_library_reads_every_span_rule(monkeypatch):
+    # A spreadsheet library reads every rule back, each over its own rows.
+    monkeypatch.setattr(xlsx, "BAND_SPAN", 4)
+    rows = [[f"192.0.2.{n}", None] for n in range(9)]
+    long = xlsx.workbook_of([xlsx.Sheet("T", ("A", "B"), rows, banded=True)])
+    openpyxl = _spreadsheet_library()
+    read = openpyxl.load_workbook(io.BytesIO(long))["T"].conditional_formatting
+    assert sorted(str(block.sqref) for block in read) == ["A10:B10", "A2:B5", "A6:B9"]
+
+
+def test_banded_workbook_with_no_data_rows_is_valid():
+    payload = subnets_workbook({"subnets": []}, generated_at="2026-01-01 00:00")
+    rules = xlsx_reader.banding(payload)
+    # No data row: no range to format, so the Subnets tab has no rule.
+    assert rules["Subnets"] is None and rules["Summary"] is not None
+    assert xlsx_reader.sheets(payload)["Subnets"] == [subnet_columns()]
+    sheet = _parts(payload)["xl/worksheets/sheet1.xml"]
+    assert "<autoFilter ref=" in sheet and 'state="frozen"' in sheet
+    nothing = xlsx.workbook_of([xlsx.Sheet("None", ("Only",), [], banded=True)])
+    assert xlsx_reader.banding(nothing) == {"None": None}
+    assert xlsx_reader.sheets(nothing) == {"None": [["Only"]]}
+
+
+def test_unbanded_workbook_is_unchanged():
+    payload = xlsx.workbook_of(
+        [
+            xlsx.Sheet("Plain", ("Name", "Count"), [["alpha", 1], ["beta\nline", None], [True, 2.5]]),
+            xlsx.Sheet("Empty", ("Only",), []),
+        ]
+    )
+    assert xlsx_reader.banding(payload) == {"Plain": None, "Empty": None}
+    parts = _parts(payload)
+    assert all("dxf" not in part and "conditionalFormatting" not in part for part in parts.values())
+    # The parts of this workbook as the writer made them before it could shade
+    # rows: the workbooks that do not ask for shading come out the same.
+    digest = hashlib.sha256()
+    for name, part in parts.items():
+        digest.update(name.encode())
+        digest.update(part.encode("utf-8"))
+    assert digest.hexdigest() == "ca5c619523c046f5abd6310d943650945aa7d1f10780d39e2117e372163a05b6"
+
+
+def _spreadsheet_library():
+    """openpyxl, from requirements-dev.txt.
+
+    A dev venv made before it was listed skips these tests; CI installs
+    requirements-dev.txt, so there a missing library fails instead of skipping.
+    """
+    if os.environ.get("CI"):
+        return importlib.import_module("openpyxl")
+    return pytest.importorskip("openpyxl")
+
+
+@pytest.mark.parametrize("count", [0, 1, 7])
+def test_banded_workbook_opens_in_a_spreadsheet_library(count):
+    openpyxl = _spreadsheet_library()
+    payload = subnets_workbook(_overview(count), generated_at="2026-01-01 00:00")
+    book = openpyxl.load_workbook(io.BytesIO(payload))
+    assert book.sheetnames == ["Subnets", "Summary"]
+    subnets = book["Subnets"]
+    assert subnets.max_row == count + 1 and subnets.freeze_panes == "A2" and subnets.auto_filter.ref
+    ranges = [str(block.sqref) for block in subnets.conditional_formatting]
+    assert ranges == ([f"A2:{xlsx.column_name(len(SUBNET_COLUMNS) - 1)}{count + 1}"] if count else [])
+
+
+# ── One sheet per source ─────────────────────────────────────────────────────
+
+_LONG_EAST = "External address management system east"
+_LONG_WEST = "External address management system west"
+
+
+def _held(subnet: str, *holders: str) -> dict:
+    return {"subnet": subnet, "version": 4, "prefix_length": 24, "used_by": list(holders)}
+
+
+def _shared_overview() -> dict:
+    """Subnets out of address order: one two sources hold, one nobody holds,
+    and holders whose names collide as sheet names."""
+    return {
+        "subnets": [
+            _held("203.0.113.0/24", "Meraki"),
+            _held("198.51.100.0/24"),
+            _held("192.0.2.0/24", "On-prem", "Meraki"),
+            _held("192.0.2.128/25", _LONG_WEST, "NETBOX", "Summary"),
+            _held("192.0.2.0/25", _LONG_EAST, "NetBox", "a/b"),
+        ]
+    }
+
+
+def test_a_source_named_history_gets_a_sheet_name_a_spreadsheet_accepts():
+    """``History`` is a sheet name Excel keeps for itself, whatever the case."""
+    names = ["History", "history", " 'HISTORY' ", "His/tory", "History log", "History_", ""]
+    payload = xlsx.workbook_of([xlsx.Sheet(name, ("A",), [["x"]]) for name in names])
+    titles = list(xlsx_reader.sheets(payload))
+    assert titles == ["History_", "history_ (2)", "HISTORY_ (3)", "His tory", "History log", "History_ (4)", "Sheet7"]
+    assert all(title.lower() != "history" for title in titles)
+    # In the IPAM workbook, a holder of that name keeps its rows under the new name.
+    overview = {"subnets": [_held("192.0.2.0/24", "History")]}
+    book = xlsx_reader.sheets(subnets_workbook(overview, generated_at="2026-01-01 00:00"))
+    assert list(book) == ["Subnets", "Summary", "History_"]
+    assert [row[0] for row in book["History_"][1:]] == ["192.0.2.0/24"]
+
+
+def test_source_rows_put_a_shared_subnet_under_each_holder():
+    subnets = _shared_overview()["subnets"]
+    by_source = source_rows(subnets)
+    every = subnet_rows(subnets)
+    # The holders by name whatever the case; each with its rows by address.
+    assert list(by_source) == ["a/b", _LONG_EAST, _LONG_WEST, "Meraki", "NETBOX", "NetBox", "On-prem", "Summary"]
+    assert [row[0] for row in by_source["Meraki"]] == ["192.0.2.0/24", "203.0.113.0/24"]
+    assert [row[0] for row in by_source["On-prem"]] == ["192.0.2.0/24"]
+    # The rows are those of Subnets, cell for cell.
+    assert by_source["Meraki"] == [row for row in every if row[0] in ("192.0.2.0/24", "203.0.113.0/24")]
+    # A subnet nobody holds is under no holder; a blank or repeated name counts once or not at all.
+    assert all(row[0] != "198.51.100.0/24" for rows in by_source.values() for row in rows)
+    repeated = source_rows([_held("192.0.2.0/24", "Meraki", " ", "", "Meraki")])
+    assert list(repeated) == ["Meraki"] and len(repeated["Meraki"]) == 1
+    assert source_rows([]) == {} and source_rows([_held("192.0.2.0/24")]) == {}
+
+
+def test_workbook_has_one_sheet_per_source_after_subnets_and_summary():
+    fields = [{"key": "owner", "label": "Owner"}]
+    payload = subnets_workbook(_shared_overview(), custom_fields=fields, generated_at="2026-01-01 00:00")
+    book = xlsx_reader.sheets(payload)
+    titles = list(book)
+    # Names over 31 characters are cut and made distinct, names alike but for
+    # the case too, a forbidden character is replaced, and a holder named as
+    # a fixed sheet does not take its place.
+    assert titles == [
+        "Subnets",
+        "Summary",
+        "a b",
+        "External address management sys",
+        "External address management (2)",
+        "Meraki",
+        "NETBOX",
+        "NetBox (2)",
+        "On-prem",
+        "Summary (2)",
+    ]
+    assert all(0 < len(title) <= 31 for title in titles)
+    assert len({title.lower() for title in titles}) == len(titles)
+    subnets = book["Subnets"]
+    assert [row[0] for row in subnets[1:]] == [
+        "192.0.2.0/24",
+        "192.0.2.0/25",
+        "192.0.2.128/25",
+        "198.51.100.0/24",
+        "203.0.113.0/24",
+    ]
+    by_cidr = {row[0]: row for row in subnets[1:]}
+    # The columns of Subnets (custom fields included), the rows by address.
+    assert book["Meraki"] == [subnets[0], by_cidr["192.0.2.0/24"], by_cidr["203.0.113.0/24"]]
+    assert book["Meraki"][0] == subnet_columns(fields)
+    assert book["On-prem"] == [subnets[0], by_cidr["192.0.2.0/24"]]
+    assert book["External address management sys"] == [subnets[0], by_cidr["192.0.2.0/25"]]
+    assert book["External address management (2)"] == [subnets[0], by_cidr["192.0.2.128/25"]]
+    assert book["NetBox (2)"] == [subnets[0], by_cidr["192.0.2.0/25"]]
+    assert book["Summary (2)"] == [subnets[0], by_cidr["192.0.2.128/25"]]
+    # The subnet nobody holds is on Subnets only.
+    assert [title for title, rows in book.items() if any(r[0] == "198.51.100.0/24" for r in rows)] == ["Subnets"]
+    # Summary: one line per source, by its full name, with its subnet count.
+    summary = {row[0]: row[1] for row in book["Summary"][1:]}
+    assert summary["Subnets in this export"] == "5"
+    assert {k: v for k, v in summary.items() if k.startswith("Subnets held by ")} == {
+        "Subnets held by a/b": "1",
+        f"Subnets held by {_LONG_EAST}": "1",
+        f"Subnets held by {_LONG_WEST}": "1",
+        "Subnets held by Meraki": "2",
+        "Subnets held by NETBOX": "1",
+        "Subnets held by NetBox": "1",
+        "Subnets held by On-prem": "1",
+        "Subnets held by Summary": "1",
+    }
+    # Every source sheet is banded over its own data rows.
+    rules = xlsx_reader.banding(payload)
+    last = xlsx.column_name(len(subnet_columns(fields)) - 1)
+    assert rules["Meraki"] == {
+        "range": f"A2:{last}3",
+        "formula": "MOD(SUBTOTAL(103,$A$2:$A2),2)=0",
+        "fill": xlsx.BAND_FILL,
+    }
+    assert all(rules[title] is not None for title in titles)
+
+
+def test_workbook_with_source_sheets_opens_in_a_spreadsheet_library():
+    openpyxl = _spreadsheet_library()
+    payload = subnets_workbook(_shared_overview(), generated_at="2026-01-01 00:00")
+    book = openpyxl.load_workbook(io.BytesIO(payload))
+    assert book.sheetnames == list(xlsx_reader.sheets(payload))
+    meraki = book["Meraki"]
+    assert meraki.max_row == 3 and meraki.freeze_panes == "A2" and meraki.auto_filter.ref
+    assert len(meraki.conditional_formatting) == 1
+
+
 @pytest.fixture(autouse=True)
 def _fresh_limits(monkeypatch):
     monkeypatch.setattr(state, "API_RATE_LIMIT_TRACKER", {})
@@ -274,11 +552,130 @@ def _export(client: CsrfClient, query: str = "") -> tuple[dict[str, dict[str, st
     disposition = resp.headers["content-disposition"]
     assert disposition.startswith('attachment; filename="ipam-subnets-') and disposition.endswith('.xlsx"')
     book = xlsx_reader.sheets(resp.content)
-    assert list(book) == ["Subnets", "Summary"]
+    assert list(book)[:2] == ["Subnets", "Summary"]
+    assert xlsx_reader.banding(resp.content)["Summary"] is not None
     header, *rows = book["Subnets"]
     assert header[: len(SUBNET_COLUMNS)] == list(SUBNET_COLUMNS)
     by_subnet = {row[0]: dict(zip(header, [*row, *[""] * (len(header) - len(row))], strict=True)) for row in rows}
     return by_subnet, {row[0]: row[1] for row in book["Summary"][1:]}
+
+
+def _source_sheets(client: CsrfClient, query: str = "") -> tuple[dict[str, list[str]], dict[str, str]]:
+    """The CIDRs of each source sheet of the export, and its Summary."""
+    resp = client.get(f"/api/ipam/export{query}")
+    assert resp.status_code == 200, resp.text
+    book = xlsx_reader.sheets(resp.content)
+    subnets = book["Subnets"]
+    for title, rows in book.items():
+        if title not in ("Subnets", "Summary"):
+            # The header and the rows of Subnets, in its order.
+            assert rows[0] == subnets[0]
+            assert rows[1:] == [row for row in subnets[1:] if row in rows[1:]]
+    sheets = {
+        title: [row[0] for row in rows[1:]] for title, rows in book.items() if title not in ("Subnets", "Summary")
+    }
+    return sheets, {row[0]: row[1] for row in book["Summary"][1:]}
+
+
+@pytest.fixture
+def shared_space(admin, address_space, monkeypatch) -> dict[str, int]:
+    """``address_space`` with the core subnet also a Meraki VLAN: a subnet
+    two sources hold."""
+    before = ipam_routes.topology_subnets
+
+    async def _topology() -> list[dict]:
+        shared = {
+            "cidr": "192.0.2.0/24",
+            "kind": "vlan",
+            "name": "VLAN 10 Core",
+            "site_name": "Branch-1",
+            "site_id": "site-1",
+            "provider": "meraki",
+            "org_ref": 1,
+            "org_name": "Example Org",
+            "in_vpn": False,
+        }
+        return [*await before(), shared]
+
+    monkeypatch.setattr(ipam_routes, "topology_subnets", _topology)
+    return address_space
+
+
+def _cloud_subnet(cidr: str) -> None:
+    """A subnet a cloud account's discovery found."""
+
+    async def _seed() -> None:
+        db = await db_module.get_db()
+        try:
+            await db.execute(
+                "INSERT INTO cloud_accounts (id, provider, name, account_identifier, enabled)"
+                " VALUES (1, 'aws', 'Lab AWS', '000000000000', 1)"
+            )
+            await db.execute(
+                "INSERT INTO cloud_resources"
+                " (account_id, provider, resource_uid, resource_type, name, region, cidr, metadata_json)"
+                " VALUES (1, 'aws', 'subnet-1', 'subnet', 'app-subnet', 'region-1', ?, '{}')",
+                (cidr,),
+            )
+            await db.commit()
+        finally:
+            await db.close()
+
+    asyncio.run(_seed())
+
+
+def test_export_has_a_sheet_per_source(admin, shared_space):
+    sheets, summary = _source_sheets(admin)
+    # By name; the shared subnet is on the sheet of each of its holders.
+    assert list(sheets) == ["Meraki", "On-prem", "Plexus"]
+    assert sheets["Meraki"] == ["192.0.2.0/24", "192.168.10.0/24"]
+    assert sheets["On-prem"] == ["192.0.2.0/24", "198.51.100.0/24"]
+    assert sheets["Plexus"] == ["203.0.113.0/24"]
+    assert (summary["Subnets held by Meraki"], summary["Subnets held by On-prem"]) == ("2", "2")
+    assert summary["Subnets held by Plexus"] == "1" and summary["Subnets in this export"] == "4"
+
+
+def test_source_sheets_follow_the_choices_of_the_export(admin, shared_space):
+    # A source picked: its subnets, and on another's sheet only those it shares.
+    sheets, summary = _source_sheets(admin, "?used_by=Meraki")
+    assert sheets == {"Meraki": ["192.0.2.0/24", "192.168.10.0/24"], "On-prem": ["192.0.2.0/24"]}
+    assert (summary["Subnets held by Meraki"], summary["Subnets held by On-prem"]) == ("2", "1")
+    assert "Subnets held by Plexus" not in summary
+    # Only there: no other source has a sheet.
+    only, _ = _source_sheets(admin, "?used_by=Meraki&used_by_only=true")
+    assert only == {"Meraki": ["192.168.10.0/24"]}
+    # A source with none of the exported subnets has no sheet.
+    no_topology, no_topology_summary = _source_sheets(admin, "?include_topology=false")
+    assert list(no_topology) == ["On-prem", "Plexus"] and "Subnets held by Meraki" not in no_topology_summary
+    assert no_topology["On-prem"] == ["192.0.2.0/24", "198.51.100.0/24"]
+    # The guessed subnets on request, on a sheet of their own.
+    inferred, _ = _source_sheets(admin, "?include_inferred=true")
+    assert "100.64.9.0/24" in inferred["On-prem (inferred)"]
+    assert "On-prem (inferred)" not in _source_sheets(admin)[0]
+    # An inventory group: the sheets of its subnets' holders.
+    edge, _ = _source_sheets(admin, f"?group_id={shared_space['edge']}")
+    assert edge == {"On-prem": ["198.51.100.0/24"]}
+    # A cloud subnet, one of them shared with a device: on the cloud's sheet
+    # unless the export leaves the cloud subnets out.
+    _cloud_subnet("198.51.100.0/24")
+    cloud, cloud_summary = _source_sheets(admin)
+    assert list(cloud) == ["AWS", "Meraki", "On-prem", "Plexus"]
+    assert cloud["AWS"] == ["198.51.100.0/24"] and cloud_summary["Subnets held by AWS"] == "1"
+    assert cloud["On-prem"] == ["192.0.2.0/24", "198.51.100.0/24"]
+    no_cloud, no_cloud_summary = _source_sheets(admin, "?include_cloud=false")
+    assert list(no_cloud) == ["Meraki", "On-prem", "Plexus"] and "Subnets held by AWS" not in no_cloud_summary
+    assert no_cloud["On-prem"] == ["192.0.2.0/24", "198.51.100.0/24"]
+    assert no_cloud_summary["Cloud CIDRs"] == "Left out" and cloud_summary["Cloud CIDRs"] == "Included"
+
+
+def test_source_sheets_of_a_scoped_account_hold_its_subnets_only(admin, shared_space):
+    scoped = user_client(admin, "export-sheet-reader", features=["ipam"], read_groups=[shared_space["core"]])
+    sheets, summary = _source_sheets(scoped)
+    # No sheet of a topology vendor, of the other group or of a subnet out of scope.
+    assert sheets == {"On-prem": ["192.0.2.0/24"]}
+    assert {k: v for k, v in summary.items() if k.startswith("Subnets held by ")} == {"Subnets held by On-prem": "1"}
+    assert _source_sheets(scoped, "?used_by=Meraki")[0] == {}
+    assert _source_sheets(scoped, f"?group_id={shared_space['edge']}")[0] == {}
 
 
 def test_export_lists_every_subnet_with_every_name(admin, address_space):

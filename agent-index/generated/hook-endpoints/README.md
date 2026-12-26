@@ -6,26 +6,26 @@ Each exported `src/api/` function that sends a request: method, path (`${x}` as 
 
 | File | Area | KB |
 |------|------|----|
-| [pages-monitoring-1.md](pages-monitoring-1.md) | Modules imported mostly by `pages-monitoring` files (part 1 of 4) | 11.8 |
-| [pages-monitoring-2.md](pages-monitoring-2.md) | Modules imported mostly by `pages-monitoring` files (part 2 of 4) | 6.1 |
-| [pages-monitoring-3.md](pages-monitoring-3.md) | Modules imported mostly by `pages-monitoring` files (part 3 of 4) | 14.4 |
-| [pages-monitoring-4.md](pages-monitoring-4.md) | Modules imported mostly by `pages-monitoring` files (part 4 of 4) | 14.8 |
+| [pages-monitoring-1.md](pages-monitoring-1.md) | Modules imported mostly by `pages-monitoring` files (part 1 of 5) | 11.8 |
+| [pages-monitoring-2.md](pages-monitoring-2.md) | Modules imported mostly by `pages-monitoring` files (part 2 of 5) | 13.1 |
+| [pages-monitoring-3.md](pages-monitoring-3.md) | Modules imported mostly by `pages-monitoring` files (part 3 of 5) | 15.4 |
+| [pages-monitoring-4.md](pages-monitoring-4.md) | Modules imported mostly by `pages-monitoring` files (part 4 of 5) | 15.4 |
+| [pages-monitoring-5.md](pages-monitoring-5.md) | Modules imported mostly by `pages-monitoring` files (part 5 of 5) | 1.5 |
 | [pages-network-1.md](pages-network-1.md) | Modules imported mostly by `pages-network` files (part 1 of 5) | 14.4 |
 | [pages-network-2.md](pages-network-2.md) | Modules imported mostly by `pages-network` files (part 2 of 5) | 11.9 |
-| [pages-network-3.md](pages-network-3.md) | Modules imported mostly by `pages-network` files (part 3 of 5) | 13.6 |
-| [pages-network-4.md](pages-network-4.md) | Modules imported mostly by `pages-network` files (part 4 of 5) | 14.9 |
-| [pages-network-5.md](pages-network-5.md) | Modules imported mostly by `pages-network` files (part 5 of 5) | 3.4 |
-| [pages-devices-1.md](pages-devices-1.md) | Modules imported mostly by `pages-devices` files (part 1 of 4) | 15.2 |
-| [pages-devices-2.md](pages-devices-2.md) | Modules imported mostly by `pages-devices` files (part 2 of 4) | 15.3 |
-| [pages-devices-3.md](pages-devices-3.md) | Modules imported mostly by `pages-devices` files (part 3 of 4) | 12.0 |
-| [pages-devices-4.md](pages-devices-4.md) | Modules imported mostly by `pages-devices` files (part 4 of 4) | 5.1 |
-| [pages-config-1.md](pages-config-1.md) | Modules imported mostly by `pages-config` files (part 1 of 3) | 11.7 |
-| [pages-config-2.md](pages-config-2.md) | Modules imported mostly by `pages-config` files (part 2 of 3) | 15.5 |
-| [pages-config-3.md](pages-config-3.md) | Modules imported mostly by `pages-config` files (part 3 of 3) | 12.5 |
+| [pages-network-3.md](pages-network-3.md) | Modules imported mostly by `pages-network` files (part 3 of 5) | 14.4 |
+| [pages-network-4.md](pages-network-4.md) | Modules imported mostly by `pages-network` files (part 4 of 5) | 14.3 |
+| [pages-network-5.md](pages-network-5.md) | Modules imported mostly by `pages-network` files (part 5 of 5) | 6.1 |
+| [pages-devices-1.md](pages-devices-1.md) | Modules imported mostly by `pages-devices` files (part 1 of 3) | 15.2 |
+| [pages-devices-2.md](pages-devices-2.md) | Modules imported mostly by `pages-devices` files (part 2 of 3) | 14.5 |
+| [pages-devices-3.md](pages-devices-3.md) | Modules imported mostly by `pages-devices` files (part 3 of 3) | 12.3 |
+| [pages-config-1.md](pages-config-1.md) | Modules imported mostly by `pages-config` files (part 1 of 3) | 11.4 |
+| [pages-config-2.md](pages-config-2.md) | Modules imported mostly by `pages-config` files (part 2 of 3) | 14.6 |
+| [pages-config-3.md](pages-config-3.md) | Modules imported mostly by `pages-config` files (part 3 of 3) | 14.6 |
 | [pages-admin-1.md](pages-admin-1.md) | Modules imported mostly by `pages-admin` files (part 1 of 3) | 14.1 |
-| [pages-admin-2.md](pages-admin-2.md) | Modules imported mostly by `pages-admin` files (part 2 of 3) | 13.8 |
+| [pages-admin-2.md](pages-admin-2.md) | Modules imported mostly by `pages-admin` files (part 2 of 3) | 14.0 |
 | [pages-admin-3.md](pages-admin-3.md) | Modules imported mostly by `pages-admin` files (part 3 of 3) | 5.1 |
 | [pages-other.md](pages-other.md) | Modules imported mostly by `pages-other` files | 2.2 |
 | [components.md](components.md) | Modules imported mostly by `components` files | 1.4 |
 | [outside-api.md](outside-api.md) | Requests and `/api/` literals in `src/pages/`, `src/components/` and `src/lib/` | 2.6 |
-| [no-route.md](no-route.md) | Requests no registered route serves, and totals | 1.4 |
+| [no-route.md](no-route.md) | Requests no registered route serves, and totals | 1.2 |

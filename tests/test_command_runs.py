@@ -11,6 +11,7 @@ import pytest
 import routes.database as db
 from netcontrol.drivers import get_driver, registered_device_types
 from netcontrol.drivers.show_commands import SET_LABELS, command_rejected, normalise_command
+from netcontrol.routes.config_visibility import mask_config_text
 
 from mcp_helpers import admin_client, user_client
 from pg_raw import execute as pg_execute
@@ -29,12 +30,22 @@ def test_every_platform_with_a_command_line_has_an_allow_list():
         assert bool(driver.show_commands.sets) == driver.cli, device_type
 
 
+def test_the_boot_password_in_eos_boot_settings_is_masked():
+    reply = "Software image: flash:/EOS-4.32.4M.swi\nAboot password (encrypted): $1$invented$notarealhash\n"
+    masked = mask_config_text(reply, keep_lines=True)
+    assert "notarealhash" not in masked and "EOS-4.32.4M.swi" in masked
+
+
 @pytest.mark.parametrize("device_type", DRIVERS)
 def test_allow_lists_hold_only_read_commands(device_type):
     allowed = get_driver(device_type).show_commands
     for command in allowed.allowed:
         assert command.split()[0] in ("show", "get"), command
         assert command == normalise_command(command) and len(command.split()) >= 2
+        if command == "show configuration session summary":
+            continue  # names the open sessions, prints none of their configuration
+        if (device_type, command) == ("arista_eos", "show boot-config"):
+            continue  # the boot settings only; its password hash is masked (test below)
         # Whole configurations are Config Backups' job, with its own masking.
         assert not any(word in command for word in ("config", "tech", "diag", "debug")), command
     for key, commands in allowed.sets.items():
@@ -101,6 +112,13 @@ def test_arguments_spacing_and_case_are_accepted():
     assert allowed.allows("show ip route vrf BLUE 192.0.2.0")
     assert allowed.allows("  Show   Interfaces  GigabitEthernet1/0/1 ")
     assert normalise_command("  show   version ") == "show version"
+    # A ``*`` stands for one word, so ``show file`` prints no file.
+    nxos = get_driver("cisco_nxos").show_commands
+    assert nxos.allows("show file bootflash:nxos64-cs.10.6.2.F.bin md5sum")
+    assert not nxos.allows("show file bootflash:backup.cfg")
+    assert not nxos.allows("show file bootflash:backup.cfg bootflash:other.cfg md5sum")
+    assert not nxos.allows("show file")
+    assert not nxos.allows("show configuration session")
     # An allowed command is matched by whole words.
     assert not allowed.allows("show versions")
 

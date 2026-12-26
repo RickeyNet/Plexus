@@ -6,7 +6,7 @@
 /** The longest source user the server takes (source_user.MAX_SOURCE_USER_CHARS). */
 export const SOURCE_USER_MAX_CHARS = 128;
 
-/** Why the source user cannot be sent, or null: empty (rules decided by address only) or a name or email. */
+/** Why the source user cannot be sent, or null: empty (the user connected at the address, if any, else none) or a name or email. */
 export function sourceUserError(text: string): string | null {
   const chars = [...text.trim()];
   if (chars.length > SOURCE_USER_MAX_CHARS) return `Enter at most ${SOURCE_USER_MAX_CHARS} characters.`;

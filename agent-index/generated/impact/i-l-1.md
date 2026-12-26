@@ -4,6 +4,20 @@
 
 Tables from i to l (part 1 of 4). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `incident_correlation_rules`
+
+- Created in: base schema, 0246_incident_correlation_rules
+- Queries (6):
+  - `routes/db/correlation_rules.py`: `create_correlation_rule`, `delete_correlation_rule`, `get_correlation_rule`, `list_correlation_rules`, `set_correlation_rule_enabled`, `update_correlation_rule`
+- Callers (6):
+  - `netcontrol/incidents.py:_rules_for` uses `list_correlation_rules`
+  - `netcontrol/routes/correlation_rules.py:create_correlation_rule_api` uses `create_correlation_rule`, `list_correlation_rules` · `POST /api/monitoring/correlation-rules` ← `api/groupingRules.ts:useCreateGroupingRule` (used by `pages/Monitoring/GroupingRuleModal.tsx`)
+  - `netcontrol/routes/correlation_rules.py:delete_correlation_rule_api` uses `delete_correlation_rule` · `DELETE /api/monitoring/correlation-rules/{rule_id}` ← `api/groupingRules.ts:useDeleteGroupingRule` (used by `pages/Monitoring/GroupingRulesTab.tsx`)
+  - `netcontrol/routes/correlation_rules.py:enable_correlation_rule_api` uses `set_correlation_rule_enabled` · `POST /api/monitoring/correlation-rules/{rule_id}/enabled` ← `api/groupingRules.ts:useEnableGroupingRule` (used by `pages/Monitoring/GroupingRulesTab.tsx`)
+  - `netcontrol/routes/correlation_rules.py:list_correlation_rules_api` uses `list_correlation_rules` · `GET /api/monitoring/correlation-rules` ← `api/groupingRules.ts:useGroupingRules` (used by `pages/Monitoring/GroupingRulesTab.tsx`)
+  - `netcontrol/routes/correlation_rules.py:update_correlation_rule_api` uses `update_correlation_rule` · `PUT /api/monitoring/correlation-rules/{rule_id}` ← `api/groupingRules.ts:useUpdateGroupingRule` (used by `pages/Monitoring/GroupingRuleModal.tsx`)
+- Candidate tests: `tests/test_correlation_rules.py`
+
 ## `intended_configs`
 
 - Created in: 0087_add_intended_configs
@@ -32,22 +46,22 @@ Tables from i to l (part 1 of 4). Per table, what a change to it moves, first or
 ## `interface_addresses`
 
 - Created in: 0086_add_vrfs_vlans_interface_addresses
-- Queries (16):
-  - `routes/db/network_objects.py` (10): `_scoped_vrf_counts`, `_vlan_counts`, `find_interface_addresses` (+7)
-  - `routes/db/ipam.py` (4): `get_ipam_overview`, `get_ipam_subnet_detail`, `list_ipam_known_subnets` (+1)
+- Queries (19):
+  - `routes/db/network_objects.py` (11): `_scoped_vrf_counts`, `_vlan_counts`, `find_interface_addresses` (+8)
+  - `routes/db/ipam.py` (6): `_interface_addresses_in`, `get_ipam_overview`, `get_ipam_subnet_detail` (+3)
   - `routes/db/intended_config.py`: `get_interfaces_for_hosts`
   - `routes/db/inventory.py`: `find_hosts_by_ips`
-- Callers (28 in 14 files):
+- Callers (32 in 16 files):
   - `netcontrol/routes/network_objects.py` (6): `delete_vrf`, `get_vlan`, `get_vrf` (+3)
+  - `netcontrol/routes/ipam.py` (5): `find_address_context`, `ipam_reclaimable_api`, `ipam_subnet_detail_api` (+2)
   - `netcontrol/bulk_import.py` (4): `AddressAdapter.load`, `HostAdapter.load`, `PrefixAdapter.load` (+1)
-  - `netcontrol/routes/ipam.py` (4): `_read_overview`, `ipam_address_context_api`, `ipam_subnet_detail_api` (+1)
   - `netcontrol/routes/ipam_model.py`: `get_vrf_route_targets`, `known_subnets`, `set_vrf_route_targets`
   - `netcontrol/graphql_api/context.py`: `GraphQLContext._load_addresses`, `GraphQLContext.vrfs`
-  - `netcontrol/chatops/commands.py`: `_ip`
-  - (+8 files)
-- Routes (9): `GET /api/ipam/address/{ip}`, `GET /api/ipam/subnets/{subnet:path}`, `GET /api/ipam/vlans/{vlan_id}`, `GET /api/ipam/vrfs`, `DELETE /api/ipam/vrfs/{vrf_id}`, `GET /api/ipam/vrfs/{vrf_id}` (+3)
-- Requested by (8): `api/deviceDetail.ts:useIpamAddressContext`, `api/ipam.ts:useIpamSubnetDetail`, `api/networkObjects.ts:useDeleteVrf`, `api/networkObjects.ts:useSetVrfRouteTargets`, `api/networkObjects.ts:useUpdateVrf`, `api/networkObjects.ts:useVlan` (+2)
-- Candidate tests: `tests/test_network_objects_db.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_ipam.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_network_objects_api.py` (+25)
+  - `netcontrol/ipam_conflict_alerts.py`: `evaluate_conflict_alerts`, `read_live_conflicts`
+  - (+10 files)
+- Routes (9): `GET /api/ipam/reclaimable`, `GET /api/ipam/subnets/{subnet:path}`, `GET /api/ipam/vlans/{vlan_id}`, `GET /api/ipam/vrfs`, `DELETE /api/ipam/vrfs/{vrf_id}`, `GET /api/ipam/vrfs/{vrf_id}` (+3)
+- Requested by (8): `api/ipam.ts:useIpamReclaimable`, `api/ipam.ts:useIpamSubnetDetail`, `api/networkObjects.ts:useDeleteVrf`, `api/networkObjects.ts:useSetVrfRouteTargets`, `api/networkObjects.ts:useUpdateVrf`, `api/networkObjects.ts:useVlan` (+2)
+- Candidate tests: `tests/test_network_objects_db.py`, `tests/test_ipam_allocate.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_ipam.py` (+30)
 
 ## `interface_error_events`
 
@@ -122,55 +136,16 @@ Tables from i to l (part 1 of 4). Per table, what a change to it moves, first or
   - `routes/db/inventory.py`: `search_interfaces`
   - `routes/db/routing.py`: `hosts_with_neighbor_discovery`
   - `routes/db/topology.py`: `get_interface_stats_by_hosts`, `get_interface_stats_for_host`, `upsert_interface_stats_batch`
-- Callers (16 in 9 files):
+- Callers (17 in 9 files):
   - `netcontrol/routes/circuits.py`: `_with_utilisation`
   - `netcontrol/routes/flow_collector.py`: `_flow_interface`
   - `netcontrol/routes/global_search.py`: `search`
   - `netcontrol/routes/metrics_engine.py`: `compute_interface_rates`, `store_interface_ts_from_poll`
-  - `netcontrol/routes/monitoring.py`: `_alert_interface_index`, `_critical_interfaces_payload`
+  - `netcontrol/routes/monitoring.py`: `_alert_interface_index`, `_critical_interfaces_payload`, `interface_down_counts`
   - `netcontrol/routes/path_details.py`: `_attach_interfaces`
   - `netcontrol/routes/routing.py`: `compliance_report`, `suggestions`
   - `netcontrol/routes/topology.py` (4): `_build_topology`, `_compute_util_map_and_links`, `_topology_stat_rows` (+1)
   - `netcontrol/telemetry_receiver.py`: `_fill_if_indexes`, `store_samples`
 - Routes (2): `GET /api/routing/suggestions`, `GET /api/search`
 - Requested by (2): `api/routing.ts:useRoutingSuggestions`, `api/search.ts:useGlobalSearch`
-- Candidate tests: `tests/test_metrics_rate_calc.py`, `tests/test_circuits.py`, `tests/test_global_search.py`, `tests/test_opnsense_netflow.py`, `tests/test_path_trace_paths.py`, `tests/test_telemetry_receiver.py` (+3)
-
-## `interface_ts`
-
-- Created in: base schema, 0200_interface_history_tiers
-- Queries (21):
-  - `routes/db/billing.py`: `get_billing_samples_for_period`, `get_billing_samples_start`
-  - `routes/db/interface_history.py`: `interface_ts_heaps_before`, `interface_window_p95`, `rollup_interface_tier`
-  - `routes/db/metrics.py` (14): `_interface_latest`, `_interface_parts_sql`, `_top_interfaces_from_rollups` (+11)
-  - `routes/db/monitoring.py`: `get_top_flapping_interfaces`
-  - `routes/db/reporting.py`: `generate_interface_report_data`
-- Callers (14 in 6 files):
-  - `netcontrol/interface_history.py`: `run_tier_rollup`
-  - `netcontrol/routes/billing.py`: `_partial_from`, `generate_billing_for_circuit`, `get_period_usage`
-  - `netcontrol/routes/dashboards.py`: `dashboard_top_interface_flaps_api`, `dashboard_top_interface_utilization_api`, `dashboard_top_interfaces_api`
-  - `netcontrol/routes/metrics_engine.py`: `interface_timeseries`, `run_interface_rollup`, `store_interface_ts_from_poll`
-  - `netcontrol/routes/monitoring.py`: `interface_utilization_summary_api`, `port_detail_api`
-  - `netcontrol/routes/reporting.py`: `_generate_report_rows`, `export_interface_csv`
-- Routes (8): `GET /api/billing/periods/{period_id}/usage`, `GET /api/dashboard/top-interface-flaps`, `GET /api/dashboard/top-interface-utilization`, `GET /api/dashboard/top-interfaces`, `GET /api/interfaces/{host_id}/port/{if_index}`, `GET /api/interfaces/{host_id}/summary` (+2)
-- Requested by (6): `api/dashboard.ts:useTopInterfaceFlaps`, `api/dashboard.ts:useTopInterfaceUtilization`, `api/dashboard.ts:useTopInterfaces`, `api/deviceDetail.ts:useInterfaceTimeSeries`, `api/metricCompare.ts:useCompareData`, `api/reports.ts:useBillingPeriodUsage`
-- Candidate tests: `tests/test_interface_ts_rollups.py`, `tests/test_interface_ts_multi.py`, `tests/test_sample_timestamptz.py`, `tests/test_interface_history_tiers.py`, `tests/test_metrics_set_based_queries.py`, `tests/test_billing_interface_match.py` (+13)
-
-## `interface_ts_rollup_coverage`
-
-- Created in: base schema, 0146_interface_ts_rollups
-- Queries (3):
-  - `routes/db/metrics.py`: `_interface_rollup_span`, `get_interface_rollup_coverage`, `rollup_interface_ts`
-- Callers (1):
-  - `netcontrol/routes/metrics_engine.py:run_interface_rollup` uses `get_interface_rollup_coverage`, `rollup_interface_ts`
-- Candidate tests: `tests/test_interface_ts_rollups.py`
-
-## `interface_ts_rollups`
-
-- Created in: base schema, 0146_interface_ts_rollups
-- Queries (4):
-  - `routes/db/metrics.py`: `_interface_parts_sql`, `_top_interfaces_from_rollups`, `delete_old_interface_ts_rollups`, `rollup_interface_ts`
-- Callers (2):
-  - `netcontrol/routes/metrics_engine.py:run_interface_rollup` uses `rollup_interface_ts`
-  - `netcontrol/routes/metrics_engine.py:run_retention_cleanup` uses `delete_old_interface_ts_rollups`
-- Candidate tests: `tests/test_interface_ts_rollups.py`, `tests/test_load_scratch.py`
+- Candidate tests: `tests/test_metrics_rate_calc.py`, `tests/test_circuits.py`, `tests/test_global_search.py`, `tests/test_opnsense_netflow.py`, `tests/test_path_trace_paths.py`, `tests/test_telemetry_receiver.py` (+4)

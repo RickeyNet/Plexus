@@ -6,6 +6,17 @@
 
 ## netcontrol/routes/ (continued)
 
+- `server_agents.py`: Enroll Linux agents and receive one-way, host-scoped reports over HTTPS.
+- `services.py`: Services: the API, the evaluation loop, the status alerts and the SLA (docs/service-monitoring.md).
+- `shared.py`: shared.py -- Cross-domain helper functions used by multiple route modules.
+- `siem_forwarder.py`: siem_forwarder.py -- Audit-event and alert forwarding to external SIEM systems.
+- `snmp.py` **[large: ~1k lines]**: snmp.py -- Shared SNMP infrastructure (no routes).
+- `software.py` **[large: ~1k lines]**: software.py -- Software version tracker and vulnerability alerts.
+- `software_connectivity.py`: software_connectivity.py -- Whether the advisory feeds of the software tracker can be reached from the Plexus server, and if not, why (docs…
+- `software_cve.py`: software_cve.py -- NVD and CISA KEV enrichment of the software advisories.
+- `software_eol.py`: software_eol.py -- Software end of life per release series.
+- `software_firmware.py`: Firmware status findings of the software tracker.
+- `software_ghsa.py`: The GitHub security advisory sync of the software tracker (docs/software-versions.md, docs/app-monitoring.md).
 - `source_import.py`: source_import.py -- Import the devices a topology source found into the inventory.
 - `source_status.py`: Status-only reads of the topology sources.
 - `state.py` **[large: ~2k lines]**: state.py -- Shared configuration state, defaults, constants, and sanitizers.
@@ -22,7 +33,7 @@
 - `topology_sla.py`: SLA targets of topology (API-collected) entities.
 - `topology_traffic.py`: Traffic rates of topology entities: the readings and the counter store.
 - `topology_views.py`: Saved map views of the topology page.
-- `upgrades.py` **[large: ~6k lines]**: upgrades.py -- IOS-XE Staged Upgrade Tool
+- `upgrades.py` **[large: ~12k lines]**: upgrades.py -- IOS-XE Staged Upgrade Tool
 - `validation_rules.py`: Data validation rules admin API: ``/api/validation-rules``.
 - `vendor_alerts.py`: Vendor alert feeds: near-real-time alerts read from a vendor's API feed.
 - `virtualization.py`: Virtualization API: cluster types, cluster groups, clusters (with their member hypervisor hosts), virtual machines and VM interfaces, under…

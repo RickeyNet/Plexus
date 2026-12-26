@@ -6,7 +6,7 @@ availability tracker, software/CVE tracking, vendor alert feeds, or when a chang
 must satisfy the Vendor Monitoring Parity Standard. Per-file one-liners are in
 [../generated/backend-files/](../generated/backend-files/README.md); routes and gates in
 [../generated/api-routes/](../generated/api-routes/README.md); tables in
-[../generated/db-tables.md](../generated/db-tables.md).
+[../generated/db-tables.md](../generated/db-tables.md). No `generated/` folder? Run `python tools/build_agent_index.py` first.
 
 ## Key files
 
@@ -23,7 +23,7 @@ must satisfy the Vendor Monitoring Parity Standard. Per-file one-liners are in
 | Cloud discovery (SDK calls) | `netcontrol/routes/cloud_collectors.py`, `netcontrol/routes/cloud_visibility.py`, `netcontrol/cloud_sdk.py` |
 | Software tracker | `netcontrol/integrations/software/versions.py`, `netcontrol/routes/software.py`, `routes/db/software.py` |
 | Advisory sources | `software/psirt.py` (Cisco openVuln), `netcontrol/routes/software_ghsa.py` (GitHub), `netcontrol/routes/opnsense_collection.py` (OPNsense audit), `software/cve_enrichment.py` + `netcontrol/routes/software_cve.py` (NVD/KEV), `integrations/os_cves/` (Linux packages), `software/lifecycle.py` + `netcontrol/routes/software_eol.py` (EoL) |
-| Vendor alert feeds | `netcontrol/routes/vendor_alerts.py` (`FeedProvider`, `register`), `cato_alerts.py`, `aws_alerts.py`, `azure_alerts.py`, `cloud_alert_feeds.py`; Meraki is separate: `netcontrol/routes/meraki_alerts.py` |
+| Vendor alert feeds | `netcontrol/routes/vendor_alerts.py` (`FeedProvider`, `register`), `cato_alerts.py`, `aws_alerts.py`, `azure_alerts.py`, `cloud_alert_feeds.py`; Meraki is separate: `netcontrol/routes/meraki_alerts.py`; the Meraki alerts that explain a topology availability alert: `netcontrol/integrations/meraki/incident_match.py` (pure match), `netcontrol/routes/meraki_incident_evidence.py`; MR link/power diagnostics added to it: `netcontrol/integrations/meraki/wireless_diagnostics.py` (pure), `netcontrol/routes/meraki_wireless_diagnostics.py` (one cached paged Ethernet-status read per source); MT sensor reading, threshold and time from the Meraki alert itself: `netcontrol/integrations/meraki/sensor_diagnostics.py` (pure), `netcontrol/routes/meraki_sensor_diagnostics.py`; MS port diagnostics from the cached collection: `netcontrol/integrations/meraki/switch_diagnostics.py` (pure), `netcontrol/routes/meraki_switch_diagnostics.py`; MX/Z/MG WAN uplink and tunnel diagnostics from the cached collection: `netcontrol/integrations/meraki/wan_diagnostics.py` (pure), `netcontrol/routes/meraki_wan_diagnostics.py`; MV camera, Systems Manager and unknown-type fallback readings from the Meraki alert itself: `netcontrol/integrations/meraki/device_diagnostics.py` (pure), `netcontrol/routes/meraki_device_diagnostics.py` |
 | Device import from a source | `netcontrol/integrations/inventory_import.py`, `netcontrol/routes/source_import.py` |
 | Snapshot + source storage | `routes/db/meraki.py` (`meraki_orgs`, `meraki_topology_snapshots`; every provider, not only Meraki) |
 

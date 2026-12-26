@@ -1296,6 +1296,22 @@ async def _downsampling_minute() -> None:
     except Exception as exc:
         LOGGER.warning("metrics: security event alert auto-resolve failed: %s", type(exc).__name__)
 
+    # Flapping alerts of collected entities that went quiet with no collection.
+    try:
+        from netcontrol.routes.topology_availability import evaluate_flapping
+
+        await evaluate_flapping()
+    except Exception as exc:
+        LOGGER.warning("metrics: flapping check failed: %s", type(exc).__name__)
+
+    # Alerts of what a rule marks as not monitored (one can start to match with no collection).
+    try:
+        from netcontrol.routes.topology_availability import close_not_monitored
+
+        await close_not_monitored()
+    except Exception as exc:
+        LOGGER.warning("metrics: closing not monitored alerts failed: %s", type(exc).__name__)
+
 
 async def _downsampling_loop() -> None:
     """Background loop: hourly rollup every hour, daily rollup once per day,
@@ -2608,7 +2624,9 @@ async def metrics_query(
         range = "custom"
 
     start_time = since.strftime("%Y-%m-%d %H:%M:%S")
-    end_time = until.strftime("%Y-%m-%d %H:%M:%S")
+    # Stored sample times carry fractions of a second: an end cut to the whole
+    # second would leave out the samples of the second the query runs in.
+    end_time = until.strftime("%Y-%m-%d %H:%M:%S.%f")
 
     # Resolution: step=auto buckets on the server (_auto_resolution); an
     # explicit raw, hourly or daily step returns the stored rows, capped.

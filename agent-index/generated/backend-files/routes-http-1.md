@@ -16,6 +16,7 @@
 - `auth.py` **[large: ~2k lines]**: auth.py -- Authentication routes: login, register, logout, status, profile, change-password.
 - `aws_alerts.py`: AWS as a vendor alert feed provider (current state, polled).
 - `azure_alerts.py`: Azure as a vendor alert feed provider (current state, polled).
+- `azure_backup_evidence.py`: What an Azure Backup failure alert says, for the alert page (``backup_failure`` of ``GET /api/monitoring/alerts/{id}``): the stored vendor…
 - `background_jobs.py`: background_jobs.py - in-memory registry for fire-and-forget API jobs.
 - `baseline_alerting.py`: baseline_alerting.py -- Statistical baseline deviation alerting
 - `billing.py`: billing.py -- Bandwidth billing and 95th percentile reports.
@@ -38,6 +39,7 @@
 - `config_backups.py`: config_backups.py -- Config backup routes: policies, backup records, restore, admin schedule.
 - `config_drift.py` **[large: ~1k lines]**: config_drift.py -- Config drift detection routes: baselines, snapshots, drift events, revert, analysis.
 - `config_visibility.py`: config_visibility.py -- who may read device configuration as captured.
+- `correlation_rules.py`: correlation_rules.py -- The API of the user's alert correlation rules (``netcontrol.correlation_rules``; docs/monitoring.md, "Correlation r…
 - `credentials.py`: credentials.py -- Credential CRUD routes.
 - `custom_fields.py`: Custom fields, tags, computed fields and relationships: definitions, per-object data, and the helpers the list and detail endpoints of ever…
 - `dashboards.py`: dashboards.py -- User-defined dashboards with configurable panels
@@ -48,6 +50,7 @@
 - `dhcp.py`: dhcp.py -- DHCP scope/lease integration routes (Phase F).
 - `dhcp_adapters.py`: dhcp_adapters.py -- External DHCP server adapters for scope/lease sync.
 - `dhcp_pools.py`: dhcp_pools.py -- DHCP pool utilization: the API (docs/monitoring.md#dhcp-pool-utilization).
+- `diagnosis.py`: Diagnosis runbooks, the read-only step lists, and their runs (``/api/diagnosis``; docs/superpowers/specs/2026-12-24-diagnosis-runbooks-desi…
 - `discovery_crawl.py`: Admin routes of the CDP / LLDP discovery crawl (``netcontrol.discovery_crawl``, docs/discovery-crawl.md): its setting and last summary, a c…
 - `dynamic_groups.py`: Dynamic groups API: saved host filters (``/api/dynamic-groups``).
 - `endpoint_tracking.py`: endpoint_tracking.py -- MAC tracking on its own schedule, the watch list, the new-address rules and the free-port report (docs/network-tool…
@@ -91,12 +94,18 @@
 - `mcp_tokens.py`: Admin API for AI access: the ``/mcp`` endpoint settings and its tokens.
 - `meraki_alerts.py`: Near-real-time Meraki alerts: a short poll and an optional webhook receiver.
 - `meraki_compliance.py`: meraki_compliance.py -- Compliance scans of Meraki organizations.
+- `meraki_device_diagnostics.py`: Camera and generic diagnostics added to the Meraki evidence of an alert.
+- `meraki_incident_evidence.py`: Meraki's own description and evidence for a topology availability alert.
+- `meraki_sensor_diagnostics.py`: Sensor diagnostics added to the Meraki evidence of an availability alert.
+- `meraki_switch_diagnostics.py`: Switch diagnostics added to the Meraki evidence of an availability alert.
 - `meraki_topology.py` **[large: ~3k lines]**: meraki_topology.py -- Meraki support for the Topology feature.
+- `meraki_wan_diagnostics.py`: WAN diagnostics added to the Meraki evidence of an availability alert.
+- `meraki_wireless_diagnostics.py`: Wireless diagnostics added to the Meraki evidence of an availability alert.
 - `metrics_engine.py` **[large: ~3k lines]**: metrics_engine.py -- Prometheus-style metrics infrastructure: - Data downsampling (raw → hourly → daily rollups) - Multi-vendor OID registr…
 - `monitoring.py` **[large: ~6k lines]**: monitoring.py -- Real-time device monitoring, alerting, SLA dashboards, and background poll/escalation loops.
 - `net_guard.py`: net_guard.py -- Outbound-request (SSRF) validation for admin-configurable URLs.
 - `network_objects.py`: VRF and VLAN records, and the addresses device interfaces carry.
-- `notification_channels.py` **[large: ~1k lines]**: notification_channels.py -- Outbound alert notification channels.
+- `notification_channels.py` **[large: ~2k lines]**: notification_channels.py -- Outbound alert notification channels.
 - `object_changes.py`: The per-object change log: a persistent subscriber of the structured object-change events (``routes.db.change_events``) and its read API.
 - `opnsense_backup.py`: opnsense_backup.py -- An OPNsense firewall's config.xml as a configuration backup.
 - `opnsense_backup_encryption.py`: opnsense_backup_encryption.py -- OPNsense config.xml backups encrypted at rest.
@@ -116,6 +125,7 @@
 - `path_tests.py`: path_tests.py -- Path tests: the API and the scheduler of the traceroutes ``netcontrol.path_tests`` runs from the Plexus server (docs/path-…
 - `playbooks.py`: playbooks.py -- Playbook CRUD routes and file management.
 - `plugins.py`: Plugin manifest API and the mounting of plugin routers.
+- `problem_map.py`: The topology around one alert or incident: the API.
 - `qos.py`: qos.py -- QoS policy monitoring API: the newest class statistics of a host, one class's history, and the classes dropping the most across t…
 - `remote_pollers.py`: Remote polling agents: the admin API, the group / host assignment API and the poller API (docs/remote-pollers.md).
 - `reporting.py` **[large: ~2k lines]**: reporting.py -- Report generation and CSV export for availability, compliance, and interface utilization data.
@@ -130,14 +140,3 @@
 - `secret_variables.py`: secret_variables.py - CRUD routes for encrypted secret variables.
 - `secrets_providers.py`: External secrets providers API: HashiCorp Vault, AWS Secrets Manager and Azure Key Vault (docs/secrets-providers.md).
 - `security_events.py`: security_events.py -- Security events: storage, alerting and the event list.
-- `server_agents.py`: Enroll Linux agents and receive one-way, host-scoped reports over HTTPS.
-- `services.py`: Services: the API, the evaluation loop, the status alerts and the SLA (docs/service-monitoring.md).
-- `shared.py`: shared.py -- Cross-domain helper functions used by multiple route modules.
-- `siem_forwarder.py`: siem_forwarder.py -- Audit-event and alert forwarding to external SIEM systems.
-- `snmp.py` **[large: ~1k lines]**: snmp.py -- Shared SNMP infrastructure (no routes).
-- `software.py` **[large: ~1k lines]**: software.py -- Software version tracker and vulnerability alerts.
-- `software_connectivity.py`: software_connectivity.py -- Whether the advisory feeds of the software tracker can be reached from the Plexus server, and if not, why (docs…
-- `software_cve.py`: software_cve.py -- NVD and CISA KEV enrichment of the software advisories.
-- `software_eol.py`: software_eol.py -- Software end of life per release series.
-- `software_firmware.py`: Firmware status findings of the software tracker.
-- `software_ghsa.py`: The GitHub security advisory sync of the software tracker (docs/software-versions.md, docs/app-monitoring.md).

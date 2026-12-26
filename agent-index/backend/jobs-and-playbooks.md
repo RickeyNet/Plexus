@@ -1,11 +1,11 @@
 # Jobs, playbooks, secrets, credentials and device drivers
 
-Read this when you touch the job queue, job output/streaming, `{{secret.NAME}}` resolution or
+For the job queue, job output/streaming, `{{secret.NAME}}` resolution or
 redaction, credentials/encryption, a playbook in `templates/playbooks/`, the Ansible backend, or a
 Netmiko driver in `netcontrol/drivers/`, or configuration management (backups, drift, intended config,
 deployments, approvals, maintenance windows). User docs: `docs/jobs.md`, `docs/writing-playbooks.md`,
-`docs/secrets-providers.md`, `docs/config-backups-and-drift.md`. Routes: grep
-[../generated/api-routes/](../generated/api-routes/README.md) for `/api/jobs`.
+`docs/secrets-providers.md`, `docs/config-backups-and-drift.md`. Grep
+[routes](../generated/api-routes/README.md) for `/api/jobs` (missing? `python tools/build_agent_index.py`).
 
 ## Key files
 
@@ -67,7 +67,9 @@ Steps to add a playbook: the `add-playbook-or-driver` skill (`.claude/skills/add
 - `Driver` (`base.py`) is stateless: methods return commands/parse output; I/O stays in callers. Unimplemented capabilities raise `DriverCapabilityError`; unknown types get `GenericDriver` (everything raises).
 - Class attrs: `device_types` (Plexus/Netmiko `hosts.device_type` strings), `vendor`, `display_name`, `cli`, `session_type` (Netmiko platform when different), `template_platform` (ntc-templates platform).
 - Capabilities: NetFlow (`build_netflow_config`), config capture (`capture_running_config_command`, `capture_full_config_command`, `save_config_commands`), routes, MAC/VLAN/interfaces/neighbors parsing, SNMPv3, `show_version_command`, serial/inventory, upgrade steps. Mixins: `CiscoStyleTables`, `CiscoShowInventory`.
-- `show_commands` (`netcontrol/drivers/show_commands.py`): what the command runner may send, an allow list of whole words plus named sets and `topics` (an alert's commands, `tests/test_alert_commands.py`) and `state` (a state capture's, parsed in `netcontrol/device_state.py`, `tests/test_device_state.py`; a platform with its own table layouts overrides areas with `state_parsers`, as `drivers/aos_switch_state.py` does, `tests/test_device_state_aos_switch.py`); a new CLI driver needs one (`tests/test_command_runs.py`).
+- `show_commands` (`netcontrol/drivers/show_commands.py`): what the command runner may send, an allow list of whole words plus named sets and `topics` (an alert's commands, `tests/test_alert_commands.py`) and `state` (a state capture's, parsed in `netcontrol/device_state.py`, `tests/test_device_state.py`; a platform with its own table layouts has its readers in `_PLATFORM_READERS` there, or its driver returns them from `state_parsers`, as `drivers/aos_switch_state.py` does, `tests/test_device_state_aos_switch.py`); `*` in an entry is one word; a new CLI driver needs one (`tests/test_command_runs.py`).
+- NX-OS show tables: `netcontrol/drivers/nxos_tables.py`, shared by state captures and the NX-OS upgrade methods (`tests/test_upgrade_driver_cisco_nxos.py`). The campaign steps branch on `Driver.implements(<method>)`, not on the device type (`tests/test_upgrades_cisco_nxos.py`). vPC peers run in one unit (`_plan_pairs`, `_pair_gate`) under `_pair_held`, a database lock all processes share (`db.SessionLock`; `_pair_lock_lost` is asked right before the install), ordered by `upgrade_devices.pair_key` and `pair_state` (Upgrade EPLD, `_device_epld`: `_epld_pair_gate`, `epld_state`).
+- Classic IOS upgrades (`cisco_ios.py`, `tests/test_upgrade_driver_cisco_ios.py`): a driver that implements `read_upgrade_state` boots an image file (`tests/test_upgrades_cisco_ios.py`). `_activate_image_file` stores the way back; `_verify_image_file` judges after the reload, then `_finish_on_target`.
 - Registry helpers: `get_driver`, `register_driver` (duplicate device_type raises), `supports_config_capture`, `supports_cli`, `session_platform`, `registered_device_types`.
 - Registered types: `cisco_ios`, `cisco_xe`, `cisco_xr`, `cisco_nxos(_ssh)`, `cisco_ftd`+`cisco_asa`, `arista_eos`, `juniper_junos`, `fortinet`, `paloalto_panos`, `aruba_aoscx`, `aruba_osswitch`/`aruba_procurve`/`hp_procurve`, `aruba_instant_on`, `netgear_prosafe`/`netgear_smart`/`netgear_ap`, `apc_ups`, `synology_dsm`.
 

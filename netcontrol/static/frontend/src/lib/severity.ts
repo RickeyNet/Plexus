@@ -212,3 +212,12 @@ export function statusLabel(status: string | null | undefined): string {
 export function isActiveStatus(status: string | null | undefined): boolean {
   return statusTone(status) === 'info';
 }
+
+/**
+ * The vendor's own word for why something is down, shown in place of "Down":
+ * "Dormant" for a Meraki device that has not checked in for a week or more.
+ * null for everything else.
+ */
+export function vendorDownWord(provider: string, rawStatus: string | null | undefined, state: string): string | null {
+  return provider === 'meraki' && state === 'down' && rawStatus?.toLowerCase() === 'dormant' ? 'Dormant' : null;
+}

@@ -26,7 +26,7 @@ from __future__ import annotations
 import asyncio
 import random
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import routes.database as db
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -136,6 +136,17 @@ def _payload(row: dict) -> dict:
 
 def _dedup_key(path_id: int) -> str:
     return f"savedpath:{path_id}"
+
+
+def _crosses(result: dict[str, Any], host_id: int) -> bool:
+    """Whether a run's hops, either way or on an equal-cost path, include the
+    inventory host (its id is its node on the map)."""
+    for name in ("request", "reply"):
+        direction = result.get(name) or {}
+        for path in (direction, *(direction.get("paths") or [])):
+            if any(hop.get("node") == host_id for hop in path.get("hops") or []):
+                return True
+    return False
 
 
 # ── Running ──────────────────────────────────────────────────────────────────
@@ -305,12 +316,17 @@ async def _log(request: Request, action: str, path: dict, extra: str = "") -> No
 
 @router.get("/api/topology/saved-paths")
 @scoped("list")
-async def list_saved_paths_api(request: Request):
-    """Every saved path. ``available`` is false for a caller limited to
-    selected inventory groups, who has none."""
+async def list_saved_paths_api(request: Request, host_id: Annotated[int | None, Query(ge=1)] = None):
+    """Every saved path, or with ``host_id`` those whose newest run over
+    today's data crosses that inventory host. ``available`` is false for a
+    caller limited to selected inventory groups, who has none."""
     if (await request_scope(request)).restricted:
         return {"saved_paths": [], "available": False}
-    return {"saved_paths": [_payload(r) for r in await db.list_saved_paths()], "available": True}
+    rows = await db.list_saved_paths()
+    if host_id is not None:
+        results = await db.list_saved_path_last_results()
+        rows = [r for r in rows if _crosses(results.get(int(r["id"]), {}), host_id)]
+    return {"saved_paths": [_payload(r) for r in rows], "available": True}
 
 
 @router.post("/api/topology/saved-paths", status_code=201)

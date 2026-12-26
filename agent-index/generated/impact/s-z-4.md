@@ -91,7 +91,7 @@ Tables from s to z (part 4 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/custom_fields.py` (9): `_save_object`, `_tag_or_404`, `attach_custom_data` (+6)
   - `netcontrol/routes/monitoring.py` (9): `_alert_rule_summary`, `_check_scope_refs`, `_run_alert_escalation` (+6)
   - `netcontrol/routes/remote_pollers.py`: `_store_results`
-  - `netcontrol/routes/running_checks.py`: `_alert_names`
+  - `netcontrol/routes/running_checks.py`: `alert_names`
 - Routes (9): `POST /api/monitoring/poll-now/stream`, `GET /api/monitoring/rules`, `DELETE /api/monitoring/rules/{rule_id}`, `GET /api/monitoring/rules/{rule_id}`, `PUT /api/monitoring/rules/{rule_id}`, `GET /api/tags` (+3)
 - Requested by (8): `api/customData.ts:useCreateTag`, `api/customData.ts:useDeleteTag`, `api/customData.ts:useTags`, `api/customData.ts:useUpdateTag`, `api/monitoring.ts:streamPollNow`, `api/monitoring.ts:useAlertRules` (+2)
 - Candidate tests: `tests/test_custom_fields_db.py`, `tests/test_monitoring_api.py`, `tests/test_interface_rules.py`, `tests/test_escalation_policies.py`, `tests/test_alert_lifecycle.py`, `tests/test_bulk_import.py` (+13)
@@ -129,7 +129,7 @@ Tables from s to z (part 4 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/virtualization.py`: `tenant_choices`
 - Routes (10): `GET /api/circuits/choices`, `GET /api/organization/tenant-groups`, `POST /api/organization/tenant-groups`, `DELETE /api/organization/tenant-groups/{group_id}`, `PUT /api/organization/tenant-groups/{group_id}`, `GET /api/organization/tenants` (+4)
 - Requested by (9): `api/circuits.ts:useCircuitChoices`, `api/organization.ts:useDeleteTenantGroup`, `api/organization.ts:useDeleteTenant`, `api/organization.ts:useSaveTenantGroup`, `api/organization.ts:useSaveTenant`, `api/organization.ts:useTenantGroups` (+3)
-- Candidate tests: `tests/test_object_scope_features.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_graphql_models.py`, `tests/test_ipam_model_gaps.py`, `tests/test_ipam_next_prefix.py`, `tests/test_mcp_tools_ipam.py`
+- Candidate tests: `tests/test_object_scope_features.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_graphql_models.py`, `tests/test_ipam.py`, `tests/test_ipam_model_gaps.py`, `tests/test_ipam_next_prefix.py` (+2)
 
 ## `tenants`
 
@@ -152,7 +152,7 @@ Tables from s to z (part 4 of 8). Per table, what a change to it moves, first or
   - (+11 files)
 - Routes (62): `GET /api/circuits/choices`, `GET /api/circuits/circuits`, `POST /api/circuits/circuits`, `PUT /api/circuits/circuits/{circuit_id}`, `GET /api/circuits/hosts/{host_id}/circuits`, `GET /api/dcim/cables` (+56)
 - Requested by (41): `api/circuits.ts:useCircuitChoices`, `api/circuits.ts:useCircuits`, `api/circuits.ts:useHostCircuits`, `api/circuits.ts:useSaveCircuit`, `api/dcim.ts:useCables`, `api/dcim.ts:useDcimList` (+35)
-- Candidate tests: `tests/test_object_scope_features.py`, `tests/test_validation_rules.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_organization.py`, `tests/test_virtualization.py`, `tests/test_network_objects_db.py` (+30)
+- Candidate tests: `tests/test_object_scope_features.py`, `tests/test_validation_rules.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_organization.py`, `tests/test_ipam_reclaimable.py`, `tests/test_virtualization.py` (+34)
 
 ## `tls_cert_scan_overrides`
 

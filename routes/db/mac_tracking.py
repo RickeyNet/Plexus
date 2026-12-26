@@ -49,6 +49,7 @@ __all__ = [
     "get_mac_endpoint_locations",
     "get_mac_table_for_host",
     "get_arp_table_for_host",
+    "list_arp_entries_since",
     "get_macs_on_port",
     "cleanup_stale_mac_entries",
 ]
@@ -983,6 +984,21 @@ async def get_arp_table_for_host(host_id: int) -> list[dict]:
         cursor = await db.execute(
             "SELECT * FROM arp_table WHERE host_id = ? ORDER BY ip_address",
             (host_id,),
+        )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def list_arp_entries_since(cutoff: str) -> list[dict]:
+    """Every device's ARP entries last seen at ``cutoff`` (UTC ``YYYY-MM-DD
+    HH:MM:SS``, the column's own text form) or later."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            """SELECT host_id, ip_address, mac_address, interface_name, vrf, last_seen
+               FROM arp_table WHERE last_seen >= ?""",
+            (cutoff,),
         )
         return rows_to_list(await cursor.fetchall())
     finally:

@@ -83,3 +83,21 @@
 - `0227_dashboard_shared_with.py`: Migration 0227: share a custom dashboard by role.
 - `0228_alert_reopens.py`: Migration 0228: keep each time an alert cleared and came back.
 - `0229_state_capture_upgrade_links.py`: Migration 0229: link state captures to upgrade devices and config backups.
+- `0230_ipam_auto_reconcile.py`: Migration 0230: add the per-source IPAM automatic reconciliation toggle.
+- `0231_upgrade_device_pairs.py`: Migration 0231: which pair an upgrade device belongs to.
+- `0232_nxos_image_platform.py`: Migration 0232: stored NX-OS images get their own platform.
+- `0233_upgrade_epld_step.py`: Migration 0233: the upgrade campaign's Upgrade EPLD step (Cisco NX-OS).
+- `0234_upgrade_device_previous_boot.py`: Migration 0234: the way back of an upgraded device that boots an image file.
+- `0235_upgrade_device_stack_members.py`: Migration 0235: how many stack members reload with an upgrade device.
+- `0236_software_versions_hardware_eox.py`: Migration 0236: tracked devices, the vendor's hardware end-of-life status.
+- `0237_upgrade_image_sha512.py`: Migration 0237: the SHA-512 of an upgrade image.
+- `0238_upgrade_device_previous_boot_sha512.py`: Migration 0238: the SHA-512 of the image a device ran before Activate.
+- `0239_upgrade_device_restart_note.py`: Migration 0239: what a restart of Plexus needs to know about a cut-off Activate.
+- `0240_topology_monitoring_rules.py`: Migration 0240: rules that mark what an integration collects as not monitored.
+- `0241_topology_monitoring_rules_enabled.py`: Migration 0241: turning a not monitored rule off without deleting it.
+- `0242_topology_monitoring_rules_dormant.py`: Migration 0242: the built-in "not monitored" rule for dormant Meraki devices.
+- `0243_diagnosis_runbook_alerts.py`: Migration 0243: the alerts that start a diagnosis runbook.
+- `0244_port_last_links.py`: Migration 0244: what each port was last connected to.
+- `0245_interface_down_scope_new_install.py`: Migration 0245: a new install counts only the links between network devices.
+- `0246_incident_correlation_rules.py`: Migration 0246: correlation rules, which two alerts belong in one incident.
+- `0248_diagnosis_run_server.py`: Migration 0248: which Plexus server works on a diagnosis run.

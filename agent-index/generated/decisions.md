@@ -50,6 +50,7 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 ## netcontrol/device_state.py
 
 - `(module)`: The five areas every capture reads, and the eleven only a capture on demand or an upgrade's snapshot reads: a deployment's capture keeps the five, so its timing and its stored rule do not change.
+- `_laid_out`: `parse` for an answer that holds `heading`. `None` for other text: a layout nobody can read must not pass as an empty table.
 
 ## netcontrol/docs_catalog.py
 
@@ -60,11 +61,20 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 - `(module)`: Arista's CLI is deliberately Cisco-IOS-flavoured (Arista marketed early on around "looks like IOS, runs like Linux") so syntactically most of the show / config commands are within one or two tokens of IOS-XE.
 - `AristaEOSDriver.build_netflow_config`: `hardware` enables tracking in ASIC fast-path (which is what every production deployment wants); `sampled` is the software-path variant and is intentionally not used here.
 - `AristaEOSDriver.mac_table_show_command`: Arista's EOS CLI is deliberately IOS-flavoured (see module docstring); `show mac address-table` returns the same column layout the cisco-style normaliser already handles.
-- `AristaEOSDriver`: `upgrade_install_add_command` intentionally still raises `DriverCapabilityError` as defense-in-depth: the route should consult `upgrade_has_discrete_prestage()` and skip the prestage call entirely, but if a future caller bypasses the gate the raise surfaces the bug instead of silently shipping IO...
+
+## netcontrol/drivers/base.py
+
+- `Driver.upgrade_epld_problem`: Why the EPLDs in these tables must not be upgraded, or `""`.
+- `Driver.upgrade_image_file_refusals`: Why the image must not be activated, `[]` when nothing stands against it.
+- `Driver.upgrade_reload_blockers`: Why the device must not be reloaded, from the replies of `upgrade_advisory_show_commands()`.
 
 ## netcontrol/drivers/cisco_ftd.py
 
 - `(module)`: For that reason this driver intentionally leaves `capture_running_config_command` at the base `DriverCapabilityError` - same line we hold for Fortinet and Palo Alto. NetFlow build, save, and the upgrade verbs intentionally remain at the base `DriverCapabilityError`.
+
+## netcontrol/drivers/cisco_ios.py
+
+- `CiscoIOSDriver.upgrade_image_file_refusals`: Why the image must not be activated, `[]` when nothing stands against it. Flash space and the MD5 have their own checks.
 
 ## netcontrol/drivers/fortinet_fortios.py
 
@@ -77,6 +87,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 ## netcontrol/integrations/cato/events_feed.py
 
 - `(module)`: Sub-types not mapped, on purpose: `Passive Connected` / `Passive Disconnected` and `BGP Session` (their meaning and direction are not documented), every other Security sub-type (firewall, anti-malware and DNS events are traffic logs, not alerts), System, Routing, Sockets Management, Detection and...
+
+## netcontrol/integrations/cato/normalize.py
+
+- `_said_of`: `unresolved` with each object another part of the rule can name too said of `part` (`destination host printer`). A trace that decides a criterion takes the entry with its text out of the rule's `unresolved`, which must not be the entry of another part.
 
 ## netcontrol/integrations/cato/sample.py
 
@@ -263,7 +277,7 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 ## netcontrol/routes/notification_channels.py
 
 - `_finish`: Remove a sent or given-up row and keep the notice (`alert`, `ok`, `attempts`, `error`) on its alert's timeline. Shielded: a stop that arrives now must not leave a sent row to be sent again.
-- `_record_delivery`: Keep the notice on its alert's timeline (`monitoring_alert_notifications`): only a stored monitoring alert (a whole-number `alert_id`) has one. `channel` is its id, name and type. A dropped notice has no `attempts` (0). Never raises: a failed write must not stop the channel.
+- `_record_delivery`: Never raises: a failed write must not stop the channel.
 - `on_alert_created`: Never raises - alert inserts must not break.
 
 ## netcontrol/routes/outbound_http.py
@@ -294,6 +308,7 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 ## netcontrol/routes/state.py
 
+- `(module)`: Also how long it must not change before the alert resolves; 5 to 1440.
 - `(module)`: poll_concurrency is deliberately lower than SNMP's (each FTD caps at 5 shared HTTPS sessions, so we keep one session per host and a modest fan-out across the fleet).
 - `(module)`: Audit rows written for single sign-on callback failures that do not count toward the lockout (a request any website can make a browser send must not lock its address out).
 
@@ -301,8 +316,19 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `(module)`: Stored filenames must stay safe for IOS-XE CLI interpolation (_SAFE_IMAGE_NAME_RE).
 - `_share_running_version`: Best effort: the upgrade is already recorded and must not fail here.
+- `_run_phase._sign_in_refusal`: Why the credential must not go to the device's address, or `""`.
 - `(module)`: After the switchover `install commit` must not run until the former active is back as STANDBY HOT - committing mid-ISSU aborts the operation and the chassis rolls back.
 - `_probe_redundancy`: Best-effort `show redundancy` read for the transfer phase. Returns the parsed dict, or `None` when the platform has no redundancy concept *or* the read failed - a flaky `show redundancy` must never block a transfer on its own. Callers use it to widen timeouts and to run `_transfer_standby_gate`.
+- `_send_package_activate`: Send an install that reloads the device by itself and read it to its end (`_read_activate_reply`). The output is read from the first line: a question or a failure in it must not be lost to a prompt timeout.
+- `_boot_overwrite_refusal`: Why the file at `path`, which is not the server's copy, must not be copied over, or `""`.
+- `_image_refusal`: Why this image must not be copied to or installed on this device, or `""`: its name, the model, the release step or the filesystem. `_package_gate` decides that for a platform with the package checks.
+- `_require_session`: Raise when the session is gone: the best-effort steps of Prestage log a failed read and go on, which must not pass a device nobody reached.
+- `_image_file_refusal`: Why the image must not be activated, or `""`. Read before any change. `extracted`: an interrupted run already unpacked the archive.
+- `_boot_image_gate`: Why a switch that boots by boot-config must not be reloaded, or `""`: a pair, a chassis, an unreadable boot-config, no room for the copy the boot process makes. No campaign option lifts any of it.
+- `_boot_image_and_reload.reload`: Before the send: a restart during it must not advise pointing back.
+- `_boot_image_and_reload`: A cancel during this read must not skip the put back below.
+- `_device_verify`: Only an install that was sent went wrong. A switch Activate never touched, or one moved back since, must not count as its pair's failed first switch.
+- `_epld_pair_gate`: Whether this switch of a pair may be reloaded for its EPLDs now. Returns `(refusal, lacks, up)`: why not, what the pair still lacks, and the vPCs that are up now, as `epld_state` stores them. The peer is read too when this campaign holds it; `sign_in_refusal` says why Plexus must not sign in to it.
 
 ## netcontrol/routes/vendor_alerts.py
 
@@ -370,9 +396,15 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 - `add_audit_event`: The hash covers (timestamp, category, action, user, detail, correlation_id, prev_hash); `id` is intentionally excluded so the row can be inserted with row_hash already populated.
 - `add_audit_event`: Forwarding must never break audit ingestion. The DB row is already committed; downstream observability is best-effort — but a dropped event must not be invisible.
 
+## routes/db/diagnosis.py
+
+- `start_diagnosis_step`: Mark a step as begun, and those jumped over to get there as skipped. `False`: the run has ended, so the step must not be run.
+
 ## routes/db/ipam.py
 
 - `create_local_ipam_allocation`: An ignored insert (address already allocated for this source in this VRF) must not record history. rowcount is 0 for it on both engines; lastrowid is None on Postgres but stale (the connection's previous insert) on SQLite, so it can't be trusted alone.
+- `list_reclaimable_allocations`: They are judged by every device and sighting, in scope or not: an address in use elsewhere must not look free.
+- `_interface_addresses_in`: The addresses of `net` a device interface has (an SVI, a routed port: `interface_addresses`) in `vrf` (`_in_vrf`; `None` every VRF), of every device, in scope or not: next-IP must not hand one out, whether or not a host or allocation records it.
 - `record_ip_release`: recorded_by is intentionally not stored on release - it's an event, not a new assignment. Caller can pass via note if needed.
 
 ## routes/db/jobs.py
@@ -388,6 +420,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `create_monitoring_alert`: Notification delivery must never break alert ingestion.
 - `_notify_escalated`: Hand an escalated alert to the alert-created hook as an `escalated` notice. Never raises: a notice must never break an escalation.
+
+## routes/db/session_locks.py
+
+- `SessionLock`: Ask `held()` right before a step that must not run without it.
 
 ## routes/db/webhooks.py
 
@@ -417,6 +453,14 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `(module)`: An SNMPv3 inform is authenticated against this engine ID, so it must not change.
 
+## routes/migrations/0232_nxos_image_platform.py
+
+- `(module)`: The name rules are written out here, not taken from the NX-OS driver: a later change to the driver must not change what this migration does.
+
+## routes/migrations/0233_upgrade_epld_step.py
+
+- `(module)`: The name rules are written out here, not taken from the NX-OS driver: a later change to the driver must not change what this migration does.
+
 ## routes/runner.py
 
 - `execute_playbook`: The summary goes out after the counting: its lines repeat the devices' errors and must not be counted as new ones.
@@ -437,6 +481,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 ## tools/check_rules.py
 
 - `DocToken`: written ~~`like this`~~: a name that is gone on purpose
+
+## tools/migrate_sqlite_to_postgres.py
+
+- `migrate`: Old data makes this an update, not a new install: the built-in not monitored rule must not hide anything by itself.
 
 ## netcontrol/static/frontend/src/api/apPlanner.ts
 
@@ -494,6 +542,14 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `statusCounts`: Status badge counts for the whole device. Pass every interface, not the rows a search left: the badges describe the device, so a search that hides a down critical interface must not hide its badge.
 
+## netcontrol/static/frontend/src/pages/Ipam/PrefixEditForm.tsx
+
+- `PrefixEditForm`: The values the form opened with: a reload of the record must not turn an untouched box into a change.
+
+## netcontrol/static/frontend/src/pages/Jobs/DeviceDiagnosis.tsx
+
+- `Diagnosis`: Asked by alert too: many later runs on the device must not hide its finding.
+
 ## netcontrol/static/frontend/src/pages/Jobs/jobInputs.ts
 
 - `validateInputValue`: The `regex` pattern is checked by the server only: a pattern written by whoever edits the playbook must not be able to freeze the browser of the person launching it. A mismatch comes back as a 422 field error.
@@ -532,7 +588,7 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 ## netcontrol/static/frontend/src/pages/Topology/HostSuggestions.tsx
 
-- `HostSuggestions`: mousedown, not click: the input must not lose focus (and the list close) first.
+- `HostSuggestions`: The input must not lose the focus, and the list close, before a row is picked or while it is scrolled.
 
 ## netcontrol/static/frontend/src/pages/Topology/Topology.tsx
 

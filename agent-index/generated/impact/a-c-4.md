@@ -4,6 +4,23 @@
 
 Tables from a to c (part 4 of 6). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `cloud_hybrid_links`
+
+- Created in: base schema, 0011_add_cloud_visibility_tables
+- Queries (4):
+  - `routes/db/cloud.py` (4): `get_cloud_account`, `get_cloud_hybrid_links`, `list_cloud_accounts` (+1)
+- Callers (22 in 7 files):
+  - `netcontrol/routes/cloud_alert_feeds.py`: `cloud_sources`, `load_account`
+  - `netcontrol/routes/cloud_flow_pullers.py`: `pull_flow_logs_all_accounts`
+  - `netcontrol/routes/cloud_metric_pullers.py`: `pull_traffic_metrics_all_accounts`
+  - `netcontrol/routes/cloud_visibility.py` (11): `_discover_cloud_account`, `cloud_accounts_api`, `cloud_hybrid_links_api` (+8)
+  - `netcontrol/routes/meraki_topology.py`: `_build_cloud_sample`, `_discovered_accounts`, `list_topology_sources_api`
+  - `netcontrol/routes/source_status.py`: `_cloud_sources`, `_read_cloud`
+  - `netcontrol/routes/virtualization.py`: `sync_cloud`, `sync_cloud_virtual_machines`
+- Routes (11): `GET /api/cloud/accounts`, `DELETE /api/cloud/accounts/{account_id}`, `PUT /api/cloud/accounts/{account_id}`, `POST /api/cloud/accounts/{account_id}/flow-logs/ingest`, `POST /api/cloud/accounts/{account_id}/traffic-metrics/ingest`, `POST /api/cloud/accounts/{account_id}/validate` (+5)
+- Requested by (8): `api/cloud.ts:useCloudAccounts`, `api/cloud.ts:useDeleteCloudAccount`, `api/cloud.ts:useTriggerCloudFlowPull`, `api/cloud.ts:useTriggerCloudTrafficPull`, `api/cloud.ts:useUpdateCloudAccount`, `api/cloud.ts:useValidateCloudAccount` (+2)
+- Candidate tests: `tests/test_aws_topology.py`, `tests/test_azure_topology.py`, `tests/test_gcp_topology.py`, `tests/test_cloud_visibility.py`, `tests/test_postgres_backend.py`, `tests/test_appgate_topology.py` (+12)
+
 ## `cloud_policy_rules`
 
 - Created in: base schema, 0017_add_cloud_policy_rules
@@ -15,14 +32,14 @@ Tables from a to c (part 4 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/cloud_visibility.py:cloud_policy_rules_api` uses `get_cloud_policy_rules` · `GET /api/cloud/policies/rules` ← `api/cloud.ts:useCloudPolicyRules` (used by `pages/CloudVisibility/PolicyTab.tsx`)
   - `netcontrol/routes/cloud_visibility.py:run_scheduled_discovery` uses `replace_cloud_discovery_snapshot`
   - `netcontrol/routes/meraki_topology.py:_build_cloud_sample` uses `replace_cloud_discovery_snapshot`
-- Candidate tests: `tests/test_cloud_visibility.py`, `tests/test_hot_handler_json_path.py`, `tests/test_ipam_seen.py`, `tests/test_postgres_backend.py`, `tests/test_virtualization.py`
+- Candidate tests: `tests/test_cloud_visibility.py`, `tests/test_hot_handler_json_path.py`, `tests/test_ipam_reach_rules.py`, `tests/test_ipam_seen.py`, `tests/test_postgres_backend.py`, `tests/test_virtualization.py`
 
 ## `cloud_resources`
 
 - Created in: base schema, 0011_add_cloud_visibility_tables
-- Queries (16):
+- Queries (17):
   - `routes/db/cloud.py` (9): `get_cloud_account`, `get_cloud_connections`, `get_cloud_hybrid_links` (+6)
-  - `routes/db/ipam.py` (4): `_cloud_subnet_resources`, `_seen_addresses`, `_seen_details` (+1)
+  - `routes/db/ipam.py` (5): `_cloud_subnet_resources`, `_last_seen_times`, `_seen_addresses` (+2)
   - `routes/db/virtualization.py`: `get_cloud_resource_ref`, `get_virtual_machine`, `list_virtual_machines`
 - Callers (36 in 11 files):
   - `netcontrol/routes/cloud_visibility.py` (15): `_discover_cloud_account`, `cloud_accounts_api`, `cloud_connections_api` (+12)
@@ -34,7 +51,7 @@ Tables from a to c (part 4 of 6). Per table, what a change to it moves, first or
   - (+5 files)
 - Routes (18): `GET /api/cloud/accounts`, `DELETE /api/cloud/accounts/{account_id}`, `PUT /api/cloud/accounts/{account_id}`, `POST /api/cloud/accounts/{account_id}/flow-logs/ingest`, `POST /api/cloud/accounts/{account_id}/traffic-metrics/ingest`, `POST /api/cloud/accounts/{account_id}/validate` (+12)
 - Requested by (13): `api/cloud.ts:useCloudAccounts`, `api/cloud.ts:useCloudPolicyEffective`, `api/cloud.ts:useCloudPolicyRules`, `api/cloud.ts:useDeleteCloudAccount`, `api/cloud.ts:useTriggerCloudFlowPull`, `api/cloud.ts:useTriggerCloudTrafficPull` (+7)
-- Candidate tests: `tests/test_aws_topology.py`, `tests/test_azure_topology.py`, `tests/test_gcp_topology.py`, `tests/test_hot_handler_json_path.py`, `tests/test_virtualization.py`, `tests/test_cloud_visibility.py` (+16)
+- Candidate tests: `tests/test_aws_topology.py`, `tests/test_azure_topology.py`, `tests/test_gcp_topology.py`, `tests/test_hot_handler_json_path.py`, `tests/test_virtualization.py`, `tests/test_cloud_visibility.py` (+19)
 
 ## `cloud_traffic_metric_sync_cursors`
 
@@ -125,29 +142,27 @@ Tables from a to c (part 4 of 6). Per table, what a change to it moves, first or
 ## `command_run_hosts`
 
 - Created in: base schema, 0216_command_runs
-- Queries (9):
-  - `routes/db/command_runs.py`: `_runs`, `create_command_run`, `finish_command_run`, `finish_command_run_host`, `get_command_run`, `get_command_run_host`, `get_command_run_results`, `list_alert_command_runs`, `start_command_run_host`
-- Callers (10):
-  - `netcontrol/routes/alert_commands.py:_store` uses `create_command_run`
-  - `netcontrol/routes/alert_commands.py:collect_for_alert` uses `finish_command_run`
-  - `netcontrol/routes/alert_commands.py:get_alert_commands` uses `list_alert_command_runs` · `GET /api/monitoring/alerts/{alert_id}/commands` ← `api/commandRuns.ts:useAlertCommands`
-  - `netcontrol/routes/alert_commands.py:run_alert_commands` uses `list_alert_command_runs` · `POST /api/monitoring/alerts/{alert_id}/commands` ← `api/commandRuns.ts:useRunAlertCommands`
-  - `netcontrol/routes/command_runs.py:_require_run` uses `get_command_run`
-  - `netcontrol/routes/command_runs.py:compare_run_host` uses `get_command_run_host` · `GET /api/command-runs/{run_id}/compare/{other_id}/hosts/{host_id}` ← `api/commandRuns.ts:useCompareCommandRunHost`
-  - `netcontrol/routes/command_runs.py:compare_runs` uses `get_command_run_results` · `GET /api/command-runs/{run_id}/compare/{other_id}` ← `api/commandRuns.ts:useCompareCommandRuns`
-  - `netcontrol/routes/command_runs.py:execute_run` uses `finish_command_run`, `finish_command_run_host`, `start_command_run_host`
-  - `netcontrol/routes/command_runs.py:get_run_host` uses `get_command_run_host` · `GET /api/command-runs/{run_id}/hosts/{run_host_id}` ← `api/commandRuns.ts:useCommandRunOutput`
-  - `netcontrol/routes/command_runs.py:start_run` uses `create_command_run` · `POST /api/command-runs` ← `api/commandRuns.ts:useStartCommandRun`
-- Candidate tests: `tests/test_alert_commands.py`, `tests/test_command_runs.py`
+- Queries (10):
+  - `routes/db/command_runs.py` (9): `_runs`, `create_command_run`, `finish_command_run` (+6)
+  - `routes/db/diagnosis.py`: `get_diagnosis_run`
+- Callers (12 in 4 files):
+  - `netcontrol/diagnosis_runner.py`: `_show`
+  - `netcontrol/routes/alert_commands.py` (4): `_store`, `collect_for_alert`, `get_alert_commands` (+1)
+  - `netcontrol/routes/command_runs.py` (6): `_require_run`, `compare_run_host`, `compare_runs` (+3)
+  - `netcontrol/routes/diagnosis.py`: `_run`
+- Routes (6): `POST /api/command-runs`, `GET /api/command-runs/{run_id}/compare/{other_id}`, `GET /api/command-runs/{run_id}/compare/{other_id}/hosts/{host_id}`, `GET /api/command-runs/{run_id}/hosts/{run_host_id}`, `GET /api/monitoring/alerts/{alert_id}/commands`, `POST /api/monitoring/alerts/{alert_id}/commands`
+- Requested by (6): `api/commandRuns.ts:useAlertCommands`, `api/commandRuns.ts:useCommandRunOutput`, `api/commandRuns.ts:useCompareCommandRunHost`, `api/commandRuns.ts:useCompareCommandRuns`, `api/commandRuns.ts:useRunAlertCommands`, `api/commandRuns.ts:useStartCommandRun`
+- Candidate tests: `tests/test_alert_commands.py`, `tests/test_command_runs.py`, `tests/test_diagnosis_runner.py`, `tests/test_diagnosis_on_alert.py`
 
 ## `command_run_outputs`
 
 - Created in: base schema, 0216_command_runs
 - Queries (3):
   - `routes/db/command_runs.py`: `finish_command_run_host`, `get_command_run_host`, `get_command_run_results`
-- Callers (4):
+- Callers (5):
+  - `netcontrol/diagnosis_runner.py:_show` uses `get_command_run_host`
   - `netcontrol/routes/command_runs.py:compare_run_host` uses `get_command_run_host` · `GET /api/command-runs/{run_id}/compare/{other_id}/hosts/{host_id}` ← `api/commandRuns.ts:useCompareCommandRunHost` (used by `pages/Jobs/CommandRunCompare.tsx`)
   - `netcontrol/routes/command_runs.py:compare_runs` uses `get_command_run_results` · `GET /api/command-runs/{run_id}/compare/{other_id}` ← `api/commandRuns.ts:useCompareCommandRuns` (used by `pages/Jobs/CommandRunCompare.tsx`)
   - `netcontrol/routes/command_runs.py:execute_run` uses `finish_command_run_host`
   - `netcontrol/routes/command_runs.py:get_run_host` uses `get_command_run_host` · `GET /api/command-runs/{run_id}/hosts/{run_host_id}` ← `api/commandRuns.ts:useCommandRunOutput` (used by `pages/Jobs/CommandRunView.tsx`)
-- Candidate tests: `tests/test_alert_commands.py`
+- Candidate tests: `tests/test_alert_commands.py`, `tests/test_diagnosis_runner.py`

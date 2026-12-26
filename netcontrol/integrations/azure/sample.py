@@ -787,6 +787,67 @@ def monitor_alert(
     }
 
 
+ALERT_VAULT_ID = (
+    f"/subscriptions/{ALERT_SUBSCRIPTION}/resourceGroups/rg-backup/providers/Microsoft.RecoveryServices/"
+    "vaults/example-vault"
+)
+BACKUP_JOB_ID = "22222222-0000-0000-0000-00000000000a"
+
+
+def backup_alert(alert_id: str = "11111111-0000-0000-0000-0000000000b1", *, context: dict | None = None) -> dict:
+    """An Azure Backup failure alert on ``ALERT_VAULT_ID``; ``context`` is the
+    ``properties.context`` the list carries (none by default)."""
+    alert = monitor_alert(
+        alert_id, rule="Backup failure", severity="Sev1", target=ALERT_VAULT_ID, service="Azure Backup"
+    )
+    essentials = alert["properties"]["essentials"]
+    essentials.update(
+        targetResourceType="Microsoft.RecoveryServices/vaults",
+        targetResourceGroup="rg-backup",
+        description="Fires when a scheduled backup in the vault fails",
+        startDateTime="2026-11-20T08:30:00Z",
+    )
+    if context is not None:
+        alert["properties"]["context"] = context
+    return alert
+
+
+def backup_job(
+    job_id: str = BACKUP_JOB_ID,
+    *,
+    item: str = "app-vm-01",
+    status: str = "Failed",
+    start: str = "2026-11-20T08:00:00Z",
+    vault: str = ALERT_VAULT_ID,
+) -> dict:
+    """A ``BackupJobs`` entry of the vault (``Jobs_Get`` shape)."""
+    return {
+        "id": f"{vault}/backupJobs/{job_id}",
+        "name": job_id,
+        "type": "Microsoft.RecoveryServices/vaults/backupJobs",
+        "properties": {
+            "jobType": "AzureIaaSVMJob",
+            "backupManagementType": "AzureIaasVM",
+            "entityFriendlyName": item,
+            "operation": "Backup",
+            "status": status,
+            "startTime": start,
+            "endTime": "2026-11-20T08:20:00Z",
+            "activityId": "33333333-0000-0000-0000-000000000001",
+            "errorDetails": [
+                {
+                    "errorCode": 400042,
+                    "errorTitle": "The VM agent is not responding",
+                    "errorString": "The backup extension could not reach the VM agent.",
+                    "recommendations": ["Restart the VM agent service.", "Retry the backup."],
+                }
+            ]
+            if status == "Failed"
+            else [],
+        },
+    }
+
+
 def availability_status(resource_id: str = ALERT_VM_ID, state: str = "Unavailable") -> dict:
     """A ``value`` entry of Resource Health ``AvailabilityStatuses_ListBySubscriptionId``."""
     return {

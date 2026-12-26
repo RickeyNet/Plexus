@@ -143,10 +143,21 @@ PORT_NAMES = {
 }
 _PORT_OPERATORS = ("eq", "neq", "lt", "gt", "range")
 _PROTOCOL_ALIASES = {"ahp": "ah", "ipinip": "ipip", "ipv4": "ip", "1": "icmp", "6": "tcp", "17": "udp"}
-# Tokens after an access list entry that only log or count (``count``: AOS-CX).
-_LOGGING = ("log", "log-input", "count")
-# IOS-XR: ``counter NAME`` counts the matches.
-_COUNTERS = ("counter",)
+# The options of an access list entry (``_conditions``), none of which is the
+# tag IOS writes after ``log``.
+_OPTION = re.compile(
+    r"(ack|capture|count|counter|default|dscp|ecn|established|fin|fragments?|icmp-(code|off|type)|ip-precedence"
+    r"|log|log-input|match-(all|any)|nexthop\d*|option|packet-length|police|precedence|psh|redirect|reflect|rst|set"
+    r"|syn|time-range|tos|ttl|urg|vlan)$"
+)
+# An entry that sends what it matches somewhere of its own, past the routes:
+# IOS-XR ``nexthop1 ipv4 A``, NX-OS ``redirect INTERFACE`` (with nothing after
+# it, ``redirect`` is an ICMP type).
+_REDIRECTS = re.compile(r"(^| )(nexthop\d*|redirect) ", re.IGNORECASE)
+# The ICMP types the ``icmp`` of a trace stands for (a ping's), and the words
+# AOS-CX puts before a type and its code.
+_PING_TYPES = ("echo", "echo-reply", "8", "0")
+_ICMP_WORDS = ("icmp-type", "icmp-code")
 _ROUTE_KEYWORDS = ("name", "tag", "permanent", "track", "global", "multicast", "dhcp", "vrf", "description")
 # Standard access lists by number: 1-99 and 1300-1999.
 _STANDARD_NUMBERS = ((1, 99), (1300, 1999))
@@ -345,10 +356,44 @@ class Groups:
                 unresolved = [f"source ports {' '.join(rest[1:])}"]
             elif rest and rest[0] in _PORT_OPERATORS and head in ("tcp", "udp", "tcp-udp"):
                 ports, unresolved = _port_expression(rest[0], rest[1:])
-            elif rest and head not in ("icmp",):
+            elif rest and (head != "icmp" or _not_ping(rest)):
                 unresolved = [" ".join(tokens)]
             items.extend((protocol, ports, list(unresolved)) for protocol in protocols)
         return items or [(ANY, ANY, [f"object-group {name}"])]
+
+
+def _conditions(tokens: list[str]) -> list[str]:
+    """What an entry matches on besides its addresses and ports, or does with
+    the traffic: the tokens after those, but for the options that only log
+    (``log MYTAG``), count (``count``, ``counter NAME``), copy (``capture
+    session 1``) or rewrite (``set ttl 64``) what it matches, or open another
+    list for the replies (``reflect NAME timeout 300``)."""
+    left: list[str] = []
+    i = 0
+    while i < len(tokens):
+        word = tokens[i].lower()
+        after = [t.lower() for t in tokens[i + 1 : i + 3]]
+        i += 1
+        if word in ("log", "log-input"):
+            i += bool(after) and [bool(_OPTION.match(t)) for t in after] in ([False], [False, True])
+        elif word == "reflect":
+            i += 3 if after[1:] == ["timeout"] else 1
+        elif word == "capture":
+            i += 2 if after[:1] == ["session"] else 0
+        elif word in ("counter", "set"):
+            i += 1 if word == "counter" else 2
+        elif word not in ("count", "icmp-off"):
+            left.append(tokens[i - 1])
+    return left
+
+
+def _not_ping(tokens: list[str]) -> list[str]:
+    """What an ICMP entry matches on besides a ping's type and code: the
+    tokens after its destination, an ICMP type and its code first."""
+    tokens = [token for token in tokens if token.lower() not in _ICMP_WORDS]
+    if not tokens or tokens[0].lower() not in _PING_TYPES:
+        return tokens
+    return tokens[2:] if tokens[1:2] == ["0"] else tokens[1:]
 
 
 def _unnumbered(children: list[list[str]]) -> list[list[str]]:
@@ -460,7 +505,7 @@ def acl_entry(tokens: list[str], standard: bool, groups: Groups, comment: str) -
     action = "allow" if tokens[0].lower() == "permit" else "deny"
     if standard:
         src, unresolved, i = address(tokens, 1, groups)
-        extra = [t for t in tokens[i:] if t.lower() not in _LOGGING]
+        extra = _conditions(tokens[i:])
         if extra:
             unresolved.append(" ".join(extra))
         return [AclEntry(sequence, action, src=src, comment=comment, unresolved=unresolved)]
@@ -488,22 +533,14 @@ def acl_entry(tokens: list[str], standard: bool, groups: Groups, comment: str) -
     if ported:
         dst_ports, missing, i = ports(tokens, i, groups)
         unresolved += missing
-    established = False
-    rest: list[str] = []
-    while i < len(tokens):
-        token = tokens[i]
-        word = token.lower()
-        i += 1
-        if word in _LOGGING:
-            continue
-        if word in _COUNTERS:
-            i += 1
-        elif word == "established" and protocol_token == "tcp":
-            established = True
-        elif protocol_token not in ("icmp",):
-            rest.append(token)
-    if rest:
-        unresolved.append(" ".join(rest))
+    rest = _conditions(tokens[i:])
+    established = protocol_token == "tcp" and "established" in (token.lower() for token in rest)
+    if established:
+        rest = [token for token in rest if token.lower() != "established"]
+    left = " ".join(_not_ping(rest) if protocol_token == "icmp" else rest)
+    opaque = bool(_REDIRECTS.search(left))
+    if left:
+        unresolved.append(f"icmp {left}" if protocol_token == "icmp" and not opaque else left)
     entries: list[AclEntry] = []
     for protocol, service_ports, missing in services:
         entries.append(
@@ -518,6 +555,7 @@ def acl_entry(tokens: list[str], standard: bool, groups: Groups, comment: str) -
                 established=established,
                 comment=comment,
                 unresolved=list(dict.fromkeys(unresolved + missing)),
+                opaque=opaque,
             )
         )
     return entries

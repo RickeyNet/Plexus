@@ -6,6 +6,16 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 2 of 2)
 
 ## netcontrol/ (continued)
 
+- `source_recollect.py`: Immediate re-collection of an OPNsense topology source, asked for by syslog.
+- `sso.py`: Single sign-on: the parts every protocol shares, with no FastAPI in it.
+- `status_poll.py`: The status poll: a short read of every host between its full polls.
+- `synthetic_probes.py`: Synthetic probes: scheduled HTTP, TCP, DNS and ICMP checks from the Plexus server (docs/service-monitoring.md).
+- `syslog_activity.py`: Syslog rule activity: what the rules matched in the received traffic and what they missed.
+- `syslog_rules.py` **[large: ~2k lines]**: Syslog alert rules: received syslog messages acted on by the server.
+- `syslog_stream.py`: Syslog over TCP (RFC 6587) and TLS (RFC 5425).
+- `syslog_tls.py`: The server certificate of the syslog TLS receiver (RFC 5425) and the CA that signs device client certificates (mutual TLS).
+- `syslog_vendor_formats.py`: Event tags of vendor syslog formats that carry no Cisco-style ``%FACILITY-SEVERITY-MNEMONIC`` or Junos tag.
+- `task_supervision.py`: Supervision of fire-and-forget asyncio tasks.
 - `telemetry.py`: Shared logging, redaction, and lightweight metrics helpers for Plexus.
 - `telemetry_receiver.py`: Streaming telemetry receiver: model-driven telemetry dialed out by devices.
 - `tls_pem.py`: TLS certificate helpers shared by the features that hold or read one.

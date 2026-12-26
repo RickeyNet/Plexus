@@ -29,6 +29,7 @@ from typing import Any
 from netcontrol.integrations.link_metrics import DEFAULT_LOOKBACK_SECONDS, aligned_windows
 from netcontrol.integrations.meraki import (
     dhcp_subnets,
+    eox as meraki_eox,
     firmware as meraki_firmware,
     vpn_stats,
     wireless as meraki_wireless,
@@ -204,6 +205,7 @@ class _Collection:
         params: dict[str, Any] | None = None,
         beta: bool = False,
         info: bool = False,
+        denial_stops: bool = True,
     ) -> Any:
         """Best-effort GET: ``None`` when not applicable or failed (recorded
         in ``errors``; a refused ``beta`` endpoint is not). A read of
@@ -211,7 +213,9 @@ class _Collection:
         not applicable is passed to ``remember``; a failed one is not.
         ``info``: a failure is recorded as an informational warning that does
         not make the collection incomplete (a key without access to firmware
-        status still collects the topology)."""
+        status still collects the topology). ``denial_stops=False``: a
+        refused ``info`` read does not set ``info_denied`` (it gates no other
+        read)."""
         keep = self._remember if self._remember is not None and params is None and is_reusable(path) else None
         try:
             if paginated:
@@ -221,7 +225,7 @@ class _Collection:
         except MerakiApiError as exc:
             if exc.status_code not in (_BETA_REFUSED_STATUSES if beta else _NOT_APPLICABLE_STATUSES):
                 self._record_error(scope, path, exc, info=info)
-                if info and exc.status_code == 403:
+                if info and denial_stops and exc.status_code == 403:
                     self.info_denied = True
             elif keep is not None:
                 keep(path, None)
@@ -250,6 +254,22 @@ class _Collection:
 
 def _api_time(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+async def _inventory_eox(col: _Collection, org_path: str) -> list[dict] | None:
+    """The end-of-sale and end-of-support status of the organization's
+    devices (see ``meraki.eox``), reduced to serial and status. A refused
+    read is an informational warning and stops nothing else."""
+    rows = await col.optional(
+        "org",
+        meraki_eox.org_path(org_path),
+        paginated=True,
+        per_page=1000,
+        params=meraki_eox.PARAMS,
+        info=True,
+        denial_stops=False,
+    )
+    return meraki_eox.reduce(rows) if rows is not None else None
 
 
 async def _uplink_loss_latency(
@@ -435,6 +455,8 @@ async def collect_organization(
     org_jobs.append(
         (org_data, "third_party_vpn_peers", col.optional("org", f"{org_path}/appliance/vpn/thirdPartyVPNPeers"))
     )
+    # Hardware end of sale and end of support per device, in one call.
+    org_jobs.append((org_data, meraki_eox.ORG_KEY, _inventory_eox(col, org_path)))
     # Upgrades scheduled across the networks, in one call. A key without
     # access to firmware status is an informational warning, not a failure.
     if firmware_status:
@@ -594,6 +616,7 @@ async def collect_organization(
                 add("inbound_firewall", "appliance/firewall/inboundFirewallRules")
         if "switch" in products:
             add("stacks", "switch/stacks")
+            add("link_aggregations", "switch/linkAggregations")
             add("stp", "switch/stp")
             if opts["include_switch_routing"]:
                 add("ospf", "switch/routing/ospf")

@@ -4,6 +4,21 @@
 
 Modules imported mostly by `pages-config` files (part 3 of 3). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
 
+## netcontrol/static/frontend/src/api/intendedRemediation.ts
+
+- `remediationApi.host`: `GET /api/intended-config/hosts/{hostId}/remediation` → `netcontrol/routes/intended_config.py:host_remediation`
+- `remediationApi.ignores`: `GET /api/intended-config/remediation-ignores` → `netcontrol/routes/intended_config.py:list_ignore_rules`
+- `remediationApi.createIgnore`: `POST /api/intended-config/remediation-ignores` → `netcontrol/routes/intended_config.py:create_ignore_rule`
+- `remediationApi.updateIgnore`: `PUT /api/intended-config/remediation-ignores/{id}` → `netcontrol/routes/intended_config.py:update_ignore_rule`
+- `remediationApi.deleteIgnore`: `DELETE /api/intended-config/remediation-ignores/{id}` → `netcontrol/routes/intended_config.py:delete_ignore_rule`
+- `remediationApi.createDeployments`: `POST /api/deployments/intended-remediation` → `netcontrol/routes/deployments.py:create_intended_remediation_deployments`
+- `useHostRemediation`: `GET /api/intended-config/hosts/{hostId}/remediation` → `netcontrol/routes/intended_config.py:host_remediation` · used by `pages/Configuration/IntendedRemediation.tsx`
+- `useRemediationIgnores`: `GET /api/intended-config/remediation-ignores` → `netcontrol/routes/intended_config.py:list_ignore_rules` · used by `pages/Configuration/IntendedIgnoresView.tsx`
+- `useCreateRemediationIgnore`: `POST /api/intended-config/remediation-ignores` → `netcontrol/routes/intended_config.py:create_ignore_rule` · used by `pages/Configuration/IntendedIgnoresView.tsx`
+- `useUpdateRemediationIgnore`: `PUT /api/intended-config/remediation-ignores/{id}` → `netcontrol/routes/intended_config.py:update_ignore_rule` · used by `pages/Configuration/IntendedIgnoresView.tsx`
+- `useDeleteRemediationIgnore`: `DELETE /api/intended-config/remediation-ignores/{id}` → `netcontrol/routes/intended_config.py:delete_ignore_rule` · used by `pages/Configuration/IntendedIgnoresView.tsx`
+- `useCreateRemediationDeployments`: `POST /api/deployments/intended-remediation` → `netcontrol/routes/deployments.py:create_intended_remediation_deployments` · used by `pages/Configuration/IntendedRemediation.tsx`
+
 ## netcontrol/static/frontend/src/api/jobs.ts
 
 - `usePlaybooks`: `GET /api/playbooks` → `netcontrol/routes/playbooks.py:list_playbooks` · used by `pages/Jobs/LaunchJobModal.tsx`, `pages/Jobs/PlaybooksTab.tsx`

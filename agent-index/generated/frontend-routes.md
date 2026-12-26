@@ -39,6 +39,7 @@ Every route in `App.tsx`, the element it renders and where that component is imp
 - `/assignments` → `Jobs` (`@/pages/Jobs/Jobs`)
 - `/approvals` → `Jobs` (`@/pages/Jobs/Jobs`)
 - `/show-commands` → `Jobs` (`@/pages/Jobs/Jobs`)
+- `/diagnosis` → `Jobs` (`@/pages/Jobs/Jobs`)
 - `/tasks` → `Jobs` (`@/pages/Jobs/Jobs`)
 - `/instructions` → `Jobs` (`@/pages/Jobs/Jobs`)
 - `/credentials` → redirect to `/settings/auth`

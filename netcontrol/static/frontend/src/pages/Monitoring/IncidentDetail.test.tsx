@@ -17,7 +17,15 @@ const state = vi.hoisted(() => ({
   asked: [] as (number | null)[],
   detail: null as null | Record<string, unknown>,
   page: null as null | Record<string, unknown>,
+  map: null as null | Record<string, unknown>,
+  mapAsked: [] as [string, number, boolean][],
 }));
+
+vi.mock('@/api/auth', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/auth')>()),
+  useAuthStatus: () => ({ data: { role: 'admin' } }),
+}));
+vi.mock('./ProblemMapCanvas', () => ({ default: () => null }));
 
 vi.mock('@/api/monitoring', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/monitoring')>()),
@@ -26,6 +34,10 @@ vi.mock('@/api/monitoring', async (importOriginal) => ({
     return state.detail;
   },
   useMonitoringIncidents: () => state.page,
+  useProblemTopology: (kind: string, id: number, enabled: boolean) => {
+    state.mapAsked.push([kind, id, enabled]);
+    return state.map;
+  },
 }));
 
 const INCIDENT: MonitoringIncident = {
@@ -62,6 +74,10 @@ const ALERT = {
   incident_id: 7,
 } as unknown as MonitoringAlert;
 
+function problemNode(fields: Record<string, unknown>) {
+  return { ip: '', device_category: '', in_inventory: true, distance: 0, affected: false, subject: false, state: 'up', ...fields };
+}
+
 function render(path: string, element: React.ReactNode, route: string): string {
   return renderToStaticMarkup(
     <MemoryRouter initialEntries={[path]}>
@@ -76,6 +92,8 @@ beforeEach(() => {
   state.asked = [];
   state.detail = null;
   state.page = null;
+  state.map = { data: undefined, isError: false };
+  state.mapAsked = [];
 });
 
 describe('incident helpers', () => {
@@ -137,6 +155,28 @@ describe('IncidentDetail', () => {
     expect(html).toContain('Branch North');
     expect(html).toContain('href="/monitoring/alerts/41"');
     expect(html).toContain('Unreachable behind core-sw-1.example.com');
+  });
+
+  it('draws the problem map around the root cause and says what is down', () => {
+    state.detail = { data: { incident: INCIDENT, alerts: [ALERT] }, isError: false };
+    state.map = {
+      data: {
+        nodes: [
+          problemNode({ id: 11, host_id: 11, label: 'core-sw-1', subject: true, affected: true, state: 'down' }),
+          problemNode({ id: 12, host_id: 12, label: 'acc-sw-4', affected: true, state: 'unreachable' }),
+        ],
+        links: [{ from: 11, to: 12 }],
+        total: 2,
+        truncated: false,
+      },
+      isError: false,
+    };
+    const html = render('/monitoring/incidents/7', <IncidentDetail />, route);
+    expect(state.mapAsked).toContainEqual(['incidents', 7, true]);
+    expect(html).toContain('Problem map');
+    expect(html).toContain('Down: core-sw-1. Unreachable: acc-sw-4.');
+    expect(html).toContain('href="/topology?host=11&amp;neighbors=1"');
+    expect(html).not.toContain('No links');
   });
 
   it('shows not found for an unknown or unreadable incident', () => {

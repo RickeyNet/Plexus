@@ -429,6 +429,19 @@ ALERT_TYPE_ENTRIES: dict[str, dict[str, Any]] = {
         ),
         None,
     ),
+    "ipam_ip_conflict": _entry(
+        "Two devices use one IP address",
+        "Devices on one subnet hold the same IP address with different MAC addresses.",
+        (
+            "A fixed address also handed out by DHCP.",
+            "A new or replaced device given an address already in use.",
+        ),
+        (
+            "Open Seen on the network with two MACs in IPAM for both MAC addresses and the devices that see them.",
+            "Find both devices and give one of them another address.",
+        ),
+        None,
+    ),
     "hardware_lifecycle": _entry(
         "Hardware is at or near end of life",
         "A device's model passed (or is close to) an end-of-life milestone, or its support contract ended.",
@@ -948,6 +961,38 @@ METRIC_ENTRIES: dict[str, dict[str, Any]] = {
             "Check this device again once its parent is back.",
         ),
         "overview",
+    ),
+    "host_flapping": _entry(
+        "The device is flapping",
+        "The device keeps going down and coming back. Its down and recovery notices are held back until it "
+        "has not changed for the flapping window.",
+        (
+            "Unstable power, or a device restarting over and over.",
+            "A flapping uplink, or a lossy path from the poller.",
+            "An overloaded device that answers some polls and not others.",
+        ),
+        (
+            "Read the uptime on the device's Overview: a restart points to power or software.",
+            "Check the uplink's errors and state on the upstream device.",
+            "Look at packet loss and response time over time.",
+        ),
+        "timeline",
+    ),
+    "topology flapping": _entry(
+        "A collected device, link or tunnel is flapping",
+        "An integration keeps reporting it down and up again. Its down and recovery notices are held back "
+        "until it has not changed for the flapping window.",
+        (
+            "An unstable internet line or cable at one end.",
+            "A device restarting over and over, or unstable power.",
+            "A tunnel renegotiating because of loss, or mismatched settings.",
+        ),
+        (
+            "Open the entity and read its state history.",
+            "Check the loss and latency of the link and the line at both ends.",
+            "Check the device's event log in the vendor's own interface.",
+        ),
+        None,
     ),
     "not_polled": _entry(
         "The device has not been polled",

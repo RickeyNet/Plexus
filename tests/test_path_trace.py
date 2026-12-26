@@ -3,6 +3,9 @@ cloud devices, in both directions (``netcontrol.integrations.pathtrace``)."""
 
 from __future__ import annotations
 
+import copy
+import json
+
 import netcontrol.app as app_module
 import pytest
 from netcontrol.integrations.aws.reachability import Reachability
@@ -28,7 +31,19 @@ from netcontrol.integrations.meraki.forwarding import (
 from netcontrol.integrations.meraki.unified import graph_to_snapshot, merge_meraki_into_graph
 from netcontrol.integrations.pathtrace.engine import STATEFUL_REPLY, Tracer
 from netcontrol.integrations.pathtrace.inventory import forwarding_for_host
-from netcontrol.integrations.pathtrace.model import FULL, NONE, PART, cover, longest_route, net, ports_match
+from netcontrol.integrations.pathtrace.model import (
+    FULL,
+    INVENTORY_ORG_REF,
+    NONE,
+    PART,
+    cover,
+    longest_route,
+    net,
+    ports_match,
+)
+
+import xlsx_reader
+from viewer_harness import run_viewer
 
 # ── Builders ─────────────────────────────────────────────────────────────────
 
@@ -277,6 +292,166 @@ def test_a_next_hop_a_warm_spare_pair_shares_is_followed_to_the_primary():
     assert result["asymmetric"]["status"] == "no"
 
 
+def _twin_site() -> tuple[dict, list[dict]]:
+    """The branch and hub, and a third site whose VLAN has the hub's range:
+    the branch's only route to that range leads to the hub."""
+    snapshots = _branch_and_hub()
+    other = _mx(
+        {"Data": ("10.0.10.1", "10.0.10.0/24")},
+        routes=[route("10.1.10.0/24", "autovpn", peer={"site": "BR"}, source="AutoVPN from Branch 01")],
+        wan_ip="203.0.113.66",
+        gateway="203.0.113.65",
+    )
+    snapshots[1]["nodes"].append(_node("d:OTHER", "appliance", "OTHER", "Other 01 MX", other))
+    snapshots[1]["edges"].append(_edge("e2", "d:OTHER", "d:BR"))
+    snapshots[1]["sites"].append({"id": "OTHER", "name": "Other 01"})
+    return snapshots, [*_SUBNETS, {"org_ref": 1, "node_id": "d:OTHER", "cidr": "10.0.10.0/24"}]
+
+
+def test_a_destination_picked_on_one_site_is_not_called_reached_when_the_routes_deliver_it_at_another():
+    snapshots, subnets = _twin_site()
+    tracer = _tracer(snapshots, subnets=subnets)
+    asked = {"protocol": "tcp", "port": 443}
+    result = tracer.trace("10.1.10.5", "10.0.10.20", destination_node="meraki:1:d:OTHER", **asked)
+
+    assert result["destination"]["label"] == "Other 01 MX"
+    assert result["verdict"] == "unknown", result["summary"]
+    assert _labels(result["request"]) == ["Branch 01 MX", "Hub 01 MX"]
+    assert (
+        "The traffic to 10.0.10.20 is delivered at Hub 01 MX, but the destination asked about is on "
+        "Other 01 MX (Other 01), which this path does not pass. Both use this address range: whether they are "
+        "the same network is not known."
+    ) in result["summary"]
+    # Nothing says the request arrived, so no reply is traced and no port is called open.
+    assert result["reply"]["hops"] == [] and result["ports"]["allowed"] == {}
+    # The same flow to the site the routes lead to is still allowed.
+    hub = tracer.trace("10.1.10.5", "10.0.10.20", destination_node="meraki:1:d:HUB", **asked)
+    assert hub["verdict"] == "allowed", hub["summary"]
+
+
+def test_replies_the_routes_deliver_at_another_site_than_the_source_picked_are_not_called_delivered():
+    snapshots, subnets = _twin_site()
+    result = _tracer(snapshots, subnets=subnets).trace(
+        "10.0.10.20", "10.1.10.5", source_node="meraki:1:d:OTHER", protocol="tcp", port=443
+    )
+    assert result["request"]["verdict"] == "allowed", result["request"]["summary"]
+    assert _labels(result["reply"]) == ["Branch 01 MX", "Hub 01 MX"]
+    assert result["verdict"] == "unknown"
+    assert (
+        "Replies: Could not be decided at Hub 01 MX, Source: The replies to 10.0.10.20 are delivered at Hub 01 MX, but "
+        "the source asked about is on Other 01 MX (Other 01), which this path does not pass."
+    ) in result["summary"]
+
+
+def _picked_note(result: dict) -> list[str]:
+    return [n for n in result["notes"] if "only because that was picked" in n]
+
+
+def test_an_address_picked_on_a_device_that_does_not_collect_it_is_kept_there_with_a_note():
+    tracer = _tracer(_branch_and_hub(), subnets=_SUBNETS)
+    # The hub's VLAN address, picked on the branch: no subnet, interface, route or NAT of the branch has it.
+    result = tracer.trace("10.1.10.5", "10.0.10.20", destination_node="meraki:1:d:BR", protocol="tcp", port=443)
+    assert result["destination"]["node"] == "meraki:1:d:BR" and result["destination"]["label"] == "Branch 01 MX"
+    assert _picked_note(result) == [
+        "Nothing collected says 10.0.10.20 is on Branch 01 MX: it was placed there only because that was picked "
+        "for the destination. It is collected on Hub 01 MX."
+    ]
+    # An address no source collects, picked as the source: the trace still starts on the picked device.
+    result = tracer.trace("192.0.2.77", "10.0.10.20", source_node="meraki:1:d:BR", protocol="tcp", port=443)
+    assert result["source"]["node"] == "meraki:1:d:BR"
+    assert result["request"]["hops"][0]["label"] == "Branch 01 MX"
+    assert _picked_note(result) == [
+        "Nothing collected says 192.0.2.77 is on Branch 01 MX: it was placed there only because that was picked "
+        "for the source. It is not collected anywhere."
+    ]
+    # Both ends unconfirmed: one note each.
+    result = tracer.trace("192.0.2.77", "192.0.2.99", source_node="meraki:1:d:BR", destination_node="meraki:1:d:HUB")
+    assert [n.split(":")[0] for n in _picked_note(result)] == [
+        "Nothing collected says 192.0.2.77 is on Branch 01 MX",
+        "Nothing collected says 192.0.2.99 is on Hub 01 MX",
+    ]
+
+
+def test_an_address_picked_on_a_device_that_collects_it_has_no_note():
+    snapshots = _branch_and_hub()
+    forward = nat(1, "port_forward", original_dst=["203.0.113.80"], translated_dst=["10.1.10.80"])
+    snapshots[1]["nodes"][0]["forwarding"]["nat"].insert(0, forward)
+    static = {"org_ref": 1, "node_id": "d:BR", "cidr": "198.51.100.128/25", "kind": "static"}
+    tracer = _tracer(snapshots, subnets=[static])
+    for address in (
+        "10.1.10.5",  # a connected route and an interface range (no subnet row is given)
+        "10.1.10.0/24",  # the whole range of one
+        "198.51.100.2",  # the address of the uplink, which has no range
+        "203.0.113.80",  # a NAT of the device answers on it
+        "198.51.100.200",  # a subnet row alone
+    ):
+        result = tracer.trace(address, "10.0.10.20", source_node="meraki:1:d:BR")
+        assert result["source"]["node"] == "meraki:1:d:BR" and _picked_note(result) == [], address
+    # A range wider than anything the device has is not collected on it.
+    wide = tracer.trace("10.1.0.0/16", "10.0.10.20", source_node="meraki:1:d:BR")
+    assert len(_picked_note(wide)) == 1 and wide["source"]["node"] == "meraki:1:d:BR"
+    # A pick that is not on the map has its own note, not this one.
+    gone = _tracer(_branch_and_hub(), subnets=_SUBNETS).trace("10.1.10.5", "10.0.10.20", source_node="meraki:1:d:GONE")
+    assert _picked_note(gone) == [] and any("not on the map" in n for n in gone["notes"])
+
+
+def test_a_device_that_is_not_an_inventory_host_picked_by_its_own_address_has_no_note():
+    snapshots = _branch_and_hub()
+    # A vendor device whose own address is on none of its collected interfaces, and one with no block at all.
+    snapshots[1]["nodes"][0]["ip"] = "192.0.2.10"
+    snapshots[1]["nodes"].append(_node("d:PEER", "peer", "HUB", "Partner peer", ip="192.0.2.20"))
+    snapshots[1]["edges"].append(_edge("e2", "d:HUB", "d:PEER"))
+    tracer = _tracer(snapshots, subnets=_SUBNETS)
+    for address, node in (("192.0.2.10", "meraki:1:d:BR"), ("192.0.2.20", "meraki:1:d:PEER")):
+        result = tracer.trace(address, "10.0.10.20", source_node=node)
+        assert result["source"]["node"] == node and _picked_note(result) == [], address
+        result = tracer.trace("10.0.10.20", address, destination_node=node)
+        assert result["destination"]["node"] == node and _picked_note(result) == [], address
+    # Another address picked on the same device still gets the note, and so does a range that holds its address.
+    for address in ("192.0.2.11", "192.0.2.0/24"):
+        other = tracer.trace(address, "10.0.10.20", source_node="meraki:1:d:PEER")
+        assert len(_picked_note(other)) == 1 and other["source"]["node"] == "meraki:1:d:PEER", address
+
+
+def test_an_address_picked_in_a_cloud_network_has_a_note_only_when_its_range_does_not_have_it():
+    tracer = _vmx_tracer()
+    asked = {"source_node": "meraki:1:d:BR", "destination_node": "meraki:-1:vpc:vpc-1", "protocol": "tcp", "port": 443}
+    # In a subnet of the VPC, and in its range where no subnet has it.
+    for address in ("10.50.2.20", "10.50.9.9"):
+        result = tracer.trace("10.1.10.5", address, **asked)
+        assert result["destination"]["node"] == "meraki:-1:vpc:vpc-1" and _picked_note(result) == [], address
+    outside = tracer.trace("10.1.10.5", "192.0.2.9", **asked)
+    assert outside["destination"]["node"] == "meraki:-1:vpc:vpc-1"
+    assert _picked_note(outside) == [
+        "Nothing collected says 192.0.2.9 is on cloud-vpc: it was placed there only because that was picked "
+        "for the destination. It is not collected anywhere."
+    ]
+
+
+def test_an_instance_picked_for_an_address_of_its_own_cloud_network_is_told_the_network_has_it():
+    tracer = _vmx_tracer()
+    # In a subnet of the vMX's VPC, and in the VPC's range where no subnet has it: on no interface of the vMX.
+    for address in ("10.50.2.20", "10.50.9.9"):
+        for side, result in (
+            ("source", tracer.trace(address, "10.1.10.5", source_node="meraki:1:d:VMX")),
+            ("destination", tracer.trace("10.1.10.5", address, destination_node="meraki:1:d:VMX")),
+        ):
+            assert result[side]["node"] == "meraki:1:d:VMX" and _picked_note(result) == [], (address, side)
+            assert [n for n in result["notes"] if "is not an address of" in n] == [
+                f"{address} is not an address of vMX itself: it is in cloud-vpc, the network that device is an "
+                f"instance in. It was placed on the device because that was picked for the {side}. Pick cloud-vpc "
+                "to place it in the network instead."
+            ], (address, side)
+    # The vMX's own address has neither note; an address outside the VPC's range keeps the old one.
+    own = tracer.trace("10.50.1.10", "10.1.10.5", source_node="meraki:1:d:VMX")
+    assert not [n for n in own["notes"] if "is not an address of" in n or "Nothing collected" in n]
+    outside = tracer.trace("192.0.2.9", "10.1.10.5", source_node="meraki:1:d:VMX")
+    assert len(_picked_note(outside)) == 1 and not [n for n in outside["notes"] if "is not an address of" in n]
+    # A device that is no instance (the branch) picked for an address of the VPC keeps the old note.
+    branch = tracer.trace("10.50.2.20", "10.1.10.5", source_node="meraki:1:d:BR")
+    assert len(_picked_note(branch)) == 1 and not [n for n in branch["notes"] if "is not an address of" in n]
+
+
 def test_a_vpn_firewall_rule_that_denies_blocks_at_the_branch():
     deny = rule(1, "deny", src=["10.1.30.0/24"], dst=["10.0.0.0/8"], comment="Block guest over the VPN")
     result = _tracer(_branch_and_hub([deny]), subnets=_SUBNETS).trace("10.1.30.7", "10.0.10.20")
@@ -377,7 +552,7 @@ L        10.70.1.1/32 is directly connected, Vlan10
 """
 
 
-def _ftd_block() -> dict:
+def _ftd_block(ssh: str = "allow") -> dict:
     block = new_block()
     block["interfaces"] = [
         interface("outside", "wan", ip="198.51.100.10", cidr="198.51.100.0/28", zone="outside"),
@@ -429,7 +604,7 @@ def _ftd_block() -> dict:
                 ),
                 rule(
                     3,
-                    "allow",
+                    ssh,
                     name="SSH-App",
                     protocol="tcp",
                     src=["10.60.0.0/24"],
@@ -477,10 +652,10 @@ end
 """
 
 
-def _ftd_tracer(config: str | None = _CORE_SW_CONFIG) -> Tracer:
+def _ftd_tracer(config: str | None = _CORE_SW_CONFIG, ssh: str = "allow") -> Tracer:
     snapshot = _snapshot(
         "Corp FMC",
-        [_node("d:FTD", "appliance", "dev:FTD", "ftd-branch", _ftd_block())],
+        [_node("d:FTD", "appliance", "dev:FTD", "ftd-branch", _ftd_block(ssh))],
         [],
         {"dev:FTD": "ftd-branch"},
         provider="fmc",
@@ -518,7 +693,7 @@ def test_ftd_prefilter_fastpath_skips_the_access_policy_and_the_static_route_rea
     prefilter = next(i for i in ftd["items"] if i["where"] == "Prefilter policy Corp")
     assert prefilter["status"] == "ok" and prefilter["rule"] == 1 and "fastpaths it" in prefilter["text"]
     skipped = next(i for i in ftd["items"] if i["where"] == "Access control policy Corp")
-    assert skipped["status"] == "info" and skipped["text"] == "Skipped: the prefilter fastpaths this flow."
+    assert (skipped["status"], skipped["text"]) == _SKIPPED
     assert ("route", "ok", "Static route DC") in _items(ftd)
     # The host's configuration backup binds no access list: nothing is left unchecked.
     assert "Not checked" not in result["request"]["summary"]
@@ -530,6 +705,140 @@ def test_ftd_prefilter_fastpath_skips_the_access_policy_and_the_static_route_rea
         "has a stateful firewall that sees the request but never the replies: its connection state never "
         "completes, so the rest of the connection can be dropped there.",
     }
+
+
+def _prefiltered(
+    prefilter: list[dict], access: list[dict], *, source: str = "10.60.0.5", **flow
+) -> tuple[dict, tuple[str, str], tuple[str, str]]:
+    """A trace through the FTD of ``_ftd_tracer`` with these prefilter rules
+    and these access control rules (what neither names is denied): the
+    request, and the status and text each of the two policies gives it."""
+    tracer = _ftd_tracer()
+    [ftd] = [n for n in tracer.snap_nodes.values() if n["id"] == "d:FTD"]
+    for policy, rules in zip(ftd["forwarding"]["policies"], (prefilter, access), strict=True):
+        policy["rules"] = rules
+    request = tracer.trace(source, "10.70.1.5", destination_node="7", **{"protocol": "tcp", **flow})["request"]
+    said = {i["where"]: (i["status"], i["text"]) for i in request["hops"][0]["items"]}
+    return request, said["Prefilter policy Corp"], said["Access control policy Corp"]
+
+
+_SKIPPED = ("info", "Skipped: the prefilter leaves this policy nothing to decide.")
+
+
+def test_the_access_policy_decides_what_the_prefilter_hands_it_and_nothing_else():
+    web = rule(1, "analyze", protocol="tcp", dst_ports="443")
+    rest = rule(2, "fastpath", protocol="tcp")
+    deny_web, allow = rule(1, "deny", protocol="tcp", dst_ports="443"), rule(2, "allow")
+    # No port asked about: the access control policy has a say in tcp 443 only.
+    request, prefilter, access = _prefiltered([web, rest], [deny_web])
+    assert prefilter == ("ok", "rule 1 hands the access control policy part of it; rule 2 fastpaths the rest.")
+    assert access == ("partial", "the prefilter's fastpath allows part of it; rule 1 denies the rest.")
+    assert request["ports"]["allowed"] == {"tcp": "0-442, 444-65535"} and request["verdict"] == "partial"
+    for port, verdict in ((443, "blocked"), (22, "allowed")):
+        assert _prefiltered([web, rest], [deny_web], port=port)[0]["verdict"] == verdict
+    # What it fastpaths is allowed whatever the access control policy says of it.
+    backup = rule(1, "fastpath", protocol="tcp", dst_ports="443")
+    request, prefilter, access = _prefiltered([backup], [deny_web, allow])
+    assert prefilter == ("ok", "rule 1 fastpaths part of it; the rest is allowed by the default action.")
+    assert access[0] == "ok" and request["ports"]["allowed"] == {"tcp": "any"}
+    # Any traffic: the fastpath is for one protocol.
+    request, _prefilter, _access = _prefiltered([rest], [rule(1, "deny")], protocol="")
+    assert (request["ports"]["allowed"], request["verdict"]) == ({"tcp": "any"}, "partial")
+    # For part of the addresses, the others are the access control policy's.
+    some = rule(1, "fastpath", src=["10.60.0.0/25"])
+    request, _prefilter, access = _prefiltered([some], [rule(1, "deny")], source="10.60.0.0/24", port=22)
+    assert (access[0], request["verdict"]) == ("partial", "partial")
+
+
+def test_the_access_policy_is_skipped_when_the_prefilter_leaves_it_nothing():
+    deny = [rule(1, "deny")]
+    low, high = (rule(n, "fastpath", protocol="tcp", dst_ports=p) for n, p in ((1, "1-1023"), (2, "1024-65535")))
+    request, prefilter, access = _prefiltered([low, high, rule(3, "fastpath")], deny)
+    assert prefilter == ("ok", "rule 1 and rule 2 fastpath all of it.") and access == _SKIPPED
+    assert request["verdict"] == "allowed"
+    # What the prefilter blocks is not left for the access control policy either.
+    telnet = rule(1, "deny", protocol="tcp", dst_ports="23")
+    request, prefilter, access = _prefiltered([telnet, rule(2, "fastpath")], deny)
+    assert prefilter == ("partial", "rule 1 denies part of it; rule 2 fastpaths the rest.") and access == _SKIPPED
+    assert request["ports"]["allowed"] == {"tcp": "0-22, 24-65535"}
+    # Nor is what it fastpaths or blocks, whichever of the two it is.
+    tagged = rule(1, "fastpath", unresolved=["VLAN tag 10"])
+    request, prefilter, access = _prefiltered([tagged, rule(2, "deny")], [rule(1, "allow")], port=22)
+    assert (prefilter[0], access, request["verdict"]) == ("unknown", _SKIPPED, "unknown")
+
+
+def test_a_prefilter_rule_that_may_apply_matters_where_the_access_policy_denies():
+    tagged = rule(1, "fastpath", protocol="tcp", dst_ports="443", unresolved=["VLAN tag 10"])
+    why = "Rule 1 (fastpath tcp any → any 443) also matches on VLAN tag 10, which Plexus cannot evaluate. "
+    request, prefilter, access = _prefiltered([tagged], [rule(1, "deny")], port=443)
+    # It passes the prefilter either way; what comes next is what is not known.
+    assert prefilter == ("ok", why + "Where rule 1 does not apply, the default action allows it.")
+    assert access == (
+        "unknown",
+        "The prefilter's fastpath may apply to this flow. "
+        "Where the prefilter's fastpath does not apply, rule 1 (deny any any → any any) denies it.",
+    )
+    assert request["verdict"] == "unknown"
+    request, _prefilter, access = _prefiltered([tagged], [rule(1, "allow")], port=443)
+    assert access[1].endswith("allows it. The prefilter's fastpath may also apply, with the same result.")
+    assert request["verdict"] == "allowed"
+    # One that may hand the flow on, ahead of a fastpath for everything.
+    maybe = rule(1, "analyze", protocol="tcp", dst_ports="443", unresolved=["VLAN tag 10"])
+    request, _prefilter, access = _prefiltered([maybe, rule(2, "fastpath")], [rule(1, "deny")])
+    assert request["ports"]["unknown"] == {"tcp": "443"} and request["ports"]["allowed"] == {"tcp": "0-442, 444-65535"}
+
+
+def test_a_fastpath_for_part_of_the_addresses_does_not_settle_the_others():
+    flow = {"source": "10.60.0.0/24", "port": 22}
+    some, deny = rule(1, "fastpath", src=["10.60.0.0/25"]), rule(1, "deny")
+    _request, _prefilter, access = _prefiltered([some], [deny], **flow)
+    assert access == ("partial", "the prefilter's fastpath allows part of it; the rest is denied by rule 1.")
+    # A rule after it may take them past the access control policy too.
+    tagged = rule(2, "fastpath", unresolved=["VLAN tag 10"])
+    request, _prefilter, access = _prefiltered([some, tagged], [deny], **flow)
+    assert access == (
+        "partial",
+        "The prefilter's fastpath may apply to this flow. Where the prefilter's fastpath does not apply, "
+        "rule 1 (deny any any → any any) denies it. In any case, the prefilter's fastpath allows part of it.",
+    )
+    assert request["verdict"] == "partial"
+
+
+def test_access_rules_that_were_not_collected_do_not_matter_to_a_flow_the_prefilter_fastpaths():
+    tracer = _ftd_tracer()
+    [ftd] = [n for n in tracer.snap_nodes.values() if n["id"] == "d:FTD"]
+    block = ftd["forwarding"]
+    block["policies"], block["not_collected"] = block["policies"][:1], [*block["not_collected"], "Access control rules"]
+    block["policies"][0]["rules"] = [rule(1, "fastpath", protocol="tcp", dst_ports="22")]
+
+    def traced(port: int) -> tuple[str, str, str]:
+        request = tracer.trace("10.60.0.5", "10.70.1.5", destination_node="7", protocol="tcp", port=port)["request"]
+        [found] = [i for i in request["hops"][0]["items"] if i["where"] == "Access control rules"]
+        return request["verdict"], found["status"], found["text"]
+
+    assert traced(22) == ("allowed", *_SKIPPED)
+    not_known = "Access control rules are not collected: whether they allow this flow is not known."
+    assert traced(443) == ("unknown", "unknown", not_known)
+
+
+@pytest.mark.parametrize("cut", [True, False])
+def test_a_deny_is_not_certain_when_the_prefilter_was_not_read_in_full(cut):
+    """Cut at collection or not collected: a rule Plexus does not have may
+    fastpath the flow."""
+    tracer = _ftd_tracer()
+    [ftd] = [n for n in tracer.snap_nodes.values() if n["id"] == "d:FTD"]
+    prefilter, access = ftd["forwarding"]["policies"]
+    prefilter["complete"], access["rules"] = not cut, [rule(1, "deny")]
+    if not cut:
+        ftd["forwarding"]["policies"] = [access]
+        ftd["forwarding"]["not_collected"].append("Prefilter rules")
+    request = tracer.trace("10.60.0.5", "10.70.1.5", destination_node="7", protocol="tcp", port=22)["request"]
+    [found] = [i for i in request["hops"][0]["items"] if i["where"] == "Access control policy Corp"]
+    assert found["text"] == (
+        "The prefilter's fastpath may apply to this flow. "
+        "Where the prefilter's fastpath does not apply, rule 1 (deny any any → any any) denies it."
+    )
+    assert (found["status"], request["verdict"]) == ("unknown", "unknown")
 
 
 def test_inventory_host_without_a_configuration_backup_leaves_its_access_lists_unknown():
@@ -555,9 +864,16 @@ def test_ftd_access_policy_denies_by_zone():
     assert hop["items"][-1]["rule"] == 1 and "zones from guest to inside" in hop["items"][-1]["text"]
 
 
-def test_ftd_rule_that_also_matches_on_an_application_is_unknown():
+def test_ftd_rule_that_also_matches_on_an_application_counts_where_it_makes_a_difference():
+    # It allows SSH as the rule after it does: which of them applies does not matter.
     result = _ftd_tracer().trace("10.60.0.5", "10.70.1.5", destination_node=7, protocol="tcp", port=22)
+    assert result["request"]["verdict"] == "allowed", result["summary"]
+    decided = next(i for i in result["request"]["hops"][0]["items"] if i["where"] == "Access control policy Corp")
+    assert decided["rule"] == 4 and decided["text"].startswith("Rule 4 To-DC (")
+    assert decided["text"].endswith("): allows it. Rule 3 may also apply, with the same result.")
 
+    # Were it to deny SSH, whether it applies would decide the flow.
+    result = _ftd_tracer(ssh="deny").trace("10.60.0.5", "10.70.1.5", destination_node=7, protocol="tcp", port=22)
     assert result["request"]["verdict"] == "unknown"
     decided = next(i for i in result["request"]["hops"][0]["items"] if i["status"] == "unknown")
     assert decided["rule"] == 3 and "also matches on application SSH" in decided["text"]
@@ -1104,13 +1420,14 @@ def test_cato_site_to_site_applies_the_wan_firewall_once_at_the_ingress_pop():
     # only said to be applied; never the Internet firewall.
     branch, new_york, cloud, ashburn, hq = request["hops"]
     assert _policies(branch) == _policies(hq) == []
-    # Any traffic: rule 2 allows only HTTPS, and rule 3 names a users group Plexus cannot evaluate.
+    # Any traffic: rule 2 allows only HTTPS, and rule 3 names a users group Plexus cannot evaluate,
+    # which rule 4 allows with the rest.
     [(status, name, text)] = _policies(new_york)
-    assert (status, name) == ("unknown", "WAN firewall rules") and text.startswith("Rule 3 Remote users to HQ")
+    assert (status, name) == ("ok", "WAN firewall rules") and text.startswith("Rule 4 Any to any")
+    assert text.endswith("Rule 3 may also apply, with the same result.")
     already = [("info", "WAN firewall rules", "Already applied at PoP New York.")]
     assert _policies(cloud) == _policies(ashburn) == already
-    assert request["verdict"] == "unknown" and result["verdict"] == "unknown"
-    assert request["summary"].startswith("Could not be decided at PoP New York, WAN firewall rules: Rule 3")
+    assert request["verdict"] == "allowed" and result["verdict"] == "allowed"
     # The replies: accepted by the account's state at the first PoP they meet.
     reply = result["reply"]
     assert _labels(reply)[1] == "PoP Ashburn"
@@ -1361,12 +1678,12 @@ def test_cato_remote_user_to_a_site_meets_the_wan_firewall_at_the_users_pop():
 
     request = result["request"]
     assert _labels(request) == ["Dana Reyes", "PoP New York", "Cato Cloud", "PoP Ashburn", "HQ-DataCenter (primary)"]
-    # Rule 2 names sites, not users; rule 3 names a users group Plexus cannot resolve.
+    # Rule 2 names sites, not users; rule 3 names a users group Plexus cannot resolve, and rule 4 allows it all.
     [(status, name, text)] = _policies(request["hops"][1])
-    assert (status, name) == ("unknown", "WAN firewall rules") and text.startswith("Rule 3 Remote users to HQ")
-    assert "users group VPN Users" in text
+    assert (status, name) == ("ok", "WAN firewall rules") and text.startswith("Rule 4 Any to any")
+    assert text.endswith("Rule 3 may also apply, with the same result.")
     assert _policies(request["hops"][2]) == [("info", "WAN firewall rules", "Already applied at PoP New York.")]
-    assert result["verdict"] == "unknown"
+    assert result["verdict"] == "allowed"
     assert result["asymmetric"] == {"status": "no", "text": "Replies take the same hops back."}
     assert _labels(result["reply"]) == list(reversed(_labels(request)))
 
@@ -1395,7 +1712,7 @@ def _cato_app_tracer() -> Tracer:
             destination=_cato_endpoint(appCategory=[_cato_ref("vs", "Video Streaming")], ip=["203.0.113.50"]),
         ),
         _cato_fw_rule(
-            3, "Allow the video domain", "ALLOW", destination={**_cato_endpoint(), "domain": ["video.example.com"]}
+            3, "Block the video domain", "BLOCK", destination={**_cato_endpoint(), "domain": ["video.example.com"]}
         ),
         _cato_fw_rule(4, "Allow all", "ALLOW"),
     ]
@@ -1425,22 +1742,27 @@ def test_cato_remote_user_to_an_application_meets_the_internet_firewall_rule_tha
     zoom = tracer.trace("10.88.0.11", "", **_DANA, **_HTTPS, destination_app="Zoom")
     assert zoom["verdict"] == "unknown"
     [(status, _name, text)] = _policies(zoom["request"]["hops"][1])
-    assert status == "unknown" and text.startswith("Rule 3 Allow the video domain")
-    assert text.endswith("may match Zoom: it names domain video.example.com, and the domains Zoom uses are not known.")
+    assert status == "unknown" and text.startswith("Rule 3 Block the video domain")
+    assert text.endswith(
+        "may match Zoom: it names domain video.example.com, and the domains Zoom uses are not known. "
+        "Where rule 3 does not apply, rule 2 denies part of it; the rest is allowed by rule 4. The address of Zoom is "
+        "not known: no domain is known for it, and it names internet addresses."
+    )
 
     # A typed domain no catalog links to an application: its categories are not known.
     files = tracer.trace("10.88.0.11", "", **_DANA, **_HTTPS, destination_app="files.example.org")
     [(status, _name, text)] = _policies(files["request"]["hops"][1])
     assert status == "unknown" and text.endswith(
         "may match files.example.org: it names app category Social, and the categories of files.example.org are not "
-        "collected."
+        "collected. Whether rule 2 applies is not known either. Where neither applies, "
+        "rule 4 Allow all (allow any any → any any) allows it."
     )
 
     # Asked about no application: worded as it always was.
     plain = tracer.trace("10.88.0.11", "203.0.113.9", **_DANA, **_HTTPS)
     assert "destination_app" not in plain
     [(status, _name, text)] = _policies(plain["request"]["hops"][1])
-    assert status == "unknown" and text.endswith("also matches on app category Social, which Plexus cannot evaluate.")
+    assert status == "unknown" and "also matches on app category Social, which Plexus cannot evaluate." in text
 
 
 def test_cato_wan_firewall_application_field_is_decided_for_an_application():
@@ -1520,11 +1842,12 @@ def test_cato_user_rules_that_cannot_be_decided_for_the_user_say_why():
     [(status, _name, text)] = _policies(asked["request"]["hops"][1])
     assert status == "unknown" and asked["verdict"] == "unknown"
     assert text.endswith(
-        "may match user svc-plexus@example.com: it names users group All Staff, whose members are not collected."
+        "may match user svc-plexus@example.com: it names users group All Staff, whose members are not collected. "
+        "Where rule 1 does not apply, rule 2 Allow all (allow any any → any any) allows it."
     )
     plain = staff.trace("10.60.20.5", "203.0.113.9", **_MADISON_OUT)
     [(status, _name, text)] = _policies(plain["request"]["hops"][1])
-    assert status == "unknown" and text.endswith("also matches on users group All Staff, which Plexus cannot evaluate.")
+    assert status == "unknown" and "also matches on users group All Staff, which Plexus cannot evaluate." in text
 
     # A user the collected user list does not hold is known by the id and name the rule gives it.
     service = _cato_user_tracer(
@@ -1538,10 +1861,119 @@ def test_cato_user_rules_that_cannot_be_decided_for_the_user_say_why():
     by_email = service.trace("10.60.20.5", "203.0.113.9", **_MADISON_OUT, source_user="svc-plexus@example.com")
     [(status, _name, text)] = _policies(by_email["request"]["hops"][1])
     assert status == "unknown"
-    assert text.endswith("it names user Plexus Service, whose e-mail address is not collected.")
+    assert "it names user Plexus Service, whose e-mail address is not collected." in text
     # Another name is another user.
     other = service.trace("10.60.20.5", "203.0.113.9", **_MADISON_OUT, source_user="Dana Reyes")
     assert _policies(other["request"]["hops"][1])[0][0] == "ok"
+
+
+def test_a_trace_asked_about_a_connected_cato_user_starts_at_that_users_node():
+    tracer = _cato_user_tracer()
+    # The user's node carries what identifies the user, for the engine to match.
+    lee_node = next(n for n in tracer.snapshots[3]["nodes"] if n["id"] == "cato:user:9004")
+    assert lee_node["user_keys"] == ["email:lee.park@example.com", "id:9004", "name:lee park"]
+
+    # Lee's own address, no node picked: Lee's block, with its Split Tunnel routes, is walked.
+    for user in ("Lee Park", " LEE.PARK@example.com "):
+        own = tracer.trace("10.88.0.14", "8.8.8.8", **_HTTPS, source_user=user)
+        assert own == tracer.trace("10.88.0.14", "8.8.8.8", **_LEE, **_HTTPS, source_user=user)
+        assert _labels(own["request"]) == ["Lee Park", "Internet"]
+        assert own["source"]["address"] == "10.88.0.14" and own["notes"] == []
+
+    # A typed source Lee's block does not hold: the trace is from Lee's VPN address, and says so.
+    typed = tracer.trace("10.60.20.5", "8.8.8.8", **_HTTPS, source_user="lee.park@example.com")
+    assert typed["source"]["address"] == "10.88.0.14" and typed["source"]["node"] == "meraki:3:cato:user:9004"
+    assert _labels(typed["request"]) == ["Lee Park", "Internet"]
+    assert typed["notes"][0] == (
+        "10.60.20.5 is not an address of the connected remote user Lee Park: the trace starts at that user's VPN "
+        "address, 10.88.0.14."
+    )
+    by_node = tracer.trace("10.88.0.14", "8.8.8.8", **_LEE, **_HTTPS, source_user="Lee Park")
+    assert typed["request"] == by_node["request"]
+
+    # A picked source node is never replaced by the user's.
+    picked = tracer.trace("10.60.20.5", "8.8.8.8", **_MADISON_OUT, source_user="Lee Park")
+    assert _labels(picked["request"])[0] == "Branch-Madison" and picked["source"]["address"] == "10.60.20.5"
+    assert not any("remote user" in n for n in picked["notes"])
+
+
+def test_a_trace_asked_about_a_user_who_is_not_one_connected_cato_user_goes_on_by_address():
+    # The Madison range is in the subnet list, so a trace with no node picked starts at its Socket.
+    madison = [{"org_ref": 3, "node_id": "d:5003", "cidr": "10.60.20.0/24", "kind": "vlan"}]
+
+    def tracer(raw: dict | None = None) -> Tracer:
+        return _tracer({3: build_cato_snapshot(raw or build_cato_sample_raw())}, subnets=madison)
+
+    by_address = tracer().trace("10.60.20.5", "203.0.113.9", **_HTTPS)
+    assert _labels(by_address["request"])[0] == "Branch-Madison"
+
+    # Registered but not connected, and a name no user has: no node to start at.
+    for user in ("Morgan Ellis", "nobody@example.com"):
+        none = tracer().trace("10.60.20.5", "203.0.113.9", **_HTTPS, source_user=user)
+        assert none["source"] == by_address["source"]
+        assert _labels(none["request"]) == _labels(by_address["request"])
+        assert none["notes"][0] == (
+            f"No connected remote user is named {user}: the trace starts where 10.60.20.5 is collected, not at a user."
+        )
+
+    # Two connected users of one name: neither is chosen.
+    raw = build_cato_sample_raw()
+    twin = copy.deepcopy(next(u for u in raw["users"] if u["id"] == "9004"))
+    twin.update(id="9014", internalIP="10.88.0.24", deviceName="LT-LEE2")
+    twin["info"] = {**(twin.get("info") or {}), "email": "lee.park2@example.com"}
+    raw["users"].append(twin)
+    several = tracer(raw).trace("10.60.20.5", "203.0.113.9", **_HTTPS, source_user="Lee Park")
+    assert several["source"] == by_address["source"]
+    assert _labels(several["request"])[0] == "Branch-Madison"
+    assert several["notes"][0] == (
+        "Several connected remote users are named Lee Park (Lee Park (10.88.0.14), Lee Park (10.88.0.24)): "
+        "the trace starts where 10.60.20.5 is collected, not at a user."
+    )
+    # By the e-mail only one of them has, that one is the start.
+    one = tracer(raw).trace("10.60.20.5", "203.0.113.9", **_HTTPS, source_user="lee.park2@example.com")
+    assert one["source"]["address"] == "10.88.0.24" and one["source"]["node"] == "meraki:3:cato:user:9014"
+
+    # A snapshot collected before users carried their keys cannot say who is connected: as before, no note.
+    snapshot = build_cato_snapshot(build_cato_sample_raw())
+    for node in snapshot["nodes"]:
+        node.pop("user_keys", None)
+    old = _tracer({3: snapshot}, subnets=madison).trace("10.60.20.5", "203.0.113.9", **_HTTPS, source_user="Lee Park")
+    assert old["request"] == by_address["request"] and not any("remote user" in n for n in old["notes"])
+
+
+def test_a_trace_asked_about_a_connected_cato_user_with_no_usable_vpn_address_goes_on_by_address():
+    # The Madison range is in the subnet list, so a trace with no node picked starts at its Socket.
+    madison = [{"org_ref": 3, "node_id": "d:5003", "cidr": "10.60.20.0/24", "kind": "vlan"}]
+
+    def trace(ip: str | None) -> dict:
+        snapshot = build_cato_snapshot(build_cato_sample_raw())
+        lee = next(n for n in snapshot["nodes"] if n["id"] == "cato:user:9004")
+        if ip is None:
+            lee.pop("ip", None)
+        else:
+            lee["ip"] = ip
+        tracer = _tracer({3: snapshot}, subnets=madison)
+        return tracer.trace("10.60.20.5", "203.0.113.9", **_HTTPS, source_user="Lee Park")
+
+    by_address = _tracer({3: build_cato_snapshot(build_cato_sample_raw())}, subnets=madison).trace(
+        "10.60.20.5", "203.0.113.9", **_HTTPS
+    )
+    # One connected user is named, but the typed source is not that user's, and the user's VPN address
+    # is not collected, is of the other IP version, or is no address: the typed source stays the start.
+    for ip in (None, "", "2001:db8::14", "not-an-address"):
+        result = trace(ip)
+        assert result["source"] == by_address["source"], ip
+        assert result["source"]["address"] == "10.60.20.5" and result["source"]["node"] != "meraki:3:cato:user:9004"
+        assert _labels(result["request"]) == _labels(by_address["request"]), ip
+        assert _labels(result["request"])[0] == "Branch-Madison"
+        assert result["notes"][0] == (
+            "10.60.20.5 is not an address of the connected remote user Lee Park, whose VPN address is not one the "
+            "trace can use: the trace starts where 10.60.20.5 is collected, not at a user."
+        ), ip
+
+    # The same user with a VPN address of the source's IP version is the start.
+    usable = trace("10.88.0.14")
+    assert usable["source"]["address"] == "10.88.0.14" and usable["source"]["node"] == "meraki:3:cato:user:9004"
 
 
 def test_an_application_whose_address_is_not_known_goes_to_the_internet_and_may_match_address_rules():
@@ -1597,7 +2029,8 @@ def test_an_application_whose_address_is_not_known_goes_to_the_internet_and_may_
     l3 = next(i for i in shop["request"]["hops"][0]["items"] if i["where"] == "Layer 3 firewall rules")
     assert l3["status"] == "partial" and l3["text"] == (
         "rule 2 allows part of it; the rest is denied by rule 3. The address of shop.example.com is not known: "
-        "shop.example.com could not be looked up, and it names internet addresses."
+        "shop.example.com could not be looked up, and it names internet addresses. "
+        "Rule 3 matches shop.example.com on shop.example.com."
     )
     # Its address known: rule 2 decides.
     known = tracer.trace("10.1.10.5", "203.0.113.9", source_node="meraki:1:d:BR", destination_app="shop.example.com")
@@ -1665,7 +2098,7 @@ def test_cato_remote_user_is_found_by_its_address_ahead_of_a_range_that_covers_i
     ]
     # The WAN firewall is met at the user's PoP, as when the node is named.
     [(status, name, text)] = _policies(result["request"]["hops"][1])
-    assert (status, name) == ("unknown", "WAN firewall rules") and text.startswith("Rule 3 Remote users to HQ")
+    assert (status, name) == ("ok", "WAN firewall rules") and text.startswith("Rule 4 Any to any")
 
 
 _LEE = {"source_node": "meraki:3:cato:user:9004"}
@@ -1718,6 +2151,279 @@ def test_cato_split_tunnel_exceptions_leave_the_device_and_a_domain_exception_ma
         "Only the default route matches 8.8.8.8; route table (Split Tunnel exceptions by domain, FQDN or "
         "application) is not collected, so a more specific route may exist."
     )
+
+
+def _cato_pool_tracer(raw: dict | None = None) -> Tracer:
+    """The Cato account with its subnet index, so a remote user address pool
+    (10.88.0.0/16, on the Cato Cloud) places an address no user holds."""
+    from netcontrol.integrations.meraki.subnets import subnet_index
+
+    snapshot = build_cato_snapshot(raw or build_cato_sample_raw())
+    return _tracer({3: snapshot}, subnets=[{"org_ref": 3, **s} for s in subnet_index(snapshot)])
+
+
+def _split_notes(direction: dict) -> list[tuple[int, str, str]]:
+    """``(hop number, status, text)`` of every Split Tunnel policy item."""
+    return [
+        (number, i["status"], i["text"])
+        for number, hop in enumerate(direction["hops"])
+        for i in hop["items"]
+        if i["stage"] == "route" and i["where"] == "Split Tunnel policy"
+    ]
+
+
+def _with_split_rules(*rules: dict, enabled: bool = True) -> dict:
+    """The Cato sample with ``rules`` as its whole Split Tunnel policy."""
+    raw = build_cato_sample_raw()
+    raw["split_tunnel"] = {**raw["split_tunnel"], "enabled": enabled, "rules": list(rules)}
+    return raw
+
+
+def test_cato_pool_address_with_no_user_named_says_which_split_tunnel_rules_could_send_it_direct():
+    # 10.88.0.99 is in the default pool and no connected user holds it: the
+    # trace starts at the Cato Cloud, where no user's Split Tunnel routes are.
+    tracer = _cato_pool_tracer()
+    lab = tracer.trace("10.88.0.99", "10.77.128.5", **_HTTPS)
+    assert _labels(lab["request"])[0] == "Cato Cloud"
+    [(hop, status, text)] = _split_notes(lab["request"])
+    assert (hop, status) == (0, "unknown")
+    assert text == (
+        "10.88.0.99 is in the remote user address pool 10.88.0.0/16 and no user is named, so the trace starts at "
+        "Cato Cloud as if the flow were sent to Cato. A Split Tunnel rule could send 10.77.128.5 out of the user's "
+        "device directly instead: Sam direct to the lab (Sam Okafor: an exception), Contractors on Linux (group "
+        "Contractors; platform LINUX: exceptions that are not addresses), Contractors away from the office (group "
+        "Contractors; source network any unmanaged network: an exception). Which rule applies depends on the "
+        "user: name the user to decide it."
+    )
+    # Lee's rule routes only 10.0.0.0/8 to Cato, which holds the lab: it cannot send it direct.
+    assert lab["verdict"] == "unknown"
+
+    # A destination Lee's rule selects and no exception range overlaps: only
+    # the rules with destinations that are not addresses could apply.
+    hq = tracer.trace("10.88.0.99", "10.50.10.20", **_HTTPS)
+    [(hop, status, text)] = _split_notes(hq["request"])
+    assert (hop, status) == (0, "unknown")
+    assert (
+        "instead: Sam direct to the lab (Sam Okafor: exceptions that are not addresses), Contractors on Linux (" in text
+    )
+    assert "Lee corporate only" not in text and "Contractors away from the office" not in text
+    # Only where the request starts: not at a later Cato hop, not in the replies.
+    assert _labels(hq["request"])[1] == "PoP Ashburn" and "Cato Cloud" in _labels(hq["reply"])
+    assert _split_notes(hq["reply"]) == []
+
+
+def test_cato_pool_as_the_source_gets_the_split_tunnel_note_and_part_of_a_range_counts():
+    rules = build_cato_sample_raw()["split_tunnel"]["rules"]
+    # Only Lee's rule (route only 10.0.0.0/8 to Cato) and the last one (all but 10.77.128.0/22).
+    tracer = _cato_pool_tracer(_with_split_rules(rules[1], rules[3]))
+    web = tracer.trace("10.88.0.0/16", "8.8.8.8", **_HTTPS)
+    [(hop, status, text)] = _split_notes(web["request"])
+    assert (hop, status) == (0, "unknown")
+    assert text.startswith("10.88.0.0/16 is a remote user address pool and no user is named, so")
+    assert "instead: Lee corporate only (Lee Park: not selected). Which rule" in text
+
+    # A destination wider than the exception range, and wider than the selected one.
+    wide = tracer.trace("10.88.0.99", "10.77.0.0/16", **_HTTPS)
+    [(_hop, _status, text)] = _split_notes(wide["request"])
+    assert "instead: Contractors away from the office (" in text and "Lee corporate only" not in text
+    wider = tracer.trace("10.88.0.99", "0.0.0.0/0", **_HTTPS)
+    [(_hop, _status, text)] = _split_notes(wider["request"])
+    assert "Lee corporate only (Lee Park: not selected), Contractors away from the office (" in text
+
+
+def test_cato_pool_address_gets_no_split_tunnel_note_when_no_rule_can_apply_or_the_policy_is_off():
+    rules = build_cato_sample_raw()["split_tunnel"]["rules"]
+    # Lee's rule sends 10.50.10.20 to Cato; the last rule's exception does not hold it.
+    selected = _cato_pool_tracer(_with_split_rules(rules[1], rules[3])).trace("10.88.0.99", "10.50.10.20", **_HTTPS)
+    assert _labels(selected["request"])[0] == "Cato Cloud" and _split_notes(selected["request"]) == []
+
+    off = _cato_pool_tracer(_with_split_rules(*rules, enabled=False)).trace("10.88.0.99", "10.77.128.5", **_HTTPS)
+    assert _labels(off["request"])[0] == "Cato Cloud" and _split_notes(off["request"]) == []
+
+    disabled = [{**entry, "enabled": False} for entry in rules]
+    none = _cato_pool_tracer(_with_split_rules(*disabled)).trace("10.88.0.99", "10.77.128.5", **_HTTPS)
+    assert _split_notes(none["request"]) == []
+
+    # Not collected: no list, so no note; the hop already says the policy is missing.
+    raw = build_cato_sample_raw()
+    raw["split_tunnel"] = None
+    missing = _cato_pool_tracer(raw).trace("10.88.0.99", "10.77.128.5", **_HTTPS)
+    assert _split_notes(missing["request"]) == []
+
+
+def test_cato_split_tunnel_note_is_only_for_a_pool_source_with_no_user_named():
+    tracer = _cato_pool_tracer()
+    # A connected user's address starts at the user, whose own routes are the rule.
+    sam = tracer.trace("10.88.0.12", "10.77.128.5", **_HTTPS)
+    assert _labels(sam["request"])[0] == "Sam Okafor" and _split_notes(sam["request"]) == []
+    # A user named: found, the trace starts at that user; not found, the rules are not anyone's to name.
+    named = tracer.trace("10.88.0.99", "10.77.128.5", source_user="Sam Okafor", **_HTTPS)
+    assert _labels(named["request"])[0] == "Sam Okafor" and _split_notes(named["request"]) == []
+    stranger = tracer.trace("10.88.0.99", "10.77.128.5", source_user="Robin Vale", **_HTTPS)
+    assert _labels(stranger["request"])[0] == "Cato Cloud" and len(_split_notes(stranger["request"])) == 1
+    # A site's address through the Cato Cloud is not a remote user's.
+    site = tracer.trace("10.50.10.20", "10.77.128.5", **_HTTPS)
+    assert "Cato Cloud" in _labels(site["request"]) and _split_notes(site["request"]) == []
+    # The Cato Cloud picked for an address outside every pool.
+    picked = tracer.trace("192.0.2.9", "10.77.128.5", source_node=f"meraki:3:{CATO_CLOUD_NODE_ID}", **_HTTPS)
+    assert _split_notes(picked["request"]) == []
+
+
+def test_cato_pool_with_its_cato_cloud_picked_starts_at_the_one_connected_user_named():
+    # Path Mode and the exported file always send the pool's owner as the source device.
+    tracer = _cato_pool_tracer()
+    cloud = f"meraki:3:{CATO_CLOUD_NODE_ID}"
+    plain = tracer.trace("10.88.0.0/16", "10.77.128.5", source_node=cloud, **_HTTPS)
+    assert _labels(plain["request"])[0] == "Cato Cloud"
+    sam = tracer.trace("10.88.0.0/16", "10.77.128.5", source_node=cloud, source_user="Sam Okafor", **_HTTPS)
+    assert _labels(sam["request"])[0] == "Sam Okafor" and _split_notes(sam["request"]) == []
+    assert sam["source"]["address"] == "10.88.0.12"
+    assert any("the trace starts at that user's VPN address, 10.88.0.12." in note for note in sam["notes"])
+    # The same trace as with no source device: Sam's own Split Tunnel routes decide it.
+    by_name = tracer.trace("10.88.0.0/16", "10.77.128.5", source_user="Sam Okafor", **_HTTPS)
+    assert _labels(sam["request"]) == _labels(by_name["request"]) and sam["verdict"] == by_name["verdict"]
+    assert _labels(sam["request"]) != _labels(plain["request"])
+
+
+def test_cato_pool_with_its_cato_cloud_picked_counts_only_that_cato_sources_users():
+    from netcontrol.integrations.meraki.subnets import subnet_index
+
+    def sam_of(snapshot: dict) -> dict:
+        return next(n for n in snapshot["nodes"] if n.get("kind") == "user" and n.get("label") == "Sam Okafor")
+
+    # Two Cato accounts with the same pool, each with a connected Sam Okafor.
+    snapshots = {ref: build_cato_snapshot(build_cato_sample_raw()) for ref in (3, 7)}
+    sam_of(snapshots[7])["ip"] = "10.88.0.77"
+    subnets = [{"org_ref": ref, **s} for ref, snapshot in snapshots.items() for s in subnet_index(snapshot)]
+
+    def trace(ref: int) -> dict:
+        cloud = f"meraki:{ref}:{CATO_CLOUD_NODE_ID}"
+        tracer = _tracer(snapshots, subnets=subnets)
+        return tracer.trace("10.88.0.0/16", "10.77.128.5", source_node=cloud, source_user="Sam Okafor", **_HTTPS)
+
+    for ref, address in ((3, "10.88.0.12"), (7, "10.88.0.77")):
+        sam = trace(ref)
+        assert sam["request"]["hops"][0]["node"] == f"meraki:{ref}:{sam_of(snapshots[ref])['id']}"
+        assert sam["source"]["address"] == address
+        assert not any(note.startswith("Several connected remote users") for note in sam["notes"])
+
+    # Connected in the other account only: not a user of the Cato Cloud picked.
+    sam_of(snapshots[3])["user_keys"] = []
+    other = trace(3)
+    assert other["request"]["hops"][0]["node"] == f"meraki:3:{CATO_CLOUD_NODE_ID}"
+    assert any(note.startswith("No connected remote user is named Sam Okafor:") for note in other["notes"])
+    assert trace(7)["source"]["address"] == "10.88.0.77"
+
+
+def test_cato_pool_keeps_the_split_tunnel_note_when_the_user_named_is_not_one_connected_user():
+    tracer = _cato_pool_tracer()
+    cloud = f"meraki:3:{CATO_CLOUD_NODE_ID}"
+    for picked in ({"source_node": cloud}, {}):
+        robin = tracer.trace("10.88.0.0/16", "10.77.128.5", source_user="Robin Vale", **picked, **_HTTPS)
+        assert _labels(robin["request"])[0] == "Cato Cloud"
+        [(hop, status, text)] = _split_notes(robin["request"])
+        assert (hop, status) == (0, "unknown")
+        assert text.startswith(
+            "10.88.0.0/16 is a remote user address pool and the trace is not from the device of one connected "
+            "remote user named Robin Vale, so the trace starts at Cato Cloud as if the flow were sent to Cato."
+        )
+        assert "instead: Sam direct to the lab (Sam Okafor: an exception)," in text
+        assert text.endswith("it is decided when exactly one connected remote user has that name.")
+        assert robin["verdict"] != "allowed" and _split_notes(robin["reply"]) == []
+        assert any(note.startswith("No connected remote user is named Robin Vale:") for note in robin["notes"])
+
+    # Several connected users with the name: the trace stays on the Cato Cloud, with the item.
+    raw = build_cato_sample_raw()
+    snapshot = build_cato_snapshot(raw)
+    users = [n for n in snapshot["nodes"] if n.get("kind") == "user" and isinstance(n.get("user_keys"), list)]
+    sam_node = next(n for n in users if n.get("label") == "Sam Okafor")
+    twin = next(n for n in users if n is not sam_node)
+    twin["user_keys"] = list(sam_node["user_keys"])
+    from netcontrol.integrations.meraki.subnets import subnet_index
+
+    twins = _tracer({3: snapshot}, subnets=[{"org_ref": 3, **s} for s in subnet_index(snapshot)])
+    both = twins.trace("10.88.0.0/16", "10.77.128.5", source_node=cloud, source_user="Sam Okafor", **_HTTPS)
+    assert _labels(both["request"])[0] == "Cato Cloud" and len(_split_notes(both["request"])) == 1
+    # Found without regard to case, and named as typed.
+    typed = twins.trace("10.88.0.0/16", "10.77.128.5", source_node=cloud, source_user=" SAM Okafor ", **_HTTPS)
+    [(_hop, _status, text)] = _split_notes(typed["request"])
+    assert "one connected remote user named SAM Okafor, so" in text
+    assert typed["verdict"] == both["verdict"]
+    assert any(note.startswith("Several connected remote users are named Sam Okafor") for note in both["notes"])
+
+
+def test_sweep_pool_row_as_a_user_not_connected_is_not_allowed_where_a_rule_could_send_it_direct():
+    from netcontrol.integrations.pathtrace.sweep import run
+
+    tracer = _cato_pool_tracer()
+    cloud = f"meraki:3:{CATO_CLOUD_NODE_ID}"
+    pool = {"org_ref": 3, "node_id": CATO_CLOUD_NODE_ID, "cidr": "10.88.0.0/16", "name": "Remote users", "kind": "pool"}
+    [row] = run(tracer, [pool], "10.77.128.5", **_HTTPS, source_user="Robin Vale")["rows"]
+    assert row["source_node"] == cloud and row["verdict"] != "allowed"
+    # The sweep's own trace: the source is kept in place, and the item is still there.
+    kept = tracer.trace(
+        "10.88.0.0/16", "10.77.128.5", source_node=cloud, source_user="Robin Vale", place_user=False, **_HTTPS
+    )
+    assert len(_split_notes(kept["request"])) == 1 and kept["verdict"] == row["verdict"]
+
+
+def test_a_picked_device_that_is_not_the_pools_cato_cloud_is_never_replaced_by_the_user_named():
+    tracer = _cato_pool_tracer()
+    site = _MADISON_TO_HQ["source_node"]
+    for source in ("10.60.20.5", "10.88.0.99", "10.88.0.0/16"):
+        plain = tracer.trace(source, "10.77.128.5", source_node=site, **_HTTPS)
+        named = tracer.trace(source, "10.77.128.5", source_node=site, source_user="Sam Okafor", **_HTTPS)
+        assert named["source"]["node"] == plain["source"]["node"] == site
+        assert _labels(named["request"])[0] == _labels(plain["request"])[0] != "Sam Okafor"
+        assert _split_notes(named["request"]) == [] and not any("remote user" in n for n in named["notes"])
+
+
+def test_cato_split_tunnel_note_names_a_user_file_and_an_unknown_action_and_counts_past_five():
+    def rule(number: int, name: str, action: str) -> dict:
+        body = {"id": f"st-{number}", "name": name, "index": number, "enabled": True, "action": action}
+        return {**body, "source": {"user": [], "usersGroup": []}, "destination": {}}
+
+    rules = [rule(1, "Everyone off", "OFF"), rule(2, "Own file", "USER_DEFINED"), rule(3, "Newer", "SOMETHING_NEW")]
+    rules += [rule(n, f"Direct {n}", "ROUTE_ONLY_SELECTED") for n in range(4, 9)]
+    result = _cato_pool_tracer(_with_split_rules(*rules)).trace("10.88.0.99", "10.50.10.20", **_HTTPS)
+    [(_hop, _status, text)] = _split_notes(result["request"])
+    assert "Everyone off" not in text
+    assert (
+        "instead: Own file (Any user: a file the user uploads), Newer (Any user: an action Plexus does not know), "
+        in text
+    )
+    assert "Direct 6 (Any user: not selected) and 2 more. Which rule" in text
+
+
+def test_cato_split_tunnel_note_skips_entries_that_are_no_rule_and_ranges_that_are_no_address():
+    from netcontrol.integrations.meraki.subnets import subnet_index
+
+    def trace(*entries) -> dict:
+        # A stored snapshot is read as it is: put the list on the Cato Cloud's block directly.
+        snapshot = build_cato_snapshot(build_cato_sample_raw())
+        cloud = next(n for n in snapshot["nodes"] if n["id"] == CATO_CLOUD_NODE_ID)
+        cloud["forwarding"]["split_tunnel"] = list(entries)
+        tracer = _tracer({3: snapshot}, subnets=[{"org_ref": 3, **s} for s in subnet_index(snapshot)])
+        return tracer.trace("10.88.0.99", "10.77.128.5", **_HTTPS)
+
+    junk = ["not a rule", None, 7, ["except"]]
+    unreadable = {"index": 1, "name": "Bad ranges", "mode": "except", "cidrs": ["not-a-cidr", None, "10.77.300.0/22"]}
+    mixed = {"index": 2, "name": "Mixed ranges", "mode": "except", "applies_to": "Any user"}
+    mixed["cidrs"] = ["nope", 12, "2001:db8::/32", "10.77.128.0/22"]
+    selected = {"index": 3, "mode": "only", "cidrs": ["bogus"], "unresolved": None}
+    no_ranges = {"index": 4, "name": "No ranges", "mode": "except", "cidrs": None}
+
+    result = trace(*junk, unreadable, mixed, selected, no_ranges)
+    assert _labels(result["request"])[0] == "Cato Cloud"
+    [(hop, status, text)] = _split_notes(result["request"])
+    assert (hop, status) == (0, "unknown")
+    # The readable range still counts; a rule with none left selects nothing, and excepts nothing.
+    assert "instead: Mixed ranges (Any user: an exception), Rule 3 (not selected). Which rule" in text
+    assert "Bad ranges" not in text and "No ranges" not in text
+
+    # Nothing in the list can apply: no note, and the trace still runs.
+    none = trace(*junk, unreadable, no_ranges)
+    assert _labels(none["request"])[0] == "Cato Cloud" and _split_notes(none["request"]) == []
 
 
 # ── A device behind a public address ─────────────────────────────────────────
@@ -1858,6 +2564,139 @@ def test_a_placed_device_starts_at_the_owner_of_its_local_address_and_the_replie
     assert other["reply"]["hops"] == []
 
 
+def _direct_through_cato(placed_ip: str = "", raw: dict | None = None) -> Tracer:
+    """The Cato account with Sam's Split Tunnel rule sending two of its
+    sites' ranges out of his device directly, from behind Branch-Madison's
+    WAN address. Sam's VPN address (10.88.0.12) is one the Cato Cloud
+    routes to, so replies sent to it would cross a PoP to reach him."""
+    from netcontrol.integrations.meraki.subnets import subnet_index
+
+    raw = raw or build_cato_sample_raw()
+    for key in ("users", "vpn_users", "vpn_user_details", "client_reports"):
+        raw[key] = json.loads(json.dumps(raw[key]).replace('"198.51.100.12"', '"198.51.100.30"'))
+    sites = {"gr-8": ("Site-A-LAN", "10.60.20.0/24"), "gr-9": ("Site-B-LAN", "10.50.10.0/24")}
+    raw["global_ip_ranges"] += [
+        {"id": gid, "name": name, "description": "", "ipRange": None, "subnet": cidr}
+        for gid, (name, cidr) in sites.items()
+    ]
+    raw["split_tunnel"]["rules"][0]["destination"] = {
+        "application": [],
+        "globalIpRange": [{"id": gid, "name": name} for gid, (name, _cidr) in sites.items()],
+        "domain": [],
+        "fqdn": [],
+    }
+    snapshot = build_cato_snapshot(raw)
+    placed = {
+        "ip": placed_ip,
+        "vlan": None,
+        "org_ref": 3,
+        "network_id": "1002",
+        "network_name": "Branch-Madison",
+        "seen": "2026-10-23T10:00:00+00:00",
+        "description": "LT-SAM",
+        "source": "Meraki",
+    }
+    return _tracer(
+        {3: snapshot},
+        subnets=[{"org_ref": 3, **s} for s in subnet_index(snapshot)],
+        placements={_SAM["source_node"]: placed} if placed_ip else None,
+    )
+
+
+_SAME_SITE, _OTHER_SITE = "10.60.20.20", "10.50.10.20"
+
+
+def test_replies_to_a_request_sent_out_of_the_device_directly_never_go_to_the_vpn_address():
+    # Placed on Branch-Madison's LAN: the replies go back to that local address.
+    tracer = _direct_through_cato("10.60.20.77")
+    near = tracer.trace("10.88.0.12", _SAME_SITE, **_SAM, **_HTTPS)
+    assert near["request"]["hops"][0]["out"] == "Local network (direct)"
+    assert _labels(near["request"]) == ["Sam Okafor", "Branch-Madison"]
+    assert near["reply"]["verdict"] == "allowed" and _labels(near["reply"]) == ["Branch-Madison"]
+
+    # To another site the request itself crosses Cato from the branch, and the
+    # replies take those hops back to the branch, never on to Sam's Cato Client.
+    far = tracer.trace("10.88.0.12", _OTHER_SITE, **_SAM, **_HTTPS)
+    assert _labels(far["request"])[:2] == ["Sam Okafor", "Branch-Madison"]
+    assert far["request"]["verdict"] == "allowed", far["request"]["summary"]
+    assert _labels(far["reply"]) == list(reversed(_labels(far["request"])[1:]))
+    assert far["reply"]["hops"][-1]["in"] == "Tunnel from PoP New York"
+    assert "delivered on Users (10.60.20.0/24)" in _route_item(far["reply"]["hops"][-1])["text"]
+    assert far["asymmetric"] == {"status": "no", "text": "Replies take the same hops back."}
+    for result in (near, far):
+        assert all("10.88.0.12" not in i["text"] for h in result["reply"]["hops"] for i in h["items"])
+
+
+def test_a_device_placed_at_a_pool_address_gets_no_split_tunnel_item_where_the_trace_goes_on():
+    # The client table gives Sam's device a local address in the account's
+    # remote user pool, so the walk goes on from the Cato Cloud: a later hop,
+    # where his own rule has already sent the flow out of the device.
+    tracer = _direct_through_cato("10.88.0.77")
+    for destination in (_SAME_SITE, _OTHER_SITE):
+        request = tracer.trace("10.88.0.12", destination, **_SAM, **_HTTPS)["request"]
+        assert _labels(request)[:2] == ["Sam Okafor", "Cato Cloud"]
+        assert request["hops"][0]["out"] == "Local network (direct)"
+        assert _split_notes(request) == [] and "Split Tunnel policy" not in request["summary"]
+        assert request["verdict"] == "allowed", request["summary"]
+        # To the other site a WAN firewall rule that names a users group is still not decided, and the next allows it too.
+        [firewall] = [i["text"] for i in request["hops"][1]["items"] if i["where"] == "WAN firewall rules"]
+        assert ("Rule 3 may also apply, with the same result." in firewall) is (destination == _OTHER_SITE)
+    # The same address typed as the source, with no user or device: the trace starts there, and the item is given.
+    typed = tracer.trace("10.88.0.77", _SAME_SITE, **_HTTPS)["request"]
+    assert _labels(typed)[0] == "Cato Cloud" and [n[:2] for n in _split_notes(typed)] == [(0, "unknown")]
+
+
+def test_replies_to_a_directly_sent_request_are_not_traced_when_the_local_address_has_no_way_back():
+    # Not placed, then placed at an address no collected subnet holds: nothing
+    # says where the replies go, so no hop of theirs (a PoP least of all) is walked.
+    reasons = {
+        "": "the device's local address is not collected",
+        "10.99.9.9": "the device's local address 10.99.9.9 is in no collected subnet",
+    }
+    for placed_ip, reason in reasons.items():
+        tracer = _direct_through_cato(placed_ip)
+        for destination in (_SAME_SITE, _OTHER_SITE):
+            result = tracer.trace("10.88.0.12", destination, **_SAM, **_HTTPS)
+            assert result["request"]["hops"][0]["out"] == "Local network (direct)"
+            assert _labels(result["request"])[1] == "Branch-Madison"
+            assert result["reply"]["hops"] == [], (placed_ip, destination)
+            assert result["reply"]["summary"] == f"Not traced: {reason}, so where the replies go is not known."
+            assert result["asymmetric"]["status"] == "unknown" and reason in result["asymmetric"]["text"]
+            assert result["verdict"] == "unknown"
+
+
+def test_replies_to_a_request_sent_to_the_internet_directly_are_not_traced_to_the_vpn_address():
+    # Lee's rule sends 8.8.8.8 out of the device, never into Cato: the replies
+    # go to the public address his network gives him, not to his VPN address.
+    result = _cato_tracer().trace("10.88.0.14", "8.8.8.8", **_LEE, **_HTTPS)
+    assert _labels(result["request"]) == ["Lee Park", "Internet"]
+    assert result["request"]["verdict"] == "allowed", result["request"]["summary"]
+    [local] = [i for i in result["request"]["hops"][0]["items"] if i["where"] == "Local address"]
+    assert local["status"] == "info" and "the device's local address, not 10.88.0.14" in local["text"]
+    assert result["reply"]["hops"] == []
+    assert result["reply"]["summary"].startswith("Not traced: the request leaves with the device's local address")
+    assert result["reply"]["summary"].endswith("so where the replies go is not known.")
+    assert "10.88.0.14" not in result["reply"]["summary"] + result["asymmetric"]["text"]
+    assert result["asymmetric"]["status"] == "unknown"
+    assert (result["verdict"], result["summary"]) == ("allowed", result["request"]["summary"])
+
+    # The same for any device behind a public address, and a placed local address is named.
+    placed = {"ip": "10.0.10.77", "vlan": None, "org_ref": 1, "network_id": "BR"}
+    for placements, named in ((None, "local address and"), ({_USER: placed}, "local address 10.0.10.77 and")):
+        tracer = _behind_tracer(_behind_branch(default_direct=True), placements)
+        web = tracer.trace("10.41.0.5", "8.8.8.8", source_node=_USER)
+        assert _labels(web["request"]) == ["Kelechi", "Internet"] and web["reply"]["hops"] == []
+        assert named in web["reply"]["summary"] and "198.51.100.2" in web["reply"]["summary"]
+
+    # To a public address a firewall on the map holds, the request crosses the
+    # internet with an unknown public source: its rules never see 10.41.0.5.
+    held = tracer.trace("10.41.0.5", "198.51.100.2", source_node=_USER)["request"]
+    assert _labels(held) == ["Kelechi", "Internet", "Branch 01 MX"]
+    [crossing] = [i for i in held["hops"][1]["items"] if i["stage"] == "nat"]
+    assert crossing["text"].endswith("From here on the source is an unknown public address.")
+    assert all("10.41.0.5" not in i["text"] for h in held["hops"][1:] for i in h["items"])
+
+
 def test_the_demo_places_sam_behind_the_branch_he_connects_from():
     from netcontrol.integrations.meraki.normalize import build_snapshot as build_meraki_snapshot
     from netcontrol.integrations.meraki.sample import build_sample_raw as build_meraki_sample_raw
@@ -1892,6 +2731,43 @@ def test_cato_split_tunnel_policy_not_collected_makes_a_users_default_route_unkn
         "Only the default route matches 8.8.8.8; route table (Split Tunnel policy) is not collected, "
         "so a more specific route may exist."
     )
+
+
+def _not_collected_hops(direction: dict, name: str) -> list[str]:
+    """The labels of the hops with a "not collected" note named ``name``."""
+    return [
+        h["label"] for h in direction["hops"] if any(i["stage"] == "note" and i["where"] == name for i in h["items"])
+    ]
+
+
+def test_cato_split_tunnel_policy_not_collected_is_noted_only_for_a_flow_from_a_remote_user():
+    raw = build_cato_sample_raw()
+    raw["split_tunnel"] = None
+    tracer = _cato_pool_tracer(raw)
+    name, ending = "Split Tunnel policy", "Not checked: Split Tunnel policy."
+
+    # Between two sites, through the Cato Cloud both ways: no remote user's device decides anything.
+    site = tracer.trace("10.60.20.5", "10.50.10.20", **_MADISON_TO_HQ, **_HTTPS)
+    assert "Cato Cloud" in _labels(site["request"]) and "Cato Cloud" in _labels(site["reply"])
+    for direction in (site["request"], site["reply"]):
+        assert _not_collected_hops(direction, name) == [] and name not in direction["summary"]
+    # The same trace with the policy collected reads the same.
+    collected = _cato_pool_tracer().trace("10.60.20.5", "10.50.10.20", **_MADISON_TO_HQ, **_HTTPS)
+    assert (site["verdict"], site["summary"]) == (collected["verdict"], collected["summary"])
+
+    # From a remote user address pool with no user named: on the request, not on the replies.
+    pool = tracer.trace("10.88.0.99", "10.50.10.20", **_HTTPS)
+    assert _labels(pool["request"])[0] == "Cato Cloud"
+    assert _not_collected_hops(pool["request"], name) == ["Cato Cloud"]
+    assert pool["request"]["summary"].endswith(ending)
+    assert "Cato Cloud" in _labels(pool["reply"]) and _not_collected_hops(pool["reply"], name) == []
+    assert name not in pool["reply"]["summary"]
+
+    # With a user named who is not connected, the trace still starts at the Cato Cloud.
+    stranger = tracer.trace("10.60.20.5", "10.50.10.20", source_user="Robin Vale", **_MADISON_TO_HQ, **_HTTPS)
+    assert _not_collected_hops(stranger["request"], name) == ["Cato Cloud"]
+    assert stranger["request"]["summary"].endswith(ending)
+    assert _not_collected_hops(stranger["reply"], name) == []
 
 
 def test_cato_site_to_site_replies_take_the_same_hops_back():
@@ -2066,7 +2942,12 @@ def test_a_device_without_forwarding_data_follows_the_links_on_the_map():
     assert all(h["status"] == "unknown" and h["items"][0]["stage"] == "note" for h in hops)
     assert hops[1]["edge"] == "x1" and hops[2]["edge"] == "meraki:1:e1"
     assert result["verdict"] == "unknown" and result["asymmetric"]["status"] == "unknown"
-    assert result["notes"] == ["Meraki organization Old org: the snapshot predates forwarding data; collect it again."]
+    # Nothing is collected from the old device, so nothing says the source is on it.
+    assert result["notes"] == [
+        "Nothing collected says 10.0.5.5 is on Old MX: it was placed there only because that was picked for the "
+        "source. It is not collected anywhere.",
+        "Meraki organization Old org: the snapshot predates forwarding data; collect it again.",
+    ]
 
 
 def test_internet_into_a_one_to_one_nat_is_allowed_and_into_a_device_without_nat_is_blocked():
@@ -2321,8 +3202,9 @@ def test_api_traces_the_flow_as_the_user_asked_about(api, monkeypatch):
     blank = api.get(f"{base}&source_user=%20%20").json()
     assert "source_user" not in blank and blank["verdict"] == body["verdict"]
 
-    # A member of the group, trimmed: the rule naming the group decides, from any address.
-    asked = api.get(f"{base}&source_user=%20Lee.Park%40example.com%20")
+    # A member of the group, trimmed: the rule naming the group decides, from any address of the picked device.
+    madison = f"{base}&source_node={body['source']['node']}"
+    asked = api.get(f"{madison}&source_user=%20Lee.Park%40example.com%20")
     assert asked.status_code == 200, asked.text
     lee = asked.json()
     assert lee["source_user"] == "Lee.Park@example.com" and lee["verdict"] == "blocked"
@@ -2331,9 +3213,22 @@ def test_api_traces_the_flow_as_the_user_asked_about(api, monkeypatch):
     assert firewall["text"].endswith("It matches user lee.park@example.com on users group Engineering.")
 
     # Someone else from the same address: the rule does not apply.
-    dana = api.get(f"{base}&source_user=dana.reyes%40example.com").json()
+    dana = api.get(f"{madison}&source_user=dana.reyes%40example.com").json()
     assert dana["source_user"] == "dana.reyes@example.com"
     assert _internet_firewall(dana)["text"].startswith("Rule 2 Allow all")
+
+    # No device picked: the trace starts at the one connected remote user of that name, from the user's address.
+    moved = api.get(f"{base}&source_user=Lee.Park%40example.com").json()
+    assert moved["source"]["address"] == "10.88.0.14" and moved["source"]["label"] == "Lee Park"
+    assert moved["request"]["hops"][0]["label"] == "Lee Park"
+    assert moved["notes"][0] == (
+        "10.60.20.5 is not an address of the connected remote user Lee Park: the trace starts at that user's VPN "
+        "address, 10.88.0.14."
+    )
+    # A user who is not connected: by address, with a note.
+    absent = api.get(f"{base}&source_user=Morgan%20Ellis").json()
+    assert absent["source"] == body["source"]
+    assert absent["notes"][0].startswith("No connected remote user is named Morgan Ellis: ")
 
     # Control characters and names over 128 characters are refused before anything is traced.
     control = api.get(f"{base}&source_user=lee%07park")
@@ -2342,6 +3237,102 @@ def test_api_traces_the_flow_as_the_user_asked_about(api, monkeypatch):
     assert too_long.status_code == 400 and "at most 128" in too_long.json()["error"]["message"]
     assert api.get(f"{base}&source_user={'x' * 128}").status_code == 200
     assert api.get(f"{base}&source_user={'x' * 257}").status_code == 422
+
+
+def test_api_traces_from_a_cato_users_address_as_that_user(api, monkeypatch):
+    """The pick Path Mode makes for a user on the map or in the subnet list:
+    nobody is asked about, and the account's user rules decide all the same."""
+    import netcontrol.routes.meraki_topology as routes_module
+
+    monkeypatch.setattr(routes_module, "build_cato_sample_raw", _with_a_users_group_rule)
+    assert api.post("/api/sources/sample?provider=cato").status_code == 201
+    users = {s["cidr"]: s for s in api.get("/api/sources/subnets").json()["subnets"] if s["kind"] == "user"}
+    sam = users["10.88.0.12/32"]
+    # The picker finds the user by any of these, and shows who it is.
+    assert sam["user"] == {"name": "Sam Okafor", "email": "sam.okafor@example.com", "device": "LT-SAM"}
+
+    def trace(row: dict, **query) -> dict:
+        params = {
+            "source": row["cidr"].removesuffix("/32"),
+            "source_node": f"meraki:{row['org_ref']}:{row['node_id']}",
+            "destination": "203.0.113.9",
+            **_HTTPS,
+            **query,
+        }
+        response = api.get("/api/topology/path", params=params)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    # A member of the group the first rule names; a user who is not.
+    blocked = trace(sam)
+    assert blocked["verdict"] == "blocked" and blocked["source"]["label"] == "Sam Okafor"
+    assert (blocked["source_user"], blocked["source_user_from"]) == ("Sam Okafor", "connection")
+    assert _internet_firewall(blocked)["text"].endswith("It matches user Sam Okafor on users group Engineering.")
+    dana = trace(users["10.88.0.11/32"])
+    assert dana["source_user"] == "Dana Reyes" and _internet_firewall(dana)["text"].startswith("Rule 2 Allow all")
+    # A name typed in takes the place of the connected user.
+    typed = trace(sam, source_user="dana reyes")
+    assert typed["source_user"] == "dana reyes" and "source_user_from" not in typed
+    assert _internet_firewall(typed)["text"].startswith("Rule 2 Allow all")
+
+    # The sweep traces the same address the same way.
+    swept = api.get(
+        "/api/topology/reachability", params={"source": "10.88.0.12", "destination": "203.0.113.9", **_HTTPS}
+    ).json()
+    assert [r["verdict"] for r in swept["rows"]] == ["blocked"]
+    assert "Rule 1 Block engineering" in swept["rows"][0]["decided_by"]
+
+    # Every connected user to one server, each as themselves.
+    everyone = api.get(
+        "/api/topology/reachability", params={"kinds": "user", "destination": "203.0.113.9", **_HTTPS}
+    ).json()
+    verdicts = {r["node_label"]: (r["verdict"], r["decided_by"]) for r in everyone["rows"]}
+    assert {name: verdict for name, (verdict, _by) in verdicts.items()} == {
+        "Dana Reyes": "allowed",
+        "Lee Park": "allowed",  # a Split Tunnel rule keeps this user's internet traffic off Cato
+        "Priya Nair": "allowed",
+        "Sam Okafor": "blocked",
+    }
+
+    # And so does the trace an HTML export carries, whose pick still says who it is.
+    source = _subnet_pick(api, "10.88.0.12", "cato:user:9002")
+    destination = _subnet_pick(api, "10.50.10.20", "d:5001")
+    path = _export_with_path(api, {"traffic": _HTTPS, "picks": [source, destination]})["path"]
+    assert path["picks"][0]["subnet"]["user"] == sam["user"] and "user" not in path["picks"][1]["subnet"]
+    [leg] = path["legs"]
+    assert (leg["forward"]["source_user"], leg["forward"]["source_user_from"]) == ("Sam Okafor", "connection")
+    assert "source_user" not in leg["backward"]
+
+
+def test_api_finds_the_users_a_trace_can_be_asked_about(api):
+    from mcp_helpers import user_client
+
+    assert api.post("/api/sources/sample?provider=cato").status_code == 201
+    url = "/api/topology/path/users"
+
+    def found(client=api, **query) -> list[dict]:
+        response = client.get(url, params=query)
+        assert response.status_code == 200, response.text
+        return response.json()["items"]
+
+    [morgan] = found(q="Morgan E")
+    assert (morgan["name"], morgan["email"], morgan["connected"]) == ("Morgan Ellis", "morgan.ellis@example.com", False)
+    assert morgan["last_seen"] and morgan["provider"] == "cato" and morgan["org_name"]
+    assert morgan["address"] == ""
+    [lee] = found(q="LT-LEE")
+    assert (lee["name"], lee["device"], lee["connected"], lee["address"]) == ("Lee Park", "LT-LEE", True, "10.88.0.14")
+    # Connected users first; no more than asked for.
+    everyone = found(q="@example.com")
+    assert [u["connected"] for u in everyone] == sorted((u["connected"] for u in everyone), reverse=True)
+    assert len(everyone) == 6 and found(q="@example.com", limit=2) == everyone[:2]
+    # The domain of everyone's e-mail address finds nobody by itself.
+    assert found(q="example.com") == []
+    assert found(q="nobody of that name") == []
+    assert api.get(f"{url}?limit=51").status_code == 422 and api.get(f"{url}?q={'x' * 129}").status_code == 422
+
+    # A caller whose traces read no source snapshot is told of no user of one.
+    scoped = user_client(api, "example-scoped", features=["topology"], read_groups=[])
+    assert found(scoped, q="@example.com") == []
 
 
 def test_sweep_traces_each_request_as_the_user_asked_about():
@@ -2372,6 +3363,69 @@ def test_sweep_traces_each_request_as_the_user_asked_about():
     assert sam["verdict"] == "blocked" and "Rule 1 Block engineering" in sam["decided_by"]
     [nobody] = run_matrix(tracer, pairs, **https)["rows"]
     assert nobody["verdict"] != "blocked" and "Block engineering" not in nobody["decided_by"]
+
+
+def test_sweep_starts_at_the_user_only_from_the_network_that_holds_the_users_vpn_address():
+    from netcontrol.integrations.pathtrace.sweep import iter_pairs, run, run_matrix
+
+    tracer = _cato_user_tracer()
+    lee, cloud = "meraki:3:cato:user:9004", "meraki:3:cato:cloud"
+    assert tracer.user_place(" LEE.PARK@example.com ") == (lee, net("10.88.0.14"), 3)
+    assert tracer.user_place("") is None and tracer.user_place("nobody@example.com") is None
+
+    # Neither row has an owner on the map: only the pool Lee's VPN address is in is Lee's.
+    madison = {"org_ref": 3, "node_id": "", "cidr": "10.60.20.0/24", "name": "Madison LAN", "kind": "range"}
+    pool = {"org_ref": 3, "node_id": "", "cidr": "10.88.0.0/24", "name": "Remote users", "kind": "pool"}
+    # A typed source that holds the address, on the device picked for it.
+    other = {"cidr": "10.88.0.0/16", "typed": True, "graph_node": _MADISON_OUT["source_node"]}
+    # Listed networks that hold the address but are not of Lee's source, with no owner on the map.
+    foreign = {"org_ref": 7, "node_id": "", "cidr": "10.88.0.0/23", "name": "Other source", "kind": "range"}
+    sourceless = {"org_ref": None, "node_id": "", "cidr": "10.88.0.0/22", "name": "No source", "kind": "range"}
+    # The same pool as the map lists it: owned by the Cato Cloud, of Lee's source.
+    owned = {"org_ref": 3, "node_id": "cato:cloud", "cidr": "10.88.0.0/25", "name": "Remote users", "kind": "pool"}
+    rows = [madison, pool, other, foreign, sourceless, owned]
+
+    plain = {r["cidr"]: r for r in run(tracer, rows, "8.8.8.8", **_HTTPS)["rows"]}
+    as_lee = {r["cidr"]: r for r in run(tracer, rows, "8.8.8.8", **_HTTPS, source_user="Lee Park")["rows"]}
+
+    # The pool row starts at Lee's own device, so Lee's Split Tunnel routes are walked.
+    assert as_lee["10.88.0.0/24"]["source_node"] == lee and as_lee["10.88.0.0/24"]["node_label"] == "Lee Park"
+    assert plain["10.88.0.0/24"]["source_node"] != lee
+    by_node = tracer.trace("10.88.0.14", "8.8.8.8", **_LEE, **_HTTPS, source_user="Lee Park")
+    assert as_lee["10.88.0.0/24"]["verdict"] == by_node["verdict"]
+    assert as_lee["10.88.0.0/24"]["summary"] == by_node["summary"]
+
+    # So does the pool row the Cato Cloud owns: its owner is passed over for the user.
+    assert plain["10.88.0.0/25"]["source_node"] == cloud and plain["10.88.0.0/25"]["node_label"] == "Cato Cloud"
+    assert as_lee["10.88.0.0/25"]["source_node"] == lee and as_lee["10.88.0.0/25"]["node_label"] == "Lee Park"
+    assert as_lee["10.88.0.0/25"]["summary"] == by_node["summary"]
+
+    # The other rows are traced from their own network, as with no user: not moved to Lee.
+    for cidr in ("10.60.20.0/24", "10.88.0.0/16", "10.88.0.0/23", "10.88.0.0/22"):
+        assert as_lee[cidr]["source_node"] == plain[cidr]["source_node"] != lee
+        assert as_lee[cidr]["node_label"] == plain[cidr]["node_label"] != "Lee Park"
+    direct = tracer.trace("10.60.20.0/24", "8.8.8.8", **_HTTPS, source_user="Lee Park", place_user=False)
+    assert direct["source_user"] == "Lee Park" and direct["source"]["address"] == "10.60.20.0/24"
+    assert not any("remote user" in note for note in direct["notes"])
+    assert as_lee["10.60.20.0/24"]["summary"] == direct["summary"]
+
+    # A matrix does the same for each pair.
+    dns = {"org_ref": 3, "node_id": "", "cidr": "8.8.8.8/32", "name": "DNS", "kind": "range"}
+    matrix = run_matrix(tracer, iter_pairs([madison, pool], [dns]), **_HTTPS, source_user="Lee Park")["rows"]
+    assert {r["cidr"]: r["source_node"] == lee for r in matrix} == {"10.60.20.0/24": False, "10.88.0.0/24": True}
+
+    # The user still decides the rules of a row that is not the user's.
+    grouped = _cato_user_tracer(
+        _cato_fw_rule(
+            1, "Block engineering", "BLOCK", source=_cato_endpoint(usersGroup=[_cato_ref("ug-3", "Engineering")])
+        )
+    )
+    site = {"org_ref": 3, "node_id": "d:5003", "cidr": "10.60.20.0/24", "name": "Madison LAN", "kind": "range"}
+    [nobody] = run(grouped, [site], "203.0.113.9", **_HTTPS)["rows"]
+    [member] = run(grouped, [site], "203.0.113.9", **_HTTPS, source_user="Lee Park")["rows"]
+    assert nobody["verdict"] != "blocked"
+    assert member["verdict"] == "blocked" and "Block engineering" in member["decided_by"]
+    assert member["source_node"] == nobody["source_node"] != lee
 
 
 def test_api_reachability_sweeps_as_the_user_asked_about(api, monkeypatch):
@@ -2405,6 +3459,7 @@ def test_api_reachability_sweeps_as_the_user_asked_about(api, monkeypatch):
         assert row["verdict"] == "blocked", row["summary"]
         assert row["decided_by"].startswith("Internet firewall rules: Rule 1 Block engineering")
     assert lee["counts"]["blocked"] == len(lee["rows"])
+    typed += f"&source_node={api.get(typed).json()['source']['node']}"
     one = api.get(f"{typed}&source_user=Lee.Park%40example.com").json()
     assert one["source_user"] == "Lee.Park@example.com" and one["source"]["address"] == "10.60.20.5"
     assert [r["verdict"] for r in one["rows"]] == ["blocked"]
@@ -2412,6 +3467,16 @@ def test_api_reachability_sweeps_as_the_user_asked_about(api, monkeypatch):
     dana = api.get(f"{swept}&source_user=dana.reyes%40example.com").json()
     assert dana["source_user"] == "dana.reyes@example.com"
     assert [r["verdict"] for r in dana["rows"]] == [r["verdict"] for r in body["rows"]]
+    # A name the account does not have is told apart from a user the rule does not name.
+    [unknown] = api.get(f"{swept}&source_user=dana").json()["notes"]
+    assert unknown.startswith("No user collected from Cato ") and dana["notes"] == body["notes"] == []
+    # The downloads say so under the counts of their summary.
+    ends = {}
+    for user in ("dana", "dana.reyes@example.com"):
+        sheet = api.get(f"{swept}&source_user={user}&format=csv").text
+        ends[user] = list(csv.reader(io.StringIO(sheet)))[-1]
+    assert ends == {"dana": [unknown, "", ""], "dana.reyes@example.com": ["Total", str(len(body["rows"])), "100%"]}
+    assert unknown in xlsx_reader.sheets(api.get(f"{swept}&source_user=dana&format=xlsx").content)["Summary"][-1]
 
     # The downloads are traced as the user too, and named after them.
     csv_response = api.get(f"{typed}&source_user=sam%20okafor&format=csv&verdict=blocked")
@@ -2667,6 +3732,32 @@ def test_offline_build_and_trace_give_what_the_server_tracer_gives():
     assert "2026-01-02T03:04:05+00:00" in text
 
 
+def test_offline_a_cato_users_address_is_traced_as_that_user(tmp_path):
+    """The file's own tracer reads who a user is from the snapshot it carries."""
+    import json
+
+    from netcontrol.integrations.pathtrace import offline
+
+    snapshots = {3: build_cato_snapshot(_with_a_users_group_rule())}
+    nodes: dict = {}
+    edges: list = []
+    merge_meraki_into_graph(
+        nodes, edges, list(snapshots.items()), host_node=lambda _id: None, resolve_external=lambda *_: None
+    )
+    graph = {"nodes": list(nodes.values()), "edges": edges}
+    path = tmp_path / "inputs.json"
+    snapshot = graph_to_snapshot(graph, snapshots, {})
+    path.write_text(offline.dumps(offline.inputs(graph, snapshots, {}, {}, [], snapshot)), encoding="utf-8")
+    run = offline.open_session(str(path))
+
+    request = {"source": "10.88.0.12", "destination": "203.0.113.9", **_SAM, **_HTTPS}
+    sam = json.loads(run(json.dumps(request)))
+    assert (sam["verdict"], sam["source_user"], sam["source_user_from"]) == ("blocked", "Sam Okafor", "connection")
+    assert _internet_firewall(sam)["text"].endswith("It matches user Sam Okafor on users group Engineering.")
+    typed = json.loads(run(json.dumps({**request, "source_user": "dana reyes"})))
+    assert typed["source_user"] == "dana reyes" and "source_user_from" not in typed
+
+
 def test_offline_session_answers_trace_requests_as_json(tmp_path):
     import json
 
@@ -2793,12 +3884,241 @@ def test_api_html_export_carries_the_path_tracer(api, tmp_path, monkeypatch):
     assert mine["verdict"] == "allowed"
     # The server adds what it has measured (routes/path_details.py); a file never carries it.
     assert "access" not in mine["source"] and "Interface utilization" not in str(mine["notes"])
+    assert all(server[end]["access"]["text"] for end in ("source", "destination"))
+    assert json.loads(json.dumps(mine)) == offline.export_trace(_as_collected(server), node_ids, edge_ids)
+
+
+def _as_collected(server: dict) -> dict:
+    """A trace of ``GET /api/topology/path`` without what the server measured
+    (routes/path_details.py), which an exported file never carries."""
     for end in ("source", "destination"):
-        assert server[end].pop("access")["text"]
+        server[end].pop("access", None)
     for hop in [*server["request"]["hops"], *server["reply"]["hops"]]:
         hop.pop("interfaces", None)
     server["notes"] = [n for n in server["notes"] if not n.startswith("Interface utilization")]
-    assert json.loads(json.dumps(mine)) == offline.export_trace(server, node_ids, edge_ids)
+    return server
+
+
+def _viewer_asks(html: str, tmp_path, steps: list[dict]) -> list[dict]:
+    """The trace requests the exported file's own scripts hand its path
+    tracer when a person does ``steps`` in Path Mode."""
+    return run_viewer(html, tmp_path, steps)["asked"]
+
+
+def test_api_html_export_viewer_asks_as_the_page_does(api, tmp_path, monkeypatch):
+    """A subnet picked in the exported file is traced with its owner node
+    and the user typed, as the page asks ``GET /api/topology/path``. The
+    file's scripts are run, so the requests are the ones it really sends."""
+    import inspect
+    import ipaddress
+    import re
+
+    from netcontrol.integrations.pathtrace import offline
+
+    _fake_pyodide(tmp_path, monkeypatch)
+    assert api.post("/api/sources/sample").status_code == 201
+    response = api.get("/api/topology/export.html")
+    exported, html = _export_data(response), response.text
+
+    def owned(address: str) -> dict:
+        inside = [
+            s
+            for s in exported["subnets"]
+            if ipaddress.ip_address(address) in ipaddress.ip_network(s["cidr"], strict=False)
+        ]
+        return max(inside, key=lambda s: ipaddress.ip_network(s["cidr"], strict=False).prefixlen)
+
+    branch, hq = owned("10.2.10.5"), owned("10.0.10.20")
+    assert {branch["node_id"], hq["node_id"]} <= {n["id"] for n in exported["nodes"]}
+
+    # In the file: the traffic and the user are typed, the branch subnet is
+    # picked from the list, an address at HQ and an internet application are
+    # typed. Every pair of picks is a leg: asked both ways, the way back
+    # with no user (it is a new connection); to an application one way only.
+    listed = f"{branch['cidr']} - {branch.get('site_name') or 'VPN peer'} - {branch['name']}"
+    asked = _viewer_asks(
+        html,
+        tmp_path,
+        [
+            {"set": {"p-proto": "tcp", "p-port": "443", "p-user": " alice@example.com "}},
+            {"pick": listed},
+            {"enter": "10.0.10.20"},
+            {"enter": "video.example.com"},
+        ],
+    )
+    flow = {"protocol": "tcp", "port": 443}
+    there = {"source": branch["cidr"], "source_node": branch["node_id"]}
+    back = {"source": "10.0.10.20", "source_node": hq["node_id"]}
+    assert asked == [
+        {
+            **there,
+            "destination": "10.0.10.20",
+            "destination_node": hq["node_id"],
+            **flow,
+            "source_user": "alice@example.com",
+        },
+        {**back, "destination": branch["cidr"], "destination_node": branch["node_id"], **flow, "source_user": ""},
+        {**there, "destination_app": "video.example.com", **flow, "source_user": "alice@example.com"},
+        {**back, "destination_app": "video.example.com", **flow, "source_user": "alice@example.com"},
+    ]
+    # Every name sent is one the file's tracer reads, and it is handed the
+    # request as sent.
+    read = set(re.findall(r'asked\.get\("(\w+)"\)', inspect.getsource(offline.open_session)))
+    assert {name for request in asked for name in request} == read
+    assert "run(JSON.stringify(msg.request))" in html
+    # With no user typed a leg traced one way is not asked the other way
+    # round again, and nothing is asked as a user.
+    plain = _viewer_asks(
+        html,
+        tmp_path,
+        [
+            {"set": {"p-proto": "tcp", "p-port": "443"}},
+            {"enter": "10.0.10.20"},
+            {"pick": listed},
+            {"enter": "10.0.10.20"},
+        ],
+    )
+    assert plain == [
+        {**back, "destination": branch["cidr"], "destination_node": branch["node_id"], **flow, "source_user": ""},
+        {**there, "destination": "10.0.10.20", "destination_node": hq["node_id"], **flow, "source_user": ""},
+    ]
+
+    # The requests the file sent give, from the data it carries, what the
+    # server gives the page.
+    inputs = json.loads(_unpack(html, "tracer-inputs"))
+    node_ids, edge_ids = set(inputs["export"]["nodes"]), inputs["export"]["edges"]
+    path = tmp_path / "inputs.json"
+    path.write_text(json.dumps(inputs), encoding="utf-8")
+    run = offline.open_session(str(path))
+    for request in asked[:2]:
+        mine = json.loads(run(json.dumps(request)))
+        assert mine["applies"] is True, mine["summary"]
+        assert mine["source"]["node"] == request["source_node"]
+        assert mine["destination"]["node"] == request["destination_node"]
+        assert mine.get("source_user") == (request["source_user"] or None)
+        served = api.get("/api/topology/path", params={k: v for k, v in request.items() if v != ""})
+        assert served.status_code == 200, served.text
+        assert mine == offline.export_trace(_as_collected(served.json()), node_ids, edge_ids)
+
+
+def test_api_html_export_viewer_asks_which_of_two_subnets_that_read_alike(api, tmp_path, monkeypatch):
+    """Two sources may list a subnet with the same range, site name and
+    subnet name. The exported file keeps both under their one list entry:
+    choosing or typing the entry lists both places, and each is picked at
+    its own device, as on the page (``subnetsLabelled`` of ``paths.ts``)."""
+    import ipaddress
+    import re
+
+    _fake_pyodide(tmp_path, monkeypatch)
+    assert api.post("/api/sources/sample").status_code == 201
+    response = api.get("/api/topology/export.html")
+    exported, html = _export_data(response), response.text
+
+    def owned(address: str) -> dict:
+        inside = [
+            s
+            for s in exported["subnets"]
+            if ipaddress.ip_address(address) in ipaddress.ip_network(s["cidr"], strict=False)
+        ]
+        return max(inside, key=lambda s: ipaddress.ip_network(s["cidr"], strict=False).prefixlen)
+
+    # The branch subnet a second time, as another source's device holds it:
+    # the same range, site name and subnet name at another node of the map.
+    first, hq = owned("10.2.10.5"), owned("10.0.10.20")
+    owners = {s["node_id"] for s in exported["subnets"]} & {n["id"] for n in exported["nodes"]}
+    other = sorted(owners - {first["node_id"], hq["node_id"]})[0]
+    second = {**first, "node_id": other}
+    at = exported["subnets"].index(first)
+    # Either order: the one stored last must not win.
+    for subnets in ([*exported["subnets"], second], [*exported["subnets"][:at], second, *exported["subnets"][at:]]):
+        alike = [s for s in subnets if all(s[k] == first[k] for k in ("cidr", "site_name", "name"))]
+        assert sorted(s["node_id"] for s in alike) == sorted([first["node_id"], other])
+        data = json.dumps({**exported, "subnets": subnets}).replace("</", "<\\/")
+        page = re.sub(
+            r'(<script type="application/json" id="topology-data">).*?(</script>)',
+            lambda m, data=data: m.group(1) + data + m.group(2),
+            html,
+            count=1,
+            flags=re.S,
+        )
+        assert _export_data(type("Page", (), {"status_code": 200, "text": page})) == {**exported, "subnets": subnets}
+        order = [s["node_id"] for s in alike]
+
+        listed = f"{first['cidr']} - {first.get('site_name') or 'VPN peer'} - {first['name']}"
+        flow = {"protocol": "tcp", "port": 443, "source_user": ""}
+        traffic = {"set": {"p-proto": "tcp", "p-port": "443"}}
+        there = {"source": "10.0.10.20", "source_node": hq["node_id"], "destination": first["cidr"], **flow}
+        # Choosing the entry picks nothing by itself: no leg is traced.
+        assert _viewer_asks(page, tmp_path, [traffic, {"enter": "10.0.10.20"}, {"pick": listed}]) == []
+        assert _viewer_asks(page, tmp_path, [traffic, {"enter": "10.0.10.20"}, {"enter": listed}]) == []
+        # Both places are offered, chosen from the list or typed and entered,
+        # and each click picks that entry at its own device: the leg is
+        # asked there and back.
+        for how in ("pick", "enter"):
+            for place, node in enumerate(order):
+                asked = _viewer_asks(
+                    page, tmp_path, [traffic, {"enter": "10.0.10.20"}, {how: listed}, {"click": place}]
+                )
+                back = {"source": first["cidr"], "source_node": node, "destination": "10.0.10.20", **flow}
+                assert asked == [
+                    {**there, "destination_node": node},
+                    {**back, "destination_node": hq["node_id"]},
+                ], (how, place)
+        # Both can be picked, one after the other: a leg between the two.
+        asked = _viewer_asks(page, tmp_path, [traffic, {"pick": listed}, {"click": 0}, {"pick": listed}, {"click": 1}])
+        assert [(r["source_node"], r["destination_node"]) for r in asked][0] == (order[0], order[1])
+        assert {r["source"] for r in asked} == {r["destination"] for r in asked} == {first["cidr"]}
+
+    # A label never stands for one subnet in the file's script.
+    script = html[html.index("function subnetsLabelled(") : html.index("function addAppPick(")]
+    assert "(subnetsByLabel[label] = subnetsLabelled(label)).push(s)" in script
+    assert not re.search(r"subnetsByLabel\[[^\]]*\]\s*=\s*s\b", html) and "subnetByLabel" not in html
+    assert "else if (found.length) askPlaces(found, this.value.trim(), null);" in script
+    assert "if (found.length && !named.length) { askPlaces(found, text, typed); return; }" in script
+    assert "|| subnetsLabelled(text).length) return { rows: [], more: 0 };" in script
+
+
+@pytest.mark.parametrize("name", ["Lab ", " "])
+def test_api_html_export_viewer_picks_a_subnet_whose_name_ends_in_a_space(api, tmp_path, monkeypatch, name):
+    """The typed text is trimmed, so the list entry is too: one such subnet
+    is picked by its entry, and two that read alike are both offered."""
+    import re
+
+    _fake_pyodide(tmp_path, monkeypatch)
+    assert api.post("/api/sources/sample").status_code == 201
+    response = api.get("/api/topology/export.html")
+    exported, html = _export_data(response), response.text
+    first = next(s for s in exported["subnets"] if s["cidr"].startswith("10.2.10."))
+    hq = next(s for s in exported["subnets"] if s["cidr"].startswith("10.0.10."))
+    owners = {s["node_id"] for s in exported["subnets"]} & {n["id"] for n in exported["nodes"]}
+    other = sorted(owners - {first["node_id"], hq["node_id"]})[0]
+    spaced = {**first, "name": name}
+    rest = [s for s in exported["subnets"] if s is not first]
+
+    def page(*subnets: dict) -> str:
+        data = json.dumps({**exported, "subnets": [*rest, *subnets]}).replace("</", "<\\/")
+        return re.sub(
+            r'(<script type="application/json" id="topology-data">).*?(</script>)',
+            lambda m: m.group(1) + data + m.group(2),
+            html,
+            count=1,
+            flags=re.S,
+        )
+
+    label = f"{first['cidr']} - {first.get('site_name') or 'VPN peer'} - {name}"
+    start = {"enter": "10.0.10.20"}
+    # The entry as the subnet is named, and as the list offers it.
+    for listed in (label, label.strip()):
+        for how in ("pick", "enter"):
+            asked = _viewer_asks(page(spaced), tmp_path, [start, {how: listed}])
+            assert [r["destination_node"] for r in asked] == [first["node_id"], hq["node_id"]], (how, listed)
+            # A twin, with the space or without it, is asked about.
+            for twin in ({**spaced, "node_id": other}, {**spaced, "name": name.strip(), "node_id": other}):
+                alike = page(spaced, twin)
+                assert _viewer_asks(alike, tmp_path, [start, {how: listed}]) == []
+                for place, node in enumerate((first["node_id"], other)):
+                    asked = _viewer_asks(alike, tmp_path, [start, {how: listed}, {"click": place}])
+                    assert [r["destination_node"] for r in asked] == [node, hq["node_id"]], (how, listed, place)
 
 
 def test_api_html_export_without_the_path_tracer(api, tmp_path, monkeypatch):
@@ -3056,6 +4376,7 @@ def test_api_reachability_sweep_as_json_and_csv(api):
         "Decided by",
         "Ports",
         "Summary",
+        "Notes",
     ]
     # The rows, then an empty line and the counts by verdict with a total.
     blocked = [r for r in body["rows"] if r["verdict"] == "blocked"]
@@ -3109,7 +4430,7 @@ def test_api_reachability_sweep_as_json_and_csv(api):
     for page in pages[1:]:
         assert page.count('customWidth="1"') == len(table[0]) and 'state="frozen"' in page
         assert '<c r="A1" t="inlineStr" s="1"><is><t xml:space="preserve">Source</t></is></c>' in page
-    assert f'<autoFilter ref="A1:P{len(blocked) + 1}"/>' in blocked_tab
+    assert f'<autoFilter ref="A1:Q{len(blocked) + 1}"/>' in blocked_tab
 
     # `verdict` keeps only the rows of one verdict: a single tab, named after
     # it, after the summary of the whole sweep.
@@ -3289,8 +4610,10 @@ def test_api_reachability_matrix_of_cloud_and_cato_networks_to_meraki_vlans(api)
         "Decided by",
         "Ports",
         "Summary",
+        "Notes",
     ]
     lines = table[1 : len(body["rows"]) + 1]
+    assert [line[header.index("Notes")] for line in lines] == [" ".join(r["notes"]) for r in body["rows"]]
     assert [line[header.index("Ports")] for line in lines] == [
         (r["ports"] or {}).get("text") or "" for r in body["rows"]
     ]
@@ -3693,8 +5016,6 @@ def _catalyst_hosts(router_backup: bool = True) -> tuple[Tracer, list[dict]]:
 
 
 def test_catalyst_vlan_acl_decides_and_the_uplink_acl_lets_established_replies_in():
-    from netcontrol.integrations.pathtrace.model import INVENTORY_ORG_REF
-
     tracer, _subnets = _catalyst_hosts()
     source_node = tracer.graph_of[(INVENTORY_ORG_REF, "7")]
     assert source_node == 7 and tracer.ip_owner["10.1.10.1"] == [7]
@@ -3823,3 +5144,451 @@ def test_api_lists_and_sweeps_an_inventory_hosts_vlans(api):
     hit = next(r for r in found if r["org_ref"] == -4)
     assert hit["node_id"] == str(host_id) and hit["label"] == "core-sw1"
     assert hit["snippet"] == "HQ-inventory · Subnets: 10.1.10.0/24 VLAN 10 Users"
+
+
+# ── A next hop matched by its address only ───────────────────────────────────
+
+
+def _two_routers(*, via: str = "", same_site: bool = False, linked: bool = False) -> Tracer:
+    """Two routers whose transit addresses are in one /30. Edge 01 routes the
+    far LAN to Core 01's transit address, out of ``via`` when given. Edge 01
+    also has Uplink, a WAN interface whose range was not collected."""
+    edge, core = new_block(), new_block()
+    edge["interfaces"].append(interface("Uplink", "wan", ip="198.51.100.9"))
+    edge["interfaces"] += [
+        interface("Lan", "lan", ip="192.0.2.1", cidr="192.0.2.0/25"),
+        interface("Transit", "lan", ip="198.51.100.1", cidr="198.51.100.0/30"),
+    ]
+    edge["routes"] += [
+        route("192.0.2.0/25", "connected", interface="Lan", source="Connected"),
+        route("198.51.100.0/30", "connected", interface="Transit", source="Connected"),
+        route("203.0.113.0/24", "static", next_hop="198.51.100.2", interface=via, source="Static route"),
+    ]
+    core["interfaces"] += [
+        interface("Transit", "lan", ip="198.51.100.2", cidr="198.51.100.0/30"),
+        interface("Lan", "lan", ip="203.0.113.1", cidr="203.0.113.0/24"),
+    ]
+    core["routes"] += [
+        route("198.51.100.0/30", "connected", interface="Transit", source="Connected"),
+        route("203.0.113.0/24", "connected", interface="Lan", source="Connected"),
+        route("192.0.2.0/25", "static", next_hop="198.51.100.1", interface="Transit", source="Static route"),
+    ]
+    nodes = [
+        _node("d:EDGE", "appliance", "S1", "Edge 01", edge),
+        _node("d:CORE", "appliance", "S1" if same_site else "S2", "Core 01", core),
+    ]
+    edges = [_edge("e1", "d:EDGE", "d:CORE", kind="lan", status="active")] if linked else []
+    subnets = [
+        {"org_ref": 1, "node_id": "d:EDGE", "cidr": "192.0.2.0/25"},
+        {"org_ref": 1, "node_id": "d:CORE", "cidr": "203.0.113.0/24"},
+    ]
+    snapshot = _snapshot("Example Org", nodes, edges, {"S1": "Site 01", "S2": "Site 02"})
+    return _tracer({1: snapshot}, subnets=subnets)
+
+
+def _two_copies(
+    *,
+    sites: tuple[str, str] = ("S1", "S2"),
+    ports: tuple[str, str] = ("", ""),
+    kind: str = "lan",
+    far_copy: bool = True,
+    far_ip: str = "",
+) -> Tracer:
+    """Two routers joined by one link, with a transit /30 between them, and
+    each with its own connected copy of 203.0.113.0/24. ``ports`` are the
+    link's on Edge 01 and Core 01. Without ``far_copy`` Core 01 only has the
+    transit network. ``far_ip`` is the address its node is shown with."""
+    blocks = []
+    for ip, has_copy in (("198.51.100.1", True), ("198.51.100.2", far_copy)):
+        block = new_block()
+        block["interfaces"].append(interface("Transit", "lan", ip=ip, cidr="198.51.100.0/30"))
+        block["routes"].append(route("198.51.100.0/30", "connected", interface="Transit", source="Connected"))
+        if has_copy:
+            block["interfaces"].append(interface("Data", "lan", ip="203.0.113.1", cidr="203.0.113.0/24"))
+            block["routes"].append(route("203.0.113.0/24", "connected", interface="Data", source="Connected"))
+        blocks.append(block)
+    edge, core = blocks
+    edge["interfaces"].append(interface("Lan", "lan", ip="192.0.2.1", cidr="192.0.2.0/25"))
+    edge["routes"].append(route("192.0.2.0/25", "connected", interface="Lan", source="Connected"))
+    core["routes"].append(
+        route("192.0.2.0/25", "static", next_hop="198.51.100.1", interface="Transit", source="Static route")
+    )
+    nodes = [
+        _node("d:EDGE", "appliance", sites[0], "Edge 01", edge),
+        _node("d:CORE", "appliance", sites[1], "Core 01", core, ip=far_ip),
+    ]
+    link = {**_edge("e1", "d:EDGE", "d:CORE", kind=kind, status="active"), "a_port": ports[0], "b_port": ports[1]}
+    subnets = [
+        {"org_ref": 1, "node_id": "d:EDGE", "cidr": "192.0.2.0/25"},
+        {"org_ref": 1, "node_id": "d:EDGE", "cidr": "203.0.113.0/24"},
+    ]
+    if far_copy:
+        subnets.append({"org_ref": 1, "node_id": "d:CORE", "cidr": "203.0.113.0/24"})
+    snapshot = _snapshot("Example Org", nodes, [link], {"S1": "Site 01", "S2": "Site 02"})
+    return _tracer({1: snapshot}, subnets=subnets)
+
+
+def _to_core(tracer: Tracer) -> dict:
+    return tracer.trace("192.0.2.10", "203.0.113.10", destination_node="meraki:1:d:CORE", protocol="tcp", port=443)
+
+
+@pytest.mark.parametrize("ports", [("", ""), ("3", "4"), ("Transit", "Transit"), ("Transit", ""), ("", "Transit")])
+def test_a_link_between_routers_of_two_sites_does_not_make_their_copies_of_a_range_one_network(ports):
+    result = _to_core(_two_copies(ports=ports))
+
+    assert result["verdict"] == "unknown", result["summary"]
+    assert _labels(result["request"]) == ["Edge 01"]
+    assert (
+        "The traffic to 203.0.113.10 is delivered at Edge 01, but the destination asked about is on Core 01 (Site 02), "
+        "which this path does not pass."
+    ) in result["summary"]
+    assert result["reply"]["hops"] == []
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        # The link is on the interface the flow is delivered on, at either end.
+        {"ports": ("Data", "Data")},
+        {"ports": ("Data", "")},
+        {"ports": ("", "Data")},
+        # One site, whatever the link's ports.
+        {"sites": ("S1", "S1"), "ports": ("Transit", "Transit")},
+        # The delivering device has no site, and no port says otherwise.
+        {"sites": ("", "S2")},
+        {"sites": ("", "")},
+        # A picked device with no site: it has no copy of the range (a switch), or is the address itself.
+        {"sites": ("S1", ""), "far_copy": False},
+        {"sites": ("S1", ""), "far_ip": "203.0.113.10"},
+        # The members of a stack or an HA pair.
+        {"kind": "stack", "ports": ("Transit", "Transit")},
+    ],
+)
+def test_a_flow_delivered_on_the_lan_a_linked_device_shares_is_at_that_device(options):
+    result = _to_core(_two_copies(**options))
+    assert result["request"]["verdict"] == "allowed", result["summary"]
+    assert _labels(result["request"]) == ["Edge 01"]
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"sites": ("", ""), "ports": ("Transit", "Transit")},
+        {"sites": ("S1", "")},
+    ],
+)
+def test_a_linked_device_with_no_site_is_not_the_end_when_the_link_or_its_own_copy_says_otherwise(options):
+    result = _to_core(_two_copies(**options))
+    assert result["verdict"] == "unknown", result["summary"]
+    assert "delivered at Edge 01, but the destination asked about is on Core 01" in result["summary"]
+
+
+def test_a_subinterface_of_the_link_port_carries_the_lan_whatever_the_abbreviation():
+    tracer = _two_copies(ports=("Gi0/1", ""))
+    block = tracer.forwarding("meraki:1:d:EDGE")[0]
+    for entry in [*block["interfaces"], *block["routes"]]:
+        for key in ("name", "interface"):
+            if entry.get(key) == "Data":
+                entry[key] = "GigabitEthernet0/1.10"
+    assert _to_core(tracer)["request"]["verdict"] == "allowed"
+
+    # Another port whose name only starts the same is not that port.
+    tracer = _two_copies(ports=("Gi0/1", ""))
+    block = tracer.forwarding("meraki:1:d:EDGE")[0]
+    for entry in [*block["interfaces"], *block["routes"]]:
+        for key in ("name", "interface"):
+            if entry.get(key) == "Data":
+                entry[key] = "GigabitEthernet0/10"
+    assert _to_core(tracer)["verdict"] == "unknown"
+
+
+def test_a_further_address_of_the_link_port_is_on_the_lan_of_that_port():
+    """A second subnet or a shared address of the link's port is listed as an
+    interface of its own that names the port (``of``)."""
+    tracer = _two_copies(ports=("Transit", ""))
+    assert _to_core(tracer)["verdict"] == "unknown"
+
+    tracer = _two_copies(ports=("Transit", ""))
+    [data] = [i for i in tracer.forwarding("meraki:1:d:EDGE")[0]["interfaces"] if i["name"] == "Data"]
+    data["of"] = "Transit"
+    assert _to_core(tracer)["request"]["verdict"] == "allowed"
+
+
+def test_a_picked_device_that_routes_the_flow_on_to_another_site_gets_a_note():
+    asked = {"protocol": "tcp", "port": 443}
+    passed = "routes it on: it is delivered at"
+    tracer = _two_routers(linked=True)
+    result = tracer.trace("192.0.2.10", "203.0.113.10", destination_node="meraki:1:d:EDGE", **asked)
+    assert result["verdict"] == "allowed", result["summary"]
+    assert _labels(result["request"]) == ["Edge 01", "Core 01"]
+    assert (
+        "The traffic to 203.0.113.10 passes Edge 01 (Site 01), the destination asked about, which routes it on: "
+        "it is delivered at Core 01 (Site 02)."
+    ) in result["notes"]
+    # Within one site, or with the device it is delivered on picked, there is nothing to note.
+    near = _two_routers(same_site=True, linked=True)
+    same = near.trace("192.0.2.10", "203.0.113.10", destination_node="meraki:1:d:EDGE", **asked)
+    far = tracer.trace("192.0.2.10", "203.0.113.10", destination_node="meraki:1:d:CORE", **asked)
+    for result in (same, far):
+        assert result["verdict"] == "allowed" and not any(passed in note for note in result["notes"])
+
+
+def _in_inventory(tracer: Tracer, groups: tuple[int | None, int | None]) -> Tracer:
+    """The two routers of ``tracer`` as inventory hosts 1 (Edge 01) and 2
+    (Core 01) of ``groups``: the same forwarding and link, and no source site."""
+    names = {None: "", 1: "Group A", 2: "Group B"}
+    ids = {"meraki:1:d:EDGE": 1, "meraki:1:d:CORE": 2}
+    hosts = {host: tracer.forwarding(gid)[0] for gid, host in ids.items()}
+    nodes = [
+        {
+            "id": host,
+            "label": tracer.label(gid),
+            "ip": tracer.nodes[gid].get("ip") or "",
+            "in_inventory": True,
+            "group_id": group,
+            "group_name": names[group],
+        }
+        for (gid, host), group in zip(ids.items(), groups, strict=True)
+    ]
+    edges = [
+        {**edge, "from": ids[edge["from"]], "to": ids[edge["to"]]}
+        for found in tracer.between.values()
+        for edge in found
+    ]
+    subnets = [
+        {**row, "org_ref": INVENTORY_ORG_REF, "node_id": str(ids[f"meraki:1:{row['node_id']}"])}
+        for row in tracer.subnets
+    ]
+    return _tracer({}, hosts=hosts, extra_nodes=nodes, extra_edges=edges, subnets=subnets)
+
+
+@pytest.mark.parametrize(
+    ("groups", "options", "verdict"),
+    [
+        # Two groups, each with a copy of the range: no port says they share it.
+        ((1, 2), {}, "unknown"),
+        ((1, 2), {"ports": ("3", "4")}, "unknown"),
+        ((1, 2), {"ports": ("Transit", "Transit")}, "unknown"),
+        # The link is on the LAN, or the two are a stack.
+        ((1, 2), {"ports": ("Data", "Data")}, "allowed"),
+        ((1, 2), {"kind": "stack"}, "allowed"),
+        # The picked host has no copy of the range (an access switch), or is the address itself.
+        ((1, 2), {"far_copy": False}, "allowed"),
+        ((1, 2), {"far_ip": "203.0.113.10"}, "allowed"),
+        # One group, or a host whose group is not known.
+        ((1, 1), {}, "allowed"),
+        ((None, 2), {}, "allowed"),
+        ((1, None), {}, "allowed"),
+    ],
+)
+def test_linked_inventory_routers_of_two_groups_are_not_one_place(groups, options, verdict):
+    tracer = _in_inventory(_two_copies(**options), groups)
+    result = tracer.trace("192.0.2.10", "203.0.113.10", destination_node=2, protocol="tcp", port=443)
+    assert result["request"]["verdict"] == verdict, result["summary"]
+    assert _labels(result["request"]) == ["Edge 01"]
+    if verdict == "unknown":
+        assert "delivered at Edge 01, but the destination asked about is on Core 01 (Group B)" in result["summary"]
+
+
+@pytest.mark.parametrize("ports", [("", ""), ("Transit", "Transit")])
+@pytest.mark.parametrize(("groups", "noted"), [((1, 2), True), ((1, 1), False), ((None, 2), False), ((1, None), False)])
+def test_a_picked_inventory_router_that_routes_the_flow_on_to_another_group_gets_a_note(ports, groups, noted):
+    built = _two_routers(linked=True)
+    for found in built.between.values():
+        for edge in found:
+            edge["source_interface"], edge["target_interface"] = ports
+    tracer = _in_inventory(built, groups)
+    asked = {"protocol": "tcp", "port": 443}
+    note = (
+        "The traffic to 203.0.113.10 passes Edge 01 (Group A), the destination asked about, which routes it on: "
+        "it is delivered at Core 01 (Group B)."
+    )
+    result = tracer.trace("192.0.2.10", "203.0.113.10", destination_node=1, **asked)
+    assert result["verdict"] == "allowed", result["summary"]
+    assert _labels(result["request"]) == ["Edge 01", "Core 01"]
+    assert (note in result["notes"]) is noted
+    assert any("routes it on" in text for text in result["notes"]) is noted
+    # With the router it is delivered on picked, there is nothing to note.
+    result = tracer.trace("192.0.2.10", "203.0.113.10", destination_node=2, **asked)
+    assert result["verdict"] == "allowed" and not any("routes it on" in text for text in result["notes"])
+
+
+@pytest.mark.parametrize(
+    ("applies", "bound"),
+    [("lan_out", {}), ("any", {"interface": "Data", "direction": "out"})],
+)
+def test_a_flow_the_last_device_blocks_on_its_way_out_is_not_noted_as_delivered(applies, bound):
+    asked = {"protocol": "tcp", "port": 443}
+    there = ("192.0.2.10", "203.0.113.10")
+    note = "delivered at Core 01 (Site 02)."
+
+    def tracer(action: str) -> Tracer:
+        built = _two_routers(linked=True)
+        block = built.forwarding("meraki:1:d:CORE")[0]
+        name = next(i["name"] for i in block["interfaces"] if i.get("cidr") == "203.0.113.0/24")
+        on = {**bound, "interface": name} if bound else {}
+        block["policies"] = [policy_set("Outgoing", "acl", applies, [rule(1, action)], stateful=False, **on)]
+        return built
+
+    for action, verdict in (("allow", "allowed"), ("deny", "blocked")):
+        allowed = action == "allow"
+        # The request, with the device it passes picked as the destination.
+        result = tracer(action).trace(*there, destination_node="meraki:1:d:EDGE", **asked)
+        assert _labels(result["request"]) == ["Edge 01", "Core 01"]
+        assert result["request"]["verdict"] == verdict, result["summary"]
+        assert any(f"it is {note}" in n for n in result["notes"]) is allowed, result["notes"]
+        # The replies, with that device picked as the source.
+        result = tracer(action).trace(*reversed(there), source_node="meraki:1:d:EDGE", **asked)
+        assert _labels(result["reply"]) == ["Edge 01", "Core 01"]
+        assert result["reply"]["verdict"] == verdict, result["summary"]
+        assert any(f"they are {note}" in n for n in result["notes"]) is allowed, result["notes"]
+
+
+def _address_only_notes(hop: dict) -> list[dict]:
+    return [i for i in hop["items"] if i["where"] == "Next hop"]
+
+
+def test_a_next_hop_matched_by_its_address_only_is_followed_with_a_note_that_names_the_device():
+    result = _two_routers().trace("192.0.2.10", "203.0.113.10", protocol="tcp", port=443)
+
+    request = result["request"]
+    assert _labels(request) == ["Edge 01", "Core 01"]
+    first = request["hops"][0]
+    routed = next(i for i in first["items"] if i["stage"] == "route")
+    assert routed["status"] == "ok" and routed["text"] == "203.0.113.0/24 via 198.51.100.2 on Transit."
+    (note,) = _address_only_notes(first)
+    assert note["status"] == "info"
+    assert note["text"] == (
+        "Next hop 198.51.100.2 was matched to Core 01 by its address only: no link on the map joins them."
+    )
+    # The replies meet the same match on the way back, at the other device.
+    (back,) = _address_only_notes(result["reply"]["hops"][0])
+    assert "198.51.100.1 was matched to Edge 01" in back["text"]
+
+
+def test_an_address_only_next_hop_outside_the_subnet_of_the_egress_interface_is_unknown_and_ends_the_trace():
+    result = _two_routers(via="Lan").trace("192.0.2.10", "203.0.113.10", protocol="tcp", port=443)
+
+    request = result["request"]
+    assert result["verdict"] == "unknown", result["summary"]
+    assert _labels(request) == ["Edge 01"]
+    first = request["hops"][0]
+    routed = next(i for i in first["items"] if i["stage"] == "route")
+    assert routed["status"] == "unknown"
+    assert routed["text"] == (
+        "203.0.113.0/24 via 198.51.100.2 on Lan: 198.51.100.2 is an address of Core 01, but the map does not link "
+        "that device to this one, and 192.0.2.0/25, the subnet of Lan, does not hold 198.51.100.2. Whether that "
+        "device is the next hop is not known."
+    )
+    assert not _address_only_notes(first)
+
+
+def test_an_address_only_next_hop_out_of_an_interface_with_no_subnet_is_followed_with_the_note():
+    # Uplink has no collected range, so nothing says the next hop is off it:
+    # the match is followed and noted, not made unknown.
+    result = _two_routers(via="Uplink").trace("192.0.2.10", "203.0.113.10", protocol="tcp", port=443)
+
+    request = result["request"]
+    assert _labels(request) == ["Edge 01", "Core 01"]
+    first = request["hops"][0]
+    routed = next(i for i in first["items"] if i["stage"] == "route")
+    assert routed["status"] == "ok" and routed["text"] == "203.0.113.0/24 via 198.51.100.2 on Uplink."
+    (note,) = _address_only_notes(first)
+    assert note["status"] == "info"
+    assert note["text"] == (
+        "Next hop 198.51.100.2 was matched to Core 01 by its address only: no link on the map joins them."
+    )
+
+
+_PLACED_BY_PICK = (
+    "Nothing collected says 203.0.113.77 is on Edge 01: it was placed there only because that was picked "
+    "for the source. It is collected on Core 01."
+)
+_TO_CORE_BY_ADDRESS = "Next hop 198.51.100.2 was matched to Core 01 by its address only: no link on the map joins them."
+_TO_EDGE_BY_ADDRESS = "Next hop 198.51.100.1 was matched to Edge 01 by its address only: no link on the map joins them."
+
+
+def test_a_sweep_row_carries_the_notes_of_its_trace_and_its_address_only_next_hops():
+    from netcontrol.integrations.pathtrace import sweep
+
+    tracer = _two_routers()
+    edge, core = "meraki:1:d:EDGE", "meraki:1:d:CORE"
+
+    # An end placed only because it was picked: the note of the result.
+    report = sweep.run(
+        tracer,
+        [sweep.typed_row("203.0.113.77", graph_node=edge)],
+        "203.0.113.10",
+        destination_node=core,
+        protocol="tcp",
+        port=443,
+    )
+    (picked,) = report["rows"]
+    assert _PLACED_BY_PICK in picked["notes"]
+
+    # A next hop matched by its address only, on the request and on the replies.
+    listed = {"org_ref": 1, "node_id": "d:EDGE", "cidr": "192.0.2.0/25", "kind": "lan", "name": "Lan"}
+    (row,) = sweep.run(tracer, [listed], "203.0.113.10", destination_node=core, protocol="tcp", port=443)["rows"]
+    assert row["notes"] == [_TO_CORE_BY_ADDRESS, _TO_EDGE_BY_ADDRESS]
+    cells = dict(zip(sweep.CSV_COLUMNS, sweep.csv_row(row), strict=True))
+    assert cells["Notes"] == f"{_TO_CORE_BY_ADDRESS} {_TO_EDGE_BY_ADDRESS}"
+    assert sweep.sheet_row(row)[-1] == cells["Notes"] and sweep.CSV_COLUMNS[-1] == "Notes"
+    assert "Notes" not in sweep.LIST_COLUMNS
+
+    # Linked devices: nothing was placed by address or pick alone, so no notes and an empty cell.
+    (plain,) = sweep.run(_two_routers(linked=True), [listed], "203.0.113.10", protocol="tcp", port=443)["rows"]
+    assert plain["notes"] == [] and sweep.csv_row(plain)[-1] == ""
+    # A row from before rows carried notes still makes a line.
+    assert sweep.csv_row({k: v for k, v in plain.items() if k != "notes"})[-1] == ""
+    # A refused trace has no notes either.
+    (refused,) = sweep.run(tracer, [{**listed, "cidr": "2001:db8::/64"}], "203.0.113.10")["rows"]
+    assert refused["notes"] == []
+
+
+def test_api_reachability_returns_the_notes_of_each_row_as_json_and_as_a_csv_column(api, monkeypatch):
+    import csv
+    import io
+
+    from netcontrol.integrations.pathtrace import sweep
+    from netcontrol.routes import meraki_topology
+
+    from xlsx_reader import sheets
+
+    tracer = _two_routers()
+    edge, core = "meraki:1:d:EDGE", "meraki:1:d:CORE"
+    report = sweep.run(
+        tracer,
+        [sweep.typed_row("203.0.113.77", graph_node=edge)],
+        "203.0.113.10",
+        destination_node=core,
+        protocol="tcp",
+        port=443,
+    )
+    monkeypatch.setattr(meraki_topology.reach_sweep, "run", lambda *args, **kwargs: report)
+    assert api.post("/api/sources/sample").status_code == 201
+
+    query = "destination=10.0.10.20&protocol=tcp&port=443&within=10.2.30.0/24"
+    body = api.get(f"/api/topology/reachability?{query}").json()
+    (row,) = body["rows"]
+    assert row["notes"] == [_PLACED_BY_PICK, _TO_CORE_BY_ADDRESS]
+
+    table = list(csv.reader(io.StringIO(api.get(f"/api/topology/reachability?{query}&format=csv").text)))
+    assert table[0][-1] == "Notes"
+    assert table[1][-1] == " ".join(row["notes"])
+    book = api.get(f"/api/topology/reachability?{query}&format=xlsx")
+    assert book.status_code == 200
+    header, line = sheets(book.content)["All"][:2]
+    assert header[-1] == "Notes" and line[-1] == table[1][-1]
+
+
+@pytest.mark.parametrize("related", [{"linked": True}, {"same_site": True}])
+def test_a_next_hop_on_a_linked_or_same_site_device_is_followed_without_the_address_only_note(related):
+    # Linked or of the same site, the owner is followed as before, even
+    # out of an interface whose subnet does not hold the next hop.
+    for via in ("", "Lan"):
+        result = _two_routers(via=via, **related).trace("192.0.2.10", "203.0.113.10", protocol="tcp", port=443)
+
+        request = result["request"]
+        assert _labels(request) == ["Edge 01", "Core 01"]
+        assert not any(_address_only_notes(hop) for hop in [*request["hops"], *result["reply"]["hops"]])
+        assert all(i["status"] != "unknown" for i in request["hops"][0]["items"] if i["stage"] == "route")

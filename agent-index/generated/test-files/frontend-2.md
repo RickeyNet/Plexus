@@ -9,6 +9,7 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 - `AlertDetail.test.tsx`: The alert detail page (/monitoring/alerts/:alertId), rendered without a DOM at a URL; the API hooks are mocked with invented data.
 - `AlertFeedPanel.test.tsx`
 - `AlertFeedsTab.test.tsx`: Monitoring > Configure > Rules, Kind Vendor alert feeds: the feed settings and Poll Now moved from the old Vendor alerts sub-tab (administr…
+- `AlertGroups.test.tsx`
 - `AlertsRightNow.test.tsx`: The Right now summary above the alert list of Monitoring > Alerts, rendered without a DOM: the Dashboard's monitoring rows of Needs attenti…
 - `AlertsTab.test.tsx`
 - `AvailabilityTab.test.tsx`: Tests of Monitoring > Availability & SLA > Devices, rendered without a DOM at a URL: one page with no table tabs (the state table, the peri…
@@ -16,16 +17,18 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 - `CapacityTab.test.tsx`: Monitoring > Capacity, rendered without a DOM at a URL: each device of the threshold estimates links to its page, says why it is listed (va…
 - `CatoCheckPanel.test.tsx`
 - `CertificatesTab.test.tsx`
-- `ConfigureTab.test.tsx`: Monitoring > Configure: five sub-tabs (Rules, Suppressions, SLA Targets, OID Profiles, Graphs), each shown only to a user with its feature;…
+- `ConfigureTab.test.tsx`: Monitoring > Configure: six sub-tabs (Rules, Suppressions, Not monitored, SLA Targets, OID Profiles, Graphs), each shown only to a user wit…
 - `DevicesTab.test.tsx`
 - `DhcpPoolsPanel.test.tsx`: The DHCP pools panel, rendered without a DOM at a URL: a pool's device links to its page, a pool over a threshold says which one and since…
 - `EventsTab.test.tsx`
+- `GroupingRulesTab.test.tsx`: Configure > Rules, Kind Grouping rules: the list and its write controls, the form and what a test shows.
 - `IncidentDetail.test.tsx`: Incidents: the helpers, the Incidents panel of Monitoring > Alerts and the incident page (/monitoring/incidents/:incidentId), rendered with…
 - `InterfaceCapacityPanel.test.tsx`: Monitoring > Capacity, interface utilization estimates rendered without a DOM at a URL: each interface says why it is listed and opens its…
 - `Monitoring.test.tsx`
 - `MonitoringSubTabs.test.tsx`: The Monitoring tabs that group views as sub-tabs (Devices, Alerts, Events, Availability & SLA), rendered without a DOM at a URL; the views…
 - `PathTestsTab.test.tsx`
 - `ProbesTab.test.tsx`
+- `ProblemChanges.test.tsx`
 - `QosTopDropsPanel.test.tsx`: The top dropping QoS classes, rendered without a DOM: each row links its device, says why it is listed (drops against offered, at which rea…
 - `RestPollersPanel.test.tsx`
 - `RulesTab.test.tsx`
@@ -35,12 +38,15 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 - `ServicesTab.test.tsx`
 - `SlaTab.test.tsx`: The SLA tab, rendered without a DOM at a URL: MTTR, MTTA and MTTD are shown once, in the cards, and the alert counts card only explains the…
 - `SourceReadTimes.test.tsx`
+- `StopMonitoring.test.tsx`: @vitest-environment jsdom
 - `SuppressionsTab.test.tsx`: The suppression form, rendered without a DOM: its Metric list names every interface alert a suppression can match, so none of them needs "A…
 - `TopologyAvailabilityPanel.test.tsx`: Tests of Monitoring > Availability & SLA > Integrations, rendered without a DOM at a URL: its own period select (in the URL), one page with…
 - `TopologyEntitiesView.mute.test.tsx`: @vitest-environment jsdom The Integrations table with the real mute dialog and the real selection hook: after a bulk mute that fails partwa…
 - `TopologyEntitiesView.test.tsx`: Tests of the integrations Entities sub-tab: the checkbox column, the selection bar, the bulk unmute and who is shown them, rendered without…
 - `TopologyEntityDetail.test.tsx`: Tests of the integration entity detail view, rendered without a DOM: the same parts for a Meraki tunnel, a Cato site and an AWS VPN connect…
 - `TopologyOutagesTable.test.tsx`: Tests of the integrations Outages table: the Site column, the Muted badge and the name that opens the entity's detail.
+- `TopologyRules.test.tsx`: @vitest-environment jsdom Not monitored rules: the form and its live match count, the Configure tab that lists them, the form filled in fro…
+- `VendorEvidence.test.tsx`: The "What Meraki reports" section of the alert detail page, rendered without a DOM; invented data only.
 - `WirelessClientsTab.test.tsx`
 - `WirelessTab.test.tsx`
 - `alertDetailParts.test.ts`: The alert page's worked-out parts: which stored series charts an alert's value, over what range, and the alert's own timeline.
@@ -61,6 +67,7 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 - `pathTests.test.ts`
 - `pollNowStore.test.ts`
 - `probes.test.ts`
+- `problemMapLayout.test.ts`: Where the problem map puts devices and which marks it draws (problemMapLayout.ts).
 - `reachability.test.ts`
 - `restPollers.test.ts`
 - `ruleAlerts.test.tsx`: Configure > Rules: each rule's open alerts as a link to the Alerts list filtered to them, and the device a rule, suppression or SLA target…
@@ -120,6 +127,7 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 - `AppearanceTab.test.tsx`: @vitest-environment jsdom Settings.test.tsx stubs this tab, so the new-interface checkbox is checked here.
 - `CredentialsList.test.tsx`
 - `DiscoveryCrawlSection.test.tsx`
+- `DownSummarySection.test.tsx`
 - `ExportTemplatesTab.test.tsx`
 - `HostMonitorSection.test.tsx`
 - `LabImagesTab.test.tsx`
@@ -153,8 +161,12 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 
 ## netcontrol/static/frontend/src/pages/Software/
 
+- `AdvisoryCoverage.test.tsx`: @vitest-environment jsdom The overview's advisory coverage on the Versions tab: the line under a device's header in its advisories dialog a…
 - `AdvisoryModal.test.tsx`
+- `DeviceAdvisoriesModal.test.tsx`: @vitest-environment jsdom The dialog a device row opens: it reads the device's alerts through the real hook (the request is the mock), and…
+- `DevicesCard.test.tsx`: @vitest-environment jsdom A device row's click targets: the name and the Alerts cell open the device's advisories, History still opens its…
 - `EntryIds.test.tsx`
+- `HardwareEox.test.tsx`: @vitest-environment jsdom The hardware status badge (end of sale, end of support, near end of support) on a device row and in the device's…
 - `LifecycleModals.test.tsx`
 - `connectivity.test.tsx`
 - `helpers.test.ts`
@@ -172,8 +184,9 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 - `MonitoringSummary.test.tsx`
 - `NodeDetails.test.tsx`: The topology details panes, rendered without a DOM with invented nodes: an inventory device's name and status open its device page (whose h…
 - `PathTracePanel.test.tsx`
+- `Reachability.test.tsx`
 - `RunOnMapCard.test.tsx`
-- `SavedPathsModal.test.tsx`
+- `SavedPathsModal.test.tsx`: @vitest-environment jsdom
 - `SavedViews.test.tsx`: @vitest-environment jsdom
 - `SourceFormModal.test.tsx`
 - `Topology.test.tsx`: @vitest-environment jsdom
@@ -212,4 +225,8 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 
 ## netcontrol/static/frontend/src/pages/Upgrades/
 
+- `CampaignViewerModal.secondPeer.test.tsx`: @vitest-environment jsdom The second switch of a vPC pair, confirmed as a person would: the button in its row, the dialog, the reason, and…
+- `NewImageModal.test.tsx`
+- `PhaseConfirmModal.test.tsx`: @vitest-environment jsdom
+- `UpgradeStateSection.test.tsx`
 - `helpers.test.ts`

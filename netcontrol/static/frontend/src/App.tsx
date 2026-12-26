@@ -66,11 +66,11 @@ const Topology = lazy(() => pageLoaders.topology().then(m => ({ default: m.Topol
 const Virtualization = lazy(() => pageLoaders.virtualization().then(m => ({ default: m.Virtualization })));
 const Organization = lazy(() => pageLoaders.organization().then(m => ({ default: m.Organization })));
 
-// New interface: form and dashboard pages sit in a centred column at most
-// 1280px wide (style.css, "Page area"); tables, maps and canvases stay full width.
+// New interface: form pages sit in a centred column at most 1280px wide
+// (style.css, "Page area"); the Dashboard (`/`), tables, maps and canvases
+// stay full width.
 const NARROW_PAGE_PREFIXES = ['/dashboards', '/settings', '/help', '/credentials'];
 function pageWidth(pathname: string): 'narrow' | 'full' {
-  if (pathname === '/') return 'narrow';
   return NARROW_PAGE_PREFIXES.some((p) => pathname === p || pathname.startsWith(p + '/')) ? 'narrow' : 'full';
 }
 
@@ -274,6 +274,7 @@ export function App() {
           <Route path="/assignments" element={<Jobs />} />
           <Route path="/approvals" element={<Jobs />} />
           <Route path="/show-commands" element={<Jobs />} />
+          <Route path="/diagnosis" element={<Jobs />} />
           <Route path="/tasks" element={<Jobs />} />
           <Route path="/instructions" element={<Jobs />} />
           {/* Credentials and secret variables moved to Settings > Authentication. */}

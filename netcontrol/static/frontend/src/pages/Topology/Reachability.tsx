@@ -31,25 +31,28 @@ import {
   SCROLL_X_STYLE,
   TEXT_CELL_STYLE,
 } from './helpers';
-import { PathTrace } from './PathTracePanel';
+import { PathTrace, TraceNotes } from './PathTracePanel';
 import { reachabilityHistoryLabel, restoreReachabilityForm, type ReachabilityHistoryData } from './history';
 import { HistoryMenu } from './HistoryMenu';
-import { HostSuggestions } from './HostSuggestions';
-import { hostAddress, subnetChoiceLabel, subnetOptionLabel, suggestHosts, type HostSuggestion } from './paths';
+import { HostInput } from './HostInput';
+import { hostAddress, sourceNames, subnetChoiceLabel, subnetKey, subnetOptionLabel } from './paths';
 import { portsText, reverseTraceQuery, verdictLabel } from './pathTrace';
 import { FilterFields } from './SweepFilterFields';
+import { UserNameOptions } from './UserNameOptions';
 import {
   buildListQuery,
   buildReachabilityQuery,
   cloudsToMerakiForm,
   emptyForm,
   endOwners,
+  listedEndPatch,
   endPatch,
   isListQuery,
   isTraceRow,
   isTypedSource,
   LIST_TYPED_SOURCE_ERROR,
   pairRollup,
+  rowNotes,
   rowsWithVerdict,
   rowTraceQuery,
   siteRollup,
@@ -71,6 +74,7 @@ import {
 
 const SUBNETS_LIST_ID = 'reachability-subnets';
 const USER_ERROR_ID = 'reachability-user-error';
+const USER_LIST_ID = 'reachability-users';
 const NO_OWNERS: Record<SweepEnd, string> = { source: '', destination: '' };
 
 function rowKey(row: NetworkRow): string {
@@ -82,10 +86,6 @@ function rowKey(row: NetworkRow): string {
 /** The label and site of a placed end, for "(where)" after its address. */
 function endWhere(end: Partial<PathEnd>): string {
   return [end.label, end.site].filter(Boolean).join(' · ');
-}
-
-function subnetKey(subnet: MerakiSubnet): string {
-  return `${subnet.org_ref}|${subnet.node_id}|${subnet.cidr}`;
 }
 
 
@@ -115,6 +115,7 @@ export function Reachability() {
   const subnets = useMemo(() => subnetsQuery.data?.subnets ?? [], [subnetsQuery.data]);
   const sources = useMemo(() => sweepSources(sourcesQuery.data?.sources ?? [], subnets), [sourcesQuery.data, subnets]);
   const providers = useMemo(() => sweepProviders(subnets), [subnets]);
+  const ownerSources = useMemo(() => sourceNames(sourcesQuery.data?.sources ?? []), [sourcesQuery.data]);
   const owners = useMemo<Record<SweepEnd, MerakiSubnet[]>>(
     () => ({ source: endOwners(form.source, subnets), destination: endOwners(form.destination, subnets) }),
     [form.source, form.destination, subnets],
@@ -137,13 +138,13 @@ export function Reachability() {
   }
 
   function setEnd(side: SweepEnd, value: string) {
-    // A picked suggestion stands for its whole subnet, at its owner.
-    const exact = subnets.find((s) => subnetOptionLabel(s) === value.trim());
-    update(endPatch(side, exact ? exact.cidr : value, exact));
-    setPicked((p) => ({ ...p, [side]: exact ? subnetKey(exact) : '' }));
+    // A picked suggestion stands for its whole subnet, at its owner; look-alikes are chosen among in "is at".
+    const end = listedEndPatch(side, value, subnets);
+    update(end.patch);
+    setPicked((p) => ({ ...p, [side]: end.picked }));
   }
 
-  // A host picked from those offered for the name being typed: its address, at its owner.
+  // A row picked from those offered for the name being typed: its address, at its owner.
   function pickHost(side: SweepEnd, host: MerakiSubnet) {
     update(endPatch(side, hostAddress(host), host));
     setPicked((p) => ({ ...p, [side]: subnetKey(host) }));
@@ -212,7 +213,7 @@ export function Reachability() {
         guide="Path-Trace#reachability-sweep"
         pageKey="topology.reachability"
         title="Reachability sweep"
-        text="Check which networks can reach a destination with the same traffic, for example which user VLANs cannot reach a file server on tcp/445. Every source network the filters keep is traced hop by hop, as in Path Mode. Leave Destination empty to trace every source network to every destination network. Enter a User name to trace every flow as that user. Click a verdict to filter the results; open a row for its full trace."
+        text="Check which networks can reach a destination with the same traffic, for example which user VLANs cannot reach a file server on tcp/445. Every source network the filters keep is traced hop by hop, as in Path Mode. Leave Destination empty to trace every source network to every destination network. Enter a User name to trace every flow as that user; a sweep from one connected Cato user is already traced as that user. Click a verdict to filter the results; open a row for its full trace."
       />
 
       <div className="stack stack-sm">
@@ -229,8 +230,8 @@ export function Reachability() {
                 label={side === 'source' ? 'Source' : 'Destination'}
                 placeholder={
                   side === 'source'
-                    ? 'IP address, network, subnet or part of a DNS name; empty: use the filters'
-                    : 'IP address, network, subnet or part of a DNS name; empty: many'
+                    ? 'IP address, network, subnet, remote user or part of a DNS name; empty: use the filters'
+                    : 'IP address, network, subnet, remote user or part of a DNS name; empty: many'
                 }
                 title={
                   side === 'source'
@@ -241,10 +242,11 @@ export function Reachability() {
                 onChange={(value) => setEnd(side, value)}
                 onEnter={() => run()}
                 owners={owners[side]}
+                sourceNames={ownerSources}
                 picked={picked[side]}
                 onPick={(key) => pickOwner(side, key)}
-                suggestions={suggestHosts(form[side], subnets)}
-                onSuggestion={(host) => pickHost(side, host)}
+                subnets={subnets}
+                onPickHost={(host) => pickHost(side, host)}
               />
             ))}
             <label style={FIELD_STYLE}>
@@ -262,18 +264,20 @@ export function Reachability() {
               <span className="form-label">User name</span>
               <input
                 className="form-input form-input-sm"
-                placeholder="Name or email; empty: none"
+                placeholder="Name or email; optional"
                 value={form.sourceUser ?? ''}
                 // Cleared, the field is dropped, so a sweep with no user is kept in the history as before.
                 onChange={(e) => update({ sourceUser: e.target.value || undefined })}
                 onKeyDown={(e) => { if (e.key === 'Enter') run(); }}
-                title="The user every traced flow is from, a name or an email (a Cato user, or a Panorama User-ID name such as example\alice): rules that name users or user groups are decided for that user. The replies, and Reverse in a row's trace, are traced with no user. Empty decides them by address only."
+                title="The user every traced flow is from, a name or an email (a Cato user, or a Panorama User-ID name such as example\alice): rules that name users or user groups are decided for that user. The replies, and Reverse in a row's trace, are traced without it. Left empty, what a connected Cato user sends is already traced as that user; a name typed here replaces it."
+                list={USER_LIST_ID}
                 autoComplete="off"
                 spellCheck={false}
                 aria-invalid={userError !== null}
                 aria-describedby={userError ? USER_ERROR_ID : undefined}
               />
             </label>
+            <UserNameOptions id={USER_LIST_ID} text={form.sourceUser ?? ''} />
             <button type="button" className="btn btn-sm btn-primary" onClick={() => run()} disabled={sweep.isFetching}>
               {sweep.isFetching ? 'Running…' : 'Run'}
             </button>
@@ -383,12 +387,14 @@ interface EndFieldProps {
   onEnter: () => void;
   /** The subnets that hold the typed text; a picker is shown when there are several. */
   owners: MerakiSubnet[];
+  /** Name of each snapshot source by org_ref, shown with every owner. */
+  sourceNames: ReadonlyMap<number, string>;
   /** Key of the owner picked among several. */
   picked: string;
   onPick: (key: string) => void;
-  /** The hosts offered for the name being typed. */
-  suggestions: HostSuggestion[];
-  onSuggestion: (host: MerakiSubnet) => void;
+  /** Searched for the hosts, remote users and subnets offered for the name being typed. */
+  subnets: MerakiSubnet[];
+  onPickHost: (host: MerakiSubnet) => void;
 }
 
 /** One typed end of a sweep (Source or Destination), with the subnet suggestions and its "is at" owner picker. */
@@ -400,31 +406,27 @@ function EndField({
   onChange,
   onEnter,
   owners,
+  sourceNames: names,
   picked,
   onPick,
-  suggestions,
-  onSuggestion,
+  subnets,
+  onPickHost,
 }: EndFieldProps) {
-  // The offered hosts show only while the field is being typed in.
-  const [focused, setFocused] = useState(false);
-  const offered = focused ? suggestions : [];
   return (
     <>
-      <label style={{ ...FIELD_STYLE, minWidth: 280, position: 'relative' }}>
+      <label style={{ ...FIELD_STYLE, minWidth: 280 }}>
         <span className="form-label">{label}</span>
-        <input
-          className="form-input form-input-sm"
-          // The hosts found for a typed name take the place of the subnet list.
-          list={offered.length ? undefined : SUBNETS_LIST_ID}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
+        <HostInput
           placeholder={placeholder}
           title={title}
           value={value}
-          onChange={(e) => onChange(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter') onEnter(); }}
+          onChange={onChange}
+          onEnter={onEnter}
+          subnets={subnets}
+          sourceNames={names}
+          datalistId={SUBNETS_LIST_ID}
+          onPick={onPickHost}
         />
-        <HostSuggestions suggestions={offered} onPick={onSuggestion} />
       </label>
       {owners.length > 1 && (
         <label style={FIELD_STYLE}>
@@ -432,7 +434,7 @@ function EndField({
           <select className="form-select form-select-sm" value={picked} onChange={(e) => onPick(e.target.value)}>
             <option value="">Pick the subnet you mean</option>
             {owners.map((s) => (
-              <option key={subnetKey(s)} value={subnetKey(s)}>{subnetChoiceLabel(s)}</option>
+              <option key={subnetKey(s)} value={subnetKey(s)}>{subnetChoiceLabel(s, names)}</option>
             ))}
           </select>
         </label>
@@ -552,6 +554,7 @@ function Results({
       <div style={{ marginBottom: '0.5rem' }}>
         <ResultsHeading report={report} />
         <span className="text-muted"> · {formatBackendDateTime(report.generated_at)}</span>
+        <TraceNotes notes={report.notes} />
       </div>
 
       <div className="toolbar">
@@ -710,7 +713,7 @@ function PairTable({ pairs }: { pairs: PairRollup[] }) {
   );
 }
 
-function RowTable({
+export function RowTable({
   report,
   query,
   rows,
@@ -725,7 +728,7 @@ function RowTable({
 }) {
   const matrix = report.mode === 'matrix';
   const listed = report.mode === 'list';
-  const columns = matrix ? 12 : 10;
+  const columns = matrix ? 13 : 11;
   // A matrix sweep returns up to 20,000 rows: render a page of them at a time.
   const { visible, hiddenCount, showMore } = useShowMore(rows);
   return (
@@ -752,6 +755,7 @@ function RowTable({
                 <th style={HEAD_STYLE}>Decided by</th>
                 <th style={HEAD_STYLE}>Ports</th>
                 <th style={HEAD_STYLE}>Summary</th>
+                <th style={HEAD_STYLE}>Notes</th>
                 <th style={HEAD_STYLE} aria-label="Trace" />
               </>
             )}
@@ -808,6 +812,11 @@ function RowTable({
                   <td style={TEXT_CELL_STYLE}>{row.decided_by}</td>
                   <td style={{ ...TEXT_CELL_STYLE, maxWidth: 320 }} className="text-muted">{portsText(row.ports) ?? ''}</td>
                   <td style={{ ...TEXT_CELL_STYLE, maxWidth: 420 }} className="text-muted">{row.summary}</td>
+                  <td style={{ ...TEXT_CELL_STYLE, maxWidth: 420 }} className="text-muted">
+                    {rowNotes(row).map((note) => (
+                      <div key={note}>{note}</div>
+                    ))}
+                  </td>
                   <td style={DETAIL_CELL_STYLE}>
                     <button
                       type="button"

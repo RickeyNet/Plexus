@@ -29,6 +29,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2)
 - `compliance_guidance.py`: compliance_guidance.py -- what a compliance rule's fix does and how risky it is.
 - `compliance_report.py`: The compliance exports: what a set of scanned devices needs changed to pass their profiles, as a workbook or a CSV.
 - `component_templates.py`: Device type component templates: the limits and rules, with no I/O.
+- `correlation_rules.py`: Correlation rules: alert A and alert B, raised within N minutes of each other on the same device, on linked devices or at the same site, be…
 - `cpu_memory.py`: CPU and memory from the poll's SNMP walks (``_poll_host_monitoring``).
 - `csp.py`: Content-Security-Policy helpers shared by the pages that set their own CSP.
 - `csv_cells.py`: CSV cells that are safe to open in a spreadsheet.
@@ -42,8 +43,11 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2)
 - `device_model.py`: Device model for hosts: the constants and rules, with no I/O.
 - `device_neighbors.py`: The neighbors of one device, for its device page: the CDP / LLDP links that name it as either end, as one row per neighbor port.
 - `device_restart.py`: A device restart told from its polled uptime.
-- `device_state.py`: The running state of a device as one comparable record: its routes, routing neighbors, interface states, and how many MAC and ARP entries i…
+- `device_state.py` **[large: ~2k lines]**: The running state of a device as one comparable record: its routes, routing neighbors, interface states, and how many MAC and ARP entries i…
 - `dhcp_pools.py`: DHCP pool utilization: the pools, their alert level and their alerts.
+- `diagnosis_builtins.py`: The diagnosis runbooks that ship with Plexus (docs/diagnosis-runbooks.md).
+- `diagnosis_runbooks.py`: Diagnosis runbooks: what a runbook may hold (docs/superpowers/specs/2026-12-24-diagnosis-runbooks-design.md).
+- `diagnosis_runner.py`: Runs a diagnosis runbook on one device, step by step (docs/superpowers/specs/2026-12-24-diagnosis-runbooks-design.md).
 - `discovery_crawl.py`: The discovery crawl: from seed devices out along CDP / LLDP neighbors.
 - `docs_catalog.py`: The documentation catalog: which repository documents are user guides.
 - `dynamic_groups.py`: Dynamic groups: named, saved host filters resolved when they are used.
@@ -54,6 +58,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2)
 - `event_alerts.py`: The alert a stored syslog message or SNMP trap raised, and its decoded form.
 - `executors.py`: Dedicated thread pools for long blocking work, and process pools for CPU-bound work.
 - `export_templates.py`: Export templates: the object types, the validators and rendering, with no I/O.
+- `flapping.py`: Flapping: an item that goes down and up again and again.
 - `floor_geometry.py`: Floor plan geometry: where a GPS position lies on a floor plan image.
 - `floor_images.py`: Floor plan image storage, shared by the plan and image upload routes (``netcontrol/routes/geolocation.py``) and the Meraki floor plan impor…
 - `flow_asn.py`: Optional offline GeoLite2 ASN enrichment for ranked flow addresses.
@@ -74,8 +79,10 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2)
 - `interface_choices.py`: Which interfaces of a host are monitored, and their bandwidth.
 - `interface_history.py`: Interface history tiers: detail, hourly and daily.
 - `interface_rules.py`: Critical interfaces and per-interface alert rules: pure logic.
+- `ipam_conflict_alerts.py`: Alerts for an address two devices answer on (alert type and metric ``ipam_ip_conflict``; docs/ipam.md, "Conflict alerts").
 - `ipam_export.py`: The IPAM subnet export: every subnet of the IPAM overview as a workbook.
 - `ipam_forecast.py`: Subnet utilization forecast: when a subnet's percent reaches a target.
+- `ipam_live_conflicts.py`: Two devices answering on one IP address, found in the ARP tables.
 - `ipam_model.py`: IPAM namespaces, route targets, VLAN groups, RIRs and aggregates: the limits and rules, with no I/O.
 - `ipam_reach.py`: The reach of a range a site holds: routed across the network, local to the site, or translated (VPN NAT) into the VPN under another range.
 - `ipam_scope.py`: The Sync Scope of an external IPAM source: which part of the provider a sync pulls, and which addresses a scoped source covers.
@@ -96,6 +103,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2)
 - `monitoring_mode.py`: How an inventory host is monitored: its *monitoring mode*.
 - `monitoring_repoll.py`: Immediate monitoring re-polls of one host, asked for by an event.
 - `neighbor_alerts.py`: The alerts the neighbors of a dead device raise about it, tied to its host down alert (``GET /api/monitoring/alerts/{id}/correlation``).
+- `neighbor_kind.py`: What a CDP / LLDP neighbor is: a network device or an end device.
 - `network_objects.py`: VRF and VLAN records and the addresses of device interfaces: the limits and rules, with no I/O.
 - `object_scope.py`: Object-level permissions: which inventory groups (and, through them, which hosts, tenants and sites) a user may see and change.
 - `oidc.py`: OpenID Connect relying party: the protocol, with no FastAPI in it.
@@ -107,6 +115,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2)
 - `poll_schedule.py`: Per-host monitoring poll intervals and the scheduler's "which hosts are due".
 - `poll_staleness.py`: Hosts the central poller has not polled for too long (``not_polled``).
 - `poller_health.py`: Plexus reports its own poller (System health).
+- `port_links.py`: What each port was last connected to, and whether it counts when down.
 - `prefix_index.py`: Longest-prefix matching over a set of IP networks.
 - `public_url.py`: The public base URL: the address people open Plexus at.
 - `qos_health.py`: QoS policy monitoring: per-class statistics of Cisco class-based QoS read by the monitoring poll over SNMP, drop alerts and per-class time…
@@ -134,13 +143,3 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2)
 - `snmp_trap_codec.py`: SNMPv1 / SNMPv2c trap and inform decoding: pure functions of bytes.
 - `snmpv3_engine.py`: The SNMP trap receiver's stored SNMPv3 state: its own engine (for informs) and the replay record of the engines that send it traps.
 - `snmpv3_traps.py`: SNMPv3 trap decoding: the USM checks a trap receiver makes before it believes an SNMPv3 SNMPv2-Trap.
-- `source_recollect.py`: Immediate re-collection of an OPNsense topology source, asked for by syslog.
-- `sso.py`: Single sign-on: the parts every protocol shares, with no FastAPI in it.
-- `status_poll.py`: The status poll: a short read of every host between its full polls.
-- `synthetic_probes.py`: Synthetic probes: scheduled HTTP, TCP, DNS and ICMP checks from the Plexus server (docs/service-monitoring.md).
-- `syslog_activity.py`: Syslog rule activity: what the rules matched in the received traffic and what they missed.
-- `syslog_rules.py` **[large: ~2k lines]**: Syslog alert rules: received syslog messages acted on by the server.
-- `syslog_stream.py`: Syslog over TCP (RFC 6587) and TLS (RFC 5425).
-- `syslog_tls.py`: The server certificate of the syslog TLS receiver (RFC 5425) and the CA that signs device client certificates (mutual TLS).
-- `syslog_vendor_formats.py`: Event tags of vendor syslog formats that carry no Cisco-style ``%FACILITY-SEVERITY-MNEMONIC`` or Junos tag.
-- `task_supervision.py`: Supervision of fire-and-forget asyncio tasks.

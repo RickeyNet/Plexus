@@ -4,6 +4,38 @@
 
 Tables from i to l (part 4 of 4). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `lab_environments`
+
+- Created in: base schema, 0029_add_lab_environments
+- Queries (5):
+  - `routes/db/lab.py` (5): `create_lab_environment`, `delete_lab_environment`, `get_lab_environment` (+2)
+- Callers (22 in 4 files):
+  - `netcontrol/routes/lab.py` (16): `apply_run_to_device`, `clone_host`, `create_device` (+13)
+  - `netcontrol/routes/lab_drift.py`: `_get_device_or_403`, `get_drift_run_endpoint`
+  - `netcontrol/routes/lab_runtime.py`: `_get_device_or_403`
+  - `netcontrol/routes/lab_topology.py`: `_resolve_topology_or_403`, `create_topology_endpoint`, `list_topologies_endpoint`
+- Routes (19): `DELETE /api/lab/devices/{device_id}`, `GET /api/lab/devices/{device_id}`, `PATCH /api/lab/devices/{device_id}`, `GET /api/lab/devices/{device_id}/runs`, `POST /api/lab/devices/{device_id}/simulate`, `GET /api/lab/drift/runs/{run_id}` (+13)
+- Requested by (14): `api/lab.ts:useCloneHost`, `api/lab.ts:useCreateDevice`, `api/lab.ts:useCreateEnvironment`, `api/lab.ts:useCreateTopology`, `api/lab.ts:useDeleteDevice`, `api/lab.ts:useDeleteEnvironment` (+8)
+- Candidate tests: `tests/test_lab.py`, `tests/test_config_text_readers_masking.py`, `tests/test_lab_runtime.py`, `tests/test_deployment_lab_access.py`, `tests/test_api_token_credential_routes.py`, `tests/test_lab_drift.py` (+8)
+
+## `lab_runs`
+
+- Created in: base schema, 0029_add_lab_environments
+- Queries (5):
+  - `routes/db/lab.py`: `create_lab_run`, `get_lab_run`, `list_lab_devices`, `list_lab_runs`, `update_lab_run_status`
+- Callers (10):
+  - `netcontrol/routes/lab.py:apply_run_to_device` uses `get_lab_run`, `update_lab_run_status` · `POST /api/lab/runs/{run_id}/apply-to-device`
+  - `netcontrol/routes/lab.py:delete_environment` uses `list_lab_devices` · `DELETE /api/lab/environments/{env_id}` ← `api/lab.ts:useDeleteEnvironment` (used by `pages/Lab.tsx`)
+  - `netcontrol/routes/lab.py:get_environment` uses `list_lab_devices` · `GET /api/lab/environments/{env_id}` ← `api/lab.ts:useEnvironment` (used by `pages/Lab.tsx`)
+  - `netcontrol/routes/lab.py:get_run` uses `get_lab_run` · `GET /api/lab/runs/{run_id}` ← `api/lab.ts:useRun` (used by `pages/Lab.tsx`)
+  - `netcontrol/routes/lab.py:list_devices` uses `list_lab_devices` · `GET /api/lab/environments/{env_id}/devices`
+  - `netcontrol/routes/lab.py:list_environments` uses `list_lab_devices` · `GET /api/lab/environments` ← `api/lab.ts:useEnvironments` (used by `pages/Lab.tsx`)
+  - `netcontrol/routes/lab.py:list_runs` uses `list_lab_runs` · `GET /api/lab/devices/{device_id}/runs` ← `api/lab.ts:useRuns` (used by `pages/Lab.tsx`)
+  - `netcontrol/routes/lab.py:promote_run` uses `get_lab_run`, `update_lab_run_status` · `POST /api/lab/runs/{run_id}/promote`
+  - `netcontrol/routes/lab.py:simulate` uses `create_lab_run` · `POST /api/lab/devices/{device_id}/simulate` ← `api/lab.ts:useSimulate` (used by `pages/Lab.tsx`)
+  - `netcontrol/routes/lab_runtime.py:simulate_live_endpoint` uses `create_lab_run` · `POST /api/lab/devices/{device_id}/simulate-live` ← `api/lab.ts:useSimulateLive` (used by `pages/Lab.tsx`)
+- Candidate tests: `tests/test_lab.py`, `tests/test_deployment_lab_access.py`, `tests/test_lab_runtime.py`, `tests/test_api_token_credential_routes.py`, `tests/test_config_text_readers_masking.py`, `tests/test_lab_drift.py` (+7)
+
 ## `lab_runtime_events`
 
 - Created in: base schema, 0030_add_lab_runtime

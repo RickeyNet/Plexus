@@ -79,6 +79,8 @@ starts with `=`, `+`, `-` or `@` is saved with a leading apostrophe.
 
 ## The panels, top to bottom
 
+In the new interface, on a screen wider than 900 pixels, some panels sit side by side in pairs: **Site Health** beside **Device Type Health**, **Availability** beside **Average Response Time**, **Busiest Interfaces** beside **Top Talkers**, and **Backup Status** beside **Recent Events**. When one panel of a pair is not shown, the other takes the whole width. On a phone every panel takes the full width, one under another.
+
 | Panel | What it shows | Data source |
 |---|---|---|
 | **Needs attention** / **All clear** | Every current problem, critical first. Each row counts what is wrong (the count opens the panel or page with the list), names the first few affected things, each a link to its own detail (a device to its device page, an interface to its detail on the device page, an alert to its alert page, a site, uplink or tunnel to its view under **Availability & SLA > Integrations**), and says on one line why the first is listed: the device's worst reason (what was measured, against what, since when, what raised it), "Last poll failed", "CPU 97% (critical from 90%)", the backup error, what the integration reports and since when. For devices that are down it names the cause first, with the number of devices behind it. Its device, interface and integration rows are repeated as **Right now** on **Monitoring > Alerts** | Device polls, open alerts, latest backups, topology sources, integration availability, AP Planner access points |
@@ -176,7 +178,7 @@ device:
 |---|---|---|
 | Down | The last poll failed | Red |
 | Critical | CPU 90% or more, memory 95% or more, or packet loss 50% or more | Red |
-| Warning | CPU 75% or more, memory 80% or more, packet loss 10% or more, or any interface down (with the interface alert scope **Critical interfaces only**: any critical interface down) | Amber |
+| Warning | CPU 75% or more, memory 80% or more, packet loss 10% or more, or any interface down (with the interface alert scope **Critical interfaces only**: any critical interface down; with **Links between network devices**: any such link down) | Amber |
 | Healthy | CPU or memory reported, and none of the above | Green |
 | Reachable | The last poll is ok and the device answered the ping, but there is no CPU or memory value, and none of the above | Blue |
 | Unknown | No CPU or memory value, and no answer to the ping | Grey |
@@ -223,6 +225,7 @@ on record counts as 100%.
 | Devices unreachable, devices critical | Critical |
 | Interfaces down | Warning |
 | Critical interfaces down (replaces the row above with the interface alert scope **Critical interfaces only**) | Critical |
+| Network links down (replaces it with the interface alert scope **Links between network devices**) | Warning |
 | Backups failed | Critical |
 | Critical alerts (severity `critical` or `error`) | Critical |
 | Down on integrations | Critical |
@@ -266,6 +269,13 @@ and not admin down, the unused ports of a switch included. With **Critical
 interfaces only** it counts the critical interfaces that are down, and a
 device whose only down interfaces are not critical is not a warning. See
 [Critical interfaces](monitoring.md#critical-interfaces-and-per-interface-rules).
+With **Links between network devices**, which a new install starts on, it
+counts a down port only when it is critical, a port-channel or a member of
+one, or its last known neighbor is a switch, router, firewall or access point.
+An unplugged computer, printer or phone is not counted and does not make its
+switch a warning; an uplink that is lost is, also after its CDP / LLDP entry
+aged out. See
+[Links between network devices](monitoring.md#interface-down-alerts-links-between-network-devices).
 
 ### Backup states
 
@@ -543,7 +553,7 @@ API. The full list is in [API reference](api-reference.md).
 
 | Method and path | Purpose |
 |---|---|
-| `GET /api/dashboard` | The summary: `stats`, `recent_jobs` (with `jobs`), `groups` (with `inventory`), `monitoring` (with `interface_down_alert_scope`, the setting), `device_health` (the latest poll of every polled host, with `reachability`, `down_since` and `unreachable_behind` as in `GET /api/monitoring/polls`, and `if_down_alert_count`: the down interfaces that setting counts, `if_down_count` or only the critical ones), `open_alerts` (the newest 50 unacknowledged, each with its `id`), `critical_open_alerts` (how many open alerts are critical) and `topology` (with `monitoring`). A section whose feature the caller lacks is left out |
+| `GET /api/dashboard` | The summary: `stats`, `recent_jobs` (with `jobs`), `groups` (with `inventory`), `monitoring` (with `interface_down_alert_scope`, the setting), `device_health` (the latest poll of every polled host, with `reachability`, `down_since` and `unreachable_behind` as in `GET /api/monitoring/polls`, and `if_down_alert_count`: the down interfaces that setting counts, `if_down_count`, only the critical ones or only the links between network devices), `open_alerts` (the newest 50 unacknowledged, each with its `id`), `critical_open_alerts` (how many open alerts are critical) and `topology` (with `monitoring`). A section whose feature the caller lacks is left out |
 | `GET /api/dashboard/top-interfaces?range=6h&limit=5` | Busiest interfaces with their samples; `range` 1h, 6h, 24h or 7d; `limit` 1-20 |
 | `GET /api/dashboard/top-interface-errors?range=6h&limit=5` | The interfaces with the highest average error rate (in plus out, per second); `range` 1h, 6h or 24h; `limit` 1-20 |
 | `GET /api/dashboard/top-interface-utilization?range=6h&limit=10` | The interfaces with the highest average utilization percent (the Top lists page); `range` 1h, 6h or 24h; `limit` 1-100 |
