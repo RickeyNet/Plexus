@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes, matchRoutes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '@/api/client';
+import { formatBackendDateTime } from '@/lib/datetime';
 import type { AlertHostContext, MonitoringAlertDetail } from '@/api/monitoring';
 
 import { AlertDetail } from './AlertDetail';
@@ -28,6 +29,7 @@ vi.mock('@/api/auth', async (importOriginal) => ({
 }));
 
 vi.mock('@/api/deviceDetail', () => ({
+  useHostHealth: () => ({ data: undefined, isLoading: false }),
   useMetricQuery: (metric: string, hostId: number | null, range: string, enabled = true) => {
     state.metrics.push({ metric, hostId, range, enabled });
     return { data: enabled ? { data: state.samples } : undefined, isError: false, isPending: !enabled };
@@ -50,6 +52,19 @@ vi.mock('@/api/baselines', () => ({
   },
 }));
 
+// Path Mode's card: the path tests, probes and saved paths it reads.
+const paths = vi.hoisted(() => ({ tests: [] as unknown[], probes: [] as unknown[], saved: [] as unknown[], asked: [] as (number | null)[] }));
+vi.mock('@/api/serviceMonitoring', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/serviceMonitoring')>()),
+  usePathTests: () => ({ data: { path_tests: paths.tests }, isError: false }),
+  useProbes: () => ({ data: { probes: paths.probes }, isError: false }),
+}));
+vi.mock('@/api/savedPaths', () => ({
+  useSavedPaths: (hostId: number | null) => {
+    paths.asked.push(hostId);
+    return { data: { saved_paths: paths.saved, available: true }, isError: false };
+  },
+}));
 const commands = vi.hoisted(() => ({ current: {} as Record<string, unknown>, asked: [] as number[] }));
 vi.mock('@/api/commandRuns', () => ({
   useAlertCommands: (id: number) => {
@@ -58,6 +73,15 @@ vi.mock('@/api/commandRuns', () => ({
   },
   useRunAlertCommands: () => ({ mutate: vi.fn(), isPending: false, error: null }),
   useCommandRunOutput: () => ({ data: undefined, isError: false }),
+}));
+vi.mock('@/api/diagnosis', () => ({
+  useRunbooks: () => ({ data: [], isError: false }),
+  useDiagnosisRuns: () => ({ data: [], isError: false }),
+  useAlertDiagnosisRuns: () => ({ data: [] }),
+}));
+vi.mock('@/api/inventory', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/inventory')>()),
+  useInventoryGroupsFull: () => ({ data: undefined, isLoading: false }),
 }));
 vi.mock('@/api/jobs', () => ({ useJobCredentials: () => ({ data: [{ id: 5, name: 'Lab login' }], isError: false }) }));
 
@@ -81,11 +105,19 @@ vi.mock('@/api/monitoring', async (importOriginal) => ({
     state.asked.push(id);
     return state.result;
   },
+  useProblemTopology: () => problem.current,
   useAcknowledgeAlert: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useResolveAlert: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useSetAlertOwner: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useAddAlertNote: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useAlertStopTargets: (id: number | null) => {
+    stop.asked.push(id);
+    return { data: id == null ? undefined : { host_ids: [], entities: stop.entities } };
+  },
 }));
+const problem = vi.hoisted(() => ({ current: { data: undefined, isError: false } as Record<string, unknown> }));
+vi.mock('./ProblemMapCanvas', () => ({ default: () => null }));
+const stop = vi.hoisted(() => ({ asked: [] as (number | null)[], entities: [] as unknown[] }));
 
 // Invented host: in the inventory, linked to a Cato site it was imported from.
 const HOST: AlertHostContext = {
@@ -171,9 +203,41 @@ beforeEach(() => {
   auth.current = { role: 'admin' };
   commands.current = { commands: [], reason: 'No show command helps with this alert on this device type', runs: [] };
   commands.asked = [];
+  stop.asked = [];
+  stop.entities = [];
+  paths.tests = [];
+  paths.probes = [];
+  paths.saved = [];
+  paths.asked = [];
+  problem.current = { data: undefined, isError: false };
 });
 
 describe('AlertDetail', () => {
+  const STOP = '>Stop monitoring</button>';
+  const collected = () => ok({ ...DETAIL, host: null, alert: { ...DETAIL.alert, host_id: null } });
+
+  it('offers to stop monitoring the device of an alert', () => {
+    expect(render()).toContain(STOP);
+    // The device is named by the alert itself: nothing more is asked.
+    expect(stop.asked.at(-1)).toBeNull();
+  });
+
+  it('offers it for an alert with no device only when it is about a collected item', () => {
+    state.result = collected();
+    expect(render()).not.toContain(STOP);
+    expect(stop.asked.at(-1)).toBe(42);
+    stop.entities = [{ provider: 'meraki', org_ref: 1, entity_type: 'device', name: 'ap-lobby' }];
+    expect(render()).toContain(STOP);
+  });
+
+  it('offers no stop monitoring to a read-only user, for either kind', () => {
+    auth.current = READ_ONLY;
+    stop.entities = [{ provider: 'meraki', org_ref: 1, entity_type: 'device', name: 'ap-lobby' }];
+    expect(render()).not.toContain(STOP);
+    state.result = collected();
+    expect(render()).not.toContain(STOP);
+  });
+
   it('shows the alert facts, what raised it and the actions', () => {
     const html = render();
     expect(state.asked.at(-1)).toBe(42);
@@ -235,6 +299,73 @@ describe('AlertDetail', () => {
     expect(html).not.toContain('Open the Overview tab');
   });
 
+  it('labels what Azure reported of a failed backup apart from the rule text and Plexus suggestions', () => {
+    state.result = ok({
+      ...DETAIL,
+      guidance: { key: 'type:vendor_alert', title: 'A vendor feed raised an alert', description: 'd', causes: ['The condition.'], checks: ['Check the vendor console.'], tab: 'overview' },
+      backup_failure: {
+        source: 'azure',
+        kind: 'backup_failure',
+        fields: [
+          { label: 'Vault', value: 'example-vault', source: 'Azure' },
+          { label: 'Backup item', value: 'app-vm-01', source: 'Azure Backup job', is_time: false },
+          { label: 'Job ID', value: '2026-11-20 nightly', source: 'Azure Backup job', is_time: false },
+          { label: 'Job started', value: '2026-11-20 08:00:00', source: 'Azure Backup job', is_time: true },
+        ],
+        error: { code: '400042', title: 'VM agent', message: 'The VM agent is not responding', source: 'Azure Backup job' },
+        recommendations: ['Restart the VM agent service.'],
+        rule_description: 'Fires when a scheduled backup fails',
+        has_reason: true,
+        jobs_hint: '',
+      },
+    });
+    const html = render();
+    expect(html).toContain('aria-label="What Azure reported"');
+    expect(html).toContain('app-vm-01');
+    // The label does not claim UTC: the value is shown in the viewer's time zone, as the rest of the page.
+    expect(html).toContain('Job started');
+    expect(html).not.toContain('(UTC)');
+    expect(html).toContain(formatBackendDateTime('2026-11-20 08:00:00'));
+    // A name that looks like a date is shown as sent; only a field the server marks as a time is reformatted.
+    expect(html).toContain('2026-11-20 nightly');
+    expect(html).toContain('Error reported by Azure');
+    expect(html).toContain('400042: VM agent: The VM agent is not responding');
+    expect(html).toContain('Recommendations from Azure');
+    expect(html).toContain('<li>Restart the VM agent service.</li>');
+    expect(html).toContain('not why this job failed): Fires when a scheduled backup fails');
+    expect(html).not.toContain('No specific reason');
+    // The general suggestions are Plexus's, and not a finding.
+    expect(html).toContain('not from Azure and not a confirmed cause of this failure');
+    expect(html.indexOf('What Azure reported')).toBeLessThan(html.indexOf('What to check: A vendor feed'));
+  });
+
+  it('says no specific reason was reported and points to the vault Backup Jobs view', () => {
+    state.result = ok({
+      ...DETAIL,
+      backup_failure: {
+        source: 'azure',
+        kind: 'backup_failure',
+        fields: [{ label: 'Vault', value: 'example-vault', source: 'Azure' }],
+        error: null,
+        recommendations: [],
+        rule_description: 'Fires when a scheduled backup fails',
+        has_reason: false,
+        jobs_hint: "Open the vault's Backup Jobs view in the Azure portal and open the failed job.",
+      },
+    });
+    const html = render();
+    expect(html).toContain('No specific reason was reported.');
+    expect(html).toContain('Backup Jobs view');
+    expect(html).not.toContain('Error reported by Azure');
+    expect(html).not.toContain('Recommendations from Azure');
+  });
+
+  it('shows no Azure section, and no suggestion note, for an ordinary alert', () => {
+    const html = render();
+    expect(html).not.toContain('What Azure reported');
+    expect(html).not.toContain('not a confirmed cause');
+  });
+
   it('offers the show commands of the alert and lists the runs kept with it', () => {
     const run = { id: 9, commands: ['show logging'], created_at: '2026-01-02 03:04:07', finished_at: '2026-01-02 03:04:20', run_host_id: 11, error: '' };
     commands.current = {
@@ -270,6 +401,13 @@ describe('AlertDetail', () => {
     auth.current = READ_ONLY;
     expect(render()).not.toContain('aria-label="Show commands"');
     expect(commands.asked).toEqual([]);
+  });
+
+  it('offers diagnosis of the device by the jobs feature', () => {
+    auth.current = { role: 'viewer', feature_access: ['monitoring', 'jobs'] };
+    expect(render()).toContain('aria-label="Diagnosis"');
+    auth.current = READ_ONLY;
+    expect(render()).not.toContain('aria-label="Diagnosis"');
   });
 
   it('charts the measured value against the threshold, with raised, acknowledged and cleared marked', () => {
@@ -476,6 +614,88 @@ describe('AlertDetail', () => {
     const html = render();
     expect(html).toContain('Failed to load the alert');
     expect(html).not.toContain('Alert not found');
+  });
+});
+
+describe('Path Mode from an alert', () => {
+  const html = () => render().replaceAll(' data-discover="true"', '');
+  const onSubject = (subject_kind: string, subject_ref: string) =>
+    ok({ ...DETAIL, host: null, alert: { ...DETAIL.alert, host_id: null, hostname: null, subject_kind, subject_ref } });
+
+  it('opens with the device of the alert as the source and a destination to type', () => {
+    const page = html();
+    expect(page).toContain('aria-label="Path Mode"');
+    expect(page).toContain('Destination from edge-rtr-02.example.com');
+    expect(page).toContain('href="/topology?trace_src=198.51.100.2">Trace from this device</a>');
+    expect(page).not.toContain('Saved paths through this device');
+  });
+
+  it('opens with both ends of the path test of a path test alert', () => {
+    paths.tests = [{ id: 5, trace_source: '192.0.2.10', target: '203.0.113.9', protocol: 'udp', port: 33434, hops: [] }];
+    state.result = onSubject('path_test', '5');
+    expect(html()).toContain('href="/topology?trace_src=192.0.2.10&amp;trace_dst=203.0.113.9&amp;trace_traffic=udp%2F33434"');
+    state.result = onSubject('path_test', '6');
+    expect(html()).toContain('The path test of this alert no longer exists.');
+  });
+
+  it('opens with both ends of the probe of a probe alert', () => {
+    paths.probes = [{ id: 3, probe_type: 'tcp', target: '203.0.113.9', port: 443, options: {}, trace_source: '192.0.2.10' }];
+    state.result = onSubject('probe', '3');
+    expect(html()).toContain('href="/topology?trace_src=192.0.2.10&amp;trace_dst=203.0.113.9&amp;trace_traffic=tcp%2F443"');
+  });
+
+  it('lists the saved paths crossing the device with their last result', () => {
+    paths.saved = [{
+      id: 8, name: 'Branch to app', source: '192.0.2.5', destination: '203.0.113.5', destination_app: '',
+      protocol: 'tcp', port: 443, source_user: '', status: 'changed', verdict: 'blocked',
+      summary: 'Blocked by an access list.', last_run_at: '2026-01-02T03:00:00Z', last_error: '',
+    }];
+    const page = html();
+    expect(paths.asked.at(-1)).toBe(7);
+    expect(page).toContain('Saved paths through this device');
+    expect(page).toContain('href="/topology?saved_path=8">Branch to app</a>');
+    expect(page).toContain('Changed');
+    expect(page).toContain('Blocked by an access list.');
+  });
+
+  it('is not shown to a user who may not open the map', () => {
+    auth.current = READ_ONLY;
+    expect(render()).not.toContain('aria-label="Path Mode"');
+    expect(paths.asked).toEqual([]);
+  });
+});
+
+describe('the problem map of an alert', () => {
+  const node = (id: number, label: string, fields: Record<string, unknown> = {}) => ({
+    id, host_id: id, label, ip: '', device_category: '', in_inventory: true, distance: 1,
+    affected: false, subject: false, state: 'up', alerts_open: 0, alerts_acked: 0, ...fields,
+  });
+  const map = (nodes: unknown[], links: unknown[]) => ({
+    data: { nodes, links, total: nodes.length, limit: 150, truncated: false, omitted: 0 },
+    isError: false,
+  });
+
+  it('shows a lone alert with its neighbors and a link to the map on the device', () => {
+    problem.current = map(
+      [node(7, 'edge-rtr-02', { distance: 0, subject: true, affected: true }), node(8, 'dist-sw-1')],
+      [{ from: 7, to: 8, protocol: 'cdp', source_interface: '', target_interface: '', status: '', down: false, critical: false }],
+    );
+    const html = render();
+    expect(html).toContain('Problem map');
+    expect(html).toContain('No device on this map is reported down.');
+    expect(html).toContain('href="/topology?host=7&amp;neighbors=1"');
+  });
+
+  it('says in one line when no links are known', () => {
+    problem.current = map([node(7, 'edge-rtr-02', { distance: 0, subject: true, affected: true })], []);
+    const html = render();
+    expect(html).toContain('No links to the affected device are known.');
+    expect(html).toContain('href="/topology?host=7"');
+  });
+
+  it('shows no map to a user who may not open the topology', () => {
+    auth.current = READ_ONLY;
+    expect(render()).not.toContain('Problem map');
   });
 });
 

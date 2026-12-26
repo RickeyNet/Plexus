@@ -23,14 +23,13 @@ the current directory, and ``--lock-timeout`` seconds, default 30):
   built in memory from the index text plus the chosen hunks.
 - ``changelog --list | --keep PREFIX-OR-RE-OR-NUMBERS...``: stage ``CHANGELOG.md``
   as the index text plus only the chosen new bullets, in working-file order.
-- ``index-sync``: rebuild ``agent-index/generated/`` from the staged tree (an
-  export of the index, never the working tree) and stage the files that differ.
-- ``verify``: on an export of the index: the index builder ``--check``,
+- ``verify``: on an export of the index (never the working tree): the agent
+  index builds (Git does not track its output, so nothing of it is staged),
   ``tools/check_rules.py``, a parse of each staged ``.py``, ruff, and
   first-party imports that resolve to nothing staged; then live-data
   warnings on the staged diff and what stays unstaged.
 - ``batch <paths> [--hunks-from FILE:SPEC] [--changelog KEEP]``: add,
-  add-hunks, changelog, index-sync and verify in one go. SPEC is ``1,3-4``,
+  add-hunks, changelog and verify in one go. SPEC is ``1,3-4``,
   ``/REGEX`` (match) or ``!REGEX`` (exclude).
 
 Every index write first waits while ``index.lock`` exists (another session may
@@ -56,7 +55,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 CHANGELOG = "CHANGELOG.md"
-GENERATED = "agent-index/generated/"
 BUILDER = "tools/build_agent_index.py"
 RULES = "tools/check_rules.py"
 FIRST_PARTY = ("netcontrol", "routes", "templates")
@@ -171,10 +169,6 @@ def open_repo(arg: str | None, lock_timeout: float) -> Repo:
     if proc.returncode:
         raise StageError(f"{start} is not inside a git repository")
     return Repo(Path(proc.stdout.decode().strip()), lock_timeout)
-
-
-def git_hash(data: bytes, algo: str = "sha1") -> str:
-    return hashlib.new(algo, b"blob %d\0" % len(data) + data).hexdigest()
 
 
 # ── diffs ───────────────────────────────────────────────────────────────────
@@ -512,7 +506,7 @@ def print_changelog_items(repo: Repo, indent: str = "  ") -> None:
         print(f"{indent}(~ = beside an edited index line; the edit itself is not staged)")
 
 
-# ── staged-tree export, index-sync, verify ─────────────────────────────────
+# ── staged-tree export, verify ─────────────────────────────────────────────
 
 
 def _rm_readonly(func, path, _exc) -> None:  # type: ignore[no-untyped-def]
@@ -549,57 +543,6 @@ def run_python(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, *args], cwd=cwd, capture_output=True, text=True, env=ENV, encoding="utf-8", errors="replace"
     )
-
-
-def index_sync(repo: Repo, export: Path | None = None) -> None:
-    if repo.index_entry(BUILDER) is None:
-        print(f"index-sync: no {BUILDER} in the index; nothing to rebuild")
-        return
-    tmp = export or export_index(repo)
-    try:
-        proc = run_python(tmp, BUILDER)
-        if proc.returncode:
-            raise StageError(f"index-sync: {BUILDER} failed on the staged tree:\n{proc.stdout}{proc.stderr}".rstrip())
-        algo = repo.out("rev-parse", "--show-object-format").strip() or "sha1"
-        current = {}
-        for line in repo.out("ls-files", "-s", "--", GENERATED).splitlines():
-            meta, path = line.split("\t", 1)
-            mode, sha, _stage = meta.split(" ")
-            current[path] = (mode, sha)
-        built = {p.relative_to(tmp).as_posix(): p for p in (tmp / GENERATED).rglob("*") if p.is_file()}
-        changed = []
-        for path, file in sorted(built.items()):
-            mode, sha = current.get(path, ("100644", ""))
-            if git_hash(file.read_bytes(), algo) != sha:
-                changed.append((mode, path, file))
-        removed = sorted(set(current) - set(built))
-        if changed:
-            shas = (
-                repo.run(
-                    "hash-object",
-                    "-w",
-                    "--no-filters",
-                    "--stdin-paths",
-                    input="".join(f"{f.as_posix()}\n" for _m, _p, f in changed).encode("utf-8"),
-                )
-                .stdout.decode()
-                .split()
-            )
-            entries = [(m, sha, p) for (m, p, _f), sha in zip(changed, shas, strict=True)]
-        else:
-            entries = []
-        zero = "0" * (64 if algo == "sha256" else 40)
-        entries += [("0", zero, p) for p in removed]
-        repo.update_index(entries)
-        if entries:
-            print(f"index-sync: staged {len(changed)} changed and {len(removed)} removed file(s) in {GENERATED}")
-            for _m, _s, p in entries:
-                print(f"  {p}")
-        else:
-            print(f"index-sync: {GENERATED} in the index already matches the staged tree")
-    finally:
-        if export is None:
-            remove_tree(tmp)
 
 
 def find_ruff(repo: Repo) -> list[str] | None:
@@ -674,8 +617,8 @@ def live_data_warnings(repo: Repo) -> list[str]:
     return warnings
 
 
-def verify(repo: Repo, export: Path | None = None, synced: bool = False) -> int:
-    """Check the staged tree; ``synced``: index-sync just ran on ``export``, so skip the builder check."""
+def verify(repo: Repo) -> int:
+    """Check the staged tree on its own."""
     staged = staged_changes(repo)
     if not staged:
         print("verify: nothing staged")
@@ -683,20 +626,17 @@ def verify(repo: Repo, export: Path | None = None, synced: bool = False) -> int:
     errors: list[str] = []
     notes: list[str] = []
     errors += [f"{p}: looks like a secret" for s, p in staged if s != "D" and is_secret(p)]
-    tmp = export or export_index(repo)
+    tmp = export_index(repo)
     try:
-        for tool, args in ((BUILDER, ["--check"]), (RULES, [])):
+        # The builder first: the rule check reads the docs' links into what it writes.
+        for tool in (BUILDER, RULES):
             if not (tmp / tool).is_file():
                 notes.append(f"{tool} not staged: skipped")
                 continue
-            if tool == BUILDER and synced:
-                print(f"{tool} --check: ok (index-sync just rebuilt it)")
-                continue
-            proc = run_python(tmp, tool, *args)
-            name = " ".join([tool, *args])
-            print(f"{name}: {'ok' if proc.returncode == 0 else 'FAILED'}")
+            proc = run_python(tmp, tool)
+            print(f"{tool}: {'ok' if proc.returncode == 0 else 'FAILED'}")
             if proc.returncode:
-                errors.append(f"{name}:\n{(proc.stdout + proc.stderr).rstrip()}")
+                errors.append(f"{tool}:\n{(proc.stdout + proc.stderr).rstrip()}")
         py = [p for s, p in staged if s != "D" and p.endswith(".py")]
         for rel in py:
             try:
@@ -734,8 +674,7 @@ def verify(repo: Repo, export: Path | None = None, synced: bool = False) -> int:
                 if proc.returncode:
                     errors.append("ruff check:\n" + (proc.stdout + proc.stderr).rstrip())
     finally:
-        if export is None:
-            remove_tree(tmp)
+        remove_tree(tmp)
     for w in live_data_warnings(repo):
         print(f"warning: {w} (live data? sample data may hold it on purpose)")
     unstaged = [(xy, p) for xy, p in status_entries(repo) if xy == "??" or xy[1] != " "]
@@ -1098,9 +1037,8 @@ def build_parser() -> argparse.ArgumentParser:
     group = p.add_mutually_exclusive_group(required=True)
     group.add_argument("--list", action="store_true", help="number the new bullets")
     group.add_argument("--keep", nargs="+", help="bullet numbers, text prefixes or regexes")
-    sub.add_parser("index-sync", parents=[common], help="rebuild agent-index/generated from the staged tree")
     sub.add_parser("verify", parents=[common], help="check the staged tree on its own")
-    p = sub.add_parser("batch", parents=[common], help="add + add-hunks + changelog + index-sync + verify")
+    p = sub.add_parser("batch", parents=[common], help="add + add-hunks + changelog + verify")
     p.add_argument("paths", nargs="*")
     p.add_argument("--hunks-from", action="append", default=[], metavar="FILE:SPEC")
     p.add_argument("--changelog", nargs="+", default=[], metavar="KEEP")
@@ -1126,8 +1064,6 @@ def run(args: argparse.Namespace) -> int:
             print_changelog_items(repo)
         else:
             stage_changelog(repo, args.keep)
-    elif args.cmd == "index-sync":
-        index_sync(repo)
     elif args.cmd == "verify":
         return verify(repo)
     elif args.cmd == "batch":
@@ -1142,13 +1078,7 @@ def run(args: argparse.Namespace) -> int:
             stage_hunks(repo, path, select_hunks(fd.hunks, numbers, match, exclude), fd, args.blob)
         if args.changelog:
             stage_changelog(repo, args.changelog)
-        export = export_index(repo) if repo.index_entry(BUILDER) else None
-        try:
-            index_sync(repo, export)
-            return verify(repo, export, synced=export is not None)
-        finally:
-            if export is not None:
-                remove_tree(export)
+        return verify(repo)
     return 0
 
 

@@ -17,6 +17,8 @@ Tables:
     command_runs      - read-only show commands run on hosts, with command_run_hosts and command_run_outputs
                         (what each host answered per command; migration 0216; alert_id, the alert
                         a run was made for: migration 0217)
+    diagnosis_runbooks - read-only diagnosis step lists, with diagnosis_runbook_steps
+    diagnosis_runs    - a runbook run on one device and its finding, with diagnosis_run_steps
     audit_events      - immutable audit trail for auth, CRUD, and operational actions
     topology_links    - discovered L2/L3 neighbor relationships between devices
     interface_stats   - SNMP interface counter snapshots for utilization calculation
@@ -52,10 +54,12 @@ Tables:
     monitoring_alert_reopens - each time an alert cleared and came back inside the cooldown (migration 0228)
     monitoring_incidents   - alerts of one event (a down root cause, one site in a time window) grouped
                              into one incident; monitoring_alerts.incident_id (migration 0206)
+    incident_correlation_rules - which two alerts a user wants in one incident (migration 0246)
     notification_outbox    - notices waiting for their notification channel, claimed by row (migration 0197)
     alert_external_tickets - the ticket or incident a ticketing channel opened for an alert (migration 0208)
     event_saved_searches   - a user's named searches of Monitoring > Events (migration 0209)
     topology_saved_views   - a user's named views of the topology map (migration 0226)
+    topology_monitoring_rules - rules that mark what an integration collects as not monitored (migrations 0240, 0241)
     escalation_policies    - steps of channels and on-call rotations notified while an alert stays open (migration 0204)
     oncall_rotations       - members taking turns on call, named by an escalation policy step (migration 0204)
     alert_escalation_steps - each escalation policy step an alert reached: its timeline (migration 0204)
@@ -68,6 +72,7 @@ Tables:
     rest_pollers           - user-defined polls of a JSON endpoint whose values are custom metrics,
                              secret header encrypted (netcontrol/rest_pollers.py; migration 0214)
     critical_interfaces    - interfaces an operator flagged as critical, by host and name (migration 0152)
+    port_last_links        - the last neighbors and port-channel of each port (migration 0244)
     path_tests             - scheduled traceroutes from the Plexus server, with path_test_runs (migration 0154)
     saved_paths            - path traces kept under a name and run on a schedule, with saved_path_runs (migration 0220)
     mac_watches            - the watched MAC addresses and where each was last seen, with mac_new_rules (where
@@ -613,6 +618,35 @@ CREATE TABLE IF NOT EXISTS command_run_outputs (
 );
 CREATE INDEX IF NOT EXISTS idx_command_run_outputs_host ON command_run_outputs (run_host_id, position);
 
+-- Diagnosis runbooks: ordered read-only steps (routes/db/diagnosis.py).
+CREATE TABLE IF NOT EXISTS diagnosis_runbooks (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    name              TEXT    NOT NULL,
+    description       TEXT    NOT NULL DEFAULT '',
+    device_types_json TEXT    NOT NULL DEFAULT '[]',
+    findings_json     TEXT    NOT NULL DEFAULT '{}',
+    default_finding   TEXT    NOT NULL DEFAULT 'inconclusive',
+    on_alerts_json    TEXT    NOT NULL DEFAULT '[]',
+    built_in          INTEGER NOT NULL DEFAULT 0,
+    version           INTEGER NOT NULL DEFAULT 1,
+    created_by        TEXT    NOT NULL DEFAULT '',
+    created_at        TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at        TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS diagnosis_runbook_steps (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    runbook_id      INTEGER NOT NULL REFERENCES diagnosis_runbooks(id) ON DELETE CASCADE,
+    position        INTEGER NOT NULL,
+    kind            TEXT    NOT NULL,
+    label           TEXT    NOT NULL,
+    params_json     TEXT    NOT NULL DEFAULT '{}',
+    on_pass         TEXT    NOT NULL DEFAULT 'next',
+    on_fail         TEXT    NOT NULL DEFAULT 'next',
+    on_not_read     TEXT    NOT NULL DEFAULT 'next',
+    UNIQUE (runbook_id, position)
+);
+
 CREATE TABLE IF NOT EXISTS audit_events (
     id              BIGINT PRIMARY KEY AUTOINCREMENT,
     timestamp       TEXT    NOT NULL DEFAULT (datetime('now')),
@@ -798,6 +832,22 @@ CREATE TABLE IF NOT EXISTS topology_saved_views (
     state           TEXT    NOT NULL DEFAULT '{}',
     created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
     UNIQUE(user_id, name)
+);
+
+CREATE TABLE IF NOT EXISTS topology_monitoring_rules (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    provider      TEXT    NOT NULL DEFAULT '',
+    org_ref       INTEGER,
+    entity_type   TEXT    NOT NULL DEFAULT '',
+    raw_status    TEXT    NOT NULL DEFAULT '',
+    site          TEXT    NOT NULL DEFAULT '',
+    name_contains TEXT    NOT NULL DEFAULT '',
+    down_days     INTEGER,
+    enabled       INTEGER NOT NULL DEFAULT 1,
+    reason        TEXT    NOT NULL DEFAULT '',
+    created_by    TEXT    NOT NULL DEFAULT '',
+    created_at    TEXT    NOT NULL DEFAULT '',
+    updated_at    TEXT    NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS config_baselines (
@@ -1137,7 +1187,7 @@ CREATE TABLE IF NOT EXISTS monitoring_incidents (
     id              BIGINT PRIMARY KEY AUTOINCREMENT,
     group_key       TEXT    NOT NULL,
     -- site: grouped by site and time window; root_cause: a down host and
-    -- the alerts behind it (with no site).
+    -- the alerts behind it (with no site); rule: a correlation rule.
     cause           TEXT    NOT NULL DEFAULT 'site',
     -- geo_sites(id); no foreign key: that table is made further down.
     site_id         INTEGER DEFAULT NULL,
@@ -1151,12 +1201,33 @@ CREATE TABLE IF NOT EXISTS monitoring_incidents (
     state           TEXT    NOT NULL DEFAULT 'open',
     opened_at       TEXT    NOT NULL DEFAULT (datetime('now')),
     last_alert_at   TEXT    NOT NULL DEFAULT (datetime('now')),
-    resolved_at     TEXT
+    resolved_at     TEXT,
+    -- The incident_correlation_rules row that named it (NULL: none; migration
+    -- 0246). No foreign key: the title outlives a deleted rule.
+    correlation_rule_id INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_monitoring_incidents_open_key
     ON monitoring_incidents (group_key) WHERE state = 'open';
 CREATE INDEX IF NOT EXISTS idx_monitoring_incidents_state
     ON monitoring_incidents (state, id);
+
+-- Which two alerts a user wants in one incident (migration 0246,
+-- netcontrol/correlation_rules.py).
+CREATE TABLE IF NOT EXISTS incident_correlation_rules (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    -- The title of the incident.
+    title          TEXT    NOT NULL,
+    -- An alert's metric, its type or the name of its alert rule.
+    alert_a        TEXT    NOT NULL,
+    alert_b        TEXT    NOT NULL,
+    -- same_device, linked_devices or same_site.
+    relation       TEXT    NOT NULL,
+    window_minutes INTEGER NOT NULL DEFAULT 5,
+    enabled        INTEGER NOT NULL DEFAULT 1,
+    created_by     TEXT    NOT NULL DEFAULT '',
+    created_at     TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at     TEXT    NOT NULL DEFAULT (datetime('now'))
+);
 
 CREATE TABLE IF NOT EXISTS monitoring_alerts (
     id              BIGINT PRIMARY KEY AUTOINCREMENT,
@@ -1686,6 +1757,51 @@ CREATE TABLE IF NOT EXISTS path_test_runs (
 CREATE INDEX IF NOT EXISTS idx_path_test_runs_test ON path_test_runs (path_test_id, started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_path_test_runs_started ON path_test_runs (started_at);
 
+-- Runs of a diagnosis runbook on one device, each with its own copy of the
+-- steps (routes/db/diagnosis.py). ``finding_text`` and ``summary`` never hold
+-- text a device printed: that is in the command run a step points at.
+CREATE TABLE IF NOT EXISTS diagnosis_runs (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    runbook_id      INTEGER REFERENCES diagnosis_runbooks(id) ON DELETE SET NULL,
+    runbook_name    TEXT    NOT NULL DEFAULT '',
+    runbook_version INTEGER NOT NULL DEFAULT 1,
+    host_id         INTEGER REFERENCES hosts(id) ON DELETE SET NULL,
+    hostname        TEXT    NOT NULL DEFAULT '',
+    alert_id        BIGINT  REFERENCES monitoring_alerts(id) ON DELETE CASCADE,
+    path_test_id    INTEGER REFERENCES path_tests(id) ON DELETE SET NULL,
+    started_by      TEXT    NOT NULL DEFAULT '',
+    server          TEXT    NOT NULL DEFAULT '',
+    status          TEXT    NOT NULL DEFAULT 'running',
+    finding_code    TEXT    NOT NULL DEFAULT '',
+    finding_text    TEXT    NOT NULL DEFAULT '',
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    finished_at     TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_diagnosis_runs_host ON diagnosis_runs (host_id, status);
+CREATE INDEX IF NOT EXISTS idx_diagnosis_runs_alert ON diagnosis_runs (alert_id);
+-- One run of a runbook on a device at a time, whichever server started it.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_diagnosis_runs_running ON diagnosis_runs (runbook_id, host_id)
+    WHERE status = 'running';
+
+CREATE TABLE IF NOT EXISTS diagnosis_run_steps (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id          INTEGER NOT NULL REFERENCES diagnosis_runs(id) ON DELETE CASCADE,
+    position        INTEGER NOT NULL,
+    kind            TEXT    NOT NULL,
+    label           TEXT    NOT NULL,
+    params_json     TEXT    NOT NULL DEFAULT '{}',
+    result          TEXT    NOT NULL DEFAULT '',
+    summary         TEXT    NOT NULL DEFAULT '',
+    command_run_id  INTEGER REFERENCES command_runs(id) ON DELETE SET NULL,
+    path_run_id     BIGINT  REFERENCES path_test_runs(id) ON DELETE SET NULL,
+    started_at      TEXT,
+    finished_at     TEXT,
+    UNIQUE (run_id, position)
+);
+CREATE INDEX IF NOT EXISTS idx_diagnosis_run_steps_command_run ON diagnosis_run_steps (command_run_id);
+CREATE INDEX IF NOT EXISTS idx_diagnosis_run_steps_path_run ON diagnosis_run_steps (path_run_id);
+
 -- 0220: saved paths, path traces kept under a name and run on a schedule, and
 -- their runs (netcontrol/routes/saved_paths.py, routes/db/saved_paths.py,
 -- docs/path-trace.md).
@@ -1879,6 +1995,22 @@ CREATE TABLE IF NOT EXISTS critical_interfaces (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
     PRIMARY KEY (host_id, if_name)
 );
+
+-- 0244: what each port was last connected to (netcontrol/port_links.py). The
+-- migration adds the foreign key of org_ref (meraki_orgs is a migration table).
+CREATE TABLE IF NOT EXISTS port_last_links (
+    owner       TEXT    NOT NULL,
+    host_id     INTEGER DEFAULT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    org_ref     INTEGER DEFAULT NULL,
+    device_id   TEXT    NOT NULL DEFAULT '',
+    port_key    TEXT    NOT NULL,
+    neighbors   TEXT    NOT NULL DEFAULT '[]',
+    channel     TEXT    NOT NULL DEFAULT '',
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (owner, port_key)
+);
+CREATE INDEX IF NOT EXISTS idx_port_last_links_host ON port_last_links (host_id);
+CREATE INDEX IF NOT EXISTS idx_port_last_links_org ON port_last_links (org_ref);
 
 -- 0155: synthetic probes and services (netcontrol/synthetic_probes.py,
 -- netcontrol/routes/services.py, docs/service-monitoring.md).
@@ -2949,6 +3081,7 @@ CREATE TABLE IF NOT EXISTS upgrade_images (
     original_name   TEXT    NOT NULL DEFAULT '',
     file_size       INTEGER NOT NULL DEFAULT 0,
     md5_hash        TEXT    NOT NULL DEFAULT '',
+    sha512_hash     TEXT    NOT NULL DEFAULT '',
     model_pattern   TEXT    NOT NULL DEFAULT '',
     version         TEXT    NOT NULL DEFAULT '',
     platform        TEXT    NOT NULL DEFAULT 'iosxe',
@@ -2988,6 +3121,8 @@ CREATE TABLE IF NOT EXISTS upgrade_devices (
     activate_status TEXT    NOT NULL DEFAULT 'pending',
     verify_status   TEXT    NOT NULL DEFAULT 'pending',
     cpld_status     TEXT    NOT NULL DEFAULT 'pending',
+    epld_status     TEXT    NOT NULL DEFAULT 'pending',
+    epld_state      TEXT    NOT NULL DEFAULT '{}',
     error_message   TEXT    NOT NULL DEFAULT '',
     state_verdict   TEXT    NOT NULL DEFAULT '',
     state_reasons   TEXT    NOT NULL DEFAULT '[]',
@@ -2995,6 +3130,13 @@ CREATE TABLE IF NOT EXISTS upgrade_devices (
     held_at         TEXT,
     commit_override_by     TEXT NOT NULL DEFAULT '',
     commit_override_reason TEXT NOT NULL DEFAULT '',
+    pair_key        TEXT    NOT NULL DEFAULT '',
+    pair_state      TEXT    NOT NULL DEFAULT '',
+    previous_image  TEXT    NOT NULL DEFAULT '',
+    previous_boot   TEXT    NOT NULL DEFAULT '',
+    previous_boot_sha512 TEXT NOT NULL DEFAULT '',
+    restart_note    TEXT    NOT NULL DEFAULT '',
+    stack_members   INTEGER NOT NULL DEFAULT 0,
     started_at      TEXT,
     completed_at    TEXT,
     created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
@@ -4899,6 +5041,7 @@ from routes.db.circuits import *  # noqa: E402,F403
 from routes.db.cloud import *  # noqa: E402,F403
 from routes.db.command_runs import *  # noqa: E402,F403
 from routes.db.component_templates import *  # noqa: E402,F403
+from routes.db.correlation_rules import *  # noqa: E402,F403
 from routes.db.credentials import *  # noqa: E402,F403
 from routes.db.critical_interfaces import *  # noqa: E402,F403
 from routes.db.custom_fields import *  # noqa: E402,F403
@@ -4906,6 +5049,7 @@ from routes.db.dcim import *  # noqa: E402,F403
 from routes.db.dcim_cables import *  # noqa: E402,F403
 from routes.db.device_model import *  # noqa: E402,F403
 from routes.db.dhcp_pools import *  # noqa: E402,F403
+from routes.db.diagnosis import *  # noqa: E402,F403
 from routes.db.discovery_crawl import *  # noqa: E402,F403
 from routes.db.dynamic_groups import *  # noqa: E402,F403
 from routes.db.endpoint_tracking import *  # noqa: E402,F403
@@ -4950,6 +5094,7 @@ from routes.db.path_tests import *  # noqa: E402,F403
 from routes.db.playbooks import *  # noqa: E402,F403
 from routes.db.poll_intervals import *  # noqa: E402,F403
 from routes.db.poller_health import *  # noqa: E402,F403
+from routes.db.port_links import *  # noqa: E402,F403
 from routes.db.qos import *  # noqa: E402,F403
 from routes.db.remote_pollers import *  # noqa: E402,F403
 from routes.db.reporting import *  # noqa: E402,F403
@@ -4961,6 +5106,7 @@ from routes.db.saved_paths import *  # noqa: E402,F403
 from routes.db.secrets_providers import *  # noqa: E402,F403
 from routes.db.security_events import *  # noqa: E402,F403
 from routes.db.services import *  # noqa: E402,F403
+from routes.db.session_locks import *  # noqa: E402,F403
 from routes.db.software import *  # noqa: E402,F403
 from routes.db.software_eol import *  # noqa: E402,F403
 from routes.db.source_status import *  # noqa: E402,F403
@@ -4972,6 +5118,7 @@ from routes.db.tool_history import *  # noqa: E402,F403
 from routes.db.topology import *  # noqa: E402,F403
 from routes.db.topology_availability import *  # noqa: E402,F403
 from routes.db.topology_overlay import *  # noqa: E402,F403
+from routes.db.topology_rules import *  # noqa: E402,F403
 from routes.db.topology_traffic import *  # noqa: E402,F403
 from routes.db.users import *  # noqa: E402,F403
 from routes.db.validation_rules import *  # noqa: E402,F403

@@ -71,12 +71,30 @@ picks is a leg of the path.
   device that two
   sources know, such as an FTDv that is also an AWS instance, is one node on
   the map, and the subnets of both can be picked.
-- A remote user connected with the Cato Client or the Appgate Client owns
-  its own address as a `/32` in the list, so typing that address, or
-  clicking the user on the map, starts the trace at the user rather than at
-  a wider range another source keeps for the whole client pool (a non-Meraki
+- **Remote users are picked by name.** A user connected with the Cato Client
+  or the Appgate Client is in the list as `Dana Reyes (10.88.0.11) - PoP New
+  York - dana.reyes@example.com`. Type part of the user's name, e-mail or
+  device name and pick the user below the box, or type one of them in full and
+  press Enter. (The domain of an e-mail finds nobody until an `@` is typed.)
+  Typing the user's address and clicking the user on the map make
+  the same pick, `Dana Reyes (10.88.0.11) · PoP New York`: the user, then the
+  PoP they are connected to. The trace starts at the user rather than at a
+  wider range another source keeps for the whole client pool (a non-Meraki
   VPN peer of a Meraki site that covers it, behind which nothing is
-  collected).
+  collected), and from a Cato user it is decided [as that
+  user](#user-and-users-group-criteria). A user on two devices, or two users
+  of one name, are listed in **is at** with their addresses.
+- A known user who is not connected is listed below the box as *not
+  connected* and cannot be picked: they have no address to trace from. Pick
+  another address as the source and type the user in the [User name
+  box](#the-user-name-box). The users of a VPN gateway (GlobalProtect, an
+  FTD's, OpenVPN) are not drawn on the map: type the name of a connected one
+  and press Enter, and a note gives the address to pick.
+- What is found for a typed name is listed below the box: up to 12 hosts and
+  users, then up to 50 subnets, and how many more match. Pick one with the
+  mouse, or with the arrow keys and Enter; Escape closes the list. Rows that
+  otherwise read the same end with their source, as in **is at** (subnets in
+  the exported file, with the name of the device).
 - The first of two picks is the source of the request.
 
 ## The Traffic box
@@ -109,11 +127,19 @@ leaving them *unknown* (see [User and users group
 criteria](#user-and-users-group-criteria)). The request of each trace then
 reads `Request, 192.0.2.10 → 198.51.100.20 as user alice@example.com`.
 **Reverse** traces a new connection from the other end, which is not the
-user's, so it is traced with no user. Leave the box empty to decide those
-rules by address only. A name longer than 128 characters or one with a
-control character is outlined in red with a message under the box, and the
-legs are not traced until it is fixed. The legs are traced again half a
-second after you stop typing.
+user's, so the name does not apply to it.
+
+A Cato user picked as the source needs nothing in the box: the trace is from
+that user already, and its request reads `... as user Dana Reyes`. A name
+typed in the box takes the connected user's place, to see what another user
+would get from there. From any other source, an empty box decides those rules
+by address only.
+
+As you type, the box offers the remote access users the sources know (Cato,
+Appgate, Panorama, FMC, OPNsense), connected or not. A name longer than 128 characters or one with a control
+character is outlined in red with a message under the box, and the legs are
+not traced until it is fixed. The legs are traced again half a second after
+you stop typing.
 
 ## The URL of a trace
 
@@ -124,7 +150,7 @@ the place the problem shows:
 
 | Parameter | Value |
 |---|---|
-| `trace_src` | The source: an IP address, a network, or the DNS name of a collected host |
+| `trace_src` | The source: an IP address, a network, the DNS name of a collected host, or the name, e-mail or device name of a connected remote user |
 | `trace_dst` | The destination: the same, or the name of an internet application |
 | `trace_traffic` | What you would type in **Traffic**; left out: any traffic |
 
@@ -147,12 +173,43 @@ feature):
 | A path test's detail ([Path Tests](path-tests.md)) | **Trace path** | Where the test runs from, to its target, with the test's protocol and port |
 | A probe's detail ([Service Monitoring](service-monitoring.md)) | **Trace path** | Where the probe runs from, to the host and port it checks (a DNS probe: its DNS server) |
 | The device page | **Trace from here**, **Trace to here** | The device's address is one end; the map asks for the other |
+| A [saved path](#saved-paths) | **Open on map** | Its ends and traffic, traced as its user. The URL does not hold that name, so a copy of the link traces without it |
 
 Where a check runs from is the address of the remote poller that runs it, as
 last reported, or for the Plexus server the address saved under
 [Check connectivity](software-versions.md#check-connectivity). Until that one
 is saved, a path test's trace starts at its first hop that is an inventory
 device, and a probe's trace asks for the source.
+
+## From an alert
+
+The page of one alert (**Monitoring > Alerts**) has a **Path Mode** section,
+for users with the `topology` feature:
+
+- For an alert on a device, type a destination and select **Trace from this
+  device**. Path Mode opens with the device's address as the source. Left
+  empty, the map asks for the destination.
+- For a path test or probe alert, **Trace the path of this path test** (or
+  **probe**) opens with both ends of that test. When the address a path test
+  runs from is not known, it starts at the first hop of its newest run that is
+  in the inventory. When no start is known, the map asks for the source; a DNS probe
+  that asks the system resolver has nothing to trace to.
+- **Saved paths through this device** lists each saved path whose newest run
+  over today's data crosses the device, with its status, verdict, summary and
+  the time it last ran. Users limited to selected inventory groups have none.
+
+## From an incident
+
+The page of one incident has a **Path Mode** section too, for users with the
+`topology` feature:
+
+- When the incident has a root cause device, type a destination and select
+  **Trace from this device**. Path Mode opens with that device's address as the
+  source. Users who may not read the device have no such control.
+- For each path test or probe its alerts are about, **Trace the path of this
+  path test** (or **probe**) opens with both ends, as on the alert page.
+
+An incident with neither has no section.
 
 ## A path test run on the map
 
@@ -239,6 +296,11 @@ runs and its alerts (`/topology?saved_path=<id>`).
   them.
 - What a saved path traces cannot be changed, since its runs answer that;
   save another one instead. **Edit** changes its name, schedule and alert.
+- **Open on map** traces it in Path Mode over today's data, as the user it was
+  saved with.
+
+The page of an alert on a device lists the saved paths whose newest run over
+today's data crosses that device (see [From an alert](#from-an-alert)).
 
 ### Comparing two runs
 
@@ -379,11 +441,50 @@ At each device the trace takes these steps in this order:
    blocks the flow; a next hop with no link on the map is unknown.
 
 In a rule set the first matching rule decides. When no rule matches, the
-set's default applies. A rule that also matches on something Plexus cannot
-evaluate, such as an application, an FQDN or a user group, gives *unknown*.
+set's default applies.
+
+### Rules that cannot be decided
+
+A rule can also match on something Plexus cannot evaluate, such as an
+application, an FQDN or a users group whose members were not read. Where
+this guide calls such a rule *unknown*, it may or may not apply, and the
+trace reads on past it:
+
+- When the rules after it, or the default, treat the flow the same way, it
+  makes no difference. The item is *allowed* or *blocked* by what decides
+  the flow in any case and names the rule at its end: "Rule 2 Block
+  contractors ...: denies it. It matches user Dana Reyes on users group
+  Contractors. Rule 1 may also apply, with the same result."
+- When they treat it another way, the item is *unknown*. It says why the
+  rule may apply, then what holds where it does not: "Rule 1 Block malware
+  category ... also matches on app category Malware, which Plexus cannot
+  evaluate. Where rule 1 does not apply, rule 2 Allow contractors ... allows
+  it." Where several rules leave it open, the text says why for the first,
+  names up to four others and says how many more there are. What such a rule
+  decides in any case, such as the ports its doubtful exception does not
+  touch, is said too: "In any case, rule 1 denies part of it."
+- When it makes a difference to some of the ports asked about only, and
+  others are sure to pass, the item is *allowed in part*.
+
+So a rule for a user or a users group still decides a flow when rules nobody
+can decide, such as those for application categories, come before it.
+
 A trace to an [application or domain](#internet-applications-and-domains)
 decides the application, category and domain criteria too, and a trace
 from a user the [user and users group criteria](#user-and-users-group-criteria).
+
+A rule whose *effect* is not known does end the rule set: what covers the
+flow there is *unknown*, whatever the rules after it say. That is:
+
+- a rule that stands for an access list the configuration does not define;
+- an IOS-XR access list entry that sets a next hop, and an NX-OS one that
+  redirects;
+- a Junos filter term that sends the traffic elsewhere (a routing instance, a
+  logical system, a next hop, an interface, a tunnel), hands it to another
+  filter, or takes statements from a configuration group;
+- an access rule an FTD leaves to Snort;
+- a FortiGate policy that sends the traffic into a policy-based VPN, or leaves
+  it to the security policies of NGFW policy-based mode.
 
 ### Which rule sets apply
 
@@ -395,14 +496,25 @@ and the site-to-site VPN firewall rules to traffic leaving over AutoVPN or a
 non-Meraki tunnel. Rule sets a device applies to all traffic are matched
 after the route lookup, when both interfaces are known: FTD prefilter and
 access control rules, which match the security zones of both, and Meraki
-switch ACLs. A prefilter rule that fastpaths the flow skips the access
-control policy; one that analyzes it hands it on.
+switch ACLs.
+
+An FTD decides each port in its prefilter policy first. What a prefilter rule
+fastpaths skips the access control policy, what one blocks is dropped, and the
+access control policy decides the ports that are left. With tcp 443
+fastpathed, an access control rule 1 that blocks everything and a trace of any
+traffic, the access control item reads "the prefilter's fastpath allows part
+of it; the rest is denied by rule 1." When the prefilter's rules were not read
+in full, one of them may fastpath the flow, so what the access control policy
+denies is *unknown*.
 
 A rule matches on protocol, source and destination, ports and zones. A rule
 that covers only part of the traffic asked about, such as a port range when
 any traffic is asked, does not decide on its own: when such rules allow part
 of what the deciding rule denies, or the other way round, the item is
-*allowed in part*. A monitor rule is listed and the next rule decides. When
+*allowed in part*. Each port belongs to the first rule that covers it, so a
+later rule for the same port counts for nothing: with tcp 443 denied for a
+user, then allowed for everyone and all else denied, any traffic from that
+user is *blocked*. A monitor rule is listed and the next rule decides. When
 the rules were cut at collection (the first 1000 FTD rules) and none
 matches, the item is *unknown*.
 
@@ -419,9 +531,10 @@ typed) and the port typed, or every port. For each protocol it lists:
   ports and is listed by name when it is allowed
 - **in part**: ports a rule opens or closes for only some of the addresses
   asked about, as when a subnet is traced and a rule names part of it
-- **not decided**: ports the rule set cannot decide: a matching rule that
-  also matches on something Plexus cannot evaluate, rules cut at
-  collection, or a default action that is not known
+- **not decided**: ports the rule set cannot decide: whether a rule
+  [that cannot be decided](#rules-that-cannot-be-decided) applies makes a
+  difference to them, the rules were cut at collection, or the default
+  action is not known
 
 Ports listed nowhere are denied. The set is worked out the way the device
 evaluates the rules: the first rule that matches a port decides it, so a
@@ -1002,12 +1115,12 @@ machine in the VNet `vnet-app-example` of the subscription
      Cato's cloud: the Cato network rules decide it. The item shows the
      address the rule leaves from, or each of them when there are several.
      When Cato does not report it, the item says the address is not known.
-     To trace as a user, pick the user's own address as the source (a Cato
-     Client user owns a `/32` in the list when the client is collected),
-     then type the user name in **User name (optional)**. That box decides
-     the rules that name users or user groups; in Path Mode it does not
-     place the source (a trace with no source device is [placed at the
-     user](#user-and-users-group-criteria)).
+     To trace as a connected Cato user, pick the user as the source: type
+     the name and choose the user, or click the user on the map. The rules
+     that name users or users groups are then decided for that user. **User
+     name (optional)** is only for tracing as somebody else; in Path Mode it
+     does not place the source (a trace with no source device is [placed at
+     the user](#user-and-users-group-criteria)).
    - **A public address in a collected subnet, picked as the source**, is
      used as it is, unless a NAT on the way changes it.
    - **A private source behind a collected firewall or appliance with source
@@ -1062,106 +1175,103 @@ the address step 5 gives, opened by its URL.
 ### User and users group criteria
 
 A trace can be from a user as well as from an address: the identity the
-network knows the source's traffic by, a user name or an e-mail
-(`Tracer.trace` `source_user`). Path Mode asks for one in its [User name
-box](#the-user-name-box) (`source_user` on `GET /api/topology/path`), the
-Reachability tab in its [User name box](#user-name) for every flow of a
-sweep (`source_user` on `GET /api/topology/reachability`), the
-Software page's [Check
-connectivity](software-versions.md#check-connectivity) asks for one, and
-so do the `trace_path` [AI access tool](ai-access.md#tool-reference) and the ChatOps
-[`trace` command](chatops.md#commands) (`as <user>`). Each takes a name of
-at most 128 characters without control characters, trimmed. Without one, a rule whose source names users or
-users groups matches on their addresses (a Cato remote user's VPN address,
-a users group's connected members') and is *unknown* where they cannot be
-resolved, as before. With one, the rule's user and users group criteria
-are decided for that user, beside the addresses the rule lists (any of
-them matches):
+network knows the source's traffic by. Plexus takes it from one of two
+places:
 
-- A **user** matches when the asked name or e-mail is its id, name or
-  e-mail (case and surrounding spaces do not count, and `example\alice` is
-  `alice` when only one of the two names a domain), from the collected
-  user list; a user the list does not hold is known by the id and name the
-  rule gives it, so asked about by an e-mail it is *unknown* ("it names
-  user Plexus Service, whose e-mail address is not collected").
+- **The connection.** From the address of a user connected to Cato, the
+  trace is from that user, with nothing to type: it starts at the user's
+  device, whose Client is what the flow comes in by. The result carries the
+  user's name in `source_user` and `source_user_from` `connection`. It
+  decides the rules of that Cato account only: any other firewall on the way
+  knows its users in its own way, so its user rules need a name. A whole
+  network as the source is from no user, and so is that address with another
+  device picked for it (the Cato Cloud, as one address of the user pool).
+  Traffic the user's [Split Tunnel](cato-topology.md) sends out of the device
+  directly does not come in by the Client: rules on its way are not decided
+  for the user.
+- **A name.** A user name or an e-mail given with the trace (`Tracer.trace`
+  `source_user`) decides the user rules of every firewall below. Where the
+  source is the device of another connected user, the name takes that user's
+  place; with no source device, the trace starts at the user named when that
+  is one connected user (see below). Path Mode asks for one in its [User name
+  box](#the-user-name-box) (`source_user` on `GET /api/topology/path`), the
+  Reachability tab in its [User name box](#user-name) for every flow of a
+  sweep (`source_user` on `GET /api/topology/reachability`), the Software
+  page's [Check connectivity](software-versions.md#check-connectivity) asks
+  for one, and so do the `trace_path` [AI access
+  tool](ai-access.md#tool-reference) and the ChatOps [`trace`
+  command](chatops.md#commands) (`as <user>`). Each takes a name of at most
+  128 characters without control characters, trimmed.
+
+With neither, a rule whose source names users or users groups matches on
+their addresses (a Cato remote user's VPN address, a users group's connected
+members') and is *unknown* where they cannot be resolved. With a user, the
+rule's user and group criteria are decided for that user, beside the
+addresses the rule lists (any of them matches):
+
+- A **user** matches when the user's id, name or e-mail is the rule's (case
+  and surrounding spaces do not count, and `example\alice` is `alice` when
+  only one of the two names a domain). A name or an e-mail you type stands
+  for the user of the collected user list it names, so a rule that knows the
+  user by any of the three is decided. A user the list does not hold is known
+  by the text alone, which a note of the trace says ("No user collected from
+  Cato Example Account has the name, e-mail or id typed"): check the spelling
+  then, since part of a name finds nobody. A rule's user the list does not
+  hold is known by the id and name the rule gives it, so asked about by an
+  e-mail it is *unknown* ("it names user Plexus Service, whose e-mail address
+  is not collected").
 - A **users group** matches when the user is one of its members (each by
   id, name and e-mail). A group whose members were not read is *unknown*
   ("may match user svc-plexus@example.com: it names users group All
   Staff, whose members are not collected").
+- A Cato **system group** stands for what Cato has it hold: **All Users**
+  every user of the account's user list; **All SDP Users** and **All VPN
+  Users** a listed user who is connected remotely (whether they count one in
+  the office, in Office Mode, is not known: *unknown* there); **All Remote
+  Users** the same, and never a user in the office; **All Sites** every
+  host behind a site, and never a remote user. Any other one (**All ZTNA
+  Users**) is *unknown*.
+- A name several users of the account share is not taken for one of them: a
+  rule that holds one and not another is *unknown* ("2 users of the account
+  are named lee park"), except in a trace that starts at the device of one
+  of them, which is from that one. Ask by e-mail, or pick the user. The users
+  a rule names as its destination, and the members of a users group there,
+  are told apart by id and e-mail too.
 - Other source criteria that are not addresses (a host, a floating subnet,
   a network interface) still make the rule *unknown*.
 
-A rule that matches says on what: "It matches user lee.park@example.com on
-users group Engineering". A rule that names users matches from any address
-then, and a rule whose users have no address now (none connected) can
-still match. The replies are not decided by user. The result carries
-`source_user`.
+A rule that matches says on what: "It matches user Dana Reyes on users group
+Contractors". A rule that names users matches from any address then, and a
+rule whose users have no address now (none connected) can still match. The
+replies are not decided by user.
+
+A Cato rule can also match on **how the user is connected**, all of which
+must fit: the **connection origin** (a remote Client, or a site: a user in
+Office Mode is at a site), the **device OS** and the **country**. The trace
+takes them from the connection its source is, whoever is named in the box,
+and says them with the user ("on user Dana Reyes, connection origin remote
+client, connection country United States and device OS WINDOWS"). The devices
+behind a site are not known, so there a rule that matches on an OS or a country is
+*unknown*. Device posture profiles and other device attributes are not
+collected: a rule that matches on one is *unknown* when the rest of it fits.
+
+An **exception** of a Cato firewall rule is decided like a rule of its own.
+One that fits the flow takes it out of the rule, which is listed with the
+reason ("Rule 1 Block remote users ... does not apply: its exception
+Contractors excludes this flow"), and the trace goes on with the next rule.
+An exception for some ports leaves the rule's other ports to it, so a trace
+of any traffic is taken out of a rule for tcp 443 by an exception for tcp
+443. One that cannot be decided leaves open whether the rule applies: the
+rule is *unknown* when it matches.
 
 A trace that names a user and no source device (no `source_node`: the
 Software page's Check connectivity, the `trace_path` tool, the ChatOps
-command, a Reachability sweep from one typed source, or the API or a saved
-path with addresses only) also starts at the user,
+command, a Reachability sweep from a typed source that holds the user's VPN
+address, or the API or a saved path with addresses only) also starts at the user,
 when the name, e-mail or id is that of exactly one remote user connected
 with the Cato Client now. The first hop is then the user's own device, so
 its [Split Tunnel](cato-topology.md) routes decide whether the flow goes to
 Cato at all.
-
-A source device that was picked is kept, with one exception. In Path Mode
-(and in the exported topology file) the source is always a pick with its
-device, and for a Cato remote user address pool that device is the **Cato
-Cloud**, which holds no user's Split Tunnel routes. So a trace from a pool
-address or a whole pool with the pool's Cato Cloud as its source device
-also starts at the user, when the name is that of exactly one connected
-remote user of that same Cato source. Any other picked device (a site's
-Socket, a firewall, a switch) is never replaced by the user's name. When
-no connected user, or several, have the name, the trace stays on the Cato
-Cloud and says so in a note; see the next part for what it then shows.
-
-#### A pool address with no user named
-
-A trace from a Cato remote user address pool (the Cato Cloud's **VPN
-address pools**), or from an address in one that no connected user holds,
-starts at the **Cato Cloud**: there is no device whose Split Tunnel routes
-it could follow, so the trace goes on as if the flow were sent to Cato.
-The same holds when a user is named but the trace still starts at the Cato
-Cloud: no connected remote user has the name, several have it, the one
-user's VPN address is not one the trace can use, or the source is a pool
-row of a [Reachability sweep](#user-name) that does not hold that user's
-VPN address.
-When an enabled Split Tunnel rule could send the
-destination out of the user's device directly instead, the Cato Cloud hop
-of the request has a *not decided* route item, **Split Tunnel policy**,
-that names each such rule with who it applies to and why:
-
-- *an exception*: a *route all to Cato except* rule whose ranges overlap
-  the destination;
-- *not selected*: a *route only selected* rule whose ranges do not hold
-  all of the destination;
-- *exceptions* or *selected destinations that are not addresses*: the rule
-  names domains, FQDNs, applications or a global IP range that was not
-  read (a *route only selected* rule whose ranges hold the destination
-  sends it to Cato whatever else it names, and is not listed);
-- *a file the user uploads* (a user-defined rule) and *an action Plexus
-  does not know*.
-
-The item lists five rules and counts the rest. It makes the request *not
-decided*: which rule applies depends on the user, so name the user (or
-pick the user's device in Path Mode) to decide it. With a user named the
-item says the trace is not from the device of one connected remote user
-with that name, and it is decided once exactly one such user is
-connected. There is no item when
-no rule could apply, when the policy is disabled or has no enabled rule,
-when the policy was not collected (the hop lists **Split Tunnel policy**
-among what was not collected), when the trace starts at a user's own
-device, when the source is not in a pool of the account, or in the
-replies. Nor is there one on a
-Cato Cloud hop the trace reaches later: when a user's rule sends the flow
-out of the device directly and the
-[local address](#a-remote-users-direct-traffic) the client table gives the
-device is in a pool of the account, the trace goes on from the Cato Cloud,
-and that rule has already decided the flow. A Cato account collected
-before the Cato Cloud kept the policy gets the item after its next
-collection.
 
 - A source address that is the user's VPN address is traced as typed.
 - Another source address is replaced by the user's VPN address, and a note
@@ -1180,11 +1290,22 @@ collection.
   [trace as of a past date](#a-trace-as-of-a-past-date) that reads such a
   snapshot.
 
-Where it applies: Cato's WAN and internet firewall rules and its Network
+A source device that was picked is kept, with one exception. In Path Mode
+(and in the exported topology file) the source is always a pick with its
+device, and for a Cato remote user address pool that device is the **Cato
+Cloud**, which holds no user's Split Tunnel routes. So a trace from a pool
+address or a whole pool with the pool's Cato Cloud as its source device
+also starts at the user, when the name is that of exactly one connected
+remote user of that same Cato source. Any other picked device (a site's
+Socket, a firewall, a switch) is never replaced by the user's name. When
+no connected user, or several, have the name, the trace stays on the Cato
+Cloud and says so in a note; see [A pool address with no user
+named](#a-pool-address-with-no-user-named) for what it then shows.
+
+Where a name applies: Cato's WAN and internet firewall rules and its Network
 Rules and their exceptions, so the rule that routes a user's traffic out,
-and with it the egress address, is the user's (a firewall rule's
-exception is still *unknown*, with or without a user), and the user
-fields of every other firewall Plexus reads: Palo Alto Panorama security
+and with it the egress address, is the user's, and the user fields of every
+other firewall Plexus reads: Palo Alto Panorama security
 rules' `source-user`, FortiGate firewall policies' users and groups, ASA
 and FTD access list entries' user arguments, SRX security policies'
 `source-identity` and FMC access control rules' users (below). On these
@@ -1260,6 +1381,52 @@ EXAMPLE\alice any ...`), from the configuration backup:
 - The special identities Failed Authentication, No Authentication Required
   and Unknown are traffic with no named user: they never match. Guest
   (captive portal guests) may be anyone: *unknown*.
+
+#### A pool address with no user named
+
+A trace from a Cato remote user address pool (the Cato Cloud's **VPN
+address pools**), or from an address in one that no connected user holds,
+starts at the **Cato Cloud**: there is no device whose Split Tunnel routes
+it could follow, so the trace goes on as if the flow were sent to Cato.
+The same holds when a user is named but the trace still starts at the Cato
+Cloud: no connected remote user has the name, several have it, the one
+user's VPN address is not one the trace can use, or the source is a pool
+row of a [Reachability sweep](#user-name) that does not hold that user's
+VPN address.
+When an enabled Split Tunnel rule could send the
+destination out of the user's device directly instead, the Cato Cloud hop
+of the request has a *not decided* route item, **Split Tunnel policy**,
+that names each such rule with who it applies to and why:
+
+- *an exception*: a *route all to Cato except* rule whose ranges overlap
+  the destination;
+- *not selected*: a *route only selected* rule whose ranges do not hold
+  all of the destination;
+- *exceptions* or *selected destinations that are not addresses*: the rule
+  names domains, FQDNs, applications or a global IP range that was not
+  read (a *route only selected* rule whose ranges hold the destination
+  sends it to Cato whatever else it names, and is not listed);
+- *a file the user uploads* (a user-defined rule) and *an action Plexus
+  does not know*.
+
+The item lists five rules and counts the rest. It makes the request *not
+decided*: which rule applies depends on the user, so name the user (or
+pick the user's device in Path Mode) to decide it. With a user named the
+item says the trace is not from the device of one connected remote user
+with that name, and it is decided once exactly one such user is
+connected. There is no item when
+no rule could apply, when the policy is disabled or has no enabled rule,
+when the policy was not collected (the hop lists **Split Tunnel policy**
+among what was not collected), when the trace starts at a user's own
+device, when the source is not in a pool of the account, or in the
+replies. Nor is there one on a
+Cato Cloud hop the trace reaches later: when a user's rule sends the flow
+out of the device directly and the
+[local address](#a-remote-users-direct-traffic) the client table gives the
+device is in a pool of the account, the trace goes on from the Cato Cloud,
+and that rule has already decided the flow. A Cato account collected
+before the Cato Cloud kept the policy gets the item after its next
+collection.
 
 ### Cato network rules and the egress address
 
@@ -1393,7 +1560,7 @@ view the finding's **Resource** opens; both endpoints need the
 | Meraki | Layer 3 firewall rules, inbound firewall rules, site-to-site VPN firewall rules, 1:1 NAT, port forwarding, 1:Many NAT, VPN subnet translation, static and AutoVPN routes, routes to non-Meraki VPN peers, switch ACLs and SVI routes | Layer 7 firewall rules, group policies |
 | Cisco FMC | Prefilter rules, access control rules (their users decided for a trace from a user), NAT rules, connected and static routes, site-to-site VPN protected networks | Routes learned by BGP, OSPF or EIGRP, access control rules beyond the first 1000 |
 | Palo Alto Panorama | Security rules in the order each firewall applies them (shared, device group and ancestors, pre then post, the intrazone and interzone default rules) with their zones, addresses and services, NAT rules, connected routes, GlobalProtect address pools on their gateway's tunnel interface (a flow from a pool address enters in that interface's zone), the firewall's routing table (static, BGP, OSPF) or else its configured static routes, IPsec tunnels and their state | Rules configured on the firewall itself, App-ID (a rule with applications or `application-default` is unknown when it matches), users, URL categories, FQDNs and dynamic address groups, routes learned by BGP or OSPF when the routing table was not read; see [panorama-topology.md](panorama-topology.md#search-and-path-mode) |
-| Cato | The hops: Socket or remote user, PoP, Cato Cloud, PoP, Socket; the WAN firewall rules for a destination a site's range or a user's address covers (WAN traffic) and the internet firewall rules for any other destination, a private one included (internet traffic), applied once at the PoP the flow enters by; a remote user's Split Tunnel rule (the first enabled one that matches the user, by name or users group membership, else all traffic to Cato): the global IP ranges of a *route all to Cato except* rule leave the device directly and the rest goes to the PoP, the global IP ranges of a *route only selected* rule go to the PoP and the rest leaves the device directly; a rule whose source network (any managed or unmanaged network) the configuration cannot decide is settled by the Split Tunnel configuration the user's Cato Client reported for the device connected now (its latest Client Connectivity Policy event): *Disabled* is all traffic to Cato, *Admin Defined* or *User Defined* decides the rule when only one rule that may apply has that mode; a user in Office Mode is behind the site, where the policy does not apply; at the Cato Cloud, the INTERNET Network Rules: the first rule that matches on addresses, its route and the allocated IP the flow leaves from, with the rules ahead of it that match only by name listed ([details](#cato-network-rules-and-the-egress-address)) | The shared public address of a PoP (a flow leaving behind one has an unknown public source), the contents of custom categories, the internet path of a backhauled flow; routes learned by BGP; rule objects Plexus cannot turn into addresses (groups and users groups whose members were not read in full or include a host or VLAN, containers, applications, categories, countries) make a rule that matches *unknown*; a group or users group read in full is resolved to its members' addresses (a users group to its connected members' VPN addresses); a user's default route is *unknown* when its Split Tunnel rule names domains, FQDNs, applications or a global IP range that was not read, covers web traffic only, is user-defined, when a rule ahead of it may apply (users groups whose members were not read in full, managed networks with no Client report for the current device or a report that fits several rules, an OS or country Cato did not report), or when the policy was not collected; the network of the user's device (its local subnet, and its local address unless the Meraki client table places it; see [A remote user's direct traffic](#a-remote-users-direct-traffic)); see [cato-topology.md](cato-topology.md#search-and-path-mode) |
+| Cato | The hops: Socket or remote user, PoP, Cato Cloud, PoP, Socket; the WAN firewall rules for a destination a site's range or a user's address covers (WAN traffic) and the internet firewall rules for any other destination, a private one included (internet traffic), applied once at the PoP the flow enters by and decided for the connected user the source is: users, users groups, system groups, connection origin, device OS, country and exceptions ([details](#user-and-users-group-criteria)); a remote user's Split Tunnel rule (the first enabled one that matches the user, by name or users group membership, else all traffic to Cato): the global IP ranges of a *route all to Cato except* rule leave the device directly and the rest goes to the PoP, the global IP ranges of a *route only selected* rule go to the PoP and the rest leaves the device directly; a rule whose source network (any managed or unmanaged network) the configuration cannot decide is settled by the Split Tunnel configuration the user's Cato Client reported for the device connected now (its latest Client Connectivity Policy event): *Disabled* is all traffic to Cato, *Admin Defined* or *User Defined* decides the rule when only one rule that may apply has that mode; a user in Office Mode is behind the site, where the policy does not apply; at the Cato Cloud, the INTERNET Network Rules: the first rule that matches on addresses, its route and the allocated IP the flow leaves from, with the rules ahead of it that match only by name listed ([details](#cato-network-rules-and-the-egress-address)) | The shared public address of a PoP (a flow leaving behind one has an unknown public source), the contents of custom categories, the internet path of a backhauled flow; routes learned by BGP; rule objects Plexus cannot turn into addresses (groups and users groups whose members were not read in full or include a host or VLAN, containers, applications, categories, device posture profiles and other device attributes, and the device OS and country of a flow from no connected user) make a rule that matches *unknown*; a group or users group read in full is resolved to its members' addresses (a users group to its connected members' VPN addresses); a user's default route is *unknown* when its Split Tunnel rule names domains, FQDNs, applications or a global IP range that was not read, covers web traffic only, is user-defined, when a rule ahead of it may apply (users groups whose members were not read in full, managed networks with no Client report for the current device or a report that fits several rules, an OS or country Cato did not report), or when the policy was not collected; the network of the user's device (its local subnet, and its local address unless the Meraki client table places it; see [A remote user's direct traffic](#a-remote-users-direct-traffic)); see [cato-topology.md](cato-topology.md#search-and-path-mode) |
 | Appgate SDP | The hops: user, Gateway. Each Gateway applies the **Entitlements** of its site (sources the tunnel addresses of the connected users that hold each one, default deny) and its **Allowed destinations**, routes each user's tunnel address back over the tunnel, and translates the client pool when the site uses SNAT; a user routes what its entitlements cover to the Gateway that grants them and has no other route (split tunnel) unless a site is its default gateway | Entitlement hosts that are names (`dns://`, `aws://`...), HTTP method rules and, without the per-user access details, which users hold an entitlement; see [appgate-topology.md](appgate-topology.md#search-and-path-mode) |
 | Inventory devices | Read from the latest route capture and configuration backup, which **Sources → All other devices (SSH) → Collect**, the monitoring poll (routes) or a Config Backups policy (configuration) write; see [below](#inventory-devices-and-configuration-backups). The routes of the latest SSH route table capture, with every VRF's table where the platform lists them (Cisco IOS, IOS-XE, NX-OS, IOS-XR, ASA and FTD, Arista EOS, Juniper Junos, Fortinet FortiOS, Aruba AOS-CX and AOS-Switch); for an OPNsense firewall, the routing table and interface addresses its collection stores instead of an SSH capture. From the latest successful [configuration backup](#inventory-devices-and-configuration-backups) of those platforms: the access lists applied to each interface, in and out (switches and routers, Junos filters), the stateful rule sets of a firewall (ASA / FTD access groups and security levels, SRX security policies, FortiGate firewall policies), their NAT rules, the interface addresses, secondaries, zones, VRFs and HSRP / VRRP / GLBP / VARP / active-gateway addresses, and the connected and static routes of the VRFs the capture lacks | Access lists of a device without a successful configuration backup, or of a platform Plexus does not read (PAN-OS: trace it through a Panorama); objects, object groups, address books, applications, services and port names the configuration does not define, FQDN, geography and wildcard objects, wildcard masks that are not a prefix, time ranges and schedules, DSCP, TCP flag and ICMP type matches, users, identities and security groups, negated matches (a rule that uses one is *unknown* when it matches; users and identities are decided for a trace from a user); IPv6 access lists and policies, port and MAC access lists, VLAN access maps, classifier and traffic policies, policy-based routes other than Cisco route-maps, zone-based firewall policies, inspection and application services, VPN tunnels, other VDOMs and contexts; without a route capture, the routes learned by the routing protocols the configuration runs |
 | AWS | Route tables, transit gateways, VPC peerings, network ACLs, security groups, as in [the AWS check of a path](aws-topology.md#the-aws-check-of-a-path) | See that section |
@@ -1403,7 +1570,7 @@ view the finding's **Resource** opens; both endpoints need the
 Whether what is not collected makes a hop *unknown* or is a note is
 explained under [What is not collected](#what-is-not-collected). A Cato
 trace between sites is decided by the WAN firewall at the PoP the flow
-enters by, and is *unknown* only where a rule that names something Plexus
+enters by, and is *unknown* only where it matters whether a rule that names something Plexus
 cannot evaluate (a users group whose members were not read, an application) matches. A flow to the internet leaves the Cato Cloud as its Network Rules decide (see [Cato network rules and the egress address](#cato-network-rules-and-the-egress-address)). The other Cato policies (the WAN rules of the Network Rules, Socket LAN, TLS inspection, client connectivity and the rest) are listed in the node details, not applied in the trace. A trace from a
 Cato remote user first follows the user's Split Tunnel rule, which decides
 whether the flow enters Cato at all.
@@ -1521,9 +1688,10 @@ zone-based firewall policies, inspection, VPN tunnels, other VDOMs and contexts.
 cannot turn into addresses, protocols and ports (an object, group, address
 book, application or port name the configuration does not define, an FQDN,
 geography or wildcard object, a wildcard mask that is not a prefix, a time
-range or schedule, a DSCP, TCP flag or ICMP type match, a user, identity or
-security group, a negated match) makes a flow it matches *unknown*, never
-allowed. A trace from a user decides the users, user groups and source
+range or schedule, a DSCP or TCP flag match, an [ICMP type](#limits), a user,
+identity or security group, a negated match) is one that [cannot be
+decided](#rules-that-cannot-be-decided): it makes a flow it matches *unknown*
+where it matters whether it applies. A trace from a user decides the users, user groups and source
 identities of FortiGate, ASA / FTD and SRX rules (see [User and users group
 criteria](#user-and-users-group-criteria)); security groups stay *unknown*.
 
@@ -1534,6 +1702,7 @@ AOS-CX `apply access-list ip`, Junos `filter input|output`, a filter list
 read as the one filter its filters make) is a rule set of its own, named
 after the list, direction and interface (*ACL USERS-IN in on Vlan10*). It
 applies only to traffic entering (`in`) or leaving (`out`) that interface,
+by any of its addresses (secondary and virtual ones included),
 and is matched after the route lookup with the other rule sets a device
 applies to all traffic. Entries are matched in order and the first that
 matches decides; when none does, the implicit deny at the end of every
@@ -1542,9 +1711,10 @@ These rule sets are stateless, so the replies are matched again on the
 interfaces they arrive on and leave by: an entry with `established` (Junos
 `tcp-established`) matches TCP replies only and never lets in a request,
 which opens the connection. A binding to an access list the configuration
-does not define is *unknown* when a flow meets it; so is an IOS-XR entry
-that sets a next hop, and a Junos term with an `except` address or
-filter-based forwarding.
+does not define is *unknown* when a flow meets it, and so is what an IOS-XR
+entry with a next hop of its own, an NX-OS entry that redirects or a Junos
+term with filter-based forwarding matches. A Junos term with an `except`
+address cannot be decided.
 
 **Cisco ASA and FTD.** Interfaces are known by their `nameif`, in the rules,
 the NAT rules and the route table alike. An access list bound with
@@ -1556,13 +1726,13 @@ security levels: traffic may leave by an interface of a lower level, needs
 interface it arrived on, and never passes through a management-only
 interface. All these rule sets are stateful, so the replies of an allowed
 request pass. Objects and object groups are resolved to addresses and ports;
-a network group that holds an FQDN object matches any address, so a flow
-against it is *unknown* rather than missed. NAT is read in ASA order (twice
+a network group that holds an FQDN object matches any address, so an entry
+that names it cannot be decided, rather than being missed. NAT is read in ASA order (twice
 NAT, object NAT, twice NAT after auto) and traced like FMC NAT; a rule whose
 networks or services are not all addresses or single ports is listed as not
 collected. On an FTD, the LINA access list is read with its `ifc` interfaces
-as zones; a permit entry of a rule LINA labels other than *L4 RULE* is
-*unknown*, since Snort may still decide it by application, URL or user. Not
+as zones; what a permit entry of a rule LINA labels other than *L4 RULE*
+matches is *unknown*, since Snort may still decide it by application, URL or user. Not
 collected: site-to-site and remote access VPN, inspection policies, multiple
 context and transparent mode, IPv6, EtherType and
 WebVPN access lists, and the pre-8.3 `nat` / `global` / `static` syntax.
@@ -1595,8 +1765,8 @@ interface or an IP pool) and the central SNAT map when central NAT is on.
 Only the root VDOM (or the first one) is read; the others are listed as not
 collected, as are IPv6, proxy, multicast, local-in and DoS policies, IPsec
 tunnels, policy routes, SD-WAN rules, load-balance and FQDN virtual IPs. In
-NGFW policy-based mode the security policies are not read, so every policy
-entry is *unknown*. An interface address learned by DHCP or PPPoE is not in
+NGFW policy-based mode the security policies are not read, so whatever a
+policy matches is *unknown*. An interface address learned by DHCP or PPPoE is not in
 the configuration; the route capture supplies its network.
 Without a route capture the trace uses the static routes of the saved
 configuration: the lowest distance wins, then the lowest priority, so a
@@ -1698,7 +1868,10 @@ The HTML export (`GET /api/topology/export.html`) carries the traces of the
 path open in Path Mode when the export is made: both directions of every leg
 between two subnets or addresses, for the traffic asked about, the direction
 from the first pick to the second as the user in the **User name** box when
-one is given (the other direction is a new connection, with no user).
+one is given (the other direction is a new connection, which that name does
+not apply to). A connected Cato user is traced as that user in the file too.
+The file's subnet box finds a remote user by name, e-mail or device name, as
+Path Mode does, and says when a known user was not connected at the export.
 
 It also carries the path tracer itself, so the file traces any other two
 subnets or addresses, offline, with no server and no network access: the
@@ -1822,7 +1995,8 @@ empty Destination: given with a destination, the sweep is refused.
 ### One source
 
 Type a **Source** (an IP address or network, `source`; the suggestions are
-the collected subnets) and it replaces the source filters: only that source
+the collected subnets and the connected remote users, who are also found by
+e-mail or device name) and it replaces the source filters: only that source
 is traced. With a **Destination** the sweep is one trace, exactly the Path
 Mode trace from the source to the destination; with Destination empty, the
 source is traced to every destination network the `to_*` filters keep,
@@ -1846,8 +2020,8 @@ criteria](#user-and-users-group-criteria)), so a sweep answers *which
 networks can this user not reach the server from?* The replies are traced
 with no user. The results then read *... with tcp/445 as user
 alice@example.com*, **Trace** on a row traces it as the same user (its
-**Reverse** with none), and the downloads add `-as-<user>` to their name.
-Leave the box empty to decide those rules by address only.
+**Reverse** without the name), and the downloads add `-as-<user>` to their
+name.
 
 When the name is that of exactly one remote user connected with the Cato
 Client, that user's Split Tunnel applies only to the rows whose source
@@ -1863,10 +2037,20 @@ user named, and the user decides only the rules that name users or users
 groups. A sweep does not move a row to the user, so the Source column always
 names the network that was traced or the pool the user is in.
 
-A name longer
-than 128 characters or one with a control character is outlined in red with
-a message under the box, and the sweep does not run until it is fixed.
-**List networks** traces nothing and ignores the box.
+A name longer than 128 characters or one with a control character is
+outlined in red with a message under the box, and the sweep does not run
+until it is fixed. **List networks** traces nothing and ignores the box.
+
+When a Cato account on the way has no user of the name typed, a note under
+the heading of the results says so ("No user collected from Cato Example
+Account has the name, e-mail or id typed"), as do the summary of a download
+and `notes` in the API's answer. Check the spelling then: the rules of that
+account that name users were decided for the text alone.
+
+With the box empty, a flow from a connected Cato user's address is traced as
+that user, and any other by address only. So a sweep of the kind **Remote
+users** traces every connected Cato user to the destination as themselves:
+*which users cannot reach this server?*
 
 ### List only
 
@@ -1909,15 +2093,16 @@ covers that port only.
 than collected data, as the notes under a Path Mode trace do: an address
 placed on a device only because that device was picked (*Nothing collected
 says 203.0.113.77 is on Edge 01: it was placed there only because that was
-picked for the source.*), a picked device that is not on the map, a **User
-name** that matches no connected remote user, or several, or whose VPN
-address is not the source, and each next hop of the request or the replies
+picked for the source.*), a picked device that is not on the map, a user
+pool traced from the VPN address of the connected user in **User name** (see
+[User name](#user-name)), and each next hop of the request or the replies
 that was matched to a device by its address only (*Next hop 198.51.100.2 was
 matched to Core 01 by its address only: no link on the map joins them.*).
 Read such a verdict as resting on that placement, and check it in the row's
 **Trace**. The other notes of the trace are here too, for example that a
-source's snapshot is too old to hold forwarding data. A row whose trace has
-no notes has an empty cell.
+source's snapshot is too old to hold forwarding data; that an account has no
+[user](#user-name) of the name typed is said once, above the results. A row
+whose trace has no other notes has an empty cell.
 
 A **Check incomplete** row means the trace could not decide: something the
 flow depends on was not collected (the deciding item names it, for example a
@@ -2025,7 +2210,11 @@ the [trace history](#trace-history) of Path Mode.
 ## Limits
 
 - Only IPv4 addresses and networks can be typed in Path Mode.
-- ICMP types are not told apart.
+- A trace of ICMP does not say which ICMP type. It matches a rule for a ping
+  (echo request; echo reply too on Cisco switches and routers, Arista, Aruba
+  and Juniper). Whether a rule for another type applies [cannot be
+  decided](#rules-that-cannot-be-decided), and on ASA, FTD and FMC that holds
+  for a ping's types too. AWS rules are read without their ICMP type.
 - An HTML export without the path tracer (`engine=0`, or no runtime when it
   was made) cannot trace anything other than the legs it carries: a leg
   picked inside the file shows the path over the links only. A leg with a
@@ -2060,9 +2249,10 @@ the [trace history](#trace-history) of Path Mode.
 
 | Method | Path | Notes |
 |---|---|---|
-| `GET` | `/api/topology/path` | Traces a flow hop by hop. `source`, `destination`: an IP address or network (or the DNS name a cloud collector reported for a managed service), 1 to 253 characters. Optional `source_node`, `destination_node`: the map node ids of the devices that own the ends. Optional `protocol`: `tcp`, `udp`, `icmp`, `any` or empty for any traffic. Optional `port`: 0 to 65535. Optional `destination_app` (1 to 128 characters): an [application or domain](#internet-applications-and-domains) the flow is for; `destination` is then optional, and the result carries `destination_app` (`name`, `domain`, `address`, the address traced or `null` when none was found, and `categories`). One of `destination` and `destination_app` is required. Optional `as_of`: a [past date](#a-trace-as-of-a-past-date) (ISO 8601; no zone: UTC; HTTP 400 unless it is in the past), which the result carries. Optional `source_user`: the [user the flow is from](#user-and-users-group-criteria), a name or an e-mail, trimmed, at most 128 characters and no control characters (else HTTP 400; over 256 HTTP 422); rules that name users or users groups are decided for it in the request, and the result carries `source_user`; empty asks about no user. Returns `applies`, `traffic`, `source`, `destination`, `verdict` (`allowed`, `blocked`, `unreachable`, `partial`, `unknown`), `summary`, `ports`, `asymmetric` (`status` `no`, `yes` or `unknown`, and `text`), `request` and `reply` (each `verdict`, `summary`, `ports` and `hops`, and, with several [equal-cost paths](#equal-cost-paths), `paths`: the others, each `label`, `verdict`, `summary` and `hops`) and `notes`. `source` and `destination` carry `access` (`mac_address`, `host_id`, `hostname`, `port_name`, `vlan`, `last_seen`, `text`) when the end is one address and the caller has the MAC tracking feature. A hop through an inventory device has `interfaces`, each with `direction` (`in` or `out`), `name`, `measured`, `utilization_pct`, `in_bps`, `out_bps`, `speed_mbps`, `in_errors_per_sec`, `out_errors_per_sec`, `in_drops_per_sec`, `out_drops_per_sec` and `polled_at`; a value that was not measured is `null`. Each hop has `node`, `edge`, `label`, `site`, `provider`, `in`, `out`, `status` and `items`, and, on a request hop through an OPNsense firewall with firewall log evidence in the window, `log_evidence` (`window_hours`, `trace_says` `allowed`, `blocked` or empty, `rules` [`number`, `description`, `rule_key`, `logs_packets`, `passes`, `blocks`, `last_seen`], `flow` {`matched`, `passes`, `blocks`, `last_seen`, `rules`} or `null` when an end is no address or network, `contradiction`: a sentence when the log disagrees with the trace, else empty); each item `stage`, `status`, `where`, `text`, `rule` and, on the item that states a rule set's decision, `ports`. A `ports` value is `{"allowed": {"tcp": "80, 443", "icmp": "any"}, "partial": {"tcp": "8000-8080"}, "unknown": {}, "text": "allowed tcp 80, 443 · icmp; in part tcp 8000-8080"}`, with only the protocols asked about and only those that have ports in each list, or `null` for a direction that was not traced and for a trace that does not apply. A bad parameter returns HTTP 400 |
+| `GET` | `/api/topology/path` | Traces a flow hop by hop. `source`, `destination`: an IP address or network (or the DNS name a cloud collector reported for a managed service), 1 to 253 characters. Optional `source_node`, `destination_node`: the map node ids of the devices that own the ends. Optional `protocol`: `tcp`, `udp`, `icmp`, `any` or empty for any traffic. Optional `port`: 0 to 65535. Optional `destination_app` (1 to 128 characters): an [application or domain](#internet-applications-and-domains) the flow is for; `destination` is then optional, and the result carries `destination_app` (`name`, `domain`, `address`, the address traced or `null` when none was found, and `categories`). One of `destination` and `destination_app` is required. Optional `as_of`: a [past date](#a-trace-as-of-a-past-date) (ISO 8601; no zone: UTC; HTTP 400 unless it is in the past), which the result carries. Optional `source_user`: the [user the flow is from](#user-and-users-group-criteria), a name or an e-mail, trimmed, at most 128 characters and no control characters (else HTTP 400; over 256 HTTP 422); rules that name users or users groups are decided for it in the request, and the result carries `source_user`; empty, a flow from the address of a user connected to Cato is traced as that user, whose name the result carries in `source_user` with `source_user_from` `connection`. Returns `applies`, `traffic`, `source`, `destination`, `verdict` (`allowed`, `blocked`, `unreachable`, `partial`, `unknown`), `summary`, `ports`, `asymmetric` (`status` `no`, `yes` or `unknown`, and `text`), `request` and `reply` (each `verdict`, `summary`, `ports` and `hops`, and, with several [equal-cost paths](#equal-cost-paths), `paths`: the others, each `label`, `verdict`, `summary` and `hops`) and `notes`. `source` and `destination` carry `access` (`mac_address`, `host_id`, `hostname`, `port_name`, `vlan`, `last_seen`, `text`) when the end is one address and the caller has the MAC tracking feature. A hop through an inventory device has `interfaces`, each with `direction` (`in` or `out`), `name`, `measured`, `utilization_pct`, `in_bps`, `out_bps`, `speed_mbps`, `in_errors_per_sec`, `out_errors_per_sec`, `in_drops_per_sec`, `out_drops_per_sec` and `polled_at`; a value that was not measured is `null`. Each hop has `node`, `edge`, `label`, `site`, `provider`, `in`, `out`, `status` and `items`, and, on a request hop through an OPNsense firewall with firewall log evidence in the window, `log_evidence` (`window_hours`, `trace_says` `allowed`, `blocked` or empty, `rules` [`number`, `description`, `rule_key`, `logs_packets`, `passes`, `blocks`, `last_seen`], `flow` {`matched`, `passes`, `blocks`, `last_seen`, `rules`} or `null` when an end is no address or network, `contradiction`: a sentence when the log disagrees with the trace, else empty); each item `stage`, `status`, `where`, `text`, `rule` and, on the item that states a rule set's decision, `ports`. A `ports` value is `{"allowed": {"tcp": "80, 443", "icmp": "any"}, "partial": {"tcp": "8000-8080"}, "unknown": {}, "text": "allowed tcp 80, 443 · icmp; in part tcp 8000-8080"}`, with only the protocols asked about and only those that have ports in each list, or `null` for a direction that was not traced and for a trace that does not apply. A bad parameter returns HTTP 400 |
 | `GET` | `/api/topology/path/apps` | Suggestions for `destination_app`. Optional `q` (up to 128 characters; case-insensitive substring, names that start with it first) and `limit` (1 to 50, default 20). Returns `items`, each `name`, `kind` (`application`, `category` or `domain`) and `source` (`Cato application catalog`, `Cato custom application` or `Named by <rule set>`) |
-| `GET`, `POST` | `/api/topology/saved-paths` | [Saved paths](#saved-paths). `GET` returns `saved_paths` (each with its trace, `scheduled`, `interval_seconds`, `alert_on_change`, `status` (`unknown`, `expected`, `changed`, `error`), `verdict`, `summary`, `last_run_at`, `last_changed_at`, `last_error`, `last_run_id`, `expected_run_id`) and `available` (`false` for a caller limited to selected inventory groups, who has none). `POST` saves and runs one: JSON body `name` (unique), `source`, one of `destination` and `destination_app`, optional `source_node`, `destination_node`, `protocol`, `port`, `source_user` as for `/api/topology/path`, `scheduled`, `interval_seconds` (300 to 604800, default 3600), `alert_on_change`. HTTP 400 when it cannot be traced, 409 for a name in use. Writes need `topology.write` |
+| `GET` | `/api/topology/path/users` | Suggestions for `source_user`: the remote access users the sources know (Cato, Appgate, Panorama, FMC, OPNsense). Optional `q` (up to 128 characters; part of the name, e-mail address or device name in any case, the domain of an address only when `q` has an `@`; names and e-mail addresses that start with it come first, connected users before the others) and `limit` (1 to 50, default 20). Returns `items`, each `name`, `email`, `device`, `connected`, `address` (the VPN address of a connected user, else empty), `last_seen`, `org_ref`, `org_name` and `provider`. A caller limited to selected inventory groups gets none |
+| `GET`, `POST` | `/api/topology/saved-paths` | [Saved paths](#saved-paths). `GET` returns `saved_paths` (each with its trace, `scheduled`, `interval_seconds`, `alert_on_change`, `status` (`unknown`, `expected`, `changed`, `error`), `verdict`, `summary`, `last_run_at`, `last_changed_at`, `last_error`, `last_run_id`, `expected_run_id`) and `available` (`false` for a caller limited to selected inventory groups, who has none). `GET` takes `host_id` to keep the paths whose newest run over today's data crosses that inventory host. `POST` saves and runs one: JSON body `name` (unique), `source`, one of `destination` and `destination_app`, optional `source_node`, `destination_node`, `protocol`, `port`, `source_user` as for `/api/topology/path`, `scheduled`, `interval_seconds` (300 to 604800, default 3600), `alert_on_change`. HTTP 400 when it cannot be traced, 409 for a name in use. Writes need `topology.write` |
 | `PUT`, `DELETE` | `/api/topology/saved-paths/{id}` | Change `name`, `scheduled`, `interval_seconds` and `alert_on_change`, or delete it with its runs |
 | `POST` | `/api/topology/saved-paths/{id}/run` | Run it now. Optional JSON body `as_of`: a past time (ISO 8601), stored as a run that changes no state. Returns `run_id` and `saved_path` |
 | `POST` | `/api/topology/saved-paths/{id}/accept` | Make the newest run the expected one and resolve the alert |
@@ -2073,6 +2263,6 @@ the [trace history](#trace-history) of Path Mode.
 | `DELETE` | `/api/topology/history/{kind}/{entry_id}` | Forgets one of the caller's runs; HTTP 404 when the caller has no such entry of that `kind` |
 | `DELETE` | `/api/topology/history/{kind}` | Forgets all of the caller's runs of `kind`. Returns `removed` |
 | `POST` | `/api/topology/summarize` | [Summarize addresses](#summarize-addresses). JSON body: `addresses` (required, up to 200,000 characters: IP addresses and networks split on newlines, commas, semicolons and spaces; at most 5,000 entries), `prefix` (optional roll-up prefix length; IPv4 0 to 32, IPv6 0 to 128), `max_routes` (optional, at least 1, per IP version) and the source filters of the reachability sweep as strings (`sources`, `providers`, `kinds`, `vlans`, `name`, `exclude`, `sites`, `within`, `overlaps`, `in_vpn`), which pick the collected networks each route is checked against. Returns `generated_at`, `input_count`, `unique_count`, `prefix`, `max_routes`, `filters` (the effective filters), `route_count`, `routes` (each with `cidr`, `version`, `prefixlen`, `addresses`, `inputs` (the distinct inputs it covers, sorted), `input_count`, `input_addresses` (the addresses the inputs hold) and `overlaps`: the collected networks it overlaps, with the network fields of a [listed](#list-only) row and `relation` `equal`, `inside`, `contains` or `overlaps`), `text` (the routes, one per line) and `uncovered` (always empty: every input is covered). A bad address, prefix, `max_routes` or filter, or more than 5,000 entries, returns HTTP 400 |
-| `GET` | `/api/topology/reachability` | The [reachability sweep](#reachability-sweep): traces one flow to `destination` (an IP address or network, optional) from every source network the filters keep. Optional `destination_node` (map node id of the device that owns the destination) or `destination_org_ref` + `destination_node_id` (the source and snapshot node of a picked subnet; `-4` and the host id for an inventory device); `protocol` and `port` as for `/api/topology/path`; filters `sources`, `providers`, `kinds`, `vlans`, `name`, `exclude`, `sites`, `within`, `overlaps`, `in_vpn`; `format` `json` (default), `csv` or `xlsx`, with optional `verdict` for a download of one verdict's rows. Optional `source_user`: the [user](#user-name) every request of the sweep is traced as, as for `/api/topology/path`: a name or an e-mail, trimmed, at most 128 characters and no control characters (else HTTP 400; over 256 HTTP 422); rules that name users or users groups are decided for it in the requests, the JSON carries `source_user` and a download's name has `-as-<user>` after the traffic; empty asks about no user. With `destination` empty the sweep is a [matrix](#many-destinations): the destination filters `to_sources`, `to_providers`, `to_kinds`, `to_vlans`, `to_name`, `to_exclude`, `to_sites`, `to_within`, `to_overlaps`, `to_in_vpn` pick the destination networks and every source network is traced to every destination network; `to_*` with a `destination`, or `destination_node` / `destination_org_ref` / `destination_node_id` without one, returns HTTP 400. Optional `source` (an IP address or network, up to 64 characters) traces [one source](#one-source) in place of the filtered source networks, to `destination` or to every `to_*` destination network it does not overlap, with optional `source_node` or `source_org_ref` + `source_node_id` for its owner; `source` with any source filter, `source_node` / `source_org_ref` / `source_node_id` without `source`, or a `source` that is not an IP address or network returns HTTP 400. Optional `list=1` [lists](#list-only) the networks the source filters keep without tracing them: `source`, its owner, the `to_*` filters, `protocol`, `port`, `source_user`, `verdict` and the limit are ignored; JSON returns `mode` `list`, `destination` and `source` `null`, `traffic` `""`, `to_filters` `null`, `source_count` and `candidates` the networks listed, `destination_count` 0, `counts` all 0 and `rows` with the network fields only (`org_ref` to `in_vpn` below); CSV and xlsx have the columns Source to In VPN, the xlsx one **Networks** tab, the CSV no summary, named `networks-<count>`. JSON returns `mode` (`one`, `matrix` or `list`), `source` (`address`, `node`, `label`, `site` of a typed source; `null` otherwise), `destination` (`address`, `node`, `label`, `site`; `null` in a matrix), `traffic`, `source_user` (only when one was asked about), `generated_at`, `filters` (the effective filters, with the default kinds), `to_filters` (the effective destination filters, `null` with one destination), `source_count`, `destination_count` (1 with one destination), `candidates` (the traces run), `limit`, `counts` (per verdict) and `rows`, each with `org_ref`, `org_name`, `provider`, `site_id`, `site_name`, `node_id`, `source_node`, `node_label`, `kind`, `vlan`, `cidr`, `name`, `in_vpn`, `dst_cidr`, `dst_name`, `dst_site_name`, `dst_org_ref`, `dst_org_name`, `dst_provider`, `dst_node_id`, `dst_node_label`, `dst_kind`, `dst_vlan`, `dst_in_vpn`, `destination_node`, `verdict`, `summary`, `traffic`, `decided_at`, `decided_by` and `ports`, sorted by site, then VLAN, then network, then the same for the destination. With one destination, `dst_cidr` is `destination` and `dst_node_label` / `dst_site_name` come from the trace's destination end; the other `dst_*` are empty. The row of a typed source has `cidr` the source as typed, `site_name`, `source_node` and `node_label` from the trace's source end, `org_ref`, `vlan` and `in_vpn` `null` and the other source fields empty; `source_count` is 1. CSV and xlsx are attachments with the columns listed in [Downloads](#downloads). A bad parameter returns HTTP 400; more than 20,000 traces (matching networks, or source→destination pairs in a matrix) returns HTTP 400 with `count` and `limit` |
+| `GET` | `/api/topology/reachability` | The [reachability sweep](#reachability-sweep): traces one flow to `destination` (an IP address or network, optional) from every source network the filters keep. Optional `destination_node` (map node id of the device that owns the destination) or `destination_org_ref` + `destination_node_id` (the source and snapshot node of a picked subnet; `-4` and the host id for an inventory device); `protocol` and `port` as for `/api/topology/path`; filters `sources`, `providers`, `kinds`, `vlans`, `name`, `exclude`, `sites`, `within`, `overlaps`, `in_vpn`; `format` `json` (default), `csv` or `xlsx`, with optional `verdict` for a download of one verdict's rows. Optional `source_user`: the [user](#user-name) every request of the sweep is traced as, as for `/api/topology/path`: a name or an e-mail, trimmed, at most 128 characters and no control characters (else HTTP 400; over 256 HTTP 422); rules that name users or users groups are decided for it in the requests, the JSON carries `source_user` and a download's name has `-as-<user>` after the traffic; empty, each request from a connected Cato user's address is traced as that user. With `destination` empty the sweep is a [matrix](#many-destinations): the destination filters `to_sources`, `to_providers`, `to_kinds`, `to_vlans`, `to_name`, `to_exclude`, `to_sites`, `to_within`, `to_overlaps`, `to_in_vpn` pick the destination networks and every source network is traced to every destination network; `to_*` with a `destination`, or `destination_node` / `destination_org_ref` / `destination_node_id` without one, returns HTTP 400. Optional `source` (an IP address or network, up to 64 characters) traces [one source](#one-source) in place of the filtered source networks, to `destination` or to every `to_*` destination network it does not overlap, with optional `source_node` or `source_org_ref` + `source_node_id` for its owner; `source` with any source filter, `source_node` / `source_org_ref` / `source_node_id` without `source`, or a `source` that is not an IP address or network returns HTTP 400. Optional `list=1` [lists](#list-only) the networks the source filters keep without tracing them: `source`, its owner, the `to_*` filters, `protocol`, `port`, `source_user`, `verdict` and the limit are ignored; JSON returns `mode` `list`, `destination` and `source` `null`, `traffic` `""`, `to_filters` `null`, `source_count` and `candidates` the networks listed, `destination_count` 0, `counts` all 0 and `rows` with the network fields only (`org_ref` to `in_vpn` below); CSV and xlsx have the columns Source to In VPN, the xlsx one **Networks** tab, the CSV no summary, named `networks-<count>`. JSON returns `mode` (`one`, `matrix` or `list`), `source` (`address`, `node`, `label`, `site` of a typed source; `null` otherwise), `destination` (`address`, `node`, `label`, `site`; `null` in a matrix), `traffic`, `source_user` (only when one was asked about), `generated_at`, `filters` (the effective filters, with the default kinds), `to_filters` (the effective destination filters, `null` with one destination), `source_count`, `destination_count` (1 with one destination), `candidates` (the traces run), `limit`, `counts` (per verdict), `notes` (what the traces say of the [user](#user-name) asked about; not in a list) and `rows`, each with `org_ref`, `org_name`, `provider`, `site_id`, `site_name`, `node_id`, `source_node`, `node_label`, `kind`, `vlan`, `cidr`, `name`, `in_vpn`, `dst_cidr`, `dst_name`, `dst_site_name`, `dst_org_ref`, `dst_org_name`, `dst_provider`, `dst_node_id`, `dst_node_label`, `dst_kind`, `dst_vlan`, `dst_in_vpn`, `destination_node`, `verdict`, `summary`, `traffic`, `decided_at`, `decided_by` and `ports`, sorted by site, then VLAN, then network, then the same for the destination. With one destination, `dst_cidr` is `destination` and `dst_node_label` / `dst_site_name` come from the trace's destination end; the other `dst_*` are empty. The row of a typed source has `cidr` the source as typed, `site_name`, `source_node` and `node_label` from the trace's source end, `org_ref`, `vlan` and `in_vpn` `null` and the other source fields empty; `source_count` is 1. CSV and xlsx are attachments with the columns listed in [Downloads](#downloads). A bad parameter returns HTTP 400; more than 20,000 traces (matching networks, or source→destination pairs in a matrix) returns HTTP 400 with `count` and `limit` |
 | `POST` | `/api/topology/inventory/collect` | [Collects](#inventory-devices-and-configuration-backups) the route table, the running configuration and the VLAN, port, CDP/LLDP neighbor and MAC address tables of inventory devices over SSH; needs `topology.write`. Optional JSON body: `group_id` (one inventory group's direct hosts; default every host), `host_ids` (explicit hosts, over `group_id`), `credential_id` (a credential the caller may use; default the Plexus service credential). ICMP-only hosts are left out. Returns HTTP 202 `{"job_id", "status": "running"}`; poll `GET /api/sources/builds/{job_id}`, whose `progress` is `phase` (`starting`, `collecting`, `saving`), `hosts_done`, `hosts_total`, `host`, and whose `result` is `hosts`, `collected` (hosts anything was read from), `routes`, `configs`, `vlans`, `interfaces`, `neighbors`, `macs` (each the number of hosts that part was read from), `skipped`, `errors` (each `host_id`, `hostname`, `ip_address`, `message`), `warning_count` and `duration_seconds`, with `status` `completed`, `partial` (some hosts failed) or `failed` (every host). An unknown host id, no collectable host in scope or no credential returns HTTP 400, an unknown group 404, a collection already running 409. The last run is the `inventory` entry of `GET /api/topology/sources` (with `service_credential`, whether Settings names a service credential, and `service_credential_id`, which one) |
 | `GET` | `/api/topology/export.html` | The self-contained HTML map. Optional `group_id`, `download=1`, `path` (the Path Mode state: JSON with `traffic`, `picks` and optional `source_user`, whose legs are traced and embedded, the first pick to the second as that user; the embedded block carries `source_user`, `""` for none) and `engine` (default on; `engine=0` leaves out the path tracer) |

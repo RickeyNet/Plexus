@@ -798,6 +798,8 @@ end
         "service MADE-UP (not in the configuration)",
     ]
     assert "Internet Service destinations" in second.unresolved
+    # Where a policy sends the traffic into a VPN, what becomes of it is not read.
+    assert (first.opaque, second.opaque) == (True, False)
 
 
 def test_a_backup_without_a_policy_table_leaves_the_default_unknown():
@@ -1249,8 +1251,16 @@ def test_fortigate_policies_decide_translate_and_keep_state():
     assert any(i["stage"] == "nat" and "translated back" in i["text"] for i in reply["items"])
     assert any(i["text"] == STATEFUL_REPLY for i in reply["items"])
 
-    # An FQDN address cannot be resolved: the flow it may match is unknown.
-    fqdn = tracer.trace("10.1.10.0/24", "198.51.100.10", source_node=21, protocol="tcp", port=8443)
+    # An FQDN address cannot be resolved: policy 20 may match, and allows what policy 30 allows anyway.
+    updates = {"source_node": 21, "protocol": "tcp", "port": 8443}
+    fqdn = tracer.trace("10.1.10.0/24", "198.51.100.10", **updates)
+    policy = next(i for i in fqdn["request"]["hops"][0]["items"] if i["where"] == FIREWALL_POLICIES)
+    assert (fqdn["verdict"], policy["rule"]) == ("allowed", 30)
+    assert policy["text"].endswith("Rule 20 may also apply, with the same result.")
+    # Did it deny (no action is one that denies), the flow would be unknown.
+    before, name, after = _E2E_CONFIG.partition('        set name "Updates"\n')
+    denies = _fortigate_and_router(before + name + after.replace("        set action accept\n", "", 1))
+    fqdn = denies.trace("10.1.10.0/24", "198.51.100.10", **updates)
     assert fqdn["verdict"] == "unknown"
     unknown = next(i for i in fqdn["request"]["hops"][0]["items"] if i["status"] == "unknown")
     assert unknown["where"] == FIREWALL_POLICIES and unknown["rule"] == 20
@@ -1431,7 +1441,7 @@ def test_trace_from_a_user_decides_policy_users_and_groups():
     # Asked about no user: the policy is unknown, as it always was.
     verdict, status, text = _web(tracer)
     assert (verdict, status) == ("unknown", "unknown")
-    assert text.endswith("also matches on user group vpn-users, which Plexus cannot evaluate.")
+    assert "also matches on user group vpn-users, which Plexus cannot evaluate." in text
 
     # A member, by name (with a domain or without) or by the e-mail its local user gives: allowed.
     for user in ("alice", "Example\\Alice", "alice@example.com", "bob"):
@@ -1446,7 +1456,27 @@ def test_trace_from_a_user_decides_policy_users_and_groups():
     # bob's e-mail is not in the configuration: unknown, never no.
     verdict, status, text = _web(tracer, "bob@example.com")
     assert (verdict, status) == ("unknown", "unknown")
-    assert text.endswith("it names user group vpn-users, whose e-mail address is not collected.")
+    assert "it names user group vpn-users, whose e-mail address is not collected." in text
+
+
+def test_a_policy_whose_effect_is_not_read_leaves_the_flow_undecided():
+    before, name, after = _E2E_CONFIG.partition('        set name "Updates"\n')
+    tunnel = after.replace('"updates.example.com"', '"all"', 1)
+    tunnel = tunnel.replace("set action accept", 'set action ipsec\n        set vpntunnel "HQ-P1"', 1)
+    for config, reason in (
+        # Policy 20 sends the traffic into a VPN, though policy 30 would allow it.
+        (before + name + tunnel, "policy-based IPsec VPN HQ-P1"),
+        # The security policies decide what these policies accept.
+        (
+            _E2E_CONFIG.replace("set ngfw-mode profile-based", "set ngfw-mode policy-based"),
+            "the security policies of NGFW policy-based mode",
+        ),
+    ):
+        tracer = _fortigate_and_router(config)
+        result = tracer.trace("10.1.10.0/24", "198.51.100.10", source_node=21, protocol="tcp", port=8443)
+        policy = next(i for i in result["request"]["hops"][0]["items"] if i["where"] == FIREWALL_POLICIES)
+        assert (result["verdict"], policy["status"]) == ("unknown", "unknown"), reason
+        assert reason in policy["text"]
 
 
 def test_trace_from_a_user_named_policy_users_and_unresolved_groups():
@@ -1456,8 +1486,10 @@ def test_trace_from_a_user_named_policy_users_and_unresolved_groups():
     # A group whose members a remote server decides may hold anyone.
     remote = _fortigate_and_router(_with_users('set groups "ldap-staff"'))
     verdict, _status, text = _web(remote, "carol")
-    assert verdict == "unknown" and text.endswith(
-        "may match user carol: it names user group ldap-staff, whose members on LDAP server corp-ldap are not collected."
+    assert (
+        verdict == "unknown"
+        and "may match user carol: it names user group ldap-staff, whose members on LDAP server corp-ldap are not collected."
+        in text
     )
     # Beside it, a group that holds the user decides.
     both = _fortigate_and_router(_with_users('set groups "ldap-staff" "vpn-users"'))
@@ -1466,12 +1498,14 @@ def test_trace_from_a_user_named_policy_users_and_unresolved_groups():
     mixed = _fortigate_and_router(_with_users('set groups "contractors"'))
     assert _web(mixed, "alice")[0] == "allowed"
     verdict, _status, text = _web(mixed, "dave")
-    assert verdict == "unknown" and text.endswith(
-        "it names user group contractors, whose member carol is not in the configuration."
+    assert (
+        verdict == "unknown"
+        and "it names user group contractors, whose member carol is not in the configuration." in text
     )
 
     fsso = _fortigate_and_router(_with_users('set fsso-groups "CN=OPS,OU=GROUPS,DC=EXAMPLE,DC=COM"'))
     verdict, _status, text = _web(fsso, "carol")
-    assert verdict == "unknown" and text.endswith(
-        "it names FSSO group CN=OPS,OU=GROUPS,DC=EXAMPLE,DC=COM, whose members are not collected."
+    assert (
+        verdict == "unknown"
+        and "it names FSSO group CN=OPS,OU=GROUPS,DC=EXAMPLE,DC=COM, whose members are not collected." in text
     )

@@ -301,7 +301,10 @@ class _VersionConn:
             "cisco_ios",
             True,
         ),
-        ("cisco_xe", "Cisco IOS XE Software", "cisco_xe", False),
+        ("cisco_xe", "Cisco IOS XE Software", "cisco_xe", True),
+        ("cisco_xe", "Cisco IOS Software, C2960X Software (C2960X-UNIVERSALK9-M)", "cisco_ios", True),
+        ("cisco_xe", "Cisco Nexus Operating System (NX-OS) Software", "cisco_xe", True),
+        ("cisco_xe", "", "cisco_xe", True),
         ("juniper_junos", "JUNOS 21.4R3", "juniper_junos", False),
     ],
 )
@@ -313,7 +316,7 @@ async def test_upgrade_device_type_uses_reported_os(
 
     monkeypatch.setattr(upgrades, "_emit", noop)
     conn = _VersionConn(show_version)
-    result = await upgrades._upgrade_device_type(conn, inventory_type, 1, 2, "10.9.0.1")
+    result = await upgrades._upgrade_device_type(conn, inventory_type, 1, {"id": 2, "ip_address": "10.9.0.1"})
     assert result == expected
     assert bool(conn.commands) is queried
 

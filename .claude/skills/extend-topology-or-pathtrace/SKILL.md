@@ -8,7 +8,7 @@ description: Use when adding a device or data source to the Plexus topology map 
 ## Inputs
 
 - `agent-index/backend/integrations.md`: "Key files", "Data flow: one
-  collection", "Gotchas" (`agent-index/generated/sections/backend-integrations.md`).
+  collection", "Gotchas" (`python tools/outline.py <file>`).
 - `agent-index/backend/other-subsystems.md`: path trace rows of "Key files"
   and "Gotchas, one per subsystem".
 - Rules: `netcontrol/integrations/CLAUDE.md`. Doc: `docs/path-trace.md`.

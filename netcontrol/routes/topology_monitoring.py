@@ -277,5 +277,7 @@ async def monitoring_overlay(
         states = await db.list_topology_entity_states(entity_type="device", states=ENTITY_PROBLEM_STATES)
         if states:
             mutes = await db.load_topology_mute_index()
+            # One a rule marks as not monitored has no problem to show.
+            states = [row for row in states if not mutes.match_rule(row)]
             entities = build_entity_monitoring(states, mutes.match)
     return {"hosts": host_fields, "links": link_fields, "entities": entities}

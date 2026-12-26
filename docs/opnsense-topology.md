@@ -1152,7 +1152,8 @@ now goes through it hop by hop:
 Replies pass by state. A rule that names something Plexus cannot evaluate
 (a negated address, a schedule, an alias of host names, a URL table or
 GeoIP whose pf table was not collected) makes a flow it may match
-**unknown** rather than allowed or blocked; with the alias's table
+**unknown** where the rules after it treat the flow another way (see [Rules
+that cannot be decided](path-trace.md#rules-that-cannot-be-decided)); with the alias's table
 collected, the table decides (see [Alias tables](#alias-tables)). Without a collected routing table (the firewall was collected
 with **Routing table** off, or not since it became an inventory host) the
 routes come from `config.xml` alone, so a destination that only the
@@ -1290,8 +1291,8 @@ The trace reads the capture this way:
 Some aliases hold addresses only the firewall knows: URL tables, GeoIP,
 ASN, dynamic IPv6 hosts, MAC and OpenVPN group aliases, a host alias that
 names a host name, and the tables OPNsense fills itself (`virusprot`,
-`sshlockout`). `config.xml` cannot resolve them, so without more a rule
-that names one makes the flows it may match **unknown**.
+`sshlockout`). `config.xml` cannot resolve them, so without more, whether a
+rule that names one applies is not known.
 
 With **Alias tables** on (`include_alias_tables`, the default) and
 **Config backup** on, each collection reads the pf tables of the aliases

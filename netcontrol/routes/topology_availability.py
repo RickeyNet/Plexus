@@ -20,7 +20,10 @@ No alert is raised again while the entity stays down (or degraded); one
 that recovers to ``up`` can alert again. An entity down behind another down
 entity or inventory host raises none; the root cause's alert names it, and
 it alerts on its own once its root cause recovers while it stays down
-(``netcontrol.routes.entity_root_cause``). A member of a redundancy group
+(``netcontrol.routes.entity_root_cause``). A Meraki entity's alert names
+what Meraki itself reports about it (its open Meraki alerts of the same
+device, network or link end; ``netcontrol.routes.meraki_incident_evidence``);
+its key, mutes and notification are unchanged. A member of a redundancy group
 (``meta["role"]``: an OPNsense CARP group) whose role changes between
 MASTER and BACKUP from one collection to the next raises a failover
 warning the same way (``failovers``), although both roles are healthy; it
@@ -39,7 +42,9 @@ connection or ExpressRoute circuit carries
 (``EntityState.metric_samples``) is stored bucket by bucket at each
 bucket's own time, only the buckets after the newest one stored
 (``netcontrol.integrations.link_metrics``). An entity seen for the first time
-is a baseline and raises nothing. Best-effort throughout: a failure is
+is a baseline and raises nothing. An entity a rule marks as not monitored
+(``routes.db.topology_rules``) raises nothing either, and its open alerts
+are closed (``close_not_monitored``). Best-effort throughout: a failure is
 logged and never fails the collection.
 """
 
@@ -47,9 +52,12 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlencode
 
 import routes.database as db
+from routes.db.host_dependencies import parse_behind
 
+from netcontrol import flapping
 from netcontrol.integrations.availability import (
     CERTIFICATE_CRITICAL_DAYS,
     CERTIFICATE_TIER_RANK,
@@ -61,7 +69,10 @@ from netcontrol.integrations.availability import (
     extract_entity_states,
 )
 from netcontrol.integrations.link_metrics import SAMPLE_KEYS, lookback_since, new_samples
-from netcontrol.routes import entity_root_cause, notification_channels
+from netcontrol.integrations.meraki.alerts import DEVICE_DOWN
+from netcontrol.integrations.meraki.incident_match import summary_text
+from netcontrol.public_url import absolute_url, load_base_url
+from netcontrol.routes import entity_root_cause, meraki_incident_evidence, notification_channels, siem_forwarder
 from netcontrol.telemetry import configure_logging
 
 LOGGER = configure_logging("plexus.topology_availability")
@@ -106,6 +117,10 @@ def entity_subject_ref(t: dict) -> str:
     return f"{t['provider']}:{t['org_ref']}:{t['entity_type']}:{t['entity_id']}"
 
 
+def flapping_dedup_key(t: dict) -> str:
+    return f"{dedup_key(t)}:flapping"
+
+
 def failover_dedup_key(t: dict, role: str) -> str:
     """The dedup key of a failover alert of entity ``t`` into ``role``: one
     per direction, so a failover is raised again once the last one into the
@@ -124,7 +139,7 @@ def alert_keys(row: dict) -> list[str]:
     """Every dedup key an entity's open alerts may have: its state alert's
     and, for a role-tracked entity, its failover alerts', for a
     certificate its expiry alerts'."""
-    keys = [dedup_key(row)]
+    keys = [dedup_key(row), flapping_dedup_key(row)]
     if "role" in (row.get("meta") or {}):
         keys += [failover_dedup_key(row, role) for role in FAILOVER_ROLES]
     if row.get("entity_type") == "certificate":
@@ -198,7 +213,10 @@ def _message(t: dict) -> str:
         # Released by ``entity_root_cause``: its root cause came back, it did not.
         names = ", ".join(t["was_behind"]) or "another entity"
         return f"{label} is down; it was unreachable behind {names}, which is no longer down"
-    return f"{label} is {t['new_state']} (was {t['old_state']}){t.get('behind_note') or ''}"
+    state = t["new_state"]
+    if state == "down" and t["provider"] == "meraki" and t.get("raw_status") == "dormant":
+        state = "dormant"  # the vendor's word: not checked in for a week or more
+    return f"{label} is {state} (was {t['old_state']}){t.get('behind_note') or ''}{t.get('explained') or ''}"
 
 
 async def _meraki_alert_already_raised(t: dict) -> bool:
@@ -237,6 +255,36 @@ async def _vendor_alert_already_raised(t: dict) -> bool:
         return False
 
 
+def _notice_event(
+    alert_id: Any,
+    name: str,
+    alert_type: str,
+    metric: str,
+    message: str,
+    severity: str,
+    value: float | None,
+    threshold: float | None,
+    dedup_key: str,
+) -> dict[str, Any]:
+    """The notice of an alert that has no inventory host."""
+    return {
+        "alert_id": alert_id,
+        "host_id": None,
+        "hostname": name,
+        "poll_id": None,
+        "rule_id": None,
+        "alert_type": alert_type,
+        "metric": metric,
+        "message": message,
+        "severity": severity,
+        "value": value,
+        "threshold": threshold,
+        "dedup_key": dedup_key,
+        "channel_ids": "",
+        "timestamp": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+
+
 async def deliver_alert(
     *,
     host_id: Any,
@@ -254,6 +302,7 @@ async def deliver_alert(
     subject_ref: str = "",
     subject_name: str = "",
     escalate: bool = False,
+    notify: bool = True,
 ) -> str:
     """Raise an alert about a topology entity: a monitoring alert on its
     inventory host when it has one, else straight to the notification
@@ -271,7 +320,10 @@ async def deliver_alert(
     condition clears: synthetic probes). ``escalate``: when the key's alert
     is already open at a lower severity (a warning that is now critical),
     it is raised to ``severity`` with its ``escalated`` notice
-    (``db.escalate_alert``) instead of only counting on it."""
+    (``db.escalate_alert``) instead of only counting on it.
+
+    ``notify=False``: the alert's notice is in a down summary; it is stored
+    and goes to the SIEM sinks only."""
     host = await db.get_host(int(host_id)) if host_id else None
     if host or subject_kind:
         alert_id = await db.create_monitoring_alert(
@@ -290,28 +342,17 @@ async def deliver_alert(
             subject_kind=subject_kind,
             subject_ref=str(subject_ref or "") if subject_kind else "",
             subject_name=str(subject_name or name or "") if subject_kind else "",
+            notify=notify,
         )
+        if not notify:
+            event = _notice_event(alert_id, name, alert_type, metric, message, severity, value, threshold, dedup_key)
+            await siem_forwarder.enqueue_alert(event)
         if escalate and severity == "critical":
             existing = await db.get_monitoring_alert(alert_id)
             if existing and existing.get("severity") == "warning" and not existing.get("acknowledged"):
                 await db.escalate_alert(alert_id, "critical", message=message, value=value)
         return "monitoring"
-    event = {
-        "alert_id": dedup_key,
-        "host_id": None,
-        "hostname": name,
-        "poll_id": None,
-        "rule_id": None,
-        "alert_type": alert_type,
-        "metric": metric,
-        "message": message,
-        "severity": severity,
-        "value": value,
-        "threshold": threshold,
-        "dedup_key": dedup_key,
-        "channel_ids": "",
-        "timestamp": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-    }
+    event = _notice_event(dedup_key, name, alert_type, metric, message, severity, value, threshold, dedup_key)
     await notification_channels.on_alert_created(event)
     return "notification"
 
@@ -330,14 +371,186 @@ async def alert_suppressed(host: dict | None, metric: str) -> bool:
         return False
 
 
-async def _raise_alert(t: dict) -> str:
+# What can flap: devices, links and tunnels (not sites, services, certificates).
+FLAPPING_TYPES = frozenset({"device", "uplink", "link", "tunnel", "vpn_connection", "circuit", "peering"})
+
+
+async def flapping_entities(provider: str, org_ref: int, rows: list[dict]) -> set[tuple[str, str]]:
+    """Of the state ``rows`` of one source, ``(entity_type, entity_id)`` of
+    those with an open flapping alert: a vendor alert feed holds back what
+    it would raise for them. Never raises."""
+    try:
+        keys = {str(a["dedup_key"]) for a in await db.list_flapping_alerts((flapping.ENTITY_METRIC,))}
+    except Exception as exc:  # noqa: BLE001 - then nothing is held back
+        LOGGER.warning("topology availability: flapping alerts not read: %s", type(exc).__name__)
+        return set()
+    return {
+        (str(r["entity_type"]), str(r["entity_id"]))
+        for r in rows
+        if flapping_dedup_key({**r, "provider": provider, "org_ref": org_ref}) in keys
+    }
+
+
+async def _close_feed_down_alerts(row: dict) -> None:
+    """Close, with no notice, the open vendor feed alerts that say a now
+    flapping entity is down, so their clear sends no recovery notice."""
+    # Imported here: they import this module.
+    from netcontrol.routes import meraki_alerts, vendor_alerts
+
+    provider, org_ref = str(row["provider"]), int(row["org_ref"])
+    keys: list[str] = []
+    if provider == meraki_alerts.PROVIDER_MERAKI:
+        entity_id = str(row["entity_id"])
+        if row["entity_type"] == "device" and entity_id.startswith("d:"):
+            keys = [
+                meraki_alerts.dedup_key(str(a["alert_key"]))
+                for a in await db.list_meraki_alerts(org_ref=org_ref, limit=5000)
+                if a.get("condition") == DEVICE_DOWN
+                and str(a.get("device_serial") or "") == entity_id[2:]
+            ]
+    else:
+        keys = [
+            vendor_alerts.dedup_key(str(a["alert_key"]))
+            for a in await db.list_vendor_alerts(provider=provider, org_ref=org_ref, limit=5000)
+            if vendor_alerts.tracker_covered(a, [{**row, "state": "down", "alert_state": "down"}])
+        ]
+    for key in keys:
+        await db.resolve_monitoring_alerts(key, flapping.REPLACED_BY, notify=False)
+
+
+async def evaluate_flapping(
+    provider: str | None = None,
+    org_ref: int | None = None,
+    *,
+    now: str | None = None,
+    behind: set[tuple[str, str]] | None = None,
+) -> set[tuple[str, str]]:
+    """Start, keep and end the flapping alerts of collected devices, links
+    and tunnels (``netcontrol.flapping``), of one source when given. Run
+    after each collection and every minute (``netcontrol.routes.
+    metrics_engine``), which ends them when nothing is collected. ``behind``:
+    entities held behind another that is down; they do not start flapping.
+    Returns ``(entity_type, entity_id)`` of those flapping now. Never
+    raises."""
+    held: set[tuple[str, str]] = set()
+    try:
+        prefix = f"topo:{provider}:{org_ref}:" if provider is not None else "topo:"
+        open_alerts = {
+            str(a["dedup_key"]): a
+            for a in await db.list_flapping_alerts((flapping.ENTITY_METRIC,))
+            if str(a["dedup_key"]).startswith(prefix)
+        }
+        threshold, window = flapping.settings()
+        if not open_alerts and threshold <= 0:
+            return held
+        moment = flapping.parse_time(now) or datetime.now(UTC)
+        opened = {k: flapping.parse_time(a.get("created_at")) for k, a in open_alerts.items()}
+        changes = await db.get_entity_state_changes(
+            flapping.history_start(moment, window, opened.values()), provider, org_ref
+        )
+        busy = {
+            key
+            for key, times in changes.items()
+            if threshold > 0 and len(times) >= threshold and key[2] in FLAPPING_TYPES
+        }
+        if not open_alerts and not busy:
+            return held
+        rows = {flapping_dedup_key(r): r for r in await db.list_topology_entity_states(provider, org_ref)}
+        candidates = set(open_alerts) | {
+            flapping_dedup_key({"provider": p, "org_ref": o, "entity_type": t, "entity_id": i}) for p, o, t, i in busy
+        }
+        closed = await db.get_alert_closed_times(candidates)
+        index = await _mute_index(provider, org_ref, now=now)
+    except Exception as exc:  # noqa: BLE001 - a collection must not fail on it
+        LOGGER.warning("topology availability: flapping not checked: %s", type(exc).__name__)
+        return held
+    for key in sorted(candidates):
+        try:
+            row, alert = rows.get(key), open_alerts.get(key)
+            if row is None:  # gone at the vendor
+                await db.resolve_monitoring_alerts(key, "auto-resolved", notify=False)
+                continue
+            ident = (str(row["entity_type"]), str(row["entity_id"]))
+            times = changes.get((str(row["provider"]), int(row["org_ref"]), *ident), [])
+            verdict = flapping.assess(
+                filter(None, map(flapping.parse_time, times)),
+                moment,
+                threshold,
+                window,
+                opened_at=opened.get(key),
+                closed_at=flapping.parse_time(closed.get(key)),
+            )
+            if alert is None and not verdict.starts:
+                continue
+            muted = bool(index and index.covered(row))
+            is_behind = ident in (behind or set()) or any(
+                parse_behind(row.get("behind_json")).get(part) for part in ("keys", "hosts")
+            )
+            if alert is not None and verdict.quiet:
+                state = str(row.get("state") or "")
+                await db.resolve_monitoring_alerts(
+                    key, "auto-resolved (stopped flapping)", notify=state == "up" and not muted
+                )
+                if state in ("down", "degraded") and not muted and not is_behind:
+                    await deliver_alert(
+                        host_id=row.get("host_id"),
+                        name=row["name"],
+                        alert_type=ALERT_TYPE,
+                        metric=f"topology {row['entity_type']}",
+                        message=_message({**row, "old_state": "up", "new_state": state}),
+                        severity="critical" if state == "down" else "warning",
+                        dedup_key=dedup_key(row),
+                    )
+                continue
+            if alert is None and (muted or is_behind):
+                continue
+            held.add(ident)
+            label = f"{TYPE_LABELS.get(row['entity_type'], row['entity_type'])} {_subject(row)}"
+            text = flapping.message(label, verdict)
+            if not muted and (alert is None or alert.get("message") != text):
+                await deliver_alert(
+                    host_id=row.get("host_id"),
+                    name=row["name"],
+                    alert_type=ALERT_TYPE,
+                    metric=flapping.ENTITY_METRIC,
+                    message=text,
+                    severity="critical",
+                    dedup_key=key,
+                    value=float(verdict.count),
+                    threshold=float(threshold),
+                    hold_acknowledged=True,
+                    subject_kind=ENTITY_SUBJECT_KIND,
+                    subject_ref=entity_subject_ref(row),
+                )
+            if alert is None:
+                await db.resolve_monitoring_alerts(dedup_key(row), flapping.REPLACED_BY, notify=False)
+                await _close_feed_down_alerts(row)
+        except Exception as exc:  # noqa: BLE001 - one entity must not stop the rest
+            LOGGER.warning("topology availability: flapping of %s failed: %s", key, type(exc).__name__)
+    return held
+
+
+async def _raise_alert(t: dict, *, folded: bool = False) -> str:
     """Raise the alert of one transition. Returns how: ``monitoring``,
     ``notification``, ``meraki`` (already raised by the Meraki alerts) or
-    ``vendor_alert`` (already raised by a vendor alert feed)."""
+    ``vendor_alert`` (already raised by a vendor alert feed). ``folded``: its
+    notice is in a down summary; an entity with no inventory host is then
+    stored as an alert about the entity, so the summary's list has it."""
     if await _meraki_alert_already_raised(t):
         return "meraki"
     if await _vendor_alert_already_raised(t):
         return "vendor_alert"
+    if "incident_rows" in t:
+        # What Meraki itself reports about the entity: named in the message
+        # only; the key, mutes and notification are those of any state alert.
+        t = {**t, "explained": summary_text(meraki_incident_evidence.for_transition(t, t["incident_rows"]))}
+    stored: dict[str, Any] = {}
+    if folded:
+        stored = {
+            "subject_kind": ENTITY_SUBJECT_KIND,
+            "subject_ref": dedup_key(t).removeprefix("topo:"),
+            "notify": False,
+        }
     return await deliver_alert(
         host_id=t.get("host_id"),
         name=t["name"],
@@ -346,7 +559,69 @@ async def _raise_alert(t: dict) -> str:
         message=_message(t),
         severity="critical" if t["new_state"] == "down" else "warning",
         dedup_key=dedup_key(t),
+        escalate=True,
+        **stored,
     )
+
+
+async def _down_summary(
+    provider: str, org_ref: int, org_name: str, down: list[dict]
+) -> tuple[set[str], list[notification_channels.ChannelRuntime]]:
+    """When ``down``, the entities of one collection that are newly down and
+    due an alert, reach the down summary limit: store one summary in place
+    of the notices of those with no inventory device (a critical alert on an
+    inventory device keeps its own). Returns the dedup keys it stands for
+    and the channels to wake once their alerts are stored; nothing below the
+    limit, and nothing (one notice each) when it cannot be stored."""
+    limit = notification_channels.down_summary_limit()
+    if limit <= 0 or len(down) < limit:
+        return set(), []
+    try:
+        new = []
+        for t in down:
+            if await _meraki_alert_already_raised(t) or await _vendor_alert_already_raised(t):
+                continue
+            new.append(t)
+        if len(new) < limit:
+            return set(), []
+        alerts, folded = [], []
+        for t in new:
+            host = await db.get_host(int(t["host_id"])) if t.get("host_id") else None
+            event = _notice_event(
+                dedup_key(t),
+                t["name"],
+                ALERT_TYPE,
+                f"topology {t['entity_type']}",
+                _message(t),
+                "critical",
+                None,
+                None,
+                dedup_key(t),
+            )
+            event["host_id"] = int(host["id"]) if host else None
+            event["site"] = t.get("site") or ""
+            event["type_label"] = TYPE_LABELS.get(t["entity_type"], t["entity_type"])
+            alerts.append(event)
+            if not host:
+                folded.append(event)
+        if not folded:
+            return set(), []
+        label = PROVIDER_LABELS.get(provider, provider)
+        source = f"{label} ({org_name})" if org_name else label
+        query = urlencode(
+            {
+                "subject_kind": "source",
+                "subject_ref": f"{provider}:{org_ref}",
+                "ack": "unresolved",
+                "about": source[:200],
+            }
+        )
+        url = absolute_url(await load_base_url(), f"/monitoring/alerts?{query}")
+        woken = await notification_channels.queue_down_summary(source, f"{provider}:{org_ref}", alerts, folded, url)
+    except Exception as exc:  # noqa: BLE001 - then each alert sends its own
+        LOGGER.warning("topology availability: %s org %s down summary: %s", provider, org_ref, type(exc).__name__)
+        return set(), []
+    return {a["dedup_key"] for a in folded}, woken
 
 
 async def _raise_failover(t: dict) -> str:
@@ -423,11 +698,14 @@ async def _stored_roles(provider: str, org_ref: int, entities: list[dict]) -> li
         return []
 
 
-async def _mute_index(provider: str | None = None, org_ref: int | None = None) -> db.TopologyMuteIndex | None:
-    """The mutes, or ``None`` when they cannot be read (then nothing is
-    treated as muted: an alert too many beats a silenced outage)."""
+async def _mute_index(
+    provider: str | None = None, org_ref: int | None = None, *, now: str | None = None
+) -> db.TopologyMuteIndex | None:
+    """The mutes and not monitored rules, or ``None`` when they cannot be
+    read (then nothing is treated as muted: an alert too many beats a
+    silenced outage)."""
     try:
-        return await db.load_topology_mute_index(provider, org_ref)
+        return await db.load_topology_mute_index(provider, org_ref, now=now)
     except Exception as exc:  # noqa: BLE001 - best effort
         LOGGER.warning("topology availability: mutes not read: %s", type(exc).__name__)
         return None
@@ -572,24 +850,72 @@ async def record_snapshot_states(
     )
     released = [{**r, "org_name": str((snapshot.get("org") or {}).get("name") or "")} for r in cause.released]
     alerts = result["alerts"] + released
-    index = await _mute_index(provider, org_ref) if alerts or changes or expiries else None
-    metas = {(e["entity_type"], e["entity_id"]): e.get("meta") or {} for e in entities} if index else {}
-    for t in alerts:
+    # Before the recoveries: what a rule matches from now on closes with no notice.
+    try:
+        await close_not_monitored(provider, org_ref, now=now)
+    except Exception as exc:  # noqa: BLE001 - the next pass closes them
+        LOGGER.warning("topology availability: not monitored alerts not closed: %s", type(exc).__name__)
+    # Before the alerts and recoveries: a flapping entity raises neither.
+    flapping_now = await evaluate_flapping(provider, org_ref, now=now, behind=cause.held)
+    index = await _mute_index(provider, org_ref, now=now) if alerts or changes or expiries else None
+    metas = {(e["entity_type"], e["entity_id"]): e.get("meta") or {} for e in entities}
+    # The Meraki alerts that may explain a Meraki state alert, read once.
+    incident_rows = (
+        await meraki_incident_evidence.load_rows(org_ref, now or datetime.now(UTC))
+        if provider == "meraki" and any(t["entity_type"] != "certificate" for t in alerts)
+        else None
+    )
+    down = [
+        t
+        for t in alerts
+        if t["entity_type"] != "certificate"
+        and t["new_state"] == "down"
+        and (t["entity_type"], t["entity_id"]) not in cause.held
+        and (t["entity_type"], t["entity_id"]) not in flapping_now
+        and not (index and index.covered({**t, "meta": metas.get((t["entity_type"], t["entity_id"]), {})}))
+    ]
+    org_name = str((snapshot.get("org") or {}).get("name") or "")
+    summed, woken = await _down_summary(
+        provider,
+        org_ref,
+        org_name,
+        [
+            {
+                **t,
+                "behind_note": cause.notes.get((t["entity_type"], t["entity_id"]), ""),
+                "meta": metas.get((t["entity_type"], t["entity_id"]), {}),
+            }
+            for t in down
+        ],
+    )
+    # The summed ones first: stored before any notice wakes a sender, which
+    # records the summary on their timelines.
+    for t in sorted(alerts, key=lambda a: dedup_key(a) not in summed):
         if t["entity_type"] == "certificate":
             continue  # its expiry tier alerts instead (below)
         if (t["entity_type"], t["entity_id"]) in cause.held:
             held += 1  # down behind another: the root cause's alert names it
             continue
-        if index and index.match({**t, "meta": metas.get((t["entity_type"], t["entity_id"]), {})}):
-            # Muted: the transition and alert_state are stored; nothing is raised.
+        if (t["entity_type"], t["entity_id"]) in flapping_now:
+            continue  # its flapping alert stands for it
+        if index and index.covered({**t, "meta": metas.get((t["entity_type"], t["entity_id"]), {})}):
+            # Muted or not monitored: the transition and alert_state are stored; nothing is raised.
             muted += 1
             continue
         try:
-            await _raise_alert({**t, "behind_note": cause.notes.get((t["entity_type"], t["entity_id"]), "")})
+            await _raise_alert(
+                {
+                    **t,
+                    "behind_note": cause.notes.get((t["entity_type"], t["entity_id"]), ""),
+                    "meta": metas.get((t["entity_type"], t["entity_id"]), {}),
+                    **({"incident_rows": incident_rows} if provider == "meraki" else {}),
+                },
+                folded=dedup_key(t) in summed,
+            )
             alerted += 1
         except Exception as exc:  # noqa: BLE001 - delivery must never break the collection
             LOGGER.warning("topology availability: alert for %s failed: %s", dedup_key(t), type(exc).__name__)
-    org_name = str((snapshot.get("org") or {}).get("name") or "")
+    notification_channels.wake_channels(woken)
     for change in changes:
         LOGGER.info(
             "topology availability: %s failed over (%s -> %s)",
@@ -597,7 +923,7 @@ async def record_snapshot_states(
             change["old_role"],
             change["new_role"],
         )
-        if index and index.match(change):
+        if index and index.covered(change):
             muted += 1
             continue
         try:
@@ -614,7 +940,7 @@ async def record_snapshot_states(
             change["new_tier"],
             change["old_tier"],
         )
-        if index and index.match(change):
+        if index and index.covered(change):
             muted += 1
             continue
         try:
@@ -629,6 +955,14 @@ async def record_snapshot_states(
         await _resolve_expiry(change, notify=True)
     for t in result["recoveries"]:
         LOGGER.info("topology availability: %s recovered (%s -> up)", dedup_key(t), t["old_state"])
+        try:
+            # The state alert of an inventory host closes with a recovery
+            # notice; an entity without a host alerted by notification only.
+            # With no host, a stored alert is a down summary's: the recovery
+            # stays silent, as for one that alerted by notification only.
+            await db.resolve_monitoring_alerts(dedup_key(t), "auto-resolved", notify=bool(t.get("host_id")))
+        except Exception as exc:  # noqa: BLE001 - delivery must never break the collection
+            LOGGER.warning("topology availability: resolving %s failed: %s", dedup_key(t), type(exc).__name__)
     if result["transitions"]:
         LOGGER.info(
             "topology availability: %s org %s: %s entities, %s change(s), %s alert(s)",
@@ -695,6 +1029,53 @@ async def mute_entities(mute: dict) -> int:
     return acknowledged
 
 
+# ── Not monitored ────────────────────────────────────────────────────────────
+
+NOT_MONITORED_BY = "auto-resolved (not monitored)"
+# How a vendor feed alert of something not monitored was handled (``alert_via``).
+VIA_NOT_MONITORED = "not_monitored"
+
+
+async def close_not_monitored(
+    provider: str | None = None, org_ref: int | None = None, *, now: str | None = None
+) -> int:
+    """Close, with no recovery notice, the open alerts of every entity a
+    rule marks as not monitored (of one source when given): the alerts
+    ``mute_entities`` closes, the SLA alerts of the entities and the DHCP
+    pool alerts of Meraki devices. Run after each collection and every
+    minute (``netcontrol.routes.metrics_engine``): an entity can start to
+    match with no collection (down for long enough) and a pass that was cut
+    short is made up for. Returns how many monitoring alerts were closed."""
+    index = await db.load_topology_mute_index(provider, org_ref, now=now)
+    if not index.has_rules:
+        return 0
+    # Imported here: they import this module.
+    from netcontrol import dhcp_pools
+    from netcontrol.routes import meraki_alerts, security_events, topology_sla, vendor_alerts
+
+    closed = 0
+    rows = index.not_monitored()
+    if rows:
+        keys = {key for row in rows for key in alert_keys(row)}
+        refs = {entity_subject_ref(row) for row in rows}
+        open_keys = await db.list_open_monitoring_alert_keys(None, alert_type=ALERT_TYPE, include_held=True)
+        found = [key for key in open_keys if key in keys]
+        open_keys = await db.list_open_monitoring_alert_keys(
+            None, alert_type=topology_sla.ALERT_TYPE, include_held=True
+        )
+        found += [key for key in open_keys if topology_sla.entity_ref_of(key) in refs]
+        found += await dhcp_pools.open_device_alert_keys(rows)
+        for key in sorted(found):
+            closed += await db.resolve_monitoring_alerts(key, NOT_MONITORED_BY, notify=False)
+        closed += await security_events.close_not_monitored(rows)
+    if provider in (None, meraki_alerts.PROVIDER_MERAKI):
+        closed += await meraki_alerts.close_not_monitored(index, org_ref)
+    closed += await vendor_alerts.close_not_monitored(index, provider, org_ref)
+    if closed:
+        LOGGER.info("topology availability: closed %s alert(s) of entities not monitored", closed)
+    return closed
+
+
 # ── Removal ──────────────────────────────────────────────────────────────────
 
 
@@ -736,22 +1117,25 @@ async def _drop_site_mutes_of_gone_sites(provider: str, org_ref: int, snapshot: 
 # alert; the Dashboard lists the worst of them next to the host alerts.
 DASHBOARD_PROBLEM_LIMIT = 50
 _COUNTED_STATES = ("up", "degraded", "down", "unknown")
+_UNCOUNTED = ("muted", "not_monitored")
 _PROBLEM_STATES = ("down", "degraded")
 
 
 def _state_counts() -> dict[str, int]:
-    return dict.fromkeys((*_COUNTED_STATES, "muted"), 0)
+    return dict.fromkeys((*_COUNTED_STATES, *_UNCOUNTED), 0)
 
 
 async def dashboard_topology_summary(limit: int = DASHBOARD_PROBLEM_LIMIT) -> dict[str, Any]:
     """The current state of every tracked entity, for ``GET /api/dashboard``:
     counts in total, per provider and per source and entity type
     (``by_source``: one ``{provider, org_ref, entity_type, up, degraded,
-    down, unknown, muted}`` row per type a source has, for the Dashboard's
+    down, unknown, muted, not_monitored}`` row per type a source has, for the Dashboard's
     integration cards), and the down / degraded entities (down first, the
     most recent change first, at most ``limit``). A muted entity that is
     down or degraded is counted under ``muted`` instead and is no problem;
-    one that is up or unknown is counted under its state. The AWS, Azure and
+    one that is up or unknown is counted under its state. One a rule marks as
+    not monitored is counted under ``not_monitored`` whatever its state, and
+    is no problem. The AWS, Azure and
     GCP accounts of one cloud share one ``org_ref``: their discoveries are
     recorded as one snapshot per cloud."""
     totals = _state_counts()
@@ -765,18 +1149,25 @@ async def dashboard_topology_summary(limit: int = DASHBOARD_PROBLEM_LIMIT) -> di
         by_source.setdefault(key, _state_counts())[state] += row["count"]
     index = await _mute_index()
     if index:
-        problems = []
-        for row in await db.list_topology_entity_states(states=_PROBLEM_STATES, worst_first=True):
-            if not index.match(row):
-                problems.append(row)
-                continue
+
+        def move(row: dict, to: str) -> None:
             for counts in (
                 totals,
                 by_provider.setdefault(row["provider"], _state_counts()),
                 by_source.setdefault((row["provider"], row["org_ref"], row["entity_type"]), _state_counts()),
             ):
-                counts[row["state"]] -= 1
-                counts["muted"] += 1
+                counts[row["state"] if row["state"] in _COUNTED_STATES else "unknown"] -= 1
+                counts[to] += 1
+
+        problems = []
+        for row in await db.list_topology_entity_states(states=_PROBLEM_STATES, worst_first=True):
+            if index.match(row):
+                move(row, "muted")
+            elif not index.match_rule(row):
+                problems.append(row)
+        for row in index.not_monitored():
+            if row["state"] not in _PROBLEM_STATES or not index.match(row):
+                move(row, "not_monitored")
         problems = problems[: max(0, int(limit))]
     else:
         problems = await db.list_topology_entity_states(states=_PROBLEM_STATES, worst_first=True, limit=limit)

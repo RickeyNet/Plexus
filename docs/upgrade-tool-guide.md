@@ -1,4 +1,4 @@
-# Method of Procedure: Cisco Catalyst IOS-XE Software Upgrade (Plexus Upgrade Tool)
+﻿# Method of Procedure: Cisco Catalyst IOS-XE Software Upgrade (Plexus Upgrade Tool)
 
 ## Table of Contents
 
@@ -19,7 +19,12 @@
   - [Physical System Drawings](#physical-system-drawings)
   - [Detailed Technical Drawings](#detailed-technical-drawings)
 - [Appendices](#appendices)
+- [Cisco NX-OS](#cisco-nx-os)
+- [Cisco IOS-XR](#cisco-ios-xr)
 - [Juniper Junos](#juniper-junos)
+- [Cisco IOS](#cisco-ios)
+- [Arista EOS](#arista-eos)
+- [Aruba AOS-CX](#aruba-aos-cx)
 - [APC Smart-UPS (Network Management Card)](#apc-smart-ups-network-management-card)
 - [External Documentation](#external-documentation)
 
@@ -145,7 +150,7 @@ The procedure is well understood and Cisco's install-mode upgrade is the vendor-
 Risk mitigations built into this procedure:
 
 - Pre-flight health check fails the device and stops it there on any switch that is not healthy enough to upgrade.
-- Running configuration is backed up before any change is made and is downloadable from the Backups tab.
+- Running configuration is backed up before any change is made and is downloadable from the Backups tab. Prestage fails on a switch whose configuration could not be backed up or saved.
 - The software image is MD5-verified after transfer, so a corrupt image is never installed.
 - The unpacked packages are verified on flash after `install add`, and can be re-verified any time before the reload window.
 - On redundant chassis, the standby supervisor must be STANDBY HOT before both Transfer and Activate. A cold or absent standby blocks the operation. "Skip health check" does not lift this; only the explicit **Allow a degraded chassis** option does.
@@ -269,6 +274,7 @@ The tool supports the following platforms:
 - Cisco Catalyst 9300 / 9300L
 - Cisco Catalyst 9400 (including dual-supervisor chassis)
 - Cisco Catalyst 9600 (including dual-supervisor chassis and StackWise Virtual pairs)
+- Cisco Nexus 9000 in NX-OS mode, with steps of its own (see [Cisco NX-OS](#cisco-nx-os))
 
 Before using a new target version or a new switch model in production, upgrade one lab or non-critical switch first. Create a separate campaign containing only that device and run all four phases. Confirm the lab switch returns on the expected version, that its configuration is intact, and that attached devices work normally. Record the result:
 
@@ -306,7 +312,9 @@ Click **Run prestage**. On each device the tool:
 
 **What you will see, per device:** model and version detected, image resolved, boot variables, health check result, backup saved, config saved, inactive packages removed.
 
-**If it fails:** The most common cause is a health-check failure or "No image map match for model". Open the device log for the specific warnings. Do not upgrade an unhealthy switch. Fix the cause and use **Retry failed (N)** to re-run only the devices that failed.
+A device whose config could not be backed up or saved, for example because the session dropped, fails Prestage at that point, and nothing is removed from its flash. Only **Skip config backup** lets Prestage finish without a backup; the save has no such option.
+
+**If it fails:** The most common cause is a health-check failure or "No image map match for model". Open the device log for the specific warnings. Do not upgrade an unhealthy switch. Fix the cause, tick the devices that failed and click **Run prestage** again.
 
 ### Step 2. Transfer (no outage, slow) - skip if already done in Pre-Work
 
@@ -337,7 +345,7 @@ Click **Run transfer**. On each device the tool:
 | Image not on flash | Transfer is left pending |
 | Boot variables would not boot the new release (`show boot`) | Transfer is marked failed with the reason (see Appendix E). Fix the boot variables on the switch, save, and check again |
 | A module is not `ok`, two supervisors are installed and none is standby, or a chassis shows only one supervisor (`show module`) | A "Module check" warning in the device log. Check status does not fail on it; Activate will |
-| Switch unreachable, or the check errors | The previous checkmark is kept and the error is shown |
+| Switch unreachable, or the check errors | The previous checkmark is kept and the error is shown. On NX-OS, an error while the switch checks the image marks Transfer failed |
 
 ### Step 3. Activate (OUTAGE - maintenance window only)
 
@@ -396,7 +404,7 @@ The comparison in step 6 decides what happens to the install:
 | Passed, **Hold before commit** on | Stops before `install commit`. The device shows **Waiting for Commit**. |
 | Failed, or the state after the reload could not be read | Stops before `install commit`, whatever the option says. The device shows **Waiting for Commit** with the reasons. |
 
-**Hold before commit** works on IOS-XE in install mode. On a platform that commits by itself during the activate (NX-OS, for example, which has no commit command) there is nothing to hold: the option is ignored with a log line, and a failed comparison fails the device instead, because nothing is left to hold back. On another platform with a commit step, such as IOS-XR, the option is ignored with a log line, and only a failed comparison holds the device.
+**Hold before commit** works on IOS-XE in install mode and on [IOS-XR](#cisco-ios-xr). On a platform that commits by itself during the activate (NX-OS, for example, which has no commit command) there is nothing to hold: the option is ignored with a log line, and a failed comparison fails the device instead, because nothing is left to hold back. On another platform with a commit step that cannot be held, the option is ignored with a log line, and only a failed comparison holds the device.
 
 While a device waits:
 
@@ -422,7 +430,7 @@ A campaign saved with the old option **Verify upgrade after reboot** off is veri
 
 #### State checks around the upgrade
 
-Plexus reads the switch's state twice in each Activate: before the activate commands, and after the reload and the chassis checks. Each reading is kept as a state capture (**Change Management > State Captures**), and each one is saved with the configuration backup taken at the same time (**Config Backups**; a device added by address only, outside the inventory, has none). Cisco IOS and IOS-XE devices are compared on these areas, in addition to the routes, routing neighbors, interfaces, MAC addresses and ARP entries that every device has:
+Plexus reads the switch's state twice in each Activate: before the activate commands, and after the reload and the chassis checks. Each reading is kept as a state capture (**Change Management > State Captures**), and each one is saved with the configuration backup taken at the same time (**Config Backups**; a device added by address only, outside the inventory, has none). Cisco IOS, IOS-XE and NX-OS devices are compared on these areas, in addition to the routes, routing neighbors, interfaces, MAC addresses and ARP entries that every device has:
 
 | Area | A loss |
 |---|---|
@@ -438,9 +446,15 @@ Plexus reads the switch's state twice in each Activate: before the activate comm
 | PoE | A port that was on is off, faulty or err-disabled |
 | Err-disabled ports | A port is err-disabled after the change and was not before |
 
+Timers, costs, watts, uptime and which supervisor or switch is Active are left out of the comparison, so they do not count as a difference.
+
+An Arista EOS switch is read on the same areas, where stack and redundancy means MLAG (state, negotiation, peer link, local interface and each MLAG port), neighbors are LLDP ones and first-hop redundancy is VRRP. The EOS output layouts have not been checked against a switch: an answer the tool does not recognise is reported as not read, never as an empty table.
+
+On Cisco IOS-XR (`cisco_xr`) the areas compared are bundles (as Port-channels: a bundle that was Up is not, or a member that was Active is not), Modules (the nodes of `show platform`: one that was running is not, or is gone), Stack and redundancy (a standby node that was ready is not, or is gone), Power supplies and fans, CDP and LLDP neighbors, and HSRP and VRRP. A router has no MAC table, spanning tree, trunks, VLANs, PoE or err-disabled reading.
+
 Juniper Junos devices are read on the same areas, except err-disabled ports, which Junos has no table for: port-channels are the members of each `ae` interface, the stack is the Virtual Chassis, modules are the FPC slots, neighbors come from LLDP only and first-hop redundancy from VRRP only.
 
-Timers, costs, watts, uptime and which supervisor or switch is Active are left out of the comparison, so they do not count as a difference. For the upgrade, a routing neighbor or an interface that was up must come back, and the routes may fall by 10 percent at most; a lost default route always fails. The MAC and ARP tables are shown but not judged, because a reload clears them. A reading that was not made before Activate is not judged, and an area that was read before and cannot be read after fails the comparison.
+For the upgrade, a routing neighbor or an interface that was up must come back, and the routes may fall by 10 percent at most; a lost default route always fails. The MAC and ARP tables are shown but not judged, because a reload clears them. A reading that was not made before Activate is not judged, and an area that was read before and cannot be read after fails the comparison.
 
 ### Step 4. Verify each switch
 
@@ -605,7 +619,7 @@ None
 ### Appendix A. Uploading and verifying the software image
 
 1. Go to **Network → Software → Upgrades → Images**.
-2. Upload the IOS-XE `.bin` file. Keep Cisco's original filename (letters, numbers, dot, hyphen, underscore only). The version number is auto-detected from it.
+2. Upload the IOS-XE `.bin` file. Keep Cisco's original filename (letters, numbers, dot, hyphen, underscore only). The version number is auto-detected from it. For NX-OS images see [Image names](#image-names).
 3. After upload, check the row in the Images table:
    - **Version** - auto-detected from the filename (for example `17.15.3`). Verify it.
    - **Model Pattern** - the substring used to match device models (for example `9200`, `9300`). Auto-detected for common images. Edit it if it is blank or wrong.
@@ -647,18 +661,22 @@ The switch warns that a larger SSH window can raise CPU load and should be used 
    - **Campaign Name / Description** - for example `Q2 2026 IOS-XE 17.15 Upgrade`.
    - **Image map** - one row per hardware family: a model pattern (for example `9200`) and the image to install on devices matching it. Longer or more specific patterns win when several match. A device whose model matches no pattern is skipped with a warning.
    - **Credential** - pick your credential, or (admins only) leave "Use default service credential". With no service credential configured, the fallback is the default credential in Settings, and only when it is your own: a default credential that belongs to another user is refused (`403`).
-   - **Devices** - tick inventory groups and hosts, and/or paste ad-hoc IPs (one per line).
+   - **Devices** - tick inventory groups and hosts, and/or paste ad-hoc IPs (one per line). Ad-hoc IPs are for Cisco IOS-XE and classic Cisco IOS devices only; any other device has to be in the inventory.
 3. Options (defaults are sensible; change only with a reason):
 
 | Option | Default | Meaning |
 |---|---|---|
-| Skip config backup | off | Skips saving `show running-config` during Prestage |
-| Skip MD5 verification | off | Skips checksum verification after the image copy. On Junos, Transfer still compares a package that is already on the device |
+| Skip config backup | off | Skips saving `show running-config` during Prestage. With it off, a backup that fails fails Prestage |
+| Skip image checksum | off | Skips checksum verification after the image copy. On Junos, Transfer still compares a package that is already on the device |
+| Skip HTTPS certificate check | off | [Aruba AOS-CX](#aruba-aos-cx) only: upload the image without checking the switch's certificate |
 | Skip health check | off | Skips the pre-flight health check in Prestage only. The standby supervisor, module and boot variable checks in Transfer and Activate still apply |
 | Allow a degraded chassis | off | Continue when the standby supervisor is not STANDBY HOT (Transfer and Activate) or a module is not `ok` before Activate. They are logged as warnings. A module that was already faulty before the reload is not counted against the upgrade afterwards. ISSU ignores this option. The boot variable check is never lifted |
 | Hold before commit | off | After the reload and every check pass, wait for someone to click **Commit** instead of running `install commit`. The switch rolls back on its own if nobody commits before its auto-abort timer runs out. IOS-XE install mode only. A failed state comparison holds a device whatever this option says. A campaign saved with the old option "Verify upgrade after reboot" off is verified and held |
-| ISSU | off | In-service upgrade for dual-sup / StackWise Virtual only. Requires SSO with the standby in STANDBY HOT. Refused on unsupported platforms |
+| ISSU | off | In-service upgrade. IOS-XE: dual-sup / StackWise Virtual only, and requires SSO with the standby in STANDBY HOT. NX-OS: see [Steps and commands](#steps-and-commands). Refused on unsupported platforms |
+| Skip EPLD upgrade (NX-OS) | off | From 10.5(3) an NX-OS image also upgrades the EPLDs of the switch. This adds `skip-epld` to the install, which leaves them as they are. Other platforms ignore it |
+| EPLD images (NX-OS) | none | Shown when the image library holds an EPLD image. Maps model patterns to the EPLD image that [Upgrade EPLD](#upgrade-epld) installs, for releases up to 10.5(2) |
 | Commit a pending install before activating | off | IOS-XE install mode. If the switch runs a version that was activated but never committed, run `install commit` before the activate (no reload). Only the running version is committed. Without this option the activate is refused and you close the install by hand |
+| Allow non-failsafe component updates | off | [Aruba AOS-CX](#aruba-aos-cx) only: let the reload update parts of the switch that cannot recover when their update is cut off. Without it Activate refuses a switch that needs one |
 | Parallel Workers | 4 (max 8) | Devices upgraded concurrently |
 | SSH Retries | 2 | Connection retry attempts per device |
 
@@ -666,11 +684,23 @@ A campaign can be edited later (devices, images, options) as long as no phase is
 
 #### Which devices can be upgraded
 
-Plexus reads what a device type can do from its driver. In the campaign form, a device whose type has no upgrade steps (for example a firewall or an access point) is marked **cannot be upgraded** and cannot be added, and if a campaign already holds one, its Prestage, Transfer, Activate and Verify are refused with "Activate not supported on this platform". A `cisco_ios` entry counts as IOS XE until the switch reports otherwise. The image list offers only images for the chosen devices, and a step button is off when no device in the campaign supports the step.
+Plexus reads what a device type can do from its driver. In the campaign form, a device whose type has no upgrade steps (for example a firewall or an access point) is marked **cannot be upgraded** and cannot be added, and if a campaign already holds one, its Prestage, Transfer, Activate and Verify are refused with "Activate not supported on this platform". A `cisco_ios` entry, and an address typed into the campaign, counts as IOS XE until the device reports otherwise. The image list offers only images for the chosen devices, and a step button is off when no device in the campaign supports the step.
+
+#### Classic Cisco IOS devices
+
+A `cisco_ios` or `cisco_xe` device, or an address typed into the campaign, that reports classic IOS (not IOS XE) boots one image file from flash, so its steps differ from the ones above. See [Cisco IOS](#cisco-ios) for image names, steps, rollback and what is refused.
+
+#### Cisco NX-OS switches
+
+NX-OS switches use the same campaigns with other commands and checks, and have no **Commit**. See [Cisco NX-OS](#cisco-nx-os).
 
 #### Juniper Junos devices
 
 Prestage, Transfer, Check status, Activate and Verify run on Juniper Junos devices (`juniper_junos`), with their own commands, checks and refusals. There is no Commit, and rollback is by hand. See [Juniper Junos](#juniper-junos) before you add one to a campaign.
+
+#### Aruba AOS-CX switches
+
+AOS-CX switches (`aruba_aoscx`) boot one of two image slots, so their steps differ, and they have no **Commit**. A VSX pair is refused. See [Aruba AOS-CX](#aruba-aos-cx).
 
 #### Shared credentials and confirmed addresses
 
@@ -687,6 +717,8 @@ The **Backups** tab lists every running-config capture taken during Prestage (`b
 | Symptom | Likely cause | Action |
 |---|---|---|
 | Device shows "No image map match for model" | The model pattern on the image or in the campaign's image map does not match this device | Add or fix the model pattern on the image (Images tab) or in the campaign's image map |
+| "It is not in the inventory, so it was taken as an IOS-XE switch, but it reports ..." (any step) | The address was typed into the campaign, and the switch runs neither IOS XE nor classic Cisco IOS. Nothing was changed on it | Add the switch to the inventory with the device type the message names, then edit the campaign: remove the address and select the switch |
+| "... its show version does not say that it runs IOS XE or classic IOS" (any step) | The switch is not in the inventory, or its device type could not be read from there, and `show version` failed or was not recognised | Run the step again. If it stays, select the switch from the inventory with its device type |
 | Transfer refused: standby not STANDBY HOT | The standby supervisor is cold, absent, or not synced | Fix the standby sup (reseat, boot, sync) before transferring. Do not bypass unless you accept an unsynced standby. The bypass is **Allow a degraded chassis**, not "Skip health check" |
 | "Boot variables would not boot the new release: ..." (Prestage, Check status, Activate) | `show boot` shows a BOOT variable that is empty or points at a `.bin`, manual boot enabled, or a configuration register that stops at ROMMON (boot field 0) or skips the startup-config (0x40). The message names the supervisor or stack member | On the switch: `no boot system`, `boot system flash:packages.conf` (`bootflash:` on a chassis), `no boot manual`, `config-register 0x2102` as needed, then `write memory` and confirm with `show boot`. Re-run the step. No option skips this check |
 | "Boot variable check skipped: ... - continuing" (warning) | `show boot` failed or its reply was not recognised | The step went on without the check. Read `show boot` on the switch by hand |
@@ -700,8 +732,13 @@ The **Backups** tab lists every running-config capture taken during Prestage (`b
 | "The install command ended but the device did not go offline ..." (Activate, Junos) | The device finished the install command without reloading, so it still runs the old release | Read the device's output in the device log, correct what it names and run Activate again |
 | "The device runs the target ..., but its state was not compared ..." (Junos) | The upgrade was cut off and no state from before Activate is stored | Check the device by hand. Plexus does not mark it verified |
 | "An Activate of this device was cut off and may still be installing ..." (Prestage, Transfer, Check status, Verify, Junos) | Plexus restarted or the run was cancelled, and the device still runs the old release | Wait for the reload and run Verify again, or run Activate, which waits by itself |
+| "The switch booted the previous release" (classic IOS) | The device restarted on the old image. The message shows the boot variable as read | Check the console log and the image, then run Activate again |
+| "The new image was not set to boot" or "The boot variable is neither the new image nor the recorded one" (classic IOS) | Nothing was reloaded. The message says whether the previous boot variable was put back | If it was not, correct `boot system` before the device restarts. Then run Activate again |
+| "Not enough space on flash: ..." or "Free space on flash: could not be read" (classic IOS) | The image does not fit, or `dir` gave no free space figure | Free space on the device, but never delete the running image: it is the way back. See [Cisco IOS](#cisco-ios) |
 | Health check FAILED with "Power/fan: ..." | A power supply or fan reports a fault | Fix it before the reload. A supply that is deliberately unplugged also reads as a fault; skip the health check for that device only if you accept it |
 | "Small receive window on the switch" warning; transfer runs at tens of KB/s | The switch's TCP or SSH receive window is at its default, which caps SCP speed on a high-latency path | Apply the window settings in Appendix B, then cancel and re-run Transfer. The running copy keeps its old window |
+| "Config backup failed, run Prestage again: ..." (Prestage) | The session dropped or timed out while the running configuration was read, the device returned none, or Plexus could not store it. The end of the message gives the reason | Fix the cause, tick the device and click **Run prestage** again. If you already have a copy, **Skip config backup** passes this step |
+| "Configuration not saved (write memory), run Prestage again: ..." (Prestage) | The session dropped or `write memory` did not finish within 5 minutes, so it is not known whether the startup-config matches the running-config | Run `write memory` on the switch by hand: it may be waiting for a confirmation. Then tick the device and click **Run prestage** again |
 | Health check FAILED | Switch is not healthy enough to upgrade safely | Open the device log for the specific warnings. Fix and re-run Prestage |
 | "Device is booted in BUNDLE mode" (Prestage, Transfer, Check status or Activate); **Mode** shows BUNDLE | The switch boots the `.bin` directly, not `packages.conf` | Convert the switch to install mode first, then re-run the step. No image is copied while it is in bundle mode |
 | "ISSU not supported on this platform" | The device does not support in-service upgrade | Untick the ISSU option. The device will do a normal reload |
@@ -752,7 +789,7 @@ The timer can also be inactive. Then an uncommitted version stays uncommitted an
 
 The install does not upgrade a Catalyst 9400 supervisor's CPLD: that is a separate, manual step after the image (Cisco release notes, "Upgrading the CPLD Version"), which the optional **Firmware (CPLD)** step runs (Step 4a). It reads `show install summary` first and refuses while an install is open, because the CPLD upgrade reloads a supervisor and a reload with an open install can roll the release back.
 
-These install-state checks cover Cisco IOS-XE in install mode only. IOS-XR has a similar add, activate and commit model, but the tool does not read its install state yet. That is a known gap. Other platforms have no such check and behave as before.
+These install-state checks cover Cisco IOS-XE in install mode. On [IOS-XR](#cisco-ios-xr) the tool compares `show install active summary` with `show install committed summary` instead. Other platforms have no such check and behave as before.
 
 ### Appendix G. Scheduling unattended reloads
 
@@ -766,6 +803,309 @@ Use **Schedule…** on the Activate step and pick a future date and time. The re
 Use **Cancel scheduled reload** to cancel a pending schedule before it fires.
 
 ---
+
+## Cisco NX-OS
+
+The same campaigns upgrade Cisco NX-OS switches (device types `cisco_nxos` and `cisco_nxos_ssh`). The buttons, the image library, scheduling, approval, cancel and the live log work as they do for IOS-XE; this section describes what is different. The steps in [Work](#work), the IOS-XE commands there and the scenarios in [Roll Back / Backout](#roll-back--backout) do not apply to NX-OS.
+
+The checks are written from Cisco's Nexus 9000 guides for NX-OS 10.6(x) and tested with invented switch output, not yet on a live switch. Try the upgrade on a lab switch first, and have console access. On another Nexus family Plexus cannot check that the image fits the model, and relies on the switch's own check.
+
+### Before you start
+
+- The SCP server is on: `feature scp-server`. Plexus does not turn it on.
+- `bootflash:` has free space for the image and a tenth more, on every supervisor. Plexus deletes nothing. Delete files you no longer need, but keep an earlier image for recovery.
+- No configuration session is open, and no install is running.
+- Every module, supervisor, power supply and fan is healthy.
+
+### Image names
+
+Upload the image with the name Cisco gave it. Plexus reads the release from the name: `nxos64-cs.10.6.2.F.bin` is 10.6(2), `nxos.9.3.16.bin` is 9.3(16), `nxos.7.0.3.I7.9.bin` is 7.0(3)I7(9). The train letter (`F` or `M`) is not part of the release. The switch must run exactly that release at the end: 10.6(3) is not 10.6(3s).
+
+| Name starts with | Accepted for |
+|---|---|
+| `nxos64-cs`, `nxos` | Nexus 9200, 9300 and 9500 |
+| `nxos64-msll` | Nexus 9500. The chassis model does not say whether it holds -R or -R2 cards, so check yourself which of the three names it takes |
+| `nxos64-s1` | Nexus 9800 and N9364E-SG2 |
+| `nxos64-s1-dpu` | N9324C-SE1U and N9348Y2C6D-SE1U |
+| `nxos64-msx` | N9164E-NS4 |
+
+- The upload refuses an NX-OS file whose name is not an image name: a renamed image or a software maintenance update. An EPLD image is accepted under the name Cisco gave it (`n9000-epld.10.5.2.F.img`). It is never offered as the image of a switch, only under **EPLD images** (see [Upgrade EPLD](#upgrade-epld)). The name and the model are checked again in Transfer and Activate.
+- The image library shows the release as the switch writes it (`10.6(2)`), and leaves **Model Pattern** empty. In the campaign's image map, use a part of the model as `show version` names it, for example `C93180YC`. A pattern such as `9300` does not match that model.
+- A campaign offers and uses NX-OS images for NX-OS switches only, and IOS-XE images for IOS-XE switches only. Images uploaded before Plexus told the two apart are corrected at the first start of this version.
+- The switch has to be in the inventory with one of the two device types above. An address typed into the campaign is taken as an IOS-XE switch: each step first reads `show version`, and stops before it changes anything when the switch does not report IOS XE.
+
+### Steps and commands
+
+| Step | What it does on the switch | Commands |
+|---|---|---|
+| **Prestage** | Checks modules, supervisors, CPU, memory, power supplies and fans, and that no configuration session is open and no install is running. Backs up the configuration and saves it. | `show version`, `show configuration session summary`, `show install all status`, `show system resources`, `show system redundancy status`, `show module`, `show environment`, `copy running-config startup-config` |
+| **Transfer** | Checks the image name, model, release step, free space and SCP server. Copies the image to `bootflash:` with SCP, compares its MD5 with the server's copy, saves the configuration, and asks the switch whether it takes the image. | `dir bootflash:` (and `dir bootflash://sup-standby/`), `show feature`, `show file bootflash:<image> md5sum`, `copy running-config startup-config`, `show incompatibility-all nxos bootflash:<image>`, `show install all impact nxos bootflash:<image>` |
+| **Activate** (outage) | Repeats the checks of the switch and the image (not the free space), reads the state, saves the configuration, installs, waits for the reload, then checks and compares. | `install all nxos bootflash:<image>`, with ` non-disruptive` for ISSU |
+| **Verify** | Checks the release, the install result, modules and supervisors again. Compares the state again when it has not passed yet. | `show version`, `show install all status`, `show module`, `show system redundancy status`, and the state reads |
+| **Check status** | Read only. Marks Transfer done when the image is on the switch, matches and is accepted, or when the switch already runs the target. It never marks Activate or Verify done. When the session drops while the switch checks the image, Transfer is marked failed: run Check status again. | The image checks of Transfer |
+
+| **Upgrade EPLD** (optional, outage) | Upgrades the EPLDs that the release left behind. See [Upgrade EPLD](#upgrade-epld). | `show install all impact epld bootflash:<file>`, `install epld bootflash:<file> module all`, `show version module <slot> epld` |
+
+There is no `install add`, no package cleanup and no **Commit**. **Firmware (CPLD)** does not apply.
+
+**Transfer in detail**
+
+- An image that is already on the switch and matches is not copied again. Each supervisor that already holds it then needs only a tenth of the image size free.
+- Plexus copies to the active supervisor only. The switch copies the image to a standby supervisor during the install.
+- With **Skip image checksum**, the file size is compared instead.
+- The switch's replies to the last two commands are in the device log in full. Anything but a clear yes fails the device. Each may take up to 30 minutes.
+- A module that would be disrupted is only a warning here when **ISSU** is on: the image is still good for a normal upgrade. Activate refuses it.
+
+**Activate in order**
+
+1. If the switch already runs the target, nothing is installed. The device goes to the checks in step 7.
+2. Repeats the checks of the image, the switch and, for a [vPC pair](#vpc-pairs), the peer. Nothing has been changed so far.
+3. Reads the state and saves the configuration with it. If the state cannot be read, or `copy running-config startup-config` does not report `Copy complete`, the install is not sent.
+4. Sends `install all nxos`. The switch shows a table of modules and asks whether to continue. Plexus answers `y` once, and only when the table says every module can boot the image (with **ISSU**: and none is disrupted). Otherwise it answers `n`, or nothing where `n` is not a possible answer, and the device fails with "Activate not started, nothing was changed". No question within 30 minutes is a failure too.
+5. Reads the install's output for up to 60 minutes. If the install fails, the device shows the reason from `show install all failure-reason` and the release that runs. A late failure can still reload the switch.
+6. Waits for the switch to answer again and for its install to end: up to 20 minutes, 40 on a modular chassis or with two supervisors, 60 with **ISSU**. Do not power cycle a switch that is slow to come back; look at the console.
+7. Checks the release and `show install all status`, and waits up to 20 minutes (30 on a modular chassis or with two supervisors) for the modules and the standby supervisor. Every module for which `show module` lists a release must run exactly the target: `10.6(3)` is not `10.6(3s)`. Then it compares the state with the one read in step 3, as described in [State checks around the upgrade](#state-checks-around-the-upgrade). The device is verified only when the comparison passes.
+
+If Plexus restarts during the reload, run **Activate** or **Verify** again. The state read before the install is stored, so the comparison is still made and nothing is installed twice. A switch that was upgraded outside Plexus has no such state: it shows **On target, not compared** and is not verified.
+
+**ISSU** adds `non-disruptive` to the command. It is refused when any module would be disrupted, when POAP is on for the next boot (`boot poap enable`), when onePK is on (`feature onep`), when `show boot` or `show feature` does not say whether they are on, and for a downgrade. A fixed switch does not need a standby supervisor for it. After an ISSU to 10.5(3) or later the log warns "Reload still needed": the new BIOS and EPLD take effect only after a reload. Plexus does not reload the switch for that. An ISSU that fails partway makes the switch reload, and traffic stops.
+
+**Skip EPLD upgrade (NX-OS)** adds `skip-epld` to the command.
+
+### Upgrade EPLD
+
+EPLDs are the programmable hardware of the modules. From 10.5(3) `install all` upgrades them with the release. **Upgrade EPLD** is an optional step after **Verify** for the cases it does not cover: the switch came from a release before 10.5(3), **Skip EPLD upgrade (NX-OS)** was on, the release is 10.5(2) or older, or the secure boot fix left the IO FPGA alone. No other step starts it, and it cannot be scheduled. It appears when the campaign holds an NX-OS switch; other devices are marked **Not applicable**.
+
+Which file it installs from:
+
+- From 10.5(3), the NX-OS image itself. Nothing has to be set.
+- Up to 10.5(2), a separate EPLD image. Upload it to the image library, then map a part of the model to it under **EPLD images (NX-OS)** in the campaign. Take the EPLD image of the release that the switch runs; another one is only a warning in the log.
+
+What it does on each switch:
+
+1. Checks that **Verify** has passed and the switch still runs the target, that no configuration session is open and no install is running, and that the modules are healthy.
+2. Compares the file on `bootflash:` with the server's copy, and copies it when it is missing or differs.
+3. Asks the switch which EPLDs need an upgrade (`show install all impact epld`). If none does, the step is done and nothing is sent.
+4. Saves the configuration and sends `install epld ... module all`. Plexus answers `y` once, and only when every module that needs an upgrade is `Upgradable`. No question within 30 minutes is a failure.
+5. **The switch reloads and stops forwarding.** Do not power cycle it while its EPLDs are programmed. Plexus waits up to 40 minutes for it to answer, then for its modules.
+6. Reads `show version module <slot> epld`. The step is done only when every EPLD shows the version from the table in step 3.
+
+If Plexus restarts during the reload, run **Upgrade EPLD** again. It asks the switch first, so nothing is installed twice.
+
+A chassis with two supervisors is refused: its EPLDs are upgraded by hand, the standby first. After an **ISSU**, a step that sends nothing does not replace the reload that the new BIOS and EPLD still need; the log says so again.
+
+**On a vPC pair** the switches go one at a time, the primary first, also when they are in different campaigns, and never while Plexus activates the other one.
+
+- Before a switch is reloaded, vPC must be healthy on it, and on its peer when the campaign holds the peer too.
+- The second switch goes only after the first one's versions were checked and the vPCs that were up before are up again. Plexus waits up to 30 minutes for that. After it, the switch shows "Waiting for the vPC pair" with what is missing. Repair the pair and run **Upgrade EPLD** again. Nobody can confirm this wait away.
+- If the first switch failed after the install was sent, or a restart cut it off, the second is not touched until **Upgrade EPLD** has passed on the first.
+- When the two are in different campaigns, Plexus reads the pair from one side only. Check yourself that every vPC is up again on the first switch before you start the second.
+
+### Hold before commit on NX-OS
+
+NX-OS has no commit: `install all` makes the new release permanent, and no timer rolls it back. **Hold before commit** therefore holds nothing. The upgrade goes on, and the log says "This platform commits during the activate; there is nothing to hold".
+
+A comparison that does not pass fails the device, with the reasons. The switch keeps running the new release. Look at the switch, then run **Verify** (or **Activate**, which installs nothing) to compare again, or roll back. To look at one switch before the next, select the devices of each Activate yourself.
+
+### Rollback on NX-OS
+
+Nothing rolls back by itself, and Plexus sends no command that does. To go back, make a campaign with the earlier image and run the same steps. It is a normal upgrade in the other direction: the switch reloads, ISSU is refused, and the switch checks its configuration against the older release first.
+
+- Going back from 10.5(1), 10.5(2) or 10.5(3) to 10.4(6) or a later 10.4 is refused: go to 10.5(4)M or later first.
+- Plexus does not restore the configuration. The backups are on the campaign's **Backups** tab and in **Config Backups**.
+- **Cancel** stops Plexus from watching. It sends the switch nothing that stops an install, so an install that has started goes on. Run **Verify** afterwards.
+- A switch that does not come back needs the console.
+
+### Two supervisors
+
+NX-OS has no switch stacks. A chassis with two supervisors is upgraded with one `install all`, sent to the active one.
+
+- Both supervisors need free space on their bootflash. If Plexus cannot read whether there is a second supervisor, Transfer is refused.
+- The standby must be in HA standby before Activate, and again after it. A standby or module that is missing afterwards fails the device.
+- **Allow a degraded chassis** lets Activate go on with a module or standby that is not healthy, but not with **ISSU**. It does not lift the power supply and fan check, nor Prestage's health check.
+
+### vPC pairs
+
+Two switches that form a vPC pair are upgraded one at a time, also when they are in different campaigns. Plexus recognises them from `show feature`, `show vpc brief` and `show vpc role`. Select both in one Activate where you can. Only then are both states read before either switch is touched, and only then does Plexus pick the order: the primary (or operational primary) first, unless the other one already runs the target or its last install did not end well.
+
+1. The first switch is upgraded. While the two run different releases, only its modules, supervisors, power supplies and fans are compared. It then shows **Upgraded, pair check pending**.
+2. If the first switch failed, the second is not touched: "Its vPC peer ... did not upgrade cleanly".
+3. If the pair is healthy, the second switch goes on by itself. If not, it shows **Waiting for confirmation** with what is wrong, and nothing is changed on it.
+   - **Upgrade second peer** goes on. Hosts may lose connectivity when the switch reloads. Only the campaign's creator or an admin can do it, with a reason of 10 to 500 characters that goes to the audit log. It lifts no other check. **Commit all waiting** never includes such a switch.
+   - Or repair the pair and run **Activate** on both switches again.
+   - **Cancel** leaves the pair on two releases.
+4. When both run the target, both are compared in full, and vPC must be healthy: peer adjacency, keep-alive, configuration consistency and peer-link. Each switch that shows a loss fails.
+
+When the two switches are in different campaigns, or only one is in a campaign, run **Verify** on the first one after the other is upgraded. The wait and the order are stored, so they survive a restart of Plexus. A switch whose upgrade was cut off blocks its peer until **Activate** or **Verify** has run on it, also when the peer is in a campaign for another release.
+
+The order also holds when more than one Plexus server runs on the same database. A switch whose pair is being worked on by another campaign or server shows "Waiting: its vPC pair is being upgraded" in the live output and goes on when the other one is done. If Plexus loses the database connection that keeps the pair, a switch that was not touched yet fails with "Plexus could not make sure that nothing else upgrades its vPC peer now". Nothing was sent to it: run the step again.
+
+An earlier upgrade counts only while the switches still run its release. If the pair was moved back outside Plexus, select both switches in one Activate: both are read, and the primary goes first again. With only one of them selected, Activate can stop with "Its vPC peer ... may have been moved back since". Run **Verify** on that peer first. If it runs the old release, Verify reports a version mismatch and the pair starts over. **Verify** on a switch that was not upgraded yet does not change the order either.
+
+### What is refused
+
+The device fails with the reason, before anything is installed.
+
+| Reason | Step |
+|---|---|
+| `show version` shows no NX-OS release | Prestage, Activate |
+| A configuration session is open, an install is running, or the configuration was not saved | Prestage, Activate |
+| A module, supervisor, power supply or fan is not healthy, CPU is over 80 percent or memory over 90 percent, or one of these except power and fans cannot be read | Prestage (**Skip health check** lifts it), Activate (see below) |
+| The file name is not an NX-OS image name, or does not fit the model | Transfer, Activate |
+| 10.5(1) to 10.5(3) going to 10.4(6) or a later 10.4; 10.4(6) going to 10.5(1) to 10.5(3); 10.4(6) or 10.4(7) going straight to 10.6 | Transfer, Activate |
+| Not enough free space on a supervisor's bootflash, or it cannot be read | Transfer |
+| The SCP server is off and the image has to be copied | Transfer |
+| The image on the switch is missing or differs from the server's copy | Activate (Transfer copies it again) |
+| The switch reports an incompatible configuration, a module that cannot boot the image, or gives no clear answer | Transfer, Activate |
+| **ISSU** is on and not possible | Activate |
+| The state before the upgrade cannot be read | Activate |
+| The vPC state, domain or role cannot be read, the peer did not upgrade cleanly, or it may have been moved back since an earlier upgrade | Activate |
+| More than two devices of a campaign report the same vPC pair | Activate, Upgrade EPLD |
+| The database did not answer, so Plexus cannot tell whether something else upgrades the vPC peer | Activate, Upgrade EPLD |
+| **Verify** has not passed, or the switch no longer runs the target | Upgrade EPLD |
+| The chassis has two supervisors, or a module that needs an EPLD upgrade is not `Upgradable` | Upgrade EPLD |
+| The release is 10.5(2) or older and the campaign has no EPLD image for the model | Upgrade EPLD |
+| The vPC peer did not pass **Upgrade EPLD**, or was cut off in it | Upgrade EPLD |
+
+In Activate, **Skip health check** lifts only the CPU, memory, power supply and fan checks, and **Allow a degraded chassis** only the module and standby checks. No option lifts the session, install, save, name, release and image checks; **Skip image checksum** replaces the MD5 with the file size.
+
+Plexus knows only the release steps listed above. For every other step the switch decides, so read Cisco's upgrade matrix for your releases first.
+
+### Limits
+
+- A switch in ACI mode is not recognised as one. Do not add it to a campaign.
+- Fabric extenders have no step of their own.
+
+## Cisco IOS-XR
+
+The same campaigns upgrade Cisco IOS-XR routers (device type `cisco_xr`). The buttons, scheduling, approval, cancel and the live log work as they do for the other platforms; this section describes what is different. The steps in [Work](#work) and the scenarios in [Roll Back / Backout](#roll-back--backout) do not apply.
+
+The checks follow Cisco's *IOS XR Setup and Upgrade Guide, Cisco 8000* and the install guides for the ASR 9000 and NCS 5500, and are tested with invented router output. Nothing here has run on a router yet. Try the upgrade on a lab router first, with console access, and read each step's log before you run it on a router in service.
+
+### Before you start
+
+- The router is in the inventory with device type `cisco_xr`. Each step reads `show version` first and stops, sending nothing, when it does not report an IOS XR release.
+- The image is an ISO or golden ISO whose name passes the rules under *Image names* below, and the router has free space for it (Transfer checks).
+- No install is open on the router. Prestage and Activate refuse one unless the campaign option **Commit a pending install before activating** applies (see [What is refused on IOS-XR](#cisco-ios-xr), below).
+- The maintenance window covers the whole install. The router reloads when the install is ready, which can be long after the command is sent (see the steps below).
+
+### Image names
+
+Upload the ISO under the name Cisco gave it. Plexus reads the release from the name, and the name must follow these rules:
+
+- It ends in `.iso`, starts with a letter or digit, and uses only letters, digits, dots, underscores and hyphens.
+- It holds the release as three numbers, `N.N.N`. The first such number is the release: `8000-x64-24.4.2.iso` is 24.4.2. A release of `7.11.2` is not `7.11.21`: the router must run exactly the release in the name.
+- A golden ISO (a name with `golden` or `giso` in it) may carry a label after the release, as in `8000-golden-x86_64-24.4.2-1337.iso`. The router's `Label` line in `show version` must then be `1337` or `24.4.2-1337`. A golden ISO with a new label on the release already running is copied and installed.
+- A file that is not a golden ISO gets a log warning, unless it is named `8000-x64-…`: it holds no optional packages, so any the router has are removed.
+- The running release must be 6.5.2 or later. An older router is refused and must be upgraded by hand.
+
+The upload does not check an IOS-XR name. Transfer refuses a name that breaks these rules before anything is copied. The campaign's image map picks the file for each model, as on the other platforms; Plexus does not check that the file fits the router's model.
+
+The image goes to `harddisk:`. The campaign's default destination (`flash:`) means `harddisk:` on this platform; any other folder is refused.
+
+### Steps and commands
+
+| Step | What it does on the router | Commands |
+|---|---|---|
+| **Prestage** | Reads the release and model. Refuses a running install or one left open. Runs the health check (redundancy and nodes; see below). Backs up the running configuration. Changes nothing installed. | `show version`, `show install request`, `show install committed summary`, `show install active summary`, `show redundancy summary`, `show platform`, `show running-config` (backup), `show install upgrade-matrix iso /harddisk:/<file>` (only when the file is already on `harddisk:`; logged, refuses nothing), `show hw-module fpd` (warns only) |
+| **Transfer** | Refuses a bad name, checks the free space, copies the image to `harddisk:`, and compares its MD5. | `show media`, the copy, `show md5 file /harddisk:/<file>`. With **Skip image checksum**: `dir harddisk:<file>` and its size instead |
+| **Activate** (outage) | Repeats the checks, reads the state, backs up the configuration, starts the install and follows it until the router reloads. Then checks and compares, and holds or commits. | `show install request`, the two install summaries, `show redundancy summary`, `show platform`, `install replace /harddisk:/<file> noprompt`, then `show install request` every 60 seconds |
+| **Verify** | Checks the release and label, the nodes, the standby and the firmware, and compares the state. Changes nothing on the router. | `show version`, `show platform`, `show redundancy summary`, `show hw-module fpd`, the two install summaries, `show install request`, `show install history last transaction verbose` (logged only) |
+| **Commit** | Sends `install commit` only while the new release is still open, then confirms the result. | The reads of Verify, then `install commit`, then `show version` and the two install summaries again |
+
+- **The reload comes when the install is ready.** `install replace` returns at once. Plexus then asks `show install request` every 60 seconds until the router reloads (the session drops) or the install ends. The wait is the install timeout: 3600 seconds by default. A campaign created through the API can set `xr_install_timeout` in seconds; values outside 60 to 7200 are brought into that range. If the install fails, the device fails with the router's text and Plexus logs `show install log detail`. If the install ends with no reload and the old release still runs, the device fails.
+- **After the reload** Plexus waits for SSH, then for every node and the standby, and for any firmware the router is upgrading itself. It waits while firmware is upgrading, and warns about firmware that is not current. It never upgrades firmware and never reloads for it.
+- **Prestage's health check** reads the standby and the nodes. It does not judge CPU or memory on this platform: Plexus has no IOS-XR reading for them. It does not read power supplies or fans either. The comparison after the reload covers the areas listed under [State checks around the upgrade](#state-checks-around-the-upgrade).
+- **Install state.** The install is open when the active summary differs from the committed one. Plexus reads both summaries before it starts, and after the reload.
+
+### Hold before commit on IOS-XR
+
+**Hold before commit** works on this platform.
+
+- With it on, a router whose comparison passes stops before `install commit` and waits for **Commit**. A failed comparison also stops there, with its reasons.
+- There is no auto-abort timer. The device has no deadline, and its row says what a reload would do. Nothing rolls the router back on a timer; what a reload does depends on the releases (see [Rollback on IOS-XR](#rollback-on-ios-xr)).
+- **Commit** with a reason lifts a failed comparison and sends `install commit`. Without a reason a failed comparison refuses it.
+- **Cancel** sends nothing to the router. It keeps the new release until a reload.
+- **Read timer** finds no timer here: it reads the install state again and updates what the row says a reload would do.
+- With it off, a passed comparison goes straight on to `install commit`, and the device is verified.
+- If the router has committed the release itself, there is nothing to hold. A passed comparison verifies the device with the warning "The router committed the new release itself; there was nothing to hold". A failed one fails it with "Already committed: go back with a second install replace of the previous image". **Commit** then sends nothing and only confirms.
+- **Activate** or **Verify** on a router that already runs the target installs nothing and sends no commit. It compares the state, then waits for **Commit** while the release is uncommitted.
+- An install state that cannot be read after the reload holds the device with the verdict `unread`. Plexus does not treat the release as committed when it cannot read the state.
+
+### Upgrades that commit by themselves
+
+On a Cisco 8000, two cases commit the upgrade without `install commit`. Plexus knows both before anything is sent, from the releases:
+
+| Case | With Hold before commit on | With it off |
+|---|---|---|
+| The change crosses the disk encryption boundary: one release below 25.2.1, the other 25.2.1 or later | Refused, nothing sent | A warning, and the upgrade goes on |
+| A downgrade to a release below 25.4.1 | Refused, nothing sent | A warning, and the upgrade goes on |
+
+- A router whose model cannot be read counts as a Cisco 8000. Plexus does not read the ASIC or check disk encryption.
+- On an ASR 9000 or NCS router the same cases are not refused. With Hold before commit on, the log says the vendor guide Plexus follows does not cover them.
+- Before any upgrade across the boundary on a Cisco 8000, the log warns that a router with disk encryption keeps only up to 1 GB of `harddisk:`, so the previous ISO and anything else needed must be copied off first. A downgrade is always logged with its caveats: the Type 6 master key and the configuration history are lost, and crypto keys and certificates must be made again. A downgrade across the boundary on a Cisco 8000 also erases `harddisk:`.
+- For every other upgrade, the state read after the reload decides whether anything is open to commit.
+
+### Rollback on IOS-XR
+
+Plexus sends no rollback command. The text the operator sees (device row and log) depends on the releases, and it is the first row that fits:
+
+| Releases | What a reload before `install commit` does | Text shown |
+|---|---|---|
+| The upgrade committed itself | Nothing is open | "Already committed: a reload will not undo it" |
+| Both below 25.2.1 | Returns to the old release | "A reload returns to the old release" |
+| Both 25.4.1 or later | Returns to the old release on a router with disk encryption | "On a router with disk encryption a reload returns to the old release and undoes this upgrade. Do not reload it unless you mean that" |
+| Any other pair | May not return to the old release; the router may boot the new one | "A reload may not return the old release; go back with install replace of the previous image" |
+
+- The third row is shown from the releases alone. Plexus does not check disk encryption, so on a router without it, read the text as a warning.
+- **A failed or unexpected reload during the install.** Where both releases are below 25.2.1, no console advice is added. Otherwise the failure adds "After this release change it may not recover by itself: check it on the console". Plexus sends nothing more to the router once it has failed the device. If the router comes back on the new release, the checks and the comparison run as after a planned reload, and the result holds or fails the device. If it comes back on the old release, the device fails. If it does not come back within the install timeout, the device fails.
+- **Going back** is a new campaign with the previous ISO. Plexus does not keep that ISO for you: copy it off `harddisk:` before you start. A downgrade to a release below 25.4.1 on a Cisco 8000 commits itself, so Hold before commit refuses it (see the table above).
+- Plexus does not use `install rollback`, which Cisco's guide says does not change releases from 25.2.1.
+- **Cancel** on a held device sends nothing. The router stays on the new release until a reload.
+
+### Stacks and redundant pairs on IOS-XR
+
+IOS-XR has no switch stack. What Plexus checks is the route processor pair and the nodes:
+
+- **Two route processors.** Before Activate, a standby that is present must be ready (`show redundancy summary`). Otherwise Activate refuses with "Redundancy check failed". After the reload the standby must be ready again before the comparison and any Commit. NSR not ready on the standby is a warning. Which route processor is active may change, and that is not a failure.
+- **Both route processors reload together.** One `install replace` upgrades the whole router, so traffic stops for the reload. The device log names what reloads: both supervisors and every line card when the router has two route processors. Plexus does not upgrade one route processor, then the other.
+- **Nodes.** Activate refuses a node that is not running ("Module check failed"). **Allow a degraded chassis** lets Activate go on with a standby or node that is not ready, not with ISSU.
+- **Multi-chassis systems** (nodes in more than one rack in `show platform`) are refused. Upgrade them by hand.
+- **Several SDRs** are not checked. Check them by hand before you upgrade the router.
+- **Two routers that are a redundant pair** (HSRP, VRRP) are not known as a pair. If two routers of one campaign share an HSRP or VRRP address, the log warns, when one of them activates, that the other is not verified yet. Activate the two in separate runs and check the first before the second.
+
+### What is refused on IOS-XR
+
+Refused means the device fails with the reason and nothing is sent for that step.
+
+| When | Refused with | Step |
+|---|---|---|
+| The file is not an `.iso`, or has no release in its name | "IOS-XR upgrades need an ISO or golden ISO with the release in its name" | Transfer, Activate |
+| The running release is below 6.5.2 | "This release is too old for install replace (...); upgrade it by hand" | Transfer, Activate |
+| The destination is not `harddisk:` | "IOS-XR images are installed from harddisk: only" | Transfer, Activate |
+| **ISSU** is on | "ISSU not supported on cisco_xr; disable the ISSU option or use a full reload" | Activate |
+| A multi-chassis system | "This is a multi-chassis system (racks ...). Upgrade this system by hand" | Activate |
+| An install is running | Prestage: "An install is already running on the switch; wait for it to end". Activate: "Another install is running on the router. Activate was NOT sent." | Prestage, Activate |
+| An install is open (active differs from committed) | Prestage: "An install is left open on the device (...); commit it or reload first. Nothing was changed". Activate: "An install is left open on the router: ... Commit it on the router ('install commit' keeps the running version) or reload first" | Prestage, Activate |
+| Not enough space (`show media`: `rootfs:` above 92 % used, or less free than twice the image; `harddisk:` less free than the image plus 1 GB) | "Not enough space: ..." with the figures. Remove old `.iso` and `.tar` files and try again | Transfer |
+| The copy's MD5 differs (or, with **Skip image checksum**, its size) | "MD5 mismatch after transfer" or "Image size mismatch: ..." | Transfer |
+| A Cisco 8000 upgrade that commits itself, with Hold before commit on | "This upgrade commits itself and cannot be held: ... Nothing was sent" | Activate |
+| A standby that is not ready, or a node that is not running | "Redundancy check failed: ..." or "Module check failed: ..." (**Allow a degraded chassis** overrides) | Activate |
+| The router is not healthy after the reload | "Chassis not healthy ..." | Commit |
+| The router runs another release than the target | "The switch runs ..., not the target ...; nothing was committed" | Commit |
+| An install is running, or its state cannot be read | "An install is running on the device; wait for it to end", or "The install state could not be read ..." | Commit |
+| Something other than the running release is open | "Something other than the running release is open on the switch ... Close it on the switch first" | Commit |
+
+- An unexpected question from the router during the install is not answered. The session is closed and the device fails with the question's text.
+- A failed install command fails the device with the router's text, which Plexus shows in the device log.
+
+### Not done by Plexus on IOS-XR
+
+- No `install add`, `activate`, `commit` of single packages, SMUs or `install remove`. One ISO replaces the software.
+- No ISSU. No rollback command. No firmware upgrade, and no reload for firmware.
+- No check of the router's model against the file, of whether it is 32-bit or 64-bit, of disk encryption, or of optional packages beyond the warning above.
+- No upgrade of several SDRs or of a multi-chassis system.
+- No hitless upgrade of a redundant pair.
 
 ## Juniper Junos
 
@@ -814,7 +1154,7 @@ The name must hold exactly one whole Junos release, such as `23.4R2.13`, `23.4R2
 
 - The campaign's flash destination is not used; packages go to `/var/tmp/` only.
 - It needs 2.2 times the package size free, or 1.1 times when the package is already there.
-- A package that is already there with the right MD5 is not copied again. One with another MD5, such as a copy that was cut off, is copied again, also with **Skip MD5 verification** on.
+- A package that is already there with the right MD5 is not copied again. One with another MD5, such as a copy that was cut off, is copied again, also with **Skip image checksum** on.
 
 **Check status**
 
@@ -901,7 +1241,354 @@ Prestage, Transfer and Activate check these before they change anything. No camp
 
 For the messages and what to do about them, see [Troubleshooting](#appendix-e-troubleshooting).
 
+## Cisco IOS
+
+Classic Cisco IOS devices (device type `cisco_ios`) are upgraded by the same campaigns, but not by the same steps as IOS-XE. A classic IOS device boots one image file from flash, chosen by its boot variable. There is no install mode, no `install commit` and no automatic rollback.
+
+This section applies when `show version` reports classic IOS. The device decides, not the inventory: a `cisco_ios` device that reports IOS XE gets the IOS-XE steps above, a `cisco_xe` device or an address typed into the campaign that reports classic IOS gets these, and the log says so.
+
+| Device | Image | Supported |
+|---|---|---|
+| Catalyst 2960-X and 2960-XR, standalone | `.bin` or `.tar` | Yes |
+| Catalyst 2960-X and 2960-XR, stacked | `.tar` only | Yes |
+| Classic IOS routers | `.bin` only | Yes, when the image is for the platform `show version` names |
+| Any other classic IOS switch | - | No: Activate refuses it |
+
+These steps are tested against simulated devices, not yet on real hardware. Try them on a lab device of the same model first.
+
+### Image names on Cisco IOS
+
+Keep Cisco's file name. Plexus reads the platform and the release from it:
+
+| File name | Platform | Release |
+|---|---|---|
+| `c2960x-universalk9-mz.152-7.E8.bin` | `c2960x` | 15.2(7)E8 |
+| `c2960x-universalk9-tar.152-7.E8.tar` | `c2960x` | 15.2(7)E8 |
+| `c2900-universalk9-mz.SPA.159-3.M3.bin` | `c2900` | 15.9(3)M3 |
+
+Releases must match exactly: 15.2(7)E is not 15.2(7)E8. The platform must be `c2960x` on a 2960-X, `c2960xr` on a 2960-XR, and on a router the platform of the software it runs now.
+
+In the image library:
+
+- **Version** is read from the file name, for example `15.2(7)E8`. **Model Pattern** stays empty after the upload of a classic image: fill it in yourself. The upgrade reads the release from the file name, not from **Version**.
+- The campaign's image map matches the pattern against the model, for example `2960X`. A 2960-XR model also contains `2960X`, so give it its own row with `2960XR`: the longer pattern wins. A router's model is the one in the line of `show version` that gives its memory, for example `CISCO2911/K9`: the pattern `2911` matches it.
+- Compare the **MD5** with Cisco's download page. Plexus only proves that the copy on the device equals the copy on the server.
+
+### Before you start on Cisco IOS
+
+- SSH version 2, the SCP server and privilege 15 are needed, as in [Appendix B](#appendix-b-switch-prerequisites). Install mode is not. Plexus does not turn the SCP server on.
+- Check in the release notes that the device has enough DRAM. Plexus does not check it.
+- Have console access. If the device does not boot, that is the only way in.
+
+### Steps and commands on Cisco IOS
+
+The commands use `flash:`, the default destination. `<new>` is the image file, `<old>` the image the device runs now.
+
+| Step | Commands on the device | What it does |
+|---|---|---|
+| Prestage | `show version`; `show boot` (router: `show bootvar`); `show switch` (switches); `show processes cpu`; `show running-config`; `write memory` | Logs the running image, the configuration register and the stack members. Checks CPU and the stack, not memory. Backs up and saves the configuration. Deletes no image. |
+| Transfer | `dir flash:`; the copy by SCP; `verify /md5 flash:<new>`; `write memory` | Checks the file type (`.bin` or `.tar`) and the space, copies the image and compares its MD5 with the server's. A matching image already on flash is not copied again. |
+| Activate | See below | Changes the boot variable, reloads and checks the result. **This is the outage.** |
+| Verify | `show` commands only | Repeats the checks and the comparison made after the reload. Never reloads. On a device that was never activated, only Verify is marked failed; Activate keeps its status. |
+| Check status | `show`, `dir` and `verify /md5` only | Reports whether the image on flash is the server's copy, compared as Transfer does, or the device already runs the target. A session lost during the check changes no checkmark. |
+
+**Space.** A `.bin` needs its own size plus 10 percent. A `.tar` needs 2.2 times its size (1.2 times when it is already on flash), and 1.2 times its size on the flash of every stack member. The running image is never overwritten, so the new one must fit beside it.
+
+**Skip image checksum** compares the file size instead. That finds a copy that was cut short, not a damaged one.
+
+**Activate** does this, in order:
+
+1. Runs every check under [What is refused](#what-is-refused-on-cisco-ios). Nothing has changed yet.
+2. Reads and stores the state of the device, as in [State checks around the upgrade](#state-checks-around-the-upgrade), and records the running image and the boot variable as the way back.
+3. Sets the boot variable and saves:
+
+   Router (the old image stays as the second choice, used when the new file cannot be loaded):
+
+   ```
+   configure terminal
+   no boot system
+   boot system flash:<new>.bin
+   boot system flash:<old>.bin
+   end
+   write memory
+   ```
+
+   Standalone switch with a `.bin`:
+
+   ```
+   configure terminal
+   boot system flash:<new>.bin
+   end
+   write memory
+   ```
+
+   Switch or stack with a `.tar` (this unpacks the image and sets the boot variable):
+
+   ```
+   archive download-sw /leave-old-sw flash:<new>.tar
+   write memory
+   ```
+
+4. Reads the boot variable back on every member and checks that the file it names exists. If not, or if the device rejected a command, it puts the recorded boot variable back, fails the device and does not reload.
+5. Sends `reload` and confirms only the "Proceed with reload?" question. At any other prompt it stops and fails the device.
+6. Waits up to 20 minutes for SSH, then up to 20 minutes more for the stack members to return.
+7. Checks that the device runs the exact release from the new file, that every stack member is `Ready` and that the boot variable still names the new image. Then it compares the state with the one from step 2, and reads it again for up to 5 minutes while something is still missing.
+
+Only a device that passes step 7 is marked verified.
+
+**After an interruption** (Plexus restarted, or the session dropped), run Activate again. It reads the device first:
+
+| Found on the device | What Activate does |
+|---|---|
+| It runs the target release | Only checks and compares. No second reload. |
+| The boot variable names the new image | Repeats the checks, saves again and reloads |
+| The boot variable is as it was before, or names only the old image (as after the [rollback](#rollback-on-cisco-ios) below) | Starts from the beginning |
+| Any other boot variable | Puts the recorded one back, fails the device and asks you to run Activate again |
+
+An interrupted Transfer is run again the same way: a partial copy of the image is replaced.
+
+### Hold before commit on Cisco IOS
+
+**Hold before commit** has no effect here. The new release is permanent once the device has restarted, so there is nothing to commit and no timer that rolls back. With the option on, the log says "This platform commits during the activate; there is nothing to hold", and the device never shows **Waiting for Commit**.
+
+A failed comparison marks the device **failed**, on the new release. No override reason lifts this. Fix what is missing, then run **Verify** or **Activate**: both compare again with the state stored before the upgrade, without a reload. Or go back by hand, as below.
+
+### Rollback on Cisco IOS
+
+Plexus does not roll back classic IOS, and has no button for it. When a device fails after its reload, or does not come back, its log lists these steps with its own file names filled in:
+
+1. Check that the old image is still there: `dir flash:<old>.bin`.
+2. Point the boot variable at it and save.
+   - Router: `configure terminal`, `no boot system`, `boot system flash:<old>.bin`, `end`, `write memory`.
+   - Switch: `configure terminal`, `boot system flash:<old>.bin`, `end`, `write memory`.
+   - Stack: the same as a switch, with `boot system flash:<old>.bin switch all`.
+3. Check the boot variable of every member: `show boot` (router: `show bootvar`).
+4. Restart: `reload`.
+5. Check the release with `show version`, and compare with the state before the upgrade.
+
+These steps set only the old image. If the boot variable listed more files, the "Way back" line earlier in the log shows the full list. You do not have to put that list back before the next Activate.
+
+If the device does not boot at all, boot the old image from ROMmon at the console. Plexus cannot do that.
+
+### Stacks and HA pairs on Cisco IOS
+
+- **A stack is one device.** It takes the `.tar`, and all members reload together. The confirmation of **Activate now (reload)** and **Schedule…** names each stack and how many members will reload, as Plexus last read it in Prestage, Transfer, Activate, Verify or **Check status**. For a device that was not read yet it says that the stack size is not known: run **Check status** first. IOS-XE stacks are not counted there. Every member must be `Ready` and have the running image on its own flash before Activate starts. A member that is missing or not `Ready` after the reload fails the device.
+- **An HSRP or VRRP pair is two devices.** Activate them in separate runs and check the first before the second. Plexus warns when another device of the campaign shares the virtual IP and is not verified yet. It does not stop you, and it knows the other device's address only once that device has started its own Activate.
+- **A chassis with two supervisors** is refused, and so is **ISSU**.
+
+### What is refused on Cisco IOS
+
+Each of these fails the device before Activate changes anything. Only the MD5 check can be relaxed, with **Skip image checksum**. When an interrupted Activate is run again and refused, the boot variable can already name the new image: the message says so, and any restart would then boot it.
+
+| Refused | What to do |
+|---|---|
+| The release cannot be read from the image name (an IOS XE image, a renamed file) | Use Cisco's original file name |
+| The image is for another platform, or the switch is not a 2960-X or 2960-XR | Map the right image. Upgrade other switches by hand |
+| A `.bin` on a stack, or a `.tar` on a router | Use the other file type |
+| A stack member is not `Ready`, or `show switch` does not list every member | Repair the stack first |
+| The ISSU option, or a second supervisor | Turn ISSU off. Upgrade a chassis with two supervisors by hand |
+| Manual boot is on, or a router's configuration register is not `0x2102` or `0x102` | Correct it, or the device would not boot the new image by itself |
+| The boot variable or the running image cannot be read, or is not a file on local flash | There would be no way back. Boot from a local image first |
+| The running image is no longer on flash (on a stack: on any member) | Copy it back first |
+| The image is not on flash, is no longer stored on the server, or differs from the server's copy | Upload it if needed, then run Transfer |
+| There is not enough free space, or it cannot be read | Free some space, but keep the running image |
+| The state before Activate cannot be read | See the device log |
+
+A 2960-X or 2960-XR is also refused in these cases, which come from Cisco's release notes:
+
+| Refused | What to do |
+|---|---|
+| From a release before 15.2(3)E3 to one after it | Upgrade to 15.2(3)E3 first, then run a second upgrade |
+| From a release after 15.2(3)E3 to one before it | This downgrade is not supported |
+| To 15.2(7)E3 or later with `tacacs-server` lines in the configuration | Move them to the `tacacs server` form |
+| To 15.2(7)E3 or later with `server-private` in a TACACS+ group | Use a public server and `server name` |
+| To a release before 15.2(7)E3 with a Type 6 TACACS+ key | Remove the Type 6 encryption from the key |
+| The running configuration cannot be read in full | Give the account the privilege to show it |
+
+Plexus does not edit the configuration to lift a refusal.
+
+Earlier steps refuse some of this sooner. Prestage fails on manual boot, on a configuration register that stops at ROMmon or ignores the startup configuration, and, unless **Skip health check** is on, on an unhealthy stack or the ISSU option. It also fails when the configuration cannot be backed up (unless **Skip config backup** is on) or saved. Before it copies anything, Transfer fails on an unreadable image name, a `.bin` for a stack or a `.tar` for a router, an unhealthy stack, too little or unreadable free space, and a copy that would overwrite the running image. Neither checks the platform, the release limits or the TACACS+ configuration: those are first checked in Activate.
+
+A device that already runs the target release is not a refusal. It is marked verified without a reload, unless this campaign started its upgrade and the comparison has not passed.
+
 ---
+
+## Arista EOS
+
+`arista_eos` switches are upgraded by the same campaigns and their common steps (Prestage, Transfer, Activate, Verify, Check status). This section lists what the Arista steps check and send. The design and its open points are in `docs/superpowers/specs/2026-12-21-upgrade-arista-eos-design.md`.
+
+None of this has been run on a switch. The output layouts the upgrade reads are not confirmed on hardware, and a reply the tool does not recognise stops the device with a reason. It is not taken as an empty result or as a pass.
+
+### Image names
+
+| File name | Image |
+|---|---|
+| `EOS-<release>.swi` | Standard hardware image |
+| `EOS64-<release>.swi` | 64-bit image |
+| `EOS-2GB-<release>.swi` | Small-storage image |
+| `vEOS-lab-<release>.swi`, `vEOS64-lab-<release>.swi` | Virtual lab image |
+
+A release looks like `4.33.1F` or `4.32.4.1M`. The campaign reads it from the file name, and an image whose name is not one of these is refused. The release must equal the one the switch reports exactly, ignoring case and any build suffix after `-`. `4.33.1` is not the same release as `4.33.1.1F`.
+
+The running release is read from the `Software image version` line of `show version`.
+
+### Steps and commands
+
+| Step | What Plexus does on a switch | Commands sent |
+|---|---|---|
+| Prestage | Reads the model, release and serial. Reads the boot image the switch names and checks that it is on flash. Reads CPU and memory use, backs up the configuration and saves it. An MLAG pair or a modular chassis is shown as a warning here. Nothing that decides what the switch boots changes. | `show version`, `show boot-config`, `dir flash:`, `show processes top once`, `show mlag`, `show module`, `copy running-config startup-config` (after the configuration backup) |
+| Transfer | Checks free space, copies the image and checks its SHA-512. | `dir flash:`, SCP to `/mnt/flash` (the switch's bash shell), `verify /sha512 flash:<image>` |
+| Activate | Repeats the image, release, space and checksum checks and stores the switch state. Records the boot image, then points boot-config at the new image, reads it back, saves and reloads. | `show boot-config`, `verify /sha512` of the recorded image, `configure terminal`, `boot system flash:<image>`, `end`, `show boot-config`, `copy running-config startup-config`, `reload now` |
+| Verify | Checks the state after the reload (see below). | `show version`, `show boot-config`, `show mlag`, and the state read |
+| Check status | Reads what the switch runs and what boot-config names. | `show version`, `show boot-config`, `show mlag`, `verify /sha512` |
+
+**Prestage** stops when `show boot-config` cannot be read or names an image that `dir flash:` does not list. It also stops when another change is already running on the switch, and on a failed configuration backup or save, unless **Skip config backup** is on.
+
+**Transfer** needs free space for two copies of the image plus 240 MB, because the boot process makes a second copy and the vendor asks for diagnostic room. If the image is already on flash, one copy plus 240 MB is enough. Space that cannot be read stops the device. Plexus deletes nothing: the refusal names the shortfall and the `.swi` files on flash, and the running and recorded previous images are kept. The standby supervisor's flash is not read.
+
+Transfer refuses to copy over a file that boot-config names, and also when boot-config cannot be read: point boot-config at the running image first.
+
+The copy is checked with `verify /sha512`. Right after a copy only the server's own SHA-512 is accepted. A file already on flash is also accepted when its SHA-512 is the server copy's, or the one Plexus recorded while that switch ran the same file. The recorded value is stored only when the running release equals the release in the file name. Any other value copies the file again. With **Skip image checksum** the file size is compared instead.
+
+Plexus does not use the vendor's published checksum for an optimized image: no such file is read yet.
+
+**Activate** stops before it changes boot-config when the image, release, space or checksum checks fail. It also refuses an MLAG pair, a modular chassis and ISSU (see "What is refused").
+
+**Verify** and **Activate** after the reload require the switch to run the exact target release, boot-config to still name the image, and the state to match the one stored before Activate. A failed comparison fails the device, and the message names the previous image for rollback. A switch that accepted the reload but still runs the old release fails with "did not reload", and boot-config is left pointing at the new image.
+
+**Check status** on a switch that runs the target only notes a checksum that differs from the server copy: "The image on flash differs from the server copy. The switch can optimize an image when it reloads, so this alone is not a fault". On another release a checksum that is not accepted fails the device and asks for Transfer.
+
+**Transfer** and **Check status** on a switch that already runs the target copy nothing and do not verify it. A verified switch stays verified, and a failed one stays failed with its reason.
+
+### Hold before commit
+
+EOS has no commit. Once boot-config names the image and the switch reloads, that release stays. So **Hold before commit** has no effect on `arista_eos`: the campaign logs "This platform commits during the activate; there is nothing to hold", no device waits, and **Commit** has nothing to do.
+
+To look before going on, activate one switch, read its comparison, and then activate the next one.
+
+### Rollback
+
+Plexus does not roll back by itself.
+
+- **When Activate stops after boot-config changed and before the reload** (an error line, a failed check or save, a failed reload command, a cancel, a lost session), Plexus sends `configure terminal`, `boot system flash:<previous image>`, `end` to point boot-config back, and reads `show boot-config`. It does not save the configuration first, and whether the command writes boot-config itself is not confirmed on a switch. The device then fails with one of two messages: "Boot image put back to `<previous>`", when boot-config names it, or "boot-config may still name `<image>`: a reload would boot the new release", when it does not or cannot be read.
+- **When Plexus restarts during an Activate**, it sends nothing. The device log warns, once, that boot-config may name the new image and gives the command to point back. Check status shows what boot-config names, and Activate can be run again. When the reload had already been sent, the log says instead to run Verify when the switch answers.
+- **Another campaign** can target the old image. It is checked like any campaign. When the SHA-512 recorded for that file on that switch matches, nothing is copied. With no record, Transfer copies the server's file over the old one.
+- **By hand**, on one switch: `configure terminal`, `boot system flash:<old image>`, `end`, `copy running-config startup-config`, `reload`.
+
+A switch that does not come back is recovered from its console. Plexus sends nothing to it.
+
+### Stacks, MLAG pairs and supervisors
+
+- **Stacks.** Plexus does not read EOS stack members or upgrade a stack as a unit. The steps above are written for one switch.
+- **MLAG pairs.** Activate refuses a switch that is in an MLAG pair, because the reload delay on the peer cannot be read. Because Activate refuses the pair, no peer is reloaded by a campaign. Prestage and Check status show the pair as a warning. The vendor's MLAG ISSU procedure is not read by Plexus, so a pair is not upgraded through a campaign.
+- **Modular chassis.** Activate refuses every modular chassis, because the number of supervisors is not read. **Allow a degraded chassis** does not lift this refusal.
+- **Smart System Upgrade (ISSU).** Not built: the ISSU option is refused for `arista_eos`.
+
+### What is refused
+
+Each refusal happens before any reload, and the message says so. Where boot-config has already been changed, the message also says whether the previous image was put back.
+
+| Refused when | Message or result |
+|---|---|
+| The image name is not an EOS image | "The release could not be read: the image name is not an EOS image" |
+| Free space is short or cannot be read | The shortfall in MB, and the images on flash |
+| The image is not on flash or its SHA-512 is not accepted, or cannot be read | Which of these |
+| boot-config names the image Transfer would copy over, or cannot be read | "boot-config names this image; point it at the running image first" |
+| boot-config cannot be read, or does not name the target after it is set | The line read |
+| The configuration save fails | The switch's error |
+| The switch is in an MLAG pair | The pair and its health |
+| The switch is a modular chassis | "Plexus cannot tell that it has only one supervisor" |
+| The ISSU option is on | Refused |
+| The switch already runs the target | Not a refusal: nothing is copied or reloaded. It is marked verified only when a comparison of the state before and after its upgrade has passed. Activate and Verify show a switch with no stored state as "On target, not compared" |
+
+Earlier steps refuse some of this sooner. Prestage refuses an unreadable boot-config and a boot image that is not on flash. Transfer refuses space and boot-config problems before anything is copied. The MLAG and chassis refusals are checked again at Activate.
+
+## Aruba AOS-CX
+
+Campaigns run **Prestage**, **Transfer**, **Activate**, **Verify** and **Check status** on AOS-CX switches. The switch has two image slots, `primary` and `secondary`. Transfer writes the one the switch is not booted from, and Activate boots that one. The device has to be in the inventory with device type `aruba_aoscx`. A device added by address only is refused (see [What is refused on AOS-CX](#what-is-refused-on-aos-cx)).
+
+No step here has been tried on a lab switch: try one switch first. What is not confirmed is listed in [the design](superpowers/specs/2026-12-21-upgrade-aruba-aoscx-design.md).
+
+### Before you start
+
+- Turn on the switch's HTTPS server and REST API on the VRF Plexus reaches (`https-server vrf NAME`), with read-write access (`https-server rest access-mode read-write`). Plexus signs in to it with the campaign credential on port 443.
+- A switch with a self-signed certificate is refused unless **Skip HTTPS certificate check** is on. With it on, the switch is not authenticated before the credential is sent to it.
+- Upload the `.swi` file to the image library, named as described below.
+- The image map matches the **Product Name** that `show system` prints.
+
+### Image names
+
+- The release is read from the file name and must be there: `FL_10_13_1000.swi` (platform code, then release) or `ArubaOS-CX_6400-6300_10_13_1000.swi` (family, then release). The release is `10.13.1000`. A file with no release in its name is refused, and so is a name that is not a `.swi` file.
+- For the short form, Plexus compares the code with the one in the running release (`FL.10.13.1000` in `show version`). A mismatch means the image is for another series. The long form is compared with the family words in the switch's **Product Name** from `show system`.
+- Plexus stores an upload with one of these names as an `aos-cx` image, so it is offered to AOS-CX switches only. The release comes from the file name. The long form fills in the family (`6400-6300`) as the image's model pattern; for the short form, and to match a model such as `6300M` in the image list, fill in the pattern yourself.
+- An AOS-CX image uploaded earlier, stored as IOS-XE, is treated as `aos-cx` too. There is no need to upload it again.
+
+### Steps and commands
+
+Each step sends only these commands to the switch, apart from the upload itself, which goes over the REST API (`POST /rest/v10.04/login`, `POST /rest/v10.04/firmware?image=SLOT` and `POST /rest/v10.04/logout`).
+
+| Step | What it does | Commands |
+|---|---|---|
+| Prestage | Reads CPU and memory use, the product name, the running release and the default slot. Backs up the configuration. | `show system`, `show version`, `show images`, `write memory` |
+| Transfer | Checks the target slot, uploads the file and checks the image in it. Logs the update preview for the slot. | `show version`, `show images`, the REST upload, then `show images`, `show images verify` and `show needed-updates next-boot SLOT` (logged, not judged) |
+| Activate | Repeats the checks, reads the stack and the parts that need a non-failsafe update, takes the before snapshot, saves the configuration and boots the target slot. | `show system`, `show version`, `show images`, `show vsf`, `show vsx status`, `show vsx brief`, `show needed-updates next-boot SLOT`, the snapshot commands, `write memory`, `boot system SLOT`. With **Allow non-failsafe component updates**, also `configure terminal` and `allow-unsafe-updates 30` first. |
+| Verify | After the switch answers again, reads the release and the booted slot, then compares the state with the one before Activate. Changes nothing. | `show version`, the snapshot commands |
+| Check status | Reads what is stored and what the switch runs. Changes nothing. | Read only |
+
+Notes on Activate:
+
+1. Repeats the slot and image checks of Transfer, and the health check (**Skip health check** skips the health check).
+2. Refuses a member of a VSX pair, and a VSF stack with a member that is not ready (**Allow a degraded chassis** lifts the second).
+3. Reads `show needed-updates next-boot`. When it names a part that needs a non-failsafe update, Activate refuses unless **Allow non-failsafe component updates** is on. With it on, Plexus sends `allow-unsafe-updates 30` before the reload. The switch must not lose power then.
+4. Stores the switch state and a configuration backup. When nothing can be read, the device fails and is not reloaded.
+5. Runs `write memory`, and records the booted slot and its release.
+6. Sends `boot system primary` or `boot system secondary`, and answers yes only to the question to save the configuration and to `Continue (y/n)?`. At any other question the device fails with its text.
+7. Waits up to 30 minutes for the switch to answer again. A whole VSF stack reloads together.
+
+After the reload, the switch must not still be booted from the slot it ran before Activate, must run the exact target release, and the state must match the one stored in step 4. Only then is the device verified.
+
+**Verify** and **Check status** never send a change to the switch. When Plexus restarted during the reload, or the comparison failed, run **Verify** or **Activate** again: on a switch that already runs the target, both compare with the state stored before the reload. If that state is no longer stored, the device fails with "The reload was not compared". **Check status** and **Transfer** never mark a switch verified. On a switch that runs the target without a passed comparison they log a warning.
+
+### Hold before commit
+
+AOS-CX has no commit. `boot system` makes the slot the default, and no timer rolls it back. So **Hold before commit** has no effect: with the option on, the campaign logs "This platform commits during the activate; there is nothing to hold". The comparison after the reload decides the result, and a passed comparison marks the device verified. **Commit** has nothing to do.
+
+### Rollback
+
+Plexus does not roll back by itself, and there is no roll-back button. When a check after the reload fails, the log gives three steps: run `boot system primary` (or `secondary`) on the switch to boot the slot it ran before, with the release it recorded; keep the configuration backup from Activate, because the older release may not load a configuration saved by the newer one; and do not copy one slot over the other until the new release is accepted. Plexus never sends that copy.
+
+### Stacks and HA pairs
+
+- **VSF stack.** The campaign device is the stack, at the address in the campaign. Transfer uploads the image to that address and checks the slot there only. Plexus does not check the other members' copies. Activate reads `show vsf` and refuses a member that is not ready, unless **Allow a degraded chassis** is on. The reload takes the whole stack down. Verify waits for the members that were ready before Activate to come back.
+- **VSX pair.** Activate refuses a switch that answers `show vsx status` as a member of a pair, and Plexus never sends `vsx update-software`. A pair cannot be upgraded with this tool yet, so upgrade it outside Plexus.
+
+### What is refused on AOS-CX
+
+Each refusal stops before anything is changed. None has an override unless it names one.
+
+| Refused | The message says |
+|---|---|
+| File name with no release, or not a `.swi` file | The image name is not an AOS-CX image name |
+| Platform code or family does not match the switch | The image is for another series |
+| Running release cannot be read | The current release is unknown |
+| Target release is older than the running one | Downgrades are done by hand: the target release is older than the running one |
+| ISSU option on | ISSU not supported on this platform |
+| Booted slot cannot be told, or the slots cannot be read | The booted slot is unknown; The image slots could not be read (show images) |
+| Target slot is the booted one | The switch is booted from the SLOT slot, which is never overwritten |
+| Target slot does not hold the target release, its SHA-256 does not match the file, or `show images verify` does not call it signed and compatible | Names the slot and the difference. Run Transfer first |
+| REST login or upload refused, or the connection fails | Names the switch's refusal and the HTTPS and REST settings to check |
+| A VSF member is not ready | Stack not healthy (**Allow a degraded chassis** lifts it) |
+| A VSX pair | VSX pairs cannot be upgraded yet |
+| Parts need a non-failsafe update and **Allow non-failsafe component updates** is off | Names the parts and the option |
+| Device added by address only | The switch is taken as an IOS-XE switch but reports AOS-CX. Nothing is changed on it. Add it to the inventory with device type `aruba_aoscx` and select it |
+
+### Not done by Plexus on AOS-CX
+
+- No SFTP or TFTP copy: the image goes over the REST API only.
+- No ISSU, and no `issu update-software` or confirm.
+- No `vsx update-software`, so no VSX pair.
+- No reboot back to the earlier slot, and no roll-back button.
+- No free-space check before a copy. A copy that runs out of room shows as the upload's error and as a failed image check.
 
 ## APC Smart-UPS (Network Management Card)
 

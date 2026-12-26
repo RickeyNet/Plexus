@@ -1,82 +1,89 @@
-import type { CSSProperties } from 'react';
+import { useLayoutEffect, useRef, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
 
-import type { MerakiSubnet } from '@/api/meraki';
+import { menuPosition } from '@/components/menuNav';
 
-import { hostAddress, subnetKey, type AppOption, type HostSuggestion } from './paths';
+/** One row under a subnet box; one without `pick` only says something. */
+export interface SuggestedRow {
+  key: string;
+  title: string;
+  detail: string;
+  pick?: () => void;
+}
 
-const OPTION_STYLE: CSSProperties = { padding: '0.4rem 0.65rem', cursor: 'pointer', fontSize: '0.85rem' };
-const DETAIL_STYLE: CSSProperties = { fontSize: '0.75rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
+const MAX_HEIGHT = 300;
+// Rows stay in reach when the box is close to the bottom of the window.
+const MIN_HEIGHT = 120;
 
 /**
- * The hosts found for the name being typed in a subnet box, listed under it:
- * each resource with the DNS name that matched, its address and its network,
- * so the right one of several is picked with a click. After them, when given,
- * the internet applications or domains the text can be traced to as a
- * destination (`apps`). Rendered inside a `position: relative` wrapper around
- * the input.
+ * The rows of a `HostInput`, listed under its input. Rendered in a portal, as
+ * `Menu` is: the card of the box may scroll, and would cut the list off.
  */
 export function HostSuggestions({
-  suggestions,
-  onPick,
-  apps = [],
-  onPickApp,
+  id,
+  label,
+  rows,
+  activeIndex,
+  inputRef,
 }: {
-  suggestions: HostSuggestion[];
-  onPick: (host: MerakiSubnet) => void;
-  apps?: AppOption[];
-  onPickApp?: (name: string) => void;
+  id: string;
+  label: string;
+  rows: SuggestedRow[];
+  /** The row marked with the arrow keys; -1 for none. */
+  activeIndex: number;
+  inputRef: RefObject<HTMLInputElement | null>;
 }) {
-  const shownApps = onPickApp ? apps : [];
-  if (!suggestions.length && !shownApps.length) return null;
-  return (
+  const listRef = useRef<HTMLDivElement>(null);
+
+  // After every render: the rows, and the box they hang from, may have moved.
+  useLayoutEffect(() => {
+    const place = () => {
+      const list = listRef.current;
+      const box = inputRef.current?.getBoundingClientRect();
+      if (!list || !box) return;
+      list.style.minWidth = `${box.width}px`;
+      const { top, left = 0 } = menuPosition(box, 'start', document.documentElement.clientWidth, undefined, list.offsetWidth);
+      list.style.top = `${top}px`;
+      list.style.left = `${left}px`;
+      list.style.maxHeight = `${Math.max(MIN_HEIGHT, Math.min(MAX_HEIGHT, window.innerHeight - top - 4))}px`;
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+    };
+  });
+
+  return createPortal(
     <div
+      ref={listRef}
+      id={id}
       role="listbox"
-      aria-label={shownApps.length ? 'Hosts and internet applications matching the typed text' : 'Hosts matching the typed name'}
-      style={{
-        position: 'absolute',
-        top: '100%',
-        left: 0,
-        zIndex: 10,
-        minWidth: '100%',
-        width: 'max-content',
-        maxWidth: 'min(640px, 90vw)',
-        maxHeight: 300,
-        overflowY: 'auto',
-        marginTop: '0.2rem',
-        background: 'var(--card-bg)',
-        border: '1px solid var(--border)',
-        borderRadius: '0.3rem',
-      }}
+      aria-label={label}
+      className="menu"
+      style={{ maxWidth: 'min(640px, 90vw)', overflowWrap: 'anywhere' }}
+      // The input must not lose the focus, and the list close, before a row is picked or while it is scrolled.
+      onMouseDown={(e) => e.preventDefault()}
     >
-      {suggestions.map(({ host, dnsName }) => (
+      {rows.map((row, index) => (
         <div
-          key={subnetKey(host)}
+          key={row.key}
+          id={`${id}-${index}`}
           role="option"
-          aria-selected={false}
-          // mousedown, not click: the input must not lose focus (and the list close) first.
-          onMouseDown={(e) => { e.preventDefault(); onPick(host); }}
-          style={OPTION_STYLE}
+          aria-selected={index === activeIndex}
+          aria-disabled={row.pick ? undefined : true}
+          className="menu-item"
+          // A row that only says something is there to be read, not greyed out.
+          style={row.pick ? undefined : { opacity: 1, cursor: 'default' }}
+          onMouseDown={row.pick}
         >
-          <div>
-            {host.name} · {hostAddress(host)}
-          </div>
-          <div className="text-muted" style={DETAIL_STYLE}>
-            {[dnsName, host.site_name].filter(Boolean).join(' · ')}
-          </div>
+          <span className={row.pick ? 'menu-item-label' : 'text-muted'}>{row.title}</span>
+          {row.detail && <span className="menu-item-description">{row.detail}</span>}
         </div>
       ))}
-      {shownApps.map((app) => (
-        <div
-          key={`app|${app.name}`}
-          role="option"
-          aria-selected={false}
-          onMouseDown={(e) => { e.preventDefault(); onPickApp?.(app.name); }}
-          style={OPTION_STYLE}
-        >
-          <div>{app.title}</div>
-          <div className="text-muted" style={DETAIL_STYLE}>{app.detail}</div>
-        </div>
-      ))}
-    </div>
+    </div>,
+    document.body,
   );
 }

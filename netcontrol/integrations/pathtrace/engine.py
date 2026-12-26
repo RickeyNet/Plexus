@@ -60,6 +60,13 @@ where it resolves to none; one that asks about an application
 (``destination_app``) or a user (``source_user``) decides those criteria
 for it (``_names``, ``_source``), in the request only.
 
+A flow that comes in to the Cato Cloud from a connected user's own Client
+is from that user, whether or not the trace was asked about one
+(``Tracer._seen``): the account's rules are decided for that user, by id,
+name and e-mail, and by how the user is connected (``identity.Who``), as
+Cato decides them. No other vendor's rules are: they know their users in
+their own way, so only a user asked about by name decides those.
+
 Pure (no I/O): the API handler loads the graph, the snapshots, the cloud
 engines and the inventory blocks.
 """
@@ -76,6 +83,7 @@ from netcontrol.integrations.cato import network_rules as cato_network_rules
 from netcontrol.integrations.meraki.subnets import site_gateways
 from netcontrol.integrations.pathtrace import (
     apps as trace_apps,
+    identity,
     policy_routes,
     ports as port_sets,
     services as managed_services,
@@ -262,6 +270,9 @@ class Flow:
     user: str = ""
     # ``user`` as typed, for texts that say who was asked about.
     user_shown: str = ""
+    # All that is known of who the flow is from, on the rule sets of the
+    # account that knows it only (``Tracer._seen``).
+    who: identity.Who | None = None
 
 
 @dataclass
@@ -291,7 +302,6 @@ class _Hop:
     in_zone: str
     missing: list[str]
     used: set[str]
-    fastpath: bool = False
     # The route item of a lookup that only a default route answered while
     # learned routes are not collected, with its text before that was said.
     default_lookup: tuple[dict, str] | None = None
@@ -414,36 +424,138 @@ def _names(rule: dict, flow: Flow, reply: bool) -> tuple[int, int, list[str], li
     return destination, application, reasons, matched, consumed
 
 
+def _who(flow: Flow) -> identity.Who:
+    """Who a flow is from: what its account knows of that (``Flow.who``),
+    else the user asked about."""
+    return flow.who if flow.who is not None else identity.who_of(flow.user)
+
+
 def _source(rule: dict, flow: Flow, reply: bool) -> tuple[int, list[str], list[str], set[str]]:
     """How a rule's source covers the flow: ``(source, reasons, matched_on,
     consumed)``, as ``_names`` says them of the destination.
 
-    With no user asked about (or in the replies), the source is the rule's
+    With no user known (or in the replies), the source is the rule's
     ``src``, which holds the addresses the users it names have now, and the
     users it cannot resolve stay in its ``unresolved`` list, as they always
-    were. With one (``Flow.user``), the users and users groups the rule
+    were. With one (``_who``), the users and groups the rule
     names (``src_names``) are alternatives to the addresses its other source
     objects list (``src_cidrs``), each decided for that user
-    (``apps.source_cover``).
+    (``apps.decides_source``, ``apps.source_cover``).
 
     A rule's user field (``src_users``, as PAN-OS ``source-user``) is a
     condition of its own beside the source addresses: with no user asked
     about its entries stay in ``unresolved``; with one, the flow must match
     one of them as well as the addresses (``apps.users_cover``)."""
-    asked = bool(flow.user) and not reply
+    who = identity.Who() if reply else _who(flow)
     names = rule.get("src_names")
-    if asked and isinstance(names, list) and names:
+    if trace_apps.decides_source(names, who):
         found, reasons, matched, consumed = trace_apps.source_cover(
-            names, flow.user, cover(rule.get("src_cidrs") or [], flow.src)
+            names, who, cover(rule.get("src_cidrs") or [], flow.src)
         )
     else:
         found, reasons, matched, consumed = cover(rule.get("src"), flow.src), [], [], set()
     users = rule.get("src_users")
-    if asked and isinstance(users, list) and users:
-        user, why, hit, texts = trace_apps.users_cover(users, flow.user)
+    if who.known and isinstance(users, list) and users:
+        user, why, hit, texts = trace_apps.users_cover(users, who)
         found = min(found, user)
         reasons, matched, consumed = [*reasons, *why], [*matched, *hit], consumed | texts
     return found, reasons, matched, consumed
+
+
+@dataclass(frozen=True)
+class _Fit:
+    """How a rule, or an exception of one, fits a flow, its protocol and
+    ports aside: how much of the flow it covers; why an application
+    (``what``) or identity (``who``) criterion it names may match; the
+    criteria that do (``on``, ``by``); and what else it matches on that
+    Plexus cannot evaluate (``unresolved``)."""
+
+    cover: int
+    what: list[str]
+    who: list[str]
+    on: list[str]
+    by: list[str]
+    unresolved: list[str]
+
+    @property
+    def undecided(self) -> bool:
+        return bool(self.what or self.who or self.unresolved)
+
+
+def _fit(rule: dict, flow: Flow, reply: bool, in_zone: str = "", out_zone: str = "") -> _Fit:
+    """``_names``, ``_source``, the zones and the conditions of a rule
+    together. Its exceptions are for ``_excepted`` to decide."""
+    destination, application, what, on, consumed = _names(rule, flow, reply)
+    source, who, by, identities = _source(rule, flow, reply)
+    holds, settled = (True, []) if reply or flow.who is None else identity.conditions(rule.get("conditions"), flow.who)
+    left = {str(e.get("text") or "") for e in rule.get("exceptions") or [] if isinstance(e, dict)}
+    decided = consumed | identities | left | set(settled)
+    return _Fit(
+        cover=min(
+            source,
+            destination,
+            application,
+            _zones(rule.get("src_zones") or [], in_zone),
+            _zones(rule.get("dst_zones") or [], out_zone),
+            _established(rule, flow, reply),
+            FULL if holds else NONE,
+        ),
+        what=what,
+        who=who,
+        on=on,
+        by=by + settled,
+        unresolved=[str(u) for u in rule.get("unresolved") or [] if str(u) not in decided],
+    )
+
+
+def _exceptions(rule: dict, flow: Flow, reply: bool) -> list[tuple[dict, _Fit]]:
+    """The exceptions of a rule that can take traffic of the flow out of
+    it, each with how it fits the flow."""
+    found = [(e, _fit(e, flow, reply)) for e in rule.get("exceptions") or [] if isinstance(e, dict)]
+    return [(e, fit) for e, fit in found if fit.cover != NONE]
+
+
+def _port_match(rule: dict, fit: _Fit, flow: Flow, reply: bool) -> tuple[port_sets.Match, list[tuple[dict, _Fit]]]:
+    """A rule as ``pathtrace.ports`` reads it, and the exception, with how
+    it fits the flow, that each of its ``exceptions`` is one service of."""
+    service, other = ("src_ports", "dst_ports") if reply else ("dst_ports", "src_ports")
+    exceptions, owners = [], []
+    for exception, left in _exceptions(rule, flow, reply):
+        for entry in exception.get("services") or [["any", "any"]]:
+            protocol, ports = (list(entry) + ["any", "any"])[:2]
+            exceptions.append(port_sets.Match(left.cover, str(protocol), str(ports), "", unresolved=left.undecided))
+            owners.append((exception, left))
+    match = port_sets.Match(
+        cover=fit.cover,
+        protocol=str(rule.get("protocol") or ""),
+        ports=str(rule.get(service) or ""),
+        action="" if rule.get("opaque") else str(rule.get("action") or ""),
+        other_ports=str(rule.get(other) or ""),
+        unresolved=fit.undecided,
+        exceptions=tuple(exceptions),
+    )
+    return match, owners
+
+
+def _excepted(
+    match: port_sets.Match, owners: list[tuple[dict, _Fit]], shares: port_sets.Shares
+) -> tuple[str, bool, list[str]]:
+    """What the exceptions of a rule do to the traffic of the flow it would
+    decide: ``(the words for those that take all of it out, whether they
+    take out a part, a clause for each that may take some of what is left)``."""
+    found = shares.excepted(match)
+    if found.all:
+        texts = list(dict.fromkeys(str(owners[i][0].get("text") or "exception") for i in found.by))
+        return f"{_and(texts)} {'exclude' if len(texts) > 1 else 'excludes'} this flow", False, []
+    doubts: list[str] = []
+    for i in found.doubted:
+        exception, fit = owners[i]
+        why = [*fit.who, *fit.what]
+        if fit.unresolved:
+            why.append(f"it matches on {', '.join(fit.unresolved)}, which Plexus cannot evaluate")
+        text = str(exception.get("text") or "exception")
+        doubts.append(f"has {text}, which may exclude this flow: {'; '.join(why)}")
+    return "", found.part, list(dict.fromkeys(doubts))
 
 
 def _applies(applies: str, classes: set, wan: bool | None) -> bool:
@@ -544,10 +656,17 @@ def _addresses_text(cidrs: list[str] | None) -> str:
     return f"{', '.join(found[:_LISTED])} and {len(found) - _LISTED} more"
 
 
+def _source_text(rule: dict) -> str:
+    """A rule's source as text: the users and groups it names (``_source``)
+    by name, not as the addresses they have now, and its addresses."""
+    names = [str(c.get("text") or "") for c in rule.get("src_names") or [] if isinstance(c, dict)]
+    return _addresses_text([*names, *(rule.get("src_cidrs") or [])] if names else rule.get("src"))
+
+
 def _describe(rule: dict) -> str:
     """``deny tcp 10.1.30.0/24 → 10.0.0.0/8 443``."""
     parts = [str(rule.get("action") or ""), str(rule.get("protocol") or "any")]
-    src = _addresses_text(rule.get("src"))
+    src = _source_text(rule)
     dst = _addresses_text(rule.get("dst"))
     if rule.get("src_ports") not in (None, "", "any"):
         src += f" port {rule['src_ports']}"
@@ -578,22 +697,201 @@ def _rule_name(rule: dict) -> str:
     return f"{label} ({detail})"
 
 
-def _may_match(rule: dict, flow: Flow, reasons: list[str], unresolved: list[str], who: list[str] | None = None) -> str:
+@dataclass(frozen=True)
+class _Taken:
+    """A rule that decides some of a flow, or may decide it: how it fits
+    the flow, and which of its exceptions may take the flow out
+    (``_excepted``)."""
+
+    rule: dict
+    fit: _Fit
+    doubts: list[str]
+
+
+# What goes past an access control policy (``ports.Past``), as its first rule,
+# and what is said of one that nothing is left for.
+_NOTHING_LEFT = "Skipped: the prefilter leaves this policy nothing to decide."
+_FASTPATH = _Taken({"called": "the prefilter's fastpath", "action": "allow"}, _Fit(FULL, [], [], [], [], []), [])
+
+# What an action does to a flow it decides.
+_DOES = {
+    "allow": "allows it",
+    "trust": "trusts it",
+    "fastpath": "fastpaths it: the access control policy is skipped",
+    "analyze": "hands it to the access control policy",
+    "deny": "denies it",
+    "prompt": "prompts the user",
+}
+# What a rule does to the part of a flow it decides: said of one rule, of several.
+_SHARES = {
+    "allow": ("allows", "allow"),
+    "fastpath": ("fastpaths", "fastpath"),
+    "analyze": ("hands the access control policy", "hand the access control policy"),
+    "deny": ("denies", "deny"),
+    "prompt": ("prompts the user for", "prompt the user for"),
+}
+# How many rules a text names.
+_NAMED = 4
+
+
+def _action(rule: dict) -> str:
+    """What a rule does with the traffic it decides; ``""`` when Plexus
+    cannot tell (``opaque``: another access list decides, for one)."""
+    return "" if rule.get("opaque") else str(rule.get("action") or "")
+
+
+def _called(taken: _Taken) -> str:
+    """``rule 1``."""
+    return str(taken.rule.get("called") or f"rule {taken.rule.get('index')}")
+
+
+def _rule_names(rules: list[_Taken]) -> list[str]:
+    """``rule 1``, ``rule 2``...: a rule read as one entry for each protocol
+    or service it names is one rule."""
+    return list(dict.fromkeys(map(_called, rules)))
+
+
+def _listed(names: list[str]) -> str:
+    """``rule 1, rule 2, rule 3, rule 4 and 3 more``."""
+    return _and(names if len(names) <= _NAMED else [*names[:_NAMED], f"{len(names) - _NAMED} more"])
+
+
+def _does_to(action: str) -> tuple[str, str]:
+    """What rules with this action do to a part of a flow: one, several."""
+    kind = action if action in _SHARES else _family(action)
+    return _SHARES.get(kind, (f"has the action {kind} for", f"have the action {kind} for"))
+
+
+def _deciders(rules: list[_Taken]) -> list[str]:
+    """``rule 1 and rule 2 deny``: for each kind of action, the rules that
+    have it and what they do."""
+    kinds: dict[tuple[str, str], list[_Taken]] = {}
+    for each in rules:
+        kinds.setdefault(_does_to(_action(each.rule)), []).append(each)
+    names = {does: _rule_names(each) for does, each in kinds.items()}
+    return [f"{_listed(each)} {many if len(each) > 1 else one}" for (one, many), each in names.items()]
+
+
+def _shared_text(against: list[_Taken], along: list[_Taken], rest: str, whole: str) -> str:
+    """How rules share a flow out: ``against`` decide some of it another way
+    than the rest goes, ``along`` some of it the same way. ``rest`` says what
+    decides what they leave, ``""`` when they leave nothing: ``whole`` is
+    all of it, for rules of one kind."""
+    each = [*_deciders(against), *_deciders(along)]
+    if rest and not against:
+        return f"{each[0]} part of it, and {rest}."
+    last = rest or f"{each.pop()} {'the rest' if each else whole}"
+    return f"{'; '.join([*(f'{found} part of it' for found in each), last])}."
+
+
+def _open_text(rules: list[_Taken]) -> str:
+    """The words that lead from the first of the rules that may apply, and
+    why, to what the rule set does where none of them does."""
+    first, *others = _rule_names(rules)
+    if not others:
+        return f"Where {first} does not apply, "
+    applies, neither = ("apply", "none of them") if len(others) > 1 else ("applies", "neither")
+    return f"Whether {_listed(others)} {applies} is not known either. Where {neither} applies, "
+
+
+def _may_match(taken: _Taken, flow: Flow) -> str:
     """The text of a rule that matches the flow but for what cannot be
-    decided: the identity criteria of its source (``who``, see ``_source``),
-    the application criteria (``reasons``, see ``_names``) and what else it
-    matches on that Plexus cannot evaluate (``unresolved``)."""
-    also = ", ".join(unresolved)
-    if not reasons and not who:
-        return f"{_rule_name(rule)} also matches on {also}, which Plexus cannot evaluate."
-    clauses = [f"may match user {flow.user}: {'; '.join(who)}"] if who else []
-    if reasons:
+    decided: the identity criteria of its source and its application
+    criteria that may match, what else it matches on that Plexus cannot
+    evaluate, and its exceptions that may take the flow out."""
+    if taken is _FASTPATH:
+        return f"{_capital(_called(taken))} may apply to this flow."
+    clauses, fit = [], taken.fit
+    if fit.who:
+        clauses.append(f"may match user {_who(flow).name}: {'; '.join(fit.who)}")
+    if fit.what:
         name = flow.app.name if flow.app is not None else "the destination"
-        clauses.append(f"may match {name}: {'; '.join(reasons)}")
-    text = f"{_rule_name(rule)} {'. It '.join(clauses)}."
-    if unresolved:
-        text += f" It also matches on {also}, which Plexus cannot evaluate."
+        clauses.append(f"may match {name}: {'; '.join(fit.what)}")
+    if fit.unresolved:
+        clauses.append(f"also matches on {', '.join(fit.unresolved)}, which Plexus cannot evaluate")
+    return f"{_rule_name(taken.rule)} {'. It '.join([*clauses, *taken.doubts])}."
+
+
+def _matches_text(which: str, fit: _Fit, flow: Flow) -> str:
+    """The users and applications a rule names that the flow's are."""
+    who, text = _who(flow), ""
+    if fit.by and who.known:
+        text += f" {which} matches user {who.name} on {_and(fit.by)}."
+    if fit.on and flow.app is not None:
+        text += f" {which} matches {flow.app.name} on {_and(fit.on)}."
     return text
+
+
+def _outcome_text(
+    outcome: port_sets.Outcome, taken: list[_Taken], decided: _Taken | None, action: str, missing: str, flow: Flow
+) -> str:
+    """What a rule set does with a flow. A rule that may apply comes first
+    where that matters, with why it is not known, then what holds where no
+    such rule applies: which rules share the flow out, or the one that covers
+    all of it (``decided``), and what decides the rest: that rule, the
+    default ``action``, or nothing that is known (``missing`` says why, with
+    a place for what no rule does). What a rule that may apply decides in
+    any case, but for an exception in doubt or by another of its entries, is
+    said after it, and one that may apply with the same result is named at
+    the end."""
+    may = [taken[i] for i in outcome.may]
+    in_doubt = _rule_names(may)
+    against, along, certain = (
+        [taken[i] for i in found if (_called(taken[i]) in in_doubt) is doubted]
+        for found, doubted in ((outcome.against, False), (outcome.along, False), (outcome.certain, True))
+    )
+    deciding = [*(taken[i] for i in (*outcome.against, *outcome.along)), *([decided] if decided else [])]
+    idle = [n for n in _rule_names([taken[i] for i in outcome.idle]) if n not in {*in_doubt, *_rule_names(deciding)}]
+    if outcome.rest and (against or decided):
+        along = []  # They go the way of the rest, which is said.
+    shown = [*against, *along]
+    opaque = _small(_may_match(decided, flow))[:-1] if decided and decided.rule.get("opaque") else ""
+    if shown:
+        rest, by = "", _called(decided) if decided else "the default action"
+        if outcome.rest and (opaque or missing):
+            rest = opaque or missing.format("decides the rest")
+        elif outcome.rest and not against:
+            rest = f"{by} the rest"
+        elif outcome.rest and action in ("allow", "trust", "deny"):
+            rest = f"the rest is {'denied' if action == 'deny' else 'allowed'} by {by}"
+        elif outcome.rest:
+            rest = f"{by} {_does_to(action)[0]} the rest"
+        # Where a rule that may apply does not, what it leaves is theirs.
+        text = _shared_text(against, along, rest, "it" if may else "all of it")
+        by_address = _rule_names([t for t in against if t.fit.cover == PART])
+        if by_address and flow.dst_unknown:
+            named = _listed(by_address) if len(_rule_names(against)) > 1 else "it"
+            text += f" {flow.dst_unknown}, and {named} {'name' if len(by_address) > 1 else 'names'} internet addresses."
+        named_first = [*shown[:_NAMED], *([decided] if decided else [])]
+        text += "".join(dict.fromkeys(_matches_text(_capital(_called(t)), t.fit, flow) for t in named_first))
+    elif opaque:
+        text = f"{opaque}."
+    elif decided:
+        does = _DOES.get(action, action)
+        text = f"{_rule_name(decided.rule)}{'' if may else ':'} {does}.{_matches_text('It', decided.fit, flow)}"
+    elif missing:
+        text = f"{missing.format('matches')}."
+    else:
+        text = f"the default action {'denies' if action == 'deny' else 'allows'} it."
+        if not may:
+            text = f"no rule {'is known to match' if idle else 'matches'}: {text}"
+    if may:
+        text = f"{_may_match(may[0], flow)} {_open_text(may)}{_small(text)}"
+        if certain:
+            text += f" In any case, {'; '.join(f'{each} part of it' for each in _deciders(certain))}."
+    elif not shown:
+        text = _capital(text)
+    if idle:
+        text += f" {_capital(_listed(idle))} may also apply, with the same result."
+    return text
+
+
+def _capital(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
+def _small(text: str) -> str:
+    return text[:1].lower() + text[1:]
 
 
 # The verdicts as words within a sentence.
@@ -662,40 +960,24 @@ def _established(rule: dict, flow: Flow, reply: bool) -> int:
     return NONE if not reply or flow.protocol not in ("tcp", "") else FULL
 
 
-def _port_set(policy: dict, flow: Flow, in_zone: str, out_zone: str, reply: bool) -> port_sets.Ports:
-    """The ports a rule set lets through, as ``Tracer._evaluate`` decides
-    each one. A stateless rule set matches a reply on its source ports."""
-    service, other = ("src_ports", "dst_ports") if reply else ("dst_ports", "src_ports")
-    matches = []
-    for rule in policy.get("rules") or []:
-        if not isinstance(rule, dict) or not rule.get("enabled", True):
-            continue
-        destination, application, reasons, _matched, consumed = _names(rule, flow, reply)
-        source, who, _by, identities = _source(rule, flow, reply)
-        consumed |= identities
-        matches.append(
-            port_sets.Match(
-                cover=min(
-                    source,
-                    destination,
-                    application,
-                    _zones(rule.get("src_zones") or [], in_zone),
-                    _zones(rule.get("dst_zones") or [], out_zone),
-                    _established(rule, flow, reply),
-                ),
-                protocol=str(rule.get("protocol") or ""),
-                ports=str(rule.get(service) or ""),
-                action=str(rule.get("action") or ""),
-                other_ports=str(rule.get(other) or ""),
-                unresolved=bool(reasons or who or [u for u in rule.get("unresolved") or [] if str(u) not in consumed]),
-            )
-        )
-    return port_sets.first_match(
-        matches,
-        _asked(flow, reply),
-        str(policy.get("default") or "unknown"),
-        bool(policy.get("complete", True)),
-    )
+# Where a snapshot keeps the users its source knows (``remote_users.DIRECTORY_KEY``,
+# in a module the browser does not get).
+_USER_DIRECTORY = "remote_user_directory"
+# How many a tracer remembers (``_seen``): a sweep can ask about every user of an account.
+_KEPT_WHO = 500
+# How the note starts that says an account does not have the user asked about.
+UNKNOWN_USER_NOTE = "No user collected from "
+
+
+def _recorded_identity(node: dict) -> dict[str, str]:
+    """Who a connected user is, from the details of its node: what a
+    snapshot collected before nodes carried an ``identity`` has."""
+    rows: dict[str, str] = {}
+    for section in node.get("sections") or []:
+        if isinstance(section, dict) and section.get("title") == "Remote user" and section.get("kind") == "kv":
+            rows = {str(row[0]): str(row[1]) for row in section.get("rows") or [] if len(row) == 2}
+            break
+    return {"id": rows.get("User ID", ""), "name": rows.get("User", ""), "email": rows.get("Email", "")}
 
 
 def graph_refs(
@@ -750,6 +1032,10 @@ class Tracer:
         self.placements: dict[Any, dict] = dict(placements or {})
         # The applications the snapshots list (``apps.catalog_of``), read when first asked for.
         self._app_catalog: list[dict] | None = None
+        # The users of an account by id, name and e-mail (``_directory``), read when first asked for,
+        # and who the flows are from that entered one so far (``_seen``).
+        self._directories: dict[int, identity.Directory] = {}
+        self._entered: dict[tuple[int, str, Any, bool], identity.Who] = {}
 
         self.graph_of, self.refs_of = graph_refs(self.nodes)
 
@@ -1071,6 +1357,92 @@ class Tracer:
             return hop(None, edge, "Internet", "", "internet", ingress)
         return hop(gid, edge, self.label(gid), self._site(gid), self._provider(gid), ingress)
 
+    # ── Who a flow is from ─────────────────────────────────────────────────
+
+    def _directory(self, org_ref: int) -> identity.Directory:
+        """The collected user list of a source."""
+        if org_ref not in self._directories:
+            listed = (self.snapshots.get(org_ref) or {}).get(_USER_DIRECTORY)
+            self._directories[org_ref] = identity.Directory(listed.get("users") if isinstance(listed, dict) else None)
+        return self._directories[org_ref]
+
+    def _account(self, org_ref: int) -> str:
+        """The name of a source's account."""
+        return str(((self.snapshots.get(org_ref) or {}).get("org") or {}).get("name") or org_ref)
+
+    def _account_node(self, gid: Any, org_ref: int) -> dict | None:
+        """The node a Cato account's snapshot has for a graph node."""
+        for ref, node_id, _provider in self.refs_of.get(gid, []):
+            if ref == org_ref:
+                return self.snap_nodes.get((ref, node_id))
+        return None
+
+    def _connected_user(self, gid: Any) -> tuple[identity.Who, dict] | None:
+        """The user whose Cato Client a graph node is, and the node its
+        snapshot has for it; ``None`` for any other node."""
+        for org_ref, node_id, _provider in self.refs_of.get(gid, []):
+            node = self.snap_nodes.get((org_ref, node_id)) or {}
+            if node.get("kind") == "user" and (self.snapshots.get(org_ref) or {}).get("provider") == "cato":
+                who = self._directory(org_ref).connected(node.get("identity") or _recorded_identity(node))
+                return (who, node) if who.known else None
+        return None
+
+    def _seen(self, gid: Any, walk: _Walk) -> Flow:
+        """The walk's flow as the rule sets of ``gid`` see it. Cato knows
+        who a flow is from where it enters the account's network, at the hop
+        ahead of its own PoPs and Cloud: a user's Client says which user
+        (unless the trace was asked about another) and how the user is
+        connected; a Socket or an IPsec site, that the flow comes from a
+        site. A flow the user's Split Tunnel sent out of the device directly
+        did not come in by the Client, wherever its local address was placed
+        (``placed_at``). The replies are from no user."""
+        org_ref = self.forwarding(gid)[1]
+        if walk.reply or org_ref is None or (self.snapshots.get(org_ref) or {}).get("provider") != "cato":
+            return walk.flow
+        entry: Any = None
+        node: dict | None = None
+        for at in reversed(range(len(walk.hops) - 1)):
+            if walk.placed_at is not None and at < walk.placed_at:
+                entry = node = None
+                break
+            entry = walk.hops[at]["node"]
+            node = self._account_node(entry, org_ref)
+            if node is None or node.get("kind") != "cloud":
+                break
+        one = walk.flow.src.prefixlen == walk.flow.src.max_prefixlen
+        # The same one for every flow of that user from there: they keep what the rules decided for them.
+        key = (org_ref, walk.flow.user, entry, one)
+        if key not in self._entered:
+            if len(self._entered) >= _KEPT_WHO:
+                self._entered.clear()
+            self._entered[key] = self._who_enters(org_ref, walk.flow.user, entry, node, one)
+        who = self._entered[key]
+        if walk.flow.user and not who.listed and self._directory(org_ref).collected:
+            walk.notes.append(
+                f"{UNKNOWN_USER_NOTE}Cato {self._account(org_ref)} has the name, e-mail or id typed: "
+                "its rules that name users are decided for that text alone."
+            )
+        return replace(walk.flow, who=who)
+
+    def _who_enters(self, org_ref: int, asked: str, gid: Any, node: dict | None, one: bool) -> identity.Who:
+        """Who a flow is from that enters a Cato account at a graph node
+        (``node`` in its snapshot, ``None`` when it has none), ``asked``
+        about as a user or not, and from ``one`` address or several. Asked
+        about by a name several users have, a flow from the device of one of
+        them is from that one."""
+        who = self._directory(org_ref).asked(asked) if asked else identity.Who()
+        if node is None or node.get("kind") == "cloud":
+            return who
+        if node.get("kind") != "user":
+            return replace(who, origin=identity.SITE)
+        connected = self._connected_user(gid) if one else None
+        if connected is None:
+            return who
+        own = connected[0]
+        if not who.known or (len(who.users) > 1 and any({*own.users[0]} & {*each} for each in who.users)):
+            return own
+        return replace(own, name=who.name, users=who.users, listed=who.listed)
+
     # ── Where an end is ────────────────────────────────────────────────────
 
     def _node_id(self, given: Any) -> Any:
@@ -1132,7 +1504,7 @@ class Tracer:
                     continue
                 listed = True
                 gid = self.graph_of.get((org_ref, str(node.get("id") or "")))
-                if gid is not None and user in {trace_apps.user_key(str(k).partition(":")[2]) for k in keys}:
+                if gid is not None and user in identity.Members(str(k).partition(":")[2] for k in keys):
                     found.setdefault(gid, (org_ref, node))
         return found, listed, unkeyed
 
@@ -1161,8 +1533,8 @@ class Tracer:
         users count): ``(source, node, note)``.
 
         The connected remote users are the snapshot nodes of kind ``user``
-        that carry ``user_keys`` (the Cato normaliser's ``_user_keys``: id,
-        e-mail and name, each tagged). Exactly one of them named ``user``
+        that carry ``user_keys`` (the Cato normaliser's ``_identity_keys``:
+        id, e-mail and name, each tagged). Exactly one of them named ``user``
         is the node, so its own block (its Split Tunnel routes) is walked;
         ``src`` stays the source when anything collected says it is on that
         node, else the source is the user's VPN address and the note names
@@ -1413,16 +1785,18 @@ class Tracer:
 
     def _port_holds(self, gid: Any, port: str, network: Network, on: str = "") -> bool | None:
         """Whether the link port ``port`` of the device ``gid`` is on the LAN
-        that holds ``network``: the port, or a subinterface of it, is the
-        interface ``on``, or has the network in its range when ``on`` is not
-        known. ``None`` when the port is no interface with an address."""
+        that holds ``network``: the port, a subinterface of it or a further
+        address of either (``of``) is the interface ``on``, or has the
+        network in its range when ``on`` is not known. ``None`` when the port
+        is no interface with an address."""
         key = interface_key(port)
         if not key:
             return None
         rows = [
             i
             for i in (self.forwarding(gid)[0] or {}).get("interfaces") or []
-            if (i.get("ip") or i.get("cidr")) and f"{interface_key(i.get('name') or '')}.".startswith(f"{key}.")
+            if (i.get("ip") or i.get("cidr"))
+            and f"{interface_key(i.get('of') or i.get('name') or '')}.".startswith(f"{key}.")
         ]
         if not rows:
             return None
@@ -1699,14 +2073,21 @@ class Tracer:
         addresses those users hold now, and a rule's user field (Panorama's
         ``source-user``) beside its addresses (``_source``); the result says
         who was asked about (``source_user``). The replies are not decided
-        by user. ``None`` or ``""`` asks about none. With no source node, or
-        with the owner of a remote user address pool that holds the source
-        picked (the Cato Cloud, which holds no user's Split Tunnel routes),
-        the trace starts at that user's node when one is connected
-        (``_user_start``; for a picked owner, one of that owner's sources).
-        Any other picked node is never replaced. ``place_user`` false leaves the source where it
-        is collected, for a source that is not that user's, and the user
-        still decides the rules.
+        by user. With no source node, or with the owner of a remote user
+        address pool that holds the source picked (the Cato Cloud, which
+        holds no user's Split Tunnel routes), the trace starts at that
+        user's node when one is connected (``_user_start``; for a picked
+        owner, one of that owner's sources). Any other picked node is never
+        replaced. ``place_user`` false leaves the source where it is
+        collected, for a source that is not that user's, and the user still
+        decides the rules.
+
+        With ``None`` or ``""``, a flow that starts at the node of a user
+        connected to Cato, where the user's VPN address is collected, is that
+        user's to Cato's rules (``_connected_user``): ``source_user`` then
+        names them and ``source_user_from`` is ``connection``. Any other flow
+        is from no user in particular, one from that address with another
+        node picked for it (the Cato Cloud, for its pool) included.
 
         ``destination_app`` names what the flow is for, an application or a
         domain (``pathtrace.apps``): rules that name applications,
@@ -1796,6 +2177,8 @@ class Tracer:
             result["destination_app"] = app.summary(None if unknown else show(dst))
         if user:
             result["source_user"] = shown
+        elif src.prefixlen == src.max_prefixlen:
+            self._say_connected_user(start, result)
         which = which_source or which_destination
         if which:
             result["summary"] = which
@@ -1891,6 +2274,23 @@ class Tracer:
         else:
             result["verdict"], result["summary"] = backward["verdict"], f"Replies: {backward['summary']}"
         return result
+
+    def _say_connected_user(self, start: dict[str, Any], result: dict[str, Any]) -> None:
+        """Say in the result which connected user the source is, when it is
+        one and the trace was not asked about another (``_seen``)."""
+        connected = self._connected_user(start["node"])
+        if connected is None:
+            return
+        who, node = connected
+        result["source_user"], result["source_user_from"] = who.name, "connection"
+        now = net(node.get("ip"))
+        if now is not None and show(now) != start["address"]:
+            # Says more than that nothing collected ties the address to them.
+            start.pop("unconfirmed", None)
+            result["notes"].append(
+                f"{who.name} was connected with the address {show(now)} when Cato was last collected, not "
+                f"{start['address']}: rules that name addresses are decided for {start['address']}."
+            )
 
     def _direction(self, walk: _Walk) -> dict[str, Any]:
         for each in walk.hops:
@@ -3127,6 +3527,10 @@ class Tracer:
     def _sets(self, gid: Any, block: dict, walk: _Walk, ctx: _Hop, classes: set, egress: dict | None) -> None:
         items = ctx.items
         out_zone = str((egress or {}).get("zone") or "")
+        flow = self._seen(gid, walk)
+        # What a prefilter takes past the access control policy: not known when its rules are not.
+        unread = "Prefilter rules" in ctx.missing
+        past = port_sets.Shares(_asked(flow, walk.reply)).past("") if unread else None
         for policy in block.get("policies") or []:
             if not isinstance(policy, dict):
                 continue
@@ -3141,8 +3545,8 @@ class Tracer:
                 continue
             name = str(policy.get("name") or "Rule set")
             stage = ACL if policy.get("kind") == "acl" else POLICY
-            if ctx.fastpath and policy.get("kind") == "firewall":
-                items.append(item(stage, INFO, name, "Skipped: the prefilter fastpaths this flow."))
+            if past is not None and past.all and policy.get("kind") == "firewall":
+                items.append(item(stage, INFO, name, _NOTHING_LEFT))
                 continue
             account_wide = _account_wide(str(policy.get("applies") or ""))
             earlier = self._once(walk, ctx, name) if account_wide else ""
@@ -3173,120 +3577,110 @@ class Tracer:
             if consulted is None:
                 items.append(self._undecided(name, walk, ctx))
                 continue
-            found, decided = self._evaluate(policy, walk.flow, ctx.in_zone, out_zone, walk.reply)
-            found[-1]["ports"] = port_sets.to_json(_port_set(policy, walk.flow, ctx.in_zone, out_zone, walk.reply))
+            found, goes_past = self._evaluate(policy, flow, ctx.in_zone, out_zone, walk.reply, past)
             items.extend(found)
-            if decided == "fastpath":
-                ctx.fastpath = True
+            past = goes_past or past
+            if past is not None and past.all:
+                # Nor do access control rules matter that were not collected (``_missing_sets``).
+                for each in items:
+                    if each["where"] == "Access control rules":
+                        each.update(status=INFO, text=_NOTHING_LEFT)
             if any(i["status"] == BLOCKED for i in found):
                 return
 
     def _evaluate(
-        self, policy: dict, flow: Flow, in_zone: str, out_zone: str, reply: bool = False
-    ) -> tuple[list[dict], str]:
-        """The items of one rule set and the action that decided. An
-        ``established`` rule matches only in the replies."""
+        self,
+        policy: dict,
+        flow: Flow,
+        in_zone: str,
+        out_zone: str,
+        reply: bool = False,
+        past: port_sets.Past | None = None,
+    ) -> tuple[list[dict], port_sets.Past | None]:
+        """The items of one rule set and, for a prefilter, what it takes
+        ``past`` the access control policy that comes next, which has no say
+        in that. An ``established`` rule matches only in the replies, and a
+        stateless rule set matches those on their source ports.
+
+        The first rule that covers all of the flow ends it. Those before it
+        that cover some of it, or may apply to it, are ``taken``: each
+        counts for the ports it is the first to decide (``ports.Shares``),
+        and one that may apply only where the flow would go another way
+        without it. The last item is the result, with the ports the rule
+        set lets through."""
         name = str(policy.get("name") or "Rule set")
         stage = ACL if policy.get("kind") == "acl" else POLICY
         found: list[dict] = []
-        decided: dict | None = None
-        partly: list[dict] = []
+        decided: _Taken | None = None
+        past = past if policy.get("kind") == "firewall" else None
+        taken: list[_Taken] = [_FASTPATH] if past else []
+        shares = port_sets.Shares(_asked(flow, reply), past)
         icmp = flow.protocol.startswith("icmp")
         rules = [r for r in policy.get("rules") or [] if isinstance(r, dict)]
-        matched_on: list[str] = []
-        matched_by: list[str] = []
         for rule in rules:
+            if shares.done:
+                break
             if not rule.get("enabled", True):
                 continue
-            destination, application, reasons, on, consumed = _names(rule, flow, reply)
-            source, who, by, identities = _source(rule, flow, reply)
+            fit = _fit(rule, flow, reply, in_zone, out_zone)
             match = min(
                 protocol_match(rule.get("protocol"), flow.protocol),
-                source,
-                destination,
-                application,
+                fit.cover,
                 FULL if icmp else ports_match(rule.get("src_ports"), flow.src_ports),
                 FULL if icmp else ports_match(rule.get("dst_ports"), flow.dst_ports),
-                _zones(rule.get("src_zones") or [], in_zone),
-                _zones(rule.get("dst_zones") or [], out_zone),
-                _established(rule, flow, reply),
             )
             if match == NONE:
                 continue
-            if match == PART:
-                partly.append(rule)
+            ported, owners = _port_match(rule, fit, flow, reply)
+            exclusion, in_part, doubts = _excepted(ported, owners, shares)
+            if exclusion:
+                text = f"{_rule_name(rule)} does not apply: its {exclusion}."
+                found.append(item(stage, INFO, name, text, rule.get("index")))
                 continue
-            consumed |= identities
-            unresolved = [str(u) for u in rule.get("unresolved") or [] if str(u) not in consumed]
-            if unresolved or reasons or who:
-                text = _may_match(rule, flow, reasons, unresolved, who)
-                found.append(item(stage, UNKNOWN, name, text, rule.get("index")))
-                return found, "unknown"
+            this = _Taken(rule, fit, doubts)
+            some = match == PART or in_part
+            if some or ((fit.undecided or doubts) and not rule.get("opaque")):
+                # One that logs changes nothing, whether it applies or not.
+                if rule.get("action") != "monitor":
+                    shares.take(ported)
+                    taken.append(this)
+                continue
             if rule.get("action") == "monitor":
                 found.append(
                     item(stage, INFO, name, f"{_rule_name(rule)}: logs it, and evaluation goes on.", rule.get("index"))
                 )
                 continue
-            decided, matched_on, matched_by = rule, on, by
+            decided = this
             break
 
-        default = str(policy.get("default") or "unknown")
-        action = str(decided.get("action")) if decided else default
-        final = f"rule {decided.get('index')}" if decided else "the default action"
-        other = [r for r in partly if r.get("action") != "monitor" and _family(str(r.get("action"))) != _family(action)]
-        index = decided.get("index") if decided else None
+        action = _action(decided.rule) if decided else str(policy.get("default") or "unknown")
+        missing = ""
         if decided is None and not policy.get("complete", True):
             count = len({r.get("index") for r in rules})
-            found.append(item(stage, UNKNOWN, name, f"Only the first {count} rules were collected, and none matches."))
-            return found, "unknown"
-        if other and _family(action) in ("allow", "deny"):
-            first = ", ".join(f"rule {r.get('index')}" for r in other[:4])
-            verb = (
-                ("allow" if action == "deny" else "deny")
-                if len(other) > 1
-                else ("allows" if action == "deny" else "denies")
-            )
-            rest = "denied" if action == "deny" else "allowed"
-            text = f"{first} {verb} part of it; the rest is {rest} by {final}."
-            if flow.dst_unknown:
-                text += f" {flow.dst_unknown}, and {'they name' if len(other) > 1 else 'it names'} internet addresses."
-            found.append(item(stage, PARTIAL, name, text, index))
-            return found, action
-        if decided is not None:
-            words = {
-                "allow": "allows it",
-                "trust": "trusts it",
-                "fastpath": "fastpaths it: the access control policy is skipped",
-                "analyze": "hands it to the access control policy",
-                "deny": "denies it",
-                "prompt": "prompts the user",
-            }
-            status = BLOCKED if action == "deny" else OK if action in _ALLOWING else UNKNOWN
-            text = f"{_rule_name(decided)}: {words.get(action, action)}."
-            if matched_by and flow.user:
-                text += f" It matches user {flow.user} on {_and(matched_by)}."
-            if matched_on and flow.app is not None:
-                text += f" It matches {flow.app.name} on {_and(matched_on)}."
-            found.append(item(stage, status, name, text, index))
-            return found, action
-        if default == "allow":
-            found.append(item(stage, OK, name, "No rule matches: the default action allows it."))
-        elif default == "deny":
-            found.append(item(stage, BLOCKED, name, "No rule matches: the default action denies it."))
-        else:
-            found.append(item(stage, UNKNOWN, name, "No rule matches, and the default action is not known."))
-        return found, default
+            action, missing = "", f"only the first {count} rules were collected, and none {{}}"
+        elif decided is None and _family(action) not in ("allow", "deny"):
+            action, missing = "", "no rule {}, and the default action is not known"
+        outcome = shares.close(action)
+        # What decides the rest is not known: neither is the whole.
+        status = UNKNOWN if outcome.rest and not action else outcome.status
+        text = _outcome_text(outcome, taken, decided, action, missing, flow)
+        first = taken[outcome.may[0]] if outcome.may else decided
+        found.append(item(stage, status, name, text, first.rule.get("index") if first else None))
+        found[-1]["ports"] = port_sets.to_json(outcome.ports)
+        return found, shares.past(action) if policy.get("kind") == "prefilter" else None
 
     # ── NAT ────────────────────────────────────────────────────────────────
 
     @staticmethod
     def _iface_match(spec: Any, interface: dict | None) -> bool:
+        """Whether ``spec`` names an interface, the one it is a further
+        address of, or its zone (nothing named: any interface)."""
         wanted = str(spec or "").strip().lower()
         if not wanted:
             return True
         if interface is None:
             return False
-        return wanted in (str(interface.get("name") or "").lower(), str(interface.get("zone") or "").lower())
+        return wanted in {str(interface.get(key) or "").lower() for key in ("name", "of", "zone")}
 
     def _dnat(self, gid: Any, block: dict, walk: _Walk, ctx: _Hop) -> None:
         flow, items, ingress, kind = walk.flow, ctx.items, ctx.ingress, ctx.kind
@@ -3481,7 +3875,7 @@ class Tracer:
                 flow.dst_ports,
                 app=flow.app,
                 dst_unknown=bool(flow.dst_unknown),
-                user=flow.user,
+                user=self._seen(gid, walk).who or flow.user,
             )
         for stage, status, where, text, index in decision["items"]:
             ctx.items.append(item(stage, status, where, text, index))
@@ -3918,8 +4312,10 @@ class Tracer:
                 continue
             if any(isinstance(n, dict) and n.get("forwarding") for n in snapshot.get("nodes") or []):
                 continue
-            name = str((snapshot.get("org") or {}).get("name") or org_ref)
-            note = f"{_PROVIDER_NAMES[kind]} {name}: the snapshot predates forwarding data; collect it again."
+            note = (
+                f"{_PROVIDER_NAMES[kind]} {self._account(org_ref)}: "
+                "the snapshot predates forwarding data; collect it again."
+            )
             if note not in walk.notes:
                 walk.notes.append(note)
 

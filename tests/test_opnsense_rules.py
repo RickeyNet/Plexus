@@ -588,7 +588,7 @@ _NODES = [
 _E2E_CONFIG = CONFIG.replace("<interface>lan,opt1</interface>", "<interface>opt3</interface>")
 
 
-def _firewall_and_router():
+def _firewall_and_router(isp_router: str = _ISP_ROUTER):
     firewall = forwarding_for_host(
         {"ip_address": "192.0.2.1", "device_type": "opnsense"}, [], None, [], config_backup={"config_text": _E2E_CONFIG}
     )
@@ -597,7 +597,7 @@ def _firewall_and_router():
         [],
         None,
         [],
-        config_backup={"config_text": _ISP_ROUTER},
+        config_backup={"config_text": isp_router},
     )
     subnets = [*subnets_for_host(_NODES[0], firewall), *subnets_for_host(_NODES[1], router)]
     link = {"id": "lldp:31:32", "from": 31, "to": 32, "protocol": "lldp", "status": "up"}
@@ -661,6 +661,16 @@ def test_trace_through_an_opnsense_host_shows_rule_nat_and_egress():
     assert rule["status"] == "ok" and "Port forward SSH jump (pass)" in rule["text"]
     reply = published["reply"]["hops"][0]
     assert any(i["stage"] == "nat" and "translated back" in i["text"] for i in reply["items"])
+
+    # A route to a further address of the firewall (an IP alias, or the CARP address of a pair) meets the same rules.
+    config = _ISP_ROUTER.replace("192.0.2.0 255.255.255.0 203.0.113.2", "192.0.2.0 255.255.255.0 203.0.113.3")
+    for router, entered in ((_ISP_ROUTER, "igb0"), (config, "igb0 (secondary 203.0.113.3)")):
+        _block, routed = _firewall_and_router(router)
+        denied = routed.trace("198.51.100.10", "192.0.2.10", source_node=32, protocol="tcp", port=445)
+        fw = denied["request"]["hops"][1]
+        assert (denied["verdict"], fw["in"]) == ("blocked", entered)
+        rule = next(i for i in fw["items"] if i["where"] == "ACL wan in on wan (igb0)")
+        assert rule["status"] == "blocked" and DEFAULT_DENY in rule["text"]
 
     # The guests never reach the LAN (a reject rule).
     guests = tracer.trace("192.0.2.200", "192.0.2.10", source_node=31, protocol="tcp", port=445)

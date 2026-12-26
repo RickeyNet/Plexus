@@ -7,11 +7,11 @@ Guide: `agent-index/testing-and-ci.md` ("Test style and reusable helpers",
   database name must end in `_test`), drops and re-clones that database, so
   concurrent runs (agents, worktrees) need distinct names. Do not mock the
   database to test SQL.
-- **Extend the feature's test file** (grep `agent-index/generated/test-files/`)
-  before adding a new one.
+- **Extend the feature's test file** (grep `agent-index/generated/test-files/`;
+  missing? `python tools/build_agent_index.py`) before adding one.
 - **DB-free tool tests** say so in the docstring and run with `--noconftest`
-  (`tests/test_build_agent_index.py`, `tests/test_check_rules.py`).
-- **Reuse the helpers here** before writing a fake; extend one rather than copy it:
+  (`tests/test_check_rules.py`).
+- **Reuse the helpers here** before writing a fake; extend, never copy:
   - `mcp_helpers.py`: `admin_client`, `user_client`, `create_user` (a logged-in
     `CsrfClient` that sends CSRF), `scope_rule_client` (a user limited by access
     group scope rules), `create_token`, `db_ctx` and `call` for MCP tools.
@@ -21,7 +21,8 @@ Guide: `agent-index/testing-and-ci.md` ("Test style and reusable helpers",
   - `ldap_fakes.py` (`install_fake_ldap`), `oidc_fake.py` (`FakeIdP`),
     `saml_fake.py` (`FakeSamlIdP`): sign-in providers with no network.
   - `shell_harness.py`: `bash_path()`, `write_script()` to run `deploy/*.sh`.
-  - `xlsx_reader.py`: `sheets()` reads an exported workbook.
+  - `xlsx_reader.py`: `sheets()` reads a workbook.
+  - `viewer_harness.py`: `run_viewer()`, an HTML map.
 - **CI shards by file** (`ci_shards.py`): never depend on another file's test.
 - **Background loops:** test one pass, not the loop; an entered `TestClient`
   runs the app lifespan and starts the loops (the `add-background-loop` skill).

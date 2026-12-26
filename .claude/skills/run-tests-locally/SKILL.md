@@ -7,6 +7,7 @@ description: Use when running the Plexus tests that cover a change on a dev box 
 
 ## Inputs
 
+- No `agent-index/generated/`? Run `python tools/build_agent_index.py` first.
 - `agent-index/testing-and-ci.md`: "How `tests/conftest.py` builds the database",
   "Finding the tests that cover a module", "Running tests", "A scratch Postgres",
   "Reproducing CI from a dev box", "Gotchas"

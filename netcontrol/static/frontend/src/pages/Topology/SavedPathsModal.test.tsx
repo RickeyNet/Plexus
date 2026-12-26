@@ -1,6 +1,7 @@
+// @vitest-environment jsdom
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, type LinkProps } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { PathComparison, SavedPath } from '@/api/savedPaths';
@@ -17,6 +18,11 @@ const state = vi.hoisted(() => ({
 const query = (data: unknown) => ({ isPending: data == null, data: data ?? undefined, error: null, refetch: () => {} });
 const mutation = () => ({ isPending: false, error: null, mutate: vi.fn(), mutateAsync: async () => ({}) });
 
+// A static render has no history to follow a link into: its entry's state is shown as an attribute.
+vi.mock('react-router', async (original) => ({
+  ...(await original<typeof import('react-router')>()),
+  Link: ({ to, state, children }: LinkProps) => <a href={String(to)} data-state={JSON.stringify(state)}>{children}</a>,
+}));
 vi.mock('@/components/Modal', () => ({
   Modal: ({ title, children }: { title?: string; children: ReactNode }) => <div role="dialog"><h3>{title}</h3>{children}</div>,
 }));
@@ -88,6 +94,17 @@ describe('SavedPathsModal', () => {
     const html = render(4);
     expect(html).toContain('The path is not as expected');
     for (const text of ['Accept as expected', 'Run now', 'Run as of this date', 'Delete']) expect(html).not.toContain(text);
+  });
+
+  it('opens a path on the map as the user it was saved with, whom the address does not name', () => {
+    for (const source_user of ['Dana Reyes', '']) {
+      state.list = { saved_paths: [{ ...path, source_user }], available: true };
+      const box = document.createElement('div');
+      box.innerHTML = render(4);
+      const link = [...box.querySelectorAll('a')].find((a) => a.textContent === 'Open on map')!;
+      expect(link.getAttribute('href')).toBe('/topology?trace_src=192.0.2.5&trace_dst=198.51.100.5&trace_traffic=tcp%2F443');
+      expect(JSON.parse(link.dataset.state!)).toEqual({ traceUser: source_user });
+    }
   });
 
   it('says so when a path is gone, when none are saved and when the user cannot have any', () => {

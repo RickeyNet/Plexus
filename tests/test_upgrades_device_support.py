@@ -30,7 +30,7 @@ def test_apc_ups_has_no_commit_rollback_or_issu():
 
 
 def test_platform_that_commits_during_activate_has_no_commit_step():
-    assert upgrade_steps("cisco_nxos") == {"prestage", "transfer", "activate", "verify"}
+    assert upgrade_steps("cisco_nxos") == {"prestage", "transfer", "activate", "verify", "issu", "epld"}
 
 
 def test_classic_ios_inventory_entry_is_treated_as_the_platform_it_may_report():
@@ -43,6 +43,9 @@ def test_images_go_only_to_devices_of_their_platform():
     assert not image_fits_device("apc_ups", "cisco_xe")
     assert image_fits_device("apc_ups", "apc_ups")
     assert not image_fits_device("iosxe", "apc_ups")
+    assert image_fits_device("nxos", "cisco_nxos") and image_fits_device("nxos", "cisco_nxos_ssh")
+    assert not image_fits_device("iosxe", "cisco_nxos")
+    assert not image_fits_device("nxos", "cisco_xe")
 
 
 def test_campaign_image_map_drops_images_for_another_platform():

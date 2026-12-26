@@ -128,3 +128,15 @@ it('tells IPv6 addresses from names', () => {
   expect(['2001:db8::1', '::1', '192.0.2.1', '2001:db8::/32'].every(isAddress)).toBe(true);
   expect(['example.com', 'host:80', 'cafe'].some(isAddress)).toBe(false);
 });
+
+it('opens a trace from a connected user named in the URL as that user', () => {
+  const user = subnet('10.88.0.14/32', 'u', {
+    kind: 'user', name: 'Cato Client Lee Park', user: { name: 'Lee Park', email: 'lee.park@example.com', device: '' },
+  });
+  const opened = openTrace(
+    { src: 'lee.park@example.com', dst: '198.51.100.7', traffic: '' },
+    { ...map, subnets: [...subnets, user], owners: new Map([...map.owners, [subnetKey(user), 'u']]) },
+  );
+  expect(opened.picks[0]).toMatchObject({ address: '10.88.0.14', node: 'u', label: 'Lee Park (10.88.0.14) · Site u' });
+  expect(traceUrlOf(opened.picks, { protocol: '' }, '')?.src).toBe('10.88.0.14');
+});

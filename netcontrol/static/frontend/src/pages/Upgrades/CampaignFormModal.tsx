@@ -18,7 +18,7 @@ import { LoadingState } from '@/components/LoadingState';
 import { Modal } from '@/components/Modal';
 import { parseBoundedInt } from '@/lib/numberInput';
 
-import { deviceSupport, holdBeforeCommit, imagesForDevices, isLockedInEdit } from './helpers';
+import { deviceSupport, holdBeforeCommit, imagesForDevices, isEpldImage, isLockedInEdit } from './helpers';
 
 interface Props {
   mode: 'create' | 'edit';
@@ -31,14 +31,20 @@ interface ImageMapRow {
   image: string;
 }
 
-const DEFAULT_OPTIONS: Required<UpgradeCampaignOptions> = {
+// The EPLD image map is edited as rows, like the image map.
+type FormOptions = Required<Omit<UpgradeCampaignOptions, 'epld_image_map'>>;
+
+const DEFAULT_OPTIONS: FormOptions = {
   skip_backup: false,
   skip_md5: false,
   skip_health_check: false,
   hold_before_commit: false,
   issu: false,
+  skip_epld: false,
   commit_pending_install: false,
   allow_degraded_chassis: false,
+  skip_tls_verify: false,
+  allow_unsafe_updates: false,
   parallel: 4,
   retries: 2,
 };
@@ -49,12 +55,23 @@ type BooleanOptionKey =
   | 'skip_health_check'
   | 'hold_before_commit'
   | 'issu'
+  | 'skip_epld'
   | 'commit_pending_install'
-  | 'allow_degraded_chassis';
+  | 'allow_degraded_chassis'
+  | 'skip_tls_verify'
+  | 'allow_unsafe_updates';
 
 const BOOLEAN_OPTIONS: { key: BooleanOptionKey; label: string; help?: string }[] = [
   { key: 'skip_backup', label: 'Skip config backup' },
-  { key: 'skip_md5', label: 'Skip MD5 verification' },
+  { key: 'skip_md5', label: 'Skip image checksum' },
+  {
+    key: 'skip_tls_verify',
+    label: 'Skip HTTPS certificate check',
+    help:
+      'Aruba AOS-CX only: Transfer sends the image over HTTPS. Turn this on for a ' +
+      'switch with a self-signed certificate. The switch is then not authenticated ' +
+      'before the campaign credential is sent to it.',
+  },
   {
     key: 'skip_health_check',
     label: 'Skip health check',
@@ -68,9 +85,28 @@ const BOOLEAN_OPTIONS: { key: BooleanOptionKey; label: string; help?: string }[]
     help:
       'After the reload and every check pass, wait for someone to click Commit ' +
       'instead of committing. The switch rolls back on its own if nobody commits ' +
-      'before its auto-abort timer runs out. IOS-XE install mode only.',
+      'before its auto-abort timer runs out. IOS-XE install mode and IOS-XR ' +
+      'only: it has no effect on NX-OS, Arista EOS and Aruba AOS-CX, which keep ' +
+      'the release they boot. IOS-XR has no auto-abort timer, and refuses a held ' +
+      'upgrade that would commit itself.',
   },
-  { key: 'issu', label: 'ISSU (in-service; dual-sup / StackWise Virtual only)' },
+  {
+    key: 'issu',
+    label: 'ISSU (in-service upgrade)',
+    help:
+      'IOS-XE: two supervisors or StackWise Virtual only. NX-OS: only when the ' +
+      'switch says no module is disrupted. If an NX-OS ISSU fails partway, the ' +
+      'switch reloads and traffic stops. After one to 10.5(3) or later the switch ' +
+      'still needs a reload for its new BIOS and EPLD; Plexus does not reload it.',
+  },
+  {
+    key: 'skip_epld',
+    label: 'Skip EPLD upgrade (NX-OS)',
+    help:
+      'From 10.5(3) an NX-OS image also upgrades the EPLDs of the switch. Turn this ' +
+      'on to leave them as they are. Other platforms ignore it. Upgrade EPLD, an ' +
+      'optional step after Verify, can still upgrade them later.',
+  },
   {
     key: 'commit_pending_install',
     label: 'Commit a pending install before activating',
@@ -85,6 +121,14 @@ const BOOLEAN_OPTIONS: { key: BooleanOptionKey; label: string; help?: string }[]
       'Continue when the standby supervisor is not STANDBY HOT or a module is ' +
       'not ok before the reload. Leave off unless the fault is known and accepted. ' +
       'ISSU ignores this.',
+  },
+  {
+    key: 'allow_unsafe_updates',
+    label: 'Allow non-failsafe component updates',
+    help:
+      'Aruba AOS-CX only: some parts of the switch cannot recover if their update is ' +
+      'cut off. Without this, Activate refuses a switch that needs one. Turn it on ' +
+      'only when the switch cannot lose power during the reload.',
   },
 ];
 
@@ -110,6 +154,91 @@ function autoSelectImage(pattern: string, images: UpgradeImage[]): string {
   return (match || images[0])?.filename ?? '';
 }
 
+function rowsToMap(rows: ImageMapRow[]): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const r of rows) {
+    const p = r.pattern.trim();
+    if (p && r.image) map[p] = r.image;
+  }
+  return map;
+}
+
+/** The rows of a model pattern -> image map. `offered` are the images to pick
+ *  from; a row keeps the one it has. `name` tells two maps' fields apart. */
+function ImageMapRows({
+  rows,
+  images,
+  offered,
+  name = '',
+  placeholder,
+  onChange,
+}: {
+  rows: ImageMapRow[];
+  images: UpgradeImage[];
+  offered: UpgradeImage[];
+  name?: string;
+  placeholder: string;
+  onChange: (rows: ImageMapRow[]) => void;
+}) {
+  const setRow = (i: number, patch: Partial<ImageMapRow>) =>
+    onChange(rows.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
+  return (
+    <>
+      {rows.map((row, i) => (
+        <div
+          key={i}
+          style={{
+            display: 'flex',
+            gap: '0.5rem',
+            marginBottom: '0.5rem',
+          }}
+        >
+          <input
+            className="form-input"
+            placeholder={placeholder}
+            aria-label={`${name}Model pattern ${i + 1}`}
+            value={row.pattern}
+            onChange={(e) => setRow(i, { pattern: e.target.value })}
+            style={{ flex: 1 }}
+          />
+          <select
+            className="form-select"
+            value={row.image}
+            onChange={(e) => setRow(i, { image: e.target.value })}
+            aria-label={`${name}Image for pattern ${i + 1}`}
+            style={{ flex: 2 }}
+          >
+            {images.length === 0 && <option value="">No images uploaded</option>}
+            {images
+              .filter((img) => offered.includes(img) || img.filename === row.image)
+              .map((img) => (
+                <option key={img.id} value={img.filename}>
+                  {img.filename} ({img.model_pattern || 'no pattern'} / v
+                  {img.version || '?'})
+                </option>
+              ))}
+          </select>
+          <button
+            type="button"
+            className="btn btn-sm btn-secondary"
+            onClick={() => onChange(rows.filter((_, idx) => idx !== i))}
+            aria-label={`Remove ${name}mapping ${i + 1}`}
+          >
+            ×
+          </button>
+        </div>
+      ))}
+      <button
+        type="button"
+        className="btn btn-sm btn-secondary"
+        onClick={() => onChange([...rows, { pattern: '', image: offered[0]?.filename ?? '' }])}
+      >
+        + Add {name}Mapping
+      </button>
+    </>
+  );
+}
+
 export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
   const isEdit = mode === 'edit';
   const create = useCreateUpgradeCampaign();
@@ -121,6 +250,7 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
   const campaignQ = useUpgradeCampaign(isEdit ? campaignId ?? null : null);
 
   const images = useMemo(() => imagesQ.data || [], [imagesQ.data]);
+  const softwareImages = useMemo(() => images.filter((img) => !isEpldImage(img)), [images]);
   const groups = groupsQ.data || [];
   const creds = credsQ.data || [];
   const existing: UpgradeCampaign | undefined = isEdit ? campaignQ.data : undefined;
@@ -131,9 +261,10 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
   const [imageMapRows, setImageMapRows] = useState<ImageMapRow[]>([
     { pattern: '9200', image: '' },
   ]);
+  const [epldRows, setEpldRows] = useState<ImageMapRow[]>([]);
   const [hostIds, setHostIds] = useState<Set<number>>(new Set());
   const [adHocIps, setAdHocIps] = useState('');
-  const [options, setOptions] = useState<Required<UpgradeCampaignOptions>>(
+  const [options, setOptions] = useState<FormOptions>(
     DEFAULT_OPTIONS,
   );
   // The numeric options are edited as raw text so the field can be cleared
@@ -149,10 +280,12 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
   const support = supportQ.data;
   const pickedHosts: PickerHost[] = groups.flatMap((g) => g.hosts || []).filter((h) => hostIds.has(h.id));
   const fittingImages = imagesForDevices(
-    images,
+    softwareImages,
     pickedHosts.map((h) => h.device_type),
     support,
   );
+  // Files that hold EPLDs only: never the image of a switch, so they have a map of their own.
+  const epldImages = images.filter(isEpldImage);
   const issuUnavailable =
     pickedHosts.length > 0 &&
     !pickedHosts.some((h) => deviceSupport(h.device_type, support)?.steps.includes('issu') ?? true);
@@ -189,7 +322,10 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
         setCredentialId(
           typeof opts.credential_id === 'number' ? opts.credential_id : '',
         );
-        setImageMapRows(rows.length ? rows : [{ pattern: '', image: images[0]?.filename ?? '' }]);
+        setImageMapRows(rows.length ? rows : [{ pattern: '', image: softwareImages[0]?.filename ?? '' }]);
+        setEpldRows(
+          Object.entries(parseObject(opts.epld_image_map)).map(([pattern, image]) => ({ pattern, image: String(image) })),
+        );
         const parallel =
           typeof opts.parallel === 'number' ? opts.parallel : DEFAULT_OPTIONS.parallel;
         const retries =
@@ -200,8 +336,11 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
           skip_health_check: Boolean(opts.skip_health_check),
           hold_before_commit: holdBeforeCommit(opts),
           issu: Boolean(opts.issu),
+          skip_epld: Boolean(opts.skip_epld),
           commit_pending_install: Boolean(opts.commit_pending_install),
           allow_degraded_chassis: Boolean(opts.allow_degraded_chassis),
+          skip_tls_verify: Boolean(opts.skip_tls_verify),
+          allow_unsafe_updates: Boolean(opts.allow_unsafe_updates),
           parallel,
           retries,
         });
@@ -219,29 +358,11 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
       }
     } else if (!imagesQ.isPending) {
       setImageMapRows([
-        { pattern: '9200', image: autoSelectImage('9200', images) },
+        { pattern: '9200', image: autoSelectImage('9200', softwareImages) },
       ]);
       setHydrated(true);
     }
   }
-
-  const setRow = (i: number, patch: Partial<ImageMapRow>) => {
-    setMapError(null);
-    setImageMapRows((rows) =>
-      rows.map((r, idx) => (idx === i ? { ...r, ...patch } : r)),
-    );
-  };
-
-  const addRow = () => {
-    setImageMapRows((rows) => [
-      ...rows,
-      { pattern: '', image: fittingImages[0]?.filename ?? '' },
-    ]);
-  };
-
-  const removeRow = (i: number) => {
-    setImageMapRows((rows) => rows.filter((_, idx) => idx !== i));
-  };
 
   const toggleHost = (id: number, checked: boolean) => {
     setTargetError(null);
@@ -287,11 +408,7 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
     setMapError(null);
     setTargetError(null);
 
-    const map: Record<string, string> = {};
-    for (const r of imageMapRows) {
-      const p = r.pattern.trim();
-      if (p && r.image) map[p] = r.image;
-    }
+    const map = rowsToMap(imageMapRows);
     if (Object.keys(map).length === 0) {
       setMapError('Add at least one image mapping');
       return;
@@ -314,6 +431,7 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
       ad_hoc_ips: ips,
       options: {
         ...options,
+        epld_image_map: rowsToMap(epldRows),
         parallel: parseBoundedInt(parallelText, 1, 8, DEFAULT_OPTIONS.parallel),
         retries: parseBoundedInt(retriesText, 0, 5, DEFAULT_OPTIONS.retries),
       },
@@ -427,59 +545,46 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
               theirs (use the UPS ID, e.g. 1025, as the pattern). A campaign holds
               either UPS devices or other devices, not both.
             </p>
-            {imageMapRows.map((row, i) => (
-              <div
-                key={i}
-                style={{
-                  display: 'flex',
-                  gap: '0.5rem',
-                  marginBottom: '0.5rem',
-                }}
-              >
-                <input
-                  className="form-input"
-                  placeholder="Model pattern (e.g. 9200)"
-                  aria-label={`Model pattern ${i + 1}`}
-                  value={row.pattern}
-                  onChange={(e) => setRow(i, { pattern: e.target.value })}
-                  style={{ flex: 1 }}
-                />
-                <select
-                  className="form-select"
-                  value={row.image}
-                  onChange={(e) => setRow(i, { image: e.target.value })}
-                  aria-label={`Image for pattern ${i + 1}`}
-                  style={{ flex: 2 }}
-                >
-                  {images.length === 0 && <option value="">No images uploaded</option>}
-                  {images
-                    .filter((img) => fittingImages.includes(img) || img.filename === row.image)
-                    .map((img) => (
-                    <option key={img.id} value={img.filename}>
-                      {img.filename} ({img.model_pattern || 'no pattern'} / v
-                      {img.version || '?'})
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-secondary"
-                  onClick={() => removeRow(i)}
-                  aria-label={`Remove mapping ${i + 1}`}
-                >
-                  ×
-                </button>
-              </div>
-            ))}
-            <button
-              type="button"
-              className="btn btn-sm btn-secondary"
-              onClick={addRow}
-            >
-              + Add Mapping
-            </button>
+            <ImageMapRows
+              rows={imageMapRows}
+              images={images}
+              offered={fittingImages}
+              placeholder="Model pattern (e.g. 9200)"
+              onChange={(rows) => {
+                setMapError(null);
+                setImageMapRows(rows);
+              }}
+            />
             <FieldError>{mapError}</FieldError>
           </fieldset>
+
+          {(epldImages.length > 0 || epldRows.length > 0) && (
+            <fieldset
+              style={{
+                border: '1px solid var(--border)',
+                borderRadius: 8,
+                padding: '1rem',
+                marginBottom: '1rem',
+              }}
+            >
+              <legend style={{ fontWeight: 600, padding: '0 0.5rem' }}>
+                EPLD images (NX-OS)
+              </legend>
+              <p style={{ fontSize: '0.85em', opacity: 0.7, marginTop: 0 }}>
+                For the optional step Upgrade EPLD on releases up to 10.5(2),
+                which have their EPLDs in a file of their own. From 10.5(3) the
+                NX-OS image holds them, and nothing is needed here.
+              </p>
+              <ImageMapRows
+                rows={epldRows}
+                images={images}
+                offered={epldImages}
+                name="EPLD "
+                placeholder="Model pattern (e.g. C93180YC)"
+                onChange={setEpldRows}
+              />
+            </fieldset>
+          )}
 
           <div className="form-group">
             <label className="form-label" htmlFor={`${formId}-credential`}>Credential</label>
@@ -598,7 +703,11 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
                   setTargetError(null);
                 }}
                 placeholder={'192.0.2.1\n192.0.2.2'}
+                aria-describedby={`${formId}-adhoc-ips-help`}
               />
+              <div className="form-help" id={`${formId}-adhoc-ips-help`}>
+                For Cisco IOS-XE and classic Cisco IOS devices only. Add any other device, such as NX-OS, to the inventory and select it above.
+              </div>
             </div>
             <FieldError>{targetError}</FieldError>
           </fieldset>

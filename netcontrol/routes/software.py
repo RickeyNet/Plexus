@@ -159,6 +159,12 @@ SETTING_DEFAULTS = {
 }
 _PSIRT_PLATFORMS = {key: entry["psirt"] for key, entry in PLATFORMS.items() if entry.get("psirt")}
 _PLATFORM_OF_OS_TYPE = {os_type: key for key, os_type in _PSIRT_PLATFORMS.items()}
+# The platforms the Meraki family search feeds (``meraki``: family unknown).
+_MERAKI_PLATFORMS = frozenset({*FAMILY_PLATFORMS.values(), "meraki"})
+# Settings holding the start time of the last sync of a part that was answered
+# (``run_psirt_sync``); never a credential.
+PSIRT_LAST_SUCCESS = "psirt_last_success_at"
+MERAKI_LAST_SUCCESS = "meraki_last_success_at"
 _ADVISORY_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:\-]{0,119}$")
 # Alert severities the notification channels know.
 _NOTIFY_SEVERITY = {"critical": "critical", "high": "critical", "medium": "warning", "low": "info", "info": "info"}
@@ -405,6 +411,8 @@ async def collect_software_entries() -> list[dict[str, Any]]:
         org_name = str((snapshot.get("org") or {}).get("name") or "")
         for device in snapshot_devices(snapshot, provider):
             host_id = device.get("host_id")
+            # Absent from a snapshot collected before the status was read: ''.
+            eox = device.get("hardware_eox") or {}
             if host_id:
                 claimed_hosts.add(int(host_id))
             entries.append(
@@ -422,6 +430,9 @@ async def collect_software_entries() -> list[dict[str, Any]]:
                     "version": device["version"],
                     "raw_version": device["raw_version"],
                     "major_upgrade": device.get("major_upgrade") or "",
+                    "eox_status": str(eox.get("status") or ""),
+                    "eox_end_of_sale": str(eox.get("end_of_sale") or ""),
+                    "eox_end_of_support": str(eox.get("end_of_support") or ""),
                 }
             )
     for host in await db.list_hosts_for_software():
@@ -809,6 +820,9 @@ async def run_psirt_sync(job_id: str, user: str, *, cisco_versions: bool = True)
     errors: list[str] = []
     found = 0
     meraki_found = 0
+    # Which parts ran and were answered: the advisory coverage of the overview
+    # shows the time of the last such run of each (``_advisory_coverage``).
+    succeeded: dict[str, str] = {}
     meraki_queries: list[tuple[str, str]] = []
     targets: list[tuple[str, str]] = []
     status = "completed"
@@ -817,7 +831,8 @@ async def run_psirt_sync(job_id: str, user: str, *, cisco_versions: bool = True)
         devices = await db.list_software_versions()
         targets = _psirt_targets(devices) if cisco_versions else []
         raw_settings = await _settings()
-        if _true(raw_settings.get("meraki_advisories_enabled")):
+        meraki_on = _true(raw_settings.get("meraki_advisories_enabled"))
+        if meraki_on:
             meraki_queries = _meraki_queries(devices)
         background_jobs.update_progress(job_id, phase="querying", done=0, total=len(targets) + len(meraki_queries))
         async with _psirt_client(client_id, secret) as client:
@@ -865,9 +880,15 @@ async def run_psirt_sync(job_id: str, user: str, *, cisco_versions: bool = True)
                         merge_lists=True,
                     )
                     found += 1
+            # Answered: no query to make, or at least one that did not fail.
+            if cisco_versions and (not targets or len(errors) < len(targets)):
+                succeeded[PSIRT_LAST_SUCCESS] = started
+            if meraki_on and not meraki_queries:
+                succeeded[MERAKI_LAST_SUCCESS] = started
             if meraki_queries:
                 async with AsyncExitStack() as stack:
                     nvd = await _meraki_nvd_source(raw_settings, stack, errors)
+                    failed_before = len(errors)
                     meraki_found = await _sync_meraki_advisories(
                         client,
                         devices,
@@ -877,6 +898,8 @@ async def run_psirt_sync(job_id: str, user: str, *, cisco_versions: bool = True)
                         len(targets),
                         nvd,
                     )
+                    if len(errors) - failed_before < len(meraki_queries):
+                        succeeded[MERAKI_LAST_SUCCESS] = started
                     if nvd is not None:
                         errors.extend(nvd.errors[:5])
         background_jobs.update_progress(job_id, phase="matching", done=len(targets) + len(meraki_queries))
@@ -914,7 +937,12 @@ async def run_psirt_sync(job_id: str, user: str, *, cisco_versions: bool = True)
         _psirt_running = False
     try:
         await db.set_software_settings(
-            {"psirt_last_sync_at": started, "psirt_last_sync_status": status, "psirt_last_sync_message": message}
+            {
+                "psirt_last_sync_at": started,
+                "psirt_last_sync_status": status,
+                "psirt_last_sync_message": message,
+                **(succeeded if status != "failed" else {}),
+            }
         )
         _overview_changed()
     finally:
@@ -955,7 +983,11 @@ async def _software_refresh_loop() -> None:
             await refresh_software(notify=True)
             psirt_on = _true(raw.get("psirt_enabled"))
             # The Meraki advisory check rides on the same scheduled sync.
-            if (psirt_on or _true(raw.get("meraki_advisories_enabled"))) and raw.get("psirt_client_id") and not _psirt_running:
+            if (
+                (psirt_on or _true(raw.get("meraki_advisories_enabled")))
+                and raw.get("psirt_client_id")
+                and not _psirt_running
+            ):
                 due_after = _clamp(
                     raw.get("psirt_interval_seconds"),
                     DEFAULT_PSIRT_INTERVAL,
@@ -1025,6 +1057,116 @@ async def software_overview_api(
     # would otherwise keep this build from being stored.
     payload = await _overview_cache.get_or_build(cache_key, build) if unscoped else await build()
     return json_response(request, payload)
+
+
+def _feed_status(raw: dict[str, str]) -> dict[str, dict[str, Any]]:
+    """Each synced advisory source: the platforms it feeds, why it is not
+    checking them (``reason``, empty when it is switched on and able to run)
+    and the time of its last successful sync. Read from the stored settings;
+    says whether credentials exist, never what they are."""
+    no_credentials = not ((raw.get("psirt_client_id") or "").strip() and raw.get("psirt_client_secret_enc"))
+    ok = raw.get("psirt_last_sync_status") in ("completed", "partial")
+    psirt_on = _true(raw.get("psirt_enabled"))
+    # Syncs stored before the success times were kept: the last sync asked
+    # about the Cisco versions whenever the Cisco sync is on.
+    psirt_last = raw.get(PSIRT_LAST_SUCCESS) or ((raw.get("psirt_last_sync_at") or "") if ok and psirt_on else "")
+    github = software_ghsa.public_settings(raw)
+    return {
+        "cisco-psirt": {
+            "platforms": frozenset(_PSIRT_PLATFORMS),
+            "reason": "psirt_sync_off" if not psirt_on else "psirt_credentials_missing" if no_credentials else "",
+            "last_sync_at": psirt_last,
+        },
+        MERAKI_ADVISORY_SOURCE: {
+            "platforms": _MERAKI_PLATFORMS,
+            "reason": (
+                "meraki_advisories_off"
+                if not _true(raw.get("meraki_advisories_enabled"))
+                else "psirt_credentials_missing"
+                if no_credentials
+                else ""
+            ),
+            "last_sync_at": raw.get(MERAKI_LAST_SUCCESS) or "",
+        },
+        software_ghsa.ADVISORY_SOURCE: {
+            "platforms": software_ghsa.platforms(),
+            "reason": "" if github["ghsa_enabled"] else "github_sync_off",
+            "last_sync_at": software_ghsa.last_success_at(raw),
+        },
+    }
+
+
+# The sources the coverage counts: what an administrator enters or imports,
+# and the three synced feeds (``_feed_status``). Findings made on a device
+# itself (firmware status, an audit, end of life) are not advisory sources.
+_ENTERED_SOURCES = ("manual", "import")
+
+
+def _advisory_coverage(devices: list[dict], advisories: list[dict], raw: dict[str, str]) -> list[dict[str, Any]]:
+    """What checks each platform of ``devices`` (the tracked devices the
+    caller may read) for advisories: the enabled advisories that concern it,
+    how many of those are unconfirmed, and its sources with the time of
+    their last successful sync. ``reason`` says why nothing checks the
+    platform: empty when an advisory concerns it or one of its feeds has run,
+    else the reason of its feed (``no_sync_yet`` for one that is ready but
+    has not run), or ``no_advisory_source`` when no feed covers it."""
+    feeds = _feed_status(raw)
+    counted = (*_ENTERED_SOURCES, *feeds)
+    keys: dict[str, set[str]] = {}
+    for device in devices:
+        keys.setdefault(str(device.get("platform") or "other"), set()).add(str(device["device_key"]))
+    stored = {advisory.get("source") for advisory in advisories}
+    usable = [a for a in advisories if a.get("enabled") and a.get("source") in counted]
+
+    def _concerns(advisory: dict, platform: str) -> bool:
+        named = advisory.get("platform") or ""
+        if named:
+            if named != platform:
+                return False
+        elif advisory["source"] in feeds and platform not in feeds[advisory["source"]]["platforms"]:
+            # A synced advisory answered for several platforms names none: it
+            # concerns the platforms its feed covers, not every platform.
+            return False
+        # One found on given devices concerns only their platforms.
+        return not advisory.get("device_keys") or bool(keys[platform].intersection(advisory["device_keys"]))
+
+    coverage: list[dict[str, Any]] = []
+    for platform in sorted(keys):
+        concerning = [a for a in usable if _concerns(a, platform)]
+        sources: list[dict[str, Any]] = []
+        reason = ""
+        for source in counted:
+            count = sum(1 for a in concerning if a["source"] == source)
+            feed = feeds.get(source)
+            if not count and (feed is None or platform not in feed["platforms"]):
+                continue
+            status = ""
+            if feed is not None:
+                # Advisories stored by a sync of which no time is kept count as a run.
+                status = feed["reason"] or ("" if feed["last_sync_at"] or source in stored else "no_sync_yet")
+                if platform in feed["platforms"]:
+                    reason = reason or status
+            sources.append(
+                {
+                    "source": source,
+                    "advisories": count,
+                    "status": status or "ok",
+                    "last_sync_at": feed["last_sync_at"] if feed else "",
+                }
+            )
+        checked = bool(concerning) or any(s["status"] == "ok" for s in sources)
+        coverage.append(
+            {
+                "platform": platform,
+                "label": PLATFORMS.get(platform, PLATFORMS["other"])["label"],
+                "devices": len(keys[platform]),
+                "advisories": len(concerning),
+                "unconfirmed": sum(1 for a in concerning if advisory_match_confidence(a) == UNCONFIRMED),
+                "sources": sources,
+                "reason": "" if checked else reason or "no_advisory_source",
+            }
+        )
+    return coverage
 
 
 def _search_catalogue(
@@ -1133,6 +1275,8 @@ async def _overview_payload(request: Request, raw: dict, platform: str, search: 
         "advisories": catalogue,
         # The whole catalogue's size, before a search narrowed ``advisories``.
         "advisories_total": len(advisories),
+        # What checks each platform of the caller's devices (never narrowed).
+        "advisory_coverage": _advisory_coverage(every, advisories, raw),
         "changes": changes,
         "settings": _public_settings(raw),
     }
@@ -1292,9 +1436,17 @@ async def list_alerts_api(
     request: Request,
     include_resolved: bool = Query(default=False),
     limit: int = Query(default=500, ge=1, le=5000),
+    device_key: str = Query(default="", max_length=300),
 ):
+    """Alerts with their advisory fields; ``device_key`` keeps one tracked
+    device's. A scoped caller gets those of the hosts in its inventory groups,
+    so a device outside them lists nothing, as an unknown one."""
     scope_kwargs: dict[str, Any] = await group_filter(request)
-    return {"alerts": await db.list_software_alerts(include_resolved=include_resolved, limit=limit, **scope_kwargs)}
+    return {
+        "alerts": await db.list_software_alerts(
+            include_resolved=include_resolved, limit=limit, device_key=device_key or None, **scope_kwargs
+        )
+    }
 
 
 _ALERT_NOT_FOUND = "Open alert not found"

@@ -7,6 +7,7 @@ description: Use when asked to pick the next TODO item, work the backlog, do the
 
 ## Inputs
 
+- No `agent-index/generated/`? Run `python tools/build_agent_index.py` first.
 - `agent-index/README.md`: "Where to start", "Keeping the index true"
   (`agent-index/generated/sections/agent-index-readme.md`).
 - `agent-index/known-issues.md`: the header, "Bugs and parity gaps"

@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type { PathPick, TrafficFilter } from "@/pages/Topology/paths";
 
@@ -410,6 +410,8 @@ export interface MerakiSubnet {
   vpn_nat_subnet?: string;
   /** DNS names a host answers to (an FSx or service endpoint), lower case. */
   dns_names?: string[];
+  /** Who a connected remote user's address is (kind "user" only); each field "" when the source does not say. */
+  user?: { name: string; email: string; device: string };
 }
 
 export interface TopologyDeepSearchHit {
@@ -725,8 +727,10 @@ export interface PathTrace {
   destination_name?: { name: string; address: string } | null;
   /** Only when a typed name or URL was looked up. */
   lookup?: PathLookup;
-  /** The user the request was traced for, as asked; only when the query named one (`source_user`). */
+  /** The user the request was traced for: the text the query asked about (`source_user`), else the connected user whose address is the source. */
   source_user?: string;
+  /** Set when `source_user` was not asked about but taken from the source address: a connected user's own. */
+  source_user_from?: "connection";
   /** The past time it was traced as of; only when the query named one. */
   as_of?: string;
 }
@@ -786,6 +790,47 @@ export function usePathAppSuggestions(query: string, limit = 8) {
     enabled: q.length > 0,
     staleTime: 300_000,
   });
+}
+
+/** A remote access user a trace can be asked about by name, connected now or not. */
+export interface PathUserSuggestion {
+  name: string;
+  email: string;
+  device: string;
+  /** Only a connected user has an address of its own to trace from. */
+  connected: boolean;
+  /** The VPN address of a connected user; "" when not connected or not collected. */
+  address: string;
+  /** ISO time the source last saw the user; "" when it does not say. */
+  last_seen: string;
+  org_ref: number;
+  /** Name of the source that knows the user. */
+  org_name: string;
+  provider: string;
+}
+
+/**
+ * The lookup of `GET /api/topology/path/users`: the users whose name, email or
+ * device holds `query`; off for fewer than two characters. Exported for a
+ * caller that must have the answer for exactly one text before it goes on.
+ */
+export function pathUserSuggestionsQuery(query: string, limit = 8) {
+  const q = query.trim();
+  return queryOptions({
+    queryKey: ["topology", "path", "users", q, limit],
+    queryFn: ({ signal }) =>
+      apiRequest<{ items: PathUserSuggestion[] }>(
+        `/topology/path/users?q=${encodeURIComponent(q)}&limit=${limit}`,
+        { signal },
+      ),
+    enabled: q.length >= 2,
+    // Users connect and disconnect, so an answer is not kept for long.
+    staleTime: 30_000,
+  });
+}
+
+export function usePathUserSuggestions(query: string, limit = 8) {
+  return useQuery(pathUserSuggestionsQuery(query, limit));
 }
 
 /**
@@ -930,6 +975,8 @@ interface ReachabilityReportBase {
   limit: number;
   /** Rows per verdict; all zero in list mode. */
   counts: Record<PathVerdict, number>;
+  /** What the traces say of the user: that an account does not have them. */
+  notes?: string[];
 }
 
 /** A sweep that traced its networks: one destination, or many (matrix). */

@@ -7,6 +7,7 @@ description: Use when adding or changing a Plexus backend HTTP endpoint or route
 
 ## Inputs
 
+- No `agent-index/generated/`? Run `python tools/build_agent_index.py` first.
 - `agent-index/backend/app-and-auth.md`: "Auth dependencies", "Features and access groups",
   "Object scope", "Secrets in responses", "Errors", "Audit and change events"
   (line ranges: `agent-index/generated/sections/backend-app-and-auth.md`).

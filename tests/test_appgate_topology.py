@@ -789,6 +789,8 @@ def test_subnet_index_puts_the_network_ranges_on_the_first_gateway(snapshot):
     users = {cidr: e for (cidr, _node), e in index.items() if e["kind"] == "user"}
     assert users["10.253.0.11/32"]["node_id"] == _user(DANA_DEVICE)
     assert users["10.253.0.11/32"]["name"] == "Appgate Client dana.reyes" and users["10.253.0.11/32"]["in_vpn"] is None
+    # Found by name or device too; Appgate gives no e-mail address.
+    assert users["10.253.0.11/32"]["user"] == {"name": "dana.reyes", "email": "", "device": "DANA-LT14"}
     assert {e["kind"] for e in index.values()} == {"range", "user", "pool"}
     pools = [e for e in index.values() if e["kind"] == "pool"]
     assert [(e["cidr"], e["node_id"], e["site_id"], e["name"]) for e in pools] == [
@@ -888,6 +890,9 @@ def test_users_sharing_a_name_are_told_apart_by_hostname():
     snapshot = build_snapshot(raw)
     labels = sorted(n["label"] for n in snapshot["nodes"] if n["kind"] == "user")
     assert labels == ["dana.reyes (DANA-LT14)", "dana.reyes (sam-mbp)", "priya.nair", "svc-scanner"]
+    # Typed by name, both addresses are found: the device is no part of the name.
+    found = [e["user"] for e in subnet_index(snapshot) if e["kind"] == "user" and e["user"]["name"] == "dana.reyes"]
+    assert sorted(user["device"] for user in found) == ["DANA-LT14", "sam-mbp"]
 
 
 def test_software_tracker_reads_every_appliance(snapshot):
@@ -951,6 +956,23 @@ def test_gateway_entitlements_rule_set(snapshot):
     assert by_index[4]["comment"] == "ICMP types 0-255"
     # A host that is a name cannot be matched on addresses.
     assert by_index[5]["dst"] == ["any"] and by_index[5]["unresolved"] == ["host dns://intranet.acme.example"]
+
+
+def test_an_entitlement_for_an_icmp_type_other_than_a_pings_may_not_cover_a_ping():
+    def read(*types: str) -> tuple[list[str], str]:
+        raw = build_sample_raw()
+        for entitlement in raw["entitlements"]:
+            for action in entitlement["actions"]:
+                if action["subtype"] == "icmp_up":
+                    action["types"] = list(types)
+        [found] = [r for r in _set(_fwd(build_snapshot(raw), _a(GW_HQ_1)))["rules"] if r["protocol"] == "icmp"]
+        return found["unresolved"], found["comment"]
+
+    for ping in (["0-255"], ["8"], ["0", "8"], ["3", "5-11"], []):
+        assert read(*ping)[0] == [], ping
+    assert read("8") == ([], "ICMP types 8")
+    for other in (["3"], ["0"], ["9-255", "3"], ["unreachable"]):
+        assert read(*other) == ([f"ICMP types {', '.join(other)}"], ""), other
 
 
 def test_gateway_lists_the_entitlements_no_connected_user_holds(snapshot):

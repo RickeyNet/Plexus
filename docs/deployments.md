@@ -140,7 +140,13 @@ One capture is one SSH session per device with read-only commands:
 | **MAC addresses** | The number of entries. |
 | **ARP entries** | The number of entries. |
 
-On Cisco IOS and IOS-XE the capture also reads the switching state: spanning tree, trunks, port-channels, modules, stack and redundancy, power supplies and fans, CDP and LLDP neighbors, HSRP and VRRP, VLANs, PoE and err-disabled ports. Each item is compared (a spanning-tree root, a trunk's allowed VLANs, a neighbor on a port) and shown under **State Before and After**, with the noise such as timers, costs and watts left out. The deployment limits do not cover these areas, so they are shown but never fail a deployment. Juniper Junos devices are read the same way for every area but err-disabled ports, which Junos has no table for; their first-hop redundancy is VRRP only, their neighbors LLDP only, and trunks are the ports with a tagged VLAN. Upgrade campaigns judge the same areas; see [the upgrade guide](upgrade-tool-guide.md#state-checks-around-the-upgrade).
+On Cisco IOS, IOS-XE, NX-OS and Arista EOS the capture also reads the switching state: spanning tree, trunks, port-channels, modules, stack and redundancy, power supplies and fans, CDP and LLDP neighbors, HSRP and VRRP, VLANs, PoE and err-disabled ports (NX-OS: supervisor redundancy and vPC in place of the stack; a feature the switch does not have is left out). Each item is compared (a spanning-tree root, a trunk's allowed VLANs, a neighbor on a port) and shown under **State Before and After**, with the noise such as timers, costs and watts left out. On Cisco IOS, a device whose answer about power supplies and fans cannot be read shows them as not read, never as healthy. The deployment limits do not cover these areas, so they are shown but never fail a deployment. Upgrade campaigns judge the same areas; see [the upgrade guide](upgrade-tool-guide.md#state-checks-around-the-upgrade).
+
+On HPE Aruba AOS-CX the capture reads the same areas but for err-disabled ports, which are shown as not there. Three things differ: trunks are compared by their native and allowed VLANs (the switch does not say which are forwarding), only LACP LAGs are listed, and stack and redundancy means the VSF members and the VSX link and keepalive. An area whose command the model does not have is shown as not there.
+
+On Netgear managed switches the capture reads most of the same areas with their own commands; see [the Netgear guide](netgear.md#state-captures).
+
+Juniper Junos devices are read the same way for every area but err-disabled ports, which Junos has no table for; their first-hop redundancy is VRRP only, their neighbors LLDP only, and trunks are the ports with a tagged VLAN.
 
 ### The limits
 
@@ -196,7 +202,10 @@ deployment.
   Plexus has no command for shows `-` (the MAC table of Cisco ASA, FortiOS,
   PAN-OS and IOS-XR, for example).
 - A routing table of more than 10,000 routes is compared by its size alone.
-- On Cisco IOS and IOS-XE a capture sends the extra read-only commands of the switching state described above.
+- On Cisco IOS, IOS-XE, NX-OS and Arista EOS a capture sends the extra read-only commands of the switching state described above. On EOS, stack and redundancy means MLAG, neighbors are LLDP ones and first-hop redundancy is VRRP. The EOS output layouts have not been checked against a switch: an answer Plexus does not recognise shows as not read, with the command.
+- On Cisco IOS-XR a capture also reads bundles (shown as Port-channels), the
+  nodes (Modules), route processor redundancy, power supplies and fans, CDP
+  and LLDP neighbors, and HSRP and VRRP.
 - The first 200 differences of each kind are listed; the totals count all.
 - ARP is the global table on Cisco IOS and IOS-XE, and so are EIGRP
   neighbors. BGP neighbors are the IPv4 ones on NX-OS and EOS. OSPFv3

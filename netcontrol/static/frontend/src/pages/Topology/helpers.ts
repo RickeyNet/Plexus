@@ -187,6 +187,7 @@ export const DEVICE_ROLES = ['', 'router', 'switch', 'firewall', 'wireless', 'wl
 const DEVICE_TYPE_ROLES: Record<string, string> = {
   apc_ups: 'ups',
   synology_dsm: 'server',
+  cato_socket: 'firewall',
 };
 
 const FIREWALL_DEVICE_TYPES = new Set([
@@ -500,6 +501,22 @@ export function edgeProtocolColor(protocol: string | null | undefined, tc: TopoT
   if (protocol === 'wan') return tc.edgeWan;
   if (protocol === 'cloud') return tc.edgeCloud;
   return tc.edgeCdp;
+}
+
+const PROTOCOL_DASHES: Record<string, number[]> = {
+  lldp: [8, 5],
+  ospf: [12, 4, 4, 4],
+  bgp: [4, 4],
+  'inferred-fdb': [2, 4],
+  vpn: [10, 6],
+  'vpn-ipsec': [3, 5],
+  wan: [4, 4],
+  management: [2, 4],
+};
+
+/** The dash pattern a link of this protocol is drawn with; false for a solid line. */
+export function edgeProtocolDashes(protocol: string | null | undefined): number[] | false {
+  return PROTOCOL_DASHES[protocol ?? ''] ?? false;
 }
 
 /**

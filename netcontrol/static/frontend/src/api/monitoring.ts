@@ -8,6 +8,7 @@
 import { keepPreviousData, type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiRequest, errorMessage, getCsrfToken, queryString } from './client';
+import type { TopologyAlertCounts } from './topology';
 import type { PollRowPoller } from './remotePollers';
 import { readStreamChunks, sseEventData } from './stream';
 
@@ -184,9 +185,9 @@ export interface MonitoringAlert {
  */
 export interface MonitoringIncident {
   id: number;
-  /** `site:<id>` or `root:<host id>`. */
+  /** `site:<id>`, `root:<host id>` or `rule:<correlation rule id>`. */
   group_key: string;
-  /** `site` (one site within the time window) or `root_cause` (a down host with no site). */
+  /** `site` (one site within the time window), `root_cause` (a down host with no site) or `rule` (a correlation rule). */
   cause: string;
   site_id: number | null;
   site_name: string;
@@ -219,7 +220,8 @@ export interface MonitoringIncidentsPage {
 
 /** GET /api/monitoring/incidents/{id}: the incident page. */
 export interface MonitoringIncidentDetail {
-  incident: MonitoringIncident;
+  /** `root_ip_address`: the root cause device's address; '' when there is none or the caller may not read it. */
+  incident: MonitoringIncident & { root_ip_address?: string };
   /** Its alerts the caller may read, newest first. */
   alerts: MonitoringAlert[];
 }
@@ -312,6 +314,8 @@ export interface HostHealth {
   host_id: number;
   /** Its inventory address (the device page's answer only). */
   ip_address?: string;
+  /** Its inventory device type (the device page's answer only). */
+  device_type?: string;
   state: 'down' | 'unreachable' | 'critical' | 'warning' | 'ok' | string;
   reachability: string;
   reasons: HealthReason[];
@@ -384,6 +388,185 @@ export interface MonitoringAlertDetail {
   interface?: string | null;
   /** Its SNMP index from the host's last poll; null when the interface is no longer listed (absent from older servers). */
   interface_index?: number | null;
+  /** For a Meraki topology availability alert, what Meraki reported while it was open; null for any other (absent from older servers). */
+  vendor_evidence?: AlertVendorEvidence | null;
+  /** For an Azure Backup failure alert, what Azure reported by who said it; null for any other (absent from older servers). */
+  backup_failure?: AlertBackupFailure | null;
+}
+
+/** An Azure Backup failure (`netcontrol/integrations/azure/alerts.py` `backup_evidence`). */
+export interface AlertBackupFailure {
+  source: 'azure';
+  kind: 'backup_failure';
+  /** Where it failed: vault, item, operation, job ID and time, each with who supplied it. */
+  /** `is_time` is set by the server for a time value, so a name that looks like a date is never reformatted. */
+  fields: { label: string; value: string; source: string; is_time?: boolean }[];
+  /** The error Azure reported; null when none was. */
+  error: { code: string; title: string; message: string; source: string } | null;
+  /** Azure's own recommendations for the error. */
+  recommendations: string[];
+  /** The alert rule's description: what the rule is for, not why this job failed. */
+  rule_description: string;
+  has_reason: boolean;
+  /** Where to look when Azure gave no reason; empty otherwise. */
+  jobs_hint: string;
+}
+
+/** The Meraki alerts that explain a topology availability alert (`netcontrol/integrations/meraki/incident_match.py`). */
+export interface AlertVendorEvidence {
+  source: 'meraki';
+  /** Best first, at most 10. */
+  matches: AlertVendorEvidenceMatch[];
+  /** Every match, including those past the list. */
+  total: number;
+  /** More than one alert at the best match level: none is called the cause. */
+  ambiguous: boolean;
+  /** Matches left out because they are not on a device the viewer may read (absent when none). */
+  hidden?: number;
+}
+
+/** One Meraki alert that explains a topology availability alert. */
+export interface AlertVendorEvidenceMatch {
+  alert_key: string;
+  title: string;
+  message: string;
+  condition: string;
+  alert_type: string;
+  severity: string;
+  /** `open` or `resolved`. */
+  status: string;
+  started_at: string;
+  resolved_at: string;
+  first_seen: string;
+  last_seen: string;
+  device_serial: string;
+  device_name: string;
+  product_type: string;
+  network_name: string;
+  /** How it is about the alert's subject: the device or network itself, a multi-device alert listing it, a link end, its network, a device of the site. */
+  match: 'resource' | 'scope' | 'endpoint' | 'network' | 'member';
+  /** Plexus first saw it after the alert was raised. */
+  late: boolean;
+  /** `poll`, `webhook`. */
+  seen_via: string[];
+  /** The Meraki alert's evidence, as the caller may read it (devices out of their scope are removed). */
+  detail: Record<string, unknown>;
+  /** The full incident detail: source, times, affected devices and a validated Dashboard link (absent from older servers). */
+  incident?: AlertIncidentDetail;
+  /** What the access point reports, on a wireless (MR) match. */
+  wireless?: AlertWirelessDiagnostics;
+  /** What the last collection knows of the switch port the alert is about, on a switch (MS) port match. */
+  switch?: AlertSwitchDiagnostics;
+  /** What the last collection knows of the WAN uplink or VPN tunnel the alert is about, on an appliance (MX, Z) or cellular gateway (MG) match. */
+  wan?: AlertWanDiagnostics;
+  /** What the Meraki alert carries about the sensor, on a sensor (MT) match. */
+  sensor?: AlertSensorDiagnostics;
+  /** What the Meraki alert carries about a camera (MV), Systems Manager device or a product type Plexus does not know yet. */
+  device?: AlertDeviceDiagnostics;
+}
+
+/** What a Meraki alert says about itself (`netcontrol/integrations/meraki/incident_detail.py`). */
+export interface AlertIncidentDetail {
+  source: { provider: 'meraki'; organization: string; via: string[]; alert_type: string; category: string };
+  times: {
+    started_at: string;
+    resolved_at: string;
+    first_seen: string;
+    last_seen: string;
+    /** Times Meraki sent with the alert, labelled. */
+    sent: { label: string; value: string }[];
+  };
+  /** Only the devices the caller may see. */
+  resources: { name: string; serial: string; model: string; type: string; url: string }[];
+  /** Every device the alert affects, seen or not. */
+  resource_count: number;
+  /** Affected devices outside the caller's access; never named. */
+  hidden_resources: number;
+  /** Affected devices Meraki did not list (cut from a long list). */
+  unlisted_resources: number;
+  readings: { label: string; value: string }[];
+  /** A link to the Meraki Dashboard, only when it is a valid https Meraki address; empty otherwise. */
+  dashboard_url: string;
+}
+
+/** The readings a Meraki alert carries about a camera or other device (`netcontrol/integrations/meraki/device_diagnostics.py`). */
+export interface AlertDeviceDiagnostics {
+  serial: string;
+  family: 'camera' | 'systemsManager' | 'other';
+  /** `ok`, or `no_detail` (the alert carries nothing beyond the device's name). */
+  status: 'ok' | 'no_detail';
+  readings: { label: string; value: string }[];
+  text: string;
+}
+
+/** The sensor, reading, threshold and observation time a Meraki alert carries (`netcontrol/integrations/meraki/sensor_diagnostics.py`). */
+export interface AlertSensorDiagnostics {
+  serial: string;
+  sensor_name: string;
+  /** `ok`; `offline` (no reading is shown); or `no_reading` (the alert carries none). */
+  status: 'ok' | 'offline' | 'no_reading';
+  metric: string;
+  reading: { value: number | boolean; unit: string; text: string } | null;
+  /** Only a threshold the alert states; never worked out. */
+  threshold: { value: number; unit: string; direction: string; duration_seconds: number | null } | null;
+  /** When Meraki observed the reading (UTC); the alert's start for an offline sensor; empty when not reported. */
+  observed_at: string;
+  /** True when the alert resolved, the time is unknown or the reading is old. */
+  stale: boolean;
+  text: string;
+}
+
+/** An uplink's or tunnel's readings that bear on the alert (`netcontrol/integrations/meraki/wan_diagnostics.py`). */
+export interface AlertWanDiagnostics {
+  serial: string;
+  /** `ok`; or `no_target` (the alert names no uplink or peer), `no_data` (no WAN reading collected) or `missing` (not in it). */
+  status: 'ok' | 'no_target' | 'no_data' | 'missing';
+  /** `wan1`, `wan2`, `wan3` or `cellular`; empty when the alert names none. */
+  interface: string;
+  peer: string;
+  /** When the collection was made (UTC). */
+  observed_at: string;
+  readings: { label: string; value: string }[];
+  text: string;
+}
+
+/** A switch port's readings that bear on the alert (`netcontrol/integrations/meraki/switch_diagnostics.py`). */
+export interface AlertSwitchDiagnostics {
+  serial: string;
+  /** `ok`; or `no_port` (the alert names no port), `no_table` (no port table collected) or `missing` (port not in it). */
+  status: 'ok' | 'no_port' | 'no_table' | 'missing';
+  port: string;
+  port_name?: string;
+  /** When the collection was made (UTC). */
+  observed_at: string;
+  readings: { label: string; value: string }[];
+  text: string;
+}
+
+/** An MR access point's Ethernet port and last-collection readings (`netcontrol/integrations/meraki/wireless_diagnostics.py`). */
+export interface AlertWirelessDiagnostics {
+  serial: string;
+  /** `ok` is not used: a reading is `stale`, or `denied`, `unavailable`, `missing` (not in the read) or `not_needed` (not a link or power alert). */
+  ethernet_status: 'stale' | 'denied' | 'unavailable' | 'pending' | 'missing' | 'not_needed' | 'ok';
+  ethernet: {
+    /** When Plexus read the statuses (UTC). */
+    observed_at: string;
+    stale: boolean;
+    /** `cause` only when Meraki's own alert is about speed, duplex or negotiation. */
+    role: 'cause' | 'context';
+    reduced: boolean;
+    text: string;
+    /** The power source, for example `Power: POE (PoE connected, AC not connected)`; empty when not reported. */
+    power_text: string;
+    power: { mode: string; ac_connected: boolean | null; poe_connected: boolean | null };
+    ports: { name: string; speed_mbps: number | null; duplex: string; reduced: boolean; text: string }[];
+  } | null;
+  telemetry: {
+    observed_at: string;
+    status: string;
+    clients: number | null;
+    radios_off: string[];
+  } | null;
 }
 
 /** One notice a notification channel was sent for an alert (`monitoring_alert_notifications`). */
@@ -850,6 +1033,20 @@ export function monitoringPollsExportPath(q: Pick<MonitoringPollsQuery, 'group_i
   })}`;
 }
 
+/** The host ids of the Devices list with these filters, every page. */
+export function monitoringPollHostIds(
+  q: Pick<MonitoringPollsQuery, 'q' | 'monitored_by' | 'down' | 'problems'>,
+): Promise<{ host_ids: number[] }> {
+  return apiRequest(
+    `/monitoring/polls/host-ids${queryString({
+      q: q.q ?? '',
+      monitored_by: q.monitored_by ?? null,
+      down: q.down ?? null,
+      problems: q.problems || null,
+    })}`,
+  );
+}
+
 /** The latest poll per host, one server page (searched on the server). */
 export function useMonitoringPolls(q: MonitoringPollsQuery = {}) {
   const query = {
@@ -879,7 +1076,26 @@ export function useMonitoringPollHistory(hostId: number | null, limit = 50) {
   });
 }
 
+export type AlertGroupBy = 'type' | 'source' | 'site' | 'device_type' | 'device';
+
+/** One group of GET /api/monitoring/alerts/groups. */
+export interface AlertGroup {
+  /** What the list takes as `group_key`. */
+  key: string;
+  /** The site's or device's name; '' for the other groupings. */
+  name: string;
+  total: number;
+  critical: number;
+  warning: number;
+  info: number;
+  /** When its oldest alert was raised. */
+  oldest: string;
+}
+
 export interface MonitoringAlertsQuery {
+  /** With `group_key`: only the alerts of that group. */
+  group_by?: AlertGroupBy | '';
+  group_key?: string;
   /** Only the alerts of this host. */
   host_id?: number | null;
   acknowledged?: boolean | null;
@@ -909,7 +1125,8 @@ export interface MonitoringAlertsQuery {
  * What the alert list's exact subject filter names: a probe, path test or
  * service (its id), a vendor feed entry (`<provider>:<alert key>`), an
  * integration entity (its key: its state, SLA and feed alerts), an access
- * point (its id), a certificate (its key) or an endpoint (its MAC address).
+ * point (its id), a certificate (its key), an endpoint (its MAC address) or
+ * a source (`<provider>:<id>`: the availability alerts of all it reports).
  */
 export type AlertSubjectKind =
   | 'probe'
@@ -922,7 +1139,8 @@ export type AlertSubjectKind =
   | 'certificate'
   | 'flow'
   | 'saved_path'
-  | 'endpoint';
+  | 'endpoint'
+  | 'source';
 
 export interface MonitoringAlertsPage {
   alerts: MonitoringAlert[];
@@ -949,12 +1167,14 @@ export function monitoringAlertsExportPath(q: Omit<MonitoringAlertsQuery, 'limit
     q: q.q ?? '',
     metric: q.metric ?? '',
     source: q.source ?? '',
+    ...(q.group_by && q.group_key ? { group_by: q.group_by, group_key: q.group_key } : {}),
   })}`;
 }
 
 /** Monitoring alerts, newest first, one server page (filtered on the server). */
-export function useMonitoringAlerts(params: MonitoringAlertsQuery = {}) {
+export function useMonitoringAlerts(params: MonitoringAlertsQuery = {}, { enabled = true } = {}) {
   const query = {
+    ...(params.group_by && params.group_key ? { group_by: params.group_by, group_key: params.group_key } : {}),
     ...(params.host_id != null ? { host_id: params.host_id } : {}),
     ...(params.rule_id != null ? { rule_id: params.rule_id } : {}),
     ...(params.subject_kind && params.subject_ref
@@ -974,9 +1194,55 @@ export function useMonitoringAlerts(params: MonitoringAlertsQuery = {}) {
   return useQuery<MonitoringAlertsPage>({
     queryKey: ['monitoring-alerts', query],
     queryFn: ({ signal }) => apiRequest(monitoringAlertsPath(query), { signal }),
+    enabled,
     refetchInterval: 60_000,
     // Keep the current page on screen while the next one or a new filter loads.
     placeholderData: keepPreviousData,
+  });
+}
+
+/**
+ * The alerts the list's filters match (every page), counted per group. Its key
+ * is under `['monitoring-alerts']`, so acknowledging refreshes it.
+ */
+export function useMonitoringAlertGroups(groupBy: AlertGroupBy, filter: MonitoringAlertsQuery) {
+  const query = { ...filter, group_by: groupBy, unowned: filter.unowned ? true : undefined };
+  return useQuery<{ groups: AlertGroup[]; total: number }>({
+    queryKey: ['monitoring-alerts', 'groups', query],
+    queryFn: ({ signal }) => apiRequest(`/monitoring/alerts/groups${queryString(query)}`, { signal }),
+    refetchInterval: 60_000,
+  });
+}
+
+/** An integration entity an alert with no inventory device is about. */
+export interface AlertStopEntity {
+  provider: string;
+  org_ref: number;
+  entity_type: string;
+  name: string;
+  site: string;
+  raw_status: string;
+}
+
+/** GET /api/monitoring/alerts/stop-targets: what "Stop monitoring" covers. */
+export interface AlertStopTargets {
+  host_ids: number[];
+  entities: AlertStopEntity[];
+}
+
+/** The targets of the alerts the filters match (a group's, with `group_by` and `group_key`). */
+export function fetchAlertStopTargets(filter: MonitoringAlertsQuery): Promise<AlertStopTargets> {
+  return apiRequest(
+    `/monitoring/alerts/stop-targets${queryString({ ...filter, unowned: filter.unowned ? true : undefined })}`,
+  );
+}
+
+/** The targets of one alert; off while `alertId` is null. */
+export function useAlertStopTargets(alertId: number | null) {
+  return useQuery<AlertStopTargets>({
+    queryKey: ['monitoring-alerts', 'stop-targets', alertId],
+    queryFn: ({ signal }) => apiRequest(`/monitoring/alerts/stop-targets?alert_id=${alertId}`, { signal }),
+    enabled: alertId != null,
   });
 }
 
@@ -1012,6 +1278,71 @@ export function useMonitoringIncident(incidentId: number | null) {
     queryKey: ['monitoring-alerts', 'incident', incidentId],
     queryFn: ({ signal }) => apiRequest(`/monitoring/incidents/${incidentId}`, { signal }),
     enabled: incidentId != null,
+    refetchInterval: 60_000,
+  });
+}
+
+/** One device of the problem map: the topology around an alert or incident. */
+export interface ProblemNode extends TopologyAlertCounts {
+  /** The topology map's node id: the host id of an inventory device. */
+  id: number | string;
+  host_id: number | null;
+  label: string;
+  ip: string;
+  device_category: string;
+  in_inventory: boolean;
+  /** Hops from the closest affected device. */
+  distance: number;
+  /** An alert is about it, or it is down behind one that is. */
+  affected: boolean;
+  /** An alert is about it. */
+  subject: boolean;
+  state: string;
+  down_since?: string | null;
+  unreachable_behind?: string[];
+  suppressed?: boolean;
+  suppressed_metrics?: string[];
+  maintenance?: string[];
+}
+
+export interface ProblemLink {
+  from: number | string;
+  to: number | string;
+  protocol: string;
+  source_interface: string;
+  target_interface: string;
+  status: string;
+  down: boolean;
+  critical: boolean;
+}
+
+export interface ProblemChange {
+  kind: 'config' | 'deployment' | 'upgrade' | 'topology';
+  id: number;
+  at: string;
+  title: string;
+  devices: string[];
+  status: string;
+}
+
+export interface ProblemTopology {
+  changes: ProblemChange[];
+  changes_total: number;
+  changes_hours: number;
+  nodes: ProblemNode[];
+  links: ProblemLink[];
+  total: number;
+  limit: number;
+  truncated: boolean;
+  omitted: number;
+}
+
+/** The devices around one alert or incident and the links among them. */
+export function useProblemTopology(kind: 'alerts' | 'incidents', id: number, enabled = true) {
+  return useQuery<ProblemTopology>({
+    queryKey: ['monitoring-alerts', 'topology', kind, id],
+    queryFn: ({ signal }) => apiRequest(`/monitoring/${kind}/${id}/topology`, { signal }),
+    enabled,
     refetchInterval: 60_000,
   });
 }
@@ -1286,8 +1617,8 @@ export function useBulkResolveAlerts() {
 }
 
 /**
- * The Alerts tab's filters an acknowledge-matching request applies (the
- * list's own, without the acknowledgement filter and paging).
+ * The Alerts tab's filters an acknowledge- or resolve-matching request
+ * applies (the list's own, without the state filter and paging).
  */
 export interface AlertMatchFilter {
   host_id?: number | null;
@@ -1301,6 +1632,53 @@ export interface AlertMatchFilter {
   /** The alerts about one thing (`MonitoringAlertsQuery`). */
   subject_kind?: AlertSubjectKind | '';
   subject_ref?: string;
+  /** The alerts of one group (`MonitoringAlertsQuery`). */
+  group_by?: AlertGroupBy | '';
+  group_key?: string;
+}
+
+/** The request body of the filters, for the actions on every matching alert. */
+export function matchFilterBody(filter: AlertMatchFilter) {
+  return {
+    host_id: filter.host_id ?? null,
+    rule_id: filter.rule_id ?? null,
+    severity: filter.severity || null,
+    q: filter.q ?? '',
+    metric: filter.metric || null,
+    source: filter.source ?? '',
+    ...(filter.owner != null ? { owner: filter.owner } : {}),
+    ...(filter.subject_kind && filter.subject_ref
+      ? { subject_kind: filter.subject_kind, subject_ref: filter.subject_ref }
+      : {}),
+    ...(filter.group_by && filter.group_key ? { group_by: filter.group_by, group_key: filter.group_key } : {}),
+  };
+}
+
+/** The filters and state filter a resolve-matching request applies. */
+export type AlertResolveMatch = AlertMatchFilter & { state: NonNullable<MonitoringAlertsQuery['state']> };
+
+/** Count the alerts "Resolve all matching" would resolve; nothing changes. */
+export function usePreviewResolveMatchingAlerts() {
+  return useMutation<{ matching: number; max_id: number }, Error, AlertResolveMatch>({
+    mutationFn: ({ state, ...filter }) =>
+      apiRequest('/monitoring/alerts/resolve-matching', {
+        method: 'POST',
+        body: { ...matchFilterBody(filter), state, preview: true },
+      }),
+  });
+}
+
+/** Resolve every alert the filters match, on every page, up to the preview's `max_id`. */
+export function useResolveMatchingAlerts() {
+  const qc = useQueryClient();
+  return useMutation<{ resolved: number }, Error, AlertResolveMatch & { max_id: number }>({
+    mutationFn: ({ state, max_id, ...filter }) =>
+      apiRequest('/monitoring/alerts/resolve-matching', {
+        method: 'POST',
+        body: { ...matchFilterBody(filter), state, max_id },
+      }),
+    onSuccess: () => invalidateAlerts(qc),
+  });
 }
 
 /** Acknowledge every unacknowledged alert the filters match, on every page. */
@@ -1310,15 +1688,7 @@ export function useAcknowledgeMatchingAlerts() {
     mutationFn: (filter) =>
       apiRequest('/monitoring/alerts/acknowledge-matching', {
         method: 'POST',
-        body: {
-          host_id: filter.host_id ?? null,
-          rule_id: filter.rule_id ?? null,
-          severity: filter.severity || null,
-          q: filter.q ?? '',
-          metric: filter.metric || null,
-          source: filter.source ?? '',
-          ...(filter.owner != null ? { owner: filter.owner } : {}),
-        },
+        body: matchFilterBody(filter),
       }),
     onSuccess: () => invalidateAlerts(qc),
   });
@@ -1431,12 +1801,31 @@ export interface CriticalInterface {
   source: CriticalInterfaceSource;
 }
 
+/** Why a port counts when it is down (the first four), or does not. */
+export type PortDownReason =
+  | 'critical'
+  | 'port_channel'
+  | 'port_channel_member'
+  | 'network'
+  | 'end_device'
+  | 'unknown';
+
+export interface PortDownVerdict {
+  if_name: string;
+  counts: boolean;
+  reason: PortDownReason;
+  /** The last known neighbor's name, or ''. */
+  neighbor: string;
+}
+
 /** GET/PUT /api/monitoring/hosts/{host_id}/critical-interfaces. */
 export interface CriticalInterfaces {
   host_id: number;
   /** Echoes the `critical_links_auto` monitoring setting. */
   auto_links: boolean;
   interfaces: CriticalInterface[];
+  /** Whether each port counts when it is down; only with the interface down alert scope `network_links`. */
+  ports?: PortDownVerdict[];
 }
 
 export const criticalInterfacesKey = (hostId: number | null) => ['critical-interfaces', hostId] as const;
@@ -2140,6 +2529,8 @@ export interface TopologyAvailabilityEntity {
    * null (or absent) when it is not behind anything.
    */
   behind?: { keys: string[]; names: string[]; hosts: number[] } | null;
+  /** The rule that marks it as not monitored (left out of the counts, raises nothing); null when none. */
+  not_monitored?: TopologyRule | null;
 }
 
 /** The latest evaluation of one SLA target for one integration entity. */
@@ -2229,6 +2620,8 @@ export interface TopologyAvailabilitySummary {
   unknown: number;
   /** Muted entities, in any state; up / degraded / down / unknown leave them out. */
   muted: number;
+  /** Entities a rule marks as not monitored (and no mute covers), in any state. */
+  not_monitored?: number;
   avg_uptime_pct: number | null;
   total_outages: number;
   orgs: TopologyAvailabilityOrg[];
@@ -2526,4 +2919,102 @@ export function useCatoSharedHostFindings(includeResolved = false) {
 /** Run the Cato shared hosts vs Azure check now. */
 export function useRunCatoSharedHostCheck() {
   return useRunCatoCheck('cato-shared-hosts');
+}
+
+// ── Not monitored rules ─────────────────────────────────────────────────────
+
+/** The conditions of a rule; an entity must meet every one set ('' and null: not set). */
+export interface TopologyRuleConditions {
+  provider: string;
+  org_ref: number | null;
+  entity_type: string;
+  raw_status: string;
+  site: string;
+  name_contains: string;
+  down_days: number | null;
+}
+
+export interface TopologyRuleBody extends TopologyRuleConditions {
+  reason: string;
+}
+
+export interface TopologyRule extends TopologyRuleBody {
+  id: number;
+  enabled: boolean;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** A rule as listed, with what it matches now (for one turned off: would match). */
+export interface ListedTopologyRule extends TopologyRule {
+  match_count: number;
+  /** The first few names of `match_count`. */
+  match_names: string[];
+}
+
+export interface TopologyRulePreview {
+  count: number;
+  /** The first 50. */
+  entities: Pick<
+    TopologyAvailabilityEntity,
+    'provider' | 'org_ref' | 'org_name' | 'entity_type' | 'entity_id' | 'name' | 'site' | 'raw_status'
+  >[];
+}
+
+const TOPOLOGY_RULES = '/availability/topology/rules';
+
+export function useTopologyRules() {
+  return useQuery<{ rules: ListedTopologyRule[] }>({
+    queryKey: ['topology-rules'],
+    queryFn: ({ signal }) => apiRequest(TOPOLOGY_RULES, { signal }),
+  });
+}
+
+/** What a rule with these conditions would match now; null sends nothing. Never served stale. */
+export function useTopologyRulePreview(conditions: TopologyRuleConditions | null) {
+  return useQuery<TopologyRulePreview>({
+    queryKey: ['topology-rule-preview', conditions],
+    queryFn: ({ signal }) =>
+      apiRequest(`${TOPOLOGY_RULES}/preview`, { method: 'POST', body: conditions, signal }),
+    enabled: conditions != null,
+    staleTime: 0,
+    gcTime: 0,
+  });
+}
+
+/** A rule changes what is counted, listed and alerted; a failed write (gone meanwhile) refreshes the list too. */
+function invalidateTopologyRules(qc: Pick<QueryClient, 'invalidateQueries'>) {
+  qc.invalidateQueries({ queryKey: ['topology-rules'] });
+  qc.invalidateQueries({ queryKey: ['monitoring-alerts'] });
+  invalidateTopologyMutes(qc);
+}
+
+/** Add a rule (`id` null) or replace one's conditions and reason. */
+export function useSaveTopologyRule() {
+  const qc = useQueryClient();
+  return useMutation<{ rule: TopologyRule; closed: number }, Error, { id: number | null; body: TopologyRuleBody }>({
+    mutationFn: ({ id, body }) =>
+      id == null
+        ? apiRequest(TOPOLOGY_RULES, { method: 'POST', body })
+        : apiRequest(`${TOPOLOGY_RULES}/${id}`, { method: 'PUT', body }),
+    onSettled: () => invalidateTopologyRules(qc),
+  });
+}
+
+export function useSetTopologyRuleEnabled() {
+  const qc = useQueryClient();
+  return useMutation<{ rule: TopologyRule; closed: number }, Error, { id: number; enabled: boolean }>({
+    mutationFn: ({ id, enabled }) =>
+      apiRequest(`${TOPOLOGY_RULES}/${id}/enabled`, { method: 'POST', body: { enabled } }),
+    onSettled: () => invalidateTopologyRules(qc),
+  });
+}
+
+export function useDeleteTopologyRule() {
+  const qc = useQueryClient();
+  return useMutation<{ ok: boolean }, Error, number>({
+    mutationFn: (id) => apiRequest(`${TOPOLOGY_RULES}/${id}`, { method: 'DELETE' }),
+    onSettled: () => invalidateTopologyRules(qc),
+  });
 }

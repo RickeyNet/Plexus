@@ -178,7 +178,7 @@ def test_the_new_areas_are_known_and_every_command_is_allowed():
         assert all(allowed.allows(command) for command in sent), device_type
     assert "show module" in ds.first_commands("cisco_xe") and "show environment status" in ds.first_commands("cisco_xe")
     assert "show module" not in ds.first_commands("cisco_ios")
-    assert "show environment" in ds.first_commands("cisco_ios")
+    assert {"show environment all", "show environment"} <= set(ds.first_commands("cisco_ios"))
 
 
 def test_a_capture_of_the_base_areas_sends_and_keeps_only_those():
@@ -350,6 +350,13 @@ def test_settling_and_gains_are_not_losses():
     rows = _rows(before, after)
     assert {a: rows[a]["lost"] for a in NEW_AREAS} == dict.fromkeys(NEW_AREAS, 0)
     assert rows["fhrp"]["total"] == 1 and rows["stack"]["total"] == 2  # a change, not a loss
+
+
+@pytest.mark.parametrize("before", ["Master", "Active"])
+@pytest.mark.parametrize(("after", "lost"), [("Stopped", True), ("Initial", True), ("Backup", False)])
+def test_a_group_that_stops_running_is_a_loss(before, after, lost):
+    # Arista EOS says Stopped, Cisco NX-OS says Initial; the address is kept.
+    assert ds._worse("fhrp", f"{before} 192.0.2.1", f"{after} 192.0.2.1") is lost
 
 
 def test_a_state_stored_before_the_areas_existed_still_compares():

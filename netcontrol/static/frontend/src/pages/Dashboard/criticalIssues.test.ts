@@ -143,6 +143,10 @@ describe('buildIssues', () => {
     // No critical interface down: no row, however many unused ports are down.
     expect(buildIssues(inputs({ devices: [devices[1]], interfaceDownScope: 'critical' }))).toEqual([]);
     expect(monitoringIssues([devices[1]], undefined, 'critical')).toEqual([]);
+    // Scope "network_links": only the links between network devices, a warning.
+    const [links] = buildIssues(inputs({ devices, interfaceDownScope: 'network_links' }));
+    expect(links).toMatchObject({ count: 2, label: 'network links down on 1 device', severity: 'warning' });
+    expect(buildIssues(inputs({ devices: [devices[1]], interfaceDownScope: 'network_links' }))).toEqual([]);
     // Scope "all": the server's count is every down interface.
     const all = devices.map((d) => ({ ...d, if_down_alert_count: d.if_down_count }));
     const [every] = buildIssues(inputs({ devices: all, interfaceDownScope: 'all' }));

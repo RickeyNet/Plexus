@@ -1,4 +1,4 @@
-import type { CriticalInterfaceSource, CriticalInterfaces } from '@/api/monitoring';
+import type { CriticalInterfaceSource, CriticalInterfaces, PortDownVerdict } from '@/api/monitoring';
 
 // Critical interfaces of a device (GET/PUT
 // /api/monitoring/hosts/{id}/critical-interfaces). "manual" names are the
@@ -12,6 +12,33 @@ export const LINK_CRITICAL_REASON =
 
 /** Why a user who may not change the device sees the state read only. */
 export const CRITICAL_READ_ONLY_REASON = 'You can view critical interfaces of this device but not change them.';
+
+/** Why a port with the reason `unknown` does not count when it is down. */
+export const NOT_CLASSIFIED_REASON =
+  'No CDP / LLDP neighbor was ever seen on this port, or it did not say what it is. Mark the port critical to count it.';
+
+/** Whether a port counts when it is down, and why, in words. */
+export function portDownText({ reason, neighbor }: PortDownVerdict): string {
+  switch (reason) {
+    case 'critical':
+      return 'Yes: critical';
+    case 'port_channel':
+      return 'Yes: port-channel';
+    case 'port_channel_member':
+      return 'Yes: port-channel member';
+    case 'network':
+      return `Yes: links to ${neighbor || 'a network device'}`;
+    case 'end_device':
+      return `No: end device${neighbor ? ` ${neighbor}` : ''}`;
+    default:
+      return `No: not classified${neighbor ? ` (${neighbor})` : ''}`;
+  }
+}
+
+/** Interface name -> whether it counts when it is down; null when the setting counts by another choice. */
+export function portVerdicts(data: CriticalInterfaces | undefined): Map<string, PortDownVerdict> | null {
+  return data?.ports ? new Map(data.ports.map((p) => [p.if_name, p])) : null;
+}
 
 /** Interface name -> why it is critical. */
 export function criticalSources(data: CriticalInterfaces | undefined): Map<string, CriticalInterfaceSource> {

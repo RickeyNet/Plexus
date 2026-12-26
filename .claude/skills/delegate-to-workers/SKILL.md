@@ -9,14 +9,15 @@ description: Use when a Plexus task is large - a feature, a multi-file refactor,
 
 - `agent-index/agent-workflow.md`: "Worker / reviewer model split", "CI
   compliance", "Code reuse", "No real environment data in the repo", "Vendor
-  monitoring parity" (`agent-index/generated/sections/agent-workflow.md`).
+  monitoring parity" (`python tools/outline.py <file>`).
 - `CLAUDE.md` ("Workers", "CI"), `AGENTS.md`, `.github/workflows/ci.yml`.
 
 ## Brief
 
-1. Do small, well-understood work (about 1-3 files) yourself. Large work goes
-   to the Agent tool with `model: "opus"` and a non-fork type, never `fork`.
-   Launch independent pieces in one message. Do not also do delegated work.
+1. Delegate only large pieces that are independent of the rest; do the other
+   work yourself, multi-file changes included. Use the Agent tool with
+   `model: "opus"` and a non-fork type, never `fork`. Prefer one worker to
+   several; launch independent ones in one message. Do not also do delegated work.
 2. The worker sees only the brief. Give: the goal and why; the files; the
    area guide from `agent-index/README.md` and the matching skill name.
 3. Name the CI commands for its scope: the `pytest` console script on the

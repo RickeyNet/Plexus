@@ -444,6 +444,8 @@ def snapshot_devices(snapshot: dict, provider: str) -> list[dict[str, Any]]:
             }
             # The firmware status a collector read (Meraki), for the firmware findings.
             | ({"firmware_status": node["firmware_status"]} if isinstance(node.get("firmware_status"), dict) else {})
+            # The hardware end-of-sale / end-of-support status a collector read (Meraki).
+            | ({"hardware_eox": node["hardware_eox"]} if isinstance(node.get("hardware_eox"), dict) else {})
         )
     return devices
 

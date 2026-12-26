@@ -85,7 +85,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any, NamedTuple
 
 from netcontrol.integrations.cato.client import CatoApiError, CatoClient, error_entry, note_entry
@@ -334,6 +334,7 @@ query plexusBgpPeersOfSiteBasic($accountId: ID!, $input: BgpPeerListInput!) {
 # rule names objects (sites, ranges, users, groups...) by ``{ id name }``.
 # Macros keep the shapes the policies share in one place; ``_expand``
 # resolves them.
+_ORIGINS = "connectionsOriginList"
 _MACROS = {
     "@REF@": "{ id name }",
     "@RANGE@": "{ from to }",
@@ -357,7 +358,9 @@ _MACROS = {
     "@ALERT@": "enabled frequency mailingList @REF@ subscriptionGroup @REF@ webhook @REF@",
     "@TRACKING@": "tracking { alert { @ALERT@ } event { enabled } }",
     "@ACTIVE_PERIOD@": "activePeriod { effectiveFrom expiresAt useEffectiveFrom useExpiresAt }",
-    "@ORIGIN@": "connectionOrigin connectionsOriginList",
+    # The list replaces the single field, which Cato deprecated with an end of
+    # life on 2026-11-13 and still returns: see ``_policy``.
+    "@ORIGIN@": f"connectionOrigin {_ORIGINS}",
     "@DEVICE@": "device @REF@ deviceOS deviceAttributes { category manufacturer model os osVersion type }",
     "@CLIENT_USERS@": "source { user @REF@ usersGroup @REF@ }",
     "@SITES@": "site { site @REF@ group @REF@ }",
@@ -952,17 +955,29 @@ async def _policy(
     "reduced"}``, the rules as Cato returns them, and ``attributes`` (the
     policy's ``additionalAttributes``) when it has them. ``reduced`` is set
     when Cato refused the full query and the rules hold only the fields of
-    the reduced one."""
+    the reduced one. A full query refused for the origin field Cato is
+    removing (``@ORIGIN@``) is first asked again without it: the list that
+    replaces it is all there is by then."""
     variables = {"accountId": account_id}
     operation = _operation(field)
-    reduced = False
-    try:
-        data = await client.query(operation, full, variables)
-    except CatoApiError as exc:
-        if not exc.graphql:
-            raise
-        errors.append(error_entry("account", f"policy.{field} (full detail)", exc))
-        reduced = True
+    refused: CatoApiError | None = None
+    data: dict | None = None
+    for query in dict.fromkeys((full, full.replace(_MACROS["@ORIGIN@"], _ORIGINS))):
+        try:
+            data = await client.query(operation, query, variables)
+            break
+        except CatoApiError as exc:
+            if not exc.graphql:
+                raise
+            refused = refused or exc
+            # Refused for anything else, the field may still be there, and an
+            # origin only it holds would be lost with nothing to say so.
+            if "connectionOrigin" not in exc.detail:
+                break
+    reduced = data is None and refused is not None
+    if data is None:
+        if refused is not None:
+            errors.append(error_entry("account", f"policy.{field} (full detail)", refused))
         data = await client.query(f"{operation}Basic", basic, variables)
     policy = ((data.get("policy") or {}).get(field) or {}).get("policy") or {}
     rules = [r.get("rule") for r in policy.get("rules") or [] if isinstance(r, dict)]
@@ -1025,21 +1040,37 @@ async def _policy_list(client: CatoClient, account_id: str, field: str, input_ty
     return scrub_secrets(items)
 
 
+def _named_ids(value: Any, field: str) -> Iterator[str]:
+    """The ids of the objects every ``field`` (``group``, ``usersGroup``)
+    of the collected rules names, however deep in a rule."""
+    if isinstance(value, dict):
+        for key, each in value.items():
+            if key == field:
+                refs = each if isinstance(each, list) else [each]
+                yield from (str(ref["id"]) for ref in refs if isinstance(ref, dict) and ref.get("id") is not None)
+            yield from _named_ids(each, field)
+    elif isinstance(value, list):
+        for each in value:
+            yield from _named_ids(each, field)
+
+
 async def _members(
-    client: CatoClient,
     groups: list[dict],
+    named: set[str],
     read: Callable[[dict], Any],
     path: str,
     errors: list[dict[str, Any]],
 ) -> None:
     """Fill ``members`` of every group, in place: the list ``read(group)``
     returns, or ``None`` when it was not read in full (a cap, or Cato
-    refused it; after a refusal no other group is asked). Each cap or
+    refused it; after a refusal no other group is asked). The groups the
+    collected rules name (``named``, their ids) are read first: a rule
+    whose group was not read cannot be evaluated. Each cap or
     refusal is one collection error saying how much was read."""
     over_count = {id(g) for g in groups if _count(g.get("membersCount")) > _MAX_GROUP_MEMBERS}
     refused: CatoApiError | None = None
     asked = 0
-    for group in groups:
+    for group in sorted(groups, key=lambda g: str(g.get("id")) not in named):
         group["members"] = None
         if id(group) in over_count or asked >= _MAX_GROUPS_WITH_MEMBERS or refused is not None:
             continue
@@ -1066,13 +1097,14 @@ async def _members(
             _cap_error(
                 path,
                 f"the members of {skipped} groups were not read: Plexus reads the members of "
-                f"{_MAX_GROUPS_WITH_MEMBERS} groups at most",
+                f"{_MAX_GROUPS_WITH_MEMBERS} groups at most, the groups rules name first",
             )
         )
 
 
-async def _groups(client: CatoClient, account_id: str, errors: list[dict[str, Any]]) -> list[dict]:
-    """The account's groups and their members (``{id name type}`` each)."""
+async def _groups(client: CatoClient, account_id: str, named: set[str], errors: list[dict[str, Any]]) -> list[dict]:
+    """The account's groups and their members (``{id name type}`` each),
+    those of the groups in ``named`` first (``_members``)."""
     variables: dict[str, Any] = {"accountId": account_id, "input": {}}
     groups, total = await _paged(
         client,
@@ -1098,13 +1130,16 @@ async def _groups(client: CatoClient, account_id: str, errors: list[dict[str, An
         )
         return members if count <= len(members) else None
 
-    await _members(client, groups, read, "groups.group.members", errors)
+    await _members(groups, named, read, "groups.group.members", errors)
     return scrub_secrets(groups)
 
 
-async def _users_groups(client: CatoClient, account_id: str, errors: list[dict[str, Any]]) -> list[dict]:
+async def _users_groups(
+    client: CatoClient, account_id: str, named: set[str], errors: list[dict[str, Any]]
+) -> list[dict]:
     """The account's users groups and their members (``{id displayName
-    email userId}`` each)."""
+    email userId}`` each), those of the groups in ``named`` first
+    (``_members``)."""
     groups, total = await _paged(
         client,
         "plexusUsersGroups",
@@ -1130,7 +1165,7 @@ async def _users_groups(client: CatoClient, account_id: str, errors: list[dict[s
         )
         return members if count <= len(members) else None
 
-    await _members(client, groups, read, "user.usersGroup.members", errors)
+    await _members(groups, named, read, "user.usersGroup.members", errors)
     return scrub_secrets(groups)
 
 
@@ -1448,8 +1483,8 @@ async def collect_account(
     objects: dict[str, list[dict] | None] = {key: None for key, _path in _OBJECTS}
     if opts["include_policies"]:
         readers: dict[str, Callable[[], Any]] = {
-            "groups": lambda: _groups(client, account_id, errors),
-            "user_groups": lambda: _users_groups(client, account_id, errors),
+            "groups": lambda: _groups(client, account_id, set(_named_ids(collected, "group")), errors),
+            "user_groups": lambda: _users_groups(client, account_id, set(_named_ids(collected, "usersGroup")), errors),
             "containers": lambda: _containers(client, account_id),
             "custom_applications": lambda: _custom_applications(client, account_id, errors),
             "allocated_ips": lambda: _allocated_ips(client, account_id),

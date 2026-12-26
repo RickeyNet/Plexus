@@ -27,7 +27,10 @@ import { SourceReadTimes } from './SourceReadTimes';
 import { TopologyEntitiesView } from './TopologyEntitiesView';
 import { TopologyEntityDetailFromUrl } from './TopologyEntityDetail';
 import { TopologyOutagesTable } from './TopologyOutagesTable';
+import { TopologyRuleModal } from './TopologyRuleModal';
 import { matchesEntitySearch, outagesEmptyMessage } from './topologyEntities';
+import { type RuleFormValues, rulePrefill } from './topologyRules';
+import { useEntityMuteAccess } from './useEntityMute';
 
 /** Longest text the search box takes. */
 const SEARCH_MAX = 200;
@@ -63,6 +66,9 @@ export function TopologyAvailabilityPanel() {
   const [search, setSearch] = useState('');
   // The Outages table leaves out the outages of what is muted unless asked.
   const [showMuted, setShowMuted] = useState(false);
+  // The rule form, filled in from the filters as they were when it was opened.
+  const [ruleForm, setRuleForm] = useState<{ values: RuleFormValues; note: string } | null>(null);
+  const access = useEntityMuteAccess();
 
   const filters = { provider: provider || null, orgRef, entityType: entityType || null, days };
   const summary = useTopologyAvailabilitySummary(filters);
@@ -85,6 +91,7 @@ export function TopologyAvailabilityPanel() {
     { label: 'Degraded', value: s?.degraded ?? '-', tone: countTone(s?.degraded, 'warning') },
     { label: 'Down', value: s?.down ?? '-', tone: countTone(s?.down, 'danger') },
     ...(s?.muted ? [{ label: 'Muted', value: s.muted }] : []),
+    ...(s?.not_monitored ? [{ label: 'Not monitored', value: s.not_monitored }] : []),
     { label: 'Avg Uptime', value: formatUptimePct(s?.avg_uptime_pct) },
     { label: `Outages (${days}d)`, value: s?.total_outages ?? '-' },
   ];
@@ -168,6 +175,19 @@ export function TopologyAvailabilityPanel() {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
+        {/* A rule reaches beyond inventory groups: not for an account limited to some. */}
+        {access.canWrite && !access.restricted && (
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={!s}
+            onClick={() =>
+              setRuleForm(rulePrefill({ provider, orgRef, entityType, stateFilter, search }, s?.entities ?? [], entities))
+            }
+          >
+            Stop monitoring these
+          </button>
+        )}
       </div>
 
       <StatGrid compact>
@@ -210,6 +230,10 @@ export function TopologyAvailabilityPanel() {
           <TopologyOutagesTable outages={outages.data.outages} />
         )}
       </section>
+
+      {ruleForm && (
+        <TopologyRuleModal initial={ruleForm.values} note={ruleForm.note} onClose={() => setRuleForm(null)} />
+      )}
 
       <TopologyEntityDetailFromUrl lookup={s?.entities ?? []} days={days} />
     </div>

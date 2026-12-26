@@ -27,6 +27,7 @@ tracing, and the address shown for one is the last one seen.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -188,6 +189,45 @@ def _combine(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
         # A disconnected user has no tunnel now; the address is the last one.
         out["address"] = _text(a.get("address")) or _text(b.get("address"))
     return out
+
+
+def find_users(snapshots: Iterable[tuple[int, dict[str, Any]]], text: str, limit: int) -> list[dict[str, Any]]:
+    """The users of the directories of ``(org_ref, snapshot)`` pairs whose
+    name, e-mail address or device holds ``text``: ``name`` (the e-mail
+    address or ID of a user with none), ``email``, ``device``,
+    ``connected``, ``address`` (the VPN address of a connected user),
+    ``last_seen`` and the source (``org_ref``, ``org_name``, ``provider``).
+    The domain of an e-mail address is everyone's, so it counts only when
+    ``text`` has an ``@``. A name or an e-mail address that starts with the
+    text comes first, and a connected user before one who is not."""
+    wanted = text.strip().lower()
+    ranked: list[tuple[int, int, str, dict[str, Any]]] = []
+    for org_ref, snapshot in snapshots:
+        directory = snapshot.get(DIRECTORY_KEY)
+        for user in (directory.get("users") or []) if isinstance(directory, dict) else []:
+            if not isinstance(user, dict):
+                continue
+            email, device = _text(user.get("email")), _text(user.get("device"))
+            name = _text(user.get("name")) or email or _text(user.get("user_id"))
+            known = [(v if "@" in wanted else v.partition("@")[0]).lower() for v in (name, email, device)]
+            if not any(wanted in each for each in known):
+                continue
+            connected = user.get("status") == CONNECTED
+            starts = known[0].startswith(wanted) or known[1].startswith(wanted)
+            found = {
+                "name": name,
+                "email": email,
+                "device": device,
+                "connected": connected,
+                "address": _text(user.get("address")) if connected else "",
+                "last_seen": _text(user.get("last_seen")),
+                "org_ref": org_ref,
+                "org_name": _text((snapshot.get("org") or {}).get("name")),
+                "provider": _text(snapshot.get("provider")),
+            }
+            ranked.append((0 if starts else 1, 0 if connected else 1, name.lower(), found))
+    ranked.sort(key=lambda each: each[:3])
+    return [found for _starts, _connected, _name, found in ranked[: max(0, limit)]]
 
 
 def directory_section(users: list[dict[str, Any]]) -> dict | None:

@@ -17,6 +17,8 @@ from netcontrol.integrations.pathtrace.ios_config import (
     POLICY_BASED_ROUTES,
     PORT_ACCESS_LISTS,
     TRAFFIC_POLICIES,
+    Groups,
+    acl_entry,
     parse_config,
 )
 from netcontrol.integrations.pathtrace.platforms import platform_of
@@ -450,8 +452,9 @@ def test_xr_config_reads_ipv4_interfaces_groups_router_static_and_vrrp():
     assert edge_in[30].src == ["10.0.0.0/30"] and edge_in[30].dst_ports == "22"
     # ``ipv4`` is any IP protocol; a counter only counts.
     assert (edge_in[40].protocol, edge_in[40].dst, edge_in[40].unresolved) == ("ip", ["10.50.0.0/24"], [])
-    # An ABF next hop redirects the flow: never decided.
+    # An ABF next hop redirects the flow: never decided, whatever the entries after it say.
     assert edge_in[50].unresolved == ["nexthop1 ipv4 10.0.0.9"]
+    assert [number for number, entry in edge_in.items() if entry.opaque] == [50]
     assert config.access_lists["CUST-OUT"][0].established is True
 
     routes = {(r.vrf, r.prefix): r for r in config.static_routes}
@@ -469,6 +472,59 @@ def test_xr_config_reads_ipv4_interfaces_groups_router_static_and_vrrp():
         "10.50.0.254",
         "CUST-DEFAULT",
     )
+
+
+def test_what_an_icmp_entry_says_after_the_destination_is_read():
+    def read(line: str, groups: Groups | None = None) -> tuple[list[str], bool]:
+        [entry] = acl_entry(line.split(), False, groups or Groups(), "")
+        return entry.unresolved, entry.opaque
+
+    # The icmp of a trace is a ping.
+    for ping in ("", "echo", "echo-reply log", "8", "8 0", "0 0 count", "icmp-type echo icmp-code 0"):
+        assert read(f"permit icmp any any {ping}") == ([], False), ping
+    # Of another type, or only some pings: whether it applies is not known.
+    for other in ("redirect", "3 4", "unreachable", "host-redirect dscp ef", "fragments", "time-range OFFICE"):
+        assert read(f"deny icmp any any {other} log") == ([f"icmp {other}"], False)
+    assert read("deny icmp any any echo dscp ef") == (["icmp dscp ef"], False)
+    assert read("deny icmp any any log time-range OFFICE") == (["icmp time-range OFFICE"], False)
+    # Sent elsewhere than the routes say: IOS-XR, NX-OS.
+    for effect in ("nexthop1 ipv4 192.0.2.9", "redirect Ethernet1/3"):
+        assert read(f"permit icmp any any {effect}") == ([effect], True)
+    # The types of an IOS service object group.
+    groups = Groups()
+    groups.services = {"PING": [["icmp", "echo"]], "ERRORS": [["icmp", "unreachable"]]}
+    assert read("permit object-group PING any any", groups) == ([], False)
+    assert read("permit object-group ERRORS any any", groups) == (["icmp unreachable"], False)
+
+
+def test_an_option_that_only_logs_counts_or_copies_does_not_leave_an_entry_open():
+    def read(line: str, standard: bool = False) -> tuple[list[str], bool, bool]:
+        [entry] = acl_entry(line.split(), standard, Groups(), "")
+        return entry.unresolved, entry.established, entry.opaque
+
+    options = (
+        "log",
+        "log-input",
+        "log MYTAG",  # IOS: the tag of the entry's syslog messages
+        "log-input MYTAG",
+        "reflect SESSIONS",  # IOS: adds the replies to another list
+        "reflect SESSIONS timeout 300 log",
+        "capture",  # IOS-XR
+        "capture session 1",  # NX-OS
+        "counter HITS",  # IOS-XR
+        "counter HITS icmp-off set ttl 64",
+        "count log",  # AOS-CX
+    )
+    for option in options:
+        assert read(f"permit icmp any any echo {option}") == ([], False, False), option
+        assert read(f"permit icmp any any {option}") == ([], False, False), option
+        assert read(f"permit tcp any any eq 443 {option}") == ([], False, False), option
+        assert read(f"permit tcp any any established {option}") == ([], True, False), option
+    assert read("permit 192.0.2.0 0.0.0.255 log MYTAG", True) == ([], False, False)
+    # What the entry matches on is kept, before the option and after it.
+    assert read("permit tcp any any eq 443 log time-range OFFICE") == (["time-range OFFICE"], False, False)
+    assert read("permit tcp any any dscp ef log MYTAG fragments") == (["dscp ef fragments"], False, False)
+    assert read("permit tcp any any log nexthop1 ipv4 192.0.2.9") == (["nexthop1 ipv4 192.0.2.9"], False, True)
 
 
 def test_xr_capture_reads_uptimes_before_interfaces_and_vrfs():

@@ -11,10 +11,11 @@ import { ConfigureRulesTab } from './ConfigureRulesTab';
 import { CONFIGURE_BASE, CONFIGURE_TABS } from './configureTabs';
 
 // Rules, the first sub-tab, ships with Configure; the others are their own
-// chunks, fetched when first opened. The old sub-tabs folded into these five
+// chunks, fetched when first opened. The old sub-tabs folded into these
 // (syslog rules, alert feeds, the three graph sub-tabs) redirect
 // (MOVED_MONITORING_PATHS).
 const SuppressionsTab = lazyNamed(() => import('./SuppressionsTab'), 'SuppressionsTab');
+const NotMonitoredTab = lazyNamed(() => import('./NotMonitoredTab'), 'NotMonitoredTab');
 const SlaTargetsTab = lazyNamed(() => import('./SlaTargetsTab'), 'SlaTargetsTab');
 const OidProfilesTab = lazyNamed(() => import('./OidProfilesTab'), 'OidProfilesTab');
 const GraphsTab = lazyNamed(() => import('./GraphsTab'), 'GraphsTab');
@@ -38,6 +39,7 @@ export function ConfigureTab() {
       <Suspense fallback={<PageLoader />}>
         {tab === 'rules' && <ConfigureRulesTab />}
         {tab === 'suppressions' && <SuppressionsTab />}
+        {tab === 'not-monitored' && <NotMonitoredTab />}
         {tab === 'sla-targets' && <SlaTargetsTab />}
         {tab === 'oid-profiles' && <OidProfilesTab />}
         {tab === 'graphs' && <GraphsTab />}

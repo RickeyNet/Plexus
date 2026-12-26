@@ -70,8 +70,10 @@ canvas.dragging { cursor: grabbing; }
 .panel-head #p-port { flex: 0 0 76px; min-width: 0; }
 #p-hosts { max-height: 220px; overflow: auto; margin-top: 4px; border: 1px solid var(--border); border-radius: 6px; }
 #p-hosts:empty { display: none; }
-#p-hosts div { padding: 5px 8px; cursor: pointer; font-size: 12px; }
-#p-hosts div:hover { background: var(--hit); }
+#p-hosts button { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 5px 8px; cursor: pointer; font-size: 12px; }
+#p-hosts button:hover, #p-hosts button:focus-visible { background: var(--hit); }
+#p-hosts button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#p-hosts div { padding: 5px 8px; font-size: 12px; opacity: .7; }
 #p-hosts small { display: block; opacity: .7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .panel-head #p-port:disabled { opacity: .5; }
 .panel-body { overflow: auto; flex: 1; padding: 4px 14px 20px; }
@@ -153,13 +155,13 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
       <h2 id="p-title"></h2>
       <div class="meta" id="p-sub"></div>
       <div class="row" id="p-subnet-row" style="display:none">
-        <input id="p-subnet" type="search" list="subnet-options" placeholder="Add a subnet, IP address or part of a DNS name..." autocomplete="off" spellcheck="false">
+        <input id="p-subnet" type="search" list="subnet-options" placeholder="Add a subnet, IP address, remote user or part of a DNS name..." autocomplete="off" spellcheck="false">
         <datalist id="subnet-options"></datalist>
         <select class="btn" id="p-proto" title="Traffic the path tracer checks" style="display:none">
           <option value="">any traffic</option><option value="tcp">tcp</option><option value="udp">udp</option><option value="icmp">icmp</option>
         </select>
         <input id="p-port" type="number" min="0" max="65535" placeholder="port" title="Destination port (tcp or udp)" style="display:none">
-        <input id="p-user" type="text" maxlength="128" placeholder="user (optional)" title="The user the flow is from, a name or an email: rules that name users or user groups are decided for that user (first pick to second only)" autocomplete="off" spellcheck="false" style="display:none">
+        <input id="p-user" type="text" maxlength="128" placeholder="user (optional)" title="The user the flow is from, a name or an email: rules that name users or user groups are decided for that user (first pick to second only). Left empty, a Cato user picked as the source is already traced as that user; a name typed here replaces it" autocomplete="off" spellcheck="false" style="display:none">
       </div>
       <div id="p-hosts"></div>
       <div class="row">
@@ -1137,8 +1139,9 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
         .concat((app.categories || []).length ? ['categories: ' + app.categories.join(', ')] : []).join(' · ') + '.'));
       box.appendChild(appLine);
     }
-    var src = (shown.source && shown.source.address) || (rev ? ends[1] : ends[0]);
-    var dst = (shown.destination && shown.destination.address) || (app && app.address) || (rev ? ends[0] : ends[1]);
+    var from = rev ? 1 : 0, to = 1 - from;
+    var src = section.users[from] || (shown.source && shown.source.address) || ends[from];
+    var dst = section.users[to] || (shown.destination && shown.destination.address) || (app && app.address) || ends[to];
     var ports = portsText(shown.ports);
     if (ports) {
       var line = el('div'); line.appendChild(el('strong', null, 'Ports end to end'));
@@ -1230,7 +1233,13 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
     }
   }
   function nodeSiteName(n) { return (siteById[n.site] || {}).name || ''; }
-  function pickName(p) { return p.app || (p.subnet ? p.address || p.subnet.cidr : (nodeSiteName(p.n) || p.n.label)); }
+  function pickName(p) { return userText(p) || p.app || (p.subnet ? p.address || p.subnet.cidr : (nodeSiteName(p.n) || p.n.label)); }
+  // A remote user at the end of a leg is named, "Lee Park (10.88.0.14)";
+  // '' for any other pick. For display only: the trace is asked for pickEnd.
+  function userText(p) {
+    if (!p.n || !p.subnet || p.subnet.kind !== 'user') return '';
+    return userName(p.subnet, p.n) + ' (' + (p.address || bareAddress(p.subnet)) + ')';
+  }
   // The address a trace runs from or to: the typed address, else the subnet
   // (or the internet application).
   function pickEnd(p) { return p.app || p.address || (p.subnet ? p.subnet.cidr : p.label || p.n.label); }
@@ -1239,7 +1248,8 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
     if (leg.traced) {
       var shown = pathReversed[leg.key] && leg.traced.backward ? leg.traced.backward : leg.traced.forward;
       return { title: name + ' · ' + (shown && shown.applies ? verdictLabel(shown.verdict)[0] : 'no trace'), kind: 'trace', key: leg.key,
-        ends: [pickEnd(leg.ends[0]), pickEnd(leg.ends[1])], forward: leg.traced.forward, backward: leg.traced.backward };
+        ends: [userText(leg.ends[0]) || pickEnd(leg.ends[0]), userText(leg.ends[1]) || pickEnd(leg.ends[1])],
+        users: [userText(leg.ends[0]), userText(leg.ends[1])], forward: leg.traced.forward, backward: leg.traced.backward };
     }
     var note = null;
     if (leg.ends && TRACER && tracer.state !== 'failed') {
@@ -1268,6 +1278,7 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
     if (pathPicks.length < 2) {
       sections.push({ title: 'How to use', kind: 'text', text: 'Click two or more sites in the list, or sites and devices on the map, to see how they reach one another.' +
         (subnets.length ? ' Or pick subnets in the box above: choose one from its list, or type an IP address or network and press Enter.' +
+          (subnets.some(isUser) ? ' A remote user is also found by name, email or device.' : '') +
           (TRACER ? ' Type an internet application or domain (YouTube, youtube.com) and press Enter to trace to it as the destination.' : '') : '') +
         ' Click a pick again to remove it. Up to ' + MAX_PATH_PICKS + ' picks.' +
         (TRACER ? ' This file traces any two subnets or IP addresses itself, offline, from the data collected when it was exported (' + (DATA.generated_at || 'date not recorded') +
@@ -1304,13 +1315,16 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
     });
     if (pathLegs.length) {
       var inCloud = pathPicks.some(function (p) { return p.n && (p.n.provider === 'aws' || p.n.provider === 'azure' || p.n.provider === 'gcp'); });
+      var hasUser = pathPicks.some(function (p) { return !!userText(p); });
       sections.push({ title: 'About this path', kind: 'text', text: 'The path drawn is the shortest way over the cables, uplinks and VPN tunnels on the map that are up: it shows how the ends are joined, not the route each device picks.' +
         (anyTraced ? ' A traced leg lists the hops of its trace instead.' : '') +
         ' A subnet is placed on the device that owns it (appliance, L3 switch, VPC or VPN peer).' +
         (TRACER ? ' Between two subnets or IP addresses this file traces the flow itself, offline, from the data collected when it was exported (' + (DATA.generated_at || 'date not recorded') +
-          '): it lists, at every device, the policies, ACLs, security groups, NAT rules and routes the flow hits, for the request and for the replies, and says whether routing is asymmetric. Reverse swaps the ends. Anything a source does not collect is reported as unknown, never as allowed. What changed after the export is not in this file; Path Mode on the Plexus Topology page traces the current data.' :
+          '): it lists, at every device, the policies, ACLs, security groups, NAT rules and routes the flow hits, for the request and for the replies, and says whether routing is asymmetric. Reverse swaps the ends. Anything a source does not collect is reported as unknown, never as allowed. What changed after the export is not in this file; Path Mode on the Plexus Topology page traces the current data.' +
+          (hasUser ? ' A connected Cato user picked as the source is traced as that user when the user box is empty, so rules that name users apply; a name typed there replaces it.' : '') :
         hasTraces ? ' This file carries the hop-by-hop traces Plexus ran for the picks that were open when it was exported (' + trafficText(EMBEDDED_TRAFFIC) +
-          '): between two of them it lists, at every device, the policies, ACLs, security groups, NAT rules and routes the flow hits, for the request and for the replies, and says whether routing is asymmetric. Reverse swaps the ends. Anything a source does not collect is reported as unknown, never as allowed. Other ends are not traced here; Path Mode on the Plexus Topology page traces them.' :
+          '): between two of them it lists, at every device, the policies, ACLs, security groups, NAT rules and routes the flow hits, for the request and for the replies, and says whether routing is asymmetric. Reverse swaps the ends. Anything a source does not collect is reported as unknown, never as allowed. Other ends are not traced here; Path Mode on the Plexus Topology page traces them.' +
+          (hasUser ? ' Where a connected Cato user was the source and no user was typed, the flow was traced as that user.' : '') :
           (inCloud ? ' This file does not check AWS, Azure or GCP route tables and filtering rules; Path Mode on the Plexus Topology page does, between two subnets or IP addresses.' : '')) });
     }
     selected = { type: 'path', ref: { title: 'Path', sub: pathPicks.length + ' picked', sections: sections } };
@@ -1334,15 +1348,19 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
       label: target.type === 'site' ? target.ref.name : n.label }, false);
   }
   // A remote user (a Cato or Appgate client) is picked with its own address,
-  // so the leg is traced like a typed address: the same pick as typing it.
+  // so the leg is traced like a typed address: clicking the user, typing the
+  // address and typing the name all make this one pick.
+  function userName(s, n) { return (s.user && s.user.name) || n.label || bareAddress(s); }
+  function remoteUserPick(s, n) {
+    var address = bareAddress(s), site = s.site_name || nodeSiteName(n);
+    return { key: 's:' + address + ':' + n.id, n: n, subnet: s, address: address,
+      label: userName(s, n) + ' (' + address + ')' + (site ? ' · ' + site : '') };
+  }
   function userPick(n) {
     if (n.kind !== 'user') return null;
     var subnet = null;
     subnets.forEach(function (s) { if (!subnet && s.kind === 'user' && s.node_id === n.id) subnet = s; });
-    if (!subnet) return null;
-    var address = subnet.cidr.replace(/\/32$/, ''), site = subnet.site_name || nodeSiteName(n);
-    return { key: 's:' + address + ':' + n.id, n: n, subnet: subnet, address: address,
-      label: (n.label || address) + ' (' + address + ')' + (site ? ' · ' + site : '') };
+    return subnet ? remoteUserPick(subnet, n) : null;
   }
   function setPathMode(on) {
     pathMode = on; pathPicks = []; pathMessage = ''; pathReversed = {};
@@ -1361,7 +1379,24 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
   // Topology page): the person is asked which one is meant. The label is
   // trimmed as the typed text is, for a name that ends in a space.
   var subnets = [], subnetsByLabel = {}, subnetOptionsFilled = false;
-  function subnetLabel(s) { return (s.cidr + ' - ' + (s.site_name || 'VPN peer') + ' - ' + s.name).trim(); }
+  function bareAddress(s) { return s.cidr.replace(/\/32$/, ''); }
+  // Who a remote user's row is; a row from an older export has only its own name.
+  function userFields(s) {
+    var u = s.user || {};
+    return { name: u.name || s.name, email: u.email || '', device: u.device || '' };
+  }
+  function isUser(s) { return s.kind === 'user'; }
+  // What a remote user is found by, lower case.
+  function userNames(s) {
+    var u = userFields(s);
+    return [u.name, u.email, u.device].filter(Boolean).map(function (v) { return v.toLowerCase(); });
+  }
+  // A remote user is looked for by who they are, so their entry leads with that.
+  function subnetLabel(s) {
+    if (!isUser(s) || !s.user) return (s.cidr + ' - ' + (s.site_name || 'VPN peer') + ' - ' + s.name).trim();
+    var u = userFields(s);
+    return [u.name + ' (' + bareAddress(s) + ')', s.site_name, u.email].filter(Boolean).join(' - ').trim();
+  }
   function subnetsLabelled(text) {
     var wanted = text.trim();
     return Object.prototype.hasOwnProperty.call(subnetsByLabel, wanted) ? subnetsByLabel[wanted] : [];
@@ -1424,59 +1459,162 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
     if (!wanted || parseV4(wanted)) return [];
     return subnets.filter(function (s) { return (s.dns_names || []).indexOf(wanted) !== -1; });
   }
+  // The remote users whose whole name, email or device name was typed.
+  function findUsers(text) {
+    var wanted = text.trim().toLowerCase();
+    if (!wanted) return [];
+    return subnets.filter(function (s) { return isUser(s) && userNames(s).indexOf(wanted) !== -1; });
+  }
+  // Every user the sources know, from the "All users" tables on the map. One
+  // who was not connected at the export has no address, and a VPN gateway's
+  // users are not drawn, but the table has their address.
+  var directory = null;
+  function knownUsers() {
+    if (directory) return directory;
+    directory = [];
+    nodes.forEach(function (n) {
+      (n.sections || []).forEach(function (s) {
+        if (s.title !== 'All users' || s.kind !== 'table') return;
+        s.rows.forEach(function (r) {
+          var cell = function (c) { return r[s.columns.indexOf(c)] || ''; }, connected = cell('Status') === 'connected';
+          directory.push({ name: cell('User') || cell('Email') || cell('Device'), email: cell('Email'), device: cell('Device'),
+            connected: connected, address: connected ? cell('Last VPN address') : '' });
+        });
+      });
+    });
+    return directory;
+  }
+  function knownAs(u) { return [u.name, u.email, u.device].map(function (v) { return v.toLowerCase(); }); }
+  // The known users who were not connected at the export and whose name, email
+  // or device holds the typed text (offlineUsers of the Topology page).
+  function offlineUsers(text) {
+    var wanted = text.trim().toLowerCase(), drawn = {};
+    if (wanted.length < 2 || /^[\d.\/]+$/.test(wanted) || subnetsLabelled(text).length) return [];
+    subnets.forEach(function (s) { if (isUser(s)) drawn[knownAs(userFields(s)).slice(0, 2).join('|')] = true; });
+    return knownUsers().filter(function (u) {
+      return !u.connected && !drawn[knownAs(u).slice(0, 2).join('|')] &&
+        knownAs(u).some(function (v) { return searchedPart(v, wanted).indexOf(wanted) !== -1; });
+    }).slice(0, MAX_OFFLINE_USERS);
+  }
+  // What to say of a known user who is not on the map, when their whole name,
+  // email or device name was typed; '' for nobody (userNotOnMapNote of the
+  // Topology page).
+  function userNotOnMapNote(text) {
+    var wanted = text.trim().toLowerCase();
+    var named = knownUsers().filter(function (u) { return wanted && knownAs(u).indexOf(wanted) !== -1; });
+    var known = named.filter(function (u) { return u.connected; })[0] || named[0];
+    if (!known) return '';
+    return known.name + (!known.connected ? ' was not connected when this file was exported, so there is no address to trace from.' :
+      known.address ? ' was connected with the address ' + known.address + ' when this file was exported, but is not a user on the map.' :
+      ' was connected when this file was exported, but the address was not collected.') +
+      (TRACER ? ' Pick ' + (known.address ? 'that' : 'another') + ' address as the source and type the name in the user box to trace as this user.' : '');
+  }
   // A typed address inside the subnet is kept, as on the page: the trace is
   // run for it, and it is part of the pick's key.
   function addSubnetPick(s, typed) {
     $('p-subnet').value = ''; $('p-hosts').textContent = ''; $('p-subnet').setAttribute('list', 'subnet-options');
+    if (s.kind === 'user') { togglePathPick(remoteUserPick(s, nodeById[s.node_id]), true); return; }
     var address = typed && parseV4(typed) && typed !== s.cidr ? typed : null;
     togglePathPick({ key: 's:' + (address || s.cidr) + ':' + s.node_id, n: nodeById[s.node_id], subnet: s, address: address,
       label: (address || s.cidr) + ' · ' + (s.site_name || s.name) }, true);
   }
-  // The hosts to offer while a name is typed: those with a DNS name or a
-  // resource name that holds it, a name that starts with it first.
-  function suggestHosts(text) {
-    var wanted = typedHost(text), first = [], rest = [];
-    if (wanted.length < 2 || /^[\d.\/]+$/.test(wanted) || subnetsLabelled(text).length) return [];
+  // The most hosts and users, and then the most subnets, offered under the subnet box.
+  var MAX_HOST_SUGGESTIONS = 12, MAX_SUBNET_SUGGESTIONS = 50, MAX_OFFLINE_USERS = 20;
+  // The part of a user's name, email or device that typed text is looked for
+  // in: the domain of an email is everyone's, so it counts once an @ is typed.
+  function searchedPart(known, wanted) { return wanted.indexOf('@') === -1 ? known.split('@')[0] : known; }
+  // The hosts and remote users to offer while a name is typed: hosts with a
+  // DNS name or a resource name that holds it, users whose name, email or
+  // device does; a name, or a word of a user's, that starts with it first.
+  // These take the place of the subnet list, so the other subnets it would
+  // have offered follow them; so they do, with none, where `listed` says that
+  // something else takes its place. As rows, and how many more match
+  // (suggestHosts of the Topology page).
+  function suggestHosts(text, listed) {
+    var typed = text.trim().toLowerCase(), wanted = typedHost(text), first = [], rest = [], others = [];
+    if (wanted.length < 2 || /^[\d.\/]+$/.test(wanted) || subnetsLabelled(text).length) return { rows: [], more: 0 };
     subnets.forEach(function (s) {
-      if (s.kind !== 'host') return;
+      if (isUser(s)) {
+        var known = userNames(s).map(function (v) { return searchedPart(v, wanted); });
+        if (!known.some(function (v) { return v.indexOf(wanted) !== -1; })) return;
+        var starts = known.some(function (v) {
+          return v.indexOf(wanted) === 0 || v.split(/\s+/).some(function (word) { return word.indexOf(wanted) === 0; });
+        });
+        (starts ? first : rest).push({ host: s });
+        return;
+      }
+      if (s.kind !== 'host') {
+        if (subnetLabel(s).toLowerCase().indexOf(typed) !== -1) others.push({ host: s });
+        return;
+      }
       var names = s.dns_names || [], own = s.name.toLowerCase(), dns = null;
       names.forEach(function (n) { if (n.indexOf(wanted) === 0 && (dns === null || dns.indexOf(wanted) !== 0)) dns = n; else if (dns === null && n.indexOf(wanted) !== -1) dns = n; });
       if (dns === null && own.indexOf(wanted) === -1) return;
       ((dns !== null && dns.indexOf(wanted) === 0) || own.indexOf(wanted) === 0 ? first : rest).push({ host: s, dns: dns || names[0] || '' });
     });
-    return first.concat(rest).slice(0, 12);
+    var named = first.concat(rest);
+    if (!named.length && !listed) return { rows: [], more: 0 };
+    var rows = named.slice(0, MAX_HOST_SUGGESTIONS).concat(others.slice(0, MAX_SUBNET_SUGGESTIONS));
+    return { rows: rows, more: named.length + others.length - rows.length };
   }
   // Where a subnet is, a cloud network with its account (subnetPlace of the Topology page).
   function subnetPlace(s) {
     var site = s.site_name || '';
     return s.account && site && site.indexOf(s.account + ' / ') !== 0 ? s.account + ' / ' + site : site || 'VPN peer';
   }
-  // The places a typed address or a chosen list entry is at, each picked
-  // with a click at its own device (the subnet list only matches the text
-  // typed, so it cannot offer them). The device is named: two entries may
-  // read alike in everything else.
+  // One entry under the subnet box. A button, so Tab reaches it and Enter or
+  // Space picks it; the focus goes back to the box for the next pick.
+  function offerRow(title, detail, pick) {
+    var row = el('button', '', title);
+    row.setAttribute('type', 'button');
+    row.appendChild(el('small', '', detail));
+    row.addEventListener('click', function () { pick(); $('p-subnet').focus(); });
+    $('p-hosts').appendChild(row);
+  }
+  // The entry of a host, a remote user or a subnet (suggestionTexts of the
+  // Topology page). Subnets that read alike are told apart by their device, as in showPlaces.
+  function offerSubnet(s, dns) {
+    var title = s.name + ' · ' + bareAddress(s), detail = [dns, s.site_name];
+    if (isUser(s)) {
+      var u = userFields(s);
+      title = u.name + ' · ' + bareAddress(s); detail = [u.email, u.device, s.site_name];
+    } else if (s.kind !== 'host') {
+      title = s.cidr + ' · ' + s.name;
+      detail = [s.site_name, subnetsLabelled(subnetLabel(s)).length > 1 ? nodeById[s.node_id].label : ''];
+    }
+    offerRow(title, detail.filter(Boolean).join(' · '), function () { addSubnetPick(s); });
+  }
+  // The places a typed address or a chosen list entry is at, or the users a
+  // typed name is, each picked from its own entry at its own device (the
+  // subnet list only matches the text typed, so it cannot offer them). The
+  // device is named: two entries may read alike in everything else.
   function showPlaces(found, typed) {
     var box = $('p-hosts');
     box.textContent = ''; $('p-subnet').removeAttribute('list');
     found.forEach(function (s) {
-      var row = el('div', '', subnetPlace(s)), owner = nodeById[s.node_id];
-      row.appendChild(el('small', '', [s.cidr, s.name, owner && owner.label].filter(Boolean).join(' · ')));
-      row.addEventListener('mousedown', function (ev) { ev.preventDefault(); addSubnetPick(s, typed); });
-      box.appendChild(row);
+      var owner = nodeById[s.node_id];
+      if (isUser(s)) offerSubnet(s);
+      else offerRow(subnetPlace(s), [s.cidr, s.name, owner && owner.label].filter(Boolean).join(' · '), function () { addSubnetPick(s, typed); });
     });
   }
-  // The offered hosts under the subnet box, each picked with a click; they
-  // take the place of the subnet list while there are some.
+  // The offered hosts and users under the subnet box; they take the place of
+  // the subnet list while there are some. Text that can also be an application
+  // or domain is offered as typed at the end, as on the Topology page.
   function showHostSuggestions() {
-    var box = $('p-hosts'), input = $('p-subnet'), found = pathMode ? suggestHosts(input.value) : [];
+    var box = $('p-hosts'), input = $('p-subnet'), typed = pathMode ? input.value : '', offline = offlineUsers(typed);
+    var found = suggestHosts(typed, offline.length > 0), any = found.rows.length > 0 || offline.length > 0;
     box.textContent = '';
-    if (found.length) input.removeAttribute('list'); else input.setAttribute('list', 'subnet-options');
-    found.forEach(function (f) {
-      var row = el('div', '', f.host.name + ' · ' + f.host.cidr.replace(/\/32$/, ''));
-      row.appendChild(el('small', '', [f.dns, f.host.site_name].filter(Boolean).join(' · ')));
-      row.addEventListener('mousedown', function (ev) { ev.preventDefault(); addSubnetPick(f.host); });
+    if (any) input.removeAttribute('list'); else input.setAttribute('list', 'subnet-options');
+    found.rows.forEach(function (f) { offerSubnet(f.host, f.dns); });
+    if (found.more) box.appendChild(el('div', '', found.more + ' more - type more of the name to narrow the list'));
+    // Listed to explain why they are not found, not to be picked.
+    offline.forEach(function (u) {
+      var row = el('div', '', u.name + ' · not connected');
+      row.appendChild(el('small', '', 'No address to trace from: not connected when this file was exported'));
       box.appendChild(row);
     });
+    var app = any ? appCandidate(input.value) : null;
+    if (app) offerRow('Application or domain: ' + app, 'Traced to the internet as typed', function () { addAppPick(app); });
   }
   $('p-subnet').addEventListener('input', function () {
     var found = pathMode ? subnetsLabelled(this.value) : [];
@@ -1499,29 +1637,50 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
     var named = found.length ? [] : findNamedHosts(text);
     if (named.length) found = named;
     if (found.length === 1) { addSubnetPick(found[0], typed); return; }
-    var app = found.length ? null : appCandidate(text);
-    if (app && !suggestHosts(text).length) { addAppPick(app); return; }
     if (found.length && !named.length) { askPlaces(found, text, typed); return; }
+    // A remote user's name, email or device stands for the user.
+    var users = found.length ? [] : findUsers(text);
+    if (users.length === 1) { addSubnetPick(users[0], typed); return; }
+    if (users.length) found = users;
+    pathMessage = found.length ? '' : userNotOnMapNote(text);
+    if (pathMessage) { showPath(); return; }
+    var app = found.length ? null : appCandidate(text), offered = found.length ? [] : suggestHosts(text).rows;
+    var offline = found.length || offered.length ? [] : offlineUsers(text);
+    if (app && !offered.length && !offline.length) { addAppPick(app); return; }
+    if (offered.length || offline.length) showHostSuggestions();
     pathMessage = named.length ? named[0].name + ' has ' + named.length + ' addresses (' +
         named.slice(0, 6).map(function (s) { return s.cidr.replace(/\/32$/, ''); }).join(', ') + (named.length > 6 ? ', ...' : '') +
-        ') - pick the one to trace below the box.' : 'No collected subnet contains ' + text + ', and no collected host has that DNS name.';
+        ') - pick the one to trace below the box.' :
+      users.length ? text + ' is connected at ' + users.length + ' addresses (' +
+        users.slice(0, 4).map(bareAddress).join(', ') + (users.length > 4 ? ', ...' : '') + ') - pick the one to trace below the box.' :
+      offered.length ? 'Users or hosts on the map have names holding "' + text + '" - pick one below the box' +
+        (app ? ', or the name as typed at the end of the list' : '') + '.' :
+      offline.length ? 'Known users who were not connected when this file was exported have names holding "' + text + '", and no address to trace from.' +
+        (app ? ' To trace to ' + text + ' as an application or domain, pick it at the end of the list.' : '') :
+      'No collected subnet contains ' + text + ', and no collected host has that DNS name.';
+    if (users.length) showPlaces(users, text);
     showPath();
   });
   // The internet application or domain typed text can be traced to, as on
   // the Topology page (appCandidate): only in a file with the path tracer, and
-  // not an address or text the subnet list or a host's DNS name answers to.
+  // not an address or text the subnet list, a host's DNS name or a remote user
+  // answers to. Part of a user's name alone does not make it something else.
   function appCandidate(text) {
     var typed = text.trim(), name = /[:\/\\]/.test(typed) ? typedHost(typed) : typed, lower = typed.toLowerCase();
     if (!TRACER || name.length < 2 || name.length > 128) return null;
     if (/^[\d.\/]+$/.test(name) || /^[\da-f]*:[\da-f:.]*(?:\/\d{1,3})?$/i.test(name)) return null;
-    if (subnets.some(function (s) { return subnetLabel(s).toLowerCase().indexOf(lower) !== -1; })) return null;
-    return findNamedHosts(typed).length ? null : name;
+    if (subnets.some(function (s) {
+      // Of a user's entry only the site counts: someone called Zoomer does not stop "zoom".
+      var label = isUser(s) ? s.site_name || '' : subnetLabel(s);
+      return label.toLowerCase().indexOf(lower) !== -1;
+    })) return null;
+    return findNamedHosts(typed).length || findUsers(typed).length ? null : name;
   }
   function addAppPick(name) {
     $('p-subnet').value = ''; $('p-hosts').textContent = ''; $('p-subnet').setAttribute('list', 'subnet-options');
     togglePathPick({ key: 'a:' + name.toLowerCase(), n: null, subnet: null, address: null, app: name, label: 'Internet application: ' + name }, true);
   }
-  if (TRACER) $('p-subnet').placeholder = 'Add a subnet, IP address, part of a DNS name or an internet application...';
+  if (TRACER) $('p-subnet').placeholder = 'Add a subnet, IP address, remote user, part of a DNS name or an internet application...';
   // The traffic the path tracer checks, next to the subnet picker.
   function showTraffic() {
     $('p-proto').value = traffic.protocol;

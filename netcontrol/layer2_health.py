@@ -145,7 +145,9 @@ ROOT_CHANGE_SEVERITY = "warning"
 # gathers (``TABLE_LISTS``).
 ROOT_CHANGES_KEY = "stp_root_changes"
 AGGREGATES_KEY = "lacp_aggregates"
-TABLE_LISTS = (ROOT_CHANGES_KEY, AGGREGATES_KEY)
+# The ports bundled now or lost: ``{"if_index", "aggregate"}`` (netcontrol/port_links.py).
+MEMBER_PORTS_KEY = "lacp_member_ports"
+TABLE_LISTS = (ROOT_CHANGES_KEY, AGGREGATES_KEY, MEMBER_PORTS_KEY)
 
 # The poll metric (alert rules): topology changes counted in this poll over
 # every instance read, None when no instance had a count to compare with.
@@ -724,6 +726,9 @@ class LacpSource:
             else:
                 table["items"].append(_item(agg, KIND_LACP_BUNDLE, f"ifIndex {agg}", count_text, OK))
         table[AGGREGATES_KEY] = counts
+        table[MEMBER_PORTS_KEY] = [
+            {"if_index": int(port), "aggregate": int(agg)} for port, (agg, _at) in sorted(seen.items())
+        ]
         return table
 
 

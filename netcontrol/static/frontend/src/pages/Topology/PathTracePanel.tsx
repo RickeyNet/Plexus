@@ -312,11 +312,14 @@ export function TraceResult({ result, query }: { result: PathTraceResult; query:
         overallPorts={ports}
       />
       <Asymmetry result={result} />
-      {(result.notes ?? []).map((note) => (
-        <div key={note} className="text-muted">ⓘ {note}</div>
-      ))}
+      <TraceNotes notes={result.notes} />
     </>
   );
+}
+
+/** What a trace, or a sweep of them, says beside its result. */
+export function TraceNotes({ notes = [] }: { notes?: readonly string[] }) {
+  return notes.map((note) => <div key={note} className="text-muted">ⓘ {note}</div>);
 }
 
 /**
