@@ -65,6 +65,10 @@ the page does not stop a run.
 - If the runbook is already running on the device, you are shown that run and
   who started it.
 - **Cancel Run** is for the person who started it and for admins.
+- Check steps share a limit of 8 sessions at once with
+  [running state checks](monitoring.md#running-state-checks). Over it, a step
+  stays **Running** until a session is free; the wait counts toward the 10
+  minutes a run may take.
 - A run cut off by a restart of Plexus ends as **Interrupted**, also after a
   crash, and you can start it again at once. A run another Plexus server on the
   same database is working on goes on. If the crashed server is not started

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Diagnosis: checks in diagnosis runs now share the limit of 8 sessions at once with [running state checks](docs/monitoring.md#running-state-checks), so many diagnoses started together no longer sign in to more devices at once than that. A check over the limit waits its turn.
 - Fixed: Diagnosis: after a crash and a quick restart of Plexus, a run that was cut off ends as **Interrupted** at once and the runbook can be started again on that device. Before, it was shown as running for up to 10 minutes and a new start joined it. A run another Plexus server is working on goes on. Migration 0248. See [Running a runbook](docs/diagnosis-runbooks.md#running-a-runbook).
 - Fixed: Monitoring: a metric reading taken in the same second as a chart or dashboard panel loads is no longer left out of it.
 - Monitoring: an alert's page opens Path Mode already filled in, from the alert's device to a destination you type, or between both ends of a path test or probe, and lists the saved paths that cross the device with their last result. See [From an alert](docs/path-trace.md#from-an-alert).
