@@ -3,7 +3,8 @@
 
 A runbook is up to ``MAX_STEPS`` steps, each reading one piece of evidence.
 The step kinds are closed and every one only reads: ``show`` and ``check``
-send nothing that is not on a driver's allow list, ``poll`` reads the stored
+send nothing that is not on a driver's allow list (``show`` names commands, or
+topics that stand for each device type's own), ``poll`` reads the stored
 poll, ``ping`` only reaches an address the device or a stored path run has,
 and ``path`` reads a stored path test run.
 
@@ -24,7 +25,7 @@ from routes.secret_resolver import has_secret_references
 
 from netcontrol import running_checks as rc
 from netcontrol.drivers import get_driver, registered_device_types
-from netcontrol.drivers.show_commands import normalise_command
+from netcontrol.drivers.show_commands import TOPICS, normalise_command
 
 STEP_KINDS: tuple[str, ...] = ("show", "check", "poll", "ping", "path")
 OUTCOMES: tuple[str, ...] = ("on_pass", "on_fail", "on_not_read")
@@ -32,6 +33,8 @@ OUTCOMES: tuple[str, ...] = ("on_pass", "on_fail", "on_not_read")
 PASS, FAIL, NOT_READ = "pass", "fail", "not_read"
 # What a ping step may reach: never a typed address.
 PING_TARGETS: tuple[str, ...] = ("device", "silent_hop")
+# What a show step may name instead of commands; the others need an interface.
+SHOW_TOPICS: tuple[str, ...] = tuple(topic for topic in TOPICS if topic not in ("interface", "optics"))
 
 MAX_STEPS = 15
 MAX_STEP_COMMANDS = 5
@@ -105,13 +108,23 @@ def _not_allowed(command: str) -> RunbookError:
     return RunbookError(f"'{command[:80]}' is not on the allow list of any device type of this runbook")
 
 
+def _topics(named: Any, device_types: list[str]) -> list[str]:
+    if not isinstance(named, list) or not all(isinstance(topic, str) for topic in named):
+        raise RunbookError("The topics must be a list of names")
+    for topic in named:
+        if topic not in SHOW_TOPICS:
+            raise RunbookError(f"Unknown topic: {topic[:40]!r}")
+        if not any(get_driver(t).show_commands.topic_commands([topic]) for t in device_types):
+            raise RunbookError(f"No device type of this runbook has a command for the topic '{topic}'")
+    return list(dict.fromkeys(named))
+
+
 def _show(params: Mapping[str, Any], device_types: list[str]) -> tuple[dict[str, Any], int]:
-    _only(params, "commands")
-    typed = params.get("commands")
-    if not isinstance(typed, list) or not typed:
-        raise RunbookError("Name at least one show command")
-    if len(typed) > MAX_STEP_COMMANDS:
-        raise RunbookError(f"A step sends at most {MAX_STEP_COMMANDS} commands")
+    _only(params, "commands", "topics")
+    topics = _topics(params.get("topics") or [], device_types)
+    typed = params.get("commands") or []
+    if not isinstance(typed, list) or not (typed or topics):
+        raise RunbookError("Name at least one show command or topic")
     commands: list[str] = []
     for item in typed:
         if not isinstance(item, str):
@@ -127,7 +140,11 @@ def _show(params: Mapping[str, Any], device_types: list[str]) -> tuple[dict[str,
             raise _not_allowed(command)
         commands.append(command)
     commands = list(dict.fromkeys(commands))
-    return {"commands": commands}, len(commands)
+    # The most one device is sent.
+    sent = max(len({*get_driver(t).show_commands.topic_commands(topics), *commands}) for t in device_types)
+    if len(typed) > MAX_STEP_COMMANDS or sent > MAX_STEP_COMMANDS:
+        raise RunbookError(f"A step sends at most {MAX_STEP_COMMANDS} commands")
+    return ({"commands": commands, "topics": topics} if topics else {"commands": commands}), sent
 
 
 def _check(params: Mapping[str, Any], device_types: list[str]) -> tuple[dict[str, Any], int]:

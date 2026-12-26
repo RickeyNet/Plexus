@@ -6,5 +6,6 @@
 
 ## netcontrol/static/frontend/src/lib/ (continued)
 
+- `virtualization.ts`: Pure helpers of the Virtualization page: VM status labels and tones, the optional number inputs, the address list input, and size formattin…
 - `wideDetail.ts`: exports WIDE_DETAIL_KEY, useWideDetail, splitGridStyle, DETAIL_STACK_STYLE, bringIntoView
 - `zip.ts`: Zip archives built in the browser, store-only (method 0, no compression): the entries are PNG files, already compressed.

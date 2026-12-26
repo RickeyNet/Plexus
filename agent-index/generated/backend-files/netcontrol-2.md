@@ -6,6 +6,9 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 2 of 2)
 
 ## netcontrol/ (continued)
 
+- `source_recollect.py`: Immediate re-collection of an OPNsense topology source, asked for by syslog.
+- `sso.py`: Single sign-on: the parts every protocol shares, with no FastAPI in it.
+- `status_poll.py`: The status poll: a short read of every host between its full polls.
 - `synthetic_probes.py`: Synthetic probes: scheduled HTTP, TCP, DNS and ICMP checks from the Plexus server (docs/service-monitoring.md).
 - `syslog_activity.py`: Syslog rule activity: what the rules matched in the received traffic and what they missed.
 - `syslog_rules.py` **[large: ~2k lines]**: Syslog alert rules: received syslog messages acted on by the server.

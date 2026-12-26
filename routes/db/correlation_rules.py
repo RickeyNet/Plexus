@@ -3,7 +3,7 @@
 Star re-exported by routes/database.py so the ``routes.database`` facade
 keeps its full public surface.
 
-Table (migration 0244): ``incident_correlation_rules``. ``alert_a`` and
+Table (migration 0246): ``incident_correlation_rules``. ``alert_a`` and
 ``alert_b`` each name an alert (its metric, its type or the name of its
 alert rule, any case), ``relation`` is one of ``CORRELATION_RELATIONS`` and
 ``title`` is what the incident is called. A rule that is turned off

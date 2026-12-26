@@ -109,6 +109,11 @@ Not in any named area. Built-in FastAPI routes: method, full path, handler (rout
 
 - `GET /api/search` → `search` · deps: `require_auth`
 
+## netcontrol/routes/problem_map.py
+
+- `GET /api/monitoring/alerts/{alert_id}/topology` → `alert_topology` · deps: `require_auth`, `require_feature_method('monitoring')`, `require_feature_method('topology')`
+- `GET /api/monitoring/incidents/{incident_id}/topology` → `incident_topology` · deps: `require_auth`, `require_feature_method('monitoring')`, `require_feature_method('topology')`
+
 ## netcontrol/routes/rest_pollers.py
 
 - `DELETE /api/rest-pollers/{poller_id}` → `delete_rest_poller_api` (admin_router) · deps: `require_admin`

@@ -1,5 +1,5 @@
 """
-Migration 0244: correlation rules, which two alerts belong in one incident.
+Migration 0246: correlation rules, which two alerts belong in one incident.
 
 ``incident_correlation_rules`` holds the rules (``netcontrol/correlation_rules.py``)
 and ``monitoring_incidents.correlation_rule_id`` the rule that named an
@@ -12,7 +12,7 @@ Idempotent.
 
 from __future__ import annotations
 
-VERSION = 244
+VERSION = 246
 DESCRIPTION = "Add user-defined alert correlation rules"
 
 

@@ -543,7 +543,7 @@ security advisories. See [software-versions.md](software-versions.md).
 | Effective route table per site | Derived: connected VLANs + static routes + VPN peer subnets + WAN default |
 | Firewall, port forwarding, 1:1 NAT rules | Appliance firewall settings |
 | Switch ports (VLAN, trunk, PoE, STP guard), optional live status | Organization switch ports, per-switch port statuses |
-| Switch SVIs, static routes, OSPF, stacks, STP priorities | Switch routing and network switch settings |
+| Switch SVIs, static routes, OSPF, stacks, link aggregations, STP priorities | Switch routing and network switch settings |
 | SSIDs (auth mode, VLAN) | Wireless SSIDs (pre-shared keys are never collected) |
 | MR access points: clients online now, channel utilization per band over the last hour, radios set to Off or turned off by the RF profile (option *Wireless*, `include_wireless`) | Organization wireless clients overview, channel utilization, radio overrides and RF profile assignments by device, four calls, and the RF profiles of each network that uses one; failed client connections of each wireless network (with *Clients* on too) (see [below](#wireless-access-points)) |
 | DHCP subnets of the appliances, used and free counts (option *DHCP subnets*, `include_dhcp_subnets`, on by default) | `GET /devices/{serial}/appliance/dhcp/subnets`, one call per appliance network (the warm spare primary, at most 500 per collection); kept as [DHCP pools](monitoring.md#dhcp-pool-utilization) with history and exhaustion alerts. Not checked against a live organization |

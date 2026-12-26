@@ -69,6 +69,9 @@ Monitoring, dashboard, reports and graph pages (part 2 of 3). One line per sourc
 - `ProbeFormModal.tsx`: exports ProbeFormModal
 - `ProbeResultsModal.tsx`: The detail of the probe the URL names (`?probe=<id>`, `lib/serviceMonitoringPaths.ts`) among the listed `probes`, or nothing.
 - `ProbesTab.tsx`: exports ProbesTab
+- `ProblemChanges.tsx`: What changed on the problem map's devices before the first alert, newest first, each linked to its page.
+- `ProblemMap.tsx`: The problem map of an alert or incident: the affected device in the middle, its neighbors and what is down (GET .../{id}/topology), with a…
+- `ProblemMapCanvas.tsx`: The drawing of ProblemMap.tsx: one vis-network view kept by the Topology map's own wrapper, with its state marks drawn over it.
 - `QosTopDropsPanel.tsx`: The QoS classes dropping the most at their device's last read, across the devices the user may read (Monitoring > Capacity).
 - `RestPollerModal.tsx`: exports RestPollerModal
 - `RestPollersPanel.tsx`: REST pollers: JSON endpoint values as custom metrics.
@@ -127,6 +130,3 @@ Monitoring, dashboard, reports and graph pages (part 2 of 3). One line per sourc
 - `helpers.ts`: exports reachabilityBadge, countTone, AVAILABILITY_TABLE_MAX_HEIGHT, AVAILABILITY_PERIODS, AVAILABILITY_DAYS_PARAM, parseAvailabilityDays, AVAILABILITY_HOST_PARAM, parseAvailabilityHost, ENTITY_PARAM, topologyEntityKeyPath (+70)
 - `incidents.ts`: Incidents (GET /api/monitoring/incidents): the alerts of one event grouped by root cause, site and time window (netcontrol/incidents.py).
 - `interfaceRules.ts`: Per-interface alert rule metrics.
-- `monitoringTabs.ts`: Sub-tabs of the Monitoring tabs that group several views (Devices, Alerts, Events, Availability & SLA; Alerts is one list), and the paths t…
-- `oidProfiles.ts`: Custom OID profiles (Monitoring -> Configure -> OID Profiles).
-- `pathTests.ts`: Path tests (Monitoring -> Services -> Path tests): the form (defaults, validation, request body) and the hop view (unanswered hops, which h…

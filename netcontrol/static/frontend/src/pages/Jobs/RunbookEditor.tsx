@@ -28,16 +28,22 @@ import {
 const CHECK_LABEL = { display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.9em' } as const;
 const ROW = { display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'flex-end' } as const;
 
-// Create (runbook null), edit or view a runbook; mounted anew for each.
-export function RunbookEditor({ runbook, readOnly, onClose }: {
+// Create (runbook null, started from copyOf when given), edit or view a runbook;
+// mounted anew for each.
+export function RunbookEditor({ runbook, copyOf, readOnly, onClose }: {
   runbook: Runbook | null;
+  copyOf?: Runbook;
   readOnly: boolean;
   onClose: () => void;
 }) {
   const formId = useId();
   const { confirm } = useDialogs();
   const save = useSaveRunbook();
-  const [form, setForm] = useState<RunbookForm>(() => (runbook ? formFromRunbook(runbook) : emptyForm()));
+  const [form, setForm] = useState<RunbookForm>(() => {
+    if (runbook) return formFromRunbook(runbook);
+    if (!copyOf) return emptyForm();
+    return { ...formFromRunbook(copyOf), name: `${copyOf.name} (copy)`.slice(0, 100) };
+  });
   const [errors, setErrors] = useState(NO_ERRORS);
   const [dirty, setDirty] = useState(false);
   // Counts refused saves, so each one is scrolled to once.

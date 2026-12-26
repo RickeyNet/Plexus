@@ -142,7 +142,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `host_vendor_status`: created in 0114_add_host_vendor_status; used by db/vendor_status
 - `host_vrfs`: created in 0086_add_vrfs_vlans_interface_addresses; used by db/intended_config, db/network_objects
 - `hosts`: created in base schema; used by db/baselines, db/billing, db/circuits, db/cloud, db/command_runs, db/correlation_rules, db/dcim, db/dcim_cables, db/device_model, db/dhcp_pools, db/diagnosis, db/discovery_crawl, db/endpoint_tracking, db/flows, db/geolocation, db/graphs, db/hardware_components, db/hardware_lifecycle, db/health_memory, db/host_dependencies, db/host_health, db/incidents, db/intended_config, db/interface_history, db/inventory, db/ipam, db/jobs, db/mac_tracking, db/maintenance, db/metrics, db/monitoring, db/monitoring_modes, db/network_objects, db/object_scope, db/organization, db/path_tests, db/poll_intervals, db/qos, db/reporting, db/routing, db/running_checks, db/security_events, db/server_agents, db/services, db/software, db/synthetic_probes, db/syslog_rules, db/tls_certificates, db/topology, db/topology_overlay, db/vendor_status, db/virtualization, db/wireless
-- `incident_correlation_rules`: created in base schema, 0244_incident_correlation_rules; used by db/correlation_rules
+- `incident_correlation_rules`: created in base schema, 0246_incident_correlation_rules; used by db/correlation_rules
 - `intended_configs`: created in 0087_add_intended_configs; used by db/intended_config
 - `intended_remediation_ignores`: created in 0108_add_intended_remediation_ignores; used by db/intended_config
 - `interface_addresses`: created in 0086_add_vrfs_vlans_interface_addresses; used by db/intended_config, db/inventory, db/ipam, db/network_objects
@@ -225,6 +225,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `playbooks`: created in base schema; used by db/credentials, db/git_sources, db/jobs, db/playbooks
 - `plugin_schema_migrations`: created in runner
 - `poll_sweeps`: created in base schema, 0196_poller_health; used by db/poller_health
+- `port_last_links`: created in base schema, 0244_port_last_links; used by db/port_links
 - `power_feeds`: created in 0102_add_dcim; used by db/dcim, db/dcim_cables
 - `power_outlets`: created in 0102_add_dcim; used by db/dcim, db/dcim_cables
 - `power_panels`: created in 0102_add_dcim; used by db/dcim, db/dcim_cables

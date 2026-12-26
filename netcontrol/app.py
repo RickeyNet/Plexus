@@ -43,6 +43,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from netcontrol import (
     authz_cache,
+    diagnosis_builtins,
     diagnosis_runner,
     host_health,
     idle_accounts,
@@ -400,6 +401,7 @@ from netcontrol.routes.playbooks import (
     write_playbook_file,
 )
 from netcontrol.routes.plugins import mount_plugin_routers, router as plugins_router
+from netcontrol.routes.problem_map import init_problem_map, router as problem_map_router
 from netcontrol.routes.qos import router as qos_router
 from netcontrol.routes.remote_pollers import (
     admin_router as remote_pollers_admin_router,
@@ -2087,6 +2089,8 @@ async def lifespan(app: FastAPI):
     # Config templates (Delegator > Instructions) that ship with the app.
     # Each is inserted once per install; user edits and deletions stick.
     await db.seed_builtin_templates()
+    # Diagnosis runbooks that ship with the app: added or brought up to date.
+    await db.seed_built_in_diagnosis_runbooks(diagnosis_builtins.built_in_runbooks())
     await db.get_or_create_builtin_ipam_source()
     await _cleanup_expired_jobs()
     # Reconcile the job queue after a possible crash: fail jobs orphaned in
@@ -3031,6 +3035,7 @@ async def dashboard(request: Request) -> dict:
 
 # Initialize late-binding dependencies for modules that need them
 init_meraki_topology(_has_feature)
+init_problem_map(_has_feature)
 init_upgrades()
 
 # Jobs
@@ -3360,6 +3365,15 @@ app.include_router(
 app.include_router(
     monitoring_router,
     dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
+)
+# The topology around an alert or incident shows what the map shows, so it needs both.
+app.include_router(
+    problem_map_router,
+    dependencies=[
+        Depends(require_auth),
+        Depends(require_feature_method("monitoring")),
+        Depends(require_feature_method("topology")),
+    ],
 )
 app.include_router(
     monitoring_admin_router,

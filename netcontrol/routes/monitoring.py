@@ -18,6 +18,7 @@ import json
 import random
 import re
 import time
+from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -56,6 +57,7 @@ from netcontrol import (
     poll_schedule,
     poll_staleness,
     poller_health,
+    port_links,
     qos_health,
     remote_pollers,
     rest_pollers,
@@ -1310,7 +1312,8 @@ async def critical_interface_sets() -> dict[int, interface_rules.CriticalSet]:
 
 
 def interface_down_alert_scope() -> str:
-    """The ``interface_down_alert_scope`` setting: ``all`` or ``critical``."""
+    """The ``interface_down_alert_scope`` setting: ``all``, ``critical`` or
+    ``network_links``."""
     return str(
         state.MONITORING_CONFIG.get(
             "interface_down_alert_scope", state.MONITORING_DEFAULTS["interface_down_alert_scope"]
@@ -1318,26 +1321,55 @@ def interface_down_alert_scope() -> str:
     )
 
 
+async def port_verdicts(host_id: int, if_names: Iterable[str]) -> dict[str, port_links.Verdict]:
+    """Whether each of these interfaces of a host counts when it is down,
+    with the scope ``network_links``, and why."""
+    index = await port_links.load()
+    critical = (await _critical_sets()).get(host_id, _NO_CRITICAL)
+    return {name: index.verdict(host_id, name, critical) for name in if_names}
+
+
+async def interface_down_counts(host_id: int, if_index: int) -> bool:
+    """Whether the interface down alert scope counts a down interface a
+    device reported by its ifIndex (a ``linkDown`` trap). With ``all`` and
+    ``critical`` it does: they set the count alert only."""
+    if interface_down_alert_scope() != interface_rules.SCOPE_NETWORK_LINKS:
+        return True
+    rows = await db.get_interface_stats_for_host(host_id)
+    name = next((str(r.get("if_name") or "") for r in rows if int(r.get("if_index") or 0) == if_index), "")
+    return bool(name) and (await port_verdicts(host_id, [name]))[name].counts
+
+
 async def annotate_interface_down_scope(polls: list[dict]) -> str:
     """Add ``if_down_alert_count`` to each poll row and return the scope
     setting: the down interfaces the setting counts as a problem. With
     ``all`` that is ``if_down_count``; with ``critical`` only the down
     interfaces that are critical (flagged, or a neighbor link in the
-    automatic mode), so the unused ports of a switch are not counted. The
-    interface tables are read only for the hosts that have critical
-    interfaces and a down one."""
+    automatic mode), so the unused ports of a switch are not counted; with
+    ``network_links`` the ports that link network devices
+    (``port_verdicts``). The interface tables are read only for the hosts
+    with a down interface, with ``critical`` of those the ones that have
+    critical interfaces."""
     scope = interface_down_alert_scope()
-    if scope != interface_rules.SCOPE_CRITICAL:
+    if scope not in (interface_rules.SCOPE_CRITICAL, interface_rules.SCOPE_NETWORK_LINKS):
         for row in polls:
             row["if_down_alert_count"] = row.get("if_down_count")
         return scope
     critical = await _critical_sets() if polls else {}
     candidates = [
-        int(row["host_id"])
-        for row in polls
-        if row.get("host_id") is not None and (row.get("if_down_count") or 0) > 0 and int(row["host_id"]) in critical
+        int(row["host_id"]) for row in polls if row.get("host_id") is not None and (row.get("if_down_count") or 0) > 0
     ]
-    counts = interface_rules.count_critical_down(await db.list_down_interfaces(candidates), critical)
+    counts: dict[int, int]
+    if scope == interface_rules.SCOPE_CRITICAL:
+        candidates = [host_id for host_id in candidates if host_id in critical]
+        counts = interface_rules.count_critical_down(await db.list_down_interfaces(candidates), critical)
+    else:
+        index = await port_links.load()
+        counts = Counter(
+            host_id
+            for host_id, name in await db.list_down_interfaces(candidates)
+            if index.verdict(host_id, name, critical.get(host_id)).counts
+        )
     for row in polls:
         host_id = row.get("host_id")
         if row.get("if_down_count") is None or host_id is None:
@@ -1346,6 +1378,23 @@ async def annotate_interface_down_scope(polls: list[dict]) -> str:
         else:
             row["if_down_alert_count"] = counts.get(int(host_id), 0)
     return scope
+
+
+async def _close_uncounted_link_traps(host_id: int, if_details: list[dict], active_keys: Iterable[str]) -> None:
+    """Close, with no recovery notice, the host's open ``linkDown`` trap
+    alerts on ports the scope ``network_links`` does not count: raised under
+    another scope, or before the port's neighbor was known."""
+    from netcontrol import trap_rules
+
+    prefix = trap_rules.link_down_key(host_id, "")
+    open_ports = {key.removeprefix(prefix): key for key in active_keys if key.startswith(prefix)}
+    names = {str(i.get("if_index")): str(i.get("name") or "") for i in if_details}
+    found = {names[index]: key for index, key in open_ports.items() if names.get(index)}
+    if not found:
+        return
+    for name, verdict in (await port_verdicts(host_id, found)).items():
+        if not verdict.counts:
+            await db.resolve_monitoring_alerts(found[name], port_links.NOT_COUNTED_BY, notify=False)
 
 
 def _interface_table_read(res: dict) -> bool:
@@ -1518,8 +1567,15 @@ async def _evaluate_alerts_for_poll(
     # The per-host count of down interfaces; with interface_down_alert_scope
     # "critical" it is not raised (each critical interface raises its own,
     # below) and an open one resolves at the next poll that read the table.
-    if res["if_down_count"] > 0 and interface_down_alert_scope() != interface_rules.SCOPE_CRITICAL:
+    # With "network_links" it counts only the ports that link network devices.
+    down_scope = interface_down_alert_scope()
+    if _interface_table_read(res):
+        await port_links.record_members(host_id, res)
+    if res["if_down_count"] > 0 and down_scope != interface_rules.SCOPE_CRITICAL:
         down_names = [i["name"] for i in res["if_details"] if i.get("status") == "down"]
+        if down_scope == interface_rules.SCOPE_NETWORK_LINKS:
+            verdicts = await port_verdicts(host_id, down_names)
+            down_names = [name for name in down_names if verdicts[name].counts]
         if down_names:
             built_in_checks.append(
                 {
@@ -1606,6 +1662,8 @@ async def _evaluate_alerts_for_poll(
         built_in_checks.extend(critical_checks)
         for key in interface_rules.critical_down_cleared(host_id, critical_checks, await _active_keys()):
             await db.resolve_monitoring_alerts(key)
+        if down_scope == interface_rules.SCOPE_NETWORK_LINKS:
+            await _close_uncounted_link_traps(host_id, res["if_details"], await _active_keys())
 
     # CPU, memory, interfaces and VPN tunnels: an alert resolves at the first
     # poll that read the value and found the condition gone. A value the
@@ -4904,8 +4962,16 @@ async def admin_get_monitoring_config():
 async def admin_update_monitoring_config(body: dict, request: Request):
     _check_poll_interval_settings(body)
     _check_interface_skip_settings(body)
-    state.MONITORING_CONFIG = state._sanitize_monitoring_config(body)
+    # A caller that does not send the scope does not change it (its default
+    # differs between a new and an updated install).
+    scope = interface_down_alert_scope()
+    state.MONITORING_CONFIG = state._sanitize_monitoring_config({"interface_down_alert_scope": scope, **body})
     await db.set_auth_setting("monitoring", state.MONITORING_CONFIG)
+    if interface_down_alert_scope() != scope:
+        # The Meraki port alerts have no poll that would close them.
+        from netcontrol.routes.meraki_alerts import close_ports_not_counted
+
+        await close_ports_not_counted()
     # critical_links_auto changes which interfaces are critical.
     clear_critical_interface_cache()
     # A changed status poll interval is read at once.
@@ -5492,7 +5558,22 @@ async def _critical_interfaces_payload(host_id: int) -> dict:
     known: list[str] = []
     if critical.links:
         known = [str(r.get("if_name") or "") for r in await db.get_interface_stats_for_host(host_id)]
-    return {"host_id": host_id, "auto_links": auto, "interfaces": critical.listing(known)}
+    payload = {"host_id": host_id, "auto_links": auto, "interfaces": critical.listing(known)}
+    if interface_down_alert_scope() == interface_rules.SCOPE_NETWORK_LINKS:
+        # Whether each interface counts when it is down, and why.
+        index = await port_links.load()
+        rows = await db.get_interface_stats_for_host(host_id)
+        found = {name: index.verdict(host_id, name, critical) for r in rows if (name := str(r.get("if_name") or ""))}
+        if not found:
+            # A Meraki switch watched through its source has no interface table.
+            from netcontrol.routes.meraki_topology import switch_port_verdicts
+
+            found = await switch_port_verdicts(host_id, critical)
+        payload["ports"] = [
+            {"if_name": name, "counts": v.counts, "reason": v.reason, "neighbor": v.neighbor}
+            for name, v in found.items()
+        ]
+    return payload
 
 
 async def _require_critical_host(request: Request, host_id: int, *, write: bool = False) -> None:

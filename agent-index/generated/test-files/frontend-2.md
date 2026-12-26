@@ -28,6 +28,7 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 - `MonitoringSubTabs.test.tsx`: The Monitoring tabs that group views as sub-tabs (Devices, Alerts, Events, Availability & SLA), rendered without a DOM at a URL; the views…
 - `PathTestsTab.test.tsx`
 - `ProbesTab.test.tsx`
+- `ProblemChanges.test.tsx`
 - `QosTopDropsPanel.test.tsx`: The top dropping QoS classes, rendered without a DOM: each row links its device, says why it is listed (drops against offered, at which rea…
 - `RestPollersPanel.test.tsx`
 - `RulesTab.test.tsx`
@@ -66,6 +67,7 @@ Frontend tests (vitest), next to their sources (part 2 of 2). Backend tests (`te
 - `pathTests.test.ts`
 - `pollNowStore.test.ts`
 - `probes.test.ts`
+- `problemMapLayout.test.ts`: Where the problem map puts devices and which marks it draws (problemMapLayout.ts).
 - `reachability.test.ts`
 - `restPollers.test.ts`
 - `ruleAlerts.test.tsx`: Configure > Rules: each rule's open alerts as a link to the Alerts list filtered to them, and the device a rule, suppression or SLA target…

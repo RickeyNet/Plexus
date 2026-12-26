@@ -410,6 +410,8 @@ class _Builder:
 
         self.nodes: dict[str, dict] = {}
         self.edges: list[dict] = []
+        # LLDP / CDP neighbors by serial and port (``port_links``).
+        self.port_neighbors: list[dict[str, str]] = []
         self._pair_edges: dict[frozenset, list[dict]] = {}
         self.device_by_mac: dict[str, str] = {}
         self.device_by_name: dict[str, str] = {}
@@ -629,6 +631,9 @@ class _Builder:
                 }
                 peer_id = self._resolve_neighbor(node["site"], mac=mac, name=str(name), ip=str(ip), info=info)
                 peer = self.nodes[peer_id]
+                self._add_port_neighbor(
+                    serial, local_port, peer, info, name=str(name), ip=str(ip), protocol="lldp" if lldp else "cdp"
+                )
                 rows.append(
                     [
                         local_port,
@@ -652,6 +657,52 @@ class _Builder:
                         edge[mine], edge[theirs] = str(local_port), remote_port
                         break
             node["_neighbors"] = rows
+
+    def _add_port_neighbor(
+        self, serial: str, port: Any, peer: dict, info: dict, *, name: str = "", ip: str = "", protocol: str = "lldp"
+    ) -> None:
+        self.port_neighbors.append(
+            {
+                "serial": serial,
+                "port": str(port),
+                "name": name or str(peer["label"]),
+                "ip": ip,
+                "platform": " ".join(t for t in (info.get("platform"), info.get("description")) if t),
+                "capabilities": info.get("capabilities") or "",
+                "protocol": protocol,
+                "product": "" if peer["kind"] == "external" else peer["kind"],
+            }
+        )
+
+    def port_links(self) -> dict[str, Any]:
+        """What the device ports connect to, for ``netcontrol.port_links``:
+        the LLDP / CDP ``neighbors`` by serial and port, with the ones only
+        the link layer topology named, and the ``channels`` (link
+        aggregations) of the switches whose aggregations were read. Run after
+        ``build_lldp_cdp`` and before the device sections take ``_info``."""
+        named = {(n["serial"], _norm_port(n["port"])) for n in self.port_neighbors}
+        for edge in self.edges:
+            if edge["kind"] != "lan":
+                continue
+            for mine, port, other in (("a", "a_port", "b"), ("b", "b_port", "a")):
+                node, peer = self.nodes[edge[mine]], self.nodes[edge[other]]
+                serial = node.get("serial")
+                if serial and edge[port] and (serial, _norm_port(edge[port])) not in named:
+                    self._add_port_neighbor(serial, edge[port], peer, peer.get("_info") or {})
+        channels: dict[str, dict[str, str]] = {}
+        for net_id, detail in self.net_detail.items():
+            aggregations = detail.get("link_aggregations")
+            if not isinstance(aggregations, list):
+                continue
+            for node in self.nodes.values():
+                if node["kind"] == "switch" and node["site"] == net_id:
+                    channels.setdefault(node["serial"], {})
+            for aggregation in aggregations:
+                for member in aggregation.get("switchPorts") or []:
+                    if member.get("serial") and member.get("portId"):
+                        ports = channels.setdefault(str(member["serial"]), {})
+                        ports[str(member["portId"])] = str(aggregation.get("id") or "1")
+        return {"neighbors": self.port_neighbors, "channels": channels}
 
     def build_stack_edges(self) -> None:
         for detail in self.net_detail.values():
@@ -1850,6 +1901,7 @@ def build_snapshot(raw: dict, inventory: InventoryIndex | None = None) -> dict[s
     builder.build_stack_edges()
     builder.build_uplinks()
     builder.build_vpn()
+    port_links = builder.port_links()
     builder.build_device_sections()
     sites = builder.build_sites()
     builder.build_forwarding()
@@ -1878,6 +1930,8 @@ def build_snapshot(raw: dict, inventory: InventoryIndex | None = None) -> dict[s
     return {
         "schema": SCHEMA_VERSION,
         "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        # Taken out before the snapshot is stored (netcontrol.port_links).
+        "port_links": port_links,
         "org": {
             "id": str(organization.get("id") or ""),
             "name": organization.get("name") or "Meraki organization",

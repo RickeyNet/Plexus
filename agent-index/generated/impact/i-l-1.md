@@ -6,7 +6,7 @@ Tables from i to l (part 1 of 4). Per table, what a change to it moves, first or
 
 ## `incident_correlation_rules`
 
-- Created in: base schema, 0244_incident_correlation_rules
+- Created in: base schema, 0246_incident_correlation_rules
 - Queries (6):
   - `routes/db/correlation_rules.py`: `create_correlation_rule`, `delete_correlation_rule`, `get_correlation_rule`, `list_correlation_rules`, `set_correlation_rule_enabled`, `update_correlation_rule`
 - Callers (6):
@@ -136,16 +136,16 @@ Tables from i to l (part 1 of 4). Per table, what a change to it moves, first or
   - `routes/db/inventory.py`: `search_interfaces`
   - `routes/db/routing.py`: `hosts_with_neighbor_discovery`
   - `routes/db/topology.py`: `get_interface_stats_by_hosts`, `get_interface_stats_for_host`, `upsert_interface_stats_batch`
-- Callers (16 in 9 files):
+- Callers (17 in 9 files):
   - `netcontrol/routes/circuits.py`: `_with_utilisation`
   - `netcontrol/routes/flow_collector.py`: `_flow_interface`
   - `netcontrol/routes/global_search.py`: `search`
   - `netcontrol/routes/metrics_engine.py`: `compute_interface_rates`, `store_interface_ts_from_poll`
-  - `netcontrol/routes/monitoring.py`: `_alert_interface_index`, `_critical_interfaces_payload`
+  - `netcontrol/routes/monitoring.py`: `_alert_interface_index`, `_critical_interfaces_payload`, `interface_down_counts`
   - `netcontrol/routes/path_details.py`: `_attach_interfaces`
   - `netcontrol/routes/routing.py`: `compliance_report`, `suggestions`
   - `netcontrol/routes/topology.py` (4): `_build_topology`, `_compute_util_map_and_links`, `_topology_stat_rows` (+1)
   - `netcontrol/telemetry_receiver.py`: `_fill_if_indexes`, `store_samples`
 - Routes (2): `GET /api/routing/suggestions`, `GET /api/search`
 - Requested by (2): `api/routing.ts:useRoutingSuggestions`, `api/search.ts:useGlobalSearch`
-- Candidate tests: `tests/test_metrics_rate_calc.py`, `tests/test_circuits.py`, `tests/test_global_search.py`, `tests/test_opnsense_netflow.py`, `tests/test_path_trace_paths.py`, `tests/test_telemetry_receiver.py` (+3)
+- Candidate tests: `tests/test_metrics_rate_calc.py`, `tests/test_circuits.py`, `tests/test_global_search.py`, `tests/test_opnsense_netflow.py`, `tests/test_path_trace_paths.py`, `tests/test_telemetry_receiver.py` (+4)

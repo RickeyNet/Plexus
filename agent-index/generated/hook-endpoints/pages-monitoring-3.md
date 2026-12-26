@@ -19,6 +19,7 @@ Modules imported mostly by `pages-monitoring` files (part 3 of 5). Each exported
 - `useMonitoringAlert`: `GET /api/monitoring/alerts/{alertId}` → `netcontrol/routes/monitoring.py:get_alert_detail` · used by `pages/Monitoring/AlertDetail.tsx`
 - `useMonitoringIncidents`: `GET /api/monitoring/incidents` → `netcontrol/routes/monitoring.py:monitoring_incidents` · used by `pages/Monitoring/IncidentsPanel.tsx`
 - `useMonitoringIncident`: `GET /api/monitoring/incidents/{incidentId}` → `netcontrol/routes/monitoring.py:monitoring_incident_detail` · used by `pages/Monitoring/IncidentDetail.tsx`
+- `useProblemTopology`: `GET /api/monitoring/{kind}/{id}/topology` → `netcontrol/routes/problem_map.py:alert_topology` or `netcontrol/routes/problem_map.py:incident_topology` · used by `pages/Monitoring/ProblemMap.tsx`
 - `useMonitoringRouteSnapshots`: `GET /api/monitoring/routes/{hostId}` → `netcontrol/routes/monitoring.py:monitoring_route_snapshots` · used by `pages/Monitoring/RouteSnapshotsModal.tsx`
 - `useAlertRules`: `GET /api/monitoring/rules` → `netcontrol/routes/monitoring.py:list_alert_rules` · used by `pages/Monitoring/RulesTab.tsx`
 - `useOpenAlertCountsByRule`: `GET /api/monitoring/alert-counts/by-rule` → `netcontrol/routes/monitoring.py:monitoring_open_alerts_by_rule` · used by `pages/Monitoring/BaselineRulesTab.tsx`, `pages/Monitoring/RulesTab.tsx`, `pages/Monitoring/RunningChecksTab.tsx` (+2)
@@ -89,4 +90,3 @@ Modules imported mostly by `pages-monitoring` files (part 3 of 5). Each exported
 - `useBulkUnmuteTopologyEntities`: `POST /api/availability/topology/mutes/bulk-delete` → `netcontrol/routes/monitoring.py:bulk_delete_topology_mutes_api` · used by `pages/Monitoring/TopologyEntitiesView.tsx`
 - `useCatoEgressFindings`: `GET /api/monitoring/cato-egress/findings` → `netcontrol/routes/cato_egress_check.py:list_cato_egress_findings_api` · used by `pages/Monitoring/CatoEgressPanel.tsx`
 - `useRunCatoEgressCheck`: `POST /api/monitoring/cato-egress/run` → `netcontrol/routes/cato_egress_check.py:run_cato_egress_check_api` · used by `pages/Monitoring/AlertFeedsTab.tsx`
-- `useCatoSharedHostFindings`: `GET /api/monitoring/cato-shared-hosts/findings` → `netcontrol/routes/cato_shared_host_check.py:list_cato_shared_host_findings_api` · used by `pages/Monitoring/CatoSharedHostPanel.tsx`

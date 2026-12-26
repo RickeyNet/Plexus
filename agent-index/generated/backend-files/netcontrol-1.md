@@ -45,6 +45,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2)
 - `device_restart.py`: A device restart told from its polled uptime.
 - `device_state.py` **[large: ~2k lines]**: The running state of a device as one comparable record: its routes, routing neighbors, interface states, and how many MAC and ARP entries i…
 - `dhcp_pools.py`: DHCP pool utilization: the pools, their alert level and their alerts.
+- `diagnosis_builtins.py`: The diagnosis runbooks that ship with Plexus (docs/diagnosis-runbooks.md).
 - `diagnosis_runbooks.py`: Diagnosis runbooks: what a runbook may hold (docs/superpowers/specs/2026-12-24-diagnosis-runbooks-design.md).
 - `diagnosis_runner.py`: Runs a diagnosis runbook on one device, step by step (docs/superpowers/specs/2026-12-24-diagnosis-runbooks-design.md).
 - `discovery_crawl.py`: The discovery crawl: from seed devices out along CDP / LLDP neighbors.
@@ -102,6 +103,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2)
 - `monitoring_mode.py`: How an inventory host is monitored: its *monitoring mode*.
 - `monitoring_repoll.py`: Immediate monitoring re-polls of one host, asked for by an event.
 - `neighbor_alerts.py`: The alerts the neighbors of a dead device raise about it, tied to its host down alert (``GET /api/monitoring/alerts/{id}/correlation``).
+- `neighbor_kind.py`: What a CDP / LLDP neighbor is: a network device or an end device.
 - `network_objects.py`: VRF and VLAN records and the addresses of device interfaces: the limits and rules, with no I/O.
 - `object_scope.py`: Object-level permissions: which inventory groups (and, through them, which hosts, tenants and sites) a user may see and change.
 - `oidc.py`: OpenID Connect relying party: the protocol, with no FastAPI in it.
@@ -113,6 +115,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2)
 - `poll_schedule.py`: Per-host monitoring poll intervals and the scheduler's "which hosts are due".
 - `poll_staleness.py`: Hosts the central poller has not polled for too long (``not_polled``).
 - `poller_health.py`: Plexus reports its own poller (System health).
+- `port_links.py`: What each port was last connected to, and whether it counts when down.
 - `prefix_index.py`: Longest-prefix matching over a set of IP networks.
 - `public_url.py`: The public base URL: the address people open Plexus at.
 - `qos_health.py`: QoS policy monitoring: per-class statistics of Cisco class-based QoS read by the monitoring poll over SNMP, drop alerts and per-class time…
@@ -140,6 +143,3 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2)
 - `snmp_trap_codec.py`: SNMPv1 / SNMPv2c trap and inform decoding: pure functions of bytes.
 - `snmpv3_engine.py`: The SNMP trap receiver's stored SNMPv3 state: its own engine (for informs) and the replay record of the engines that send it traps.
 - `snmpv3_traps.py`: SNMPv3 trap decoding: the USM checks a trap receiver makes before it believes an SNMPv3 SNMPv2-Trap.
-- `source_recollect.py`: Immediate re-collection of an OPNsense topology source, asked for by syslog.
-- `sso.py`: Single sign-on: the parts every protocol shares, with no FastAPI in it.
-- `status_poll.py`: The status poll: a short read of every host between its full polls.
