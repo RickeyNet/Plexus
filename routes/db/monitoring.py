@@ -27,6 +27,7 @@ from routes.database import (
     row_to_dict,
     rows_to_list,
 )
+from routes.db.alert_changes import mark_closed_since, record_bulk_change
 from routes.db.inventory import GROUP_SUBTREE_SQL as _GROUP_SUBTREE_SQL, group_ids_condition
 from routes.db.latest_rows import latest_row_lateral
 from routes.db.like import like_prefix, search_clause as _search_clause
@@ -2088,6 +2089,7 @@ async def _resolve_alerts_where(
                 WHERE {held} AND acknowledged = 1 AND cleared_at IS NULL""",  # nosec B608 - as above
             (resolved_by, *params),
         )
+        await mark_closed_since(db, where, params)
         await db.commit()
     finally:
         await db.close()
@@ -3047,6 +3049,7 @@ async def escalate_alert(
     *,
     message: str | None = None,
     value: float | None = None,
+    notify: bool = True,
 ) -> bool:
     """Raise an alert to ``new_severity`` and send its ``escalated`` notice.
 
@@ -3054,7 +3057,7 @@ async def escalate_alert(
     when given, replace the alert's (the source's newer text). An alert
     already escalated to that severity is left alone, so two passes (or two
     processes) escalating the same alert change it, and notify, once.
-    Returns whether this call escalated it.
+    Returns whether this call escalated it. ``notify=False`` sends no notice.
 
     The notice goes through the alert-created hook (the notification
     channels) with ``event: escalated``, the new severity (each channel's
@@ -3085,7 +3088,7 @@ async def escalate_alert(
         await db.commit()
     finally:
         await db.close()
-    if changed:
+    if changed and notify:
         await _notify_escalated(int(alert_id), before, new_severity, message=message, value=value)
     return changed
 
@@ -3225,13 +3228,13 @@ async def acknowledge_matching_alerts(
     dedup_keys: Iterable[str] | None = None,
     group_by: str = "",
     group_key: str = "",
-) -> int:
+) -> tuple[int, int | None]:
     """Acknowledge every unacknowledged alert ``get_monitoring_alerts``
     lists with these filters, on every page (``_alerts_where``, so the list,
     its count and this update agree on what matches); ``group_ids`` keeps
     the alerts of hosts in those inventory groups (object scope);
     ``expires_minutes`` as ``acknowledge_monitoring_alert``. Returns how
-    many were acknowledged."""
+    many were acknowledged and the id to undo it by (None: none)."""
     where, params = _alerts_where(
         host_id,
         False,
@@ -3254,18 +3257,21 @@ async def acknowledge_matching_alerts(
     expiry_sql, expiry_params = _ack_expiry_sql(expires_minutes)
     db = await _dbcore.get_db()
     try:
-        cursor = await db.execute(
-            f"""UPDATE monitoring_alerts
-                SET acknowledged = 1, state = 'acknowledged', acknowledged_by = ?,
-                    acknowledged_at = datetime('now'), ack_expires_at = {expiry_sql}
-                WHERE acknowledged = 0 AND id IN (
-                    SELECT a.id FROM monitoring_alerts a
-                    LEFT JOIN hosts h ON h.id = a.host_id
-                    WHERE {where})""",  # nosec B608 - fixed clauses, placeholders only
-            (acknowledged_by, *expiry_params, *params),
+        result = await record_bulk_change(
+            db,
+            "acknowledge",
+            acknowledged_by,
+            matching=f"""acknowledged = 0 AND id IN (
+                SELECT a.id FROM monitoring_alerts a
+                LEFT JOIN hosts h ON h.id = a.host_id
+                WHERE {where})""",  # nosec B608 - fixed clauses, placeholders only
+            params=params,
+            set_sql=f"""acknowledged = 1, state = 'acknowledged', acknowledged_by = ?,
+                acknowledged_at = datetime('now'), ack_expires_at = {expiry_sql}""",
+            set_params=(acknowledged_by, *expiry_params),
         )
         await db.commit()
-        return cursor.rowcount
+        return result
     except Exception:
         await db.rollback()
         raise
@@ -3335,11 +3341,11 @@ async def count_resolvable_alerts(state: str = "", **filters: Any) -> tuple[int,
         await db.close()
 
 
-async def resolve_matching_alerts(resolved_by: str, state: str = "", **filters: Any) -> int:
+async def resolve_matching_alerts(resolved_by: str, state: str = "", **filters: Any) -> tuple[int, int | None]:
     """``resolve_alerts_by_operator`` for every alert the list's filters
     match, on every page, in one statement (``_resolvable_where``; ``group_ids``
     keeps the alerts of hosts in those inventory groups). Returns how many
-    were resolved."""
+    were resolved and the id to undo it by (None: none)."""
     where, params = _resolvable_where(state, **filters)
     # Checked again on the row itself: one that someone else resolved or
     # acknowledged while this ran is left as they set it.
@@ -3347,17 +3353,20 @@ async def resolve_matching_alerts(resolved_by: str, state: str = "", **filters: 
     state_params = (state,) if state in ("open", "acknowledged") else ()
     db = await _dbcore.get_db()
     try:
-        cursor = await db.execute(
-            f"""UPDATE monitoring_alerts
-                SET {_OPERATOR_RESOLVE_SET}
-                WHERE {state_sql} AND id IN (
-                    SELECT a.id FROM monitoring_alerts a
-                    LEFT JOIN hosts h ON h.id = a.host_id
-                    WHERE {where})""",  # nosec B608 - fixed clauses, placeholders only
-            (resolved_by, resolved_by, *state_params, *params),
+        result = await record_bulk_change(
+            db,
+            "resolve",
+            resolved_by,
+            matching=f"""{state_sql} AND id IN (
+                SELECT a.id FROM monitoring_alerts a
+                LEFT JOIN hosts h ON h.id = a.host_id
+                WHERE {where})""",  # nosec B608 - fixed clauses, placeholders only
+            params=(*state_params, *params),
+            set_sql=_OPERATOR_RESOLVE_SET,
+            set_params=(resolved_by, resolved_by),
         )
         await db.commit()
-        return int(cursor.rowcount or 0)
+        return result
     except Exception:
         await db.rollback()
         raise

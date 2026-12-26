@@ -23,6 +23,7 @@ from datetime import UTC, datetime
 
 import routes.database as _dbcore
 from routes.database import rows_to_list
+from routes.db.alert_changes import mark_closed_since
 from routes.db.inventory import group_ids_condition
 from routes.db.monitoring_kinds import KIND_OFF_SQL, kind_match_sql
 
@@ -112,27 +113,26 @@ async def _close_off_poll_alerts(db, host_condition: str, params: Iterable[int])
     """Resolve the unresolved poll alerts of the hosts ``h`` matching
     ``host_condition`` that are effectively off, on the caller's transaction.
     No recovery notice. Returns how many were closed."""
+    params = tuple(params)
     types = ", ".join("?" for _ in _POLL_ALERT_TYPES)
     not_integration = " AND ".join("metric NOT LIKE ?" for _ in _INTEGRATION_METRIC_PREFIXES)
     # An open alert is acknowledged by Plexus; one an operator acknowledged
     # keeps their name.
+    off_alerts = f"""subject_kind = '' AND alert_type IN ({types})
+              AND {not_integration}
+              AND host_id IN (SELECT h.id FROM hosts h
+                              WHERE {host_condition} AND {EFFECTIVE_MODE_SQL} = 'off')"""  # noqa: S608 - fixed fragments, placeholders only
+    off_params = (*_POLL_ALERT_TYPES, *(f"{prefix}%" for prefix in _INTEGRATION_METRIC_PREFIXES), *params)
+    # Those already resolved are not written below: an undo must leave them so.
+    await mark_closed_since(db, off_alerts, off_params)
     cursor = await db.execute(
         f"""UPDATE monitoring_alerts
             SET acknowledged_by = CASE WHEN acknowledged = 0 THEN ? ELSE acknowledged_by END,
                 acknowledged_at = CASE WHEN acknowledged = 0 THEN datetime('now') ELSE acknowledged_at END,
                 acknowledged = 1, state = 'resolved', ack_expires_at = NULL,
                 resolved_at = datetime('now'), resolved_by = ?, cleared_at = datetime('now')
-            WHERE state <> 'resolved' AND subject_kind = '' AND alert_type IN ({types})
-              AND {not_integration}
-              AND host_id IN (SELECT h.id FROM hosts h
-                              WHERE {host_condition} AND {EFFECTIVE_MODE_SQL} = 'off')""",  # noqa: S608 - fixed fragments, placeholders only
-        (
-            MONITORING_OFF_RESOLVED_BY,
-            MONITORING_OFF_RESOLVED_BY,
-            *_POLL_ALERT_TYPES,
-            *(f"{prefix}%" for prefix in _INTEGRATION_METRIC_PREFIXES),
-            *params,
-        ),
+            WHERE state <> 'resolved' AND {off_alerts}""",  # noqa: S608 - as above
+        (MONITORING_OFF_RESOLVED_BY, MONITORING_OFF_RESOLVED_BY, *off_params),
     )
     return int(cursor.rowcount or 0)
 

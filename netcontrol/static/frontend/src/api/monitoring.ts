@@ -1534,6 +1534,7 @@ export function useInterfaceCapacity(params: {
 function invalidateAlerts(qc: ReturnType<typeof useQueryClient>) {
   qc.invalidateQueries({ queryKey: ['monitoring-alerts'] });
   qc.invalidateQueries({ queryKey: ['monitoring-summary'] });
+  qc.invalidateQueries({ queryKey: ['monitoring-alert-changes'] });
 }
 
 /** An acknowledgement: `expiresMinutes` > 0 makes it run out (the alert opens again); `note` is kept on the alert. */
@@ -1671,7 +1672,7 @@ export function usePreviewResolveMatchingAlerts() {
 /** Resolve every alert the filters match, on every page, up to the preview's `max_id`. */
 export function useResolveMatchingAlerts() {
   const qc = useQueryClient();
-  return useMutation<{ resolved: number }, Error, AlertResolveMatch & { max_id: number }>({
+  return useMutation<{ resolved: number; change_id?: number | null }, Error, AlertResolveMatch & { max_id: number }>({
     mutationFn: ({ state, max_id, ...filter }) =>
       apiRequest('/monitoring/alerts/resolve-matching', {
         method: 'POST',
@@ -1684,12 +1685,42 @@ export function useResolveMatchingAlerts() {
 /** Acknowledge every unacknowledged alert the filters match, on every page. */
 export function useAcknowledgeMatchingAlerts() {
   const qc = useQueryClient();
-  return useMutation<{ ok: boolean; acknowledged: number }, Error, AlertMatchFilter>({
+  return useMutation<{ ok: boolean; acknowledged: number; change_id?: number | null }, Error, AlertMatchFilter>({
     mutationFn: (filter) =>
       apiRequest('/monitoring/alerts/acknowledge-matching', {
         method: 'POST',
         body: matchFilterBody(filter),
       }),
+    onSuccess: () => invalidateAlerts(qc),
+  });
+}
+
+/** A bulk acknowledge or resolve that can still be undone, with what an undo would do. */
+export interface AlertBulkChange {
+  id: number;
+  action: 'acknowledge' | 'resolve';
+  created_by: string;
+  created_at: string;
+  /** The alerts an undo would restore. */
+  alerts: number;
+  /** Alerts of the change the caller may not change. */
+  skipped: number;
+  /** Alerts their source or another user changed since. */
+  changed_since: number;
+}
+
+export function fetchAlertBulkChanges() {
+  return apiRequest<{ changes: AlertBulkChange[] }>('/monitoring/alert-changes');
+}
+
+export function useAlertBulkChanges() {
+  return useQuery({ queryKey: ['monitoring-alert-changes'], queryFn: fetchAlertBulkChanges });
+}
+
+export function useUndoAlertBulkChange() {
+  const qc = useQueryClient();
+  return useMutation<{ restored: number; skipped: number; changed_since: number }, Error, number>({
+    mutationFn: (changeId) => apiRequest(`/monitoring/alert-changes/${changeId}/undo`, { method: 'POST' }),
     onSuccess: () => invalidateAlerts(qc),
   });
 }
