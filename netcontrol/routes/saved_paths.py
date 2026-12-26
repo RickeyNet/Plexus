@@ -40,6 +40,7 @@ from netcontrol.integrations.pathtrace.source_user import clean_source_user
 from netcontrol.object_scope import refuse_scoped, request_scope, scoped
 from netcontrol.routes.meraki_topology import _path_tracer, trace_flow
 from netcontrol.routes.past_paths import parse_as_of, past_tracer
+from netcontrol.routes.path_details import trace_hops
 from netcontrol.routes.shared import _audit, _corr_id, _session_user
 from netcontrol.routes.topology_availability import alert_suppressed, deliver_alert
 from netcontrol.telemetry import configure_logging
@@ -141,12 +142,7 @@ def _dedup_key(path_id: int) -> str:
 def _crosses(result: dict[str, Any], host_id: int) -> bool:
     """Whether a run's hops, either way or on an equal-cost path, include the
     inventory host (its id is its node on the map)."""
-    for name in ("request", "reply"):
-        direction = result.get(name) or {}
-        for path in (direction, *(direction.get("paths") or [])):
-            if any(hop.get("node") == host_id for hop in path.get("hops") or []):
-                return True
-    return False
+    return any(hop.get("node") == host_id for hops in trace_hops(result) for hop in hops)
 
 
 # ── Running ──────────────────────────────────────────────────────────────────
