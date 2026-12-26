@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 
 import { Callout } from '@/components/Callout';
 import { Modal } from '@/components/Modal';
@@ -13,16 +13,20 @@ interface Props {
   onClose: () => void;
   /** Given: the chosen mode is handed back (to be confirmed) instead of set here. */
   onChoose?: (mode: MonitoringMode | null) => void;
+  /** The mode preselected; inherit when not given. */
+  initialMode?: MonitoringMode;
+  /** Shown under the mode field. */
+  children?: ReactNode;
 }
 
 /**
  * Gives the selected hosts their own monitoring mode, or puts them back on
  * their group's, in one request.
  */
-export function BulkMonitoringModeModal({ hostIds, onClose, onChoose }: Props) {
+export function BulkMonitoringModeModal({ hostIds, onClose, onChoose, initialMode, children }: Props) {
   const id = useId();
   const setMode = useSetHostsMonitoringMode();
-  const [value, setValue] = useState<string>(INHERIT_MODE);
+  const [value, setValue] = useState<string>(initialMode ?? INHERIT_MODE);
   const count = hostIds.length;
   const hosts = `${count} host${count === 1 ? '' : 's'}`;
 
@@ -52,6 +56,7 @@ export function BulkMonitoringModeModal({ hostIds, onClose, onChoose }: Props) {
         <Callout tone="danger">The monitoring mode was not set: {setMode.error.message} Try again.</Callout>
       )}
       <MonitoringModeField id={`${id}-mode`} kind="host" value={value} onChange={setValue} />
+      {children}
     </Modal>
   );
 }

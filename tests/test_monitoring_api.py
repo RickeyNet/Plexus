@@ -1915,6 +1915,44 @@ def test_setting_devices_to_off_closes_their_poll_alerts_without_a_recovery_noti
     assert notices == []
 
 
+def test_setting_a_group_to_off_closes_the_alerts_of_the_hosts_that_inherit_it(monkeypatch, request):
+    admin = _auth_client(monkeypatch, request)
+    w = _fleet_beyond_one_page(count=2)
+    inherits, own_full = w["easthosts"]
+
+    async def _seed() -> dict[str, int]:
+        await db.set_hosts_monitoring_mode([own_full], "full")
+        return {
+            f"{host_id}:{name}": await db.create_monitoring_alert(
+                host_id=host_id,
+                poll_id=None,
+                alert_type=alert_type,
+                metric=name,
+                message=name,
+                severity="warning",
+                dedup_key=f"{host_id}:{name}",
+            )
+            for host_id in (inherits, own_full)
+            for name, alert_type in (("cpu", "threshold"), ("host_down", "status"))
+        }
+
+    alerts = asyncio.run(_seed())
+    notices: list[dict] = []
+
+    async def _notice(event: dict) -> None:
+        notices.append(event)
+
+    monkeypatch.setattr("routes.db.monitoring._alert_resolved_hook", _notice)
+
+    assert admin.put(f"/api/inventory/{w['east']}", json={"name": "mode-east", "monitoring_mode": "off"}).status_code == 200
+    rows = _alert_rows()
+    for name in ("cpu", "host_down"):
+        row = rows[alerts[f"{inherits}:{name}"]]
+        assert (row["state"], row["resolved_by"]) == ("resolved", "auto-resolved (monitoring off)")
+        assert rows[alerts[f"{own_full}:{name}"]]["state"] == "open"
+    assert notices == []
+
+
 def test_inheriting_an_off_group_closes_the_alerts_and_both_happen_or_neither(monkeypatch, request):
     admin = _auth_client(monkeypatch, request)
     w = _fleet_beyond_one_page(count=1)

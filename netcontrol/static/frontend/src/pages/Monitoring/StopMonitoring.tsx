@@ -1,17 +1,22 @@
 import { useState } from 'react';
 
+import { useAuthStatus } from '@/api/auth';
 import type { AlertStopTargets } from '@/api/monitoring';
+import { fetchSharedMonitoringKind, type MonitoringKind } from '@/api/monitoringKinds';
+import { useDialogs } from '@/components/DialogProvider-context';
 import { Modal } from '@/components/Modal';
 import { countLabel } from '@/lib/formatCount';
 import { BulkMonitoringModeModal } from '@/pages/Inventory/BulkMonitoringModeModal';
 
+import { KindRuleModal } from './KindRuleModal';
+import { canChangeKinds } from './monitoringKinds';
 import { entitiesRulePrefill } from './stopTargets';
 import { TopologyRuleModal } from './TopologyRuleModal';
 import { useApplyMonitoringMode } from './useApplyMonitoringMode';
 
 /**
  * Opens what stops monitoring the targets: the monitoring mode dialog for
- * inventory devices, the "not monitored" rule form for integration entities,
+ * inventory devices (from there, every device of their kind), the "not monitored" rule form for integration entities,
  * and first a choice between them when there are both.
  */
 export function StopMonitoringDialogs({ targets, onClose }: { targets: AlertStopTargets; onClose: () => void }) {
@@ -19,8 +24,20 @@ export function StopMonitoringDialogs({ targets, onClose }: { targets: AlertStop
   const [choice, setChoice] = useState<'devices' | 'entities' | null>(null);
   const [applying, setApplying] = useState(false);
   const apply = useApplyMonitoringMode();
+  const { alert } = useDialogs();
+  const canStopKind = canChangeKinds(useAuthStatus().data);
+  const [kind, setKind] = useState<MonitoringKind | null>(null);
+
+  async function chooseKind() {
+    try {
+      setKind(await fetchSharedMonitoringKind(hostIds));
+    } catch (e) {
+      void alert({ message: (e as Error).message, variant: 'error' });
+    }
+  }
   const open = choice ?? (hostIds.length === 0 ? 'entities' : entities.length === 0 ? 'devices' : null);
 
+  if (kind) return <KindRuleModal initial={kind} onClose={onClose} />;
   if (open === 'devices') {
     // Hidden while the change is counted and confirmed; a cancel there ends it.
     if (applying) return null;
@@ -28,11 +45,18 @@ export function StopMonitoringDialogs({ targets, onClose }: { targets: AlertStop
       <BulkMonitoringModeModal
         hostIds={hostIds}
         onClose={onClose}
+        initialMode="off"
         onChoose={(mode) => {
           setApplying(true);
           void apply(hostIds, mode).then(onClose);
         }}
-      />
+      >
+        {canStopKind && (
+          <button type="button" className="btn btn-sm btn-secondary" onClick={() => void chooseKind()}>
+            Stop monitoring every device of this kind, including new ones…
+          </button>
+        )}
+      </BulkMonitoringModeModal>
     );
   }
   if (open === 'entities') {

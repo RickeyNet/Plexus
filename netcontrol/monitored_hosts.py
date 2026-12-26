@@ -69,10 +69,10 @@ def describe(row: Mapping[str, Any]) -> dict[str, Any]:
     """The mode fields of a host row that carries ``host_monitoring_mode``
     and ``group_monitoring_mode`` (or ``monitoring_mode`` for the host's
     own): ``monitoring_mode`` (its own, None: inherit),
-    ``effective_monitoring_mode``, ``monitoring_mode_source`` (``host`` or
-    ``group``) and ``source_linked``."""
+    ``effective_monitoring_mode``, ``monitoring_mode_source`` (``host``,
+    ``group``, or ``kind``: the row's ``kind_off``) and ``source_linked``."""
     own = modes.stored_mode(row.get("host_monitoring_mode", row.get("monitoring_mode")))
-    effective, origin = modes.effective_mode(own, row.get("group_monitoring_mode"))
+    effective, origin = modes.effective_mode(own, row.get("group_monitoring_mode"), row.get("kind_off"))
     return {
         "monitoring_mode": own,
         "effective_monitoring_mode": effective,
@@ -85,6 +85,7 @@ def annotate_group_hosts(hosts: Iterable[dict], group_mode: object) -> None:
     """Give each inventory host row of a group the fields of ``describe``."""
     for host in hosts:
         host.update(describe({**host, "group_monitoring_mode": group_mode}))
+        host.pop("kind_off", None)
 
 
 async def entity_states(keys: Iterable[SourceKey]) -> dict[SourceKey, dict]:
@@ -147,6 +148,7 @@ async def annotate_polls(polls: list[dict]) -> None:
         poll.update(describe(poll))
         poll.pop("host_monitoring_mode", None)
         poll.pop("group_monitoring_mode", None)
+        poll.pop("kind_off", None)
         poll.setdefault("monitored_by", None)
         key = modes.source_key(poll)
         if poll["effective_monitoring_mode"] == modes.MODE_SOURCE and key is not None:

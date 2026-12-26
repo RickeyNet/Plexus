@@ -58,6 +58,8 @@ import {
 } from './pollNowStore';
 import { devicePath } from '@/lib/devicePath';
 import { BulkMonitoringModeModal } from '@/pages/Inventory/BulkMonitoringModeModal';
+import { KindRuleModal } from '@/pages/Monitoring/KindRuleModal';
+import { canChangeKinds } from '@/pages/Monitoring/monitoringKinds';
 import { useApplyMonitoringMode } from './useApplyMonitoringMode';
 
 // Monitoring > Devices > Devices: every inventory device with its state, the
@@ -111,6 +113,8 @@ export function DevicesTab() {
 
   // Setting the monitoring mode of many devices is an inventory change.
   const canSetMode = canWriteFeature('inventory', useAuthStatus().data);
+  const canStopKind = canChangeKinds(useAuthStatus().data);
+  const [stoppingKind, setStoppingKind] = useState(false);
   // The ticked devices (kept across pages), or `all`: every device the search
   // and filters match. A new search or filter starts over.
   const filters = JSON.stringify([search, monitoredBy, problems, down]);
@@ -206,6 +210,12 @@ export function DevicesTab() {
             {DOWN_FILTER_LABELS[down]} ×
           </Badge>
         )}
+        {canStopKind && (
+          <button type="button" className="btn" onClick={() => setStoppingKind(true)}>
+            Stop monitoring a kind…
+          </button>
+        )}
+        {stoppingKind && <KindRuleModal onClose={() => setStoppingKind(false)} />}
         <a
           className="btn"
           href={monitoringPollsExportPath({ q: search, all_hosts: true, monitored_by: monitoredBy || null, down, problems: problems || null })}
