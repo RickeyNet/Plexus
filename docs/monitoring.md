@@ -2446,6 +2446,22 @@ mode (**Full**, **Ping only**, **From topology source**, **Off** or
 **Inherit from group**), then confirms with the number of devices that will
 change, what **Off** does and how many selected devices you may not change;
 those are left as they are.
+
+**Undoing a monitoring change.** A change of many devices at once (**Set
+monitoring** here or in an inventory group's host selection, and **Stop
+monitoring** on alerts) can be taken back. Choose **Undo…** on the message
+that reports the change, or later **Undo monitoring change** on the Devices
+tab and pick the change. A confirmation names the number of devices that will
+change. Each then has the mode of its own that it had before, **Inherit from
+group** included. Devices you may not change stay as they are and are
+counted, and so are devices whose mode was changed again since (when that was
+another bulk change, undo it first). A device that returns to **Off** has its
+open poll alerts closed. Alerts the original change closed are not reopened:
+the next poll raises what is still wrong. Plexus keeps the last 50 changes
+that altered a device. A change of one device on its host form, or of a
+group's mode, has no undo, nor do changes made before this was added. The API
+is `GET /api/hosts/monitoring-mode/changes` and `POST
+/api/hosts/monitoring-mode/changes/{id}/undo`.
 A host reported down shows **Down**, or
 **Unreachable behind** and the down host it is behind (see
 [Host down and unreachable hosts](#host-down-and-unreachable-hosts)).
@@ -2544,6 +2560,12 @@ of the group that the filters match:
 An alert's own page has the same **Stop monitoring** button.
 
 A device's site is the one it is assigned to (**No site** without one).
+By **site** and by **device type**, an alert about something an integration
+collects that has no inventory device is grouped by the site or type the
+integration reports, on its own card marked **(integration)**, apart from the
+inventory sites and device types. It is in **No site** only when the
+integration reports no site. To count what is down or alerting among all
+collected items, use the [Integrations list](#availability).
 **Source** uses the choices of the source filter and puts each alert under
 one: a Cato check before Cato. Alerts that filter has no choice for, such as
 a service's, have groups of their own. Alerts with no device are under **No
@@ -2692,6 +2714,25 @@ has a host is on that host and follows it.
    with new notifications. Alerts raised after the confirmation appeared are
    left alone, as are alerts of hosts you may not change. No recovery notice
    is sent.
+
+**Undoing a bulk acknowledge or resolve.** **Acknowledge all matching** and
+**Resolve all matching**, and a group's **Acknowledge all** and **Resolve
+all**, can be taken back. Choose **Undo…** on the message that reports the
+change, or later **Undo alert change** on the Alerts tab and pick the change.
+A confirmation gives the number of alerts that will change. Each goes back to
+what it was: open, or acknowledged by whoever had acknowledged it, with the
+same expiry. An alert that has changed since is left as it is and counted:
+its source cleared or raised it again, or another user acknowledged or
+resolved it. So are alerts of hosts you may not change. No notice is sent for
+an alert that opens again, and escalation steps and severity escalations that
+came due while it was closed or acknowledged send none either; later ones are
+sent as usual. An alert whose condition cleared while it was resolved may
+open again until its source next checks it. Undo needs Modify on Monitoring.
+Plexus keeps the last 20 such changes. **Acknowledge page**, **Acknowledge
+Selected**, **Resolve Selected** and the buttons on one alert have no undo,
+nor do changes made before this was added. The API is
+`GET /api/monitoring/alert-changes` and
+`POST /api/monitoring/alert-changes/{id}/undo`.
 
 A row shows the severity and the state (**Open**, **Acknowledged**,
 **Resolved**), **Escalated** when it was escalated, **Nx** when the same
@@ -3723,7 +3764,16 @@ its type), with **Tracked**, **Up**, **Degraded**, **Down**, **Avg Uptime**
 and **Outages**, filtered by **Source**, **Type**, **State** and a search
 (**Stop monitoring these** opens a
 [not monitored rule](#mute-or-not-monitored-rule) filled in from them);
-see [Availability tracking](meraki-topology.md#availability-tracking). A
+see [Availability tracking](meraki-topology.md#availability-tracking).
+**Down or alerting** above the list counts the items that are down, degraded
+or have an unresolved alert, one row per group, the largest first. **Count
+by** picks the group: **Site**, **Type**, **Source**, **Organization** or
+**Status reported**. It counts every item the filters list, only those you
+may read, and leaves out what is muted or not monitored. **Stop monitoring**
+on a row opens the not monitored rule form filled in with the filters and
+that group, with its match count; the rule also covers matching items that
+are up. A row for items with no site or status reported has no button, as a
+rule cannot name that. A
 table lists each source's last full collection and last
 [status read](#source-status-reads) (**Failed** with the reason when the
 last one did not work). An
@@ -4167,7 +4217,8 @@ alerts, rules and suppressions but not the controls that change them:
 
 Acknowledging (**Acknowledge all matching**: `alerts.matching_acknowledged`,
 the count and the filters), resolving (**Resolve all matching**: one
-`alerts.matching_resolved` entry with the count and the filters), rules, suppressions, critical interface flags (the host id
+`alerts.matching_resolved` entry with the count and the filters), undoing
+either (`alerts.bulk_change_undone`, the change and the counts), rules, suppressions, critical interface flags (the host id
 and the count), watched prefixes (`route_watches.updated`, the host or
 group id and the count), OID profiles, Poll Now and settings changes are written to
 the audit log under `monitoring`.
@@ -4192,6 +4243,8 @@ The full list is in [API reference](api-reference.md).
 | `GET /api/monitoring/alert-counts/by-rule` | The unacknowledged alerts each rule raised, for [Configure > Rules](#configure): `{"by_rule": {"<alert rule id>": n}, "by_metric": {"<metric>": n}}`, the alerts no alert rule raised (syslog and trap rules) by metric. Only alerts of hosts you may read |
 | `POST /api/monitoring/alerts/acknowledge-matching` | Acknowledge every unacknowledged alert matching `{"host_id", "rule_id", "severity", "q", "metric", "source"}` (all optional, as the alert list reads them; an empty body: every open alert), on hosts you may change. Returns `{"ok": true, "acknowledged": n}` |
 | `POST /api/monitoring/alerts/resolve-matching` | Resolve every open or acknowledged alert matching the same filters and `state`, on hosts you may change. Returns `{"ok": true, "resolved": n}`; with `"preview": true` nothing changes and it returns `{"ok": true, "matching": n, "max_id": id}` |
+| `GET /api/monitoring/alert-changes` | The bulk acknowledges and resolves you can still undo, with what each undo would restore and leave |
+| `POST /api/monitoring/alert-changes/{id}/undo` | Undo one of them |
 | `GET/POST /api/monitoring/rules`, `PUT/DELETE /api/monitoring/rules/{id}` | Alert rules. `consecutive` 1 to 100, `cooldown_minutes` and `escalate_after_minutes` 0 to 1440 (`400` outside). A `PUT` with `enabled` false resolves the rule's alerts; `DELETE` resolves them and returns `{ok, alerts_resolved}`. `interface_scope` (`all` or `critical`) and `interface_match` (a pattern, up to 128 characters) for a [per-interface metric](#critical-interfaces-and-per-interface-rules), `""` for any other metric. `rule_type` (`threshold`, `rate_of_change`, `no_data`), `critical_value` and `reset_value` (a number or null), `duration_minutes` (0 to 10080), `conditions` (`{match, groups: [{match, conditions: [{metric, operator, value}]}]}` or null), `site_id`, `tag_id`, `device_type` and `schedule_days`, `schedule_start`, `schedule_end`, `schedule_time_zone`: [Alert rules](#alert-rules-configure--rules-kind-metric-rules) |
 | `GET/POST /api/baseline-rules`, `GET/PUT/DELETE /api/baseline-rules/{id}` | [Baseline rules](#baseline-rules-configure--rules-kind-baseline-rules). `name` and `metric_name` 1 to 100 characters, `sensitivity` above 0 up to 10, `min_samples` 1 to 100000, `learning_days` 1 to 90, `cooldown_minutes` 0 to 10080, `severity` `info`, `warning` or `critical` (`422` outside). A `PUT` changes the fields it names; `host_id` or `group_id` null widens the scope |
 | `GET/POST /api/monitoring/running-checks`, `PUT/DELETE /api/monitoring/running-checks/{id}` | [Running state checks](#running-state-checks). `read` is `command` (`params`: `command`, `pattern`, `regex`), `neighbors` (`protocol`: `bgp`, `ospf`, `isis`, `eigrp` or empty), `gateway` (`virtual_ip`), `route` (`prefix`, `vrf`, `next_hop`) or `metric` (`metric`); `operator` one of `>=` `<=` `==` `!=` `>` `<`; `expected`; `interval_seconds` 0, or 300 to 604800 (from 60 for `metric`); `on_alerts` up to 10 names; `host_id` or `group_id`, or neither. Every `read` but `metric` also needs `jobs.write`. `400` says what is wrong. A `PUT` changes the fields it names |

@@ -7,6 +7,8 @@ import { MonitoringModeField } from '@/components/MonitoringModeField';
 import { useSetHostsMonitoringMode } from '@/api/inventory';
 import type { MonitoringMode } from '@/api/monitoring';
 import { INHERIT_MODE, parseMonitoringMode } from '@/lib/monitoringMode';
+import { monitoringModeResult } from '@/pages/Monitoring/devicesList';
+import { useUndoMonitoringMode } from '@/pages/Monitoring/useUndoMonitoringMode';
 
 interface Props {
   hostIds: number[];
@@ -26,6 +28,7 @@ interface Props {
 export function BulkMonitoringModeModal({ hostIds, onClose, onChoose, initialMode, children }: Props) {
   const id = useId();
   const setMode = useSetHostsMonitoringMode();
+  const { offerUndo } = useUndoMonitoringMode();
   const [value, setValue] = useState<string>(initialMode ?? INHERIT_MODE);
   const count = hostIds.length;
   const hosts = `${count} host${count === 1 ? '' : 's'}`;
@@ -33,7 +36,18 @@ export function BulkMonitoringModeModal({ hostIds, onClose, onChoose, initialMod
   const apply = () => {
     const mode = parseMonitoringMode(value);
     if (onChoose) onChoose(mode);
-    else setMode.mutate({ hostIds, mode }, { onSuccess: onClose });
+    else
+      setMode.mutate(
+        { hostIds, mode },
+        {
+          onSuccess: (result) => {
+            onClose();
+            if (result.change_id) {
+              void offerUndo(monitoringModeResult(result.updated, result.skipped, result.alerts_closed), result.change_id);
+            }
+          },
+        },
+      );
   };
 
   return (

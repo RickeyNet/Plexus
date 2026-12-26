@@ -60,6 +60,7 @@ import { devicePath } from '@/lib/devicePath';
 import { BulkMonitoringModeModal } from '@/pages/Inventory/BulkMonitoringModeModal';
 import { KindRuleModal } from '@/pages/Monitoring/KindRuleModal';
 import { canChangeKinds } from '@/pages/Monitoring/monitoringKinds';
+import { UndoMonitoringMenu } from './UndoMonitoringMenu';
 import { useApplyMonitoringMode } from './useApplyMonitoringMode';
 
 // Monitoring > Devices > Devices: every inventory device with its state, the
@@ -216,6 +217,7 @@ export function DevicesTab() {
           </button>
         )}
         {stoppingKind && <KindRuleModal onClose={() => setStoppingKind(false)} />}
+        {canSetMode && <UndoMonitoringMenu />}
         <a
           className="btn"
           href={monitoringPollsExportPath({ q: search, all_hosts: true, monitored_by: monitoredBy || null, down, problems: problems || null })}

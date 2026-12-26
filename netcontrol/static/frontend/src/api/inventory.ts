@@ -902,11 +902,66 @@ export function useSetHostsSnmpProfile() {
   });
 }
 
+interface MonitoringModeSet {
+  ok: boolean;
+  updated: number;
+  skipped: number;
+  alerts_closed: number;
+  /** What an undo names; null when no device's mode changed. */
+  change_id: number | null;
+}
+
+/** A bulk monitoring mode change that can still be undone. */
+export interface MonitoringModeChange {
+  id: number;
+  /** What the change set; null put the devices on their group's. */
+  mode: MonitoringMode | null;
+  created_by: string;
+  created_at: string;
+  /** Devices an undo would change now. */
+  devices: number;
+  /** Devices of the change the user may not change. */
+  skipped: number;
+  /** Devices whose mode was changed again since. */
+  changed_since: number;
+}
+
+const MONITORING_MODE_CHANGES_KEY = 'monitoring-mode-changes';
+
+/** After a mode change or its undo: the host rows, what polling shows and what can be undone. */
+function invalidateMonitoringMode(qc: ReturnType<typeof useQueryClient>) {
+  invalidateInventory(qc);
+  for (const root of ['monitoring-polls', 'monitoring-summary', 'monitoring-alerts', MONITORING_MODE_CHANGES_KEY]) {
+    void qc.invalidateQueries({ queryKey: [root] });
+  }
+}
+
+export function fetchMonitoringModeChanges(signal?: AbortSignal): Promise<{ changes: MonitoringModeChange[] }> {
+  return apiRequest('/hosts/monitoring-mode/changes', { signal });
+}
+
+export function useMonitoringModeChanges(enabled: boolean) {
+  return useQuery({ queryKey: [MONITORING_MODE_CHANGES_KEY], queryFn: ({ signal }) => fetchMonitoringModeChanges(signal), enabled });
+}
+
+/** Gives each device of a bulk change the mode it had before. */
+export function useUndoMonitoringModeChange() {
+  const qc = useQueryClient();
+  return useMutation<
+    { ok: boolean; restored: number; skipped: number; changed_since: number; alerts_closed: number },
+    Error,
+    number
+  >({
+    mutationFn: (changeId) => apiRequest(`/hosts/monitoring-mode/changes/${changeId}/undo`, { method: 'POST' }),
+    onSettled: () => invalidateMonitoringMode(qc),
+  });
+}
+
 /** Gives the hosts their own monitoring mode; null puts them back on their group's. */
 export function useSetHostsMonitoringMode() {
   const qc = useQueryClient();
   return useMutation<
-    { ok: boolean; updated: number },
+    MonitoringModeSet,
     Error,
     { hostIds: number[]; mode: MonitoringMode | null }
   >({
@@ -915,8 +970,7 @@ export function useSetHostsMonitoringMode() {
         method: 'POST',
         body: { host_ids: hostIds, monitoring_mode: mode },
       }),
-    // The mode rides on the host rows.
-    onSuccess: () => invalidateInventory(qc),
+    onSuccess: () => invalidateMonitoringMode(qc),
   });
 }
 
@@ -940,22 +994,13 @@ export function previewHostsMonitoringMode(
  */
 export function useSetDevicesMonitoringMode() {
   const qc = useQueryClient();
-  return useMutation<
-    { ok: boolean; updated: number; skipped: number; alerts_closed: number },
-    Error,
-    { hostIds: number[]; mode: MonitoringMode | null }
-  >({
+  return useMutation<MonitoringModeSet, Error, { hostIds: number[]; mode: MonitoringMode | null }>({
     mutationFn: ({ hostIds, mode }) =>
       apiRequest('/hosts/monitoring-mode', {
         method: 'POST',
         body: { host_ids: hostIds, monitoring_mode: mode, skip_denied: true },
       }),
-    onSuccess: () => {
-      invalidateInventory(qc);
-      for (const root of ['monitoring-polls', 'monitoring-summary', 'monitoring-alerts']) {
-        void qc.invalidateQueries({ queryKey: [root] });
-      }
-    },
+    onSuccess: () => invalidateMonitoringMode(qc),
   });
 }
 

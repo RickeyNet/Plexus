@@ -40,7 +40,8 @@ settings, Poll Now and Run Check are under **Configure > Rules** (Kind Vendor al
   (N)** with a confirm dialog "Acknowledge this page".
 - **Acknowledge all matching (N)**: only when more alerts match than the page
   shows (over 200); confirm dialog "Acknowledge all matching alerts", then an
-  "Alerts acknowledged" dialog with the count.
+  "Alerts acknowledged" dialog with the count, **Undo…** and **Close**; the
+  tab then has an **Undo alert change** menu.
 - Detail page `/monitoring/alerts/<id>`: title "<host> · <metric>", header
   buttons **Acknowledge**, **Suppress** (a suppression form on the device and
   metric), **Route history** (route churn), **All alerts of this device**,

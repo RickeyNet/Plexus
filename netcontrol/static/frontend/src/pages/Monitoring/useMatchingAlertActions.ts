@@ -7,6 +7,7 @@ import { useDialogs } from '@/components/DialogProvider-context';
 import { countLabel } from '@/lib/formatCount';
 
 import { ackAllMatchingMessage, alertMatchFilter, resolveAllMatchingMessage, type AlertStateFilter, type AlertsAck } from './helpers';
+import { useUndoAlertChange } from './useUndoAlertChange';
 
 type Filter = Parameters<typeof alertMatchFilter>[0];
 
@@ -20,6 +21,7 @@ export function useMatchingAlertActions() {
   const matchingMut = useAcknowledgeMatchingAlerts();
   const previewResolveMut = usePreviewResolveMatchingAlerts();
   const resolveMatchingMut = useResolveMatchingAlerts();
+  const { offerUndo } = useUndoAlertChange();
 
   // Every unacknowledged alert the list's filters match, on every page
   // (the host, search, severity, source and route churn of the request).
@@ -34,10 +36,11 @@ export function useMatchingAlertActions() {
     if (!ok) return false;
     try {
       const result = await matchingMut.mutateAsync(match);
-      void alert({
-        title: 'Alerts acknowledged',
-        message: `${countLabel(result.acknowledged, 'alert was', 'alerts were')} acknowledged.`,
-      });
+      void offerUndo(
+        'Alerts acknowledged',
+        `${countLabel(result.acknowledged, 'alert was', 'alerts were')} acknowledged.`,
+        result.change_id,
+      );
       return true;
     } catch (e) {
       void alert({ message: (e as Error).message, variant: 'error' });
@@ -68,10 +71,11 @@ export function useMatchingAlertActions() {
       });
       if (!ok) return false;
       const result = await resolveMatchingMut.mutateAsync({ ...request, max_id: preview.max_id });
-      void alert({
-        title: 'Alerts resolved',
-        message: `${countLabel(result.resolved, 'alert was', 'alerts were')} resolved.`,
-      });
+      void offerUndo(
+        'Alerts resolved',
+        `${countLabel(result.resolved, 'alert was', 'alerts were')} resolved.`,
+        result.change_id,
+      );
       return true;
     } catch (e) {
       void alert({ message: (e as Error).message, variant: 'error' });

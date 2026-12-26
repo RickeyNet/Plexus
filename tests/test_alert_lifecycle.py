@@ -1203,7 +1203,7 @@ async def test_alerts_filter_by_state_and_owner():
 
     # Acknowledge-matching takes the owner filter too.
     other = await db_module.create_monitoring_alert(host_id, None, "trap", "trap_z", "m", notify=False)
-    assert await db_module.acknowledge_matching_alerts("operator", host_id=host_id, owner="night-shift") == 1
+    assert (await db_module.acknowledge_matching_alerts("operator", host_id=host_id, owner="night-shift"))[0] == 1
     assert (await db_module.get_monitoring_alert(other))["state"] == "open"
     assert (await db_module.get_monitoring_alert(ids[0]))["state"] == "acknowledged"
 

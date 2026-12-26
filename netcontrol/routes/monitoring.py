@@ -1870,7 +1870,11 @@ async def _run_alert_escalation() -> int:
             created = _parse_db_time(str(alert.get("created_at") or ""))
             if created is None or now - created < timedelta(minutes=wait):
                 continue
-        if not await db.escalate_alert(alert["id"], target):
+        # Due while an undone bulk change had it closed: raised quietly.
+        quiet = _parse_db_time(str(alert.get("notices_quiet_before") or ""))
+        created = _parse_db_time(str(alert.get("created_at") or ""))
+        notify = quiet is None or created is None or created + timedelta(minutes=wait) > quiet
+        if not await db.escalate_alert(alert["id"], target, notify=notify):
             continue  # another pass escalated it first: its notice is sent
         escalated += 1
         LOGGER.info(
@@ -6130,7 +6134,7 @@ async def acknowledge_matching_alerts_endpoint(body: AlertMatchFilter, request: 
     alert the caller may change (the UI confirms first)."""
     session = _get_session(request)
     user = session["user"] if session else ""
-    count = await db.acknowledge_matching_alerts(
+    count, change_id = await db.acknowledge_matching_alerts(
         user, expires_minutes=body.expires_minutes, **await _matching_filter(body, request)
     )
     await _audit(
@@ -6140,7 +6144,7 @@ async def acknowledge_matching_alerts_endpoint(body: AlertMatchFilter, request: 
         detail=f"count={count} filters: {_filters_used(body)}",
         correlation_id=_corr_id(request),
     )
-    return {"ok": True, "acknowledged": count}
+    return {"ok": True, "acknowledged": count, "change_id": change_id}
 
 
 @router.post("/api/monitoring/alerts/resolve-matching")
@@ -6155,7 +6159,7 @@ async def resolve_matching_alerts_endpoint(body: AlertResolveMatching, request: 
         count, newest = await db.count_resolvable_alerts(body.state, **filters)
         return {"ok": True, "matching": count, "max_id": newest}
     user = _session_user(request)
-    count = await db.resolve_matching_alerts(user, body.state, max_id=body.max_id, **filters)
+    count, change_id = await db.resolve_matching_alerts(user, body.state, max_id=body.max_id, **filters)
     await _audit(
         "monitoring",
         "alerts.matching_resolved",
@@ -6163,7 +6167,35 @@ async def resolve_matching_alerts_endpoint(body: AlertResolveMatching, request: 
         detail=f"count={count} filters: {_filters_used(body, 'preview', 'max_id')}",
         correlation_id=_corr_id(request),
     )
-    return {"ok": True, "resolved": count}
+    return {"ok": True, "resolved": count, "change_id": change_id}
+
+
+@router.get("/api/monitoring/alert-changes")
+@scoped("list")
+async def list_alert_bulk_changes(request: Request):
+    """The bulk acknowledges and resolves the caller can still undo, newest
+    first, with what an undo of each would restore and leave."""
+    return {"changes": await db.get_alert_bulk_changes(**await group_filter(request, write=True))}
+
+
+@router.post("/api/monitoring/alert-changes/{change_id}/undo")
+@scoped("hosts")
+async def undo_alert_bulk_change_endpoint(change_id: int, request: Request):
+    """Give the alerts a bulk acknowledge or resolve changed the state they
+    had before. Alerts the caller may not change, or changed since (by their
+    source or a user), stay as they are. No notice is sent."""
+    result = await db.undo_alert_bulk_change(change_id, **await group_filter(request, write=True))
+    if result is None:
+        raise HTTPException(status_code=404, detail="Change not found")
+    action = result.pop("action")
+    await _audit(
+        "monitoring",
+        "alerts.bulk_change_undone",
+        user=_session_user(request),
+        detail=f"change={change_id} action={action} " + " ".join(f"{k}={v}" for k, v in result.items()),
+        correlation_id=_corr_id(request),
+    )
+    return {"ok": True, **result}
 
 
 # Topology source types and tracked entity types (query parameter patterns).
@@ -6578,15 +6610,28 @@ async def topology_availability_summary_api(
     reports (``null`` when none: OPNsense gateways, Meraki uplinks and Cato
     WAN links report them), of its
     traffic in / out in bits per second (``avg_in_bps`` / ``avg_out_bps``,
-    ``null`` when none: OPNsense tunnels and OpenVPN servers today) and
+    ``null`` when none: OPNsense tunnels and OpenVPN servers today),
+    ``alerting`` (an unresolved alert the caller reads is about it) and
     ``sla_status``, the worst latest status of the SLA targets that apply
     to it (``null`` when none)."""
     host_ids = await readable_host_ids(request)
     summary = await db.get_topology_availability_summary(provider, org_ref, entity_type, days, host_ids=host_ids)
     await _add_topology_entity_facts(summary["entities"], days, provider, org_ref, entity_type)
+    await _mark_alerting_entities(request, summary["entities"])
     # The root causes it is behind: only those the caller reads are named.
     await entity_root_cause.scope_behind(summary["entities"], host_ids)
     return summary
+
+
+async def _mark_alerting_entities(request: Request, entities: list[dict]) -> None:
+    """Set ``alerting`` on each entity: whether an unresolved alert the caller
+    reads is about it."""
+    by_key = {topology_tracking.entity_subject_ref(e): e for e in entities}
+    for entity in entities:
+        entity["alerting"] = False
+    for row in await db.list_alert_subjects(state="unresolved", **await group_filter(request)):
+        if found := _alert_entity(row, by_key):
+            found["alerting"] = True
 
 
 _SLA_STATUS_RANK = {"breach": 3, "warn": 2, "met": 1, "no_data": 0}

@@ -141,6 +141,8 @@ vi.mock('@/api/monitoring', async (importOriginal) => {
     useAcknowledgeMatchingAlerts: () => ({ ...idle, mutateAsync: state.ackMatching }),
     usePreviewResolveMatchingAlerts: () => ({ ...idle, mutateAsync: state.previewResolve }),
     useResolveMatchingAlerts: () => ({ ...idle, mutateAsync: state.resolveMatching }),
+    useAlertBulkChanges: () => ({ data: undefined }),
+    useUndoAlertBulkChange: () => idle,
   };
 });
 
