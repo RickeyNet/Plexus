@@ -51,6 +51,8 @@ def test_release_is_read_whole_or_not_at_all(text, release):
         ("junos-install-ex-x86-64-23.4R2.13.tgz", "23.4R2.13"),
         ("jinstall-ex-4300-21.4R3-S5.4-signed.tgz", "21.4R3-S5.4"),
         ("junos-srxsme-15.1X49-D100.6-domestic.tgz", "15.1X49-D100.6"),
+        ("junos-arm-32-23.4R2-S4.11.tgz", "23.4R2-S4.11"),
+        ("junos-arm-32-15.1X53-D50.2-limited.tgz", "15.1X53-D50.2"),
         ("junos-install-mx-x86-64.tgz", None),
         ("jinstall-21.2R1.10-to-21.4R3.15.tgz", None),
         ("jinstall-ex-4300-23.4R2.13.tgz; request system reboot", None),
@@ -92,6 +94,9 @@ BAD_NAMES = [
     "cat9k_iosxe.17.15.05.SPA.bin",
     "jinstall-ex-4300.tgz",
     "holiday-photos-23.4R2.13.tgz",
+    "junos-arm-64-23.4R2.13.tgz",
+    "junos-arm-320-23.4R2.13.tgz",
+    "junos-arm-32.tgz",
     "junos-vmhost-install-mx-x86-64-23.4R2.13.tgz",
     "junos-evo-install-ptx-x86-64-23.4R2.13-EVO.tgz",
 ]
@@ -142,6 +147,14 @@ def test_default_folder_is_accepted():
         ("junos-srxsme-23.4R1.10.tgz", "srx345", True),
         ("junos-srxsme-23.4R1.10.tgz", "EX4300-48T", False),
         ("junos-install-srsxme-mips-64-24.4R1.9.tgz", "SRX345", True),
+        ("junos-arm-32-23.4R2.13.tgz", "EX2300-C-12P", True),
+        ("junos-arm-32-23.4R2.13.tgz", "ex3400-48t", True),
+        ("junos-arm-32-23.4R2.13.tgz", None, True),
+        ("junos-arm-32-23.4R2.13.tgz", "EX4300-48T", False),
+        ("junos-arm-32-23.4R2.13.tgz", "EX4100-48P", False),
+        ("junos-arm-32-23.4R2.13.tgz", "QFX5120-48Y", False),
+        ("junos-arm-32-23.4R2.13.tgz", "SRX345", False),
+        ("junos-arm-32-23.4R2.13.tgz", "MX480", False),
     ],
 )
 def test_package_must_fit_the_model(name, model, fits):
@@ -218,7 +231,11 @@ def test_activate_is_one_command_and_validates_by_default():
 
 @pytest.mark.parametrize(
     ("package", "model"),
-    [(EX_PACKAGE, "EX4300-48T"), ("jinstall-host-qfx-5e-x86-64-23.4R2.13.tgz", "QFX5120-48Y")],
+    [
+        (EX_PACKAGE, "EX4300-48T"),
+        ("jinstall-host-qfx-5e-x86-64-23.4R2.13.tgz", "QFX5120-48Y"),
+        ("junos-arm-32-23.4R2.13.tgz", "EX2300-24T"),
+    ],
 )
 def test_crossing_21_2_skips_validation_with_a_warning(package, model):
     path = f"/var/tmp/{package}"
@@ -241,6 +258,7 @@ def test_srx300_series_gets_the_vendors_command():
         (EX_PATH, "24.2R1.13", "EX4300-48T"),
         (EX_PATH, None, "EX4300-48T"),
         (EX_PATH, "21.4R3.15", "SRX1500"),
+        ("/var/tmp/junos-arm-32-23.4R2.13.tgz", "21.4R3.15", "EX4300-48T"),
     ],
 )
 def test_a_refused_move_has_no_command(path, running, model):
@@ -425,7 +443,75 @@ def test_supported_devices_are_not_refused():
     assert refusals() == []
     srx = {"show_version": show_version(model="srx345"), "virtual": REJECTED}
     assert refusals(**srx, show_chassis_cluster_status="error: Chassis cluster is not enabled.") == []
-    assert refusals(show_version=show_version(model="mx480"), virtual=REJECTED) == []
+    mx = {"show_version": show_version(model="mx480"), "virtual": REJECTED}
+    assert refusals(**mx, show_chassis_routing_engine=engine("RE-S-1800x4")) == []
+
+
+def engine(name):
+    return ENGINE + f"    Model                          {name}\n    Serial ID                      LAB0000009\n"
+
+
+def device_refusals(model, engines):
+    """The refusals of a device of ``model`` that is in no stack or cluster."""
+    return refusals(
+        show_version=show_version(model=model),
+        virtual=REJECTED if not model.startswith(("ex", "qfx")) else MEMBERS,
+        show_chassis_cluster_status="error: Chassis cluster is not enabled.",
+        show_chassis_routing_engine=engines,
+    )
+
+
+# The vendor's VM host pages name each of these.
+@pytest.mark.parametrize(
+    "model",
+    "acx5448 acx5448-d mx204 mx301 mx304 mx2008 mx10003 mx10004 mx10008 mx10016 nfx150 nfx250 nfx350 ptx1000 "
+    "ptx10001-20c ptx10002-60c ptx10008 ptx10016 qfx10002-60c srx1600 srx2300 srx4120 srx4300 srx4700".split(),
+)
+def test_models_that_always_run_on_a_vm_host_are_refused(model):
+    assert device_refusals(model, ENGINE) == ["VM host platforms are not supported"]
+
+
+@pytest.mark.parametrize(
+    "model",
+    "acx710 mx104 mx10 qfx10002-36q qfx10002-72q qfx10008 qfx10016 qfx5120-48y ex4650-48y "
+    "srx1500 srx4100 srx4200 srx4600".split(),
+)
+def test_models_without_a_vm_host_are_not_refused(model):
+    assert device_refusals(model, ENGINE) == []
+
+
+@pytest.mark.parametrize(
+    ("model", "name", "vmhost"),
+    [
+        ("mx240", "RE-S-2X00x6", True),
+        ("mx480", "RE-S-2X00x6-LT", True),
+        ("mx960", "RE-S-2X00x6-128", True),
+        ("mx960", "RE-S-X6-128G-K", True),
+        ("mx2010", "RE-S-2X00x8", True),
+        ("mx2020", "RE-MX200X8-128G", True),
+        ("ex9208", "RE-S-EX9200-2X00x6", True),
+        ("ptx3000", "RE-PTX-2X00x6", True),
+        ("ptx5000", "RE-PTX-2X00x8-128G", True),
+        ("srx5800", "SRX5k RE-2000x6", True),
+        ("mx240", "RE-S-2000", False),
+        ("mx480", "RE-S-1800X4", False),
+        ("mx960", "RE-S-1800x2", False),
+        ("mx2020", "RE-S-1800x4", False),
+        ("ptx5000", "RE-DUO-2600", False),
+        ("srx5600", "SRX5k RE-1800X4", False),
+        ("srx5400", "SRX5k RE-13-20", False),
+    ],
+)
+def test_the_routing_engine_decides_whether_a_chassis_is_a_vm_host(model, name, vmhost):
+    expected = [f"VM host platforms are not supported (routing engine {name})"] if vmhost else []
+    assert device_refusals(model, engine(name)) == expected
+    assert device_refusals(model, engine(name).replace("\n", "\r\n")) == expected
+
+
+@pytest.mark.parametrize("model", ["mx240", "mx2010", "ex9214", "ptx5000", "srx5400"])
+def test_a_chassis_whose_routing_engine_has_no_model_is_refused(model):
+    (problem,) = device_refusals(model, ENGINE)
+    assert "routing engine model could not be read" in problem
 
 
 def test_virtual_chassis_members_are_not_routing_engines():
@@ -444,13 +530,13 @@ def test_virtual_chassis_members_are_not_routing_engines():
             {
                 "show_version": show_version(model="ex9208"),
                 "virtual": MEMBERS + SECOND_MEMBER,
-                "show_chassis_routing_engine": ENGINE + SECOND_SLOT,
+                "show_chassis_routing_engine": engine("RE-S-EX9200-1800X4") + SECOND_SLOT,
             },
             "Two routing engines",
         ),
         ({"virtual": MEMBERS + SECOND_MEMBER.replace("Prsnt", "NotPrsnt")}, "member 1 is not present"),
         ({"virtual": ""}, "Virtual Chassis state could not be read"),
-        ({"show_version": show_version(model="mx480")}, "Virtual Chassis of MX"),
+        ({"show_version": show_version(model="mx104")}, "Virtual Chassis of MX"),
         ({"show_version": show_version(model="mx204"), "virtual": REJECTED}, "VM host"),
         ({"show_version": show_version("23.4R2.13-EVO")}, "Evolved"),
         ({"show_version": show_version(model="qfx3000-g")}, "QFabric"),
