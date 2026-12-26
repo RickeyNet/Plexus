@@ -22,8 +22,9 @@ Plexus comes with these runbooks, marked **Built in**. They are added when
 Plexus starts, on a new or an existing server, and a later release may change
 them. They cannot be edited or deleted: choose **Copy** to start your own from
 one. None starts by itself; to have one [start on an
-alert](#starting-a-runbook-when-an-alert-is-raised), copy it and name the alert
-on the copy.
+alert](#starting-a-runbook-when-an-alert-is-raised), choose **Set Alerts**
+beside it, type the alerts and **Save Alerts**. A later release leaves those
+alerts in place, and a copy starts with them too.
 
 | Runbook | What it does | Device types |
 |---|---|---|
@@ -86,7 +87,8 @@ device. Without it you can read the runs and their results.
 A runbook can take its evidence while the problem is still there. Two things
 are needed, and both are off until you set them:
 
-1. The runbook names the alerts that start it, in **Start on alerts**: alert
+1. The runbook names the alerts that start it, in **Start on alerts** (on a
+   built-in runbook, **Set Alerts**): alert
    rule names, metrics (such as `host_unreachable`) or alert types (such as
    `threshold`), separated by commas. At most 20.
 2. An admin turns on **Run diagnosis runbooks when an alert is raised** under
@@ -171,11 +173,15 @@ GET    /api/diagnosis/runbooks?device_type=
 GET    /api/diagnosis/runbooks/{id}
 POST   /api/diagnosis/runbooks
 PUT    /api/diagnosis/runbooks/{id}
+PUT    /api/diagnosis/runbooks/{id}/on-alerts
 DELETE /api/diagnosis/runbooks/{id}
 POST   /api/diagnosis/runs
 GET    /api/diagnosis/runs?host_id=&alert_id=
 GET    /api/diagnosis/runs/{id}
 POST   /api/diagnosis/runs/{id}/cancel
 ```
+
+`on-alerts` takes `on_alerts` (a list of names; empty stops it starting) and,
+optionally, the `version` you read. It works on built-in runbooks too.
 
 Only the runbook's creator or an admin may delete it.

@@ -6,6 +6,8 @@ docs/superpowers/specs/2026-12-24-diagnosis-runbooks-design.md).
 - ``GET /api/diagnosis/runbooks/{id}``: one with its steps.
 - ``POST /api/diagnosis/runbooks``: a new custom runbook.
 - ``PUT /api/diagnosis/runbooks/{id}``: save a new version of one.
+- ``PUT /api/diagnosis/runbooks/{id}/on-alerts``: set only the alerts that
+  start one, a built-in included.
 - ``DELETE /api/diagnosis/runbooks/{id}``: delete one (its creator or an admin).
 - ``POST /api/diagnosis/runs``: run one on a device, or join the run of it
   already going on there.
@@ -13,7 +15,8 @@ docs/superpowers/specs/2026-12-24-diagnosis-runbooks-design.md).
 - ``POST /api/diagnosis/runs/{id}/cancel``: its starter or an admin.
 
 Feature ``jobs`` (changing and running: ``jobs.write``), gated where the router is
-mounted. Built-in runbooks cannot be changed or deleted. Runbooks are shared
+mounted. Built-in runbooks cannot be changed or deleted, apart from the alerts
+that start them. Runbooks are shared
 definitions that name no device, so object scope does not apply. A run is
 about a device: it needs write access to start one there and read access to
 see it, else it is an unknown run.
@@ -49,7 +52,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from netcontrol import diagnosis_runner, running_checks as rc
-from netcontrol.diagnosis_runbooks import RunbookError, clean_runbook
+from netcontrol.diagnosis_runbooks import RunbookError, clean_on_alerts, clean_runbook
 from netcontrol.object_scope import group_filter, require_host, require_row, scope_exempt, scoped
 from netcontrol.routes import alert_commands, command_runs, path_tests, running_checks, state
 from netcontrol.routes.monitoring import _ALERT_NOT_FOUND, _require_alert_row
@@ -68,7 +71,7 @@ LOGGER = configure_logging("plexus.diagnosis")
 router = APIRouter(prefix="/api/diagnosis")
 
 RUNBOOK_NOT_FOUND = "Runbook not found"
-BUILT_IN = "Built-in runbooks cannot be changed or deleted"
+BUILT_IN = "Built-in runbooks cannot be changed or deleted, apart from the alerts that start them"
 CHANGED = "This runbook was changed by someone else; open it again before saving"
 RUN_NOT_FOUND = "Diagnosis run not found"
 RUN_ENDED = "This run has already ended"
@@ -110,6 +113,13 @@ class RunbookBody(BaseModel):
 class RunbookUpdate(RunbookBody):
     """``version``: the one that was edited; refused (409) if saved since."""
 
+    version: int | None = Field(default=None, ge=1, le=2**31 - 1)
+
+
+class RunbookAlerts(BaseModel):
+    """``version``: as in ``RunbookUpdate``."""
+
+    on_alerts: list[str] = Field(max_length=100)
     version: int | None = Field(default=None, ge=1, le=2**31 - 1)
 
 
@@ -182,6 +192,22 @@ async def update_runbook(runbook_id: int, body: RunbookUpdate, request: Request)
         raise HTTPException(409, CHANGED)
     saved = await _runbook(runbook_id)
     await _record(request, "update", runbook_id, saved["version"], saved["name"])
+    return saved
+
+
+@router.put("/runbooks/{runbook_id}/on-alerts")
+@scope_exempt(_SHARED)
+async def set_runbook_alerts(runbook_id: int, body: RunbookAlerts, request: Request) -> dict:
+    await _runbook(runbook_id)
+    try:
+        names = clean_on_alerts(body.on_alerts)
+    except RunbookError as exc:
+        raise HTTPException(400, exc.reason) from exc
+    if not await db.set_diagnosis_runbook_alerts(runbook_id, names, version=body.version):
+        await _runbook(runbook_id)  # deleted meanwhile: 404
+        raise HTTPException(409, CHANGED)
+    saved = await _runbook(runbook_id)
+    await _record(request, "set_alerts", runbook_id, saved["version"], saved["name"])
     return saved
 
 
