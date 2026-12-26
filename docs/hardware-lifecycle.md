@@ -101,6 +101,20 @@ name, IP address and device type. **Export CSV** downloads the filtered list
 stage, coverage and contracts. Text a person entered is guarded against
 spreadsheet formulas.
 
+## Meraki devices
+
+Meraki devices are not inventory devices and need no device type or notice.
+The **Meraki hardware** card under the device table lists every one the
+Dashboard reports as **End of sale**, **Near end of support** or **End of
+support**, with the end-of-sale and end-of-support dates the Dashboard states
+([how they are read](software-versions.md#meraki-hardware-end-of-life)). The
+card is not shown when there is none. The search box narrows it by name,
+model, serial, site or organization; the stage and coverage filters, the
+summary counts, **Export CSV** and the alert check cover inventory devices
+only. An account limited to selected inventory groups sees only the Meraki
+devices that are also inventory devices of its groups. A Meraki device is
+listed once Software Versions tracks it, which needs a firmware version.
+
 ## Alerts
 
 A server-side check runs every six hours (first three minutes after start)
