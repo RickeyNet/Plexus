@@ -43,6 +43,7 @@ TOPICS: tuple[str, ...] = (
     "log",
     "interface",
     "interfaces",
+    "counters",
     "err_disabled",
     "optics",
     "neighbors",
@@ -111,6 +112,16 @@ class ShowCommands:
     sets: dict[str, tuple[str, ...]] = field(default_factory=dict)
     topics: dict[str, tuple[str, ...]] = field(default_factory=dict)
     state: dict[str, tuple[str, ...]] = field(default_factory=dict)
+
+    def topic_commands(self, topics: list[str]) -> list[str]:
+        """The commands of ``topics`` when no interface is named, each once."""
+        found = (
+            normalise_command(template.replace("{interface?}", ""))
+            for topic in topics
+            for template in self.topics.get(topic, ())
+            if "{interface}" not in template
+        )
+        return list(dict.fromkeys(command for command in found if command))
 
     def allows(self, command: str) -> bool:
         """Whether ``command`` is on this platform's allow list."""
@@ -230,6 +241,7 @@ _IOS_TOPICS = {
     "cpu": ("show processes cpu sorted",),
     "memory": ("show processes memory sorted", "show memory statistics"),
     "log": ("show logging",),
+    "counters": ("show interfaces",),
     "interface": ("show interfaces {interface}",),
     "interfaces": ("show ip interface brief",),
     "err_disabled": ("show interfaces status err-disabled",),
@@ -374,6 +386,7 @@ CISCO_NXOS = ShowCommands(
         "cpu": ("show system resources", "show processes cpu sort"),
         "memory": ("show system resources",),
         "log": ("show logging last 200",),
+        "counters": ("show interface",),
         "interface": ("show interface {interface}",),
         "interfaces": ("show interface brief",),
         "err_disabled": ("show interface status err-disabled",),
@@ -474,6 +487,7 @@ CISCO_XR = ShowCommands(
         "cpu": ("show processes cpu",),
         "memory": ("show memory summary",),
         "log": ("show logging",),
+        "counters": ("show interfaces",),
         "interface": ("show interfaces {interface}",),
         "interfaces": ("show ipv4 interface brief",),
         "neighbors": ("show cdp neighbors", "show arp"),
@@ -545,6 +559,7 @@ CISCO_ASA = ShowCommands(
         "cpu": ("show cpu usage", "show conn count"),
         "memory": ("show memory",),
         "log": ("show logging",),
+        "counters": ("show interface",),
         "interface": ("show interface {interface}",),
         "interfaces": ("show interface ip brief",),
         "neighbors": ("show arp",),
@@ -622,6 +637,7 @@ ARISTA_EOS = ShowCommands(
         "cpu": ("show processes top once",),
         "memory": ("show version", "show processes top once"),
         "log": ("show logging",),
+        "counters": ("show interfaces",),
         "interface": ("show interfaces {interface}",),
         "interfaces": ("show ip interface brief",),
         "err_disabled": ("show interfaces status errdisabled",),
@@ -721,6 +737,7 @@ JUNIPER_JUNOS = ShowCommands(
         "cpu": ("show chassis routing-engine", "show system processes extensive"),
         "memory": ("show chassis routing-engine", "show system processes extensive"),
         "log": ("show log messages",),
+        "counters": ("show interfaces",),
         "interface": ("show interfaces {interface} extensive",),
         "interfaces": ("show interfaces terse",),
         "optics": ("show interfaces diagnostics optics {interface}",),
@@ -924,6 +941,7 @@ ARUBA_AOSCX = ShowCommands(
         "cpu": ("show system resource-utilization",),
         "memory": ("show system resource-utilization",),
         "log": ("show logging",),
+        "counters": ("show interface",),
         "interface": ("show interface {interface}",),
         "interfaces": ("show interface brief",),
         "optics": ("show interface {interface} transceiver detail",),
@@ -1003,6 +1021,7 @@ ARUBA_OSSWITCH = ShowCommands(
         "optics": ("show interfaces transceiver {interface} detail",),
         "neighbors": ("show lldp info remote-device", "show arp"),
         "routes": ("show ip route",),
+        "ospf": ("show ip ospf neighbor",),
         "spanning_tree": ("show spanning-tree",),
         "mac_table": ("show mac-address",),
         "port_channel": ("show lacp",),

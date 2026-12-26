@@ -26,7 +26,7 @@ Tables from d to h (part 6 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/inventory.py:_sync_group_hosts` uses `add_host`
   - `netcontrol/sync/adapters/plexus.py:PlexusAdapter._delete` uses `delete_catalogue_record`
   - `routes/seed.py:seed` uses `add_host`
-- Candidate tests: `tests/test_device_model_db.py`, `tests/snmp_health_fakes.py`, `tests/test_account_disabled_deferred_work.py`, `tests/test_alert_commands.py`, `tests/test_alert_escalation_notice.py`, `tests/test_alert_groups.py` (+191)
+- Candidate tests: `tests/test_device_model_db.py`, `tests/snmp_health_fakes.py`, `tests/test_account_disabled_deferred_work.py`, `tests/test_alert_commands.py`, `tests/test_alert_escalation_notice.py`, `tests/test_alert_groups.py` (+192)
 
 ## `host_template_graph_links`
 
@@ -115,4 +115,4 @@ Tables from d to h (part 6 of 6). Per table, what a change to it moves, first or
   - (+134 files)
 - Routes (273): `PUT /api/admin/discovery-crawl`, `POST /api/admin/discovery-crawl/finds/add`, `POST /api/admin/flows/alert-rules`, `PUT /api/admin/flows/alert-rules/{rule_id}`, `PUT /api/admin/host-monitor/settings`, `POST /api/admin/hosts/confirm-address` (+267)
 - Requested by (259): `api/baselines.ts:useBaselineChart`, `api/certificates.ts:useCertificateOverrides`, `api/certificates.ts:useCertificates`, `api/certificates.ts:useSaveManualCertificate`, `api/certificates.ts:useSetCertificateOverride`, `api/circuits.ts:useCircuitChoices` (+253)
-- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_object_scope_config_api.py`, `tests/test_api_token_credential_routes.py`, `tests/test_device_model_db.py`, `tests/test_monitoring_mode.py`, `tests/test_network_objects_db.py` (+414)
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_object_scope_config_api.py`, `tests/test_api_token_credential_routes.py`, `tests/test_device_model_db.py`, `tests/test_monitoring_mode.py`, `tests/test_network_objects_db.py` (+415)

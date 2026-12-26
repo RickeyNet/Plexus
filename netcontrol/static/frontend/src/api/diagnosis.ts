@@ -92,6 +92,8 @@ export interface DiagnosisRunStep {
   /** Where the output of a `show` step is kept. */
   command_run_id: number | null;
   command_run_host_id: number | null;
+  /** The stored run of `path_test_id` that a `path` step read. */
+  path_run_id: number | null;
   started_at: string | null;
 }
 

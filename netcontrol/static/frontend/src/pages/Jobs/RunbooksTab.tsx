@@ -18,7 +18,7 @@ export function RunbooksTab() {
   const canWrite = canWriteFeature('jobs', auth);
   // The runbook as it was when opened: a later refetch leaves the draft alone,
   // and its version lets the server refuse a save over someone else's.
-  const [open, setOpen] = useState<{ runbook: Runbook | null } | null>(null);
+  const [open, setOpen] = useState<{ runbook: Runbook | null; copyOf?: Runbook } | null>(null);
 
   return (
     <div>
@@ -57,7 +57,19 @@ export function RunbooksTab() {
                   </td>
                   <td>{r.device_types.map(deviceTypeName).join(', ')}</td>
                   <td>{r.steps.length}</td>
-                  <td style={{ textAlign: 'right' }}>
+                  <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                    {canWrite && r.built_in && (
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-secondary"
+                          onClick={() => setOpen({ runbook: null, copyOf: r })}
+                          aria-label={`Copy ${r.name}`}
+                        >
+                          Copy
+                        </button>{' '}
+                      </>
+                    )}
                     <button
                       type="button"
                       className="btn btn-sm btn-secondary"
@@ -78,6 +90,7 @@ export function RunbooksTab() {
         <RunbookEditor
           key={open.runbook?.id ?? 'new'}
           runbook={open.runbook}
+          copyOf={open.copyOf}
           readOnly={!canWrite || !!open.runbook?.built_in}
           onClose={() => setOpen(null)}
         />

@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { Callout } from '@/components/Callout';
 import { CHECK_OPERATORS, CHECK_PROTOCOLS, CHECK_READS, isYesOrNo } from '@/pages/Monitoring/runningChecks';
 
-import { OUTCOMES, POLL_METRICS, STEP_KINDS, targetOptions, type RunbookForm, type StepDraft } from './runbooks';
+import { OUTCOMES, POLL_METRICS, SHOW_TOPICS, STEP_KINDS, targetOptions, type RunbookForm, type StepDraft } from './runbooks';
 
 const ROW = { display: 'flex', gap: '0.5rem', flexWrap: 'wrap' } as const;
 
@@ -95,9 +95,28 @@ export function RunbookStepFields({ form, index, idPrefix, error, readOnly, onCh
       </div>
 
       {step.kind === 'show' && (
-        <Field id={id('commands')} label="Show commands" hint="One per line, at most 5, each on the allow list of a chosen device type">
-          <textarea id={id('commands')} className="form-input" rows={3} value={step.commands} onChange={(e) => onChange({ commands: e.target.value })} />
-        </Field>
+        <>
+          <fieldset style={{ border: 0, padding: 0, margin: '0 0 0.5rem' }}>
+            <legend className="form-label">Read by topic, with each device type&apos;s own commands</legend>
+            <div style={{ ...ROW, gap: '0.25rem 1rem' }}>
+              {SHOW_TOPICS.map((t) => (
+                <label key={t.value} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+                  <input
+                    type="checkbox"
+                    checked={step.topics.includes(t.value)}
+                    onChange={(e) => onChange({
+                      topics: e.target.checked ? [...step.topics, t.value] : step.topics.filter((v) => v !== t.value),
+                    })}
+                  />
+                  {t.label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <Field id={id('commands')} label="Show commands" hint="One per line, each on the allow list of a chosen device type. At most 5 per step, counting those of the topics">
+            <textarea id={id('commands')} className="form-input" rows={3} value={step.commands} onChange={(e) => onChange({ commands: e.target.value })} />
+          </Field>
+        </>
       )}
       {step.kind === 'check' && (
         <>

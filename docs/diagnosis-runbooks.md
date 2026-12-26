@@ -13,9 +13,36 @@ Open **Change > Delegator > Diagnosis**. Seeing runbooks needs the `jobs`
 feature; creating and saving them needs **Modify** on it (`jobs.write`).
 Without it, and on a built-in runbook, **View** opens the runbook read only.
 
-The page lists, creates and edits runbooks. Plexus does not yet come with
-built-in runbooks, and a runbook cannot yet be deleted from a page; that is
-done through the [API](#api).
+The page lists, creates and edits runbooks. A runbook cannot yet be deleted
+from a page; that is done through the [API](#api).
+
+## Built-in runbooks
+
+Plexus comes with these runbooks, marked **Built in**. They are added when
+Plexus starts, on a new or an existing server, and a later release may change
+them. They cannot be edited or deleted: choose **Copy** to start your own from
+one. None starts by itself; to have one [start on an
+alert](#starting-a-runbook-when-an-alert-is-raised), copy it and name the alert
+on the copy.
+
+| Runbook | What it does | Device types |
+|---|---|---|
+| **Device down** | Pings the device and tries to sign in; reads version, uptime and log | All below |
+| **Interface errors** | Reads the error counters of the interfaces, their state and the log | A |
+| **BGP neighbor lost** | Checks that a BGP neighbor is up; reads neighbors, interfaces, routes and log | A, Fortinet, Palo Alto |
+| **OSPF neighbor lost** | The same for OSPF | A, Fortinet, Palo Alto, B, Netgear |
+| **High CPU** | Checks the polled CPU value (80% or more); reads processes and log | All below |
+| **High packet loss** | Pings, checks the polled packet loss (5% or more); reads error counters, interfaces and CPU | All below |
+
+- **A**: Cisco IOS, IOS-XE, IOS-XR, NX-OS, ASA and FTD, Juniper Junos, Arista
+  EOS, Aruba AOS-CX.
+- **B**: ArubaOS-Switch and ProCurve.
+- **All below**: A, B, Fortinet, Palo Alto and Netgear ProSAFE.
+
+Fortinet and Palo Alto have no log command to read, and Fortinet, Palo Alto, B
+and Netgear none for the error counters of every interface, so those parts are
+left out on them. The neighbor runbooks cannot tell which neighbor you lost:
+when some are up, compare the output with the one you expected.
 
 ## Running a runbook
 
@@ -29,7 +56,10 @@ the diagnosis reads its newest run of the last 15 minutes.
 The run is shown with its finding on top and its steps below, filling in while
 it goes on: **Passed**, **Failed**, **Not read**, **Skipped**, **Running** or
 **Waiting**. **View Output** shows what a show command step read, with secrets
-masked. Closing the page does not stop a run.
+masked. **View Path** on a path test step shows the stored run it read: its
+result and hops, with a hop's inventory name only for a device you can see. It
+needs the `monitoring` feature, and an old run may no longer be stored. Closing
+the page does not stop a run.
 
 - If the runbook is already running on the device, you are shown that run and
   who started it.
@@ -92,7 +122,7 @@ Choose **+ New Runbook**, or **Edit** beside one.
 
 | What it does | What you fill in | Result |
 |---|---|---|
-| Read show commands | Up to 5 commands, one per line | Passes when they were read; it never fails |
+| Read show commands | Topics, such as CPU or BGP, read with each device type's own commands, and/or commands, one per line. Up to 5 commands per step | Passes when they were read; it never fails |
 | Check the running state | Routing neighbors, active gateway, a route or the matching lines of a show command, and the value expected | Passes or fails |
 | Check a polled value | A value from the newest poll and what it should be. Nothing is sent to the device | Passes or fails |
 | Ping | The device, or the first silent hop of the path test (only after a step that reads the path test) | Passes or fails |

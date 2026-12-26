@@ -32,6 +32,7 @@ from fastapi import HTTPException
 
 from netcontrol import running_checks as rc
 from netcontrol.diagnosis_runbooks import FAIL, NOT_READ, PASS, follow
+from netcontrol.drivers import get_driver
 from netcontrol.routes import command_runs, icmp, running_checks as live_checks
 from netcontrol.service_status import parse_utc
 from netcontrol.task_supervision import supervise_task
@@ -110,7 +111,10 @@ def _show_outcome(device: dict | None) -> Outcome:
 
 
 async def _show(run: DiagnosisRun, position: int, params: dict) -> Outcome:
-    send, refused = command_runs.plan_host(run.host.get("device_type") or "", [], params["commands"])
+    device_type = run.host.get("device_type") or ""
+    send, refused = command_runs.plan_host(device_type, [], params["commands"])
+    named = get_driver(device_type).show_commands.topic_commands(params.get("topics") or [])
+    send = list(dict.fromkeys([*named, *send]))
     credential = run.credential or {}
     reason = command_runs.skip_reason(run.host, send, credential, deferred=run.deferred)
     if reason:
@@ -123,7 +127,7 @@ async def _show(run: DiagnosisRun, position: int, params: dict) -> Outcome:
         name=f"Diagnosis: {run.runbook['name']}",
         group_id=None,
         sets=[],
-        commands=params["commands"],
+        commands=list(dict.fromkeys([*send, *refused])),
         created_by=run.user,
         hosts=[run.host],
         alert_id=run.alert_id,
