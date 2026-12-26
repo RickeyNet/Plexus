@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Software: a Meraki device that reaches end of hardware support can raise a software alert, once per device, except for a device or group that is not monitored. It is off until an administrator turns on **Alert when a Meraki device reaches end of hardware support** in the Software settings.
 - Software: the **Lifecycle** tab now lists the Meraki devices the Dashboard reports as end of sale, near end of support or end of support, with their dates. An account limited to selected inventory groups sees the ones that are devices in its groups. See [Meraki devices](docs/hardware-lifecycle.md#meraki-devices).
 - Monitoring: a whole kind of inventory device (device type, category or model) can be left unmonitored, including devices added later, from the **Devices** tab, from **Stop monitoring** on an alert or alert group, or under **Monitoring > Configure > Not monitored**, where each choice shows how many devices it matches and can be turned off or deleted. **Stop monitoring** now opens the monitoring mode dialog with **Off** chosen instead of **Inherit from group**. See [Stop monitoring a kind of device](docs/monitoring.md#stop-monitoring-a-kind-of-device).
 - Monitoring: the interfaces down count on the Dashboard and on **Alerts > Right now**, and the **IF Down** tile, open one list of the down interfaces of every device, filtered by kind, group and name. Ticked rows, or all that match, can be set to never monitored, returned to the rules or marked critical, with **Undo**. See [Interfaces down](docs/monitoring.md#interfaces-down).
