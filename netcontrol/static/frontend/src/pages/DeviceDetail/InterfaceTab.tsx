@@ -27,15 +27,19 @@ import {
   useInterfaceChoices,
   useSetCriticalInterfaces,
   type CriticalInterfaceSource,
+  type PortDownVerdict,
 } from '@/api/monitoring';
 import { useCanWriteHost } from '@/pages/Configuration/scopeGating';
 
 import {
   CRITICAL_READ_ONLY_REASON,
   LINK_CRITICAL_REASON,
+  NOT_CLASSIFIED_REASON,
   criticalSources,
   missingCritical,
   nextManualNames,
+  portDownText,
+  portVerdicts,
 } from './criticalInterfaces';
 import {
   formatRate,
@@ -119,6 +123,8 @@ interface RowLinks {
 /** The critical interface state and actions the tables share. */
 interface CriticalControl {
   sources: Map<string, CriticalInterfaceSource>;
+  /** Whether each port counts when it is down; null unless only links between network devices do. */
+  ports: Map<string, PortDownVerdict> | null;
   /** The user may change the critical interfaces of this device. */
   canWrite: boolean;
   isSaving: (name: string) => boolean;
@@ -137,9 +143,11 @@ function useCriticalControl(hostId: number | null) {
   const canWriteHost = useCanWriteHost();
   const canWrite = canWriteFeature('monitoring', useAuthStatus().data) && canWriteHost(hostId);
   const sources = useMemo(() => criticalSources(query.data), [query.data]);
+  const ports = useMemo(() => portVerdicts(query.data), [query.data]);
   if (hostId == null || !query.data) return { query, control: null };
   const control: CriticalControl = {
     sources,
+    ports,
     canWrite,
     isSaving: saving.isPending,
     anySaving: saving.anyPending,
@@ -231,6 +239,7 @@ export function InterfaceTab({ ifData, previous, latestPoll, loading = false, ho
 
   if (!allMerged.length && !tsInterfaces.length) {
     if (loading) return <LoadingState text="Loading interfaces…" />;
+    if (control?.ports?.size) return <PortVerdictTable ports={[...control.ports.values()]} />;
     return (
       <EmptyState compact message="No interface data available. Ensure SNMP is configured and at least one poll has
         completed." />
@@ -433,6 +442,49 @@ function StatusBadge({ status }: { status: string }) {
   return <span className="badge badge-danger">Down</span>;
 }
 
+/** Whether a port counts when it is down, and why. */
+function CountsCell({ verdict }: { verdict: PortDownVerdict | undefined }) {
+  if (!verdict) return <span className="text-muted">-</span>;
+  return (
+    <span
+      className={verdict.counts ? undefined : 'text-muted'}
+      title={verdict.reason === 'unknown' ? NOT_CLASSIFIED_REASON : undefined}
+    >
+      {portDownText(verdict)}
+    </span>
+  );
+}
+
+/** The ports of a Meraki switch watched through its source: it has no interface table. */
+function PortVerdictTable({ ports }: { ports: PortDownVerdict[] }) {
+  return (
+    <SectionCard title={`Switch Ports (${ports.length})`}>
+      <div style={{ overflowX: 'auto' }}>
+        <table className="data-table table-sm">
+          <thead>
+            <tr>
+              <th>Port</th>
+              <th>Counts when down</th>
+            </tr>
+          </thead>
+          <tbody>
+            {ports.map((p) => (
+              <tr key={p.if_name}>
+                <td>
+                  <strong>{p.if_name}</strong>
+                </td>
+                <td>
+                  <CountsCell verdict={p} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </SectionCard>
+  );
+}
+
 function UtilBar({ pct }: { pct: number | null }) {
   if (pct == null) return <span className="text-muted">-</span>;
   const color =
@@ -539,6 +591,7 @@ function FullInterfaceTable({
             <Th col="alias" sortProps={sortProps}>Alias</Th>
             <Th col="status" sortProps={sortProps}>Status</Th>
             {critical && <th>Critical</th>}
+            {critical?.ports && <th>Counts when down</th>}
             <Th col="speed" sortProps={sortProps}>Speed</Th>
             <Th col="in" sortProps={sortProps}>In</Th>
             <Th col="out" sortProps={sortProps}>Out</Th>
@@ -559,6 +612,11 @@ function FullInterfaceTable({
               {critical && (
                 <td>
                   <CriticalCell name={i.name} status={i.status} control={critical} />
+                </td>
+              )}
+              {critical?.ports && (
+                <td>
+                  <CountsCell verdict={critical.ports.get(i.name)} />
                 </td>
               )}
               <td>{formatSpeed(i.speed_mbps)}</td>
@@ -662,6 +720,7 @@ function CompactInterfaceTable({
             <Th col="name" sortProps={sortProps}>Name</Th>
             <Th col="status" sortProps={sortProps}>Status</Th>
             {critical && <th>Critical</th>}
+            {critical?.ports && <th>Counts when down</th>}
             <Th col="speed" sortProps={sortProps}>Speed</Th>
             <Th col="in" sortProps={sortProps}>In</Th>
             <Th col="out" sortProps={sortProps}>Out</Th>
@@ -685,6 +744,11 @@ function CompactInterfaceTable({
               {critical && (
                 <td>
                   <CriticalCell name={i.name} status={i.status} control={critical} />
+                </td>
+              )}
+              {critical?.ports && (
+                <td>
+                  <CountsCell verdict={critical.ports.get(i.name)} />
                 </td>
               )}
               <td>{formatSpeed(i.speed_mbps)}</td>

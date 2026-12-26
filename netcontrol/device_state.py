@@ -35,6 +35,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from netcontrol.drivers import DriverCapabilityError, RouteTableCommands, get_driver
 from netcontrol.drivers.base import vlan_csv
 from netcontrol.drivers.cisco_xe import parse_stack_members
+from netcontrol.drivers.cisco_xr import RUNNING_NODE_STATES, platform_nodes, redundancy_pairs
 from netcontrol.drivers.juniper_junos import (
     MEMBER_PRESENT,
     chassis_environment,
@@ -1372,42 +1373,6 @@ def _xr_bundles(text: str) -> dict[str, str]:
     return {name: " ".join((b["status"], b["protocol"], *sorted(b["members"]))) for name, b in found.items()}
 
 
-_XR_NODE = re.compile(r"^\d+/[A-Z0-9]+(?:/[A-Z0-9]+)*$")
-_XR_ROLE = re.compile(r"\s*\((?:Active|Standby)\)")
-# The states of a node that is running (``show platform``).
-_XR_RUNNING = ("IOS XR RUN", "OPERATIONAL")
-
-
-def _xr_modules(text: str) -> dict[str, str]:
-    """The nodes of ``show platform``: type and state. Which route processor
-    is active and the config state column are left out."""
-    items: dict[str, str] = {}
-    for line in text.splitlines():
-        columns = re.split(r"\s{2,}", line.strip())
-        if len(columns) >= 3 and _XR_NODE.match(columns[0]):
-            items[columns[0]] = f"{_XR_ROLE.sub('', columns[1])} {columns[2]}"
-    return items
-
-
-_XR_PAIR = re.compile(
-    r"^\s*(?P<one>\d+/\w+/CPU\d+)(?:\([A-Z]\))?\s+(?P<two>\d+/\w+/CPU\d+)(?:\([A-Z]\))?\s*"
-    r"\(\s*(?:Node )?(?P<state>Ready|Not Ready)\b"
-)
-
-
-def _xr_redundancy(text: str) -> dict[str, str]:
-    """The node pairs of ``show redundancy summary``: standby ready or not.
-    Which of the two is active (it may move on a reload) and the NSR state
-    are left out."""
-    items: dict[str, str] = {}
-    for line in text.splitlines():
-        found = _XR_PAIR.match(line)
-        if found:
-            pair = " and ".join(sorted((found["one"], found["two"])))
-            items[pair] = found["state"].replace(" ", "")
-    return items
-
-
 _XR_SUPPLY = re.compile(
     r"^\s*(?P<name>\d+/P[MST]\d+(?:-PM\d+)?(?:/[A-Z0-9]+)*?)(?:/SP)?\s+\S+"
     # A fixed supply may print no volts or amps at all, only its status.
@@ -2076,8 +2041,8 @@ _PLATFORM_READERS: dict[str, dict[str, _Reader]] = {
     },
     "cisco_xr": {
         "port_channels": _xr_bundles,
-        "modules": _xr_modules,
-        "stack": _xr_redundancy,
+        "modules": platform_nodes,
+        "stack": redundancy_pairs,
         "environment": _xr_environment,
     },
     "juniper_junos": _JUNOS_READERS,
@@ -2186,7 +2151,7 @@ def _module_healthy(value: str) -> bool:
         return True
     from netcontrol.routes.upgrades import _module_status_ok
 
-    if value.endswith(_XR_RUNNING):
+    if value.endswith(RUNNING_NODE_STATES):
         return True
     parts = value.split()
     role = parts.pop() if len(parts) > 2 and parts[-1].startswith("inchassis") else None

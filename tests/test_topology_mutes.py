@@ -196,6 +196,8 @@ async def test_list_and_delete_several_mutes_by_id():
 
 async def test_empty_index_is_falsy_and_matches_nothing():
     await _seed()
+    for rule in await db_module.list_topology_monitoring_rules():  # the built-in one
+        await db_module.delete_topology_monitoring_rule(rule["id"])
     index = await db_module.load_topology_mute_index()
     assert not index
     assert index.match(_as(DEVICE)) is None and index.match(_as(TUNNEL)) is None

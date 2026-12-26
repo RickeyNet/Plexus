@@ -230,6 +230,9 @@ async def migrate(sqlite_path: str, postgres_url: str, dry_run: bool, with_check
                 inserted_counts[table] = await _insert_rows(conn, table, cols, rows)
 
             await _set_sequences(conn)
+            # Old data makes this an update, not a new install: the built-in
+            # not monitored rule must not hide anything by itself.
+            await conn.execute("UPDATE topology_monitoring_rules SET enabled = 0 WHERE created_by = 'Plexus'")
 
         print("Inserted rows into PostgreSQL:")
         for table in TABLE_ORDER:

@@ -158,7 +158,7 @@ def _host_resources(ram_used_units: int = 2_097_152) -> dict:
     }
 
 
-@pytest.mark.parametrize("device_type", ["arista_eos", "paloalto_panos", "linux"])
+@pytest.mark.parametrize("device_type", ["arista_eos", "paloalto_panos", "cato_socket", "linux"])
 async def test_host_resources_reads_the_ram_row_times_its_unit(monkeypatch, device_type):
     res = await _poll(monkeypatch, device_type, _up(**_host_resources()))
     assert res["cpu_percent"] == 25.0
@@ -204,6 +204,7 @@ async def test_every_vendor_family_is_covered():
         "hp_procurve",
         "aruba_procurve",
         "apc_ups",
+        "cato_socket",
     }
     assert set(VENDOR_OID_DEFAULTS) == covered
 

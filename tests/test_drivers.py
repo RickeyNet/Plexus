@@ -1112,61 +1112,18 @@ def test_cisco_xr_parse_serial_rejects_unrelated_lines() -> None:
     assert drv.parse_serial_number(noise) is None
 
 
-def test_cisco_xr_upgrade_has_discrete_prestage() -> None:
-    # XR install mode has a real two-phase workflow: ``install add
-    # source`` pre-stages packages into the install repository, then
-    # ``install activate`` later flips to them and reboots.  The route
-    # uses this to keep transfer / add distinct from activate-and-reboot
-    # so the operator can approve activate in a maintenance window
-    # after the slow upload finishes (same shape as IOS-XE install
-    # mode).  Flipping this to False would collapse the two phases
-    # into one and remove the approval gate from the XR upgrade flow.
-    assert get_driver("cisco_xr").upgrade_has_discrete_prestage() is True
-
-
-def test_cisco_xr_install_add_command_uses_source_keyword() -> None:
-    # The ``source`` keyword is required - without it XR interprets
-    # the command as ``install add`` with a missing argument and
-    # prompts interactively.  Regression guard against dropping the
-    # keyword and hanging every XR upgrade at a prompt.  ``image_path``
-    # is the device-side full path (e.g. ``harddisk:asr9k-...iso``);
-    # the driver doesn't second-guess the caller's path format.
+def test_cisco_xr_upgrade_is_one_install_replace() -> None:
     drv = get_driver("cisco_xr")
-    assert (
+    assert drv.upgrade_has_discrete_prestage() is False
+    assert drv.upgrade_supports_commit_hold() is True
+    with pytest.raises(DriverCapabilityError):
         drv.upgrade_install_add_command("harddisk:asr9k-mini-x64-7.5.2.iso")
-        == "install add source harddisk:asr9k-mini-x64-7.5.2.iso"
-    )
-
-
-def test_cisco_xr_install_add_preserves_caller_path_format() -> None:
-    # XR's filesystem is ``harddisk:`` or ``disk0:`` rather than
-    # IOS-XE's ``flash:``, but the driver does not normalize the
-    # caller's prefix.  Regression guard against silently rewriting
-    # the path - if the caller picked ``disk0:`` for a reason (e.g.
-    # the active boot disk on this chassis differs from the default),
-    # the driver must not change it to ``harddisk:``.
-    drv = get_driver("cisco_xr")
-    assert (
-        drv.upgrade_install_add_command("disk0:asr9k-mini-x64-7.5.2.iso")
-        == "install add source disk0:asr9k-mini-x64-7.5.2.iso"
-    )
-
-
-def test_cisco_xr_activate_uses_synchronous_keyword() -> None:
-    # Bare ``install activate`` activates all newly-added inactive
-    # packages - no op-ID argument needed when stage and activate run
-    # back-to-back in the route.  ``synchronous`` makes the command
-    # block until activate completes (or the reload drops the SSH
-    # session), which is the XR equivalent of XE's ``prompt-level
-    # none`` - both suppress the interactive prompt that would
-    # otherwise hang the route.  Image path is not interpolated
-    # because the activate operates on whatever was just added.
-    drv = get_driver("cisco_xr")
-    cmds = drv.upgrade_activate_commands("harddisk:asr9k-mini-x64-7.5.2.iso")
-    assert cmds == ["install activate synchronous"]
-    # XE's ``prompt-level none`` noun must not leak into XR - it's
-    # not a valid XR keyword and would parse-error.
-    assert "prompt-level" not in cmds[0]
+    # No ``commit`` keyword: that would commit before the state is compared.
+    assert drv.upgrade_activate_commands("harddisk:asr9k-mini-x64-7.5.2.iso") == [
+        "install replace /harddisk:/asr9k-mini-x64-7.5.2.iso noprompt"
+    ]
+    with pytest.raises(DriverCapabilityError):
+        drv.upgrade_activate_commands("harddisk:asr9k-mini-x64-7.5.2.iso", issu=True)
 
 
 def test_cisco_xr_commit_command() -> None:
@@ -1559,8 +1516,10 @@ def test_other_drivers_do_not_claim_issu() -> None:
     for dt in ("cisco_xr", "juniper_junos", "arista_eos", "cisco_ios"):
         drv = get_driver(dt)
         assert drv.upgrade_supports_issu() is False, dt
-        with pytest.raises(DriverCapabilityError):
-            drv.upgrade_redundancy_show_command()
+        # IOS-XR reads its route processor pairs; the others have no check.
+        if dt != "cisco_xr":
+            with pytest.raises(DriverCapabilityError):
+                drv.upgrade_redundancy_show_command()
         # Overrides accept the base-class ``issu`` kwarg (mypy override
         # compatibility) but must refuse it rather than silently reload.
         with pytest.raises(DriverCapabilityError, match="ISSU"):

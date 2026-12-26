@@ -142,6 +142,13 @@ beforeEach(() => {
 });
 
 describe('TopologyEntitiesView', () => {
+  it('badges a dormant Meraki device Dormant and an offline one Down', () => {
+    const device = (n: number, raw_status: string) => tunnelEntity(n, { entity_type: 'device', raw_status });
+    const badges = (raw: string) => />(dormant|down)</.exec(render([device(1, raw)]))?.[1];
+    expect(badges('dormant')).toBe('dormant');
+    expect(badges('offline')).toBe('down');
+  });
+
   it('gives each row a labelled checkbox and the header one over the rows listed', () => {
     const html = render();
     expect(checkbox(html, 'Select every row listed')).not.toContain('checked');

@@ -8,12 +8,12 @@ description: Use when adding or changing a Plexus background loop or scheduled t
 ## Inputs
 
 - `agent-index/backend/monitoring.md` "Background loops"; `agent-index/backend/app-and-auth.md` "Startup".
-- Each loop, its start and sleep: `agent-index/generated/background-loops.md`.
+- Loops: `agent-index/generated/background-loops.md`; missing? `python tools/build_agent_index.py`.
 - Code: `netcontrol/app.py` (`lifespan`), `netcontrol/task_supervision.py`,
   `netcontrol/executors.py`, `netcontrol/routes/state.py`.
-- Owners: `add-monitoring-metric-or-alert` (poll data, alerts), `add-db-table-or-query`
-  (prune queries), `add-vendor-integration`, `add-cloud-or-source-feature` (collectors),
-  `fix-performance-issue` (stalls), `run-tests-locally`.
+- Owners: `add-monitoring-metric-or-alert` (polls, alerts), `add-db-table-or-query`
+  (pruning), `add-vendor-integration`, `add-cloud-or-source-feature` (collectors),
+  `fix-performance-issue`, `run-tests-locally`.
 
 ## Steps
 

@@ -920,6 +920,45 @@ export function useSetHostsMonitoringMode() {
   });
 }
 
+/**
+ * Which of these hosts the user may change (`host_ids`) and how many they may
+ * not (`skipped`); nothing is changed.
+ */
+export function previewHostsMonitoringMode(
+  hostIds: number[],
+  mode: MonitoringMode | null,
+): Promise<{ host_ids: number[]; skipped: number }> {
+  return apiRequest('/hosts/monitoring-mode', {
+    method: 'POST',
+    body: { host_ids: hostIds, monitoring_mode: mode, skip_denied: true, preview: true },
+  });
+}
+
+/**
+ * As `useSetHostsMonitoringMode`, leaving out the hosts the user may not
+ * change; open poll alerts of hosts now off are closed.
+ */
+export function useSetDevicesMonitoringMode() {
+  const qc = useQueryClient();
+  return useMutation<
+    { ok: boolean; updated: number; skipped: number; alerts_closed: number },
+    Error,
+    { hostIds: number[]; mode: MonitoringMode | null }
+  >({
+    mutationFn: ({ hostIds, mode }) =>
+      apiRequest('/hosts/monitoring-mode', {
+        method: 'POST',
+        body: { host_ids: hostIds, monitoring_mode: mode, skip_denied: true },
+      }),
+    onSuccess: () => {
+      invalidateInventory(qc);
+      for (const root of ['monitoring-polls', 'monitoring-summary', 'monitoring-alerts']) {
+        void qc.invalidateQueries({ queryKey: [root] });
+      }
+    },
+  });
+}
+
 /** Tests the host's saved effective profile (its own, else its group's) against its IP. */
 export function useTestHostSnmpProfile() {
   return useMutation<SnmpTestResponse, Error, { hostId: number }>({

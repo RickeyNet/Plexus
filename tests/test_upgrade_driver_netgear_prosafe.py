@@ -115,11 +115,11 @@ def test_releases_compare_as_four_numbers():
 def test_boot_vars_name_the_backup_slot():
     state = SW.parse_boot_vars(bootvar((OLD, NEW), (OLD, NEW)))
     assert SW.upgrade_backup_slot(state) == "image2"
-    assert SW.upgrade_slot_problem(state, "image2", NEW) == ""
+    assert SW.upgrade_unit_slot_problem(state, "image2", NEW) == ""
     assert SW.upgrade_overwrite_refusal("image2", state) == ""
     assert "never overwritten" in SW.upgrade_overwrite_refusal("image1", state)
     mixed = SW.parse_boot_vars(bootvar((OLD, NEW), (OLD, "none")))
-    assert "unit 2 has none" in SW.upgrade_slot_problem(mixed, "image2", NEW)
+    assert "unit 2 has none" in SW.upgrade_unit_slot_problem(mixed, "image2", NEW)
 
 
 def test_a_selected_but_not_running_image_leaves_no_backup_slot():

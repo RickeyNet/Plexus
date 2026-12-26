@@ -7,6 +7,7 @@ description: Use when updating Plexus Python or npm dependencies, merging or rep
 
 ## Inputs
 
+- No `agent-index/generated/`? Run `python tools/build_agent_index.py` first.
 - `agent-index/operations.md`: "Image (`Dockerfile`)", "`scripts/` and `tools/`",
   "Gotchas" (`agent-index/generated/sections/operations.md`).
 - `agent-index/testing-and-ci.md`: "`ci.yml` jobs and steps"

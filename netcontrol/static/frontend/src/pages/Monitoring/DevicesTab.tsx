@@ -1,8 +1,10 @@
-import { useSyncExternalStore } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { useAuthStatus } from '@/api/auth';
 import { Badge } from '@/components/Badge';
+import { BusyButton } from '@/components/BusyButton';
+import { useDialogs } from '@/components/DialogProvider-context';
 import { DeviceLink } from '@/components/DeviceLink';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
@@ -10,15 +12,17 @@ import { QueryError } from '@/components/QueryError';
 import { Pager } from '@/components/Pager';
 import {
   MONITORING_PAGE_SIZE,
+  monitoringPollHostIds,
   monitoringPollsExportPath,
   useMonitoringPolls,
   useMonitoringSummary,
+  type MonitoringMode,
   type MonitoringPoll,
 } from '@/api/monitoring';
 import { StatGrid, StatTile } from '@/components/StatTile';
 import { clickableProps } from '@/lib/clickable';
 import { formatBackendDateTime } from '@/lib/datetime';
-import { countLabel } from '@/lib/formatCount';
+import { countLabel, formatCount } from '@/lib/formatCount';
 import { healthState, reasonLine } from '@/lib/healthReason';
 import {
   MONITORED_BY_FILTERS,
@@ -53,6 +57,8 @@ import {
   subscribePollProgress,
 } from './pollNowStore';
 import { devicePath } from '@/lib/devicePath';
+import { BulkMonitoringModeModal } from '@/pages/Inventory/BulkMonitoringModeModal';
+import { useApplyMonitoringMode } from './useApplyMonitoringMode';
 
 // Monitoring > Devices > Devices: every inventory device with its state, the
 // line saying why it is flagged and its open alerts; a card opens the device
@@ -101,6 +107,56 @@ export function DevicesTab() {
 
   function pollNow() {
     void startPollNow();
+  }
+
+  // Setting the monitoring mode of many devices is an inventory change.
+  const canSetMode = canWriteFeature('inventory', useAuthStatus().data);
+  // The ticked devices (kept across pages), or `all`: every device the search
+  // and filters match. A new search or filter starts over.
+  const filters = JSON.stringify([search, monitoredBy, problems, down]);
+  const [picked, setPicked] = useState({ filters, ids: new Set<number>(), all: false });
+  const current = picked.filters === filters;
+  const ticked = current ? picked.ids : new Set<number>();
+  const allMatching = current && picked.all;
+  const selectedCount = allMatching ? total : ticked.size;
+  const pageTicked = rows.length > 0 && rows.every((p) => ticked.has(p.host_id));
+  const select = (ids: Set<number>, all = false) => setPicked({ filters, ids, all });
+
+  function toggle(ids: number[], on: boolean) {
+    const next = new Set(ticked);
+    for (const id of ids) {
+      if (on) next.add(id);
+      else next.delete(id);
+    }
+    select(next);
+  }
+
+  const { alert } = useDialogs();
+  const applyModeChange = useApplyMonitoringMode();
+  const [choosing, setChoosing] = useState<number[] | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  // The devices are fixed here, so the count confirmed is what is changed.
+  async function chooseMode() {
+    setBusy(true);
+    try {
+      const ids = allMatching
+        ? (await monitoringPollHostIds({ q: search, monitored_by: monitoredBy || null, down, problems })).host_ids
+        : [...ticked];
+      if (ids.length) setChoosing(ids);
+      else void alert({ title: 'Nothing to change', message: 'No device matches the search and filter.' });
+    } catch (e) {
+      void alert({ message: (e as Error).message, variant: 'error' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function applyMode(ids: number[], mode: MonitoringMode | null) {
+    setChoosing(null);
+    setBusy(true);
+    if (await applyModeChange(ids, mode)) select(new Set());
+    setBusy(false);
   }
 
   const showProgress = progress.active || (progress.startedAt != null && (progress.completed > 0 || progress.failed || progress.title));
@@ -229,9 +285,61 @@ export function DevicesTab() {
         />
       )}
 
+      {canSetMode && rows.length > 0 && (
+        <div className="toolbar">
+          <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+            <input
+              type="checkbox"
+              checked={allMatching || pageTicked}
+              disabled={allMatching || busy}
+              onChange={(e) => toggle(rows.map((p) => p.host_id), e.target.checked)}
+            />
+            Select page
+          </label>
+          {total > rows.length && !allMatching && (
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => select(new Set(), true)}>
+              Select all matching ({formatCount(total)})
+            </button>
+          )}
+          {selectedCount > 0 && (
+            <>
+              <span className="text-muted">
+                {allMatching ? `All ${formatCount(total)} matching selected` : `${formatCount(selectedCount)} selected`}
+              </span>
+              <BusyButton className="btn btn-sm btn-primary" busy={busy} onClick={() => void chooseMode()}>
+                Set monitoring
+              </BusyButton>
+              <button type="button" className="btn btn-sm btn-ghost" onClick={() => select(new Set())}>
+                Clear selection
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      {choosing && (
+        <BulkMonitoringModeModal
+          hostIds={choosing}
+          onClose={() => setChoosing(null)}
+          onChoose={(mode) => void applyMode(choosing, mode)}
+        />
+      )}
+
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
         {rows.map((p) => (
-          <PollRow key={p.host_id} poll={p} onOpen={() => void navigate(devicePath(p.host_id))} />
+          <PollRow
+            key={p.host_id}
+            poll={p}
+            onOpen={() => void navigate(devicePath(p.host_id))}
+            selection={
+              canSetMode
+                ? {
+                    checked: allMatching || ticked.has(p.host_id),
+                    disabled: allMatching,
+                    onChange: (on) => toggle([p.host_id], on),
+                  }
+                : null
+            }
+          />
         ))}
       </div>
       <Pager
@@ -271,7 +379,13 @@ function SummaryCards() {
   );
 }
 
-function PollRow({ poll, onOpen }: { poll: MonitoringPoll; onOpen: () => void }) {
+interface RowSelection {
+  checked: boolean;
+  disabled: boolean;
+  onChange: (on: boolean) => void;
+}
+
+function PollRow({ poll, onOpen, selection }: { poll: MonitoringPoll; onOpen: () => void; selection: RowSelection | null }) {
   const cpuColor = poll.cpu_percent == null ? 'text-muted' : poll.cpu_percent >= 90 ? 'danger' : poll.cpu_percent >= 70 ? 'warning' : 'success';
   const memColor = poll.memory_percent == null ? 'text-muted' : poll.memory_percent >= 90 ? 'danger' : poll.memory_percent >= 70 ? 'warning' : 'success';
   const polled = showsPollMetrics(poll);
@@ -295,6 +409,16 @@ function PollRow({ poll, onOpen }: { poll: MonitoringPoll; onOpen: () => void })
     <div className="card card-clickable" aria-label={`Open device page of ${poll.hostname || poll.ip_address || `device ${poll.host_id}`}`} {...clickableProps(onOpen)}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+          {selection && (
+            <input
+              type="checkbox"
+              aria-label={`Select ${poll.hostname || poll.ip_address || `device ${poll.host_id}`}`}
+              checked={selection.checked}
+              disabled={selection.disabled}
+              onClick={(e) => e.stopPropagation()}
+              onChange={(e) => selection.onChange(e.target.checked)}
+            />
+          )}
           <span style={{ width: 8, height: 8, borderRadius: '50%', background: `var(--${statusDot})`, display: 'inline-block' }} />
           <strong onClick={(e) => e.stopPropagation()}>
             <DeviceLink hostId={poll.host_id} name={poll.hostname} address={poll.ip_address} />

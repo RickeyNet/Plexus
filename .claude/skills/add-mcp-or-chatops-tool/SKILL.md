@@ -9,7 +9,7 @@ description: Use when adding or changing a Plexus MCP tool (AI access), a ChatOp
 
 - `agent-index/backend/other-subsystems.md`: "Key files", "Gotchas, one per
   subsystem", "Reuse, don't rewrite"
-  (`agent-index/generated/sections/backend-other-subsystems.md`).
+  (`python tools/outline.py <file>`).
 - Code: `netcontrol/mcp/registry.py`, `netcontrol/mcp/dispatch.py` (`page_args`),
   `netcontrol/mcp/auth.py`, `netcontrol/mcp/tools/_common.py` (`schema`),
   `netcontrol/chatops/commands.py`, `netcontrol/graphql_api/models.py`,

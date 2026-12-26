@@ -169,18 +169,22 @@ def run(monkeypatch: pytest.MonkeyPatch, tmp_path):
     monkeypatch.setattr(upgrades, "_emit_device_status", noop)
     monkeypatch.setattr(upgrades, "_local_image_path", lambda name: str(image))
 
-    async def go(phase, switch, *, copy=None, options=None, reconnect=True):
+    async def go(phase, switch, *, copy=None, options=None, reconnect=True, dev=None):
         connections = []
 
         async def connect(*args, **kwargs):
             if connections and not reconnect:
                 raise OSError("Connection refused")
+            if connections:
+                switch.dropped = False  # a new session answers
             connections.append(switch)
             return switch
 
         def scp(conn, **kwargs):
             rec["copies"].append(kwargs)
-            if copy == "drop":
+            if copy in ("drop", "cut"):
+                if copy == "cut":  # part of the image got to flash
+                    switch.files[IMAGE] = (10, "c" * 128)
                 switch.dropped = True
                 raise OSError("Socket is closed")
             if copy == "refused":
@@ -198,7 +202,14 @@ def run(monkeypatch: pytest.MonkeyPatch, tmp_path):
         monkeypatch.setattr(upgrades, "_wait_for_reboot", back)
         monkeypatch.setattr(upgrades, "_connect_device", connect)
         monkeypatch.setattr(upgrades, "file_transfer", scp)
-        dev = {"id": 5, "host_id": 7, "hostname": "leaf-a1", "ip_address": "192.0.2.10", "target_image": IMAGE}
+        dev = {
+            "id": 5,
+            "host_id": 7,
+            "hostname": "leaf-a1",
+            "ip_address": "192.0.2.10",
+            "target_image": IMAGE,
+            **(dev or {}),
+        }
         image_map = [("DCS-7050TX", IMAGE)]
         rec["row"] = {**dev, **rec["row"]}
         await getattr(upgrades, f"_device_{phase}")(1, dev, {}, image_map, options or {"state_settle_wait": 0})
@@ -241,6 +252,21 @@ async def test_prestage_warns_about_an_mlag_pair(run) -> None:
     rec = await run("prestage", switch)
     assert rec["updates"]["prestage_status"] == "completed"
     assert _said(rec, "warn", "MLAG pair pair1 (not healthy: negotiation status is Connecting")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["prestage", "transfer"])
+@pytest.mark.parametrize(
+    ("reply", "warns"),
+    [("% Unavailable command (not supported on this hardware platform)\n", False), ("% Invalid input\n", True)],
+)
+async def test_a_switch_without_show_module_gets_no_warning(run, phase: str, reply: str, warns: bool) -> None:
+    switch = _Switch()
+    switch.modules = reply
+    rec = await run(phase, switch)
+    assert rec["updates"][f"{phase}_status"] == "completed", rec["log"]
+    assert "show module" in switch.commands
+    assert _said(rec, "warn", "modules could not be read") is warns
 
 
 @pytest.mark.asyncio
@@ -313,6 +339,17 @@ async def test_transfer_fails_on_a_dropped_session(run, reconnect: bool) -> None
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("options", "why"), [({}, "SHA-512 mismatch after"), ({"skip_md5": True}, "size mismatch: 10 bytes")]
+)
+async def test_transfer_fails_a_cut_short_image_after_reconnecting(run, options: dict, why: str) -> None:
+    rec = await run("transfer", _Switch(), copy="cut", options=options)
+    assert _said(rec, "success", "Image found on flash despite SCP error")
+    assert rec["updates"]["transfer_status"] == "failed"
+    assert why in rec["updates"]["error_message"]
+
+
+@pytest.mark.asyncio
 async def test_a_refused_copy_names_scp_and_the_shell(run) -> None:
     """The library's Linux commands need bash, which the account may not enter."""
     rec = await run("transfer", _Switch(), copy="refused")
@@ -371,7 +408,10 @@ PUT_BACK = ["configure terminal", f"boot system {OLD_PATH}"]
 @pytest.mark.asyncio
 async def test_activate_upgrades_and_verifies(run) -> None:
     switch = _ready()
+    at_reload = []
+    switch.on["reload now"] = lambda: at_reload.append(run.rec["updates"].get("restart_note"))
     rec = await run("activate", switch)
+    assert at_reload == ["reload_sent"]  # stored before it goes: a restart mid-send
     assert _changed(switch) == [*POINT, SAVE, "reload now"]
     # Read back between the change and the save.
     sent = switch.commands
@@ -430,6 +470,79 @@ async def test_a_failed_comparison_never_finishes_by_itself(run) -> None:
     rec["states"]["after"] = STATE_OK
     await run("verify", switch)
     assert rec["updates"]["verify_status"] == "completed"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("after", "kept"), [(STATE_OK, "verified"), (STATE_LOSS, "failed")])
+async def test_a_later_step_keeps_the_result(run, after: dict, kept: str) -> None:
+    """Transfer and Check status on the upgraded switch copy nothing, and
+    leave its phase and the reason it failed as they were."""
+    switch = _ready()
+    run.rec["states"]["after"] = after
+    rec = await run("activate", switch)
+    error = rec["updates"].get("error_message", "")
+    assert bool(error) == (kept == "failed")
+    for phase in ("transfer", "verify_prestage", "transfer"):
+        # What the next run reads from the database.
+        row = {**rec["row"], **rec["updates"]}
+        dev = {k: row[k] for k in ("phase", "verify_status", "error_message") if k in row}
+        dev["phase"] = dev.get("phase") or "completed"
+        rec["row"] = row
+        await run(phase, switch, dev=dev)
+        assert rec["updates"]["phase"] == kept, phase
+        assert rec["updates"]["error_message"] == error, phase
+    assert rec["copies"] == []
+    assert _said(rec, "warn", "the first boot on a new release takes longer")
+    assert not _said(rec, "warn", "ROMMON")
+
+
+def _next_run(run) -> dict:
+    """The device as the next run reads it from the database."""
+    row = run.rec["row"] = {**run.rec["row"], **run.rec["updates"]}
+    return {k: row[k] for k in ("phase", "verify_status", "error_message") if k in row}
+
+
+@pytest.mark.asyncio
+async def test_prestage_keeps_a_failed_comparison(run) -> None:
+    switch = _ready()
+    run.rec["states"]["after"] = STATE_LOSS
+    rec = await run("activate", switch)
+    reason = rec["updates"]["error_message"]
+    assert "differs from the state before Activate" in reason
+    for phase in ("prestage", "transfer"):
+        await run(phase, switch, dev=_next_run(run))
+        row = rec["updates"]
+        assert row[f"{phase}_status"] == "completed", rec["log"]
+        assert (row["phase"], row["verify_status"], row["error_message"]) == ("failed", "failed", reason), phase
+
+
+@pytest.mark.asyncio
+async def test_a_prestage_that_fails_or_stops_keeps_the_reason(run, monkeypatch) -> None:
+    switch = _ready()
+    run.rec["states"]["after"] = STATE_LOSS
+    rec = await run("activate", switch)
+    reason = rec["updates"]["error_message"]
+
+    # A restart partway: what was stored when Prestage began is all there is.
+    async def stop(*args, **kwargs):
+        raise asyncio.CancelledError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(upgrades, "_emit_upgrade_advisories", stop)
+        with pytest.raises(asyncio.CancelledError):
+            await run("prestage", switch, dev=_next_run(run))
+    assert rec["updates"]["error_message"] == reason
+
+    boot, switch.boot = switch.boot, "missing.swi"
+    for _ in range(2):  # its own error each time, never stacked
+        await run("prestage", switch, dev=_next_run(run))
+        error = rec["updates"]["error_message"]
+        assert rec["updates"]["prestage_status"] == "failed"
+        assert "missing.swi" in error and error.endswith(reason) and error.count(reason) == 1
+    switch.boot = boot
+    for phase in ("prestage", "transfer"):
+        await run(phase, switch, dev=_next_run(run))
+        assert (rec["updates"]["phase"], rec["updates"]["error_message"]) == ("failed", reason), phase
 
 
 @pytest.mark.asyncio
@@ -497,6 +610,7 @@ async def test_a_stop_before_the_reload_puts_the_previous_image_back(run, comman
     assert switch.boot == RUNNING_IMAGE
     assert _changed(switch)[-2:] == PUT_BACK
     assert switch.release == "4.32.4M"
+    assert rec["updates"]["restart_note"] == ""
 
 
 @pytest.mark.asyncio
@@ -545,6 +659,30 @@ async def test_cancel_puts_the_previous_image_back(run) -> None:
     switch.on.clear()  # and the device can be started again
     await run("activate", switch)
     assert rec["updates"]["verify_status"] == "completed", rec["log"]
+
+
+@pytest.mark.asyncio
+async def test_cancel_during_the_read_after_the_save_puts_the_previous_image_back(run, monkeypatch) -> None:
+    """The phase is cancelled while the device row is read, between the save and the reload."""
+    switch = _ready()
+    saved = []
+    switch.on[SAVE] = lambda: saved.append(True)
+    read = db.get_upgrade_device
+
+    async def get_device(dev_id):
+        if saved:
+            saved.clear()
+            task.cancel()
+            await asyncio.sleep(0)  # the cancel arrives inside this read
+        return await read(dev_id)
+
+    monkeypatch.setattr(db, "get_upgrade_device", get_device)
+    task = asyncio.create_task(run("activate", switch))
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert switch.boot == RUNNING_IMAGE and "reload now" not in switch.commands
+    message = run.rec["updates"]["error_message"]
+    assert "Cancelled before the reload" in message and f"Boot image put back to {OLD_PATH}" in message
 
 
 @pytest.mark.asyncio
@@ -693,3 +831,13 @@ async def test_records_on_the_real_database(monkeypatch) -> None:
     await upgrades._warn_interrupted_boot_changes()
     assert [(device, level) for device, level, _ in said] == [(first, "warn")]
     assert IMAGE in said[0][2] and f"boot system {OLD_PATH}" in said[0][2]
+
+    await upgrades._warn_interrupted_boot_changes()
+    assert len(said) == 1
+
+    # A later Activate that got as far as the reload is told of, to Verify.
+    await db.update_upgrade_device(first, restart_note="reload_sent")
+    await upgrades._warn_interrupted_boot_changes()
+    await upgrades._warn_interrupted_boot_changes()
+    assert len(said) == 2
+    assert "Run Verify" in said[1][2] and "point back" not in said[1][2] and "boot system" not in said[1][2]

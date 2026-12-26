@@ -168,6 +168,21 @@ describe('describeImportResult', () => {
     ]);
   });
 
+  it('tells the user to switch an existing Cato Socket kept in source mode to full', () => {
+    const upd = { host_id: 1, hostname: 'sock-a', previous_device_type: 'icmp_only', device_type: 'cato_socket' };
+    const lines = describeImportResult({
+      ...base,
+      updated: [
+        { ...upd, monitoring_mode: 'full', previous_monitoring_mode: 'source' },
+        { ...upd, host_id: 2, hostname: 'sock-b', monitoring_mode: 'full' },
+      ],
+    });
+    expect(lines).toContain(
+      '1 Cato Socket already in the inventory (sock-a) switched from monitored from the source to Full, so Plexus polls it.',
+    );
+    expect(describeImportResult({ ...base, updated: [{ ...upd, monitoring_mode: 'full' }] })).toHaveLength(4);
+  });
+
   it('reports a kept profile, an existing policy and monitoring being off', () => {
     const lines = describeImportResult({
       ...base,

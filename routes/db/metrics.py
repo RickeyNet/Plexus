@@ -72,6 +72,7 @@ __all__ = [
     "get_interface_error_stats_for_host",
     "upsert_interface_error_stat",
     "upsert_interface_error_stats_batch",
+    "forget_interface_counter_baselines",
     "create_interface_error_event",
     "get_interface_error_events",
     "get_interface_error_event",
@@ -1505,6 +1506,27 @@ async def upsert_interface_error_stats_batch(
             )
         await db.commit()
         return len(rows)
+    finally:
+        await db.close()
+
+
+async def forget_interface_counter_baselines(host_id: int) -> None:
+    """Make a host's stored interface counters unusable as a rate's start,
+    after the device restarted: its counters began again from zero, so no
+    difference against a reading from before means anything, also for an
+    interface the next polls do not read at once. The octets lose their
+    ``counter_source`` (no shared baseline) and the error, discard and packet
+    counters become NULL (no rate, and no previous rate, against them); the
+    next read of each is its new starting point."""
+    nulls = ", ".join(f"{field} = NULL" for field, _metric in INTERFACE_ERROR_COUNTERS)
+    db = await _dbcore.get_db()
+    try:
+        await db.execute("UPDATE interface_stats SET counter_source = '' WHERE host_id = ?", (host_id,))
+        await db.execute(
+            f"UPDATE interface_error_stats SET {nulls} WHERE host_id = ?",  # nosec B608 - fixed column names
+            (host_id,),
+        )
+        await db.commit()
     finally:
         await db.close()
 

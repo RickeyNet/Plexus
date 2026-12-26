@@ -212,11 +212,29 @@ export function MonitoringTab() {
                 <option value="info">All alerts</option>
               </select>
             </div>
+            <CheckboxField
+              label="Run diagnosis runbooks when an alert is raised"
+              checked={draft.diagnosis_on_alert_raise}
+              onChange={(v) => setDraft({ ...draft, diagnosis_on_alert_raise: v })}
+              help="A new alert starts the runbooks that name it (Delegator > Diagnosis), signing in with the service credential, and keeps the finding with the alert. At most 3 runs per device in 10 minutes."
+            />
             {num(
               'Host down after (polls)',
               'host_down_after_polls',
               1,
               'Failed polls in a row before a host is reported down (1 to 10).',
+            )}
+            {num(
+              'Flapping after (changes)',
+              'flap_change_count',
+              0,
+              'Changes between up and down that make a device, link or tunnel flapping: one alert holds back its down and recovery notices (2 to 100; 0 turns it off).',
+            )}
+            {num(
+              'Flapping window (minutes)',
+              'flap_window_minutes',
+              5,
+              'The time those changes happen in, and how long without a change ends the flapping alert (5 to 1440).',
             )}
             {num(
               'Not polled after (intervals)',
@@ -268,14 +286,21 @@ export function MonitoringTab() {
                 value={draft.interface_down_alert_scope}
                 aria-describedby={`${fid}-if-down-scope-help`}
                 onChange={(e) =>
-                  setDraft({ ...draft, interface_down_alert_scope: e.target.value === 'critical' ? 'critical' : 'all' })
+                  setDraft({
+                    ...draft,
+                    interface_down_alert_scope: e.target.value as MonitoringConfig['interface_down_alert_scope'],
+                  })
                 }
               >
                 <option value="all">All interfaces (count per device)</option>
                 <option value="critical">Critical interfaces only</option>
+                <option value="network_links">Links between network devices</option>
               </select>
               <div className="form-help" id={`${fid}-if-down-scope-help`}>
                 Critical only: no &quot;N interfaces down&quot; warning; critical interfaces and interface rules still alert.
+                Links between network devices: a down port counts only if it is critical, in a port-channel, or its last
+                known CDP/LLDP neighbor is a switch, router, firewall or access point. An unplugged computer, printer or
+                phone does not. Needs topology discovery or a Meraki source.
                 The Dashboard and Alerts &gt; Right now count interfaces down the same way.
               </div>
             </div>

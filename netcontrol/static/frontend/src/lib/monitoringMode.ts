@@ -7,7 +7,7 @@
  * (monitoringMode.test.ts).
  */
 import type { MonitoredBy, MonitoringMode, MonitoringPoll, MonitoringSource } from '@/api/monitoring';
-import type { Tone } from '@/lib/severity';
+import { type Tone, vendorDownWord } from '@/lib/severity';
 
 export const MONITORING_MODES: MonitoringMode[] = ['full', 'ping', 'source', 'off'];
 
@@ -116,7 +116,7 @@ export function sourceDeviceBadge(source: MonitoringSource): { tone: Tone; label
     case 'degraded':
       return { tone: 'warning', label: 'Degraded (source)' };
     case 'down':
-      return { tone: 'danger', label: 'Down (source)' };
+      return { tone: 'danger', label: `${vendorDownWord(source.provider, source.raw_status, source.state) ?? 'Down'} (source)` };
     default:
       return { tone: 'neutral', label: source.missing ? 'Not in last collection' : 'Unknown (source)' };
   }

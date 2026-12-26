@@ -15,8 +15,8 @@ the paths given on the command line. For them it runs, with CI's commands:
   Vite/TS config changed; ``--full`` adds ``npm run build``), with a warning
   when ``node_modules`` no longer matches ``package-lock.json``;
 - always: the wiki check, ``tools/build_agent_index.py`` (it rewrites
-  ``agent-index/generated/``, so a guide edit never leaves stale section maps;
-  CI runs ``--check``), and ``tools/check_rules.py`` when it exists.
+  ``agent-index/generated/``, which Git does not track, so a missing or old copy
+  is made right; CI builds it too), and ``tools/check_rules.py`` when it exists.
 
 Before the plan it lists, for information only, each hand-written doc line
 (agent-index guides, ``CLAUDE.md`` files, skills, ``AGENTS.md``) whose
@@ -242,8 +242,8 @@ def build_plan(changed: list[str], args: argparse.Namespace) -> tuple[Plan, list
         if args.full:
             plan.add("npm run build", [npm, "run", "build"], fe_dir)
     plan.add("wiki check", [sys.executable, "tools/build_wiki.py", "--check"])
-    # Rewrite rather than check: the section maps hold line numbers, so any guide
-    # edit changes them. CI's ``--check`` then fails only on an uncommitted rebuild.
+    # Git does not track the folder: build this checkout's copy, before check_rules,
+    # which checks the docs' links into it.
     plan.add("agent index rebuild", [sys.executable, "tools/build_agent_index.py"])
     if (ROOT / "tools" / "check_rules.py").is_file():
         plan.add("check_rules", [sys.executable, "tools/check_rules.py"])
@@ -263,8 +263,8 @@ def docs_naming(changed: list[str]) -> list[str]:
     from check_rules import backtick_tokens, doc_files, token_targets
 
     files = git("ls-files", "--cached", "--others", "--exclude-standard").splitlines()
-    # Generated files are rewritten by a tool; a doc naming a doc is a link, checked by ``doc-name``.
-    changed = [p for p in changed if not p.startswith("agent-index/generated/") and not p.endswith(".md")]
+    # A doc naming a doc is a link, checked by ``doc-name``.
+    changed = [p for p in changed if not p.endswith(".md")]
     out: list[str] = []
     for doc in doc_files(p for p in files if (ROOT / p).is_file()):
         text = (ROOT / doc).read_text(encoding="utf-8", errors="replace")

@@ -54,7 +54,7 @@ export function legacyIntegrationsLink(location: { pathname: string; search: str
  * A current state the Integrations sub-tab's rows can be filtered to;
  * `problem` is down or degraded, `muted` is everything muted whatever its state.
  */
-export type AvailabilityStateFilter = 'problem' | 'down' | 'degraded' | 'up' | 'unknown' | 'muted';
+export type AvailabilityStateFilter = 'problem' | 'down' | 'degraded' | 'up' | 'unknown' | 'muted' | 'not_monitored';
 
 /** The state filters, in the panel's order, with their labels. */
 export const AVAILABILITY_STATE_FILTERS: readonly { key: AvailabilityStateFilter; label: string }[] = [
@@ -64,6 +64,7 @@ export const AVAILABILITY_STATE_FILTERS: readonly { key: AvailabilityStateFilter
   { key: 'up', label: 'Up' },
   { key: 'unknown', label: 'Unknown' },
   { key: 'muted', label: 'Muted' },
+  { key: 'not_monitored', label: 'Not monitored' },
 ];
 
 /** Reads the `?state=` value; null when absent or not one of AVAILABILITY_STATE_FILTERS. */
@@ -74,22 +75,26 @@ export function parseAvailabilityState(value: string | null | undefined): Availa
 /**
  * Whether an entity is in the set `filter` names. A muted entity is never a
  * problem (as on the server, which leaves it out of the down and degraded
- * counts); up and unknown match by state alone.
+ * counts); up and unknown match by state alone. What a rule marks as not
+ * monitored is treated the same way.
  */
 export function matchesAvailabilityState(
-  entity: { current_state: string; muted?: boolean },
+  entity: { current_state: string; muted?: boolean; not_monitored?: object | null },
   filter: AvailabilityStateFilter,
 ): boolean {
   const state = entity.current_state;
   const muted = entity.muted === true;
+  const counted = !muted && !entity.not_monitored;
   switch (filter) {
+    case 'not_monitored':
+      return Boolean(entity.not_monitored);
     case 'muted':
       return muted;
     case 'problem':
-      return !muted && (state === 'down' || state === 'degraded');
+      return counted && (state === 'down' || state === 'degraded');
     case 'down':
     case 'degraded':
-      return !muted && state === filter;
+      return counted && state === filter;
     default:
       return state === filter;
   }

@@ -171,8 +171,8 @@ async def apply_to_dashboard(polls: list[dict], *, group_ids: Iterable[int] | No
     """The dashboard's device rows: the latest-poll rows of the polled
     hosts, plus one row per ``source`` host with a stored entity state
     (its ``poll_status``, ``reachability`` and ``down_since`` from the
-    entity). ``off`` hosts and ``source`` hosts with no state are left
-    out: they are not monitored, so they are neither up nor down.
+    entity). ``off`` hosts, ``source`` hosts with no state and those whose
+    entity a rule marks as not monitored are left out: they are not monitored, so they are neither up nor down.
     ``group_ids``: the caller's object scope."""
     try:
         hosts = await db.get_monitoring_mode_hosts(group_ids=group_ids)
@@ -191,12 +191,14 @@ async def apply_to_dashboard(polls: list[dict], *, group_ids: Iterable[int] | No
         return out
     try:
         states = await entity_states(linked.values())
+        rules = await db.load_topology_mute_index()
     except Exception as exc:  # noqa: BLE001 - the dashboard without the source hosts
         LOGGER.warning("monitored hosts: reading the source states failed: %s", redact_value(str(exc)))
         return out
     for host_id, key in linked.items():
-        view = source_view(states.get(key))
-        if view is None:
+        entity = states.get(key)
+        view = source_view(entity)
+        if view is None or (entity and rules.match_rule(entity)):
             continue
         host = by_id[host_id]
         row: dict[str, Any] = {

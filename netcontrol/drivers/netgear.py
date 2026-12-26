@@ -256,7 +256,7 @@ class NetgearManagedDriver(Driver):
             return ""
         return _other(state["next"])
 
-    def upgrade_slot_problem(self, state: dict, slot: str, target: str) -> str:
+    def upgrade_unit_slot_problem(self, state: dict, slot: str, target: str) -> str:
         slot = _slot(slot)
         if not state:
             return "The boot images could not be read"
@@ -430,7 +430,7 @@ class NetgearManagedDriver(Driver):
             return f"show bootvar lists {len(state['units'])} of {members} units"
         if state["current"] != state["next"]:
             return f"{state['next']} is selected for the next boot but {state['current']} is running"
-        if problem := self.upgrade_slot_problem(state, state["current"], target):
+        if problem := self.upgrade_unit_slot_problem(state, state["current"], target):
             return problem
         output = outputs.get("show switch", "")
         problems = _stack_problems(output)

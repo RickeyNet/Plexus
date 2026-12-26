@@ -303,7 +303,11 @@ every interface unless told otherwise (Cisco IOS: `snmp trap link-status`
 is on per interface by default), so an access switch raises one alert per
 port that goes down. Stop the traps on the access ports (`no snmp trap
 link-status` on Cisco IOS), or turn the rule off, or suppress
-`trap_link_down` for the hosts whose ports go down all day. The hardware rules resolve after 24
+`trap_link_down` for the hosts whose ports go down all day. With **Interface
+down alerts** on **Links between network devices** (**Settings >
+Monitoring**) the rule raises nothing for a port that does not count, such as
+an unplugged computer's
+([monitoring.md](monitoring.md#interface-down-alerts-links-between-network-devices)). The hardware rules resolve after 24
 hours without a new trap because several forms have no recovery trap; the
 poll's own checks keep reporting what is still down.
 

@@ -28,6 +28,7 @@ import { MuteEntityModal } from '@/components/MuteEntityModal';
 import { QueryError } from '@/components/QueryError';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { alertDetailLink } from '@/lib/healthReason';
+import { vendorDownWord } from '@/lib/severity';
 import { useParamFilter, useSetParams } from '@/lib/useLinkedParam';
 import { entityTypeLabel, muteBadgeTitle } from '@/pages/Dashboard/sourceHealth';
 import { sourceTypeLabel } from '@/pages/Topology/merakiHelpers';
@@ -37,6 +38,7 @@ import { formatSlaValue, slaMissFromOutages, slaMissLine } from './slaMiss';
 import { ENTITY_PARAM, parseTopologyEntityKey, topologyEntityKey, topologyEntityReasons } from './topologyEntities';
 import { TopologyEntityMeasurements } from './TopologyEntityMeasurements';
 import { hasEntityMetrics } from './topologyMetrics';
+import { notMonitoredTitle } from './topologyRules';
 import { useEntityMuteAccess, useEntityUnmute } from './useEntityMute';
 
 // Outages and state changes one detail lists, newest first.
@@ -110,8 +112,11 @@ export function TopologyEntityDetail({
         <div className="stack">
           <section aria-label="State">
             <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
-              <StatusBadge status={entity.current_state} />
+              <StatusBadge status={entity.current_state}>
+                {vendorDownWord(entity.provider, entity.raw_status, entity.current_state)?.toLowerCase()}
+              </StatusBadge>
               {entity.muted && <Badge size="sm">Muted</Badge>}
+              {entity.not_monitored && <Badge size="sm">Not monitored</Badge>}
               <span className="text-muted">
                 {sourceTypeLabel(entity.provider)}
                 {entity.org_name ? ` ${entity.org_name}` : ''} · {entityTypeLabel(entity.entity_type)}
@@ -119,6 +124,12 @@ export function TopologyEntityDetail({
               </span>
             </div>
             <Why entity={entity} />
+            {entity.not_monitored && (
+              <p>
+                {notMonitoredTitle(entity.not_monitored)}. It raises no alert and is left out of the counts; the rule is
+                under Monitoring &gt; Configure &gt; Not monitored.
+              </p>
+            )}
           </section>
 
           <DefinitionList

@@ -668,6 +668,8 @@ class CiscoNXOSDriver(CiscoShowInventory, CiscoStyleTables, Driver):
         command = f"install all nxos {_checked_path(image_path)}"
         return [command + (" non-disruptive" if issu else "") + (" skip-epld" if skip_epld else "")]
 
+    asks_before_install = True
+
     def upgrade_activate_prompt(self, output: str, *, issu: bool = False) -> UpgradeAnswer | None:
         line = _waiting(output)
         if not _INSTALL_QUESTION.search(line):
