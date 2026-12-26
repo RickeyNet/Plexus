@@ -843,6 +843,11 @@ class Driver:
         """What the operator must know before this install; nothing refused."""
         return []
 
+    def upgrade_sign_in_problem(self, running: str | None, target: str | None, model: str | None = None) -> str:
+        """Why this upgrade can leave nobody able to sign in, or ``""``. The
+        campaign option ``accept_password_reset`` lifts it."""
+        return ""
+
     def upgrade_reload_rollback_text(
         self, running: str | None, target: str | None, model: str | None = None, *, still_open: bool = False
     ) -> str:

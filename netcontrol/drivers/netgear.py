@@ -29,8 +29,9 @@ The ``upgrade_*`` methods follow
 docs/superpowers/specs/2026-12-21-upgrade-netgear-prosafe-design.md: M4250,
 M4300 and M4350 keep two images, ``image1`` and ``image2``, and a method that
 takes an image path here takes that slot name. No switch has been tried: a
-reply that is not the expected one refuses. The upgrade tool stays off
-(``upgrade_ready``) until its campaign steps exist.
+reply that is not the expected one refuses. The campaign runs Prestage,
+Transfer, Activate and Verify with them; the upgrade tool stays off
+(``upgrade_ready``) until Check status and the campaign form know them too.
 """
 
 from __future__ import annotations
@@ -87,6 +88,10 @@ _RELOAD_CONFIRM = re.compile(
 _COPY_CONFIRM = re.compile(r"Are you sure you want to start\?\s*\(y/n\)[ \t]*$", re.IGNORECASE)
 _COPY_DONE = re.compile(r"File transfer operation completed successfully", re.IGNORECASE)
 _SAVED = re.compile(r"Configuration Saved", re.IGNORECASE)
+# M4300: older password hashes are not migrated from this release on.
+_M4300_PASSWORDS = (12, 0, 17, 6)
+# From these on a password outside the policy must be replaced at first sign-in.
+_PASSWORD_POLICY = {"M4350": (14, 0, 6, 9), "M4250L": (13, 0, 5, 16)}
 _SUCCESS = re.compile(r"\bsuccess(?:ful|fully)?\b|\bsucceeded\b", re.IGNORECASE)
 
 
@@ -98,6 +103,14 @@ def _slot(text: str) -> str:
 
 def _other(slot: str) -> str:
     return _SLOTS[1 - _SLOTS.index(slot)]
+
+
+def _crosses(running: str | None, target: str | None, release: tuple[int, ...]) -> bool:
+    """Whether the upgrade goes from below ``release`` to it or above."""
+    if not (running and target and _RELEASE.fullmatch(running) and _RELEASE.fullmatch(target)):
+        return False
+    before, after = (tuple(int(part) for part in value.split(".")) for value in (running, target))
+    return before < release <= after
 
 
 def _family(model: str) -> tuple[str, str]:
@@ -218,6 +231,26 @@ class NetgearManagedDriver(Driver):
         if [int(p) for p in str(target).split(".")] < [int(p) for p in str(running).split(".")]:
             return f"{target} is older than the running {running}: the upgrade tool does not downgrade"
         return ""
+
+    def upgrade_sign_in_problem(self, running: str | None, target: str | None, model: str | None = None) -> str:
+        if not model or _family(model)[0] != "M4300" or not _crosses(running, target, _M4300_PASSWORDS):
+            return ""
+        return (
+            f"From {running} to {target} the M4300 does not keep user, line and enable passwords stored as salted "
+            "MD5, nor SNMPv3 MD5 and SHA passwords. Have console access, check them, then set the campaign option "
+            '"I have checked that sign-in passwords survive this upgrade"'
+        )
+
+    def upgrade_release_warnings(
+        self, running: str | None, target: str | None, filename: str, model: str | None = None
+    ) -> list[str]:
+        policy = _PASSWORD_POLICY.get(_family(model)[0]) if model else None
+        if not policy or not _crosses(running, target, policy):
+            return []
+        return [
+            f"From {'.'.join(map(str, policy))} on, a password that does not meet the switch's policy must be replaced "
+            "at the first sign-in. Plexus cannot sign in until that is done"
+        ]
 
     # ── Upgrade: storage check ──
 
@@ -449,6 +482,12 @@ class NetgearManagedDriver(Driver):
             if status == "OK" and version != target
         ]
         return "; ".join(problems)
+
+    def upgrade_unsettled_advice(self, running_version: str, timer: str) -> str:
+        return (
+            f"This platform keeps {running_version} without a commit, and no timer rolls it back. Check the switch, "
+            "then run Verify."
+        )
 
     # ── Upgrade: commit and rollback ──
 
