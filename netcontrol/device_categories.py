@@ -26,6 +26,8 @@ DEVICE_TYPE_CATEGORIES: dict[str, str] = {
     "apc_ups": "ups",
     # A Synology NAS (DSM) is drawn and filtered as a server.
     "synology_dsm": "server",
+    # A Cato Socket is drawn as a security gateway.
+    "cato_socket": "firewall",
 }
 
 

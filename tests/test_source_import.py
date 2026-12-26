@@ -10,6 +10,9 @@ Covers, over HTTP with no network access:
                  backup asked for devices that cannot be backed up
   * follow-ups - the SNMP profile assigned to the group (an assignment
                  already there is kept), a daily backup policy created once
+  * cato       - a Socket becomes a cato_socket host polled over SNMP on its LAN
+                 address; an HA pair is two hosts; an existing host is updated,
+                 not duplicated, keeps its poll mode, and a second run changes nothing
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ import netcontrol.routes.source_import as source_import
 import netcontrol.routes.state as state
 import pytest
 from netcontrol.integrations import inventory_import
+from netcontrol.routes import meraki_topology
 
 from test_meraki_topology import _CsrfClient, api  # noqa: F401 - the fixture is used by name
 
@@ -219,3 +223,123 @@ def test_import_creates_one_backup_policy_for_devices_that_can_be_backed_up(api,
     again = _import(api, org_ref, device_keys=[neighbor["key"]], group_id=group_id, backup_credential_id=cred_id)
     assert again.json()["backup_policy"]["status"] == "exists"
     assert len(api.get(f"/api/config-backups/policies?group_id={group_id}").json()) == 1
+
+
+# ── Cato Sockets ─────────────────────────────────────────────────────────────
+
+
+def _socket(node_id: str, label: str, ip: str, serial: str) -> dict:
+    """A Cato Socket node in the shape the Cato normalizer writes (invented names)."""
+    return {
+        "id": node_id,
+        "kind": "appliance",
+        "label": label,
+        "site": "site-1",
+        "status": "online",
+        "model": "X1500",
+        "serial": serial,
+        "mac": "",
+        "ip": ip,
+        "sections": [],
+    }
+
+
+def _cato_snapshot(*sockets: dict) -> dict:
+    return {"sites": [{"id": "site-1", "name": "Branch One"}], "nodes": list(sockets), "edges": []}
+
+
+@pytest.fixture
+def cato_snapshot(monkeypatch):
+    """The latest collection of every source: the test sets the snapshot."""
+    latest: dict = {"snapshot": None}
+
+    async def latest_of(org_ref):
+        return {"id": 1, "created_at": "2026-12-21T00:00:00+00:00"}, latest["snapshot"]
+
+    monkeypatch.setattr(meraki_topology, "latest_snapshot_of", latest_of)
+    return latest
+
+
+def _hosts_by_ip(api, group_id: int) -> dict[str, dict]:  # noqa: F811
+    return {h["ip_address"]: h for h in api.get(f"/api/inventory/{group_id}").json()["hosts"]}
+
+
+def test_an_ha_pair_imports_as_two_polled_cato_socket_hosts_and_a_second_run_changes_nothing(
+    api,  # noqa: F811
+    cato_snapshot,
+):
+    org_ref = _sample(api, "cato")
+    # An HA pair: each member is its own node on its own LAN address.
+    cato_snapshot["snapshot"] = _cato_snapshot(
+        _socket("d:ha-primary", "Branch One (primary)", "192.0.2.11", "X1500-0001-AAAA"),
+        _socket("d:ha-secondary", "Branch One (secondary)", "192.0.2.12", "X1500-0002-BBBB"),
+    )
+    group = api.post("/api/inventory", json={"name": "Cato Sockets", "description": ""}).json()
+    # The secondary is already a host, added by hand as ping only, with no source link.
+    manual = api.post(
+        f"/api/inventory/{group['id']}/hosts",
+        json={"hostname": "branch-two-manual", "ip_address": "192.0.2.12", "device_type": "icmp_only"},
+    )
+    assert manual.status_code == 201, manual.text
+    manual_id = manual.json()["id"]
+    keys = [d["key"] for d in _importable(api, org_ref)["devices"]]
+    assert len(keys) == 2
+
+    first = _import(api, org_ref, device_keys=keys, group_id=group["id"])
+    assert first.status_code == 200, first.text
+    body = first.json()
+    assert body["counts"] == {"added": 1, "skipped": 1, "errors": 0}
+    assert body["updated"] == [
+        {
+            "host_id": manual_id,
+            "hostname": "branch-two-manual",
+            "previous_device_type": "icmp_only",
+            "device_type": "cato_socket",
+            "monitoring_mode": "full",
+        }
+    ]
+    assert body["polled"] == 1
+    # Only a Socket was added, so the hosts that were set are reported as full.
+    assert body["monitoring_mode"] == {"mode": "full", "set_on": "hosts"}
+    assert body["source_links"]["linked"] == 2
+
+    hosts = _hosts_by_ip(api, group["id"])
+    assert set(hosts) == {"192.0.2.11", "192.0.2.12"}
+    primary = hosts["192.0.2.11"]
+    assert primary["hostname"] == "Branch One (primary)"
+    assert primary["device_type"] == "cato_socket" and primary["serial_number"] == "X1500-0001-AAAA"
+    assert primary["effective_monitoring_mode"] == "full"
+    assert hosts["192.0.2.12"]["id"] == manual_id and hosts["192.0.2.12"]["device_type"] == "cato_socket"
+
+    # The user switches the secondary's poll off; the next import must not switch it back.
+    off = api.post("/api/hosts/monitoring-mode", json={"host_ids": [manual_id], "monitoring_mode": "off"})
+    assert off.status_code == 200, off.text
+    before = api.get(f"/api/inventory/{group['id']}").json()
+
+    again = _import(api, org_ref, device_keys=keys, group_id=group["id"])
+    assert again.status_code == 200, again.text
+    assert again.json()["counts"] == {"added": 0, "skipped": 2, "errors": 0}
+    assert again.json()["updated"] == []
+    assert again.json()["polled"] == 0
+    assert again.json()["source_links"]["linked"] == 0
+    assert api.get(f"/api/inventory/{group['id']}").json() == before
+    assert _hosts_by_ip(api, group["id"])["192.0.2.12"]["effective_monitoring_mode"] == "off"
+
+
+def test_a_socket_kept_in_source_mode_is_reported_with_that_mode(api, cato_snapshot):  # noqa: F811
+    org_ref = _sample(api, "cato")
+    cato_snapshot["snapshot"] = _cato_snapshot(_socket("d:old", "Old Socket", "192.0.2.21", "X1500-0003-CCCC"))
+    group = api.post("/api/inventory", json={"name": "Old Sockets", "description": ""}).json()
+    manual = api.post(
+        f"/api/inventory/{group['id']}/hosts",
+        json={"hostname": "old-socket", "ip_address": "192.0.2.21", "device_type": "icmp_only"},
+    )
+    assert manual.status_code == 201, manual.text
+    # A Socket imported before Sockets were polled sits in a group with mode source.
+    mode = api.post("/api/hosts/monitoring-mode", json={"host_ids": [manual.json()["id"]], "monitoring_mode": "source"})
+    assert mode.status_code == 200, mode.text
+    keys = [d["key"] for d in _importable(api, org_ref)["devices"]]
+    done = _import(api, org_ref, device_keys=keys, group_id=group["id"])
+    assert done.status_code == 200, done.text
+    assert [(u["hostname"], u["monitoring_mode"]) for u in done.json()["updated"]] == [("old-socket", "source")]
+
