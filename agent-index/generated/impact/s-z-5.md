@@ -58,7 +58,7 @@ Tables from s to z (part 5 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/monitoring.py:topology_availability_transitions_api` uses `get_topology_transitions` · `GET /api/availability/topology/transitions` ← `api/monitoring.ts:useTopologyAvailabilityTransitions` (used by `pages/Monitoring/TopologyEntityDetail.tsx`)
   - `netcontrol/routes/topology_availability.py:evaluate_flapping` uses `get_entity_state_changes`
   - `netcontrol/routes/topology_availability.py:record_snapshot_states` uses `apply_topology_entity_states`
-- Candidate tests: `tests/test_topology_availability.py`, `tests/test_retention_latest_rows.py`, `tests/test_dashboard_topology.py`, `tests/test_down_root_cause.py`, `tests/test_meraki_alerts.py`, `tests/test_monitoring_api.py` (+6)
+- Candidate tests: `tests/test_topology_availability.py`, `tests/test_retention_latest_rows.py`, `tests/test_dashboard_topology.py`, `tests/test_down_root_cause.py`, `tests/test_meraki_alerts.py`, `tests/test_monitoring_api.py` (+7)
 
 ## `topology_changes`
 
@@ -123,7 +123,7 @@ Tables from s to z (part 5 of 8). Per table, what a change to it moves, first or
   - (+11 files)
 - Routes (9): `GET /api/availability/topology/entity`, `POST /api/availability/topology/mutes`, `GET /api/availability/topology/outages`, `GET /api/availability/topology/rules`, `POST /api/availability/topology/rules/preview`, `GET /api/availability/topology/summary` (+3)
 - Requested by (10): `api/certificates.ts:useCertificates`, `api/monitoring.ts:fetchAlertStopTargets`, `api/monitoring.ts:useAlertStopTargets`, `api/monitoring.ts:useMuteTopologyEntity`, `api/monitoring.ts:useTopologyAvailabilityOutages`, `api/monitoring.ts:useTopologyAvailabilitySummary` (+4)
-- Candidate tests: `tests/test_topology_availability.py`, `tests/test_topology_rules.py`, `tests/test_dashboard_topology.py`, `tests/test_global_search.py`, `tests/test_alert_groups.py`, `tests/test_meraki_alerts.py` (+17)
+- Candidate tests: `tests/test_topology_availability.py`, `tests/test_topology_rules.py`, `tests/test_dashboard_topology.py`, `tests/test_global_search.py`, `tests/test_alert_groups.py`, `tests/test_meraki_alerts.py` (+18)
 
 ## `topology_links`
 
