@@ -106,7 +106,7 @@ export function coverageReason(entry: SoftwareAdvisoryCoverage): CoverageReason 
         waiting === 'cisco-psirt-meraki' ? MERAKI_SECTION : waiting === 'github-ghsa' ? GITHUB_SECTION : PSIRT_SECTION;
       const name = waiting ? coverageSourceLabel(waiting) : 'advisory';
       return {
-        text: `The ${name} sync is on (${section}) but has not completed a run yet. It runs on its schedule, or an administrator can start it from Sync.`,
+        text: `The ${name} sync is on (${section}) but has not checked anything yet. It runs on its schedule, or an administrator can start it from Sync.`,
         hasSetting: true,
       };
     }

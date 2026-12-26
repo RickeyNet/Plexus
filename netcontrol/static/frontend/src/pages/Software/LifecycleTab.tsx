@@ -36,6 +36,7 @@ import { canWriteFeature } from '@/lib/tabGating';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 
 import { ContractModal, LifecycleSettingsModal, NoticeModal } from './LifecycleModals';
+import { MerakiHardwareCard } from './MerakiHardwareCard';
 import { ContractStateBadge, CoverageBadge, StageBadge } from './LifecycleParts';
 import { DeviceLink } from '@/components/DeviceLink';
 
@@ -272,6 +273,7 @@ function DevicesSection() {
           </div>
         </>
       )}
+      <MerakiHardwareCard search={search} />
       {settingsOpen && settings && <LifecycleSettingsModal settings={settings} onClose={() => setSettingsOpen(false)} />}
     </div>
   );
