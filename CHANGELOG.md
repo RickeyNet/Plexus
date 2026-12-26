@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Diagnosis: after a crash and a quick restart of Plexus, a run that was cut off ends as **Interrupted** at once and the runbook can be started again on that device. Before, it was shown as running for up to 10 minutes and a new start joined it. A run another Plexus server is working on goes on. Migration 0248. See [Running a runbook](docs/diagnosis-runbooks.md#running-a-runbook).
 - Fixed: Monitoring: a metric reading taken in the same second as a chart or dashboard panel loads is no longer left out of it.
 - Monitoring: an alert's page opens Path Mode already filled in, from the alert's device to a destination you type, or between both ends of a path test or probe, and lists the saved paths that cross the device with their last result. See [From an alert](docs/path-trace.md#from-an-alert).
 - Monitoring: you can now define which alerts belong together. A **correlation rule** puts two alerts raised within a set number of minutes on the same device, on linked devices or at the same site into one incident with a title you choose. A rule can be tested first: Plexus lists what it would have grouped in the last 7 days. They are listed, edited, turned off and tested under **Monitoring > Configure > Rules**, Kind **Grouping rules** (API: `/api/monitoring/correlation-rules`); without rules alerts are grouped as before. See [Correlation rules](docs/monitoring.md#correlation-rules).
