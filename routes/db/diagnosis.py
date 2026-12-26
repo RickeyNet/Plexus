@@ -4,7 +4,8 @@ and their runs (``diagnosis_runs``, ``diagnosis_run_steps``)
 
 A runbook and its steps are written in one transaction and read in one query,
 so a reader never sees half of a save. ``version`` goes up with every save. A
-built-in runbook is never changed or deleted here. Definitions are checked by
+built-in runbook is never changed or deleted here, apart from the alerts that
+start it, which are the user's and which a release leaves alone. Definitions are checked by
 ``netcontrol/diagnosis_runbooks.py`` before they are stored.
 
 A run (``netcontrol/diagnosis_runner.py``) holds a copy of its steps. A step's
@@ -41,6 +42,7 @@ __all__ = [
     "list_diagnosis_runbooks",
     "list_diagnosis_runs",
     "seed_built_in_diagnosis_runbooks",
+    "set_diagnosis_runbook_alerts",
     "set_diagnosis_step_command_run",
     "start_diagnosis_step",
     "touch_diagnosis_run",
@@ -165,6 +167,23 @@ async def update_diagnosis_runbook(runbook_id: int, runbook: dict, *, version: i
         await db.close()
 
 
+async def set_diagnosis_runbook_alerts(runbook_id: int, on_alerts: list[str], *, version: int | None = None) -> bool:
+    """Set the alerts that start a runbook, built-in or custom, as a new
+    version. ``False`` as ``update_diagnosis_runbook`` gives it."""
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            "UPDATE diagnosis_runbooks SET on_alerts_json = ?, version = version + 1, updated_at = datetime('now') "
+            "WHERE id = ? AND version = COALESCE(CAST(? AS INTEGER), version) RETURNING id",
+            (json.dumps(on_alerts), runbook_id, version),
+        )
+        saved = await cursor.fetchone() is not None
+        await db.commit()
+        return saved
+    finally:
+        await db.close()
+
+
 async def delete_diagnosis_runbook(runbook_id: int) -> bool:
     """Delete a custom runbook and its steps."""
     db = await _dbcore.get_db()
@@ -186,8 +205,8 @@ _SEED_LOCK_KEY = 0x44494147
 async def seed_built_in_diagnosis_runbooks(runbooks: list[dict]) -> int:
     """Add the built-in runbooks that are not stored, and save a new version of
     those a release has changed; each is found by its name among the built-ins.
-    ``runbooks`` are as ``clean_runbook`` gives them. Returns how many were
-    written. Custom runbooks, copies included, are never touched."""
+    ``runbooks`` are as ``clean_runbook`` gives them. A stored built-in keeps the
+    alerts that start it. Returns how many were written. Custom runbooks, copies included, are never touched."""
     db = await _dbcore.get_db()
     try:
         # A SELECT alone opens no transaction: the lock would be let go at once.
@@ -208,14 +227,14 @@ async def seed_built_in_diagnosis_runbooks(runbooks: list[dict]) -> int:
                 runbook_id = int((await cursor.fetchone())[0])
             else:
                 steps = [{key: value for key, value in step.items() if key != "position"} for step in old["steps"]]
-                if {**old, "steps": steps} == {**old, **runbook}:
+                if {**old, "steps": steps} == {**old, **runbook, "on_alerts": old["on_alerts"]}:
                     continue
                 runbook_id = old["id"]
                 await db.execute(
                     "UPDATE diagnosis_runbooks SET name = ?, description = ?, device_types_json = ?, "
-                    "findings_json = ?, default_finding = ?, on_alerts_json = ?, version = version + 1, "
+                    "findings_json = ?, default_finding = ?, version = version + 1, "
                     "updated_at = datetime('now') WHERE id = ?",
-                    (*_values(runbook), runbook_id),
+                    (*_values(runbook)[:-1], runbook_id),
                 )
                 await db.execute("DELETE FROM diagnosis_runbook_steps WHERE runbook_id = ?", (runbook_id,))
             await _insert_steps(db, runbook_id, runbook["steps"])

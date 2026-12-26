@@ -29,6 +29,7 @@ vi.mock('@/api/auth', async (importOriginal) => ({
 }));
 
 vi.mock('@/api/deviceDetail', () => ({
+  useHostHealth: () => ({ data: undefined, isLoading: false }),
   useMetricQuery: (metric: string, hostId: number | null, range: string, enabled = true) => {
     state.metrics.push({ metric, hostId, range, enabled });
     return { data: enabled ? { data: state.samples } : undefined, isError: false, isPending: !enabled };

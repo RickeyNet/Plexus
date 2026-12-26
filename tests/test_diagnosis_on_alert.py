@@ -12,6 +12,7 @@ import netcontrol.routes.state as state
 import pytest
 import routes.database as db
 import routes.db.monitoring as db_monitoring
+from netcontrol.diagnosis_builtins import built_in_runbooks
 
 from test_diagnosis_runner import (  # noqa: F401 - the fixtures
     admin,
@@ -161,7 +162,9 @@ async def test_shutdown_starts_none_of_the_waiting_runs(raised, devices, monkeyp
     raised.runbook(check(), on_alerts=["cpu"])
     alert_id = await alert(raised.host)
     await diagnosis.stop()
-    assert await runs_of(alert_id) == [] and devices.sent == []
+    (run,) = await runs_of(alert_id)
+    assert (run["status"], run["finding_text"]) == ("skipped", diagnosis.STOPPING)
+    assert devices.sent == []
 
 
 def test_a_save_that_names_no_list_keeps_the_stored_one(lab):  # noqa: F811
@@ -173,3 +176,29 @@ def test_a_save_that_names_no_list_keeps_the_stored_one(lab):  # noqa: F811
     body["steps"] = [{k: v for k, v in step.items() if k != "position"} for step in stored["steps"]]
     assert made(lab.admin.put(url, json=body), 200)["on_alerts"] == stored["on_alerts"]
     assert made(lab.admin.put(url, json={**body, "on_alerts": []}), 200)["on_alerts"] == []
+
+
+async def test_a_built_in_runbook_is_given_alerts_and_runs_on_one(raised):
+    await db.seed_built_in_diagnosis_runbooks(built_in_runbooks())
+    books = raised.admin.get("/api/diagnosis/runbooks").json()["runbooks"]
+    before = next(b for b in books if b["name"] == "High CPU")
+    url = f"/api/diagnosis/runbooks/{before['id']}/on-alerts"
+
+    saved = made(raised.admin.put(url, json={"on_alerts": [" CPU "], "version": before["version"]}), 200)
+    assert saved["on_alerts"] and saved["built_in"] is True
+    assert (saved["steps"], saved["version"]) == (before["steps"], before["version"] + 1)
+    assert raised.admin.put(url, json={"on_alerts": [], "version": before["version"]}).status_code == 409
+
+    # The next start-up, and a release that changes the runbook, keep the names.
+    assert await db.seed_built_in_diagnosis_runbooks(built_in_runbooks()) == 0
+    newer = [{**r, "description": "Changed."} if r["name"] == "High CPU" else r for r in built_in_runbooks()]
+    assert await db.seed_built_in_diagnosis_runbooks(newer) == 1
+    after = await db.get_diagnosis_runbook(before["id"])
+    assert (after["description"], after["on_alerts"]) == ("Changed.", saved["on_alerts"])
+
+    alert_id = await alert(raised.host)
+    await settle()
+    (run,) = await runs_of(alert_id)
+    assert (run["runbook_id"], run["started_by"]) == (before["id"], "")
+    assert run["status"] == "finished"
+
