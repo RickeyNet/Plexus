@@ -419,6 +419,10 @@ class NetgearManagedDriver(Driver):
 
     # ── Upgrade: verify ──
 
+    def upgrade_member_count(self, outputs: dict[str, str]) -> int:
+        """From ``show switch``; 1 for a switch that is not stacked."""
+        return max(1, len(_members(outputs.get("show switch", ""))))
+
     def upgrade_members_commands(self, *, members: int = 1) -> list[str]:
         return ["show bootvar", "show switch"]
 

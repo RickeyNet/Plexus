@@ -111,6 +111,7 @@ from netcontrol.routes.shared import (
     verify_ws_session,
 )
 from netcontrol.routes.state_captures import capture_for_upgrade, compare_hosts
+from netcontrol.scp_push import scp_put
 from netcontrol.telemetry import configure_logging
 
 try:
@@ -5726,10 +5727,11 @@ async def _run_prestage(campaign_id, dev, credentials, image_map, options, faile
         # BUNDLE-mode switch, so say so now rather than after the copy.
         # The boot variables decide whether the reload boots the activated
         # packages at all; no option overrides either check.
-        boot_err = await _boot_mode_gate(conn, campaign_id, dev_id, ip, device_type)
-        if not boot_err:
-            boot_err = await _boot_vars_gate(conn, campaign_id, dev_id, ip, device_type, state)
         driver = get_driver(device_type)
+        boot_err = await _boot_mode_gate(conn, campaign_id, dev_id, ip, device_type)
+        # A backup slot has its own reading of them (``_backup_slot_gate``).
+        if not boot_err and not _has_backup_slot(driver):
+            boot_err = await _boot_vars_gate(conn, campaign_id, dev_id, ip, device_type, state)
         if not boot_err and not package and driver.implements("upgrade_running_version") and not current_version:
             boot_err = f"show version does not show a {driver.display_name} release, so the device is not upgraded"
         if not boot_err:
@@ -5740,6 +5742,11 @@ async def _run_prestage(campaign_id, dev, credentials, image_map, options, faile
             boot_err = await _boot_image_missing(conn, device_type)
         if boot_err:
             await _fail_upgrade_device(campaign_id, dev_id, ip, boot_err, status_keys=("prestage_status",))
+            return
+
+        if _has_backup_slot(driver) and await _backup_slot_prestage(
+            conn, campaign_id, dev, device_type, target_image, model, current_version, failed_reason
+        ):
             return
 
         # What the platform refuses whatever the campaign's options.
@@ -5829,8 +5836,9 @@ async def _run_prestage(campaign_id, dev, credentials, image_map, options, faile
                 )
                 return
 
-        # Save the configuration
-        if _needs_config_save(device_type):
+        # Save the configuration. Prestage changes nothing on a switch with a
+        # backup slot: its Activate saves.
+        if _needs_config_save(device_type) and not _has_backup_slot(driver):
             await _emit(campaign_id, dev_id, "info", "Saving the running configuration...", host=ip)
             try:
                 save_err = await _save_running_config(conn, device_type)
@@ -6306,6 +6314,374 @@ async def _finish_slot_transfer(conn, driver, campaign_id, dev_id, ip, path: str
     await _emit(campaign_id, dev_id, "success", "Transfer phase complete", host=ip)
 
 
+# ── Platforms with an active and a backup image slot (Netgear ProSAFE) ───────
+#
+# See docs/superpowers/specs/2026-12-21-upgrade-netgear-prosafe-design.md.
+# Only the slot that is neither running nor selected is ever written.
+
+# A switch's prompt, in privileged or configuration mode: "(name) (Config)#".
+_SLOT_PROMPT = r"\)\s*#\s*$"
+_SLOT_QUESTION = rf"\(y/n\)\s*$|{_SLOT_PROMPT}"
+_SCP_PUSH_TIMEOUT = 1800
+_PULL_COPY_TIMEOUT = 3600
+_IMAGE_SERVER_URL = "image_server_url"  # campaign option: the TFTP server a switch pulls from
+
+
+def _has_backup_slot(driver: Driver) -> bool:
+    return driver.implements("upgrade_backup_slot")
+
+
+class _BackupSlotGate(NamedTuple):
+    problem: str
+    slot: str = ""
+    held: bool = False  # the slot already shows the target on every unit
+    members: int = 1
+
+
+async def _slot_show(conn, command: str, read_timeout: int = 60) -> str:
+    return await asyncio.to_thread(conn.send_command, command, read_timeout=read_timeout) or ""
+
+
+async def _backup_slot_gate(conn, driver, image_name: str, image_path: str | None, model, running) -> _BackupSlotGate:
+    """The refusals and the storage check. Reads only. Without an image (no
+    image map match) what depends on one is left out."""
+    if not model:
+        return _BackupSlotGate("The model could not be read (show version)")
+    target = driver.upgrade_image_version(image_name) if image_name else None
+    problem = driver.upgrade_image_problem(image_name, model) if image_name else ""
+    problem = problem or driver.upgrade_release_problem(running, target or running, model=model)
+    if not problem and image_name and image_path is None:
+        problem = f"Image file not found on server: {image_name} (searched: {', '.join(_candidate_image_dirs())})"
+    if problem:
+        return _BackupSlotGate(problem)
+
+    commands = dict.fromkeys([*driver.upgrade_storage_commands(), *driver.upgrade_members_commands()])
+    outputs = {command: await _slot_show(conn, command) for command in commands}
+    state = driver.parse_boot_vars(outputs.get(driver.upgrade_boot_vars_show_command(), ""))
+    if not state:
+        return _BackupSlotGate("The boot images could not be read (show bootvar)")
+    problem = "; ".join(driver.upgrade_reload_blockers(outputs))
+    members = driver.upgrade_member_count(outputs)
+    if not problem and len(state["units"]) < members:
+        problem = f"show bootvar lists {len(state['units'])} of {members} units"
+    slot = driver.upgrade_backup_slot(state)
+    if not problem and not slot:
+        problem = (
+            f"show bootvar reports {state['current']} running and {state['next']} selected for the next boot, "
+            "so neither slot is free to write"
+        )
+    held = False
+    if not problem and target and image_path:
+        held = not driver.upgrade_unit_slot_problem(state, slot, target)
+        needed = driver.upgrade_storage_needed(os.path.getsize(image_path), on_device=held)
+        problem = driver.upgrade_storage_problem(outputs, needed, members=members)
+    return _BackupSlotGate(problem, slot, held, members)
+
+
+async def _backup_slot_prestage(
+    conn, campaign_id, dev, device_type, target_image, model, running, failed_reason
+) -> bool:
+    """What Prestage checks on a switch with a backup slot, ahead of the steps
+    every platform shares. Returns True when Prestage is over: it failed, or
+    the switch runs the target already."""
+    ip, dev_id = dev["ip_address"], dev["id"]
+    driver = get_driver(device_type)
+    if await _scp_server_left_on(dev_id):
+        await _emit(
+            campaign_id,
+            dev_id,
+            "warn",
+            "An earlier run left the SCP server on; Transfer turns it off. Prestage changes nothing",
+            host=ip,
+        )
+    image_name = os.path.basename(target_image or "")
+    if image_name and _runs_release(running, driver.upgrade_image_version(image_name), device_type):
+        # Running the target says nothing about the comparison after Activate.
+        open_reason = await _uncompared_upgrade(dev_id, running or "")
+        if open_reason:
+            await _emit(campaign_id, dev_id, "warn", open_reason, host=ip)
+        await db.update_upgrade_device(
+            dev_id, prestage_status="completed", phase="prestage_done" if failed_reason is None else "failed"
+        )
+        await _emit_device_status(campaign_id, dev_id, prestage_status="completed")
+        await _emit(campaign_id, dev_id, "success", f"Already running target version {running}", host=ip)
+        return True
+    try:
+        image_path = _local_image_path(image_name) if image_name else None
+    except HTTPException:
+        image_path = None
+    gate = await _backup_slot_gate(conn, driver, image_name, image_path, model, running)
+    if gate.problem:
+        await _fail_upgrade_device(campaign_id, dev_id, ip, gate.problem, status_keys=("prestage_status",))
+        return True
+    await _emit(campaign_id, dev_id, "success", f"Storage check passed: an image goes to {gate.slot}", host=ip)
+    return False
+
+
+async def _stored_image_problem(image_name: str, image_path: str, options) -> str:
+    """Why the server's own copy is not the one that was uploaded, or ``""``."""
+    if options.get("skip_md5"):
+        return ""
+    image = await db.get_upgrade_image_by_filename(image_name)
+    recorded = str((image or {}).get("md5_hash") or "").lower()
+    if recorded and await asyncio.to_thread(_compute_md5, image_path) != recorded:
+        return f"The stored {image_name} does not match its recorded MD5; upload it again"
+    return ""
+
+
+async def _backup_slot_problem(
+    conn, campaign_id, dev_id, ip, driver, slot: str, image_name: str, model: str, members: int
+) -> str:
+    """Why ``slot`` does not hold the image on every unit, or ``""``: by the
+    release it shows and, where the switch can, by ``image verify``. A lost
+    session raises."""
+    state = driver.parse_boot_vars(await _slot_show(conn, driver.upgrade_boot_vars_show_command()))
+    if not state:
+        return "The boot images could not be read (show bootvar)"
+    if len(state["units"]) < members:
+        return f"show bootvar lists {len(state['units'])} of {members} units"
+    if problem := driver.upgrade_unit_slot_problem(state, slot, driver.upgrade_image_version(image_name)):
+        return problem
+    if driver.upgrade_transfer_method(model) == "tftp":
+        await _emit(campaign_id, dev_id, "warn", "The image on the switch is checked by version only", host=ip)
+        return ""
+    command = driver.upgrade_image_verify_command(slot, model)
+    await _emit(campaign_id, dev_id, "info", f"Checking the image on the switch: {command}", host=ip)
+    output = await asyncio.to_thread(
+        conn.send_command, command, expect_string=_SLOT_PROMPT, read_timeout=IMAGE_CHECK_READ_TIMEOUT
+    )
+    problem = driver.parse_image_verify_problem(output or "")
+    return f"{slot}: {problem}" if problem else ""
+
+
+async def _scp_server_left_on(dev_id: int) -> bool:
+    return bool((await db.get_upgrade_device(dev_id) or {}).get("scp_server_enabled"))
+
+
+async def _set_scp_server(conn, driver, *, enable: bool) -> str:
+    """Turn the SCP server on or off and read it back. Why it did not change, or ``""``."""
+    for line in driver.upgrade_scp_server_commands(enable=enable):
+        output = await asyncio.to_thread(conn.send_command, line, expect_string=_SLOT_PROMPT, read_timeout=60)
+        if command_rejected(output or ""):
+            return f"The switch did not accept '{line}'"
+    config = await _slot_show(conn, driver.upgrade_transfer_show_command(), 120)
+    if not config.strip() or command_rejected(config):
+        return driver.parse_transfer_problem(config)
+    if (not driver.parse_transfer_problem(config)) != enable:
+        return f"The SCP server is still {'off' if enable else 'on'}"
+    return ""
+
+
+async def _turn_scp_server_off(conn, campaign_id, dev_id, ip, credentials, options, device_type) -> None:
+    """Undo the ``ip scp server enable`` Plexus sent, on ``conn`` or else on a
+    new session. Never raises: the record stays until the server is off."""
+    driver = get_driver(device_type)
+    reason = "no session to the switch"
+    for session in (conn, None):
+        own = None
+        try:
+            if session is None:
+                own = session = await _connect_device(
+                    ip, credentials, options, retries=options.get("retries", 2), device_type=device_type
+                )
+            reason = await _set_scp_server(session, driver, enable=False)
+            if not reason:
+                await db.update_upgrade_device(dev_id, scp_server_enabled=0)
+                await _emit(campaign_id, dev_id, "info", "SCP server turned off again", host=ip)
+                return
+        except Exception as exc:
+            reason = str(exc) or type(exc).__name__
+        finally:
+            await _disconnect_quietly(own, ip)
+    await _emit(
+        campaign_id,
+        dev_id,
+        "warn",
+        f"The SCP server Plexus turned on could not be turned off ({reason}). Run Transfer again, or "
+        "'no ip scp server enable' on the switch",
+        host=ip,
+    )
+
+
+async def _push_once(conn, campaign_id, dev_id, credentials, file_path: str, attempt: int) -> None:
+    """One SCP push to the backup slot, with live progress. A cancelled
+    campaign stops it and waits for that, so the switch takes commands again."""
+    stop = threading.Event()
+    report = _TransferProgressReporter(asyncio.get_running_loop(), campaign_id, dev_id, attempt)
+
+    def progress(*args) -> None:
+        if stop.is_set():
+            raise ConnectionAbortedError("The transfer was cancelled")
+        report(*args)
+
+    push = asyncio.ensure_future(asyncio.to_thread(scp_put, conn, file_path, "backup", progress, _SCP_PUSH_TIMEOUT))
+    try:
+        await asyncio.shield(push)
+    except asyncio.CancelledError:
+        stop.set()
+        with contextlib.suppress(Exception):
+            await push
+        raise
+
+
+async def _pull_copy(conn, campaign_id, dev_id, ip, driver, command: str) -> str:
+    """Have the switch fetch the image. Why that did not report success, or ``""``."""
+    await _emit(campaign_id, dev_id, "cmd", f"Executing: {command}", host=ip)
+    output = await asyncio.to_thread(
+        conn.send_command, command, expect_string=_SLOT_QUESTION, read_timeout=_PULL_COPY_TIMEOUT
+    )
+    asked = driver.upgrade_pull_copy_prompt(output or "")
+    if asked:
+        if not asked.answer:
+            return asked.reason
+        output = await asyncio.to_thread(
+            conn.send_command, asked.answer, expect_string=_SLOT_PROMPT, read_timeout=_PULL_COPY_TIMEOUT
+        )
+    return driver.parse_pull_copy_problem(output or "")
+
+
+async def _transfer_to_backup_slot(
+    conn, campaign_id, dev_id, ip, credentials, options, device_type, image_name, file_path, model, running
+) -> None:
+    """Transfer into the backup slot: the refusals and storage check, the copy
+    (SCP push or the switch's own TFTP pull), then the image check on a new
+    session. A slot that already shows the target is checked, not written."""
+    driver = get_driver(device_type)
+
+    async def fail(message: str) -> None:
+        await _fail_upgrade_device(campaign_id, dev_id, ip, message, status_keys=("transfer_status",))
+
+    async def done() -> None:
+        await db.update_upgrade_device(dev_id, transfer_status="completed", phase="transfer_done")
+        await _emit_device_status(campaign_id, dev_id, transfer_status="completed")
+        await _emit(campaign_id, dev_id, "success", "Transfer phase complete", host=ip)
+
+    if not model:
+        model, running = await _detect_release(conn, ip, device_type)
+    await _emit(campaign_id, dev_id, "info", "Checking the image slots and flash space...", host=ip)
+    gate = await _backup_slot_gate(conn, driver, image_name, file_path, model, running)
+    problem = gate.problem or await _stored_image_problem(image_name, file_path, options)
+    if problem:
+        await fail(problem)
+        return
+    slot, members = gate.slot, gate.members
+    await _emit_upgrade_advisories(conn, campaign_id, dev_id, ip, device_type)
+
+    async def check(session) -> str:
+        return await _backup_slot_problem(session, campaign_id, dev_id, ip, driver, slot, image_name, model, members)
+
+    if gate.held:
+        await _emit(campaign_id, dev_id, "info", f"The {slot} slot already shows the target release", host=ip)
+        if problem := await check(conn):
+            await fail(problem)
+            return
+        await done()
+        return
+
+    method = driver.upgrade_transfer_method(model)
+    command = ""
+    if method == "tftp":
+        url = str(options.get(_IMAGE_SERVER_URL) or "").strip()
+        if not url:
+            await fail(
+                f"This model copies the image itself: set the campaign's image server ({_IMAGE_SERVER_URL}) "
+                f"or copy {image_name} to {slot} by hand"
+            )
+            return
+        try:
+            command = driver.upgrade_pull_copy_command(url, image_name, slot)
+        except DriverInputError as exc:
+            await fail(str(exc))
+            return
+    state = driver.parse_boot_vars(await _slot_show(conn, driver.upgrade_boot_vars_show_command()))
+    if problem := driver.upgrade_overwrite_refusal(slot, state):
+        await fail(problem)
+        return
+
+    check_conn = None
+
+    async def reconnect():
+        return await _connect_device(
+            ip, credentials, options, retries=options.get("retries", 2), device_type=device_type
+        )
+
+    copy_error = ""
+    start = time.time()
+    try:
+        if method == "tftp":
+            try:
+                copy_error = await _pull_copy(conn, campaign_id, dev_id, ip, driver, command)
+            except Exception as exc:
+                copy_error = str(exc) or type(exc).__name__
+            if copy_error:
+                # Without ``image verify`` a release shown is no proof of a whole copy.
+                await fail(f"TFTP copy to {slot} failed: {copy_error}. Run Transfer again")
+                return
+            await _disconnect_quietly(conn, ip)
+        else:
+            config = await _slot_show(conn, driver.upgrade_transfer_show_command(), 120)
+            if not config.strip() or command_rejected(config):
+                await fail(driver.parse_transfer_problem(config))
+                return
+            turn_on = bool(driver.parse_transfer_problem(config))
+            try:
+                if turn_on:
+                    # Recorded first: a restart from here on must still turn it off.
+                    await db.update_upgrade_device(dev_id, scp_server_enabled=1)
+                    await _emit(campaign_id, dev_id, "info", "Turning the SCP server on for the transfer", host=ip)
+                    if problem := await _set_scp_server(conn, driver, enable=True):
+                        await fail(problem)
+                        return
+                attempts = 1 + options.get("retries", 0)
+                for attempt in range(1, attempts + 1):
+                    await _emit(campaign_id, dev_id, "info", f"Sending {image_name} to {slot} by SCP...", host=ip)
+                    copy_error = ""
+                    try:
+                        await _push_once(check_conn or conn, campaign_id, dev_id, credentials, file_path, attempt)
+                    except Exception as exc:
+                        copy_error = str(exc) or type(exc).__name__
+                        await _emit(campaign_id, dev_id, "warn", f"SCP reported an error: {copy_error}", host=ip)
+                    # A long push can outlast the session.
+                    await _disconnect_quietly(check_conn or conn, ip)
+                    check_conn = None
+                    try:
+                        check_conn = await reconnect()
+                        state = driver.parse_boot_vars(
+                            await _slot_show(check_conn, driver.upgrade_boot_vars_show_command())
+                        )
+                    except Exception as exc:
+                        await fail(
+                            f"{copy_error or 'The image was sent'}. The {slot} slot could not be checked ({exc}); "
+                            "run Transfer again"
+                        )
+                        return
+                    target = driver.upgrade_image_version(image_name) or ""
+                    arrived = state and not driver.upgrade_unit_slot_problem(state, slot, target)
+                    if not copy_error or arrived or attempt == attempts:
+                        break
+                    await asyncio.sleep(min(30 * (2 ** (attempt - 1)), 300))
+            finally:
+                if await _scp_server_left_on(dev_id):
+                    await _turn_scp_server_off(
+                        check_conn or conn, campaign_id, dev_id, ip, credentials, options, device_type
+                    )
+        check_conn = check_conn or await reconnect()
+        problem = await check(check_conn)
+        if problem:
+            await fail(f"SCP transfer failed: {copy_error}. {problem}" if copy_error else problem)
+            return
+        await _emit(
+            campaign_id,
+            dev_id,
+            "success",
+            f"Image check passed after {(time.time() - start) / 60:.1f} minutes",
+            host=ip,
+        )
+        await done()
+    finally:
+        await _disconnect_quietly(check_conn, ip)
+
+
 async def _device_transfer(campaign_id, dev, credentials, image_map, options):
     """Transfer: check space, SCP image, verify MD5, install add, and verify unpackaging.
     A platform that installs from the file has the switch check the image
@@ -6347,6 +6723,9 @@ async def _device_transfer(campaign_id, dev, credentials, image_map, options):
         driver = get_driver(device_type)
         package = _package_driver(device_type)
         dest_path = _image_filesystem(options, device_type)
+        if _has_backup_slot(driver) and await _scp_server_left_on(dev_id):
+            # A run that was cut off left it on.
+            await _turn_scp_server_off(conn, campaign_id, dev_id, ip, credentials, options, device_type)
         state = await _read_image_file_state(conn, device_type)
         if state is not None:
             await _record_detected(dev_id, state.model, state.release, state)
@@ -6454,7 +6833,8 @@ async def _device_transfer(campaign_id, dev, credentials, image_map, options):
                     # target does not say that the upgrade passed its checks:
                     # Activate and Verify keep their own results.
                     phase, error = _result_kept(dev)
-                    open_reason = await _uncompared_upgrade(dev_id, running_version or "") if _has_slots(driver) else ""
+                    compared = _has_slots(driver) or _has_backup_slot(driver)
+                    open_reason = await _uncompared_upgrade(dev_id, running_version or "") if compared else ""
                     if open_reason:
                         await _emit(campaign_id, dev_id, "warn", open_reason, host=ip)
                     await db.update_upgrade_device(
@@ -6502,6 +6882,23 @@ async def _device_transfer(campaign_id, dev, credentials, image_map, options):
             )
             await _emit_device_status(campaign_id, dev_id, transfer_status="failed", error_message="Invalid image path")
             await _emit(campaign_id, dev_id, "error", "Invalid image path - possible path traversal", host=ip)
+            return
+
+        # A platform that keeps a backup image slot, filled by SCP or TFTP.
+        if _has_backup_slot(driver):
+            await _transfer_to_backup_slot(
+                conn,
+                campaign_id,
+                dev_id,
+                ip,
+                credentials,
+                options,
+                device_type,
+                image_name,
+                local_image,
+                det_model,
+                running_version,
+            )
             return
 
         # A platform that takes the image over its own API into a slot.
@@ -11740,6 +12137,11 @@ async def _health_check(conn, hostname, device_type="cisco_xe", issu=False, upgr
     ``upgrade_state`` (``_read_image_file_state``) holds the stack as already
     read; such a platform has no ``show platform resources`` to ask."""
     driver = get_driver(device_type)
+    if _has_backup_slot(driver):
+        # The IOS-XE commands below mean nothing here. A read that fails raises.
+        output = await asyncio.to_thread(conn.send_command, "show switch", read_timeout=60) or ""
+        problems = driver.upgrade_reload_blockers({"show switch": output})
+        return not problems, [*problems, "CPU and memory use are not checked on this platform"]
     # A platform with its own health reads: one that fails is not a pass.
     package = _package_driver(device_type)
     own_reads = package is None and driver.implements("upgrade_resources_show_command")

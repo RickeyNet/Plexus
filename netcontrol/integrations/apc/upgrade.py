@@ -62,6 +62,7 @@ from netcontrol.integrations.apc.firmware import (
     parse_firmware_filename,
 )
 from netcontrol.integrations.software.versions import compare_versions
+from netcontrol.scp_push import scp_put as _scp_put
 from netcontrol.telemetry import configure_logging
 
 LOGGER = configure_logging("plexus.upgrades.apc")
@@ -421,16 +422,6 @@ async def _apply_gate(run: _Run, result: PrecheckResult, running_version: str) -
 # ═════════════════════════════════════════════════════════════════════════════
 # Transfer
 # ═════════════════════════════════════════════════════════════════════════════
-
-
-def _scp_put(conn: Any, local_path: str, remote_path: str, progress: Any, timeout: float) -> None:
-    from netmiko.scp_handler import SCPConn
-
-    scp_conn = SCPConn(conn, socket_timeout=timeout, progress4=progress)
-    try:
-        scp_conn.scp_transfer_file(local_path, remote_path)
-    finally:
-        scp_conn.close()
 
 
 async def _file_on_card(run: _Run, filename: str) -> bool:

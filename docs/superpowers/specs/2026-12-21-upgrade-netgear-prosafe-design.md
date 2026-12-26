@@ -1,7 +1,8 @@
 # Upgrade tool: Netgear ProSAFE (`netgear_prosafe`)
 
-Status: the driver's commands and parsers are built; the campaign steps are
-not, so the upgrade tool stays off for these switches. Nothing here has been run against a Netgear
+Status: the driver's commands and parsers are built, and so are the Prestage
+and Transfer steps. Activate, Verify and Check status are not, so the upgrade
+tool stays off for these switches. Nothing here has been run against a Netgear
 switch. The design calls were made by the assistant under the "fewer questions,
 just build" rule and have not been reviewed by the owner.
 
