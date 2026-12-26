@@ -129,10 +129,11 @@ export function savedPathBody(query: PathTraceQuery, settings: SavedPathSettings
 
 const invalidate = (qc: QueryClient) => qc.invalidateQueries({ queryKey: ROOT });
 
-export function useSavedPaths() {
+/** Every saved path, or with `hostId` those whose last result crosses that device. */
+export function useSavedPaths(hostId: number | null = null) {
   return useQuery<SavedPathList>({
-    queryKey: [...ROOT, 'list'],
-    queryFn: ({ signal }) => apiRequest(BASE, { signal }),
+    queryKey: [...ROOT, 'list', hostId],
+    queryFn: ({ signal }) => apiRequest(hostId == null ? BASE : `${BASE}?host_id=${hostId}`, { signal }),
     refetchInterval: REFETCH_MS,
   });
 }

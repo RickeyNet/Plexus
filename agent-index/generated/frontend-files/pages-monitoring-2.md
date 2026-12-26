@@ -15,6 +15,7 @@ Monitoring, dashboard, reports and graph pages (part 2 of 3). One line per sourc
 - `AlertGroupActions.tsx`: What silences one group: acknowledge all, resolve all and stop monitoring.
 - `AlertGroups.tsx`: The alerts the list's filters match, counted per group, largest first.
 - `AlertLifecyclePanel.tsx`: The alert detail's handling section: who owns the alert, acknowledging it (for a while, or until resolved) and resolving it, each with an o…
+- `AlertPathMode.tsx`: Path Mode from an alert (/monitoring/alerts/:alertId): the Topology map opened already filled in, with the alert's device as the source and…
 - `AlertSourceEntriesPanel.tsx`: Under the Alerts list while a vendor feed or a Cato check is its Source: that source's own entries (``alertSourceEntries``), which hold wha…
 - `AlertViewsTab.tsx`: Monitoring -> Alerts (/monitoring/alerts), the one place for what is wrong: what is down right now, the incidents (alerts of one event on o…
 - `AlertsRightNow.tsx`: Monitoring > Alerts, above the alert list: what is wrong at this moment, whether or not it raised an alert.
@@ -128,5 +129,3 @@ Monitoring, dashboard, reports and graph pages (part 2 of 3). One line per sourc
 - `groupingRules.ts`: The form of an alert grouping rule (GroupingRulesTab.tsx).
 - `guidanceLink.ts`: The device page tab a "what to check" entry (`AlertGuidance`) points at, as a link target and label; null with no device or no known tab.
 - `helpers.ts`: exports reachabilityBadge, countTone, AVAILABILITY_TABLE_MAX_HEIGHT, AVAILABILITY_PERIODS, AVAILABILITY_DAYS_PARAM, parseAvailabilityDays, AVAILABILITY_HOST_PARAM, parseAvailabilityHost, ENTITY_PARAM, topologyEntityKeyPath (+70)
-- `incidents.ts`: Incidents (GET /api/monitoring/incidents): the alerts of one event grouped by root cause, site and time window (netcontrol/incidents.py).
-- `interfaceRules.ts`: Per-interface alert rule metrics.

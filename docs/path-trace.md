@@ -181,6 +181,23 @@ last reported, or for the Plexus server the address saved under
 is saved, a path test's trace starts at its first hop that is an inventory
 device, and a probe's trace asks for the source.
 
+## From an alert
+
+The page of one alert (**Monitoring > Alerts**) has a **Path Mode** section,
+for users with the `topology` feature:
+
+- For an alert on a device, type a destination and select **Trace from this
+  device**. Path Mode opens with the device's address as the source. Left
+  empty, the map asks for the destination.
+- For a path test or probe alert, **Trace the path of this path test** (or
+  **probe**) opens with both ends of that test. When the address a path test
+  runs from is not known, it starts at the first hop of its newest run that is
+  in the inventory. When no start is known, the map asks for the source; a DNS probe
+  that asks the system resolver has nothing to trace to.
+- **Saved paths through this device** lists each saved path whose newest run
+  over today's data crosses the device, with its status, verdict, summary and
+  the time it last ran. Users limited to selected inventory groups have none.
+
 ## A path test run on the map
 
 **Show on map** in a path test's detail opens the map with the hops of the
@@ -268,6 +285,9 @@ runs and its alerts (`/topology?saved_path=<id>`).
   save another one instead. **Edit** changes its name, schedule and alert.
 - **Open on map** traces it in Path Mode over today's data, as the user it was
   saved with.
+
+The page of an alert on a device lists the saved paths whose newest run over
+today's data crosses that device (see [From an alert](#from-an-alert)).
 
 ### Comparing two runs
 
@@ -2219,7 +2239,7 @@ the [trace history](#trace-history) of Path Mode.
 | `GET` | `/api/topology/path` | Traces a flow hop by hop. `source`, `destination`: an IP address or network (or the DNS name a cloud collector reported for a managed service), 1 to 253 characters. Optional `source_node`, `destination_node`: the map node ids of the devices that own the ends. Optional `protocol`: `tcp`, `udp`, `icmp`, `any` or empty for any traffic. Optional `port`: 0 to 65535. Optional `destination_app` (1 to 128 characters): an [application or domain](#internet-applications-and-domains) the flow is for; `destination` is then optional, and the result carries `destination_app` (`name`, `domain`, `address`, the address traced or `null` when none was found, and `categories`). One of `destination` and `destination_app` is required. Optional `as_of`: a [past date](#a-trace-as-of-a-past-date) (ISO 8601; no zone: UTC; HTTP 400 unless it is in the past), which the result carries. Optional `source_user`: the [user the flow is from](#user-and-users-group-criteria), a name or an e-mail, trimmed, at most 128 characters and no control characters (else HTTP 400; over 256 HTTP 422); rules that name users or users groups are decided for it in the request, and the result carries `source_user`; empty, a flow from the address of a user connected to Cato is traced as that user, whose name the result carries in `source_user` with `source_user_from` `connection`. Returns `applies`, `traffic`, `source`, `destination`, `verdict` (`allowed`, `blocked`, `unreachable`, `partial`, `unknown`), `summary`, `ports`, `asymmetric` (`status` `no`, `yes` or `unknown`, and `text`), `request` and `reply` (each `verdict`, `summary`, `ports` and `hops`, and, with several [equal-cost paths](#equal-cost-paths), `paths`: the others, each `label`, `verdict`, `summary` and `hops`) and `notes`. `source` and `destination` carry `access` (`mac_address`, `host_id`, `hostname`, `port_name`, `vlan`, `last_seen`, `text`) when the end is one address and the caller has the MAC tracking feature. A hop through an inventory device has `interfaces`, each with `direction` (`in` or `out`), `name`, `measured`, `utilization_pct`, `in_bps`, `out_bps`, `speed_mbps`, `in_errors_per_sec`, `out_errors_per_sec`, `in_drops_per_sec`, `out_drops_per_sec` and `polled_at`; a value that was not measured is `null`. Each hop has `node`, `edge`, `label`, `site`, `provider`, `in`, `out`, `status` and `items`, and, on a request hop through an OPNsense firewall with firewall log evidence in the window, `log_evidence` (`window_hours`, `trace_says` `allowed`, `blocked` or empty, `rules` [`number`, `description`, `rule_key`, `logs_packets`, `passes`, `blocks`, `last_seen`], `flow` {`matched`, `passes`, `blocks`, `last_seen`, `rules`} or `null` when an end is no address or network, `contradiction`: a sentence when the log disagrees with the trace, else empty); each item `stage`, `status`, `where`, `text`, `rule` and, on the item that states a rule set's decision, `ports`. A `ports` value is `{"allowed": {"tcp": "80, 443", "icmp": "any"}, "partial": {"tcp": "8000-8080"}, "unknown": {}, "text": "allowed tcp 80, 443 · icmp; in part tcp 8000-8080"}`, with only the protocols asked about and only those that have ports in each list, or `null` for a direction that was not traced and for a trace that does not apply. A bad parameter returns HTTP 400 |
 | `GET` | `/api/topology/path/apps` | Suggestions for `destination_app`. Optional `q` (up to 128 characters; case-insensitive substring, names that start with it first) and `limit` (1 to 50, default 20). Returns `items`, each `name`, `kind` (`application`, `category` or `domain`) and `source` (`Cato application catalog`, `Cato custom application` or `Named by <rule set>`) |
 | `GET` | `/api/topology/path/users` | Suggestions for `source_user`: the remote access users the sources know (Cato, Appgate, Panorama, FMC, OPNsense). Optional `q` (up to 128 characters; part of the name, e-mail address or device name in any case, the domain of an address only when `q` has an `@`; names and e-mail addresses that start with it come first, connected users before the others) and `limit` (1 to 50, default 20). Returns `items`, each `name`, `email`, `device`, `connected`, `address` (the VPN address of a connected user, else empty), `last_seen`, `org_ref`, `org_name` and `provider`. A caller limited to selected inventory groups gets none |
-| `GET`, `POST` | `/api/topology/saved-paths` | [Saved paths](#saved-paths). `GET` returns `saved_paths` (each with its trace, `scheduled`, `interval_seconds`, `alert_on_change`, `status` (`unknown`, `expected`, `changed`, `error`), `verdict`, `summary`, `last_run_at`, `last_changed_at`, `last_error`, `last_run_id`, `expected_run_id`) and `available` (`false` for a caller limited to selected inventory groups, who has none). `POST` saves and runs one: JSON body `name` (unique), `source`, one of `destination` and `destination_app`, optional `source_node`, `destination_node`, `protocol`, `port`, `source_user` as for `/api/topology/path`, `scheduled`, `interval_seconds` (300 to 604800, default 3600), `alert_on_change`. HTTP 400 when it cannot be traced, 409 for a name in use. Writes need `topology.write` |
+| `GET`, `POST` | `/api/topology/saved-paths` | [Saved paths](#saved-paths). `GET` returns `saved_paths` (each with its trace, `scheduled`, `interval_seconds`, `alert_on_change`, `status` (`unknown`, `expected`, `changed`, `error`), `verdict`, `summary`, `last_run_at`, `last_changed_at`, `last_error`, `last_run_id`, `expected_run_id`) and `available` (`false` for a caller limited to selected inventory groups, who has none). `GET` takes `host_id` to keep the paths whose newest run over today's data crosses that inventory host. `POST` saves and runs one: JSON body `name` (unique), `source`, one of `destination` and `destination_app`, optional `source_node`, `destination_node`, `protocol`, `port`, `source_user` as for `/api/topology/path`, `scheduled`, `interval_seconds` (300 to 604800, default 3600), `alert_on_change`. HTTP 400 when it cannot be traced, 409 for a name in use. Writes need `topology.write` |
 | `PUT`, `DELETE` | `/api/topology/saved-paths/{id}` | Change `name`, `scheduled`, `interval_seconds` and `alert_on_change`, or delete it with its runs |
 | `POST` | `/api/topology/saved-paths/{id}/run` | Run it now. Optional JSON body `as_of`: a past time (ISO 8601), stored as a run that changes no state. Returns `run_id` and `saved_path` |
 | `POST` | `/api/topology/saved-paths/{id}/accept` | Make the newest run the expected one and resolve the alert |

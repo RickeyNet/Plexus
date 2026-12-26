@@ -6,7 +6,7 @@ Modules imported mostly by `pages-network` files (part 5 of 5). Each exported `s
 
 ## netcontrol/static/frontend/src/api/savedPaths.ts
 
-- `useSavedPaths`: `GET /api/topology/saved-paths` → `netcontrol/routes/saved_paths.py:list_saved_paths_api` · used by `pages/Topology/SavedPathsModal.tsx`
+- `useSavedPaths`: `GET /api/topology/saved-paths` → `netcontrol/routes/saved_paths.py:list_saved_paths_api` · used by `pages/Monitoring/AlertPathMode.tsx`, `pages/Topology/SavedPathsModal.tsx`
 - `useSavedPathRuns`: `GET /api/topology/saved-paths/{id}/runs` → `netcontrol/routes/saved_paths.py:list_saved_path_runs_api` · used by `pages/Topology/SavedPathsModal.tsx`
 - `useSavedPathRun`: `GET /api/topology/saved-paths/{id}/runs/{runId}` → `netcontrol/routes/saved_paths.py:get_saved_path_run_api` · used by `pages/Topology/SavedPathsModal.tsx`
 - `useSavedPathComparison`: `GET /api/topology/saved-paths/{id}/compare` → `netcontrol/routes/saved_paths.py:compare_saved_path_runs_api` · used by `pages/Topology/SavedPathsModal.tsx`
