@@ -75,6 +75,7 @@ Inventory, device models, hardware, IPAM, DHCP, geolocation, routing (part 1 of 
 - `DELETE /api/hosts/{host_id}` → `remove_host` · deps: `require_auth`, `require_feature_method('inventory')`
 - `DELETE /api/inventory/{group_id}/discovery/credential` → `forget_group_discovery_credential` · deps: `require_auth`, `require_feature_method('inventory')`
 - `DELETE /api/inventory/{group_id}` → `delete_group` · deps: `require_auth`, `require_feature_method('inventory')`
+- `DELETE /api/monitoring-kind-rules/{rule_id}` → `delete_monitoring_kind_rule` · deps: `require_auth`, `require_feature_method('inventory')`
 - `GET /api/admin/discovery-sync` → `admin_get_discovery_sync_config` (admin_router) · deps: `require_admin`
 - `GET /api/admin/snmp-discovery-profiles` → `admin_get_snmp_discovery_profiles` (admin_router) · deps: `require_admin`
 - `GET /api/admin/snmp-discovery` → `admin_get_snmp_discovery_config` (admin_router) · deps: `require_admin`
@@ -90,6 +91,7 @@ Inventory, device models, hardware, IPAM, DHCP, geolocation, routing (part 1 of 
 - `GET /api/inventory/{group_id}/snmp-profile-assignment` → `get_group_snmp_profile_assignment` · deps: `require_auth`, `require_feature_method('inventory')`
 - `GET /api/inventory/{group_id}` → `get_group` · deps: `require_auth`, `require_feature_method('inventory')`
 - `GET /api/inventory` → `list_groups` · deps: `require_auth`, `require_feature_method('inventory')`
+- `GET /api/monitoring-kind-rules` → `list_monitoring_kind_rules` · deps: `require_auth`, `require_feature_method('inventory')`
 - `PATCH /api/hosts/{host_id}/category` → `update_host_category` · deps: `require_auth`, `require_feature_method('inventory')`
 - `POST /api/admin/discovery-sync/run-now` → `admin_run_discovery_sync_now` (admin_router) · deps: `require_admin`
 - `POST /api/admin/hosts/confirm-address` → `admin_confirm_host_addresses` (admin_router) · deps: `require_admin`
@@ -113,6 +115,9 @@ Inventory, device models, hardware, IPAM, DHCP, geolocation, routing (part 1 of 
 - `POST /api/inventory/{group_id}/hosts` → `add_host` · deps: `require_auth`, `require_feature_method('inventory')`
 - `POST /api/inventory/{group_id}/snmp-discovery-profile/test` → `test_group_snmp_profile` · deps: `require_auth`, `require_feature_method('inventory')`
 - `POST /api/inventory` → `create_group` · deps: `require_auth`, `require_feature_method('inventory')`
+- `POST /api/monitoring-kind-rules/preview` → `preview_monitoring_kind` · deps: `require_auth`, `require_feature_method('inventory')`
+- `POST /api/monitoring-kind-rules/shared` → `shared_monitoring_kind` · deps: `require_auth`, `require_feature_method('inventory')`
+- `POST /api/monitoring-kind-rules` → `create_monitoring_kind_rule` · deps: `require_auth`, `require_feature_method('inventory')`
 - `PUT /api/admin/discovery-sync` → `admin_update_discovery_sync_config` (admin_router) · deps: `require_admin`
 - `PUT /api/admin/snmp-discovery` → `admin_update_snmp_discovery_config` (admin_router) · deps: `require_admin`
 - `PUT /api/admin/snmp-profiles/{profile_id}` → `admin_update_snmp_profile` (admin_router) · deps: `require_admin`
@@ -120,6 +125,7 @@ Inventory, device models, hardware, IPAM, DHCP, geolocation, routing (part 1 of 
 - `PUT /api/inventory/{group_id}/snmp-discovery-profile` → `update_group_snmp_discovery_profile` · deps: `require_auth`, `require_feature_method('inventory')`
 - `PUT /api/inventory/{group_id}/snmp-profile-assignment` → `update_group_snmp_profile_assignment` · deps: `require_auth`, `require_feature_method('inventory')`
 - `PUT /api/inventory/{group_id}` → `update_group` · deps: `require_auth`, `require_feature_method('inventory')`
+- `PUT /api/monitoring-kind-rules/{rule_id}/enabled` → `set_monitoring_kind_rule_enabled` · deps: `require_auth`, `require_feature_method('inventory')`
 
 ## netcontrol/routes/inventory_collection.py
 

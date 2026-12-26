@@ -482,6 +482,12 @@ export function HostModal({ host, groupId, groups, onClose }: Props) {
             groupMode={modeGroup?.monitoring_mode ?? null}
             noSourceLink={shownMode === 'source' && !host?.source_linked}
           />
+          {host?.monitoring_mode_source === 'kind' && (
+            <div className="form-help">
+              This device is not monitored: its kind is left out under Monitoring &gt; Configure &gt; Not monitored. The
+              mode here applies once that choice is turned off.
+            </div>
+          )}
           {isEdit && (
             <div className="form-group">
               <label className="form-label" htmlFor={`${formId}-group`}>Group</label>

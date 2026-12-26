@@ -99,3 +99,4 @@
 - `0243_diagnosis_runbook_alerts.py`: Migration 0243: the alerts that start a diagnosis runbook.
 - `0244_port_last_links.py`: Migration 0244: what each port was last connected to.
 - `0245_interface_down_scope_new_install.py`: Migration 0245: a new install counts only the links between network devices.
+- `0246_monitoring_kind_rules.py`: Migration 0246: standing choices not to monitor a kind of inventory device.

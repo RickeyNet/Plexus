@@ -32,6 +32,7 @@ from routes.db.latest_rows import latest_row_lateral
 from routes.db.like import like_prefix, search_clause as _search_clause
 from routes.db.maintenance import list_monitoring_windows
 from routes.db.metrics import host_state_history, host_uptime_from_history
+from routes.db.monitoring_kinds import KIND_OFF_SQL
 from routes.db.monitoring_modes import MONITORED_BY_SQL, POLLED_HOST_SQL
 from routes.db.scalars import fetch_scalar
 
@@ -507,6 +508,7 @@ async def get_latest_monitoring_polls(
                        g.poll_interval_seconds AS group_poll_interval_seconds,
                        h.monitoring_mode AS host_monitoring_mode,
                        g.monitoring_mode AS group_monitoring_mode,
+                       {KIND_OFF_SQL} AS kind_off,
                        h.source_provider, h.source_org_ref, h.source_device_id,
                        {MONITORED_BY_SQL} AS monitored_by
                 FROM hosts h

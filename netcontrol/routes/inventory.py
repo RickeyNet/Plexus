@@ -339,6 +339,22 @@ class FetchSerialRequest(BaseModel):
     credential_id: int
 
 
+class MonitoringKind(BaseModel):
+    """What names a kind of device; ``""`` is not a condition."""
+
+    device_type: str = Field(default="", max_length=200)
+    device_category: str = Field(default="", max_length=200)
+    model: str = Field(default="", max_length=200)
+
+
+class MonitoringKindEnabled(BaseModel):
+    enabled: bool
+
+
+class MonitoringKindHosts(BaseModel):
+    host_ids: list[int] = Field(default_factory=list)
+
+
 class HostMonitoringModeAssign(BaseModel):
     host_ids: list[int] = Field(default_factory=list)
     # null returns the hosts to their group's mode.
@@ -2602,6 +2618,105 @@ async def set_hosts_monitoring_mode(body: HostMonitoringModeAssign, request: Req
         request, "host", f"hosts={updated} skipped={skipped} alerts_closed={closed}", mode
     )
     return {"ok": True, "updated": updated, "skipped": skipped, "alerts_closed": closed}
+
+
+def _kind_conditions(body: MonitoringKind) -> dict[str, str]:
+    """The conditions of a kind as stored; a 400 when none is set."""
+    conditions = {c: getattr(body, c).strip() for c in db.KIND_RULE_CONDITIONS}
+    if not any(conditions.values()):
+        raise HTTPException(400, "Choose a device type, a category or a model.")
+    return conditions
+
+
+async def _require_all_devices(request: Request) -> None:
+    """A standing choice reaches every group, present and future."""
+    if (await request_scope(request)).restricted:
+        raise HTTPException(403, "Only a user with access to all inventory groups can change this.")
+
+
+async def _audit_monitoring_kind(request: Request, action: str, detail: str) -> None:
+    session = _get_session(request)
+    await _audit(
+        "inventory",
+        f"monitoring_kind.{action}",
+        user=session["user"] if session else "",
+        detail=detail,
+        correlation_id=_corr_id(request),
+    )
+
+
+@router.get("/api/monitoring-kind-rules")
+@scoped("list")
+async def list_monitoring_kind_rules(request: Request):
+    """The standing choices not to monitor a kind of device, each with the
+    number of devices it matches, and ``kinds``: the type, category and model
+    combinations in the inventory. Counts cover the caller's groups."""
+    scope = await request_scope(request)
+    return {
+        "rules": await db.list_monitoring_kind_rules(group_ids=scope.read_groups),
+        "kinds": await db.get_monitoring_kind_values(group_ids=scope.read_groups),
+    }
+
+
+@router.post("/api/monitoring-kind-rules/preview")
+@scoped("list")
+async def preview_monitoring_kind(body: MonitoringKind, request: Request):
+    """How many devices a choice with these conditions would match now."""
+    scope = await request_scope(request)
+    return {"match_count": await db.count_monitoring_kind_hosts(_kind_conditions(body), group_ids=scope.read_groups)}
+
+
+@router.post("/api/monitoring-kind-rules/shared")
+@scoped("hosts")
+async def shared_monitoring_kind(body: MonitoringKindHosts, request: Request):
+    """The type, category and model that all these devices have (``""``: they
+    differ), to fill in the form from the devices of some alerts."""
+    scope = await request_scope(request)
+    hosts = [
+        h
+        for start in range(0, len(body.host_ids), 10_000)
+        for h in await db.get_hosts_by_ids(body.host_ids[start : start + 10_000])
+        if scope.can_read_group(h.get("group_id"))
+    ]
+    shared: dict[str, str] = {}
+    for condition in db.KIND_RULE_CONDITIONS:
+        values = {str(h.get(condition) or "") for h in hosts}
+        shared[condition] = values.pop() if len(values) == 1 else ""
+    return shared
+
+
+@router.post("/api/monitoring-kind-rules")
+@scoped("refused")
+async def create_monitoring_kind_rule(body: MonitoringKind, request: Request):
+    """Stop monitoring every device of a kind, present and future. Saving the
+    same kind again turns its choice on."""
+    await _require_all_devices(request)
+    conditions = _kind_conditions(body)
+    session = _get_session(request)
+    rule_id, closed = await db.create_monitoring_kind_rule(conditions, session["user"] if session else "")
+    await _audit_monitoring_kind(request, "saved", f"rule={rule_id} {conditions} alerts_closed={closed}")
+    return {"ok": True, "id": rule_id, "alerts_closed": closed}
+
+
+@router.put("/api/monitoring-kind-rules/{rule_id}/enabled")
+@scoped("refused")
+async def set_monitoring_kind_rule_enabled(rule_id: int, body: MonitoringKindEnabled, request: Request):
+    await _require_all_devices(request)
+    closed = await db.set_monitoring_kind_rule_enabled(rule_id, body.enabled)
+    if closed is None:
+        raise HTTPException(404, "This choice no longer exists.")
+    await _audit_monitoring_kind(request, "enabled" if body.enabled else "disabled", f"rule={rule_id}")
+    return {"ok": True, "alerts_closed": closed}
+
+
+@router.delete("/api/monitoring-kind-rules/{rule_id}")
+@scoped("refused")
+async def delete_monitoring_kind_rule(rule_id: int, request: Request):
+    await _require_all_devices(request)
+    if not await db.delete_monitoring_kind_rule(rule_id):
+        raise HTTPException(404, "This choice no longer exists.")
+    await _audit_monitoring_kind(request, "deleted", f"rule={rule_id}")
+    return {"ok": True}
 
 
 @router.post("/api/hosts/snmp-profile")

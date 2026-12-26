@@ -16,6 +16,7 @@ import { CONFIGURE_BASE, CONFIGURE_TABS } from './configureTabs';
 // (MOVED_MONITORING_PATHS).
 const SuppressionsTab = lazyNamed(() => import('./SuppressionsTab'), 'SuppressionsTab');
 const NotMonitoredTab = lazyNamed(() => import('./NotMonitoredTab'), 'NotMonitoredTab');
+const KindRules = lazyNamed(() => import('./KindRules'), 'KindRules');
 const SlaTargetsTab = lazyNamed(() => import('./SlaTargetsTab'), 'SlaTargetsTab');
 const OidProfilesTab = lazyNamed(() => import('./OidProfilesTab'), 'OidProfilesTab');
 const GraphsTab = lazyNamed(() => import('./GraphsTab'), 'GraphsTab');
@@ -39,7 +40,12 @@ export function ConfigureTab() {
       <Suspense fallback={<PageLoader />}>
         {tab === 'rules' && <ConfigureRulesTab />}
         {tab === 'suppressions' && <SuppressionsTab />}
-        {tab === 'not-monitored' && <NotMonitoredTab />}
+        {tab === 'not-monitored' && (
+          <>
+            <NotMonitoredTab />
+            <KindRules />
+          </>
+        )}
         {tab === 'sla-targets' && <SlaTargetsTab />}
         {tab === 'oid-profiles' && <OidProfilesTab />}
         {tab === 'graphs' && <GraphsTab />}

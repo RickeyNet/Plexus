@@ -473,7 +473,11 @@ function hostRows(host: AlertHostContext): [string, ReactNode][] {
     ['IP address', host.ip_address || '-'],
     ['Device type', host.device_type || '-'],
     ['Inventory group', host.group_name || '-'],
-    ['Monitoring mode', host.monitoring_mode_source === 'group' ? `${mode} (from the group)` : mode],
+    ['Monitoring mode', host.monitoring_mode_source === 'group'
+      ? `${mode} (from the group)`
+      : host.monitoring_mode_source === 'kind'
+        ? `${mode} (its device kind is not monitored)`
+        : mode],
     ['Monitored by', monitoredByLabel(host)],
   ];
   if (!host.source_linked) {

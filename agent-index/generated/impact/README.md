@@ -24,8 +24,8 @@ Per table, what a change to it moves, first order: where it is created (`base sc
 | [i-l-4.md](i-l-4.md) | Tables from i to l (part 4 of 4) | 7.3 |
 | [m-o-1.md](m-o-1.md) | Tables from m to o (part 1 of 4) | 14.8 |
 | [m-o-2.md](m-o-2.md) | Tables from m to o (part 2 of 4) | 15.2 |
-| [m-o-3.md](m-o-3.md) | Tables from m to o (part 3 of 4) | 14.4 |
-| [m-o-4.md](m-o-4.md) | Tables from m to o (part 4 of 4) | 7.6 |
+| [m-o-3.md](m-o-3.md) | Tables from m to o (part 3 of 4) | 15.4 |
+| [m-o-4.md](m-o-4.md) | Tables from m to o (part 4 of 4) | 8.1 |
 | [p-r-1.md](p-r-1.md) | Tables from p to r (part 1 of 3) | 15.4 |
 | [p-r-2.md](p-r-2.md) | Tables from p to r (part 2 of 3) | 14.7 |
 | [p-r-3.md](p-r-3.md) | Tables from p to r (part 3 of 3) | 14.2 |

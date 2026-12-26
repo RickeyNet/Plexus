@@ -109,7 +109,7 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - (+35 files)
 - Routes (29): `PUT /api/admin/host-monitor/settings`, `GET /api/availability/topology/entity`, `GET /api/dashboard/top-device-alerts`, `GET /api/deployments/{deployment_id}/correlation`, `GET /api/monitoring/alert-counts/by-rule`, `GET /api/monitoring/alerts` (+23)
 - Requested by (30): `api/dashboard.ts:hostAlertMarksQuery`, `api/dashboard.ts:useHostAlertMarks`, `api/dashboard.ts:useTopDeviceAlerts`, `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useDeploymentCorrelation`, `api/deviceDetail.ts:useMonitoringAlerts` (+24)
-- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_hostless_alerts.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_groups.py`, `tests/test_alert_one_list.py`, `tests/test_monitoring_list_paging.py` (+89)
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_hostless_alerts.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_groups.py`, `tests/test_alert_one_list.py`, `tests/test_monitoring_list_paging.py` (+90)
 
 ## `monitoring_incidents`
 
@@ -121,6 +121,19 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `delete_old_incidents`
   - `netcontrol/routes/monitoring.py:monitoring_incidents` uses `count_incidents` · `GET /api/monitoring/incidents` ← `api/monitoring.ts:useMonitoringIncidents` (used by `pages/Monitoring/IncidentsPanel.tsx`)
 - Candidate tests: `tests/test_incidents.py`
+
+## `monitoring_kind_rules`
+
+- Created in: base schema, 0246_monitoring_kind_rules
+- Queries (5):
+  - `routes/db/monitoring_modes.py`: `close_kind_off_alerts`, `create_monitoring_kind_rule`, `delete_monitoring_kind_rule`, `list_monitoring_kind_rules`, `set_monitoring_kind_rule_enabled`
+- Callers (5):
+  - `netcontrol/routes/inventory.py:create_monitoring_kind_rule` uses `create_monitoring_kind_rule` · `POST /api/monitoring-kind-rules` ← `api/monitoringKinds.ts:useCreateMonitoringKindRule` (used by `pages/Monitoring/KindRuleModal.tsx`)
+  - `netcontrol/routes/inventory.py:delete_monitoring_kind_rule` uses `delete_monitoring_kind_rule` · `DELETE /api/monitoring-kind-rules/{rule_id}` ← `api/monitoringKinds.ts:useDeleteMonitoringKindRule` (used by `pages/Monitoring/KindRules.tsx`)
+  - `netcontrol/routes/inventory.py:list_monitoring_kind_rules` uses `list_monitoring_kind_rules` · `GET /api/monitoring-kind-rules` ← `api/monitoringKinds.ts:useMonitoringKindRules` (used by `pages/Monitoring/KindRuleModal.tsx`, `pages/Monitoring/KindRules.tsx`)
+  - `netcontrol/routes/inventory.py:set_monitoring_kind_rule_enabled` uses `set_monitoring_kind_rule_enabled` · `PUT /api/monitoring-kind-rules/{rule_id}/enabled` ← `api/monitoringKinds.ts:useSetMonitoringKindRuleEnabled` (used by `pages/Monitoring/KindRules.tsx`)
+  - `netcontrol/routes/monitoring.py:_run_monitoring_poll_once` uses `close_kind_off_alerts`
+- Candidate tests: `tests/test_monitoring_kinds.py`
 
 ## `monitoring_poll_claims`
 
@@ -161,14 +174,3 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
   - `routes/db/notification_outbox.py`: `add_notification_outbox`, `claim_notification_outbox`, `count_notification_outbox`, `delete_notification_outbox`, `drop_notification_outbox_channels`, `release_notification_outbox`, `retry_notification_outbox`
 - Callers: none outside the database layer
 - Candidate tests: `tests/test_down_summary.py`, `tests/test_notification_channels.py`
-
-## `object_changes`
-
-- Created in: 0095_add_object_changes
-- Queries (3):
-  - `routes/db/object_changes.py`: `add_object_change`, `list_object_changes`, `prune_object_changes`
-- Callers (3):
-  - `netcontrol/routes/object_changes.py:_list` uses `list_object_changes`
-  - `netcontrol/routes/object_changes.py:on_object_change` uses `add_object_change`
-  - `netcontrol/routes/object_changes.py:prune_once` uses `prune_object_changes`
-- Candidate tests: `tests/test_object_changes.py`, `tests/test_sync_framework.py`

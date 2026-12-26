@@ -63,7 +63,7 @@ export interface MonitoringPoll {
   monitoring_mode?: MonitoringMode | null;
   /** The mode the host is monitored in, and where it comes from. */
   effective_monitoring_mode?: MonitoringMode;
-  monitoring_mode_source?: 'host' | 'group';
+  monitoring_mode_source?: 'host' | 'group' | 'kind';
   /** What monitors the host. */
   monitored_by?: MonitoredBy | null;
   /** Whether the host is linked to a topology source device. */
@@ -339,7 +339,7 @@ export interface AlertHostContext {
   /** The host's own mode; null inherits its group's. */
   monitoring_mode: MonitoringMode | null;
   effective_monitoring_mode: MonitoringMode;
-  monitoring_mode_source: 'host' | 'group';
+  monitoring_mode_source: 'host' | 'group' | 'kind';
   monitored_by: MonitoredBy;
   /** The remote poller that polls it; null when polled centrally or not polled. */
   poller: PollRowPoller | null;

@@ -1920,7 +1920,9 @@ async def _build_poll_targets() -> list[tuple[dict, dict | None, dict]]:
         # Every confirmed host is a target whatever its SNMP state, carrying
         # its own effective SNMP config.
         for h, snmp_cfg in state._hosts_with_snmp_config(hosts, group["id"], enabled_only=False):
-            mode, _origin = monitoring_mode.effective_mode(h.get("monitoring_mode"), group.get("monitoring_mode"))
+            mode, _origin = monitoring_mode.effective_mode(
+                h.get("monitoring_mode"), group.get("monitoring_mode"), h.get("kind_off")
+            )
             if not monitoring_mode.is_polled(mode):
                 continue
             if mode == monitoring_mode.MODE_PING:
@@ -2856,6 +2858,10 @@ async def _run_monitoring_poll_once(*, force: bool = False, host_ids: frozenset[
     # A scheduled sweep polls only the hosts due on their own interval
     # (netcontrol.poll_schedule); a manual one polls them all.
     sweep_at = time.time()
+    try:
+        await db.close_kind_off_alerts()
+    except Exception as exc:  # noqa: BLE001 - the sweep goes on; the next one closes them
+        LOGGER.warning("monitoring: closing alerts of unmonitored kinds failed: %s", redact_value(str(exc)))
     candidates = [t for t in await _build_poll_targets() if host_ids is None or int(t[0]["id"]) in host_ids]
     # Hosts a remote poller polls (netcontrol.remote_pollers) are never polled
     # here; a manual poll asks their poller to poll them at its next check-in.

@@ -14,6 +14,15 @@ Modules imported mostly by `pages-monitoring` files (part 4 of 5). Each exported
 - `useSetTopologyRuleEnabled`: `POST /api/availability/topology/rules/{id}/enabled` → `netcontrol/routes/monitoring.py:enable_topology_rule_api` · used by `pages/Monitoring/NotMonitoredTab.tsx`
 - `useDeleteTopologyRule`: `DELETE /api/availability/topology/rules/{id}` → `netcontrol/routes/monitoring.py:delete_topology_rule_api` · used by `pages/Monitoring/NotMonitoredTab.tsx`
 
+## netcontrol/static/frontend/src/api/monitoringKinds.ts
+
+- `useMonitoringKindRules`: `GET /api/monitoring-kind-rules` → `netcontrol/routes/inventory.py:list_monitoring_kind_rules` · used by `pages/Monitoring/KindRuleModal.tsx`, `pages/Monitoring/KindRules.tsx`
+- `useMonitoringKindPreview`: `POST /api/monitoring-kind-rules/preview` → `netcontrol/routes/inventory.py:preview_monitoring_kind` · used by `pages/Monitoring/KindRuleModal.tsx`
+- `fetchSharedMonitoringKind`: `POST /api/monitoring-kind-rules/shared` → `netcontrol/routes/inventory.py:shared_monitoring_kind` · used by `pages/Monitoring/StopMonitoring.tsx`
+- `useCreateMonitoringKindRule`: `POST /api/monitoring-kind-rules` → `netcontrol/routes/inventory.py:create_monitoring_kind_rule` · used by `pages/Monitoring/KindRuleModal.tsx`
+- `useSetMonitoringKindRuleEnabled`: `PUT /api/monitoring-kind-rules/{id}/enabled` → `netcontrol/routes/inventory.py:set_monitoring_kind_rule_enabled` · used by `pages/Monitoring/KindRules.tsx`
+- `useDeleteMonitoringKindRule`: `DELETE /api/monitoring-kind-rules/{id}` → `netcontrol/routes/inventory.py:delete_monitoring_kind_rule` · used by `pages/Monitoring/KindRules.tsx`
+
 ## netcontrol/static/frontend/src/api/remotePollers.ts
 
 - `useRemotePollers`: `GET /api/admin/remote-pollers` → `netcontrol/routes/remote_pollers.py:list_pollers` · used by `pages/Settings/RemotePollersSection.tsx`
@@ -91,26 +100,3 @@ Modules imported mostly by `pages-monitoring` files (part 4 of 5). Each exported
 - `useUpdatePathTest`: `PUT /api/monitoring/path-tests/{id}` → `netcontrol/routes/path_tests.py:update_path_test` · used by `pages/Monitoring/PathTestFormModal.tsx`
 - `useDeletePathTest`: `DELETE /api/monitoring/path-tests/{id}` → `netcontrol/routes/path_tests.py:delete_path_test` · used by `pages/Monitoring/PathTestsTab.tsx`
 - `useRunPathTest`: `POST /api/monitoring/path-tests/{id}/run` → `netcontrol/routes/path_tests.py:run_path_test_now` · used by `pages/Monitoring/PathTestsTab.tsx`
-
-## netcontrol/static/frontend/src/api/syslogRules.ts
-
-- `useSyslogRules`: `GET /api/monitoring/syslog-rules` → `netcontrol/routes/syslog_rules.py:list_syslog_rules` · used by `pages/Monitoring/SyslogRulesTab.tsx`
-- `useCreateSyslogRule`: `POST /api/monitoring/syslog-rules` → `netcontrol/routes/syslog_rules.py:create_syslog_rule` · used by `pages/Monitoring/SyslogRulesTab.tsx`
-- `useUpdateSyslogRule`: `PUT /api/monitoring/syslog-rules/{id}` → `netcontrol/routes/syslog_rules.py:update_syslog_rule` · used by `pages/Monitoring/SyslogRulesTab.tsx`
-- `useDeleteSyslogRule`: `DELETE /api/monitoring/syslog-rules/{id}` → `netcontrol/routes/syslog_rules.py:delete_syslog_rule` · used by `pages/Monitoring/SyslogRulesTab.tsx`
-- `usePatchBuiltinSyslogRule`: `PATCH /api/monitoring/syslog-rules/builtin/{rule}` → `netcontrol/routes/syslog_rules.py:patch_builtin_syslog_rule` · used by `pages/Monitoring/SyslogRulesTab.tsx`
-- `useTrapRules`: `GET /api/monitoring/trap-rules` → `netcontrol/routes/syslog_rules.py:list_trap_rules` · used by `pages/Monitoring/TrapRulesSection.tsx`
-- `usePatchBuiltinTrapRule`: `PATCH /api/monitoring/trap-rules/builtin/{rule}` → `netcontrol/routes/syslog_rules.py:patch_builtin_trap_rule` · used by `pages/Monitoring/TrapRulesSection.tsx`
-- `useCreateTrapRule`: `POST /api/monitoring/trap-rules` → `netcontrol/routes/syslog_rules.py:create_trap_rule` · used by `pages/Monitoring/TrapRulesSection.tsx`
-- `useUpdateTrapRule`: `PUT /api/monitoring/trap-rules/{id}` → `netcontrol/routes/syslog_rules.py:update_trap_rule` · used by `pages/Monitoring/TrapRulesSection.tsx`
-- `useDeleteTrapRule`: `DELETE /api/monitoring/trap-rules/{id}` → `netcontrol/routes/syslog_rules.py:delete_trap_rule` · used by `pages/Monitoring/TrapRulesSection.tsx`
-- `useTestTrap`: `POST /api/monitoring/trap-rules/test` → `netcontrol/routes/syslog_rules.py:try_trap_rules` · used by `pages/Monitoring/TrapRulesSection.tsx`
-- `useTestSyslogMessage`: `POST /api/monitoring/syslog-rules/test` → `netcontrol/routes/syslog_rules.py:try_syslog_rules` · used by `pages/Monitoring/SyslogRulesTab.tsx`
-- `useSyslogActivity`: `GET /api/monitoring/syslog-rules/activity` → `netcontrol/routes/syslog_rules.py:syslog_rule_activity` · used by `pages/Monitoring/SyslogRulesTab.tsx`
-
-## netcontrol/static/frontend/src/api/vendorAlerts.ts
-
-- `useVendorAlerts`: `GET /api/monitoring/vendor-alerts` → `netcontrol/routes/vendor_alerts.py:list_vendor_alerts_api` · used by `pages/Monitoring/VendorAlertsPanel.tsx`
-- `useVendorAlertSettings`: `GET /api/monitoring/vendor-alerts/{provider}/settings` → `netcontrol/routes/vendor_alerts.py:get_vendor_alert_settings_api` · used by `pages/Topology/VendorAlertsSettings.tsx`
-- `useUpdateVendorAlertSettings`: `PUT /api/monitoring/vendor-alerts/{provider}/settings` → `netcontrol/routes/vendor_alerts.py:update_vendor_alert_settings_api` · used by `pages/Topology/VendorAlertsSettings.tsx`
-- `usePollVendorAlerts`: `POST /api/monitoring/vendor-alerts/{provider}/poll` → `netcontrol/routes/vendor_alerts.py:poll_vendor_alerts_now_api` · used by `pages/Topology/VendorAlertsSettings.tsx`

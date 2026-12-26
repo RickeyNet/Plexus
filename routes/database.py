@@ -59,6 +59,7 @@ Tables:
     event_saved_searches   - a user's named searches of Monitoring > Events (migration 0209)
     topology_saved_views   - a user's named views of the topology map (migration 0226)
     topology_monitoring_rules - rules that mark what an integration collects as not monitored (migrations 0240, 0241)
+    monitoring_kind_rules    - kinds of inventory device that are not monitored (migration 0246)
     escalation_policies    - steps of channels and on-call rotations notified while an alert stays open (migration 0204)
     oncall_rotations       - members taking turns on call, named by an escalation policy step (migration 0204)
     alert_escalation_steps - each escalation policy step an alert reached: its timeline (migration 0204)
@@ -847,6 +848,16 @@ CREATE TABLE IF NOT EXISTS topology_monitoring_rules (
     created_by    TEXT    NOT NULL DEFAULT '',
     created_at    TEXT    NOT NULL DEFAULT '',
     updated_at    TEXT    NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS monitoring_kind_rules (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    device_type     TEXT    NOT NULL DEFAULT '',
+    device_category TEXT    NOT NULL DEFAULT '',
+    model           TEXT    NOT NULL DEFAULT '',
+    enabled         INTEGER NOT NULL DEFAULT 1,
+    created_by      TEXT    NOT NULL DEFAULT '',
+    created_at      TEXT    NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS config_baselines (

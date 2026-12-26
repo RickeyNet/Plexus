@@ -3534,6 +3534,44 @@ metrics or `ids_alert`), covers these alerts. Events older than the
 monitoring retention (**Retention days**) are deleted, and at most 50,000
 are kept per source.
 
+#### Stop monitoring a kind of device
+
+To stop monitoring every inventory device of a kind, those there now and those
+added later, save a choice for the kind (migration 0246). A kind is a
+**Device type**, a **Category**, a **Model**, or several of them; a device
+matches when it has all you chose (the model in any case). Three places open
+the form:
+
+- **Devices** tab: **Stop monitoring a kind…**
+- **Stop monitoring** on an alert group or an alert's page: in the monitoring
+  mode dialog (which opens with **Off** chosen), **Stop monitoring every device
+  of this kind, including new ones…** fills in what the alerts' devices share.
+  Check it: with devices of different models, only what they share is filled in.
+- **Monitoring > Configure > Not monitored**: **+ Device kind**.
+
+The form shows how many devices match before you save. While the choice is on,
+a matching device is treated as **Off**: not polled, no alert, its open
+polling alerts closed with no recovery notice, and not counted. This holds
+whatever its own or its group's mode says; neither is changed. A device that
+comes to match later, because its type or model changed, is included, and its
+open polling alerts are closed at the next poll cycle.
+
+The choices are listed under **Configure > Not monitored**, each with the
+number of devices it matches, who added it and when. **Turn off** or delete
+one and its devices are monitored again, each as its own or its group's mode
+says. Saving the same kind again turns its choice on. Changing a choice needs
+Modify on `inventory` and access to all inventory groups; users limited to
+some groups see the choices with counts for their groups.
+
+A device's model is often read by the first poll or discovery. A device added
+without one does not match a choice by model until the model is known; choose
+the device type or category to leave it out from the start.
+
+The API: `GET` and `POST /api/monitoring-kind-rules`, `POST
+/api/monitoring-kind-rules/preview`, `PUT
+/api/monitoring-kind-rules/{rule_id}/enabled` and `DELETE
+/api/monitoring-kind-rules/{rule_id}`.
+
 #### Mute or not monitored rule
 
 For what the integrations collect there are two ways to stop the noise.
