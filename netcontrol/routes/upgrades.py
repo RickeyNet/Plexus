@@ -1271,9 +1271,21 @@ def _image_name_version(filename: str) -> str:
 
 
 def _with_version(image: dict) -> dict:
-    """``image`` with the version its file name spells when none is stored: a
-    classic IOS image uploaded before its name could be read."""
-    return image if image.get("version") else {**image, "version": _image_name_version(image["filename"])}
+    """``image`` with the version its file name spells when none is stored, as
+    the platform that claims the name reads it: a classic IOS image uploaded
+    before its name could be read. An image stored with the default platform
+    before its own platform claimed the name
+    (``Driver.upgrade_adopts_default_images``) gets that platform too."""
+    filename = image["filename"]
+    owner = image_file_driver(filename)
+    version = image.get("version")
+    if not version:
+        version = (owner.upgrade_image_version(filename) if owner else None) or _image_name_version(filename)
+        image = {**image, "version": version}
+    stored = image.get("platform") or DEFAULT_IMAGE_PLATFORM
+    if owner is not None and owner.upgrade_adopts_default_images and stored == DEFAULT_IMAGE_PLATFORM:
+        image = {**image, "platform": owner.image_platform}
+    return image
 
 
 async def _store_uploaded_image(request: Request, file: UploadFile) -> dict:
@@ -1371,6 +1383,7 @@ async def _store_uploaded_image(request: Request, file: UploadFile) -> dict:
     platform, notes = DEFAULT_IMAGE_PLATFORM, ""
     if owner is not None:
         platform, version = owner.image_platform, owner.upgrade_image_version(filename) or ""
+        model_pattern = owner.upgrade_image_model_pattern(filename) or model_pattern
         if epld_release:
             platform, version = owner.epld_image_platform, epld_release
 
@@ -2634,7 +2647,7 @@ async def _run_phase(
         return f"Not signed in with {which}: {refusal}. {hint}"
 
     semaphore = asyncio.Semaphore(max_workers)
-    image_platforms = {i["filename"]: i.get("platform") for i in await db.get_all_upgrade_images()}
+    image_platforms = {i["filename"]: _with_version(i).get("platform") for i in await db.get_all_upgrade_images()}
 
     async def _process_device(dev):
         if dev.get(status_key) == "cancelled":
