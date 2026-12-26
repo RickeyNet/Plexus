@@ -76,7 +76,13 @@ export function alertChartRange(createdAt: string | null | undefined, now: numbe
 }
 
 /** The per-interface traffic metrics whose alert opens the interface's top talkers. */
-const FLOW_ALERT_METRICS: ReadonlySet<string> = new Set(['if_utilization_pct', 'if_in_rate_bps', 'if_out_rate_bps']);
+const FLOW_ALERT_METRICS: ReadonlySet<string> = new Set([
+  'if_utilization_pct',
+  'if_utilization_p95',
+  'if_days_to_threshold',
+  'if_in_rate_bps',
+  'if_out_rate_bps',
+]);
 
 /**
  * The device Flow tab cut to the interface a traffic alert (utilization or

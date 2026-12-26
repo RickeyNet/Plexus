@@ -100,3 +100,4 @@
 - `0244_port_last_links.py`: Migration 0244: what each port was last connected to.
 - `0245_interface_down_scope_new_install.py`: Migration 0245: a new install counts only the links between network devices.
 - `0246_incident_correlation_rules.py`: Migration 0246: correlation rules, which two alerts belong in one incident.
+- `0247_capacity_alert_rules.py`: Migration 0247: the utilization percent of a days-until-threshold alert rule.

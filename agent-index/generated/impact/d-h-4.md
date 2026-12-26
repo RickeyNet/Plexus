@@ -57,14 +57,14 @@ Tables from d to h (part 4 of 6). Per table, what a change to it moves, first or
   - `routes/db/monitoring.py`: `get_alert_rule`, `get_alert_rules`, `group_monitoring_alerts`
   - `routes/db/circuits.py`: `_with_terminations`, `get_circuit_termination`
   - (+6 files)
-- Callers (105 in 23 files):
+- Callers (106 in 24 files):
   - `netcontrol/routes/ipam_model.py` (22): `_aggregate_values`, `_next_prefix_target`, `_readable_groups` (+19)
   - `netcontrol/routes/dcim.py` (10): `_EndpointScope.site_of`, `_EndpointScope.visible`, `_check_ref_scope` (+7)
   - `netcontrol/routes/monitoring.py` (10): `_alert_rule_summary`, `_check_scope_refs`, `_run_alert_escalation` (+7)
   - `netcontrol/routes/virtualization.py` (10): `_catalog_counts`, `_cloud_cluster`, `_require_cluster` (+7)
   - `netcontrol/routes/geolocation.py` (7): `_readable_sites`, `_require_site`, `create_geo_site_api` (+4)
   - `netcontrol/routes/organization.py` (7): `create_region`, `delete_region`, `list_regions` (+4)
-  - (+17 files)
+  - (+18 files)
 - Routes (51): `GET /api/circuits/choices`, `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/hosts/{host_id}/interfaces` (+45)
 - Requested by (34): `api/apPlanner.ts:apPlannerApi.pending`, `api/apPlanner.ts:apPlannerApi.startImport`, `api/apPlanner.ts:pendingApsQueryOptions`, `api/apPlanner.ts:useStartMerakiImport`, `api/circuits.ts:useCircuitChoices`, `api/dcim.ts:useDcimHostInterfaces` (+28)
 - Candidate tests: `tests/test_monitoring_api.py`, `tests/test_ap_planner.py`, `tests/test_device_model_db.py`, `tests/test_geolocation.py`, `tests/test_interface_rules.py`, `tests/test_object_scope_features.py` (+37)

@@ -1518,6 +1518,9 @@ CREATE TABLE IF NOT EXISTS alert_rules (
     -- 0204: the escalation policy its alerts follow (NULL: the default
     -- policy, if any; netcontrol/escalation_policies.py).
     escalation_policy_id INTEGER DEFAULT NULL,
+    -- 0247: the utilization percent an if_days_to_threshold rule counts the
+    -- days to (NULL for every other metric).
+    capacity_threshold_pct REAL DEFAULT NULL,
     created_by      TEXT    NOT NULL DEFAULT '',
     created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
     updated_at      TEXT    NOT NULL DEFAULT (datetime('now'))

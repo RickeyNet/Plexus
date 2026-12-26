@@ -3350,6 +3350,8 @@ once per interface, with one alert per interface (dedup key
 | `if_in_crc_errors_rate` | CRC / FCS errors in since the previous poll | per second |
 | `if_in_broadcast_pkts_rate`, `if_out_broadcast_pkts_rate`, `if_in_multicast_pkts_rate`, `if_out_multicast_pkts_rate` | Broadcast and multicast packets in and out (a broadcast storm) | per second |
 | `lacp_active_members` | The members of a port-channel bundled now (port-channels only; see [Spanning tree and LACP port-channels](#spanning-tree-and-lacp-port-channels)) | members |
+| `if_utilization_p95` | The 95th percentile of the interface's utilization yesterday (checked once a day, see [Capacity rules](#capacity-rules-warn-before-an-interface-fills-up)) | % |
+| `if_days_to_threshold` | Days until the utilization trend reaches the rule's threshold (checked once a day) | days |
 
 Which interfaces a rule checks: `interface_scope` `all` (default) or
 `critical` (the critical interfaces only), and an optional
@@ -3386,8 +3388,46 @@ Limits:
 - An interface alert is not tied to a neighbor host that is down: a down
   switch raises `host_down` and its neighbors' critical interfaces to it
   raise their own alerts.
-- A per-interface rule has no baseline; its value is the rate of the last
-  poll interval only.
+- A per-interface rule has no baseline; apart from the two capacity rules
+  below, its value is the rate of the last poll interval only.
+
+#### Capacity rules: warn before an interface fills up
+
+Two per-interface metrics look at the stored history instead of the last
+poll. They are checked **once a day** (UTC), after the day before was added
+to the daily [interface history](#interface-history-per-poll-hourly-and-daily),
+and no device is contacted.
+
+- **Interface utilization, 95th percentile of yesterday**
+  (`if_utilization_p95`), for example `>= 80`: the same daily 95th
+  percentile [Capacity](#capacity) shows as the newest day.
+- **Interface days until a utilization threshold** (`if_days_to_threshold`),
+  for example `<= 30`: the **Days Until** of
+  [Capacity](#capacity) with its defaults (a straight line through the daily
+  95th percentile of the last 90 days). **Utilization threshold (%)**
+  (API: `capacity_threshold_pct`, default 80, above 0 and at most 1000) is
+  the percent the days are counted to. An interface already there has 0
+  days. One whose trend is flat or falling, or more than about 100 years
+  from the threshold, has no date and meets no condition.
+
+Scope, interfaces, severity, cooldown, channels, escalation and suppressions
+work as for the other per-interface rules, including at most 25 alerts per
+device and rule. **Polls in a row** and the active schedule do not apply.
+
+- **Too little history raises nothing.** The percentile needs two days of
+  history, the estimate seven (Capacity itself lists an estimate from two),
+  and both need a value for yesterday. Until then an open alert also stays
+  as it is.
+- **Resolve.** An alert resolves at a daily check where the value no longer
+  meets the condition, the rule no longer selects the interface, or the
+  interface has had no history for 7 days while the device has some for
+  yesterday. Disabling or deleting the rule resolves its alerts at the
+  device's next poll.
+- **Changes take effect at the next daily check**, so a new or edited rule
+  can take up to a day to raise or resolve.
+- Only devices whose monitoring mode is **Full** are checked. The check
+  looks hourly whether the day's history is ready, so it runs some time
+  after midnight UTC; after a restart it is made then if it was not yet.
 
 ### Suppressions (Configure > Suppressions)
 

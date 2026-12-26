@@ -6,6 +6,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 2 of 2)
 
 ## netcontrol/ (continued)
 
+- `snmpv3_traps.py`: SNMPv3 trap decoding: the USM checks a trap receiver makes before it believes an SNMPv3 SNMPv2-Trap.
 - `source_recollect.py`: Immediate re-collection of an OPNsense topology source, asked for by syslog.
 - `sso.py`: Single sign-on: the parts every protocol shares, with no FastAPI in it.
 - `status_poll.py`: The status poll: a short read of every host between its full polls.

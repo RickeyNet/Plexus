@@ -10,7 +10,8 @@ Tables from d to h (part 5 of 6). Per table, what a change to it moves, first or
 - Queries (3):
   - `routes/db/monitoring_modes.py`: `get_monitoring_mode_hosts`
   - `routes/db/remote_pollers.py`: `get_poller_assignment_rows`, `set_group_poller`
-- Callers (12):
+- Callers (13):
+  - `netcontrol/capacity_alerts.py:run_pass` uses `get_monitoring_mode_hosts`
   - `netcontrol/monitored_hosts.py:apply_to_dashboard` uses `get_monitoring_mode_hosts`
   - `netcontrol/monitored_hosts.py:backfill_source_links` uses `get_monitoring_mode_hosts`
   - `netcontrol/monitored_hosts.py:host_context` uses `get_monitoring_mode_hosts`
@@ -175,7 +176,8 @@ Tables from d to h (part 5 of 6). Per table, what a change to it moves, first or
 - Queries (3):
   - `routes/db/monitoring_modes.py`: `get_monitoring_mode_hosts`
   - `routes/db/remote_pollers.py`: `get_poller_assignment_rows`, `set_host_poller`
-- Callers (13):
+- Callers (14):
+  - `netcontrol/capacity_alerts.py:run_pass` uses `get_monitoring_mode_hosts`
   - `netcontrol/monitored_hosts.py:apply_to_dashboard` uses `get_monitoring_mode_hosts`
   - `netcontrol/monitored_hosts.py:backfill_source_links` uses `get_monitoring_mode_hosts`
   - `netcontrol/monitored_hosts.py:host_context` uses `get_monitoring_mode_hosts`

@@ -22,6 +22,10 @@ One row per long-running background coroutine under `netcontrol/` and `routes/`:
 - `_source_status_loop`: Read the state of the topology sources between their full collections (``netcontrol.routes.source_s… · started: `netcontrol/app.py:lifespan` · sleeps: `loop_wake_seconds()`
 - `_vendor_alert_poll_loop`: Poll the vendor alert feeds (the Cato events feed) on their own short intervals (``netcontrol.route… · started: `netcontrol/app.py:lifespan` · sleeps: `TICK_SECONDS`
 
+## netcontrol/capacity_alerts.py
+
+- `capacity_alert_loop`: Look every ``CHECK_SECONDS`` whether today's pass is still to be made, while monitoring is enabled. · started: `netcontrol/app.py:lifespan` · sleeps: —
+
 ## netcontrol/diagnosis_runner.py
 
 - `_heartbeat` · started: `netcontrol/diagnosis_runner.py:execute` · sleeps: `db.COMMAND_RUN_HEARTBEAT_SECONDS`

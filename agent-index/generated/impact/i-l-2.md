@@ -48,22 +48,24 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
 - Created in: base schema, 0200_interface_history_tiers
 - Queries (2):
   - `routes/db/interface_history.py`: `get_interface_tier_coverage`, `rollup_interface_tier`
-- Callers (1):
+- Callers (2):
+  - `netcontrol/capacity_alerts.py:scheduled_pass` uses `get_interface_tier_coverage`
   - `netcontrol/interface_history.py:run_tier_rollup` uses `get_interface_tier_coverage`, `rollup_interface_tier`
-- Candidate tests: `tests/test_interface_history_tiers.py`
+- Candidate tests: `tests/test_interface_history_tiers.py`, `tests/test_capacity_alerts.py`
 
 ## `interface_ts_tiers`
 
 - Created in: base schema, 0200_interface_history_tiers
 - Queries (5):
   - `routes/db/interface_history.py`: `delete_old_interface_tier_rows`, `interface_utilization_trends`, `interface_window_p95`, `query_interface_tier_series`, `rollup_interface_tier`
-- Callers (5):
+- Callers (6):
+  - `netcontrol/capacity_alerts.py:run_pass` uses `interface_utilization_trends`
   - `netcontrol/interface_history.py:run_retention` uses `delete_old_interface_tier_rows`
   - `netcontrol/interface_history.py:run_tier_rollup` uses `rollup_interface_tier`
   - `netcontrol/routes/metrics_engine.py:interface_capacity` uses `interface_utilization_trends` · `GET /api/metrics/interface-capacity` ← `api/monitoring.ts:useInterfaceCapacity` (used by `pages/Monitoring/InterfaceCapacityPanel.tsx`)
   - `netcontrol/routes/metrics_engine.py:interface_timeseries` uses `interface_window_p95`, `query_interface_tier_series` · `GET /api/metrics/interfaces/{host_id}` ← `api/deviceDetail.ts:useInterfaceTimeSeries` (used by `pages/DeviceDetail/DeviceDetail.tsx`, `pages/MetricCompare/MetricCompare.tsx`, `pages/Monitoring/ServiceMembersEditor.tsx`), `api/metricCompare.ts:useCompareData` (used by `pages/MetricCompare/MetricCompare.tsx`)
   - `netcontrol/routes/reporting.py:_capacity_report_rows` uses `interface_utilization_trends`
-- Candidate tests: `tests/test_interface_history_tiers.py`, `tests/test_custom_time_window.py`
+- Candidate tests: `tests/test_interface_history_tiers.py`, `tests/test_capacity_alerts.py`, `tests/test_custom_time_window.py`
 
 ## `inventory_groups`
 
@@ -76,14 +78,14 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - `routes/db/ipam.py`: `get_ipam_overview`, `get_ipam_subnet_detail`, `list_ipam_known_subnets`
   - `routes/db/monitoring_modes.py`: `get_monitoring_mode_hosts`, `set_group_monitoring_mode`, `set_hosts_monitoring_mode`
   - (+15 files)
-- Callers (160 in 50 files):
+- Callers (161 in 51 files):
   - `netcontrol/routes/monitoring.py` (20): `_alert_rule_summary`, `_build_poll_targets`, `_flagged_hosts` (+17)
   - `netcontrol/routes/inventory.py` (17): `_bulk_add`, `_group_hosts`, `_insert_host` (+14)
   - `netcontrol/routes/deployments.py` (8): `_production_groups`, `_require_deployment`, `_run_deployment_job` (+5)
   - `netcontrol/routes/topology.py` (8): `_build_topology`, `_discoverable_groups`, `_run_stp_discovery_once` (+5)
   - `netcontrol/routes/compliance.py` (7): `_require_assignment`, `_run_compliance_check_once`, `bulk_create_compliance_assignments` (+4)
   - `netcontrol/routes/config_backups.py` (7): `_require_policy`, `_run_config_backups_once`, `create_backup_policy` (+4)
-  - (+44 files)
+  - (+45 files)
 - Routes (62): `POST /api/admin/chatops/presets`, `PUT /api/admin/discovery-crawl`, `POST /api/admin/discovery-crawl/finds/add`, `POST /api/admin/hosts/confirm-address`, `GET /api/admin/monitoring/certificates/overrides`, `PUT /api/admin/monitoring/certificates/overrides/{scope}/{ref_id}` (+56)
 - Requested by (57): `api/certificates.ts:useCertificateOverrides`, `api/certificates.ts:useSetCertificateOverride`, `api/chatops.ts:useCreateChatJobPreset`, `api/compliance.ts:useBulkCreateAssignments`, `api/compliance.ts:useComplianceAssignments`, `api/compliance.ts:useScanAssignmentsBulk` (+51)
 - Candidate tests: `tests/test_monitoring_api.py`, `tests/test_monitoring_mode.py`, `tests/test_api_token_credential_routes.py`, `tests/test_object_scope_api.py`, `tests/test_poll_intervals.py`, `tests/test_object_scope_features.py` (+302)

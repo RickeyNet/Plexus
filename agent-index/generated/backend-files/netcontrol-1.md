@@ -20,6 +20,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2)
 - `body_limit.py`: Request body size limit, enforced before any route, auth or form code runs.
 - `bounded_map.py`: Size-capped dict for per-client tracker maps.
 - `bulk_import.py` **[large: ~1k lines]**: Bulk import of inventory and addressing objects from CSV, YAML or JSON.
+- `capacity_alerts.py`: Capacity alert rules: warn before an interface fills up.
 - `cert_inventory.py`: Certificate inventory: what a certificate check of an inventory host is, and the rules (docs/certificate-monitoring.md).
 - `chat_relay.py`: Identifiers and shared-secret format for operator-managed chat relays.
 - `circuits.py`: Circuits: the limits and rules, with no I/O.
@@ -142,4 +143,3 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2)
 - `snmp_mibs.py`: Uploaded MIB modules: their objects by name, so a custom OID is picked by name (``IF-MIB::ifHCInOctets``) and a walk names what it read.
 - `snmp_trap_codec.py`: SNMPv1 / SNMPv2c trap and inform decoding: pure functions of bytes.
 - `snmpv3_engine.py`: The SNMP trap receiver's stored SNMPv3 state: its own engine (for informs) and the replay record of the engines that send it traps.
-- `snmpv3_traps.py`: SNMPv3 trap decoding: the USM checks a trap receiver makes before it believes an SNMPv3 SNMPv2-Trap.

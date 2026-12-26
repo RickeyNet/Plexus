@@ -107,24 +107,25 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
   - `routes/db/correlation_rules.py`: `list_correlation_rule_alerts`
   - `routes/db/host_health.py`: `list_open_alerts_for_hosts`
   - `routes/db/incidents.py`: `_rule_partners`
-- Callers (31 in 14 files):
+- Callers (32 in 15 files):
   - `netcontrol/routes/monitoring.py` (15): `_alert_rule_summary`, `_evaluate_alerts_for_poll`, `_raise_sla_alert` (+12)
   - `netcontrol/routes/escalation_policies.py`: `delete_escalation_policy`, `delete_oncall_rotation`, `list_escalation_policies`
   - `netcontrol/escalation_policies.py`: `_send_step`, `run_policy_pass`
   - `netcontrol/app.py`: `_build_dashboard`
+  - `netcontrol/capacity_alerts.py`: `run_pass`
   - `netcontrol/host_health.py`: `_reads`
-  - `netcontrol/integrations/cisco_fdm/collector.py`: `run_fdm_poll_once`
-  - (+8 files)
+  - (+9 files)
 - Routes (15): `GET /api/availability/topology/entity`, `GET /api/escalation-policies`, `DELETE /api/escalation-policies/{policy_id}`, `GET /api/monitoring/alerts`, `GET /api/monitoring/alerts/export`, `POST /api/monitoring/correlation-rules/test` (+9)
 - Requested by (15): `api/deviceDetail.ts:useMonitoringAlerts`, `api/escalation.ts:useDeleteEscalationPolicy`, `api/escalation.ts:useDeleteOncallRotation`, `api/escalation.ts:useEscalationPolicies`, `api/groupingRules.ts:useTestGroupingRule`, `api/monitoring.ts:monitoringAlertsExportPath` (+9)
-- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_escalation_policies.py`, `tests/test_interface_rules.py`, `tests/test_alert_lifecycle.py`, `tests/test_hostless_alerts.py`, `tests/test_monitoring_list_paging.py` (+68)
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_escalation_policies.py`, `tests/test_interface_rules.py`, `tests/test_alert_lifecycle.py`, `tests/test_hostless_alerts.py`, `tests/test_monitoring_list_paging.py` (+69)
 
 ## `alert_suppressions`
 
 - Created in: base schema
 - Queries (5):
   - `routes/db/monitoring.py` (5): `create_alert_suppression`, `delete_alert_suppression`, `delete_expired_suppressions` (+2)
-- Callers (14 in 6 files):
+- Callers (15 in 7 files):
+  - `netcontrol/capacity_alerts.py`: `run_pass`
   - `netcontrol/host_health.py`: `_reads`
   - `netcontrol/poller_health.py`: `evaluate_poll_loop`
   - `netcontrol/routes/hardware_lifecycle.py`: `run_lifecycle_check`

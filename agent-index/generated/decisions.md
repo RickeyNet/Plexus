@@ -31,6 +31,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `BoundedDict`: `update` and `setdefault` go straight to `dict` and must not be used on them.
 
+## netcontrol/capacity_alerts.py
+
+- `host_readings`: A running number as ifIndex: a reused ifIndex must not mix two names.
+
 ## netcontrol/cert_inventory.py
 
 - `load_settings`: The stored settings, each invalid or missing value at its default (never raises: a bad stored value must not stop the checks).

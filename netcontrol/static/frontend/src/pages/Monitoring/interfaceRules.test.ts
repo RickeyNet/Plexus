@@ -24,6 +24,8 @@ describe('isInterfaceMetric', () => {
       'if_in_multicast_pkts_rate',
       'if_out_multicast_pkts_rate',
       'lacp_active_members',
+      'if_utilization_p95',
+      'if_days_to_threshold',
     ]);
     for (const o of INTERFACE_METRIC_OPTIONS) expect(isInterfaceMetric(o.value)).toBe(true);
     expect(isInterfaceMetric('interface_down')).toBe(false);

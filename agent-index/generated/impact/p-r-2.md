@@ -105,14 +105,14 @@ Tables from p to r (part 2 of 3). Per table, what a change to it moves, first or
   - `routes/db/synthetic_probes.py`: `claim_due_synthetic_probes`, `get_synthetic_probe`, `list_synthetic_probes`
   - `routes/db/path_tests.py`: `get_path_test`, `list_path_tests`
   - `routes/db/monitoring_modes.py`: `get_monitoring_mode_hosts`
-- Callers (44 in 12 files):
+- Callers (45 in 13 files):
   - `netcontrol/routes/remote_pollers.py` (19): `_authenticate`, `_check_in`, `_check_name` (+16)
   - `netcontrol/routes/path_tests.py` (5): `_get_or_404`, `_run_claimed`, `get_path_test_run` (+2)
   - `netcontrol/monitored_hosts.py` (4): `apply_to_dashboard`, `backfill_source_links`, `host_context` (+1)
   - `netcontrol/remote_pollers.py` (4): `check_plan`, `checked_poller_id`, `poller_plan` (+1)
   - `netcontrol/routes/synthetic_probes.py` (4): `_require_probe`, `_stored_probe`, `list_probes` (+1)
   - `netcontrol/routes/software.py`: `_overview_payload`, `collect_software_entries`
-  - (+6 files)
+  - (+7 files)
 - Routes (13): `GET /api/admin/remote-pollers`, `POST /api/admin/remote-pollers`, `DELETE /api/admin/remote-pollers/{poller_id}`, `PUT /api/admin/remote-pollers/{poller_id}`, `POST /api/admin/remote-pollers/{poller_id}/token`, `GET /api/inventory/{group_id}/poller` (+7)
 - Requested by (12): `api/remotePollers.ts:useCreateRemotePoller`, `api/remotePollers.ts:useDeleteRemotePoller`, `api/remotePollers.ts:useGroupPoller`, `api/remotePollers.ts:usePollerChoices`, `api/remotePollers.ts:useRemotePollers`, `api/remotePollers.ts:useRotateRemotePollerToken` (+6)
 - Candidate tests: `tests/test_remote_pollers.py`, `tests/test_remote_poller_failover.py`, `tests/test_remote_poller_checks.py`, `tests/test_path_tests.py`, `tests/test_app_monitors.py`, `tests/test_dashboard_checks.py` (+3)
