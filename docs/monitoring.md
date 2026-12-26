@@ -431,11 +431,12 @@ own (`netcontrol/monitoring_mode.py`, migration 0167):
   in a group's host selection sets the mode of the selected hosts at once
   (`POST /api/hosts/monitoring-mode`). On the Devices tab,
   [many devices can be set at once](#devices).
-- **Off closes poll alerts.** When a host is set to **Off** on the host
-  itself (the host form or **Set monitoring**), its unresolved alerts raised
+- **Off closes poll alerts.** When a host is set to **Off**, on the host
+  itself (the host form or **Set monitoring**) or by setting its group to
+  **Off** while it inherits the group's mode, its unresolved alerts raised
   by polling are resolved by Plexus, acknowledged ones too, with no recovery
-  notice. Alerts from syslog, traps, security events and vendor feeds stay.
-  Changing a group's mode closes nothing.
+  notice. Alerts from syslog, traps, security events and vendor feeds stay,
+  as do those of hosts in the group with their own mode other than **Off**.
 - **Source state.** A `source` host's state is its entity's: `up` and
   `degraded` show up (degraded counts as available, as in the availability
   tracker), `down` shows the host down since the entity went down, `unknown`

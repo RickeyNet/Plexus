@@ -97,7 +97,7 @@ Tables from d to h (part 6 of 6). Per table, what a change to it moves, first or
 ## `hosts`
 
 - Created in: base schema
-- Queries (305):
+- Queries (306):
   - `routes/db/monitoring.py` (39): `_alert_scope_condition`, `_notice_from_row`, `_resolve_alerts_where` (+36)
   - `routes/db/topology.py` (34): `_compliance_host_status`, `_scoped_config_backup_summary`, `_scoped_config_drift_summary` (+31)
   - `routes/db/inventory.py` (33): `_groups_with_hosts_from_rows`, `add_host`, `bulk_delete_hosts` (+30)

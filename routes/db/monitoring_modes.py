@@ -77,11 +77,43 @@ _INTEGRATION_METRIC_PREFIXES = ("meraki ", "cato ", "aws ", "azure ", "topology 
 _IDS_PER_STATEMENT = 10_000
 
 
+async def _close_off_poll_alerts(db, host_condition: str, params: Iterable[int]) -> int:
+    """Resolve the unresolved poll alerts of the hosts ``h`` matching
+    ``host_condition`` that are effectively off, on the caller's transaction.
+    No recovery notice. Returns how many were closed."""
+    types = ", ".join("?" for _ in _POLL_ALERT_TYPES)
+    not_integration = " AND ".join("metric NOT LIKE ?" for _ in _INTEGRATION_METRIC_PREFIXES)
+    # An open alert is acknowledged by Plexus; one an operator acknowledged
+    # keeps their name.
+    cursor = await db.execute(
+        f"""UPDATE monitoring_alerts
+            SET acknowledged_by = CASE WHEN acknowledged = 0 THEN ? ELSE acknowledged_by END,
+                acknowledged_at = CASE WHEN acknowledged = 0 THEN datetime('now') ELSE acknowledged_at END,
+                acknowledged = 1, state = 'resolved', ack_expires_at = NULL,
+                resolved_at = datetime('now'), resolved_by = ?, cleared_at = datetime('now')
+            WHERE state <> 'resolved' AND subject_kind = '' AND alert_type IN ({types})
+              AND {not_integration}
+              AND host_id IN (SELECT h.id FROM hosts h
+                              WHERE {host_condition} AND {EFFECTIVE_MODE_SQL} = 'off')""",  # noqa: S608 - fixed fragments, placeholders only
+        (
+            MONITORING_OFF_RESOLVED_BY,
+            MONITORING_OFF_RESOLVED_BY,
+            *_POLL_ALERT_TYPES,
+            *(f"{prefix}%" for prefix in _INTEGRATION_METRIC_PREFIXES),
+            *params,
+        ),
+    )
+    return int(cursor.rowcount or 0)
+
+
 async def set_group_monitoring_mode(group_id: int, mode: str) -> None:
-    """Set the monitoring mode of a group's hosts (those with none of their own)."""
+    """Set the monitoring mode of a group's hosts (those with none of their
+    own). If that turns them off, their unresolved poll alerts are resolved in
+    the same transaction, with no recovery notice."""
     db = await _dbcore.get_db()
     try:
         await db.execute("UPDATE inventory_groups SET monitoring_mode = ? WHERE id = ?", (mode, int(group_id)))
+        await _close_off_poll_alerts(db, "h.group_id = ?", (int(group_id),))
         await db.commit()
     except Exception:
         await db.rollback()
@@ -98,8 +130,6 @@ async def set_hosts_monitoring_mode(host_ids: Iterable[int], mode: str | None) -
     ids = sorted({int(h) for h in host_ids})
     if not ids:
         return 0, 0
-    types = ", ".join("?" for _ in _POLL_ALERT_TYPES)
-    not_integration = " AND ".join("metric NOT LIKE ?" for _ in _INTEGRATION_METRIC_PREFIXES)
     updated = closed = 0
     db = await _dbcore.get_db()
     try:
@@ -111,27 +141,7 @@ async def set_hosts_monitoring_mode(host_ids: Iterable[int], mode: str | None) -
                 (mode, *chunk),
             )
             updated += int(cursor.rowcount or 0)
-            # An open alert is acknowledged by Plexus; one an operator
-            # acknowledged keeps their name.
-            cursor = await db.execute(
-                f"""UPDATE monitoring_alerts
-                    SET acknowledged_by = CASE WHEN acknowledged = 0 THEN ? ELSE acknowledged_by END,
-                        acknowledged_at = CASE WHEN acknowledged = 0 THEN datetime('now') ELSE acknowledged_at END,
-                        acknowledged = 1, state = 'resolved', ack_expires_at = NULL,
-                        resolved_at = datetime('now'), resolved_by = ?, cleared_at = datetime('now')
-                    WHERE state <> 'resolved' AND subject_kind = '' AND alert_type IN ({types})
-                      AND {not_integration}
-                      AND host_id IN (SELECT h.id FROM hosts h
-                                      WHERE h.id IN ({marks}) AND {EFFECTIVE_MODE_SQL} = 'off')""",  # noqa: S608 - fixed fragments, placeholders only
-                (
-                    MONITORING_OFF_RESOLVED_BY,
-                    MONITORING_OFF_RESOLVED_BY,
-                    *_POLL_ALERT_TYPES,
-                    *(f"{prefix}%" for prefix in _INTEGRATION_METRIC_PREFIXES),
-                    *chunk,
-                ),
-            )
-            closed += int(cursor.rowcount or 0)
+            closed += await _close_off_poll_alerts(db, f"h.id IN ({marks})", chunk)
         await db.commit()
         return updated, closed
     except Exception:
