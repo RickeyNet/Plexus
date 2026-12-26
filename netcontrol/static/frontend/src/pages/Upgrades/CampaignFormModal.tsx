@@ -43,6 +43,7 @@ const DEFAULT_OPTIONS: FormOptions = {
   skip_epld: false,
   commit_pending_install: false,
   allow_degraded_chassis: false,
+  skip_tls_verify: false,
   parallel: 4,
   retries: 2,
 };
@@ -55,11 +56,20 @@ type BooleanOptionKey =
   | 'issu'
   | 'skip_epld'
   | 'commit_pending_install'
-  | 'allow_degraded_chassis';
+  | 'allow_degraded_chassis'
+  | 'skip_tls_verify';
 
 const BOOLEAN_OPTIONS: { key: BooleanOptionKey; label: string; help?: string }[] = [
   { key: 'skip_backup', label: 'Skip config backup' },
   { key: 'skip_md5', label: 'Skip image checksum' },
+  {
+    key: 'skip_tls_verify',
+    label: 'Skip HTTPS certificate check',
+    help:
+      'Aruba AOS-CX only: Transfer sends the image over HTTPS. Turn this on for a ' +
+      'switch with a self-signed certificate. The switch is then not authenticated ' +
+      'before the campaign credential is sent to it.',
+  },
   {
     key: 'skip_health_check',
     label: 'Skip health check',
@@ -317,6 +327,7 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
           skip_epld: Boolean(opts.skip_epld),
           commit_pending_install: Boolean(opts.commit_pending_install),
           allow_degraded_chassis: Boolean(opts.allow_degraded_chassis),
+          skip_tls_verify: Boolean(opts.skip_tls_verify),
           parallel,
           retries,
         });

@@ -21,6 +21,7 @@ Vendor integrations, path trace, software and CVEs, MCP, ChatOps, sync, federati
 - `test_upgrade_driver_cisco_ios.py`: Classic Cisco IOS upgrade methods of the driver.
 - `test_upgrade_driver_cisco_nxos.py`: The Cisco NX-OS upgrade methods of ``CiscoNXOSDriver``: what is sent, what is read from the replies and how the install's questions are ans…
 - `test_upgrade_driver_juniper_junos.py`: The Junos driver's side of the upgrade tool: releases, checks and commands.
+- `test_upgrades_aruba_aoscx.py`: Prestage and Transfer of an upgrade campaign on Aruba AOS-CX.
 - `test_upgrades_cisco_ios.py`: Every step of an upgrade campaign on classic Cisco IOS devices.
 - `test_upgrades_cisco_nxos.py` **[large: ~2k lines]**: An upgrade campaign on Cisco NX-OS, through the shared flow and a fake switch.
 - `test_upgrades_juniper_junos.py`: An upgrade campaign on Juniper Junos devices, from Prestage to Verify.

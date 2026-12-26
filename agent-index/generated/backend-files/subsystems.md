@@ -18,6 +18,7 @@ Other `netcontrol/` packages: drivers, MCP, ChatOps, GraphQL, sync, plugins, tra
 ## netcontrol/drivers/
 
 - `__init__.py`: Multi-vendor device driver framework.
+- `aoscx_rest.py`: The image upload to an AOS-CX switch over its REST API.
 - `apc.py`: APC Smart-UPS behind an APC Network Management Card (NMC2 / NMC3).
 - `arista_eos.py`: Arista EOS driver - second non-Cisco vendor after Juniper Junos.
 - `aruba.py`: HPE Aruba switch drivers: AOS-CX, AOS-Switch (HP ProCurve) and Instant On.

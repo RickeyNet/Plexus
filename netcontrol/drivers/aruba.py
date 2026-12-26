@@ -22,9 +22,9 @@ Three product lines that share a vendor and little else:
 Not implemented, so the callers report it instead of sending another
 vendor's syntax: NetFlow export (these switches export sFlow, and AOS-CX
 IPFIX only on some models) and the software upgrade workflow of AOS-Switch
-and Instant On. The AOS-CX driver has its side of the upgrade tool (names,
-slots, image check, ``boot system``), but no campaign runs it yet
-(``upgrade_ready``): the REST upload, the gates and the campaign steps of
+and Instant On. An upgrade campaign runs Prestage and Transfer on AOS-CX (the
+image goes over the REST API, ``aoscx_rest.py``). Activate and Verify are not
+run yet (``upgrade_built_steps``): the gates and state snapshots of
 ``docs/superpowers/specs/2026-12-21-upgrade-aruba-aoscx-design.md`` are not
 built.
 """
@@ -32,8 +32,10 @@ built.
 from __future__ import annotations
 
 import re
+import threading
+from collections.abc import Callable
 
-from netcontrol.drivers import show_commands as show
+from netcontrol.drivers import aoscx_rest, show_commands as show
 from netcontrol.drivers.base import (
     CiscoStyleTables,
     Driver,
@@ -73,6 +75,9 @@ _RUNNING = re.compile(r"(?P<code>[A-Z]{2})\.(?P<release>\d{2}\.\d{2}\.\d{4})(?:[
 _ACTIVE_IMAGE = re.compile(r"^[ \t]*Active Image[ \t]*:[ \t]*(\S+)[ \t]*\r?$", re.MULTILINE | re.IGNORECASE)
 _DEFAULT_IMAGE = re.compile(r"^[ \t]*Default Image[ \t]*:[ \t]*(\S+)[ \t]*\r?$", re.MULTILINE | re.IGNORECASE)
 _PRODUCT_NAME = re.compile(r"^[ \t]*Product Name[ \t]*:(.*)$", re.MULTILINE | re.IGNORECASE)
+# ``show system`` usage lines. The labels are not confirmed on a switch.
+_CPU_USE = re.compile(r"^[ \t]*CPU Util \(%\)[ \t]*:[ \t]*(\d+)", re.MULTILINE | re.IGNORECASE)
+_MEMORY_USE = re.compile(r"^[ \t]*Memory Usage \(%\)[ \t]*:[ \t]*(\d+)", re.MULTILINE | re.IGNORECASE)
 # ``show images``: a block per slot, under a line naming it.
 _SLOT_HEADER = re.compile(r"^[ \t]*(?:ArubaOS-CX[ \t]+)?(Primary|Secondary) Image[ \t]*\r?$", re.IGNORECASE)
 _SLOT_FIELD = re.compile(r"^[ \t]*(Version|SHA-?256)[ \t]*:[ \t]*(\S+)", re.IGNORECASE)
@@ -254,8 +259,8 @@ class ArubaAOSCXDriver(CiscoStyleTables, Driver):
     # switch is not booted from (``upgrade_target_slot``). A full reload has no
     # commit, so the commit, hold and ISSU defaults stand.
 
-    # No campaign runs AOS-CX until the upload, gates and snapshots are built.
-    upgrade_ready = False
+    # Activate and Verify wait for the gates and snapshots.
+    upgrade_built_steps = frozenset({"prestage", "transfer"})
 
     def _image_slot(self, image_path: str) -> str:
         slot, _, name = image_path.partition(":")
@@ -325,6 +330,23 @@ class ArubaAOSCXDriver(CiscoStyleTables, Driver):
             return "Downgrades are done by hand: the target release is older than the running one"
         return ""
 
+    # Model and health
+
+    def upgrade_model_show_command(self) -> str:
+        return "show system"
+
+    def upgrade_model(self, output: str) -> str | None:
+        """The product name, which the campaign's image map is matched on."""
+        match = _PRODUCT_NAME.search(output or "")
+        return (match[1].strip() or None) if match else None
+
+    def upgrade_resources_show_command(self) -> str:
+        return "show system"
+
+    def parse_resources(self, output: str) -> dict[str, float | None]:
+        cpu, memory = _CPU_USE.search(output or ""), _MEMORY_USE.search(output or "")
+        return {"cpu_pct": float(cpu[1]) if cpu else None, "memory_pct": float(memory[1]) if memory else None}
+
     # Storage check
 
     def upgrade_booted_slot(self, version_output: str) -> str:
@@ -360,6 +382,29 @@ class ArubaAOSCXDriver(CiscoStyleTables, Driver):
 
     def upgrade_dest_path_problem(self, dest_path: str) -> str:
         return "" if dest_path in ("primary:", "secondary:") else "AOS-CX images go to primary: or secondary: only"
+
+    def upgrade_upload_image(
+        self,
+        host: str,
+        username: str,
+        password: str,
+        image_path: str,
+        file_path: str,
+        *,
+        verify: bool = True,
+        progress: Callable[[str, int, int], None] | None = None,
+        stop: threading.Event | None = None,
+    ) -> None:
+        """Send the local ``file_path`` into the slot of ``image_path``."""
+        slot = self._image_slot(image_path)
+        name = image_path.partition(":")[2]
+        aoscx_rest.upload_firmware(
+            host, username, password, slot, name, file_path, verify=verify, progress=progress, stop=stop
+        )
+
+    def upgrade_slot_show_commands(self) -> list[str]:
+        """What ``upgrade_slot_problem`` reads, in its argument order."""
+        return ["show images", "show images verify"]
 
     def upgrade_slot_problem(
         self,

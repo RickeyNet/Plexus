@@ -1,8 +1,12 @@
 # Upgrading Aruba AOS-CX with the upgrade tool
 
-Status: the driver methods are built (`netcontrol/drivers/aruba.py`); the
-REST upload, gates, snapshots and campaign steps are not, so no campaign runs
-AOS-CX (`upgrade_ready`). The image path is `<slot>:<file>`, and the prompts
+Status: campaigns run Prestage and Transfer (`upgrade_built_steps`), with the
+REST upload in `netcontrol/drivers/aoscx_rest.py`. The gates, snapshots,
+Activate, Verify, Check status, the `.swi` upload rules (platform `aos-cx`,
+stored SHA-256) and detecting a device added by address are not built; the
+SHA-256 is computed from the file at each Transfer. The health check reads CPU
+and memory only, and a certificate check can be skipped per campaign
+(`skip_tls_verify`). The image path is `<slot>:<file>`, and the prompts
 are answered by `upgrade_activate_prompt` (no `upgrade_activate_dialogue`).
 The design calls were made by the assistant under the
 "fewer questions, just build" rule and have not been reviewed by the owner.
@@ -402,7 +406,7 @@ they do not, the device is refused and must be added to the inventory.
 Local runs cover only the files listed. The full suite and the coverage gate are
 CI's. All test data uses invented names and `192.0.2.0/24`.
 
-**New `tests/test_upgrades_aoscx.py`** (fake SSH session and fake REST client)
+**`tests/test_upgrades_aruba_aoscx.py`** (fake SSH session and fake REST client; it covers Prestage and Transfer so far)
 - Release and code from both file name forms and from `show version`; a name
   with no release is refused; `10.13.100` does not equal `10.13.1000`.
 - The target slot is never the booted one.

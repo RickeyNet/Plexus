@@ -13,6 +13,7 @@ from netcontrol.drivers.base import (
     get_driver,
     upgrade_refusal,
     upgrade_steps,
+    upgrade_unbuilt_phase,
 )
 
 CX = get_driver("aruba_aoscx")
@@ -221,6 +222,11 @@ def test_what_does_not_apply_stays_unimplemented():
         assert type(get_driver(other)).upgrade_activate_commands is Driver.upgrade_activate_commands
 
 
-def test_no_campaign_runs_aos_cx_yet():
-    assert upgrade_steps("aruba_aoscx") == frozenset()
-    assert upgrade_refusal("aruba_aoscx") == "Aruba AOS-CX upgrades cannot be run by a campaign yet"
+def test_a_campaign_runs_prestage_and_transfer_only():
+    assert upgrade_steps("aruba_aoscx") == frozenset({"prestage", "transfer"})
+    assert upgrade_refusal("aruba_aoscx") == ""
+    for phase in ("prestage", "transfer"):
+        assert upgrade_unbuilt_phase("aruba_aoscx", phase) == ""
+    for phase in ("activate", "verify", "verify_prestage"):
+        assert "only run Prestage and Transfer" in upgrade_unbuilt_phase("aruba_aoscx", phase)
+    assert upgrade_unbuilt_phase("cisco_xe", "activate") == ""

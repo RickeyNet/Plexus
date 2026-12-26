@@ -25,6 +25,7 @@ import os
 import re
 import socket
 import tempfile
+import threading
 import time
 from collections.abc import Awaitable, Callable, Coroutine
 from datetime import UTC, datetime, timedelta
@@ -45,6 +46,7 @@ from netcontrol.drivers import DriverCapabilityError, DriverInputError, get_driv
 from netcontrol.drivers.base import (
     DEFAULT_IMAGE_PLATFORM,
     Driver,
+    ImageUploadError,
     UpgradeAnswer,
     flash_free_bytes,
     image_file_driver,
@@ -53,6 +55,7 @@ from netcontrol.drivers.base import (
     upgrade_image_platform,
     upgrade_refusal,
     upgrade_steps,
+    upgrade_unbuilt_phase,
 )
 from netcontrol.drivers.cisco_ios import parse_ios_image_name
 from netcontrol.drivers.cisco_xe import parse_stack_members
@@ -2660,6 +2663,12 @@ async def _run_phase(
                 device_images = image_map
                 if phase not in ("commit", "cpld", "epld"):
                     device_type = await _resolve_device_type(dev)
+                    # Not a failure: it would replace the result of an earlier
+                    # step (Check status writes the Transfer column).
+                    unbuilt = upgrade_unbuilt_phase(device_type, phase)
+                    if unbuilt:
+                        await _emit(campaign_id, dev["id"], "warn", unbuilt, host=dev["ip_address"])
+                        return
                     refusal = upgrade_refusal(device_type)
                     if refusal:
                         await _fail_upgrade_device(
@@ -4711,7 +4720,12 @@ async def _detect_release(conn, ip, device_type) -> tuple[str | None, str | None
     if not driver.implements("upgrade_running_version"):
         return await _detect_model(conn, ip)
     output = await asyncio.to_thread(conn.send_command, driver.show_version_command(), read_timeout=60) or ""
-    model = parse_show_version(output).model
+    if driver.implements("upgrade_model"):
+        # A platform whose show version does not name the model.
+        command = driver.upgrade_model_show_command()
+        model = driver.upgrade_model(await asyncio.to_thread(conn.send_command, command, read_timeout=60) or "")
+    else:
+        model = parse_show_version(output).model
     return (model.upper() if model else None), driver.upgrade_running_version(output)
 
 
@@ -5676,6 +5690,159 @@ async def _finish_transfer(
     await _emit(campaign_id, dev_id, "success", "Transfer phase complete", host=ip)
 
 
+# ── Platforms that take the image into a slot over their own API ────────────
+
+_SKIP_TLS_VERIFY = "skip_tls_verify"  # campaign option: Skip HTTPS certificate check
+
+
+async def _slot_image_problem(conn, driver, path: str, sha256: str, skip_checksum: bool) -> str:
+    """Why the slot of ``path`` does not hold the image, or ``""``."""
+    outputs = [
+        await asyncio.to_thread(conn.send_command, command, read_timeout=IMAGE_CHECK_READ_TIMEOUT) or ""
+        for command in driver.upgrade_slot_show_commands()
+    ]
+    return driver.upgrade_slot_problem(path, *outputs, sha256, skip_checksum=skip_checksum)
+
+
+async def _upload_image(
+    driver, campaign_id, dev_id, ip, credentials, options, path: str, file_path: str, attempt: int
+) -> None:
+    """One upload, with live progress. A cancelled campaign stops it."""
+    stop = threading.Event()
+    progress = _TransferProgressReporter(asyncio.get_running_loop(), campaign_id, dev_id, attempt)
+    try:
+        await asyncio.to_thread(
+            driver.upgrade_upload_image,
+            ip,
+            credentials["username"],
+            credentials["password"],
+            path,
+            file_path,
+            verify=not options.get(_SKIP_TLS_VERIFY),
+            progress=progress,
+            stop=stop,
+        )
+    except asyncio.CancelledError:
+        stop.set()  # the thread runs on until its next read of the file
+        raise
+
+
+async def _transfer_to_slot(
+    conn, campaign_id, dev_id, ip, credentials, options, device_type, image_name, file_path, model, running
+) -> None:
+    """Transfer where the image goes to the slot the device is not booted from:
+    the refusals and storage check, the upload, then the image check on a new
+    SSH session. A slot that already holds the image is left as it is."""
+    driver = get_driver(device_type)
+
+    async def fail(message: str) -> None:
+        await _fail_upgrade_device(campaign_id, dev_id, ip, message, status_keys=("transfer_status",))
+
+    async def read(command: str) -> str:
+        return await asyncio.to_thread(conn.send_command, command, read_timeout=60) or ""
+
+    problem = driver.upgrade_image_problem(image_name, model)
+    if not problem:
+        version_output = await read(driver.show_version_command())
+        system_output = await read(driver.upgrade_model_show_command())
+        problem = driver.upgrade_series_problem(
+            image_name, version_output, system_output
+        ) or driver.upgrade_release_problem(
+            running, driver.upgrade_image_version(image_name), issu=bool(options.get("issu")), model=model
+        )
+    if not problem and file_path is None:
+        problem = f"Image file not found on server: {image_name} (searched: {', '.join(_candidate_image_dirs())})"
+    if problem:
+        await fail(problem)
+        return
+
+    await _emit(campaign_id, dev_id, "info", "Checking the image slots...", host=ip)
+    outputs = {command: await read(command) for command in driver.upgrade_storage_commands()}
+    problem = driver.upgrade_storage_problem(outputs, os.path.getsize(file_path))
+    if not problem:
+        booted = driver.upgrade_booted_slot(version_output)
+        path = f"{driver.upgrade_target_slot(version_output)}:{image_name}"
+        problem = driver.upgrade_overwrite_refusal(path, {"booted": booted})
+    if problem:
+        await fail(problem)
+        return
+    slot = path.partition(":")[0]
+    await _emit(campaign_id, dev_id, "info", f"Booted from {booted}; the image goes to {slot}", host=ip)
+    await _emit_upgrade_advisories(conn, campaign_id, dev_id, ip, device_type)
+
+    skip_checksum = bool(options.get("skip_md5"))
+    sha256 = ""
+    if skip_checksum:
+        await _emit(campaign_id, dev_id, "warn", "SHA-256 check skipped by campaign options", host=ip)
+    else:
+        sha256 = await asyncio.to_thread(_compute_checksum, file_path, "sha256")
+        await _emit(campaign_id, dev_id, "info", f"Server SHA-256: {sha256}", host=ip)
+
+    # Without the checksum, a slot that shows the release may hold a copy that
+    # was cut off, so the image is sent again.
+    if not skip_checksum and not await _slot_image_problem(conn, driver, path, sha256, False):
+        await _emit(campaign_id, dev_id, "success", f"The {slot} slot already holds the image", host=ip)
+        await _finish_slot_transfer(conn, driver, campaign_id, dev_id, ip, path)
+        return
+
+    attempts = 1 + options.get("retries", 0)
+    check_conn = None
+    try:
+        for attempt in range(1, attempts + 1):
+            await _emit(campaign_id, dev_id, "info", f"Uploading {image_name} to the {slot} slot...", host=ip)
+            upload_error = None
+            try:
+                await _upload_image(driver, campaign_id, dev_id, ip, credentials, options, path, file_path, attempt)
+            except ImageUploadError as exc:
+                upload_error = exc
+                await _emit(campaign_id, dev_id, "warn", str(exc), host=ip)
+            # A long upload can outlast the SSH session, so the slot is read on
+            # a new one.
+            await _disconnect_quietly(check_conn or conn, ip)
+            check_conn = None
+            try:
+                check_conn = await _connect_device(
+                    ip, credentials, options, retries=options.get("retries", 2), device_type=device_type
+                )
+            except Exception as exc:
+                await fail(
+                    f"{upload_error or 'The image was sent'}. The {slot} slot could not be checked ({exc}); "
+                    "run Transfer again"
+                )
+                return
+            problem = await _slot_image_problem(check_conn, driver, path, sha256, skip_checksum)
+            # After an upload that failed, only a matching checksum shows the
+            # whole image arrived.
+            if not problem and (upload_error is None or not skip_checksum):
+                await _finish_slot_transfer(check_conn, driver, campaign_id, dev_id, ip, path)
+                return
+            if upload_error is None:
+                await fail(f"{problem}. The image is not staged")
+                return
+            if not upload_error.retry or attempt == attempts:
+                await fail(f"Upload failed: {upload_error}")
+                return
+            conn = check_conn
+            await asyncio.sleep(min(30 * (2 ** (attempt - 1)), 300))
+    finally:
+        await _disconnect_quietly(check_conn, ip)
+
+
+async def _finish_slot_transfer(conn, driver, campaign_id, dev_id, ip, path: str) -> None:
+    """The image check passed: log what the switch says the update will do."""
+    await _emit(campaign_id, dev_id, "success", "Image check passed", host=ip)
+    command = driver.upgrade_impact_show_command(path)
+    try:
+        output = await asyncio.to_thread(conn.send_command, command, read_timeout=IMAGE_CHECK_READ_TIMEOUT) or ""
+    except Exception as exc:
+        await _emit(campaign_id, dev_id, "warn", f"{command} failed ({exc})", host=ip)
+    else:
+        await _emit(campaign_id, dev_id, "info", f"{command}\n{output.strip() or '(no reply)'}", host=ip)
+    await db.update_upgrade_device(dev_id, transfer_status="completed", phase="transfer_done")
+    await _emit_device_status(campaign_id, dev_id, transfer_status="completed")
+    await _emit(campaign_id, dev_id, "success", "Transfer phase complete", host=ip)
+
+
 async def _device_transfer(campaign_id, dev, credentials, image_map, options):
     """Transfer: check space, SCP image, verify MD5, install add, and verify unpackaging.
     A platform that installs from the file has the switch check the image
@@ -5869,6 +6036,23 @@ async def _device_transfer(campaign_id, dev, credentials, image_map, options):
             )
             await _emit_device_status(campaign_id, dev_id, transfer_status="failed", error_message="Invalid image path")
             await _emit(campaign_id, dev_id, "error", "Invalid image path - possible path traversal", host=ip)
+            return
+
+        # A platform that takes the image over its own API into a slot.
+        if driver.implements("upgrade_upload_image"):
+            await _transfer_to_slot(
+                conn,
+                campaign_id,
+                dev_id,
+                ip,
+                credentials,
+                options,
+                device_type,
+                image_name,
+                local_image,
+                det_model,
+                running_version,
+            )
             return
 
         # Validate image_name and dest_path before using in device CLI commands

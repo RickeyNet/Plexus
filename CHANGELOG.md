@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Upgrades, Aruba AOS-CX: campaigns now run **Prestage** and **Transfer**. Transfer uploads the image over the switch's REST API into the slot the switch is not booted from, shows progress, and checks the release, SHA-256 and signature. **Activate**, **Verify** and **Check status** are not available for these switches yet. A new option, **Skip HTTPS certificate check**, covers switches with self-signed certificates. See [the upgrade guide](docs/upgrade-tool-guide.md#aruba-aos-cx).
 - Command runner: Aruba AOS-CX switches now accept `show images` and `show needed-updates`.
 - Docs: the upgrade guide's [Arista EOS](docs/upgrade-tool-guide.md#arista-eos) section now describes what an Arista switch upgrade checks and sends at each step, how a rollback works, and what is refused: MLAG pairs, modular chassis and the ISSU option. Hold before commit has no effect on these switches.
 - Upgrades, Arista EOS: **Activate** and **Verify** now run the whole upgrade. Activate stores the switch state, records the image the switch boots, sets the new one, reads that back, saves and reloads. The device is verified only when it runs the exact release and its state matches the one before. A stop before the reload puts the previous boot image back, and a failure names that image with the steps to go back. A switch in an MLAG pair and a modular chassis are refused. **Hold before commit** has no effect. See [the upgrade guide](docs/upgrade-tool-guide.md#arista-eos).
