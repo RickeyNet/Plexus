@@ -32,7 +32,7 @@ Tables from p to r (part 1 of 3). Per table, what a change to it moves, first or
   - `netcontrol/routes/remote_pollers.py`: `_store_checks`, `_work_checks`, `delete_poller`
 - Routes (7): `DELETE /api/admin/remote-pollers/{poller_id}`, `GET /api/monitoring/path-tests`, `POST /api/monitoring/path-tests`, `DELETE /api/monitoring/path-tests/{test_id}`, `PUT /api/monitoring/path-tests/{test_id}`, `GET /api/monitoring/path-tests/{test_id}/runs` (+1)
 - Requested by (7): `api/remotePollers.ts:useDeleteRemotePoller`, `api/serviceMonitoring.ts:useCreatePathTest`, `api/serviceMonitoring.ts:useDeletePathTest`, `api/serviceMonitoring.ts:usePathTestRun`, `api/serviceMonitoring.ts:usePathTestRuns`, `api/serviceMonitoring.ts:usePathTests` (+1)
-- Candidate tests: `tests/test_path_tests.py`, `tests/test_remote_poller_checks.py`, `tests/test_dashboard_checks.py`, `tests/test_diagnosis_runner.py`, `tests/test_remote_poller_failover.py`, `tests/test_remote_pollers.py`
+- Candidate tests: `tests/test_path_tests.py`, `tests/test_remote_poller_checks.py`, `tests/test_dashboard_checks.py`, `tests/test_diagnosis_runner.py`, `tests/test_diagnosis_builtins.py`, `tests/test_remote_poller_failover.py` (+1)
 
 ## `playbooks`
 

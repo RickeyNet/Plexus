@@ -9,9 +9,9 @@ from netcontrol.diagnosis_builtins import built_in_runbooks
 
 from test_device_state import IOS, NETGEAR_ANSWERS, REFUSED, XR
 from test_device_state_aoscx import ANSWERS as AOSCX
-from test_diagnosis_runner import BOOKS, SW, Lab, admin, devices, pings  # noqa: F401 - fixtures
+from test_diagnosis_runner import BOOKS, SW, Lab, admin, devices, hop, path_run, pings  # noqa: F401 - fixtures
 
-NAMES = ("Device down", "Interface errors", "BGP neighbor lost", "OSPF neighbor lost", "High CPU", "High packet loss")
+NAMES = ("Device down", "Interface errors", "BGP neighbor lost", "OSPF neighbor lost", "High CPU", "High packet loss", "Path broken")
 SILENT = {"alive": False, "packets_sent": 3, "packets_received": 0, "error": ""}
 
 
@@ -75,6 +75,35 @@ def test_a_device_that_answers_nothing_is_unreachable(lab, devices, pings):  # n
     run = run_built_in(lab, "Device down")
     assert (run["status"], run["finding_code"]) == ("finished", "unreachable")
     assert pings == [SW]
+
+
+async def test_path_broken_reads_the_stored_path_run_and_pings_its_silent_hop(lab, pings):  # noqa: F811
+    test_id = await db.create_path_test(
+        {
+            "name": "to app",
+            "target": "198.51.100.9",
+            "protocol": "icmp",
+            "max_hops": 9,
+            "interval_seconds": 300,
+            "enabled": True,
+            "failures_to_alert": 3,
+        }
+    )
+    book_id = stored(lab.admin)["Path broken"]["id"]
+
+    def finding() -> str:
+        return lab.ended(lab.start(book_id, path_test_id=test_id)["id"])["finding_code"]
+
+    assert finding() == "path_not_read"
+    # The earlier run is where the silent hop's address comes from.
+    await path_run(test_id, "reached", [hop(1, "198.51.100.1"), hop(2, "198.51.100.2")], minutes=10)
+    assert finding() == "path_reached" and pings == []
+    await path_run(test_id, "unreached", [hop(1, "198.51.100.1"), hop(2), hop(3)], minutes=5)
+    assert finding() == "hop_answers" and pings == ["198.51.100.2"]
+    pings.answer = SILENT
+    assert finding() == "hop_silent"
+    await path_run(test_id, "unreached", [hop(1, "198.51.100.1"), hop(2, "198.51.100.2"), hop(3)], minutes=4)
+    assert finding() == "hop_not_read"  # no run has seen the address of hop 3
 
 
 async def test_built_ins_are_stored_once_start_nothing_and_cannot_be_edited(admin):  # noqa: F811
