@@ -2190,7 +2190,7 @@ def test_pending_aps_reasons_counts_and_scope(api, monkeypatch):
         ("HQ-DataCenter-AP8", "unplaced"),
     ]
     # At most a few per site, with the full count; one query.
-    with statements_counted(monkeypatch) as seen:
+    with statements_counted(monkeypatch, this_thread=True) as seen:
         capped = _run(db_module.list_pending_geo_aps(per_site=2))
     assert len(seen) == 1
     assert capped["total"] == 3 and capped["sites"][0]["count"] == 3 and len(capped["sites"][0]["aps"]) == 2

@@ -18,6 +18,7 @@ counting after the setup or ``clear()`` the list before the measured call.
 from __future__ import annotations
 
 import contextlib
+import threading
 from collections.abc import Callable, Iterator
 from typing import Literal
 
@@ -31,23 +32,27 @@ def count_statements(
     executemany: bool = False,
     record: Literal["sql", "method"] = "sql",
     only: Callable[[str], bool] | None = None,
+    this_thread: bool = False,
 ) -> list[str]:
     """Record every statement sent through the compat layer from now on.
 
     ``executemany``: count ``executemany`` calls too (one entry per call, not
     per row). ``record``: what each entry holds, the SQL text (``"sql"``) or
     the method name (``"execute"`` / ``"executemany"``). ``only``: record
-    just the statements whose SQL it accepts. Returns the list, filled in
-    call order.
+    just the statements whose SQL it accepts. ``this_thread``: record just
+    the statements of the thread that calls this, for a function the test runs
+    itself while the app's background loops run on their own thread. Returns
+    the list, filled in call order.
     """
     seen: list[str] = []
     compat = db._PostgresConnectionCompat
+    caller = threading.get_ident()
 
     def counting(name: str):
         real = getattr(compat, name)
 
         async def wrapper(self, query, params=()):
-            if only is None or only(query):
+            if (only is None or only(query)) and (not this_thread or threading.get_ident() == caller):
                 seen.append(query if record == "sql" else name)
             return await real(self, query, params)
 
