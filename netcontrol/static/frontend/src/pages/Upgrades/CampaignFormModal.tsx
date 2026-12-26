@@ -43,6 +43,8 @@ const DEFAULT_OPTIONS: FormOptions = {
   skip_epld: false,
   commit_pending_install: false,
   allow_degraded_chassis: false,
+  skip_tls_verify: false,
+  allow_unsafe_updates: false,
   parallel: 4,
   retries: 2,
 };
@@ -55,11 +57,21 @@ type BooleanOptionKey =
   | 'issu'
   | 'skip_epld'
   | 'commit_pending_install'
-  | 'allow_degraded_chassis';
+  | 'allow_degraded_chassis'
+  | 'skip_tls_verify'
+  | 'allow_unsafe_updates';
 
 const BOOLEAN_OPTIONS: { key: BooleanOptionKey; label: string; help?: string }[] = [
   { key: 'skip_backup', label: 'Skip config backup' },
   { key: 'skip_md5', label: 'Skip image checksum' },
+  {
+    key: 'skip_tls_verify',
+    label: 'Skip HTTPS certificate check',
+    help:
+      'Aruba AOS-CX only: Transfer sends the image over HTTPS. Turn this on for a ' +
+      'switch with a self-signed certificate. The switch is then not authenticated ' +
+      'before the campaign credential is sent to it.',
+  },
   {
     key: 'skip_health_check',
     label: 'Skip health check',
@@ -74,9 +86,9 @@ const BOOLEAN_OPTIONS: { key: BooleanOptionKey; label: string; help?: string }[]
       'After the reload and every check pass, wait for someone to click Commit ' +
       'instead of committing. The switch rolls back on its own if nobody commits ' +
       'before its auto-abort timer runs out. IOS-XE install mode and IOS-XR ' +
-      'only: it has no effect on NX-OS and Arista EOS, which keep the release ' +
-      'they boot. IOS-XR has no auto-abort timer, and refuses a held upgrade ' +
-      'that would commit itself.',
+      'only: it has no effect on NX-OS, Arista EOS and Aruba AOS-CX, which keep ' +
+      'the release they boot. IOS-XR has no auto-abort timer, and refuses a held ' +
+      'upgrade that would commit itself.',
   },
   {
     key: 'issu',
@@ -109,6 +121,14 @@ const BOOLEAN_OPTIONS: { key: BooleanOptionKey; label: string; help?: string }[]
       'Continue when the standby supervisor is not STANDBY HOT or a module is ' +
       'not ok before the reload. Leave off unless the fault is known and accepted. ' +
       'ISSU ignores this.',
+  },
+  {
+    key: 'allow_unsafe_updates',
+    label: 'Allow non-failsafe component updates',
+    help:
+      'Aruba AOS-CX only: some parts of the switch cannot recover if their update is ' +
+      'cut off. Without this, Activate refuses a switch that needs one. Turn it on ' +
+      'only when the switch cannot lose power during the reload.',
   },
 ];
 
@@ -319,6 +339,8 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
           skip_epld: Boolean(opts.skip_epld),
           commit_pending_install: Boolean(opts.commit_pending_install),
           allow_degraded_chassis: Boolean(opts.allow_degraded_chassis),
+          skip_tls_verify: Boolean(opts.skip_tls_verify),
+          allow_unsafe_updates: Boolean(opts.allow_unsafe_updates),
           parallel,
           retries,
         });

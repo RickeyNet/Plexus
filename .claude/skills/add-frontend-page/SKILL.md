@@ -9,7 +9,7 @@ description: Use when adding to the Plexus React frontend (netcontrol/static/fro
 
 - `agent-index/frontend/overview.md`: "API layer", "Routing", "Permissions and
   feature gating", "Styling", "State, effects and ESLint rules that bite"
-  (`agent-index/generated/sections/frontend-overview.md`).
+  (`python tools/outline.py <file>`).
 - `agent-index/frontend/shared-ui.md`: reuse its components and hooks first.
 - Code (under `src/`): `App.tsx`, `lib/pageLoaders.ts`, `lib/breadcrumbs.ts`,
   `components/navItems.tsx`, `api/certificates.ts` (model API module).

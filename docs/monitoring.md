@@ -2932,8 +2932,8 @@ read (Config Drift, Deployments and Upgrades access; link changes need the
 topology feature), and only for your devices. At most 100 are listed. The API
 answer carries them as `changes`, `changes_total` and `changes_hours`.
 
-The API returns the part of the network around one problem. There is no
-screen for it yet.
+The map is drawn from what the API returns: the part of the network around
+one problem.
 
 - `GET /api/monitoring/alerts/{alert_id}/topology`
 - `GET /api/monitoring/incidents/{incident_id}/topology`

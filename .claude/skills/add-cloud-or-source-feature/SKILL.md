@@ -7,6 +7,7 @@ description: Use when adding or fixing a Plexus AWS, Azure or GCP account featur
 
 ## Inputs
 
+- No `agent-index/generated/`? Run `python tools/build_agent_index.py` first.
 - `agent-index/backend/integrations.md`: "Key files", "Gotchas"
   (`agent-index/generated/sections/backend-integrations.md`).
 - Rules: `netcontrol/integrations/CLAUDE.md`. Doc: `docs/cloud-visibility.md`.
