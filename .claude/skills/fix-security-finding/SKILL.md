@@ -7,6 +7,7 @@ description: Use when fixing a Plexus security finding, authorization bug, auth 
 
 ## Inputs
 
+- No `agent-index/generated/`? Run `python tools/build_agent_index.py` first.
 - `agent-index/backend/app-and-auth.md`: "Auth dependencies", "Sessions and
   CSRF", "Object scope", "Secrets in responses", "Security rules from
   AGENTS.md, in code" (`agent-index/generated/sections/backend-app-and-auth.md`).

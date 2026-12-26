@@ -4,7 +4,7 @@ Guides: `agent-index/frontend/overview.md` (routing, API layer, styling, ESLint)
 and `agent-index/frontend/shared-ui.md` (components and hooks to reuse). Steps:
 the `add-frontend-page` skill. Find a page with
 `agent-index/generated/frontend-routes.md`, a file with
-`agent-index/generated/frontend-files/`.
+`agent-index/generated/frontend-files/` (missing? Run `python tools/build_agent_index.py`).
 
 - **Reuse first.** Grep `shared-ui.md` and `src/components`, `src/lib` before
   writing a component, hook or formatter.

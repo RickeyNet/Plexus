@@ -5,7 +5,7 @@ vendor integrations: AI access (MCP), ChatOps, GraphQL, sync, plugins, external
 secrets, federation, lab mode, path trace/tests, IPAM/DCIM/circuits, compliance and
 intended config, reports, change management, upgrade campaigns. One row per subsystem; the per-file
 list is [../generated/backend-files/](../generated/backend-files/README.md); built-in FastAPI routes
-and declared dependencies are in [../generated/api-routes/](../generated/api-routes/README.md).
+and declared dependencies are in [../generated/api-routes/](../generated/api-routes/README.md). No `generated/` folder? Run `python tools/build_agent_index.py` first.
 
 ## Key files
 
