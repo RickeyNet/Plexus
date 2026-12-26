@@ -321,6 +321,10 @@ export interface UpgradeCampaign extends UpgradeCampaignSummary {
 export interface UpgradeCampaignOptions {
   skip_backup?: boolean;
   skip_md5?: boolean;
+  // AOS-CX: upload the image without checking the switch's certificate.
+  skip_tls_verify?: boolean;
+  // AOS-CX: let the reload update parts that cannot recover from a cut-off update.
+  allow_unsafe_updates?: boolean;
   skip_health_check?: boolean;
   // Wait for an operator's Commit after the reload and every check pass.
   hold_before_commit?: boolean;

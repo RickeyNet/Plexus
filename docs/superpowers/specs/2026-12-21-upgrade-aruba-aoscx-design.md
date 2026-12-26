@@ -1,6 +1,16 @@
 # Upgrading Aruba AOS-CX with the upgrade tool
 
-Status: design, not built yet. The design calls were made by the assistant under the
+Status: campaigns run Prestage, Transfer, Activate, Verify and Check status,
+with the REST upload in `netcontrol/drivers/aoscx_rest.py`. VSX pairs are
+refused. The `.swi` upload rules (platform `aos-cx`,
+stored SHA-256) and detecting a device added by address are not built; the
+SHA-256 is computed from the file at each Transfer. The health check reads CPU
+and memory only, and a certificate check can be skipped per campaign
+(`skip_tls_verify`). The image path is `<slot>:<file>`, and the prompts
+are answered by `upgrade_activate_prompt` (no `upgrade_activate_dialogue`).
+The previous slot and release are one value, `primary:10.12.0006`, in the
+existing column `previous_image` (no `previous_slot` or `previous_release`).
+The design calls were made by the assistant under the
 "fewer questions, just build" rule and have not been reviewed by the owner.
 
 Device type: `aruba_aoscx`. AOS-Switch (`aruba_osswitch`, `aruba_procurve`,
@@ -163,7 +173,7 @@ a slot, and there is no later add step. So:
   packages to remove.
 - **Transfer** does the storage check, the upload and the image check, then runs
   the read-only update preview:
-  `show needed-updates primary|secondary` (named in the vendor's 10.13 release
+  `show needed-updates next-boot primary|secondary` (named in the vendor's 10.13 release
   notes for 6300 and 6400; its output and its presence on other series are
   **unconfirmed**). What it lists is written to the device log.
 
@@ -398,7 +408,7 @@ they do not, the device is refused and must be added to the inventory.
 Local runs cover only the files listed. The full suite and the coverage gate are
 CI's. All test data uses invented names and `192.0.2.0/24`.
 
-**New `tests/test_upgrades_aoscx.py`** (fake SSH session and fake REST client)
+**`tests/test_upgrades_aruba_aoscx.py`** (fake SSH session and fake REST client; it covers Prestage and Transfer so far)
 - Release and code from both file name forms and from `show version`; a name
   with no release is refused; `10.13.100` does not equal `10.13.1000`.
 - The target slot is never the booted one.
