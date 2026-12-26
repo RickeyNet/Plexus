@@ -58,8 +58,8 @@ vi.mock('@/api/diagnosis', () => ({
   }),
   useCancelDiagnosis: () => ({ isPending: false, error: null, mutate: (id: number) => state.cancelled.push(id) }),
 }));
-vi.mock('@/api/inventory', () => ({
-  useInventoryGroupsFull: () => ({ data: state.listedType, isLoading: false }),
+vi.mock('@/api/deviceDetail', () => ({
+  useHostHealth: () => ({ data: { device_type: state.listedType }, isLoading: false }),
 }));
 vi.mock('@/api/serviceMonitoring', () => ({
   usePathTests: () => ({

@@ -313,6 +313,8 @@ export interface HostHealth {
   host_id: number;
   /** Its inventory address (the device page's answer only). */
   ip_address?: string;
+  /** Its inventory device type (the device page's answer only). */
+  device_type?: string;
   state: 'down' | 'unreachable' | 'critical' | 'warning' | 'ok' | string;
   reachability: string;
   reasons: HealthReason[];
