@@ -39,6 +39,7 @@ import { AvailabilityTab } from './AvailabilityTab';
 import { CapacityTab } from './CapacityTab';
 import { CertificatesTab } from './CertificatesTab';
 import { DevicesTab } from './DevicesTab';
+import { DownInterfacesTab } from './DownInterfacesTab';
 import { EventsTab } from './EventsTab';
 import { IncidentDetail } from './IncidentDetail';
 import { PathTestsTab } from './PathTestsTab';
@@ -629,6 +630,19 @@ vi.mock('@/api/hostDependencies', async (importOriginal) => ({
       hidden_dependant_groups: 0,
     }),
 }));
+vi.mock('@/api/downInterfaces', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/downInterfaces')>()),
+  useDownInterfaces: () =>
+    query({
+      total: 1,
+      interfaces: [
+        {
+          host_id: 6, hostname: 'dist-sw-6.example.com', group_name: 'site-a', if_name: 'Gi1/0/1', alias: 'uplink',
+          kind: 'network', neighbor: '', never_monitored: false, flagged: false, since: '2026-11-20 08:00:00', writable: true,
+        },
+      ],
+    }),
+}));
 vi.mock('@/api/wireless', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/wireless')>()),
   useWireless: () =>
@@ -857,6 +871,13 @@ const SURFACES: Surface[] = [
       { label: 'Open Alerts', value: 5, href: '/monitoring/alerts' },
     ],
     clickable: 1,
+  },
+  {
+    name: '/monitoring/devices/interfaces',
+    files: ['Monitoring/DownInterfacesTab.tsx'],
+    render: () => at('/monitoring/devices/interfaces', <DownInterfacesTab />),
+    devices: [{ id: 6, name: 'dist-sw-6.example.com' }],
+    reasons: [/uplink.*Network link/],
   },
   {
     name: '/monitoring/devices/wireless (list and ?ap=)',

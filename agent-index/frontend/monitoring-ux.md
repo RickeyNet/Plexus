@@ -68,6 +68,7 @@ lists, dashboard lists and switcher, setup guide and Top Talkers (flow addresses
 | URL | File | Row | Click | Reason today | Gap | MC |
 |-----|------|-----|-------|--------------|-----|----|
 | /monitoring | DevicesTab.tsx, devicesList.ts | device card, strip tiles | card, name: device page; alert count: Alerts `?host=`; count tiles: filtered list or Alerts | state badge, top reason line, `?problems=1` | - | - |
+| /monitoring/devices/interfaces | DownInterfacesTab.tsx | down interface | device name: device page | kind, down since | - | - |
 | /monitoring/devices/wireless | WirelessTab.tsx, AccessPointTable.tsx, AccessPointHistoryModal.tsx, WirelessClientsTab.tsx | controller, access point | controller: filter; name: device; AP: `?ap=<id>` | state badge, `apReasons` | - | - |
 | /monitoring/devices/certificates | CertificatesTab.tsx, CertificateTable.tsx, CertificateDetailModal.tsx | certificate | device name: device page; row: detail `?cert=<key>` | days-left badge, `certificateReasons` | - | - |
 | /monitoring/alerts | AlertsTab.tsx | alert | subject (and its probe, `alertCheckLink`), metric, rule; page: Top talkers | badges, reason line | - | - |

@@ -4,12 +4,12 @@
 
 Each heading with its first line, its length in lines (subsections included) and its size. Read one section with offset (the line) and limit (the lines).
 
-- Monitoring UX: rules, target layout, surface map: line 1, 278 lines, 19.9 KB
+- Monitoring UX: rules, target layout, surface map: line 1, 279 lines, 20.0 KB
 - Rules: line 7, 34 lines, 1.9 KB
 - Target layout: line 41, 19 lines, 1.1 KB
-- Surface map: line 60, 54 lines, 5.9 KB
-  - Monitoring (`pages/Monitoring/`): line 66, 20 lines, 2.6 KB
-  - Dashboard (`pages/Dashboard/`): line 86, 7 lines, 0.4 KB
-  - Device page (`pages/DeviceDetail/`, `/devices/<id>`): line 93, 13 lines, 1.9 KB
-  - Topology, Inventory and Floor Plans: line 106, 8 lines, 0.7 KB
-- Decisions: line 114, 165 lines, 10.7 KB
+- Surface map: line 60, 55 lines, 6.0 KB
+  - Monitoring (`pages/Monitoring/`): line 66, 21 lines, 2.7 KB
+  - Dashboard (`pages/Dashboard/`): line 87, 7 lines, 0.4 KB
+  - Device page (`pages/DeviceDetail/`, `/devices/<id>`): line 94, 13 lines, 1.9 KB
+  - Topology, Inventory and Floor Plans: line 107, 8 lines, 0.7 KB
+- Decisions: line 115, 165 lines, 10.7 KB
