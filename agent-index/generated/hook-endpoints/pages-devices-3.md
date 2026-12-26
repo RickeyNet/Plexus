@@ -83,7 +83,7 @@ Modules imported mostly by `pages-devices` files (part 3 of 4). Each exported `s
 - `useCreateUpgradeCampaign`: `POST /api/upgrades/campaigns` → `netcontrol/routes/upgrades.py:create_campaign` · used by `pages/Upgrades/CampaignFormModal.tsx`
 - `useUpdateUpgradeCampaign`: `PATCH /api/upgrades/campaigns/{id}` → `netcontrol/routes/upgrades.py:update_campaign` · used by `pages/Upgrades/CampaignFormModal.tsx`
 - `useDeleteUpgradeCampaign`: `DELETE /api/upgrades/campaigns/{id}` → `netcontrol/routes/upgrades.py:delete_campaign` · used by `pages/Upgrades/CampaignsTab.tsx`
-- `useExecuteUpgradePhase`: `POST /api/upgrades/campaigns/{campaignId}/execute` → `netcontrol/routes/upgrades.py:execute_phase` · used by `pages/Upgrades/PhaseConfirmModal.tsx`
+- `useExecuteUpgradePhase`: `POST /api/upgrades/campaigns/{campaignId}/execute` → `netcontrol/routes/upgrades.py:execute_phase` · used by `pages/Upgrades/CampaignViewerModal.tsx`, `pages/Upgrades/PhaseConfirmModal.tsx`
 - `useCancelUpgradeCampaign`: `POST /api/upgrades/campaigns/{campaignId}/cancel` → `netcontrol/routes/upgrades.py:cancel_campaign` · used by `pages/Upgrades/CampaignViewerModal.tsx`
 - `useCancelUpgradeDevices`: `POST /api/upgrades/campaigns/{campaignId}/devices/cancel` → `netcontrol/routes/upgrades.py:cancel_campaign_devices` · used by `pages/Upgrades/CampaignViewerModal.tsx`
 - `useCommitUpgradeDevices`: `POST /api/upgrades/campaigns/{campaignId}/commit` → `netcontrol/routes/upgrades.py:commit_devices` · used by `pages/Upgrades/CampaignViewerModal.tsx`

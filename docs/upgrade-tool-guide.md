@@ -857,7 +857,9 @@ Until that time has passed, Prestage and Transfer fail with "may still be instal
 
 There is nothing to hold. A Junos device runs the release it booted, so there is no software commit, no auto-abort timer and no **Commit** button. With **Hold before commit** on, Activate logs "This platform commits during the activate; there is nothing to hold" and finishes as usual. The Junos commands `commit` and `commit confirmed` act on the configuration, not on the software.
 
-A failed comparison therefore fails the device, and no override reason can accept it. The device stays **failed** until **Verify**, or Activate again, finds its state back. Neither installs the release a second time.
+A failed comparison therefore fails the device. It stays **failed** until **Verify**, or Activate again, finds its state back, or until someone accepts the difference. None of these installs the release a second time.
+
+For a difference that is expected and will stay, such as a port that is meant to stay down, use **Accept state** on the device's row. It asks for a reason of 10 to 500 characters and runs **Verify** again. The release, the members, the chassis and the alarms are checked as usual; only the state comparison is lifted, including any difference that has appeared since the one shown. The device is then verified. The reason and the differences are recorded in the audit log, kept on the device with the user who gave it, and logged in the device log. Only the campaign's creator or an admin can do this. A device with no state stored before Activate cannot be accepted.
 
 ### Junos rollback
 

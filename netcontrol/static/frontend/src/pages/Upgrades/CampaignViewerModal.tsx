@@ -9,6 +9,7 @@ import {
   useCancelUpgradeCampaign,
   useCancelUpgradeDevices,
   useCommitUpgradeDevices,
+  useExecuteUpgradePhase,
   useConfirmUpgradeLogicReset,
   useReadUpgradeInstallState,
   useUpgradeCampaign,
@@ -496,6 +497,11 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
   const [commitIds, setCommitIds] = useState<number[] | null>(null);
   const [overrideText, setOverrideText] = useState('');
   const [overrideTouched, setOverrideTouched] = useState(false);
+  // The device whose failed comparison is being accepted, and the typed reason.
+  const acceptState = useExecuteUpgradePhase();
+  const [acceptDevice, setAcceptDevice] = useState<UpgradeDevice | null>(null);
+  const [acceptText, setAcceptText] = useState('');
+  const [acceptTouched, setAcceptTouched] = useState(false);
   const [stateDevice, setStateDevice] = useState<UpgradeDevice | null>(null);
   // Ticks so a held device's countdown follows the clock.
   const [now, setNow] = useState(() => Date.now());
@@ -821,6 +827,29 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
         onError: (e) => {
           closeCommit();
           setAlert({ title: 'Commit failed', message: (e as Error).message });
+        },
+      },
+    );
+  };
+  const closeAccept = () => {
+    setAcceptDevice(null);
+    setAcceptText('');
+    setAcceptTouched(false);
+  };
+  const acceptError = overrideReasonError(acceptText);
+  const handleAcceptConfirm = () => {
+    if (!acceptDevice) return;
+    if (acceptError) {
+      setAcceptTouched(true);
+      return;
+    }
+    acceptState.mutate(
+      { campaignId, payload: { phase: 'verify', device_ids: [acceptDevice.id], override_reason: acceptText.trim() } },
+      {
+        onSuccess: closeAccept,
+        onError: (e) => {
+          closeAccept();
+          setAlert({ title: 'Could not accept the state', message: (e as Error).message });
         },
       },
     );
@@ -1336,6 +1365,20 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
                               Before / after
                             </button>
                           )}
+                          {d.state_override && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-secondary"
+                              style={{ marginTop: '0.35rem', marginLeft: '0.35rem' }}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setAcceptDevice(d);
+                              }}
+                              disabled={readOnly || isRunning || acceptState.isPending}
+                            >
+                              Accept state
+                            </button>
+                          )}
                           {awaitingLogicReset && (
                             <button
                               type="button"
@@ -1555,6 +1598,53 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
               </div>
             </>
           )}
+        </div>
+      </Modal>
+      <Modal
+        isOpen={acceptDevice !== null}
+        onClose={() => {
+          if (!acceptState.isPending) closeAccept();
+        }}
+        title="Accept state"
+        size="small"
+        footer={
+          <>
+            <button type="button" className="btn btn-secondary" onClick={closeAccept} disabled={acceptState.isPending}>
+              Not yet
+            </button>
+            <button type="button" className="btn btn-danger" onClick={handleAcceptConfirm} disabled={acceptState.isPending}>
+              {acceptState.isPending ? 'Starting…' : 'Accept state'}
+            </button>
+          </>
+        }
+      >
+        <div className="stack stack-sm">
+          <Callout tone="warning">
+            The state comparison did not pass for {acceptDevice?.hostname || acceptDevice?.ip_address}:{' '}
+            {stateReasons(acceptDevice?.state_reasons).join('; ') || 'the state was not compared'}
+          </Callout>
+          <div>
+            Verify runs again. The device is marked verified if every other check passes, whatever the state comparison
+            finds then.
+          </div>
+          <div className="form-group">
+            <label htmlFor="accept-state-reason">Reason for accepting</label>
+            <textarea
+              id="accept-state-reason"
+              rows={3}
+              maxLength={OVERRIDE_REASON_MAX}
+              value={acceptText}
+              onChange={(e) => setAcceptText(e.target.value)}
+              onBlur={() => setAcceptTouched(true)}
+              aria-invalid={acceptTouched && !!acceptError}
+            />
+            {acceptTouched && acceptError && (
+              <div style={{ color: 'var(--danger)', fontSize: '0.85em' }}>{acceptError}</div>
+            )}
+            <div style={{ color: 'var(--text-muted)', fontSize: '0.85em' }}>
+              Recorded in the campaign log and the audit log with your name.
+            </div>
+          </div>
         </div>
       </Modal>
       <Modal
