@@ -936,12 +936,12 @@ function invalidateMonitoringMode(qc: ReturnType<typeof useQueryClient>) {
   }
 }
 
-export function fetchMonitoringModeChanges(): Promise<{ changes: MonitoringModeChange[] }> {
-  return apiRequest('/hosts/monitoring-mode/changes');
+export function fetchMonitoringModeChanges(signal?: AbortSignal): Promise<{ changes: MonitoringModeChange[] }> {
+  return apiRequest('/hosts/monitoring-mode/changes', { signal });
 }
 
 export function useMonitoringModeChanges(enabled: boolean) {
-  return useQuery({ queryKey: [MONITORING_MODE_CHANGES_KEY], queryFn: fetchMonitoringModeChanges, enabled });
+  return useQuery({ queryKey: [MONITORING_MODE_CHANGES_KEY], queryFn: ({ signal }) => fetchMonitoringModeChanges(signal), enabled });
 }
 
 /** Gives each device of a bulk change the mode it had before. */

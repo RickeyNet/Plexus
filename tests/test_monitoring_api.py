@@ -905,7 +905,9 @@ def test_acknowledge_matching_honours_each_filter(monkeypatch, request, body, ex
 
     resp = client.post("/api/monitoring/alerts/acknowledge-matching", json=body)
     assert resp.status_code == 200, resp.text
-    assert resp.json() == {"ok": True, "acknowledged": len(expected)}
+    done = resp.json()
+    assert isinstance(done.pop("change_id"), int)
+    assert done == {"ok": True, "acknowledged": len(expected)}
 
     after = _alert_rows()
     for key in ("a1", "a2", "a3", "a4", "a5", "a6"):
@@ -2066,6 +2068,7 @@ def test_setting_devices_to_off_closes_their_poll_alerts_without_a_recovery_noti
 
     # A mode that keeps the device polled closes nothing.
     ping = admin.post("/api/hosts/monitoring-mode", json={"host_ids": [host], "monitoring_mode": "ping"}).json()
+    assert isinstance(ping.pop("change_id"), int)
     assert ping == {"ok": True, "updated": 1, "skipped": 0, "alerts_closed": 0}
 
     off = admin.post("/api/hosts/monitoring-mode", json={"host_ids": [host], "monitoring_mode": "off"}).json()

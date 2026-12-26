@@ -1709,12 +1709,12 @@ export interface AlertBulkChange {
   changed_since: number;
 }
 
-export function fetchAlertBulkChanges() {
-  return apiRequest<{ changes: AlertBulkChange[] }>('/monitoring/alert-changes');
+export function fetchAlertBulkChanges(signal?: AbortSignal) {
+  return apiRequest<{ changes: AlertBulkChange[] }>('/monitoring/alert-changes', { signal });
 }
 
 export function useAlertBulkChanges() {
-  return useQuery({ queryKey: ['monitoring-alert-changes'], queryFn: fetchAlertBulkChanges });
+  return useQuery({ queryKey: ['monitoring-alert-changes'], queryFn: ({ signal }) => fetchAlertBulkChanges(signal) });
 }
 
 export function useUndoAlertBulkChange() {

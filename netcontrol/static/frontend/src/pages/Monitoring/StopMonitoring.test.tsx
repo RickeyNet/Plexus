@@ -43,6 +43,7 @@ vi.mock('@/api/monitoring', async (importOriginal) => ({
     state.fetched.push(filter);
     return Promise.resolve(state.targets);
   },
+  useUndoAlertBulkChange: () => ({ mutateAsync: vi.fn() }),
   useAcknowledgeMatchingAlerts: () => ({
     isPending: false,
     mutateAsync: (body: unknown) => {
