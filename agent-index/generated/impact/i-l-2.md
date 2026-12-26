@@ -4,6 +4,16 @@
 
 Tables from i to l (part 2 of 4). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `interface_ts_rollups`
+
+- Created in: base schema, 0146_interface_ts_rollups
+- Queries (4):
+  - `routes/db/metrics.py`: `_interface_parts_sql`, `_top_interfaces_from_rollups`, `delete_old_interface_ts_rollups`, `rollup_interface_ts`
+- Callers (2):
+  - `netcontrol/routes/metrics_engine.py:run_interface_rollup` uses `rollup_interface_ts`
+  - `netcontrol/routes/metrics_engine.py:run_retention_cleanup` uses `delete_old_interface_ts_rollups`
+- Candidate tests: `tests/test_interface_ts_rollups.py`, `tests/test_load_scratch.py`
+
 ## `interface_ts_tier_coverage`
 
 - Created in: base schema, 0200_interface_history_tiers
@@ -29,25 +39,25 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
 ## `inventory_groups`
 
 - Created in: base schema
-- Queries (64):
+- Queries (65):
   - `routes/db/inventory.py` (14): `_find_child_group`, `_group_chain`, `_group_subtree_cte` (+11)
   - `routes/db/topology.py` (13): `_compliance_host_status`, `get_compliance_assignment`, `get_compliance_assignments` (+10)
   - `routes/db/monitoring.py` (6): `get_alert_rule`, `get_alert_rules`, `get_alert_suppressions` (+3)
   - `routes/db/jobs.py` (5): `get_all_jobs`, `get_dashboard_stats`, `get_job` (+2)
   - `routes/db/ipam.py`: `get_ipam_overview`, `get_ipam_subnet_detail`, `list_ipam_known_subnets`
   - `routes/db/monitoring_modes.py`: `_close_off_poll_alerts`, `get_monitoring_mode_hosts`, `set_group_monitoring_mode`
-  - (+15 files)
-- Callers (157 in 50 files):
+  - (+16 files)
+- Callers (158 in 51 files):
   - `netcontrol/routes/monitoring.py` (20): `_alert_rule_summary`, `_build_poll_targets`, `_flagged_hosts` (+17)
   - `netcontrol/routes/inventory.py` (14): `_bulk_add`, `_group_hosts`, `_remember_group_credential` (+11)
   - `netcontrol/routes/deployments.py` (8): `_production_groups`, `_require_deployment`, `_run_deployment_job` (+5)
   - `netcontrol/routes/topology.py` (8): `_build_topology`, `_discoverable_groups`, `_run_stp_discovery_once` (+5)
   - `netcontrol/routes/compliance.py` (7): `_require_assignment`, `_run_compliance_check_once`, `bulk_create_compliance_assignments` (+4)
   - `netcontrol/routes/config_backups.py` (7): `_require_policy`, `_run_config_backups_once`, `create_backup_policy` (+4)
-  - (+44 files)
+  - (+45 files)
 - Routes (60): `POST /api/admin/chatops/presets`, `PUT /api/admin/discovery-crawl`, `POST /api/admin/discovery-crawl/finds/add`, `POST /api/admin/hosts/confirm-address`, `GET /api/admin/monitoring/certificates/overrides`, `PUT /api/admin/monitoring/certificates/overrides/{scope}/{ref_id}` (+54)
 - Requested by (53): `api/certificates.ts:useCertificateOverrides`, `api/certificates.ts:useSetCertificateOverride`, `api/chatops.ts:useCreateChatJobPreset`, `api/compliance.ts:useBulkCreateAssignments`, `api/compliance.ts:useComplianceAssignments`, `api/compliance.ts:useScanAssignmentsBulk` (+47)
-- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_api_token_credential_routes.py`, `tests/test_monitoring_mode.py`, `tests/test_object_scope_api.py`, `tests/test_object_scope_features.py`, `tests/test_poll_intervals.py` (+300)
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_api_token_credential_routes.py`, `tests/test_monitoring_mode.py`, `tests/test_object_scope_api.py`, `tests/test_object_scope_features.py`, `tests/test_poll_intervals.py` (+301)
 
 ## `ipam_allocations`
 

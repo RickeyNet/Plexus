@@ -489,8 +489,9 @@ own (`netcontrol/monitoring_mode.py`, migration 0167):
   (`GET /api/monitoring/polls/export`). Text a spreadsheet could read as a
   formula is prefixed with an apostrophe.
   The summary counts open what they count: **Devices** the whole list, **IF
-  Down** and **VPN Down** the devices with a down interface or VPN tunnel
-  (`down=if_down`, `down=vpn_down`), **Open Alerts** the Alerts list. The
+  Down** the [Interfaces down](#interfaces-down) list, **VPN Down** the
+  devices with a down VPN tunnel (`down=vpn_down`; `down=if_down` keeps the
+  devices with a down interface), **Open Alerts** the Alerts list. The
   search, the filters and the page live in the URL (`?q=`, `?by=`,
   `?problems=1`, `?down=`, `?offset=`), so Back from a device page returns
   to the same list.
@@ -2257,7 +2258,7 @@ a line that says what it shows.
 
 | Tab | Sub-tabs (path) | What it shows |
 |---|---|---|
-| **Devices** | **Devices** (`/monitoring`), **Wireless** (`/monitoring/devices/wireless`), **Wireless clients** (`/monitoring/devices/clients`), **Certificates** (`/monitoring/devices/certificates`) | Each inventory device with its latest poll ([Devices](#devices)); the access points of the wireless controllers ([Wireless access points](#wireless-access-points)) and a search over the Meraki wireless clients; the TLS certificates of the inventory ([Certificates](#certificates)) |
+| **Devices** | **Devices** (`/monitoring`), **Interfaces down** (`/monitoring/devices/interfaces`), **Wireless** (`/monitoring/devices/wireless`), **Wireless clients** (`/monitoring/devices/clients`), **Certificates** (`/monitoring/devices/certificates`) | Each inventory device with its latest poll ([Devices](#devices)); the down interfaces of every device ([Interfaces down](#interfaces-down)); the access points of the wireless controllers ([Wireless access points](#wireless-access-points)) and a search over the Meraki wireless clients; the TLS certificates of the inventory ([Certificates](#certificates)) |
 | **Alerts** | none: one list (`/monitoring/alerts`; one alert at `/monitoring/alerts/<id>`) | What is down right now, then every alert: raised on inventory devices by the polls, the alert, syslog and trap rules, on probes and path tests, and by the integrations, the alerts Meraki, Cato, AWS and Azure report and the Cato checks included; the **Source** filter keeps one kind ([Alerts](#alerts), [Vendor alerts](#vendor-alerts)) |
 | **Events** | **Syslog & traps** (`/monitoring/events`), **Security (IDS)** (`/monitoring/events/security`) | The syslog messages and SNMP traps received, as they arrived ([Events](#events)); the intrusion detection events of OPNsense firewalls and Cato ([Security](#security)) |
 | **Availability & SLA** | **Devices** (`/monitoring/availability`), **Integrations** (`/monitoring/availability/integrations`), **SLA** (`/monitoring/availability/sla`) | When each inventory device and each site, uplink, tunnel or cloud connection the integrations report was up or down, with its outages ([Availability](#availability)); uptime, latency, jitter and loss against the SLA targets ([SLA Monitoring](sla-monitoring.md)) |
@@ -2410,6 +2411,52 @@ list shows 200 hosts a page, by hostname; **Previous** and **Next** move
 between pages when there are more. **Poll Now** polls every host now and
 shows the progress per host. The tab refreshes every 60 seconds.
 
+### Interfaces down
+
+**Devices > Interfaces down** (`/monitoring/devices/interfaces`) is one list
+of the down interfaces (not admin down) of every polled device, from each
+device's latest poll. The interfaces down row of the Dashboard's **Needs
+attention** and of **Alerts > Right now** opens it filtered to what the row
+counts; the **IF Down** tile opens all of it.
+
+Each row shows the device, the interface, its alias, since when it has been
+down ("-" when that is no longer kept) and its kind:
+
+| Kind | Meaning |
+|---|---|
+| **Critical** | A [critical interface](#critical-interfaces-and-per-interface-rules) |
+| **Network link** | A port-channel or a member of one, or its last known neighbor is a network device |
+| **End device** | Its last known neighbor is a computer, phone, printer or the like |
+| **Unclassified** | Nothing is known about what was connected |
+
+Filter by kind (**Counted as down** keeps what **Interface down alerts** in
+**Settings > Monitoring** counts), by inventory group, and by device name,
+interface name or alias. The server pages the list, 50 rows a page, and the
+filters and page are in the address.
+
+With `monitoring.write`, tick rows (kept from page to page), or **Select page**
+and then **Select all matching**, and choose:
+
+- **Never monitor**: the interfaces are left out of the polls (see
+  [Interfaces: which are polled](#interfaces-which-are-polled-alias-type-and-bandwidth))
+  and their critical flag is removed.
+- **Back to rules**: removes the never or always monitored choice and the
+  critical flag. An interface that is critical through its neighbor link
+  stays so.
+- **Mark critical**: flags them, and monitors any that was never monitored.
+
+A confirmation names the number of interfaces first. If more interfaces match
+than the number confirmed, nothing is changed. Bandwidth overrides are kept.
+A change applies from each device's next poll, when the counts follow.
+**Undo** puts back the choice and flag each interface had, except where
+someone changed it again since; it is offered until you dismiss the message or
+leave the page. Later, pick **Never monitored** in the last filter to find
+those interfaces and return them to the rules.
+
+A user limited to some inventory groups sees only their devices, and can
+change only those in groups they may write; **Select all matching** leaves the
+others and says how many. Without `monitoring.write` the list is read only.
+
 ### Alerts
 
 **Alerts** (`/monitoring/alerts`): one list, with no sub-tabs.
@@ -2471,8 +2518,8 @@ down", with **Links between network devices** it counts those links and reads
 "network links down", so the unused ports of the switches are not counted
 ([the count alert](#critical-interfaces-and-per-interface-rules)). Each row
 opens the list of what it counts: the devices rows **Devices** filtered to
-the devices not OK (`/monitoring?problems=1`), the interfaces row the
-devices with an interface down (`/monitoring?down=if_down`), an
+the devices not OK (`/monitoring?problems=1`), the interfaces row
+[Interfaces down](#interfaces-down) filtered to what it counts, an
 integrations row **Availability & SLA > Integrations** filtered to that
 state. The summary is
 the Dashboard's, so it shows only with the `dashboard` feature; it is left

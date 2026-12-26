@@ -7,6 +7,8 @@ import { MONITORED_BY_FILTERS, MONITORING_MODE_LABELS } from '@/lib/monitoringMo
 
 import { ALERTS_BASE } from './monitoringTabs';
 
+import { downInterfacesLink } from './downInterfaces';
+
 /** The path of the Devices list. */
 export const DEVICES_LIST_PATH = '/monitoring';
 
@@ -80,8 +82,8 @@ export function summaryTiles(s: MonitoringSummary | undefined): SummaryTile[] {
       label: 'IF Down',
       value: s?.interfaces_down ?? '-',
       tone: ifDown > 0 ? 'warning' : undefined,
-      to: devicesListLink({ down: 'if_down' }),
-      title: 'Show the devices with an interface down',
+      to: downInterfacesLink(),
+      title: 'Show the down interfaces',
     },
     { label: 'VPN Up', value: s?.vpn_tunnels_up ?? '-' },
     {

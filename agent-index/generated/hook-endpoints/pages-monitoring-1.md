@@ -8,7 +8,7 @@ Modules imported mostly by `pages-monitoring` files (part 1 of 5). Each exported
 
 - `ssoLoginHref`: `/api/auth/{protocol}/login` (link) → `netcontrol/routes/auth.py:oidc_login` or `netcontrol/routes/auth.py:saml_login` · used by `pages/Login/Login.tsx`
 - `authStatusQueryOptions`: `GET /api/auth/status` → `netcontrol/routes/auth.py:auth_status` · used by `App.tsx`, `lib/startupPreload.ts`
-- `useAuthStatus`: `GET /api/auth/status` → `netcontrol/routes/auth.py:auth_status` · used by `App.tsx`, `components/AddSourceProvider.tsx`, `components/IdleTimeoutWatcher.tsx` (+99)
+- `useAuthStatus`: `GET /api/auth/status` → `netcontrol/routes/auth.py:auth_status` · used by `App.tsx`, `components/AddSourceProvider.tsx`, `components/IdleTimeoutWatcher.tsx` (+100)
 - `useIsAdmin`: `GET /api/auth/status` → `netcontrol/routes/auth.py:auth_status` · used by `lib/usePolledByDraft.ts`, `pages/Inventory/AddressConfirmation.tsx`, `pages/Ipam/DefineSubnetModal.tsx` (+10)
 - `useLogin`: `POST /api/auth/login` → `netcontrol/routes/auth.py:login` · used by `pages/Login/Login.tsx`
 - `useRegister`: `POST /api/auth/register` → `netcontrol/routes/auth.py:register` · used by `pages/Login/Login.tsx`
@@ -75,6 +75,12 @@ Modules imported mostly by `pages-monitoring` files (part 1 of 5). Each exported
 
 - `useDhcpPools`: `GET /api/monitoring/dhcp-pools` → `netcontrol/routes/dhcp_pools.py:list_dhcp_pools` · used by `pages/Monitoring/DhcpPoolsPanel.tsx`
 - `useDhcpPoolHistory`: `GET /api/monitoring/dhcp-pools/{poolId}/history` → `netcontrol/routes/dhcp_pools.py:dhcp_pool_history` · used by `pages/Monitoring/DhcpPoolsPanel.tsx`
+
+## netcontrol/static/frontend/src/api/downInterfaces.ts
+
+- `useDownInterfaces`: `GET /api/monitoring/interfaces/down` → `netcontrol/routes/monitoring.py:get_down_interfaces` · used by `pages/Monitoring/DownInterfacesTab.tsx`
+- `useSetDownInterfaces`: `POST /api/monitoring/interfaces/down/choice` → `netcontrol/routes/monitoring.py:set_down_interface_choice` · used by `pages/Monitoring/DownInterfacesTab.tsx`
+- `useUndoDownInterfaces`: `POST /api/monitoring/interfaces/down/undo` → `netcontrol/routes/monitoring.py:undo_down_interface_choice` · used by `pages/Monitoring/DownInterfacesTab.tsx`
 
 ## netcontrol/static/frontend/src/api/escalation.ts
 

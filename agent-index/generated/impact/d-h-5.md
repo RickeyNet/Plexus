@@ -194,9 +194,10 @@ Tables from d to h (part 5 of 6). Per table, what a change to it moves, first or
 ## `host_skipped_interfaces`
 
 - Created in: base schema, 0210_interface_choices
-- Queries (2):
-  - `routes/db/metrics.py`: `get_host_skipped_interfaces`, `set_host_skipped_interfaces`
-- Callers (2):
+- Queries (3):
+  - `routes/db/metrics.py`: `get_host_skipped_interfaces`, `list_down_interface_rows`, `set_host_skipped_interfaces`
+- Callers (3):
+  - `netcontrol/down_interfaces.py:list_rows` uses `list_down_interface_rows`
   - `netcontrol/interface_choices.py:apply_to_result` uses `set_host_skipped_interfaces`
   - `netcontrol/interface_choices.py:host_interfaces` uses `get_host_skipped_interfaces`
 - Candidate tests: `tests/test_interface_choices.py`

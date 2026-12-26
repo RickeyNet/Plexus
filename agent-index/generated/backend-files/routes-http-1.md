@@ -101,7 +101,7 @@
 - `meraki_wan_diagnostics.py`: WAN diagnostics added to the Meraki evidence of an availability alert.
 - `meraki_wireless_diagnostics.py`: Wireless diagnostics added to the Meraki evidence of an availability alert.
 - `metrics_engine.py` **[large: ~3k lines]**: metrics_engine.py -- Prometheus-style metrics infrastructure: - Data downsampling (raw → hourly → daily rollups) - Multi-vendor OID registr…
-- `monitoring.py` **[large: ~6k lines]**: monitoring.py -- Real-time device monitoring, alerting, SLA dashboards, and background poll/escalation loops.
+- `monitoring.py` **[large: ~7k lines]**: monitoring.py -- Real-time device monitoring, alerting, SLA dashboards, and background poll/escalation loops.
 - `net_guard.py`: net_guard.py -- Outbound-request (SSRF) validation for admin-configurable URLs.
 - `network_objects.py`: VRF and VLAN records, and the addresses device interfaces carry.
 - `notification_channels.py` **[large: ~2k lines]**: notification_channels.py -- Outbound alert notification channels.

@@ -69,7 +69,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `config_templates`: created in 0042_add_audit_report_tables, 0087_add_intended_configs; used by db/intended_config
 - `console_ports`: created in 0110_add_ipam_and_device_model_gaps; used by db/dcim
 - `credentials`: created in base schema; used by db/credentials, db/git_sources, db/secrets_providers, db/sync, db/users
-- `critical_interfaces`: created in base schema, 0152_interface_rules; used by db/critical_interfaces
+- `critical_interfaces`: created in base schema, 0152_interface_rules; used by db/critical_interfaces, db/metrics
 - `custom_field_values`: created in 0083_add_custom_fields_and_tags; used by db/custom_fields, db/dynamic_groups
 - `custom_fields`: created in 0083_add_custom_fields_and_tags; used by db/custom_fields
 - `custom_oid_profiles`: created in base schema; used by db/metrics
@@ -155,7 +155,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `interface_ts_rollups`: created in base schema, 0146_interface_ts_rollups; used by db/metrics
 - `interface_ts_tier_coverage`: created in base schema, 0200_interface_history_tiers; used by db/interface_history
 - `interface_ts_tiers`: created in base schema, 0200_interface_history_tiers; used by db/interface_history
-- `inventory_groups`: created in base schema; used by db/command_runs, db/credentials, db/endpoint_tracking, db/host_dependencies, db/host_health, db/intended_config, db/inventory, db/ipam, db/jobs, db/mac_tracking, db/maintenance, db/monitoring, db/monitoring_modes, db/poll_intervals, db/reporting, db/running_checks, db/software, db/state_captures, db/tls_certificates, db/topology, db/vendor_status
+- `inventory_groups`: created in base schema; used by db/command_runs, db/credentials, db/endpoint_tracking, db/host_dependencies, db/host_health, db/intended_config, db/inventory, db/ipam, db/jobs, db/mac_tracking, db/maintenance, db/metrics, db/monitoring, db/monitoring_modes, db/poll_intervals, db/reporting, db/running_checks, db/software, db/state_captures, db/tls_certificates, db/topology, db/vendor_status
 - `ipam_allocations`: created in base schema, 0018_add_ipam_sync_tables; used by db/ipam
 - `ipam_ip_history`: created in base schema, 0027_add_ipam_history; used by db/ipam
 - `ipam_namespaces`: created in 0110_add_ipam_and_device_model_gaps; used by db/ipam_model, db/network_objects

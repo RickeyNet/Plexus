@@ -35,9 +35,10 @@ Monitoring, dashboard, reports and graph pages (part 2 of 3). One line per sourc
 - `ConfigureRulesTab.tsx`: Monitoring > Configure > Rules: everything that raises an alert, by kind (`?kind=`, `RULE_KINDS`): the alert rules on polled metrics, the b…
 - `ConfigureTab.tsx`: exports ConfigureTab
 - `DeviceCertificates.tsx`: exports DeviceCertificates
-- `DeviceViewsTab.tsx`: Monitoring -> Devices: the polled inventory hosts (/monitoring, also /monitoring/devices), the wireless access points (/monitoring/devices/…
+- `DeviceViewsTab.tsx`: Monitoring -> Devices: the polled inventory hosts (/monitoring, also /monitoring/devices), the down interfaces of every device (/monitoring…
 - `DevicesTab.tsx`: exports DevicesTab
 - `DhcpPoolsPanel.tsx`: The DHCP pools, most used first, each with its level and why; a selected pool's utilization history below, its URL `?pool=<id>`.
+- `DownInterfacesTab.tsx`: exports DownInterfacesTab
 - `EntitySelectionBar.tsx`: The bar above the integrations Current state table: how many rows are selected, Mute selected, Unmute selected and Clear selection.
 - `EventDetailModal.tsx`: The detail of the event the URL names (`?event=<id>` on Monitoring > Events > Syslog & traps), or nothing.
 - `EventParts.tsx`: Who sent an event (Monitoring > Events): the inventory device, a link to its page, or the sender's name or address with a "Not in inventory…
@@ -121,6 +122,7 @@ Monitoring, dashboard, reports and graph pages (part 2 of 3). One line per sourc
 - `configureTabs.ts`: Sub-tabs of Monitoring -> Configure, kept apart from ConfigureTab.tsx so the gating can be unit tested (component files may only export com…
 - `devicesList.ts`: The URL of Monitoring > Devices > Devices (`/monitoring`): its search, filters and page live in the query string, so a summary tile, a link…
 - `dhcpPools.ts`: exports DHCP_LEVEL_LABELS, dhcpLevelTone, dhcpPoolLabel, dhcpPoolWhere, dhcpPoolReason, parseDhcpLevel, parsePoolId, filterDhcpPools, dhcpLevelCounts, dhcpHistoryPoints
+- `downInterfaces.ts`: The Interfaces down list: its URL, names and messages.
 - `events.ts`: Pure helpers of Monitoring -> Events, kept apart from the component so they can be unit tested.
 - `guidanceLink.ts`: The device page tab a "what to check" entry (`AlertGuidance`) points at, as a link target and label; null with no device or no known tab.
 - `helpers.ts`: exports reachabilityBadge, countTone, AVAILABILITY_TABLE_MAX_HEIGHT, AVAILABILITY_PERIODS, AVAILABILITY_DAYS_PARAM, parseAvailabilityDays, AVAILABILITY_HOST_PARAM, parseAvailabilityHost, ENTITY_PARAM, topologyEntityKeyPath (+70)

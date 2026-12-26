@@ -29,6 +29,7 @@ from routes.database import (
     rows_to_list,
 )
 from routes.db.inventory import group_ids_condition
+from routes.db.latest_rows import latest_row_lateral
 from routes.db.like import like_prefix, search_clause
 from routes.db.maintenance import host_maintenance_spans
 from routes.db.monitoring_modes import POLLED_HOST_SQL
@@ -64,6 +65,9 @@ __all__ = [
     "INTERFACE_CORE_ERROR_FIELDS",
     "get_all_interface_settings",
     "get_interface_settings",
+    "list_down_interface_rows",
+    "get_interface_down_since",
+    "apply_interface_choices",
     "set_interface_setting",
     "get_host_skipped_interfaces",
     "set_host_skipped_interfaces",
@@ -1514,6 +1518,127 @@ async def upsert_interface_error_stats_batch(
 _INTERFACE_SETTING_COLUMNS = (
     "host_id, if_name, monitored, in_bandwidth_mbps, out_bandwidth_mbps, updated_by, updated_at"
 )
+
+
+async def list_down_interface_rows(group_id: int | None = None, group_ids: Iterable[int] | None = None) -> list[dict]:
+    """The down interfaces of every polled host, from its newest poll: the
+    rows of its interface table that read ``down`` and those its choice
+    leaves out (``skipped`` 1), which read ``down`` when last read. A host
+    whose newest poll failed has none."""
+    clauses = [POLLED_HOST_SQL, "p.poll_status = 'ok'"]
+    params: list = []
+    if group_id is not None:
+        clauses.append("h.group_id = ?")
+        params.append(int(group_id))
+    scope_sql, scope_params = group_ids_condition("h.group_id", group_ids)
+    if scope_sql:
+        clauses.append(scope_sql)
+        params.extend(scope_params)
+
+    def elements(column: str) -> str:
+        return (
+            f"jsonb_array_elements(CASE WHEN LEFT(COALESCE({column}, ''), 1) = '[' "
+            f"THEN {column}::jsonb ELSE '[]'::jsonb END)"
+        )
+
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT h.id AS host_id, h.hostname, h.group_id, g.name AS group_name,
+                       e.skipped, e.value ->> 'name' AS if_name, e.value ->> 'alias' AS alias,
+                       e.value ->> 'if_index' AS if_index, e.value ->> 'if_type' AS if_type
+                FROM hosts h
+                {latest_row_lateral("monitoring_polls", "host_id = h.id", "p")}
+                LEFT JOIN inventory_groups g ON g.id = h.group_id
+                LEFT JOIN host_skipped_interfaces s ON s.host_id = h.id
+                CROSS JOIN LATERAL (
+                    SELECT 0 AS skipped, d.value FROM {elements("p.if_details")} d
+                    UNION ALL
+                    SELECT 1 AS skipped, k.value FROM {elements("s.interfaces")} k
+                    WHERE k.value ->> 'reason' = 'setting'
+                ) e
+                WHERE {" AND ".join(clauses)} AND e.value ->> 'status' = 'down'
+                ORDER BY LOWER(h.hostname), h.id, e.skipped""",  # nosec B608 - fixed clauses, placeholders only
+            tuple(params),
+        )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def get_interface_down_since(host_ids: Iterable[int]) -> dict[tuple[int, str], str]:
+    """When each interface of these hosts that is down now went down, by
+    ``(host_id, ifIndex as text)``, from its newest availability transition.
+    One no longer kept is left out."""
+    wanted = sorted({int(h) for h in host_ids})
+    if not wanted:
+        return {}
+    marks = ", ".join("?" for _ in wanted)
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT DISTINCT ON (host_id, entity_id) host_id, entity_id, new_state, transition_at
+                FROM availability_transitions
+                WHERE host_id IN ({marks}) AND entity_type = 'interface'
+                ORDER BY host_id, entity_id, id DESC""",  # nosec B608 - placeholders only
+            tuple(wanted),
+        )
+        return {
+            (int(r["host_id"]), str(r["entity_id"])): str(r["transition_at"])
+            for r in rows_to_list(await cursor.fetchall())
+            if r["new_state"] == "down"
+        }
+    finally:
+        await db.close()
+
+
+async def apply_interface_choices(changes: list[dict], *, updated_by: str = "") -> None:
+    """Store many interfaces' monitored choice and critical flags in one
+    transaction, so an interrupted change leaves every interface as it was.
+    Each change: ``host_id``, ``if_name``, ``monitored`` (True, False, None:
+    by the rules), ``add_flags`` and ``remove_flags`` (critical interface
+    names). Bandwidth overrides are kept."""
+    if not changes:
+        return
+    db = await _dbcore.get_db()
+    try:
+        for change in changes:
+            key = (int(change["host_id"]), str(change["if_name"]))
+            monitored = change["monitored"]
+            if monitored is None:
+                await db.execute(
+                    """UPDATE interface_settings
+                       SET monitored = NULL, updated_by = ?, updated_at = datetime('now')
+                       WHERE host_id = ? AND if_name = ? AND monitored IS NOT NULL""",
+                    (updated_by, *key),
+                )
+                await db.execute(
+                    """DELETE FROM interface_settings
+                       WHERE host_id = ? AND if_name = ? AND monitored IS NULL
+                         AND in_bandwidth_mbps IS NULL AND out_bandwidth_mbps IS NULL""",
+                    key,
+                )
+            else:
+                await db.execute(
+                    """INSERT INTO interface_settings (host_id, if_name, monitored, updated_by, updated_at)
+                       VALUES (?, ?, ?, ?, datetime('now'))
+                       ON CONFLICT (host_id, if_name) DO UPDATE SET
+                           monitored = excluded.monitored,
+                           updated_by = excluded.updated_by,
+                           updated_at = excluded.updated_at""",
+                    (*key, int(bool(monitored)), updated_by),
+                )
+            for name in change.get("remove_flags") or ():
+                await db.execute("DELETE FROM critical_interfaces WHERE host_id = ? AND if_name = ?", (key[0], name))
+            for name in change.get("add_flags") or ():
+                await db.execute(
+                    """INSERT INTO critical_interfaces (host_id, if_name, created_by)
+                       VALUES (?, ?, ?) ON CONFLICT (host_id, if_name) DO NOTHING""",
+                    (key[0], name, updated_by),
+                )
+        await db.commit()
+    finally:
+        await db.close()
 
 
 async def get_all_interface_settings() -> dict[int, dict[str, dict]]:

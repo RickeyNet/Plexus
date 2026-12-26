@@ -6,7 +6,7 @@ Each exported `src/api/` function that sends a request: method, path (`${x}` as 
 
 | File | Area | KB |
 |------|------|----|
-| [pages-monitoring-1.md](pages-monitoring-1.md) | Modules imported mostly by `pages-monitoring` files (part 1 of 5) | 11.8 |
+| [pages-monitoring-1.md](pages-monitoring-1.md) | Modules imported mostly by `pages-monitoring` files (part 1 of 5) | 12.4 |
 | [pages-monitoring-2.md](pages-monitoring-2.md) | Modules imported mostly by `pages-monitoring` files (part 2 of 5) | 11.9 |
 | [pages-monitoring-3.md](pages-monitoring-3.md) | Modules imported mostly by `pages-monitoring` files (part 3 of 5) | 15.4 |
 | [pages-monitoring-4.md](pages-monitoring-4.md) | Modules imported mostly by `pages-monitoring` files (part 4 of 5) | 15.3 |

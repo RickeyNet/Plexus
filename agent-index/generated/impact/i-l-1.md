@@ -105,14 +105,18 @@ Tables from i to l (part 1 of 4). Per table, what a change to it moves, first or
 ## `interface_settings`
 
 - Created in: base schema, 0210_interface_choices
-- Queries (3):
-  - `routes/db/metrics.py`: `get_all_interface_settings`, `get_interface_settings`, `set_interface_setting`
-- Callers (4):
+- Queries (4):
+  - `routes/db/metrics.py`: `apply_interface_choices`, `get_all_interface_settings`, `get_interface_settings`, `set_interface_setting`
+- Callers (8):
+  - `netcontrol/down_interfaces.py:_current` uses `get_all_interface_settings`
+  - `netcontrol/down_interfaces.py:list_rows` uses `get_all_interface_settings`
+  - `netcontrol/down_interfaces.py:set_choice` uses `apply_interface_choices`
+  - `netcontrol/down_interfaces.py:undo_changes` uses `apply_interface_choices`
   - `netcontrol/interface_choices.py:_all_settings` uses `get_all_interface_settings`
   - `netcontrol/interface_choices.py:host_interfaces` uses `get_interface_settings`
   - `netcontrol/routes/monitoring.py:put_interface_choice` uses `set_interface_setting` · `PUT /api/monitoring/hosts/{host_id}/interfaces` ← `api/monitoring.ts:useSetInterfaceChoice` (used by `pages/DeviceDetail/InterfaceChoicesCard.tsx`)
   - `netcontrol/routes/path_details.py:_attach_interfaces` uses `get_interface_settings`
-- Candidate tests: `tests/test_interface_choices.py`
+- Candidate tests: `tests/test_interface_choices.py`, `tests/test_down_interfaces.py`
 
 ## `interface_stats`
 
@@ -164,13 +168,3 @@ Tables from i to l (part 1 of 4). Per table, what a change to it moves, first or
 - Callers (1):
   - `netcontrol/routes/metrics_engine.py:run_interface_rollup` uses `get_interface_rollup_coverage`, `rollup_interface_ts`
 - Candidate tests: `tests/test_interface_ts_rollups.py`
-
-## `interface_ts_rollups`
-
-- Created in: base schema, 0146_interface_ts_rollups
-- Queries (4):
-  - `routes/db/metrics.py`: `_interface_parts_sql`, `_top_interfaces_from_rollups`, `delete_old_interface_ts_rollups`, `rollup_interface_ts`
-- Callers (2):
-  - `netcontrol/routes/metrics_engine.py:run_interface_rollup` uses `rollup_interface_ts`
-  - `netcontrol/routes/metrics_engine.py:run_retention_cleanup` uses `delete_old_interface_ts_rollups`
-- Candidate tests: `tests/test_interface_ts_rollups.py`, `tests/test_load_scratch.py`

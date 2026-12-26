@@ -38,12 +38,13 @@ Tables from a to c (part 2 of 6). Per table, what a change to it moves, first or
 ## `availability_transitions`
 
 - Created in: base schema
-- Queries (12):
-  - `routes/db/metrics.py` (8): `get_availability_summary`, `get_availability_transitions`, `get_down_host_states` (+5)
+- Queries (13):
+  - `routes/db/metrics.py` (9): `get_availability_summary`, `get_availability_transitions`, `get_down_host_states` (+6)
   - `routes/db/monitoring.py`: `delete_old_availability_transitions`, `get_top_flapping_interfaces`
   - `routes/db/reporting.py`: `generate_availability_report_data`
   - `routes/db/services.py`: `get_service_member_inputs`
-- Callers (12 in 5 files):
+- Callers (13 in 6 files):
+  - `netcontrol/down_interfaces.py`: `add_since`
   - `netcontrol/poll_staleness.py`: `mark_unknown`
   - `netcontrol/routes/dashboards.py`: `dashboard_top_interface_flaps_api`
   - `netcontrol/routes/monitoring.py` (7): `_current_host_reachability`, `_retention_steps`, `_track_availability_from_poll` (+4)

@@ -47,6 +47,7 @@ Polling, alerts, flows, routes, probes, certificates, services (part 2 of 3). Bu
 - `GET /api/monitoring/hosts/{host_id}/vendor-status` → `monitoring_vendor_status` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/incidents/{incident_id}` → `monitoring_incident_detail` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/incidents` → `monitoring_incidents` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/monitoring/interfaces/down` → `get_down_interfaces` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/polls/export` → `monitoring_polls_export` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/polls/host-ids` → `monitoring_poll_host_ids` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/polls/{host_id}/history` → `monitoring_poll_history` · deps: `require_auth`, `require_feature_method('monitoring')`
@@ -77,6 +78,8 @@ Polling, alerts, flows, routes, probes, certificates, services (part 2 of 3). Bu
 - `POST /api/monitoring/alerts/{alert_id}/notes` → `add_alert_note_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `POST /api/monitoring/alerts/{alert_id}/resolve` → `resolve_alert` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `POST /api/monitoring/hosts/{host_id}/poll-now` → `monitoring_poll_host_now` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `POST /api/monitoring/interfaces/down/choice` → `set_down_interface_choice` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `POST /api/monitoring/interfaces/down/undo` → `undo_down_interface_choice` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `POST /api/monitoring/poll-now/stream` → `monitoring_poll_now_stream` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `POST /api/monitoring/poll-now` → `monitoring_poll_now` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `POST /api/monitoring/rules/test` → `test_alert_rule_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`

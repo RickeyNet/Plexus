@@ -48,6 +48,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2)
 - `diagnosis_runner.py`: Runs a diagnosis runbook on one device, step by step (docs/superpowers/specs/2026-12-24-diagnosis-runbooks-design.md).
 - `discovery_crawl.py`: The discovery crawl: from seed devices out along CDP / LLDP neighbors.
 - `docs_catalog.py`: The documentation catalog: which repository documents are user guides.
+- `down_interfaces.py`: The down interfaces of every device in one list, and setting many at once.
 - `dynamic_groups.py`: Dynamic groups: named, saved host filters resolved when they are used.
 - `endpoint_tracking.py`: Endpoint tracking, the part with no database and no network: where a MAC address is, whether a watched one appeared or moved, which new-add…
 - `endpoint_watch.py`: The alerts of endpoint tracking: a watched MAC address that appears or moves, and an address never seen before where a new-address rule loo…
@@ -142,4 +143,3 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2)
 - `snmpv3_traps.py`: SNMPv3 trap decoding: the USM checks a trap receiver makes before it believes an SNMPv3 SNMPv2-Trap.
 - `source_recollect.py`: Immediate re-collection of an OPNsense topology source, asked for by syslog.
 - `sso.py`: Single sign-on: the parts every protocol shares, with no FastAPI in it.
-- `status_poll.py`: The status poll: a short read of every host between its full polls.

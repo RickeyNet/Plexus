@@ -134,22 +134,22 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
 ## `monitoring_polls`
 
 - Created in: base schema
-- Queries (18):
+- Queries (19):
   - `routes/db/monitoring.py` (9): `_fill_poll_details`, `_sla_host_aggregates`, `create_monitoring_poll` (+6)
   - `routes/db/host_health.py`: `get_host_health_history`, `get_host_health_rollup_rows`, `list_host_health_states`
+  - `routes/db/metrics.py`: `get_down_host_states`, `list_down_interface_rows`
   - `routes/db/geolocation.py`: `get_geo_site_hosts`
-  - `routes/db/metrics.py`: `get_down_host_states`
   - `routes/db/poll_intervals.py`: `get_last_poll_states`
   - `routes/db/reporting.py`: `generate_availability_report_data`
   - (+2 files)
-- Callers (29 in 12 files):
+- Callers (30 in 13 files):
   - `netcontrol/routes/monitoring.py` (12): `_current_host_reachability`, `_evaluate_not_polled`, `_interface_choices_payload` (+9)
   - `netcontrol/health_history.py` (4): `history`, `record`, `rollup` (+1)
   - `netcontrol/mcp/tools/monitoring.py`: `get_device_health`, `get_sla_status`
   - `netcontrol/routes/geolocation.py`: `geo_overview_api`, `get_geo_site_flagged_hosts_api`
   - `netcontrol/routes/reporting.py`: `_generate_report_rows`, `export_availability_csv`
   - `netcontrol/app.py`: `_build_dashboard`
-  - (+6 files)
+  - (+7 files)
 - Routes (7): `GET /api/geo/overview`, `GET /api/geo/sites/{site_id}/flagged-hosts`, `GET /api/monitoring/polls/{host_id}/history`, `GET /api/monitoring/summary`, `GET /api/reports/export/availability`, `GET /api/sla/summary` (+1)
 - Requested by (7): `api/deviceDetail.ts:useMonitoringPollHistory`, `api/floorPlan.ts:useGeoOverview`, `api/floorPlan.ts:useGeoSiteFlagged`, `api/monitoring.ts:slaExportPath`, `api/monitoring.ts:useMonitoringPollHistory`, `api/monitoring.ts:useMonitoringSummary` (+1)
 - Candidate tests: `tests/test_sla_evaluation.py`, `tests/test_availability_sla_export.py`, `tests/test_geolocation.py`, `tests/test_health_history.py`, `tests/test_monitoring_mode.py`, `tests/test_poll_staleness.py` (+42)

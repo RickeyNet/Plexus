@@ -852,7 +852,7 @@ const SURFACES: Surface[] = [
     counts: [{ href: '/monitoring/alerts?host=8', text: '2 open alerts' }],
     tiles: [
       { label: 'Devices', value: 12, href: '/monitoring' },
-      { label: 'IF Down', value: 3, href: '/monitoring?down=if_down' },
+      { label: 'IF Down', value: 3, href: '/monitoring/devices/interfaces' },
       { label: 'VPN Down', value: 1, href: '/monitoring?down=vpn_down' },
       { label: 'Open Alerts', value: 5, href: '/monitoring/alerts' },
     ],

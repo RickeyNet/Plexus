@@ -6,6 +6,7 @@ Polling, SNMP, traps, syslog, flows, health, alerts, SLA, metrics, dashboards (p
 
 ## tests/ (continued)
 
+- `test_topology_monitoring_overlay.py`: Monitoring state on the topology status overlay (``netcontrol.routes.topology_monitoring``, ``GET /api/topology/overlay/status``).
 - `test_trap_custom_rules.py`: Custom SNMP trap rules, the CISCO-SYSLOG-MIB ``clogMessageGenerated`` bridge to the syslog rules, and the trap threshold counters restored…
 - `test_trap_event_packs.py`: SNMP trap event rule packs (``netcontrol.trap_rules``): the layer 2, routing / tunnel neighbor and PoE trap rules and the registry entries…
 - `test_wireless_health.py`: Wireless controller and access point health (netcontrol/wireless_health.py).
