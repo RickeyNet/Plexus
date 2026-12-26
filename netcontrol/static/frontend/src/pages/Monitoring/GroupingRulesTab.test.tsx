@@ -3,6 +3,7 @@
 // with invented data.
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { GroupingRule, GroupingTestResult } from '@/api/groupingRules';
@@ -65,14 +66,15 @@ const RESULT: GroupingTestResult = {
       hosts: 2,
       alert_count: 3,
       alerts: [
-        { id: 11, hostname: 'edge-1', metric: 'interface_down', alert_type: 'threshold', rule_name: '', message: 'Port 1 is down', created_at: '2026-12-14 09:59:00' },
+        { id: 11, host_id: 3, hostname: 'edge-1', metric: 'interface_down', alert_type: 'threshold', rule_name: '', message: 'Port 1 is down', created_at: '2026-12-14 09:59:00' },
       ],
     },
   ],
 };
 
 const tab = () => renderToStaticMarkup(<GroupingRulesTab />);
-const results = (result: GroupingTestResult) => renderToStaticMarkup(<GroupingTestResults rule={RULE} result={result} />);
+const results = (result: GroupingTestResult) =>
+  renderToStaticMarkup(<MemoryRouter><GroupingTestResults rule={RULE} result={result} /></MemoryRouter>);
 
 beforeEach(() => {
   state.rules = [RULE, { ...RULE, id: 4, title: 'Power lost', enabled: false }];

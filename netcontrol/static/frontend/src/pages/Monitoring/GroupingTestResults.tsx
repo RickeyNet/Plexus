@@ -1,6 +1,7 @@
 import type { GroupingRuleBody, GroupingTestResult } from '@/api/groupingRules';
 import { SeverityBadge } from '@/components/Badge';
 import { Callout } from '@/components/Callout';
+import { DeviceLink } from '@/components/DeviceLink';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { countLabel } from '@/lib/formatCount';
 
@@ -40,7 +41,9 @@ export function GroupingTestResults({ rule, result }: { rule: GroupingRuleBody; 
           <ul style={{ fontSize: '0.85em', margin: '0.3rem 0' }}>
             {group.alerts.map((a) => (
               <li key={a.id}>
-                {`${formatBackendDateTime(a.created_at)} · ${a.hostname} · ${a.rule_name || a.metric || a.alert_type}`}
+                {`${formatBackendDateTime(a.created_at)} · `}
+                <DeviceLink hostId={a.host_id} name={a.hostname} />
+                {` · ${a.rule_name || a.metric || a.alert_type}`}
                 {a.message && <span className="text-muted">{` · ${a.message}`}</span>}
               </li>
             ))}

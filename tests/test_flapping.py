@@ -11,7 +11,7 @@ import pytest
 import routes.database as db_module
 from netcontrol import flapping
 from netcontrol.routes.monitoring import _track_availability_from_poll
-from routes.db import core as dbcore, monitoring as db_monitoring
+from routes.db import monitoring as db_monitoring
 
 ORG = 71
 
@@ -59,7 +59,7 @@ async def _open() -> list[str]:
 
 async def _age_history(minutes: int = 31) -> None:
     """Move every state change and alert back, as if ``minutes`` had passed."""
-    db = await dbcore.get_db()
+    db = await db_module.get_db()
     try:
         for table, column in (
             ("availability_transitions", "transition_at"),

@@ -26,6 +26,7 @@ export interface GroupingRule extends GroupingRuleBody {
 /** An alert a test would have grouped. */
 export interface GroupingTestAlert {
   id: number;
+  host_id: number;
   hostname: string;
   metric: string;
   alert_type: string;
