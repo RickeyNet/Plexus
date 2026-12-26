@@ -265,7 +265,8 @@ async def list_open_alerts_for_policies() -> list[dict]:
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
-            f"""SELECT a.id, a.created_at, a.rule_id, r.escalation_policy_id AS rule_policy_id
+            f"""SELECT a.id, a.created_at, a.rule_id, a.notices_quiet_before,
+                      r.escalation_policy_id AS rule_policy_id
                FROM monitoring_alerts a
                LEFT JOIN alert_rules r ON r.id = a.rule_id
                WHERE a.acknowledged = 0

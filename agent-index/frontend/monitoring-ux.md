@@ -68,6 +68,7 @@ lists, dashboard lists and switcher, setup guide and Top Talkers (flow addresses
 | URL | File | Row | Click | Reason today | Gap | MC |
 |-----|------|-----|-------|--------------|-----|----|
 | /monitoring | DevicesTab.tsx, devicesList.ts | device card, strip tiles | card, name: device page; alert count: Alerts `?host=`; count tiles: filtered list or Alerts | state badge, top reason line, `?problems=1` | - | - |
+| /monitoring/devices/interfaces | DownInterfacesTab.tsx | down interface | device name: device page | kind, down since | - | - |
 | /monitoring/devices/wireless | WirelessTab.tsx, AccessPointTable.tsx, AccessPointHistoryModal.tsx, WirelessClientsTab.tsx | controller, access point | controller: filter; name: device; AP: `?ap=<id>` | state badge, `apReasons` | - | - |
 | /monitoring/devices/certificates | CertificatesTab.tsx, CertificateTable.tsx, CertificateDetailModal.tsx | certificate | device name: device page; row: detail `?cert=<key>` | days-left badge, `certificateReasons` | - | - |
 | /monitoring/alerts | AlertsTab.tsx | alert | subject (and its probe, `alertCheckLink`), metric, rule; page: Top talkers | badges, reason line | - | - |
@@ -240,25 +241,25 @@ lists, dashboard lists and switcher, setup guide and Top Talkers (flow addresses
   `alertsHref`. Inventory host panel: `useHostHealth`, badge to the device
   page, top reason via `reasonLink`.
 - 2026-12-12 (MC-14; its map rows dropped: RulesTab, SuppressionsTab,
-  SlaTargetsTab, SyslogRulesTab, TrapRulesSection): five sub-tabs
+  SlaTargetsTab, SyslogRulesTab, TrapRulesSection): six sub-tabs
   (`CONFIGURE_TABS`): Rules (`ConfigureRulesTab.tsx`, `?kind=`
-  `metric|syslog|trap|feed|grouping`; the feeds are a Kind, not a sixth sub-tab),
+  `metric|syslog|trap|feed|grouping`; feeds are a Kind),
   Suppressions, SLA Targets, OID Profiles, Graphs (`GraphsTab.tsx`,
-  sections; hash scroll waits for the lists through its target). Redirects
+  sections; hash scroll waits for the lists through its target), Not
+  monitored (`NotMonitoredTab.tsx`). Redirects
   may add a query or hash (`lib/redirectTarget.ts`). Counts: `GET
   /api/monitoring/alert-counts/by-rule` (`{by_rule, by_metric}`,
   unacknowledged, object scope; `RuleAlertCount`): an alert rule by id
   (Alerts `?rule=<id>`), a syslog or trap rule by metric (`?metric=`; no
   `rule_id`). One-device scope: `ScopeLabel`.
-- 2026-12-25: sixth sub-tab Not monitored (`NotMonitoredTab.tsx`).
 - 2026-12-12 (MC-17; its row dropped): the catalog
   `netcontrol/alert_guidance.py` gives alert detail and health reasons
   `guidance`, list rows `guidance_key` (`/api/monitoring/alert-guidance`);
   UI: `WhatToCheck`.
 - MC-18 / MP-14: `pages/Monitoring/monitoringRules.test.tsx` checks rules
   1, 2, 5 and 8; device-naming Monitoring components must be in `SURFACES`
-  or `NOT_RENDERED`. It also checks Inventory rows and the Meraki entity
-  link; live journeys cover scrolling, keys and dialog focus.
+  or `NOT_RENDERED`. Also Inventory rows and the Meraki entity
+  link; live journeys: scrolling, keys, dialog focus.
 - 2026-12-12 (MC-19): a link in a clickable row stops only Enter and
   Space (`stopActivationKey`), never Escape.
 - 2026-12-12 (MC-20): scoped callers: `behind` names their root causes

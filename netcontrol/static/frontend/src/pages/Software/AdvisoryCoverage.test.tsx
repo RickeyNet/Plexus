@@ -121,7 +121,7 @@ const REASONS: { reason: string; sources?: SoftwareAdvisoryCoverage['sources']; 
   {
     reason: 'no_sync_yet',
     sources: [{ source: 'cisco-psirt-meraki', advisories: 0, status: 'no_sync_yet', last_sync_at: '' }],
-    says: ['Cisco PSIRT (Meraki family search) sync is on', 'Settings → Meraki advisories', 'has not completed a run yet'],
+    says: ['Cisco PSIRT (Meraki family search) sync is on', 'Settings → Meraki advisories', 'has not checked anything yet'],
     settings: true,
   },
   {

@@ -495,7 +495,7 @@ above the device table for each such platform among the listed devices
 | "Sync Cisco PSIRT on a schedule" is off in **Settings → Cisco PSIRT openVuln** | Turn it on |
 | The Cisco PSIRT Client ID and Client secret are not set in **Settings → Cisco PSIRT openVuln** | Enter them (see [Cisco PSIRT openVuln](#cisco-psirt-openvuln)); the Meraki check uses the same credentials |
 | "Sync the GitHub advisories on a schedule" is off in **Settings → GitHub security advisories** | Turn it on |
-| The sync is on but has not completed a run yet | Wait for its schedule, or start it from **Sync ▾** |
+| The sync is on but has not checked anything yet | Wait for its schedule, or start it from **Sync ▾** |
 | No advisory sync covers this platform and no enabled advisory names it | Add or import advisories for the platform |
 
 An administrator gets an **Open settings** button on the warning; other
@@ -676,7 +676,9 @@ Dashboard reports no status for shows no badge; so does every device until
 the first collection and software refresh after the update, because stored
 collections made before it do not hold the status. The status is the
 Dashboard's own, as of the last collection: Plexus does not work it out from
-the dates. It is shown only: it raises no alert and is not part of the
+the dates. These devices are also listed, with the dates, on
+[Software > Lifecycle](hardware-lifecycle.md#meraki-devices). The status is
+shown only: it raises no alert and is not part of the
 [software end-of-life](#software-end-of-life) status, which is about the
 release series, not the hardware.
 
@@ -748,6 +750,11 @@ for the Meraki platforms) and `github-ghsa` (Home Assistant and Jellyfin).
 `last_sync_at` is the UTC start time of the source's last sync that was
 answered (a sync that failed, or whose every query failed, leaves it as it
 was); it is empty for `manual` and `import`, and for a source that has not run.
+A Cisco PSIRT or Meraki sync that had nothing to ask (no tracked Cisco device
+with a version, or no tracked Meraki family with one) does not count, and is
+not a failure: an earlier time stays. With no earlier one and no stored
+advisories of the source, its status stays `no_sync_yet`, and the page says
+the sync *has not checked anything yet*.
 
 A source's `status` is `ok`, or one of the codes below. A platform's `reason`
 is the code of its own feed, or `no_advisory_source`.
@@ -758,7 +765,7 @@ is the code of its own feed, or `no_advisory_source`.
 | `psirt_sync_off` | The Cisco PSIRT sync is off |
 | `github_sync_off` | The GitHub advisory sync is off |
 | `psirt_credentials_missing` | The sync is on but no Cisco PSIRT client ID and secret are stored |
-| `no_sync_yet` | The sync is on and can run, but has not completed a run yet |
+| `no_sync_yet` | The sync is on and can run, but has not checked anything yet: no run has been answered, or none had anything to ask |
 | `no_advisory_source` | No sync covers the platform and no enabled advisory concerns it |
 
 After an update, a Meraki source that synced before reads `ok` with an empty

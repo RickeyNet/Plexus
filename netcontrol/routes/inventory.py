@@ -44,6 +44,7 @@ from netcontrol.managed_targets import (
 from netcontrol.object_scope import (
     READ_ONLY_DETAIL,
     ObjectScope,
+    group_filter,
     readable_host_ids,
     request_scope,
     require_group,
@@ -337,6 +338,22 @@ async def _audit_poll_interval(request: Request, kind: str, object_id: int, seco
 
 class FetchSerialRequest(BaseModel):
     credential_id: int
+
+
+class MonitoringKind(BaseModel):
+    """What names a kind of device; ``""`` is not a condition."""
+
+    device_type: str = Field(default="", max_length=200)
+    device_category: str = Field(default="", max_length=200)
+    model: str = Field(default="", max_length=200)
+
+
+class MonitoringKindEnabled(BaseModel):
+    enabled: bool
+
+
+class MonitoringKindHosts(BaseModel):
+    host_ids: list[int] = Field(default_factory=list)
 
 
 class HostMonitoringModeAssign(BaseModel):
@@ -2576,7 +2593,8 @@ async def set_hosts_monitoring_mode(body: HostMonitoringModeAssign, request: Req
     skipped (for a scoped caller every host must be writable, unless
     ``skip_denied``: then the others are left as they are and counted in
     ``skipped``). The open poll alerts of hosts now off are closed without a
-    recovery notice (``alerts_closed``). With ``preview`` nothing changes:
+    recovery notice (``alerts_closed``). What each changed host had is kept
+    under ``change_id`` (null: none changed) so the change can be undone. With ``preview`` nothing changes:
     the answer is the ``host_ids`` that would be written and ``skipped``."""
     if not body.host_ids:
         raise HTTPException(400, "host_ids must be a non-empty list")
@@ -2597,11 +2615,142 @@ async def set_hosts_monitoring_mode(body: HostMonitoringModeAssign, request: Req
         raise HTTPException(400, "preview needs skip_denied")
     else:
         await require_hosts(request, host_ids, write=True)
-    updated, closed = await db.set_hosts_monitoring_mode(host_ids, mode)
+    session = _get_session(request)
+    updated, closed, change_id = await db.set_hosts_monitoring_mode(
+        host_ids, mode, record_by=session["user"] if session else ""
+    )
     await _audit_monitoring_mode(
         request, "host", f"hosts={updated} skipped={skipped} alerts_closed={closed}", mode
     )
-    return {"ok": True, "updated": updated, "skipped": skipped, "alerts_closed": closed}
+    return {"ok": True, "updated": updated, "skipped": skipped, "alerts_closed": closed, "change_id": change_id}
+
+
+@router.get("/api/hosts/monitoring-mode/changes")
+@scoped("list")
+async def list_monitoring_mode_changes(request: Request):
+    """The bulk monitoring mode changes the caller can still undo, newest
+    first, with what an undo of each would change and leave."""
+    scope = await request_scope(request)
+    return {"changes": await db.get_monitoring_mode_changes(scope.can_write_group)}
+
+
+@router.post("/api/hosts/monitoring-mode/changes/{change_id}/undo")
+@scoped("hosts")
+async def undo_monitoring_mode_change(change_id: int, request: Request):
+    """Give every device a bulk change altered the mode it had before. Devices
+    the caller may not change, or changed again since, stay as they are."""
+    scope = await request_scope(request)
+    result = await db.undo_monitoring_mode_change(change_id, scope.can_write_group)
+    if result is None:
+        raise HTTPException(404, "There is nothing left to undo for this change.")
+    session = _get_session(request)
+    await _audit(
+        "inventory",
+        "host.monitoring_mode_undone",
+        user=session["user"] if session else "",
+        detail=f"change={change_id} " + " ".join(f"{key}={value}" for key, value in result.items()),
+        correlation_id=_corr_id(request),
+    )
+    return {"ok": True, **result}
+
+
+def _kind_conditions(body: MonitoringKind) -> dict[str, str]:
+    """The conditions of a kind as stored; a 400 when none is set."""
+    conditions = {c: getattr(body, c).strip() for c in db.KIND_RULE_CONDITIONS}
+    if not any(conditions.values()):
+        raise HTTPException(400, "Choose a device type, a category or a model.")
+    return conditions
+
+
+async def _require_all_devices(request: Request) -> None:
+    """A standing choice reaches every group, present and future."""
+    if (await request_scope(request)).restricted:
+        raise HTTPException(403, "Only a user with access to all inventory groups can change this.")
+
+
+async def _audit_monitoring_kind(request: Request, action: str, detail: str) -> None:
+    session = _get_session(request)
+    await _audit(
+        "inventory",
+        f"monitoring_kind.{action}",
+        user=session["user"] if session else "",
+        detail=detail,
+        correlation_id=_corr_id(request),
+    )
+
+
+@router.get("/api/monitoring-kind-rules")
+@scoped("list")
+async def list_monitoring_kind_rules(request: Request):
+    """The standing choices not to monitor a kind of device, each with the
+    number of devices it matches, and ``kinds``: the type, category and model
+    combinations in the inventory. Counts cover the caller's groups."""
+    groups = await group_filter(request)
+    return {
+        "rules": await db.list_monitoring_kind_rules(**groups),
+        "kinds": await db.get_monitoring_kind_values(**groups),
+    }
+
+
+@router.post("/api/monitoring-kind-rules/preview")
+@scoped("list")
+async def preview_monitoring_kind(body: MonitoringKind, request: Request):
+    """How many devices a choice with these conditions would match now."""
+    groups = await group_filter(request)
+    return {"match_count": await db.count_monitoring_kind_hosts(_kind_conditions(body), **groups)}
+
+
+@router.post("/api/monitoring-kind-rules/shared")
+@scoped("hosts")
+async def shared_monitoring_kind(body: MonitoringKindHosts, request: Request):
+    """The type, category and model that all these devices have (``""``: they
+    differ), to fill in the form from the devices of some alerts."""
+    scope = await request_scope(request)
+    hosts = [
+        h
+        for start in range(0, len(body.host_ids), 10_000)
+        for h in await db.get_hosts_by_ids(body.host_ids[start : start + 10_000])
+        if scope.can_read_group(h.get("group_id"))
+    ]
+    shared: dict[str, str] = {}
+    for condition in db.KIND_RULE_CONDITIONS:
+        values = {str(h.get(condition) or "") for h in hosts}
+        shared[condition] = values.pop() if len(values) == 1 else ""
+    return shared
+
+
+@router.post("/api/monitoring-kind-rules")
+@scoped("refused")
+async def create_monitoring_kind_rule(body: MonitoringKind, request: Request):
+    """Stop monitoring every device of a kind, present and future. Saving the
+    same kind again turns its choice on."""
+    await _require_all_devices(request)
+    conditions = _kind_conditions(body)
+    session = _get_session(request)
+    rule_id, closed = await db.create_monitoring_kind_rule(conditions, session["user"] if session else "")
+    await _audit_monitoring_kind(request, "saved", f"rule={rule_id} {conditions} alerts_closed={closed}")
+    return {"ok": True, "id": rule_id, "alerts_closed": closed}
+
+
+@router.put("/api/monitoring-kind-rules/{rule_id}/enabled")
+@scoped("refused")
+async def set_monitoring_kind_rule_enabled(rule_id: int, body: MonitoringKindEnabled, request: Request):
+    await _require_all_devices(request)
+    closed = await db.set_monitoring_kind_rule_enabled(rule_id, body.enabled)
+    if closed is None:
+        raise HTTPException(404, "This choice no longer exists.")
+    await _audit_monitoring_kind(request, "enabled" if body.enabled else "disabled", f"rule={rule_id}")
+    return {"ok": True, "alerts_closed": closed}
+
+
+@router.delete("/api/monitoring-kind-rules/{rule_id}")
+@scoped("refused")
+async def delete_monitoring_kind_rule(rule_id: int, request: Request):
+    await _require_all_devices(request)
+    if not await db.delete_monitoring_kind_rule(rule_id):
+        raise HTTPException(404, "This choice no longer exists.")
+    await _audit_monitoring_kind(request, "deleted", f"rule={rule_id}")
+    return {"ok": True}
 
 
 @router.post("/api/hosts/snmp-profile")
