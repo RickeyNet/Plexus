@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Software: the **Lifecycle** tab now lists the Meraki devices the Dashboard reports as end of sale, near end of support or end of support, with their dates. An account limited to selected inventory groups sees the ones that are devices in its groups. See [Meraki devices](docs/hardware-lifecycle.md#meraki-devices).
 - Diagnosis: a built-in runbook can now be given the alerts that start it (**Set Alerts**, or `PUT /api/diagnosis/runbooks/{id}/on-alerts`), without copying it. Its steps stay as delivered, and the alerts stay when a later release changes it. See [Built-in runbooks](docs/diagnosis-runbooks.md#built-in-runbooks).
 - Fixed: Diagnosis: a run that an alert queued and that was still waiting for its turn when Plexus stopped now shows on the alert as **Not run**, saying Plexus was stopping. Before, the alert showed nothing about it. See [Starting a runbook when an alert is raised](docs/diagnosis-runbooks.md#starting-a-runbook-when-an-alert-is-raised).
 - Fixed: Diagnosis: a device page and an alert page no longer download the whole inventory to find out one device's type, so they load faster on a large inventory.

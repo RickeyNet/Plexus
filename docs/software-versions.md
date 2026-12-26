@@ -676,7 +676,9 @@ Dashboard reports no status for shows no badge; so does every device until
 the first collection and software refresh after the update, because stored
 collections made before it do not hold the status. The status is the
 Dashboard's own, as of the last collection: Plexus does not work it out from
-the dates. It is shown only: it raises no alert and is not part of the
+the dates. These devices are also listed, with the dates, on
+[Software > Lifecycle](hardware-lifecycle.md#meraki-devices). The status is
+shown only: it raises no alert and is not part of the
 [software end-of-life](#software-end-of-life) status, which is about the
 release series, not the hardware.
 
