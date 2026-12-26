@@ -33,6 +33,7 @@ on the copy.
 | **OSPF neighbor lost** | The same for OSPF | A, Fortinet, Palo Alto, B, Netgear |
 | **High CPU** | Checks the polled CPU value (80% or more); reads processes and log | All below |
 | **High packet loss** | Pings, checks the polled packet loss (5% or more); reads error counters, interfaces and CPU | All below |
+| **Path broken** | Reads the chosen path test; when it did not reach its target, pings the first silent hop of that run from Plexus | All below |
 
 - **A**: Cisco IOS, IOS-XE, IOS-XR, NX-OS, ASA and FTD, Juniper Junos, Arista
   EOS, Aruba AOS-CX.
