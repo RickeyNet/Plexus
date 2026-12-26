@@ -399,9 +399,18 @@ def _sla_reachability(named: NamedTrap) -> bool:
     return named.number("rttMonReactVar") in _SLA_UNREACHABLE
 
 
+# The rule that follows the interface down alert scope (``_process_traps``).
+LINK_DOWN = "link_down"
+
+
+def link_down_key(host_id: int, if_index: int | str) -> str:
+    """The dedup key of the ``linkDown`` alert of an interface."""
+    return engine.dedup_key(LINK_DOWN, host_id, f"ifIndex {if_index}", SOURCE)
+
+
 TRAP_RULES: tuple[TrapRule, ...] = (
     TrapRule(
-        key="link_down",
+        key=LINK_DOWN,
         name="Interface down",
         description=(
             "An interface went down (linkDown with ifAdminStatus up: not shut down by an operator); resolved by "
@@ -1345,6 +1354,18 @@ async def process_trap_batch(rows: Iterable[tuple[int, NamedTrap]]) -> dict:
     return outcome
 
 
+async def _counted(raise_it: bool, rule: engine.Rule, host_id: int, instance: str) -> bool:
+    """False for an interface down alert of the built-in rule on a port the
+    interface down alert scope does not count (an unplugged computer). A
+    custom rule raises whatever it was written for."""
+    if not (raise_it and rule.builtin and rule.ref == engine.metric_name(LINK_DOWN, SOURCE)):
+        return True
+    from netcontrol.routes.monitoring import interface_down_counts
+
+    index = instance.removeprefix("ifIndex ")
+    return await interface_down_counts(host_id, int(index) if index.isdigit() else 0)
+
+
 async def _process_traps(rows: list[tuple[int, NamedTrap]]) -> dict:
     """The trap rules and the trap triggers on ``rows``. A trap the registry
     does not name reaches the custom rules (by its OID) only."""
@@ -1372,6 +1393,7 @@ async def _process_traps(rows: list[tuple[int, NamedTrap]]) -> dict:
         if config_on and is_config_change(named):
             engine.note_config_change(host_id)
             outcome["config_changes"] += 1
+    actions = [action for action in actions if await _counted(*action[:4])]
     if actions:
         await engine.apply_actions(actions, outcome)
     return outcome

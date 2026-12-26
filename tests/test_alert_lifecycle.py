@@ -15,7 +15,8 @@
                  topology entity's alike; no data resolves nothing
 * baseline     - a value back in its band resolves the deviation alert;
                  no baseline for the hour resolves nothing; cooldown and
-                 hold as the poll alerts
+                 hold as the poll alerts; a rule off, deleted or moved
+                 resolves what no other rule covers
 * one resolve  - the security event alerts resolve with the same statement
 * conditions   - two levels, a reset level, held for minutes (stored),
                  no data, rate of change, the Test replay
@@ -33,6 +34,7 @@ from __future__ import annotations
 
 import importlib
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import netcontrol.routes.monitoring as monitoring
 import netcontrol.routes.state as state
@@ -62,6 +64,10 @@ def _quiet(monkeypatch):
     monkeypatch.setitem(state.MONITORING_CONFIG, "memory_threshold", 90)
     monkeypatch.setitem(state.MONITORING_CONFIG, "default_cooldown_minutes", 0)
     return sent
+
+
+async def _allow_rule_change(_request, rule, _changes, **_kwargs):
+    return rule
 
 
 async def _host() -> tuple[int, int]:
@@ -1269,3 +1275,80 @@ async def test_migration_0205_gives_todays_rows_their_state():
     assert rows[cleared_id]["resolved_at"] == rows[cleared_id]["cleared_at"]
     # Every row: open exactly when not acknowledged.
     assert all((a["state"] == "open") == (a["acknowledged"] == 0) for a in rows.values())
+
+
+async def _baseline_alerts(**second_rule) -> tuple:
+    """A group baseline rule on cpu_percent (and a second rule when fields are
+    given) and one open deviation alert on a host of the group."""
+    from netcontrol.routes import baseline_alerting
+
+    host_id, group_id = await _host()
+    rule_id = await db_module.create_baseline_alert_rule(name="first", metric_name="cpu_percent", group_id=group_id)
+    other_id = None
+    if second_rule:
+        fields = {"name": "second", "metric_name": "cpu_percent", "host_id": host_id} | second_rule
+        other_id = await db_module.create_baseline_alert_rule(**fields)
+    await db_module.create_monitoring_alert(
+        host_id,
+        None,
+        "baseline_deviation",
+        "baseline_cpu_percent",
+        "cpu high",
+        dedup_key=baseline_alerting.baseline_alert_key(host_id, "cpu_percent"),
+        hold_acknowledged=True,
+    )
+    return baseline_alerting, host_id, rule_id, other_id
+
+
+async def _change_rule(module, rule_id: int, change: str) -> None:
+    request = SimpleNamespace(cookies={}, headers={}, state=SimpleNamespace())
+    if change == "delete":
+        await module.delete_rule(rule_id, request)
+    else:
+        updates = {"off": {"enabled": False}, "metric": {"metric_name": "memory_percent"}}[change]
+        await module.update_rule(rule_id, module.BaselineAlertRuleUpdate(**updates), request)
+
+
+@pytest.mark.parametrize("change", ["off", "delete", "metric"])
+async def test_a_baseline_rule_removed_resolves_its_alerts(monkeypatch, _quiet, change):
+    module, host_id, rule_id, _ = await _baseline_alerts()
+    monkeypatch.setattr(module, "require_rule_change", _allow_rule_change)
+    await _change_rule(module, rule_id, change)
+    (alert,) = await _alerts(host_id)
+    assert alert["acknowledged_by"] == db_module.RULE_REMOVED_RESOLVED_BY and alert["cleared_at"]
+    assert not [a for a in _quiet if a.get("event") == "resolved"]
+
+
+@pytest.mark.parametrize("change", ["off", "delete"])
+async def test_a_baseline_alert_another_rule_covers_stays_open(monkeypatch, change):
+    module, host_id, rule_id, other_id = await _baseline_alerts(name="second")
+    monkeypatch.setattr(module, "require_rule_change", _allow_rule_change)
+    await _change_rule(module, rule_id, change)
+    (alert,) = await _alerts(host_id)
+    assert alert["acknowledged"] == 0 and not alert["cleared_at"]
+    # The last rule covering the device goes: the alert resolves.
+    await _change_rule(module, other_id, change)
+    (alert,) = await _alerts(host_id)
+    assert alert["acknowledged"] == 1 and alert["cleared_at"]
+
+
+@pytest.mark.parametrize("second", [{"enabled": 0}, {"metric_name": "memory_percent"}])
+async def test_a_rule_that_does_not_cover_keeps_no_baseline_alert_open(monkeypatch, second):
+    module, host_id, rule_id, _ = await _baseline_alerts(**second)
+    monkeypatch.setattr(module, "require_rule_change", _allow_rule_change)
+    await _change_rule(module, rule_id, "off")
+    (alert,) = await _alerts(host_id)
+    assert alert["acknowledged"] == 1 and alert["cleared_at"]
+
+
+async def test_a_baseline_rule_turned_off_during_a_poll_leaves_no_alert_open(baseline, monkeypatch):
+    host_id, _ = await _host()
+    reads = iter([await db_module.list_baseline_alert_rules(enabled_only=True), []])
+
+    async def _rules(**_kwargs):
+        return next(reads)
+
+    monkeypatch.setattr(db_module, "list_baseline_alert_rules", _rules)
+    await baseline["poll"](host_id, 90.0)
+    (alert,) = await _alerts(host_id)
+    assert alert["acknowledged_by"] == db_module.RULE_REMOVED_RESOLVED_BY and alert["cleared_at"]

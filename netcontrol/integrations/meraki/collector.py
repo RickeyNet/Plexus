@@ -616,6 +616,7 @@ async def collect_organization(
                 add("inbound_firewall", "appliance/firewall/inboundFirewallRules")
         if "switch" in products:
             add("stacks", "switch/stacks")
+            add("link_aggregations", "switch/linkAggregations")
             add("stp", "switch/stp")
             if opts["include_switch_routing"]:
                 add("ospf", "switch/routing/ospf")

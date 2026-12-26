@@ -354,6 +354,7 @@ export function plexusClosedReason(resolvedBy: string | null | undefined): strin
   if (resolvedBy === 'auto-resolved (expired)') return 'it expired';
   if (resolvedBy === 'auto-resolved (monitoring off)') return 'monitoring of the device was turned off';
   if (resolvedBy === 'auto-resolved (not monitored)') return 'a rule marks it as not monitored';
+  if (resolvedBy === 'auto-resolved (port not counted)') return 'the port is not a link between network devices';
   return null;
 }
 

@@ -120,16 +120,17 @@ export function buildIssues({
 
   // Interfaces down: the ones the alert scope setting counts. With the
   // scope "critical" only the critical interfaces, which raise critical
-  // alerts, so the unused ports of the switches do not add up to thousands.
+  // alerts, so the unused ports of the switches do not add up to thousands;
+  // with "network_links" only the links between network devices.
   const criticalOnly = interfaceDownScope === 'critical';
   const withDownIfaces = devices.filter((d) => problemDownInterfaces(d) > 0);
   const downIfaceTotal = withDownIfaces.reduce((sum, d) => sum + problemDownInterfaces(d), 0);
   if (downIfaceTotal > 0) {
-    const noun = downIfaceTotal === 1 ? 'interface' : 'interfaces';
+    const thing = interfaceDownScope === 'network_links' ? 'network link' : criticalOnly ? 'critical interface' : 'interface';
     out.push({
       key: 'interfaces-down',
       count: downIfaceTotal,
-      label: `${criticalOnly ? 'critical ' : ''}${noun} down on ${countNoun(withDownIfaces.length, 'device', 'devices')}`,
+      label: `${thing}${downIfaceTotal === 1 ? '' : 's'} down on ${countNoun(withDownIfaces.length, 'device', 'devices')}`,
       items: withDownIfaces.map((d) => ({
         text: `${deviceName(d)} (${problemDownInterfaces(d)})`,
         to: d.host_id == null ? undefined : devicePath(d.host_id, 'interfaces'),

@@ -57,9 +57,10 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 import netcontrol.routes.state as state
+from netcontrol import interface_rules, port_links
 from netcontrol.client_cache import ClientCache, fingerprint
 from netcontrol.integrations.http_common import guard_api_host
-from netcontrol.integrations.meraki import alerts as meraki_alerts, incident_detail
+from netcontrol.integrations.meraki import alerts as meraki_alerts, incident_detail, switch_diagnostics
 from netcontrol.integrations.meraki.client import (
     DEFAULT_BASE_URL,
     MerakiApiError,
@@ -315,6 +316,48 @@ async def close_not_monitored(index: db.TopologyMuteIndex, org_ref: int | None =
     return closed
 
 
+async def _port_not_counted(row: dict, index: InventoryIndex | None) -> bool:
+    """Whether an alert says only that switch ports lost their link, and the
+    interface down alert scope counts none of them (an unplugged computer).
+    An alert that names no port counts: nothing says which one it is."""
+    from netcontrol.routes.monitoring import critical_interface_sets, interface_down_alert_scope
+
+    if interface_down_alert_scope() != interface_rules.SCOPE_NETWORK_LINKS or not switch_diagnostics.is_port_down(row):
+        return False
+    serial = str(row.get("device_serial") or "")
+    ports = switch_diagnostics.ports_of(row)
+    if not serial or not ports:
+        return False
+    org_ref = int(row.get("org_ref") or 0)
+    host = await _host_for(row, index or await load_inventory_index(), await _topology_device(org_ref, serial))
+    critical = (await critical_interface_sets()).get(int(host["id"])) if host else None
+    links = await port_links.load()
+    return not any(links.device_verdict(org_ref, serial, port, critical).counts for port in ports)
+
+
+async def close_ports_not_counted() -> int:
+    """Close, with no recovery notice, the open alerts about ports the
+    interface down alert scope does not count (after it was changed). Returns
+    how many monitoring alerts were open."""
+    closed = 0
+    async with _APPLY_LOCK:
+        index: InventoryIndex | None = None
+        for row in await db.list_meraki_alerts(limit=5000):
+            if row.get("alert_via") in (MUTED_BY, VIA_NOT_MONITORED, db.VIA_PORT_NOT_COUNTED):
+                continue
+            if not switch_diagnostics.is_port_down(row):
+                continue
+            index = index or await load_inventory_index()
+            if not await _port_not_counted(row, index):
+                continue
+            key = str(row["alert_key"])
+            closed += await db.resolve_monitoring_alerts(dedup_key(key), port_links.NOT_COUNTED_BY, notify=False)
+            await db.set_meraki_alert_raised(
+                key, str(row.get("severity") or ""), db.VIA_PORT_NOT_COUNTED, row.get("host_id")
+            )
+    return closed
+
+
 async def _host_for(row: dict, index: InventoryIndex, tracked: dict | None) -> dict | None:
     """The inventory host of the alert's device: by serial or name (the
     matching the topology build does), else the host the topology map
@@ -402,6 +445,14 @@ async def ingest(events: list[dict], *, poll_scope: tuple[int, set[str]] | None 
                     continue
                 if index is None:
                     index = await load_inventory_index()
+                if await _port_not_counted(row, index):
+                    await db.set_meraki_alert_raised(
+                        str(row["alert_key"]),
+                        str(row.get("severity") or ""),
+                        db.VIA_PORT_NOT_COUNTED,
+                        row.get("host_id"),
+                    )
+                    continue
                 via, host_id = await _raise_alert(row, index)
                 await db.set_meraki_alert_raised(str(row["alert_key"]), str(row.get("severity") or ""), via, host_id)
                 raised += 1

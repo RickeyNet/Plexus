@@ -71,6 +71,7 @@ Tables:
     rest_pollers           - user-defined polls of a JSON endpoint whose values are custom metrics,
                              secret header encrypted (netcontrol/rest_pollers.py; migration 0214)
     critical_interfaces    - interfaces an operator flagged as critical, by host and name (migration 0152)
+    port_last_links        - the last neighbors and port-channel of each port (migration 0244)
     path_tests             - scheduled traceroutes from the Plexus server, with path_test_runs (migration 0154)
     saved_paths            - path traces kept under a name and run on a schedule, with saved_path_runs (migration 0220)
     mac_watches            - the watched MAC addresses and where each was last seen, with mac_new_rules (where
@@ -1971,6 +1972,22 @@ CREATE TABLE IF NOT EXISTS critical_interfaces (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
     PRIMARY KEY (host_id, if_name)
 );
+
+-- 0244: what each port was last connected to (netcontrol/port_links.py). The
+-- migration adds the foreign key of org_ref (meraki_orgs is a migration table).
+CREATE TABLE IF NOT EXISTS port_last_links (
+    owner       TEXT    NOT NULL,
+    host_id     INTEGER DEFAULT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    org_ref     INTEGER DEFAULT NULL,
+    device_id   TEXT    NOT NULL DEFAULT '',
+    port_key    TEXT    NOT NULL,
+    neighbors   TEXT    NOT NULL DEFAULT '[]',
+    channel     TEXT    NOT NULL DEFAULT '',
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (owner, port_key)
+);
+CREATE INDEX IF NOT EXISTS idx_port_last_links_host ON port_last_links (host_id);
+CREATE INDEX IF NOT EXISTS idx_port_last_links_org ON port_last_links (org_ref);
 
 -- 0155: synthetic probes and services (netcontrol/synthetic_probes.py,
 -- netcontrol/routes/services.py, docs/service-monitoring.md).
@@ -5053,6 +5070,7 @@ from routes.db.path_tests import *  # noqa: E402,F403
 from routes.db.playbooks import *  # noqa: E402,F403
 from routes.db.poll_intervals import *  # noqa: E402,F403
 from routes.db.poller_health import *  # noqa: E402,F403
+from routes.db.port_links import *  # noqa: E402,F403
 from routes.db.qos import *  # noqa: E402,F403
 from routes.db.remote_pollers import *  # noqa: E402,F403
 from routes.db.reporting import *  # noqa: E402,F403

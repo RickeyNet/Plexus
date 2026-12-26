@@ -50,6 +50,7 @@ Database layer, app, wiki, tooling and test helpers. Backend tests (`tests/`, py
 - `test_pagination_limits.py`: Negative-limit rejection on capped list endpoints.
 - `test_payload_cache.py`: The shared payload cache (``netcontrol.payload_cache``): one build per key for concurrent callers, TTL, size bound, invalidation by key, pr…
 - `test_perf_batch.py`: Unit tests for the performance-batch helpers:
+- `test_port_links.py`: The interface down alert scope "Links between network devices" (netcontrol/port_links.py, netcontrol/neighbor_kind.py): an unplugged end de…
 - `test_postgres_backend.py`: Postgres backend round-trips through the real database facade.
 - `test_postgres_compat.py`: Unit tests for the Postgres compat layer that don't need a real database.
 - `test_problem_map.py`: The topology around one alert or incident (``netcontrol.routes.problem_map``).

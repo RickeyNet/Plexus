@@ -128,6 +128,76 @@ def port_of(match: dict) -> str:
     return ""
 
 
+_CAMEL_RE = re.compile(r"(?<=[a-z])(?=[A-Z])")
+_PORT_DOWN_RE = re.compile(r"\b(down|disconnect\w*|unplug\w*|link lost|no link|lost link)\b", re.IGNORECASE)
+# Another problem than an end device leaving the port.
+_OTHER_PROBLEM_RE = re.compile(
+    r"\b(poe|power\w*|psu|wan|uplinks?|cellular|vpn|errors?|crc|fcs|speed|duplex|stack\w*|loops?|stp|"
+    r"aggregat\w*|lacp|flap\w*|switch down|device down|unreachable|offline)\b",
+    re.IGNORECASE,
+)
+_SWITCH_MODEL_RE = re.compile(r"(?:MS|C9)\d", re.IGNORECASE)
+# "port 3 and 5", "port 3-5": more ports than the text names one by one.
+_PORT_LIST_TEXT_RE = re.compile(r"\bport\s*\d+\s*(?:,|-|&|and\b|to\b|through\b)\s*(?:port\s*)?\d", re.IGNORECASE)
+
+
+def is_port_down(row: dict) -> bool:
+    """Whether a Meraki alert says only that a switch port lost its link."""
+    product = _text(row.get("product_type")).lower()
+    if product and "switch" not in product:
+        return False
+    if not product and not _SWITCH_MODEL_RE.match(_text(row.get("device_model"))):
+        return False
+    words = " ".join(
+        _CAMEL_RE.sub(" ", _text(row.get(f))).replace("_", " ") for f in ("alert_type", "title", "condition")
+    )
+    return (
+        re.search(r"\bports?\b", words, re.IGNORECASE) is not None
+        and _PORT_DOWN_RE.search(words) is not None
+        and _OTHER_PROBLEM_RE.search(words) is None
+    )
+
+
+def _all_ports_in(value: Any, depth: int = 0, scalars: bool = False) -> set[str]:
+    """Every port id under a port key of ``value`` (see ``_port_in``)."""
+    if depth > _MAX_DEPTH:
+        return set()
+    if isinstance(value, dict):
+        found: set[str] = set()
+        for key, got in value.items():
+            named = key in _PORT_KEYS
+            if isinstance(got, dict | list):
+                found |= _all_ports_in(got, depth + 1, scalars=named and isinstance(got, list))
+            elif named:
+                found |= _all_ports_in([got], depth, scalars=True)
+        return found
+    if isinstance(value, list):
+        found = set()
+        for item in value:
+            if isinstance(item, dict | list):
+                found |= _all_ports_in(item, depth + 1)
+            elif scalars and not isinstance(item, bool) and _text(item):
+                found.add(str(int(item)) if isinstance(item, float) else _text(item))
+        return found
+    return set()
+
+
+def ports_of(row: dict) -> set[str]:
+    """Every port id a Meraki alert names, in its data and its text; empty
+    when it names none, or a list of them its text only sums up."""
+    raw = row.get("detail")
+    detail = raw if isinstance(raw, dict) else {}
+    found: set[str] = set()
+    for part in _DETAIL_PARTS:
+        found |= _all_ports_in(detail.get(part))
+    if found:
+        return found
+    texts = [_text(row.get(field)) for field in ("title", "message", "condition")]
+    if any(_PORT_LIST_TEXT_RE.search(text) for text in texts):
+        return set()
+    return {hit for text in texts for pattern in (_PORT_TEXT_RE, _MODULE_PORT_RE) for hit in pattern.findall(text)}
+
+
 def parse_ports(node: Any) -> dict[str, Any] | None:
     """``{"ports": {port id: {column: value}}, "live": bool}`` from a snapshot
     node's "Switch ports" table; ``None`` when it has none. ``live`` is true
