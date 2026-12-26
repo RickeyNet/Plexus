@@ -7,7 +7,7 @@ description: Use when changing Plexus configuration management - config backups,
 
 ## Inputs
 
-- `agent-index/backend/jobs-and-playbooks.md` "Configuration management": flow, gates, gotchas, user docs (`agent-index/generated/sections/backend-jobs-and-playbooks.md`).
+- `agent-index/backend/jobs-and-playbooks.md` "Configuration management": flow, gates, gotchas, user docs (`python tools/outline.py <file>`).
 - Rules: `netcontrol/routes/CLAUDE.md`, `routes/db/CLAUDE.md`, `netcontrol/static/frontend/CLAUDE.md`.
 
 ## Steps

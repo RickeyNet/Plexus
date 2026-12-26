@@ -255,6 +255,6 @@ No network, no live data, invented names and IDs (`cisco-sa-meraki-example-0001`
   and the next run re-queries (upserts are idempotent with `merge_lists`).
 - Old data: advisories and snapshots stored before this change lack the new
   fields and must read as before.
-- Index and docs: `python tools/build_agent_index.py --check`, the vendor
+- Index and docs: `python tools/build_agent_index.py`, the vendor
   coverage matrix (`docs/vendor-monitoring-coverage.md`) and the Meraki doc
   updated in the same change as the code.
