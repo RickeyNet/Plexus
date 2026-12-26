@@ -72,6 +72,7 @@ import {
   type AlertsAck,
 } from './helpers';
 import { AlertGroups } from './AlertGroups';
+import { UndoAlertsMenu } from './UndoAlertsMenu';
 import { useMatchingAlertActions } from './useMatchingAlertActions';
 import {
   ALERT_GROUP_CHOICES,
@@ -392,6 +393,7 @@ export function AlertsTab() {
         )}
       </div>
 
+      {canWrite && <UndoAlertsMenu />}
       {grouped ? (
         <AlertGroups groupBy={groupBy} filter={filter} ackFilter={ackFilter} emptyMessage={empty.message} />
       ) : (

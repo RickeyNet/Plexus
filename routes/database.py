@@ -60,6 +60,7 @@ Tables:
     event_saved_searches   - a user's named searches of Monitoring > Events (migration 0209)
     topology_saved_views   - a user's named views of the topology map (migration 0226)
     topology_monitoring_rules - rules that mark what an integration collects as not monitored (migrations 0240, 0241)
+    monitoring_kind_rules    - kinds of inventory device that are not monitored (migration 0247)
     escalation_policies    - steps of channels and on-call rotations notified while an alert stays open (migration 0204)
     oncall_rotations       - members taking turns on call, named by an escalation policy step (migration 0204)
     alert_escalation_steps - each escalation policy step an alert reached: its timeline (migration 0204)
@@ -107,6 +108,10 @@ Tables:
                              of a group, for the host down root cause (migration 0159)
     remote_pollers         - remote polling agents (token hash, last check-in), with group_poller_assignments
                              and host_poller_assignments (migration 0166)
+    monitoring_mode_changes - bulk monitoring mode changes that can be undone, with
+                             monitoring_mode_change_hosts (migration 0249)
+    alert_bulk_changes     - bulk acknowledges and resolves of alerts that can be undone, with
+                             alert_bulk_change_items (migration 0250)
     report_artifacts       - persisted report outputs (CSV/SVG/etc) by run
     meraki_alerts          - Meraki alerts from the assurance poll and the webhook receiver
     vendor_alerts          - alerts of vendor alert feeds (the Cato events feed), with vendor_alert_feeds (migration 0132)
@@ -285,6 +290,7 @@ _INSERT_ID_TABLES = {
     "vlan_definitions",
     "flow_app_definitions",
     "flow_alert_rules",
+    "monitoring_kind_rules",
 }
 
 # ── SQL safety helpers ────────────────────────────────────────────────────────
@@ -850,6 +856,16 @@ CREATE TABLE IF NOT EXISTS topology_monitoring_rules (
     updated_at    TEXT    NOT NULL DEFAULT ''
 );
 
+CREATE TABLE IF NOT EXISTS monitoring_kind_rules (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    device_type     TEXT    NOT NULL DEFAULT '',
+    device_category TEXT    NOT NULL DEFAULT '',
+    model           TEXT    NOT NULL DEFAULT '',
+    enabled         INTEGER NOT NULL DEFAULT 1,
+    created_by      TEXT    NOT NULL DEFAULT '',
+    created_at      TEXT    NOT NULL DEFAULT ''
+);
+
 CREATE TABLE IF NOT EXISTS config_baselines (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     host_id     INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
@@ -1276,7 +1292,10 @@ CREATE TABLE IF NOT EXISTS monitoring_alerts (
     resolved_by     TEXT    NOT NULL DEFAULT '',
     -- The incident it is grouped into (NULL: none; migration 0206, which
     -- also makes its index).
-    incident_id     BIGINT  REFERENCES monitoring_incidents(id) ON DELETE SET NULL
+    incident_id     BIGINT  REFERENCES monitoring_incidents(id) ON DELETE SET NULL,
+    -- Set when an undo opens the alert again: escalation notices due before
+    -- it are not sent (migration 0250).
+    notices_quiet_before TEXT
 );
 -- Open alerts only: dedup and resolve look up unacknowledged rows, which
 -- stay few while acknowledged ones accumulate until retention. Unique: one
@@ -1292,6 +1311,40 @@ CREATE INDEX IF NOT EXISTS idx_monitoring_alerts_open_host_metric
 -- so an existing table does not have them yet.
 CREATE INDEX IF NOT EXISTS idx_monitoring_alerts_closed_dedup
     ON monitoring_alerts (dedup_key, id) WHERE acknowledged = 1;
+
+-- 0250: what each bulk acknowledge or resolve of alerts replaced, so it can
+-- be undone (routes/db/alert_changes.py). An item goes when it is undone.
+CREATE TABLE IF NOT EXISTS alert_bulk_changes (
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
+    action          TEXT    NOT NULL,
+    created_by      TEXT    NOT NULL DEFAULT '',
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    newest_alert_id BIGINT  NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS alert_bulk_change_items (
+    change_id            BIGINT  NOT NULL REFERENCES alert_bulk_changes(id) ON DELETE CASCADE,
+    alert_id             BIGINT  NOT NULL REFERENCES monitoring_alerts(id) ON DELETE CASCADE,
+    rule_id              INTEGER,
+    prev_state           TEXT    NOT NULL DEFAULT 'open',
+    prev_acknowledged    INTEGER NOT NULL DEFAULT 0,
+    prev_acknowledged_by TEXT,
+    prev_acknowledged_at TEXT,
+    prev_ack_expires_at  TEXT,
+    prev_resolved_at     TEXT,
+    prev_resolved_by     TEXT,
+    prev_cleared_at      TEXT,
+    new_state            TEXT,
+    new_acknowledged_by  TEXT,
+    new_acknowledged_at  TEXT,
+    new_ack_expires_at   TEXT,
+    new_resolved_at      TEXT,
+    new_resolved_by      TEXT,
+    closed_since         INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (change_id, alert_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_alert_bulk_change_items_alert ON alert_bulk_change_items (alert_id);
 
 -- Operators' notes on an alert (migration 0205). Removed with its alert.
 CREATE TABLE IF NOT EXISTS monitoring_alert_notes (
@@ -2363,6 +2416,24 @@ CREATE TABLE IF NOT EXISTS host_poller_assignments (
     poller_id  INTEGER REFERENCES remote_pollers(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_host_poller_assignments_poller ON host_poller_assignments (poller_id);
+
+-- 0249: what each bulk monitoring mode change replaced, so it can be undone.
+-- mode is what the change set (NULL means inherit) and previous_mode what the
+-- host had before. A host row goes when it is undone.
+CREATE TABLE IF NOT EXISTS monitoring_mode_changes (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    mode        TEXT DEFAULT NULL,
+    created_by  TEXT NOT NULL DEFAULT '',
+    created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS monitoring_mode_change_hosts (
+    change_id     INTEGER NOT NULL REFERENCES monitoring_mode_changes(id) ON DELETE CASCADE,
+    host_id       INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    previous_mode TEXT DEFAULT NULL,
+    PRIMARY KEY (change_id, host_id)
+);
+CREATE INDEX IF NOT EXISTS idx_monitoring_mode_change_hosts_host ON monitoring_mode_change_hosts (host_id);
 
 -- Which app server polls a host (migration 0199, db.claim_poll_hosts): servers
 -- that share the database claim each due host here before polling it, so a
@@ -5032,6 +5103,7 @@ def rows_to_list(rows) -> list[dict]:
 # the ``routes.database`` facade surface unchanged for the ~500 callsites
 # that do ``import routes.database as db``.  Each domain module defines
 # __all__, so only its own public names land here.
+from routes.db.alert_changes import *  # noqa: E402,F403
 from routes.db.alert_tickets import *  # noqa: E402,F403
 from routes.db.audit import *  # noqa: E402,F403
 from routes.db.baselines import *  # noqa: E402,F403

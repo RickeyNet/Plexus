@@ -688,6 +688,33 @@ export function resolveAllMatchingMessage(ackFilter: AlertsAck, count: number, f
   return `Resolve ${what}${matching}? ${reach} An alert whose condition is still there opens again at the next check.`;
 }
 
+const leftAlertsText = (changedSince: number, skipped: number): string[] => [
+  changedSince
+    ? `${countLabel(changedSince, 'alert was', 'alerts were')} changed since by the source or a user and ${changedSince === 1 ? 'is' : 'are'} left as ${changedSince === 1 ? 'it is' : 'they are'}.`
+    : '',
+  skipped ? `${countLabel(skipped, 'alert', 'alerts')} you may not change ${skipped === 1 ? 'is' : 'are'} left as ${skipped === 1 ? 'it is' : 'they are'}.` : '',
+];
+
+/** The confirmation text of the undo of a bulk acknowledge or resolve. */
+export function alertUndoConfirm(alerts: number, skipped: number, changedSince: number): string {
+  return [
+    `Return ${countLabel(alerts, 'alert', 'alerts')} to the state ${alerts === 1 ? 'it' : 'each'} had before this change: open, or acknowledged by whoever had acknowledged it? No notice is sent.`,
+    ...leftAlertsText(changedSince, skipped),
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+/** What the undo of a bulk acknowledge or resolve did. */
+export function alertUndoResult(restored: number, skipped: number, changedSince: number): string {
+  return [
+    `${countLabel(restored, 'alert has', 'alerts have')} the state from before the change.`,
+    ...leftAlertsText(changedSince, skipped),
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
 /**
  * The confirmation text of "Acknowledge all matching". With the
  * Unacknowledged filter the count is `total`; with All the number of
