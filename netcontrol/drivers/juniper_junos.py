@@ -159,17 +159,33 @@ def _is_srx300_move(running: _Release, target: _Release, model: str | None) -> b
 PACKAGE_DIR = "/var/tmp/"  # nosec B108 - a directory on the device, not on this server
 _ROLLBACK_DIR = "/var/sw/pkg"
 _PACKAGE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}\.tgz")
-_PACKAGE_PREFIX = re.compile(r"(?:junos-install|junos-srxsme|jinstall)(?=[-_.\d])", re.IGNORECASE)
+_PACKAGE_PREFIX = re.compile(r"(?:junos-install|junos-srxsme|junos-arm-32(?!\d)|jinstall)(?=[-_.\d])", re.IGNORECASE)
 _VMHOST = re.compile(r"vmhost", re.IGNORECASE)
 _EVOLVED = re.compile(r"junos-evo|-EVO\b", re.IGNORECASE)
 # The product family a package name carries. The vendor page spells the
 # SRX300-series package of 24.4R1 ``srsxme``.
 _PACKAGE_FAMILY = re.compile(r"[-_](srxsme|srsxme|v?srx|qfx|ex|v?mx|acx|ptx)(?=[-_.\d])", re.IGNORECASE)
 _MODEL_FAMILY = re.compile(r"V?(EX|QFX|SRX|MX|[A-Z]+)(?=\d|$)", re.IGNORECASE)
+# The models whose packages are named ``junos-arm-32``, with no family in the name.
+_ARM_32_MODELS = re.compile(r"EX(?:2300|3400)(?!\d)", re.IGNORECASE)
 # EX models built on QFX hardware.
 _EX_ON_QFX = re.compile(r"EX46\d\d", re.IGNORECASE)
-# Models that always run Junos as a guest of a VM host.
-_VMHOST_MODELS = re.compile(r"MX204|MX10003|MX100(?:08|16)|QFX10002-60C", re.IGNORECASE)
+# Models that always run Junos as a guest of a VM host, from the vendor's "VM
+# Host Overview", ``request vmhost software add`` and the Software Installation
+# and Upgrade Guide. QFX10008, QFX10016 and ACX710 are not among them: the
+# vendor upgrades those with ``request system software add``.
+_VMHOST_MODELS = re.compile(
+    r"(?:ACX5448|MX(?:204|301|304|2008|10003|10004|10008|10016)|NFX\d+|"
+    r"PTX(?:1000|10001-20C|10002-60C|10008|10016)|QFX10002-60C|SRX(?:1600|2300|4120|4300|4700))(?!\d)",
+    re.IGNORECASE,
+)
+# Chassis that take either kind of routing engine, and the names the VM host
+# ones have in ``show chassis routing-engine`` ("Supported Routing Engines by
+# Router") or as a part number.
+_VMHOST_BY_ENGINE = re.compile(
+    r"(?:MX(?:240|480|960|2010|2020)|EX92(?:04|08|14)|PTX[35]000|SRX5[468]00)(?!\d)", re.IGNORECASE
+)
+_VMHOST_ENGINE = re.compile(r"2X00x[68]|RE-2000x6|RE-S-1600x8|X[68]-\d+G|SRX5K-RE3|EX9200-RE2", re.IGNORECASE)
 _MODULAR_EX = re.compile(r"EX(?:62|82|92)\d\d", re.IGNORECASE)
 
 
@@ -241,6 +257,7 @@ def _free_bytes(part: str) -> int | None:
 # ``show chassis routing-engine``: one heading per chassis, ``Slot N:`` per engine.
 _ENGINE_STATUS = re.compile(r"Routing Engine status", re.IGNORECASE)
 _ENGINE_SLOT = re.compile(r"^\s*Slot (\d+):", re.IGNORECASE | re.MULTILINE)
+_ENGINE_MODEL = re.compile(r"^[ \t]*Model[ \t]+(\S.*?)[ \t\r]*$", re.IGNORECASE | re.MULTILINE)
 
 _CLEANUP_NOISE = re.compile(
     r"currently rotating log files.*|this operation can take up to.*|size\s+date\s+name|\{\S+\}", re.IGNORECASE
@@ -430,14 +447,16 @@ class JuniperJunosDriver(Driver):
             return "Junos OS Evolved packages are not supported"
         prefix = _PACKAGE_PREFIX.match(filename)
         if not prefix:
-            return f"{filename} is not a Junos install package (junos-install, junos-srxsme or jinstall)"
+            return f"{filename} is not a Junos install package (junos-install, junos-srxsme, junos-arm-32 or jinstall)"
         if not self.upgrade_image_version(filename):
             return f"No single Junos release can be read from the image name {filename}: pick the right image"
         family = _model_family(model)
         if not family:
             return ""
         carried = _PACKAGE_FAMILY.search(filename)
-        if carried or prefix.group(0).lower() == "junos-srxsme":
+        if prefix.group(0).lower() == "junos-arm-32":
+            fits = bool(_ARM_32_MODELS.match((model or "").strip()))
+        elif carried or prefix.group(0).lower() == "junos-srxsme":
             word = carried.group(1).lower() if carried else "srxsme"
             package = "SRX" if word.startswith("sr") else word.removeprefix("v").upper()
             fits = package == family or (package == "QFX" and bool(_EX_ON_QFX.match(model or "")))
@@ -505,15 +524,17 @@ class JuniperJunosDriver(Driver):
         problems: list[str] = []
         if _EVOLVED.search(version):
             problems.append("Junos OS Evolved is not supported")
-        if _VMHOST.search(version) or _VMHOST_MODELS.match(model or ""):
-            problems.append("VM host platforms are not supported")
+        engines = outputs.get("show chassis routing-engine") or ""
+        problem = self._vmhost_problem(version, engines, model or "")
+        if problem:
+            problems.append(problem)
         if (model or "").upper().startswith("QFX3000"):
             problems.append("QFabric is not supported")
 
         members, problem = self._members(outputs.get("show virtual-chassis") or "", family)
         if problem:
             problems.append(problem)
-        problem = self._engine_problem(outputs.get("show chassis routing-engine") or "", model or "", members)
+        problem = self._engine_problem(engines, model or "", members)
         if problem:
             problems.append(problem)
         if family == "SRX":
@@ -549,6 +570,19 @@ class JuniperJunosDriver(Driver):
             family not in ("EX", "QFX") and re.search(r"not running|not (?:enabled|configured|supported)", output)
         )
         return members, "" if states or none else "The Virtual Chassis state could not be read"
+
+    @staticmethod
+    def _vmhost_problem(version: str, engines: str, model: str) -> str:
+        if _VMHOST.search(version) or _VMHOST_MODELS.match(model):
+            return "VM host platforms are not supported"
+        names = _ENGINE_MODEL.findall(engines)
+        for name in names:
+            if _VMHOST_ENGINE.search(name):
+                return f"VM host platforms are not supported (routing engine {name})"
+        # A reply that is no engine status at all is refused by _engine_problem().
+        if not names and _VMHOST_BY_ENGINE.match(model) and _ENGINE_STATUS.search(engines):
+            return "The routing engine model could not be read, so a VM host is not ruled out"
+        return ""
 
     @staticmethod
     def _engine_problem(output: str, model: str, members: list[str]) -> str:

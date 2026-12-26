@@ -667,7 +667,7 @@ The switch warns that a larger SSH window can raise CPU load and should be used 
 | Option | Default | Meaning |
 |---|---|---|
 | Skip config backup | off | Skips saving `show running-config` during Prestage. With it off, a backup that fails fails Prestage |
-| Skip image checksum | off | Skips checksum verification after the image copy |
+| Skip image checksum | off | Skips checksum verification after the image copy. On Junos, Transfer still compares a package that is already on the device |
 | Skip HTTPS certificate check | off | [Aruba AOS-CX](#aruba-aos-cx) only: upload the image without checking the switch's certificate |
 | Skip health check | off | Skips the pre-flight health check in Prestage only. The standby supervisor, module and boot variable checks in Transfer and Activate still apply |
 | Allow a degraded chassis | off | Continue when the standby supervisor is not STANDBY HOT (Transfer and Activate) or a module is not `ok` before Activate. They are logged as warnings. A module that was already faulty before the reload is not counted against the upgrade afterwards. ISSU ignores this option. The boot variable check is never lifted |
@@ -1130,6 +1130,7 @@ Upload the vendor's `.tgz` file in **Images** with its original name. The upload
 | `junos-install` | Every supported family. When the name carries a family (`-ex-`, `-qfx-`, `-mx-`, `-srx-`, `-srxsme-`), it must be the device's; EX4600-series models also take a QFX package |
 | `jinstall` | QFX, MX and other routers. EX switches need a name that carries `-ex-`, such as `jinstall-ex-...` |
 | `junos-srxsme` | SRX |
+| `junos-arm-32` | EX2300 and EX3400 |
 
 The name must hold exactly one whole Junos release, such as `23.4R2.13`, `23.4R2-S4.11` or `15.1X49-D75.5`. For example, `junos-install-ex-x86-64-23.4R2.13.tgz` gives `23.4R2.13`. Releases are compared whole: a device on `23.4R2-S4.11` is not on `23.4R2.13`.
 
@@ -1153,7 +1154,7 @@ The name must hold exactly one whole Junos release, such as `23.4R2.13`, `23.4R2
 
 - The campaign's flash destination is not used; packages go to `/var/tmp/` only.
 - It needs 2.2 times the package size free, or 1.1 times when the package is already there.
-- A package that is already there with the right MD5 is not copied again.
+- A package that is already there with the right MD5 is not copied again. One with another MD5, such as a copy that was cut off, is copied again, also with **Skip image checksum** on.
 
 **Check status**
 
@@ -1196,7 +1197,9 @@ Until that time has passed, Prestage and Transfer fail with "may still be instal
 
 There is nothing to hold. A Junos device runs the release it booted, so there is no software commit, no auto-abort timer and no **Commit** button. With **Hold before commit** on, Activate logs "This platform commits during the activate; there is nothing to hold" and finishes as usual. The Junos commands `commit` and `commit confirmed` act on the configuration, not on the software.
 
-A failed comparison therefore fails the device, and no override reason can accept it. The device stays **failed** until **Verify**, or Activate again, finds its state back. Neither installs the release a second time.
+A failed comparison therefore fails the device. It stays **failed** until **Verify**, or Activate again, finds its state back, or until someone accepts the difference. None of these installs the release a second time.
+
+For a difference that is expected and will stay, such as a port that is meant to stay down, use **Accept state** on the device's row. It asks for a reason of 10 to 500 characters and runs **Verify** again. The release, the members, the chassis and the alarms are checked as usual; only the state comparison is lifted, including any difference that has appeared since the one shown. The device is then verified. The reason and the differences are recorded in the audit log, kept on the device with the user who gave it, and logged in the device log. Only the campaign's creator or an admin can do this. A device with no state stored before Activate cannot be accepted.
 
 ### Junos rollback
 
@@ -1226,7 +1229,10 @@ Prestage, Transfer and Activate check these before they change anything. No camp
 - GRES, nonstop routing or nonstop bridging in the configuration, also inside a configuration group. A deactivated line does not count.
 - Two routing engines, an SRX chassis cluster, a Virtual Chassis of anything but EX or QFX, QFabric and Junos Fusion.
 - A Virtual Chassis member that is not present.
-- Junos OS Evolved, and VM host platforms and packages.
+- Junos OS Evolved, and VM host packages.
+- VM host platforms, which need the vendor's own VM host install command:
+  - always: ACX5448, MX204, MX301, MX304, MX2008, MX10003, MX10004, MX10008, MX10016, NFX series, PTX1000, PTX10001-20C, PTX10002-60C, PTX10008, PTX10016, QFX10002-60C, SRX1600, SRX2300, SRX4120, SRX4300 and SRX4700.
+  - by the routing engine fitted: MX240, MX480, MX960, MX2010, MX2020, EX9204, EX9208, EX9214, PTX3000, PTX5000, SRX5400, SRX5600 and SRX5800. The refusal names the engine, such as `RE-S-2X00x6`. With an older engine, such as `RE-S-1800x4`, the device is accepted.
 - The **ISSU** option: in-service upgrades are not supported.
 - A downgrade, or two releases Plexus cannot put in order.
 - A package that does not fit the model, or whose name gives no single release.
