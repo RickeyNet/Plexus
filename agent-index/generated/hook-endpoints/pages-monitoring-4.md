@@ -71,7 +71,7 @@ Modules imported mostly by `pages-monitoring` files (part 4 of 5). Each exported
 
 ## netcontrol/static/frontend/src/api/serviceMonitoring.ts
 
-- `useProbes`: `GET /api/monitoring/probes` → `netcontrol/routes/synthetic_probes.py:list_probes` · used by `pages/Monitoring/ProbesTab.tsx`, `pages/Monitoring/ServiceMembersEditor.tsx`
+- `useProbes`: `GET /api/monitoring/probes` → `netcontrol/routes/synthetic_probes.py:list_probes` · used by `pages/Monitoring/AlertPathMode.tsx`, `pages/Monitoring/ProbesTab.tsx`, `pages/Monitoring/ServiceMembersEditor.tsx`
 - `useProbeResults`: `GET /api/monitoring/probes/{id}/results` → `netcontrol/routes/synthetic_probes.py:probe_results` · used by `pages/Monitoring/ProbeResultsModal.tsx`
 - `useCreateProbe`: `POST /api/monitoring/probes` → `netcontrol/routes/synthetic_probes.py:create_probe` · used by `pages/Monitoring/ProbeFormModal.tsx`
 - `useUpdateProbe`: `PUT /api/monitoring/probes/{id}` → `netcontrol/routes/synthetic_probes.py:update_probe` · used by `pages/Monitoring/ProbeFormModal.tsx`
@@ -84,7 +84,7 @@ Modules imported mostly by `pages-monitoring` files (part 4 of 5). Each exported
 - `useUpdateService`: `PUT /api/monitoring/services/{id}` → `netcontrol/routes/services.py:update_service` · used by `pages/Monitoring/ServiceFormModal.tsx`
 - `useDeleteService`: `DELETE /api/monitoring/services/{id}` → `netcontrol/routes/services.py:delete_service` · used by `pages/Monitoring/ServiceListTab.tsx`
 - `useEvaluateServices`: `POST /api/monitoring/services/evaluate` → `netcontrol/routes/services.py:evaluate_services_now` · used by `pages/Monitoring/ServiceListTab.tsx`
-- `usePathTests`: `GET /api/monitoring/path-tests` → `netcontrol/routes/path_tests.py:list_path_tests` · used by `pages/Jobs/DeviceDiagnosis.tsx`, `pages/Monitoring/PathTestsTab.tsx`, `pages/Topology/RunOnMapCard.tsx`
+- `usePathTests`: `GET /api/monitoring/path-tests` → `netcontrol/routes/path_tests.py:list_path_tests` · used by `pages/Jobs/DeviceDiagnosis.tsx`, `pages/Monitoring/AlertPathMode.tsx`, `pages/Monitoring/PathTestsTab.tsx` (+1)
 - `usePathTestRuns`: `GET /api/monitoring/path-tests/{id}/runs` → `netcontrol/routes/path_tests.py:list_path_test_runs` · used by `pages/Monitoring/PathTestDetailModal.tsx`
 - `usePathTestRun`: `GET /api/monitoring/path-tests/{id}/runs/{runId}` → `netcontrol/routes/path_tests.py:get_path_test_run` · used by `pages/Jobs/DeviceDiagnosis.tsx`, `pages/Topology/RunOnMapCard.tsx`
 - `useCreatePathTest`: `POST /api/monitoring/path-tests` → `netcontrol/routes/path_tests.py:create_path_test` · used by `pages/Monitoring/PathTestFormModal.tsx`
