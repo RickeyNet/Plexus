@@ -280,5 +280,10 @@ _pytest_one.txt
 # Pyodide runtime the Topology HTML export embeds (scripts/fetch_pyodide.py)
 netcontrol/static/vendor/
 
+# Generated half of the agent index: each checkout builds its own copy
+# (python tools/build_agent_index.py). Never commit it: branches would conflict.
+# .ignore lets ripgrep search it all the same.
+agent-index/generated/
+
 # TypeScript incremental build state, rewritten by every typecheck
 netcontrol/static/frontend/*.tsbuildinfo

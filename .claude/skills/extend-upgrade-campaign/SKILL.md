@@ -10,7 +10,7 @@ A mistake here reloads a real switch. Refuse, never guess.
 ## Inputs
 
 - `agent-index/backend/jobs-and-playbooks.md`: "Device drivers"
-  (`agent-index/generated/sections/backend-jobs-and-playbooks.md`).
+  (`python tools/outline.py <file>`).
 - Operator contract: `docs/upgrade-tool-guide.md` ("Work" steps, Appendix E,
   F, G); read it with `python tools/outline.py`.
 - Folder rules: `netcontrol/drivers/CLAUDE.md`, `netcontrol/routes/CLAUDE.md`.

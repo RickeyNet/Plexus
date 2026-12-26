@@ -9,7 +9,7 @@ description: Use when a Plexus task is large - a feature, a multi-file refactor,
 
 - `agent-index/agent-workflow.md`: "Worker / reviewer model split", "CI
   compliance", "Code reuse", "No real environment data in the repo", "Vendor
-  monitoring parity" (`agent-index/generated/sections/agent-workflow.md`).
+  monitoring parity" (`python tools/outline.py <file>`).
 - `CLAUDE.md` ("Workers", "CI"), `AGENTS.md`, `.github/workflows/ci.yml`.
 
 ## Brief

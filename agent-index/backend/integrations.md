@@ -6,7 +6,7 @@ availability tracker, software/CVE tracking, vendor alert feeds, or when a chang
 must satisfy the Vendor Monitoring Parity Standard. Per-file one-liners are in
 [../generated/backend-files/](../generated/backend-files/README.md); routes and gates in
 [../generated/api-routes/](../generated/api-routes/README.md); tables in
-[../generated/db-tables.md](../generated/db-tables.md).
+[../generated/db-tables.md](../generated/db-tables.md). No `generated/` folder? Run `python tools/build_agent_index.py` first.
 
 ## Key files
 
