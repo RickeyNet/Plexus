@@ -79,12 +79,23 @@ export interface ImportSkipped {
   group_id?: number | null;
 }
 
+/** A host already in the inventory that the import retyped as a Cato Socket; its monitoring mode is kept. */
+export interface ImportUpdated {
+  host_id: number;
+  hostname: string;
+  previous_device_type: string;
+  device_type: string;
+  monitoring_mode?: string;
+}
+
 export interface ImportDevicesResult {
   ok: boolean;
   group: { id: number; name: string; created: boolean };
   added: { id: number; hostname: string; ip_address: string }[];
   skipped: ImportSkipped[];
   errors: { hostname: string; ip_address: string; error: string }[];
+  /** Inventory hosts retyped as Cato Sockets (absent in older answers). */
+  updated?: ImportUpdated[];
   counts: { added: number; skipped: number; errors: number };
   /** `kept`: the group already had another profile, which stays. */
   snmp_profile: {

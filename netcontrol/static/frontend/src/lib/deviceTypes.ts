@@ -22,6 +22,7 @@ export const DEVICE_TYPES: readonly { value: string; label: string }[] = [
   { value: 'netgear_ap', label: 'Netgear access point (SNMP only)' },
   { value: 'apc_ups', label: 'APC Smart-UPS (NMC, SNMP only)' },
   { value: 'synology_dsm', label: 'Synology NAS (DSM, SNMP only)' },
+  { value: 'cato_socket', label: 'Cato Socket (SNMP only)' },
   // Read over its OPNsense source's API (backup, health) and SNMP; no SSH.
   // A source collection sets it on the inventory host it matches.
   { value: 'opnsense', label: 'OPNsense firewall (API and SNMP, no SSH)' },

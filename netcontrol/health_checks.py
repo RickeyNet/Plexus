@@ -241,7 +241,7 @@ DEVICE_PLANS: dict[str, tuple[Chain, ...]] = {
 # Device types not read at all: a UPS and a Synology NAS (each has its own
 # reader, and neither has routing, VRRP, PoE, optics, stack or module tables),
 # a ping-only host.
-NOT_READ = frozenset({"apc_ups", "synology_dsm", "icmp_only"})
+NOT_READ = frozenset({"apc_ups", "synology_dsm", "cato_socket", "icmp_only"})
 
 
 def plan_for_device(device_type: str | None) -> tuple[Chain, ...]:

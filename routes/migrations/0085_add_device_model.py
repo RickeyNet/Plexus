@@ -38,6 +38,7 @@ DESCRIPTION = "Add device model: manufacturers, device types, roles, lifecycle s
 _MANUFACTURER_PREFIXES: tuple[tuple[str, str], ...] = (
     ("meraki", "Cisco Meraki"),
     ("cisco", "Cisco"),
+    ("cato", "Cato Networks"),
     ("juniper", "Juniper"),
     ("arista", "Arista"),
     ("fortinet", "Fortinet"),
