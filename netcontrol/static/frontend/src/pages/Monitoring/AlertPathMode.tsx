@@ -1,19 +1,21 @@
 // Path Mode from an alert (/monitoring/alerts/:alertId): the Topology map
 // opened already filled in, with the alert's device as the source and a typed
 // destination, or with both ends of the path test or probe the alert is about;
-// and the saved paths whose last result crosses the device. Nothing for a
-// user who may not open the map.
+// and the saved paths whose last result crosses the device. The incident page
+// has the same trace, from its root cause device and of the path tests and
+// probes its alerts are about. Nothing for a user who may not open the map.
 import { useId, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { useAuthStatus } from '@/api/auth';
-import type { AlertHostContext, MonitoringAlertDetail } from '@/api/monitoring';
+import type { AlertHostContext, MonitoringAlert, MonitoringAlertDetail, MonitoringIncidentDetail } from '@/api/monitoring';
 import { useSavedPaths } from '@/api/savedPaths';
 import { usePathTests, useProbes } from '@/api/serviceMonitoring';
 import { Badge } from '@/components/Badge';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 import { formatBackendDateTime } from '@/lib/datetime';
+import { alertSubjectName } from '@/lib/healthReason';
 import { canUseFeature } from '@/lib/tabGating';
 import { pathTestTrace, probeTrace, savedPathPath, tracePath, type TraceUrl } from '@/lib/tracePath';
 import { SAVED_PATH_STATUS, flowText, runVerdict } from '@/pages/Topology/savedPaths';
@@ -22,10 +24,12 @@ type Alert = MonitoringAlertDetail['alert'];
 
 const NOTE = { margin: 0 } as const;
 
+const isCheck = (alert: Pick<MonitoringAlert, 'subject_kind'>) =>
+  alert.subject_kind === 'path_test' || alert.subject_kind === 'probe';
+
 export function AlertPathMode({ alert, host }: { alert: Alert; host: AlertHostContext | null | undefined }) {
   const auth = useAuthStatus().data;
-  const check = alert.subject_kind === 'path_test' || alert.subject_kind === 'probe';
-  if (!canUseFeature('topology', auth) || (!check && alert.host_id == null)) return null;
+  if (!canUseFeature('topology', auth) || (!isCheck(alert) && alert.host_id == null)) return null;
   const id = Number(alert.subject_ref);
   return (
     <section className="card stack stack-sm" aria-label="Path Mode">
@@ -38,6 +42,30 @@ export function AlertPathMode({ alert, host }: { alert: Alert; host: AlertHostCo
           <CrossingPaths hostId={alert.host_id} />
         </>
       )}
+    </section>
+  );
+}
+
+export function IncidentPathMode({ detail: { incident, alerts } }: { detail: MonitoringIncidentDetail }) {
+  const auth = useAuthStatus().data;
+  // One entry per check, however many of the incident's alerts are about it.
+  const checks = [...new Map(alerts.filter(isCheck).map((a) => [`${a.subject_kind}:${a.subject_ref}`, a]))];
+  const address = incident.root_ip_address;
+  if (!canUseFeature('topology', auth) || (!address && checks.length === 0)) return null;
+  return (
+    <section className="card stack stack-sm" aria-label="Path Mode">
+      <h3 style={NOTE}>Path Mode</h3>
+      {address && <FromDevice name={incident.root_hostname || address} address={address} />}
+      {checks.map(([key, alert]) => (
+        <div key={key} className="stack stack-sm">
+          <h4 style={NOTE}>{alertSubjectName(alert)}</h4>
+          {alert.subject_kind === 'path_test' ? (
+            <PathTestEnds id={Number(alert.subject_ref)} />
+          ) : (
+            <ProbeEnds id={Number(alert.subject_ref)} />
+          )}
+        </div>
+      ))}
     </section>
   );
 }
