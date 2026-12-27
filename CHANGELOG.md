@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Alert notifications: a notice waiting behind another on the same channel could go out up to 5 seconds late. It now goes as soon as the channel is free.
 - Monitoring: a poll that was still running when a device was set to **Off** no longer leaves an alert open on it, and setting a device to **Off** now also closes the DHCP pool alerts its polls raised.
 - Monitoring: the Alerts list on **Open** now shows how many acknowledged alerts it leaves out, with a link that lists them. See [Alerts](docs/monitoring.md#alerts).
 - Monitoring: devices with monitoring **Off** are now counted in a **Not monitored** tile on the **Devices** and **Availability** tabs and under **Total Devices** on the Dashboard. The count opens the list of those devices. See [Monitoring mode per group and host](docs/monitoring.md#monitoring-mode-per-group-and-host).
