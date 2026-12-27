@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from unittest.mock import AsyncMock
 
 import netcontrol.routes.state as state
 import pytest
@@ -146,6 +147,9 @@ async def test_a_task_and_its_heartbeat_are_one_row(monkeypatch):
     shown as another process's."""
     monkeypatch.setattr(poller_health, "_TASKS", {})
     monkeypatch.setattr(poller_health, "_REPORTS_AS", {})
+    # Only the rows are under test: a stored heartbeat would leave the task
+    # cancelled in the middle of a database write.
+    monkeypatch.setattr(poller_health, "record_pass", AsyncMock())
     beats = {"demo_rollup": {"passes": 2}, "demo_learnt": {"passes": 4}, "other_loop": {"passes": 1}}
 
     async def learns():
@@ -165,6 +169,7 @@ async def test_a_task_and_its_heartbeat_are_one_row(monkeypatch):
     finally:
         declared.cancel()
         learnt.cancel()
+        await asyncio.gather(declared, learnt, return_exceptions=True)
     # Declared at registration: one row from the start.
     assert "demo_rollup" not in before
     # Learnt at the first pass.
