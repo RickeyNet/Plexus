@@ -1772,7 +1772,8 @@ down threshold, and sends neither a trap nor a syslog message, still
 raises an alert:
 
 - A restart is an uptime lower than the previous one by more than a
-  minute, or an uptime shorter than the time since the previous reading by
+  minute (by any amount when the new uptime is under 5 minutes, so a
+  second restart soon after the first is seen), or an uptime shorter than the time since the previous reading by
   more than 5 minutes (the device came up while polls were failing).
 - sysUpTime wraps after about 497 days (2^32 hundredths of a second). A
   lower reading where the wrapped counter would be (the previous uptime
