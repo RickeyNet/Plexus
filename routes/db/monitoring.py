@@ -99,6 +99,9 @@ __all__ = [
     "ALERT_SOURCE_SUBJECTS",
     "ALERT_SOURCE_TYPES",
     "resolve_monitoring_alerts",
+    "list_resolved_flapping_to_follow_up",
+    "mark_flapping_resolve_followed_up",
+    "get_entity_up_or_worse_changes",
     "resolve_alerts_of_metric",
     "resolve_rule_alerts",
     "AUTO_RESOLVED",
@@ -2353,6 +2356,53 @@ async def get_alert_closed_times(dedup_keys: Iterable[str]) -> dict[str, str]:
             tuple(keys),
         )
         return {str(r["dedup_key"]): str(r["closed_at"] or "") for r in rows_to_list(await cursor.fetchall())}
+    finally:
+        await db.close()
+
+
+async def list_resolved_flapping_to_follow_up() -> list[dict]:
+    """Of each collected entity whose newest flapping alert is resolved and
+    not yet followed up (``mark_flapping_resolve_followed_up``): ``id``,
+    ``dedup_key``, ``resolved_at``, ``resolved_by``."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        # The literal metric: what the partial index of migration 0253 covers.
+        cursor = await db.execute(
+            """SELECT id, dedup_key, resolved_at, resolved_by FROM monitoring_alerts
+               WHERE id IN (SELECT MAX(id) FROM monitoring_alerts
+                            WHERE metric = 'topology flapping' GROUP BY dedup_key)
+                 AND state = 'resolved' AND COALESCE(resolve_followed_up, '') <> resolved_at"""
+        )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def mark_flapping_resolve_followed_up(alert_id: int, resolved_at: str) -> None:
+    """The resolve of this flapping alert at ``resolved_at`` is dealt with.
+    Resolved again after an undo, it is followed up again."""
+    db = await _dbcore.get_db()
+    try:
+        await db.execute(
+            "UPDATE monitoring_alerts SET resolve_followed_up = ? WHERE id = ?", (resolved_at, int(alert_id))
+        )
+        await db.commit()
+    finally:
+        await db.close()
+
+
+async def get_entity_up_or_worse_changes(provider: str, org_ref: int, entity_type: str, entity_id: str) -> list[str]:
+    """The times a collected entity was seen to leave or reach up, or to go
+    from degraded to down: the changes that alert or recover by themselves."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            """SELECT transition_at FROM topology_availability_transitions
+               WHERE provider = ? AND org_ref = ? AND entity_type = ? AND entity_id = ?
+                 AND (old_state = 'up' OR new_state = 'up' OR (old_state = 'degraded' AND new_state = 'down'))""",
+            (str(provider), int(org_ref), str(entity_type), str(entity_id)),
+        )
+        return [str(r["transition_at"]) for r in rows_to_list(await cursor.fetchall())]
     finally:
         await db.close()
 

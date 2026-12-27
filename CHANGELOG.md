@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Monitoring: a collected device, link or tunnel that is still down or degraded when you resolve its flapping alert now gets its normal down or degraded alert, with one notice, at the next check. Before, it stayed down with no open alert. See [Flapping](docs/monitoring.md#flapping).
 - Fixed: Monitoring: an interface of a polled device that keeps going down and up now raises one flapping alert with the interface name and number of changes, instead of repeated down and recovery notices. It uses the existing flapping settings. See [Flapping](docs/monitoring.md#flapping).
 - Fixed: Monitoring: a device, link or tunnel that stops flapping while still down now sends its down notice also when that alert joins an incident. Before, nothing more was sent after the flapping notice. See [Flapping](docs/monitoring.md#flapping).
 - Software: a Meraki device that reaches end of hardware support can raise a software alert, once per device, except for a device or group that is not monitored. It is off until an administrator turns on **Alert when a Meraki device reaches end of hardware support** in the Software settings.

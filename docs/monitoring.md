@@ -1831,7 +1831,10 @@ collect; not sites, services or certificates.
   leaves it unmonitored), raises no flapping alert; neither does an item
   that is down behind another that is down.
 - **Acknowledge** keeps the alert and the hold. **Resolve** ends it: it
-  takes the same number of new changes to start again.
+  takes the same number of new changes to start again. A collected device,
+  link or tunnel that is still down or degraded when you resolve it gets its
+  normal alert with one notice at the next check (within a minute), unless it
+  is muted, not monitored or down behind another.
 
 The changes are counted from the stored state history, so a restart of
 Plexus changes nothing. A change between two polls or collections is not

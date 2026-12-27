@@ -250,6 +250,26 @@ async def test_collected_device_flapping_ends(notices, last, left, sent):
     assert notices == sent
 
 
+@pytest.mark.parametrize(
+    ("last", "left", "sent"),
+    [
+        (["offline"], [_DOWN], [("raised", _DOWN)]),
+        ([], [], []),
+    ],
+)
+async def test_collected_device_flapping_resolved_by_a_person(notices, last, left, sent):
+    host = await _host()
+    await _collect(host, "online", "offline", "online", "offline", "online", *last)
+    [alert] = await db_module.get_monitoring_alerts(acknowledged=False)
+    assert alert["metric"] == flapping.ENTITY_METRIC
+    notices.clear()
+    assert await db_module.resolve_alerts_by_operator([alert["id"]], "admin") == 1
+    for _ in range(2):  # the second check adds nothing
+        await tracking.evaluate_flapping()
+    assert await _open() == left
+    assert notices == sent
+
+
 async def test_muted_device_raises_no_flapping_alert(notices):
     host = await _host()
     await _collect(host, "online")
