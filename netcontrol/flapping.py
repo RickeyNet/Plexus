@@ -1,7 +1,7 @@
 """Flapping: an item that goes down and up again and again.
 
-An inventory host (``netcontrol.routes.monitoring``) or a collected device,
-link or tunnel (``netcontrol.routes.topology_availability``) whose state
+An inventory host or one of its interfaces (``netcontrol.routes.monitoring``),
+or a collected device, link or tunnel (``netcontrol.routes.topology_availability``) whose state
 changed ``flap_change_count`` times within ``flap_window_minutes`` raises one
 flapping alert. While that alert is open its down and recovery notices are
 held back; it resolves once the item has not changed for the same number of
@@ -18,11 +18,13 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+from netcontrol import interface_rules
 from netcontrol.routes import state
 
 HOST_METRIC = "host_flapping"
 ENTITY_METRIC = "topology flapping"
-METRICS: tuple[str, ...] = (HOST_METRIC, ENTITY_METRIC)
+INTERFACE_METRIC = interface_rules.FLAPPING_METRIC
+METRICS: tuple[str, ...] = (HOST_METRIC, INTERFACE_METRIC, ENTITY_METRIC)
 # ``resolved_by`` of a down alert the flapping alert replaces. Not
 # "auto-resolved...": such an alert is never reopened without a notice.
 REPLACED_BY = "flapping"
