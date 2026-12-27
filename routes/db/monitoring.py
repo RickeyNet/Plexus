@@ -61,6 +61,8 @@ __all__ = [
     "list_flapping_alerts",
     "get_alert_closed_times",
     "get_host_state_changes",
+    "get_interface_state_changes",
+    "get_open_alert_message",
     "get_entity_state_changes",
     "get_top_hosts_by_alert_count",
     "count_latest_monitoring_polls",
@@ -97,6 +99,9 @@ __all__ = [
     "ALERT_SOURCE_SUBJECTS",
     "ALERT_SOURCE_TYPES",
     "resolve_monitoring_alerts",
+    "list_resolved_flapping_to_follow_up",
+    "mark_flapping_resolve_followed_up",
+    "get_entity_up_or_worse_changes",
     "resolve_alerts_of_metric",
     "resolve_rule_alerts",
     "AUTO_RESOLVED",
@@ -1054,12 +1059,16 @@ async def create_monitoring_alert(
     subject_ref: str = "",
     subject_name: str = "",
     root_host_id: int | None = None,
+    own_notice: bool = False,
 ) -> int:
     """Create or deduplicate a monitoring alert.
 
     ``root_host_id``: the down host the alert is behind or about (the root
     cause of a host down, ``netcontrol.host_reachability``), for its
     incident (``set_alert_grouping_hook``); None: none known.
+    ``own_notice``: joining an incident does not drop this alert's notice
+    (the down alert that follows flapping); a new incident's notice still
+    stands for it.
 
     ``subject_kind`` (one of ``ALERT_SUBJECT_KINDS``), ``subject_ref`` and
     ``subject_name``: what the alert is about when that is not (only) an
@@ -1203,7 +1212,8 @@ async def create_monitoring_alert(
                 _LOGGER.warning("Incident grouping failed for alert %s: %s", new_id, type(exc).__name__)
         if grouped and grouped.get("notice"):
             await _fire_notice(int(new_id), grouped["notice"])
-        if not notify or _alert_created_hook is None or (grouped and grouped.get("quiet")):
+        quiet = bool(grouped and grouped.get("quiet") and (grouped.get("notice") or not own_notice))
+        if not notify or _alert_created_hook is None or quiet:
             return new_id
         try:
             await _alert_created_hook(alert_event)
@@ -2288,20 +2298,53 @@ async def list_open_monitoring_alerts_by_metric(metrics: Iterable[str], *, inclu
         await db.close()
 
 
-async def list_flapping_alerts(metrics: Iterable[str]) -> list[dict]:
+async def list_flapping_alerts(metrics: Iterable[str], *, host_id: int | None = None) -> list[dict]:
     """The flapping alerts of these metrics that are open, or acknowledged
     and not cleared: ``dedup_key``, ``host_id``, ``created_at``, ``message``."""
     wanted = sorted({str(m) for m in metrics})
     marks = ", ".join("?" for _ in wanted)
+    host_sql, host_params = (" AND host_id = ?", (int(host_id),)) if host_id is not None else ("", ())
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
             f"""SELECT dedup_key, host_id, created_at, message FROM monitoring_alerts
-                WHERE {_OPEN_OR_HELD_SQL} AND metric IN ({marks})
-                ORDER BY id""",  # nosec B608 - a fixed clause, placeholders only
-            tuple(wanted),
+                WHERE {_OPEN_OR_HELD_SQL} AND metric IN ({marks}){host_sql}
+                ORDER BY id""",  # nosec B608 - fixed clauses, placeholders only
+            (*wanted, *host_params),
         )
         return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def get_open_alert_message(dedup_key: str) -> str:
+    """The message of the open alert of a key, '' when none is open."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            "SELECT message FROM monitoring_alerts WHERE dedup_key = ? AND acknowledged = 0", (dedup_key,)
+        )
+        rows = rows_to_list(await cursor.fetchall())
+        return str(rows[0]["message"] or "") if rows else ""
+    finally:
+        await db.close()
+
+
+async def get_interface_state_changes(host_id: int, since: str) -> dict[str, list[str]]:
+    """The times each interface of a host changed between up and down, from
+    ``since``, by stored ifIndex. The first sighting is not a change."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            """SELECT entity_id, transition_at FROM availability_transitions
+               WHERE host_id = ? AND entity_type = 'interface' AND old_state <> 'unknown'
+                 AND transition_at >= ?""",
+            (int(host_id), since),
+        )
+        changes: dict[str, list[str]] = {}
+        for row in rows_to_list(await cursor.fetchall()):
+            changes.setdefault(str(row["entity_id"]), []).append(str(row["transition_at"]))
+        return changes
     finally:
         await db.close()
 
@@ -2321,6 +2364,53 @@ async def get_alert_closed_times(dedup_keys: Iterable[str]) -> dict[str, str]:
             tuple(keys),
         )
         return {str(r["dedup_key"]): str(r["closed_at"] or "") for r in rows_to_list(await cursor.fetchall())}
+    finally:
+        await db.close()
+
+
+async def list_resolved_flapping_to_follow_up() -> list[dict]:
+    """Of each collected entity whose newest flapping alert is resolved and
+    not yet followed up (``mark_flapping_resolve_followed_up``): ``id``,
+    ``dedup_key``, ``resolved_at``, ``resolved_by``."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        # The literal metric: what the partial index of migration 0253 covers.
+        cursor = await db.execute(
+            """SELECT id, dedup_key, resolved_at, resolved_by FROM monitoring_alerts
+               WHERE id IN (SELECT MAX(id) FROM monitoring_alerts
+                            WHERE metric = 'topology flapping' GROUP BY dedup_key)
+                 AND state = 'resolved' AND COALESCE(resolve_followed_up, '') <> resolved_at"""
+        )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def mark_flapping_resolve_followed_up(alert_id: int, resolved_at: str) -> None:
+    """The resolve of this flapping alert at ``resolved_at`` is dealt with.
+    Resolved again after an undo, it is followed up again."""
+    db = await _dbcore.get_db()
+    try:
+        await db.execute(
+            "UPDATE monitoring_alerts SET resolve_followed_up = ? WHERE id = ?", (resolved_at, int(alert_id))
+        )
+        await db.commit()
+    finally:
+        await db.close()
+
+
+async def get_entity_up_or_worse_changes(provider: str, org_ref: int, entity_type: str, entity_id: str) -> list[str]:
+    """The times a collected entity was seen to leave or reach up, or to go
+    from degraded to down: the changes that alert or recover by themselves."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            """SELECT transition_at FROM topology_availability_transitions
+               WHERE provider = ? AND org_ref = ? AND entity_type = ? AND entity_id = ?
+                 AND (old_state = 'up' OR new_state = 'up' OR (old_state = 'degraded' AND new_state = 'down'))""",
+            (str(provider), int(org_ref), str(entity_type), str(entity_id)),
+        )
+        return [str(r["transition_at"]) for r in rows_to_list(await cursor.fetchall())]
     finally:
         await db.close()
 

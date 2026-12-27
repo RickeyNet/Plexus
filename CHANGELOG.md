@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fixed: Monitoring: a collected device, link or tunnel that is still down or degraded when you resolve its flapping alert now gets its normal down or degraded alert, with one notice, at the next check. Before, it stayed down with no open alert. See [Flapping](docs/monitoring.md#flapping).
+- Fixed: Monitoring: an interface of a polled device that keeps going down and up now raises one flapping alert with the interface name and number of changes, instead of repeated down and recovery notices. It uses the existing flapping settings. See [Flapping](docs/monitoring.md#flapping).
+- Fixed: Monitoring: a device, link or tunnel that stops flapping while still down now sends its down notice also when that alert joins an incident. Before, nothing more was sent after the flapping notice. See [Flapping](docs/monitoring.md#flapping).
 - Upgrades, Aruba AOS-Switch (HP ProCurve): the upgrade steps are built for these switches: the image is checked by its name and release, copied into the slot the switch is not booted from, checked, then activated and compared with the state before. Upgrade campaigns still refuse these switches until the steps are tried on a lab switch. Stacks and two-module chassis are refused at activation. See [the upgrade guide](docs/upgrade-tool-guide.md#aruba-aos-switch).
 - Fixed: results a remote poller sends late are no longer mistaken for a device restart, which left them without interface rates (see [Device restarts](docs/monitoring.md#device-restarts)).
 - Fixed: a device that restarts again soon after a restart is now recognized, so its error and discard rates no longer spike (see [Device restarts](docs/monitoring.md#device-restarts)).
