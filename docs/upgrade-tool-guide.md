@@ -25,6 +25,7 @@
 - [Cisco IOS](#cisco-ios)
 - [Arista EOS](#arista-eos)
 - [Aruba AOS-CX](#aruba-aos-cx)
+- [Netgear ProSAFE](#netgear-prosafe)
 - [APC Smart-UPS (Network Management Card)](#apc-smart-ups-network-management-card)
 - [External Documentation](#external-documentation)
 
@@ -1589,6 +1590,107 @@ Each refusal stops before anything is changed. None has an override unless it na
 - No `vsx update-software`, so no VSX pair.
 - No reboot back to the earlier slot, and no roll-back button.
 - No free-space check before a copy. A copy that runs out of room shows as the upload's error and as a failed image check.
+
+## Netgear ProSAFE
+
+Netgear M4250, M4300 and M4350 managed switches (device type `netgear_prosafe`) keep two software images, `image1` and `image2`. One runs and one is the backup. The upgrade writes only the backup, so the running release is never touched.
+
+**Not available yet.** A campaign refuses these switches with "Upgrades are not available on this platform yet", so the steps below do not run until the switch type is turned on. The campaign form does not yet show the Netgear options (the image server for M4300 and the sign-in password option), and **Check status** does not cover these switches. What follows describes the steps as built.
+
+These steps have not been run on a Netgear switch. The commands come from Netgear's CLI manuals and release notes, and several of their prompts and outputs are not printed there. When the switch's reply is not the one Plexus expects, the step stops before the next change.
+
+### Before you start
+
+- The switch is in the inventory as `netgear_prosafe` and answers SSH.
+- Nobody else has unsaved changes on the switch. Activate saves the running configuration (`write memory confirm`) before it selects the new image, so unsaved changes are saved with it.
+- For a stack, every member must show `OK` before Activate. See [Stacks and HA pairs](#stacks-and-ha-pairs-on-netgear).
+- Plexus never deletes `image1` or `image2`, and never sends `delete`.
+
+### Image names
+
+Download the `.zip` from Netgear, and upload the `.stk` file inside it to **Images** under its original name. Plexus reads the release from the name, all four parts.
+
+| Model | File name example | In this section |
+|---|---|---|
+| M4350 | `M4350-v14.0.9.10.stk` | Supported |
+| M4250, 16 ports or fewer | `M4250L-v13.0.7.6.stk` | Supported |
+| M4300 | `M4300-v12.0.19.24.stk` | Supported. The switch pulls the image (see Transfer) |
+| M4250, 24 ports or more | Not confirmed | Refused |
+| M4500, M4100, M5300, M6100, M7100, GSM72xx | Not read | Refused |
+
+The name must be `<family>-v<a.b.c.d>.stk`, at most 31 characters, with four numbers in the release. A name with three numbers, or with another family, is refused. The family must match the model that `show version` reports: `M4350-` for an M4350, and so on. Releases are compared as four numbers, so `14.0.9.10` is later than `14.0.9.9`.
+
+### Steps and commands
+
+| Step | What it does | Commands that change the switch |
+|---|---|---|
+| Prestage | Reads the model, release, boot images, flash and stack, and backs up the configuration. Nothing on the switch changes | None. Reads: `show version`, `show bootvar`, `dir`, `show switch`, `show running-config` |
+| Transfer | Copies the image into the backup slot only, then checks it | M4250 and M4350: if `ip scp server enable` is off, `configure`, `ip scp server enable`, `exit`. Plexus then pushes the file over SCP to `backup`, and sends `no ip scp server enable` afterwards, also when the push fails. M4300: `copy tftp://<server>/<file> image1` (or `image2`), answering `y` to the start prompt. On M4250 and M4350, `image verify <slot>` follows the copy |
+| Activate | Selects the new image and reloads the switch. This is the outage | `write memory confirm`, then `boot system image1` (or `image2`), with no unit number so it applies to every member, then `update bootcode` (about three minutes; do not power the switch off), then `reload`, answering `y` |
+| Verify | Signs in again after the reload and compares the switch with the state taken before Activate | None |
+
+Between the steps Plexus reads `show bootvar` and checks that the switch shows the new release. Transfer checks that the target release is in the backup slot on every unit, and Activate checks that it is selected before it sends `update bootcode`. On M4250 and M4350, `image verify` runs again before `boot system`, so an image left by an interrupted Transfer is not booted without its check. On M4300 the image is checked by its version only.
+
+Plexus signs in to the switch after the reload and waits for SSH with the usual timeout. If sign-in is refused repeatedly, the wait stops and the device fails with a message that the new release may need a new password, to be set on the console. Verify then compares the state.
+
+Verify reads `show version`, `show bootvar` and, on a stack, `show switch`, and compares the state with the snapshot taken before Activate. A device passes only when the release, the boot images, the stack and the state all match. A failed comparison fails the device with the reasons.
+
+### Hold before commit on Netgear
+
+There is nothing to hold. These switches have no commit, no confirm and no automatic rollback timer: once `boot system` has selected an image, every later reload boots it. With **Hold before commit** on, Activate logs "This platform commits during the activate; there is nothing to hold" and carries on. No **Commit** button appears.
+
+A failed state comparison therefore fails the device, and the switch stays on the new release until someone rolls it back by hand.
+
+### Rollback on Netgear
+
+Plexus rolls back on its own only before the reload, and only when a step fails before `update bootcode` has started. In that case it selects the previous slot again and reloads nothing. Once `update bootcode` has begun, the new image stays selected, and the device's message says to run Activate again or gives the commands to point back.
+
+After a reload, Plexus sends no rollback, and there is no roll-back button. The failure message names the slot that holds the previous release. To go back by hand:
+
+1. `show bootvar`, to see which slot holds the previous release.
+2. `boot system image1` (or `image2`) for that slot.
+3. `update bootcode`, so the boot code matches the selected image.
+4. `reload`.
+
+Netgear's release notes warn that:
+
+- M4350 14.0.9.x should not be taken back to 14.0.6.x or earlier. Restoring a configuration backup from before the upgrade needs 14.0.6.x first.
+- M4250 13.0.5.x and later no longer take SNTP settings.
+- A configuration saved by the newer release may not load fully on the older one. Keep the backup from Prestage.
+
+Plexus does not downgrade. A target release older than the running one is refused, and going back is the manual rollback above.
+
+### Stacks and HA pairs on Netgear
+
+| Setup | Supported |
+|---|---|
+| M4300 or M4350 stack | Yes, as one campaign device at the stack's management address. The reload restarts **every member at once**, so the whole stack is off the network. There is no rolling upgrade |
+| M4250 | Yes, as a standalone switch |
+| Two switches in MLAG (`show vpc`) | Yes, but as two separate campaign devices, each with its own Activate run. Upgrade one, let it verify, then the other. Plexus does not detect MLAG |
+| Two switches stacked together | Not MLAG. The stack is one device, and it reloads as a whole |
+
+Before each Activate, every stack member must show `OK` in `show switch`. Each member must also hold the target release in the backup slot, and the boot images are read on every unit. Stack firmware synchronization (`boot auto-copy-sw`) is left as configured on the switch; Plexus does not depend on it.
+
+### What is refused on Netgear
+
+Prestage, Transfer and Activate check these before they change anything, unless a row says otherwise:
+
+- A model that is not an M4250, M4300 or M4350, including M4500 and the older lines. A device of another type, such as `netgear_smart` or `netgear_ap`, has no command line to upgrade through.
+- An image name that does not match the rules under Image names above, or a family that is not the model's.
+- A `show bootvar` the parser cannot read, or units that disagree on the active slot.
+- A target release older than the running one. There is no downgrade.
+- An M4300 stored with user, line or enable passwords in a form the new release does not keep, when it goes from 12.0.15.7 or earlier to 12.0.17.6 or later. Activate refuses it unless the sign-in password option is set. The campaign form does not offer that option yet, so from the form the upgrade stays refused.
+- A stack member that is not `OK` in `show switch`.
+- Too little free space in flash, when `dir` shows the free space. Plexus deletes nothing to make room.
+- An M4300 that needs a copy when no image server is set. Set the image server, or copy the image to the backup slot by hand.
+- A backup slot that does not hold the target release on every unit when Activate runs. Run Transfer first.
+- `image verify` that does not report success, on M4250 and M4350, at Transfer and again before Activate selects the image.
+- A state snapshot before Activate that cannot be read.
+- A target that is not active after `boot system`. The reload is not sent.
+- An error from `update bootcode`. The reload is not sent, and the message says the new image is selected and how to set the old one back.
+- ISSU. These switches have no in-service upgrade.
+
+Plexus does not send `copy image ... unit` to a stack member, and sends no command that changes SNTP or password settings.
 
 ## APC Smart-UPS (Network Management Card)
 

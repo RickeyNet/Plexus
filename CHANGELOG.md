@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Upgrade guide: a new Netgear ProSAFE section describes how the upgrade works on M4250, M4300 and M4350 switches: image names, each step and its commands, the manual rollback, stacks and refusals. Upgrade campaigns do not run on these switches yet. See [Netgear ProSAFE](docs/upgrade-tool-guide.md#netgear-prosafe).
 - Software images: Netgear M4250 (16 ports or fewer), M4300 and M4350 firmware files (`.stk`) are now recognized by name, with the full four-part release read from it, and a Netgear `.stk` file not named that way is refused. Upgrade campaigns do not run on Netgear switches yet.
 - Upgrade campaigns, Juniper Junos: a device whose state comparison fails for an expected reason, such as a port meant to stay down, can now be marked verified. **Accept state** on its row asks for a reason, runs **Verify** again with every other check, and records your name and the reason in the audit and device logs. Before, it stayed failed. See [the upgrade guide](docs/upgrade-tool-guide.md#hold-before-commit-on-junos).
 - Fixed: Upgrade campaigns, Juniper Junos: every device the vendor lists as a VM host is now refused before anything changes. Before, only MX204, MX10003, MX10008, MX10016 and QFX10002-60C were. MX240, MX480, MX960, MX2010, MX2020, EX9200, PTX3000, PTX5000 and SRX5000 devices are judged by the routing engine fitted, which the refusal names. See [the upgrade guide](docs/upgrade-tool-guide.md#what-is-refused-on-junos).
