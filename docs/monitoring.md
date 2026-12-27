@@ -442,6 +442,8 @@ own (`netcontrol/monitoring_mode.py`, migration 0167):
   by polling are resolved by Plexus, acknowledged ones too, with no recovery
   notice. Alerts from syslog, traps, security events and vendor feeds stay,
   as do those of hosts in the group with their own mode other than **Off**.
+  A poll still running at that moment is stored when it ends and leaves no
+  alert open.
 - **Source state.** A `source` host's state is its entity's: `up` and
   `degraded` show up (degraded counts as available, as in the availability
   tracker), `down` shows the host down since the entity went down, `unknown`
@@ -479,6 +481,15 @@ own (`netcontrol/monitoring_mode.py`, migration 0167):
   availability report and SLA targets of inventory hosts cover only polled
   hosts (`full` and `ping`): the old polls of a host since set to `source`
   or `off` are not its state.
+- **Off devices are counted.** While any device is **Off** (its own mode, its
+  group's or a [kind choice](#stop-monitoring-a-kind-of-device)), a **Not
+  monitored** tile on the **Devices** tab and on **Availability & SLA >
+  Devices** (with **All Groups**), and a line under **Total Devices** on the
+  Dashboard, give their number (`off_hosts` of `GET /api/monitoring/summary`,
+  only the devices you may read). It opens the Devices list filtered to them
+  (`?by=off`), where **Set monitoring…** turns them back on. A device that is
+  Off because of a kind choice links to **Configure > Not monitored** instead,
+  where that choice is turned off.
 - The **Devices** tab lists every inventory host once (`GET
   /api/monitoring/polls?all_hosts=true`), with **Monitored by**: Poll
   (central), Remote poller *name*, Ping only, Source: *provider source
@@ -2600,10 +2611,16 @@ out when nothing is wrong or it cannot load.
 **Incidents** card lists them: the alerts of one event on one line, with
 how many are open. See [Incidents](#incidents).
 
+**Acknowledged alerts are counted.** On the **Open** filter, while the other
+filters match any acknowledged alert, a line above the list says how many,
+over all pages and only those you may read, with **Show acknowledged
+alerts**, which switches the filter to **Acknowledged** and keeps the other
+filters. With none, there is no line.
+
 **An empty list.** With the default **Open** filter and no other
-filter, an empty list says **No open alerts.** with **Show
-acknowledged alerts**, which switches the filter to **Acknowledged** (an
-acknowledged alert leaves the default list even while its condition lasts).
+filter, an empty list says **No open alerts.** (an acknowledged alert leaves
+the default list even while its condition lasts). It has a **Show
+acknowledged alerts** button when the line above is not shown.
 
 **Open, acknowledged and resolved.** Every alert is in one of three states:
 

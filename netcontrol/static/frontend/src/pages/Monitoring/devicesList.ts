@@ -44,8 +44,9 @@ export function parseDownFilter(value: string | null): PollDownFilter | null {
 }
 
 /** The Devices list with these filters (none: every device). */
-export function devicesListLink(filter: { problems?: boolean; down?: PollDownFilter } = {}): string {
+export function devicesListLink(filter: { by?: MonitoredBy; problems?: boolean; down?: PollDownFilter } = {}): string {
   const params = new URLSearchParams();
+  if (filter.by) params.set(DEVICES_BY_PARAM, filter.by);
   if (filter.problems) params.set(DEVICES_PROBLEMS_PARAM, '1');
   if (filter.down) params.set(DEVICES_DOWN_PARAM, filter.down);
   const qs = params.toString();
@@ -64,6 +65,22 @@ export interface SummaryTile {
 }
 
 /**
+ * The tile of the devices left out because their monitoring is Off, opening
+ * exactly those; none when there is no such device.
+ */
+export function offDevicesTiles(s: MonitoringSummary | undefined): SummaryTile[] {
+  if (!s?.off_hosts) return [];
+  return [
+    {
+      label: 'Not monitored',
+      value: s.off_hosts,
+      to: devicesListLink({ by: 'off' }),
+      title: 'Show the devices with monitoring Off',
+    },
+  ];
+}
+
+/**
  * The summary strip of the Devices tab. Devices, IF Down, VPN Down and Open
  * Alerts are counts and open the rows they count; the averages and the up and
  * route totals (counts of interfaces, tunnels and routes, which have no list
@@ -75,6 +92,7 @@ export function summaryTiles(s: MonitoringSummary | undefined): SummaryTile[] {
   const alerts = s?.open_alerts ?? 0;
   return [
     { label: 'Devices', value: s?.monitored_hosts ?? '-', to: devicesListLink(), title: 'Show every device' },
+    ...offDevicesTiles(s),
     { label: 'Avg CPU', value: s?.avg_cpu != null ? `${s.avg_cpu}%` : '-', tone: s?.avg_cpu != null && s.avg_cpu >= 80 ? 'danger' : undefined },
     { label: 'Avg Mem', value: s?.avg_memory != null ? `${s.avg_memory}%` : '-', tone: s?.avg_memory != null && s.avg_memory >= 80 ? 'danger' : undefined },
     { label: 'IF Up', value: s?.interfaces_up ?? '-' },
