@@ -48,6 +48,7 @@ from netcontrol.integrations.opnsense.sample import SAMPLE_CONFIG_XML, SAMPLE_UR
 from netcontrol.routes import opnsense_collection
 from netcontrol.routes.dhcp_adapters import is_collection_fed
 
+from source_build_wait import wait_for_build
 from test_meraki_topology import api  # noqa: F401 - the fixture is used by name
 from test_opnsense_topology import (
     FIREWALL,
@@ -57,7 +58,6 @@ from test_opnsense_topology import (
     _kv,
     _node,
     _table,
-    _wait,
     no_sleep,  # noqa: F401 - the fixture is used by name
 )
 
@@ -376,7 +376,7 @@ def test_api_build_feeds_dhcp_leases_and_mac_tracking(api, monkeypatch):  # noqa
     org = _create(api, options={"include_firmware_audit": False, "config_backup": False}).json()["org"]
 
     # Not an inventory host yet: the leases are stored, the ARP table is not.
-    job = _wait(api, api.post(f"/api/sources/{org['id']}/build").json()["job_id"])
+    job = wait_for_build(api, api.post(f"/api/sources/{org['id']}/build").json()["job_id"])
     data = api.get(f"/api/sources/snapshots/{job['result']['snapshot_id']}/data").json()
     assert _kv(_node(data, FIREWALL), "Clients")["MAC tracking"].startswith("Not stored")
     # Two servers of the firewall: its DHCP leases, and its OpenVPN clients (the lease feed).
@@ -405,7 +405,7 @@ def test_api_build_feeds_dhcp_leases_and_mac_tracking(api, monkeypatch):  # noqa
     )
     assert imported.status_code == 200, imported.text
     (host,) = api.get(f"/api/inventory/{imported.json()['group']['id']}/hosts").json()
-    _wait(api, api.post(f"/api/sources/{org['id']}/build").json()["job_id"])
+    wait_for_build(api, api.post(f"/api/sources/{org['id']}/build").json()["job_id"])
     tables = api.get(f"/api/mac-tracking/host/{host['id']}").json()
     assert len(tables["arp_table"]) == 7
     # A second build makes no more servers: still the DHCP one and the OpenVPN one.
