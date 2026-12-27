@@ -1254,6 +1254,22 @@ async def _flag_can_manage(request: Request, campaigns: list[dict]) -> None:
         campaign["can_manage"] = admin or (user is not None and user == _campaign_owner(campaign))
 
 
+async def _require_scp_server_off(campaign_id: int, keep_ips: set[str] | None = None) -> None:
+    """409 when removing a campaign's devices (all but ``keep_ips``) would drop
+    the only record that Plexus left a switch's SCP server on."""
+    left_on = [
+        f"{d['hostname']} ({d['ip_address']})" if d.get("hostname") else d["ip_address"]
+        for d in await db.get_upgrade_devices(campaign_id)
+        if d.get("scp_server_enabled") and d["ip_address"] not in (keep_ips or ())
+    ]
+    if left_on:
+        raise HTTPException(
+            409,
+            f"The SCP server Plexus turned on may still be on: {', '.join(left_on)}. "
+            "Run Transfer again for these devices to turn it off, then try again",
+        )
+
+
 async def _require_campaign_targets(request: Request, host_ids: list[int], ad_hoc_ips: list[str]) -> None:
     """For a scoped caller: a campaign's devices must be writable inventory
     hosts (at least one; no ad-hoc addresses, which are outside the scope)."""
@@ -1719,6 +1735,15 @@ async def update_campaign(campaign_id: int, body: CampaignUpdate, request: Reque
     if body.credential_id is not None:
         await require_credential_access(body.credential_id, session=credential_session(request), allow_service=True)
 
+    selected_hosts = []
+    for hid in body.host_ids:
+        host = await db.get_host(hid)
+        if host:
+            selected_hosts.append((hid, host))
+    selected_ad_hoc = [ip.strip() for ip in body.ad_hoc_ips if ip.strip()]
+    keep_ips = {host["ip_address"] for _, host in selected_hosts} | set(selected_ad_hoc)
+    await _require_scp_server_off(campaign_id, keep_ips)
+
     # Update campaign metadata
     await db.update_upgrade_campaign(
         campaign_id,
@@ -1732,14 +1757,6 @@ async def update_campaign(campaign_id: int, body: CampaignUpdate, request: Reque
     # keep their rows, so per-phase progress (prestage/transfer checkmarks)
     # and event history survive the edit. Only deselected devices that are
     # neither running nor waiting for Commit are removed; new ones are added.
-    selected_hosts = []
-    for hid in body.host_ids:
-        host = await db.get_host(hid)
-        if host:
-            selected_hosts.append((hid, host))
-    selected_ad_hoc = [ip.strip() for ip in body.ad_hoc_ips if ip.strip()]
-    keep_ips = {host["ip_address"] for _, host in selected_hosts} | set(selected_ad_hoc)
-
     await db.delete_upgrade_devices_by_campaign(campaign_id, keep_ips=keep_ips)
 
     # Existing rows: kept selections plus running and held devices
@@ -1793,6 +1810,7 @@ async def delete_campaign(campaign_id: int, request: Request):
     # Don't delete running campaigns
     if campaign_id in _running_campaigns:
         raise HTTPException(409, "Campaign is currently running")
+    await _require_scp_server_off(campaign_id)
 
     await db.delete_upgrade_campaign(campaign_id)
     await _audit("upgrades", "campaign_delete", user=user, detail=f"Deleted campaign {campaign_id}")
