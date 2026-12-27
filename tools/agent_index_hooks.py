@@ -52,7 +52,8 @@ CONSUMERS_SHOWN = 3
 FOLDER = "hook-endpoints"
 
 INTRO = (
-    "Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query"
+    "**Discovery only:** unresolved expressions and omitted routes can hide matches; verify in source."
+    " Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query"
     " strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes"
     " (`file:function`), with up to three importing files. A request helper's callers show the URL"
     " they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and"

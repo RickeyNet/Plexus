@@ -7,11 +7,15 @@ read them whole.
 ## How to use it
 
 Git does not track `generated/`: each checkout builds its own copy. When the
-folder is missing (a new clone or worktree) or old (after a pull, merge or
-branch change), run `python tools/build_agent_index.py` first (about a minute).
+folder is missing (a new clone or worktree), run `python tools/build_agent_index.py`
+first. After a pull, merge or branch change, if freshness is uncertain, run
+`python tools/build_agent_index.py --check`; if it reports missing or old files,
+rebuild. The check compares generated content and is not a cheap timestamp check.
 
 1. Find your task in **Where to start** below. Open the skill the row names
    first: it lists the guide sections, folder rules and source files to read.
+   Exception: for a clickable monitoring row, open the Monitoring UX guide
+   in that row first, then the UI skill.
    With no skill in the row, open the guide; its map in `generated/sections/`
    gives each heading's line range. The [skill catalog](generated/skills.md)
    lists every recipe and folder rule.
@@ -81,7 +85,7 @@ find it although Git ignores it.
 | [generated/api-routes/](generated/api-routes/README.md) | Which handler serves a built-in FastAPI URL, and its declared dependencies | `grep -r "/api/config-backups" agent-index/generated/api-routes/` |
 | [generated/db-tables.md](generated/db-tables.md) | Where a table is created and which `routes/db` modules use it | `grep "config_backups" agent-index/generated/db-tables.md` |
 | [generated/skills.md](generated/skills.md) | Which recipe and folder rules to read, with skill triggers and linked guides | `rg -i "firmware|cve" agent-index/generated/skills.md` |
-| [generated/feature-lookup.md](generated/feature-lookup.md) | Selected IPAM, Software, DCIM and Circuits workflows: hook, handler, backend logic, tests and recipe | `rg -n -A6 'GET /api/dcim/trace' agent-index/generated/feature-lookup.md` |
+| [generated/feature-lookup.md](generated/feature-lookup.md) | Selected IPAM, Software, Upgrades, DCIM, Circuits and Monitoring workflows: hook, handler, backend logic, tests and recipe | `rg -n -A6 'GET /api/dcim/trace' agent-index/generated/feature-lookup.md` |
 | [generated/hook-endpoints/](generated/hook-endpoints/README.md) | Which `src/api/` hook calls which URL, the handler serving it and the files importing it; requests outside `src/api/` and those no registered route serves | `grep -rn "/api/dcim/cables" agent-index/generated/hook-endpoints/` |
 | [generated/feature-keys/](generated/feature-keys/README.md) | What a feature key gates: registry flags and permissions, router modules requiring it, other backend checks, frontend nav and tab gates; mismatches in `generated/feature-keys/check.md` | `rg -A6 '^## .jobs. ' agent-index/generated/feature-keys/` |
 | [generated/background-loops.md](generated/background-loops.md) | Every background loop: what it does, where it is started, its sleep as source text (not resolved) | `grep "_monitoring_poll_loop" agent-index/generated/background-loops.md` |

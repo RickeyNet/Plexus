@@ -91,7 +91,8 @@ AREAS = {
 }
 
 INTRO = (
-    "Per table, what a change to it moves, first order: where it is created (`base schema` is"
+    "**Discovery only:** indirect callers and dynamic SQL can be missed; tests are candidates, not coverage."
+    " Per table, what a change to it moves, first order: where it is created (`base schema` is"
     " `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a"
     " table keyword or as a string argument, in their own body or a module constant they use; dynamically"
     " composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/`"
