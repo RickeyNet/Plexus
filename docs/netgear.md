@@ -36,7 +36,8 @@ under [Limits](#limits).
 | Configuration push (jobs, deployments) | Yes | No | No |
 | Model, serial and version at discovery | SNMP + `show version` | SNMP | SNMP |
 | Software version tracking | Platform `netgear-managed` | Platform `netgear-smart` | Platform `netgear-ap` |
-| SNMPv3 setup playbook, NetFlow / sFlow setup, software upgrade tool | No | No | No |
+| [Software upgrade tool](upgrade-tool-guide.md#netgear-prosafe) | M4250 (16 ports or fewer), M4300, M4350 | No | No |
+| SNMPv3 setup playbook, NetFlow / sFlow setup | No | No | No |
 
 ## Fully managed switches
 
@@ -152,4 +153,7 @@ hand or imported (`docs/software-versions.md`). See
 - No built-in SNMPv3 template, no Ansible `network_os` mapping, no wireless
   client or radio data from access points, and no Netgear Insight cloud
   source.
+- The [upgrade tool](upgrade-tool-guide.md#netgear-prosafe) refuses M4500, the
+  older lines and M4250 models with 24 ports or more (image file name not
+  confirmed). It has not been run on a switch.
 - A VRF of an M4500 is not read: only the default routing table.

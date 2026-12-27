@@ -6717,8 +6717,78 @@ async def _backup_slot_prestage(
     if gate.problem:
         await _fail_upgrade_device(campaign_id, dev_id, ip, gate.problem, status_keys=("prestage_status",))
         return True
+    # What the Activate dialog says will reload.
+    await db.update_upgrade_device(dev_id, stack_members=gate.members)
     await _emit(campaign_id, dev_id, "success", f"Storage check passed: an image goes to {gate.slot}", host=ip)
     return False
+
+
+async def _check_backup_slot_status(
+    conn, campaign_id, dev, device_type, image_name: str, model, running, options, finish
+) -> None:
+    """Check status of a switch with a backup slot. Sends only reads.
+
+    On the target it is marked done only when no Activate run here is still to
+    be compared (Activate and Verify do that) and every unit runs the release
+    and is set to boot it. Otherwise: what the slot to be booted next holds."""
+    ip, dev_id = dev["ip_address"], dev["id"]
+    driver = get_driver(device_type)
+    if await _scp_server_left_on(dev_id):
+        await _emit(
+            campaign_id,
+            dev_id,
+            "warn",
+            "An earlier run left the SCP server on; Transfer turns it off. Check status changes nothing",
+            host=ip,
+        )
+    target = driver.upgrade_image_version(image_name) or ""
+    if target and _runs_release(running, target, device_type):
+        open_reason = await _uncompared_upgrade(dev_id, running or "")
+        if open_reason:
+            await _emit(campaign_id, dev_id, "warn", open_reason, host=ip)
+            detail = f"Already running target version {running} - nothing to copy"
+            await finish("completed", "success", detail, detail, _result_kept(dev)[1])
+            return
+        outputs = {command: await _slot_show(conn, command) for command in driver.upgrade_members_commands()}
+        # As many units as an earlier step counted: a missing one is not a pass.
+        members = max(driver.upgrade_member_count(outputs), dev.get("stack_members") or 0)
+        problem = driver.upgrade_members_problem(outputs, target, members=members)
+        if problem:
+            message = f"Running target {running}, but not on the whole device: {problem}"
+            await finish("failed", "error", message, "Not every member is on the target", message)
+            return
+        await db.update_upgrade_device(dev_id, stack_members=members)
+        await _mark_device_on_target_version(campaign_id, dev_id, running)
+        await _emit(campaign_id, dev_id, "success", f"Already running target version {running} - upgrade done", host=ip)
+        return
+
+    # ``activating``: nothing is copied, and a slot selected already is taken as it is.
+    gate = await _backup_slot_gate(conn, driver, image_name, None, model, running, activating=True)
+    if gate.problem:
+        await finish("failed", "error", gate.problem, "Upgrade refused", gate.problem)
+        return
+    await db.update_upgrade_device(dev_id, stack_members=gate.members)
+    state = driver.parse_boot_vars(await _slot_show(conn, driver.upgrade_boot_vars_show_command()))
+    if state and driver.upgrade_unit_slot_problem(state, gate.slot, target):
+        detail = f"The {gate.slot} slot does not hold {target}"
+        await finish("pending", "warn", f"{detail} - run Transfer", detail)
+        return
+    problem = await _backup_slot_problem(
+        conn, campaign_id, dev_id, ip, driver, gate.slot, image_name, model, gate.members
+    )
+    if problem:
+        await finish("failed", "error", f"{problem}. Run Transfer", "Image check failed", problem)
+        return
+    if gate.selected:
+        await _emit(
+            campaign_id,
+            dev_id,
+            "warn",
+            f"{gate.slot} is set to boot next already, so any restart boots the new release",
+            host=ip,
+        )
+    detail = f"The {gate.slot} slot holds {target}"
+    await finish("completed", "success", f"{detail} - ready to activate", detail)
 
 
 async def _stored_image_problem(image_name: str, image_path: str, options) -> str:
@@ -6868,6 +6938,7 @@ async def _transfer_to_backup_slot(
         await fail(problem)
         return
     slot, members = gate.slot, gate.members
+    await db.update_upgrade_device(dev_id, stack_members=members)
     await _emit_upgrade_advisories(conn, campaign_id, dev_id, ip, device_type)
 
     async def check(session) -> str:
@@ -10062,6 +10133,7 @@ async def _device_activate(campaign_id, dev, credentials, image_map, options, *,
         baseline_stack = slot_gate.members if own_checks or package else await _read_stack_members(conn) or {}
         if backup_slot:
             baseline_stack = {f"unit {number}": "Ready" for number in range(1, backup.members + 1)}
+            await db.update_upgrade_device(dev_id, stack_members=backup.members)
         baseline_package = None
         if package:
             env_err, env_problems = await _package_environment_gate(conn, campaign_id, dev_id, ip, device_type, options)
@@ -11315,7 +11387,8 @@ async def _device_verify_prestage(campaign_id, dev, credentials, image_map, opti
         # The boot variables get the same treatment.
         boot_err = await _boot_mode_gate(conn, campaign_id, dev_id, ip, device_type)
         boot_detail = "BUNDLE boot mode"
-        if not boot_err:
+        # A backup slot has its own reading of them (``_backup_slot_gate``).
+        if not boot_err and not _has_backup_slot(driver):
             boot_err = await _boot_vars_gate(conn, campaign_id, dev_id, ip, device_type, state)
             boot_detail = "Boot variables"
         # Modules are reported, never blocking: the Activate gate decides.
@@ -11338,6 +11411,11 @@ async def _device_verify_prestage(campaign_id, dev, credentials, image_map, opti
             return
 
         image_name = os.path.basename(target_image)
+        if _has_backup_slot(driver):
+            await _check_backup_slot_status(
+                conn, campaign_id, dev, device_type, image_name, model, running_version, options, _finish
+            )
+            return
         if package:
             await _check_package_status(
                 campaign_id,
