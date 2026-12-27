@@ -985,6 +985,8 @@ ARUBA_OSSWITCH = ShowCommands(
     (
         "show version",
         "show system",
+        "show flash",
+        "show config files",
         "show time",
         "show uptime",
         "show cpu",

@@ -21,24 +21,31 @@ Three product lines that share a vendor and little else:
 
 Not implemented, so the callers report it instead of sending another
 vendor's syntax: NetFlow export (these switches export sFlow, and AOS-CX
-IPFIX only on some models) and the software upgrade workflow of AOS-Switch
-and Instant On. On AOS-CX an upgrade campaign sends the image over the REST
+IPFIX only on some models) and the software upgrade workflow of Instant On.
+AOS-Switch has the driver's side of an upgrade, but the campaign steps that use
+it are not built, so the upgrade tool refuses the platform (``upgrade_ready``;
+``docs/superpowers/specs/2026-12-21-upgrade-arubaos-switch-design.md``). On AOS-CX an upgrade campaign sends the image over the REST
 API (``aoscx_rest.py``) and boots the slot it went to; a VSX pair is refused
 (``docs/superpowers/specs/2026-12-21-upgrade-aruba-aoscx-design.md``).
 """
 
 from __future__ import annotations
 
+import os
 import re
 import threading
 from collections.abc import Callable
 
+import paramiko
+
 from netcontrol.drivers import aos_switch_state, aoscx_rest, show_commands as show
 from netcontrol.drivers.base import (
+    BootImageCommands,
     CiscoStyleTables,
     Driver,
     DriverCapabilityError,
     DriverInputError,
+    ImageUploadError,
     RouteTableCommands,
     UpgradeAnswer,
     _duplex_word,
@@ -146,6 +153,67 @@ def _verified(output: str, slot: str) -> bool:
         and not re.search(r"\b(?:not|no|fail\w*|invalid|unsigned|incompatible)\b", line)
         for line in said
     )
+
+
+# ── AOS-Switch upgrade ──
+
+# ``WC_16_07_0002.swi``: branch and release.
+_OS_IMAGE_NAME = re.compile(r"([A-Z]{1,2})_(\d{2})_(\d{2})_(\d{4})\.swi", re.ASCII)
+# An upload the platform answers for, a renamed one included, so that it is
+# refused. ``XX_10_`` names are AOS-CX's.
+_OS_CLAIMED = re.compile(r"(?![A-Z]{2}_10_)[A-Z]{1,2}_\d{2}_\d{2}.*\.swi", re.IGNORECASE | re.ASCII)
+# ``WC.16.10.0003``, ``K.15.18.0013m``, ``Q.11.57``.
+_OS_RUNNING = re.compile(r"([A-Z]{1,2})((?:\.\d+){2,3})[a-z]*", re.ASCII)
+_OS_BOOT_IMAGE = re.compile(
+    r"^[ \t]*Boot Image[ \t]*:[ \t]*(Primary|Secondary)[ \t]*\r?$", re.MULTILINE | re.IGNORECASE
+)
+# ``show flash``. An empty slot has a size of 0 and no date or version.
+_OS_FLASH_SLOT = re.compile(
+    r"^[ \t]*(Primary|Secondary) Image[ \t]*:[ \t]*([\d,]+)(?:[ \t]+\S+[ \t]+(\S+))?[ \t]*\r?$",
+    re.MULTILINE | re.IGNORECASE,
+)
+_OS_DEFAULT_BOOT = re.compile(
+    r"^[ \t]*Default Boot(?: Image)?[ \t]*:[ \t]*(Primary|Secondary)[ \t]*\r?$", re.MULTILINE | re.IGNORECASE
+)
+_OS_SIGNED = re.compile(r"^[ \t]*Signature is valid\.?[ \t]*\r?$", re.MULTILINE | re.IGNORECASE)
+# The configuration copy a rollback boots with.
+_OS_KEPT_CONFIG = "plexus-pre-upgrade"
+_OS_CONFIG_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}", re.ASCII)
+_OS_CONTINUE = re.compile(r"(?:^|[.,!]\s+)(?:Do you want to )?continue\s*[\[(]\s*y/n\s*[\])]\s*\??$", re.IGNORECASE)
+_OS_YES_NO = re.compile(r"[\[(]\s*y(?:es)?\s*/\s*n(?:o)?\b[^\])]*[\])]\s*[?:]?$", re.IGNORECASE)
+_OS_SAVE_WORD = re.compile(r"\bsav(?:e|ed|ing)\b", re.IGNORECASE)
+_OS_FAILURE = re.compile(r"^\s*(?:%|Invalid input|Error\b|Unable to\b|Cannot\b)|\b(?:failed|aborted)\b", re.IGNORECASE)
+
+
+def _os_release_key(release: str | None) -> tuple[str, tuple[int, ...]] | None:
+    """``release`` as branch and numbers, None when it is not one."""
+    match = _OS_RUNNING.fullmatch(release or "")
+    return (match[1], tuple(int(part) for part in match[2].split(".")[1:])) if match else None
+
+
+def _os_flash_images(output: str) -> dict[str, tuple[int, str]]:
+    """``show flash`` as slot -> (size, version); "" where a slot shows no
+    readable version."""
+    images: dict[str, tuple[int, str]] = {}
+    for match in _OS_FLASH_SLOT.finditer(output or ""):
+        version = match[3] if match[3] and _OS_RUNNING.fullmatch(match[3]) else ""
+        images[match[1].lower()] = (int(match[2].replace(",", "") or 0), version)
+    return images
+
+
+def _os_active_config(output: str) -> str:
+    """The name of the active file in ``show config files``, "" unless exactly
+    one row is marked active. The layout is not confirmed on a switch."""
+    column, found = -1, []
+    for line in (output or "").splitlines():
+        cells = line.split("|")
+        if len(cells) != 3:
+            continue
+        if cells[0].strip().lower() == "id":
+            column = cells[1].lower().find("act")
+        elif column >= 0 and cells[0].strip().isdigit() and "*" in cells[1][column : column + 3]:
+            found.append(cells[2].strip())
+    return found[0] if len(found) == 1 and _OS_CONFIG_NAME.fullmatch(found[0]) else ""
 
 
 def _parse_serial(output: str) -> str | None:
@@ -274,8 +342,10 @@ class ArubaAOSCXDriver(CiscoStyleTables, Driver):
     # Releases and images
 
     def upgrade_claims_file(self, filename: str) -> bool:
-        # Arista images end in ``.swi`` too, so only the two AOS-CX name forms.
-        return _image_match(filename) is not None
+        # Arista and AOS-Switch images end in ``.swi`` too, so only the two
+        # AOS-CX name forms; its releases are 10.x.
+        match = _image_match(filename)
+        return match is not None and bool(match["family"] or match["a"] == "10")
 
     def upgrade_image_model_pattern(self, filename: str) -> str:
         match = _image_match(filename)
@@ -556,6 +626,13 @@ class ArubaOSSwitchDriver(Driver):
     display_name = "Aruba AOS-Switch / HP ProCurve"
     show_commands = show.ARUBA_OSSWITCH
     session_type = "hp_procurve"
+    image_platform = "aos-switch"
+    upgrade_adopts_default_images = True  # ``.swi`` rows stored as IOS-XE
+    # ``.swi`` rows that AOS-CX claimed before this platform read its own names.
+    upgrade_adopted_platforms = ("aos-cx",)
+    asks_before_install = True  # ``boot set-default`` and ``boot system`` ask
+    # The campaign steps of the design are not built.
+    upgrade_ready = False
 
     def route_table_commands(self) -> RouteTableCommands:
         # One routing table: no summary command and no VRFs.
@@ -669,6 +746,384 @@ class ArubaOSSwitchDriver(Driver):
 
     def parse_serial_number(self, output: str) -> str | None:
         return _parse_serial(output)
+
+    # ── Software upgrade capability surface ────────────────────────────────
+    #
+    # The design, with what no vendor page confirmed, is
+    # ``docs/superpowers/specs/2026-12-21-upgrade-arubaos-switch-design.md``.
+    # The layouts of ``show flash``, ``show config files`` and the prompts are
+    # not confirmed on a switch: a reply that cannot be read refuses it.
+    #
+    # An image path here is ``<slot>:<image name>``, built from the two checked
+    # parts only. The slot is the one the switch is not booted from, so the
+    # campaign's destination path does not apply. There is no install step, no
+    # ISSU and no commit.
+
+    def _image_slot(self, image_path: str) -> str:
+        slot, _, name = image_path.partition(":")
+        if slot not in _SLOTS:
+            raise DriverInputError("AOS-Switch images go to the primary or secondary slot only")
+        problem = self.upgrade_image_problem(name)
+        if problem:
+            raise DriverInputError(problem)
+        return slot
+
+    # Releases and images
+
+    def upgrade_claims_file(self, filename: str) -> bool:
+        return _OS_CLAIMED.fullmatch(filename or "") is not None
+
+    def upgrade_image_version(self, filename: str) -> str | None:
+        match = _OS_IMAGE_NAME.fullmatch(filename or "")
+        if not match or not self.upgrade_claims_file(filename):
+            return None
+        return f"{match[1]}.{match[2]}.{match[3]}.{match[4]}"
+
+    def upgrade_image_problem(self, filename: str, model: str | None = None) -> str:
+        # The model is not used: the branch of the running release decides.
+        if self.upgrade_image_version(filename) is None:
+            return "The image name is not an AOS-Switch image name (WC_16_07_0002.swi); a renamed file is refused"
+        return ""
+
+    def upgrade_running_version(self, output: str) -> str | None:
+        facts = parse_show_version(output)
+        if facts.os_device_type != "aruba_osswitch":
+            return None
+        release = facts.software_version or ""
+        return release if _OS_RUNNING.fullmatch(release) else None
+
+    def upgrade_release_matches(self, running: str | None, target: str | None) -> bool:
+        return bool(running) and running == target
+
+    def upgrade_release_problem(
+        self, running: str | None, target: str | None, *, issu: bool = False, model: str | None = None
+    ) -> str:
+        if issu:
+            return "ISSU not supported on this platform"
+        current, wanted = _os_release_key(running), _os_release_key(target)
+        if current is None:
+            return "The current release is unknown"
+        if wanted is None:
+            return "The target release is unknown"
+        if current[0] != wanted[0]:
+            return f"The image is for branch {wanted[0]}; the switch runs branch {current[0]}"
+        if wanted[1] < current[1]:
+            return f"Downgrades are done by hand: {target} is older than the running {running}"
+        return ""
+
+    def upgrade_series_problem(self, filename: str, version_output: str, system_output: str = "") -> str:
+        """Why the image is not shown to be for this switch, or "": the
+        branch of its name against that of the running release."""
+        problem = self.upgrade_image_problem(filename)
+        if problem:
+            return problem
+        running = _os_release_key(self.upgrade_running_version(version_output))
+        if running is None:
+            return "The current release is unknown"
+        branch = filename.partition("_")[0]
+        if branch != running[0]:
+            return f"The image is for branch {branch}; the switch runs branch {running[0]}"
+        return ""
+
+    # Storage check
+
+    def upgrade_booted_slot(self, version_output: str) -> str:
+        return _slot_of(_one_field(_OS_BOOT_IMAGE, version_output))
+
+    def upgrade_target_slot(self, version_output: str) -> str:
+        """The slot the switch is not booted from, "" when that is unknown."""
+        booted = self.upgrade_booted_slot(version_output)
+        return next(slot for slot in _SLOTS if slot != booted) if booted else ""
+
+    def upgrade_storage_commands(self, *, dual_supervisor: bool = False, members: int = 1) -> list[str]:
+        return ["show version", "show flash"]
+
+    def upgrade_storage_problem(self, outputs: dict[str, str], needed_bytes: int, *, members: int = 1) -> str:
+        # ``needed_bytes`` is not checked: no command is confirmed to report the
+        # room an image copy has, and a copy replaces the slot's image. A copy
+        # the switch refuses fails with the switch's own message.
+        version = outputs.get("show version", "")
+        if not self.upgrade_running_version(version):
+            return "The current release could not be read (show version)"
+        if not self.upgrade_booted_slot(version):
+            return "The booted slot could not be read (show version)"
+        if set(_os_flash_images(outputs.get("show flash", ""))) != set(_SLOTS):
+            return "The image slots could not be read (show flash)"
+        return ""
+
+    def upgrade_boot_vars_show_command(self) -> str:
+        return "show flash"
+
+    def parse_boot_vars(self, output: str) -> dict:
+        """``{"entries": [...], "default": slot, "releases": {slot: version}}``,
+        or ``{}`` when ``Default Boot`` cannot be read."""
+        slot = _slot_of(_one_field(_OS_DEFAULT_BOOT, output))
+        if not slot:
+            return {}
+        return {
+            "entries": [{"scope": "active", "boot": slot, "manual_boot": None, "config_register": None}],
+            "default": slot,
+            "releases": {name: version for name, (_, version) in _os_flash_images(output).items()},
+        }
+
+    def upgrade_overwrite_refusal(self, path: str, state: dict | None) -> str:
+        """``state``: ``parse_boot_vars`` of a ``show flash`` read just before
+        the copy, with ``"booted": slot``. Neither the booted slot nor the one
+        ``Default Boot`` names is written. Ask only when a copy is needed."""
+        slot = self._image_slot(path)
+        state = state or {}
+        booted = _slot_of(state.get("booted", ""))
+        if not booted:
+            return "The booted slot is unknown, so no image is copied"
+        if slot == booted:
+            return f"The switch is booted from the {slot} slot, which is never overwritten"
+        default = _slot_of(state.get("default", ""))
+        if default == booted:
+            return ""
+        releases = state.get("releases") or {}
+        held = ", ".join(f"{name} holds {releases.get(name) or 'no readable version'}" for name in _SLOTS)
+        named = f"Default Boot names the {default} slot" if default else "Default Boot could not be read"
+        return (
+            f"{named}, so nothing is copied to {slot} ({held}). Once you know nobody staged that image on purpose, "
+            f"run 'boot set-default flash {booted}' on the switch and run Prestage again"
+        )
+
+    # Transfer and image check
+
+    def upgrade_upload_image(
+        self,
+        host: str,
+        username: str,
+        password: str,
+        image_path: str,
+        file_path: str,
+        *,
+        verify: bool = True,
+        progress: Callable[[str, int, int], None] | None = None,
+        stop: threading.Event | None = None,
+    ) -> None:
+        """Send the local ``file_path`` over SFTP into the slot of
+        ``image_path``. ``verify`` is for HTTPS uploads and is not used."""
+        slot = self._image_slot(image_path)
+        name = image_path.partition(":")[2]
+        if not os.path.isfile(file_path):
+            raise ImageUploadError(f"Image {name} is not stored on the server", retry=False)
+
+        def failed(step: str, exc: Exception, *, retry: bool) -> ImageUploadError:
+            reply = str(exc) or type(exc).__name__
+            if password:
+                reply = reply.replace(password, "***")
+            return ImageUploadError(f"{step}: {reply[:300]}", retry=retry)
+
+        def sent(done: int, total: int) -> None:
+            if stop is not None and stop.is_set():
+                raise ImageUploadError("The upload was cancelled", retry=False)
+            if progress:
+                progress(name, total, done)
+
+        client = paramiko.SSHClient()
+        # The host key check of the command session (Netmiko's default).
+        client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        try:
+            try:
+                client.connect(
+                    host,
+                    username=username,
+                    password=password,
+                    look_for_keys=False,
+                    allow_agent=False,
+                    timeout=30,
+                )
+            except paramiko.AuthenticationException as exc:
+                raise failed("The switch refused the sign-in for the file copy", exc, retry=False) from None
+            except (OSError, EOFError, paramiko.SSHException) as exc:
+                raise failed("The switch could not be reached for the file copy", exc, retry=True) from None
+            try:
+                sftp = client.open_sftp()
+            except (OSError, EOFError, paramiko.SSHException) as exc:
+                raise failed(
+                    "The switch refused the SFTP session. It takes one at a time, and needs "
+                    "'ip ssh filetransfer' configured (which also turns TFTP off)",
+                    exc,
+                    retry=True,
+                ) from None
+            try:
+                sent(0, os.path.getsize(file_path))  # a cancel before the slot is touched
+                # ``confirm`` stats the file afterwards; the image check does that.
+                sftp.put(file_path, f"/os/{slot}", callback=sent, confirm=False)
+            except (OSError, EOFError, paramiko.SSHException) as exc:
+                raise failed(f"The copy to the {slot} slot failed", exc, retry=True) from None
+        finally:
+            client.close()
+
+    def upgrade_slot_show_commands(self) -> list[str]:
+        """The first answer ``upgrade_slot_problem`` reads; the second is that
+        of ``upgrade_image_verify_command``, which names the slot."""
+        return ["show flash"]
+
+    def upgrade_image_verify_command(self, slot: str, model: str) -> str:
+        if slot not in _SLOTS:
+            raise DriverInputError("AOS-Switch images go to the primary or secondary slot only")
+        return f"verify signature flash {slot}"
+
+    def parse_image_verify_problem(self, output: str) -> str:
+        """A release without the command passes (``parse_upgrade_advisories``
+        warns); any other answer than a valid signature fails."""
+        if show.command_rejected(output) or _OS_SIGNED.search(output or ""):
+            return ""
+        lines = (output or "").strip().splitlines()
+        return f"The signature was not reported valid: {lines[-1].strip()[:200] if lines else 'no answer'}"
+
+    def upgrade_slot_problem(
+        self,
+        image_path: str,
+        images_output: str,
+        verify_output: str,
+        sha256: str,
+        *,
+        skip_checksum: bool = False,
+        image_size: int = 0,
+    ) -> str:
+        """Why the slot does not hold the image, or "": its version, its size
+        (``image_size``: that of the local file), then its signature. No
+        command that hashes a flash image is confirmed, so ``sha256`` and
+        ``skip_checksum`` have no effect."""
+        slot = self._image_slot(image_path)
+        release = self.upgrade_image_version(image_path.partition(":")[2])
+        size, held = _os_flash_images(images_output).get(slot, (0, ""))
+        if held != release:
+            return f"The {slot} slot shows {held or 'no readable release'}, not {release}"
+        if image_size <= 0:
+            return f"The size of the {slot} slot could not be compared"
+        if size != image_size:
+            return f"The {slot} slot holds {size} bytes, the image file has {image_size}"
+        return self.parse_image_verify_problem(verify_output)
+
+    def upgrade_slot_release(self, image_path: str, images_output: str) -> str:
+        return _os_flash_images(images_output).get(self._image_slot(image_path), (0, ""))[1]
+
+    # Prestage
+
+    def upgrade_advisory_show_commands(self) -> list[str]:
+        return ["show version", "show flash"]
+
+    def parse_upgrade_advisories(self, outputs: dict[str, str]) -> list[str]:
+        """What a copy replaces; with the answer to the signature check among
+        ``outputs``, also that the release does not know it."""
+        warnings = []
+        target = self.upgrade_target_slot(outputs.get("show version", ""))
+        images = _os_flash_images(outputs.get("show flash", ""))
+        if not target or target not in images:
+            warnings.append("The booted slot or the image slots could not be read")
+        elif images[target][1]:
+            warnings.append(f"{target.title()} holds {images[target][1]}; a copy to it overwrites that")
+        if any(c.startswith("verify signature ") and show.command_rejected(o) for c, o in outputs.items()):
+            warnings.append("This release has no 'verify signature' command: the image signature was not checked")
+        return warnings
+
+    # Activate and reload. In order: ``save_config_commands``, the
+    # configuration copy, ``upgrade_boot_image_commands``, a ``show flash``
+    # for ``upgrade_boot_problem``, then ``upgrade_activate_commands``.
+
+    def upgrade_config_files_show_command(self) -> str:
+        return "show config files"
+
+    def upgrade_keep_config_command(self, output: str) -> str:
+        """The command that copies the active configuration, so that the old
+        release has one it can read. ``output``: that of
+        ``upgrade_config_files_show_command``."""
+        active = _os_active_config(output)
+        if not active:
+            raise DriverInputError("The active configuration file could not be read (show config files)")
+        if active.lower() == _OS_KEPT_CONFIG:
+            raise DriverInputError(
+                f"The switch runs on the configuration file {_OS_KEPT_CONFIG}, so no separate copy can be kept. "
+                "Boot it with its usual configuration file first"
+            )
+        return f"copy config {active} config {_OS_KEPT_CONFIG}"
+
+    def upgrade_boot_image_commands(self, image_path: str, *, dual_supervisor: bool = False) -> BootImageCommands:
+        return BootImageCommands([f"boot set-default flash {self._image_slot(image_path)}"], False)
+
+    def upgrade_boot_problem(self, image_path: str, state: dict | None) -> str:
+        """``state``: ``parse_boot_vars``."""
+        slot = self._image_slot(image_path)
+        default = (state or {}).get("default", "")
+        if default == slot:
+            return ""
+        return f"Default Boot names {default or 'no readable slot'}, not {slot}"
+
+    def upgrade_activate_commands(self, image_path: str, *, issu: bool = False) -> list[str]:
+        if issu:
+            raise DriverCapabilityError("AOS-Switch driver has no in-service (ISSU) activate; use a full reload")
+        return [f"boot system flash {self._image_slot(image_path)}"]
+
+    def upgrade_activate_prompt(self, output: str, *, issu: bool = False) -> UpgradeAnswer | None:
+        """For ``boot set-default`` and ``boot system``. A yes/no question that
+        is not the go-ahead is answered no. One about saving is left
+        unanswered: no may mean "reload without saving"."""
+        lines = (output or "").rstrip().splitlines()
+        line = lines[-1].strip() if lines else ""
+        if _OS_YES_NO.search(line) or line.endswith(("?", "]", "password:", "Password:")):
+            if _OS_SAVE_WORD.search(line):
+                return UpgradeAnswer("", f"Unexpected question about saving, not answered: {line}")
+            if _OS_CONTINUE.search(line):
+                return UpgradeAnswer("y")
+            if _OS_YES_NO.search(line):
+                return UpgradeAnswer("n", f"Unexpected question, answered no: {line}")
+            return UpgradeAnswer("", f"Unexpected question, not answered: {line}")
+        return None
+
+    def upgrade_activate_failure(self, output: str) -> str:
+        """For the configuration copy and both boot commands."""
+        return next((line.strip() for line in (output or "").splitlines() if _OS_FAILURE.search(line)), "")
+
+    def upgrade_restore_boot_commands(
+        self, previous_image: str, previous_boot: str = "", *, router: bool, stacked: bool
+    ) -> list[str]:
+        """Put ``Default Boot`` back to the slot booted before, so that the
+        next restart keeps the running release."""
+        return [f"boot set-default flash {self._previous_slot(previous_image)}"]
+
+    def upgrade_boot_restored(self, state: dict | None, previous_image: str, previous_boot: str) -> bool:
+        return (state or {}).get("default", "") == self._previous_slot(previous_image)
+
+    def upgrade_reboot_wait(self, *, members: int = 1) -> int:
+        # Plexus's own figure: some releases boot twice by themselves.
+        return 1800
+
+    # Commit or confirm
+
+    def upgrade_commit_command(self) -> str:
+        # The new release is permanent once it is the default: nothing to commit.
+        return ""
+
+    def upgrade_unsettled_advice(self, running_version: str, timer: str) -> str:
+        return (
+            f"The switch keeps {running_version}: this platform has no commit and no timer that rolls it back. "
+            "Plexus does not roll back by itself; the old release is in the other slot (see Rollback)."
+        )
+
+    # Rollback: by hand
+
+    def _previous_slot(self, previous_image: str) -> str:
+        slot = _slot_of(previous_image.partition(":")[0])
+        if not slot:
+            raise DriverInputError("The slot booted before the upgrade is unknown")
+        return slot
+
+    def upgrade_rollback_steps(self, previous_image: str, *, router: bool, stacked: bool) -> list[str]:
+        """``previous_image``: the slot booted before and its release, as
+        ``primary:WC.16.10.0009``."""
+        slot = self._previous_slot(previous_image)
+        release = previous_image.partition(":")[2]
+        return [
+            f"Run 'show flash' and check that the {slot} slot still holds {release or 'the previous release'}",
+            f"Run 'boot set-default flash {slot}'",
+            f"Run 'boot system flash {slot} config {_OS_KEPT_CONFIG}'",
+            f"To keep that configuration for later boots, run 'startup-default {slot} config {_OS_KEPT_CONFIG}'",
+            "Below 16.04 the switch makes new SSH keys, so the host key Plexus stored no longer matches",
+        ]
 
 
 @register_driver

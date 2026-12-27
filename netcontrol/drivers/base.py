@@ -724,6 +724,9 @@ class Driver:
     # Whether a stored image with the default platform is this platform's when
     # ``upgrade_claims_file`` says so: one uploaded before it claimed the name.
     upgrade_adopts_default_images: bool = False
+    # Other platforms a stored image may carry that are this platform's in the
+    # same way: ones whose driver claimed the name before this one did.
+    upgrade_adopted_platforms: tuple[str, ...] = ()
     # The filesystem an image is copied to.
     image_filesystem: str = "flash:"
     # What ``upgrade_checksum_show_command`` computes (a ``hashlib`` name).
@@ -1183,6 +1186,17 @@ class Driver:
         """The lower-case checksum in ``upgrade_checksum_show_command()`` output,
         None when it shows none."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_checksum()")
+
+    # ── A platform that keeps a configuration the old release can read ──
+
+    def upgrade_config_files_show_command(self) -> str:
+        """The command that lists the configuration files."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_config_files_show_command()")
+
+    def upgrade_keep_config_command(self, output: str) -> str:
+        """The command that copies the active one, from the reply of the
+        listing. Raises ``DriverInputError`` when no copy can be made."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_keep_config_command()")
 
     # ── A platform that takes the image into one of two slots over its API ──
 

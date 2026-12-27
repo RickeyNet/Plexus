@@ -1289,7 +1289,10 @@ def _with_version(image: dict) -> dict:
         version = (owner.upgrade_image_version(filename) if owner else None) or _image_name_version(filename)
         image = {**image, "version": version}
     stored = image.get("platform") or DEFAULT_IMAGE_PLATFORM
-    if owner is not None and owner.upgrade_adopts_default_images and stored == DEFAULT_IMAGE_PLATFORM:
+    if owner is not None and (
+        (owner.upgrade_adopts_default_images and stored == DEFAULT_IMAGE_PLATFORM)
+        or stored in owner.upgrade_adopted_platforms
+    ):
         image = {**image, "platform": owner.image_platform}
     return image
 

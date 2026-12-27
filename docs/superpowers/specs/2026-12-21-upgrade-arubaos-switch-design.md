@@ -1,6 +1,7 @@
 # Upgrading ArubaOS-Switch with the upgrade tool
 
-Status: design, not built yet. The design calls were made by the assistant under the
+Status: the driver methods are built (`netcontrol/drivers/aruba.py`, marked
+`upgrade_ready = False`); the campaign steps are not. The design calls were made by the assistant under the
 "fewer questions, just build" rule and have not been reviewed by the owner.
 
 Applies to device types `aruba_osswitch`, `aruba_procurve` and `hp_procurve`
