@@ -2317,15 +2317,30 @@ async def get_alert_closed_times(dedup_keys: Iterable[str]) -> dict[str, str]:
         await db.close()
 
 
-async def get_host_state_changes(since: str) -> dict[int, list[str]]:
-    """The times each host changed between up and down, from ``since``."""
+async def get_host_state_changes(since: str, down_after: int) -> dict[int, list[str]]:
+    """The times each host changed between up and down, from ``since``, for
+    the outages that were reported: ``down_after`` polls in a row failed,
+    counted from the poll that went down, or up to the one that came back."""
+    after = max(1, int(down_after))
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
-            """SELECT host_id, transition_at FROM availability_transitions
-               WHERE entity_type = 'host' AND entity_id = '' AND transition_at >= ?
-                 AND ((old_state = 'up' AND new_state = 'down') OR (old_state = 'down' AND new_state = 'up'))""",
-            (since,),
+            """SELECT t.host_id, t.transition_at FROM availability_transitions t
+               JOIN monitoring_polls p ON p.id = t.poll_id
+               WHERE t.entity_type = 'host' AND t.entity_id = '' AND t.transition_at >= ?
+                 AND ((t.old_state = 'up' AND t.new_state = 'down' AND ? = (
+                           SELECT COUNT(*) FROM (
+                               SELECT q.poll_status FROM monitoring_polls q
+                               WHERE q.host_id = t.host_id AND (q.polled_at, q.id) >= (p.polled_at, p.id)
+                               ORDER BY q.polled_at, q.id LIMIT ?
+                           ) r WHERE r.poll_status <> 'ok'))
+                   OR (t.old_state = 'down' AND t.new_state = 'up' AND ? = (
+                           SELECT COUNT(*) FROM (
+                               SELECT q.poll_status FROM monitoring_polls q
+                               WHERE q.host_id = t.host_id AND (q.polled_at, q.id) < (p.polled_at, p.id)
+                               ORDER BY q.polled_at DESC, q.id DESC LIMIT ?
+                           ) r WHERE r.poll_status <> 'ok')))""",
+            (since, after, after, after, after),
         )
         changes: dict[int, list[str]] = {}
         for row in rows_to_list(await cursor.fetchall()):
