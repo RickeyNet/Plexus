@@ -1,7 +1,7 @@
 # Monitoring, alerting and notification
 
-For the inventory poll, SNMP/ICMP/SSH health reads, alert
-rules/suppressions, SLA targets and rollups, SNMP traps, syslog rules, the flow
+For the inventory poll, SNMP/ICMP/SSH reads, alert
+rules/suppressions, SLA, SNMP traps, syslog rules, the flow
 collector, notification channels/webhooks/SIEM, remote pollers or retention.
 SLA: [SLA workflows](#inventory-and-topology-sla-workflows).
 Vendor collection: [integrations.md](integrations.md). [Routes and gates](../generated/api-routes/README.md),
@@ -21,7 +21,8 @@ Vendor collection: [integrations.md](integrations.md). [Routes and gates](../gen
 | CPU / memory from OID walks | `netcontrol/cpu_memory.py`; `tests/test_cpu_memory_reads.py` (per vendor family) |
 | Custom pollers: OID profiles, MIBs, walk, REST | `netcontrol/custom_oids.py`, `safe_expr.py`, `snmp_mibs.py`, `rest_pollers.py`; routes `reporting.py`, `rest_pollers.py` |
 | Status poll; interface choices and walks | `netcontrol/status_poll.py`, `interface_choices.py` |
-| Interface history tiers, day partitions, capacity trend and alerts | `netcontrol/interface_history.py`, `capacity_alerts.py`, `routes/db/interface_history.py` |
+| Interface history tiers, day partitions, capacity trend (`interface_utilization_trends`) | `netcontrol/interface_history.py`, `routes/db/interface_history.py` |
+| Capacity alert rules (`if_utilization_p95`, `if_days_to_threshold`): daily tier, never at a poll | `netcontrol/capacity_alerts.py` |
 | Metric samples, rollups, vendor OID map, trap/syslog receivers | `netcontrol/routes/metrics_engine.py` (`VENDOR_OID_DEFAULTS`, `resolve_oids_for_device`, `emit_metric_samples_from_poll`, `_downsampling_loop`, `start_trap_receiver`, `handle_syslog_message`) |
 | Traps | `netcontrol/snmp_trap_codec.py`, `snmpv3_traps.py`, `snmpv3_engine.py`, `routes/db/snmp_engine.py`, `netcontrol/snmp_traps/` (OID registry per vendor, `name_trap`), `netcontrol/trap_rules.py` |
 | Event viewer | `netcontrol/routes/event_viewer.py` |
@@ -42,9 +43,9 @@ Vendor collection: [integrations.md](integrations.md). [Routes and gates](../gen
 | Correlation rules | `correlation_rules.py` in `netcontrol/` (`replay`), its `routes/`, `routes/db/` |
 | Host health | `netcontrol/host_health.py`, `health_history.py`, `routes/db/host_health.py`; `/api/monitoring/hosts/{id}/health*`, `/health-rollup`, `/health-trend`, alert `reason` |
 
-Docs (`docs/`): `monitoring.md`, `sla-monitoring.md`, `snmp-traps.md`, `syslog-rules.md`,
-`flow-collector.md`, `alert-notification-channels.md`, `webhooks.md`,
-`maintenance-windows.md`, `remote-pollers.md`.
+Docs (`docs/`): `monitoring.md`, `sla-monitoring.md`, `snmp-traps.md`,
+`syslog-rules.md`, `flow-collector.md`, `alert-notification-channels.md`,
+`webhooks.md`, `maintenance-windows.md`, `remote-pollers.md`.
 
 ## Data flow
 
@@ -83,8 +84,8 @@ _alert_escalation_loop -> _run_alert_escalation (severity bump after escalation_
     + escalation_policies.run_policy_pass
 ```
 
-Other producers (same hook and channels): trap/syslog rules, topology
-availability and SLA, vendor feeds, probes, path tests, services, Cato
+Other producers (same hook and channels): trap/syslog rules, topology SLA,
+availability, vendor feeds, probes, path tests, services, Cato
 checks, poller offline, OPNsense rule changes, route monitor. Software
 alerts: `software_alerts`, channels called directly.
 
@@ -99,12 +100,12 @@ config-backup/drift trigger and `monitoring_repoll`. Custom trap and syslog rule
 
 ## Inventory and topology SLA workflows
 
-**Shared schedule.** `lifespan` in `netcontrol/app.py` starts `_sla_rollup_loop`
+**Shared schedule.** `lifespan` (`netcontrol/app.py`) starts `_sla_rollup_loop`
 (`netcontrol/routes/monitoring.py`). While monitoring is enabled it calls `run_sla_cycle`
-on `sla_rollup_interval_seconds` (default 3,600 plus jitter; setting in `netcontrol/routes/state.py`).
-`POST /api/sla/evaluate` runs the same pass on demand (admin only). That pass rolls up host
-polls, then evaluates host and topology targets. Both classify values with `classify_sla_value`:
-`met`, `warn`, `breach`, or `no_data`. A target's `provider` decides which evaluator handles it.
+every `sla_rollup_interval_seconds` (default 3,600 plus jitter; `netcontrol/routes/state.py`).
+`POST /api/sla/evaluate` runs it on demand (admin only). It rolls up host
+polls, then evaluates host and topology targets, both with `classify_sla_value`:
+`met`, `warn`, `breach`, or `no_data`. A target's `provider` picks the evaluator.
 
 | Stage | Inventory hosts (poll results) | Topology entities (vendor state) |
 |---|---|---|
@@ -134,17 +135,17 @@ polls, then evaluates host and topology targets. Both classify values with `clas
 | `interface_ts_tiers` hourly / daily (p95) | 60 d / 400 d | `interface_hourly_retention_days` / `interface_daily_retention_days` |
 | `trap_syslog_events` | 30 d | `event_retention_days` |
 
-Cleanup: `_monitoring_retention_loop`, every `retention_interval_seconds` (one
+Cleanup: `_monitoring_retention_loop` every `retention_interval_seconds` (one
 server); new table: a `_retention_steps` row.
 
 ## Background loops
 
-Recipe: the `add-background-loop` skill. Every poller, collector, sync and
-prune job is an `async def *_loop()`; the loop contract is in
-[app-and-auth.md](app-and-auth.md) "Startup". All loops:
+Recipe: skill `add-background-loop`. Every poller, collector, sync and
+prune job is an `async def *_loop()`; its contract is in
+[app-and-auth.md](app-and-auth.md) "Startup". All:
 `agent-index/generated/background-loops.md`.
 
-- **Started** from the `lifespan` tuple, or by a start/stop pair keeping the
+- **Started** from the `lifespan` tuple, or a start/stop pair with the
   task in a module global (`notification_channels.start_dispatcher`).
 - **Settings**: read `state.<NAME>_CONFIG` each pass (a PUT replaces the
   dict). Pattern: `update_ipam_sync_config_api`, `wake_ipam_sync`.
@@ -152,15 +153,14 @@ prune job is an `async def *_loop()`; the loop contract is in
   `ScheduleWake`; interval and enabled read each pass); `pass_on_wake` runs
   the pass on a wake (IPAM snapshot loop).
 - **Active and standby** (`deploy/DEPLOYMENT.md`, `tests/test_standby_server.py`):
-  no leader; every process on the database runs every loop, so run-once work
-  claims: `claim_scheduled_run` (`run:<name>` in `auth_settings`, gap
-  `schedule_wake.claim_gap`), hosts (`claim_poll_hosts`; fake-host sweep tests
+  no leader; every process runs every loop, so run-once work claims:
+  `claim_scheduled_run` (`run:<name>` in `auth_settings`, gap `schedule_wake.claim_gap`), hosts (`claim_poll_hosts`; fake-host sweep tests
   patch it), `SKIP LOCKED` rows (`claim_due_synthetic_probes`, `claim_due_path_tests`,
   `claim_due_cert_scans`), leases (`claim_vendor_alert_feed`, `claim_notification_outbox`).
   Trap/syslog state is restored only where `receiver_running`. `ha_health.py`
-  is device redundancy.
+  is for device redundancy.
 - **Testing:** call the pass (`_run_monitoring_poll_once`, `run_sla_cycle`).
-  The loop: interval 0, the pass raises once, then `CancelledError`
+  Loop: interval 0, the pass raises once, then `CancelledError`
   (`tests/test_ldap_recheck.py`); patching `asyncio.sleep` is process-wide.
   An entered `TestClient` starts the loops: patch `_start_jittered`.
 
@@ -173,7 +173,7 @@ Steps: skill `add-monitoring-metric-or-alert`.
 - Alert creation/dedup/hold/cooldown, one open row per key (unique; a lost race bumps the winner): `db.create_monitoring_alert`; open keys: `db.list_open_monitoring_alert_keys`.
 - Suppression match: `maintenance_schedule.suppression_matches`; for an alert sent through
   `topology_availability.deliver_alert` (a host or none), `alert_suppressed(host, metric)`.
-- Producers outside the poll that raise, escalate and resolve on level changes: `dhcp_pools.record_api_pools` (`dhcp_pools.level`), `ipam_snapshots.evaluate_fill_alerts`
+- Non-poll producers that raise, escalate and resolve on level changes: `dhcp_pools.record_api_pools` (`dhcp_pools.level`), `ipam_snapshots.evaluate_fill_alerts`
   (`ipam_subnet_alerts`; one key per subnet and VRF, raised to critical with `db.escalate_alert`).
 - Compare: `_check_threshold`; user rule conditions, Test replay: `alert_rule_conditions`; SLA: `classify_sla_value`.
 - Uptime: `time_weighted_uptime`; a host's: `get_host_uptime`.
@@ -190,7 +190,7 @@ Steps: skill `add-monitoring-metric-or-alert`.
 - Notices wait in `notification_outbox`; a drop or give-up is a `monitoring_alert_notifications` row (`attempts` 0: dropped).
 - Notice routing `target_channel_ids`; rate limit, digest `_claim_pass`; syslog/trap scope `Rule.covers`.
 - A NEW alert joins its incident before its notice (`root_host_id` when known); an opening one sends `event: incident`.
-- A source resolve sends a recovery notice; a close that is none (mute, rule removed) passes `notify=False`. A hostless alert takes a `subject_kind`.
+- A source resolve sends a recovery notice; other closes (mute, rule removed) pass `notify=False`. A hostless alert takes a `subject_kind`.
 - Alert `state` (open/acknowledged/resolved, 0205): `acknowledged = 0` iff open; each write sets both (`resolve_alerts_by_operator`, `expire_alert_acknowledgements`)
 - The notification hook fires only on a NEW alert row (no dedup bump or reopen in cooldown), except `db.escalate_alert`: one `event: escalated` notice each (new severity vs channel floor, rule's `channel_ids`); never UPDATE `severity` directly.
 - A value the poll did not read raises and resolves nothing: rules fire on `_metric_read_from_poll` (`vpn_read`, `routes_read`, empty `if_details`, a failed poll), never on `_metric_value_from_poll`'s 0.

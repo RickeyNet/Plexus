@@ -130,6 +130,28 @@ async def test_suppressed_host_raises_no_flapping_alert(notices):
     assert notices == []
 
 
+async def test_missed_polls_too_short_to_report_are_not_flapping(notices, monkeypatch):
+    monkeypatch.setitem(state.MONITORING_CONFIG, "host_down_after_polls", 2)
+    host = await _host()
+    await _poll(host, "ok", "error", "ok", "error", "ok")
+    assert await _open() == []
+    assert notices == []
+
+
+async def test_a_single_missed_poll_does_not_end_flapping(notices, monkeypatch):
+    monkeypatch.setitem(state.MONITORING_CONFIG, "host_down_after_polls", 2)
+    host = await _host()
+    await _poll(host, "ok", "error", "error", "ok", "error", "error", "ok")
+    assert await _open() == ["host_flapping"]
+    notices.clear()
+    await _age_history()
+    await _poll(host, "error")
+    assert await _open() == ["host_flapping"]
+    await _poll(host, "ok")
+    assert await _open() == []
+    assert notices == [("resolved", "host_flapping")]
+
+
 # ── Collected devices ────────────────────────────────────────────────────────
 
 
