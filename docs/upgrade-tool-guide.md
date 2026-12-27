@@ -1595,7 +1595,7 @@ Each refusal stops before anything is changed. None has an override unless it na
 
 Netgear M4250, M4300 and M4350 managed switches (device type `netgear_prosafe`) keep two software images, `image1` and `image2`. One runs and one is the backup. The upgrade writes only the backup, so the running release is never touched.
 
-**Not available yet.** A campaign refuses these switches with "Upgrades are not available on this platform yet", so the steps below do not run until the switch type is turned on. The campaign form does not yet show the Netgear options (the image server for M4300 and the sign-in password option), and **Check status** does not cover these switches. What follows describes the steps as built.
+Upgrade campaigns run Prestage, Transfer, Activate, Verify and **Check status** on these switches. There is no Commit, no ISSU and no roll-back button.
 
 These steps have not been run on a Netgear switch. The commands come from Netgear's CLI manuals and release notes, and several of their prompts and outputs are not printed there. When the switch's reply is not the one Plexus expects, the step stops before the next change.
 
@@ -1628,6 +1628,14 @@ The name must be `<family>-v<a.b.c.d>.stk`, at most 31 characters, with four num
 | Transfer | Copies the image into the backup slot only, then checks it | M4250 and M4350: if `ip scp server enable` is off, `configure`, `ip scp server enable`, `exit`. Plexus then pushes the file over SCP to `backup`, and sends `no ip scp server enable` afterwards, also when the push fails. M4300: `copy tftp://<server>/<file> image1` (or `image2`), answering `y` to the start prompt. On M4250 and M4350, `image verify <slot>` follows the copy |
 | Activate | Selects the new image and reloads the switch. This is the outage | `write memory confirm`, then `boot system image1` (or `image2`), with no unit number so it applies to every member, then `update bootcode` (about three minutes; do not power the switch off), then `reload`, answering `y` |
 | Verify | Signs in again after the reload and compares the switch with the state taken before Activate | None |
+| Check status | Reads what is on the switch. A switch on the target is marked done only when every unit runs it and no Activate is still to be compared; otherwise the Transfer column shows what the backup slot holds | None. Reads: `show version`, `show bootvar`, `show switch`, and on M4250 and M4350 `image verify <slot>` |
+
+### Campaign options for Netgear
+
+| Option | What it does |
+|---|---|
+| **Image server (Netgear M4300)** | A `tftp://` address of a server you run, and the folder that holds the image, such as `tftp://192.0.2.20/`. The M4300 copies the image from it. TFTP is not encrypted or authenticated. Plexus runs no TFTP server. Without it, Transfer passes only when you have copied the image to the backup slot by hand |
+| **I have checked that sign-in passwords survive this upgrade** | Lets Activate take an M4300 from 12.0.15.7 or earlier to 12.0.17.6 or later. User, line and enable passwords stored as salted MD5, and SNMPv3 MD5 and SHA passwords, are not kept. Have console access; SNMPv3 monitoring may stop until those passwords are set again |
 
 Between the steps Plexus reads `show bootvar` and checks that the switch shows the new release. Transfer checks that the target release is in the backup slot on every unit, and Activate checks that it is selected before it sends `update bootcode`. On M4250 and M4350, `image verify` runs again before `boot system`, so an image left by an interrupted Transfer is not booted without its check. On M4300 the image is checked by its version only.
 
@@ -1679,7 +1687,7 @@ Prestage, Transfer and Activate check these before they change anything, unless 
 - An image name that does not match the rules under Image names above, or a family that is not the model's.
 - A `show bootvar` the parser cannot read, or units that disagree on the active slot.
 - A target release older than the running one. There is no downgrade.
-- An M4300 stored with user, line or enable passwords in a form the new release does not keep, when it goes from 12.0.15.7 or earlier to 12.0.17.6 or later. Activate refuses it unless the sign-in password option is set. The campaign form does not offer that option yet, so from the form the upgrade stays refused.
+- An M4300 stored with user, line or enable passwords in a form the new release does not keep, when it goes from 12.0.15.7 or earlier to 12.0.17.6 or later. Activate refuses it unless the sign-in password option is set.
 - A stack member that is not `OK` in `show switch`.
 - Too little free space in flash, when `dir` shows the free space. Plexus deletes nothing to make room.
 - An M4300 that needs a copy when no image server is set. Set the image server, or copy the image to the backup slot by hand.

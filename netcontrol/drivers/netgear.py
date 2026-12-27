@@ -29,9 +29,9 @@ The ``upgrade_*`` methods follow
 docs/superpowers/specs/2026-12-21-upgrade-netgear-prosafe-design.md: M4250,
 M4300 and M4350 keep two images, ``image1`` and ``image2``, and a method that
 takes an image path here takes that slot name. No switch has been tried: a
-reply that is not the expected one refuses. The campaign runs Prestage,
-Transfer, Activate and Verify with them; the upgrade tool stays off
-(``upgrade_ready``) until Check status and the campaign form know them too.
+reply that is not the expected one refuses. A campaign runs Prestage,
+Transfer, Activate, Verify and Check status with them. There is no commit, no
+ISSU and no roll-back button.
 """
 
 from __future__ import annotations
@@ -184,7 +184,6 @@ class NetgearManagedDriver(Driver):
     show_commands = show.NETGEAR
     template_platform = "broadcom_icos"
     image_platform = "netgear_prosafe"
-    upgrade_ready = False
 
     # ── Upgrade: releases and images ──
 

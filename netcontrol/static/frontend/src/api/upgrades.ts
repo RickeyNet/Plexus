@@ -344,6 +344,10 @@ export interface UpgradeCampaignOptions {
   // Activate) and a module that is not ok before Activate become warnings.
   // skip_health_check does not do this.
   allow_degraded_chassis?: boolean;
+  // Netgear M4300: the tftp:// server and folder the switch copies the image from.
+  image_server_url?: string;
+  // Netgear M4300: the operator checked that sign-in passwords survive the upgrade.
+  accept_password_reset?: boolean;
   parallel?: number;
   retries?: number;
 }
