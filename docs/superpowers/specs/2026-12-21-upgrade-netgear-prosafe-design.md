@@ -1,12 +1,14 @@
 # Upgrade tool: Netgear ProSAFE (`netgear_prosafe`)
 
-Status: design, not built yet. Nothing here has been run against a Netgear
+Status: the driver's commands and parsers are built, and so are the Prestage,
+Transfer, Activate and Verify steps. Check status, the campaign form's options
+and the user guides are not, so the upgrade tool stays off for these switches. Nothing here has been run against a Netgear
 switch. The design calls were made by the assistant under the "fewer questions,
 just build" rule and have not been reviewed by the owner.
 
 It builds on `2026-12-21-upgrade-state-verification-design.md` (snapshot before
 Activate, comparison after the reboot, Hold before commit) and on the driver in
-`netcontrol/drivers/netgear.py`, which today has no upgrade capability at all.
+`netcontrol/drivers/netgear.py`.
 
 **Unconfirmed** below means: no Netgear page that was read states it. The build
 must confirm it on a switch (or a newer manual) before relying on it, and must

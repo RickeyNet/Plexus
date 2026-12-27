@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from datetime import UTC, datetime
 
 import httpx
@@ -1606,6 +1607,16 @@ def test_api_cato_sample_is_merged_into_the_topology(api):
     assert export.status_code == 200 and "PoP New York" in export.text
 
 
+def _finished_build(api, started, seconds: float = 30.0) -> dict:
+    """The collection job ``started`` answered with, once it no longer runs."""
+    deadline = time.monotonic() + seconds
+    while True:
+        job = api.get(f"/api/sources/builds/{started.json()['job_id']}").json()
+        if job["status"] != "running" or time.monotonic() > deadline:
+            return job
+        time.sleep(0.02)
+
+
 def test_api_cato_build_job_runs_the_cato_collector(api, monkeypatch):
     import netcontrol.routes.meraki_topology as routes_module
 
@@ -1620,11 +1631,7 @@ def test_api_cato_build_job_runs_the_cato_collector(api, monkeypatch):
     started = api.post(f"/api/sources/{org['id']}/build")
     assert started.status_code == 202, started.text
 
-    job = {}
-    for _ in range(200):
-        job = api.get(f"/api/sources/builds/{started.json()['job_id']}").json()
-        if job["status"] != "running":
-            break
+    job = _finished_build(api, started)
     assert job["status"] == "completed", job
     assert job["result"]["summary"]["sites"] == 4 and "clients_tracked" not in job["result"]
     # The snapshot is named after the entry, not the collector's placeholder.
@@ -1646,11 +1653,7 @@ def test_api_collection_warnings_are_listed_for_the_sources_dialog(api, monkeypa
     body = {"name": "Warned Cato", "provider": "cato", "org_id": "4243", "api_key": "k"}
     org = api.post("/api/sources", json=body).json()["org"]
     started = api.post(f"/api/sources/{org['id']}/build")
-    job = {}
-    for _ in range(200):
-        job = api.get(f"/api/sources/builds/{started.json()['job_id']}").json()
-        if job["status"] != "running":
-            break
+    job = _finished_build(api, started)
     assert job["status"] == "partial", job
 
     sources = api.get("/api/topology/sources").json()["sources"]
@@ -1695,11 +1698,7 @@ def test_api_cato_build_needs_an_account_id(api):
     org = api.post("/api/sources", json={"name": "NoAccount", "provider": "cato", "api_key": "k"}).json()["org"]
     started = api.post(f"/api/sources/{org['id']}/build")
     assert started.status_code == 202
-    job = {}
-    for _ in range(200):
-        job = api.get(f"/api/sources/builds/{started.json()['job_id']}").json()
-        if job["status"] != "running":
-            break
+    job = _finished_build(api, started)
     assert job["status"] == "failed" and "account ID" in job["error"]
 
 

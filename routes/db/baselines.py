@@ -748,6 +748,7 @@ async def update_upgrade_device(device_id, **kwargs):
             "previous_boot_sha512",
             "restart_note",
             "stack_members",
+            "scp_server_enabled",
             "started_at",
             "completed_at",
             # APC Smart-UPS devices (netcontrol.integrations.apc.upgrade)
