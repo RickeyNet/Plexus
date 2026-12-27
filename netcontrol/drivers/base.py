@@ -1229,9 +1229,11 @@ class Driver:
         verify: bool = True,
         progress: Callable[[str, int, int], None] | None = None,
         stop: threading.Event | None = None,
+        session=None,
     ) -> None:
         """Send the local ``file_path`` to the device over its API, to
-        ``image_path``. Raises ``ImageUploadError``."""
+        ``image_path``. ``session`` is the open command session, for a copy
+        that checks the device against it. Raises ``ImageUploadError``."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_upload_image()")
 
     def upgrade_booted_slot(self, version_output: str) -> str:

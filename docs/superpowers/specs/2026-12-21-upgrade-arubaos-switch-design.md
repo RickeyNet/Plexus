@@ -128,8 +128,8 @@ once `ip ssh filetransfer` is configured, one session at a time [extract].
 
 - Netmiko has no file transfer class for this platform, so the existing
   `file_transfer` call cannot be used. The driver needs its own SFTP put
-  (paramiko) with the same progress reporting and retries, and the same SSH host
-  key check as the command session.
+  (paramiko) with the same progress reporting and retries. It accepts only the
+  SSH host key that the open command session saw.
 - The remote paths of the slots are `/os/primary` and `/os/secondary`
   [extract]: the switch's file tree under "SCP/SFTP operating notes", page 269
   of the [2530 management guide for 16.05](https://www.manualslib.com/manual/1536241/Aruba-2530.html?page=269)

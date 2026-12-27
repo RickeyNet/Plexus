@@ -6345,7 +6345,7 @@ async def _slot_image_problem(
 
 
 async def _upload_image(
-    driver, campaign_id, dev_id, ip, credentials, options, path: str, file_path: str, attempt: int
+    session, driver, campaign_id, dev_id, ip, credentials, options, path: str, file_path: str, attempt: int
 ) -> None:
     """One upload, with live progress. A cancelled campaign stops it."""
     stop = threading.Event()
@@ -6361,6 +6361,7 @@ async def _upload_image(
             verify=not options.get(_SKIP_TLS_VERIFY),
             progress=progress,
             stop=stop,
+            session=session,
         )
     except asyncio.CancelledError:
         stop.set()  # the thread runs on until its next read of the file
@@ -6446,7 +6447,9 @@ async def _transfer_to_slot(
             await _emit(campaign_id, dev_id, "info", f"Uploading {image_name} to the {slot} slot...", host=ip)
             upload_error = None
             try:
-                await _upload_image(driver, campaign_id, dev_id, ip, credentials, options, path, file_path, attempt)
+                await _upload_image(
+                    check_conn or conn, driver, campaign_id, dev_id, ip, credentials, options, path, file_path, attempt
+                )
             except ImageUploadError as exc:
                 upload_error = exc
                 await _emit(campaign_id, dev_id, "warn", str(exc), host=ip)

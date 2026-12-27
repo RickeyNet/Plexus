@@ -217,14 +217,35 @@ class FakeSftp:
         callback(SIZE, SIZE)
 
 
+class FakeHostKey:
+    def get_name(self):
+        return "ssh-ed25519"
+
+
+class FakeSession:
+    """The command session, down to the host key it saw."""
+
+    host_key = FakeHostKey()
+
+    @property
+    def remote_conn(self):
+        return self
+
+    def get_transport(self):
+        return self
+
+    def get_remote_server_key(self):
+        return self.host_key
+
+
 class FakeClient:
     connect_error = sftp_error = put_error = None
 
     def __init__(self):
-        self.sent, self.closed, self.policy = [], False, None
+        self.sent, self.closed, self.pinned = [], False, paramiko.HostKeys()
 
-    def set_missing_host_key_policy(self, policy):
-        self.policy = policy
+    def get_host_keys(self):
+        return self.pinned
 
     def connect(self, host, **kwargs):
         if self.connect_error:
@@ -254,6 +275,7 @@ def image(tmp_path):
 
 
 def upload(image, **kwargs):
+    kwargs.setdefault("session", FakeSession())
     SW.upgrade_upload_image("192.0.2.20", "operator", "invented-secret", PATH, image, **kwargs)
 
 
@@ -261,7 +283,7 @@ def test_upload_into_the_slot(client, image):
     seen = []
     upload(image, progress=lambda *args: seen.append(args))
     assert client.sent == ["/os/secondary"] and client.closed
-    assert isinstance(client.policy, paramiko.AutoAddPolicy)
+    assert client.pinned["192.0.2.20"]["ssh-ed25519"] is FakeSession.host_key
     assert seen[-1] == (NAME, SIZE, SIZE)
 
 
@@ -270,6 +292,12 @@ def test_upload_into_the_slot(client, image):
     [
         ("connect_error", paramiko.AuthenticationException("denied invented-secret"), "sign-in", False),
         ("connect_error", OSError("timed out"), "reached", True),
+        (
+            "connect_error",
+            paramiko.BadHostKeyException("192.0.2.20", paramiko.PKey(), paramiko.PKey()),
+            "different SSH host",
+            False,
+        ),
         ("sftp_error", paramiko.SSHException("channel closed"), "ip ssh filetransfer", True),
         ("put_error", OSError("No space left on flash"), "No space left on flash", True),
     ],
@@ -280,6 +308,12 @@ def test_upload_failures(client, image, attribute, error, text, retry):
         upload(image)
     assert text in str(raised.value) and "invented-secret" not in str(raised.value)
     assert raised.value.retry is retry and client.closed
+
+
+def test_upload_needs_the_session_host_key(client, image):
+    with pytest.raises(ImageUploadError, match="no SSH host"):
+        upload(image, session=None)
+    assert client.sent == []
 
 
 def test_a_cancelled_upload_writes_nothing(client, image):

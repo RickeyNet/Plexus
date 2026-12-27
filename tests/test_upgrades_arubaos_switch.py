@@ -186,7 +186,8 @@ def run(monkeypatch: pytest.MonkeyPatch, tmp_path):
             raise ConnectionError("no route")
         return _Conn(switch)
 
-    def upload(self, host, username, password, path, file_path, *, verify, progress, stop):
+    def upload(self, host, username, password, path, file_path, *, verify, progress, stop, session):
+        assert session.is_alive()
         switch.uploads.append(path)
         progress(_IMAGE, _SIZE, _SIZE)
         if switch.upload_error:

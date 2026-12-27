@@ -486,6 +486,7 @@ class ArubaAOSCXDriver(CiscoStyleTables, Driver):
         verify: bool = True,
         progress: Callable[[str, int, int], None] | None = None,
         stop: threading.Event | None = None,
+        session=None,
     ) -> None:
         """Send the local ``file_path`` into the slot of ``image_path``."""
         slot = self._image_slot(image_path)
@@ -939,9 +940,13 @@ class ArubaOSSwitchDriver(Driver):
         verify: bool = True,
         progress: Callable[[str, int, int], None] | None = None,
         stop: threading.Event | None = None,
+        session=None,
     ) -> None:
         """Send the local ``file_path`` over SFTP into the slot of
-        ``image_path``. ``verify`` is for HTTPS uploads and is not used."""
+        ``image_path``. ``verify`` is for HTTPS uploads and is not used.
+
+        ``session``: the signed-in command session. The copy goes only to a
+        switch that shows the same SSH host key."""
         slot = self._image_slot(image_path)
         name = image_path.partition(":")[2]
         if not os.path.isfile(file_path):
@@ -959,9 +964,16 @@ class ArubaOSSwitchDriver(Driver):
             if progress:
                 progress(name, total, done)
 
+        try:
+            host_key = session.remote_conn.get_transport().get_remote_server_key()
+        except (AttributeError, paramiko.SSHException) as exc:
+            raise failed(
+                "The command session has no SSH host key to check the file copy against", exc, retry=True
+            ) from None
+
+        # Paramiko rejects any other key, before it sends the password.
         client = paramiko.SSHClient()
-        # The host key check of the command session (Netmiko's default).
-        client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        client.get_host_keys().add(host, host_key.get_name(), host_key)
         try:
             try:
                 client.connect(
@@ -974,6 +986,11 @@ class ArubaOSSwitchDriver(Driver):
                 )
             except paramiko.AuthenticationException as exc:
                 raise failed("The switch refused the sign-in for the file copy", exc, retry=False) from None
+            except paramiko.BadHostKeyException:
+                raise ImageUploadError(
+                    "The file copy reached a different SSH host key than the command session, so nothing was sent",
+                    retry=False,
+                ) from None
             except (OSError, EOFError, paramiko.SSHException) as exc:
                 raise failed("The switch could not be reached for the file copy", exc, retry=True) from None
             try:
