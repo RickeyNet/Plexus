@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Monitoring: baseline deviation alerts left open by a baseline rule turned off or deleted on an earlier release now close when Plexus starts, with no recovery notice
 - Fixed: Alert notifications: a notice waiting behind another on the same channel could go out up to 5 seconds late. It now goes as soon as the channel is free.
 - Monitoring: a poll that was still running when a device was set to **Off** no longer leaves an alert open on it, and setting a device to **Off** now also closes the DHCP pool alerts its polls raised.
 - Monitoring: the Alerts list on **Open** now shows how many acknowledged alerts it leaves out, with a link that lists them. See [Alerts](docs/monitoring.md#alerts).

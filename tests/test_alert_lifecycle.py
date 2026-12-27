@@ -1352,3 +1352,31 @@ async def test_a_baseline_rule_turned_off_during_a_poll_leaves_no_alert_open(bas
     await baseline["poll"](host_id, 90.0)
     (alert,) = await _alerts(host_id)
     assert alert["acknowledged_by"] == db_module.RULE_REMOVED_RESOLVED_BY and alert["cleared_at"]
+
+
+async def test_app_start_closes_a_baseline_alert_no_rule_covers(monkeypatch, request):
+    from mcp_helpers import admin_client
+
+    _, host_id = await _host()
+    await db_module.create_monitoring_alert(
+        host_id=host_id,
+        poll_id=await db_module.create_monitoring_poll(host_id),
+        alert_type="baseline_deviation",
+        metric="baseline_cpu_percent",
+        message="CPU outside its baseline",
+        severity="warning",
+        dedup_key=f"{host_id}:baseline:cpu_percent",
+    )
+    notices: list[dict] = []
+
+    async def _resolved(alert: dict) -> None:
+        notices.append(alert)
+
+    monkeypatch.setattr(db_monitoring, "_alert_resolved_hook", _resolved)
+
+    admin_client(monkeypatch, request)  # runs the app lifespan
+
+    [alert] = await _alerts(host_id)
+    assert alert["state"] == "resolved" and alert["cleared_at"]
+    assert alert["acknowledged_by"] == db_module.RULE_REMOVED_RESOLVED_BY
+    assert not notices

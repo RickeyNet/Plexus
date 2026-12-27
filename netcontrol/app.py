@@ -135,7 +135,10 @@ from netcontrol.routes.auth import (
     verify_radius_user,
     verify_tacacs_user,
 )
-from netcontrol.routes.baseline_alerting import router as baseline_alerting_router
+from netcontrol.routes.baseline_alerting import (
+    close_orphaned_alerts as close_orphaned_baseline_alerts,
+    router as baseline_alerting_router,
+)
 from netcontrol.routes.billing import (
     router as billing_router,
 )
@@ -2079,6 +2082,14 @@ async def lifespan(app: FastAPI):
             LOGGER.info("Re-encrypted %s legacy cloud account credential row(s)", reencrypted)
     except Exception as exc:
         LOGGER.warning("cloud auth_config re-encryption pass failed: %s", type(exc).__name__)
+    # Baseline alerts no enabled rule covers any more (a rule turned off or
+    # deleted on an earlier release): no poll would ever close them.
+    try:
+        closed = await close_orphaned_baseline_alerts()
+        if closed:
+            LOGGER.info("Closed %s baseline deviation alert(s) with no rule left", closed)
+    except Exception as exc:
+        LOGGER.warning("orphaned baseline alert pass failed: %s", type(exc).__name__)
     # Auto-seed a database that has never been seeded. Deleting the demo
     # groups later must not bring them back: the seed leaves a marker.
     from routes.seed import database_is_fresh, seed

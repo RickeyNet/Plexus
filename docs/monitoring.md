@@ -3281,7 +3281,8 @@ Turning off or deleting a baseline rule, or changing its metric or scope,
 resolves at once the open alerts of that metric on every device no enabled
 baseline rule on it still covers, with no recovery notice
 (`auto-resolved (rule removed)`). A device another such rule covers keeps
-its alert.
+its alert. Plexus makes the same check each time it starts, so an alert left
+open by a rule turned off or deleted on an earlier release closes too.
 
 ### Running state checks
 
