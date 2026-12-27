@@ -260,6 +260,6 @@ def test_show_commands_are_on_the_allow_list():
     assert all(SW.show_commands.allows(command) for command in used)
 
 
-def test_upgrade_tool_stays_off_until_the_campaign_steps_exist():
-    assert upgrade_steps("netgear_prosafe") == frozenset()
-    assert "not available on this platform yet" in upgrade_refusal("netgear_prosafe")
+def test_upgrade_tool_runs_every_step_but_commit_rollback_and_issu():
+    assert upgrade_steps("netgear_prosafe") == {"prestage", "transfer", "activate", "verify"}
+    assert upgrade_refusal("netgear_prosafe") == ""
