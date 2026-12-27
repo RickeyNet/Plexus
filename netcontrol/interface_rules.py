@@ -379,20 +379,28 @@ def _critical_check(host_id: int, if_name: str, message: str) -> dict[str, Any]:
     }
 
 
+# The metric of an interface's flapping alert (``netcontrol.flapping``).
+FLAPPING_METRIC: Final = "interface_flapping"
+
+
+def flapping_key(host_id: int, if_name: str) -> str:
+    return f"{host_id}:{FLAPPING_METRIC}:{if_name}"
+
+
 def critical_down_key(host_id: int, if_name: str) -> str:
     return f"{host_id}:{CRITICAL_DOWN_METRIC}:{if_name}"
 
 
 def interface_of_alert(dedup_key: str) -> tuple[int, str] | None:
     """The ``(host_id, interface name)`` a per-interface alert is about, from
-    its dedup key: a critical interface down alert or a rule alert on one
-    interface. None for any other key (a rule's summary alert)."""
+    its dedup key: a critical interface down alert, a flapping alert or a rule
+    alert on one interface. None for any other key (a rule's summary alert)."""
     parsed = parse_rule_alert_key(dedup_key)
     if parsed is not None:
         return (parsed.host_id, parsed.if_name) if parsed.if_name else None
     host, _, rest = dedup_key.partition(":")
     metric, _, if_name = rest.partition(":")
-    if host.isdigit() and metric == CRITICAL_DOWN_METRIC and if_name:
+    if host.isdigit() and metric in (CRITICAL_DOWN_METRIC, FLAPPING_METRIC) and if_name:
         return int(host), if_name
     return None
 

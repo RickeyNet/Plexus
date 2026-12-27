@@ -86,6 +86,7 @@ ENTRY_TOPICS: dict[str, tuple[str, ...]] = {
     "metric:topology flapping": ("interfaces", "neighbors", "log"),
     "metric:memory": ("memory", "log"),
     "metric:interface_down": ("interfaces", "err_disabled", "log"),
+    "metric:interface_flapping": ("interface", "interfaces", "optics", "err_disabled", "log"),
     "metric:interface_critical_down": ("interface", "interfaces", "optics", "err_disabled", "log"),
     "metric:vpn_down": ("vpn", "routes", "log"),
     "metric:module_down": ("modules", "environment", "log"),

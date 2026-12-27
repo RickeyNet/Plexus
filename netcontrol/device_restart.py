@@ -13,7 +13,9 @@ that poll's ``polled_at`` to now, and ``uptime`` the new reading (all in
 seconds):
 
 * a restart when the uptime went back, ``uptime < previous -
-  DECREASE_SLACK_SECONDS``, or when the device came up after the previous
+  DECREASE_SLACK_SECONDS`` (by any amount when the new reading is under
+  ``BOOT_SLACK_SECONDS``: a second restart soon after the first leaves only
+  a small drop), or when the device came up after the previous
   reading was taken, ``uptime + BOOT_SLACK_SECONDS < elapsed`` (a reboot
   while polls were failing, after which the uptime may be past the old
   one). The slacks cover the poll's own duration between the reading and
@@ -67,7 +69,8 @@ def restarted(previous: int | None, uptime: int | None, elapsed: float | None) -
     (see the module docstring)."""
     if previous is None or uptime is None or previous < 0 or uptime < 0:
         return False
-    went_back = uptime < previous - DECREASE_SLACK_SECONDS
+    # A device this recently up has no slack: it restarted again.
+    went_back = uptime < previous - DECREASE_SLACK_SECONDS or uptime < min(previous, BOOT_SLACK_SECONDS)
     came_up_since = elapsed is not None and uptime + BOOT_SLACK_SECONDS < elapsed
     if not (went_back or came_up_since):
         return False

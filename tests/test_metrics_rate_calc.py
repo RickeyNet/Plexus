@@ -467,6 +467,24 @@ def test_a_cato_socket_restart_records_no_error_or_discard_spike(rate_db):
     asyncio.run(_go())
 
 
+def test_a_second_cato_socket_restart_soon_after_the_first_records_no_error_or_discard_spike(rate_db):
+    """A Socket up 100 s that restarts again reads 50 s: a drop inside the
+    decrease slack, still a restart and not a 32-bit wrap."""
+
+    async def _go():
+        host = await _add_socket("socket-d.example.com")
+        t0 = datetime.now(UTC) - timedelta(seconds=180)
+        step = timedelta(seconds=60)
+        # An earlier read, so the next ones have an interval to rate.
+        await _poll_socket(host, 40, t0, [_socket_iface(1, 50_000, 1_000, 1_000)])
+        await _poll_socket(host, 100, t0 + step, [_socket_iface(1, 60_000, 1_000, 1_000)])
+
+        rates = await _poll_socket(host, 50, t0 + 2 * step, [_socket_iface(1, 500, 5, 5)])
+        assert [rates[1][key] for key in _ERROR_RATE_KEYS] == [None] * 4
+
+    asyncio.run(_go())
+
+
 def test_an_interface_not_read_at_the_restart_poll_loses_its_old_counters(rate_db):
     """A restart poll without the interface table still ends the old
     readings: the next poll's drop is not taken for a 32-bit wrap."""

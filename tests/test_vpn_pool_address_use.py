@@ -40,6 +40,7 @@ from netcontrol.routes.dhcp_adapters import LEASE_FEED_PROVIDERS, is_collection_
 from netcontrol.routes.lease_feed import SECTION_ADDRESS_USE, store_address_use
 
 from mcp_helpers import CsrfClient, admin_client
+from source_build_wait import wait_for_build
 
 # ── Shared: pool tables, leases, scopes ──────────────────────────────────────
 
@@ -518,11 +519,7 @@ def test_a_build_feeds_ipam_the_tunnel_addresses(admin, monkeypatch):
     org = admin.post("/api/sources", json=body).json()["org"]
     started = admin.post(f"/api/sources/{org['id']}/build")
     assert started.status_code == 202, started.text
-    job: dict = {}
-    for _ in range(300):
-        job = admin.get(f"/api/sources/builds/{started.json()['job_id']}").json()
-        if job["status"] != "running":
-            break
+    job = wait_for_build(admin, started.json()["job_id"])
     assert job["status"] in ("completed", "partial"), job
 
     (server,) = [s for s in admin.get("/api/dhcp/servers").json()["servers"] if s["provider"] == "appgate"]

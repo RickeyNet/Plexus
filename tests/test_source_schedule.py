@@ -23,6 +23,7 @@ import routes.database as db_module
 from netcontrol.integrations.meraki.sample import build_sample_raw
 from netcontrol.routes import background_jobs
 
+from source_build_wait import wait_for_build
 from test_meraki_topology import _CsrfClient, api  # noqa: F401 - the fixture is used by name
 
 NOW = datetime(2026, 10, 26, 12, 0, tzinfo=UTC)
@@ -207,9 +208,7 @@ def test_a_manual_build_resets_the_clock(api, monkeypatch):  # noqa: F811
     assert org["next_collection_at"]
 
     job_id = api.post(f"/api/sources/{org['id']}/build").json()["job_id"]
-    for _ in range(200):
-        if api.get(f"/api/sources/builds/{job_id}").json()["status"] != "running":
-            break
+    wait_for_build(api, job_id)
     stored = asyncio.run(db_module.get_meraki_org(org["id"]))
     assert stored and stored["last_build_status"] == "success"
     assert not topology.collection_due(stored)
