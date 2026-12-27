@@ -43,9 +43,9 @@ Find what is on the network, see how it connects, and ask whether one address ca
 
 See what is down or slow now, get told about it, and look back at how it has been.
 
-![The Plexus Monitoring page in the Coral theme: tiles count 16 devices, 543 interfaces up, 2 interfaces down and 9 open alerts, above a list of devices. ACC-A1 is OK, and ACC-A2 has a warning because interface Gi1/0/24 is down. Each device shows its CPU, memory, interfaces and uptime.](docs/images/monitoring-devices-coral.png)
+![The Plexus Monitoring page in the Coral theme, with the top bar and the Observe pages under it: on the Devices tab, tiles count 16 devices, 543 interfaces up, 2 interfaces down and 9 open alerts, above the device list. ACC-A1 is OK, and ACC-A2 has a warning because interface Gi1/0/24 is down, with a link to its open alert. Both show CPU, memory, interfaces and uptime.](docs/images/monitoring-devices-coral.png)
 
-*The Monitoring page: every polled device with its latest readings, and the reason when one needs attention.*
+*The Monitoring page in the new interface, Coral theme, with sample data: every polled device with its latest readings, and the reason when one needs attention.*
 
 - **[Monitoring](docs/monitoring.md)** - poll devices for CPU, memory, interfaces, response time and packet loss, and chart them over time.
 - **[Alerting](docs/alert-notification-channels.md)** - send alerts to email, PagerDuty, a webhook, Microsoft Teams, Slack or Webex.
@@ -56,9 +56,9 @@ See what is down or slow now, get told about it, and look back at how it has bee
 
 Know what a device runs, rehearse a change, and keep a way back.
 
-![The Plexus Config Drift tab in the Coral theme: four devices have a baseline and all four have drifted. The comparison for CORE-SW1 shows one NTP server line removed, and another NTP server line and an SNMP community line added, with an Accept button.](docs/images/config-drift-coral.png)
+![The Plexus Config Drift tab in the Coral theme, with the top bar and the Change pages under it: four devices have a baseline and all four have drifted. The open comparison for CORE-SW1 shows one NTP server line removed, and another NTP server line and an SNMP community line added, with an Accept button.](docs/images/config-drift-coral.png)
 
-*Config Drift: what changed on a device since its approved baseline, line by line.*
+*Config Drift in the new interface, Coral theme, with sample data: what changed on a device since its approved baseline, line by line.*
 
 - **[Config backups and drift](docs/config-backups-and-drift.md)** - back up running configurations on a schedule, compare and restore them, and see changes nobody planned.
 - **[Intended configuration](docs/intended-config.md)** - describe each device's configuration with Jinja2 templates and JSON config contexts, rendered in a sandbox, and see which lines its newest backup lacks. Commands to fix the difference are worked out only for Cisco IOS, IOS-XE, NX-OS and ASA, Arista EOS and Aruba AOS-CX.
@@ -70,9 +70,9 @@ Know what a device runs, rehearse a change, and keep a way back.
 
 Know which versions you run, which have known vulnerabilities, and upgrade in controlled steps.
 
-![A Plexus upgrade campaign in the Coral theme, taking five Cisco C9300-48P switches to 17.12.4 in four steps: Prestage, Transfer, Activate and Verify. All five have finished Prestage and Transfer, three have also finished Activate and Verify, and live output is shown below the device table.](docs/images/upgrades-campaign-coral.png)
+![A Plexus upgrade campaign in the Coral theme, open as a dialog over the Software page with the top bar dimmed behind it, taking five Cisco C9300-48P switches to 17.12.4 in four steps: Prestage, Transfer, Activate and Verify. All five have finished Prestage and Transfer and three have also finished Activate and Verify, with the live output and the history of the four operations below the device table.](docs/images/upgrades-campaign-coral.png)
 
-*An upgrade campaign for five Cisco switches: three are upgraded, two have the image and wait for their reload.*
+*An upgrade campaign in the new interface, Coral theme, for five invented Cisco switches: three are upgraded, two have the image and wait for their reload.*
 
 - **[Software versions and vulnerability alerts](docs/software-versions.md)** - list the software version of every device Plexus can read one from, and get an alert when a security advisory names one. Cisco advisories can sync from Cisco PSIRT; for most other vendors you enter or import them.
 - **[Upgrade campaigns](docs/upgrade-tool-guide.md)** - made for Cisco Catalyst IOS-XE switches. Campaigns also cover Cisco IOS, NX-OS and IOS-XR, Juniper Junos, Arista EOS, Aruba AOS-CX, Netgear M4250, M4300 and M4350, and APC Smart-UPS, within the models and limits the guide lists. The guide marks the platforms whose steps have not yet been run on real hardware: try those on a lab device first.
