@@ -30,6 +30,7 @@ vi.mock('@/api/monitoring', async (importOriginal) => {
   const loaded = (data: unknown) => ({ data, error: null, isPending: false });
   return {
     ...real,
+    useMonitoringSummary: () => loaded({ off_hosts: 3 }),
     useAvailabilitySummary: (...args: unknown[]) => {
       state.calls.push({ hook: 'summary', args });
       return loaded({
@@ -72,6 +73,13 @@ function render(url = '/monitoring/availability'): string {
 
 beforeEach(() => {
   state.calls = [];
+});
+
+describe('devices with monitoring Off', () => {
+  it('are counted for all groups only', () => {
+    expect(render()).toContain('Not monitored');
+    expect(render('/monitoring/availability?group=4')).not.toContain('Not monitored');
+  });
 });
 
 describe('AvailabilityTab', () => {

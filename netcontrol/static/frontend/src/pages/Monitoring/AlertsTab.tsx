@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 
 import { useAuthStatus } from '@/api/auth';
 import { Badge, SeverityBadge } from '@/components/Badge';
@@ -120,6 +120,7 @@ export function AlertsTab() {
   const authStatus = useAuthStatus().data;
   const metric = metricParam ?? '';
   const setParams = useSetParams();
+  const [searchParams] = useSearchParams();
   const source = sourceParam ?? '';
   const severity = severityParam ?? '';
   const routeChurnOnly = churnParam === true;
@@ -148,6 +149,13 @@ export function AlertsTab() {
   };
   const [offset, setOffset] = useFilterOffset(filter);
   const alerts = useMonitoringAlerts({ ...filter, offset }, { enabled: !grouped });
+  // An acknowledged alert leaves the Open list: count the ones the other
+  // filters match, on every page (the server counts only what the user may read).
+  const onOpen = ackFilter === 'open';
+  const ackedCount = useMonitoringAlerts({ ...filter, state: 'acknowledged', limit: 1, offset: 0 }, { enabled: onOpen });
+  const acked = onOpen ? (ackedCount.data?.total ?? 0) : 0;
+  const ackedSearch = new URLSearchParams(searchParams);
+  ackedSearch.set(ALERTS_ACK_PARAM, 'ack');
   // Write controls only for a user who may change monitoring (the server refuses the rest).
   const canWrite = canWriteFeature('monitoring', authStatus);
   const ackMut = useAcknowledgeAlert();
@@ -394,6 +402,12 @@ export function AlertsTab() {
       </div>
 
       {canWrite && <UndoAlertsMenu />}
+      {acked > 0 && (
+        <p className="text-muted">
+          {countLabel(acked, 'acknowledged alert is', 'acknowledged alerts are')} not listed here.{' '}
+          <Link to={{ search: ackedSearch.toString() }}>Show acknowledged alerts</Link>
+        </p>
+      )}
       {grouped ? (
         <AlertGroups groupBy={groupBy} filter={filter} ackFilter={ackFilter} emptyMessage={empty.message} />
       ) : (
@@ -410,7 +424,8 @@ export function AlertsTab() {
               empty.showAcknowledged ? 'Acknowledged alerts are not listed here, even while their condition lasts.' : undefined
             }
             action={
-              empty.showAcknowledged ? (
+              // With a count above, its link is the way there.
+              empty.showAcknowledged && acked === 0 ? (
                 <button
                   type="button"
                   className="btn btn-sm btn-secondary"

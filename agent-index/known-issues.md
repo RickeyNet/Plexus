@@ -1,6 +1,6 @@
 # Known issues
 
-Known, unfixed bugs, gaps and stale docs. Check here before reporting or
+Known, unfixed bugs, gaps and stale docs. Check before reporting or
 fixing a finding.
 Delete an entry in the change that fixes it; add what you find and will not
 fix. Security findings are tracked privately, not here.
@@ -18,7 +18,7 @@ Path trace (Path Mode) entries are in
   MLAG wait, `show mlag config-sanity`, `show mlag issu warnings` and Smart
   System Upgrade of the design are not built. Upload takes no vendor or
   optimized checksum.
-- The state snapshot's Arista EOS readers for the switching areas
+- The state snapshot's Arista EOS switching readers
   (`netcontrol/device_state.py`) were written from documented column names and
   invented output, never a switch. An answer without the expected headings shows
   as not read; a different row layout under them would read as no items. Check
@@ -26,12 +26,13 @@ Path trace (Path Mode) entries are in
 
 | Area | Issue | Where |
 |------|-------|-------|
-| Upgrades (Junos) | With **Skip image checksum** on, **Check status** and **Activate** (not Transfer) accept any file of the package's name in `/var/tmp/`, even a cut-off copy; Check status can then mark Transfer done when the configuration check does not apply. | `_device_verify_prestage`, `_package_file_problem` in `netcontrol/routes/upgrades.py` |
-| Legacy SQLite import | It fails (`setval: value 0 is out of bounds`) when one of the tables whose sequence it resets has no rows. | `_set_sequences` in `tools/migrate_sqlite_to_postgres.py` |
+| Upgrades (Netgear) | A one-unit M4300 or M4350 that rejects `show switch` passes the after-reload member check (Verify, Check status); the reload is refused. | `upgrade_members_problem` in `netcontrol/drivers/netgear.py` |
+| Upgrades (Junos) | With **Skip image checksum** on, **Check status** and **Activate** (not Transfer) accept any file of the package's name in `/var/tmp/`, even cut off; Check status can then mark Transfer done if the configuration check does not apply. | `_device_verify_prestage`, `_package_file_problem` in `netcontrol/routes/upgrades.py` |
+| Legacy SQLite import | Fails (`setval: value 0 is out of bounds`) if a table whose sequence it resets is empty. | `_set_sequences` in `tools/migrate_sqlite_to_postgres.py` |
 | Upgrades | A failed or cut-off Transfer, or a cancel, loses why Activate or Verify failed. | `_start_device_phase` |
 | Upgrades | On a platform with no install state (not `cisco_xe`, `nxos`, `arista_eos`, `aruba_aoscx` or `juniper_junos`), a device whose Activate was cut off after the reload, or whose state comparison failed, is marked verified without a passing comparison by a later Activate, Verify, Check status or Transfer that finds it on the target. | `_mark_device_on_target_version` callers in `netcontrol/routes/upgrades.py` |
-| State captures | The AOS-CX readers were not checked on a lab switch: only the fan, PoE and spanning tree layouts come from published switch output; CDP, VRRP, power supplies, LAGs, VSF and VSX rest on documentation or invented output. Compare them with a real switch first (fan names differ by model). | `_cx_*` readers and `_fhrp` in `netcontrol/device_state.py` |
-| Netgear | The route table reader keeps no port for a `directly connected, 0/11` route (the manual's form), nor for `via <address>, 0/1`, so a state capture does not show a route moving to another port | `netcontrol/integrations/pathtrace/route_tables.py` |
+| State captures | The AOS-CX readers were not checked on a lab switch: only the fan, PoE and spanning tree layouts come from published switch output; CDP, VRRP, power supplies, LAGs, VSF and VSX rest on documentation or invented output. Compare them with a real switch first (fan names vary by model). | `_cx_*` readers and `_fhrp` in `netcontrol/device_state.py` |
+| Netgear | The route table reader keeps no port for a `directly connected, 0/11` route (the manual's form), nor for `via <address>, 0/1`, so a state capture misses a route moving ports | `netcontrol/integrations/pathtrace/route_tables.py` |
 | Upgrades | An NX-OS switch in ACI mode is not recognised as such. Texts marked Unconfirmed in `docs/superpowers/specs/2026-12-21-upgrade-cisco-nxos-design.md` were not checked on a lab switch. | `netcontrol/routes/upgrades.py`, `netcontrol/drivers/cisco_nxos.py` |
 | Upgrades | The Add image file picker does not offer Arista EOS `.swi` files; the server takes them. | `netcontrol/static/frontend/src/pages/Upgrades/NewImageModal.tsx` |
 | Upgrades | On Cisco IOS-XR, Prestage's health check reads CPU and memory with IOS-XE commands (`show processes cpu`, `show platform resources`), so neither is judged; power supplies and fans are not read. | `netcontrol/routes/upgrades.py` (`_resource_use`, `_environment_problems`) |
@@ -66,7 +67,7 @@ Path trace (Path Mode) entries are in
 | Monitoring | The Rules tab (syslog and trap rules) scrolls the whole page sideways at 375px: the screen-reader-only Severity labels are absolutely positioned and `.table-scroll` is not positioned, so they escape its clipping. A global `position: relative` there would clip popovers in other tables, so fix it per table. | `netcontrol/static/css/style.css` `.table-scroll`, `netcontrol/static/frontend/src/pages/Monitoring/` rules tables |
 | Monitoring | A manual certificate's Expires date (UTC midnight, shown in browser time) reads a day early west of UTC in the list and detail, not the edit form. | Certificates tab and certificate dialogs in `netcontrol/static/frontend/src/pages/Monitoring/` |
 | Monitoring | Read-only `monitoring` users are offered two actions the server refuses (403): **+ New Target** under Configure > SLA Targets (only Evaluate Now is gated there, on the admin role) and the Cato checks' **Run Check** under Configure > Rules. | `netcontrol/static/frontend/src/pages/Monitoring/SlaTargetsTab.tsx`, `AlertFeedsTab.tsx` |
-| Monitoring | A host moved into an **Off** mode group (move hosts, host form, bulk import) keeps its open poll alerts, as do groups set **Off** before closing was built: only setting a mode closes them. | `routes/db/inventory.py` `move_hosts`, `routes/db/monitoring_modes.py` |
+| Monitoring | An **Off** host keeps open poll alerts after a move into an **Off** mode group (move hosts, host form, bulk import), from a group set **Off** before closing was built, or raised by a late poll or a sweep the server stopped midway: only setting a mode closes them. | `routes/db/inventory.py` `move_hosts`, `routes/db/monitoring_modes.py` |
 | Monitoring | A polled Cato Socket outage can raise a second alert beside `host_down`: the events feed's disconnect, if it arrives before a collection sees the site down, or the collection's own, if it runs before the host is reported down (a documented limit for every vendor) | `netcontrol/routes/vendor_alerts.py` `_raise`, `netcontrol/routes/entity_root_cause.py` `_down_hosts` |
 | Upgrades | IOS XE Transfer counts a damaged or partial image on flash as already copied in its space check (1.1 instead of 2.2 times the size), then copies the image again, so a nearly full flash can run out during the copy or `install add`. Classic IOS compares the copy first. | `_device_transfer`, `_check_flash_space` in `netcontrol/routes/upgrades.py` |
 | Monitoring | Restarts are told from uptime alone (the interface counter discontinuity time is not read), so a poll after one that reads 32-bit counters but no sysUpTime counts a drop as a wrap: a false spike. | `_process_poll_result` in `netcontrol/routes/monitoring.py` |

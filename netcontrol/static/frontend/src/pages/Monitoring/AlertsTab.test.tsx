@@ -48,6 +48,8 @@ const state = vi.hoisted(() => ({
   pager: null as null | Record<string, unknown>,
   alerts: null as null | MonitoringAlert[],
   total: 450,
+  ackedTotal: 0,
+  ackedArgs: null as unknown,
   buttons: [] as { children?: unknown; onClick?: () => void }[],
   confirm: vi.fn(),
   alert: vi.fn(),
@@ -130,7 +132,12 @@ vi.mock('@/api/monitoring', async (importOriginal) => {
   const idle = { mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false };
   return {
     ...real,
-    useMonitoringAlerts: (q: unknown) => {
+    useMonitoringAlerts: (q: { state?: string; limit?: number }) => {
+      // The count of acknowledged alerts beside the Open list.
+      if (q.state === 'acknowledged' && q.limit === 1) {
+        state.ackedArgs = q;
+        return { data: { alerts: [], total: state.ackedTotal }, isPending: false, error: null };
+      }
       state.alertArgs.push(q);
       return { data: { alerts: state.alerts ?? [ALERT], total: state.total }, isPending: false, error: null };
     },
@@ -172,6 +179,8 @@ beforeEach(() => {
   state.pager = null;
   state.alerts = null;
   state.total = 450;
+  state.ackedTotal = 0;
+  state.ackedArgs = null;
   state.buttons = [];
   state.confirm.mockReset().mockResolvedValue(true);
   state.alert.mockReset();
@@ -221,6 +230,37 @@ describe('AlertsTab with nothing to list', () => {
     expect(alertsEmptyState({ ...none, ackFilter: 'all' })).toEqual({ message: 'No alerts', showAcknowledged: false });
     expect(alertsEmptyState({ ...none, hostId: 7 }).showAcknowledged).toBe(false);
     expect(alertsEmptyState({ ...none, search: 'edge' }).message).toBe('No alert matches the search and filters.');
+  });
+});
+
+describe('AlertsTab count of acknowledged alerts', () => {
+  it('shows the count and a link to them beside the open alerts, keeping the other filters', () => {
+    state.ackedTotal = 3;
+    const html = render('/monitoring/alerts?severity=warning');
+    expect(html).toContain('3 acknowledged alerts are not listed here.');
+    expect(html).toMatch(/<a href="\/monitoring\/alerts\?severity=warning&amp;ack=ack"[^>]*>Show acknowledged alerts<\/a>/);
+    expect(state.ackedArgs).toEqual({ ...OPEN, severity: 'warning', state: 'acknowledged', limit: 1 });
+  });
+
+  it('gives an empty open list the link in place of the button', () => {
+    state.alerts = [];
+    state.total = 0;
+    state.ackedTotal = 1;
+    const html = render();
+    expect(html).toContain('1 acknowledged alert is not listed here.');
+    expect(html).toContain('>Show acknowledged alerts</a>');
+    expect(html).not.toContain('>Show acknowledged alerts</button>');
+  });
+
+  it('shows nothing extra with none acknowledged', () => {
+    const html = render();
+    expect(html).not.toContain('not listed here');
+    expect(html).not.toContain('Show acknowledged alerts');
+  });
+
+  it('shows no count on another state filter', () => {
+    state.ackedTotal = 3;
+    expect(render('/monitoring/alerts?ack=all')).not.toContain('not listed here.');
   });
 });
 

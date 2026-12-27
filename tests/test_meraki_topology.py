@@ -16,7 +16,6 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-import time
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -45,6 +44,7 @@ from netcontrol.integrations.meraki.unified import (
 from netcontrol.integrations.remote_users import directory_entry, directory_section
 
 import pg_raw
+from source_build_wait import wait_for_build
 from viewer_harness import run_viewer
 
 # ── Client ───────────────────────────────────────────────────────────────────
@@ -1958,13 +1958,7 @@ def test_api_build_job_runs_collector_and_stores_snapshot(api, monkeypatch):
     started = api.post(f"/api/sources/{org['id']}/build")
     assert started.status_code == 202, started.text
 
-    # Wait on the clock, not a request count: a loaded CI runner can answer
-    # hundreds of status reads before the build's background task finishes.
-    deadline = time.monotonic() + 30
-    job = api.get(f"/api/sources/builds/{started.json()['job_id']}").json()
-    while job["status"] == "running" and time.monotonic() < deadline:
-        time.sleep(0.02)
-        job = api.get(f"/api/sources/builds/{started.json()['job_id']}").json()
+    job = wait_for_build(api, started.json()["job_id"])
     assert job["status"] == "completed", job
     assert job["result"]["summary"]["sites"] == 4
     refreshed = api.get("/api/sources").json()["orgs"][0]

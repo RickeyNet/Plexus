@@ -67,6 +67,8 @@ from netcontrol.integrations.meraki.unified import (
 from netcontrol.integrations.remote_users import DIRECTORY_KEY, apply_user_directory
 from netcontrol.routes.software import collect_software_entries
 
+from source_build_wait import wait_for_build
+
 DOMAINS_HEADER = json.dumps([{"name": "Global", "uuid": DOMAIN_UUID}, {"name": "Global/Branch", "uuid": "branch-uuid"}])
 LOGIN_HEADERS = {
     "X-auth-access-token": "tok-1",
@@ -1447,15 +1449,6 @@ def api(monkeypatch, request):
     return _CsrfClient(client, resp.json().get("csrf_token", ""))
 
 
-def _wait(api, job_id: str) -> dict:
-    job: dict = {}
-    for _ in range(400):
-        job = api.get(f"/api/sources/builds/{job_id}").json()
-        if job["status"] != "running":
-            break
-    return job
-
-
 def test_api_fmc_crud_keeps_the_password_write_only(api):
     listing = api.get("/api/sources").json()
     assert listing["fmc_default_options"] == DEFAULT_OPTIONS and "anyconnect_default_options" not in listing
@@ -1656,7 +1649,7 @@ def test_api_fmc_build_job_runs_the_fmc_collector(api, monkeypatch):
     org = api.post("/api/sources", json=body).json()["org"]
     started = api.post(f"/api/sources/{org['id']}/build")
     assert started.status_code == 202, started.text
-    job = _wait(api, started.json()["job_id"])
+    job = wait_for_build(api, started.json()["job_id"])
     assert job["status"] == "completed", job
     assert job["result"]["summary"]["sites"] == 3 and "clients_tracked" not in job["result"]
     snapshot = api.get(f"/api/sources/snapshots/{job['result']['snapshot_id']}/data").json()
@@ -1684,7 +1677,7 @@ def test_api_fmc_build_job_against_the_fake_fmc_is_partial_on_a_failed_resource(
         "options": {"username": "plexus"},
     }
     org = api.post("/api/sources", json=body).json()["org"]
-    job = _wait(api, api.post(f"/api/sources/{org['id']}/build").json()["job_id"])
+    job = wait_for_build(api, api.post(f"/api/sources/{org['id']}/build").json()["job_id"])
     assert job["status"] == "partial", job
     assert job["result"]["warning_count"] == 1 and job["result"]["summary"]["devices"] == 5
     warnings = api.get(f"/api/sources/snapshots/{job['result']['snapshot_id']}/warnings").json()
@@ -1698,7 +1691,7 @@ def test_api_fmc_build_needs_a_username(api):
     org = api.post("/api/sources", json=body).json()["org"]
     started = api.post(f"/api/sources/{org['id']}/build")
     assert started.status_code == 202
-    job = _wait(api, started.json()["job_id"])
+    job = wait_for_build(api, started.json()["job_id"])
     assert job["status"] == "failed" and "username" in job["error"]
     # Validation says the same, without contacting anything.
     checked = api.post(f"/api/sources/{org['id']}/validate").json()

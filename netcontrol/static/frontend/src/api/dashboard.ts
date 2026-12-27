@@ -23,6 +23,8 @@ export type InterfaceDownScope = 'all' | 'critical' | 'network_links';
 export interface DashboardMonitoring {
   /** How many unacknowledged alerts there are, all of them (`open_alerts` of the response lists the newest 50). */
   open_alerts?: number;
+  /** Inventory devices in monitoring mode Off; absent from older servers. */
+  off_hosts?: number;
   /** The interface down alert scope the device rows were counted with; absent from older servers. */
   interface_down_alert_scope?: InterfaceDownScope;
 }

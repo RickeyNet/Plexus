@@ -296,6 +296,7 @@ export function Dashboard() {
         </PanelPair>
         <StatRings
           hosts={stats.total_hosts ?? 0}
+          offHosts={data?.monitoring?.off_hosts}
           playbooks={stats.total_playbooks ?? 0}
           jobs={stats.total_jobs ?? 0}
           sources={canTopology && sourcesQuery.data ? summarizeSources(sources) : undefined}

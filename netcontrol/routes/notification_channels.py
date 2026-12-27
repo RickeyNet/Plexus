@@ -1378,7 +1378,14 @@ async def _channel_loop(rt: ChannelRuntime) -> None:
 def _start_send(rt: ChannelRuntime, coro: Any) -> None:
     task = asyncio.create_task(coro)
     rt.sending.add(task)
-    task.add_done_callback(rt.sending.discard)
+
+    def _ended(done: asyncio.Task) -> None:
+        # The wake, not the task, tells the sender: a send can end before
+        # the sender starts to wait.
+        rt.sending.discard(done)
+        rt.wake.set()
+
+    task.add_done_callback(_ended)
 
 
 def _rate_room(rt: ChannelRuntime, now: float) -> int | None:
@@ -1535,13 +1542,14 @@ async def _send_digest(rt: ChannelRuntime, rows: list[dict]) -> None:
 
 
 async def _wait_for_work(rt: ChannelRuntime) -> None:
-    """Until a notice is stored or a retry comes due (``rt.wake``), a send
-    ends (a free slot, maybe more rows) or ``_IDLE_LOOK_SECONDS`` pass."""
-    waiter = asyncio.create_task(rt.wake.wait())
+    """Until a notice is stored, a retry comes due or a send ends (a free
+    slot, maybe more rows), all of which set ``rt.wake``, or
+    ``_IDLE_LOOK_SECONDS`` pass."""
     try:
-        await asyncio.wait({waiter, *rt.sending}, timeout=_IDLE_LOOK_SECONDS, return_when=asyncio.FIRST_COMPLETED)
-    finally:
-        waiter.cancel()
+        async with asyncio.timeout(_IDLE_LOOK_SECONDS):
+            await rt.wake.wait()
+    except TimeoutError:
+        pass
 
 
 async def _stop_sending(rt: ChannelRuntime) -> None:

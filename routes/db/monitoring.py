@@ -34,7 +34,7 @@ from routes.db.like import like_prefix, search_clause as _search_clause
 from routes.db.maintenance import list_monitoring_windows
 from routes.db.metrics import host_state_history, host_uptime_from_history
 from routes.db.monitoring_kinds import KIND_OFF_SQL
-from routes.db.monitoring_modes import MONITORED_BY_SQL, POLLED_HOST_SQL
+from routes.db.monitoring_modes import EFFECTIVE_MODE_SQL, MONITORED_BY_SQL, POLLED_HOST_SQL
 from routes.db.scalars import fetch_scalar
 
 # Each host's newest poll as ``p``, joined after ``FROM hosts h`` (probes
@@ -826,7 +826,8 @@ async def get_monitoring_summary(group_id: int | None = None, *, group_ids: Iter
     """Fleet health totals; ``group_ids`` counts only the hosts of those
     inventory groups (object scope). Only the hosts polled now (monitoring
     mode ``full`` or ``ping``) count: the last poll of a host since set to
-    ``source`` or ``off`` is not its state."""
+    ``source`` or ``off`` is not its state. ``off_hosts`` is how many hosts are
+    in mode ``off``, the ones ``monitored_by=off`` lists."""
     db = await _dbcore.get_db(read_only=True)
     try:
         group_filter = ""
@@ -901,8 +902,15 @@ async def get_monitoring_summary(group_id: int | None = None, *, group_ids: Iter
         )
         open_alerts = await fetch_scalar(cursor, 0)
 
+        cursor = await db.execute(
+            f"SELECT COUNT(*) FROM hosts h WHERE {EFFECTIVE_MODE_SQL} = 'off' {group_filter}",  # noqa: S608 - fixed fragments
+            tuple(params),
+        )
+        off_hosts = await fetch_scalar(cursor, 0)
+
         return {
             "monitored_hosts": monitored_hosts,
+            "off_hosts": off_hosts,
             "avg_cpu": round(total_cpu / cpu_count, 1) if cpu_count else None,
             "avg_memory": round(total_mem / mem_count, 1) if mem_count else None,
             "high_cpu_hosts": high_cpu_hosts,

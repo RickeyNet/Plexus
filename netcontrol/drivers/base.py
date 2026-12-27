@@ -1753,9 +1753,10 @@ class Driver:
     # Whether ``upgrade_reload_command`` asks for a confirmation first.
     upgrade_reload_confirms: bool = True
 
-    def upgrade_reload_blockers(self, outputs: dict[str, str]) -> list[str]:
+    def upgrade_reload_blockers(self, outputs: dict[str, str], *, model: str | None = None) -> list[str]:
         """Why the device must not be reloaded, from the replies of
-        ``upgrade_advisory_show_commands()``."""
+        ``upgrade_advisory_show_commands()``. ``model``: for a platform where
+        what a reply means depends on it."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_reload_blockers()")
 
     def upgrade_after_reload_problem(self, outputs: dict[str, str]) -> str:

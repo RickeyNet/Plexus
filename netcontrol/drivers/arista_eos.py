@@ -413,7 +413,7 @@ class AristaEOSDriver(CiscoStyleTables, Driver):
 
     upgrade_reload_confirms = False  # ``now``: the reload asks nothing
 
-    def upgrade_reload_blockers(self, outputs: dict[str, str]) -> list[str]:
+    def upgrade_reload_blockers(self, outputs: dict[str, str], *, model: str | None = None) -> list[str]:
         """``outputs``: the replies of ``upgrade_advisory_show_commands``. No
         campaign option lifts what is returned."""
         blockers = []
