@@ -46,6 +46,7 @@ from netcontrol.routes import ipam_push, opnsense_collection
 from netcontrol.routes.ipam_adapters import IpamAdapterError, collect_ipam_snapshot, push_allocation_to_provider
 from netcontrol.routes.ipam_reconciliation import run_reconciliation
 
+from source_build_wait import wait_for_build
 from test_meraki_topology import api  # noqa: F401 - the fixture is used by name
 from test_opnsense_topology import (
     FIREWALL,
@@ -54,7 +55,6 @@ from test_opnsense_topology import (
     _FakeFirewall,
     _kv,
     _node,
-    _wait,
     no_sleep,  # noqa: F401 - the fixture is used by name
 )
 
@@ -461,7 +461,7 @@ def test_api_source_is_shown_and_guarded(api, monkeypatch):  # noqa: F811
 
     monkeypatch.setattr(routes_module, "OpnsenseClient", _client_factory)
     org = _create(api, options={"include_firmware_audit": False}).json()["org"]
-    job = _wait(api, api.post(f"/api/sources/{org['id']}/build").json()["job_id"])
+    job = wait_for_build(api, api.post(f"/api/sources/{org['id']}/build").json()["job_id"])
     data = api.get(f"/api/sources/snapshots/{job['result']['snapshot_id']}/data").json()
     assert _kv(_node(data, FIREWALL), "Names and reservations")["Result"].startswith("8 addresses")
     assert "names" not in data and "config_xml" not in data
@@ -491,7 +491,7 @@ def test_api_source_is_shown_and_guarded(api, monkeypatch):  # noqa: F811
     assert edited.status_code == 200 and edited.json()["source"]["enabled"] is False
 
     # The next build keeps the disabled source's allocations; delete works.
-    _wait(api, api.post(f"/api/sources/{org['id']}/build").json()["job_id"])
+    wait_for_build(api, api.post(f"/api/sources/{org['id']}/build").json()["job_id"])
     assert api.get("/api/ipam/sources?provider=opnsense").json()["sources"][0]["allocation_count"] == 8
     assert api.delete(url).status_code == 200
     assert api.get("/api/ipam/sources?provider=opnsense").json()["sources"] == []

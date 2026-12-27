@@ -68,7 +68,7 @@ next to the frontend sources.
 | Rename or remove a URL, stored key, env var, port or page name that callers outside the repo use | [Outside consumers](operations.md#outside-consumers-rename-with-care) | - |
 | Workflow rules: workers, CI, reuse, no live data; commits; TODO items | [agent-workflow.md](agent-workflow.md) | [delegate-to-workers](../.claude/skills/delegate-to-workers/SKILL.md), [commit-staging](../.claude/skills/commit-staging/SKILL.md), [work-todo-item](../.claude/skills/work-todo-item/SKILL.md) |
 | Repo rules and gotchas that cost agents time | [conventions.md](conventions.md) | - |
-| Known bugs, gaps and stale docs; a bug seen on a deployed install; a slow page or query | [known-issues.md](known-issues.md) | [investigate-bug-report](../.claude/skills/investigate-bug-report/SKILL.md), [fix-performance-issue](../.claude/skills/fix-performance-issue/SKILL.md) |
+| Known bugs, gaps and stale docs; a bug seen on a deployed install; a slow page or query | [known-issues.md](known-issues.md), [path trace](known-issues-path-trace.md) | [investigate-bug-report](../.claude/skills/investigate-bug-report/SKILL.md), [fix-performance-issue](../.claude/skills/fix-performance-issue/SKILL.md) |
 
 ## Generated maps (grep these)
 

@@ -442,6 +442,8 @@ own (`netcontrol/monitoring_mode.py`, migration 0167):
   by polling are resolved by Plexus, acknowledged ones too, with no recovery
   notice. Alerts from syslog, traps, security events and vendor feeds stay,
   as do those of hosts in the group with their own mode other than **Off**.
+  A poll still running at that moment is stored when it ends and leaves no
+  alert open.
 - **Source state.** A `source` host's state is its entity's: `up` and
   `degraded` show up (degraded counts as available, as in the availability
   tracker), `down` shows the host down since the entity went down, `unknown`
@@ -479,6 +481,15 @@ own (`netcontrol/monitoring_mode.py`, migration 0167):
   availability report and SLA targets of inventory hosts cover only polled
   hosts (`full` and `ping`): the old polls of a host since set to `source`
   or `off` are not its state.
+- **Off devices are counted.** While any device is **Off** (its own mode, its
+  group's or a [kind choice](#stop-monitoring-a-kind-of-device)), a **Not
+  monitored** tile on the **Devices** tab and on **Availability & SLA >
+  Devices** (with **All Groups**), and a line under **Total Devices** on the
+  Dashboard, give their number (`off_hosts` of `GET /api/monitoring/summary`,
+  only the devices you may read). It opens the Devices list filtered to them
+  (`?by=off`), where **Set monitoring…** turns them back on. A device that is
+  Off because of a kind choice links to **Configure > Not monitored** instead,
+  where that choice is turned off.
 - The **Devices** tab lists every inventory host once (`GET
   /api/monitoring/polls?all_hosts=true`), with **Monitored by**: Poll
   (central), Remote poller *name*, Ping only, Source: *provider source
@@ -1772,12 +1783,16 @@ down threshold, and sends neither a trap nor a syslog message, still
 raises an alert:
 
 - A restart is an uptime lower than the previous one by more than a
-  minute, or an uptime shorter than the time since the previous reading by
+  minute (by any amount when the new uptime is under 5 minutes, so a
+  second restart soon after the first is seen), or an uptime shorter than the time since the previous reading by
   more than 5 minutes (the device came up while polls were failing).
 - sysUpTime wraps after about 497 days (2^32 hundredths of a second). A
   lower reading where the wrapped counter would be (the previous uptime
   plus the time since, less 497 days, within 10 minutes) is a wrap, not a
   restart.
+- The time since the previous reading runs to when the uptime was read, so
+  results a [remote poller](remote-pollers.md) sends late are compared as of
+  their own times. A restart among them raises the alert with the newest one.
 - Nothing is raised on a host's first poll, or when the poll read no
   uptime. The previous reading is searched among the host's last 20
   polls.
@@ -1813,6 +1828,11 @@ certificates.
   **Flapping window (minutes)** (`flap_window_minutes`, default 30, 5 to
   1440), both in **Settings > Monitoring**. Going down is one change and
   coming back another. The down alerts before that are raised as usual.
+- **Missed polls:** for a host, only an outage long enough to be reported
+  down counts (**Host down after (polls)**, see
+  [below](#host-down-and-unreachable-hosts)). Shorter misses raise no
+  flapping alert and do not keep one going. An open one is not closed while
+  the host is missing polls that are not yet reported.
 - **While flapping:** the alert (critical; `host_flapping` or `topology
   flapping`) gives the number of changes. The open down alert is closed
   without a notice, and no down or recovery notice is sent for the item,
@@ -2595,10 +2615,16 @@ out when nothing is wrong or it cannot load.
 **Incidents** card lists them: the alerts of one event on one line, with
 how many are open. See [Incidents](#incidents).
 
+**Acknowledged alerts are counted.** On the **Open** filter, while the other
+filters match any acknowledged alert, a line above the list says how many,
+over all pages and only those you may read, with **Show acknowledged
+alerts**, which switches the filter to **Acknowledged** and keeps the other
+filters. With none, there is no line.
+
 **An empty list.** With the default **Open** filter and no other
-filter, an empty list says **No open alerts.** with **Show
-acknowledged alerts**, which switches the filter to **Acknowledged** (an
-acknowledged alert leaves the default list even while its condition lasts).
+filter, an empty list says **No open alerts.** (an acknowledged alert leaves
+the default list even while its condition lasts). It has a **Show
+acknowledged alerts** button when the line above is not shown.
 
 **Open, acknowledged and resolved.** Every alert is in one of three states:
 
@@ -3454,6 +3480,8 @@ once per interface, with one alert per interface (dedup key
 | `if_in_crc_errors_rate` | CRC / FCS errors in since the previous poll | per second |
 | `if_in_broadcast_pkts_rate`, `if_out_broadcast_pkts_rate`, `if_in_multicast_pkts_rate`, `if_out_multicast_pkts_rate` | Broadcast and multicast packets in and out (a broadcast storm) | per second |
 | `lacp_active_members` | The members of a port-channel bundled now (port-channels only; see [Spanning tree and LACP port-channels](#spanning-tree-and-lacp-port-channels)) | members |
+| `if_utilization_p95` | The 95th percentile of the interface's utilization yesterday (checked once a day, see [Capacity rules](#capacity-rules-warn-before-an-interface-fills-up)) | % |
+| `if_days_to_threshold` | Days until the utilization trend reaches the rule's threshold (checked once a day) | days |
 
 Which interfaces a rule checks: `interface_scope` `all` (default) or
 `critical` (the critical interfaces only), and an optional
@@ -3490,8 +3518,46 @@ Limits:
 - An interface alert is not tied to a neighbor host that is down: a down
   switch raises `host_down` and its neighbors' critical interfaces to it
   raise their own alerts.
-- A per-interface rule has no baseline; its value is the rate of the last
-  poll interval only.
+- A per-interface rule has no baseline; apart from the two capacity rules
+  below, its value is the rate of the last poll interval only.
+
+#### Capacity rules: warn before an interface fills up
+
+Two per-interface metrics look at the stored history instead of the last
+poll. They are checked **once a day** (UTC), after the day before was added
+to the daily [interface history](#interface-history-per-poll-hourly-and-daily),
+and no device is contacted.
+
+- **Interface utilization, 95th percentile of yesterday**
+  (`if_utilization_p95`), for example `>= 80`: the same daily 95th
+  percentile [Capacity](#capacity) shows as the newest day.
+- **Interface days until a utilization threshold** (`if_days_to_threshold`),
+  for example `<= 30`: the **Days Until** of
+  [Capacity](#capacity) with its defaults (a straight line through the daily
+  95th percentile of the last 90 days). **Utilization threshold (%)**
+  (API: `capacity_threshold_pct`, default 80, above 0 and at most 1000) is
+  the percent the days are counted to. An interface already there has 0
+  days. One whose trend is flat or falling, or more than about 100 years
+  from the threshold, has no date and meets no condition.
+
+Scope, interfaces, severity, cooldown, channels, escalation and suppressions
+work as for the other per-interface rules, including at most 25 alerts per
+device and rule. **Polls in a row** and the active schedule do not apply.
+
+- **Too little history raises nothing.** The percentile needs two days of
+  history, the estimate seven (Capacity itself lists an estimate from two),
+  and both need a value for yesterday. Until then an open alert also stays
+  as it is.
+- **Resolve.** An alert resolves at a daily check where the value no longer
+  meets the condition, the rule no longer selects the interface, or the
+  interface has had no history for 7 days while the device has some for
+  yesterday. Disabling or deleting the rule resolves its alerts at the
+  device's next poll.
+- **Changes take effect at the next daily check**, so a new or edited rule
+  can take up to a day to raise or resolve.
+- Only devices whose monitoring mode is **Full** are checked. The check
+  looks hourly whether the day's history is ready, so it runs some time
+  after midnight UTC; after a restart it is made then if it was not yet.
 
 ### Suppressions (Configure > Suppressions)
 

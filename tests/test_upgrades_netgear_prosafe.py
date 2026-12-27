@@ -261,6 +261,19 @@ async def test_dropped_session_fails_and_turns_the_scp_server_off_again(run) -> 
 
 
 @pytest.mark.asyncio
+async def test_a_rejected_scp_server_line_leaves_configuration_mode(run) -> None:
+    run["switch"].replies["ip scp server enable"] = "% Invalid input detected at '^' marker."
+    await _transfer(run)
+    commands = run["switch"].commands
+    assert commands[commands.index("ip scp server enable") + 1] == "exit"
+    assert run["row"]["transfer_status"] == "failed"
+    assert "did not accept 'ip scp server enable'" in run["row"]["error_message"]
+    assert run["pushes"] == []
+    assert run["switch"].scp_server is False
+    assert run["row"]["scp_server_enabled"] == 0
+
+
+@pytest.mark.asyncio
 async def test_server_left_on_by_a_cut_off_run_is_turned_off(run) -> None:
     run["switch"].scp_server = True
     run["switch"].backup = _TARGET
@@ -270,6 +283,40 @@ async def test_server_left_on_by_a_cut_off_run_is_turned_off(run) -> None:
     assert run["pushes"] == []
     assert run["switch"].scp_server is False
     assert run["row"]["scp_server_enabled"] == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["edit", "delete"])
+async def test_a_switch_with_the_scp_server_left_on_is_not_removed(monkeypatch: pytest.MonkeyPatch, action: str) -> None:
+    row = {"id": 5, "ip_address": "192.0.2.10", "hostname": "switch", "scp_server_enabled": 1}
+    changed: list[str] = []
+
+    async def allow(*args, **kwargs):
+        return None
+
+    async def devices(campaign_id):
+        return [dict(row)]
+
+    async def change(*args, **kwargs):
+        changed.append("changed")
+
+    monkeypatch.setattr(upgrades, "_get_session", lambda request: None)
+    monkeypatch.setattr(upgrades, "_require_campaign", allow)
+    monkeypatch.setattr(upgrades, "_require_campaign_targets", allow)
+    monkeypatch.setattr(upgrades.apc_upgrade, "campaign_mix_error", allow)
+    monkeypatch.setattr(db, "get_upgrade_devices", devices)
+    for name in ("update_upgrade_campaign", "delete_upgrade_devices_by_campaign", "delete_upgrade_campaign"):
+        monkeypatch.setattr(db, name, change)
+
+    with pytest.raises(HTTPException) as refused:
+        if action == "edit":
+            body = upgrades.CampaignUpdate(name="campaign", host_ids=[], ad_hoc_ips=["192.0.2.11"])
+            await upgrades.update_campaign(1, body, None)
+        else:
+            await upgrades.delete_campaign(1, None)
+    assert refused.value.status_code == 409
+    assert "switch (192.0.2.10)" in refused.value.detail
+    assert changed == []
 
 
 # ── Activate, Verify, Commit and Rollback ──

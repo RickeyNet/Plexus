@@ -117,6 +117,7 @@ from netcontrol.routes.meraki_topology import latest_snapshots
 from netcontrol.routes.shared import _audit, _corr_id, _session_user, admin_session, supervise_task
 from netcontrol.routes.software_eol import device_statuses, router as eol_router, sync_lifecycle_advisories
 from netcontrol.routes.software_firmware import sync_firmware_advisories
+from netcontrol.routes.software_hardware import ENABLED_SETTING as EOX_ALERTS_SETTING, sync_hardware_advisories
 from netcontrol.telemetry import configure_logging
 
 router = APIRouter()
@@ -151,6 +152,7 @@ SETTING_DEFAULTS = {
     "psirt_interval_seconds": str(DEFAULT_PSIRT_INTERVAL),
     "meraki_advisories_enabled": "false",
     "meraki_firmware_status_enabled": "true",
+    EOX_ALERTS_SETTING: "false",
     "meraki_nvd_enabled": "false",
     "meraki_max_pages": str(DEFAULT_MERAKI_MAX_PAGES),
     WARN_DAYS_SETTING: "60",
@@ -247,6 +249,7 @@ class SettingsBody(BaseModel):
     # Also ask Cisco about the Meraki families of the tracked devices.
     meraki_advisories_enabled: bool | None = None
     meraki_firmware_status_enabled: bool | None = None
+    meraki_eox_alerts_enabled: bool | None = None
     meraki_nvd_enabled: bool | None = None
     meraki_max_pages: int | None = None
     # Days before a release series' end of life that it counts as ending.
@@ -379,6 +382,7 @@ def _public_settings(raw: dict[str, str]) -> dict[str, Any]:
         ),
         "meraki_advisories_enabled": _true(raw.get("meraki_advisories_enabled")),
         "meraki_firmware_status_enabled": _true(raw.get("meraki_firmware_status_enabled")),
+        "meraki_eox_alerts_enabled": _true(raw.get(EOX_ALERTS_SETTING)),
         "meraki_nvd_enabled": _true(raw.get("meraki_nvd_enabled")),
         "meraki_max_pages": _clamp(raw.get("meraki_max_pages"), DEFAULT_MERAKI_MAX_PAGES, 1, MAX_MERAKI_MAX_PAGES),
         "psirt_last_sync_at": raw.get("psirt_last_sync_at") or "",
@@ -585,6 +589,7 @@ async def refresh_software(*, notify: bool = True) -> dict[str, Any]:
         # The end-of-life advisories of the series the devices now run.
         result["lifecycle"] = await sync_lifecycle_advisories()
         result["firmware"] = await sync_firmware_advisories()
+        result["hardware"] = await sync_hardware_advisories()
         result["alerts"] = await evaluate_software_alerts(notify=notify)
         await db.set_software_settings(
             {
@@ -1521,6 +1526,8 @@ async def update_settings_api(body: SettingsBody, request: Request):
         values["meraki_advisories_enabled"] = "true" if body.meraki_advisories_enabled else "false"
     if body.meraki_firmware_status_enabled is not None:
         values["meraki_firmware_status_enabled"] = "true" if body.meraki_firmware_status_enabled else "false"
+    if body.meraki_eox_alerts_enabled is not None:
+        values[EOX_ALERTS_SETTING] = "true" if body.meraki_eox_alerts_enabled else "false"
     if body.meraki_nvd_enabled is not None:
         values["meraki_nvd_enabled"] = "true" if body.meraki_nvd_enabled else "false"
     if body.meraki_max_pages is not None:
@@ -1561,6 +1568,12 @@ async def update_settings_api(body: SettingsBody, request: Request):
         # A wider or narrower window changes which series are ending now.
         await sync_lifecycle_advisories()
         await evaluate_software_alerts(notify=True)
+    if EOX_ALERTS_SETTING in values:
+        # Under the refresh lock: a refresh that read the old value cannot
+        # write its advisories after these.
+        async with _refresh_lock:
+            await sync_hardware_advisories()
+            await evaluate_software_alerts(notify=True)
     changed = sorted(key.replace("_enc", "") for key in values)
     await _audit(
         "software",

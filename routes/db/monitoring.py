@@ -34,7 +34,7 @@ from routes.db.like import like_prefix, search_clause as _search_clause
 from routes.db.maintenance import list_monitoring_windows
 from routes.db.metrics import host_state_history, host_uptime_from_history
 from routes.db.monitoring_kinds import KIND_OFF_SQL
-from routes.db.monitoring_modes import MONITORED_BY_SQL, POLLED_HOST_SQL
+from routes.db.monitoring_modes import EFFECTIVE_MODE_SQL, MONITORED_BY_SQL, POLLED_HOST_SQL
 from routes.db.scalars import fetch_scalar
 
 # Each host's newest poll as ``p``, joined after ``FROM hosts h`` (probes
@@ -821,7 +821,8 @@ async def get_monitoring_summary(group_id: int | None = None, *, group_ids: Iter
     """Fleet health totals; ``group_ids`` counts only the hosts of those
     inventory groups (object scope). Only the hosts polled now (monitoring
     mode ``full`` or ``ping``) count: the last poll of a host since set to
-    ``source`` or ``off`` is not its state."""
+    ``source`` or ``off`` is not its state. ``off_hosts`` is how many hosts are
+    in mode ``off``, the ones ``monitored_by=off`` lists."""
     db = await _dbcore.get_db(read_only=True)
     try:
         group_filter = ""
@@ -896,8 +897,15 @@ async def get_monitoring_summary(group_id: int | None = None, *, group_ids: Iter
         )
         open_alerts = await fetch_scalar(cursor, 0)
 
+        cursor = await db.execute(
+            f"SELECT COUNT(*) FROM hosts h WHERE {EFFECTIVE_MODE_SQL} = 'off' {group_filter}",  # noqa: S608 - fixed fragments
+            tuple(params),
+        )
+        off_hosts = await fetch_scalar(cursor, 0)
+
         return {
             "monitored_hosts": monitored_hosts,
+            "off_hosts": off_hosts,
             "avg_cpu": round(total_cpu / cpu_count, 1) if cpu_count else None,
             "avg_memory": round(total_mem / mem_count, 1) if mem_count else None,
             "high_cpu_hosts": high_cpu_hosts,
@@ -2317,15 +2325,30 @@ async def get_alert_closed_times(dedup_keys: Iterable[str]) -> dict[str, str]:
         await db.close()
 
 
-async def get_host_state_changes(since: str) -> dict[int, list[str]]:
-    """The times each host changed between up and down, from ``since``."""
+async def get_host_state_changes(since: str, down_after: int) -> dict[int, list[str]]:
+    """The times each host changed between up and down, from ``since``, for
+    the outages that were reported: ``down_after`` polls in a row failed,
+    counted from the poll that went down, or up to the one that came back."""
+    after = max(1, int(down_after))
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
-            """SELECT host_id, transition_at FROM availability_transitions
-               WHERE entity_type = 'host' AND entity_id = '' AND transition_at >= ?
-                 AND ((old_state = 'up' AND new_state = 'down') OR (old_state = 'down' AND new_state = 'up'))""",
-            (since,),
+            """SELECT t.host_id, t.transition_at FROM availability_transitions t
+               JOIN monitoring_polls p ON p.id = t.poll_id
+               WHERE t.entity_type = 'host' AND t.entity_id = '' AND t.transition_at >= ?
+                 AND ((t.old_state = 'up' AND t.new_state = 'down' AND ? = (
+                           SELECT COUNT(*) FROM (
+                               SELECT q.poll_status FROM monitoring_polls q
+                               WHERE q.host_id = t.host_id AND (q.polled_at, q.id) >= (p.polled_at, p.id)
+                               ORDER BY q.polled_at, q.id LIMIT ?
+                           ) r WHERE r.poll_status <> 'ok'))
+                   OR (t.old_state = 'down' AND t.new_state = 'up' AND ? = (
+                           SELECT COUNT(*) FROM (
+                               SELECT q.poll_status FROM monitoring_polls q
+                               WHERE q.host_id = t.host_id AND (q.polled_at, q.id) < (p.polled_at, p.id)
+                               ORDER BY q.polled_at DESC, q.id DESC LIMIT ?
+                           ) r WHERE r.poll_status <> 'ok')))""",
+            (since, after, after, after, after),
         )
         changes: dict[int, list[str]] = {}
         for row in rows_to_list(await cursor.fetchall()):
@@ -2649,8 +2672,11 @@ async def create_alert_rule(
     schedule_end: str = "",
     schedule_time_zone: str = "",
     escalation_policy_id: int | None = None,
+    capacity_threshold_pct: float | None = None,
 ) -> int:
-    """``escalation_policy_id``: the escalation policy its alerts follow
+    """``capacity_threshold_pct``: the utilization percent an
+    ``if_days_to_threshold`` rule counts the days to (None for every other
+    metric). ``escalation_policy_id``: the escalation policy its alerts follow
     (None: the default policy; ``netcontrol.escalation_policies``).
     ``interface_scope`` / ``interface_match``: which interfaces a rule on
     a per-interface metric evaluates (``netcontrol.interface_rules``); ''
@@ -2668,9 +2694,9 @@ async def create_alert_rule(
                 critical_value, reset_value, duration_minutes,
                 conditions, site_id, tag_id, device_type,
                 schedule_days, schedule_start, schedule_end, schedule_time_zone,
-                escalation_policy_id, created_by, created_at, updated_at)
+                escalation_policy_id, capacity_threshold_pct, created_by, created_at, updated_at)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                       ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                       ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                        datetime('now'), datetime('now'))""",
             (
                 name,
@@ -2701,6 +2727,7 @@ async def create_alert_rule(
                 schedule_end,
                 schedule_time_zone,
                 escalation_policy_id,
+                capacity_threshold_pct,
                 created_by,
             ),
         )
@@ -2836,6 +2863,7 @@ async def update_alert_rule(rule_id: int, **kwargs) -> None:
         "schedule_end",
         "schedule_time_zone",
         "escalation_policy_id",
+        "capacity_threshold_pct",
     }
     updates = {k: v for k, v in kwargs.items() if k in allowed}
     if not updates:

@@ -25,6 +25,13 @@ describe('Devices list URL', () => {
     expect(parseMonitoredBy('nobody')).toBeNull();
   });
 
+  it('shows the number of devices that are Off, only when there are some', () => {
+    const tile = summaryTiles({ monitored_hosts: 9, off_hosts: 3 }).find((t) => t.label === 'Not monitored');
+    expect(tile).toMatchObject({ value: 3, to: '/monitoring?by=off' });
+    expect(summaryTiles({ monitored_hosts: 9, off_hosts: 0 }).map((t) => t.label)).not.toContain('Not monitored');
+    expect(summaryTiles(undefined).map((t) => t.label)).not.toContain('Not monitored');
+  });
+
   it('links each count of the summary strip to the rows it counts', () => {
     const tiles = summaryTiles({ monitored_hosts: 9, interfaces_down: 2, vpn_tunnels_down: 0, open_alerts: 4, avg_cpu: 85 });
     const byLabel = Object.fromEntries(tiles.map((t) => [t.label, t]));

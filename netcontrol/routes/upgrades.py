@@ -1254,6 +1254,22 @@ async def _flag_can_manage(request: Request, campaigns: list[dict]) -> None:
         campaign["can_manage"] = admin or (user is not None and user == _campaign_owner(campaign))
 
 
+async def _require_scp_server_off(campaign_id: int, keep_ips: set[str] | None = None) -> None:
+    """409 when removing a campaign's devices (all but ``keep_ips``) would drop
+    the only record that Plexus left a switch's SCP server on."""
+    left_on = [
+        f"{d['hostname']} ({d['ip_address']})" if d.get("hostname") else d["ip_address"]
+        for d in await db.get_upgrade_devices(campaign_id)
+        if d.get("scp_server_enabled") and d["ip_address"] not in (keep_ips or ())
+    ]
+    if left_on:
+        raise HTTPException(
+            409,
+            f"The SCP server Plexus turned on may still be on: {', '.join(left_on)}. "
+            "Run Transfer again for these devices to turn it off, then try again",
+        )
+
+
 async def _require_campaign_targets(request: Request, host_ids: list[int], ad_hoc_ips: list[str]) -> None:
     """For a scoped caller: a campaign's devices must be writable inventory
     hosts (at least one; no ad-hoc addresses, which are outside the scope)."""
@@ -1719,6 +1735,15 @@ async def update_campaign(campaign_id: int, body: CampaignUpdate, request: Reque
     if body.credential_id is not None:
         await require_credential_access(body.credential_id, session=credential_session(request), allow_service=True)
 
+    selected_hosts = []
+    for hid in body.host_ids:
+        host = await db.get_host(hid)
+        if host:
+            selected_hosts.append((hid, host))
+    selected_ad_hoc = [ip.strip() for ip in body.ad_hoc_ips if ip.strip()]
+    keep_ips = {host["ip_address"] for _, host in selected_hosts} | set(selected_ad_hoc)
+    await _require_scp_server_off(campaign_id, keep_ips)
+
     # Update campaign metadata
     await db.update_upgrade_campaign(
         campaign_id,
@@ -1732,14 +1757,6 @@ async def update_campaign(campaign_id: int, body: CampaignUpdate, request: Reque
     # keep their rows, so per-phase progress (prestage/transfer checkmarks)
     # and event history survive the edit. Only deselected devices that are
     # neither running nor waiting for Commit are removed; new ones are added.
-    selected_hosts = []
-    for hid in body.host_ids:
-        host = await db.get_host(hid)
-        if host:
-            selected_hosts.append((hid, host))
-    selected_ad_hoc = [ip.strip() for ip in body.ad_hoc_ips if ip.strip()]
-    keep_ips = {host["ip_address"] for _, host in selected_hosts} | set(selected_ad_hoc)
-
     await db.delete_upgrade_devices_by_campaign(campaign_id, keep_ips=keep_ips)
 
     # Existing rows: kept selections plus running and held devices
@@ -1793,6 +1810,7 @@ async def delete_campaign(campaign_id: int, request: Request):
     # Don't delete running campaigns
     if campaign_id in _running_campaigns:
         raise HTTPException(409, "Campaign is currently running")
+    await _require_scp_server_off(campaign_id)
 
     await db.delete_upgrade_campaign(campaign_id)
     await _audit("upgrades", "campaign_delete", user=user, detail=f"Deleted campaign {campaign_id}")
@@ -5836,7 +5854,7 @@ async def _run_prestage(campaign_id, dev, credentials, image_map, options, faile
         if not options.get("skip_health_check"):
             await _emit(campaign_id, dev_id, "info", "Running pre-flight health check...", host=ip)
             passed, warnings = await _health_check(
-                conn, ip, device_type=device_type, issu=bool(options.get("issu")), upgrade_state=state
+                conn, ip, device_type=device_type, issu=bool(options.get("issu")), upgrade_state=state, model=model
             )
             if package:
                 await _require_session(conn)
@@ -6632,7 +6650,7 @@ async def _backup_slot_gate(
     state = driver.parse_boot_vars(outputs.get(driver.upgrade_boot_vars_show_command(), ""))
     if not state:
         return _BackupSlotGate("The boot images could not be read (show bootvar)")
-    problem = "; ".join(driver.upgrade_reload_blockers(outputs))
+    problem = "; ".join(driver.upgrade_reload_blockers(outputs, model=model))
     members = driver.upgrade_member_count(outputs)
     if not problem and len(state["units"]) < members:
         problem = f"show bootvar lists {len(state['units'])} of {members} units"
@@ -6833,9 +6851,13 @@ async def _scp_server_left_on(dev_id: int) -> bool:
 
 async def _set_scp_server(conn, driver, *, enable: bool) -> str:
     """Turn the SCP server on or off and read it back. Why it did not change, or ``""``."""
-    for line in driver.upgrade_scp_server_commands(enable=enable):
+    lines = driver.upgrade_scp_server_commands(enable=enable)
+    for number, line in enumerate(lines):
         output = await asyncio.to_thread(conn.send_command, line, expect_string=_SLOT_PROMPT, read_timeout=60)
         if command_rejected(output or ""):
+            # Past the first line the session is in configuration mode: leave it.
+            if 0 < number < len(lines) - 1:
+                await asyncio.to_thread(conn.send_command, lines[-1], expect_string=_SLOT_PROMPT, read_timeout=60)
             return f"The switch did not accept '{line}'"
     config = await _slot_show(conn, driver.upgrade_transfer_show_command(), 120)
     if not config.strip() or command_rejected(config):
@@ -12790,7 +12812,7 @@ async def _resource_problems(conn, device_type, *, memory_known: bool = True) ->
     return warnings, critical
 
 
-async def _health_check(conn, hostname, device_type="cisco_xe", issu=False, upgrade_state=None):
+async def _health_check(conn, hostname, device_type="cisco_xe", issu=False, upgrade_state=None, model=None):
     """Run CPU, memory, stack, and redundancy health checks. Returns (passed, warnings).
 
     ``upgrade_state`` (``_read_image_file_state``) holds the stack as already
@@ -12799,7 +12821,7 @@ async def _health_check(conn, hostname, device_type="cisco_xe", issu=False, upgr
     if _has_backup_slot(driver):
         # The IOS-XE commands below mean nothing here. A read that fails raises.
         output = await asyncio.to_thread(conn.send_command, "show switch", read_timeout=60) or ""
-        problems = driver.upgrade_reload_blockers({"show switch": output})
+        problems = driver.upgrade_reload_blockers({"show switch": output}, model=model)
         return not problems, [*problems, "CPU and memory use are not checked on this platform"]
     # A platform with its own health reads: one that fails is not a pass.
     package = _package_driver(device_type)
