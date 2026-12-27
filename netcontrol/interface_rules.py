@@ -105,11 +105,21 @@ ERROR_RATE_METRICS: tuple[str, ...] = db.INTERFACE_ERROR_RATE_METRICS
 # The members of a port-channel bundled now (netcontrol/layer2_health.py):
 # read on the port-channels only, whatever their status.
 LACP_ACTIVE_METRIC: Final = "lacp_active_members"
+# Judged once a day from the stored daily history, never at a poll
+# (netcontrol/capacity_alerts.py): the newest day's 95th percentile
+# utilization, and the days until the capacity trend reaches the rule's
+# ``capacity_threshold_pct``.
+UTILIZATION_P95_METRIC: Final = "if_utilization_p95"
+DAYS_TO_THRESHOLD_METRIC: Final = "if_days_to_threshold"
+CAPACITY_METRICS: tuple[str, ...] = (UTILIZATION_P95_METRIC, DAYS_TO_THRESHOLD_METRIC)
+DEFAULT_CAPACITY_THRESHOLD_PCT: Final = 80.0
+MAX_CAPACITY_THRESHOLD_PCT: Final = 1000.0
 # Every metric a rule evaluates per interface.
 INTERFACE_METRICS: tuple[str, ...] = (
     (IF_DOWN_METRIC, UTILIZATION_METRIC, IN_RATE_METRIC, OUT_RATE_METRIC)
     + tuple(ERROR_RATE_METRICS)
     + (LACP_ACTIVE_METRIC,)
+    + CAPACITY_METRICS
 )
 
 CRITICAL_DOWN_METRIC: Final = "interface_critical_down"
@@ -211,6 +221,27 @@ def validate_rule_fields(metric: str, scope: Any, match: Any) -> tuple[str, str]
     if len(match) > MAX_MATCH_LENGTH:
         raise ValueError(f"interface_match must be at most {MAX_MATCH_LENGTH} characters")
     return scope, match
+
+
+def capacity_threshold(metric: str, value: Any) -> float | None:
+    """A rule's validated ``capacity_threshold_pct``: the utilization percent
+    ``DAYS_TO_THRESHOLD_METRIC`` counts the days to (the default when not
+    given), None for every other metric. ``ValueError`` with the reason."""
+    if metric != DAYS_TO_THRESHOLD_METRIC:
+        if value not in (None, ""):
+            raise ValueError(f"capacity_threshold_pct applies only to {DAYS_TO_THRESHOLD_METRIC}")
+        return None
+    if value in (None, ""):
+        return DEFAULT_CAPACITY_THRESHOLD_PCT
+    try:
+        number = float(value)
+    except TypeError, ValueError:
+        raise ValueError("capacity_threshold_pct must be a number") from None
+    if not 0 < number <= MAX_CAPACITY_THRESHOLD_PCT:
+        raise ValueError(
+            f"capacity_threshold_pct must be above 0 and at most {format_value(MAX_CAPACITY_THRESHOLD_PCT)}"
+        )
+    return number
 
 
 def rule_selects(scope: str, match: str, if_name: str, critical: bool) -> bool:
@@ -502,10 +533,14 @@ def evaluate_interface_rule(
 
 
 def interface_rule_message(rule: Mapping[str, Any], if_name: str, value: float) -> str:
-    return (
+    message = (
         f"Rule '{rule['name']}': {if_name} {rule['metric']} = {format_value(value)} "
         f"{rule.get('operator', '>=')} {format_value(float(rule['value']))}"
     )
+    if rule["metric"] == DAYS_TO_THRESHOLD_METRIC:
+        threshold = rule.get("capacity_threshold_pct") or DEFAULT_CAPACITY_THRESHOLD_PCT
+        message += f" (days until {format_value(float(threshold))}% utilization)"
+    return message
 
 
 def summary_message(rule: Mapping[str, Any], extra: int) -> str:
