@@ -25,6 +25,7 @@
 - [Cisco IOS](#cisco-ios)
 - [Arista EOS](#arista-eos)
 - [Aruba AOS-CX](#aruba-aos-cx)
+- [Aruba AOS-Switch](#aruba-aos-switch)
 - [Netgear ProSAFE](#netgear-prosafe)
 - [APC Smart-UPS (Network Management Card)](#apc-smart-ups-network-management-card)
 - [External Documentation](#external-documentation)
@@ -702,6 +703,10 @@ Prestage, Transfer, Check status, Activate and Verify run on Juniper Junos devic
 #### Aruba AOS-CX switches
 
 AOS-CX switches (`aruba_aoscx`) boot one of two image slots, so their steps differ, and they have no **Commit**. A VSX pair is refused. See [Aruba AOS-CX](#aruba-aos-cx).
+
+#### Aruba AOS-Switch switches
+
+Campaigns do not run on ArubaOS-Switch (`aruba_osswitch`, `aruba_procurve`, `hp_procurve`) yet: the platform is refused until its steps are checked on a lab switch. See [Aruba AOS-Switch](#aruba-aos-switch) for the steps as built and what is refused.
 
 #### Shared credentials and confirmed addresses
 
@@ -1590,6 +1595,107 @@ Each refusal stops before anything is changed. None has an override unless it na
 - No `vsx update-software`, so no VSX pair.
 - No reboot back to the earlier slot, and no roll-back button.
 - No free-space check before a copy. A copy that runs out of room shows as the upload's error and as a failed image check.
+
+## Aruba AOS-Switch
+
+**Not available in campaigns yet.** The driver (`netcontrol/drivers/aruba.py`) has these steps, but it is switched off (`upgrade_ready = False`), so a campaign refuses these switches before anything changes, with "Upgrades are not available on this platform yet: Aruba AOS-Switch / HP ProCurve". The steps below are what the driver sends once it is switched on. None has been run on a switch. The items the design marks UNCONFIRMED ([the design](superpowers/specs/2026-12-21-upgrade-arubaos-switch-design.md)) need a lab switch first.
+
+This section covers device types `aruba_osswitch`, `aruba_procurve` and `hp_procurve`: ArubaOS-Switch, formerly ProVision, such as the 2530, 2540, 2930F and 2930M, 3810M, 5400R and the older HP ProCurve switches. AOS-CX is in [its own section](#aruba-aos-cx). Instant On is not covered.
+
+The switch has two image slots, `primary` and `secondary`, and boots one of them. Plexus writes only the slot the switch is not booted from, so the running release stays on the switch as the way back. The campaign's destination path does not apply.
+
+### Image names
+
+- The file is named for its branch and release: `WC_16_07_0002.swi` is release `WC.16.07.0002`. The name must match the letters, two digits, two digits and four digits, then `.swi`. A `.swi` file with another name is refused at upload, because it has no release to read.
+- An uploaded image is stored with platform `aos-switch` and is offered to these switches only. AOS-CX names (`XX_10_...`) are AOS-CX's.
+- The running release comes from `show version`, such as `WC.16.10.0003`. A trailing letter, as in `K.15.18.0013m`, is ignored.
+- An image is used only when its branch (the letters before the first dot) is the same as the running branch. The switch model is not checked. An older release than the running one is refused: downgrades are done by hand.
+
+### Steps and commands
+
+Each step sends only these commands to the switch.
+
+| Step | What it does | Commands |
+|---|---|---|
+| Prestage | Reads CPU and memory use, the running release and the booted slot, and checks both slots. Copies the image to the slot the switch is not booted from, then checks the copy. A slot that already holds the release and passes the check is not copied again. | `show version`, `show modules`, `show flash`, `show system information`, `show running-config` (the backup), then the SFTP copy to `/os/primary` or `/os/secondary`, then `verify signature flash SLOT` |
+| Transfer | Runs the same copy and check as Prestage, without the CPU and memory read and the backup. | `show version`, `show modules`, `show flash`, the SFTP copy, `verify signature flash SLOT` |
+| Activate | Repeats the checks, takes the before snapshot, saves the configuration, keeps a copy of the active configuration, sets the target slot as the default and boots it. Waits up to 30 minutes for the switch to answer. | `show version`, `show modules`, `show flash`, `verify signature flash SLOT`, the stack commands, the state commands, `show running-config`, `write memory`, `show config files`, `copy config ACTIVE config plexus-pre-upgrade`, `boot set-default flash SLOT`, `show flash`, `boot system flash SLOT` |
+| Verify | After the switch answers, reads the release and the booted slot, checks the stack, then takes the after snapshot and compares it with the before one. Changes nothing. | `show version`, `show flash`, the stack commands, the state commands |
+| Check status | Reads what is stored and what the switch runs. Changes nothing. | Read only |
+
+Notes on the steps:
+
+1. **The copy needs `ip ssh filetransfer`** on the switch, which also turns TFTP off. Plexus does not turn it on. Without it Prestage stops and says so. Plexus copies by SFTP, one session at a time, and checks the host key that the command session saw.
+2. **The copy is refused when `Default Boot` names the target slot**, or when `Default Boot` cannot be read. Nothing is sent. The message names both slots' releases and says to run `boot set-default flash` on the booted slot and run Prestage again. Plexus does not change `Default Boot` itself here.
+3. **Check after the copy**: the slot must show the target release, its size must equal the local file's size, and `verify signature flash SLOT` must answer `Signature is valid`. A release without that command gets a warning, not a refusal.
+4. **Activate** repeats the release, branch, storage and image checks and the stack check. It takes the before snapshot and runs `write memory`. It copies the active configuration to `plexus-pre-upgrade`, so that the old release has a configuration it can read. The copy is refused when the active configuration is already named `plexus-pre-upgrade`, and Plexus stops before the reload if the copy fails.
+5. Activate sets `Default Boot` to the target slot and reads `show flash` again. It refuses if `Default Boot` does not name the target.
+6. Activate sends `boot system flash SLOT` and answers the switch's prompts. A `continue (y/n)` prompt is answered yes. Any other yes/no question is answered no, and the device fails with that question. A question about saving the configuration is not answered.
+7. Some releases boot twice by themselves, so the driver allows 1800 seconds for the reload and 300 seconds more for a second boot. Power must not be cut during the wait.
+
+The state commands are the ones listed in [the design](superpowers/specs/2026-12-21-upgrade-arubaos-switch-design.md) (routes, OSPF neighbors, interfaces, MAC and ARP, spanning tree, trunks, modules, stack, environment, neighbors, VRRP, VLANs and PoE). Each parser for them is written from output of a switch Plexus has not yet been tried on.
+
+### Hold before commit
+
+AOS-Switch has no commit. The new release is permanent once it is the default, and no timer brings the old one back, so **Hold before commit** has nothing to hold. With the option on, the campaign logs the warning "This platform commits during the activate; there is nothing to hold", and there is no Commit button.
+
+The before and after comparison still runs. A failed or unread comparison fails the device with its reasons. The device keeps the new release and the failure points to rollback. Plexus never rolls back by itself. A device stays failed until a later comparison passes, or an operator uses **Accept state**, which needs a reason. The reason is stored with the device and the difference it accepted, and the device is marked done.
+
+### Rollback
+
+Plexus sends none of these. The old release stays in the other slot until a second upgrade writes over it. To go back:
+
+1. Run `show flash`. The other slot must still hold the old release.
+2. Run `boot set-default flash OLD`.
+3. Run `boot system flash OLD config plexus-pre-upgrade`. This applies to this boot.
+4. For later boots too, run `startup-default OLD config plexus-pre-upgrade`.
+
+Below 16.04 the switch generates new SSH keys, so the host key Plexus stored no longer matches. The release notes, as read in the design (not checked on a switch), also forbid going below 16.01 with more than 16 MSTP instances, with `max-vlans` over 2048, or in a VSF stack. Whether the boot ROM goes back with the software is UNCONFIRMED.
+
+### Stacks and HA pairs
+
+- The campaign device is one management address, so the whole stack or chassis is upgraded together and the whole stack reboots. There is no member-by-member upgrade.
+- A single-unit switch is allowed through Activate.
+- **A stack, a VSF fabric or a chassis with two management modules is refused at Activate** before the reload, because no command is confirmed to show the image on every member. Prestage still copies to it. A member that is not healthy, such as one Booting, Missing or Failed, also refuses. A second management module that is not present is ignored.
+- Verify checks the members again after the reload, and refuses one that is not healthy.
+- Two switches that back each other up with VRRP are two campaign devices. Plexus does not detect the pair, so put them in separate batches.
+
+### What is refused
+
+Each refusal stops the device before anything on the switch changes.
+
+| Refused | The message says |
+|---|---|
+| The platform is not switched on | Upgrades are not available on this platform yet |
+| A file name that is not an AOS-Switch name, such as a renamed `.swi` | The image name is not an AOS-Switch image name (WC_16_07_0002.swi); a renamed file is refused |
+| Image branch differs from the running branch | The image is for branch X; the switch runs branch Y |
+| Target release older than the running one | Downgrades are done by hand |
+| The running release, booted slot or the two slots cannot be read | The current release could not be read (show version); The booted slot could not be read (show version); The image slots could not be read (show flash) |
+| A copy is needed and `Default Boot` names the target slot or cannot be read | Names the slot, and says to run `boot set-default flash` on the booted slot and Prestage again. Nothing is copied |
+| The booted slot is unknown | The booted slot is unknown, so no image is copied |
+| The target slot is the booted one | The switch is booted from the slot, which is never overwritten |
+| `ip ssh filetransfer` is off, or the SFTP session is refused | The switch refused the SFTP session, and needs `ip ssh filetransfer` configured (which also turns TFTP off) |
+| The copy's sign-in is refused | The switch refused the sign-in for the file copy |
+| The copy reaches a different SSH host key than the command session | Nothing was sent |
+| The slot does not hold the target release, its size is not the file's, or its signature is not valid | Names the slot and the difference |
+| `Default Boot` does not name the target after it is set | Default Boot names X, not Y |
+| The active configuration cannot be read, or the copy of it fails | Stops before the reload |
+| A stack or VSF fabric with more than one member, or two management modules, at Activate | A stack, or a chassis with two management modules, cannot be activated yet |
+| A stack member that is not healthy | Stack not healthy |
+| ISSU | ISSU not supported on this platform |
+
+### Not done by Plexus on AOS-Switch
+
+- No copy from a file server: the switch is not asked to pull the image by TFTP or SFTP.
+- No ISSU, no VSF sequenced reboot, and no member-by-member reboot.
+- No change to `ip ssh filetransfer`, to `Default Boot` in Prestage (it refuses instead), or to the boot ROM.
+- No automatic rollback and no Rollback button.
+- No free-space check. A copy the switch refuses fails with the switch's own message.
+- No checksum: no command that prints a flash image's MD5 or hash is confirmed, so the `skip_md5` option has no effect.
+
+### Not confirmed on a switch
+
+Listed in the design: the layouts of `show flash`, `show config files` and the prompts; whether a power cycle boots the primary slot on older releases; how many configuration files a model holds; the free space command; whether the copy's size check holds byte for byte; and the per-member image check for stacks. Settle these on one standalone switch, one stack and one VSF fabric, including one rollback, before the platform is switched on.
 
 ## Netgear ProSAFE
 

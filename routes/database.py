@@ -1295,7 +1295,10 @@ CREATE TABLE IF NOT EXISTS monitoring_alerts (
     incident_id     BIGINT  REFERENCES monitoring_incidents(id) ON DELETE SET NULL,
     -- Set when an undo opens the alert again: escalation notices due before
     -- it are not sent (migration 0250).
-    notices_quiet_before TEXT
+    notices_quiet_before TEXT,
+    -- On a flapping alert a person resolved: the ``resolved_at`` the next
+    -- flapping check has followed up (migration 0253).
+    resolve_followed_up TEXT
 );
 -- Open alerts only: dedup and resolve look up unacknowledged rows, which
 -- stay few while acknowledged ones accumulate until retention. Unique: one

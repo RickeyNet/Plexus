@@ -16,6 +16,8 @@ import { readStreamChunks, sseEventData } from './stream';
 
 export interface MonitoringSummary {
   monitored_hosts?: number;
+  /** Inventory devices in monitoring mode Off (`?by=off` of the Devices list). */
+  off_hosts?: number;
   avg_cpu?: number | null;
   avg_memory?: number | null;
   interfaces_up?: number;

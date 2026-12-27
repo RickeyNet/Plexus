@@ -303,6 +303,7 @@ async def deliver_alert(
     subject_name: str = "",
     escalate: bool = False,
     notify: bool = True,
+    own_notice: bool = False,
 ) -> str:
     """Raise an alert about a topology entity: a monitoring alert on its
     inventory host when it has one, else straight to the notification
@@ -323,7 +324,8 @@ async def deliver_alert(
     (``db.escalate_alert``) instead of only counting on it.
 
     ``notify=False``: the alert's notice is in a down summary; it is stored
-    and goes to the SIEM sinks only."""
+    and goes to the SIEM sinks only. ``own_notice``: as in
+    ``create_monitoring_alert``."""
     host = await db.get_host(int(host_id)) if host_id else None
     if host or subject_kind:
         alert_id = await db.create_monitoring_alert(
@@ -343,6 +345,7 @@ async def deliver_alert(
             subject_ref=str(subject_ref or "") if subject_kind else "",
             subject_name=str(subject_name or name or "") if subject_kind else "",
             notify=notify,
+            own_notice=own_notice,
         )
         if not notify:
             event = _notice_event(alert_id, name, alert_type, metric, message, severity, value, threshold, dedup_key)
@@ -418,6 +421,64 @@ async def _close_feed_down_alerts(row: dict) -> None:
         await db.resolve_monitoring_alerts(key, flapping.REPLACED_BY, notify=False)
 
 
+async def _raise_after_flapping(row: dict) -> None:
+    """The normal down (or degraded) alert, with its notice, of an entity
+    whose flapping alert is over while it is not up."""
+    state = str(row.get("state") or "")
+    await deliver_alert(
+        host_id=row.get("host_id"),
+        name=row["name"],
+        alert_type=ALERT_TYPE,
+        metric=f"topology {row['entity_type']}",
+        message=_message({**row, "old_state": "up", "new_state": state}),
+        severity="critical" if state == "down" else "warning",
+        dedup_key=dedup_key(row),
+        own_notice=True,
+    )
+
+
+def _held_behind(row: dict, behind: set[tuple[str, str]] | None) -> bool:
+    ident = (str(row["entity_type"]), str(row["entity_id"]))
+    return ident in (behind or set()) or any(
+        parse_behind(row.get("behind_json")).get(part) for part in ("keys", "hosts")
+    )
+
+
+async def _flapping_resolved_by_person(prefix: str) -> dict[str, dict]:
+    """By dedup key, the flapping alerts a person resolved that the check has
+    not followed up yet."""
+    return {
+        str(a["dedup_key"]): a
+        for a in await db.list_resolved_flapping_to_follow_up()
+        if str(a["dedup_key"]).startswith(prefix)
+        # The others are Plexus closing it: ended, gone, muted, not monitored.
+        and str(a["resolved_by"] or "") not in ("", MUTED_BY)
+        and not str(a["resolved_by"]).startswith(db.AUTO_RESOLVED)
+    }
+
+
+async def _follow_up_resolve(alert: dict, row: dict | None, muted: bool, behind: bool) -> None:
+    """A person resolved the flapping alert of ``row``. Its down alert is only
+    raised on a change, and the one before the flapping alert was closed: so
+    one that has not been up since gets it now. Decided once, except while its
+    state is unknown."""
+    if row is not None:
+        state = str(row.get("state") or "")
+        if state == "unknown":
+            return
+        if state in ("down", "degraded") and not muted and not behind:
+            # Always readable: the resolve wrote it.
+            resolved_at = flapping.parse_time(alert["resolved_at"]) or datetime.now(UTC)
+            changes = await db.get_entity_up_or_worse_changes(
+                str(row["provider"]), int(row["org_ref"]), str(row["entity_type"]), str(row["entity_id"])
+            )
+            # A later change of these alerted or recovered by itself.
+            if not any((flapping.parse_time(t) or resolved_at) > resolved_at for t in changes):
+                await _raise_after_flapping(row)
+    # After the alert: after a restart in between, this runs again.
+    await db.mark_flapping_resolve_followed_up(alert["id"], alert["resolved_at"])
+
+
 async def evaluate_flapping(
     provider: str | None = None,
     org_ref: int | None = None,
@@ -428,7 +489,8 @@ async def evaluate_flapping(
     """Start, keep and end the flapping alerts of collected devices, links
     and tunnels (``netcontrol.flapping``), of one source when given. Run
     after each collection and every minute (``netcontrol.routes.
-    metrics_engine``), which ends them when nothing is collected. ``behind``:
+    metrics_engine``), which ends them when nothing is collected, and follow
+    up those a person resolved (``_follow_up_resolve``). ``behind``:
     entities held behind another that is down; they do not start flapping.
     Returns ``(entity_type, entity_id)`` of those flapping now. Never
     raises."""
@@ -440,8 +502,9 @@ async def evaluate_flapping(
             for a in await db.list_flapping_alerts((flapping.ENTITY_METRIC,))
             if str(a["dedup_key"]).startswith(prefix)
         }
+        resolved = await _flapping_resolved_by_person(prefix)
         threshold, window = flapping.settings()
-        if not open_alerts and threshold <= 0:
+        if not open_alerts and not resolved and threshold <= 0:
             return held
         moment = flapping.parse_time(now) or datetime.now(UTC)
         opened = {k: flapping.parse_time(a.get("created_at")) for k, a in open_alerts.items()}
@@ -453,7 +516,7 @@ async def evaluate_flapping(
             for key, times in changes.items()
             if threshold > 0 and len(times) >= threshold and key[2] in FLAPPING_TYPES
         }
-        if not open_alerts and not busy:
+        if not open_alerts and not resolved and not busy:
             return held
         rows = {flapping_dedup_key(r): r for r in await db.list_topology_entity_states(provider, org_ref)}
         candidates = set(open_alerts) | {
@@ -483,24 +546,16 @@ async def evaluate_flapping(
             if alert is None and not verdict.starts:
                 continue
             muted = bool(index and index.covered(row))
-            is_behind = ident in (behind or set()) or any(
-                parse_behind(row.get("behind_json")).get(part) for part in ("keys", "hosts")
-            )
+            is_behind = _held_behind(row, behind)
             if alert is not None and verdict.quiet:
                 state = str(row.get("state") or "")
+                # The down alert before the close: after a restart in between,
+                # the flapping alert is still open and this runs again.
+                if state in ("down", "degraded") and not muted and not is_behind:
+                    await _raise_after_flapping(row)
                 await db.resolve_monitoring_alerts(
                     key, "auto-resolved (stopped flapping)", notify=state == "up" and not muted
                 )
-                if state in ("down", "degraded") and not muted and not is_behind:
-                    await deliver_alert(
-                        host_id=row.get("host_id"),
-                        name=row["name"],
-                        alert_type=ALERT_TYPE,
-                        metric=f"topology {row['entity_type']}",
-                        message=_message({**row, "old_state": "up", "new_state": state}),
-                        severity="critical" if state == "down" else "warning",
-                        dedup_key=dedup_key(row),
-                    )
                 continue
             if alert is None and (muted or is_behind):
                 continue
@@ -527,6 +582,13 @@ async def evaluate_flapping(
                 await _close_feed_down_alerts(row)
         except Exception as exc:  # noqa: BLE001 - one entity must not stop the rest
             LOGGER.warning("topology availability: flapping of %s failed: %s", key, type(exc).__name__)
+    for key, alert in sorted(resolved.items()):
+        try:
+            row = rows.get(key)
+            muted = bool(row and index and index.covered(row))
+            await _follow_up_resolve(alert, row, muted, bool(row and _held_behind(row, behind)))
+        except Exception as exc:  # noqa: BLE001 - one entity must not stop the rest
+            LOGGER.warning("topology availability: resolve of %s not followed up: %s", key, type(exc).__name__)
     return held
 
 

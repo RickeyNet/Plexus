@@ -33,6 +33,7 @@ __all__ = [
     "MONITORED_BY_SQL",
     "MONITORING_OFF_RESOLVED_BY",
     "POLLED_HOST_SQL",
+    "close_host_off_poll_alerts",
     "close_kind_off_alerts",
     "count_monitoring_kind_hosts",
     "create_monitoring_kind_rule",
@@ -95,6 +96,9 @@ _POLL_ALERT_TYPES = (
 )
 # Metrics of an integration start with its name: its collection raised them.
 _INTEGRATION_METRIC_PREFIXES = ("meraki ", "cato ", "aws ", "azure ", "topology ")
+# The keys of the DHCP pool alerts a device's own poll raises; those of a
+# DHCP server or a vendor feed share the type and stay.
+_POLLED_DHCP_POOL_KEYS = "dhcp_pool:host:%"
 # Ids per statement, under the driver's limit of bound values.
 _IDS_PER_STATEMENT = 10_000
 # How many changes are kept for undo; older ones are dropped.
@@ -118,11 +122,16 @@ async def _close_off_poll_alerts(db, host_condition: str, params: Iterable[int])
     not_integration = " AND ".join("metric NOT LIKE ?" for _ in _INTEGRATION_METRIC_PREFIXES)
     # An open alert is acknowledged by Plexus; one an operator acknowledged
     # keeps their name.
-    off_alerts = f"""subject_kind = '' AND alert_type IN ({types})
+    off_alerts = f"""subject_kind = '' AND (alert_type IN ({types}) OR dedup_key LIKE ?)
               AND {not_integration}
               AND host_id IN (SELECT h.id FROM hosts h
                               WHERE {host_condition} AND {EFFECTIVE_MODE_SQL} = 'off')"""  # noqa: S608 - fixed fragments, placeholders only
-    off_params = (*_POLL_ALERT_TYPES, *(f"{prefix}%" for prefix in _INTEGRATION_METRIC_PREFIXES), *params)
+    off_params = (
+        *_POLL_ALERT_TYPES,
+        _POLLED_DHCP_POOL_KEYS,
+        *(f"{prefix}%" for prefix in _INTEGRATION_METRIC_PREFIXES),
+        *params,
+    )
     # Those already resolved are not written below: an undo must leave them so.
     await mark_closed_since(db, off_alerts, off_params)
     cursor = await db.execute(
@@ -135,6 +144,37 @@ async def _close_off_poll_alerts(db, host_condition: str, params: Iterable[int])
         (MONITORING_OFF_RESOLVED_BY, MONITORING_OFF_RESOLVED_BY, *off_params),
     )
     return int(cursor.rowcount or 0)
+
+
+async def close_host_off_poll_alerts(host_id: int) -> bool:
+    """Whether the host is off now; if so, its unresolved poll alerts are
+    resolved, with no recovery notice. For a poll result that arrives after
+    the host was set to off. A mode change still being saved is waited for."""
+    host_id = int(host_id)
+    db = await _dbcore.get_db()
+    try:
+        off = False
+        async with db.atomic():
+            # The rows a mode change writes, locked before the mode is read.
+            await db.execute(
+                "SELECT id FROM inventory_groups WHERE id = (SELECT group_id FROM hosts WHERE id = ?) FOR SHARE",
+                (host_id,),
+            )
+            await db.execute("SELECT id FROM hosts WHERE id = ? FOR SHARE", (host_id,))
+            cursor = await db.execute(
+                f"SELECT 1 FROM hosts h WHERE h.id = ? AND {EFFECTIVE_MODE_SQL} = 'off'",  # noqa: S608 - fixed fragments
+                (host_id,),
+            )
+            if await cursor.fetchone():
+                off = True
+                await _close_off_poll_alerts(db, "h.id = ?", (host_id,))
+        await db.commit()
+        return off
+    except Exception:
+        await db.rollback()
+        raise
+    finally:
+        await db.close()
 
 
 async def set_group_monitoring_mode(group_id: int, mode: str) -> None:

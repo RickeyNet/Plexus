@@ -34,7 +34,6 @@ from __future__ import annotations
 import base64
 import copy
 import json
-import time
 from datetime import UTC, datetime
 
 import httpx
@@ -79,6 +78,7 @@ from netcontrol.integrations.opnsense.vpn_pools import vpn_pools_from_config
 from netcontrol.integrations.remote_users import DIRECTORY_KEY, apply_user_directory
 from netcontrol.integrations.software.versions import find_advisory_matches, snapshot_devices
 
+from source_build_wait import wait_for_build
 from test_meraki_topology import _CsrfClient, api  # noqa: F401 - the fixture is used by name
 
 BASE = "https://fw1.example.com"
@@ -978,16 +978,6 @@ def _forget_cached_snapshots(request):
     request.addfinalizer(forget)
 
 
-def _wait(client, job_id: str) -> dict:
-    deadline = time.monotonic() + 60
-    while time.monotonic() < deadline:
-        job = client.get(f"/api/sources/builds/{job_id}").json()
-        if job["status"] != "running":
-            return job
-        time.sleep(0.05)
-    raise AssertionError("the source build did not finish")
-
-
 def _create(client, **fields):
     body = {"name": "Edge firewall", "provider": "opnsense", "org_id": "local", "base_url": BASE}
     body["api_key"] = f"{KEY}:{SECRET}"
@@ -1069,7 +1059,7 @@ def test_api_opnsense_build_stores_config_backups_and_audit_advisories(api, monk
     assert checked["ok"] is True and checked["message"] == "API key OK: fw-edge-1.example.com (OPNsense 25.7.6-amd64)"
 
     # 1. Not yet an inventory host: nothing stored, a warning says to import it.
-    job = _wait(api, api.post(f"/api/sources/{org['id']}/build").json()["job_id"])
+    job = wait_for_build(api, api.post(f"/api/sources/{org['id']}/build").json()["job_id"])
     assert job["status"] == "partial", job
     snapshot = api.get(f"/api/sources/snapshots/{job['result']['snapshot_id']}/data")
     assert "sample.hash" not in snapshot.text and SECRET not in snapshot.text
@@ -1091,7 +1081,7 @@ def test_api_opnsense_build_stores_config_backups_and_audit_advisories(api, monk
         f"/api/sources/{org['id']}/import-devices", json={"device_keys": [FIREWALL], "new_group_name": "Firewalls"}
     )
     assert imported.status_code == 200 and imported.json()["counts"]["added"] == 1, imported.text
-    job = _wait(api, api.post(f"/api/sources/{org['id']}/build").json()["job_id"])
+    job = wait_for_build(api, api.post(f"/api/sources/{org['id']}/build").json()["job_id"])
     data = api.get(f"/api/sources/snapshots/{job['result']['snapshot_id']}/data").json()
     backup = _kv(_node(data, FIREWALL), "Config backup")
     assert backup["Result"] == "New backup stored"
@@ -1103,7 +1093,7 @@ def test_api_opnsense_build_stores_config_backups_and_audit_advisories(api, monk
     assert not any("not an inventory host" in e["message"] for e in data["collection"]["errors"])
 
     # 3. Unchanged config.xml: no second row, the newest is re-checked.
-    job = _wait(api, api.post(f"/api/sources/{org['id']}/build").json()["job_id"])
+    job = wait_for_build(api, api.post(f"/api/sources/{org['id']}/build").json()["job_id"])
     data = api.get(f"/api/sources/snapshots/{job['result']['snapshot_id']}/data").json()
     assert _kv(_node(data, FIREWALL), "Config backup")["Result"] == "Unchanged since the newest backup"
     assert len([b for b in api.get("/api/config-backups").json() if b.get("capture_method") == "opnsense-api"]) == 1
@@ -1113,7 +1103,7 @@ def test_api_opnsense_build_stores_config_backups_and_audit_advisories(api, monk
 
     # 4. The audit could not fetch its database: nothing changes, the section says so.
     fake.audit_log = FETCH_FAILED_AUDIT
-    job = _wait(api, api.post(f"/api/sources/{org['id']}/build").json()["job_id"])
+    job = wait_for_build(api, api.post(f"/api/sources/{org['id']}/build").json()["job_id"])
     data = api.get(f"/api/sources/snapshots/{job['result']['snapshot_id']}/data").json()
     assert _kv(_node(data, FIREWALL), "Security audit")["Result"] == "Audit incomplete"
     assert any(e["message"].startswith("Security audit incomplete") for e in data["collection"]["errors"])
@@ -1126,7 +1116,7 @@ def test_api_opnsense_build_stores_config_backups_and_audit_advisories(api, monk
 
     # 5. The audit finds nothing any more: the firewall is withdrawn, the alerts resolve.
     fake.audit_log = CLEAN_AUDIT
-    _wait(api, api.post(f"/api/sources/{org['id']}/build").json()["job_id"])
+    wait_for_build(api, api.post(f"/api/sources/{org['id']}/build").json()["job_id"])
     advisories = [
         a for a in api.get("/api/software/advisories").json()["advisories"] if a["source"] == "opnsense-audit"
     ]
@@ -1148,7 +1138,7 @@ def test_api_opnsense_build_reports_a_rejected_key(api, monkeypatch):  # noqa: F
         ),
     )
     org = _create(api, api_key=f"{KEY}:wrong-secret").json()["org"]
-    job = _wait(api, api.post(f"/api/sources/{org['id']}/build").json()["job_id"])
+    job = wait_for_build(api, api.post(f"/api/sources/{org['id']}/build").json()["job_id"])
     assert job["status"] == "failed" and job["error"] == "OPNsense rejected the API key and secret (HTTP 401)"
     checked = api.post(f"/api/sources/{org['id']}/validate").json()
     assert checked == {
@@ -1177,7 +1167,7 @@ def test_api_backup_policy_backs_up_the_firewall_over_the_api(api, monkeypatch):
     monkeypatch.setattr(routes_module, "OpnsenseClient", _client_factory)
     health_module.forget_sources()
     org = _create(api, options={"verify_tls": False, "config_backup": False}).json()["org"]
-    _wait(api, api.post(f"/api/sources/{org['id']}/build").json()["job_id"])
+    wait_for_build(api, api.post(f"/api/sources/{org['id']}/build").json()["job_id"])
     imported = api.post(
         f"/api/sources/{org['id']}/import-devices", json={"device_keys": [FIREWALL], "new_group_name": "Firewalls"}
     )
@@ -1205,7 +1195,7 @@ def test_api_backup_policy_backs_up_the_firewall_over_the_api(api, monkeypatch):
     ]
 
     # Collected again as an inventory host (Config backup still off: no backup stored).
-    _wait(api, api.post(f"/api/sources/{org['id']}/build").json()["job_id"])
+    wait_for_build(api, api.post(f"/api/sources/{org['id']}/build").json()["job_id"])
     assert not [b for b in api.get("/api/config-backups").json() if b["status"] == "success"]
 
     ran = api.post(f"/api/config-backups/policies/{policy['id']}/run-now").json()

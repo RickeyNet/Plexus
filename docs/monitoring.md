@@ -442,6 +442,8 @@ own (`netcontrol/monitoring_mode.py`, migration 0167):
   by polling are resolved by Plexus, acknowledged ones too, with no recovery
   notice. Alerts from syslog, traps, security events and vendor feeds stay,
   as do those of hosts in the group with their own mode other than **Off**.
+  A poll still running at that moment is stored when it ends and leaves no
+  alert open.
 - **Source state.** A `source` host's state is its entity's: `up` and
   `degraded` show up (degraded counts as available, as in the availability
   tracker), `down` shows the host down since the entity went down, `unknown`
@@ -479,6 +481,15 @@ own (`netcontrol/monitoring_mode.py`, migration 0167):
   availability report and SLA targets of inventory hosts cover only polled
   hosts (`full` and `ping`): the old polls of a host since set to `source`
   or `off` are not its state.
+- **Off devices are counted.** While any device is **Off** (its own mode, its
+  group's or a [kind choice](#stop-monitoring-a-kind-of-device)), a **Not
+  monitored** tile on the **Devices** tab and on **Availability & SLA >
+  Devices** (with **All Groups**), and a line under **Total Devices** on the
+  Dashboard, give their number (`off_hosts` of `GET /api/monitoring/summary`,
+  only the devices you may read). It opens the Devices list filtered to them
+  (`?by=off`), where **Set monitoring…** turns them back on. A device that is
+  Off because of a kind choice links to **Configure > Not monitored** instead,
+  where that choice is turned off.
 - The **Devices** tab lists every inventory host once (`GET
   /api/monitoring/polls?all_hosts=true`), with **Monitored by**: Poll
   (central), Remote poller *name*, Ping only, Source: *provider source
@@ -1772,12 +1783,16 @@ down threshold, and sends neither a trap nor a syslog message, still
 raises an alert:
 
 - A restart is an uptime lower than the previous one by more than a
-  minute, or an uptime shorter than the time since the previous reading by
+  minute (by any amount when the new uptime is under 5 minutes, so a
+  second restart soon after the first is seen), or an uptime shorter than the time since the previous reading by
   more than 5 minutes (the device came up while polls were failing).
 - sysUpTime wraps after about 497 days (2^32 hundredths of a second). A
   lower reading where the wrapped counter would be (the previous uptime
   plus the time since, less 497 days, within 10 minutes) is a wrap, not a
   restart.
+- The time since the previous reading runs to when the uptime was read, so
+  results a [remote poller](remote-pollers.md) sends late are compared as of
+  their own times. A restart among them raises the alert with the newest one.
 - Nothing is raised on a host's first poll, or when the poll read no
   uptime. The previous reading is searched among the host's last 20
   polls.
@@ -1804,9 +1819,9 @@ and stay independent, so one reboot can show as one alert in each.
 
 A device that goes down and up again and again raises one **flapping**
 alert instead of a new down alert and notice each time. It covers inventory
-hosts (polled) and the devices, links (uplinks, circuits, peerings) and
-tunnels (VPN connections) that integrations collect; not sites, services or
-certificates.
+hosts (polled), the interfaces of polled devices, and the devices, links
+(uplinks, circuits, peerings) and tunnels (VPN connections) that integrations
+collect; not sites, services or certificates.
 
 - **Start:** **Flapping after (changes)** changes between up and down
   (`flap_change_count`, default 4, 2 to 100, 0 turns it off) within
@@ -1825,17 +1840,39 @@ certificates.
 - **End:** once the item has not changed for the same number of minutes. If
   it is up, the flapping alert resolves and sends its recovery notice. If it
   is down, the flapping alert closes without one and the normal down alert
-  is raised with its notice.
+  is raised with its notice, also when it joins an [incident](#incidents).
 - **Suppressed, muted or behind another:** a suppression of `host_down` or
   `host_flapping` on a host, or a mute of a collected entity (or a rule that
   leaves it unmonitored), raises no flapping alert; neither does an item
   that is down behind another that is down.
 - **Acknowledge** keeps the alert and the hold. **Resolve** ends it: it
-  takes the same number of new changes to start again.
+  takes the same number of new changes to start again. A collected device,
+  link or tunnel that is still down or degraded when you resolve it gets its
+  normal alert with one notice at the next check (within a minute), unless it
+  is muted, not monitored or down behind another.
 
 The changes are counted from the stored state history, so a restart of
 Plexus changes nothing. A change between two polls or collections is not
 seen: with polls 5 minutes apart, 4 changes need at least 15 minutes.
+
+**Interfaces of polled devices** follow the same settings. The alert
+(`interface_flapping`, warning; critical for a critical interface) names the
+interface and the number of changes. While it is open, no down or recovery
+notice is sent for the interface and it is left out of the down interface
+alerts. When the interface has been quiet for the window, it resolves with a
+recovery notice if the interface is up; if it is down, it closes without one
+and the interface down alert is raised with its notice.
+
+- Only a port that **Interface down alerts** counts (all, critical, or links
+  between network devices; a critical interface always counts) raises one. A
+  suppression of `interface_flapping`, or of the port's down alerts, raises
+  none.
+- The alert ends without a notice if the port stops counting, is shut down by
+  an operator or leaves the interface table.
+- A device that is flapping itself keeps its own alert only. While a device is
+  down or its interface table is not read, nothing about its ports changes.
+- Alerts from SNMP traps, syslog rules and your own alert rules are separate
+  and are not held back.
 
 ### Host down and unreachable hosts
 
@@ -2600,10 +2637,16 @@ out when nothing is wrong or it cannot load.
 **Incidents** card lists them: the alerts of one event on one line, with
 how many are open. See [Incidents](#incidents).
 
+**Acknowledged alerts are counted.** On the **Open** filter, while the other
+filters match any acknowledged alert, a line above the list says how many,
+over all pages and only those you may read, with **Show acknowledged
+alerts**, which switches the filter to **Acknowledged** and keeps the other
+filters. With none, there is no line.
+
 **An empty list.** With the default **Open** filter and no other
-filter, an empty list says **No open alerts.** with **Show
-acknowledged alerts**, which switches the filter to **Acknowledged** (an
-acknowledged alert leaves the default list even while its condition lasts).
+filter, an empty list says **No open alerts.** (an acknowledged alert leaves
+the default list even while its condition lasts). It has a **Show
+acknowledged alerts** button when the line above is not shown.
 
 **Open, acknowledged and resolved.** Every alert is in one of three states:
 
@@ -2946,8 +2989,9 @@ channels), titled `[Plexus][CRITICAL INCIDENT] <title>: <n> alerts`, with a
 link to the incident page ([Notification channels](alert-notification-channels.md#routing)).
 An alert that joins an open incident sends no notice of its own, unless it
 is worse than the incident was (a critical device down joining an incident
-of warnings is notified). Recovery and escalation notices of each alert are
-sent as before.
+of warnings is notified). The down alert raised when [flapping](#flapping)
+ends is notified too, so a device that stays down is not left unannounced.
+Recovery and escalation notices of each alert are sent as before.
 
 **Open and resolved.** An incident is open while any of its alerts is open
 or acknowledged, and is resolved, at the time its last alert was resolved,
