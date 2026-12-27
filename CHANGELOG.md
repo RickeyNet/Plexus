@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Monitoring: an interface of a polled device that keeps going down and up now raises one flapping alert with the interface name and number of changes, instead of repeated down and recovery notices. It uses the existing flapping settings. See [Flapping](docs/monitoring.md#flapping).
 - Fixed: Monitoring: a device, link or tunnel that stops flapping while still down now sends its down notice also when that alert joins an incident. Before, nothing more was sent after the flapping notice. See [Flapping](docs/monitoring.md#flapping).
 - Software: a Meraki device that reaches end of hardware support can raise a software alert, once per device, except for a device or group that is not monitored. It is off until an administrator turns on **Alert when a Meraki device reaches end of hardware support** in the Software settings.
 - Monitoring: an alert rule can now warn before an interface fills up: on its 95th percentile utilization, or on the estimated days until a utilization threshold as **Capacity** computes it. These rules are checked once a day from stored history, and too little history raises nothing. See [Capacity rules](docs/monitoring.md#capacity-rules-warn-before-an-interface-fills-up).

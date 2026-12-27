@@ -1514,6 +1514,124 @@ async def _evaluate_interface_rule(
     return created
 
 
+async def _evaluate_interface_flapping(
+    res: dict,
+    hostname: str,
+    down_scope: str,
+    critical: interface_rules.CriticalSet,
+    suppressed: Callable[[str], Awaitable[bool]],
+) -> tuple[set[str], dict[str, str]]:
+    """Start, keep and end the flapping alerts of a host's interfaces
+    (``netcontrol.flapping``), for a poll that read its interface table.
+    Returns the interfaces flapping now (their down alerts are held back) and
+    those that just stopped while down, each with the key of its flapping
+    alert, left open for the caller to close once the down alert is raised (so
+    a restart in between loses nothing)."""
+    host_id = res["host_id"]
+    open_alerts = {
+        str(a["dedup_key"]): a
+        for a in await db.list_flapping_alerts((flapping.INTERFACE_METRIC,), host_id=host_id)
+    }
+    threshold, window = flapping.settings()
+    if not open_alerts and threshold <= 0:
+        return set(), {}
+    now = datetime.now(UTC)
+    opened = {k: flapping.parse_time(a.get("created_at")) for k, a in open_alerts.items()}
+    changes = await db.get_interface_state_changes(host_id, flapping.history_start(now, window, opened.values()))
+    ports = {
+        interface_rules.flapping_key(host_id, str(i["name"])): i for i in res["if_details"] if i.get("name")
+    }
+    candidates = set(open_alerts) | {
+        key
+        for key, port in ports.items()
+        if threshold > 0 and len(changes.get(str(port.get("if_index")), [])) >= threshold
+    }
+    if not candidates:
+        return set(), {}
+    # A device that is flapping itself keeps its own alert only.
+    if await db.list_flapping_alerts((flapping.HOST_METRIC,), host_id=host_id):
+        for key in open_alerts:
+            await db.resolve_monitoring_alerts(key, flapping.REPLACED_BY, notify=False)
+        return set(), {}
+    names = {key: key.split(":", 2)[2] for key in candidates}
+    verdicts = (
+        await port_verdicts(host_id, names.values()) if down_scope == interface_rules.SCOPE_NETWORK_LINKS else {}
+    )
+    closed = await db.get_alert_closed_times(candidates)
+    held: set[str] = set()
+    ended: dict[str, str] = {}
+    for key in sorted(candidates):
+        name, alert, port = names[key], open_alerts.get(key), ports.get(key)
+        opened_at = opened.get(key)
+        if port is None:
+            # Gone from the table (removed, or no longer monitored): nothing
+            # tells whether it recovered, so it ends without a notice.
+            if opened_at is not None and opened_at <= now - timedelta(minutes=window):
+                await db.resolve_monitoring_alerts(key, "auto-resolved (stopped flapping)", notify=False)
+            else:
+                held.add(name)
+            continue
+        is_critical = critical.is_critical(name)
+        counts = (
+            down_scope == interface_rules.SCOPE_ALL or is_critical or (name in verdicts and verdicts[name].counts)
+        )
+        status = port.get("status")
+        if not counts or status not in ("up", "down"):
+            # No longer counted, or shut down by an operator.
+            if alert is not None:
+                await db.resolve_monitoring_alerts(key, "auto-resolved (not counted)", notify=False)
+            continue
+        down_metrics = [] if down_scope == interface_rules.SCOPE_CRITICAL else ["interface_down"]
+        if is_critical:
+            down_metrics.append(interface_rules.CRITICAL_DOWN_METRIC)
+        muted = await suppressed(flapping.INTERFACE_METRIC) or all([await suppressed(m) for m in down_metrics])
+        verdict = flapping.assess(
+            filter(None, map(flapping.parse_time, changes.get(str(port.get("if_index")), []))),
+            now,
+            threshold,
+            window,
+            opened_at=opened_at,
+            closed_at=flapping.parse_time(closed.get(key)),
+        )
+        if alert is not None and verdict.quiet:
+            if status == "down" and not muted:
+                ended[name] = key
+            else:
+                await db.resolve_monitoring_alerts(
+                    key, "auto-resolved (stopped flapping)", notify=status == "up" and not muted
+                )
+            continue
+        if alert is None and (muted or not verdict.starts):
+            continue
+        held.add(name)
+        if muted:
+            continue
+        text = flapping.message(f"Interface {name}", verdict)
+        if alert is None or alert.get("message") != text:
+            await db.create_monitoring_alert(
+                host_id=host_id,
+                poll_id=None,
+                alert_type="status",
+                metric=flapping.INTERFACE_METRIC,
+                message=text,
+                severity="critical" if is_critical else "warning",
+                value=float(verdict.count),
+                threshold=float(threshold),
+                dedup_key=key,
+                hostname=hostname,
+                hold_acknowledged=True,
+            )
+    return held, ended
+
+
+def _only_names_ports(message: str, names: set[str]) -> bool:
+    """Whether the down-interface count alert with this message is about
+    these interfaces alone (a list cut short is not)."""
+    count, _, listed = message.partition(" interface(s) down: ")
+    ports = listed.split(", ")
+    return count == str(len(ports)) and set(ports) <= names
+
+
 async def _evaluate_alerts_for_poll(
     res: dict,
     poll_id: int,
@@ -1588,10 +1706,21 @@ async def _evaluate_alerts_for_poll(
     # below) and an open one resolves at the next poll that read the table.
     # With "network_links" it counts only the ports that link network devices.
     down_scope = interface_down_alert_scope()
+    critical = _NO_CRITICAL
+    flapping_ports: set[str] = set()
+    stopped_ports: dict[str, str] = {}
     if _interface_table_read(res):
         await port_links.record_members(host_id, res)
+        critical = (await _critical_sets()).get(host_id, _NO_CRITICAL)
+        flapping_ports, stopped_ports = await _evaluate_interface_flapping(
+            res, hostname, down_scope, critical, _suppressed
+        )
+    down_names: list[str] = []
     if res["if_down_count"] > 0 and down_scope != interface_rules.SCOPE_CRITICAL:
-        down_names = [i["name"] for i in res["if_details"] if i.get("status") == "down"]
+        # A flapping interface has its flapping alert only.
+        down_names = [
+            i["name"] for i in res["if_details"] if i.get("status") == "down" and i["name"] not in flapping_ports
+        ]
         if down_scope == interface_rules.SCOPE_NETWORK_LINKS:
             verdicts = await port_verdicts(host_id, down_names)
             down_names = [name for name in down_names if verdicts[name].counts]
@@ -1604,8 +1733,31 @@ async def _evaluate_alerts_for_poll(
                     "severity": "warning",
                     "value": float(len(down_names)),
                     "threshold": None,
+                    "after_flapping": bool(stopped_ports.keys() & set(down_names)),
                 }
             )
+
+    # The down alerts of a flapping interface close without a recovery notice.
+    # One that stopped while down gets a new down alert, with its notice, so an
+    # open one is closed first.
+    count_key = f"{host_id}:interface_down:status"
+    if flapping_ports or stopped_ports:
+        replaced = [
+            key
+            for name in (*flapping_ports, *stopped_ports)
+            if (key := interface_rules.critical_down_key(host_id, name)) in await _active_keys()
+        ]
+        if count_key in await _active_keys():
+            if stopped_ports.keys() & set(down_names):
+                if not await _suppressed("interface_down"):
+                    replaced.append(count_key)
+            elif not down_names and _only_names_ports(await db.get_open_alert_message(count_key), flapping_ports):
+                replaced.append(count_key)
+        for key in replaced:
+            if key != count_key and await _suppressed(interface_rules.CRITICAL_DOWN_METRIC):
+                continue
+            await db.resolve_monitoring_alerts(key, flapping.REPLACED_BY, notify=False)
+            (await _active_keys()).discard(key)
 
     # The CLI read's per-host count; a host whose VPN fields came from the
     # SNMP tunnel read raises one alert per peer instead (below).
@@ -1674,10 +1826,14 @@ async def _evaluate_alerts_for_poll(
     # critical interface that is down or, flagged, missing from the table;
     # each cleared when it reads up or admin down or is no longer critical.
     # Only a poll that read the interface table raises or clears them.
-    critical = _NO_CRITICAL
     if _interface_table_read(res):
-        critical = (await _critical_sets()).get(host_id, _NO_CRITICAL)
-        critical_checks = interface_rules.critical_down_checks(host_id, res["if_details"], critical)
+        flapping_keys = {interface_rules.critical_down_key(host_id, name) for name in flapping_ports}
+        stopped_keys = {interface_rules.critical_down_key(host_id, name) for name in stopped_ports}
+        critical_checks = [
+            {**check, "after_flapping": check["dedup_key"] in stopped_keys}
+            for check in interface_rules.critical_down_checks(host_id, res["if_details"], critical)
+            if check["dedup_key"] not in flapping_keys
+        ]
         built_in_checks.extend(critical_checks)
         for key in interface_rules.critical_down_cleared(host_id, critical_checks, await _active_keys()):
             await db.resolve_monitoring_alerts(key)
@@ -1724,10 +1880,15 @@ async def _evaluate_alerts_for_poll(
             threshold=chk.get("threshold"),
             dedup_key=dedup_key,
             hostname=hostname,
-            cooldown_minutes=default_cooldown,
+            # After flapping, an interface still down is a new alert with its
+            # notice, also when it joins an incident.
+            cooldown_minutes=0 if chk.get("after_flapping") else default_cooldown,
+            own_notice=bool(chk.get("after_flapping")),
             hold_acknowledged=True,
         )
         alerts_created += 1
+    for key in stopped_ports.values():
+        await db.resolve_monitoring_alerts(key, "auto-resolved (stopped flapping)", notify=False)
 
     # ── User-defined rule checks ──
     applicable: set[int] = set()

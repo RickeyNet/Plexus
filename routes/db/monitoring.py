@@ -61,6 +61,8 @@ __all__ = [
     "list_flapping_alerts",
     "get_alert_closed_times",
     "get_host_state_changes",
+    "get_interface_state_changes",
+    "get_open_alert_message",
     "get_entity_state_changes",
     "get_top_hosts_by_alert_count",
     "count_latest_monitoring_polls",
@@ -2285,20 +2287,53 @@ async def list_open_monitoring_alerts_by_metric(metrics: Iterable[str], *, inclu
         await db.close()
 
 
-async def list_flapping_alerts(metrics: Iterable[str]) -> list[dict]:
+async def list_flapping_alerts(metrics: Iterable[str], *, host_id: int | None = None) -> list[dict]:
     """The flapping alerts of these metrics that are open, or acknowledged
     and not cleared: ``dedup_key``, ``host_id``, ``created_at``, ``message``."""
     wanted = sorted({str(m) for m in metrics})
     marks = ", ".join("?" for _ in wanted)
+    host_sql, host_params = (" AND host_id = ?", (int(host_id),)) if host_id is not None else ("", ())
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
             f"""SELECT dedup_key, host_id, created_at, message FROM monitoring_alerts
-                WHERE {_OPEN_OR_HELD_SQL} AND metric IN ({marks})
-                ORDER BY id""",  # nosec B608 - a fixed clause, placeholders only
-            tuple(wanted),
+                WHERE {_OPEN_OR_HELD_SQL} AND metric IN ({marks}){host_sql}
+                ORDER BY id""",  # nosec B608 - fixed clauses, placeholders only
+            (*wanted, *host_params),
         )
         return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def get_open_alert_message(dedup_key: str) -> str:
+    """The message of the open alert of a key, '' when none is open."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            "SELECT message FROM monitoring_alerts WHERE dedup_key = ? AND acknowledged = 0", (dedup_key,)
+        )
+        rows = rows_to_list(await cursor.fetchall())
+        return str(rows[0]["message"] or "") if rows else ""
+    finally:
+        await db.close()
+
+
+async def get_interface_state_changes(host_id: int, since: str) -> dict[str, list[str]]:
+    """The times each interface of a host changed between up and down, from
+    ``since``, by stored ifIndex. The first sighting is not a change."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            """SELECT entity_id, transition_at FROM availability_transitions
+               WHERE host_id = ? AND entity_type = 'interface' AND old_state <> 'unknown'
+                 AND transition_at >= ?""",
+            (int(host_id), since),
+        )
+        changes: dict[str, list[str]] = {}
+        for row in rows_to_list(await cursor.fetchall()):
+            changes.setdefault(str(row["entity_id"]), []).append(str(row["transition_at"]))
+        return changes
     finally:
         await db.close()
 

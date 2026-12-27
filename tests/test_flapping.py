@@ -153,6 +153,53 @@ async def test_a_single_missed_poll_does_not_end_flapping(notices, monkeypatch):
     assert notices == [("resolved", "host_flapping")]
 
 
+# ── Interfaces of polled hosts ───────────────────────────────────────────────
+
+
+async def _poll_port(host_id: int, *statuses: str) -> None:
+    for status in statuses:
+        res = monitoring.failed_poll_result(host_id, "")
+        res.update(
+            poll_status="ok",
+            if_down_count=int(status == "down"),
+            if_details=[{"if_index": 1, "name": "Gi0/1", "status": status}],
+        )
+        poll_id = await db_module.create_monitoring_poll(host_id, poll_status="ok")
+        await _track_availability_from_poll(res, poll_id)
+        await monitoring._evaluate_alerts_for_poll(res, poll_id, None, [], suppressions=[])
+
+
+@pytest.mark.parametrize(
+    ("last", "left", "sent"),
+    [
+        ("up", [], [("resolved", flapping.INTERFACE_METRIC)]),
+        ("down", ["interface_down"], [("raised", "interface_down")]),
+    ],
+)
+async def test_interface_flapping(notices, monkeypatch, last, left, sent):
+    monkeypatch.setitem(state.MONITORING_CONFIG, "interface_down_alert_scope", "all")
+    host = await _host()
+    await _poll_port(host, "up", "down", "up", "down", "up")
+    assert await _open() == [flapping.INTERFACE_METRIC]
+    notices.clear()
+    await _poll_port(host, "down", "up", last)
+    assert notices == []
+    (alert,) = await db_module.get_monitoring_alerts(acknowledged=False)
+    assert "Gi0/1" in alert["message"] and "changes" in alert["message"]
+
+    await _age_history()
+    await _poll_port(host, last)
+    assert await _open() == left
+    assert notices == sent
+
+
+async def test_interface_flapping_turned_off(notices, monkeypatch):
+    monkeypatch.setitem(state.MONITORING_CONFIG, "flap_change_count", 0)
+    host = await _host()
+    await _poll_port(host, "up", "down", "up", "down", "up")
+    assert flapping.INTERFACE_METRIC not in await _open()
+
+
 # ── Collected devices ────────────────────────────────────────────────────────
 
 

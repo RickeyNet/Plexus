@@ -978,6 +978,22 @@ METRIC_ENTRIES: dict[str, dict[str, Any]] = {
         ),
         "timeline",
     ),
+    "interface_flapping": _entry(
+        "An interface is flapping",
+        "A port of the device keeps going down and coming back up. Its down and recovery notices are held back "
+        "until it has not changed for the flapping window.",
+        (
+            "A bad cable, connector or optic.",
+            "The device on the other end restarting or losing power.",
+            "A speed, duplex or energy saving mismatch.",
+        ),
+        (
+            "Check the port's errors and the log on the device.",
+            "Check the device connected to the port.",
+            "Reseat or replace the cable or optic.",
+        ),
+        "interfaces",
+    ),
     "topology flapping": _entry(
         "A collected device, link or tunnel is flapping",
         "An integration keeps reporting it down and up again. Its down and recovery notices are held back "

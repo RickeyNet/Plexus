@@ -1804,9 +1804,9 @@ and stay independent, so one reboot can show as one alert in each.
 
 A device that goes down and up again and again raises one **flapping**
 alert instead of a new down alert and notice each time. It covers inventory
-hosts (polled) and the devices, links (uplinks, circuits, peerings) and
-tunnels (VPN connections) that integrations collect; not sites, services or
-certificates.
+hosts (polled), the interfaces of polled devices, and the devices, links
+(uplinks, circuits, peerings) and tunnels (VPN connections) that integrations
+collect; not sites, services or certificates.
 
 - **Start:** **Flapping after (changes)** changes between up and down
   (`flap_change_count`, default 4, 2 to 100, 0 turns it off) within
@@ -1836,6 +1836,25 @@ certificates.
 The changes are counted from the stored state history, so a restart of
 Plexus changes nothing. A change between two polls or collections is not
 seen: with polls 5 minutes apart, 4 changes need at least 15 minutes.
+
+**Interfaces of polled devices** follow the same settings. The alert
+(`interface_flapping`, warning; critical for a critical interface) names the
+interface and the number of changes. While it is open, no down or recovery
+notice is sent for the interface and it is left out of the down interface
+alerts. When the interface has been quiet for the window, it resolves with a
+recovery notice if the interface is up; if it is down, it closes without one
+and the interface down alert is raised with its notice.
+
+- Only a port that **Interface down alerts** counts (all, critical, or links
+  between network devices; a critical interface always counts) raises one. A
+  suppression of `interface_flapping`, or of the port's down alerts, raises
+  none.
+- The alert ends without a notice if the port stops counting, is shut down by
+  an operator or leaves the interface table.
+- A device that is flapping itself keeps its own alert only. While a device is
+  down or its interface table is not read, nothing about its ports changes.
+- Alerts from SNMP traps, syslog rules and your own alert rules are separate
+  and are not held back.
 
 ### Host down and unreachable hosts
 
