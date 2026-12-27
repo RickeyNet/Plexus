@@ -5179,14 +5179,17 @@ async def _read_image_file_state(conn, device_type):
     return state
 
 
-async def _record_detected(dev_id, model, version, state) -> None:
+async def _record_detected(dev_id, model, version, state, *, keep_members: bool = False) -> None:
     """Keep what a device was just read as. ``stack_members`` is what the
     Activate dialog says will reload; without a ``state`` (a platform with an
-    install step) it is 0, not known, so no count of an earlier read stays."""
-    fields = {"stack_members": state.stack_size if state else 0}
+    install step) it is 0, not known, so no count of an earlier read stays.
+    ``keep_members``: a switch with a backup slot, whose own steps record the
+    count and whose Check status needs it to find a missing unit."""
+    fields = {} if keep_members else {"stack_members": state.stack_size if state else 0}
     if model:
         fields.update(model=model, current_version=version or "")
-    await db.update_upgrade_device(dev_id, **fields)
+    if fields:
+        await db.update_upgrade_device(dev_id, **fields)
 
 
 def _image_on_flash(conn, driver, image_name, dest_path) -> bool:
@@ -5787,7 +5790,8 @@ async def _run_prestage(campaign_id, dev, credentials, image_map, options, faile
             if state.members:
                 details.append("stack " + ", ".join(f"{n} {value}" for n, value in state.members.items()))
             await _emit(campaign_id, dev_id, "info", "; ".join(details), host=ip)
-        await _record_detected(dev_id, model, current_version, state)
+        keep = _has_backup_slot(get_driver(device_type))
+        await _record_detected(dev_id, model, current_version, state, keep_members=keep)
         target_image = None
         if model:
             await _emit(campaign_id, dev_id, "info", f"Model: {model}, Version: {current_version}", host=ip)
@@ -6737,6 +6741,9 @@ async def _backup_slot_prestage(
         return True
     # What the Activate dialog says will reload.
     await db.update_upgrade_device(dev_id, stack_members=gate.members)
+    target = driver.upgrade_image_version(image_name) if image_name else None
+    for warning in driver.upgrade_release_warnings(running, target, image_name, model):
+        await _emit(campaign_id, dev_id, "warn", warning, host=ip)
     await _emit(campaign_id, dev_id, "success", f"Storage check passed: an image goes to {gate.slot}", host=ip)
     return False
 
@@ -11014,7 +11021,8 @@ async def _device_verify(campaign_id, dev, credentials, image_map, options, *, o
         # Detect current running version
         state = await _read_image_file_state(conn, device_type)
         model, running_version = (state.model, state.release) if state else await _detect_release(conn, ip, device_type)
-        await _record_detected(dev_id, model, running_version, state)
+        keep = _has_backup_slot(get_driver(device_type))
+        await _record_detected(dev_id, model, running_version, state, keep_members=keep)
 
         if not running_version:
             await db.update_upgrade_device(
@@ -11402,7 +11410,8 @@ async def _device_verify_prestage(campaign_id, dev, credentials, image_map, opti
 
         state = await _read_image_file_state(conn, device_type)
         model, running_version = (state.model, state.release) if state else await _detect_release(conn, ip, device_type)
-        await _record_detected(dev_id, model, running_version, state)
+        keep = _has_backup_slot(get_driver(device_type))
+        await _record_detected(dev_id, model, running_version, state, keep_members=keep)
 
         # Read (and record) the boot mode for every device; it only blocks
         # below, once the device is known not to be on the target already.
