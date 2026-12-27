@@ -739,6 +739,10 @@ class Driver:
     # asked just before each copy, and only when a copy is needed.
     upgrade_overwrite_reads_boot: bool = False
 
+    # Seconds a switch that may restart a second time by itself has to stay up
+    # after its reload before it is checked; 0: the first answer is the end.
+    upgrade_second_boot_wait: int = 0
+
     # False while a platform has upgrade methods but the campaign steps that
     # use them safely are not built: the upgrade tool then refuses it.
     upgrade_ready: bool = True
@@ -1262,6 +1266,12 @@ class Driver:
     def upgrade_slot_release(self, image_path: str, images_output: str) -> str:
         """The release in the slot of ``image_path``, "" when none is shown."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_slot_release()")
+
+    def upgrade_stack_problem(self, outputs: dict[str, str], *, before_reload: bool) -> str:
+        """Why the stack is not whole, or ""; ``before_reload``: also why it
+        must not be reloaded. ``outputs`` are the replies of the ``stack``
+        commands of a state capture."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_stack_problem()")
 
     def upgrade_pair_refusal(self, output: str) -> str:
         """Why a device that answers ``show vsx status`` with ``output`` is

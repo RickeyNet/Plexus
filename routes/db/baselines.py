@@ -64,6 +64,7 @@ __all__ = [
     "set_upgrade_commit_timer",
     "get_interrupted_boot_changes",
     "get_recorded_boot_checksums",
+    "fail_interrupted_upgrade_step",
     "reset_interrupted_upgrade_commits",
     "add_upgrade_event",
     "add_upgrade_events",
@@ -836,6 +837,27 @@ async def get_interrupted_boot_changes() -> list[dict]:
             " AND restart_note <> 'told' ORDER BY id"
         )
         return [dict(r) for r in await cursor.fetchall()]
+    finally:
+        await db.close()
+
+
+_INTERRUPTIBLE_STEPS = ("prestage_status", "transfer_status", "activate_status", "verify_status")
+
+
+async def fail_interrupted_upgrade_step(device_id: int, status_key: str, message: str) -> bool:
+    """Fail the step a stopped server left running on a device. ``False`` when
+    it no longer runs: a row that has moved on is left alone."""
+    if status_key not in _INTERRUPTIBLE_STEPS:
+        raise ValueError(f"not an upgrade step: {status_key}")
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            f"UPDATE upgrade_devices SET {status_key} = 'failed', phase = 'failed', error_message = ?"  # noqa: S608  # nosec B608 - fixed names
+            f" WHERE id = ? AND {status_key} = 'running'",
+            (message, device_id),
+        )
+        await db.commit()
+        return (cursor.rowcount or 0) == 1
     finally:
         await db.close()
 

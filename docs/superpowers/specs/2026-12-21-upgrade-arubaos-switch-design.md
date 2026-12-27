@@ -1,9 +1,9 @@
 # Upgrading ArubaOS-Switch with the upgrade tool
 
 Status: the driver methods (`netcontrol/drivers/aruba.py`) and the campaign's
-Prestage and Transfer steps (`netcontrol/routes/upgrades.py`) are built;
-Activate, Verify, the open comparison and Accept state are not, so the driver
-stays `upgrade_ready = False`. The design calls were made by the assistant under the
+steps (`netcontrol/routes/upgrades.py`) are built, but nothing was tried on a
+switch and the campaign form and guide do not cover the platform, so the driver
+stays `upgrade_ready = False` and campaigns refuse it. The design calls were made by the assistant under the
 "fewer questions, just build" rule and have not been reviewed by the owner.
 
 As built: Prestage runs the health check (CPU and memory from
@@ -12,6 +12,13 @@ copies it too and skips a slot that already holds it. The model for the image
 map is the `Chassis:` line of `show modules`, a layout not confirmed on a
 switch. The wait for stack members to hold the image is not built, as its
 command and output are unconfirmed.
+
+As built, Activate and after: the open comparison is judged by
+`_finish_on_target`, the code the other platforms without a commit use. Check
+status and Prestage only say that the comparison is open; Activate and Verify
+run it. A device on the target with no `before` and no recorded previous slot is
+shown as "On target, not compared", not as done. Accept state is the existing
+Verify with an `override_reason`, not an endpoint of its own.
 
 Applies to device types `aruba_osswitch`, `aruba_procurve` and `hp_procurve`
 (AOS-S, formerly ProVision: 2530, 2540, 2930F/M, 3810M, 5400R and the HP
@@ -189,8 +196,9 @@ releases (one says always primary), so that is UNCONFIRMED for them.
 
 **The wait.** Some releases update the boot ROM and **boot twice by themselves**;
 power must not be cut [extract]. The first SSH answer is therefore not the end:
-Plexus waits until two reads of `show version`, five minutes apart, both show
-the target and an uptime that kept growing. The offline and online timeouts must
+Plexus keeps one session open and reads `show version` on it for five minutes. A
+restart ends the session, so the wait then starts over on a new one; no uptime
+format has to be known. The version is checked after that. The offline and online timeouts must
 allow for two boots. Real boot times per model are UNCONFIRMED.
 
 `upgrade_supports_issu()` stays False. The 5400R VSF `vsf sequenced-reboot`
@@ -239,9 +247,10 @@ to a new one) keeps today's shortcut: there is nothing to compare with.
 
 **Accepting a real difference.** Some differences are intended or harmless (a
 neighbor removed during the window). The operator accepts them with **Accept
-state**, offered on a device with an open comparison that is not running:
-`POST /api/upgrades/campaigns/{campaign_id}/accept-state`, body
-`{"device_ids": [...], "override_reason": "..."}`.
+state**, offered on a device whose stored verdict is `failed` or `unread` (one
+cut off before a verdict runs Verify first). As for Junos it is
+`POST /api/upgrades/campaigns/{campaign_id}/execute` with `"phase": "verify"`,
+`device_ids` and `override_reason`.
 
 - Same permission checks, credential rule and 409 while a phase runs as the
   state design's Commit endpoint; the reason is required, 10 to 500 characters.
@@ -251,7 +260,7 @@ state**, offered on a device with an open comparison that is not running:
   above and no override is recorded.
 - Otherwise it records `commit_override_by` and `commit_override_reason`, keeps
   the `failed` or `unread` verdict and its reasons, writes the audit row
-  `upgrade_state_accept`, emits a `warn` event naming the user, the reason and
+  `upgrade_state_override`, emits a `warn` event naming the user, the reason and
   the differences, and marks the device done.
 - The campaign viewer's dialog lists the stored reasons and has a labelled
   reason field. It sends nothing to the switch that changes it.
@@ -394,7 +403,8 @@ Each stops the device with a message, before anything on the switch changes.
   the stored `before`.
 - *The stale device rows*: `_repair_stale_running_campaign` today changes only
   the campaign's status; the device keeps `running` and gets no message. It
-  must also, for platforms with no commit command, set each `running` step of a
+  must also, for this platform (others without a commit read `running` at the
+  next Activate), set each `running` step of a
   device to `failed` (with `phase="failed"`) and write `error_message`, with a
   conditional update so a row that has moved on is left alone. For Activate:
   "Interrupted during Activate; the state was not compared. Default Boot may

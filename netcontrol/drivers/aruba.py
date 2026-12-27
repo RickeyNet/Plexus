@@ -22,10 +22,11 @@ Three product lines that share a vendor and little else:
 Not implemented, so the callers report it instead of sending another
 vendor's syntax: NetFlow export (these switches export sFlow, and AOS-CX
 IPFIX only on some models) and the software upgrade workflow of Instant On.
-AOS-Switch has the driver's side of an upgrade and the campaign's Prestage and
-Transfer, but not its Activate and Verify, so the upgrade tool still refuses the
-platform (``upgrade_ready``;
-``docs/superpowers/specs/2026-12-21-upgrade-arubaos-switch-design.md``). On AOS-CX an upgrade campaign sends the image over the REST
+AOS-Switch has the driver's side of an upgrade and the campaign's steps, but the
+upgrade tool still refuses the platform (``upgrade_ready``) until what the design
+marks as unconfirmed was tried on a switch
+(``docs/superpowers/specs/2026-12-21-upgrade-arubaos-switch-design.md``).
+On AOS-CX an upgrade campaign sends the image over the REST
 API (``aoscx_rest.py``) and boots the slot it went to; a VSX pair is refused
 (``docs/superpowers/specs/2026-12-21-upgrade-aruba-aoscx-design.md``).
 """
@@ -187,6 +188,12 @@ _OS_CONFIG_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}", re.ASCII)
 _OS_CONTINUE = re.compile(r"(?:^|[.,!]\s+)(?:Do you want to )?continue\s*[\[(]\s*y/n\s*[\])]\s*\??$", re.IGNORECASE)
 _OS_YES_NO = re.compile(r"[\[(]\s*y(?:es)?\s*/\s*n(?:o)?\b[^\])]*[\])]\s*[?:]?$", re.IGNORECASE)
 _OS_SAVE_WORD = re.compile(r"\bsav(?:e|ed|ing)\b", re.IGNORECASE)
+# A row of ``show stacking`` or ``show vsf``, whatever its status, and the answer
+# of a switch without a stack.
+_OS_MEMBER_ROW = re.compile(r"^\s*\*?\s*\d+\s+[0-9a-f]{6}-[0-9a-f]{6}\s", re.IGNORECASE | re.MULTILINE)
+_OS_NO_STACK = re.compile(
+    r"\bnot (?:configured|enabled|supported|present|available)\b|\bdisabled\b|\benabled\s*:\s*no\b", re.IGNORECASE
+)
 _OS_FAILURE = re.compile(r"^\s*(?:%|Invalid input|Error\b|Unable to\b|Cannot\b)|\b(?:failed|aborted)\b", re.IGNORECASE)
 
 
@@ -638,7 +645,9 @@ class ArubaOSSwitchDriver(Driver):
     asks_before_install = True  # ``boot set-default`` and ``boot system`` ask
     upgrade_prestage_copies = True
     upgrade_overwrite_reads_boot = True  # ``Default Boot``
-    # Of the campaign steps, Activate and Verify of the design are not built.
+    upgrade_second_boot_wait = 300  # some releases boot twice by themselves
+    # The campaign steps are built; the command layouts are not confirmed on a
+    # switch, and the campaign form and guide do not cover the platform.
     upgrade_ready = False
 
     def route_table_commands(self) -> RouteTableCommands:
@@ -1051,9 +1060,45 @@ class ArubaOSSwitchDriver(Driver):
             warnings.append("This release has no 'verify signature' command: the image signature was not checked")
         return warnings
 
+    def upgrade_stack_problem(self, outputs: dict[str, str], *, before_reload: bool) -> str:
+        """The members of a stack or VSF fabric and the management modules, from
+        the ``stack`` commands of a state capture. A healthy stack is refused
+        before the reload too: no command is confirmed to show the image on
+        each member, and one without it must not be rebooted blind."""
+        units: dict[str, str] = {}
+        for command, output in outputs.items():
+            if show.command_rejected(output) or not output.strip():
+                continue
+            found = aos_switch_state.PARSERS["stack"](output)
+            members = sum(name.startswith("member ") for name in found)
+            if len(_OS_MEMBER_ROW.findall(output)) > members or not (found or _OS_NO_STACK.search(output)):
+                return f"The stack members could not be read ({command})"
+            units.update(found)
+        # An empty slot for a second management module.
+        units = {
+            name: status
+            for name, status in units.items()
+            if not (name.startswith("management ") and status == "Not Present")
+        }
+        bad = [f"{name} is {status}" for name, status in units.items() if status != "Ready"]
+        if bad:
+            return f"Stack not healthy: {'; '.join(bad)}"
+        kinds = [name.split()[0] for name in units]
+        if before_reload and max((kinds.count(kind) for kind in set(kinds)), default=0) > 1:
+            return (
+                "A stack, or a chassis with two management modules, cannot be activated yet: whether every member "
+                f"holds the image cannot be checked ({', '.join(units)})"
+            )
+        return ""
+
     # Activate and reload. In order: ``save_config_commands``, the
     # configuration copy, ``upgrade_boot_image_commands``, a ``show flash``
     # for ``upgrade_boot_problem``, then ``upgrade_activate_commands``.
+
+    def parse_save_problem(self, output: str) -> str:
+        if show.command_rejected(output):
+            return f"The switch refused to save the configuration: {output.strip()[-200:]}"
+        return self.upgrade_activate_failure(output)
 
     def upgrade_config_files_show_command(self) -> str:
         return "show config files"
