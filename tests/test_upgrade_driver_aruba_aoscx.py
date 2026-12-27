@@ -248,8 +248,7 @@ def test_what_does_not_apply_stays_unimplemented():
         assert not CX.implements(method)
     with pytest.raises(DriverCapabilityError):
         CX.upgrade_install_add_command(PATH)
-    for other in ("aruba_osswitch", "aruba_instant_on"):
-        assert type(get_driver(other)).upgrade_activate_commands is Driver.upgrade_activate_commands
+    assert type(get_driver("aruba_instant_on")).upgrade_activate_commands is Driver.upgrade_activate_commands
 
 
 def test_campaign_steps():

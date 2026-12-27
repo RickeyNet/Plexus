@@ -724,10 +724,24 @@ class Driver:
     # Whether a stored image with the default platform is this platform's when
     # ``upgrade_claims_file`` says so: one uploaded before it claimed the name.
     upgrade_adopts_default_images: bool = False
+    # Other platforms a stored image may carry that are this platform's in the
+    # same way: ones whose driver claimed the name before this one did.
+    upgrade_adopted_platforms: tuple[str, ...] = ()
     # The filesystem an image is copied to.
     image_filesystem: str = "flash:"
     # What ``upgrade_checksum_show_command`` computes (a ``hashlib`` name).
     image_checksum: str = "md5"
+
+    # True where Prestage copies the image to the device as well as Transfer:
+    # there is no install step, and the copy changes nothing that runs or boots.
+    upgrade_prestage_copies: bool = False
+    # True where ``upgrade_overwrite_refusal`` reads the boot settings, so it is
+    # asked just before each copy, and only when a copy is needed.
+    upgrade_overwrite_reads_boot: bool = False
+
+    # Seconds a switch that may restart a second time by itself has to stay up
+    # after its reload before it is checked; 0: the first answer is the end.
+    upgrade_second_boot_wait: int = 0
 
     # False while a platform has upgrade methods but the campaign steps that
     # use them safely are not built: the upgrade tool then refuses it.
@@ -1184,6 +1198,17 @@ class Driver:
         None when it shows none."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_checksum()")
 
+    # ── A platform that keeps a configuration the old release can read ──
+
+    def upgrade_config_files_show_command(self) -> str:
+        """The command that lists the configuration files."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_config_files_show_command()")
+
+    def upgrade_keep_config_command(self, output: str) -> str:
+        """The command that copies the active one, from the reply of the
+        listing. Raises ``DriverInputError`` when no copy can be made."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_keep_config_command()")
+
     # ── A platform that takes the image into one of two slots over its API ──
 
     def upgrade_model_show_command(self) -> str:
@@ -1204,9 +1229,11 @@ class Driver:
         verify: bool = True,
         progress: Callable[[str, int, int], None] | None = None,
         stop: threading.Event | None = None,
+        session=None,
     ) -> None:
         """Send the local ``file_path`` to the device over its API, to
-        ``image_path``. Raises ``ImageUploadError``."""
+        ``image_path``. ``session`` is the open command session, for a copy
+        that checks the device against it. Raises ``ImageUploadError``."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_upload_image()")
 
     def upgrade_booted_slot(self, version_output: str) -> str:
@@ -1241,6 +1268,12 @@ class Driver:
     def upgrade_slot_release(self, image_path: str, images_output: str) -> str:
         """The release in the slot of ``image_path``, "" when none is shown."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_slot_release()")
+
+    def upgrade_stack_problem(self, outputs: dict[str, str], *, before_reload: bool) -> str:
+        """Why the stack is not whole, or ""; ``before_reload``: also why it
+        must not be reloaded. ``outputs`` are the replies of the ``stack``
+        commands of a state capture."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_stack_problem()")
 
     def upgrade_pair_refusal(self, output: str) -> str:
         """Why a device that answers ``show vsx status`` with ``output`` is
