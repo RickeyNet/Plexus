@@ -44,6 +44,7 @@ export function SettingsModal({ settings, severities, onClose }: Props) {
   const [merakiAdvisories, setMerakiAdvisories] = useState(settings.meraki_advisories_enabled ?? false);
   const [merakiNvd, setMerakiNvd] = useState(settings.meraki_nvd_enabled ?? false);
   const [merakiFirmware, setMerakiFirmware] = useState(settings.meraki_firmware_status_enabled ?? true);
+  const [merakiEoxAlerts, setMerakiEoxAlerts] = useState(settings.meraki_eox_alerts_enabled ?? false);
   const [merakiPages, setMerakiPages] = useState(String(settings.meraki_max_pages ?? MERAKI_PAGES_DEFAULT));
   const [cveEnabled, setCveEnabled] = useState(settings.cve_enrichment_enabled ?? false);
   const [nvdKey, setNvdKey] = useState('');
@@ -71,6 +72,7 @@ export function SettingsModal({ settings, severities, onClose }: Props) {
       meraki_advisories_enabled: merakiAdvisories,
       meraki_nvd_enabled: merakiNvd,
       meraki_firmware_status_enabled: merakiFirmware,
+      meraki_eox_alerts_enabled: merakiEoxAlerts,
       meraki_max_pages: pages,
       cve_enrichment_enabled: cveEnabled,
       nvd_base_url: nvdUrl.trim(),
@@ -318,6 +320,10 @@ export function SettingsModal({ settings, severities, onClose }: Props) {
         <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem' }}>
           <input type="checkbox" checked={merakiFirmware} onChange={(e) => setMerakiFirmware(e.target.checked)} />
           Read Meraki firmware status from the Dashboard
+        </label>
+        <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem' }}>
+          <input type="checkbox" checked={merakiEoxAlerts} onChange={(e) => setMerakiEoxAlerts(e.target.checked)} />
+          Alert when a Meraki device reaches end of hardware support
         </label>
         <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem' }}>
           <input type="checkbox" checked={merakiNvd} onChange={(e) => setMerakiNvd(e.target.checked)} />
