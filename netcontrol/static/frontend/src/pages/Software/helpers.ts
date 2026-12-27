@@ -36,6 +36,8 @@ export function sourceLabel(source: string | null | undefined): string {
       return 'Cisco PSIRT (Meraki)';
     case 'firmware':
       return 'Meraki firmware status';
+    case 'hardware':
+      return 'Meraki hardware end of life';
     case 'github-ghsa':
       return 'GitHub advisories';
     case 'probe':
