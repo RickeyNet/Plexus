@@ -527,6 +527,18 @@ def test_api_saves_runs_compares_and_accepts(monkeypatch, request, network):
     assert admin.get(f"{url}/runs").status_code == 404
 
 
+def test_api_lists_the_saved_paths_crossing_a_device(monkeypatch, request, network):
+    admin = admin_client(monkeypatch, request)
+    monkeypatch.setitem(state.MONITORING_CONFIG, "enabled", False)
+    core, _servers = admin.raw.portal.call(network)
+    path = admin.post(BASE, json={**FLOW, "name": "Users to web"}).json()
+
+    (found,) = admin.get(f"{BASE}?host_id={core}").json()["saved_paths"]
+    assert (found["id"], found["verdict"]) == (path["id"], "blocked")
+    assert admin.get(f"{BASE}?host_id=999999").json()["saved_paths"] == []
+    assert admin.get(f"{BASE}?host_id=0").status_code == 422
+
+
 def test_api_refuses_bad_requests(monkeypatch, request, network):
     admin = admin_client(monkeypatch, request)
     monkeypatch.setitem(state.MONITORING_CONFIG, "enabled", False)

@@ -161,8 +161,8 @@ _PSIRT_PLATFORMS = {key: entry["psirt"] for key, entry in PLATFORMS.items() if e
 _PLATFORM_OF_OS_TYPE = {os_type: key for key, os_type in _PSIRT_PLATFORMS.items()}
 # The platforms the Meraki family search feeds (``meraki``: family unknown).
 _MERAKI_PLATFORMS = frozenset({*FAMILY_PLATFORMS.values(), "meraki"})
-# Settings holding the start time of the last sync of a part that was answered
-# (``run_psirt_sync``); never a credential.
+# Settings holding the start time of the last sync in which Cisco answered a
+# query of that part (``run_psirt_sync``); never a credential.
 PSIRT_LAST_SUCCESS = "psirt_last_success_at"
 MERAKI_LAST_SUCCESS = "meraki_last_success_at"
 _ADVISORY_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:\-]{0,119}$")
@@ -820,7 +820,7 @@ async def run_psirt_sync(job_id: str, user: str, *, cisco_versions: bool = True)
     errors: list[str] = []
     found = 0
     meraki_found = 0
-    # Which parts ran and were answered: the advisory coverage of the overview
+    # Which parts asked Cisco and were answered: the advisory coverage of the overview
     # shows the time of the last such run of each (``_advisory_coverage``).
     succeeded: dict[str, str] = {}
     meraki_queries: list[tuple[str, str]] = []
@@ -880,11 +880,10 @@ async def run_psirt_sync(job_id: str, user: str, *, cisco_versions: bool = True)
                         merge_lists=True,
                     )
                     found += 1
-            # Answered: no query to make, or at least one that did not fail.
-            if cisco_versions and (not targets or len(errors) < len(targets)):
+            # Answered: at least one query that did not fail. With nothing to
+            # ask, the time of an earlier sync stays.
+            if len(errors) < len(targets):
                 succeeded[PSIRT_LAST_SUCCESS] = started
-            if meraki_on and not meraki_queries:
-                succeeded[MERAKI_LAST_SUCCESS] = started
             if meraki_queries:
                 async with AsyncExitStack() as stack:
                     nvd = await _meraki_nvd_source(raw_settings, stack, errors)
@@ -938,6 +937,8 @@ async def run_psirt_sync(job_id: str, user: str, *, cisco_versions: bool = True)
     try:
         await db.set_software_settings(
             {
+                # Kept before the status below replaces what an older sync's time is read from.
+                PSIRT_LAST_SUCCESS: _psirt_last_success(await _settings()),
                 "psirt_last_sync_at": started,
                 "psirt_last_sync_status": status,
                 "psirt_last_sync_message": message,
@@ -1059,23 +1060,29 @@ async def software_overview_api(
     return json_response(request, payload)
 
 
+def _psirt_last_success(raw: dict[str, str]) -> str:
+    """When Cisco last answered a version query, or ``""``. Syncs stored before
+    that time was kept: the last one asked about the Cisco versions whenever
+    the Cisco sync is on."""
+    if PSIRT_LAST_SUCCESS in raw:
+        return raw[PSIRT_LAST_SUCCESS]
+    ok = raw.get("psirt_last_sync_status") in ("completed", "partial")
+    return (raw.get("psirt_last_sync_at") or "") if ok and _true(raw.get("psirt_enabled")) else ""
+
+
 def _feed_status(raw: dict[str, str]) -> dict[str, dict[str, Any]]:
     """Each synced advisory source: the platforms it feeds, why it is not
     checking them (``reason``, empty when it is switched on and able to run)
     and the time of its last successful sync. Read from the stored settings;
     says whether credentials exist, never what they are."""
     no_credentials = not ((raw.get("psirt_client_id") or "").strip() and raw.get("psirt_client_secret_enc"))
-    ok = raw.get("psirt_last_sync_status") in ("completed", "partial")
     psirt_on = _true(raw.get("psirt_enabled"))
-    # Syncs stored before the success times were kept: the last sync asked
-    # about the Cisco versions whenever the Cisco sync is on.
-    psirt_last = raw.get(PSIRT_LAST_SUCCESS) or ((raw.get("psirt_last_sync_at") or "") if ok and psirt_on else "")
     github = software_ghsa.public_settings(raw)
     return {
         "cisco-psirt": {
             "platforms": frozenset(_PSIRT_PLATFORMS),
             "reason": "psirt_sync_off" if not psirt_on else "psirt_credentials_missing" if no_credentials else "",
-            "last_sync_at": psirt_last,
+            "last_sync_at": _psirt_last_success(raw),
         },
         MERAKI_ADVISORY_SOURCE: {
             "platforms": _MERAKI_PLATFORMS,

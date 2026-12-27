@@ -359,6 +359,46 @@ async def test_inventory_host_is_the_root_cause_of_its_entity(notifications, swe
     assert message.endswith("collected entities are down behind it")
 
 
+async def test_down_polled_cato_socket_alerts_once(notifications, sweep, monkeypatch):
+    """A Socket polled by Plexus and collected from Cato is one device: while
+    its host is down, host_down is the only alert and the only notification."""
+    await db_module.init_db()
+    pages: list[dict] = []
+
+    async def _page(alert: dict) -> None:
+        pages.append(alert)
+
+    # The notifications of stored monitoring alerts (an entity's included).
+    monkeypatch.setattr("routes.db.monitoring._alert_created_hook", _page)
+    group = await db_module.create_group("root-cause-cato-socket")
+    socket = await db_module.add_host(
+        group, "denver-socket", "192.0.2.33", device_type="cato_socket", address_confirmed=True
+    )
+    await _poll(socket, "ok")
+    down = SNAPSHOTS["cato"]()  # Branch-Denver: its one Socket, site and tunnel are down.
+    next(n for n in down["nodes"] if n["id"] == "d:5004")["inventory"] = {"host_id": socket}
+    up = _set_status(down, "online", "d:5004")
+    next(s for s in up["sites"] if s["id"] == "1003")["status"] = "online"
+    for edge in up["edges"]:
+        if edge["a"] == "d:5004":
+            edge["status"] = "reachable"
+    await tracking.record_snapshot_states("cato", 65, up, now=T0)
+
+    await _fail(socket)
+    await monitoring._evaluate_host_reachability([])
+    await tracking.record_snapshot_states("cato", 65, down, now=T1)
+    await monitoring._evaluate_host_reachability([])
+
+    alerts = await db_module.get_monitoring_alerts(host_id=socket, acknowledged=False)
+    assert [a["metric"] for a in alerts] == ["host_down"]
+    # The Socket, its site and its tunnel are counted on it.
+    assert alerts[0]["message"].endswith("; 3 collected entities are down behind it")
+    assert [p["metric"] for p in pages] == ["host_down"]
+    assert notifications == []
+    stored = await db_module.list_topology_entity_behind("cato", 65)
+    assert stored[("device", "d:5004")]["hosts"] == [socket]
+
+
 async def _entity_alert(host_id: int) -> str:
     alerts = await db_module.get_monitoring_alerts(host_id=host_id, acknowledged=False)
     found = [a["message"] for a in alerts if a["alert_type"] == tracking.ALERT_TYPE]

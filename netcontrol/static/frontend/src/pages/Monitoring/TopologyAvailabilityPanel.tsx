@@ -24,6 +24,8 @@ import { sourceTypeLabel } from '@/pages/Topology/merakiHelpers';
 import { AvailabilityPeriodSelect } from './AvailabilityPeriodSelect';
 import { AVAILABILITY_DAYS_PARAM, countTone, formatUptimePct, parseAvailabilityDays } from './helpers';
 import { SourceReadTimes } from './SourceReadTimes';
+import { TopologyBreakdown } from './TopologyBreakdown';
+import { groupRulePrefill } from './topologyBreakdownGroups';
 import { TopologyEntitiesView } from './TopologyEntitiesView';
 import { TopologyEntityDetailFromUrl } from './TopologyEntityDetail';
 import { TopologyOutagesTable } from './TopologyOutagesTable';
@@ -199,6 +201,20 @@ export function TopologyAvailabilityPanel() {
       <SourceReadTimes
         orgs={orgs.filter((o) => (!provider || o.provider === provider) && (orgRef == null || o.org_ref === orgRef))}
       />
+
+      {s && (
+        <TopologyBreakdown
+          entities={entities}
+          onStop={
+            access.canWrite && !access.restricted
+              ? (chosen) => {
+                  const base = rulePrefill({ provider, orgRef, entityType, stateFilter, search }, s.entities, entities);
+                  setRuleForm(groupRulePrefill(base.values, chosen));
+                }
+              : undefined
+          }
+        />
+      )}
 
       {summary.error && !s ? (
         <QueryError what="integration availability" query={summary} />

@@ -723,6 +723,83 @@ is not known: the check is about the hosts, not the users. Hosts outside
 Azure (on-premises) are not judged. The next hop is followed one appliance
 deep: what a vSocket does with the tunnel past its LAN interface is Cato's.
 
+## Polling Sockets over SNMP
+
+A Socket in the inventory is also polled over SNMP once an SNMP profile is
+assigned to its host. Plexus then reads its CPU, memory, uptime and interface
+counters, like any other SNMP-polled device, next to the status the Cato
+account reports. Until a profile is assigned, the host is only pinged at its
+LAN address. Plexus does not create the SNMP user or its passwords: set
+them up in the Cato Management Application and in Plexus first.
+
+Import the Sockets with **Import devices** after the account is added (see
+[After adding a source](meraki-topology.md#after-adding-a-source)). Nothing is
+imported automatically. The **SNMP profile** choice of that step (for the
+group the Sockets go into) is what makes the poller read them over SNMP.
+
+A Socket already in the inventory that an import includes gets the Cato Socket
+device type. If it is in mode `source`, its own or its group's (a Socket
+imported before Sockets were polled), it is set to **Full** and the import
+result names it. **Off** and **Ping only** are kept. **Import devices** does
+not let you select a device that is already in the inventory, so switch an
+earlier imported Socket to **Full** in the inventory; the automatic switch
+applies to an import request that names it
+(`POST /api/sources/{org_ref}/import-devices`). An SNMP profile chosen in
+that request goes to the request's group, so check the profile of a Socket
+that sits in another group.
+
+**Requirements (set by Cato):**
+
+- SNMP is switched on for the Socket's site in the Cato Management Application
+  (**Network > SNMP > SNMP Enabled Sites**). Only Sockets on version
+  v28.0.25303 or later can be selected there.
+- The profile is SNMPv3 with security level `authPriv`, SHA-256 authentication
+  and AES-128 privacy. Cato does not let these be changed. Set the same on the
+  SNMPv3 profile chosen in Plexus.
+- Plexus only reads (GET and walks). Cato sends no traps, so nothing arrives
+  from a Socket unprompted. UDP port 161 must be allowed from the Plexus server
+  to the Socket along the whole path.
+
+**Which address.**
+
+- Plexus polls each Socket on its own LAN IP, the address the Socket has on its
+  LAN. Never use its WAN IP or another Socket's LAN IP: a Socket at another
+  site is reached through the Cato Cloud, and that is not the Socket's answer.
+- In an HA site both Sockets answer as separate appliances. Each is polled on
+  its own management IP (**Primary Management IP** and **Secondary Management
+  IP**, on the Socket's page under High Availability Configurations), and each
+  is its own host.
+
+**What is read.** CPU, memory and uptime from the standard HOST-RESOURCES and
+system MIBs, and interfaces from the IF-MIB poll, so the critical-interface
+rules apply to them. A counter that goes backwards after a reboot, an upgrade
+or an HA failover is treated as a reset and that interval is skipped, so no
+traffic spike is charted. Cato's own private MIB is not read yet: its object
+list has not been confirmed, so no Cato health values are stored and no alert
+comes from SNMP. Routing, HA, module, sensor and component tables are not read
+for this type.
+
+**One outage, one alert.** A polled Socket is also the Socket that the Cato
+account reports. When its host is down, Plexus raises one alert, the host's
+`host_down`. The matched Cato Socket, its site and its tunnels are behind that
+host: the alert counts them, and they raise no entity-down alert or
+notification of their own (see
+[Down root cause of collected entities](monitoring.md#down-root-cause-of-collected-entities)).
+An HA site's entity is behind its hosts only when all its matched Sockets are
+down. Two cases raise a second alert:
+
+- a collection or status read sees the Socket down before Plexus has reported
+  the host down (**Host down after (polls)**);
+- the [Cato events feed](cato-alerts.md) delivers the disconnect before any
+  collection has seen it.
+
+**Uptime and SLA** of a Socket are kept in two places. The host's come from
+Plexus's own poll: **Monitoring > Availability & SLA > Devices**, with SLA
+targets on the device or its group. The Cato Socket's come from what the
+account reports: **Availability & SLA > Integrations**, with
+[targets on integrations](sla-monitoring.md#targets-on-integrations). Both
+count the outage as down.
+
 ## Availability tracking
 
 Each collection also records the state of what it reports, shown under **Monitoring > Availability & SLA > Integrations** with uptime, outages and alerts: Sockets and IPsec sites (devices), sites (from their connectivity status: connected is up, degraded is degraded, disconnected is down), Socket WAN uplinks and the Socket and IPsec site tunnels. Remote users, PoPs and the Cato Cloud are left out. The state mapping, alerting and retention are described in [Meraki in the Topology Map](meraki-topology.md#availability-tracking).

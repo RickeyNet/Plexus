@@ -7,6 +7,7 @@ description: Use when a Plexus GitHub Actions CI run fails, when the user pastes
 
 ## Inputs
 
+- No `agent-index/generated/`? Run `python tools/build_agent_index.py` first.
 - `agent-index/testing-and-ci.md`: "`ci.yml` jobs and steps", "Gates in detail",
   "Reproducing CI from a dev box", "Gotchas"
   (`agent-index/generated/sections/testing-and-ci.md`).
@@ -47,4 +48,4 @@ description: Use when a Plexus GitHub Actions CI run fails, when the user pastes
 8. Fix the root cause. Never skip or xfail a test, loosen a gate, or lower a
    coverage rule unless the user asks. Name the jobs you could not run here.
 
-Finish: `python tools/verify.py` (it rebuilds the agent index).
+Finish: `python tools/verify.py`.

@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Build the generated half of the agent index (``agent-index/generated/``).
 
+Git does not track that folder: every checkout builds its own copy, so branches
+never conflict in it. Rerun this when the folder is missing or old; a run that was
+cut off is repaired by the next one.
+
 The agent index is a map of the code for coding agents: the hand-written
 guides in ``agent-index/`` say how each area works, and the files this tool
 writes say where everything is, so an agent can grep one file instead of
@@ -48,7 +52,7 @@ reports it).
 
 Usage:
     python tools/build_agent_index.py           # rewrite the files
-    python tools/build_agent_index.py --check   # fail if they are out of date
+    python tools/build_agent_index.py --check   # write nothing, fail if this copy is missing or old
     python tools/build_agent_index.py --impact hosts   # print one table's ``impact/`` entry in full, write nothing
 
 Only files git tracks or would add (``git ls-files --cached --others
@@ -927,7 +931,7 @@ def build() -> dict[str, str]:
 
 
 def current(path: Path) -> str:
-    """A generated file as written, without the CRs a Windows checkout adds."""
+    """A generated file as written, without the CRs an older Windows checkout may hold."""
     return path.read_text(encoding="utf-8").replace("\r\n", "\n")
 
 
@@ -964,13 +968,19 @@ def print_impact(table: str) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--check", action="store_true", help="fail if the generated files are out of date")
+    mode.add_argument(
+        "--check", action="store_true", help="write nothing; fail if this checkout's copy is missing or out of date"
+    )
     mode.add_argument("--impact", metavar="TABLE", help="print one table's change-impact entry in full; write nothing")
     args = parser.parse_args(argv)
     if args.impact is not None:
         return print_impact(args.impact)
+    if args.check and not OUT.is_dir():
+        print("agent-index/generated is missing (Git does not track it)")
+        print("Run: python tools/build_agent_index.py")
+        return 1
     files = {name: HEADER + body for name, body in build().items()}
-    # Compared without carriage returns: a Windows checkout may hold CRLF.
+    # Compared without carriage returns: a copy checked out by an older Windows clone may hold CRLF.
     stale = [n for n, body in files.items() if not (OUT / n).exists() or current(OUT / n) != body]
     extra = sorted(
         p.relative_to(OUT).as_posix()

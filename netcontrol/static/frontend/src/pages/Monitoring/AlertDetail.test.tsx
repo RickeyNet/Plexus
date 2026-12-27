@@ -29,6 +29,7 @@ vi.mock('@/api/auth', async (importOriginal) => ({
 }));
 
 vi.mock('@/api/deviceDetail', () => ({
+  useHostHealth: () => ({ data: undefined, isLoading: false }),
   useMetricQuery: (metric: string, hostId: number | null, range: string, enabled = true) => {
     state.metrics.push({ metric, hostId, range, enabled });
     return { data: enabled ? { data: state.samples } : undefined, isError: false, isPending: !enabled };
@@ -51,6 +52,19 @@ vi.mock('@/api/baselines', () => ({
   },
 }));
 
+// Path Mode's card: the path tests, probes and saved paths it reads.
+const paths = vi.hoisted(() => ({ tests: [] as unknown[], probes: [] as unknown[], saved: [] as unknown[], asked: [] as (number | null)[] }));
+vi.mock('@/api/serviceMonitoring', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/serviceMonitoring')>()),
+  usePathTests: () => ({ data: { path_tests: paths.tests }, isError: false }),
+  useProbes: () => ({ data: { probes: paths.probes }, isError: false }),
+}));
+vi.mock('@/api/savedPaths', () => ({
+  useSavedPaths: (hostId: number | null) => {
+    paths.asked.push(hostId);
+    return { data: { saved_paths: paths.saved, available: true }, isError: false };
+  },
+}));
 const commands = vi.hoisted(() => ({ current: {} as Record<string, unknown>, asked: [] as number[] }));
 vi.mock('@/api/commandRuns', () => ({
   useAlertCommands: (id: number) => {
@@ -191,6 +205,10 @@ beforeEach(() => {
   commands.asked = [];
   stop.asked = [];
   stop.entities = [];
+  paths.tests = [];
+  paths.probes = [];
+  paths.saved = [];
+  paths.asked = [];
   problem.current = { data: undefined, isError: false };
 });
 
@@ -596,6 +614,54 @@ describe('AlertDetail', () => {
     const html = render();
     expect(html).toContain('Failed to load the alert');
     expect(html).not.toContain('Alert not found');
+  });
+});
+
+describe('Path Mode from an alert', () => {
+  const html = () => render().replaceAll(' data-discover="true"', '');
+  const onSubject = (subject_kind: string, subject_ref: string) =>
+    ok({ ...DETAIL, host: null, alert: { ...DETAIL.alert, host_id: null, hostname: null, subject_kind, subject_ref } });
+
+  it('opens with the device of the alert as the source and a destination to type', () => {
+    const page = html();
+    expect(page).toContain('aria-label="Path Mode"');
+    expect(page).toContain('Destination from edge-rtr-02.example.com');
+    expect(page).toContain('href="/topology?trace_src=198.51.100.2">Trace from this device</a>');
+    expect(page).not.toContain('Saved paths through this device');
+  });
+
+  it('opens with both ends of the path test of a path test alert', () => {
+    paths.tests = [{ id: 5, trace_source: '192.0.2.10', target: '203.0.113.9', protocol: 'udp', port: 33434, hops: [] }];
+    state.result = onSubject('path_test', '5');
+    expect(html()).toContain('href="/topology?trace_src=192.0.2.10&amp;trace_dst=203.0.113.9&amp;trace_traffic=udp%2F33434"');
+    state.result = onSubject('path_test', '6');
+    expect(html()).toContain('The path test of this alert no longer exists.');
+  });
+
+  it('opens with both ends of the probe of a probe alert', () => {
+    paths.probes = [{ id: 3, probe_type: 'tcp', target: '203.0.113.9', port: 443, options: {}, trace_source: '192.0.2.10' }];
+    state.result = onSubject('probe', '3');
+    expect(html()).toContain('href="/topology?trace_src=192.0.2.10&amp;trace_dst=203.0.113.9&amp;trace_traffic=tcp%2F443"');
+  });
+
+  it('lists the saved paths crossing the device with their last result', () => {
+    paths.saved = [{
+      id: 8, name: 'Branch to app', source: '192.0.2.5', destination: '203.0.113.5', destination_app: '',
+      protocol: 'tcp', port: 443, source_user: '', status: 'changed', verdict: 'blocked',
+      summary: 'Blocked by an access list.', last_run_at: '2026-01-02T03:00:00Z', last_error: '',
+    }];
+    const page = html();
+    expect(paths.asked.at(-1)).toBe(7);
+    expect(page).toContain('Saved paths through this device');
+    expect(page).toContain('href="/topology?saved_path=8">Branch to app</a>');
+    expect(page).toContain('Changed');
+    expect(page).toContain('Blocked by an access list.');
+  });
+
+  it('is not shown to a user who may not open the map', () => {
+    auth.current = READ_ONLY;
+    expect(render()).not.toContain('aria-label="Path Mode"');
+    expect(paths.asked).toEqual([]);
   });
 });
 

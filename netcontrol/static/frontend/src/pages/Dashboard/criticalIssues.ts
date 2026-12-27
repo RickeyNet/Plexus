@@ -7,6 +7,7 @@ import { devicePath } from '@/lib/devicePath';
 import { alertDetailLink } from '@/lib/healthReason';
 import { vendorDownWord } from '@/lib/severity';
 import { devicesListLink } from '@/pages/Monitoring/devicesList';
+import { downInterfacesLink } from '@/pages/Monitoring/downInterfaces';
 import { topologyEntityPath } from '@/pages/Monitoring/topologyEntities';
 
 import { describeDownDevice, deviceName, downDeviceSummaryRows, downDevices } from './availability';
@@ -137,8 +138,9 @@ export function buildIssues({
         why: countNoun(problemDownInterfaces(d), 'interface down', 'interfaces down'),
       })),
       severity: criticalOnly ? 'critical' : 'warning',
-      target: ISSUE_ANCHORS.devices,
-      action: 'Show devices',
+      // The list of what the row counts.
+      target: { to: downInterfacesLink({ counted: true }) },
+      action: 'Show interfaces',
     });
   }
 
@@ -328,13 +330,12 @@ export function watchedSummary({ devices, sources, topology }: Omit<IssueInputs,
 
 /**
  * Where the device rows of Right now go on Monitoring: the Devices list
- * filtered to what the row counts (devices not OK, devices with an
- * interface down); the integration rows keep their Availability link.
+ * filtered to what the row counts (devices not OK); the interfaces and
+ * integration rows keep their own link.
  */
 const MONITORING_ISSUE_TARGETS: Record<string, string> = {
   'devices-down': devicesListLink({ problems: true }),
   'devices-critical': devicesListLink({ problems: true }),
-  'interfaces-down': devicesListLink({ down: 'if_down' }),
 };
 
 /** The rows of the Needs attention card that come from monitoring alone. */

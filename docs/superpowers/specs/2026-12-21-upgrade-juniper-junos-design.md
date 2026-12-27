@@ -36,11 +36,11 @@ of `issu=True`.
 
 | Platform | Package name starts with | First slice |
 |---|---|---|
-| EX switches, standalone or Virtual Chassis | `jinstall-ex`, `junos-install` (EX4100, EX9200) | Supported |
+| EX switches, standalone or Virtual Chassis | `jinstall-ex`, `junos-install` (EX4100, EX9200), `junos-arm-32` (EX2300 and EX3400 only) | Supported |
 | QFX switches, standalone or Virtual Chassis | `jinstall`, `junos-install` (exact QFX prefixes **unconfirmed**) | Supported |
 | MX and other routers with one routing engine | `jinstall`, `junos-install` | Supported |
 | SRX firewalls, not clustered | `junos-srxsme` (23.4R1 and earlier), `junos-install-srsxme` (24.4R1 and later, spelled so on the vendor page), `junos-install` | Supported; SRX300 series to 24.4R1 has its own rule |
-| VM host platforms | `junos-vmhost-install` | Refused (needs `request vmhost software add`) |
+| VM host platforms | `junos-vmhost-install` | Refused (needs `request vmhost software add`), by model, or by routing engine where a chassis takes either kind |
 | Junos OS Evolved | `junos-evo-install-...-EVO` | Refused |
 
 **Release format.** The vendor writes releases as `m.nZb.s`: main release,
@@ -90,7 +90,9 @@ know, gives no release.
 3. Checksum: `file checksum md5 /var/tmp/<package>`, compared with the image's
    stored MD5. The same command decides whether the file is already there. Its
    output shape is **unconfirmed** for MD5 (the SHA-256 form prints
-   `SHA256 (path) = hex`). `skip_md5` behaves as for IOS-XE.
+   `SHA256 (path) = hex`). `skip_md5` skips the
+   comparison after a copy, not the one that decides whether the file is already
+   there: a cut-off copy must be copied again.
 4. Configuration check: `request system software validate /var/tmp/<package>`.
    A failure fails Transfer with the device's text. Exact syntax and the success
    and failure text are **unconfirmed**. It is skipped, with a `warn`, for the
@@ -434,17 +436,22 @@ unless a full path is given.
   `request-system-software-validate.html`, `request-system-reboot.html`,
   `request-system-storage-cleanup.html`, `show-system-storage.html`,
   `request-vmhost-software-add.html`, `show-version.html`,
+  `show-chassis-hardware.html`, `show-chassis-routing-engine.html`,
   `show-virtual-chassis.html`, `show-poe-interface.html`
 - `cli-reference/other-topics/other-command/request-system-software-rollback-security.html`
 - `junos-install-upgrade/topics/topic-map/`: `install-software-on-routing-engines.html`,
   `software-install-and-upgrade-overview.html`, `backing-up-install-using-snapshot.html`,
-  `upgrading-and-downgrading-to-upgraded-bsd.html`, `install-software-on-qfx.html`
+  `upgrading-and-downgrading-to-upgraded-bsd.html`, `install-software-on-qfx.html`,
+  `vm-host-overview.html`
+- `junos-install-upgrade/junos-install-upgrade.pdf`
+- `https://networkingdocs.hpe.com/documentation/us/en/hardware/mx960/mx240/topics/concept/routing-engine-m-mx-t-series-support-by-chassis.html`
 - `junos-install-upgrade-evo/topics/topic-map/evo-install-software.html`,
   `junos-install-upgrade-evo/topics/task/evo-rollback-software.html`
 - `high-availability/topics/topic-map/issu-performing.html`,
   `virtual-chassis-qfx/topics/concept/nssu-qfx-series.html`,
   `chassis-cluster-security-devices/topics/task/chassis-cluster-separate-device-upgrading.html`
 - Older releases, under `/documentation/en_US/`:
+  `junos/topics/concept/understanding-junos-freebsd-package-naming-ex2300-ex3400.html`,
   `junos12.2/.../request-system-snapshot.html`,
   `junos12.3/.../file-checksum-sha-256.html`,
   `junos12.3/.../show-system-snapshot.html`

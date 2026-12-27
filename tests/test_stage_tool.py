@@ -189,10 +189,10 @@ def test_changelog_keep_that_matches_nothing_fails(tmp_path, capsys):
     assert staged_names(root) == []
 
 
-# ── index-sync ─────────────────────────────────────────────────────────────
+# ── the agent index in the staged tree ─────────────────────────────────────
 
-# A stand-in for tools/build_agent_index.py: one map per source file, holding
-# that file's first line, from the files git lists in the tree it runs in.
+# A stand-in for tools/build_agent_index.py: fails when a source file git lists
+# in the tree it runs in says "bad", else writes one map.
 FAKE_BUILDER = textwrap.dedent(
     '''
     """Fake index builder."""
@@ -205,67 +205,36 @@ FAKE_BUILDER = textwrap.dedent(
         ["git", "ls-files", "--cached", "--others", "--exclude-standard", "--", "src"],
         cwd=ROOT, capture_output=True, text=True, check=True,
     ).stdout.split()
-    want = {}
-    for f in files:
-        if (ROOT / f).is_file():
-            want[Path(f).stem + ".md"] = (ROOT / f).read_text().splitlines()[0] + "\\n"
-    have = {p.name: p.read_text() for p in OUT.glob("*.md")} if OUT.is_dir() else {}
-    if "--check" in sys.argv:
-        sys.exit(0 if want == have else 1)
+    if any("bad" in (ROOT / f).read_text() for f in files):
+        sys.exit("bad source")
     OUT.mkdir(parents=True, exist_ok=True)
-    for p in OUT.glob("*.md"):
-        if p.name not in want:
-            p.unlink()
-    for name, body in want.items():
-        (OUT / name).write_bytes(body.encode())
+    (OUT / "files.md").write_text("\\n".join(files))
     '''
 ).lstrip()
 
 
-def test_index_sync_builds_from_the_staged_tree_and_stages_only_differences(tmp_path, capsys):
+def test_verify_builds_the_agent_index_from_the_staged_tree(tmp_path, capsys):
     root = make_repo(
         tmp_path,
         {
+            ".gitignore": "agent-index/generated/\n",
             "tools/build_agent_index.py": FAKE_BUILDER,
-            "src/a.py": "# a v1\n",
-            "src/b.py": "# b v1\n",
-            "src/gone.py": "# gone\n",
-            "agent-index/generated/a.md": "# a v1\n",
-            "agent-index/generated/b.md": "# b v1\n",
-            "agent-index/generated/gone.md": "# gone\n",
+            "src/a.txt": "one\n",
         },
     )
-    write(root, "src/a.py", "# a v2 staged\n")
-    git(root, "add", "src/a.py")
-    git(root, "rm", "-q", "src/gone.py")
-    write(root, "src/a.py", "# a v3 working only\n")  # unstaged edit on top
-    write(root, "src/b.py", "# b v2 working only\n")
-    write(root, "src/c.py", "# c untracked\n")
-    before = (root / "agent-index/generated/a.md").read_bytes()
-
-    assert tool(root, "index-sync") == 0
+    write(root, "src/a.txt", "bad\n")
+    git(root, "add", "src/a.txt")
+    write(root, "src/a.txt", "good again\n")  # the working copy is fine
+    assert tool(root, "verify") == 1
     out = capsys.readouterr().out
-    assert "staged 1 changed and 1 removed" in out
+    assert "tools/build_agent_index.py: FAILED" in out
+    assert "bad source" in out
 
-    assert indexed(root, "agent-index/generated/a.md") == b"# a v2 staged\n"
-    assert indexed(root, "agent-index/generated/b.md") == b"# b v1\n"
-    assert staged_names(root) == [
-        "agent-index/generated/a.md",
-        "agent-index/generated/gone.md",
-        "src/a.py",
-        "src/gone.py",
-    ]
-    assert git(root, "ls-files", "agent-index/generated/c.md") == ""
-    assert (root / "agent-index/generated/a.md").read_bytes() == before  # working tree untouched
-
-    assert tool(root, "index-sync") == 0
-    assert "already matches" in capsys.readouterr().out
-
-
-def test_index_sync_without_builder_is_a_no_op(tmp_path, capsys):
-    root = make_repo(tmp_path, {"a.txt": "a\n"})
-    assert tool(root, "index-sync") == 0
-    assert "nothing to rebuild" in capsys.readouterr().out
+    git(root, "add", "src/a.txt")
+    assert tool(root, "verify") == 0
+    assert "tools/build_agent_index.py: ok" in capsys.readouterr().out
+    assert staged_names(root) == ["src/a.txt"]  # nothing generated is staged
+    assert not (root / "agent-index").exists()  # nor written to the working tree
 
 
 # ── verify ─────────────────────────────────────────────────────────────────
@@ -406,8 +375,7 @@ def test_batch_runs_every_step(tmp_path, capsys):
             "tools/build_agent_index.py": FAKE_BUILDER,
             "src/a.py": "# a v1\n" + numbered(10),
             "src/b.py": numbered(10),
-            "agent-index/generated/a.md": "# a v1\n",
-            "agent-index/generated/b.md": numbered(10).splitlines()[0] + "\n",
+            ".gitignore": "agent-index/generated/\n",
         },
     )
     write(root, "src/a.py", "# a v2\n" + numbered(10))
@@ -420,9 +388,9 @@ def test_batch_runs_every_step(tmp_path, capsys):
 
     assert tool(root, "batch", "src/a.py", "--hunks-from", "src/b.py:/'x'", "--changelog", "Two") == 0
     out = capsys.readouterr().out
+    assert "tools/build_agent_index.py: ok" in out
     assert "verify: ok" in out
-    assert staged_names(root) == ["CHANGELOG.md", "agent-index/generated/a.md", "src/a.py", "src/b.py"]
-    assert indexed(root, "agent-index/generated/a.md") == b"# a v2\n"
+    assert staged_names(root) == ["CHANGELOG.md", "src/a.py", "src/b.py"]
     assert b"- One." not in indexed(root, "CHANGELOG.md")
 
 

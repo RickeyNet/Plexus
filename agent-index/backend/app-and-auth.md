@@ -4,6 +4,7 @@ Read this when you add or change an API endpoint, a router mount, a background l
 permission/feature key, object-scope enforcement, or anything that returns secrets or errors.
 Grep [../generated/api-routes/](../generated/api-routes/README.md) for built-in FastAPI URLs and their
 explicit dependencies. For checks inside middleware or handlers, read the source; this guide explains what to reuse.
+No `generated/` folder? Run `python tools/build_agent_index.py` first.
 
 ## Key files
 

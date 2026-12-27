@@ -29,7 +29,7 @@ from typing import Any
 
 import routes.database as db
 
-from netcontrol import interface_rules
+from netcontrol import interface_rules, monitoring_mode
 from netcontrol.routes import monitoring, state
 from netcontrol.routes.metrics_engine import interface_capacity_estimate
 from netcontrol.schedule_wake import ScheduleWake, run_on_schedule
@@ -111,7 +111,10 @@ async def run_pass(now: datetime | None = None) -> dict[str, int]:
     for host in hosts:
         host_id = int(host["host_id"])
         # Only a fully monitored host has its interfaces watched.
-        if (host.get("host_monitoring_mode") or host.get("group_monitoring_mode") or "full") != "full":
+        mode, _origin = monitoring_mode.effective_mode(
+            host.get("host_monitoring_mode"), host.get("group_monitoring_mode"), host.get("kind_off")
+        )
+        if mode != monitoring_mode.MODE_FULL:
             continue
         try:
             counts["raised"] += await _judge_host(host, by_host[host_id], rules, suppressions, critical, now)

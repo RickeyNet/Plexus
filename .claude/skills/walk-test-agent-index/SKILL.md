@@ -9,7 +9,7 @@ An agent with no memory must find where to start from the files alone.
 
 ## Steps
 
-1. Pick 6-8 tasks below, plus one per guide, skill or map the change touched.
+1. No `agent-index/generated/`? Run `python tools/build_agent_index.py`: the walkers may not. Pick 6-8 tasks below, plus one per guide, skill or map the change touched.
 2. Launch one fresh Explore agent per task, all in one message, with only:
    "In <repo>, a coding agent must: <task>. Start at `AGENTS.md`; use only
    repo files; edit nothing; do not open `.claude/skills/walk-test-agent-index/`

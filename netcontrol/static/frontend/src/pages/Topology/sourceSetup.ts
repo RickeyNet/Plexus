@@ -138,6 +138,13 @@ export function describeImportResult(result: ImportDevicesResult): string[] {
   ];
   if (result.counts.skipped) lines.push(`${plural(result.counts.skipped, 'device')} already in the inventory, left as they are.`);
   if (result.counts.errors) lines.push(`${plural(result.counts.errors, 'device')} could not be added.`);
+  // A Socket imported before Sockets were polled was in mode `source`; the import switches it to full.
+  const switched = (result.updated ?? []).filter((u) => u.previous_monitoring_mode === 'source');
+  if (switched.length)
+    lines.push(
+      `${plural(switched.length, 'Cato Socket')} already in the inventory (${switched.map((u) => u.hostname).join(', ')}) ` +
+        `switched from monitored from the source to Full, so Plexus polls ${switched.length === 1 ? 'it' : 'them'}.`,
+    );
   const snmp = result.snmp_profile;
   if (snmp.status === 'assigned') lines.push(`SNMP profile "${snmp.profile_name}" assigned to the group.`);
   if (snmp.status === 'kept')

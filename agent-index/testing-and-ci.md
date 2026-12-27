@@ -2,7 +2,8 @@
 
 Read this before you verify a change: which tests cover it, how the
 Postgres-only suite gets its database, which CI step judges it, and how to run
-that step locally. The per-file test list is in `agent-index/generated/test-files/`.
+that step locally. The per-file test list is in `agent-index/generated/test-files/`
+(missing? Run `python tools/build_agent_index.py`).
 
 ## Backend test suite (`tests/`)
 
@@ -61,7 +62,7 @@ each other's databases mid-test (masses of asyncpg errors).
 ### Finding the tests that cover a module
 
 1. Grep `agent-index/generated/test-files/` for the module or feature word (each line has the file's docstring
-   summary): `grep -ri "backup" agent-index/generated/test-files/`.
+   summary).
 2. Names follow features, not modules: `netcontrol/routes/config_backups.py` → `tests/test_config_backups_api.py`,
    `tests/test_config_backup_search.py`, `tests/test_config_backup_secrets.py`. Grep for the import too:
    `grep -l "routes.config_backups\|config_backups import" tests/*.py`.
@@ -128,7 +129,7 @@ schema needs no `CREATE EXTENSION`.
 - `frontend=true` if any file is under `netcontrol/static/frontend/`.
 - `backend=true` if any file is **outside** the frontend **and not `*.md`**.
 - Both true if `.github/workflows/ci.yml` itself changed, or there is no usable base commit.
-- A Markdown-only change runs setup, the wiki and agent index checks and the index/docs/frontend source tests in
+- A Markdown-only change runs setup, the wiki check, agent index build and the index/docs/frontend source tests in
   `build-test`, plus the repo rule check for agent docs. Frontend-only also runs the `frontend` job.
 
 ### `ci.yml` jobs and steps
@@ -150,7 +151,7 @@ schema needs no `CREATE EXTENSION`.
 | Types | backend | `mypy netcontrol templates` (`mypy.ini`; many modules `ignore_errors = True`) |
 | Update check | backend | `python tools/upgrade_check.py --from-ref <base>`; base = the newest green push run of `ci.yml` on the default branch (the edge build), else PR base / `before` |
 | Wiki check | **always** | `python tools/build_wiki.py --check` |
-| Agent index check | **always** | `python tools/build_agent_index.py --check` |
+| Agent index build | **always** | fails if `agent-index/generated` is tracked, then `python tools/build_agent_index.py` |
 | Repo rule check | backend or agent doc | `python tools/check_rules.py` |
 | pip-audit | backend | `bash tools/retry_on_network_error.sh pip-audit --progress-spinner off --timeout 60` |
 | pip-audit cloud lock | backend | `... pip-audit -r requirements-cloud-lock.txt --progress-spinner off --no-deps --timeout 60` |
@@ -177,9 +178,8 @@ schema needs no `CREATE EXTENSION`.
   `python tools/upgrade_check.py --from-ref origin/main` (needs `PLEXUS_TEST_PG_URL` and git).
 - **Wiki** (`tools/build_wiki.py --check`, also on a Markdown-only change): every `docs/` file is in `PAGES` or
   `NOT_PUBLISHED` in `netcontrol/docs_catalog.py`; no link to a missing file; no unclosed code fence.
-- **Agent index** (CI: `tools/build_agent_index.py --check`): `agent-index/generated/` must be current. Locally
-  `python tools/verify.py` rewrites it (or run `python tools/build_agent_index.py`) after adding or removing a
-  file, route or table, or editing a guide. On a merge conflict there, rerun it.
+- **Agent index**: Git ignores `agent-index/generated/`; CI builds it and fails when the build does. Locally
+  `python tools/verify.py` rebuilds it. A merge conflict there (an older branch): `git rm -r --cached agent-index/generated`.
 - **Locks** (`tools/check_requirements_lock.py`): every `requirements.txt` entry pinned in `requirements-lock.txt`;
   `requirements-cloud-lock.txt` covers `requirements-cloud.txt` with the same shared pins. The image installs only
   the locks, so an unlocked dependency breaks it even when tests pass.
@@ -201,8 +201,8 @@ schema needs no `CREATE EXTENSION`.
 Start with `python tools/verify.py`: ruff on the changed Python files,
 `mypy netcontrol templates`, the pytest files that import or name the changed
 modules (skipped without `PLEXUS_TEST_PG_URL`), frontend lint, typecheck and
-`vitest related`, the wiki and rule checks, and an agent index rebuild (it
-rewrites `agent-index/generated/`; CI runs `--check`). `--list` shows the plan,
+`vitest related`, the wiki and rule checks, and an agent index rebuild (as
+CI does). `--list` shows the plan,
 `--full` adds `npm run build`, and `--strict` exits nonzero if any planned step is skipped.
 A strict pass is not a full CI pass. Test selection is a heuristic: a module imported
 by many tests (`routes.database`, `conftest.py`) is left to CI, and a test that
@@ -211,7 +211,7 @@ table covers what it does not (bandit, coverage gates).
 
 | Change | Commands |
 |---|---|
-| Python route / module (`netcontrol/`, `routes/`, `templates/`) | `ruff check .`; `mypy netcontrol templates`; `pytest <covering test files>`; `bandit -q -c bandit.yaml -r netcontrol routes templates -ll -ii` if it touches SQL, subprocess, crypto or file paths; a module with a `coverage_gate.py` rule: `pytest <files> --cov=netcontrol --cov=routes --cov-report=json:coverage.json` then `python tools/coverage_gate.py coverage.json <path>:<min>`; `python tools/build_agent_index.py` if routes/files were added or removed |
+| Python route / module (`netcontrol/`, `routes/`, `templates/`) | `ruff check .`; `mypy netcontrol templates`; `pytest <covering test files>`; `bandit -q -c bandit.yaml -r netcontrol routes templates -ll -ii` if it touches SQL, subprocess, crypto or file paths; a module with a `coverage_gate.py` rule: `pytest <files> --cov=netcontrol --cov=routes --cov-report=json:coverage.json` then `python tools/coverage_gate.py coverage.json <path>:<min>`; `python tools/build_agent_index.py` |
 | DB schema / migration (`routes/database.py` SCHEMA, `routes/db/*`, `routes/migrations/`) | Above, plus `pytest tests/test_schema_index_order.py` and `python tools/upgrade_check.py --from-ref origin/main`; regenerate the agent index for new tables. Base-schema vs migration rules: `docs/database-backends.md` |
 | Dependency | `python tools/check_requirements_lock.py`; the `pip-audit` steps above; update `ci.yml` if tests need a new service/SDK |
 | `deploy/`, compose, Dockerfile | `shellcheck --severity=warning deploy/*.sh deploy/airgap/*.sh`; the three `docker compose config` commands; `systemd-analyze verify ...` (Linux only); tests using `tests/shell_harness.py`; CI runs airgap.yml |

@@ -8,6 +8,8 @@ Shared rules for all agents: `AGENTS.md`. Details: `agent-index/agent-workflow.m
   to generated maps (routes with declared dependencies, tables, files, tests). Grep
   `agent-index/generated/` instead of opening files; read guides and big files
   by section (`agent-index/generated/sections/`, `python tools/outline.py <file>`).
+- **Build it first** when `agent-index/generated/` is missing or old (Git does not
+  track it): `python tools/build_agent_index.py`. Never commit it.
 - **Check what is known** before "fixing": `agent-index/known-issues.md` and
   `agent-index/generated/decisions.md`.
 - Use `agent-index/generated/skills.md` for task triggers, recipes and folder

@@ -197,7 +197,7 @@ describe('DevicesTab', () => {
 
   it('makes the summary counts buttons that open what they count', () => {
     const html = render();
-    expect(html).toContain('title="Show the devices with an interface down"');
+    expect(html).toContain('title="Show the down interfaces"');
     expect(html).toContain('title="Show the devices with a VPN tunnel down"');
     expect(html).toContain('title="Show the open alerts"');
     expect(html).toContain('title="Show every device"');

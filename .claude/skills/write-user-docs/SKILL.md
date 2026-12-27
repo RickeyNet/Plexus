@@ -7,6 +7,7 @@ description: Use when writing or updating a Plexus user guide in docs/ - a new f
 
 ## Inputs
 
+- No `agent-index/generated/`? Run `python tools/build_agent_index.py` first.
 - `agent-index/operations.md`: "`scripts/` and `tools/`", "Outside consumers"
   (`agent-index/generated/sections/operations.md`).
 - `agent-index/conventions.md`: the "Changelog" and "Vendor parity" rows.

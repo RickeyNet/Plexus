@@ -31,7 +31,8 @@ Look back over what you just did and saw:
    test. Security items go to the private folder per memory, not the report.
 
 Drop anything speculative, cosmetic or already tracked in
-`agent-index/known-issues.md` or `agent-index/generated/decisions.md`.
+`agent-index/known-issues.md` or `agent-index/generated/decisions.md`
+(missing? `python tools/build_agent_index.py`).
 
 ## Write the section
 

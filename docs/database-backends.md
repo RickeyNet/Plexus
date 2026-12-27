@@ -17,7 +17,8 @@ Environment variables:
 - `APP_DB_POOL_MAX` (default `30`, clamped to 1-80), `APP_DB_POOL_MIN`
   (default `2`), `APP_DB_POOL_ACQUIRE_TIMEOUT` (seconds, default `30`) and
   `APP_DB_STATEMENT_CACHE_SIZE` (default `500`) size the connection pool. Keep
-  the maximum below Postgres's `max_connections` (default 100).
+  the maximum below Postgres's `max_connections` (default 100). Each Plexus server also keeps one
+  connection outside the pool that shows the other servers it is running.
 
 The `asyncpg` driver is part of `requirements.txt` and the hashed
 `requirements-lock.txt`, and installs from prebuilt wheels on Linux and

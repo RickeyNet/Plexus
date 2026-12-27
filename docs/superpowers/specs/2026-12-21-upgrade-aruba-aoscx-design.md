@@ -1,6 +1,16 @@
 # Upgrading Aruba AOS-CX with the upgrade tool
 
-Status: design, not built yet. The design calls were made by the assistant under the
+Status: campaigns run Prestage, Transfer, Activate, Verify and Check status,
+with the REST upload in `netcontrol/drivers/aoscx_rest.py`. VSX pairs are
+refused. The SHA-256 is not stored at upload (no `sha256_hash` column): it is
+computed from the file at each Transfer and Activate. A device added by address
+is refused, as for every other platform. The health check reads CPU
+and memory only, and a certificate check can be skipped per campaign
+(`skip_tls_verify`). The image path is `<slot>:<file>`, and the prompts
+are answered by `upgrade_activate_prompt` (no `upgrade_activate_dialogue`).
+The previous slot and release are one value, `primary:10.12.0006`, in the
+existing column `previous_image` (no `previous_slot` or `previous_release`).
+The design calls were made by the assistant under the
 "fewer questions, just build" rule and have not been reviewed by the owner.
 
 Device type: `aruba_aoscx`. AOS-Switch (`aruba_osswitch`, `aruba_procurve`,
@@ -94,13 +104,13 @@ is ignored.
 for it. The driver reads it from `show system` (the field label
 `Product Name` is **unconfirmed**).
 
-**Upload.** A `.swi` upload is stored with platform `aos-cx`, the release from
-the name, and the family from the name as its model pattern (empty for the
-short form, for the operator to fill in). Plexus also computes and stores its
-SHA-256 (new column `upgrade_images.sha256_hash`, in `SCHEMA` and a numbered
-migration). A `.swi` row stored earlier as `iosxe` with an empty version still
-works: the driver goes by the file name, and a missing SHA-256 is computed from
-the file when first needed.
+**Upload.** An upload with one of the two name forms is stored with platform
+`aos-cx`, the release from the name, and the family from the name as its model
+pattern (empty for the short form, for the operator to fill in). Any other
+`.swi` name (Arista's images end in `.swi` too) is left as `iosxe`. A row with an
+AOS-CX name stored earlier as `iosxe` is read as `aos-cx` with its release, so
+it still works without a new upload. No SHA-256 is stored: it is computed from
+the file when needed.
 
 ## Storage check
 
@@ -163,7 +173,7 @@ a slot, and there is no later add step. So:
   packages to remove.
 - **Transfer** does the storage check, the upload and the image check, then runs
   the read-only update preview:
-  `show needed-updates primary|secondary` (named in the vendor's 10.13 release
+  `show needed-updates next-boot primary|secondary` (named in the vendor's 10.13 release
   notes for 6300 and 6400; its output and its presence on other series are
   **unconfirmed**). What it lists is written to the device log.
 
@@ -384,21 +394,20 @@ Each stops before anything is changed. None has an override unless it names one.
 | ISSU option on | ISSU not supported on this platform |
 | Parts need a non-failsafe update and `allow_unsafe_updates` is off | Names the parts and the option |
 | The before snapshot reads nothing | The state before Activate could not be read |
-| A device added by address whose `show version` cannot be read | The platform is unknown |
+| A device added by address that does not report IOS-XE or classic IOS | It is not in the inventory; nothing is changed |
 
-For a device added by address only, `_upgrade_device_type` is extended. The
-session opens as `cisco_xe`, as today, and its first command is `show version`.
-When that reports AOS-CX, Plexus closes the session and reconnects as
-`aruba_aoscx` before anything else is sent. Whether the first login and that
-command work through the IOS-XE session type on AOS-CX is **unconfirmed**; if
-they do not, the device is refused and must be added to the inventory.
+A device added by address only is taken as IOS-XE until its `show version` says
+otherwise. One that reports AOS-CX is refused before anything is changed, with
+the advice to add it to the inventory as `aruba_aoscx`. This is the rule for
+every platform, added after this design; it replaces the reconnect as
+`aruba_aoscx` that was planned here.
 
 ## Test plan
 
 Local runs cover only the files listed. The full suite and the coverage gate are
 CI's. All test data uses invented names and `192.0.2.0/24`.
 
-**New `tests/test_upgrades_aoscx.py`** (fake SSH session and fake REST client)
+**`tests/test_upgrades_aruba_aoscx.py`** (fake SSH session and fake REST client; it covers Prestage and Transfer so far)
 - Release and code from both file name forms and from `show version`; a name
   with no release is refused; `10.13.100` does not equal `10.13.1000`.
 - The target slot is never the booted one.
@@ -419,7 +428,7 @@ CI's. All test data uses invented names and `192.0.2.0/24`.
 - VSX: one member alone, different slots and differing releases are refused; the
   command goes once, to the primary; one member failing fails both.
 - Stale repair of an interrupted pair.
-- A device added by address is detected as AOS-CX.
+- A device added by address that reports AOS-CX is refused.
 - An `iosxe` row for a `.swi` file still works.
 
 **`tests/test_device_state.py`**: each new AOS-CX area from captured and

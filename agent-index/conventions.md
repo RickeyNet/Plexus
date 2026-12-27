@@ -46,7 +46,8 @@ and `AGENTS.md`; `tools/check_rules.py` checks them.
   as `auth.json` are not checked. Write placeholders as `<name>`; strike a name
   gone on purpose (~~`old`~~); a real exception takes
   `<!-- rules: allow doc-name -- reason -->` on its line or the line above.
-- **`doc-link`:** a relative inline Markdown link must resolve to a repo path;
+- **`doc-link`:** a relative inline Markdown link must resolve to a repo path
+  (a name or link in `generated/` is checked once that folder is built);
   URL and fragment checks are out of scope.
 - **Skills:** start each `SKILL.md` with `---`, one `name:` matching the lowercase
   kebab-case folder and one plain single-line `description:` used as the trigger,
@@ -99,7 +100,9 @@ and `AGENTS.md`; `tools/check_rules.py` checks them.
   `routes/db/<domain>.py`), re-exported where callers import it. Never as a
   standalone sweep over the user's uncommitted work.
 - **Generated files.** `agent-index/generated/` and the frontend build output
-  are generated; rerun the tool instead of editing them.
+  are generated and ignored by Git; rerun the tool instead of editing them, and
+  never commit them. A new checkout has no `generated/`: run
+  `python tools/build_agent_index.py`.
 
 ## Code gotchas
 

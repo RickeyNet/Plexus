@@ -2,7 +2,7 @@
 
 Guide: `agent-index/backend/app-and-auth.md`. Steps: the `add-api-endpoint`
 skill. Find a route's handler and auth gate in
-`agent-index/generated/api-routes/`.
+`agent-index/generated/api-routes/` (missing? Run `python tools/build_agent_index.py`).
 
 - **Auth is mostly set where the router is mounted** (`netcontrol/app.py`
   `include_router` dependencies), not on the handler. Check the gate in the

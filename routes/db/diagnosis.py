@@ -4,7 +4,8 @@ and their runs (``diagnosis_runs``, ``diagnosis_run_steps``)
 
 A runbook and its steps are written in one transaction and read in one query,
 so a reader never sees half of a save. ``version`` goes up with every save. A
-built-in runbook is never changed or deleted here. Definitions are checked by
+built-in runbook is never changed or deleted here, apart from the alerts that
+start it, which are the user's and which a release leaves alone. Definitions are checked by
 ``netcontrol/diagnosis_runbooks.py`` before they are stored.
 
 A run (``netcontrol/diagnosis_runner.py``) holds a copy of its steps. A step's
@@ -12,7 +13,9 @@ A run (``netcontrol/diagnosis_runner.py``) holds a copy of its steps. A step's
 ``skipped``. Every write of a run first takes its row while it is ``running``,
 so once a run has ended (finished, cancelled, interrupted) nothing changes it.
 A run whose server gave no sign for the command runs' ``STALE_SECONDS`` is
-closed as interrupted: at start-up and before runs are read or started.
+closed as interrupted: at start-up and before runs are read or started. At
+start-up a run is also closed when its ``server`` no longer holds its lock
+(``SERVER_LOCK_SPACE``), however short ago it gave a sign.
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ from routes.database import rows_to_list
 from routes.db.command_runs import STALE_SECONDS
 
 __all__ = [
+    "SERVER_LOCK_SPACE",
     "close_stale_diagnosis_runs",
     "create_diagnosis_run",
     "create_diagnosis_runbook",
@@ -38,6 +42,7 @@ __all__ = [
     "list_diagnosis_runbooks",
     "list_diagnosis_runs",
     "seed_built_in_diagnosis_runbooks",
+    "set_diagnosis_runbook_alerts",
     "set_diagnosis_step_command_run",
     "start_diagnosis_step",
     "touch_diagnosis_run",
@@ -162,6 +167,23 @@ async def update_diagnosis_runbook(runbook_id: int, runbook: dict, *, version: i
         await db.close()
 
 
+async def set_diagnosis_runbook_alerts(runbook_id: int, on_alerts: list[str], *, version: int | None = None) -> bool:
+    """Set the alerts that start a runbook, built-in or custom, as a new
+    version. ``False`` as ``update_diagnosis_runbook`` gives it."""
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            "UPDATE diagnosis_runbooks SET on_alerts_json = ?, version = version + 1, updated_at = datetime('now') "
+            "WHERE id = ? AND version = COALESCE(CAST(? AS INTEGER), version) RETURNING id",
+            (json.dumps(on_alerts), runbook_id, version),
+        )
+        saved = await cursor.fetchone() is not None
+        await db.commit()
+        return saved
+    finally:
+        await db.close()
+
+
 async def delete_diagnosis_runbook(runbook_id: int) -> bool:
     """Delete a custom runbook and its steps."""
     db = await _dbcore.get_db()
@@ -183,8 +205,8 @@ _SEED_LOCK_KEY = 0x44494147
 async def seed_built_in_diagnosis_runbooks(runbooks: list[dict]) -> int:
     """Add the built-in runbooks that are not stored, and save a new version of
     those a release has changed; each is found by its name among the built-ins.
-    ``runbooks`` are as ``clean_runbook`` gives them. Returns how many were
-    written. Custom runbooks, copies included, are never touched."""
+    ``runbooks`` are as ``clean_runbook`` gives them. A stored built-in keeps the
+    alerts that start it. Returns how many were written. Custom runbooks, copies included, are never touched."""
     db = await _dbcore.get_db()
     try:
         # A SELECT alone opens no transaction: the lock would be let go at once.
@@ -205,14 +227,14 @@ async def seed_built_in_diagnosis_runbooks(runbooks: list[dict]) -> int:
                 runbook_id = int((await cursor.fetchone())[0])
             else:
                 steps = [{key: value for key, value in step.items() if key != "position"} for step in old["steps"]]
-                if {**old, "steps": steps} == {**old, **runbook}:
+                if {**old, "steps": steps} == {**old, **runbook, "on_alerts": old["on_alerts"]}:
                     continue
                 runbook_id = old["id"]
                 await db.execute(
                     "UPDATE diagnosis_runbooks SET name = ?, description = ?, device_types_json = ?, "
-                    "findings_json = ?, default_finding = ?, on_alerts_json = ?, version = version + 1, "
+                    "findings_json = ?, default_finding = ?, version = version + 1, "
                     "updated_at = datetime('now') WHERE id = ?",
-                    (*_values(runbook), runbook_id),
+                    (*_values(runbook)[:-1], runbook_id),
                 )
                 await db.execute("DELETE FROM diagnosis_runbook_steps WHERE runbook_id = ?", (runbook_id,))
             await _insert_steps(db, runbook_id, runbook["steps"])
@@ -234,6 +256,13 @@ _RUN_SELECT = (
 STALE_FINDING = "Plexus stopped working on this run before it finished, for example because it was restarted."
 _CUT_OFF = "The run ended before this step did"
 
+# A server working on runs holds the ``SessionLock`` of this space and its name.
+SERVER_LOCK_SPACE = 0x44495356  # "DISV"
+_SERVER_GONE = (
+    "(server <> '' AND NOT EXISTS (SELECT 1 FROM pg_locks l WHERE l.locktype = 'advisory' AND l.granted "
+    f"AND l.classid = {SERVER_LOCK_SPACE} AND l.objid = hashtext(server)::oid AND l.objsubid = 2))"
+)
+
 
 async def create_diagnosis_run(
     runbook: dict,
@@ -243,19 +272,21 @@ async def create_diagnosis_run(
     alert_id: int | None = None,
     path_test_id: int | None = None,
     skip: str = "",
+    server: str = "",
 ) -> int | None:
     """Store a running run of ``runbook`` (as ``get_diagnosis_runbook`` gives
     it) on ``host`` with a copy of its steps; its id, or ``None`` when that
     runbook is already running on that device.
 
+    ``server``: whose lock says the run is worked on; empty when it has none.
     ``skip``: why it is not run; it is stored as ``skipped``, with that as its
     finding and every step skipped."""
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(
             "INSERT INTO diagnosis_runs "
-            "(runbook_id, runbook_name, runbook_version, host_id, hostname, alert_id, path_test_id, started_by, status) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "(runbook_id, runbook_name, runbook_version, host_id, hostname, alert_id, path_test_id, started_by, server, "
+            "status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT (runbook_id, host_id) WHERE status = 'running' DO NOTHING RETURNING id",
             (
                 runbook["id"],
@@ -266,6 +297,7 @@ async def create_diagnosis_run(
                 alert_id,
                 path_test_id,
                 started_by,
+                server,
                 "skipped" if skip else "running",
             ),
         )
@@ -398,9 +430,15 @@ async def finish_diagnosis_run(run_id: int, status: str, code: str, text: str) -
     return bool(await _close_runs("id = ?", (run_id,), status, code, text))
 
 
-async def close_stale_diagnosis_runs() -> int:
-    """End the runs whose server is gone as interrupted; how many."""
+async def close_stale_diagnosis_runs(*, starting: bool = False) -> int:
+    """End the runs whose server is gone as interrupted; how many.
+
+    ``starting``: Plexus starts, so do not wait for the runs of a server whose
+    lock is gone to become stale. Only then: a server that lost its database
+    connection for a moment is without its lock until it has a new one."""
     where = f"updated_at < datetime('now', '-{STALE_SECONDS} seconds')"
+    if starting:
+        where = f"({where} OR {_SERVER_GONE})"
     return len(await _close_runs(where, (), "interrupted", "interrupted", STALE_FINDING))
 
 

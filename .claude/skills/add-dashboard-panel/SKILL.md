@@ -7,6 +7,7 @@ description: Use when adding or changing a Plexus Dashboard panel, tile, count, 
 
 ## Inputs
 
+- No `agent-index/generated/`? Run `python tools/build_agent_index.py` first.
 - The change-existing-ui and add-frontend-page skills: styling, states,
   gating, hooks and tests. This skill adds only what is Dashboard-specific.
 - `agent-index/frontend/overview.md`: "Permissions and feature gating",

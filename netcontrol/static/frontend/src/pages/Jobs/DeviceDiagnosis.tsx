@@ -18,7 +18,7 @@ import {
   useRunbooks,
   useStartDiagnosis,
 } from '@/api/diagnosis';
-import { useInventoryGroupsFull, type InventoryGroupFull } from '@/api/inventory';
+import { useHostHealth } from '@/api/deviceDetail';
 import { usePathTestRun, usePathTests } from '@/api/serviceMonitoring';
 import { Badge, StatusBadge } from '@/components/Badge';
 import { BusyButton } from '@/components/BusyButton';
@@ -40,7 +40,7 @@ import { RunCredentialField } from './RunCredentialField';
 
 interface Props {
   hostId: number;
-  /** As the page knows it; the inventory's is used when it can be read. */
+  /** As the page knows it; the inventory's is used when it can be read (the device's health). */
   deviceType: string | null | undefined;
   /** On an alert page: kept with the runs started there. */
   alertId?: number;
@@ -58,10 +58,8 @@ function Diagnosis({ hostId, deviceType, alertId }: Props) {
   const runbooksQuery = useRunbooks();
   const runsQuery = useDiagnosisRuns(hostId);
   // A device never polled has no type on its page.
-  const listing = useInventoryGroupsFull(true, true, (groups: InventoryGroupFull[]) =>
-    groups.flatMap((g) => g.hosts ?? []).find((h) => h.id === hostId)?.device_type,
-  );
-  const type = listing.data || deviceType || '';
+  const health = useHostHealth(hostId);
+  const type = health.data?.device_type || deviceType || '';
   const runbooks = (runbooksQuery.data ?? []).filter((r) => r.device_types.includes(type));
   // Asked by alert too: many later runs on the device must not hide its finding.
   const alertRuns = useAlertDiagnosisRuns(alertId).data;
@@ -99,7 +97,7 @@ function Diagnosis({ hostId, deviceType, alertId }: Props) {
 
         {runbooksQuery.isError && !runbooksQuery.data ? (
           <QueryError what="the diagnosis runbooks" query={runbooksQuery} />
-        ) : !runbooksQuery.data || (!type && listing.isLoading) ? (
+        ) : !runbooksQuery.data || (!type && health.isLoading) ? (
           <LoadingState />
         ) : runbooks.length === 0 ? (
           <p className="text-muted" style={{ margin: 0 }}>No diagnosis runbook is for this device type.</p>

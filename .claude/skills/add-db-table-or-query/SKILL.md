@@ -7,9 +7,9 @@ description: Use when adding a Plexus database table, column, index or migration
 
 ## Inputs
 
+- No `agent-index/generated/`? Run `python tools/build_agent_index.py` first.
 - `agent-index/backend/database.md`: "The facade", "Dialect", "Connections and
-  transactions", "Shared query helpers", "Schema and migrations"
-  (line ranges: `agent-index/generated/sections/backend-database.md`).
+  transactions", "Shared query helpers", "Schema and migrations".
 - Folder rules: `routes/migrations/CLAUDE.md`, `routes/db/CLAUDE.md`.
 - Map: `agent-index/generated/db-tables.md`. Code: `SCHEMA` in `routes/database.py`
   (outline it), the `routes/db/<domain>.py` module you extend.
@@ -58,4 +58,4 @@ callers, routes, hooks and candidate tests (pipe a large one to grep);
 5. Tests in `tests/test_<domain>*.py`; they run on Postgres (`PLEXUS_TEST_PG_URL`,
    see `agent-index/testing-and-ci.md`).
 
-Finish: `python tools/verify.py` (it rebuilds the agent index).
+Finish: `python tools/verify.py`.

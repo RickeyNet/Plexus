@@ -26,7 +26,7 @@ from __future__ import annotations
 import asyncio
 import random
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import routes.database as db
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -40,6 +40,7 @@ from netcontrol.integrations.pathtrace.source_user import clean_source_user
 from netcontrol.object_scope import refuse_scoped, request_scope, scoped
 from netcontrol.routes.meraki_topology import _path_tracer, trace_flow
 from netcontrol.routes.past_paths import parse_as_of, past_tracer
+from netcontrol.routes.path_details import trace_hops
 from netcontrol.routes.shared import _audit, _corr_id, _session_user
 from netcontrol.routes.topology_availability import alert_suppressed, deliver_alert
 from netcontrol.telemetry import configure_logging
@@ -136,6 +137,12 @@ def _payload(row: dict) -> dict:
 
 def _dedup_key(path_id: int) -> str:
     return f"savedpath:{path_id}"
+
+
+def _crosses(result: dict[str, Any], host_id: int) -> bool:
+    """Whether a run's hops, either way or on an equal-cost path, include the
+    inventory host (its id is its node on the map)."""
+    return any(hop.get("node") == host_id for hops in trace_hops(result) for hop in hops)
 
 
 # ── Running ──────────────────────────────────────────────────────────────────
@@ -305,12 +312,17 @@ async def _log(request: Request, action: str, path: dict, extra: str = "") -> No
 
 @router.get("/api/topology/saved-paths")
 @scoped("list")
-async def list_saved_paths_api(request: Request):
-    """Every saved path. ``available`` is false for a caller limited to
-    selected inventory groups, who has none."""
+async def list_saved_paths_api(request: Request, host_id: Annotated[int | None, Query(ge=1)] = None):
+    """Every saved path, or with ``host_id`` those whose newest run over
+    today's data crosses that inventory host. ``available`` is false for a
+    caller limited to selected inventory groups, who has none."""
     if (await request_scope(request)).restricted:
         return {"saved_paths": [], "available": False}
-    return {"saved_paths": [_payload(r) for r in await db.list_saved_paths()], "available": True}
+    rows = await db.list_saved_paths()
+    if host_id is not None:
+        results = await db.list_saved_path_last_results()
+        rows = [r for r in rows if _crosses(results.get(int(r["id"]), {}), host_id)]
+    return {"saved_paths": [_payload(r) for r in rows], "available": True}
 
 
 @router.post("/api/topology/saved-paths", status_code=201)

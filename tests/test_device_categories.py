@@ -33,6 +33,7 @@ def test_ups_is_a_category_everywhere_categories_are_listed():
     assert _VALID_CATEGORIES == {*DEVICE_CATEGORIES, ""}
     assert unified._VIEWER_KIND["ups"] == "ups"
     assert device_type_category("apc_ups") == "ups"
+    assert device_type_category("cato_socket") == "firewall"
     assert device_type_category("cisco_ios") == device_type_category("") == ""
 
 
@@ -134,3 +135,13 @@ async def test_migration_sets_empty_ups_categories_only():
     assert rows[0]["device_category"] == "ups" and rows[0]["role_id"] == ups_role[0]["id"]
     assert rows[1]["device_category"] == "server" and rows[1]["role_id"] is None
     assert rows[2]["device_category"] == "" and rows[2]["role_id"] is None
+
+
+def test_cato_socket_is_snmp_only_and_drawn_as_a_firewall():
+    from netcontrol import health_checks
+    from netcontrol.drivers import get_driver, registered_device_types
+
+    assert "cato_socket" in registered_device_types()
+    assert get_driver("cato_socket").cli is False
+    assert "cato_socket" in health_checks.NOT_READ
+    assert health_checks.plan_for_device("cato_socket") == ()

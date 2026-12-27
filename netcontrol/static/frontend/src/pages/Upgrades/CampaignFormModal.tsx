@@ -18,7 +18,14 @@ import { LoadingState } from '@/components/LoadingState';
 import { Modal } from '@/components/Modal';
 import { parseBoundedInt } from '@/lib/numberInput';
 
-import { deviceSupport, holdBeforeCommit, imagesForDevices, isEpldImage, isLockedInEdit } from './helpers';
+import {
+  deviceSupport,
+  holdBeforeCommit,
+  imageServerProblem,
+  imagesForDevices,
+  isEpldImage,
+  isLockedInEdit,
+} from './helpers';
 
 interface Props {
   mode: 'create' | 'edit';
@@ -43,6 +50,10 @@ const DEFAULT_OPTIONS: FormOptions = {
   skip_epld: false,
   commit_pending_install: false,
   allow_degraded_chassis: false,
+  skip_tls_verify: false,
+  allow_unsafe_updates: false,
+  accept_password_reset: false,
+  image_server_url: '',
   parallel: 4,
   retries: 2,
 };
@@ -55,11 +66,22 @@ type BooleanOptionKey =
   | 'issu'
   | 'skip_epld'
   | 'commit_pending_install'
-  | 'allow_degraded_chassis';
+  | 'allow_degraded_chassis'
+  | 'skip_tls_verify'
+  | 'allow_unsafe_updates'
+  | 'accept_password_reset';
 
 const BOOLEAN_OPTIONS: { key: BooleanOptionKey; label: string; help?: string }[] = [
   { key: 'skip_backup', label: 'Skip config backup' },
   { key: 'skip_md5', label: 'Skip image checksum' },
+  {
+    key: 'skip_tls_verify',
+    label: 'Skip HTTPS certificate check',
+    help:
+      'Aruba AOS-CX only: Transfer sends the image over HTTPS. Turn this on for a ' +
+      'switch with a self-signed certificate. The switch is then not authenticated ' +
+      'before the campaign credential is sent to it.',
+  },
   {
     key: 'skip_health_check',
     label: 'Skip health check',
@@ -74,9 +96,9 @@ const BOOLEAN_OPTIONS: { key: BooleanOptionKey; label: string; help?: string }[]
       'After the reload and every check pass, wait for someone to click Commit ' +
       'instead of committing. The switch rolls back on its own if nobody commits ' +
       'before its auto-abort timer runs out. IOS-XE install mode and IOS-XR ' +
-      'only: it has no effect on NX-OS and Arista EOS, which keep the release ' +
-      'they boot. IOS-XR has no auto-abort timer, and refuses a held upgrade ' +
-      'that would commit itself.',
+      'only: it has no effect on NX-OS, Arista EOS, Aruba AOS-CX and Netgear ' +
+      'ProSAFE, which keep the release they boot. IOS-XR has no auto-abort timer, and refuses a held ' +
+      'upgrade that would commit itself.',
   },
   {
     key: 'issu',
@@ -109,6 +131,23 @@ const BOOLEAN_OPTIONS: { key: BooleanOptionKey; label: string; help?: string }[]
       'Continue when the standby supervisor is not STANDBY HOT or a module is ' +
       'not ok before the reload. Leave off unless the fault is known and accepted. ' +
       'ISSU ignores this.',
+  },
+  {
+    key: 'allow_unsafe_updates',
+    label: 'Allow non-failsafe component updates',
+    help:
+      'Aruba AOS-CX only: some parts of the switch cannot recover if their update is ' +
+      'cut off. Without this, Activate refuses a switch that needs one. Turn it on ' +
+      'only when the switch cannot lose power during the reload.',
+  },
+  {
+    key: 'accept_password_reset',
+    label: 'I have checked that sign-in passwords survive this upgrade',
+    help:
+      'Netgear M4300 only, from 12.0.15.7 or earlier to 12.0.17.6 or later: user, ' +
+      'line and enable passwords stored as salted MD5 and SNMPv3 MD5 and SHA ' +
+      'passwords are not kept. Have console access. SNMPv3 monitoring may stop ' +
+      'until those passwords are set again.',
   },
 ];
 
@@ -319,6 +358,10 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
           skip_epld: Boolean(opts.skip_epld),
           commit_pending_install: Boolean(opts.commit_pending_install),
           allow_degraded_chassis: Boolean(opts.allow_degraded_chassis),
+          skip_tls_verify: Boolean(opts.skip_tls_verify),
+          allow_unsafe_updates: Boolean(opts.allow_unsafe_updates),
+          accept_password_reset: Boolean(opts.accept_password_reset),
+          image_server_url: typeof opts.image_server_url === 'string' ? opts.image_server_url : '',
           parallel,
           retries,
         });
@@ -400,6 +443,13 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
       return;
     }
 
+    const imageServer = options.image_server_url.trim();
+    // Shown inline beside the field and in the footer.
+    if (imageServerProblem(imageServer)) {
+      setError(imageServerProblem(imageServer));
+      return;
+    }
+
     const body: UpgradeCampaignInput = {
       name,
       description,
@@ -409,6 +459,7 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
       ad_hoc_ips: ips,
       options: {
         ...options,
+        image_server_url: imageServer,
         epld_image_map: rowsToMap(epldRows),
         parallel: parseBoundedInt(parallelText, 1, 8, DEFAULT_OPTIONS.parallel),
         retries: parseBoundedInt(retriesText, 0, 5, DEFAULT_OPTIONS.retries),
@@ -762,6 +813,29 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
                   value={retriesText}
                   onChange={(e) => setRetriesText(e.target.value)}
                 />
+              </div>
+            </div>
+            <div className="form-group">
+              <label className="form-label" htmlFor={`${formId}-image-server`}>
+                Image server (Netgear M4300)
+              </label>
+              <input
+                id={`${formId}-image-server`}
+                className="form-input"
+                value={options.image_server_url}
+                placeholder="tftp://192.0.2.20/"
+                aria-describedby={`${formId}-image-server-help`}
+                aria-invalid={Boolean(imageServerProblem(options.image_server_url.trim()))}
+                onChange={(e) => {
+                  setError(null);
+                  setOptions((o) => ({ ...o, image_server_url: e.target.value }));
+                }}
+              />
+              <FieldError>{imageServerProblem(options.image_server_url.trim())}</FieldError>
+              <div className="form-help" id={`${formId}-image-server-help`}>
+                An M4300 copies the image itself from a TFTP server that you run. TFTP is not
+                encrypted or authenticated. Without it, copy the image to the backup slot by hand.
+                A Netgear stack reloads as a whole, so every member is down at once.
               </div>
             </div>
           </fieldset>

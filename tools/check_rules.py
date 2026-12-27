@@ -26,6 +26,8 @@ message`` and the exit status is 1 when there is any. Rules:
   or a dotted ``module.name``) the Python and TypeScript code never uses.
   Placeholders (``<name>``), globs, git-ignored paths, commands, flags, URLs,
   ALL_CAPS words, plain snake_case words and struck-through ~~`names`~~ pass.
+  Git ignores ``agent-index/generated/``, so names and links there are checked
+  against the built folder; without one they are skipped with a note (CI builds it first).
 - ``device-link``: a frontend file (``netcontrol/static/frontend/src/``)
   builds a device page path by hand (`` `/devices/${...}` `` or
   ``'/devices/' + ...``). Use ``DeviceLink`` (``components/DeviceLink.tsx``)
@@ -502,6 +504,7 @@ def schema_sql(source: str) -> str:
 
 FRONTEND_DIR = "netcontrol/static/frontend/"
 GENERATED_DIR = "agent-index/generated/"
+BUILD_INDEX = "python tools/build_agent_index.py"
 # Byte limits (LF line endings, so a Windows checkout measures the same).
 ROOT_CLAUDE_LIMIT = 4096
 CLAUDE_LIMIT = 2048
@@ -626,7 +629,22 @@ def known_names(files: list[str]) -> Known:
             names |= python_names(_read(path))
         elif re.search(r"\.(?:tsx?|m?js|jsx)$", path):
             names |= script_names(_read(path))
-    return Known(frozenset(paths), frozenset(names), frozenset(p.rsplit("/", 1)[-1] for p in files), _git_ignored)
+    built = GENERATED_DIR.rstrip("/") in paths
+
+    def ignored(path: str) -> bool:
+        # A built index is checked like tracked files, although Git ignores it.
+        return not built if _in_generated(path) else _git_ignored(path)
+
+    return Known(frozenset(paths), frozenset(names), frozenset(p.rsplit("/", 1)[-1] for p in files), ignored)
+
+
+def generated_files() -> list[str]:
+    """This checkout's built index maps (Git does not track them); empty before the first build."""
+    return sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / GENERATED_DIR).rglob("*") if p.is_file())
+
+
+def _in_generated(path: str) -> bool:
+    return f"{path}/".startswith(GENERATED_DIR)
 
 
 def _git_ignored(path: str) -> bool:
@@ -780,7 +798,10 @@ def check_doc_links(path: str, text: str, known: Known) -> list[Hit]:
         for match in LINK.finditer(_TICK_RE.sub("", line)):
             # Ignore link labels; these may contain code spans. Check the destination only.
             dest = match[1].partition("#")[0]
-            if dest and not EXTERNAL.match(dest) and resolve_repo_link(dest, path) not in known.paths:
+            if not dest or EXTERNAL.match(dest):
+                continue
+            target = resolve_repo_link(dest, path)
+            if target not in known.paths and not (_in_generated(target) and known.ignored(target)):
                 hits.append(Hit(path, number, "doc-link", f"link to missing repo path {match[1]!r}"))
     return hits
 
@@ -871,7 +892,10 @@ def run() -> list[Hit]:
     files = tracked()
     docs = doc_files(files)
     if docs:
-        known = known_names(files)
+        generated = generated_files()
+        if not generated:
+            print(f"note: {GENERATED_DIR} is not built, so names and links there are not checked; run {BUILD_INDEX}")
+        known = known_names(files + generated)
         skills = {name for path in docs if (name := skill_name(path)) is not None}
         for path in docs:
             sources[path] = _read(path)
@@ -891,6 +915,8 @@ def main(argv: list[str] | None = None) -> int:
         print(hit)
     if hits:
         print(f"{len(hits)} rule violation(s); see tools/check_rules.py for each rule and its pragma.")
+        if any("generated/" in hit.message for hit in hits):
+            print(f"A name under {GENERATED_DIR} may only mean an old copy: run {BUILD_INDEX} and check again.")
         return 1
     return 0
 

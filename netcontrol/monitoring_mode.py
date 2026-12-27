@@ -23,6 +23,10 @@ A group stores its mode (``inventory_groups.monitoring_mode``, migration
 group's. A sub-group does not inherit its parent's mode (the rule of the
 poll interval, ``netcontrol.poll_schedule``).
 
+A standing choice not to monitor a kind of device (``monitoring_kind_rules``,
+``routes.db.monitoring_kinds``) makes every host of that kind ``off``,
+whatever its own or its group's mode, until the choice is turned off.
+
 Pure: no database and no I/O.
 """
 
@@ -50,6 +54,8 @@ BY_REMOTE = "remote"  # a remote poller
 BY_PING = "ping"  # the central poller, ping only
 BY_SOURCE = "source"  # the topology source it was imported from
 BY_OFF = "off"  # nothing
+# The mode's source when a standing choice for the host's kind sets it.
+SOURCE_KIND = "kind"
 MONITORED_BY: tuple[str, ...] = (BY_POLL, BY_REMOTE, BY_PING, BY_SOURCE, BY_OFF)
 
 # The topology entity state of a ``source`` host as its poll status on the
@@ -81,9 +87,12 @@ def validate_mode(value: object, *, allow_inherit: bool) -> str | None:
     return value.strip().lower()
 
 
-def effective_mode(host_mode: object, group_mode: object) -> tuple[str, str]:
-    """The mode a host is monitored in and where it comes from (``host`` or
-    ``group``, the sources of ``poll_schedule.effective_interval``)."""
+def effective_mode(host_mode: object, group_mode: object, kind_off: object = False) -> tuple[str, str]:
+    """The mode a host is monitored in and where it comes from (``kind``, a
+    standing choice for its kind, ``kind_off``; else ``host`` or ``group``,
+    the sources of ``poll_schedule.effective_interval``)."""
+    if kind_off:
+        return MODE_OFF, SOURCE_KIND
     own = stored_mode(host_mode)
     if own is not None:
         return own, SOURCE_HOST

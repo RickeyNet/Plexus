@@ -6,6 +6,10 @@ read them whole.
 
 ## How to use it
 
+Git does not track `generated/`: each checkout builds its own copy. When the
+folder is missing (a new clone or worktree) or old (after a pull, merge or
+branch change), run `python tools/build_agent_index.py` first (about a minute).
+
 1. Find your task in **Where to start** below. Open the skill the row names
    first: it lists the guide sections, folder rules and source files to read.
    With no skill in the row, open the guide; its map in `generated/sections/`
@@ -67,7 +71,9 @@ next to the frontend sources.
 
 ## Generated maps (grep these)
 
-Written by `python tools/build_agent_index.py`; CI fails when they are stale.
+Written by `python tools/build_agent_index.py`, never committed; run it first when
+the folder is missing or old. Search the folder by its path; `.ignore` lets `rg`
+find it although Git ignores it.
 
 | Path | Answers | Example |
 |------|---------|---------|
@@ -76,7 +82,7 @@ Written by `python tools/build_agent_index.py`; CI fails when they are stale.
 | [generated/skills.md](generated/skills.md) | Which recipe and folder rules to read, with skill triggers and linked guides | `rg -i "firmware|cve" agent-index/generated/skills.md` |
 | [generated/feature-lookup.md](generated/feature-lookup.md) | Selected IPAM, Software, DCIM and Circuits workflows: hook, handler, backend logic, tests and recipe | `rg -n -A6 'GET /api/dcim/trace' agent-index/generated/feature-lookup.md` |
 | [generated/hook-endpoints/](generated/hook-endpoints/README.md) | Which `src/api/` hook calls which URL, the handler serving it and the files importing it; requests outside `src/api/` and those no registered route serves | `grep -rn "/api/dcim/cables" agent-index/generated/hook-endpoints/` |
-| [generated/feature-keys/](generated/feature-keys/README.md) | What a feature key gates: registry flags and permissions, router modules requiring it, other backend checks, frontend nav and tab gates; mismatches in `check.md` | `rg -A6 '^## .jobs. ' agent-index/generated/feature-keys/` |
+| [generated/feature-keys/](generated/feature-keys/README.md) | What a feature key gates: registry flags and permissions, router modules requiring it, other backend checks, frontend nav and tab gates; mismatches in `generated/feature-keys/check.md` | `rg -A6 '^## .jobs. ' agent-index/generated/feature-keys/` |
 | [generated/background-loops.md](generated/background-loops.md) | Every background loop: what it does, where it is started, its sleep as source text (not resolved) | `grep "_monitoring_poll_loop" agent-index/generated/background-loops.md` |
 | [generated/frontend-routes.md](generated/frontend-routes.md) | Which page component and source module a SPA URL renders | `grep "/configuration" agent-index/generated/frontend-routes.md` |
 | [generated/backend-files/](generated/backend-files/README.md) | What each Python file is for (a file per package area); migrations in order | `grep -ri "snmp" agent-index/generated/backend-files/` |
@@ -96,7 +102,7 @@ lists its files, their area and size. `grep -r <word> agent-index/generated/`
 still searches everything.
 
 Files marked **[large: ~Nk lines]** are too big to read whole: outline them
-with `python tools/outline.py <file>` (not committed: line numbers churn), then
+with `python tools/outline.py <file>` (line numbers churn, so no map holds them), then
 read the range you need. Files marked **[leftover]** or **[unwired]** are off
 the main path; [generated/status.md](generated/status.md) gives the reason.
 
@@ -107,15 +113,16 @@ the main path; [generated/status.md](generated/status.md) gives the reason.
 | `python tools/verify.py` | Runs targeted checks, rebuilds `generated/` and lists docs naming changed files; `--list` previews the plan, `--strict` fails if any planned check is skipped |
 | `python tools/outline.py <file>` | Classes, functions, components and hooks of a source file, or a Markdown file's headings, with line ranges |
 | `python tools/check_rules.py` | Repo rules as code, `doc-name` and `doc-size` for these docs included (also run by CI and `verify.py`) |
-| `python tools/build_agent_index.py` | Rewrites `generated/` (maps and section maps) and deletes files it no longer makes; `--check` is what CI runs; `--impact <table>` writes nothing and prints one table's `impact/` entry in full |
-| `python tools/stage.py` | Stages one commit batch (whole files, chosen hunks, chosen `CHANGELOG.md` bullets), rebuilds `generated/` from the staged tree and verifies it standalone; used by the commit-staging skill |
+| `python tools/build_agent_index.py` | Rewrites `generated/` (maps and section maps) and deletes files it no longer makes; `--check` writes nothing and says whether this copy is missing or old; `--impact <table>` writes nothing and prints one table's `impact/` entry in full |
+| `python tools/stage.py` | Stages one commit batch (whole files, chosen hunks, chosen `CHANGELOG.md` bullets) and verifies the staged tree on its own; used by the commit-staging skill |
 
 ## Keeping the index true
 
 - After adding, renaming or removing a source file, route, table or skill, or
   editing an indexed guide or skill trigger, rebuild `agent-index/generated/` (`python
-  tools/verify.py` does it, or run `python tools/build_agent_index.py`) and
-  include it in the change. `--check` is what CI runs.
+  tools/verify.py` does it, or run `python tools/build_agent_index.py`). Never
+  commit it: Git ignores the folder, and CI builds its own and fails when the
+  build does.
 - A one-line summary in the generated maps comes from the file's module
   docstring (Python) or its leading comment (TypeScript). Give a new file one.
 - A file that stops being the main path, or is filed before it is wired in,

@@ -9,7 +9,9 @@ own. Each step's result is stored as it ends and picks the next step
 A run always ends: ``finished`` with its finding, ``cancelled``
 (``db.finish_diagnosis_run``, seen before the next step), or ``interrupted``
 after ``RUN_SECONDS``, on an unexpected error, when Plexus stops (``stop``)
-or, when it died, once its row is stale (``db.close_stale_diagnosis_runs``).
+or, when it died, at the next start of Plexus or once its row is stale
+(``db.close_stale_diagnosis_runs``). A start knows the runs of a dead server by
+its ``ServerSign``, which PostgreSQL drops with the server's connection.
 
 Only reads, with the parts that already do so: ``show`` is a command run
 (``netcontrol/routes/command_runs.py``), which keeps the output and masks it
@@ -23,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -42,6 +45,8 @@ LOGGER = configure_logging("plexus.diagnosis")
 
 # The longest a run may take.
 RUN_SECONDS = 600
+# How often a server looks whether it still holds its sign.
+SIGN_CHECK_SECONDS = 5.0
 # A polled value counts for this many poll intervals: one poll may be missed.
 POLL_INTERVALS = 2
 PATH_RUN_MINUTES = 15
@@ -63,6 +68,7 @@ NO_SILENT_HOP = "Every hop of the path test replied"
 UNKNOWN_HOP = "No earlier run of the path test saw the address of the hop that is silent"
 
 _tasks: set[asyncio.Future[Any]] = set()
+_sign: ServerSign | None = None
 
 
 @dataclass(frozen=True)
@@ -150,7 +156,9 @@ async def _check(run: DiagnosisRun, params: dict) -> Outcome:
     if reason:
         return Outcome(NOT_READ, reason)
     login = {**credential, "secret": credential.get("secret") or ""}
-    return _judged(check, (await live_checks.read_live(run.host, [check], login))[0])
+    # A run cancelled while it waited for a session signs in to nothing.
+    readings = await live_checks.read_live(run.host, [check], login, wanted=lambda: db.touch_diagnosis_run(run.id))
+    return _judged(check, readings[0])
 
 
 def _judged(check: dict, reading: rc.Reading) -> Outcome:
@@ -295,6 +303,58 @@ async def execute(run: DiagnosisRun) -> None:
         await _interrupt(run.id, TOO_LONG if limit.expired() else BROKE)
     finally:
         beat.cancel()
+
+
+class ServerSign:
+    """The lock that says this server is alive. It is taken again when its
+    database connection drops."""
+
+    def __init__(self) -> None:
+        self.name = uuid.uuid4().hex
+        self.shown = False
+        self._lock = db.SessionLock(db.SERVER_LOCK_SPACE, self.name)
+        self._keeper: asyncio.Future[None] | None = None
+
+    async def start(self) -> None:
+        await self._show()
+        self._keeper = supervise_task(asyncio.ensure_future(self._keep()), "diagnosis server sign")
+
+    async def _show(self) -> None:
+        try:
+            if not await self._lock.held():
+                self.shown = False
+                await self._lock.acquire()
+            self.shown = True
+        except Exception as exc:  # noqa: BLE001 - tried again; until then runs only go stale
+            LOGGER.warning("diagnosis: this server's sign was not taken: %s", type(exc).__name__)
+
+    async def _keep(self) -> None:
+        while True:
+            await asyncio.sleep(SIGN_CHECK_SECONDS)
+            await self._show()
+
+    async def stop(self) -> None:
+        self.shown = False
+        if self._keeper is not None:
+            self._keeper.cancel()
+            await asyncio.gather(self._keeper, return_exceptions=True)
+        await self._lock.release()
+
+
+def server_name() -> str:
+    """What a run made here is stored with: this server's sign, or empty
+    while it has none (the run is then closed only once it is stale)."""
+    return _sign.name if _sign is not None and _sign.shown else ""
+
+
+async def start() -> ServerSign:
+    """At start-up: close the runs of servers that are gone, and show that
+    this one is there. The caller stops the sign after ``stop``."""
+    global _sign
+    await db.close_stale_diagnosis_runs(starting=True)
+    _sign = ServerSign()
+    await _sign.start()
+    return _sign
 
 
 def launch(run: DiagnosisRun) -> asyncio.Future[None]:

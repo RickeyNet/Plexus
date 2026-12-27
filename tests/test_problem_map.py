@@ -6,6 +6,7 @@ from __future__ import annotations
 import netcontrol.routes.state as state
 import pytest
 import routes.database as db
+from netcontrol import service_status
 from netcontrol.routes import problem_map, topology
 from netcontrol.routes.monitoring import _track_availability_from_poll
 
@@ -145,6 +146,51 @@ def test_incident_is_mapped_around_its_alerts_devices(admin):
     nodes = _nodes(resp)
     assert nodes[ids["dist"]]["subject"] and nodes[ids["acc"]]["subject"]
     assert ids["core"] in nodes and ids["lone"] not in nodes
+
+
+async def _subject_alert(kind: str, ref: str) -> int:
+    """An alert with no inventory device of its own."""
+    return await db.create_monitoring_alert(
+        None, None, "status", "subject_down", "Down", "critical", subject_kind=kind, subject_ref=ref
+    )
+
+
+def test_service_alert_shows_its_member_devices(admin):
+    async def _setup() -> tuple[list[int], int]:
+        group = await db.create_group("problem-service")
+        hosts = [await db.add_host(group, f"svc-{n}", f"192.0.2.{n}", address_confirmed=True) for n in (31, 32)]
+        members = [{"member_type": "host", "host_id": h} for h in hosts]
+        fields = service_status.validate_service({"name": "Example service", "members": members})
+        service = await db.create_service(fields)
+        return hosts, await _subject_alert("service", str(service))
+
+    hosts, alert = admin.raw.portal.call(_setup)
+    nodes = _nodes(admin.get(f"/api/monitoring/alerts/{alert}/topology"))
+    assert set(nodes) == set(hosts)
+    assert all(node["subject"] and node["affected"] for node in nodes.values())
+
+
+def test_collected_device_alert_shows_that_device(admin):
+    async def _setup() -> int:
+        device = {"entity_type": "device", "entity_id": "dev-1", "name": "branch-gw", "state": "down"}
+        await db.apply_topology_entity_states("cato", 11, [device])
+        return await _subject_alert("entity", "cato:11:device:dev-1")
+
+    alert = admin.raw.portal.call(_setup)
+    resp = admin.get(f"/api/monitoring/alerts/{alert}/topology")
+    nodes = _nodes(resp)
+    assert set(nodes) == {"entity:cato:11:dev-1"}
+    node = nodes["entity:cato:11:dev-1"]
+    assert (node["host_id"], node["in_inventory"], node["label"], node["state"]) == (None, False, "branch-gw", "down")
+    assert node["subject"] and resp.json()["total"] == 1
+
+
+@pytest.mark.parametrize(("kind", "ref"), [("service", "999999"), ("entity", "cato:11:device:gone")])
+def test_alert_with_no_resolvable_device_is_empty(admin, kind, ref):
+    alert = admin.raw.portal.call(_subject_alert, kind, ref)
+    resp = admin.get(f"/api/monitoring/alerts/{alert}/topology")
+    assert _nodes(resp) == {}
+    assert (resp.json()["links"], resp.json()["total"]) == ([], 0)
 
 
 # ── What changed before the first alert ──────────────────────────────────────

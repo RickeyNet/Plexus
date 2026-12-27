@@ -7,6 +7,7 @@ description: Use when a Plexus page, query, poll loop or endpoint is slow, when 
 
 ## Inputs
 
+- No `agent-index/generated/`? Run `python tools/build_agent_index.py` first.
 - `agent-index/backend/database.md`: "Connections and transactions", "Shared
   query helpers", "Schema and migrations", "Retention", "Gotchas"
   (`agent-index/generated/sections/backend-database.md`).

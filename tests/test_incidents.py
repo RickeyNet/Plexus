@@ -292,6 +292,7 @@ def test_incident_api_lists_and_shows_scoped(monkeypatch, request):
     assert page["incident"]["id"] == incident_id
     assert sorted(a["id"] for a in page["alerts"]) == sorted([first, second])
     assert all("reason" in a for a in page["alerts"])
+    assert page["incident"]["root_ip_address"] == ""  # a site incident with no root cause
     assert admin.get("/api/monitoring/incidents/999999").status_code == 404
 
     detail = admin.get(f"/api/monitoring/alerts/{first}").json()

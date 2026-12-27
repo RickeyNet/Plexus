@@ -8,7 +8,7 @@ description: Use when adding a Plexus built-in syslog alert rule or trigger for 
 ## Inputs
 
 - `agent-index/backend/monitoring.md`: "Key files", "Data flow", "Gotchas"
-  (`agent-index/generated/sections/backend-monitoring.md`).
+  (`python tools/outline.py <file>`).
 - Parity: `netcontrol/integrations/CLAUDE.md`; rows in
   `docs/vendor-monitoring-coverage.md` "Device syslog (inventory hosts)",
   "SNMP traps (inventory hosts)" and their rule pack tables.

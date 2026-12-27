@@ -8,8 +8,8 @@ description: Use when adding a Plexus monitored metric (a value read during a po
 ## Inputs
 
 - `agent-index/backend/monitoring.md`: "Data flow", "Retention: raw vs rollups",
-  "Reuse, don't rewrite", "Gotchas" (`agent-index/generated/sections/backend-monitoring.md`).
-- SLA and availability: [inventory and topology SLA workflows](../../../agent-index/backend/monitoring.md#inventory-and-topology-sla-workflows) and the Vendor Monitoring Parity Standard in `AGENTS.md`.
+  "Reuse, don't rewrite", "Gotchas" (`python tools/outline.py <file>`).
+- SLA and availability: [SLA workflows](../../../agent-index/backend/monitoring.md#inventory-and-topology-sla-workflows) and the Vendor Monitoring Parity Standard in `AGENTS.md`.
 - Code: `netcontrol/routes/monitoring.py` and `netcontrol/routes/metrics_engine.py`
   (outline both), `netcontrol/remote_poller_protocol.py`.
 - Folder rules: `netcontrol/routes/CLAUDE.md`, `tests/CLAUDE.md`,
@@ -33,7 +33,7 @@ description: Use when adding a Plexus monitored metric (a value read during a po
    `_is_rule_metric`. Add it to the frontend rule metric lists
    (`src/pages/Monitoring/RulesTab.tsx`, `SuppressionsTab.tsx`).
 5. Tests: `tests/test_monitoring*.py` and the health module's tests (grep
-   `agent-index/generated/test-files/`).
+   `agent-index/generated/test-files/`; missing? `python tools/build_agent_index.py`).
 
 ## An alert type
 

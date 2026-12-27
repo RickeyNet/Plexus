@@ -7,6 +7,7 @@ description: Use when fixing or refactoring an existing Plexus frontend page, ta
 
 ## Inputs
 
+- No `agent-index/generated/`? Run `python tools/build_agent_index.py` first.
 - `agent-index/frontend/overview.md`: "Permissions and feature gating",
   "Styling", "State, effects and ESLint rules that bite", "Tests (vitest)",
   "Gotchas" (`agent-index/generated/sections/frontend-overview.md`).
@@ -50,4 +51,4 @@ description: Use when fixing or refactoring an existing Plexus frontend page, ta
     `npm run lint`, `npm run typecheck`; `npm run build` is CI's job unless
     the build config changed.
 
-Finish: `python tools/verify.py` (it rebuilds the agent index).
+Finish: `python tools/verify.py`.
