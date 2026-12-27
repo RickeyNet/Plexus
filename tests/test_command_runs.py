@@ -44,6 +44,8 @@ def test_allow_lists_hold_only_read_commands(device_type):
         assert command == normalise_command(command) and len(command.split()) >= 2
         if command == "show configuration session summary":
             continue  # names the open sessions, prints none of their configuration
+        if command == "show config files":
+            continue  # ArubaOS-Switch: names the saved files, prints none of their contents
         if (device_type, command) == ("arista_eos", "show boot-config"):
             continue  # the boot settings only; its password hash is masked (test below)
         # Whole configurations are Config Backups' job, with its own masking.
