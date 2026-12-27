@@ -1,8 +1,17 @@
 # Upgrading ArubaOS-Switch with the upgrade tool
 
-Status: the driver methods are built (`netcontrol/drivers/aruba.py`, marked
-`upgrade_ready = False`); the campaign steps are not. The design calls were made by the assistant under the
+Status: the driver methods (`netcontrol/drivers/aruba.py`) and the campaign's
+Prestage and Transfer steps (`netcontrol/routes/upgrades.py`) are built;
+Activate, Verify, the open comparison and Accept state are not, so the driver
+stays `upgrade_ready = False`. The design calls were made by the assistant under the
 "fewer questions, just build" rule and have not been reviewed by the owner.
+
+As built: Prestage runs the health check (CPU and memory from
+`show system information`) and config backup, then copies the image; Transfer
+copies it too and skips a slot that already holds it. The model for the image
+map is the `Chassis:` line of `show modules`, a layout not confirmed on a
+switch. The wait for stack members to hold the image is not built, as its
+command and output are unconfirmed.
 
 Applies to device types `aruba_osswitch`, `aruba_procurve` and `hp_procurve`
 (AOS-S, formerly ProVision: 2530, 2540, 2930F/M, 3810M, 5400R and the HP

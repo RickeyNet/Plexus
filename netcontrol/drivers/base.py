@@ -732,6 +732,13 @@ class Driver:
     # What ``upgrade_checksum_show_command`` computes (a ``hashlib`` name).
     image_checksum: str = "md5"
 
+    # True where Prestage copies the image to the device as well as Transfer:
+    # there is no install step, and the copy changes nothing that runs or boots.
+    upgrade_prestage_copies: bool = False
+    # True where ``upgrade_overwrite_refusal`` reads the boot settings, so it is
+    # asked just before each copy, and only when a copy is needed.
+    upgrade_overwrite_reads_boot: bool = False
+
     # False while a platform has upgrade methods but the campaign steps that
     # use them safely are not built: the upgrade tool then refuses it.
     upgrade_ready: bool = True

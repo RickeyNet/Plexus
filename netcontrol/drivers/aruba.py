@@ -22,8 +22,9 @@ Three product lines that share a vendor and little else:
 Not implemented, so the callers report it instead of sending another
 vendor's syntax: NetFlow export (these switches export sFlow, and AOS-CX
 IPFIX only on some models) and the software upgrade workflow of Instant On.
-AOS-Switch has the driver's side of an upgrade, but the campaign steps that use
-it are not built, so the upgrade tool refuses the platform (``upgrade_ready``;
+AOS-Switch has the driver's side of an upgrade and the campaign's Prestage and
+Transfer, but not its Activate and Verify, so the upgrade tool still refuses the
+platform (``upgrade_ready``;
 ``docs/superpowers/specs/2026-12-21-upgrade-arubaos-switch-design.md``). On AOS-CX an upgrade campaign sends the image over the REST
 API (``aoscx_rest.py``) and boots the slot it went to; a VSX pair is refused
 (``docs/superpowers/specs/2026-12-21-upgrade-aruba-aoscx-design.md``).
@@ -176,6 +177,10 @@ _OS_DEFAULT_BOOT = re.compile(
     r"^[ \t]*Default Boot(?: Image)?[ \t]*:[ \t]*(Primary|Secondary)[ \t]*\r?$", re.MULTILINE | re.IGNORECASE
 )
 _OS_SIGNED = re.compile(r"^[ \t]*Signature is valid\.?[ \t]*\r?$", re.MULTILINE | re.IGNORECASE)
+# ``show system information``: ``Memory - Total`` and, on the next line, ``Free``.
+_OS_MEMORY = re.compile(r"Memory\s*-\s*Total\s*:\s*([\d,]+)[^\n]*\n[^\n]*?\bFree\s*:\s*([\d,]+)")
+# ``show modules``: ``Chassis: 2930F-24G-4SFP+  JL253A``.
+_OS_CHASSIS = re.compile(r"^[ \t]*Chassis[ \t]*:[ \t]*(\S+)", re.MULTILINE | re.IGNORECASE)
 # The configuration copy a rollback boots with.
 _OS_KEPT_CONFIG = "plexus-pre-upgrade"
 _OS_CONFIG_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}", re.ASCII)
@@ -631,7 +636,9 @@ class ArubaOSSwitchDriver(Driver):
     # ``.swi`` rows that AOS-CX claimed before this platform read its own names.
     upgrade_adopted_platforms = ("aos-cx",)
     asks_before_install = True  # ``boot set-default`` and ``boot system`` ask
-    # The campaign steps of the design are not built.
+    upgrade_prestage_copies = True
+    upgrade_overwrite_reads_boot = True  # ``Default Boot``
+    # Of the campaign steps, Activate and Verify of the design are not built.
     upgrade_ready = False
 
     def route_table_commands(self) -> RouteTableCommands:
@@ -767,6 +774,28 @@ class ArubaOSSwitchDriver(Driver):
         if problem:
             raise DriverInputError(problem)
         return slot
+
+    # Pre-flight health check and model
+
+    def upgrade_resources_show_command(self) -> str:
+        return "show system information"
+
+    def parse_resources(self, output: str) -> dict:
+        cpu = _CPU_USE.search(output or "")
+        memory = _OS_MEMORY.search(output or "")
+        total, free = (int(value.replace(",", "")) for value in memory.groups()) if memory else (0, 0)
+        return {
+            "cpu_pct": int(cpu[1]) if cpu else None,
+            "memory_pct": round((total - free) * 100 / total) if total >= free and total else None,
+        }
+
+    def upgrade_model_show_command(self) -> str:
+        # ``show version`` names no model.
+        return "show modules"
+
+    def upgrade_model(self, output: str) -> str | None:
+        match = _OS_CHASSIS.search(output or "")
+        return match[1] if match else None
 
     # Releases and images
 
@@ -1011,12 +1040,13 @@ class ArubaOSSwitchDriver(Driver):
         """What a copy replaces; with the answer to the signature check among
         ``outputs``, also that the release does not know it."""
         warnings = []
-        target = self.upgrade_target_slot(outputs.get("show version", ""))
-        images = _os_flash_images(outputs.get("show flash", ""))
-        if not target or target not in images:
-            warnings.append("The booted slot or the image slots could not be read")
-        elif images[target][1]:
-            warnings.append(f"{target.title()} holds {images[target][1]}; a copy to it overwrites that")
+        if "show version" in outputs:
+            target = self.upgrade_target_slot(outputs["show version"])
+            images = _os_flash_images(outputs.get("show flash", ""))
+            if not target or target not in images:
+                warnings.append("The booted slot or the image slots could not be read")
+            elif images[target][1]:
+                warnings.append(f"{target.title()} holds {images[target][1]}; a copy to it overwrites that")
         if any(c.startswith("verify signature ") and show.command_rejected(o) for c, o in outputs.items()):
             warnings.append("This release has no 'verify signature' command: the image signature was not checked")
         return warnings
