@@ -6737,6 +6737,9 @@ async def _backup_slot_prestage(
         return True
     # What the Activate dialog says will reload.
     await db.update_upgrade_device(dev_id, stack_members=gate.members)
+    target = driver.upgrade_image_version(image_name) if image_name else None
+    for warning in driver.upgrade_release_warnings(running, target, image_name, model):
+        await _emit(campaign_id, dev_id, "warn", warning, host=ip)
     await _emit(campaign_id, dev_id, "success", f"Storage check passed: an image goes to {gate.slot}", host=ip)
     return False
 

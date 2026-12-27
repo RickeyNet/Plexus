@@ -230,6 +230,19 @@ async def test_passing_run_changes_nothing_in_prestage_and_fills_the_backup_slot
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("running", ["14.0.5.7", "13.0.4.9"])
+async def test_prestage_warns_when_the_upgrade_starts_the_password_policy(run, running: str) -> None:
+    switch = run["switch"]
+    switch.image1 = running
+    await _prestage(run)
+    assert run["row"]["prestage_status"] == "completed", run["emits"]
+    assert any(
+        level == "warn" and "must be replaced at the first sign-in" in message for level, message in run["emits"]
+    ), run["emits"]
+    assert all(command == "dir" or command.startswith("show ") for command in switch.commands)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("step", [_prestage, _transfer])
 async def test_full_flash_refuses_before_anything_changes(run, step) -> None:
     run["switch"] = switch = _Switch(free=10)
