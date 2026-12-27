@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Upgrades, Aruba AOS-Switch (HP ProCurve): the upgrade steps are built for these switches: the image is checked by its name and release, copied into the slot the switch is not booted from, checked, then activated and compared with the state before. Upgrade campaigns still refuse these switches until the steps are tried on a lab switch. Stacks and two-module chassis are refused at activation. See [the upgrade guide](docs/upgrade-tool-guide.md#aruba-aos-switch).
 - Upgrade campaigns: Netgear M4250 (16 ports or fewer), M4300 and M4350 switches can now be upgraded with Prestage, Transfer, Activate, Verify and **Check status**, with the state compared before and after the reload. The campaign form has an image server field for the M4300 and a sign-in password check. Not yet run on a switch. See [Netgear ProSAFE](docs/upgrade-tool-guide.md#netgear-prosafe).
 - State captures: a capture taken on demand of an ArubaOS-Switch (HP ProCurve) switch now also reports spanning tree, tagged ports, trunk groups, modules, stack and management module members, power supplies, fans and temperature status, CDP and LLDP neighbors, VRRP, VLANs and PoE. Upgrading these switches with the upgrade tool is not built yet. See [State before and after](docs/deployments.md#state-before-and-after).
 - Software images: ArubaOS-Switch (HP ProCurve) firmware files (such as `WC_16_07_0002.swi`) are now recognized by name, with their release, and a renamed one is refused. Upgrade campaigns do not run on these switches yet.
