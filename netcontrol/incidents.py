@@ -21,7 +21,8 @@ rule's title. With no rule, or no partner, the grouping is as above.
 An incident opens with its second alert, or with the first alert behind a
 down root cause. Its notice (``event: incident``) replaces the notice of
 the alert that opened it; an alert that joins an open incident sends no
-notice of its own unless it is worse than the incident was. Settings >
+notice of its own unless it is worse than the incident was, or it is the
+down alert that follows flapping (``own_notice``). Settings >
 Monitoring: ``incidents_enabled``, ``incident_window_minutes``.
 """
 

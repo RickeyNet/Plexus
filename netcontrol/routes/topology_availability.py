@@ -303,6 +303,7 @@ async def deliver_alert(
     subject_name: str = "",
     escalate: bool = False,
     notify: bool = True,
+    own_notice: bool = False,
 ) -> str:
     """Raise an alert about a topology entity: a monitoring alert on its
     inventory host when it has one, else straight to the notification
@@ -323,7 +324,8 @@ async def deliver_alert(
     (``db.escalate_alert``) instead of only counting on it.
 
     ``notify=False``: the alert's notice is in a down summary; it is stored
-    and goes to the SIEM sinks only."""
+    and goes to the SIEM sinks only. ``own_notice``: as in
+    ``create_monitoring_alert``."""
     host = await db.get_host(int(host_id)) if host_id else None
     if host or subject_kind:
         alert_id = await db.create_monitoring_alert(
@@ -343,6 +345,7 @@ async def deliver_alert(
             subject_ref=str(subject_ref or "") if subject_kind else "",
             subject_name=str(subject_name or name or "") if subject_kind else "",
             notify=notify,
+            own_notice=own_notice,
         )
         if not notify:
             event = _notice_event(alert_id, name, alert_type, metric, message, severity, value, threshold, dedup_key)
@@ -488,9 +491,8 @@ async def evaluate_flapping(
             )
             if alert is not None and verdict.quiet:
                 state = str(row.get("state") or "")
-                await db.resolve_monitoring_alerts(
-                    key, "auto-resolved (stopped flapping)", notify=state == "up" and not muted
-                )
+                # The down alert before the close: after a restart in between,
+                # the flapping alert is still open and this runs again.
                 if state in ("down", "degraded") and not muted and not is_behind:
                     await deliver_alert(
                         host_id=row.get("host_id"),
@@ -500,7 +502,11 @@ async def evaluate_flapping(
                         message=_message({**row, "old_state": "up", "new_state": state}),
                         severity="critical" if state == "down" else "warning",
                         dedup_key=dedup_key(row),
+                        own_notice=True,
                     )
+                await db.resolve_monitoring_alerts(
+                    key, "auto-resolved (stopped flapping)", notify=state == "up" and not muted
+                )
                 continue
             if alert is None and (muted or is_behind):
                 continue

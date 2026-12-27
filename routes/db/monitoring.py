@@ -1046,12 +1046,16 @@ async def create_monitoring_alert(
     subject_ref: str = "",
     subject_name: str = "",
     root_host_id: int | None = None,
+    own_notice: bool = False,
 ) -> int:
     """Create or deduplicate a monitoring alert.
 
     ``root_host_id``: the down host the alert is behind or about (the root
     cause of a host down, ``netcontrol.host_reachability``), for its
     incident (``set_alert_grouping_hook``); None: none known.
+    ``own_notice``: joining an incident does not drop this alert's notice
+    (the down alert that follows flapping); a new incident's notice still
+    stands for it.
 
     ``subject_kind`` (one of ``ALERT_SUBJECT_KINDS``), ``subject_ref`` and
     ``subject_name``: what the alert is about when that is not (only) an
@@ -1195,7 +1199,8 @@ async def create_monitoring_alert(
                 _LOGGER.warning("Incident grouping failed for alert %s: %s", new_id, type(exc).__name__)
         if grouped and grouped.get("notice"):
             await _fire_notice(int(new_id), grouped["notice"])
-        if not notify or _alert_created_hook is None or (grouped and grouped.get("quiet")):
+        quiet = bool(grouped and grouped.get("quiet") and (grouped.get("notice") or not own_notice))
+        if not notify or _alert_created_hook is None or quiet:
             return new_id
         try:
             await _alert_created_hook(alert_event)

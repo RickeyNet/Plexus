@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+import netcontrol.incidents as incidents
 import netcontrol.routes.monitoring as monitoring
 import netcontrol.routes.state as state
 import netcontrol.routes.topology_availability as tracking
@@ -211,3 +212,78 @@ async def test_muted_device_raises_no_flapping_alert(notices):
     await _collect(host, "offline", "online", "offline", "online")
     assert await _open() == []
     assert notices == []
+
+
+# ── With incident grouping on ────────────────────────────────────────────────
+
+
+@pytest.fixture
+def grouped_notices(notices, monkeypatch):
+    """``notices`` with incident grouping on, as ``(event, metric, message)``."""
+    sent: list[tuple[str, str, str]] = []
+
+    async def created(event: dict) -> None:
+        sent.append((event.get("event") or "raised", event["metric"], event["message"]))
+
+    async def resolved(event: dict) -> None:
+        sent.append(("resolved", event["metric"], event["message"]))
+
+    monkeypatch.setattr(db_monitoring, "_alert_created_hook", created)
+    monkeypatch.setattr(db_monitoring, "_alert_resolved_hook", resolved)
+    monkeypatch.setattr(db_monitoring, "_alert_grouping_hook", incidents.group_new_alert)
+    monkeypatch.setitem(state.MONITORING_CONFIG, "incidents_enabled", True)
+    monkeypatch.setitem(state.MONITORING_CONFIG, "incident_window_minutes", 10)
+    return sent
+
+
+async def _site_host() -> int:
+    host = await _host()
+    site = await db_module.create_geo_site("Site 1")
+    db = await db_module.get_db()
+    try:
+        await db.execute("UPDATE hosts SET site_id = ? WHERE id = ?", (site["id"], host))
+        await db.commit()
+    finally:
+        await db.close()
+    return host
+
+
+async def _other_alerts(host_id: int, count: int) -> None:
+    """``count`` open alerts of the host: two make an incident of their own."""
+    for i in range(count):
+        await db_module.create_monitoring_alert(host_id, None, "threshold", f"metric-{i}", "high", severity="warning")
+
+
+def _down_notices(sent: list[tuple[str, str, str]]) -> list[tuple[str, str, str]]:
+    """The down alert's own notices and the incident notices that name it."""
+    return [n for n in sent if n[1] == "host_down" or (n[0] == "incident" and "is down" in n[2].lower())]
+
+
+@pytest.mark.parametrize("others", [1, 2], ids=["with-one-other-alert", "with-two-other-alerts"])
+async def test_host_down_after_flapping_is_notified_from_an_incident(grouped_notices, others):
+    host = await _site_host()
+    await _poll(host, "ok")
+    await _other_alerts(host, others)
+    await _poll(host, "error", "ok", "error", "ok")
+    (flap,) = [a for a in await db_module.get_monitoring_alerts(acknowledged=False) if a["metric"] == "host_flapping"]
+    assert flap["incident_id"] is not None
+    grouped_notices.clear()
+
+    await _poll(host, "error", "ok", "error")
+    assert grouped_notices == []
+    await _age_history()
+    await monitoring._evaluate_host_reachability([])
+    assert "host_flapping" not in await _open()
+    assert len(grouped_notices) == 1
+    assert _down_notices(grouped_notices) == grouped_notices
+
+
+async def test_collected_device_down_after_flapping_is_notified_from_an_incident(grouped_notices):
+    host = await _site_host()
+    await _collect(host, "online")
+    await _other_alerts(host, 2)
+    await _collect(host, "offline", "online", "offline", "online", "offline")
+    grouped_notices.clear()
+    await _age_history()
+    await tracking.evaluate_flapping()
+    assert [n[:2] for n in grouped_notices] == [("raised", _DOWN)]

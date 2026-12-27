@@ -1825,7 +1825,7 @@ certificates.
 - **End:** once the item has not changed for the same number of minutes. If
   it is up, the flapping alert resolves and sends its recovery notice. If it
   is down, the flapping alert closes without one and the normal down alert
-  is raised with its notice.
+  is raised with its notice, also when it joins an [incident](#incidents).
 - **Suppressed, muted or behind another:** a suppression of `host_down` or
   `host_flapping` on a host, or a mute of a collected entity (or a rule that
   leaves it unmonitored), raises no flapping alert; neither does an item
@@ -2946,8 +2946,9 @@ channels), titled `[Plexus][CRITICAL INCIDENT] <title>: <n> alerts`, with a
 link to the incident page ([Notification channels](alert-notification-channels.md#routing)).
 An alert that joins an open incident sends no notice of its own, unless it
 is worse than the incident was (a critical device down joining an incident
-of warnings is notified). Recovery and escalation notices of each alert are
-sent as before.
+of warnings is notified). The down alert raised when [flapping](#flapping)
+ends is notified too, so a device that stays down is not left unannounced.
+Recovery and escalation notices of each alert are sent as before.
 
 **Open and resolved.** An incident is open while any of its alerts is open
 or acknowledged, and is resolved, at the time its last alert was resolved,
