@@ -134,16 +134,16 @@ Tables from m to o (part 3 of 4). Per table, what a change to it moves, first or
 ## `monitoring_polls`
 
 - Created in: base schema
-- Queries (18):
-  - `routes/db/monitoring.py` (9): `_fill_poll_details`, `_sla_host_aggregates`, `create_monitoring_poll` (+6)
+- Queries (19):
+  - `routes/db/monitoring.py` (10): `_fill_poll_details`, `_sla_host_aggregates`, `create_monitoring_poll` (+7)
   - `routes/db/host_health.py`: `get_host_health_history`, `get_host_health_rollup_rows`, `list_host_health_states`
   - `routes/db/geolocation.py`: `get_geo_site_hosts`
   - `routes/db/metrics.py`: `get_down_host_states`
   - `routes/db/poll_intervals.py`: `get_last_poll_states`
   - `routes/db/reporting.py`: `generate_availability_report_data`
   - (+2 files)
-- Callers (29 in 12 files):
-  - `netcontrol/routes/monitoring.py` (12): `_current_host_reachability`, `_evaluate_not_polled`, `_interface_choices_payload` (+9)
+- Callers (30 in 12 files):
+  - `netcontrol/routes/monitoring.py` (13): `_current_host_reachability`, `_evaluate_host_flapping`, `_evaluate_not_polled` (+10)
   - `netcontrol/health_history.py` (4): `history`, `record`, `rollup` (+1)
   - `netcontrol/mcp/tools/monitoring.py`: `get_device_health`, `get_sla_status`
   - `netcontrol/routes/geolocation.py`: `geo_overview_api`, `get_geo_site_flagged_hosts_api`

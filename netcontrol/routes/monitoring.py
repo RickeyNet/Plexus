@@ -2183,7 +2183,9 @@ async def _evaluate_host_flapping(
         return set(), set(), 0
     now = datetime.now(UTC)
     opened = {h: flapping.parse_time(a.get("created_at")) for h, a in open_alerts.items()}
-    changes = await db.get_host_state_changes(flapping.history_start(now, window, opened.values()))
+    # Only reported outages count: a missed poll too short to report is no change.
+    since = flapping.history_start(now, window, opened.values())
+    changes = await db.get_host_state_changes(since, _host_down_after_polls())
     candidates = set(open_alerts) | {h for h, times in changes.items() if threshold > 0 and len(times) >= threshold}
     if not candidates:
         return set(), set(), 0
@@ -2214,6 +2216,11 @@ async def _evaluate_host_flapping(
             for m in (flapping.HOST_METRIC, host_reachability.METRIC_DOWN)
         )
         if alert is not None and verdict.quiet:
+            if host_id in down and not down[host_id]["reported"]:
+                # Missed a poll, not yet reported down: wait for the next one
+                # rather than close the alert without its recovery notice.
+                held.add(host_id)
+                continue
             # Down: the down alert follows in this sweep and is the notice.
             # Only a host seen up again has recovered.
             recovered = False

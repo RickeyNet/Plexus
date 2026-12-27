@@ -1799,6 +1799,11 @@ certificates.
   **Flapping window (minutes)** (`flap_window_minutes`, default 30, 5 to
   1440), both in **Settings > Monitoring**. Going down is one change and
   coming back another. The down alerts before that are raised as usual.
+- **Missed polls:** for a host, only an outage long enough to be reported
+  down counts (**Host down after (polls)**, see
+  [below](#host-down-and-unreachable-hosts)). Shorter misses raise no
+  flapping alert and do not keep one going. An open one is not closed while
+  the host is missing polls that are not yet reported.
 - **While flapping:** the alert (critical; `host_flapping` or `topology
   flapping`) gives the number of changes. The open down alert is closed
   without a notice, and no down or recovery notice is sent for the item,
