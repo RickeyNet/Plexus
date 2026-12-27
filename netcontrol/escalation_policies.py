@@ -234,9 +234,12 @@ def _policy_for(alert: dict, policies: dict[int, dict], default: dict | None) ->
     return policy
 
 
-async def _send_step(alert_id: int, policy: dict, nxt: NextStep, rotations: dict[int, dict], now: datetime) -> bool:
-    """Keep the step on the alert's timeline, then send its notice. Returns
-    whether this pass reached it (False: another got there first)."""
+async def _send_step(
+    alert_id: int, policy: dict, nxt: NextStep, rotations: dict[int, dict], now: datetime, quiet: datetime | None
+) -> bool:
+    """Keep the step on the alert's timeline, then send its notice. A step due
+    before ``quiet`` (an undo opened the alert again then) is kept, not sent.
+    Returns whether this pass reached it (False: another got there first)."""
     step = policy["steps"][nxt.step]
     channels = [str(c) for c in step.get("channel_ids") or []]
     rotation_name = oncall_name = note = ""
@@ -256,6 +259,9 @@ async def _send_step(alert_id: int, policy: dict, nxt: NextStep, rotations: dict
                     channels.append(str(member["channel_id"]))
     if not channels and not note:
         note = "no channel to notify"
+    held_back = quiet is not None and nxt.due_at <= quiet
+    if held_back:
+        channels, note = [], "not sent: it came due while the alert was closed or acknowledged"
     recorded = await db.record_escalation_step(
         alert_id,
         policy_id=int(policy["id"]),
@@ -271,6 +277,8 @@ async def _send_step(alert_id: int, policy: dict, nxt: NextStep, rotations: dict
     )
     if not recorded:
         return False
+    if held_back:
+        return True
     await db.send_alert_notice(
         alert_id,
         channels,
@@ -308,6 +316,7 @@ async def run_policy_pass(now: datetime | None = None) -> int:
         if raised is None or (policy_created is not None and raised < policy_created):
             continue
         alert_id = int(alert["id"])
+        quiet = _parse_db_time(str(alert.get("notices_quiet_before") or ""))
         last = last_steps.get(alert_id)
         if last is not None and last.get("policy_id") not in (None, policy["id"]):
             continue  # its rule now names another policy: this one is done with it
@@ -316,7 +325,7 @@ async def run_policy_pass(now: datetime | None = None) -> int:
                 nxt = next_step(policy, raised, last)
                 if nxt is None or nxt.due_at > now:
                     break
-                if not await _send_step(alert_id, policy, nxt, rotations, now):
+                if not await _send_step(alert_id, policy, nxt, rotations, now, quiet):
                     break
                 sent += 1
                 last = {

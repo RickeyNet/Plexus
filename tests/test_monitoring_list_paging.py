@@ -545,7 +545,7 @@ async def test_alert_list_count_and_ack_matching_by_rule():
     assert len(rows) == 3 and {r["rule_name"] for r in rows} == {"cpu-high"}
     assert await db.count_monitoring_alerts(rule_id=w["cpu"]) == 4
     assert await db.count_monitoring_alerts(rule_id=w["mem"]) == 0
-    assert await db.acknowledge_matching_alerts("tester", rule_id=w["cpu"], group_ids=[w["east"]]) == 2
+    assert (await db.acknowledge_matching_alerts("tester", rule_id=w["cpu"], group_ids=[w["east"]]))[0] == 2
     assert await db.count_monitoring_alerts(rule_id=w["cpu"], acknowledged=False) == 1
     # Other rules' and rule-less alerts are untouched.
     assert (await db.count_open_alerts_by_rule())["by_metric"] == {"syslog_link_down": 1, "route_churn": 1}

@@ -3,6 +3,7 @@ import type { MonitoringMode } from '@/api/monitoring';
 import { useDialogs } from '@/components/DialogProvider-context';
 
 import { monitoringModeConfirm, monitoringModeResult } from './devicesList';
+import { useUndoMonitoringMode } from './useUndoMonitoringMode';
 
 /**
  * What follows the monitoring mode dialog's choice: count what may be
@@ -12,6 +13,7 @@ import { monitoringModeConfirm, monitoringModeResult } from './devicesList';
 export function useApplyMonitoringMode() {
   const { alert, confirm } = useDialogs();
   const setDevicesMode = useSetDevicesMonitoringMode();
+  const { offerUndo } = useUndoMonitoringMode();
 
   return async function apply(ids: number[], mode: MonitoringMode | null): Promise<boolean> {
     try {
@@ -28,10 +30,10 @@ export function useApplyMonitoringMode() {
       });
       if (!ok) return false;
       const result = await setDevicesMode.mutateAsync({ hostIds: preview.host_ids, mode });
-      void alert({
-        title: 'Monitoring set',
-        message: monitoringModeResult(result.updated, preview.skipped + result.skipped, result.alerts_closed),
-      });
+      void offerUndo(
+        monitoringModeResult(result.updated, preview.skipped + result.skipped, result.alerts_closed),
+        result.change_id,
+      );
       return true;
     } catch (e) {
       void alert({ message: (e as Error).message, variant: 'error' });

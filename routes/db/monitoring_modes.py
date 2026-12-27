@@ -18,11 +18,12 @@ mode says; neither is rewritten, so turning the choice off brings them back.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 
 import routes.database as _dbcore
 from routes.database import rows_to_list
+from routes.db.alert_changes import mark_closed_since
 from routes.db.inventory import group_ids_condition
 from routes.db.monitoring_kinds import KIND_OFF_SQL, kind_match_sql
 
@@ -37,12 +38,14 @@ __all__ = [
     "create_monitoring_kind_rule",
     "delete_monitoring_kind_rule",
     "get_monitoring_kind_values",
+    "get_monitoring_mode_changes",
     "get_monitoring_mode_hosts",
     "list_monitoring_kind_rules",
     "set_group_monitoring_mode",
     "set_host_source_link",
     "set_hosts_monitoring_mode",
     "set_monitoring_kind_rule_enabled",
+    "undo_monitoring_mode_change",
 ]
 
 # What can name a kind of device; each is a column of ``hosts``.
@@ -94,33 +97,42 @@ _POLL_ALERT_TYPES = (
 _INTEGRATION_METRIC_PREFIXES = ("meraki ", "cato ", "aws ", "azure ", "topology ")
 # Ids per statement, under the driver's limit of bound values.
 _IDS_PER_STATEMENT = 10_000
+# How many changes are kept for undo; older ones are dropped.
+_CHANGES_KEPT = 50
+# Host ``h`` still has the mode change ``m`` gave it and no later change that
+# is not undone holds it: undoing ``m`` (row ``c``) would overwrite nothing
+# chosen since.
+_UNDOABLE_SQL = (
+    "COALESCE(h.monitoring_mode, '') = COALESCE(m.mode, '') AND NOT EXISTS "
+    "(SELECT 1 FROM monitoring_mode_change_hosts later "
+    "WHERE later.host_id = c.host_id AND later.change_id > c.change_id)"
+)
 
 
 async def _close_off_poll_alerts(db, host_condition: str, params: Iterable[int]) -> int:
     """Resolve the unresolved poll alerts of the hosts ``h`` matching
     ``host_condition`` that are effectively off, on the caller's transaction.
     No recovery notice. Returns how many were closed."""
+    params = tuple(params)
     types = ", ".join("?" for _ in _POLL_ALERT_TYPES)
     not_integration = " AND ".join("metric NOT LIKE ?" for _ in _INTEGRATION_METRIC_PREFIXES)
     # An open alert is acknowledged by Plexus; one an operator acknowledged
     # keeps their name.
+    off_alerts = f"""subject_kind = '' AND alert_type IN ({types})
+              AND {not_integration}
+              AND host_id IN (SELECT h.id FROM hosts h
+                              WHERE {host_condition} AND {EFFECTIVE_MODE_SQL} = 'off')"""  # noqa: S608 - fixed fragments, placeholders only
+    off_params = (*_POLL_ALERT_TYPES, *(f"{prefix}%" for prefix in _INTEGRATION_METRIC_PREFIXES), *params)
+    # Those already resolved are not written below: an undo must leave them so.
+    await mark_closed_since(db, off_alerts, off_params)
     cursor = await db.execute(
         f"""UPDATE monitoring_alerts
             SET acknowledged_by = CASE WHEN acknowledged = 0 THEN ? ELSE acknowledged_by END,
                 acknowledged_at = CASE WHEN acknowledged = 0 THEN datetime('now') ELSE acknowledged_at END,
                 acknowledged = 1, state = 'resolved', ack_expires_at = NULL,
                 resolved_at = datetime('now'), resolved_by = ?, cleared_at = datetime('now')
-            WHERE state <> 'resolved' AND subject_kind = '' AND alert_type IN ({types})
-              AND {not_integration}
-              AND host_id IN (SELECT h.id FROM hosts h
-                              WHERE {host_condition} AND {EFFECTIVE_MODE_SQL} = 'off')""",  # noqa: S608 - fixed fragments, placeholders only
-        (
-            MONITORING_OFF_RESOLVED_BY,
-            MONITORING_OFF_RESOLVED_BY,
-            *_POLL_ALERT_TYPES,
-            *(f"{prefix}%" for prefix in _INTEGRATION_METRIC_PREFIXES),
-            *params,
-        ),
+            WHERE state <> 'resolved' AND {off_alerts}""",  # noqa: S608 - as above
+        (MONITORING_OFF_RESOLVED_BY, MONITORING_OFF_RESOLVED_BY, *off_params),
     )
     return int(cursor.rowcount or 0)
 
@@ -141,33 +153,186 @@ async def set_group_monitoring_mode(group_id: int, mode: str) -> None:
         await db.close()
 
 
-async def set_hosts_monitoring_mode(host_ids: Iterable[int], mode: str | None) -> tuple[int, int]:
+async def set_hosts_monitoring_mode(
+    host_ids: Iterable[int], mode: str | None, *, record_by: str | None = None
+) -> tuple[int, int, int | None]:
     """Set the hosts' own monitoring mode (None: their group's). Of those that
     are now off, the unresolved poll alerts are resolved in the same
-    transaction, with no recovery notice. Returns how many hosts were written
-    (unknown ids are skipped) and how many alerts were closed."""
+    transaction, with no recovery notice. With ``record_by`` the hosts whose
+    mode differs are recorded with the one they had, also in that transaction,
+    for ``undo_monitoring_mode_change``. Returns how many hosts were written
+    (unknown ids are skipped), how many alerts were closed and the id of the
+    recorded change (None when nothing was recorded)."""
     ids = sorted({int(h) for h in host_ids})
     if not ids:
-        return 0, 0
-    updated = closed = 0
+        return 0, 0, None
     db = await _dbcore.get_db()
     try:
-        for start in range(0, len(ids), _IDS_PER_STATEMENT):
-            chunk = ids[start : start + _IDS_PER_STATEMENT]
-            marks = ", ".join("?" for _ in chunk)
-            cursor = await db.execute(
-                f"UPDATE hosts SET monitoring_mode = ? WHERE id IN ({marks})",  # noqa: S608 - placeholders only
-                (mode, *chunk),
-            )
-            updated += int(cursor.rowcount or 0)
-            closed += await _close_off_poll_alerts(db, f"h.id IN ({marks})", chunk)
+        # atomic: the row locks of the record need an open transaction.
+        async with db.atomic():
+            change_id = None if record_by is None else await _record_mode_change(db, ids, mode, record_by)
+            updated, closed = await _write_host_modes(db, ids, mode)
         await db.commit()
-        return updated, closed
+        return updated, closed, change_id
     except Exception:
         await db.rollback()
         raise
     finally:
         await db.close()
+
+
+async def _write_host_modes(db, ids: list[int], mode: str | None) -> tuple[int, int]:
+    """``set_hosts_monitoring_mode``'s writes, on the caller's transaction."""
+    updated = closed = 0
+    for start in range(0, len(ids), _IDS_PER_STATEMENT):
+        chunk = ids[start : start + _IDS_PER_STATEMENT]
+        marks = ", ".join("?" for _ in chunk)
+        cursor = await db.execute(
+            f"UPDATE hosts SET monitoring_mode = ? WHERE id IN ({marks})",  # noqa: S608 - placeholders only
+            (mode, *chunk),
+        )
+        updated += int(cursor.rowcount or 0)
+        closed += await _close_off_poll_alerts(db, f"h.id IN ({marks})", chunk)
+    return updated, closed
+
+
+async def _record_mode_change(db, ids: list[int], mode: str | None, created_by: str) -> int | None:
+    """Keep the own mode of the hosts of ``ids`` that ``mode`` will change."""
+    chunks = [ids[start : start + _IDS_PER_STATEMENT] for start in range(0, len(ids), _IDS_PER_STATEMENT)]
+    # Locked first, so change ids follow the order the hosts are written in.
+    for chunk in chunks:
+        marks = ", ".join("?" for _ in chunk)
+        await db.execute(f"SELECT id FROM hosts WHERE id IN ({marks}) ORDER BY id FOR UPDATE", tuple(chunk))  # noqa: S608
+    cursor = await db.execute(
+        "INSERT INTO monitoring_mode_changes (mode, created_by) VALUES (?, ?) RETURNING id", (mode, created_by)
+    )
+    change_id = int((await cursor.fetchone())["id"])
+    recorded = 0
+    for chunk in chunks:
+        marks = ", ".join("?" for _ in chunk)
+        cursor = await db.execute(
+            f"""INSERT INTO monitoring_mode_change_hosts (change_id, host_id, previous_mode)
+                SELECT CAST(? AS INTEGER), id, monitoring_mode FROM hosts
+                WHERE id IN ({marks}) AND monitoring_mode IS DISTINCT FROM ?""",  # noqa: S608 - placeholders only
+            (change_id, *chunk, mode),
+        )
+        recorded += int(cursor.rowcount or 0)
+    if not recorded:
+        await db.execute("DELETE FROM monitoring_mode_changes WHERE id = ?", (change_id,))
+        return None
+    await db.execute(
+        "DELETE FROM monitoring_mode_changes WHERE id NOT IN "
+        "(SELECT id FROM monitoring_mode_changes ORDER BY id DESC LIMIT ?)",
+        (_CHANGES_KEPT,),
+    )
+    return change_id
+
+
+async def get_monitoring_mode_changes(can_write: Callable[[int | None], bool]) -> list[dict]:
+    """The recorded changes that can still be undone by a caller who may write
+    the groups ``can_write`` accepts, newest first. Each has ``id``, ``mode``,
+    ``created_by``, ``created_at`` and, of its hosts not yet undone:
+    ``devices`` (an undo would change them), ``skipped`` (the caller may not)
+    and ``changed_since`` (their mode was changed again)."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT t.id, t.mode, t.created_by, t.created_at, t.group_id, t.undoable, COUNT(*) AS n
+                FROM (SELECT m.id, m.mode, m.created_by, m.created_at, h.group_id,
+                             CASE WHEN {_UNDOABLE_SQL} THEN 1 ELSE 0 END AS undoable
+                      FROM monitoring_mode_changes m
+                      JOIN monitoring_mode_change_hosts c ON c.change_id = m.id
+                      JOIN hosts h ON h.id = c.host_id) AS t
+                GROUP BY t.id, t.mode, t.created_by, t.created_at, t.group_id, t.undoable
+                ORDER BY t.id DESC"""  # noqa: S608 - fixed fragments only
+        )
+        rows = rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+    changes: dict[int, dict] = {}
+    for row in rows:
+        change = changes.setdefault(
+            row["id"],
+            {
+                **{key: row[key] for key in ("id", "mode", "created_by", "created_at")},
+                "devices": 0,
+                "skipped": 0,
+                "changed_since": 0,
+            },
+        )
+        if not can_write(row["group_id"]):
+            change["skipped"] += int(row["n"])
+        else:
+            change["devices" if row["undoable"] else "changed_since"] += int(row["n"])
+    return [c for c in changes.values() if c["devices"]]
+
+
+async def undo_monitoring_mode_change(change_id: int, can_write: Callable[[int | None], bool]) -> dict | None:
+    """Give each host of a recorded change the own mode it had before, in one
+    transaction. Hosts in groups ``can_write`` rejects, and hosts whose mode
+    was changed again since, are left and counted (``skipped``,
+    ``changed_since``); their record is kept. Poll alerts of hosts now off are
+    resolved. Returns those counts with ``restored`` and ``alerts_closed``, or
+    None when there is no such change with a host the caller may write."""
+    db = await _dbcore.get_db()
+    try:
+        async with db.atomic():
+            result = await _undo_mode_change(db, int(change_id), can_write)
+        await db.commit()
+        return result
+    except Exception:
+        await db.rollback()
+        raise
+    finally:
+        await db.close()
+
+
+async def _undo_mode_change(db, change_id: int, can_write: Callable[[int | None], bool]) -> dict | None:
+    """``undo_monitoring_mode_change``'s reads and writes, inside its transaction."""
+    # A second undo of the same change waits here, then finds no rows.
+    await db.execute("SELECT id FROM monitoring_mode_changes WHERE id = ? FOR UPDATE", (change_id,))
+    cursor = await db.execute(
+        f"""SELECT c.host_id, c.previous_mode, h.group_id,
+                   CASE WHEN {_UNDOABLE_SQL} THEN 1 ELSE 0 END AS undoable
+            FROM monitoring_mode_changes m
+            JOIN monitoring_mode_change_hosts c ON c.change_id = m.id
+            JOIN hosts h ON h.id = c.host_id
+            WHERE m.id = ?
+            ORDER BY h.id
+            FOR UPDATE OF h""",  # noqa: S608 - fixed fragments, placeholders only
+        (change_id,),
+    )
+    rows = rows_to_list(await cursor.fetchall())
+    writable = [r for r in rows if can_write(r["group_id"])]
+    if not writable:
+        return None
+    by_mode: dict[str | None, list[int]] = {}
+    for row in writable:
+        if row["undoable"]:
+            by_mode.setdefault(row["previous_mode"], []).append(int(row["host_id"]))
+    restored = closed = 0
+    for previous, ids in by_mode.items():
+        updated, resolved = await _write_host_modes(db, ids, previous)
+        restored += updated
+        closed += resolved
+        for start in range(0, len(ids), _IDS_PER_STATEMENT):
+            chunk = ids[start : start + _IDS_PER_STATEMENT]
+            marks = ", ".join("?" for _ in chunk)
+            await db.execute(
+                f"DELETE FROM monitoring_mode_change_hosts WHERE change_id = ? AND host_id IN ({marks})",  # noqa: S608
+                (change_id, *chunk),
+            )
+    await db.execute(
+        "DELETE FROM monitoring_mode_changes WHERE id = ? AND NOT EXISTS "
+        "(SELECT 1 FROM monitoring_mode_change_hosts WHERE change_id = ?)",
+        (change_id, change_id),
+    )
+    return {
+        "restored": restored,
+        "skipped": len(rows) - len(writable),
+        "changed_since": len(writable) - restored,
+        "alerts_closed": closed,
+    }
 
 
 async def set_host_source_link(host_id: int, provider: str, org_ref: int | None, device_id: str) -> None:

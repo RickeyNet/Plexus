@@ -292,6 +292,8 @@ export interface UpgradeDevice {
   pair_state?: string | null;
   commit_override_by?: string | null;
   commit_override_reason?: string | null;
+  // A failed comparison that Verify with a reason may accept (no Commit).
+  state_override?: boolean;
 }
 
 export interface UpgradeOperation {
@@ -342,6 +344,10 @@ export interface UpgradeCampaignOptions {
   // Activate) and a module that is not ok before Activate become warnings.
   // skip_health_check does not do this.
   allow_degraded_chassis?: boolean;
+  // Netgear M4300: the tftp:// server and folder the switch copies the image from.
+  image_server_url?: string;
+  // Netgear M4300: the operator checked that sign-in passwords survive the upgrade.
+  accept_password_reset?: boolean;
   parallel?: number;
   retries?: number;
 }
@@ -361,6 +367,8 @@ export interface ExecutePhasePayload {
   phase: UpgradePhase;
   device_ids?: number[];
   scheduled_at?: string | null;
+  // Verify of listed devices: accepts their failed state comparison.
+  override_reason?: string;
 }
 
 export interface CancelUpgradeDevicesPayload {

@@ -1,12 +1,13 @@
 # Upgrade tool: Netgear ProSAFE (`netgear_prosafe`)
 
-Status: design, not built yet. Nothing here has been run against a Netgear
+Status: built. A campaign runs Prestage, Transfer, Activate, Verify and Check
+status on these switches. Nothing here has been run against a Netgear
 switch. The design calls were made by the assistant under the "fewer questions,
 just build" rule and have not been reviewed by the owner.
 
 It builds on `2026-12-21-upgrade-state-verification-design.md` (snapshot before
 Activate, comparison after the reboot, Hold before commit) and on the driver in
-`netcontrol/drivers/netgear.py`, which today has no upgrade capability at all.
+`netcontrol/drivers/netgear.py`.
 
 **Unconfirmed** below means: no Netgear page that was read states it. The build
 must confirm it on a switch (or a newer manual) before relying on it, and must
@@ -402,7 +403,7 @@ addresses.
   (standalone, stack, disagreeing units, unknown layout refused); `dir` with and
   without a free line; commit command empty, no ISSU, no commit hold; M4500
   refused.
-- New `tests/test_upgrades_netgear.py` (fake connection): the command order of
+- `tests/test_upgrades_netgear_prosafe.py` (fake connection): the command order of
   Prestage, Transfer and Activate; nothing but reads in Prestage; the SCP server
   turned off again after a failed push and after an interrupted run; TFTP copy
   with its prompt; backup slot already holding the target skips the copy; each
@@ -412,7 +413,7 @@ addresses.
   no `reload`; re-running Activate after an interruption between `boot system`
   and `reload`; Hold before commit ignored with the `warn`; a failed comparison
   fails the device; a stored campaign with `verify_upgrade: false` is verified.
-- Also in `tests/test_upgrades_netgear.py`: a device on the target with a
+- Also in `tests/test_upgrades_netgear_prosafe.py`: a device on the target with a
   `before` snapshot and no verdict (Plexus restarted after the reload) is
   compared by Activate and by Verify, verified on a pass and failed on a failed
   or unreadable comparison; a failed verdict is judged again, not marked

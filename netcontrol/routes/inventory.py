@@ -2593,7 +2593,8 @@ async def set_hosts_monitoring_mode(body: HostMonitoringModeAssign, request: Req
     skipped (for a scoped caller every host must be writable, unless
     ``skip_denied``: then the others are left as they are and counted in
     ``skipped``). The open poll alerts of hosts now off are closed without a
-    recovery notice (``alerts_closed``). With ``preview`` nothing changes:
+    recovery notice (``alerts_closed``). What each changed host had is kept
+    under ``change_id`` (null: none changed) so the change can be undone. With ``preview`` nothing changes:
     the answer is the ``host_ids`` that would be written and ``skipped``."""
     if not body.host_ids:
         raise HTTPException(400, "host_ids must be a non-empty list")
@@ -2614,11 +2615,43 @@ async def set_hosts_monitoring_mode(body: HostMonitoringModeAssign, request: Req
         raise HTTPException(400, "preview needs skip_denied")
     else:
         await require_hosts(request, host_ids, write=True)
-    updated, closed = await db.set_hosts_monitoring_mode(host_ids, mode)
+    session = _get_session(request)
+    updated, closed, change_id = await db.set_hosts_monitoring_mode(
+        host_ids, mode, record_by=session["user"] if session else ""
+    )
     await _audit_monitoring_mode(
         request, "host", f"hosts={updated} skipped={skipped} alerts_closed={closed}", mode
     )
-    return {"ok": True, "updated": updated, "skipped": skipped, "alerts_closed": closed}
+    return {"ok": True, "updated": updated, "skipped": skipped, "alerts_closed": closed, "change_id": change_id}
+
+
+@router.get("/api/hosts/monitoring-mode/changes")
+@scoped("list")
+async def list_monitoring_mode_changes(request: Request):
+    """The bulk monitoring mode changes the caller can still undo, newest
+    first, with what an undo of each would change and leave."""
+    scope = await request_scope(request)
+    return {"changes": await db.get_monitoring_mode_changes(scope.can_write_group)}
+
+
+@router.post("/api/hosts/monitoring-mode/changes/{change_id}/undo")
+@scoped("hosts")
+async def undo_monitoring_mode_change(change_id: int, request: Request):
+    """Give every device a bulk change altered the mode it had before. Devices
+    the caller may not change, or changed again since, stay as they are."""
+    scope = await request_scope(request)
+    result = await db.undo_monitoring_mode_change(change_id, scope.can_write_group)
+    if result is None:
+        raise HTTPException(404, "There is nothing left to undo for this change.")
+    session = _get_session(request)
+    await _audit(
+        "inventory",
+        "host.monitoring_mode_undone",
+        user=session["user"] if session else "",
+        detail=f"change={change_id} " + " ".join(f"{key}={value}" for key, value in result.items()),
+        correlation_id=_corr_id(request),
+    )
+    return {"ok": True, **result}
 
 
 def _kind_conditions(body: MonitoringKind) -> dict[str, str]:

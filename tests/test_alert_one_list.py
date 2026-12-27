@@ -110,7 +110,7 @@ async def test_the_source_filter_keeps_each_kind_of_alert():
 
 async def test_acknowledge_matching_takes_the_same_source():
     made = await _alerts_by_source()
-    assert await db.acknowledge_matching_alerts("tester", source="probe") == 1
+    assert (await db.acknowledge_matching_alerts("tester", source="probe"))[0] == 1
     assert {int(r["id"]) for r in await db.get_monitoring_alerts(acknowledged=False)} == set(made.values()) - {
         made["probe"]
     }

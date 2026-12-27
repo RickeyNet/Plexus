@@ -536,3 +536,12 @@ export function campaignSupportsStep(devices: { upgrade_steps?: string[] }[], st
   if (!devices.some((d) => d.upgrade_steps)) return true;
   return devices.some((d) => !d.upgrade_steps || d.upgrade_steps.includes(step));
 }
+
+// The driver's own rule for the address the switch is told to copy from.
+const IMAGE_SERVER_URL =
+  /^tftp:\/\/(?:[A-Za-z0-9][A-Za-z0-9.-]*|\[[0-9A-Fa-f:.]+\])(?:\/[A-Za-z0-9_][A-Za-z0-9._-]*)*\/?$/;
+
+export function imageServerProblem(url: string): string {
+  if (!url || IMAGE_SERVER_URL.test(url)) return '';
+  return 'Enter a tftp:// address of a server and folder, for example tftp://192.0.2.20/';
+}
