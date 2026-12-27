@@ -2649,8 +2649,11 @@ async def create_alert_rule(
     schedule_end: str = "",
     schedule_time_zone: str = "",
     escalation_policy_id: int | None = None,
+    capacity_threshold_pct: float | None = None,
 ) -> int:
-    """``escalation_policy_id``: the escalation policy its alerts follow
+    """``capacity_threshold_pct``: the utilization percent an
+    ``if_days_to_threshold`` rule counts the days to (None for every other
+    metric). ``escalation_policy_id``: the escalation policy its alerts follow
     (None: the default policy; ``netcontrol.escalation_policies``).
     ``interface_scope`` / ``interface_match``: which interfaces a rule on
     a per-interface metric evaluates (``netcontrol.interface_rules``); ''
@@ -2668,9 +2671,9 @@ async def create_alert_rule(
                 critical_value, reset_value, duration_minutes,
                 conditions, site_id, tag_id, device_type,
                 schedule_days, schedule_start, schedule_end, schedule_time_zone,
-                escalation_policy_id, created_by, created_at, updated_at)
+                escalation_policy_id, capacity_threshold_pct, created_by, created_at, updated_at)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                       ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                       ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                        datetime('now'), datetime('now'))""",
             (
                 name,
@@ -2701,6 +2704,7 @@ async def create_alert_rule(
                 schedule_end,
                 schedule_time_zone,
                 escalation_policy_id,
+                capacity_threshold_pct,
                 created_by,
             ),
         )
@@ -2836,6 +2840,7 @@ async def update_alert_rule(rule_id: int, **kwargs) -> None:
         "schedule_end",
         "schedule_time_zone",
         "escalation_policy_id",
+        "capacity_threshold_pct",
     }
     updates = {k: v for k, v in kwargs.items() if k in allowed}
     if not updates:
