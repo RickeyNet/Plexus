@@ -278,6 +278,46 @@ async def test_an_off_host_is_not_counted_or_reported_down():
     assert ids["full"] in targets and ids["ping"] in targets and ids["off"] not in targets
 
 
+@pytest.mark.parametrize("by_group", [False, True])
+@pytest.mark.parametrize("while_evaluating", [False, True])
+async def test_a_poll_finishing_after_off_leaves_no_alert(monkeypatch, by_group, while_evaluating):
+    group = await db.create_group("Late")
+    host_id = await db.add_host(group, "late-1", "192.0.2.41", "cisco_ios", address_confirmed=True)
+    host = await db.get_host(host_id)  # as the poll began
+
+    async def _set_off():
+        if by_group:
+            await db.set_group_monitoring_mode(group, "off")
+        else:
+            await db.set_hosts_monitoring_mode([host_id], "off")
+
+    if while_evaluating:
+        evaluate = monitoring._evaluate_alerts_for_poll
+
+        async def _evaluate(*args, **kwargs):
+            await _set_off()
+            return await evaluate(*args, **kwargs)
+
+        monkeypatch.setattr(monitoring, "_evaluate_alerts_for_poll", _evaluate)
+    else:
+        await _set_off()
+
+    result = monitoring._blank_poll_result(host_id)
+    result["cpu_percent"] = 99.0
+    await monitoring._process_poll_result(host, result, [])
+    alerts = await db.get_monitoring_alerts(host_id=host_id)
+    assert [a for a in alerts if a["state"] != "resolved"] == []
+
+
+async def test_off_closes_polled_dhcp_pool_alerts_only():
+    group = await db.create_group("Pools")
+    host_id = await db.add_host(group, "dhcp-1", "192.0.2.42", "cisco_ios", address_confirmed=True)
+    for key in (f"dhcp_pool:host:{host_id}:LAN:warning", "dhcp_pool:dhcp_server:1:LAN:warning"):
+        await db.create_monitoring_alert(host_id, None, "dhcp_pool", "dhcp_pool", "Pool nearly full", dedup_key=key)
+    await db.set_hosts_monitoring_mode([host_id], "off")
+    assert await db.list_open_monitoring_alert_keys(host_id) == ["dhcp_pool:dhcp_server:1:LAN:warning"]
+
+
 # ── Import and backfill ──────────────────────────────────────────────────────
 
 

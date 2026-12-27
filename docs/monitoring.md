@@ -442,6 +442,8 @@ own (`netcontrol/monitoring_mode.py`, migration 0167):
   by polling are resolved by Plexus, acknowledged ones too, with no recovery
   notice. Alerts from syslog, traps, security events and vendor feeds stay,
   as do those of hosts in the group with their own mode other than **Off**.
+  A poll still running at that moment is stored when it ends and leaves no
+  alert open.
 - **Source state.** A `source` host's state is its entity's: `up` and
   `degraded` show up (degraded counts as available, as in the availability
   tracker), `down` shows the host down since the entity went down, `unknown`

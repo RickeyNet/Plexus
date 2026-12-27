@@ -2405,6 +2405,15 @@ def poll_details_digest(if_details: list[dict], vpn_details: str, route_snapshot
     return fingerprint(json.dumps(interfaces, sort_keys=True, default=str), vpn_details, route_snapshot)
 
 
+async def _close_if_set_off(host_id: int) -> bool:
+    """``db.close_host_off_poll_alerts``; False when it could not be told."""
+    try:
+        return await db.close_host_off_poll_alerts(host_id)
+    except Exception as exc:  # the result is still stored and evaluated
+        LOGGER.warning("monitoring: mode check of host %s failed: %s", host_id, redact_value(_exc_text(exc)))
+        return False
+
+
 async def _process_poll_result(
     h: dict,
     res: dict,
@@ -2428,6 +2437,9 @@ async def _process_poll_result(
     only (poll row, availability, rates, metric samples): no alert, baseline,
     vendor state, DHCP / QoS state or route history, for a result an
     hour-old condition must not alert on because a newer one follows.
+
+    A host set to off since its poll began is stored the same way as with
+    ``evaluate`` False, and keeps no unresolved poll alert.
     """
     alerts_created = 0
     stored_at = db_time_text(poll_read_time(res)) if backfill else None
@@ -2524,6 +2536,10 @@ async def _process_poll_result(
         LOGGER.debug("metrics: interface rates failed for host %s: %s", res["host_id"], redact_value(str(exc)))
     res["if_rates"] = if_rates.rates if if_rates is not None else {}
 
+    # Asked here, not when the poll began: the host may be off by now.
+    if evaluate and await _close_if_set_off(res["host_id"]):
+        evaluate = False
+
     if evaluate:
         # ── DHCP pools the CLI read: stored with their levels for the alerts ──
         await dhcp_pools.record_poll(h, res)
@@ -2587,6 +2603,9 @@ async def _process_poll_result(
             host={**h, "id": res["host_id"]},
             poll_id=poll_id,
         )
+
+    # Set to off while the alerts above were raised: close them too.
+    await _close_if_set_off(res["host_id"])
 
     return alerts_created
 
