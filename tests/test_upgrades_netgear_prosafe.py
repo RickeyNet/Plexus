@@ -744,6 +744,17 @@ async def test_check_status_on_the_target_counts_the_stack(ready, members: int, 
 
 
 @pytest.mark.asyncio
+async def test_check_status_again_still_misses_the_stack_unit(ready) -> None:
+    ready["switch"].current = ready["switch"].next = "image2"
+    ready["row"]["stack_members"] = 2
+    for _ in range(2):
+        await _phase(ready, "verify_prestage")
+        assert ready["row"].get("verify_status") != "completed", ready["emits"]
+        assert ready["row"]["stack_members"] == 2
+    assert _changed(ready["switch"]) == []
+
+
+@pytest.mark.asyncio
 async def test_prestage_records_how_many_units_a_reload_takes_down(run) -> None:
     run["switch"].units = 2
     await _prestage(run)
