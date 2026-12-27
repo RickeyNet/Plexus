@@ -630,3 +630,61 @@ async def test_start_up_tells_of_a_cut_off_activate(ready, monkeypatch: pytest.M
     assert _said(ready, f"show bootvar may name {_IMAGE}")
     assert _said(ready, f"to point back: {_POINT_BACK}, {_BOOT_CODE}")
     assert ready["row"]["restart_note"] == "told"
+
+
+# ── Check status ──
+
+
+@pytest.mark.asyncio
+async def test_check_status_reads_the_backup_slot_and_changes_nothing(ready) -> None:
+    await _phase(ready, "verify_prestage")
+    assert ready["row"]["transfer_status"] == "completed", ready["emits"]
+    assert ready["row"]["stack_members"] == 1
+    assert ready["row"].get("verify_status") != "completed"
+    assert "image verify image2" in ready["switch"].commands
+    assert _changed(ready["switch"]) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "change, status, why",
+    [
+        ({"backup": "none"}, "pending", "does not hold"),
+        ({"verify": "Image verification failed."}, "failed", "Run Transfer"),
+    ],
+)
+async def test_check_status_of_a_slot_that_is_not_ready(ready, change: dict, status: str, why: str) -> None:
+    for name, value in change.items():
+        setattr(ready["switch"], name, value)
+    await _phase(ready, "verify_prestage")
+    assert ready["row"]["transfer_status"] == status, ready["emits"]
+    assert _said(ready, why)
+    assert _changed(ready["switch"]) == []
+
+
+@pytest.mark.asyncio
+async def test_check_status_does_not_pass_an_upgrade_that_was_not_compared(ready) -> None:
+    ready["switch"].current = ready["switch"].next = "image2"
+    ready["row"].update(previous_image="image1", state_verdict="")
+    ready["taken"]["before"] = _STATE_OK
+    await _phase(ready, "verify_prestage")
+    assert _said(ready, "has not passed the comparison")
+    assert ready["row"].get("verify_status") != "completed"
+    assert _changed(ready["switch"]) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("members, done", [(1, True), (2, False)])
+async def test_check_status_on_the_target_counts_the_stack(ready, members: int, done: bool) -> None:
+    ready["switch"].current = ready["switch"].next = "image2"
+    ready["row"]["stack_members"] = members
+    await _phase(ready, "verify_prestage")
+    assert (ready["row"].get("verify_status") == "completed") is done, ready["emits"]
+    assert _changed(ready["switch"]) == []
+
+
+@pytest.mark.asyncio
+async def test_prestage_records_how_many_units_a_reload_takes_down(run) -> None:
+    run["switch"].units = 2
+    await _prestage(run)
+    assert run["row"]["stack_members"] == 2, run["emits"]
