@@ -2054,16 +2054,17 @@ async def _monitoring_retention_loop() -> None:
 _RESTART_LOOKBACK_POLLS = 20
 
 
-async def _restart_since_last_poll(host_id: int, uptime_seconds: int) -> dict | None:
+async def _restart_since_last_poll(host_id: int, uptime_seconds: int, read_at: datetime) -> dict | None:
     """The restart the new uptime shows against the host's last stored poll
     that read one (``netcontrol.device_restart``); None for none, or on the
-    host's first poll."""
+    host's first poll. ``read_at``: when the uptime was read
+    (``poll_read_time``), which for a buffered result is well before now."""
     history = await db.get_monitoring_poll_history(host_id, limit=_RESTART_LOOKBACK_POLLS)
     previous = next((p for p in history if p.get("uptime_seconds") is not None), None)
     if previous is None:
         return None
     polled_at = _parse_db_time(str(previous.get("polled_at") or ""))
-    return device_restart.detect(previous, int(uptime_seconds), datetime.now(UTC), polled_at)
+    return device_restart.detect(previous, int(uptime_seconds), read_at, polled_at)
 
 
 async def _resolve_expired_poll_events() -> int:
@@ -2413,6 +2414,7 @@ async def _process_poll_result(
     *,
     backfill: bool = False,
     evaluate: bool = True,
+    earlier_restart: dict | None = None,
 ) -> int:
     """Persist one poll result and run availability/alerting/metrics/baseline/
     churn for the host. Returns the number of alerts created.
@@ -2428,6 +2430,8 @@ async def _process_poll_result(
     only (poll row, availability, rates, metric samples): no alert, baseline,
     vendor state, DHCP / QoS state or route history, for a result an
     hour-old condition must not alert on because a newer one follows.
+    ``earlier_restart``: the restart an earlier result of the same batch
+    showed; a restart is an event, so the evaluated result raises its alert.
     """
     alerts_created = 0
     stored_at = db_time_text(poll_read_time(res)) if backfill else None
@@ -2442,7 +2446,7 @@ async def _process_poll_result(
     # so the next poll reads the hardware components too.
     if res.get("uptime_seconds") is not None:
         try:
-            res["restart"] = await _restart_since_last_poll(res["host_id"], res["uptime_seconds"])
+            res["restart"] = await _restart_since_last_poll(res["host_id"], res["uptime_seconds"], poll_read_time(res))
         except Exception as exc:
             LOGGER.debug("monitoring: restart check failed for host %s: %s", res["host_id"], redact_value(str(exc)))
         if res.get("restart"):
@@ -2536,6 +2540,11 @@ async def _process_poll_result(
             LOGGER.warning(
                 "custom OIDs: latest values of host %s not stored: %s", res["host_id"], redact_value(str(exc))
             )
+
+        # A restart found earlier in the batch: alerted here, after the rates,
+        # which it does not reset again.
+        if earlier_restart and not res.get("restart"):
+            res["restart"] = earlier_restart
 
         # ── Alerting Engine: evaluate built-in thresholds + user rules ──
         alerts_created += await _evaluate_alerts_for_poll(

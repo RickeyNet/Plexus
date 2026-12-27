@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: results a remote poller sends late are no longer mistaken for a device restart, which left them without interface rates (see [Device restarts](docs/monitoring.md#device-restarts)).
 - Fixed: a device that restarts again soon after a restart is now recognized, so its error and discard rates no longer spike (see [Device restarts](docs/monitoring.md#device-restarts)).
 - Upgrade campaigns: Netgear M4250 (16 ports or fewer), M4300 and M4350 switches can now be upgraded with Prestage, Transfer, Activate, Verify and **Check status**, with the state compared before and after the reload. The campaign form has an image server field for the M4300 and a sign-in password check. Not yet run on a switch. See [Netgear ProSAFE](docs/upgrade-tool-guide.md#netgear-prosafe).
 - State captures: a capture taken on demand of an ArubaOS-Switch (HP ProCurve) switch now also reports spanning tree, tagged ports, trunk groups, modules, stack and management module members, power supplies, fans and temperature status, CDP and LLDP neighbors, VRRP, VLANs and PoE. Upgrading these switches with the upgrade tool is not built yet. See [State before and after](docs/deployments.md#state-before-and-after).

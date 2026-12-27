@@ -1779,6 +1779,9 @@ raises an alert:
   lower reading where the wrapped counter would be (the previous uptime
   plus the time since, less 497 days, within 10 minutes) is a wrap, not a
   restart.
+- The time since the previous reading runs to when the uptime was read, so
+  results a [remote poller](remote-pollers.md) sends late are compared as of
+  their own times. A restart among them raises the alert with the newest one.
 - Nothing is raised on a host's first poll, or when the poll read no
   uptime. The previous reading is searched among the host's last 20
   polls.
