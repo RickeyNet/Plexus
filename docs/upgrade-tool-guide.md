@@ -1689,6 +1689,7 @@ Prestage, Transfer and Activate check these before they change anything, unless 
 - A target release older than the running one. There is no downgrade.
 - An M4300 stored with user, line or enable passwords in a form the new release does not keep, when it goes from 12.0.15.7 or earlier to 12.0.17.6 or later. Activate refuses it unless the sign-in password option is set.
 - A stack member that is not `OK` in `show switch`.
+- An M4300 or M4350 that rejects `show switch`, so that its stack members cannot be read.
 - Too little free space in flash, when `dir` shows the free space. Plexus deletes nothing to make room.
 - An M4300 that needs a copy when no image server is set. Set the image server, or copy the image to the backup slot by hand.
 - A backup slot that does not hold the target release on every unit when Activate runs. Run Transfer first.

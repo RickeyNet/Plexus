@@ -23,6 +23,7 @@ fix. Security findings are tracked privately, not here.
 
 | Area | Issue | Where |
 |------|-------|-------|
+| Upgrades (Netgear) | A lone M4300 or M4350 (one unit) that rejects `show switch` passes the member check after a reload, in Verify and on Check status. The reload itself is refused on such a reply. | `upgrade_members_problem` in `netcontrol/drivers/netgear.py` |
 | Upgrades (Junos) | With **Skip image checksum** on, **Check status** and **Activate** (not Transfer) accept any file of the package's name in `/var/tmp/`, even a cut-off copy; Check status can then mark Transfer done when the configuration check does not apply. | `_device_verify_prestage`, `_package_file_problem` in `netcontrol/routes/upgrades.py` |
 | Legacy SQLite import | It fails (`setval: value 0 is out of bounds`) when one of the tables whose sequence it resets has no rows. | `_set_sequences` in `tools/migrate_sqlite_to_postgres.py` |
 | Upgrades | A failed or cut-off Transfer, or a cancel, loses why Activate or Verify failed. | `_start_device_phase` |

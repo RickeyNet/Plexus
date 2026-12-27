@@ -5836,7 +5836,7 @@ async def _run_prestage(campaign_id, dev, credentials, image_map, options, faile
         if not options.get("skip_health_check"):
             await _emit(campaign_id, dev_id, "info", "Running pre-flight health check...", host=ip)
             passed, warnings = await _health_check(
-                conn, ip, device_type=device_type, issu=bool(options.get("issu")), upgrade_state=state
+                conn, ip, device_type=device_type, issu=bool(options.get("issu")), upgrade_state=state, model=model
             )
             if package:
                 await _require_session(conn)
@@ -6632,7 +6632,7 @@ async def _backup_slot_gate(
     state = driver.parse_boot_vars(outputs.get(driver.upgrade_boot_vars_show_command(), ""))
     if not state:
         return _BackupSlotGate("The boot images could not be read (show bootvar)")
-    problem = "; ".join(driver.upgrade_reload_blockers(outputs))
+    problem = "; ".join(driver.upgrade_reload_blockers(outputs, model=model))
     members = driver.upgrade_member_count(outputs)
     if not problem and len(state["units"]) < members:
         problem = f"show bootvar lists {len(state['units'])} of {members} units"
@@ -12790,7 +12790,7 @@ async def _resource_problems(conn, device_type, *, memory_known: bool = True) ->
     return warnings, critical
 
 
-async def _health_check(conn, hostname, device_type="cisco_xe", issu=False, upgrade_state=None):
+async def _health_check(conn, hostname, device_type="cisco_xe", issu=False, upgrade_state=None, model=None):
     """Run CPU, memory, stack, and redundancy health checks. Returns (passed, warnings).
 
     ``upgrade_state`` (``_read_image_file_state``) holds the stack as already
@@ -12799,7 +12799,7 @@ async def _health_check(conn, hostname, device_type="cisco_xe", issu=False, upgr
     if _has_backup_slot(driver):
         # The IOS-XE commands below mean nothing here. A read that fails raises.
         output = await asyncio.to_thread(conn.send_command, "show switch", read_timeout=60) or ""
-        problems = driver.upgrade_reload_blockers({"show switch": output})
+        problems = driver.upgrade_reload_blockers({"show switch": output}, model=model)
         return not problems, [*problems, "CPU and memory use are not checked on this platform"]
     # A platform with its own health reads: one that fails is not a pass.
     package = _package_driver(device_type)
