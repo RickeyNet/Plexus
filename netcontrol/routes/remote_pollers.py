@@ -791,6 +791,7 @@ async def _store_results(poller: dict, entries: list) -> dict[str, int]:
                 continue
             batch.append((read_at, result))
         batch.sort(key=lambda item: item[0])
+        restart: dict | None = None
         for index, (_read_at, result) in enumerate(batch):
             try:
                 counts["alerts_created"] += await monitoring._process_poll_result(
@@ -800,7 +801,9 @@ async def _store_results(poller: dict, entries: list) -> dict[str, int]:
                     suppressions=suppressions,
                     backfill=True,
                     evaluate=index == len(batch) - 1,
+                    earlier_restart=restart,
                 )
+                restart = result.get("restart") or restart
                 counts["accepted"] += 1
             except Exception as exc:  # one host's persistence must not abort the batch
                 counts["invalid"] += 1

@@ -27,6 +27,7 @@ from __future__ import annotations
 import copy
 import json
 import time
+from datetime import UTC, datetime
 
 import httpx
 import netcontrol.app as app_module
@@ -518,6 +519,26 @@ def _epoch(value) -> float:
     parsed = _parse_db_time(value) if not hasattr(value, "timestamp") else value
     assert parsed is not None, value
     return parsed.timestamp()
+
+
+async def test_buffered_results_of_a_recently_started_device_show_no_restart(monkeypatch):
+    monkeypatch.setitem(state.MONITORING_CONFIG, "enabled", True)
+    group = await db.create_group("backlog-g")
+    host_id = await db.add_host(group, "backlog-sw", "192.0.2.77", "cisco_ios")
+    host = await db.get_host(host_id)
+    start = time.time() - 7200
+
+    for index in range(3):
+        result = _sample(host_id, cpu=10.0)
+        result["uptime_seconds"] = 600 + 60 * index
+        counter = 1000 * (index + 1)
+        result["if_details"] = [{**_iface(1, "up"), "in_errors": counter, "out_errors": counter}]
+        result["read_at"] = datetime.fromtimestamp(start + 60 * index, UTC).isoformat()
+        await monitoring._process_poll_result(host, result, [], backfill=True, evaluate=index == 2)
+        assert not result.get("restart"), (index, result.get("restart"))
+
+    rates = result["if_rates"][1]
+    assert all(rates[metric] is not None for metric in ("if_in_errors_rate", "if_out_errors_rate")), rates
 
 
 def test_an_outage_is_backfilled_under_the_pollers_read_times(api, monkeypatch):  # noqa: F811

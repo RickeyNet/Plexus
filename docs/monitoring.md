@@ -1783,12 +1783,16 @@ down threshold, and sends neither a trap nor a syslog message, still
 raises an alert:
 
 - A restart is an uptime lower than the previous one by more than a
-  minute, or an uptime shorter than the time since the previous reading by
+  minute (by any amount when the new uptime is under 5 minutes, so a
+  second restart soon after the first is seen), or an uptime shorter than the time since the previous reading by
   more than 5 minutes (the device came up while polls were failing).
 - sysUpTime wraps after about 497 days (2^32 hundredths of a second). A
   lower reading where the wrapped counter would be (the previous uptime
   plus the time since, less 497 days, within 10 minutes) is a wrap, not a
   restart.
+- The time since the previous reading runs to when the uptime was read, so
+  results a [remote poller](remote-pollers.md) sends late are compared as of
+  their own times. A restart among them raises the alert with the newest one.
 - Nothing is raised on a host's first poll, or when the poll read no
   uptime. The previous reading is searched among the host's last 20
   polls.

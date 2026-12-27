@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed: results a remote poller sends late are no longer mistaken for a device restart, which left them without interface rates (see [Device restarts](docs/monitoring.md#device-restarts)).
+- Fixed: a device that restarts again soon after a restart is now recognized, so its error and discard rates no longer spike (see [Device restarts](docs/monitoring.md#device-restarts)).
 - Fixed: Alert notifications: a notice waiting behind another on the same channel could go out up to 5 seconds late. It now goes as soon as the channel is free.
 - Monitoring: a poll that was still running when a device was set to **Off** no longer leaves an alert open on it, and setting a device to **Off** now also closes the DHCP pool alerts its polls raised.
 - Monitoring: the Alerts list on **Open** now shows how many acknowledged alerts it leaves out, with a link that lists them. See [Alerts](docs/monitoring.md#alerts).

@@ -78,6 +78,8 @@ from netcontrol.integrations.pathtrace.engine import STATEFUL_REPLY, Tracer
 from netcontrol.integrations.remote_users import DIRECTORY_KEY, SECTION_TITLE, apply_user_directory
 from netcontrol.integrations.software.versions import snapshot_devices
 
+from source_build_wait import wait_for_build
+
 BASE = "https://appgate.example.com:8443"
 PASSWORD = "s3cret-admin-password"
 P12 = "MIIKFAKEP12CERTIFICATE"
@@ -1214,15 +1216,6 @@ def api(monkeypatch, request):
     return _CsrfClient(client, resp.json().get("csrf_token", ""))
 
 
-def _wait(api, job_id: str) -> dict:
-    job: dict = {}
-    for _ in range(400):
-        job = api.get(f"/api/sources/builds/{job_id}").json()
-        if job["status"] != "running":
-            break
-    return job
-
-
 def test_api_appgate_crud_keeps_the_password_write_only(api):
     listing = api.get("/api/sources").json()
     assert listing["appgate_default_options"] == DEFAULT_OPTIONS and "panorama_default_options" in listing
@@ -1352,7 +1345,7 @@ def test_api_appgate_build_job_runs_the_collector_with_the_fake_controller(api, 
         "options": {"username": "plexus", "verify_tls": False},
     }
     org = api.post("/api/sources", json=body).json()["org"]
-    job = _wait(api, api.post(f"/api/sources/{org['id']}/build").json()["job_id"])
+    job = wait_for_build(api, api.post(f"/api/sources/{org['id']}/build").json()["job_id"])
     assert job["status"] == "partial", job
     assert job["result"]["warning_count"] == 1 and job["result"]["summary"]["devices"] == 8
     snapshot = api.get(f"/api/sources/snapshots/{job['result']['snapshot_id']}/data")
@@ -1382,5 +1375,5 @@ def test_api_appgate_needs_a_user_name(api):
     org = api.post("/api/sources", json=body).json()["org"]
     checked = api.post(f"/api/sources/{org['id']}/validate").json()
     assert checked == {"ok": False, "message": "Set the admin user name on this entry", "organizations": []}
-    job = _wait(api, api.post(f"/api/sources/{org['id']}/build").json()["job_id"])
+    job = wait_for_build(api, api.post(f"/api/sources/{org['id']}/build").json()["job_id"])
     assert job["status"] == "failed" and job["error"] == "Set the admin user name on this entry"

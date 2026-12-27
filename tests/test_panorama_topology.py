@@ -73,6 +73,8 @@ from netcontrol.integrations.pathtrace.engine import Tracer
 from netcontrol.integrations.remote_users import DIRECTORY_KEY, SECTION_TITLE, apply_user_directory
 from netcontrol.integrations.software.versions import snapshot_devices
 
+from source_build_wait import wait_for_build
+
 API_KEY = "LUFRPT1-test-key=="
 GENERATED_KEY = "LUFRPT1-generated=="
 PSK = "pre-shared-secret-value"
@@ -1290,15 +1292,6 @@ def api(monkeypatch, request):
     return _CsrfClient(client, resp.json().get("csrf_token", ""))
 
 
-def _wait(api, job_id: str) -> dict:
-    job: dict = {}
-    for _ in range(400):
-        job = api.get(f"/api/sources/builds/{job_id}").json()
-        if job["status"] != "running":
-            break
-    return job
-
-
 def test_api_panorama_crud_keeps_the_secret_write_only(api):
     listing = api.get("/api/sources").json()
     assert listing["panorama_default_options"] == DEFAULT_OPTIONS and "fmc_default_options" in listing
@@ -1386,7 +1379,7 @@ def test_api_panorama_build_job_runs_the_collector(api, monkeypatch):
     org = api.post("/api/sources", json=body).json()["org"]
     started = api.post(f"/api/sources/{org['id']}/build")
     assert started.status_code == 202, started.text
-    job = _wait(api, started.json()["job_id"])
+    job = wait_for_build(api, started.json()["job_id"])
     assert job["status"] == "completed", job
     snapshot = api.get(f"/api/sources/snapshots/{job['result']['snapshot_id']}/data").json()
     assert snapshot["provider"] == "panorama" and snapshot["org"]["name"] == "Prod Panorama"
@@ -1414,7 +1407,7 @@ def test_api_panorama_build_against_the_fake_is_partial_on_a_failed_resource(api
         "options": {"username": "plexus"},
     }
     org = api.post("/api/sources", json=body).json()["org"]
-    job = _wait(api, api.post(f"/api/sources/{org['id']}/build").json()["job_id"])
+    job = wait_for_build(api, api.post(f"/api/sources/{org['id']}/build").json()["job_id"])
     assert job["status"] == "partial", job
     assert job["result"]["warning_count"] == 6 and job["result"]["summary"]["devices"] == 4
     warnings = api.get(f"/api/sources/snapshots/{job['result']['snapshot_id']}/warnings").json()
