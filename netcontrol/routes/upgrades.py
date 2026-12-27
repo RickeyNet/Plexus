@@ -11170,12 +11170,18 @@ async def _device_verify(campaign_id, dev, credentials, image_map, options, *, o
             verify_driver = get_driver(device_type)
             keeps_previous = verify_driver.implements("upgrade_boot_image_commands") or _has_slots(verify_driver)
             wanted = str(expected_version) + (_wrong_label(label) if label else "")
+            # A boot that fell back shows by the slot it came up from.
+            slot_note = ""
+            if _boots_default_slot(verify_driver):
+                booted = await _booted_slot(conn, verify_driver)
+                slot_note = f". It runs from the {booted or 'unknown'} slot"
+            mismatch = f"running {running_version}, expected {wanted}{slot_note}"
             await db.update_upgrade_device(
                 dev_id,
                 activate_status="failed",
                 verify_status="failed",
                 phase="failed",
-                error_message=f"Version mismatch: running {running_version}, expected {wanted}",
+                error_message=f"Version mismatch: {mismatch}",
                 current_version=running_version,
                 **({"pair_state": PAIR_FAILED} if touched else {}),
                 # A verdict of an earlier reload says nothing about the next one.
@@ -11191,15 +11197,9 @@ async def _device_verify(campaign_id, dev, credentials, image_map, options, *, o
                 dev_id,
                 activate_status="failed",
                 verify_status="failed",
-                error_message=f"Version mismatch: running {running_version}, expected {wanted}",
+                error_message=f"Version mismatch: {mismatch}",
             )
-            await _emit(
-                campaign_id,
-                dev_id,
-                "error",
-                f"Version mismatch - running {running_version}, expected {wanted}",
-                host=ip,
-            )
+            await _emit(campaign_id, dev_id, "error", f"Version mismatch - {mismatch}", host=ip)
             if keeps_previous and latest.get("previous_image"):
                 await _emit_rollback_steps(campaign_id, dev_id, ip, verify_driver, None, latest["previous_image"])
 

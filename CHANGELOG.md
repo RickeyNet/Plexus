@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Upgrades, Aruba AOS-Switch (HP ProCurve): the upgrade steps are built for these switches: the image is checked by its name and release, copied into the slot the switch is not booted from, checked, then activated and compared with the state before. Upgrade campaigns still refuse these switches until the steps are tried on a lab switch. Stacks and two-module chassis are refused at activation. See [the upgrade guide](docs/upgrade-tool-guide.md#aruba-aos-switch).
 - Fixed: results a remote poller sends late are no longer mistaken for a device restart, which left them without interface rates (see [Device restarts](docs/monitoring.md#device-restarts)).
 - Fixed: a device that restarts again soon after a restart is now recognized, so its error and discard rates no longer spike (see [Device restarts](docs/monitoring.md#device-restarts)).
 - Fixed: Alert notifications: a notice waiting behind another on the same channel could go out up to 5 seconds late. It now goes as soon as the channel is free.
