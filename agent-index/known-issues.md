@@ -1,6 +1,6 @@
 # Known issues
 
-Known, unfixed bugs, gaps and stale docs. Check here before reporting or
+Known, unfixed bugs, gaps and stale docs. Check before reporting or
 fixing a finding.
 Delete an entry in the change that fixes it; add what you find and will not
 fix. Security findings are tracked privately, not here.
@@ -18,7 +18,7 @@ Path trace (Path Mode) entries are in
   MLAG wait, `show mlag config-sanity`, `show mlag issu warnings` and Smart
   System Upgrade of the design are not built. Upload takes no vendor or
   optimized checksum.
-- The state snapshot's Arista EOS readers for the switching areas
+- The state snapshot's Arista EOS switching readers
   (`netcontrol/device_state.py`) were written from documented column names and
   invented output, never a switch. An answer without the expected headings shows
   as not read; a different row layout under them would read as no items. Check
@@ -26,12 +26,13 @@ Path trace (Path Mode) entries are in
 
 | Area | Issue | Where |
 |------|-------|-------|
-| Upgrades (Junos) | With **Skip image checksum** on, **Check status** and **Activate** (not Transfer) accept any file of the package's name in `/var/tmp/`, even a cut-off copy; Check status can then mark Transfer done when the configuration check does not apply. | `_device_verify_prestage`, `_package_file_problem` in `netcontrol/routes/upgrades.py` |
-| Legacy SQLite import | It fails (`setval: value 0 is out of bounds`) when one of the tables whose sequence it resets has no rows. | `_set_sequences` in `tools/migrate_sqlite_to_postgres.py` |
+| Upgrades (Netgear) | A one-unit M4300 or M4350 that rejects `show switch` passes the after-reload member check (Verify, Check status); the reload is refused. | `upgrade_members_problem` in `netcontrol/drivers/netgear.py` |
+| Upgrades (Junos) | With **Skip image checksum** on, **Check status** and **Activate** (not Transfer) accept any file of the package's name in `/var/tmp/`, even cut off; Check status can then mark Transfer done if the configuration check does not apply. | `_device_verify_prestage`, `_package_file_problem` in `netcontrol/routes/upgrades.py` |
+| Legacy SQLite import | Fails (`setval: value 0 is out of bounds`) if a table whose sequence it resets is empty. | `_set_sequences` in `tools/migrate_sqlite_to_postgres.py` |
 | Upgrades | A failed or cut-off Transfer, or a cancel, loses why Activate or Verify failed. | `_start_device_phase` |
 | Upgrades | On a platform with no install state (not `cisco_xe`, `nxos`, `arista_eos`, `aruba_aoscx` or `juniper_junos`), a device whose Activate was cut off after the reload, or whose state comparison failed, is marked verified without a passing comparison by a later Activate, Verify, Check status or Transfer that finds it on the target. | `_mark_device_on_target_version` callers in `netcontrol/routes/upgrades.py` |
-| State captures | The AOS-CX readers were not checked on a lab switch: only the fan, PoE and spanning tree layouts come from published switch output; CDP, VRRP, power supplies, LAGs, VSF and VSX rest on documentation or invented output. Compare them with a real switch first (fan names differ by model). | `_cx_*` readers and `_fhrp` in `netcontrol/device_state.py` |
-| Netgear | The route table reader keeps no port for a `directly connected, 0/11` route (the manual's form), nor for `via <address>, 0/1`, so a state capture does not show a route moving to another port | `netcontrol/integrations/pathtrace/route_tables.py` |
+| State captures | The AOS-CX readers were not checked on a lab switch: only the fan, PoE and spanning tree layouts come from published switch output; CDP, VRRP, power supplies, LAGs, VSF and VSX rest on documentation or invented output. Compare them with a real switch first (fan names vary by model). | `_cx_*` readers and `_fhrp` in `netcontrol/device_state.py` |
+| Netgear | The route table reader keeps no port for a `directly connected, 0/11` route (the manual's form), nor for `via <address>, 0/1`, so a state capture misses a route moving ports | `netcontrol/integrations/pathtrace/route_tables.py` |
 | Upgrades | An NX-OS switch in ACI mode is not recognised as such. Texts marked Unconfirmed in `docs/superpowers/specs/2026-12-21-upgrade-cisco-nxos-design.md` were not checked on a lab switch. | `netcontrol/routes/upgrades.py`, `netcontrol/drivers/cisco_nxos.py` |
 | Upgrades | The Add image file picker does not offer Arista EOS `.swi` files; the server takes them. | `netcontrol/static/frontend/src/pages/Upgrades/NewImageModal.tsx` |
 | Upgrades | On Cisco IOS-XR, Prestage's health check reads CPU and memory with IOS-XE commands (`show processes cpu`, `show platform resources`), so neither is judged; power supplies and fans are not read. | `netcontrol/routes/upgrades.py` (`_resource_use`, `_environment_problems`) |
