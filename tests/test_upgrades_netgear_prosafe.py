@@ -261,6 +261,19 @@ async def test_dropped_session_fails_and_turns_the_scp_server_off_again(run) -> 
 
 
 @pytest.mark.asyncio
+async def test_a_rejected_scp_server_line_leaves_configuration_mode(run) -> None:
+    run["switch"].replies["ip scp server enable"] = "% Invalid input detected at '^' marker."
+    await _transfer(run)
+    commands = run["switch"].commands
+    assert commands[commands.index("ip scp server enable") + 1] == "exit"
+    assert run["row"]["transfer_status"] == "failed"
+    assert "did not accept 'ip scp server enable'" in run["row"]["error_message"]
+    assert run["pushes"] == []
+    assert run["switch"].scp_server is False
+    assert run["row"]["scp_server_enabled"] == 0
+
+
+@pytest.mark.asyncio
 async def test_server_left_on_by_a_cut_off_run_is_turned_off(run) -> None:
     run["switch"].scp_server = True
     run["switch"].backup = _TARGET

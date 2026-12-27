@@ -6851,9 +6851,13 @@ async def _scp_server_left_on(dev_id: int) -> bool:
 
 async def _set_scp_server(conn, driver, *, enable: bool) -> str:
     """Turn the SCP server on or off and read it back. Why it did not change, or ``""``."""
-    for line in driver.upgrade_scp_server_commands(enable=enable):
+    lines = driver.upgrade_scp_server_commands(enable=enable)
+    for number, line in enumerate(lines):
         output = await asyncio.to_thread(conn.send_command, line, expect_string=_SLOT_PROMPT, read_timeout=60)
         if command_rejected(output or ""):
+            # Past the first line the session is in configuration mode: leave it.
+            if 0 < number < len(lines) - 1:
+                await asyncio.to_thread(conn.send_command, lines[-1], expect_string=_SLOT_PROMPT, read_timeout=60)
             return f"The switch did not accept '{line}'"
     config = await _slot_show(conn, driver.upgrade_transfer_show_command(), 120)
     if not config.strip() or command_rejected(config):
