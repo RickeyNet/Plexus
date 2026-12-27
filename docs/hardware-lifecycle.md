@@ -113,7 +113,9 @@ model, serial, site or organization; the stage and coverage filters, the
 summary counts, **Export CSV** and the alert check cover inventory devices
 only. An account limited to selected inventory groups sees only the Meraki
 devices that are also inventory devices of its groups. A Meraki device is
-listed once Software Versions tracks it, which needs a firmware version.
+listed once Software Versions tracks it, which needs a firmware version. A
+device at end of support can raise a software alert, turned on in the Software
+settings ([how](software-versions.md#meraki-hardware-end-of-life)).
 
 ## Alerts
 
