@@ -127,6 +127,31 @@ FEATURES = (
         ),
     ),
     Feature(
+        "/software/:tab?",
+        "extend-upgrade-campaign",
+        (
+            Workflow(
+                "Run an upgrade campaign phase",
+                "POST",
+                "/api/upgrades/campaigns/{campaign_id}/execute",
+                "netcontrol/routes/upgrades.py",
+                "/software/upgrades",
+                "pages/Upgrades/PhaseConfirmModal.tsx",
+                "api/upgrades.ts",
+                "useExecuteUpgradePhase",
+                ("tests/test_upgrades_owner_access.py", "tests/test_upgrades_chassis_health.py"),
+                related_backend=(
+                    BackendRef("netcontrol/routes/upgrades.py", "_require_campaign"),
+                    BackendRef("netcontrol/routes/upgrades.py", "_start_scheduled_phase"),
+                    BackendRef("netcontrol/routes/upgrades.py", "_run_phase"),
+                    BackendRef("netcontrol/routes/upgrades.py", "_device_activate"),
+                    BackendRef("netcontrol/routes/upgrades.py", "_boot_vars_gate"),
+                ),
+                invariant="Running a phase requires campaign write access; scheduled activation resolves credentials again at run time.",
+            ),
+        ),
+    ),
+    Feature(
         "/dcim/:tab?",
         "change-dcim-or-circuits",
         (
@@ -190,6 +215,29 @@ FEATURES = (
             ),
         ),
     ),
+    Feature(
+        "/monitoring/:tab?/:sub?",
+        "add-monitoring-metric-or-alert",
+        (
+            Workflow(
+                "Evaluate SLA targets and alerts",
+                "POST",
+                "/api/sla/evaluate",
+                "netcontrol/routes/monitoring.py",
+                "/monitoring/configure/sla-targets",
+                "pages/Monitoring/SlaTargetsTab.tsx",
+                "api/monitoring.ts",
+                "useEvaluateSla",
+                ("tests/test_sla_evaluation.py",),
+                related_backend=(
+                    BackendRef("netcontrol/routes/monitoring.py", "run_sla_cycle"),
+                    BackendRef("netcontrol/routes/monitoring.py", "evaluate_sla_targets"),
+                    BackendRef("netcontrol/routes/topology_sla.py", "evaluate_topology_sla_targets"),
+                ),
+                invariant="Roll up completed periods before evaluating host and topology targets; no data resolves no host alert.",
+            ),
+        ),
+    ),
 )
 
 
@@ -223,7 +271,7 @@ def feature_lookup(
     lines = [
         "# Feature workflow lookup",
         "",
-        "Selected IPAM, Software, DCIM and Circuits workflows. Search by SPA path, endpoint, or task.",
+        "Selected IPAM, Software, Upgrades, DCIM, Circuits and Monitoring workflows. Search by SPA path, endpoint, or task.",
         "Handlers come from the API route map. UI, logic and test links are curated pointers, not measured coverage.",
     ]
     for feature in FEATURES:

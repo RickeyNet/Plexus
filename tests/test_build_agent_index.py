@@ -213,6 +213,15 @@ def test_feature_lookup_connects_routes_hooks_and_explicit_tests(builder):
     assert "`update_settings_api`" in settings
     assert "`tests/test_software_lifecycle.py`" in settings
 
+    upgrade = index.split("`POST /api/upgrades/campaigns/{campaign_id}/execute`", 1)[1].split("\n##", 1)[0]
+    assert "`useExecuteUpgradePhase`" in upgrade
+    assert "`execute_phase`" in upgrade
+    assert "`_require_campaign`" in upgrade
+    assert "`_start_scheduled_phase`" in upgrade
+    assert "`_device_activate`" in upgrade
+    assert "`tests/test_upgrades_owner_access.py`" in upgrade
+    assert "`tests/test_upgrades_chassis_health.py`" in upgrade
+
     rack = index.split("`PUT /api/dcim/hosts/{host_id}/placement`", 1)[1].split("\n###", 1)[0]
     assert "`/dcim/racks`" in rack
     assert "`usePlaceHost`" in rack
@@ -234,6 +243,13 @@ def test_feature_lookup_connects_routes_hooks_and_explicit_tests(builder):
     assert "`update_circuit`" in circuit
     assert "`routes/db/circuits.py` (`update_circuit_termination`)" in circuit
     assert "`tests/test_circuits.py`" in circuit
+
+    sla = index.split("`POST /api/sla/evaluate`", 1)[1].split("\n##", 1)[0]
+    assert "`useEvaluateSla`" in sla
+    assert "`admin_evaluate_sla`" in sla
+    assert "`run_sla_cycle`" in sla
+    assert "`evaluate_topology_sla_targets`" in sla
+    assert "`tests/test_sla_evaluation.py`" in sla
 
 
 def test_feature_lookup_requires_registered_endpoint(builder):
