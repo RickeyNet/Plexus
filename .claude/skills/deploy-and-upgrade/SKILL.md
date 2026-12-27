@@ -7,6 +7,7 @@ description: Use when changing how Plexus is deployed or upgraded - Dockerfile, 
 
 ## Inputs
 
+- No `agent-index/generated/`? Run `python tools/build_agent_index.py` first.
 - `agent-index/operations.md`: "Image", "Compose", "deploy/", "In-app updates",
   "Environment variables", "Versioning and release notes", "Gotchas"
   (`agent-index/generated/sections/operations.md`).
@@ -49,4 +50,4 @@ description: Use when changing how Plexus is deployed or upgraded - Dockerfile, 
    `Dockerfile` (base digest, apt upgrade).
 9. Add a `CHANGELOG.md` line under `## Unreleased`; operators read it.
 
-Finish: `python tools/verify.py` (it rebuilds the agent index).
+Finish: `python tools/verify.py`.

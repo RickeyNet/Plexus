@@ -669,7 +669,7 @@ interface AlertsCardProps {
   isAcknowledging: (alertId: number) => boolean;
 }
 
-function AlertsCard({ alerts, search, canWrite, onAcknowledge, isAcknowledging }: AlertsCardProps) {
+export function AlertsCard({ alerts, search, canWrite, onAcknowledge, isAcknowledging }: AlertsCardProps) {
   const open = alerts.filter((a) => !a.acknowledged).length;
   return (
     <div className="card">

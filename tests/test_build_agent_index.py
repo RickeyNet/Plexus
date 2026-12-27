@@ -260,6 +260,37 @@ def test_feature_lookup_rejects_missing_backend_symbol(builder, monkeypatch):
         )
 
 
+def test_build_creates_and_repairs_the_untracked_folder(builder, monkeypatch, tmp_path, capsys):
+    """Missing, then cut off partway: ``--check`` says so and a plain run puts it right."""
+    out = tmp_path / "agent-index" / "generated"
+    monkeypatch.setattr(builder, "ROOT", tmp_path)
+    monkeypatch.setattr(builder, "OUT", out)
+    monkeypatch.setattr(builder, "build", lambda: {"a.md": "a\n", "maps/b.md": "b\n"})
+    assert builder.main(["--check"]) == 1
+    assert "is missing" in capsys.readouterr().out
+    assert not out.exists()
+    assert builder.main([]) == 0
+    assert builder.main(["--check"]) == 0
+
+    (out / "maps" / "b.md").unlink()
+    (out / "a.md").write_text("half", encoding="utf-8")
+    (out / "old.md").write_text("no longer made", encoding="utf-8")
+    capsys.readouterr()
+    assert builder.main(["--check"]) == 1
+    assert "out of date: a.md, maps/b.md, old.md (no longer made)" in capsys.readouterr().out
+    assert builder.main([]) == 0
+    assert sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()) == ["a.md", "maps/b.md"]
+    assert (out / "a.md").read_text(encoding="utf-8") == builder.HEADER + "a\n"
+
+
+def test_git_does_not_track_the_generated_folder():
+    listed = subprocess.run(
+        ["git", "ls-files", "agent-index/generated"], cwd=ROOT, capture_output=True, text=True, check=True
+    ).stdout
+    assert listed == "", "run: git rm -r --cached agent-index/generated"
+    subprocess.run(["git", "check-ignore", "-q", "--no-index", "agent-index/generated/skills.md"], cwd=ROOT, check=True)
+
+
 def test_status_line_is_read_and_kept_out_of_the_summary(builder):
     """A ``Status:`` line anywhere in a module docstring or leading comment; none means live."""
     first = '"""Status: unwired - nothing imports it.\n\nThe example widget package.\n"""\n'

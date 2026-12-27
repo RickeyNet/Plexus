@@ -10,6 +10,7 @@ Generated lists (do not repeat them here): every source file with its one-line p
 [../generated/frontend-files/](../generated/frontend-files/README.md), every route in `App.tsx`
 [../generated/frontend-routes.md](../generated/frontend-routes.md), every test file
 [../generated/test-files/](../generated/test-files/README.md). They say *what exists*; this file says *how it fits*.
+No `generated/` folder? Run `python tools/build_agent_index.py` first.
 
 ## Stack
 

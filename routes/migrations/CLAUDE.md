@@ -27,4 +27,4 @@ Guide: `agent-index/backend/database.md`. Steps: the `add-db-table-or-query` ski
 - **Verify:** `tests/test_schema_index_order.py`, the domain tests, and
   `python tools/upgrade_check.py --from-ref HEAD` (needs `PLEXUS_TEST_PG_URL`;
   CI runs it against the last published build). Then
-  `python tools/build_agent_index.py` (the table map reads migrations).
+  `python tools/build_agent_index.py` (also when that map is missing).

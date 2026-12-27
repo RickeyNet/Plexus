@@ -77,6 +77,8 @@ def test_capabilities_follow_the_driver():
     assert supports_config_capture("juniper_junos") and not supports_config_capture("no_such_driver")
     # OPNsense: SNMP polling, and its config backup comes from the collection, not SSH.
     assert capabilities("opnsense") == {"snmp_polling": True, "config_backup": False}
+    # A Cato Socket is polled over SNMP and has no configuration capture.
+    assert capabilities("cato_socket") == {"snmp_polling": True, "config_backup": False}
 
 
 @pytest.mark.parametrize(
@@ -86,7 +88,7 @@ def test_capabilities_follow_the_driver():
         ("meraki", _node("x:N_1:core", "external", "core", model="Cisco NX-OS 10.2"), "cisco_nxos"),
         ("meraki", _node("x:N_1:edge", "external", "edge", model="Juniper Junos"), "juniper_junos"),
         ("meraki", _node("x:N_1:phone", "external", "phone", model="IP Phone"), "icmp_only"),
-        ("cato", _node("d:1", "appliance", "socket", model="X1500"), "icmp_only"),
+        ("cato", _node("d:1", "appliance", "socket", model="X1500"), "cato_socket"),
         ("fmc", _node("d:u-1", "appliance", "ftd1", model="Cisco Firepower 1120 Threat Defense"), "cisco_ftd"),
         ("fmc", _node("d:u-2", "appliance", "asa1", model="Cisco Adaptive Security Appliance"), "cisco_asa"),
         ("anyconnect", _node("d:u-3", "appliance", "ftd2", model="Threat Defense"), "cisco_ftd"),

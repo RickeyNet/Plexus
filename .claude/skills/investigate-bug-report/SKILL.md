@@ -7,6 +7,7 @@ description: Use when the user reports a bug seen on their deployed Plexus - a w
 
 ## Inputs
 
+- No `agent-index/generated/`? Run `python tools/build_agent_index.py` first.
 - `agent-index/operations.md`: "Compose", "Environment variables", "Versioning
   and release notes", "Gotchas" (`agent-index/generated/sections/operations.md`).
 - `deploy/DEPLOYMENT.md`: "Status & Monitoring", "View Logs".

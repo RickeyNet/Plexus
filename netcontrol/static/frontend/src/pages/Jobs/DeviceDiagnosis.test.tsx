@@ -20,8 +20,22 @@ const state = vi.hoisted(() => ({
   answer: null as unknown,
   cancelled: [] as number[],
   pathRead: [] as unknown[],
+  outputRead: [] as unknown[],
 }));
 
+vi.mock('@/api/commandRuns', () => ({
+  useCommandRunOutput: (runId: number, runHostId: number) => {
+    state.outputRead.push([runId, runHostId]);
+    return {
+      data: {
+        error: '',
+        secrets_masked: false,
+        outputs: [{ command: 'show ip bgp summary', status: 'ok', output: 'Neighbor 192.0.2.9 Idle', error: '', truncated: false }],
+      },
+      isError: false,
+    };
+  },
+}));
 vi.mock('@/api/auth', () => ({ useAuthStatus: () => ({ data: state.auth }) }));
 vi.mock('@/api/diagnosis', () => ({
   useRunbooks: () => ({ data: state.runbooks, isError: false }),
@@ -44,8 +58,8 @@ vi.mock('@/api/diagnosis', () => ({
   }),
   useCancelDiagnosis: () => ({ isPending: false, error: null, mutate: (id: number) => state.cancelled.push(id) }),
 }));
-vi.mock('@/api/inventory', () => ({
-  useInventoryGroupsFull: () => ({ data: state.listedType, isLoading: false }),
+vi.mock('@/api/deviceDetail', () => ({
+  useHostHealth: () => ({ data: { device_type: state.listedType }, isLoading: false }),
 }));
 vi.mock('@/api/serviceMonitoring', () => ({
   usePathTests: () => ({
@@ -145,6 +159,7 @@ beforeEach(() => {
     answer: null,
     cancelled: [],
     pathRead: [],
+    outputRead: [],
   });
   host = document.createElement('div');
   document.body.append(host);
@@ -266,6 +281,21 @@ describe('DeviceDiagnosis', () => {
     root = createRoot(host);
     render();
     expect(button('View path of Look 1')).toBeUndefined();
+  });
+
+  it('opens the output of an ended show step, and offers none while the step runs', () => {
+    const ran = { kind: 'show', command_run_id: 31, command_run_host_id: 44, started_at: '2026-01-02 03:00:05' } as const;
+    state.runs = [{ ...RUNNING, steps: [step(1, ran)] }];
+    show();
+    expect(results()).toEqual(['Running']);
+    expect(button('View output of Look 1')).toBeUndefined();
+
+    state.runs = [run(9, { steps: [step(1, { ...ran, result: 'pass' })] })];
+    show();
+    expect(state.outputRead).toEqual([]);
+    click('View output of Look 1');
+    expect(state.outputRead[0]).toEqual([31, 44]);
+    expect(document.querySelector('[role="dialog"]')!.textContent).toContain('Neighbor 192.0.2.9 Idle');
   });
 
   it('shows earlier runs, and on an alert page no other run as its finding', () => {

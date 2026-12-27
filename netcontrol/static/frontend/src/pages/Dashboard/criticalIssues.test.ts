@@ -404,7 +404,7 @@ describe('monitoringIssues (the Right now rows of Monitoring > Alerts)', () => {
   it('opens the Monitoring list of what each device row counts, the integration rows as they are', () => {
     const rows = monitoringIssues(devices, topo);
     const byKey = Object.fromEntries(rows.map((i) => [i.key, i.target]));
-    expect(byKey['interfaces-down']).toEqual({ to: '/monitoring?down=if_down' });
+    expect(byKey['interfaces-down']).toEqual({ to: '/monitoring/devices/interfaces?kind=counted' });
     expect(byKey['devices-down']).toEqual({ to: '/monitoring?problems=1' });
     expect(byKey['topology-down']).toEqual({ to: topologyAvailabilityLink(null, { state: 'down' }) });
     expect(byKey['topology-degraded']).toEqual({ to: '/monitoring/availability/integrations?state=degraded' });

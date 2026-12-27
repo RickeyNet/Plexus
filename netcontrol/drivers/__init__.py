@@ -27,6 +27,7 @@ from netcontrol.drivers import (  # noqa: F401
     apc,
     arista_eos,
     aruba,
+    cato,
     cisco_ftd,
     cisco_ios,
     cisco_nxos,

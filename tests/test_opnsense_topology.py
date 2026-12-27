@@ -34,6 +34,7 @@ from __future__ import annotations
 import base64
 import copy
 import json
+import time
 from datetime import UTC, datetime
 
 import httpx
@@ -978,12 +979,13 @@ def _forget_cached_snapshots(request):
 
 
 def _wait(client, job_id: str) -> dict:
-    job: dict = {}
-    for _ in range(400):
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
         job = client.get(f"/api/sources/builds/{job_id}").json()
         if job["status"] != "running":
-            break
-    return job
+            return job
+        time.sleep(0.05)
+    raise AssertionError("the source build did not finish")
 
 
 def _create(client, **fields):

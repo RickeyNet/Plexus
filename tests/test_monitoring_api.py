@@ -905,7 +905,9 @@ def test_acknowledge_matching_honours_each_filter(monkeypatch, request, body, ex
 
     resp = client.post("/api/monitoring/alerts/acknowledge-matching", json=body)
     assert resp.status_code == 200, resp.text
-    assert resp.json() == {"ok": True, "acknowledged": len(expected)}
+    done = resp.json()
+    assert isinstance(done.pop("change_id"), int)
+    assert done == {"ok": True, "acknowledged": len(expected)}
 
     after = _alert_rows()
     for key in ("a1", "a2", "a3", "a4", "a5", "a6"):
@@ -990,7 +992,7 @@ def _resolve_matching(client, body: dict) -> int:
     assert preview.status_code == 200, preview.text
     done = client.post(_RESOLVE_URL, json={**body, "max_id": preview.json()["max_id"]})
     assert done.status_code == 200, done.text
-    assert done.json() == {"ok": True, "resolved": preview.json()["matching"]}
+    assert done.json()["resolved"] == preview.json()["matching"]
     return done.json()["resolved"]
 
 
@@ -1066,7 +1068,7 @@ def test_resolve_matching_resolves_10000_alerts_and_audits_once(monkeypatch, req
     asyncio.run(_insert(10001, 10001))
 
     resp = client.post(_RESOLVE_URL, json={"metric": "cpu", "max_id": preview["max_id"]})
-    assert resp.json() == {"ok": True, "resolved": 10000}
+    assert resp.json()["resolved"] == 10000
     assert client.get("/api/monitoring/alerts?state=unresolved&with_total=true").json()["total"] == 1
     assert len(audits) == 1
     assert audits[0][0] == ("monitoring", "alerts.matching_resolved")
@@ -1107,6 +1109,120 @@ def test_resolve_matching_refuses_bad_filters(monkeypatch, request):
 
 
 # ── Alert detail ─────────────────────────────────────────────────────────────
+
+
+_CHANGES_URL = "/api/monitoring/alert-changes"
+_STATE_COLUMNS = (
+    "state",
+    "acknowledged",
+    "acknowledged_by",
+    "acknowledged_at",
+    "ack_expires_at",
+    "resolved_at",
+    "resolved_by",
+    "cleared_at",
+)
+
+
+def _alert_states(w: dict[str, int], *keys: str) -> dict[str, tuple]:
+    rows = _alert_rows()
+    return {key: tuple(rows[w[key]][col] for col in _STATE_COLUMNS) for key in keys}
+
+
+@pytest.mark.parametrize("action", ["resolve", "acknowledge"])
+def test_undo_bulk_change_restores_each_alert_of_a_group(monkeypatch, request, action):
+    client = _auth_client(monkeypatch, request)
+    w = _match_world()
+    # The branch group: a3 and a5 open, a4 acknowledged by an operator.
+    group = {"group_by": "device", "group_key": str(w["branch"])}
+    before = _alert_states(w, "a3", "a4", "a5")
+
+    done = client.post(f"/api/monitoring/alerts/{action}-matching", json=group).json()
+    changed = 3 if action == "resolve" else 2
+    assert done[f"{action}d"] == changed
+    # The source sees a3's condition gone in between.
+    asyncio.run(db.resolve_monitoring_alerts("match:a3"))
+    source_resolved = _alert_states(w, "a3")
+
+    [change] = client.get(_CHANGES_URL).json()["changes"]
+    assert (change["id"], change["action"]) == (done["change_id"], action)
+    assert (change["alerts"], change["changed_since"], change["skipped"]) == (changed - 1, 1, 0)
+
+    result = client.post(f"{_CHANGES_URL}/{change['id']}/undo").json()
+    assert result == {"ok": True, "restored": changed - 1, "skipped": 0, "changed_since": 1}
+    assert _alert_states(w, "a4", "a5") == {key: before[key] for key in ("a4", "a5")}
+    assert _alert_states(w, "a3") == source_resolved
+    assert _alert_rows()[w["a3"]]["state"] == "resolved"
+    assert client.get(_CHANGES_URL).json()["changes"] == []
+
+
+def test_undo_leaves_alerts_raised_again_or_changed_by_another_user(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+    w = _match_world()
+    done = client.post(_RESOLVE_URL, json={"metric": "cpu"}).json()
+    assert done["resolved"] == 3
+    # a1's condition is still there: a new alert. Someone else notes nothing on a6
+    # but its source clears it.
+    asyncio.run(
+        db.create_monitoring_alert(
+            w["core"], None, "threshold", "cpu", "CPU again", "warning", dedup_key="match:a1", notify=False
+        )
+    )
+    asyncio.run(db.resolve_monitoring_alerts("match:a6"))
+
+    result = client.post(f"{_CHANGES_URL}/{done['change_id']}/undo").json()
+    assert (result["restored"], result["changed_since"]) == (1, 2)
+    rows = _alert_rows()
+    assert rows[w["a4"]]["state"] == "acknowledged" and rows[w["a4"]]["acknowledged_by"] == "night-shift"
+    assert rows[w["a1"]]["state"] == rows[w["a6"]]["state"] == "resolved"
+
+    acked = client.post("/api/monitoring/alerts/acknowledge-matching", json={"metric": "memory"}).json()
+    asyncio.run(db.acknowledge_monitoring_alert(w["a2"], "day-shift"))
+    result = client.post(f"{_CHANGES_URL}/{acked['change_id']}/undo").json()
+    assert (result["restored"], result["changed_since"]) == (0, 1)
+    assert _alert_rows()[w["a2"]]["acknowledged_by"] == "day-shift"
+
+
+def test_undo_bulk_change_needs_write_access_to_the_alerts(monkeypatch, request):
+    admin = _auth_client(monkeypatch, request)
+    w = _match_world()
+    features = ["monitoring", "monitoring.write"]
+    east = user_client(admin, "undo-east-writer", features=features, write_groups=[w["east"]])
+    reader = user_client(admin, "undo-east-reader", features=features, read_groups=[w["east"]])
+    viewer = user_client(admin, "undo-viewer", features=["monitoring"], write_groups=[w["east"]])
+    change_id = admin.post(_RESOLVE_URL, json={"metric": "cpu"}).json()["change_id"]
+    url = f"{_CHANGES_URL}/{change_id}/undo"
+
+    assert viewer.post(url).status_code == 403
+    assert reader.get(_CHANGES_URL).json()["changes"] == []
+    assert reader.post(url).status_code == 404
+    assert _alert_rows()[w["a1"]]["state"] == "resolved"
+
+    [change] = east.get(_CHANGES_URL).json()["changes"]
+    assert (change["alerts"], change["skipped"]) == (2, 1)
+    result = east.post(url).json()
+    assert (result["restored"], result["skipped"]) == (2, 1)
+    rows = _alert_rows()
+    assert rows[w["a1"]]["state"] == "open" and rows[w["a6"]]["state"] == "resolved"
+
+
+def test_undo_bulk_change_is_audited_and_sends_no_overdue_escalation(monkeypatch, request):
+    from netcontrol.routes import monitoring
+
+    client = _auth_client(monkeypatch, request)
+    w = _match_world()
+    change_id = client.post(_RESOLVE_URL, json={"metric": "memory"}).json()["change_id"]
+    audits: list[tuple] = []
+
+    async def record(*args, **kwargs):
+        audits.append((args, kwargs))
+
+    monkeypatch.setattr(monitoring, "_audit", record)
+    assert client.post(f"{_CHANGES_URL}/{change_id}/undo").status_code == 200
+    assert audits[0][0] == ("monitoring", "alerts.bulk_change_undone")
+    assert audits[0][1]["detail"] == f"change={change_id} action=resolve restored=1 skipped=0 changed_since=0"
+    assert _alert_rows()[w["a2"]]["notices_quiet_before"]
+    assert client.post(f"{_CHANGES_URL}/{change_id}/undo").status_code == 404
 
 
 def _detail_world() -> dict[str, int]:
@@ -1850,6 +1966,58 @@ def test_all_matching_devices_reaches_past_one_page_and_skips_what_the_user_may_
     assert sorted(off) == sorted(w["easthosts"])
 
 
+def test_undoing_a_bulk_mode_change_gives_every_device_the_mode_it_had(monkeypatch, request):
+    admin = _auth_client(monkeypatch, request)
+    w = _fleet_beyond_one_page(count=4)
+    full, ping, inherit, off = w["easthosts"]
+
+    def _set(client, ids, mode):
+        body = {"host_ids": ids, "monitoring_mode": mode, "skip_denied": True}
+        response = client.post("/api/hosts/monitoring-mode", json=body)
+        assert response.status_code == 200
+        return response.json()
+
+    for host, mode in ((full, "full"), (ping, "ping"), (off, "off")):
+        _set(admin, [host], mode)
+    before = _host_modes()
+    assert [before[h] for h in (full, ping, inherit, off)] == ["full", "ping", None, "off"]
+
+    change = _set(admin, w["easthosts"] + w["westhosts"], "off")["change_id"]
+    url = f"/api/hosts/monitoring-mode/changes/{change}/undo"
+
+    # A user who may not write the west group leaves it alone and is told how many.
+    scoped = user_client(
+        admin,
+        "undo-east-writer",
+        features=["monitoring", "inventory", "inventory.write"],
+        read_groups=[w["east"], w["west"]],
+        write_groups=[w["east"]],
+    )
+    listed = scoped.get("/api/hosts/monitoring-mode/changes").json()["changes"][0]
+    assert (listed["id"], listed["devices"], listed["skipped"], listed["changed_since"]) == (change, 3, 2, 0)
+    done = scoped.post(url).json()
+    assert (done["restored"], done["skipped"], done["changed_since"]) == (3, 2, 0)
+    modes = _host_modes()
+    assert {h: modes[h] for h in w["easthosts"]} == {h: before[h] for h in w["easthosts"]}
+    assert {modes[h] for h in w["westhosts"]} == {"off"}
+
+    # A mode chosen since is kept; the rest goes back.
+    chosen, *rest = w["westhosts"]
+    _set(admin, [chosen], "ping")
+    done = admin.post(url).json()
+    assert (done["restored"], done["changed_since"]) == (1, 1)
+    modes = _host_modes()
+    assert modes[chosen] == "ping"
+    assert {h: modes[h] for h in rest} == {h: before[h] for h in rest}
+
+    # Undoing the later change brings the earlier one back into reach.
+    later = admin.get("/api/hosts/monitoring-mode/changes").json()["changes"][0]["id"]
+    admin.post(f"/api/hosts/monitoring-mode/changes/{later}/undo")
+    assert admin.post(url).json()["restored"] == 1
+    assert _host_modes() == before
+    assert admin.post(url).status_code == 404
+
+
 def test_the_matching_host_ids_stay_inside_the_readable_groups(monkeypatch, request):
     admin = _auth_client(monkeypatch, request)
     w = _fleet_beyond_one_page(count=2)
@@ -1900,6 +2068,7 @@ def test_setting_devices_to_off_closes_their_poll_alerts_without_a_recovery_noti
 
     # A mode that keeps the device polled closes nothing.
     ping = admin.post("/api/hosts/monitoring-mode", json={"host_ids": [host], "monitoring_mode": "ping"}).json()
+    assert isinstance(ping.pop("change_id"), int)
     assert ping == {"ok": True, "updated": 1, "skipped": 0, "alerts_closed": 0}
 
     off = admin.post("/api/hosts/monitoring-mode", json={"host_ids": [host], "monitoring_mode": "off"}).json()
@@ -1912,6 +2081,44 @@ def test_setting_devices_to_off_closes_their_poll_alerts_without_a_recovery_noti
     assert rows[alerts["held"]]["acknowledged_by"] == "noc-op"
     for name in ("syslog", "vendor", "other"):
         assert rows[alerts[name]]["state"] == "open"
+    assert notices == []
+
+
+def test_setting_a_group_to_off_closes_the_alerts_of_the_hosts_that_inherit_it(monkeypatch, request):
+    admin = _auth_client(monkeypatch, request)
+    w = _fleet_beyond_one_page(count=2)
+    inherits, own_full = w["easthosts"]
+
+    async def _seed() -> dict[str, int]:
+        await db.set_hosts_monitoring_mode([own_full], "full")
+        return {
+            f"{host_id}:{name}": await db.create_monitoring_alert(
+                host_id=host_id,
+                poll_id=None,
+                alert_type=alert_type,
+                metric=name,
+                message=name,
+                severity="warning",
+                dedup_key=f"{host_id}:{name}",
+            )
+            for host_id in (inherits, own_full)
+            for name, alert_type in (("cpu", "threshold"), ("host_down", "status"))
+        }
+
+    alerts = asyncio.run(_seed())
+    notices: list[dict] = []
+
+    async def _notice(event: dict) -> None:
+        notices.append(event)
+
+    monkeypatch.setattr("routes.db.monitoring._alert_resolved_hook", _notice)
+
+    assert admin.put(f"/api/inventory/{w['east']}", json={"name": "mode-east", "monitoring_mode": "off"}).status_code == 200
+    rows = _alert_rows()
+    for name in ("cpu", "host_down"):
+        row = rows[alerts[f"{inherits}:{name}"]]
+        assert (row["state"], row["resolved_by"]) == ("resolved", "auto-resolved (monitoring off)")
+        assert rows[alerts[f"{own_full}:{name}"]]["state"] == "open"
     assert notices == []
 
 

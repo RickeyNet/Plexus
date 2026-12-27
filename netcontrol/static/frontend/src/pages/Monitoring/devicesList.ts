@@ -7,6 +7,8 @@ import { MONITORED_BY_FILTERS, MONITORING_MODE_LABELS } from '@/lib/monitoringMo
 
 import { ALERTS_BASE } from './monitoringTabs';
 
+import { downInterfacesLink } from './downInterfaces';
+
 /** The path of the Devices list. */
 export const DEVICES_LIST_PATH = '/monitoring';
 
@@ -80,8 +82,8 @@ export function summaryTiles(s: MonitoringSummary | undefined): SummaryTile[] {
       label: 'IF Down',
       value: s?.interfaces_down ?? '-',
       tone: ifDown > 0 ? 'warning' : undefined,
-      to: devicesListLink({ down: 'if_down' }),
-      title: 'Show the devices with an interface down',
+      to: downInterfacesLink(),
+      title: 'Show the down interfaces',
     },
     { label: 'VPN Up', value: s?.vpn_tunnels_up ?? '-' },
     {
@@ -126,6 +128,37 @@ export function monitoringModeResult(updated: number, skipped: number, alertsClo
   return [
     `Monitoring was set on ${devicesText(updated)}.`,
     alertsClosed ? `${countLabel(alertsClosed, 'open alert was', 'open alerts were')} closed.` : '',
+    skipped ? skippedText(skipped) : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+/** What a bulk change set, in words. */
+export function monitoringModeChangeLabel(mode: MonitoringMode | null): string {
+  return mode === null ? 'Inherit from group' : MONITORING_MODE_LABELS[mode];
+}
+
+function changedSinceText(count: number): string {
+  return `${countLabel(count, 'device was', 'devices were')} changed again since and ${count === 1 ? 'is' : 'are'} left as ${count === 1 ? 'it is' : 'they are'}.`;
+}
+
+/** The question before a bulk change is undone. */
+export function monitoringUndoConfirm(devices: number, skipped: number, changedSince: number): string {
+  return [
+    `Return ${devicesText(devices)} to the monitoring mode ${devices === 1 ? 'it' : 'each'} had before this change? A device that returns to Off has its open poll alerts closed without a recovery notice.`,
+    changedSince ? changedSinceText(changedSince) : '',
+    skipped ? skippedText(skipped) : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+/** What the undo did. */
+export function monitoringUndoResult(restored: number, skipped: number, changedSince: number): string {
+  return [
+    `${countLabel(restored, 'device has', 'devices have')} the monitoring mode from before the change.`,
+    changedSince ? changedSinceText(changedSince) : '',
     skipped ? skippedText(skipped) : '',
   ]
     .filter(Boolean)

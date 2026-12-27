@@ -3,7 +3,7 @@
 Read this before writing any component, hook or formatter in the frontend: the thing you need probably
 exists in `src/components/` or `src/lib/` (paths below are under `netcontrol/static/frontend/src/`).
 Reuse or extend it with a prop; never paste a second copy. Conventions and recipes: [overview.md](overview.md).
-Full file list with one-line purposes: [../generated/frontend-files/](../generated/frontend-files/README.md).
+Full file list with one-line purposes: [../generated/frontend-files/](../generated/frontend-files/README.md). No `generated/` folder? Run `python tools/build_agent_index.py` first.
 
 ## Components (`components/`)
 

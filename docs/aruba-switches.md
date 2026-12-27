@@ -31,7 +31,8 @@ switch's SNMP system description.
 | SNMPv3 setup playbook | Yes | Yes | No |
 | Model, serial and version at discovery | SNMP + `show version` / `show system` | SNMP + `show version` / `show system information` | SNMP |
 | Software version tracking | Platform `aos-cx` | Platform `aos-switch` | Platform `instant-on` |
-| NetFlow / sFlow setup, software upgrade tool | No | No | No |
+| NetFlow / sFlow setup | No | No | No |
+| [Software upgrade tool](upgrade-tool-guide.md#aruba-aos-cx) | Yes, except VSX pairs | No | No |
 
 ## Instant On switches (1830, 1930, 1960)
 

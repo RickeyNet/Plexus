@@ -62,6 +62,15 @@ export function useSaveRunbook() {
   });
 }
 
+/** Set only the alerts that start a runbook, a built-in one included. */
+export function useSetRunbookAlerts() {
+  const qc = useQueryClient();
+  return useMutation<Runbook, Error, { id: number; version: number; on_alerts: string[] }>({
+    mutationFn: ({ id, ...body }) => apiRequest<Runbook>(`${PATH}/${id}/on-alerts`, { method: 'PUT', body }),
+    onSettled: () => void qc.invalidateQueries({ queryKey: KEY }),
+  });
+}
+
 export type DiagnosisRunStatus = 'running' | 'finished' | 'cancelled' | 'interrupted' | 'skipped';
 
 /** A run without its steps, as the list gives it. */

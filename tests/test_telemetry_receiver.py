@@ -9,6 +9,7 @@ stream binds a free loopback port.
 
 from __future__ import annotations
 
+import asyncio
 import socket
 import struct
 import time
@@ -337,8 +338,20 @@ async def test_a_source_that_is_no_inventory_host_is_refused(receiver):
     try:
         assert listener_sources.inventory_host_id("127.0.0.1") is None
         cpu = telemetry("Cisco-IOS-XE-process-cpu-oper:cpu-usage/cpu-utilization", [node("", leaf("five-minutes", 1))])
-        with pytest.raises(grpc.aio.AioRpcError) as err:
-            await _send(receiver.port, [dialout(cpu)])
+        # The server refuses without reading, so a client still writing can get
+        # INTERNAL instead of the refusal: send only once the call is over.
+        over = asyncio.Event()
+
+        async def requests():
+            await over.wait()
+            yield dialout(cpu)
+
+        async with grpc.aio.insecure_channel(f"127.0.0.1:{receiver.port}") as channel:
+            call = channel.stream_stream(f"/{tr.SERVICE}/{tr.METHOD}")(requests())
+            with pytest.raises(grpc.aio.AioRpcError) as err:
+                async for _reply in call:
+                    pass
+            over.set()
         assert err.value.code() == grpc.StatusCode.PERMISSION_DENIED
         snap = receiver.snapshot()
         assert snap["telemetry_streams_refused"] == 1 and snap["telemetry_received"] == 0

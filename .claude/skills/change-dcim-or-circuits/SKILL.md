@@ -7,6 +7,7 @@ description: Use when changing DCIM or circuit records, rack placement, ports, c
 
 ## Inputs
 
+- No `agent-index/generated/`? Run `python tools/build_agent_index.py` first.
 - `agent-index/generated/feature-lookup.md`: rack placement, cable traces and A/Z termination edits.
 - `agent-index/backend/other-subsystems.md`: DCIM and Circuits rows in "Key files" and "Gotchas, one per subsystem".
 - `agent-index/frontend/shared-ui.md`: catalogue, modal and save helpers.

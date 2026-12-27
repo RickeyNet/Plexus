@@ -1864,12 +1864,29 @@ async def get_deployment_marks(
             tuple(ids),
         )
         host_groups = {r["id"]: r["group_id"] for r in await host_cursor.fetchall()}
+        # Narrow in SQL to the deployments that can target an asked host: one of
+        # the ids as a whole number inside the stored list, or no listed hosts
+        # and one of their groups or a checkpoint row for one of them. The exact
+        # check below still runs, so a rare false match is dropped.
+        listed_sql = "d.host_ids ~ ?"
+        listed_args = (f"(^|[^0-9])({'|'.join(str(h) for h in ids)})([^0-9]|$)",)
+        ran_sql = (
+            f"EXISTS (SELECT 1 FROM deployment_checkpoints c WHERE c.deployment_id = d.id AND c.host_id IN ({ph}))"  # nosec B608 - placeholders only
+        )
+        ran_args = tuple(ids)
+        groups = sorted({g for g in host_groups.values() if g is not None})
+        if groups:
+            ran_sql = f"d.group_id IN ({','.join('?' for _ in groups)}) OR {ran_sql}"
+            ran_args = (*groups, *ran_args)
+        none_listed = "COALESCE(d.host_ids, '') ~ ?"
+        none_args = (r"^\s*(null|\[\s*\])?\s*$",)
+        host_sql = f"({listed_sql} OR ({none_listed} AND ({ran_sql})))"
         cursor = await db.execute(
             f"""SELECT d.id, d.name, d.status, d.started_at, d.finished_at, d.host_ids, d.group_id
                FROM deployments d
-               WHERE {from_sql} AND {to_sql}{" AND " + scope_sql if scope_sql else ""}
+               WHERE {from_sql} AND {to_sql} AND {host_sql}{" AND " + scope_sql if scope_sql else ""}
                ORDER BY d.started_at DESC""",  # nosec B608 - fragments come from trusted helpers
-            (*from_args, *to_args, *scope_args),
+            (*from_args, *to_args, *listed_args, *none_args, *ran_args, *scope_args),
         )
         rows = await cursor.fetchall()
         # Whole-group deployments that recorded hosts: only those hosts count,

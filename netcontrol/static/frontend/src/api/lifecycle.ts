@@ -12,6 +12,7 @@ import type { CoverageState, LifecycleStage, LifecycleFilter } from '@/lib/lifec
 
 import { queryString } from './client';
 import { detailRequest, listOf } from './customData';
+import type { HardwareEoxStatus } from './software';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -127,6 +128,22 @@ export interface FleetStatus {
   settings: LifecycleSettings;
 }
 
+/** A device whose hardware status the Meraki Dashboard reports. */
+export interface VendorLifecycleDevice {
+  device_key: string;
+  /** The inventory host, when the device is also one. */
+  host_id: number | null;
+  name: string;
+  model: string;
+  serial: string;
+  site: string;
+  org_name: string;
+  eox_status: HardwareEoxStatus;
+  /** `YYYY-MM-DD`, '' when the Dashboard states none. */
+  eox_end_of_sale: string;
+  eox_end_of_support: string;
+}
+
 export interface HostLifecycle {
   host_id: number;
   status: DeviceLifecycle;
@@ -180,6 +197,7 @@ export const LIFECYCLE_KEYS = {
   contracts: [...ROOT, 'contracts'] as const,
   host: (hostId: number) => [...ROOT, 'host', hostId] as const,
   choices: [...ROOT, 'choices'] as const,
+  vendor: [...ROOT, 'vendor-status'] as const,
   settings: [...ROOT, 'settings'] as const,
 };
 
@@ -189,6 +207,14 @@ export function useFleetLifecycle(filter: LifecycleFilter) {
   return useQuery<FleetStatus>({
     queryKey: LIFECYCLE_KEYS.status(filter),
     queryFn: ({ signal }) => detailRequest<FleetStatus>(`/lifecycle/status${queryString(filter)}`, { signal }),
+  });
+}
+
+export function useVendorLifecycle() {
+  return useQuery<VendorLifecycleDevice[]>({
+    queryKey: LIFECYCLE_KEYS.vendor,
+    queryFn: async ({ signal }) =>
+      listOf<VendorLifecycleDevice>(await detailRequest('/lifecycle/vendor-status', { signal }), 'devices'),
   });
 }
 

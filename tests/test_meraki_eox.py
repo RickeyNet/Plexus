@@ -24,6 +24,7 @@ from netcontrol.integrations.meraki.sample import build_sample_raw
 from netcontrol.integrations.software.versions import snapshot_devices
 
 import test_software
+from mcp_helpers import user_client
 
 api = test_software.api  # the shared sign-in fixture
 
@@ -216,6 +217,60 @@ def test_tracked_device_carries_the_status_and_an_old_snapshot_carries_none(api,
         node.pop("hardware_eox", None)
     row = _tracked(monkeypatch, old)[flagged["serial"]]
     assert (row["eox_status"], row["eox_end_of_sale"], row["eox_end_of_support"]) == ("", "", "")
+
+
+def test_lifecycle_lists_each_status_within_the_callers_object_scope(api, monkeypatch):
+    """Every status with its dates, no device without one, and a caller limited
+    to an inventory group gets only the Meraki devices that are its hosts."""
+
+    async def inventory() -> tuple[int, int, int]:
+        mine = await db_module.create_group("eox-mine")
+        other = await db_module.create_group("eox-other")
+        return (
+            mine,
+            await db_module.add_host(mine, "eox-mine-sw", "192.0.2.10", "cisco_ios"),
+            await db_module.add_host(other, "eox-other-sw", "192.0.2.11", "cisco_ios"),
+        )
+
+    group_id, mine_host, other_host = asyncio.run(inventory())
+
+    def row(serial: str, status: str, host_id: int | None = None, source: str = "meraki") -> dict:
+        return {
+            "device_key": f"{source}:1:{serial}",
+            "source": source,
+            "org_ref": 1,
+            "host_id": host_id,
+            "name": serial.lower(),
+            "model": "MS120",
+            "serial": serial,
+            "platform": "meraki-ms",
+            "version": "15.21",
+            "eox_status": status,
+            "eox_end_of_sale": "2026-03-31" if status else "",
+            "eox_end_of_support": "",
+        }
+
+    asyncio.run(
+        db_module.replace_software_versions(
+            [
+                row("Q-SALE", "end_of_sale", mine_host),
+                row("Q-NEAR", "near_end_of_support", other_host),
+                row("Q-SUPPORT", "end_of_support"),
+                row("Q-NONE", ""),
+            ]
+        )
+    )
+    path = "/api/lifecycle/vendor-status"
+    listed = {d["serial"]: d for d in api.get(path).json()["devices"]}
+    assert {serial: d["eox_status"] for serial, d in listed.items()} == {
+        "Q-SALE": "end_of_sale",
+        "Q-NEAR": "near_end_of_support",
+        "Q-SUPPORT": "end_of_support",
+    }
+    assert (listed["Q-SALE"]["eox_end_of_sale"], listed["Q-SALE"]["eox_end_of_support"]) == ("2026-03-31", "")
+
+    reader = user_client(api, "eox-scoped-reader", features=["lifecycle"], read_groups=[group_id])
+    assert [d["serial"] for d in reader.get(path).json()["devices"]] == ["Q-SALE"]
 
 
 def test_migration_adds_the_columns_and_runs_twice(api):

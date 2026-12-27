@@ -3,9 +3,9 @@
 For the inventory poll, SNMP/ICMP/SSH health reads, alert
 rules/suppressions, SLA targets and rollups, SNMP traps, syslog rules, the flow
 collector, notification channels/webhooks/SIEM, remote pollers or retention.
-SLA, availability: [SLA workflows](#inventory-and-topology-sla-workflows).
+SLA: [SLA workflows](#inventory-and-topology-sla-workflows).
 Vendor collection: [integrations.md](integrations.md). [Routes and gates](../generated/api-routes/README.md),
-[tables](../generated/db-tables.md).
+[tables](../generated/db-tables.md) (missing? `python tools/build_agent_index.py`).
 
 ## Key files
 
@@ -21,8 +21,7 @@ Vendor collection: [integrations.md](integrations.md). [Routes and gates](../gen
 | CPU / memory from OID walks | `netcontrol/cpu_memory.py`; `tests/test_cpu_memory_reads.py` (per vendor family) |
 | Custom pollers: OID profiles, MIBs, walk, REST | `netcontrol/custom_oids.py`, `safe_expr.py`, `snmp_mibs.py`, `rest_pollers.py`; routes `reporting.py`, `rest_pollers.py` |
 | Status poll; interface choices and walks | `netcontrol/status_poll.py`, `interface_choices.py` |
-| Interface history tiers, day partitions, capacity trend (`interface_utilization_trends`) | `netcontrol/interface_history.py`, `routes/db/interface_history.py` |
-| Daily capacity alert rules (`if_utilization_p95`, `if_days_to_threshold`): judged from the daily tier, never at a poll | `netcontrol/capacity_alerts.py` |
+| Interface history tiers, day partitions, capacity trend and alerts | `netcontrol/interface_history.py`, `capacity_alerts.py`, `routes/db/interface_history.py` |
 | Metric samples, rollups, vendor OID map, trap/syslog receivers | `netcontrol/routes/metrics_engine.py` (`VENDOR_OID_DEFAULTS`, `resolve_oids_for_device`, `emit_metric_samples_from_poll`, `_downsampling_loop`, `start_trap_receiver`, `handle_syslog_message`) |
 | Traps | `netcontrol/snmp_trap_codec.py`, `snmpv3_traps.py`, `snmpv3_engine.py`, `routes/db/snmp_engine.py`, `netcontrol/snmp_traps/` (OID registry per vendor, `name_trap`), `netcontrol/trap_rules.py` |
 | Event viewer | `netcontrol/routes/event_viewer.py` |
@@ -142,8 +141,8 @@ server); new table: a `_retention_steps` row.
 
 Recipe: the `add-background-loop` skill. Every poller, collector, sync and
 prune job is an `async def *_loop()`; the loop contract is in
-[app-and-auth.md](app-and-auth.md) "Startup". Every loop, where it is
-started and its sleep: `agent-index/generated/background-loops.md`.
+[app-and-auth.md](app-and-auth.md) "Startup". All loops:
+`agent-index/generated/background-loops.md`.
 
 - **Started** from the `lifespan` tuple, or by a start/stop pair keeping the
   task in a module global (`notification_channels.start_dispatcher`).

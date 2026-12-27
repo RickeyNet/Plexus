@@ -163,7 +163,9 @@ async def record_host_health_transitions(changes: Iterable[tuple[int, int, str, 
         return
     db = await _dbcore.get_db()
     try:
-        await db.execute("SELECT pg_advisory_xact_lock(?)", (_HISTORY_LOCK_KEY,))
+        # A SELECT alone opens no transaction: the lock would be let go at once.
+        async with db.atomic():
+            await db.execute("SELECT pg_advisory_xact_lock(?)", (_HISTORY_LOCK_KEY,))
         await db.executemany(
             """INSERT INTO host_health_transitions (host_id, old_state, new_state, top_reason)
                SELECT h.id, CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT)

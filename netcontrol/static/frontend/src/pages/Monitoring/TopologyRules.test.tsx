@@ -289,6 +289,14 @@ describe('Availability & SLA > Integrations', () => {
     expect(host.textContent).toContain('Matches 12 now.');
   });
 
+  it("opens the form for one group of what is down, with its match count", async () => {
+    await show(<TopologyAvailabilityPanel />);
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Stop monitoring: Branch-1"]')!.click());
+    expect(field('site').value).toBe('Branch-1');
+    await settle();
+    expect(host.textContent).toContain('Matches 12 now.');
+  });
+
   it('offers it only to an account that may write rules', async () => {
     state.auth = { role: 'user', feature_access: ['monitoring'] };
     await show(<TopologyAvailabilityPanel />);

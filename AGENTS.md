@@ -1,7 +1,7 @@
 # Plexus - Agent Context
 
 ## Start here (all agents)
-- Open [agent-index/README.md](agent-index/README.md) for the area guide and [the skill and folder-rule catalog](agent-index/generated/skills.md) for the recipe. Read the matching folder rules before editing, even if your harness does not load `CLAUDE.md`. Skills are plain Markdown and do not require a plugin.
+- Open [agent-index/README.md](agent-index/README.md) for the area guide and the skill and folder-rule catalog (`agent-index/generated/skills.md`) for the recipe. Read the matching folder rules before editing, even if your harness does not load `CLAUDE.md`. Skills are plain Markdown and do not require a plugin.
 - **Never commit or push.** The user reviews and commits. End a report of repo changes with a ready-to-use commit message.
 - **Close every task with next steps** (A is always `commit staging`, then up to 3 ranked suggestions tied to the work, each accepted by its letter) per [the proactive-next-steps skill](.claude/skills/proactive-next-steps/SKILL.md).
 - **Keep live environment data out of the repo**, including logs, fixtures, docs and commit messages; use invented identifiers, `example.com` and documentation address ranges. See [agent workflow](agent-index/agent-workflow.md) for the full rule.
@@ -96,10 +96,11 @@ vendors are Cisco, Cato, AWS and Azure; a gap there is a bug, not a backlog item
 
 ## Agent Index
 - Start with `agent-index/README.md`: a short map that routes each kind of task to one area guide, plus generated maps of built-in FastAPI routes (with declared dependencies), table definitions, source files and test files under `agent-index/generated/`, and each guide's headings with line ranges under `agent-index/generated/sections/`
+- Git does not track `agent-index/generated/`: when it is missing (a new clone or worktree) or old (after a pull or merge), run `python tools/build_agent_index.py` first; never commit it
 - Grep the generated maps instead of reading them whole
 - Check `agent-index/known-issues.md` (tracked bugs and stale docs) and `agent-index/generated/decisions.md` (deliberate choices) before reporting or "fixing" something
 - `python tools/outline.py <file>` outlines a large file with line ranges. `python tools/verify.py --list` previews targeted checks; `--strict` fails if a planned check was skipped. Check `.github/workflows/ci.yml` for gates outside that plan.
-- After adding, renaming or removing a file, route, table or skill, or editing an indexed guide or skill trigger, run `python tools/build_agent_index.py` (CI runs `--check`); fix a hand-written guide in the same change when the change makes it wrong
+- After adding, renaming or removing a file, route, table or skill, or editing an indexed guide or skill trigger, rerun `python tools/build_agent_index.py` (CI builds its own copy and fails when the build does); fix a hand-written guide in the same change when the change makes it wrong
 
 ## File Size Warning
 - `routes/database.py` is ~5,000 lines (most of it the base `SCHEMA`; queries live in `routes/db/*.py`) - use offset/limit when reading; `agent-index/generated/backend-files/` flags the other large files

@@ -898,6 +898,8 @@ PALOALTO_PANOS = ShowCommands(
 ARUBA_AOSCX = ShowCommands(
     (
         "show version",
+        "show images",
+        "show needed-updates",
         "show system",
         "show clock",
         "show module",
@@ -983,6 +985,8 @@ ARUBA_OSSWITCH = ShowCommands(
     (
         "show version",
         "show system",
+        "show flash",
+        "show config files",
         "show time",
         "show uptime",
         "show cpu",
@@ -999,6 +1003,8 @@ ARUBA_OSSWITCH = ShowCommands(
         "show trunks",
         "show lacp",
         "show stacking",
+        "show vsf",
+        "show redundancy",
         "show power-over-ethernet",
         "show logging",
     ),
@@ -1036,6 +1042,17 @@ ARUBA_OSSWITCH = ShowCommands(
         "interfaces": ("show interfaces brief",),
         "mac": ("show mac-address",),
         "arp": ("show arp",),
+        # Parsed by ``drivers/aos_switch_state.py``.
+        "stp": ("show spanning-tree",),
+        "trunks": ("show interfaces status",),
+        "port_channels": ("show trunks", "show lacp"),
+        "modules": ("show modules",),
+        "stack": ("show stacking", "show vsf", "show redundancy"),
+        "environment": ("show system power-supply", "show system fans", "show system temperature"),
+        "cdp_lldp": ("show lldp info remote-device", "show cdp neighbors"),
+        "fhrp": ("show vrrp",),
+        "vlans": ("show vlans",),
+        "poe": ("show power-over-ethernet brief",),
     },
 )
 
@@ -1066,6 +1083,7 @@ NETGEAR = ShowCommands(
         "show interfaces switchport",
         "show ip vrrp",
         "show vrrp",
+        "show bootvar",
     ),
     {
         "system": ("show version", "show sysinfo", "show process cpu"),

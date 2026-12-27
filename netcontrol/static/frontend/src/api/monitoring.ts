@@ -63,7 +63,7 @@ export interface MonitoringPoll {
   monitoring_mode?: MonitoringMode | null;
   /** The mode the host is monitored in, and where it comes from. */
   effective_monitoring_mode?: MonitoringMode;
-  monitoring_mode_source?: 'host' | 'group';
+  monitoring_mode_source?: 'host' | 'group' | 'kind';
   /** What monitors the host. */
   monitored_by?: MonitoredBy | null;
   /** Whether the host is linked to a topology source device. */
@@ -220,7 +220,8 @@ export interface MonitoringIncidentsPage {
 
 /** GET /api/monitoring/incidents/{id}: the incident page. */
 export interface MonitoringIncidentDetail {
-  incident: MonitoringIncident;
+  /** `root_ip_address`: the root cause device's address; '' when there is none or the caller may not read it. */
+  incident: MonitoringIncident & { root_ip_address?: string };
   /** Its alerts the caller may read, newest first. */
   alerts: MonitoringAlert[];
 }
@@ -313,6 +314,8 @@ export interface HostHealth {
   host_id: number;
   /** Its inventory address (the device page's answer only). */
   ip_address?: string;
+  /** Its inventory device type (the device page's answer only). */
+  device_type?: string;
   state: 'down' | 'unreachable' | 'critical' | 'warning' | 'ok' | string;
   reachability: string;
   reasons: HealthReason[];
@@ -339,7 +342,7 @@ export interface AlertHostContext {
   /** The host's own mode; null inherits its group's. */
   monitoring_mode: MonitoringMode | null;
   effective_monitoring_mode: MonitoringMode;
-  monitoring_mode_source: 'host' | 'group';
+  monitoring_mode_source: 'host' | 'group' | 'kind';
   monitored_by: MonitoredBy;
   /** The remote poller that polls it; null when polled centrally or not polled. */
   poller: PollRowPoller | null;
@@ -1533,6 +1536,7 @@ export function useInterfaceCapacity(params: {
 function invalidateAlerts(qc: ReturnType<typeof useQueryClient>) {
   qc.invalidateQueries({ queryKey: ['monitoring-alerts'] });
   qc.invalidateQueries({ queryKey: ['monitoring-summary'] });
+  qc.invalidateQueries({ queryKey: ['monitoring-alert-changes'] });
 }
 
 /** An acknowledgement: `expiresMinutes` > 0 makes it run out (the alert opens again); `note` is kept on the alert. */
@@ -1670,7 +1674,7 @@ export function usePreviewResolveMatchingAlerts() {
 /** Resolve every alert the filters match, on every page, up to the preview's `max_id`. */
 export function useResolveMatchingAlerts() {
   const qc = useQueryClient();
-  return useMutation<{ resolved: number }, Error, AlertResolveMatch & { max_id: number }>({
+  return useMutation<{ resolved: number; change_id?: number | null }, Error, AlertResolveMatch & { max_id: number }>({
     mutationFn: ({ state, max_id, ...filter }) =>
       apiRequest('/monitoring/alerts/resolve-matching', {
         method: 'POST',
@@ -1683,12 +1687,42 @@ export function useResolveMatchingAlerts() {
 /** Acknowledge every unacknowledged alert the filters match, on every page. */
 export function useAcknowledgeMatchingAlerts() {
   const qc = useQueryClient();
-  return useMutation<{ ok: boolean; acknowledged: number }, Error, AlertMatchFilter>({
+  return useMutation<{ ok: boolean; acknowledged: number; change_id?: number | null }, Error, AlertMatchFilter>({
     mutationFn: (filter) =>
       apiRequest('/monitoring/alerts/acknowledge-matching', {
         method: 'POST',
         body: matchFilterBody(filter),
       }),
+    onSuccess: () => invalidateAlerts(qc),
+  });
+}
+
+/** A bulk acknowledge or resolve that can still be undone, with what an undo would do. */
+export interface AlertBulkChange {
+  id: number;
+  action: 'acknowledge' | 'resolve';
+  created_by: string;
+  created_at: string;
+  /** The alerts an undo would restore. */
+  alerts: number;
+  /** Alerts of the change the caller may not change. */
+  skipped: number;
+  /** Alerts their source or another user changed since. */
+  changed_since: number;
+}
+
+export function fetchAlertBulkChanges(signal?: AbortSignal) {
+  return apiRequest<{ changes: AlertBulkChange[] }>('/monitoring/alert-changes', { signal });
+}
+
+export function useAlertBulkChanges() {
+  return useQuery({ queryKey: ['monitoring-alert-changes'], queryFn: ({ signal }) => fetchAlertBulkChanges(signal) });
+}
+
+export function useUndoAlertBulkChange() {
+  const qc = useQueryClient();
+  return useMutation<{ restored: number; skipped: number; changed_since: number }, Error, number>({
+    mutationFn: (changeId) => apiRequest(`/monitoring/alert-changes/${changeId}/undo`, { method: 'POST' }),
     onSuccess: () => invalidateAlerts(qc),
   });
 }
@@ -2502,6 +2536,8 @@ export interface TopologyAvailabilityEntity {
   degraded_seconds: number;
   down_seconds: number;
   unknown_seconds: number;
+  /** An unresolved alert is about it (the summary list only). */
+  alerting?: boolean;
   /** Covered by a mute: left out of the state counts, the Dashboard and notifications. */
   muted: boolean;
   /**

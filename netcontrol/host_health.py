@@ -669,10 +669,10 @@ async def annotate_rows(rows: list[dict], readable: frozenset[int] | None) -> No
 
 
 async def host_health(host: Mapping[str, Any], scope: dict, readable: frozenset[int] | None) -> dict[str, Any]:
-    """The whole health of one host (``id``, ``group_id`` and ``ip_address``,
-    which the answer repeats: a host not polled yet has no other) for a caller
-    with the object scope ``scope`` (``group_filter``) who reads
-    ``readable`` hosts."""
+    """The whole health of one host (``id``, ``group_id``, ``ip_address`` and
+    ``device_type``; the answer repeats the last two: a host not polled yet has
+    no others) for a caller with the object scope ``scope`` (``group_filter``)
+    who reads ``readable`` hosts."""
     row: dict[str, Any] = {"host_id": int(host["id"]), "group_id": host.get("group_id")}
     await annotate_host_reachability([row], scope)
     found = await health_for_hosts([row], readable)
@@ -681,4 +681,4 @@ async def host_health(host: Mapping[str, Any], scope: dict, readable: frozenset[
     # health header); the list rows' summaries do not carry it.
     for reason in health.get("reasons") or []:
         reason["guidance"] = alert_guidance.alert_guidance(reason)
-    return {**health, "ip_address": host.get("ip_address") or ""}
+    return {**health, "ip_address": host.get("ip_address") or "", "device_type": host.get("device_type") or ""}

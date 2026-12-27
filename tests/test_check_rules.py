@@ -10,6 +10,8 @@ import sys
 import textwrap
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 _spec = importlib.util.spec_from_file_location("check_rules", REPO_ROOT / "tools" / "check_rules.py")
 assert _spec is not None and _spec.loader is not None
@@ -530,6 +532,23 @@ def test_relative_agent_doc_links():
         (4, "doc-link"),
         (5, "doc-link"),
     ]
+
+
+@pytest.mark.parametrize("built", [True, False])
+def test_generated_index_is_checked_when_built_and_skipped_before(monkeypatch, tmp_path, built):
+    """Git ignores ``agent-index/generated/``: a name there must still exist once the folder is built."""
+    monkeypatch.setattr(check_rules, "ROOT", tmp_path)
+    monkeypatch.setattr(check_rules, "_git_ignored", lambda path: True)
+    if built:
+        (tmp_path / "agent-index/generated/impact").mkdir(parents=True)
+        (tmp_path / "agent-index/generated/impact/README.md").write_text("", encoding="utf-8")
+    known = check_rules.known_names(["agent-index/README.md", *check_rules.generated_files()])
+    text = (
+        "`agent-index/generated/impact/`, `generated/gone.md`\n[a](generated/impact/README.md) [b](generated/gone.md)\n"
+    )
+    hits = check_rules.check_doc_names("agent-index/README.md", text, known)
+    hits += check_rules.check_doc_links("agent-index/README.md", text, known)
+    assert _rules(hits) == ([(1, "doc-name"), (2, "doc-link")] if built else [])
 
 
 def test_skill_metadata_and_references():

@@ -31,17 +31,16 @@ message, and wait for "next". Never run `git commit`, `git push`, `git stash`,
 
 1. `python tools/stage.py batch <paths> --hunks-from <file>:1,3 --changelog <prefix>`
    stages whole files, the chosen hunks (a SPEC of `/regex` or `!regex` works
-   too), only the chosen new bullets, rebuilds `agent-index/generated/` from
-   the staged tree and stages its changes, then runs `verify`. The parts run
-   alone: `add`, `add-hunks`, `changelog`, `index-sync`, `verify`.
+   too), only the chosen new bullets, then runs `verify`. The parts run
+   alone: `add`, `add-hunks`, `changelog`, `verify`. Git ignores
+   `agent-index/generated/`: never stage it.
    Pick bullets by text prefix (`"- Fixed: the IP"`), not number: each
    commit renumbers them. Check `git diff --cached CHANGELOG.md`.
-2. `verify` checks the staged tree on its own: the index builder `--check`,
+2. `verify` checks the staged tree on its own: the agent index builds,
    `tools/check_rules.py`, each staged Python file parses, ruff, staged
    imports resolve. It warns on private IPs and home paths and lists what
    stays unstaged. Fix a failure in the index (restage), never in the tree.
-3. Never hand-build a patch (`git apply --unidiff-zero`) or run the index
-   builder in the tree: it maps unstaged work.
+3. Never hand-build a patch (`git apply --unidiff-zero`).
 4. Report: batch n of N, its files (split ones marked), what stays unstaged,
    and the commit message in a code block (the write-changelog-entry skill).
    Then stop.

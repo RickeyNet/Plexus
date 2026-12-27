@@ -330,3 +330,55 @@ def test_stop_targets_name_the_devices_and_collected_items_of_a_group(admin):
     assert limited == {"host_ids": sorted([made["edge"], made["core"]]), "entities": []}
     assert user.get(f"/api/monitoring/alerts/stop-targets?alert_id={more['feed']}").status_code == 404
     assert admin.get("/api/monitoring/alerts/stop-targets?group_by=site").status_code == 400
+
+
+def test_collected_items_with_no_device_group_by_the_site_and_type_reported(admin):
+    """Down collected items at two sites and of two types, none of them
+    inventory hosts: a group per site and per type, not "No site"."""
+
+    async def _collected() -> dict[str, int]:
+        await db.init_db()
+        ids = {}
+        for name, entity_type, site in (
+            ("ap-1", "device", "Branch North"),
+            ("ap-2", "device", "Branch North"),
+            ("vpn-1", "tunnel", "Branch North"),
+            ("vpn-2", "tunnel", "Branch South"),
+            ("vpn-3", "tunnel", ""),
+        ):
+            await _execute(
+                "INSERT INTO topology_entity_state (provider, org_ref, entity_type, entity_id, name, site, state)"
+                " VALUES ('meraki', 7, ?, ?, ?, ?, 'down')",
+                (entity_type, name, name, site),
+            )
+            ids[name] = await db.create_monitoring_alert(
+                None,
+                None,
+                "topology_availability",
+                f"topology {entity_type}",
+                f"{name} is down",
+                "critical",
+                dedup_key=f"topo:meraki:7:{entity_type}:{name}",
+                subject_kind="entity",
+                subject_ref=f"meraki:7:{entity_type}:{name}",
+                subject_name=name,
+            )
+        return ids
+
+    ids = asyncio.run(_collected())
+    names = {v: k for k, v in ids.items()}
+
+    def members(group_by: str) -> dict[str, set[str]]:
+        found = _check_against_list(admin, group_by, "state=open")
+        return {key: {names[i] for i in rows} for key, rows in found.items()}
+
+    assert members("site") == {
+        "collected:Branch North": {"ap-1", "ap-2", "vpn-1"},
+        "collected:Branch South": {"vpn-2"},
+        "none": {"vpn-3"},
+    }
+    assert members("device_type") == {
+        "collected:tunnel": {"vpn-1", "vpn-2", "vpn-3"},
+        "collected:device": {"ap-1", "ap-2"},
+    }
+    assert _groups(admin, "site")["groups"][0]["name"] == "Branch North"

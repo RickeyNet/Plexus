@@ -1,0 +1,2 @@
+# ripgrep reads this after .gitignore: Git does not track the generated agent index, searches still find it.
+!agent-index/generated/

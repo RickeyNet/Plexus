@@ -32,6 +32,7 @@ from routes.db.custom_fields import purge_object_data
 from routes.db.device_model import link_host_hardware
 from routes.db.ipam import record_ip_assignment, record_ip_release
 from routes.db.like import like_prefix, search_clause
+from routes.db.monitoring_kinds import KIND_OFF_SQL
 from routes.db.network_objects import ensure_vrfs
 from routes.db.scalars import fetch_scalar
 
@@ -186,7 +187,9 @@ _GROUP_LISTING_TEXT_COLUMNS = (
     "vlan_id",
     "location_detail",
 )
-_GROUP_LISTING_HOST_SELECT = ",\n                ".join(f"h.{c} AS host_{c}" for c in _GROUP_LISTING_HOST_COLUMNS)
+_GROUP_LISTING_HOST_SELECT = ",\n                ".join(
+    [*(f"h.{c} AS host_{c}" for c in _GROUP_LISTING_HOST_COLUMNS), f"{KIND_OFF_SQL} AS host_kind_off"]
+)
 
 
 def _groups_with_hosts_from_rows(rows) -> list[dict]:
@@ -217,6 +220,7 @@ def _groups_with_hosts_from_rows(rows) -> list[dict]:
         host = {c: row[f"host_{c}"] for c in _GROUP_LISTING_HOST_COLUMNS}
         for c in _GROUP_LISTING_TEXT_COLUMNS:
             host[c] = host[c] or ""
+        host["kind_off"] = row["host_kind_off"]
         group["hosts"].append(host)
         group["host_count"] += 1
 
@@ -604,7 +608,10 @@ async def get_host(host_id: int) -> dict | None:
 async def get_hosts_for_group(group_id: int) -> list[dict]:
     db = await _dbcore.get_db(read_only=True)
     try:
-        cursor = await db.execute("SELECT * FROM hosts WHERE group_id = ? ORDER BY ip_address", (group_id,))
+        cursor = await db.execute(
+            f"SELECT h.*, {KIND_OFF_SQL} AS kind_off FROM hosts h WHERE h.group_id = ? ORDER BY h.ip_address",  # noqa: S608
+            (group_id,),
+        )
         return rows_to_list(await cursor.fetchall())
     finally:
         await db.close()

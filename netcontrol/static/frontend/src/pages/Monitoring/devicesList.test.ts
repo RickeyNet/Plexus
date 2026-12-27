@@ -29,7 +29,7 @@ describe('Devices list URL', () => {
     const tiles = summaryTiles({ monitored_hosts: 9, interfaces_down: 2, vpn_tunnels_down: 0, open_alerts: 4, avg_cpu: 85 });
     const byLabel = Object.fromEntries(tiles.map((t) => [t.label, t]));
     expect(byLabel.Devices.to).toBe('/monitoring');
-    expect(byLabel['IF Down']).toMatchObject({ value: 2, tone: 'warning', to: '/monitoring?down=if_down' });
+    expect(byLabel['IF Down']).toMatchObject({ value: 2, tone: 'warning', to: '/monitoring/devices/interfaces' });
     expect(byLabel['VPN Down']).toMatchObject({ value: 0, tone: undefined, to: '/monitoring?down=vpn_down' });
     expect(byLabel['Open Alerts']).toMatchObject({ value: 4, tone: 'danger', to: '/monitoring/alerts' });
     // Averages and totals of things with no list here stay text.

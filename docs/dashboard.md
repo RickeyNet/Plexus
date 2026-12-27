@@ -263,7 +263,9 @@ one alert for the device, and an acknowledged alert leaves the alert list.
 **Monitoring > Alerts** shows the same rows, from the same data, as
 **Right now** above its alert list.
 
-The interfaces down row follows **Interface down alerts** in **Settings >
+The interfaces down row opens
+[Interfaces down](monitoring.md#interfaces-down), filtered to what it counts.
+It follows **Interface down alerts** in **Settings >
 Monitoring**. With **All interfaces** it counts every interface that is down
 and not admin down, the unused ports of a switch included. With **Critical
 interfaces only** it counts the critical interfaces that are down, and a

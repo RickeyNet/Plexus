@@ -33,6 +33,7 @@ vi.mock('./AlertFeedsTab', () => ({ AlertFeedsTab: () => 'body:alert-feeds' }));
 vi.mock('./GroupingRulesTab', () => ({ GroupingRulesTab: () => 'body:grouping-rules' }));
 vi.mock('./SuppressionsTab', () => ({ SuppressionsTab: () => 'body:suppressions' }));
 vi.mock('./NotMonitoredTab', () => ({ NotMonitoredTab: () => 'body:not-monitored' }));
+vi.mock('./KindRules', () => ({ KindRules: () => 'body:kind-rules' }));
 vi.mock('./SlaTargetsTab', () => ({ SlaTargetsTab: () => 'body:sla-targets' }));
 vi.mock('./OidProfilesTab', () => ({ OidProfilesTab: () => 'body:oid-profiles' }));
 vi.mock('@/pages/GraphTemplates/GraphTemplatesTab', () => ({ GraphTemplatesTab: () => 'body:graph-templates' }));
@@ -76,7 +77,7 @@ describe('Configure sub-tabs and their gates', () => {
   it('opens each sub-tab a user may open, and lands one without its feature on the first they may', async () => {
     state.auth = { role: 'user', feature_access: ['monitoring', 'graph-templates'] };
     expect(bodies(await renderAt('/monitoring/configure/suppressions'))).toEqual(['suppressions']);
-    expect(bodies(await renderAt('/monitoring/configure/not-monitored'))).toEqual(['not-monitored']);
+    expect(bodies(await renderAt('/monitoring/configure/not-monitored'))).toEqual(['not-monitored', 'kind-rules']);
     expect(bodies(await renderAt('/monitoring/configure/sla-targets'))).toEqual(['sla-targets']);
     expect(bodies(await renderAt('/monitoring/configure/oid-profiles'))).toEqual(['oid-profiles']);
 

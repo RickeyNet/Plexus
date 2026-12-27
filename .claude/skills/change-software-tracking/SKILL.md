@@ -7,6 +7,7 @@ description: Use when changing Software Versions, version parsing or history, ad
 
 ## Inputs
 
+- No `agent-index/generated/`? Run `python tools/build_agent_index.py` first.
 - `agent-index/backend/integrations.md`: "Software tracking" and the vendor parity checklist.
 - `agent-index/generated/feature-lookup.md`: representative Software workflows with hooks and tests.
 - Rules: `netcontrol/integrations/CLAUDE.md`, `netcontrol/routes/CLAUDE.md`, `routes/db/CLAUDE.md`, `netcontrol/static/frontend/CLAUDE.md`.

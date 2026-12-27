@@ -1696,3 +1696,50 @@ def test_advisory_coverage_keeps_a_synced_advisory_without_a_platform_to_its_fee
     rows = {row["platform"]: row for row in software_routes._advisory_coverage(devices, [shared, entered], raw)}
     assert rows["fortios"]["advisories"] == 1 and rows["fortios"]["reason"] == ""
     assert [s["source"] for s in rows["meraki-mx"]["sources"]] == ["manual", "cisco-psirt-meraki"]
+
+
+@pytest.mark.parametrize(
+    ("source", "platform", "version"),
+    [("cisco-psirt", "ios-xe", "17.9.4a"), ("cisco-psirt-meraki", "meraki-mx", "18.107.1")],
+)
+def test_overview_coverage_does_not_count_a_sync_with_nothing_to_ask(api, monkeypatch, source, platform, version):
+    import test_software_meraki_advisories as meraki
+
+    api.get("/api/software/overview")  # the first visit rebuilds the tracked set
+    meraki._setup(api, monkeypatch)
+    api.put("/api/software/settings", json={"psirt_enabled": True})
+    key = software_routes.PSIRT_LAST_SUCCESS if source == "cisco-psirt" else software_routes.MERAKI_LAST_SUCCESS
+
+    def run(tracked_version: str) -> dict:
+        entry = meraki._entry("device-1", platform, tracked_version)
+        asyncio.run(db_module.replace_software_versions([entry]))
+        assert meraki._sync(api)["status"] == "completed"
+        return next(s for s in _coverage(api)[platform]["sources"] if s["source"] == source)
+
+    # Nothing to ask and no earlier sync: not synced, and not a failure.
+    row = run("")
+    assert (row["status"], row["last_sync_at"]) == ("no_sync_yet", "")
+    # A real answer is a sync.
+    row = run(version)
+    assert row["status"] == "ok" and row["last_sync_at"] != ""
+    # Nothing to ask after a real sync: its time stays.
+    asyncio.run(db_module.set_software_settings({key: "2026-01-02 03:04:05"}))
+    row = run("")
+    assert (row["status"], row["last_sync_at"]) == ("ok", "2026-01-02 03:04:05")
+
+
+def test_psirt_sync_with_nothing_to_ask_keeps_a_time_stored_before_success_times(api, monkeypatch):
+    import test_software_meraki_advisories as meraki
+
+    api.get("/api/software/overview")
+    meraki._setup(api, monkeypatch, enabled=False)
+    api.put("/api/software/settings", json={"psirt_enabled": True})
+    asyncio.run(db_module.replace_software_versions([meraki._entry("device-1", "ios-xe", "")]))
+    asyncio.run(
+        db_module.set_software_settings(
+            {"psirt_last_sync_at": "2026-01-02 03:04:05", "psirt_last_sync_status": "completed"}
+        )
+    )
+    assert meraki._sync(api)["status"] == "completed"
+    row = next(s for s in _coverage(api)["ios-xe"]["sources"] if s["source"] == "cisco-psirt")
+    assert (row["status"], row["last_sync_at"]) == ("ok", "2026-01-02 03:04:05")

@@ -9,7 +9,9 @@ inventory groups sees the status of the hosts of those groups and the
 support contracts that cover one of them (each listing only those hosts),
 changes a contract through a host it can change, reads the shared notice
 catalogue, which only unrestricted callers change, and cannot change the
-settings or run the check (both cover every device). Every write is validated here
+settings or run the check (both cover every device). The hardware status Meraki
+reports for its devices (``vendor-status``) is read from the software tracker;
+a scoped caller sees the ones that are hosts of its groups. Every write is validated here
 (422 with per-field ``fields``; 409 on a duplicate device type, part number
 or contract id; 404 on an unknown id) and audited under the ``lifecycle``
 category; notices and contracts are recorded in the change log by the
@@ -61,6 +63,7 @@ from netcontrol.hardware_lifecycle import (
     milestone_order_errors,
     notice_state,
 )
+from netcontrol.integrations.meraki.eox import LABELS as VENDOR_STATUS_LABELS
 from netcontrol.object_scope import (
     ScopeModel,
     filter_rows,
@@ -566,6 +569,30 @@ async def export_status_csv(
         }
         writer.writerow([csv_text_cell(flat.get(key)) for _, key in _CSV_COLUMNS])
     return _csv_download_response(output.getvalue(), "hardware_lifecycle.csv")
+
+
+@router.get(f"{PREFIX}/vendor-status")
+@scoped("list")
+async def vendor_status(request: Request = None) -> dict:  # type: ignore[assignment]
+    """The tracked Meraki devices whose hardware status the Dashboard reports,
+    with its dates, as of the last collection (no Meraki call). A scoped
+    caller gets the ones that are hosts of its groups."""
+    rows = [
+        row for row in await db.list_software_versions(source="meraki") if row.get("eox_status") in VENDOR_STATUS_LABELS
+    ]
+    fields = (
+        "device_key",
+        "host_id",
+        "name",
+        "model",
+        "serial",
+        "site",
+        "org_name",
+        "eox_status",
+        "eox_end_of_sale",
+        "eox_end_of_support",
+    )
+    return {"devices": [{f: row.get(f) for f in fields} for row in await filter_rows("host_record", rows, request)]}
 
 
 @router.get(f"{PREFIX}/hosts/{{host_id}}")
