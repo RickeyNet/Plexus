@@ -1617,9 +1617,9 @@ Each step sends only these commands to the switch.
 
 | Step | What it does | Commands |
 |---|---|---|
-| Prestage | Reads CPU and memory use, the running release and the booted slot, and checks both slots. Copies the image to the slot the switch is not booted from, then checks the copy. A slot that already holds the release and passes the check is not copied again. | `show system information`, `show version`, `show flash`, then the SFTP copy to `/os/primary` or `/os/secondary`, then `verify signature flash SLOT` |
-| Transfer | Runs the same copy and check as Prestage. | As Prestage |
-| Activate | Repeats the checks, takes the before snapshot, saves the configuration, keeps a copy of the active configuration, sets the target slot as the default and boots it. Waits up to 30 minutes for the switch to answer. | `show version`, `show flash`, the state commands, `write memory`, `show config files`, `copy config ACTIVE config plexus-pre-upgrade`, `boot set-default flash SLOT`, `show flash`, `boot system flash SLOT` |
+| Prestage | Reads CPU and memory use, the running release and the booted slot, and checks both slots. Copies the image to the slot the switch is not booted from, then checks the copy. A slot that already holds the release and passes the check is not copied again. | `show version`, `show modules`, `show flash`, `show system information`, `show running-config` (the backup), then the SFTP copy to `/os/primary` or `/os/secondary`, then `verify signature flash SLOT` |
+| Transfer | Runs the same copy and check as Prestage, without the CPU and memory read and the backup. | `show version`, `show modules`, `show flash`, the SFTP copy, `verify signature flash SLOT` |
+| Activate | Repeats the checks, takes the before snapshot, saves the configuration, keeps a copy of the active configuration, sets the target slot as the default and boots it. Waits up to 30 minutes for the switch to answer. | `show version`, `show modules`, `show flash`, `verify signature flash SLOT`, the stack commands, the state commands, `show running-config`, `write memory`, `show config files`, `copy config ACTIVE config plexus-pre-upgrade`, `boot set-default flash SLOT`, `show flash`, `boot system flash SLOT` |
 | Verify | After the switch answers, reads the release and the booted slot, checks the stack, then takes the after snapshot and compares it with the before one. Changes nothing. | `show version`, `show flash`, the stack commands, the state commands |
 | Check status | Reads what is stored and what the switch runs. Changes nothing. | Read only |
 
