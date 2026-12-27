@@ -7,9 +7,9 @@ Everything is in the browser, with a REST API behind it.
 
 **Scope (current):** inventory devices over SNMP and SSH (Cisco, Juniper, Arista, Fortinet, Palo Alto, HPE Aruba, Netgear, APC and Synology), and accounts and controllers over their own APIs (Meraki, Cato, Cisco FMC, Palo Alto Panorama, Appgate SDP, OPNsense, AWS, Azure and GCP). What works differs by vendor: see the [vendor monitoring coverage](docs/vendor-monitoring-coverage.md) and the notes below. Plexus is a FastAPI backend with a React interface on PostgreSQL.
 
-![The Plexus Dashboard in the Coral theme: a Needs attention banner with three critical alerts above the Active Alerts list, which shows six open alerts, each with its device, message, age and an Acknowledge button.](docs/images/dashboard-coral.png)
+![The Plexus Dashboard in the Coral theme, with the top bar: a headline says 3 critical alerts are open beside a Show alerts button, above a Needs attention row and the Active Alerts list, which shows six open alerts, three critical and three warnings, each with its device, message, age and an Acknowledge button.](docs/images/dashboard-coral.png)
 
-*The Dashboard in the Coral theme with sample data: open alerts, critical first, each linking to its device.*
+*The Dashboard in the new interface, Coral theme, with sample data: one sentence on what needs attention, then the open alerts, critical first, each linking to its device.*
 
 ## What you can do with Plexus
 
@@ -26,13 +26,13 @@ The pictures show invented devices, in the Coral theme.
 
 Find what is on the network, see how it connects, and ask whether one address can reach another.
 
-![The Plexus Topology map in the Coral theme: a sample campus of 32 devices drawn as a tree, from an edge firewall and WAN router through two core switches and four distribution switches to twelve access switches, each with its own access point, with the links between them and the extra uplinks that join the core pair to the distribution layer.](docs/images/topology-coral.png)
+![The Plexus Topology page in the Coral theme, with the top bar and the Observe pages under it: above the legend, a map of a sample campus of 32 devices drawn as a tree, from an edge firewall to a WAN router and two core switches, then four distribution switches and twelve access switches, each with its own access point, with the links between them including the one that joins the core pair.](docs/images/topology-coral.png)
 
-*The Topology map in the Coral theme with an invented campus of 32 devices and 34 discovered links, laid out as a tree from the edge to the access points.*
+*The Topology map in the new interface, Coral theme, with an invented campus of 32 devices and 34 discovered links, laid out as a tree from the edge to the access points.*
 
-![The Plexus Path Trace in the Coral theme: a trace of tcp/443 from 192.0.2.10 to 198.51.100.20 passes through the hops ACC-A1, DIST-SW1, CORE-SW1 and CORE-SW2 and is allowed at every hop, with the reverse trace also allowed, and the whole first hop shown at the bottom of the result panel with its route (a static default route via 10.200.1.2), its link to DIST-SW1 and its in and out interfaces, above a zoomed-out map that does not highlight the path.](docs/images/path-trace-coral.png)
+![The Plexus Path Trace in the Coral theme, with the top bar: a trace of tcp/443 from 192.0.2.10 to 198.51.100.20 passes through the hops ACC-A1, DIST-SW1, CORE-SW1 and CORE-SW2 and is allowed at every hop, with the reverse direction also allowed. The result panel shows the first hop with its route (a static default route via 203.0.113.2), its link to DIST-SW1 and its in and out interfaces, and the map below highlights the four devices of the path.](docs/images/path-trace-coral.png)
 
-*A completed Path Trace in the Coral theme between two invented endpoints: four hops, each one allowing the traffic, with the reverse direction traced too.*
+*A completed Path Trace in the new interface, Coral theme, between two invented endpoints: four hops, each one allowing the traffic, with the reverse direction traced too.*
 
 - **[Discovery](docs/discovery.md)** - scan address ranges with SNMP, TCP and ping, and add what answers to the inventory.
 - **Topology map** - links that inventory devices report over CDP and LLDP, on one map with [Meraki](docs/meraki-topology.md), [Cato](docs/cato-topology.md), [Cisco FMC](docs/fmc-topology.md), [Palo Alto Panorama](docs/panorama-topology.md), [Appgate SDP](docs/appgate-topology.md), [OPNsense](docs/opnsense-topology.md), [AWS](docs/aws-topology.md), [Azure](docs/azure-topology.md) and [GCP](docs/gcp-topology.md).
