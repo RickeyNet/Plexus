@@ -1625,7 +1625,7 @@ The name must be `<family>-v<a.b.c.d>.stk`, at most 31 characters, with four num
 | Step | What it does | Commands that change the switch |
 |---|---|---|
 | Prestage | Reads the model, release, boot images, flash and stack, and backs up the configuration. Nothing on the switch changes | None. Reads: `show version`, `show bootvar`, `dir`, `show switch`, `show running-config` |
-| Transfer | Copies the image into the backup slot only, then checks it | M4250 and M4350: if `ip scp server enable` is off, `configure`, `ip scp server enable`, `exit`. Plexus then pushes the file over SCP to `backup`, and sends `no ip scp server enable` afterwards, also when the push fails. M4300: `copy tftp://<server>/<file> image1` (or `image2`), answering `y` to the start prompt. On M4250 and M4350, `image verify <slot>` follows the copy |
+| Transfer | Copies the image into the backup slot only, then checks it | M4250 and M4350: if `ip scp server enable` is off, `configure`, `ip scp server enable`, `exit`. Plexus then pushes the file over SCP to `backup`, and sends `no ip scp server enable` afterwards, also when the push fails. M4300: `copy tftp://<server>/<file> image1` (or `image2`), answering `y` to the start prompt. On M4250 and M4350, `image verify <slot>` follows the copy. While the server may still be on, editing the switch out of the campaign or deleting the campaign is refused: run Transfer again first, which turns it off |
 | Activate | Selects the new image and reloads the switch. This is the outage | `write memory confirm`, then `boot system image1` (or `image2`), with no unit number so it applies to every member, then `update bootcode` (about three minutes; do not power the switch off), then `reload`, answering `y` |
 | Verify | Signs in again after the reload and compares the switch with the state taken before Activate | None |
 | Check status | Reads what is on the switch. A switch on the target is marked done only when every unit runs it and no Activate is still to be compared; otherwise the Transfer column shows what the backup slot holds | None. Reads: `show version`, `show bootvar`, `show switch`, and on M4250 and M4350 `image verify <slot>` |
@@ -1689,6 +1689,7 @@ Prestage, Transfer and Activate check these before they change anything, unless 
 - A target release older than the running one. There is no downgrade.
 - An M4300 stored with user, line or enable passwords in a form the new release does not keep, when it goes from 12.0.15.7 or earlier to 12.0.17.6 or later. Activate refuses it unless the sign-in password option is set.
 - A stack member that is not `OK` in `show switch`.
+- An M4300 or M4350 that rejects `show switch`, so that its stack members cannot be read.
 - Too little free space in flash, when `dir` shows the free space. Plexus deletes nothing to make room.
 - An M4300 that needs a copy when no image server is set. Set the image server, or copy the image to the backup slot by hand.
 - A backup slot that does not hold the target release on every unit when Activate runs. Run Transfer first.

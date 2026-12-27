@@ -1410,10 +1410,22 @@ def _interface_table_read(res: dict) -> bool:
     return res.get("poll_status") == "ok" and bool(res.get("if_details"))
 
 
+def _rule_covers_host(rule: dict, host_id: int, group_id: int | None) -> bool:
+    """Whether a rule's host, group and site / tag / device type scope takes
+    in the host."""
+    if rule.get("host_id") and rule["host_id"] != host_id:
+        return False
+    if rule.get("group_id") and rule["group_id"] != group_id:
+        return False
+    # A site, tag or device type scope: the hosts it covers this cycle.
+    scope_hosts = rule.get("scope_host_ids")
+    return scope_hosts is None or host_id in scope_hosts
+
+
 async def _evaluate_interface_rule(
     res: dict,
     rule: dict,
-    poll_id: int,
+    poll_id: int | None,
     hostname: str,
     critical: interface_rules.CriticalSet,
     suppressed: Callable[[str], Awaitable[bool]],
@@ -1726,17 +1738,12 @@ async def _evaluate_alerts_for_poll(
     if any(int(r.get("duration_minutes") or 0) > 0 for r in rules):
         holds = await db.get_alert_rule_holds(host_id)
     for rule in rules:
-        # Scope check: rule applies to this host?
-        if rule.get("host_id") and rule["host_id"] != host_id:
-            continue
-        if rule.get("group_id") and rule["group_id"] != group_id:
-            continue
-        # A site, tag or device type scope: the hosts it covers this cycle.
-        scope_hosts = rule.get("scope_host_ids")
-        if scope_hosts is not None and host_id not in scope_hosts:
+        if not _rule_covers_host(rule, host_id, group_id):
             continue
         rule_id = int(rule["id"])
         applicable.add(rule_id)
+        if rule["metric"] in interface_rules.CAPACITY_METRICS:
+            continue  # judged once a day (netcontrol/capacity_alerts.py), its alerts stay
         if interface_rules.is_interface_metric(rule["metric"]):
             if not alert_rule_conditions.schedule_active(rule, read_at):
                 continue  # paused outside its schedule; its alerts stay as they are
@@ -2190,7 +2197,9 @@ async def _evaluate_host_flapping(
         return set(), set(), 0
     now = datetime.now(UTC)
     opened = {h: flapping.parse_time(a.get("created_at")) for h, a in open_alerts.items()}
-    changes = await db.get_host_state_changes(flapping.history_start(now, window, opened.values()))
+    # Only reported outages count: a missed poll too short to report is no change.
+    since = flapping.history_start(now, window, opened.values())
+    changes = await db.get_host_state_changes(since, _host_down_after_polls())
     candidates = set(open_alerts) | {h for h, times in changes.items() if threshold > 0 and len(times) >= threshold}
     if not candidates:
         return set(), set(), 0
@@ -2221,6 +2230,11 @@ async def _evaluate_host_flapping(
             for m in (flapping.HOST_METRIC, host_reachability.METRIC_DOWN)
         )
         if alert is not None and verdict.quiet:
+            if host_id in down and not down[host_id]["reported"]:
+                # Missed a poll, not yet reported down: wait for the next one
+                # rather than close the alert without its recovery notice.
+                held.add(host_id)
+                continue
             # Down: the down alert follows in this sweep and is the notice.
             # Only a host seen up again has recovered.
             recovered = False
@@ -2406,6 +2420,15 @@ def poll_details_digest(if_details: list[dict], vpn_details: str, route_snapshot
     return fingerprint(json.dumps(interfaces, sort_keys=True, default=str), vpn_details, route_snapshot)
 
 
+async def _close_if_set_off(host_id: int) -> bool:
+    """``db.close_host_off_poll_alerts``; False when it could not be told."""
+    try:
+        return await db.close_host_off_poll_alerts(host_id)
+    except Exception as exc:  # the result is still stored and evaluated
+        LOGGER.warning("monitoring: mode check of host %s failed: %s", host_id, redact_value(_exc_text(exc)))
+        return False
+
+
 async def _process_poll_result(
     h: dict,
     res: dict,
@@ -2432,6 +2455,9 @@ async def _process_poll_result(
     hour-old condition must not alert on because a newer one follows.
     ``earlier_restart``: the restart an earlier result of the same batch
     showed; a restart is an event, so the evaluated result raises its alert.
+
+    A host set to off since its poll began is stored the same way as with
+    ``evaluate`` False, and keeps no unresolved poll alert.
     """
     alerts_created = 0
     stored_at = db_time_text(poll_read_time(res)) if backfill else None
@@ -2528,6 +2554,10 @@ async def _process_poll_result(
         LOGGER.debug("metrics: interface rates failed for host %s: %s", res["host_id"], redact_value(str(exc)))
     res["if_rates"] = if_rates.rates if if_rates is not None else {}
 
+    # Asked here, not when the poll began: the host may be off by now.
+    if evaluate and await _close_if_set_off(res["host_id"]):
+        evaluate = False
+
     if evaluate:
         # ── DHCP pools the CLI read: stored with their levels for the alerts ──
         await dhcp_pools.record_poll(h, res)
@@ -2596,6 +2626,9 @@ async def _process_poll_result(
             host={**h, "id": res["host_id"]},
             poll_id=poll_id,
         )
+
+    # Set to off while the alerts above were raised: close them too.
+    await _close_if_set_off(res["host_id"])
 
     return alerts_created
 
@@ -5299,6 +5332,22 @@ def _interface_rule_fields(body: dict, metric: str, current: dict | None = None)
     return {"interface_scope": scope, "interface_match": match}
 
 
+def _capacity_rule_fields(body: dict, metric: str, current: dict | None = None) -> dict:
+    """Validated ``capacity_threshold_pct`` of a rule on ``metric`` (its
+    metric after the change), HTTP 400 for a bad value. An update that names
+    neither it nor the metric returns nothing; a change to another metric
+    clears it."""
+    if current is not None and "capacity_threshold_pct" not in body and "metric" not in body:
+        return {}
+    value = body.get("capacity_threshold_pct")
+    if "capacity_threshold_pct" not in body and metric == interface_rules.DAYS_TO_THRESHOLD_METRIC:
+        value = (current or {}).get("capacity_threshold_pct")
+    try:
+        return {"capacity_threshold_pct": interface_rules.capacity_threshold(metric, value)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
 @router.get("/api/monitoring/rules")
 @scoped("list")
 async def list_alert_rules(request: Request):
@@ -5338,6 +5387,7 @@ async def create_alert_rule_endpoint(body: dict, request: Request):
     _check_rule_conditions(fields)
     await _check_scope_refs(fields)
     interface_fields = _interface_rule_fields(body, fields["metric"])
+    capacity_fields = _capacity_rule_fields(body, fields["metric"])
     schedule = _schedule_fields(body)
     stored = _rule_storage(fields)
     rule_id = await db.create_alert_rule(
@@ -5366,6 +5416,7 @@ async def create_alert_rule_endpoint(body: dict, request: Request):
         device_type=stored["device_type"],
         **schedule,
         **interface_fields,
+        **capacity_fields,
     )
     await _audit(
         "monitoring",
@@ -5552,9 +5603,13 @@ async def update_alert_rule_endpoint(rule_id: int, body: dict, request: Request)
     fields = _validate_alert_rule_fields(body)
     _check_rule_conditions({**rule, **fields})
     await _check_scope_refs(fields)
-    interface_fields = _interface_rule_fields(body, fields.get("metric", str(rule.get("metric") or "")), rule)
+    metric = fields.get("metric", str(rule.get("metric") or ""))
+    interface_fields = _interface_rule_fields(body, metric, rule)
+    capacity_fields = _capacity_rule_fields(body, metric, rule)
     schedule = _schedule_fields(body, rule)
-    await db.update_alert_rule(rule_id, **{**body, **_rule_storage(fields), **interface_fields, **schedule})
+    await db.update_alert_rule(
+        rule_id, **{**body, **_rule_storage(fields), **interface_fields, **capacity_fields, **schedule}
+    )
     changed = {**body, **fields, **schedule}
     if any(key in changed and changed[key] != rule.get(key) for key in _ALERT_RULE_CONDITION_FIELDS):
         # A new condition or scope: the duration counts from the next poll.

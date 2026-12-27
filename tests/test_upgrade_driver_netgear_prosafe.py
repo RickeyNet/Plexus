@@ -246,7 +246,12 @@ def test_stack_health_and_members():
     ]:
         assert said in SW.upgrade_members_problem({**outputs, "show switch": output}, NEW, members=2)
     assert SW.upgrade_reload_blockers({"show switch": "garbage"})
-    assert SW.upgrade_reload_blockers({"show switch": REJECTED}) == []  # an M4250
+    assert SW.upgrade_reload_blockers({"show switch": REJECTED}) == []  # no model given
+    assert SW.upgrade_reload_blockers({"show switch": REJECTED}, model="M4250-10G2F-PoE+") == []
+    for stackable in ("M4300-28G", "M4350-24X4V"):
+        assert SW.upgrade_reload_blockers({"show switch": REJECTED}, model=stackable) == [
+            "The stack members could not be read (show switch)"
+        ]
     assert "stack" in SW.parse_upgrade_advisories({"dir": flash(free=1), "show switch": healthy})[0]
 
 

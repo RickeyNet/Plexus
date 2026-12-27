@@ -32,10 +32,13 @@ import { canWriteFeature } from '@/lib/tabGating';
 
 import { INACTIVE_OPACITY, RULES_EDIT_PARAM, parseAlertId } from './helpers';
 import {
+  DAYS_TO_THRESHOLD_METRIC,
+  DEFAULT_CAPACITY_THRESHOLD,
   INTERFACE_MATCH_MAX,
   INTERFACE_METRIC_OPTIONS,
   interfaceRuleFields,
   interfaceScopeText,
+  isCapacityMetric,
   isInterfaceMetric,
 } from './interfaceRules';
 import { RuleAlertCount } from './RuleAlertCount';
@@ -223,7 +226,10 @@ export function RulesTab() {
                   {narrowScopeText(r) && ` · ${narrowScopeText(r)}`}
                   {interfaceScopeText(r)}
                   {scheduleText(r) && ` · Active ${scheduleText(r)}`}
-                  {(r.consecutive ?? 1) > 1 && ` · After ${r.consecutive} polls in a row`}
+                  {r.metric === DAYS_TO_THRESHOLD_METRIC &&
+                    ` · Days until ${r.capacity_threshold_pct ?? DEFAULT_CAPACITY_THRESHOLD}% utilization`}
+                  {isCapacityMetric(r.metric) && ' · Checked once a day'}
+                  {!isCapacityMetric(r.metric) && (r.consecutive ?? 1) > 1 && ` · After ${r.consecutive} polls in a row`}
                   {(r.duration_minutes ?? 0) > 0 && ` · Held for ${r.duration_minutes}m`}
                   {` · Cooldown: ${r.cooldown_minutes}m`}
                   {r.escalate_after_minutes > 0 && ` · Escalate to ${r.escalate_to} after ${r.escalate_after_minutes}m`}
@@ -288,6 +294,9 @@ export function RuleFormModal({ rule, onClose }: { rule: AlertRule | null; onClo
   const [policyId, setPolicyId] = useState(rule?.escalation_policy_id != null ? String(rule.escalation_policy_id) : '');
   const [ifScope, setIfScope] = useState(rule?.interface_scope === 'critical' ? 'critical' : 'all');
   const [ifMatch, setIfMatch] = useState(rule?.interface_match ?? '');
+  const [capacityThreshold, setCapacityThreshold] = useState(
+    String(rule?.capacity_threshold_pct ?? DEFAULT_CAPACITY_THRESHOLD),
+  );
   const [ruleType, setRuleType] = useState<AlertRuleType>(rule?.rule_type ?? 'threshold');
   const [criticalValue, setCriticalValue] = useState(rule?.critical_value != null ? String(rule.critical_value) : '');
   const [resetValue, setResetValue] = useState(rule?.reset_value != null ? String(rule.reset_value) : '');
@@ -315,6 +324,20 @@ export function RuleFormModal({ rule, onClose }: { rule: AlertRule | null; onClo
       ? allMetricOptions
       : [...allMetricOptions, { value: metric, label: metric }];
   const perInterface = isInterfaceMetric(metric);
+  const daily = isCapacityMetric(metric);
+  const toThreshold = metric === DAYS_TO_THRESHOLD_METRIC;
+
+  // Days left are alerted when low, a percentage when high: the operator follows.
+  function chooseMetric(next: string) {
+    if (next === DAYS_TO_THRESHOLD_METRIC) {
+      setOperator('<=');
+      setValue('30');
+    } else if (metric === DAYS_TO_THRESHOLD_METRIC) {
+      setOperator('>=');
+      setValue('90');
+    }
+    setMetric(next);
+  }
   const severityOptions = SEVERITY_OPTIONS.some((o) => o.value === severity)
     ? SEVERITY_OPTIONS
     : [...SEVERITY_OPTIONS, { value: severity, label: severity }];
@@ -386,7 +409,8 @@ export function RuleFormModal({ rule, onClose }: { rule: AlertRule | null; onClo
       operator,
       value: parseFloat(value) || 0,
       severity,
-      consecutive: parseBoundedInt(consecutive, 1, 100, 1),
+      consecutive: daily ? 1 : parseBoundedInt(consecutive, 1, 100, 1),
+      capacity_threshold_pct: toThreshold ? (optionalNumber(capacityThreshold) ?? DEFAULT_CAPACITY_THRESHOLD) : null,
       cooldown_minutes: parseBoundedInt(cooldown, 0, 1440, 15),
       escalate_after_minutes: parseBoundedInt(escalateAfter, 0, 1440, 0),
       escalate_to: rule?.escalate_to || 'critical',
@@ -436,7 +460,7 @@ export function RuleFormModal({ rule, onClose }: { rule: AlertRule | null; onClo
         </div>
         <div className="form-group">
           <label className="form-label" htmlFor={`${formId}-metric`}>Metric</label>
-          <select id={`${formId}-metric`} className="form-select" value={metric} onChange={(e) => setMetric(e.target.value)}>
+          <select id={`${formId}-metric`} className="form-select" value={metric} onChange={(e) => chooseMetric(e.target.value)}>
             <optgroup label="Device metrics">
               {metricOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
             </optgroup>
@@ -472,9 +496,31 @@ export function RuleFormModal({ rule, onClose }: { rule: AlertRule | null; onClo
               </div>
             </div>
             <div className="text-muted" style={{ fontSize: '0.82em', marginTop: '-0.4rem', marginBottom: '0.6rem' }}>
-              One alert per interface, at most 25 per device and rule, then one summary alert. Rates need two
-              polls. Interface down: use &gt;= 1. Admin-down interfaces never count as down.
+              One alert per interface, at most 25 per device and rule, then one summary alert.{' '}
+              {daily
+                ? 'Checked once a day from the stored history, without polling. Too little history raises nothing; the active schedule does not apply.'
+                : 'Rates need two polls. Interface down: use >= 1. Admin-down interfaces never count as down.'}
             </div>
+            {toThreshold && (
+              <div className="form-group">
+                <label className="form-label" htmlFor={`${formId}-capacity-threshold`}>Utilization threshold (%)</label>
+                <input
+                  id={`${formId}-capacity-threshold`}
+                  className="form-input"
+                  type="number"
+                  step="any"
+                  min="1"
+                  max="1000"
+                  required
+                  value={capacityThreshold}
+                  onChange={(e) => setCapacityThreshold(e.target.value)}
+                  aria-describedby={`${formId}-capacity-threshold-help`}
+                />
+                <div className="form-help" id={`${formId}-capacity-threshold-help`}>
+                  The value below is the days left until this utilization, as Monitoring &gt; Capacity estimates it.
+                </div>
+              </div>
+            )}
           </>
         )}
         {!perInterface && (
@@ -542,10 +588,12 @@ export function RuleFormModal({ rule, onClose }: { rule: AlertRule | null; onClo
           </select>
         </div>
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-          <div className="form-group" style={{ flex: '1 1 8rem' }}>
-            <label className="form-label" htmlFor={`${formId}-consecutive`}>Polls in a row</label>
-            <input id={`${formId}-consecutive`} className="form-input" type="number" min="1" max="100" value={consecutive} onChange={(e) => setConsecutive(e.target.value)} />
-          </div>
+          {!daily && (
+            <div className="form-group" style={{ flex: '1 1 8rem' }}>
+              <label className="form-label" htmlFor={`${formId}-consecutive`}>Polls in a row</label>
+              <input id={`${formId}-consecutive`} className="form-input" type="number" min="1" max="100" value={consecutive} onChange={(e) => setConsecutive(e.target.value)} />
+            </div>
+          )}
           {!perInterface && (
             <div className="form-group" style={{ flex: '1 1 8rem' }}>
               <label className="form-label" htmlFor={`${formId}-duration`}>Held for (min)</label>

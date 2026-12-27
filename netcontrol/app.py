@@ -57,6 +57,7 @@ from netcontrol import (
 )
 from netcontrol.account_rules import API_TOKEN_USER
 from netcontrol.bounded_map import prune_expired
+from netcontrol.capacity_alerts import LOOP_NAME as capacity_alert_loop_name, capacity_alert_loop
 from netcontrol.db_errors import client_error_for
 from netcontrol.dhcp_pools import record_server_scopes as record_dhcp_server_pools
 from netcontrol.discovery_crawl import LOOP_NAME as discovery_crawl_loop_name, discovery_crawl_loop
@@ -2223,6 +2224,7 @@ async def lifespan(app: FastAPI):
             _lifecycle_check_loop,
             sync_jobs_loop,
             os_cve_feed_loop,
+            capacity_alert_loop,
         )
     ]
     for task in background_tasks:
@@ -2246,6 +2248,7 @@ async def lifespan(app: FastAPI):
                 (discovery_crawl_loop, discovery_crawl_loop_name),
                 (mac_tracking_loop, mac_tracking_loop_name),
                 (status_poll.status_poll_loop, status_poll.LOOP_NAME),
+                (capacity_alert_loop, capacity_alert_loop_name),
             )
         },
     )

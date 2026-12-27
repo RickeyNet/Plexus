@@ -16,6 +16,8 @@ import { readStreamChunks, sseEventData } from './stream';
 
 export interface MonitoringSummary {
   monitored_hosts?: number;
+  /** Inventory devices in monitoring mode Off (`?by=off` of the Devices list). */
+  off_hosts?: number;
   avg_cpu?: number | null;
   avg_memory?: number | null;
   interfaces_up?: number;
@@ -637,6 +639,8 @@ export interface AlertRule {
   interface_scope?: InterfaceScope;
   /** Case-insensitive glob over the interface name; "" for none. */
   interface_match?: string;
+  /** The utilization percent an if_days_to_threshold rule counts the days to; null otherwise. */
+  capacity_threshold_pct?: number | null;
   /** threshold (the value), rate_of_change (its change per minute) or no_data (no value read). */
   rule_type?: AlertRuleType;
   /** A second level that raises the alert at critical; null for one level. */
@@ -1746,6 +1750,8 @@ export interface AlertRuleCreate {
   interface_scope?: InterfaceScope;
   /** Optional glob over the interface name (at most 128 characters); "" for none. */
   interface_match?: string;
+  /** The utilization percent an if_days_to_threshold rule counts the days to; null otherwise. */
+  capacity_threshold_pct?: number | null;
   /** threshold (the value), rate_of_change (its change per minute) or no_data (no value read). */
   rule_type?: AlertRuleType;
   /** A second level that raises the alert at critical; null for one level. */

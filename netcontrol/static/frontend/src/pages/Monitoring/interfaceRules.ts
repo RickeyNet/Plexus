@@ -20,7 +20,17 @@ export const INTERFACE_METRIC_OPTIONS: { value: string; label: string }[] = [
   { value: 'if_in_multicast_pkts_rate', label: 'Interface multicast packets in (per second)' },
   { value: 'if_out_multicast_pkts_rate', label: 'Interface multicast packets out (per second)' },
   { value: 'lacp_active_members', label: 'Port-channel active LACP members' },
+  { value: 'if_utilization_p95', label: 'Interface utilization, 95th percentile of yesterday (%)' },
+  { value: 'if_days_to_threshold', label: 'Interface days until a utilization threshold' },
 ];
+
+/** Judged once a day from the stored history, not at each poll. */
+export const isCapacityMetric = (metric: string): boolean =>
+  metric === 'if_utilization_p95' || metric === 'if_days_to_threshold';
+
+export const DAYS_TO_THRESHOLD_METRIC = 'if_days_to_threshold';
+/** The utilization percent the days are counted to, as on Monitoring > Capacity. */
+export const DEFAULT_CAPACITY_THRESHOLD = 80;
 
 /** Longest interface name glob the server accepts. */
 export const INTERFACE_MATCH_MAX = 128;

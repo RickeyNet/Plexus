@@ -1962,4 +1962,7 @@ def build_snapshot(raw: dict, inventory: InventoryIndex | None = None) -> dict[s
         **({"dhcp_pools": pools} if (pools := dhcp_snapshot_pools(raw)) else {}),
         # The MR access points with clients and channel use, when read.
         **({"wireless": aps} if (aps := wireless_access_points(raw)) is not None else {}),
+        # Set when the hardware end-of-life status was read (``meraki.eox``):
+        # without it, no status on a node does not mean the status cleared.
+        **({"hardware_eox_read": True} if meraki_eox.ORG_KEY in builder.org_data else {}),
     }

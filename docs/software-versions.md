@@ -616,13 +616,13 @@ acknowledged like any other advisory's without anyone opening the page:
 
 ### Meraki advisories in Settings
 
-**Settings → Meraki advisories** has four controls: **Check Meraki devices
+**Settings → Meraki advisories** has five controls: **Check Meraki devices
 against Cisco advisories** (a Cisco PSIRT product search per Meraki family in
 use; the PSIRT client ID and secret above are needed; it runs on the scheduled
 sync even with the Cisco PSIRT sync itself off, and then only the Meraki searches
 run), **Take missing
 firmware ranges from the NVD** (only with the first one on, and CVE enrichment on), **Read Meraki
-firmware status from the Dashboard** (on by default), and **Pages per
+firmware status from the Dashboard** (on by default), **Alert when a Meraki device reaches end of hardware support** (off by default, see [hardware end of life](#meraki-hardware-end-of-life)), and **Pages per
 Meraki search** (a whole number from 1 to 20, default 5). Meraki advisory
 rows show the source **Cisco PSIRT (Meraki)**. An advisory that states no
 affected firmware carries an **Unconfirmed** marker ("Affected version not
@@ -677,10 +677,26 @@ the first collection and software refresh after the update, because stored
 collections made before it do not hold the status. The status is the
 Dashboard's own, as of the last collection: Plexus does not work it out from
 the dates. These devices are also listed, with the dates, on
-[Software > Lifecycle](hardware-lifecycle.md#meraki-devices). The status is
-shown only: it raises no alert and is not part of the
-[software end-of-life](#software-end-of-life) status, which is about the
-release series, not the hardware.
+[Software > Lifecycle](hardware-lifecycle.md#meraki-devices). The status is not
+part of the [software end-of-life](#software-end-of-life) status, which is
+about the release series, not the hardware.
+
+**Alerts.** A device that reaches end of support can raise a software alert.
+This is off until an administrator turns on **Settings → Meraki advisories →
+Alert when a Meraki device reaches end of hardware support**
+(`meraki_eox_alerts_enabled`), so an update adds no alerts by itself. The alert
+(source **Meraki hardware end of life**, severity `high`, notified like any
+software alert) is raised once per device: later collections and firmware
+changes do not raise it again. End of sale and near end of support raise
+nothing. A device raises none when it is not monitored: a
+[not monitored rule](monitoring.md#mute-or-not-monitored-rule) covers it, or
+its inventory host or that host's group is set not to be monitored (mutes are
+not considered). The alert resolves when the Dashboard no longer reports end of
+support, when the device leaves the collection, and when the device stops being
+monitored (at the next software refresh), and at once when the setting is
+turned off. A collection that could not read the status leaves the alert as it
+is. A status stored by a collection made before the update raises its alert
+after the next collection.
 
 A key that may not read the organization inventory gives one informational
 collection warning; the topology and the firmware status are still collected
