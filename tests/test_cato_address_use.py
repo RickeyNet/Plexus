@@ -26,6 +26,7 @@ from netcontrol.routes import state
 from netcontrol.routes.lease_feed import CATO, SECTION_ADDRESS_USE, store_address_use
 
 from mcp_helpers import CsrfClient, admin_client
+from source_build_wait import wait_for_build
 
 # ── Pure: leases and scopes of one collection ────────────────────────────────
 
@@ -353,11 +354,7 @@ def _build(admin: CsrfClient, monkeypatch) -> dict:
     org = admin.post("/api/sources", json=body).json()["org"]
     started = admin.post(f"/api/sources/{org['id']}/build")
     assert started.status_code == 202, started.text
-    job: dict = {}
-    for _ in range(300):
-        job = admin.get(f"/api/sources/builds/{started.json()['job_id']}").json()
-        if job["status"] != "running":
-            break
+    job = wait_for_build(admin, started.json()["job_id"])
     assert job["status"] == "completed", job
     return {"org": org, "job": job}
 

@@ -165,12 +165,14 @@ def _members(output: str) -> list[tuple[str, str, str]]:
     return rows
 
 
-def _stack_problems(output: str) -> list[str]:
+def _stack_problems(output: str, model: str | None = None) -> list[str]:
     """What in ``show switch`` keeps a stack from being healthy. A switch
-    that does not know the command (M4250) is not a stack."""
-    if show.command_rejected(output):
+    that does not know the command (M4250) is not a stack. An M4300 or M4350
+    can be one, so there a rejected command leaves the members unread."""
+    rejected = show.command_rejected(output)
+    if rejected and not (model and _family(model)[0] in ("M4300", "M4350")):
         return []
-    rows = _members(output)
+    rows = [] if rejected else _members(output)
     if not rows:
         return ["The stack members could not be read (show switch)"]
     return [f"Stack unit {unit} is {status or 'in an unknown state'}" for unit, status, _ in rows if status != "OK"]
@@ -400,8 +402,8 @@ class NetgearManagedDriver(Driver):
 
     # ── Upgrade: activate and reload ──
 
-    def upgrade_reload_blockers(self, outputs: dict[str, str]) -> list[str]:
-        return _stack_problems(outputs.get("show switch", ""))
+    def upgrade_reload_blockers(self, outputs: dict[str, str], *, model: str | None = None) -> list[str]:
+        return _stack_problems(outputs.get("show switch", ""), model)
 
     def upgrade_boot_image_commands(self, image_path: str, *, dual_supervisor: bool = False) -> BootImageCommands:
         # Without a unit number it applies to every stack member.

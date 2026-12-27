@@ -8,7 +8,6 @@ Netmiko session with a fake one.
 from __future__ import annotations
 
 import asyncio
-import time
 
 import netcontrol.app as app_module
 import netcontrol.routes.inventory_collection as collection
@@ -27,6 +26,7 @@ from netcontrol.routes.route_capture import (
 from ntc_templates.parse import parse_output
 
 import pg_raw
+from source_build_wait import wait_for_build
 
 _TABLE = """\
 Codes: L - local, C - connected, S - static
@@ -242,13 +242,7 @@ def _run(api, body: dict | None = None) -> dict:
     started = api.post("/api/topology/inventory/collect", json=body or {})
     assert started.status_code == 202, started.text
     assert started.json()["status"] == "running"
-    job: dict = {}
-    deadline = time.monotonic() + 15
-    while time.monotonic() < deadline:
-        job = api.get(f"/api/sources/builds/{started.json()['job_id']}").json()
-        if job["status"] != "running":
-            break
-        time.sleep(0.02)
+    job = wait_for_build(api, started.json()["job_id"])
     assert job.get("kind") == collection.JOB_KIND, job
     return job
 

@@ -415,6 +415,14 @@ async def test_a_wrong_version_after_the_reboot(ready) -> None:
 
 
 @pytest.mark.asyncio
+async def test_verify_after_a_fallback_names_the_booted_slot(ready) -> None:
+    ready.switch.boots = "Primary"
+    await ready("activate")
+    await ready("verify")
+    _failed(ready, "Version mismatch", "It runs from the primary slot")
+
+
+@pytest.mark.asyncio
 async def test_a_failed_comparison_never_finishes_the_upgrade(ready) -> None:
     ready.states["after"] = _STATE_LOSS
     await ready("activate")

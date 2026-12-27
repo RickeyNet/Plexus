@@ -10,7 +10,7 @@ import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 import { StatGrid, StatTile } from '@/components/StatTile';
-import { availabilityExportPath, useAvailabilityOutages, useAvailabilitySummary } from '@/api/monitoring';
+import { availabilityExportPath, useAvailabilityOutages, useAvailabilitySummary, useMonitoringSummary } from '@/api/monitoring';
 import { clickableProps } from '@/lib/clickable';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { statusTone, type Tone } from '@/lib/severity';
@@ -18,6 +18,7 @@ import { useParamFilter } from '@/lib/useLinkedParam';
 
 import { AvailabilityHostDetailFromUrl } from './AvailabilityHostDetail';
 import { AvailabilityPeriodSelect } from './AvailabilityPeriodSelect';
+import { offDevicesTiles } from './devicesList';
 import {
   AVAILABILITY_DAYS_PARAM,
   AVAILABILITY_HOST_PARAM,
@@ -54,6 +55,10 @@ export function AvailabilityTab() {
   const days = daysParam ?? 7;
 
   const summary = useAvailabilitySummary(groupId, days);
+  // Devices with monitoring Off are not tracked. The Devices list has no group
+  // filter, so their count is shown for all groups only.
+  const monitoring = useMonitoringSummary();
+  const offTiles = groupId === null ? offDevicesTiles(monitoring.data) : [];
   const outages = useAvailabilityOutages({ groupId, days, limit: 200 });
 
   const s = summary.data;
@@ -103,6 +108,16 @@ export function AvailabilityTab() {
       <StatGrid compact>
         {cards.map((c) => (
           <StatTile key={c.label} center label={c.label} value={c.value} tone={c.tone} />
+        ))}
+        {offTiles.map(({ to, ...t }) => (
+          <StatTile
+            key={t.label}
+            center
+            label={t.label}
+            value={t.value}
+            title={t.title}
+            onClick={to ? () => void navigate(to) : undefined}
+          />
         ))}
       </StatGrid>
 
