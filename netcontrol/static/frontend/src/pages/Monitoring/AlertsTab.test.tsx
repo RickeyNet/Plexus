@@ -238,7 +238,7 @@ describe('AlertsTab count of acknowledged alerts', () => {
     state.ackedTotal = 3;
     const html = render('/monitoring/alerts?severity=warning');
     expect(html).toContain('3 acknowledged alerts are not listed here.');
-    expect(html).toContain('href="/monitoring/alerts?severity=warning&amp;ack=ack">Show acknowledged alerts</a>');
+    expect(html).toMatch(/<a href="\/monitoring\/alerts\?severity=warning&amp;ack=ack"[^>]*>Show acknowledged alerts<\/a>/);
     expect(state.ackedArgs).toEqual({ ...OPEN, severity: 'warning', state: 'acknowledged', limit: 1 });
   });
 
