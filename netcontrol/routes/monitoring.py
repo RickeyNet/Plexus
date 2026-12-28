@@ -206,7 +206,10 @@ async def _track_availability_from_poll(
         if_idx = str(iface.get("if_index", ""))
         if not if_idx:
             continue
-        if_state = "up" if iface.get("status") == "up" else "down"
+        # A port an operator shut down is kept apart from one that failed, so
+        # shutting and enabling it is not counted as flapping.
+        status = iface.get("status")
+        if_state = status if status in ("up", "admin_down") else "down"
         prev_if = if_states.get(if_idx, "unknown")
         if prev_if != if_state:
             transitions.append(
@@ -2444,6 +2447,31 @@ async def _evaluate_host_flapping(
     return held, ended, raised
 
 
+async def _flapping_resolved_by_hand(host_ids: Iterable[int]) -> dict[int, dict]:
+    """Of these down hosts, those whose flapping alert a person resolved and
+    that have stayed down since, with that alert: their down alert is still
+    owed its notice. One that has changed since is marked followed up."""
+    rows = [
+        a
+        for a in await db.list_resolved_flapping_to_follow_up(
+            _host_alert_key(h, flapping.HOST_METRIC) for h in host_ids
+        )
+        # The others are Plexus closing it.
+        if str(a["resolved_by"] or "") and not str(a["resolved_by"]).startswith(db.AUTO_RESOLVED)
+    ]
+    if not rows:
+        return {}
+    changes = await db.get_host_state_changes(min(str(a["resolved_at"]) for a in rows), _host_down_after_polls())
+    owed: dict[int, dict] = {}
+    for alert in rows:
+        host_id = int(alert["host_id"])
+        if any(t > str(alert["resolved_at"]) for t in changes.get(host_id, [])):
+            await db.mark_flapping_resolve_followed_up(alert["id"], alert["resolved_at"])
+        else:
+            owed[host_id] = alert
+    return owed
+
+
 async def _evaluate_host_reachability(suppressions: list[dict] | None = None) -> int:
     """Raise and resolve the ``host_down`` / ``host_unreachable`` alerts
     from the hosts down now; run after each poll sweep. Returns how many
@@ -2477,6 +2505,7 @@ async def _evaluate_host_reachability(suppressions: list[dict] | None = None) ->
         )
         open_by_key = {str(r.get("dedup_key") or ""): r for r in open_rows}
         entities_behind = await db.count_topology_entities_behind_hosts() if classes else {}
+        by_hand = await _flapping_resolved_by_hand(h for h, row in down.items() if row["reported"])
         keep: set[str] = set()
         for host_id, row in down.items():
             cls = classes.get(host_id)
@@ -2496,8 +2525,13 @@ async def _evaluate_host_reachability(suppressions: list[dict] | None = None) ->
             keep.add(key)
             message = _host_reachability_message(down, cls, entities_behind.get(host_id, 0))
             existing = open_by_key.get(key)
+            # Only a root cause's alert is notified: behind another, it waits.
+            resolved = by_hand.get(host_id) if cls.root_cause else None
             if existing is not None and existing.get("message") == message:
+                if resolved:
+                    await db.mark_flapping_resolve_followed_up(resolved["id"], resolved["resolved_at"])
                 continue
+            after_flapping = host_id in stopped_flapping or resolved is not None
             await db.create_monitoring_alert(
                 host_id=host_id,
                 poll_id=row.get("poll_id"),
@@ -2511,13 +2545,16 @@ async def _evaluate_host_reachability(suppressions: list[dict] | None = None) ->
                 notify=cls.root_cause,
                 # After flapping, a host still down is a new alert with its
                 # notice, also when it joins an incident.
-                cooldown_minutes=0 if host_id in stopped_flapping else cooldown,
-                own_notice=host_id in stopped_flapping,
+                cooldown_minutes=0 if after_flapping else cooldown,
+                own_notice=after_flapping,
                 hold_acknowledged=True,
                 # Its incident: the root cause's (netcontrol.incidents).
                 root_host_id=host_id if cls.root_cause else (cls.behind[0] if cls.behind else None),
             )
             raised += 1
+            # After the alert: after a restart in between, this runs again.
+            if resolved:
+                await db.mark_flapping_resolve_followed_up(resolved["id"], resolved["resolved_at"])
         for key, alert in open_by_key.items():
             if not key or key in keep:
                 continue

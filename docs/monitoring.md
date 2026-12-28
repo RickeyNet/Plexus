@@ -444,6 +444,14 @@ own (`netcontrol/monitoring_mode.py`, migration 0167):
   as do those of hosts in the group with their own mode other than **Off**.
   A poll still running at that moment is stored when it ends and leaves no
   alert open.
+  The alerts of the topology STP scan (Settings > Discovery) stay open too:
+  **root bridge changed**, **unexpected root bridge** and **root election
+  instability** (`stp_root_bridge`, `stp_unexpected_root_election`,
+  `stp_root_election_instability`). Nothing resolves them on its own, in any
+  mode, so use **Resolve** on them. The scan is not the poll: it still reads
+  devices that are **Off** and can raise its alerts for them again, its
+  topology change storm alert (`stp_topology_change_storm`, which setting
+  **Off** does close) included.
 - **Source state.** A `source` host's state is its entity's: `up` and
   `degraded` show up (degraded counts as available, as in the availability
   tracker), `down` shows the host down since the entity went down, `unknown`
@@ -1849,7 +1857,10 @@ collect; not sites, services or certificates.
   takes the same number of new changes to start again. A collected device,
   link or tunnel that is still down or degraded when you resolve it gets its
   normal alert with one notice at the next check (within a minute), unless it
-  is muted, not monitored or down behind another.
+  is muted, not monitored or down behind another. A polled device that is
+  still down when you resolve it gets its down alert at the next check, with
+  its notice also when it joins an [incident](#incidents); while it is
+  suppressed or down behind another, that waits until it no longer is.
 
 The changes are counted from the stored state history, so a restart of
 Plexus changes nothing. A change between two polls or collections is not
@@ -1869,6 +1880,8 @@ and the interface down alert is raised with its notice.
   none.
 - The alert ends without a notice if the port stops counting, is shut down by
   an operator or leaves the interface table.
+- An operator shutting a port down or enabling it again is not a change, so
+  doing it repeatedly raises no flapping alert.
 - A device that is flapping itself keeps its own alert only. While a device is
   down or its interface table is not read, nothing about its ports changes.
 - Alerts from SNMP traps, syslog rules and your own alert rules are separate
@@ -3300,7 +3313,8 @@ Turning off or deleting a baseline rule, or changing its metric or scope,
 resolves at once the open alerts of that metric on every device no enabled
 baseline rule on it still covers, with no recovery notice
 (`auto-resolved (rule removed)`). A device another such rule covers keeps
-its alert.
+its alert. Plexus makes the same check each time it starts, so an alert left
+open by a rule turned off or deleted on an earlier release closes too.
 
 ### Running state checks
 
@@ -3578,7 +3592,10 @@ device and rule. **Polls in a row** and the active schedule do not apply.
   device's next poll.
 - **Changes take effect at the next daily check**, so a new or edited rule
   can take up to a day to raise or resolve.
-- Only devices whose monitoring mode is **Full** are checked. The check
+- Only devices whose monitoring mode is **Full** are checked. When a device
+  leaves **Full**, the next daily check resolves its open capacity alerts,
+  acknowledged ones too, with no recovery notice (setting it to **Off**
+  [closes them at once](#monitoring-mode-per-group-and-host)). The check
   looks hourly whether the day's history is ready, so it runs some time
   after midnight UTC; after a restart it is made then if it was not yet.
 

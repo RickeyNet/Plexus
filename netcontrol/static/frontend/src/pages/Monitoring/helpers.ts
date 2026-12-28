@@ -346,7 +346,8 @@ export function alertState(
 
 /**
  * Why Plexus itself closed an alert that its source did not clear (no
- * recovery): the two vendor-feed reasons, a device set to off and a rule that stops monitoring it, else null. Shared by the
+ * recovery): the two vendor-feed reasons, a device set to off, a rule that stops monitoring it, a port
+ * no longer counted and a device no longer fully monitored, else null. Shared by the
  * resolved-by text and the alert timeline.
  */
 export function plexusClosedReason(resolvedBy: string | null | undefined): string | null {
@@ -355,6 +356,7 @@ export function plexusClosedReason(resolvedBy: string | null | undefined): strin
   if (resolvedBy === 'auto-resolved (monitoring off)') return 'monitoring of the device was turned off';
   if (resolvedBy === 'auto-resolved (not monitored)') return 'a rule marks it as not monitored';
   if (resolvedBy === 'auto-resolved (port not counted)') return 'the port is not a link between network devices';
+  if (resolvedBy === 'auto-resolved (not fully monitored)') return 'the device is no longer fully monitored';
   return null;
 }
 

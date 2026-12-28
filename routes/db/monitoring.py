@@ -664,7 +664,7 @@ async def get_top_flapping_interfaces(
     """The interfaces that changed between up and down most often from
     ``start`` (a stored UTC time) until now, from the recorded interface
     transitions. The first sighting of an interface (from ``unknown``) is not
-    a change; an interface with no change is left out. Most changes first,
+    a change, nor is shutting it down or enabling it (``admin_down``); an interface with no change is left out. Most changes first,
     then the latest change, then host and interface index. ``group_ids`` keeps
     the hosts of those inventory groups (object scope).
 
@@ -684,7 +684,8 @@ async def get_top_flapping_interfaces(
                FROM availability_transitions a
                JOIN hosts h ON h.id = a.host_id
                WHERE a.entity_type = 'interface'
-                 AND a.old_state <> 'unknown'
+                 AND a.old_state NOT IN ('unknown', 'admin_down')
+                 AND a.new_state <> 'admin_down'
                  AND a.transition_at >= ?{scope_where}
                GROUP BY a.host_id, a.entity_id
                ORDER BY flap_count DESC, last_change_at DESC, a.host_id, a.entity_id
@@ -2332,13 +2333,14 @@ async def get_open_alert_message(dedup_key: str) -> str:
 
 async def get_interface_state_changes(host_id: int, since: str) -> dict[str, list[str]]:
     """The times each interface of a host changed between up and down, from
-    ``since``, by stored ifIndex. The first sighting is not a change."""
+    ``since``, by stored ifIndex. The first sighting is not a change, nor is a
+    change into or out of ``admin_down`` (an operator's doing)."""
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
             """SELECT entity_id, transition_at FROM availability_transitions
-               WHERE host_id = ? AND entity_type = 'interface' AND old_state <> 'unknown'
-                 AND transition_at >= ?""",
+               WHERE host_id = ? AND entity_type = 'interface' AND old_state NOT IN ('unknown', 'admin_down')
+                 AND new_state <> 'admin_down' AND transition_at >= ?""",
             (int(host_id), since),
         )
         changes: dict[str, list[str]] = {}
@@ -2368,18 +2370,27 @@ async def get_alert_closed_times(dedup_keys: Iterable[str]) -> dict[str, str]:
         await db.close()
 
 
-async def list_resolved_flapping_to_follow_up() -> list[dict]:
-    """Of each collected entity whose newest flapping alert is resolved and
-    not yet followed up (``mark_flapping_resolve_followed_up``): ``id``,
+async def list_resolved_flapping_to_follow_up(dedup_keys: Iterable[str] | None = None) -> list[dict]:
+    """Of each collected entity (or of each of ``dedup_keys``) whose newest
+    flapping alert is resolved and not yet followed up
+    (``mark_flapping_resolve_followed_up``): ``id``, ``host_id``,
     ``dedup_key``, ``resolved_at``, ``resolved_by``."""
+    if dedup_keys is None:
+        # The literal metric: what the partial index of migration 0253 covers.
+        where, params = "metric = 'topology flapping'", []
+    else:
+        params = sorted({str(k) for k in dedup_keys})
+        if not params:
+            return []
+        # A resolved alert is an acknowledged one: the index of those by key.
+        where = f"acknowledged = 1 AND dedup_key IN ({', '.join('?' for _ in params)})"
     db = await _dbcore.get_db(read_only=True)
     try:
-        # The literal metric: what the partial index of migration 0253 covers.
         cursor = await db.execute(
-            """SELECT id, dedup_key, resolved_at, resolved_by FROM monitoring_alerts
-               WHERE id IN (SELECT MAX(id) FROM monitoring_alerts
-                            WHERE metric = 'topology flapping' GROUP BY dedup_key)
-                 AND state = 'resolved' AND COALESCE(resolve_followed_up, '') <> resolved_at"""
+            f"""SELECT id, host_id, dedup_key, resolved_at, resolved_by FROM monitoring_alerts
+               WHERE id IN (SELECT MAX(id) FROM monitoring_alerts WHERE {where} GROUP BY dedup_key)
+                 AND state = 'resolved' AND COALESCE(resolve_followed_up, '') <> resolved_at""",  # nosec B608 - fixed clauses, placeholders only
+            tuple(params),
         )
         return rows_to_list(await cursor.fetchall())
     finally:
