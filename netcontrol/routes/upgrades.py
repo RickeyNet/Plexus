@@ -5360,7 +5360,8 @@ async def _storage_gate(
                 needed -= 0 if held else driver.parse_image_size(output, image_name) or 0
             if warnings is not None and (unread := driver.upgrade_storage_warning({command: output})):
                 warnings.append(unread)
-            return driver.upgrade_storage_problem({command: output}, needed)
+            check = driver.upgrade_held_storage_problem if held else driver.upgrade_storage_problem
+            return check({command: output}, needed)
 
         problems.append(await _read_problem(conn, command, no_room))
     return "; ".join(problem for problem in problems if problem)

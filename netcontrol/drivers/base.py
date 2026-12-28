@@ -1150,6 +1150,11 @@ class Driver:
         on a chassis with two supervisors or a stack of ``members``."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_storage_commands()")
 
+    def upgrade_held_storage_problem(self, outputs: dict[str, str], needed_bytes: int) -> str:
+        """``upgrade_storage_problem`` where the image is already there. A
+        platform whose ``needed_bytes`` cannot say so overrides this."""
+        return self.upgrade_storage_problem(outputs, needed_bytes)
+
     def upgrade_storage_problem(self, outputs: dict[str, str], needed_bytes: int, *, members: int = 1) -> str:
         """Why the replies of ``upgrade_storage_commands()`` do not show room
         for ``needed_bytes`` on every filesystem and member, or ``""``. A figure that

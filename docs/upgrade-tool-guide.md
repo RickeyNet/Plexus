@@ -1093,7 +1093,7 @@ Refused means the device fails with the reason and nothing is sent for that step
 | A multi-chassis system | "This is a multi-chassis system (racks ...). Upgrade this system by hand" | Activate |
 | An install is running | Prestage: "An install is already running on the switch; wait for it to end". Activate: "Another install is running on the router. Activate was NOT sent." | Prestage, Activate |
 | An install is open (active differs from committed) | Prestage: "An install is left open on the device (...); commit it or reload first. Nothing was changed". Activate: "An install is left open on the router: ... Commit it on the router ('install commit' keeps the running version) or reload first" | Prestage, Activate |
-| Not enough space (`show media`: `rootfs:` above 92 % used, or less free than twice the image; `harddisk:` less free than the image plus 1 GB) | "Not enough space: ..." with the figures. Remove old `.iso` and `.tar` files and try again | Transfer |
+| Not enough space (`show media`: `rootfs:` above 92 % used, or less free than twice the image; `harddisk:` less free than the image plus 1 GB, or than 1 GB when a matching copy of the image is already there) | "Not enough space: ..." with the figures. Remove old `.iso` and `.tar` files and try again | Transfer |
 | The copy's MD5 differs (or, with **Skip image checksum**, its size) | "MD5 mismatch after transfer" or "Image size mismatch: ..." | Transfer |
 | A Cisco 8000 upgrade that commits itself, with Hold before commit on | "This upgrade commits itself and cannot be held: ... Nothing was sent" | Activate |
 | A standby that is not ready, or a node that is not running | "Redundancy check failed: ..." or "Module check failed: ..." (**Allow a degraded chassis** overrides) | Activate |
