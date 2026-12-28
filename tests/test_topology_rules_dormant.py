@@ -10,7 +10,8 @@ import netcontrol.routes.topology_availability as tracking
 import routes.database as db
 from tools import migrate_sqlite_to_postgres as sqlite_tool
 
-from test_topology_rules import _apply, _entity
+from mcp_helpers import admin_client
+from test_topology_rules import RULES, _apply, _entity
 
 _VERSION = 242
 
@@ -58,18 +59,21 @@ async def test_a_new_install_has_the_rule_on_and_an_offline_device_still_counts(
     assert (counts["down"], counts["not_monitored"]) == (1, 1)
 
 
-async def test_an_update_offers_the_rule_turned_off_and_hides_nothing():
-    await _update_from_before_the_rule()
-
-    (rule,) = await db.list_topology_monitoring_rules()
-    assert rule["enabled"] == 0
-    await _apply([_dormant(), _entity("LAB-off", "down")])
-    counts = await _counts()
+def test_an_update_offers_the_rule_turned_off_and_hides_nothing(monkeypatch, request):
+    client = admin_client(monkeypatch, request)
+    run = client.raw.portal.call  # the app's event loop
+    run(_update_from_before_the_rule)
+    run(_apply, [_dormant(), _entity("LAB-off", "down")])
+    counts = run(_counts)
     assert (counts["down"], counts["not_monitored"]) == (2, 0)
-    # What the Not monitored tab offers: the count of what it would match.
-    rows = await db.list_topology_entity_states()
-    now = tracking.datetime.now(tracking.UTC).replace(tzinfo=None)
-    assert [r["name"] for r in rows if db.topology_rule_matches(rule, r, now)] == ["LAB-old"]
+
+    # What the Not monitored tab reads: the rule, off, and what it would match.
+    resp = client.get(RULES)
+    assert resp.status_code == 200, resp.text
+    (rule,) = resp.json()["rules"]
+    assert (rule["raw_status"], rule["created_by"]) == ("dormant", "Plexus")
+    assert rule["enabled"] is False
+    assert (rule["match_count"], rule["match_names"]) == (1, ["LAB-old"])
 
 
 async def test_a_restart_keeps_the_choice_and_does_not_add_the_rule_again():
