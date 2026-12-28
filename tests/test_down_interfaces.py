@@ -11,6 +11,7 @@ from netcontrol import interface_choices, port_links
 from netcontrol.routes import monitoring
 
 from mcp_helpers import admin_client, user_client
+from query_counter import statements_counted
 
 URL = "/api/monitoring/interfaces/down"
 
@@ -175,3 +176,52 @@ def test_a_read_only_user_and_object_scope(monkeypatch, request):
     assert {r["hostname"] for r in _list(outsider)["interfaces"]} == {"sw-a"}
     hidden = {"action": "rules", "interfaces": [{"host_id": sw_b, "if_name": "Gi1/0/1"}]}
     assert outsider.post(f"{URL}/choice", json=hidden).status_code == 404
+
+
+def test_a_bulk_choice_runs_the_same_statements_however_many_interfaces(monkeypatch, request):
+    client, first, _second, _sw_a, _sw_b = _setup(monkeypatch, request)
+
+    async def _hosts(start: int) -> list[int]:
+        return [await db.add_host(first, f"bulk-{n}", f"198.51.100.{n}", "cisco_ios") for n in range(start, start + 4)]
+
+    def run(hosts: list[int], per_host: int) -> list[int]:
+        targets = [{"host_id": h, "if_name": f"Gi1/0/{n}"} for h in hosts for n in range(per_host)]
+        counts = []
+        # From nothing stored, then from never, then from critical.
+        for action in ("never", "critical", "rules"):
+            with statements_counted(
+                monkeypatch,
+                executemany=True,
+                only=lambda q: "interface_settings" in q or "critical_interfaces" in q,
+            ) as seen:
+                done = client.post(f"{URL}/choice", json={"action": action, "interfaces": targets})
+            assert done.status_code == 200, done.text
+            assert done.json()["changed"] == len(targets)
+            counts.append(len(seen))
+            for host_id in hosts:
+                stored = asyncio.run(db.get_interface_settings(host_id))
+                wanted = {"never": 0, "critical": 1, "rules": None}[action]
+                assert len(stored) == (0 if wanted is None else per_host)
+                assert {row["monitored"] for row in stored.values()} == (set() if wanted is None else {wanted})
+                flagged = asyncio.run(db.list_critical_interfaces(host_id))
+                assert len(flagged) == (per_host if action == "critical" else 0)
+        return counts
+
+    few = run(asyncio.run(_hosts(1)), 1)
+    many = run(asyncio.run(_hosts(5)), 250)  # 1000 interfaces
+    assert many == few
+
+
+def test_of_two_changes_for_one_interface_the_later_wins(monkeypatch, request):
+    _client, _first, _second, sw_a, _sw_b = _setup(monkeypatch, request)
+    change = {"host_id": sw_a, "if_name": "Gi1/0/3"}
+    asyncio.run(
+        db.apply_interface_choices(
+            [
+                {**change, "monitored": False, "add_flags": ["Gi1/0/3"]},
+                {**change, "monitored": True, "remove_flags": ["Gi1/0/3"]},
+            ]
+        )
+    )
+    assert asyncio.run(db.get_interface_settings(sw_a))["Gi1/0/3"]["monitored"] == 1
+    assert asyncio.run(db.list_critical_interfaces(sw_a)) == []
