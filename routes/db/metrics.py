@@ -1619,45 +1619,72 @@ async def apply_interface_choices(changes: list[dict], *, updated_by: str = "") 
     transaction, so an interrupted change leaves every interface as it was.
     Each change: ``host_id``, ``if_name``, ``monitored`` (True, False, None:
     by the rules), ``add_flags`` and ``remove_flags`` (critical interface
-    names). Bandwidth overrides are kept."""
+    names). Bandwidth overrides are kept. A fixed number of statements
+    however many changes; of two for one interface, the later wins."""
     if not changes:
         return
+    # One entry per row: a statement may not write the same row twice.
+    chosen: dict[tuple[int, str], bool | None] = {}
+    flags: dict[tuple[int, str], bool] = {}
+    for change in changes:
+        host_id = int(change["host_id"])
+        # Postgres rejects NUL, and the compat layer strips it from plain strings only.
+        chosen[(host_id, str(change["if_name"]).replace("\x00", ""))] = change["monitored"]
+        for flagged, field in ((False, "remove_flags"), (True, "add_flags")):
+            for name in change.get(field) or ():
+                flags[(host_id, str(name).replace("\x00", ""))] = flagged
+
+    def columns(keys: list[tuple[int, str]]) -> tuple[list[int], list[str]]:
+        return [host_id for host_id, _ in keys], [name for _, name in keys]
+
+    reset = [key for key, monitored in chosen.items() if monitored is None]
+    stored = [key for key, monitored in chosen.items() if monitored is not None]
+    removed = [key for key, flagged in flags.items() if not flagged]
+    added = [key for key, flagged in flags.items() if flagged]
+    pairs = "unnest(CAST(? AS bigint[]), CAST(? AS text[])) AS t(host_id, if_name)"
+    matched = "s.host_id = t.host_id AND s.if_name = t.if_name"
+
     db = await _dbcore.get_db()
     try:
-        for change in changes:
-            key = (int(change["host_id"]), str(change["if_name"]))
-            monitored = change["monitored"]
-            if monitored is None:
-                await db.execute(
-                    """UPDATE interface_settings
-                       SET monitored = NULL, updated_by = ?, updated_at = datetime('now')
-                       WHERE host_id = ? AND if_name = ? AND monitored IS NOT NULL""",
-                    (updated_by, *key),
-                )
-                await db.execute(
-                    """DELETE FROM interface_settings
-                       WHERE host_id = ? AND if_name = ? AND monitored IS NULL
-                         AND in_bandwidth_mbps IS NULL AND out_bandwidth_mbps IS NULL""",
-                    key,
-                )
-            else:
-                await db.execute(
-                    """INSERT INTO interface_settings (host_id, if_name, monitored, updated_by, updated_at)
-                       VALUES (?, ?, ?, ?, datetime('now'))
-                       ON CONFLICT (host_id, if_name) DO UPDATE SET
-                           monitored = excluded.monitored,
-                           updated_by = excluded.updated_by,
-                           updated_at = excluded.updated_at""",
-                    (*key, int(bool(monitored)), updated_by),
-                )
-            for name in change.get("remove_flags") or ():
-                await db.execute("DELETE FROM critical_interfaces WHERE host_id = ? AND if_name = ?", (key[0], name))
-            for name in change.get("add_flags") or ():
-                await db.execute(
-                    """INSERT INTO critical_interfaces (host_id, if_name, created_by)
-                       VALUES (?, ?, ?) ON CONFLICT (host_id, if_name) DO NOTHING""",
-                    (key[0], name, updated_by),
-                )
+        if reset:
+            await db.execute(
+                f"""UPDATE interface_settings AS s
+                    SET monitored = NULL, updated_by = ?, updated_at = datetime('now')
+                    FROM {pairs}
+                    WHERE {matched} AND s.monitored IS NOT NULL""",  # nosec B608 - fixed clauses, placeholders only
+                (updated_by, *columns(reset)),
+            )
+            await db.execute(
+                f"""DELETE FROM interface_settings AS s USING {pairs}
+                    WHERE {matched} AND s.monitored IS NULL
+                      AND s.in_bandwidth_mbps IS NULL AND s.out_bandwidth_mbps IS NULL""",  # nosec B608 - fixed
+                columns(reset),
+            )
+        if stored:
+            await db.execute(
+                """INSERT INTO interface_settings (host_id, if_name, monitored, updated_by, updated_at)
+                   SELECT t.host_id, t.if_name, t.monitored, ?, datetime('now')
+                   FROM unnest(CAST(? AS bigint[]), CAST(? AS text[]), CAST(? AS integer[]))
+                        AS t(host_id, if_name, monitored)
+                   ON CONFLICT (host_id, if_name) DO UPDATE SET
+                       monitored = excluded.monitored,
+                       updated_by = excluded.updated_by,
+                       updated_at = excluded.updated_at""",
+                (updated_by, *columns(stored), [int(bool(chosen[key])) for key in stored]),
+            )
+        if removed:
+            await db.execute(
+                f"DELETE FROM critical_interfaces AS s USING {pairs} WHERE {matched}",  # nosec B608 - fixed
+                columns(removed),
+            )
+        if added:
+            await db.execute(
+                """INSERT INTO critical_interfaces (host_id, if_name, created_by)
+                   SELECT t.host_id, t.if_name, ?
+                   FROM unnest(CAST(? AS bigint[]), CAST(? AS text[])) AS t(host_id, if_name)
+                   ON CONFLICT (host_id, if_name) DO NOTHING""",
+                (updated_by, *columns(added)),
+            )
         await db.commit()
     finally:
         await db.close()
