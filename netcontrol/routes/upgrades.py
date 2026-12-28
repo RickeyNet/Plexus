@@ -1378,6 +1378,7 @@ async def _store_uploaded_image(request: Request, file: UploadFile) -> dict:
     # a concurrent upload of the same name never truncates or deletes the
     # file a stored image row points to.
     md5 = hashlib.md5(usedforsecurity=False)
+    sha256 = hashlib.sha256()
     sha512 = hashlib.sha512()
     size = 0
     try:
@@ -1399,6 +1400,7 @@ async def _store_uploaded_image(request: Request, file: UploadFile) -> dict:
                     )
                 f.write(chunk)
                 md5.update(chunk)
+                sha256.update(chunk)
                 sha512.update(chunk)
     except HTTPException:
         _remove_partial_upload(upload_path)
@@ -1411,6 +1413,7 @@ async def _store_uploaded_image(request: Request, file: UploadFile) -> dict:
     stored_from = upload_path
 
     md5_hash = md5.hexdigest()
+    sha256_hash = sha256.hexdigest()
     sha512_hash = sha512.hexdigest()
     original_name = filename
 
@@ -1452,7 +1455,7 @@ async def _store_uploaded_image(request: Request, file: UploadFile) -> dict:
             _remove_partial_upload(upload_path)
             stored_from = ups.staged_path
         filename, size, md5_hash = ups.filename, ups.size, ups.md5_hash
-        sha512_hash = ""  # of the upload, not of the file extracted from it
+        sha256_hash = sha512_hash = ""  # of the upload, not of the file extracted from it
         version, model_pattern = ups.image.version, ups.image.ups_id
         platform, notes = apc_upgrade.IMAGE_PLATFORM, ups.notes
     dest = os.path.join(SOFTWARE_IMAGES_DIR, filename)
@@ -1468,6 +1471,7 @@ async def _store_uploaded_image(request: Request, file: UploadFile) -> dict:
             platform=platform,
             notes=notes,
             uploaded_by=user,
+            sha256_hash=sha256_hash,
             sha512_hash=sha512_hash,
         )
     except Exception as exc:
@@ -4718,17 +4722,29 @@ def _resolve_image(model, image_map):
 def _images_for_device(image_map, image_platforms: dict, device_type: str) -> list:
     """The campaign's ``(pattern, image)`` pairs whose image is for this
     device type, longest pattern first. A file the library does not list
-    keeps its place: the phase reports it as missing."""
+    keeps its place: the phase reports it as missing.
+
+    Last come the ``.swi`` files no platform's names claim, still stored with
+    the default platform, on a platform that takes over such rows: one is
+    matched only where no other image is, so the phase can refuse its name."""
     items = image_map.items() if isinstance(image_map, dict) else image_map or []
-    return sorted(
-        (
-            (pattern, name)
-            for pattern, name in items
-            if name not in image_platforms or image_fits_device(image_platforms[name], device_type)
-        ),
-        key=lambda x: len(x[0]),
-        reverse=True,
-    )
+    items = sorted(items, key=lambda x: len(x[0]), reverse=True)
+    fitting = [
+        (pattern, name)
+        for pattern, name in items
+        if name not in image_platforms or image_fits_device(image_platforms[name], device_type)
+    ]
+    if not get_driver(device_type).upgrade_adopts_default_images:
+        return fitting
+    misnamed = [
+        (pattern, name)
+        for pattern, name in items
+        if name.lower().endswith(".swi")
+        and name in image_platforms
+        and (image_platforms[name] or DEFAULT_IMAGE_PLATFORM) == DEFAULT_IMAGE_PLATFORM
+        and image_file_driver(name) is None
+    ]
+    return fitting + misnamed
 
 
 async def _run_install_add_prestage(
@@ -5120,8 +5136,8 @@ async def _boot_overwrite_refusal(conn, device_type, path: str) -> str:
 
 
 async def _server_checksum(image_path: str, algorithm: str) -> str:
-    """The server copy's SHA-512 as recorded for the image. One stored before
-    that was kept is computed from the file and recorded now."""
+    """The server copy's SHA-256 or SHA-512 as recorded for the image. One stored
+    before that was kept is computed from the file and recorded now."""
     image = await db.get_upgrade_image_by_filename(os.path.basename(image_path))
     stored = (image or {}).get(f"{algorithm}_hash")
     if stored:
@@ -5832,6 +5848,17 @@ async def _run_prestage(campaign_id, dev, credentials, image_map, options, faile
             await _fail_upgrade_device(campaign_id, dev_id, ip, boot_err, status_keys=("prestage_status",))
             return
 
+        # A ``.swi`` under another name (``_images_for_device``): say so here,
+        # not only at Transfer.
+        if target_image and driver.upgrade_adopts_default_images:
+            name = os.path.basename(target_image)
+            problem = driver.upgrade_image_problem(name)
+            if problem:
+                await _fail_upgrade_device(
+                    campaign_id, dev_id, ip, f"{name}: {problem}", status_keys=("prestage_status",)
+                )
+                return
+
         if _has_backup_slot(driver) and await _backup_slot_prestage(
             conn, campaign_id, dev, device_type, target_image, model, current_version, failed_reason
         ):
@@ -6213,7 +6240,7 @@ async def _slot_copy_problem(conn, campaign_id, dev_id, ip, driver, path: str, o
         for warning in driver.parse_upgrade_advisories(answers):
             await _emit(campaign_id, dev_id, "warn", warning, host=ip)
         return problem
-    sha256 = await asyncio.to_thread(_compute_checksum, local_image, "sha256")
+    sha256 = await _server_checksum(local_image, "sha256")
     return await _slot_image_problem(conn, driver, path, sha256, False)
 
 
@@ -6454,7 +6481,7 @@ async def _transfer_to_slot(
     if skip_checksum:
         await _emit(campaign_id, dev_id, "warn", "SHA-256 check skipped by campaign options", host=ip)
     elif not switch_checks:
-        sha256 = await asyncio.to_thread(_compute_checksum, file_path, "sha256")
+        sha256 = await _server_checksum(file_path, "sha256")
         await _emit(campaign_id, dev_id, "info", f"Server SHA-256: {sha256}", host=ip)
 
     # Without the checksum, a slot that shows the release may hold a copy that
@@ -6625,6 +6652,15 @@ def _point_back_commands(driver: Driver, previous: str) -> list[str]:
     """What an operator types to boot ``previous`` again at the next reload."""
     commands = driver.upgrade_restore_boot_commands(previous, router=False, stacked=False)
     return [*commands, driver.upgrade_bootcode_command()] if _has_backup_slot(driver) else commands
+
+
+def _previous_image_text(driver: Driver, previous: str) -> str:
+    """The recorded way back, for a failure message. A two-slot platform
+    stores ``slot:release``, which would read like a file path."""
+    if not _has_slots(driver):
+        return previous
+    slot, _, release = previous.partition(":")
+    return f"{slot} slot, release {release}" if release else f"{slot} slot"
 
 
 async def _slot_units_outstanding(conn, device_type, expected_version, members: int) -> list[str]:
@@ -8376,7 +8412,7 @@ async def _finish_on_target(
         if pair_key:
             fields["pair_state"] = pair_state
         if previous_image:
-            message = f"{message} Previous image: {previous_image}"
+            message = f"{message} Previous image: {_previous_image_text(driver, previous_image)}"
         if previous_image and _boots_default_slot(driver):
             steps = driver.upgrade_rollback_steps(previous_image, router=False, stacked=False)
             message = f"{message}. To go back: {'. '.join(steps)}"
@@ -10754,7 +10790,7 @@ async def _device_activate(campaign_id, dev, credentials, image_map, options, *,
                             booted = await _booted_slot(new_conn, driver)
                             diagnosis += f". It runs from the {booted or 'unknown'} slot"
                         if previous_image:
-                            diagnosis += f". Previous image: {previous_image}"
+                            diagnosis += f". Previous image: {_previous_image_text(driver, previous_image)}"
                     suffix = f". {diagnosis}" if diagnosis else ""
                     if _runs_release(running_version, expected_version, device_type):
                         suffix = f", not{_wrong_label(label)}{suffix}"

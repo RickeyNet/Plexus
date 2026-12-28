@@ -2,9 +2,9 @@
 
 Status: campaigns run Prestage, Transfer, Activate, Verify and Check status,
 with the REST upload in `netcontrol/drivers/aoscx_rest.py`. VSX pairs are
-refused. The SHA-256 is not stored at upload (no `sha256_hash` column): it is
-computed from the file at each Transfer and Activate. A device added by address
-is refused, as for every other platform. The health check reads CPU
+refused. The SHA-256 is stored at upload (`upgrade_images.sha256_hash`); an
+image stored without one gets it at its first Transfer or Activate. A device
+added by address is refused, as for every other platform. The health check reads CPU
 and memory only, and a certificate check can be skipped per campaign
 (`skip_tls_verify`). The image path is `<slot>:<file>`, and the prompts
 are answered by `upgrade_activate_prompt` (no `upgrade_activate_dialogue`).
@@ -109,8 +109,9 @@ for it. The driver reads it from `show system` (the field label
 pattern (empty for the short form, for the operator to fill in). Any other
 `.swi` name (Arista's images end in `.swi` too) is left as `iosxe`. A row with an
 AOS-CX name stored earlier as `iosxe` is read as `aos-cx` with its release, so
-it still works without a new upload. No SHA-256 is stored: it is computed from
-the file when needed.
+it still works without a new upload. The SHA-256 is computed during the upload
+and stored in `upgrade_images.sha256_hash`. For an image stored before that, it
+is computed from the file when first needed and recorded then.
 
 ## Storage check
 
