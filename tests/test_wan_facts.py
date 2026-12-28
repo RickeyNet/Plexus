@@ -125,5 +125,15 @@ async def test_circuit_record_names_the_isp_of_its_uplink(monkeypatch, asn):
     ]
 
 
+@pytest.mark.parametrize(
+    ("status", "online"), [("online", True), ("alerting", True), ("offline", False), ("dormant", False), (None, None)]
+)
+def test_whether_the_appliance_still_reports(status, online):
+    raw = _raw()
+    if status:
+        raw["org"]["device_statuses"] = [{"serial": "Q2XX-0001", "networkId": SITE, "status": status}]
+    assert site_wan_facts(build_snapshot(raw), SITE).edge_online is online
+
+
 def test_unknown_site():
     assert site_wan_facts(build_snapshot(_raw()), "N_404") is None

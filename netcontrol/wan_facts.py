@@ -6,15 +6,34 @@ adds what Plexus can look up without asking the site or an outside service:
 the network number (ASN) of each uplink's public address
 (``netcontrol.flow_asn``, offline) and the ISP's name.
 
-A fact nobody gave is ``None``. It is never guessed and never zero.
+A fact nobody gave is ``None`` (or an empty list). It is never guessed and
+never zero. ``netcontrol.outage_cause`` reads the record to say why a site
+lost its connectivity.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from netcontrol.flow_asn import lookup_flow_asns
+
+
+@dataclass
+class WanSample:
+    # The end of the period it was measured over.
+    at: str
+    loss_pct: float | None = None
+    latency_ms: float | None = None
+
+
+@dataclass
+class PowerSignal:
+    # What gave the signal: a UPS, a device's last message, and so on.
+    device: str
+    # "ok", "on_battery" or "lost".
+    state: str
+    at: str | None = None
 
 
 @dataclass
@@ -34,6 +53,8 @@ class WanUplink:
     measured_at: str | None = None
     # The inventory host the device is, when known.
     host_id: int | None = None
+    # Earlier loss and latency, in any order.
+    samples: list[WanSample] = field(default_factory=list)
 
 
 @dataclass
@@ -43,6 +64,8 @@ class WanTunnel:
     # "up", "degraded" or "down".
     state: str | None = None
     third_party: bool = False
+    # What the far end's own readings say of it: "up" or "down".
+    peer_state: str | None = None
 
 
 @dataclass
@@ -56,6 +79,12 @@ class SiteWan:
     lng: float | None = None
     # When the collection the facts come from was made.
     observed_at: str | None = None
+    # Whether a device that holds the site's uplinks still reported then.
+    # When it did not, the uplink and tunnel states may be its last known ones.
+    edge_online: bool | None = None
+    power: list[PowerSignal] = field(default_factory=list)
+    # How many other sites are down at the same time.
+    other_sites_down: int | None = None
 
 
 async def add_networks(site: SiteWan, circuit_isps: Mapping[tuple[str, str], str] | None = None) -> SiteWan:

@@ -13,7 +13,7 @@ from typing import Any
 
 import routes.database as db
 
-from netcontrol.integrations.availability import EDGE_STATES
+from netcontrol.integrations.availability import EDGE_STATES, node_state
 from netcontrol.integrations.meraki.wan_diagnostics import norm_iface, parse_snapshot
 from netcontrol.port_links import meraki_device_of
 from netcontrol.wan_facts import SiteWan, WanTunnel, WanUplink, add_networks
@@ -58,9 +58,7 @@ def site_wan_facts(snapshot: dict, site_id: str) -> SiteWan | None:
     )
     if site is None:
         return None
-    members = [
-        n for n in snapshot.get("nodes") or [] if n.get("site") == site_id and str(n.get("id")).startswith("d:")
-    ]
+    members = [n for n in snapshot.get("nodes") or [] if n.get("site") == site_id and str(n.get("id")).startswith("d:")]
     views = parse_snapshot(snapshot)
     facts = SiteWan(
         site_id=site_id,
@@ -72,11 +70,13 @@ def site_wan_facts(snapshot: dict, site_id: str) -> SiteWan | None:
         lng=_number(site.get("lng")),
         observed_at=_text(snapshot.get("generated_at")),
     )
+    edges: set[str] = set()
     for node in members:
         device = str(node["id"])[2:].upper()
         view = views.get(device)
         if view is None:
             continue
+        edges.add(node_state(node.get("status")))
         for iface, row in view["table"].items():
             entry = view["wan"].get(iface) or {}
             sample = entry.get("sample") or {}
@@ -99,6 +99,10 @@ def site_wan_facts(snapshot: dict, site_id: str) -> SiteWan | None:
             WanTunnel(device=device, peer=t["label"], state=_state(t["status"]), third_party=t["third_party"])
             for t in view["tunnels"]
         ]
+    if edges & {"up", "degraded"}:
+        facts.edge_online = True
+    elif edges == {"down"}:
+        facts.edge_online = False
     return facts
 
 
