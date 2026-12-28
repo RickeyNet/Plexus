@@ -3823,7 +3823,9 @@ without one does not match a choice by model until the model is known; choose
 the device type or category to leave it out from the start.
 
 The API: `GET` and `POST /api/monitoring-kind-rules`, `POST
-/api/monitoring-kind-rules/preview`, `PUT
+/api/monitoring-kind-rules/preview`, `POST /api/monitoring-kind-rules/shared`
+(from a list of `host_ids`, the device type, category and model they all share,
+empty where they differ; it fills in the form from an alert's devices), `PUT
 /api/monitoring-kind-rules/{rule_id}/enabled` and `DELETE
 /api/monitoring-kind-rules/{rule_id}`.
 
