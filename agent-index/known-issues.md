@@ -85,6 +85,11 @@ Path trace (Path Mode) entries are in
   lists nodes, not SDR names, so nothing read tells them apart), and optional
   packages a plain ISO lacks are a warning. No router output
   has been seen.
+- **Down since** can be too old after an interface is monitored again: nothing is
+  recorded while the polls leave it out, so one that came up and went down
+  meanwhile keeps the earlier down transition (`_track_availability_from_poll`
+  in `netcontrol/routes/monitoring.py`, `get_interface_down_since` in
+  `routes/db/metrics.py`).
 
 ## CI gaps
 

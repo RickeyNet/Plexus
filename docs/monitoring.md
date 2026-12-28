@@ -2571,7 +2571,9 @@ A change applies from each device's next poll, when the counts follow.
 **Undo** puts back the choice and flag each interface had, except where
 someone changed it again since; it is offered until you dismiss the message or
 leave the page. Later, pick **Never monitored** in the last filter to find
-those interfaces and return them to the rules.
+those interfaces and return them to the rules. That view shows no **Down
+since** time: the polls leave these interfaces out, so when one last went down
+is not known.
 
 A user limited to some inventory groups sees only their devices, and can
 change only those in groups they may write; **Select all matching** leaves the
