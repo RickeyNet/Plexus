@@ -644,3 +644,17 @@ async def test_a_stale_run_fails_only_this_platform(monkeypatch: pytest.MonkeyPa
     # A row that has moved on is left alone.
     await db.update_upgrade_device(device_id, activate_status="completed")
     assert not await db.fail_interrupted_upgrade_step(device_id, "activate_status", "late")
+
+
+# ── The image library ────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("stored", ["aos-cx", "iosxe", ""])
+def test_an_image_stored_earlier_is_read_as_aos_switch(stored: str) -> None:
+    listed = upgrades._with_version({"filename": "WC_16_07_0002.swi", "platform": stored, "version": ""})
+    assert listed["platform"] == "aos-switch"
+
+
+def test_an_aos_cx_image_is_not_read_as_aos_switch() -> None:
+    listed = upgrades._with_version({"filename": "FL_10_13_1000.swi", "platform": "aos-cx", "version": ""})
+    assert listed["platform"] == "aos-cx"
