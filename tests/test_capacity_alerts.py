@@ -121,6 +121,26 @@ async def test_a_gap_keeps_the_alert_and_a_gone_interface_resolves_it(monkeypatc
     assert await open_alerts(host) == {}
 
 
+@pytest.mark.parametrize("mode", ["ping", "source", "off"])
+@pytest.mark.parametrize("history", [True, False])
+async def test_leaving_full_monitoring_resolves_the_alert(monkeypatch, mode, history):
+    _group, host = await add_host("cisco_ios")
+    rule_id = await _rule(P95, ">=", 80)
+    row = _trend(host, "Te1/1/1", 95.0, 0.0)
+    _history(monkeypatch, row)
+    await capacity_alerts.run_pass(NOW)
+    assert len(await open_alerts(host)) == 1
+    # An operator's acknowledgement does not keep it from being resolved.
+    (alert,) = (await open_alerts(host)).values()
+    await db.acknowledge_monitoring_alert(alert["id"], "operator-a")
+
+    await db.set_hosts_monitoring_mode([host], mode)
+    _history(monkeypatch, *([row] if history else []))
+    assert await capacity_alerts.run_pass(NOW) == {"raised": 0, "failed": 0}
+    key = ir.interface_alert_key(host, P95, rule_id, "Te1/1/1")
+    assert await db.list_open_monitoring_alert_keys(host, include_held=True) == [], key
+
+
 async def test_the_pass_is_made_once_a_day_after_the_history_is_ready(monkeypatch):
     covered = {"to": (NOW - timedelta(days=1)).timestamp()}
 
