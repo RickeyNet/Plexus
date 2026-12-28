@@ -910,6 +910,16 @@ class ArubaOSSwitchDriver(Driver):
             "releases": {name: version for name, (_, version) in _os_flash_images(output).items()},
         }
 
+    def upgrade_refused_session_problem(self, error: str) -> str:
+        # The session asks for manager level as it opens, so an account that
+        # stays at operator level never gets one.
+        if "Failed to enter enable mode" not in error:
+            return ""
+        return (
+            "The account does not reach manager level on the switch. Use a credential with a manager login, "
+            "or one whose enable secret is the manager password"
+        )
+
     def upgrade_overwrite_refusal(self, path: str, state: dict | None) -> str:
         """``state``: ``parse_boot_vars`` of a ``show flash`` read just before
         the copy, with ``"booted": slot``. Neither the booted slot nor the one

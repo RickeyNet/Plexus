@@ -15,6 +15,7 @@ from netcontrol.drivers.aruba import ArubaOSSwitchDriver
 from netcontrol.drivers.base import ImageUploadError
 from netcontrol.routes import upgrades
 
+_CONNECT = upgrades._connect_device  # the ``run`` fixture replaces it
 _IMAGE = "WC_16_11_0002.swi"
 _CONTENT = b"invented image bytes " * 500
 _SIZE = len(_CONTENT)
@@ -288,6 +289,23 @@ async def test_a_session_dropped_before_the_backup_copies_nothing(run) -> None:
     await _prestage()
     assert row["prestage_status"] == "failed" and "Config backup failed" in row["error_message"]
     assert switch.uploads == []
+
+
+@pytest.mark.asyncio
+async def test_an_operator_level_account_is_refused(run, monkeypatch: pytest.MonkeyPatch) -> None:
+    switch, row, *_, tmp_path = run
+
+    def operator_session(**device):
+        # The session asks for manager level as it opens and stays at ">".
+        raise ValueError("Failed to enter enable mode. Please ensure you pass the 'secret' argument")
+
+    monkeypatch.setattr(upgrades, "_connect_device", _CONNECT)
+    monkeypatch.setattr(upgrades, "ConnectHandler", operator_session)
+    await _prestage(retries=1)
+    assert row["prestage_status"] == "failed"
+    assert "does not reach manager level" in row["error_message"]
+    assert not (tmp_path / "backups").exists()
+    assert switch.uploads == [] and switch.commands == []
 
 
 @pytest.mark.asyncio

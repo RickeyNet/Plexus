@@ -4689,7 +4689,9 @@ async def _connect_device(ip, credentials, options, retries=1, device_type="cisc
             if attempt < retries:
                 await asyncio.sleep(min(15 * (2 ** (attempt - 1)), 120))
 
-    raise ConnectionError(f"Failed to connect to {ip} after {retries} attempts: {last_err}") from last_err
+    error = f"Failed to connect to {ip} after {retries} attempts: {last_err}"
+    problem = get_driver(device["device_type"]).upgrade_refused_session_problem(str(last_err))
+    raise ConnectionError(f"{problem} ({error})" if problem else error) from last_err
 
 
 async def _disconnect_quietly(conn, ip) -> None:
