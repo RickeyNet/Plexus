@@ -2506,6 +2506,14 @@ mode (**Full**, **Ping only**, **From topology source**, **Off** or
 **Inherit from group**), then confirms with the number of devices that will
 change, what **Off** does and how many selected devices you may not change;
 those are left as they are.
+A host reported down shows **Down**, or
+**Unreachable behind** and the down host it is behind (see
+[Host down and unreachable hosts](#host-down-and-unreachable-hosts)).
+**Search devices…** finds hosts by hostname or IP
+address across every polled host (the server searches, not the page). The
+list shows 200 hosts a page, by hostname; **Previous** and **Next** move
+between pages when there are more. **Poll Now** polls every host now and
+shows the progress per host. The tab refreshes every 60 seconds.
 
 **Undoing a monitoring change.** A change of many devices at once (**Set
 monitoring** here or in an inventory group's host selection, and **Stop
@@ -2522,14 +2530,6 @@ that altered a device. A change of one device on its host form, or of a
 group's mode, has no undo, nor do changes made before this was added. The API
 is `GET /api/hosts/monitoring-mode/changes` and `POST
 /api/hosts/monitoring-mode/changes/{id}/undo`.
-A host reported down shows **Down**, or
-**Unreachable behind** and the down host it is behind (see
-[Host down and unreachable hosts](#host-down-and-unreachable-hosts)).
-**Search devices…** finds hosts by hostname or IP
-address across every polled host (the server searches, not the page). The
-list shows 200 hosts a page, by hostname; **Previous** and **Next** move
-between pages when there are more. **Poll Now** polls every host now and
-shows the progress per host. The tab refreshes every 60 seconds.
 
 ### Interfaces down
 
