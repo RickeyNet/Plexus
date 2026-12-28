@@ -8,13 +8,14 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import io
 import threading
 import time
 
 import httpx
 import pytest
 import routes.database as db
-from fastapi import HTTPException
+from fastapi import HTTPException, UploadFile
 from netcontrol.device_state import _area
 from netcontrol.drivers import aoscx_rest
 from netcontrol.drivers.base import ImageUploadError, image_file_driver
@@ -175,12 +176,19 @@ def run(monkeypatch: pytest.MonkeyPatch, tmp_path):
         "states": {"before": _STATE_OK, "after": _STATE_OK},
         "taken": {},
         "order": [],
+        "image": {"id": 1, "filename": _IMAGE, "sha256_hash": ""},
     }
     image = tmp_path / _IMAGE
     image.write_bytes(_CONTENT)
 
     async def update(dev_id, **fields):
         record["row"].update(fields)
+
+    async def image_row(filename):
+        return dict(record["image"])
+
+    async def update_image(image_id, **fields):
+        record["image"].update(fields)
 
     async def emit(campaign_id, device_id, level, message, host=""):
         record["events"].append((level, message))
@@ -214,6 +222,8 @@ def run(monkeypatch: pytest.MonkeyPatch, tmp_path):
     async def back(*args, **kwargs):
         return _Conn(switch) if switch.comes_back else None
 
+    monkeypatch.setattr(db, "get_upgrade_image_by_filename", image_row)
+    monkeypatch.setattr(db, "update_upgrade_image", update_image)
     monkeypatch.setattr(db, "get_upgrade_device", device)
     monkeypatch.setattr(db, "get_upgrade_before_state", before_state)
     monkeypatch.setattr(upgrades, "_take_state_snapshot", snapshot)
@@ -322,6 +332,60 @@ async def test_read_only_rest_api_names_the_setting(run) -> None:
     run.switch.upload_reply = httpx.Response(403)
     row = await run("transfer")
     assert "access-mode read-write" in row["error_message"]
+
+
+def _count_file_hashes(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    hashed: list[str] = []
+    compute = upgrades._compute_checksum
+
+    def counted(path: str, algorithm: str) -> str:
+        hashed.append(algorithm)
+        return compute(path, algorithm)
+
+    monkeypatch.setattr(upgrades, "_compute_checksum", counted)
+    return hashed
+
+
+@pytest.mark.asyncio
+async def test_transfer_uses_the_hash_stored_at_upload(run, monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    async def nothing_stored(filename):
+        return None
+
+    async def create(**fields):
+        run.record["image"] = {"id": 1, **fields}
+        return 1
+
+    async def audit(*args, **kwargs):
+        return None
+
+    images = tmp_path / "images"
+    images.mkdir()
+    with monkeypatch.context() as upload:
+        upload.setattr(upgrades, "SOFTWARE_IMAGES_DIR", str(images))
+        upload.setattr(upgrades, "_verify_software_images_writable", lambda: None)
+        upload.setattr(upgrades, "_get_session", lambda request: None)
+        upload.setattr(upgrades, "_audit", audit)
+        upload.setattr(db, "get_upgrade_image_by_filename", nothing_stored)
+        upload.setattr(db, "create_upgrade_image", create)
+        await upgrades._store_uploaded_image(None, UploadFile(io.BytesIO(_CONTENT), filename=_IMAGE))
+    assert run.record["image"]["sha256_hash"] == _SHA
+
+    hashed = _count_file_hashes(monkeypatch)
+    for _ in range(2):
+        row = await run("transfer")
+        assert row["transfer_status"] == "completed", _messages(run, "error")
+    assert hashed == []
+    assert run.switch.requests == ["/login", "/firmware", "/logout"]
+
+
+@pytest.mark.asyncio
+async def test_an_image_without_a_stored_hash_is_hashed_once(run, monkeypatch: pytest.MonkeyPatch) -> None:
+    hashed = _count_file_hashes(monkeypatch)
+    for _ in range(2):
+        row = await run("transfer")
+        assert row["transfer_status"] == "completed", _messages(run, "error")
+    assert hashed == ["sha256"]
+    assert run.record["image"]["sha256_hash"] == _SHA
 
 
 @pytest.mark.asyncio

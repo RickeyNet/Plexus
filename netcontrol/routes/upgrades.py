@@ -1378,6 +1378,7 @@ async def _store_uploaded_image(request: Request, file: UploadFile) -> dict:
     # a concurrent upload of the same name never truncates or deletes the
     # file a stored image row points to.
     md5 = hashlib.md5(usedforsecurity=False)
+    sha256 = hashlib.sha256()
     sha512 = hashlib.sha512()
     size = 0
     try:
@@ -1399,6 +1400,7 @@ async def _store_uploaded_image(request: Request, file: UploadFile) -> dict:
                     )
                 f.write(chunk)
                 md5.update(chunk)
+                sha256.update(chunk)
                 sha512.update(chunk)
     except HTTPException:
         _remove_partial_upload(upload_path)
@@ -1411,6 +1413,7 @@ async def _store_uploaded_image(request: Request, file: UploadFile) -> dict:
     stored_from = upload_path
 
     md5_hash = md5.hexdigest()
+    sha256_hash = sha256.hexdigest()
     sha512_hash = sha512.hexdigest()
     original_name = filename
 
@@ -1452,7 +1455,7 @@ async def _store_uploaded_image(request: Request, file: UploadFile) -> dict:
             _remove_partial_upload(upload_path)
             stored_from = ups.staged_path
         filename, size, md5_hash = ups.filename, ups.size, ups.md5_hash
-        sha512_hash = ""  # of the upload, not of the file extracted from it
+        sha256_hash = sha512_hash = ""  # of the upload, not of the file extracted from it
         version, model_pattern = ups.image.version, ups.image.ups_id
         platform, notes = apc_upgrade.IMAGE_PLATFORM, ups.notes
     dest = os.path.join(SOFTWARE_IMAGES_DIR, filename)
@@ -1468,6 +1471,7 @@ async def _store_uploaded_image(request: Request, file: UploadFile) -> dict:
             platform=platform,
             notes=notes,
             uploaded_by=user,
+            sha256_hash=sha256_hash,
             sha512_hash=sha512_hash,
         )
     except Exception as exc:
@@ -5120,8 +5124,8 @@ async def _boot_overwrite_refusal(conn, device_type, path: str) -> str:
 
 
 async def _server_checksum(image_path: str, algorithm: str) -> str:
-    """The server copy's SHA-512 as recorded for the image. One stored before
-    that was kept is computed from the file and recorded now."""
+    """The server copy's SHA-256 or SHA-512 as recorded for the image. One stored
+    before that was kept is computed from the file and recorded now."""
     image = await db.get_upgrade_image_by_filename(os.path.basename(image_path))
     stored = (image or {}).get(f"{algorithm}_hash")
     if stored:
@@ -6213,7 +6217,7 @@ async def _slot_copy_problem(conn, campaign_id, dev_id, ip, driver, path: str, o
         for warning in driver.parse_upgrade_advisories(answers):
             await _emit(campaign_id, dev_id, "warn", warning, host=ip)
         return problem
-    sha256 = await asyncio.to_thread(_compute_checksum, local_image, "sha256")
+    sha256 = await _server_checksum(local_image, "sha256")
     return await _slot_image_problem(conn, driver, path, sha256, False)
 
 
@@ -6454,7 +6458,7 @@ async def _transfer_to_slot(
     if skip_checksum:
         await _emit(campaign_id, dev_id, "warn", "SHA-256 check skipped by campaign options", host=ip)
     elif not switch_checks:
-        sha256 = await asyncio.to_thread(_compute_checksum, file_path, "sha256")
+        sha256 = await _server_checksum(file_path, "sha256")
         await _emit(campaign_id, dev_id, "info", f"Server SHA-256: {sha256}", host=ip)
 
     # Without the checksum, a slot that shows the release may hold a copy that

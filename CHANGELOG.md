@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Upgrades, Aruba AOS-CX: **Transfer** and **Activate** now use the SHA-256 saved when the image was uploaded instead of reading the whole file again each time. An image uploaded earlier gets it on first use.
 - Fixed: Upgrades: on Aruba switches, a failed Activate now names the previous image as a slot and a release (for example **primary slot, release 10.12.0006**) instead of `primary:10.12.0006`, which read like a file path.
 - Fixed: Software: the hardware end-of-support alert of a Meraki device now closes as soon as you save a choice that stops monitoring it, instead of at the next software refresh. See [Meraki hardware end of life](docs/software-versions.md#meraki-hardware-end-of-life).
 - Fixed: Software: a Cisco PSIRT or Meraki advisory sync that Cisco refuses before answering any query no longer counts as the source's last successful sync.

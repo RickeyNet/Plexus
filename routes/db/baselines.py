@@ -272,14 +272,24 @@ async def delete_baseline_alert_rule(rule_id: int) -> bool:
 
 
 async def create_upgrade_image(
-    filename, original_name, file_size, md5_hash, model_pattern, version, platform, notes, uploaded_by, sha512_hash=""
+    filename,
+    original_name,
+    file_size,
+    md5_hash,
+    model_pattern,
+    version,
+    platform,
+    notes,
+    uploaded_by,
+    sha512_hash="",
+    sha256_hash="",
 ):
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(
             "INSERT INTO upgrade_images (filename, original_name, file_size, md5_hash, "
-            "model_pattern, version, platform, notes, uploaded_by, sha512_hash) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "model_pattern, version, platform, notes, uploaded_by, sha512_hash, sha256_hash) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 filename,
                 original_name,
@@ -291,6 +301,7 @@ async def create_upgrade_image(
                 notes,
                 uploaded_by,
                 sha512_hash,
+                sha256_hash,
             ),
         )
         await db.commit()
@@ -336,7 +347,7 @@ async def update_upgrade_image(image_id, **kwargs):
     try:
         sets, vals = [], []
         for k, v in kwargs.items():
-            if k in ("model_pattern", "version", "platform", "notes", "sha512_hash"):
+            if k in ("model_pattern", "version", "platform", "notes", "sha512_hash", "sha256_hash"):
                 sets.append(f"{k} = ?")
                 vals.append(v)
         if not sets:
