@@ -371,3 +371,9 @@ async def test_collected_device_down_after_flapping_is_notified_from_an_incident
     await _age_history()
     await tracking.evaluate_flapping()
     assert [n[:2] for n in grouped_notices] == [("raised", _DOWN)]
+
+
+async def test_interface_shut_and_enabled_is_not_flapping(notices):
+    host = await _host()
+    await _poll_port(host, "up", "admin_down", "up", "admin_down", "up")
+    assert flapping.INTERFACE_METRIC not in await _open()

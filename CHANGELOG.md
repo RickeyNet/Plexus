@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Monitoring: shutting a port down and enabling it again no longer counts toward flapping, so it raises no flapping alert and is left out of the interfaces with the most up/down changes. The device's history now shows such a port as **admin down**. See [Flapping](docs/monitoring.md#flapping).
 - Fixed: Monitoring: a polled device that is still down when you resolve its flapping alert now sends its down notice also when that alert joins an incident. Before, it could stay down with no notice. See [Flapping](docs/monitoring.md#flapping).
 - Fixed: Monitoring: a capacity alert no longer stays open for good after its device is changed from **Full** to **Ping only** or **From topology source**. The next daily capacity check resolves it, with no recovery notice. See [Capacity rules](docs/monitoring.md#capacity-rules-warn-before-an-interface-fills-up).
 - Appearance: the sign-in page now shows the background painting of the **Sandstone** theme. Before, it was plain green.

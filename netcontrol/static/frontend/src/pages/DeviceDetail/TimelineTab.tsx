@@ -20,6 +20,7 @@ import { formatBackendDateTime } from '@/lib/datetime';
 import { devicePath } from '@/lib/devicePath';
 import { alertDetailLink } from '@/lib/healthReason';
 import { actionTone } from '@/lib/objectChanges';
+import { statusLabel } from '@/lib/severity';
 import { useParamFilter } from '@/lib/useLinkedParam';
 
 import { AlertCorrelationModal } from './AlertCorrelationModal';
@@ -140,7 +141,7 @@ function EntryBadge({ entry }: { entry: TimelineEntry }) {
     const up = entry.severity === 'up';
     return (
       <Badge size="sm" tone={up ? 'success' : entry.severity === 'down' ? 'danger' : 'neutral'}>
-        {entry.severity || 'unknown'}
+        {statusLabel(entry.severity || 'unknown')}
       </Badge>
     );
   }

@@ -1872,6 +1872,8 @@ and the interface down alert is raised with its notice.
   none.
 - The alert ends without a notice if the port stops counting, is shut down by
   an operator or leaves the interface table.
+- An operator shutting a port down or enabling it again is not a change, so
+  doing it repeatedly raises no flapping alert.
 - A device that is flapping itself keeps its own alert only. While a device is
   down or its interface table is not read, nothing about its ports changes.
 - Alerts from SNMP traps, syslog rules and your own alert rules are separate

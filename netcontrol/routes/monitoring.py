@@ -206,7 +206,10 @@ async def _track_availability_from_poll(
         if_idx = str(iface.get("if_index", ""))
         if not if_idx:
             continue
-        if_state = "up" if iface.get("status") == "up" else "down"
+        # A port an operator shut down is kept apart from one that failed, so
+        # shutting and enabling it is not counted as flapping.
+        status = iface.get("status")
+        if_state = status if status in ("up", "admin_down") else "down"
         prev_if = if_states.get(if_idx, "unknown")
         if prev_if != if_state:
             transitions.append(
