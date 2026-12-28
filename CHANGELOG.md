@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Monitoring: in the SLA table a device name with a hyphen is no longer split over two lines.
 - Fixed: Charts: the label of an alert or change marker is now written under the time labels, not over them, and stays inside the chart when the marker is at either end.
 - Fixed: Monitoring: **Undo monitoring change** on an old change no longer fails, or makes a new change fail, with a database error when **Set monitoring** or **Stop monitoring** runs on the same devices at the same moment.
 - Monitoring: setting thousands of down interfaces at once, or undoing it, is now saved in one step instead of one interface at a time.
