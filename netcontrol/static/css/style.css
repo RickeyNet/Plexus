@@ -803,8 +803,10 @@ button.card {
    (1882), Smithsonian American Art Museum open access (CC0, 1936.12.4).
    The painting is dark: a thinner sand wash makes page text hard to read.
    Image lives on .animated-bg (already position:fixed) - avoids
-   background-attachment:fixed which kills GPU compositing on scroll. */
-[data-theme="sandstone"] .animated-bg {
+   background-attachment:fixed which kills GPU compositing on scroll.
+   The login page has no .animated-bg, so its own full-page box holds it. */
+[data-theme="sandstone"] .animated-bg,
+[data-theme="sandstone"] .login-screen {
     background:
         linear-gradient(rgba(194, 178, 148, 0.8), rgba(194, 178, 148, 0.8)),
         url('../img/sandstone-bg.webp') center/cover no-repeat;
@@ -828,10 +830,6 @@ button.card {
     background:
         radial-gradient(ellipse 80% 60% at 50% 0%, rgba(112, 59, 59, 0.08) 0%, transparent 70%),
         var(--bg);
-}
-
-[data-theme="sandstone"] .login-screen {
-    background: transparent;
 }
 
 [data-theme="sandstone"] .login-card {
