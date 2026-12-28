@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Monitoring: **Undo monitoring change** on an old change no longer fails, or makes a new change fail, with a database error when **Set monitoring** or **Stop monitoring** runs on the same devices at the same moment.
 - Monitoring: setting thousands of down interfaces at once, or undoing it, is now saved in one step instead of one interface at a time.
 - Fixed: Monitoring: baseline deviation alerts left open by a baseline rule turned off or deleted on an earlier release now close when Plexus starts, with no recovery notice
 - Appearance: the sign-in page now shows the background painting of the **Sandstone** theme. Before, it was plain green.

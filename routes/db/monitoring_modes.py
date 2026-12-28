@@ -260,9 +260,14 @@ async def _record_mode_change(db, ids: list[int], mode: str | None, created_by: 
     if not recorded:
         await db.execute("DELETE FROM monitoring_mode_changes WHERE id = ?", (change_id,))
         return None
+    # An undo locks its change, then its hosts; the hosts are already locked
+    # here. So a change that an undo holds is skipped, never waited for: waiting
+    # would deadlock. The next recorded change drops it if it is still there.
     await db.execute(
-        "DELETE FROM monitoring_mode_changes WHERE id NOT IN "
-        "(SELECT id FROM monitoring_mode_changes ORDER BY id DESC LIMIT ?)",
+        "DELETE FROM monitoring_mode_changes WHERE id IN "
+        "(SELECT id FROM monitoring_mode_changes WHERE id NOT IN "
+        "(SELECT id FROM monitoring_mode_changes ORDER BY id DESC LIMIT ?) "
+        "FOR UPDATE SKIP LOCKED)",
         (_CHANGES_KEPT,),
     )
     return change_id
@@ -329,7 +334,9 @@ async def undo_monitoring_mode_change(change_id: int, can_write: Callable[[int |
 
 async def _undo_mode_change(db, change_id: int, can_write: Callable[[int | None], bool]) -> dict | None:
     """``undo_monitoring_mode_change``'s reads and writes, inside its transaction."""
-    # A second undo of the same change waits here, then finds no rows.
+    # A second undo of the same change waits here, then finds no rows. Locked
+    # before the hosts: a bulk change, which locks hosts first, never waits for
+    # this row (its pruning delete in _record_mode_change skips locked ones).
     await db.execute("SELECT id FROM monitoring_mode_changes WHERE id = ? FOR UPDATE", (change_id,))
     cursor = await db.execute(
         f"""SELECT c.host_id, c.previous_mode, h.group_id,
