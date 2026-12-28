@@ -130,11 +130,13 @@ async def mark_source_read_gap(provider: str, org_ref: int, at: str) -> None:
 
 async def count_recent_drops(since: str) -> int:
     """How many tracked devices and uplinks, of every source, are down since
-    ``since`` or later."""
+    ``since`` or later, with the open host down alerts raised since then."""
     rows = await _select(
-        """SELECT COUNT(*) AS n FROM topology_entity_state
-           WHERE state = 'down' AND entity_type IN ('device', 'uplink') AND down_since >= ?""",
-        (since,),
+        """SELECT (SELECT COUNT(*) FROM topology_entity_state
+                   WHERE state = 'down' AND entity_type IN ('device', 'uplink') AND down_since >= ?)
+                + (SELECT COUNT(*) FROM monitoring_alerts
+                   WHERE acknowledged = 0 AND metric = 'host_down' AND created_at >= ?) AS n""",
+        (since, since),
     )
     return int(rows[0]["n"])
 

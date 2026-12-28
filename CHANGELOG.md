@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Monitoring: when a whole site of inventory hosts of any vendor stops answering, the host down alert now carries the likely cause, from the site's circuit records, the other sites of the same provider and UPS alerts. A host with no site, or at a site that still has a host answering, gets none. See [Likely cause of a site outage](docs/monitoring.md#likely-cause-of-a-site-outage).
 - Monitoring, OPNsense: when a gateway goes down, its availability alert now carries the likely cause, how sure Plexus is and the evidence in its notification. A circuit record on the firewall names the gateway's provider, whether it gives the gateway or its interface; an OPNsense source shows the interface from its next collection. See [Likely outage cause](docs/meraki-alerts.md#likely-outage-cause).
 - Monitoring: an alert's own page now shows the likely cause of the outage it keeps, how sure Plexus is, the evidence and, after a re-check changed it, what was thought before. See [Likely outage cause](docs/meraki-alerts.md#likely-outage-cause).
 - Monitoring: when a site or device comes back, the cause on its outage alert changes to **Power problem** if a UPS there ran on battery or a device there restarted during the outage. The alert keeps what was thought at the time, and no second notification is sent. See [After the site is back](docs/meraki-alerts.md#after-the-site-is-back).

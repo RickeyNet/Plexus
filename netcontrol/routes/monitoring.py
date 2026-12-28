@@ -44,6 +44,7 @@ from netcontrol import (
     hardware_components,
     health_checks,
     health_memory,
+    host_outage_cause,
     host_reachability,
     incidents,
     interface_choices,
@@ -55,6 +56,7 @@ from netcontrol import (
     monitoring_mode,
     monitoring_repoll,
     neighbor_alerts,
+    outage_review,
     poll_schedule,
     poll_staleness,
     poller_health,
@@ -2491,6 +2493,8 @@ async def _evaluate_host_reachability(suppressions: list[dict] | None = None) ->
         _HOST_REACHABILITY_LAST[0] = time.monotonic()
         down, classes = await _current_host_reachability()
         flapping_hosts, stopped_flapping, raised = await _evaluate_host_flapping(suppressions, down, classes)
+        # What was only learned since an outage ended: its cause may be power.
+        await outage_review.review_hosts()
         # Open, or acknowledged and held until the host answers: the held
         # ones are resolved (cleared) too, so the next outage alerts again.
         open_rows = await db.list_open_monitoring_alerts_by_metric(host_reachability.METRICS, include_held=True)
@@ -2507,6 +2511,11 @@ async def _evaluate_host_reachability(suppressions: list[dict] | None = None) ->
         entities_behind = await db.count_topology_entities_behind_hosts() if classes else {}
         by_hand = await _flapping_resolved_by_hand(h for h, row in down.items() if row["reported"])
         keep: set[str] = set()
+        # The hosts that may be why a whole site is down.
+        roots = {h: row for h, row in down.items() if row["reported"] and h in classes and classes[h].root_cause}
+        outage_causes = await host_outage_cause.causes(
+            [h for h in roots if host_outage_cause.alert_key(h) not in open_by_key]
+        )
         for host_id, row in down.items():
             cls = classes.get(host_id)
             metric = host_reachability.METRIC_DOWN if cls and cls.root_cause else host_reachability.METRIC_UNREACHABLE
@@ -2550,11 +2559,15 @@ async def _evaluate_host_reachability(suppressions: list[dict] | None = None) ->
                 hold_acknowledged=True,
                 # Its incident: the root cause's (netcontrol.incidents).
                 root_host_id=host_id if cls.root_cause else (cls.behind[0] if cls.behind else None),
+                outage_cause=outage_causes.get(host_id) if existing is None else None,
             )
             raised += 1
             # After the alert: after a restart in between, this runs again.
             if resolved:
                 await db.mark_flapping_resolve_followed_up(resolved["id"], resolved["resolved_at"])
+        await host_outage_cause.refresh(
+            {h: row.get("down_since") for h, row in roots.items() if host_outage_cause.alert_key(h) in open_by_key}
+        )
         for key, alert in open_by_key.items():
             if not key or key in keep:
                 continue

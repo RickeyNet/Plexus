@@ -30,6 +30,7 @@ from typing import Any
 
 import routes.database as db
 
+from netcontrol import inventory_sites
 from netcontrol.floor_geometry import valid_latlng
 from netcontrol.integrations.meraki.wan_diagnostics import norm_iface
 from netcontrol.integrations.traffic import parse_time, store_time
@@ -274,7 +275,19 @@ async def _compare(
                 gap_at=parse_time(row["gap_at"]),
             )
         )
+    # The sites inventory hosts make up are compared with them.
+    try:
+        links += inventory_sites.links(await inventory_sites.load(), moment)
+    except Exception as exc:  # noqa: BLE001 - the integrations are compared all the same
+        LOGGER.warning("site WAN links: inventory sites not compared: %s", type(exc).__name__)
     return await asyncio.to_thread(regional_outages, links, since=since, idents=idents)
+
+
+async def outages_of(idents: Collection[Ident], moment: datetime) -> dict[Ident, RegionalOutage]:
+    """The regional outages these entities, of any source, are part of."""
+    if not idents:
+        return {}
+    return await _compare(inventory_sites.PROVIDER, 0, moment, since=None, idents=idents)
 
 
 async def outages(
@@ -294,7 +307,7 @@ async def outages(
         return {}
 
 
-def _grown(stored: str | None, outage: RegionalOutage) -> bool:
+def grown(stored: str | None, outage: RegionalOutage) -> bool:
     """Whether an alert that carries ``stored`` should say ``outage`` instead.
     A power problem stays, and a count does not shrink as sites come back."""
     try:
@@ -328,7 +341,7 @@ async def refresh_alerts(provider: str, org_ref: int, *, now: str | None = None)
             changed = {
                 int(alert["id"]): json.dumps(asdict(regional_cause(by_key[str(alert["dedup_key"])])))
                 for alert in await db.list_open_alert_causes(by_key)
-                if _grown(alert.get("outage_cause"), by_key[str(alert["dedup_key"])])
+                if grown(alert.get("outage_cause"), by_key[str(alert["dedup_key"])])
             }
             await db.set_alert_causes(changed)
         return len(changed)

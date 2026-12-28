@@ -19,10 +19,11 @@ import json
 from collections import defaultdict
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import routes.database as db
 
-from netcontrol import alert_outage_cause, device_restart
+from netcontrol import alert_outage_cause, device_restart, inventory_sites
 from netcontrol.integrations.apc.snmp import ALERT_ON_BATTERY
 from netcontrol.integrations.traffic import parse_time, store_time
 from netcontrol.outage_cause import POWER_AFTER, POWER_BEFORE, later_cause
@@ -105,7 +106,13 @@ async def _review(provider: str, org_ref: int, moment: datetime) -> int:
         placed[int(row["host_id"])].add(int(row["other_id"]))
     for found in hosts.values():
         found.update(*[placed.get(h, set()) for h in found])
+    return await _decide(alerts, hosts)
 
+
+async def _decide(alerts: list[dict], hosts: dict[int, set[int]], groups: dict[int, Any] | None = None) -> int:
+    """Change the cause of each of these cleared alerts from the power and
+    restart alerts of its ``hosts``. ``groups``: the inventory group of each
+    host, for alerts that must not name a host outside their own host's."""
     lost = [t for a in alerts if (t := parse_time(a["created_at"])) is not None]
     if not lost:
         return 0
@@ -123,6 +130,12 @@ async def _review(provider: str, org_ref: int, moment: datetime) -> int:
         if lost_at is None or back_at is None:
             continue
         rows = [row for host in sorted(hosts[alert["id"]]) for row in evidence.get(host, ())]
+        if groups is not None:
+            own_group = groups.get(int(alert["host_id"]))
+            rows = [
+                row if groups.get(int(row["host_id"])) == own_group else {**row, "hostname": "A device at the site"}
+                for row in rows
+            ]
         earlier = _object(alert["outage_cause"]) or None
         later = later_cause(earlier, *_power_evidence(rows, lost_at, back_at))
         if later is not None:
@@ -139,4 +152,25 @@ async def review(provider: str, org_ref: int, *, now: str | None = None) -> int:
         return await _review(provider, int(org_ref), parse_time(now) or datetime.now(UTC))
     except Exception as exc:  # noqa: BLE001 - the alerts stay as they are
         LOGGER.warning("outage review: %s %s not reviewed: %s", provider, org_ref, type(exc).__name__)
+        return 0
+
+
+async def _review_hosts(moment: datetime) -> int:
+    alerts = await db.list_cleared_host_down_alerts(store_time(moment - REVIEW_FOR))
+    if not alerts:
+        return 0
+    sites = await inventory_sites.load([int(a["host_id"]) for a in alerts])
+    site_of = {host_id: site for site in sites.values() for host_id in site.hosts}
+    hosts = {a["id"]: set(site_of[int(a["host_id"])].hosts) for a in alerts if int(a["host_id"]) in site_of}
+    groups = {host_id: site.hosts[host_id].group_id for host_id, site in site_of.items()}
+    return await _decide([a for a in alerts if a["id"] in hosts], hosts, groups)
+
+
+async def review_hosts(*, now: datetime | None = None) -> int:
+    """As ``review``, for the host down alerts of inventory hosts. Returns how
+    many alerts changed."""
+    try:
+        return await _review_hosts(now or datetime.now(UTC))
+    except Exception as exc:  # noqa: BLE001 - the alerts stay as they are
+        LOGGER.warning("outage review: hosts not reviewed: %s", type(exc).__name__)
         return 0

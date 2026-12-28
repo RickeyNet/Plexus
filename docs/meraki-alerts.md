@@ -195,7 +195,9 @@ When a Meraki or Cato site or WAN uplink, or an OPNsense gateway, goes down, its
 the likely cause: **Regional ISP outage** (below), **ISP link down**,
 **Circuit degradation**, **VPN or hub problem**, **Power problem** or
 **Unknown**, with a confidence (low, medium or high) and the evidence in plain words. Plexus reads it from what it has
-already collected and pings nothing.
+already collected and pings nothing. Inventory hosts of any vendor get one too, on
+their host down alert: see
+[Likely cause of a site outage](monitoring.md#likely-cause-of-a-site-outage).
 
 A site that goes down alerts as its appliance (MX or Z), so that device
 alert carries the site's cause; its uplinks are behind it and raise no alert

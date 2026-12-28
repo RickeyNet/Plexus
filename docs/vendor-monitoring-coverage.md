@@ -620,6 +620,9 @@ OSPF neighbors): a down host with a neighbor that is up is the root cause
 host whose neighbors are all down is unreachable behind it
 (`host_unreachable`, info, not notified, never escalated); a set of down
 hosts with no up neighbor gets its best connected host as the root cause.
+When the whole Geolocation site of a root cause is dark, its alert carries
+a likely outage cause, the same for every vendor
+([monitoring.md](monitoring.md#likely-cause-of-a-site-outage)).
 Resolved when the host answers again or its class changes; suppressions
 apply; hosts awaiting address confirmation are never reported down. It
 reads only the poll result and the neighbor links, so it does not depend

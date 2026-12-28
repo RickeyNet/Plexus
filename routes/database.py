@@ -5175,6 +5175,7 @@ from routes.db.incidents import *  # noqa: E402,F403
 from routes.db.intended_config import *  # noqa: E402,F403
 from routes.db.interface_history import *  # noqa: E402,F403
 from routes.db.inventory import *  # noqa: E402,F403
+from routes.db.inventory_sites import *  # noqa: E402,F403
 from routes.db.ipam import *  # noqa: E402,F403
 from routes.db.ipam_model import *  # noqa: E402,F403
 from routes.db.ipam_reach import *  # noqa: E402,F403
