@@ -9,6 +9,7 @@ import { ShowMoreButton } from '@/components/ShowMoreButton';
 import { StatGrid, StatTile } from '@/components/StatTile';
 import { capitalize, cloudTerms } from '@/lib/cloudProviderTerms';
 import { useShowMore } from '@/lib/useShowMore';
+import { countLabel } from '@/lib/formatCount';
 import {
   attachmentBucketLabel,
   attachmentBucketTone,
@@ -330,18 +331,18 @@ export function TopologyTab({ filter }: Props) {
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
                   <strong>{providerLabel(g.provider)}</strong>
                   <span className="text-muted" style={{ fontSize: '0.8rem' }}>
-                    {formatCount(g.resources.length)} resources / {formatCount(g.connections.length)} links
+                    {countLabel(g.resources.length, 'resource', 'resources')} / {countLabel(g.connections.length, 'link', 'links')}
                   </span>
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.25rem' }}>
-                  {routeCount > 0 && <span className="badge badge-info">{routeCount} route objects</span>}
-                  {gatewayCount > 0 && <span className="badge badge-success">{gatewayCount} gateways</span>}
-                  {g.hybridLinks.length > 0 && <span className="badge badge-secondary">{g.hybridLinks.length} hybrid links</span>}
+                  {routeCount > 0 && <span className="badge badge-info">{countLabel(routeCount, 'route object', 'route objects')}</span>}
+                  {gatewayCount > 0 && <span className="badge badge-success">{countLabel(gatewayCount, 'gateway', 'gateways')}</span>}
+                  {g.hybridLinks.length > 0 && <span className="badge badge-secondary">{countLabel(g.hybridLinks.length, 'hybrid link', 'hybrid links')}</span>}
                   {[...buckets.entries()]
                     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
                     .map(([label, count]) => (
                       <span key={label} className={`badge badge-${attachmentBucketTone(label)}`}>
-                        {count} {label.toLowerCase()}
+                        {countLabel(count, `${label.toLowerCase()} link`, `${label.toLowerCase()} links`)}
                       </span>
                     ))}
                   {!routeCount && !gatewayCount && !g.hybridLinks.length && !buckets.size && (
@@ -367,7 +368,7 @@ export function TopologyTab({ filter }: Props) {
           </div>
           <span className="toolbar-spacer" />
           <span className="text-muted" style={{ fontSize: 'var(--text-sm)' }}>
-            Showing {formatCount(filteredRouteRows)} of {formatCount(totalRouteRows)} route objects
+            Showing {formatCount(filteredRouteRows)} of {countLabel(totalRouteRows, 'route object', 'route objects')}
           </span>
         </div>
       )}
@@ -492,7 +493,7 @@ function RouteGroupCard({ group }: { group: ProviderGroup }) {
     <div className="card card-sm">
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--space-2)', flexWrap: 'wrap', marginBottom: 'var(--space-2)' }}>
         <strong>{providerLabel(group.provider)} Route Paths</strong>
-        <span className="text-muted" style={{ fontSize: 'var(--text-sm)' }}>{formatCount(rows.length)} route objects</span>
+        <span className="text-muted" style={{ fontSize: 'var(--text-sm)' }}>{countLabel(rows.length, 'route object', 'route objects')}</span>
       </div>
       <div style={{ overflowX: 'auto' }}>
         <table className="data-table">
