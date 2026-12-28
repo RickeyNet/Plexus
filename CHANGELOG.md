@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Monitoring: the SLA status history of integration entities no longer lists what a **not monitored** rule covers, as the compliance list already did. Removing the rule shows it again. See [SLA monitoring](docs/sla-monitoring.md).
 - Fixed: Monitoring: a **not monitored** rule for things down more than a set number of days no longer starts counting again when one collection reads a device, link or tunnel as unknown. Before, it was counted as down again for that many days, with no open alert. See [Not monitored rules](docs/meraki-topology.md#not-monitored-rules).
 - Fixed: Monitoring: **Undo monitoring change** on an old change no longer fails, or makes a new change fail, with a database error when **Set monitoring** or **Stop monitoring** runs on the same devices at the same moment.
 - Monitoring: setting thousands of down interfaces at once, or undoing it, is now saved in one step instead of one interface at a time.

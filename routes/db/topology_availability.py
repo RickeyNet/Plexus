@@ -1611,21 +1611,35 @@ async def get_topology_sla_compliance_history(
     entity_id: str | None = None,
     limit: int = 100,
 ) -> list[dict]:
-    """Status changes of the topology targets, newest first."""
+    """Status changes of the topology targets, newest first. Those of an
+    entity a rule marks as not monitored are left out, before ``limit``."""
+    index = await load_topology_mute_index(provider, org_ref)
+    limit = max(1, int(limit))
+    # Read in pages: rows left out must not use up the limit.
+    page = max(limit, 1000)
     clauses, params = _filters("x", provider, org_ref, None, entity_id)
     if target_id is not None:
         clauses.append("x.target_id = ?")
         params.append(int(target_id))
-    where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+    found: list[dict] = []
+    before: list[int] = []  # the id the next page starts under
     db = await _dbcore.get_db(read_only=True)
     try:
-        cursor = await db.execute(
-            f"""SELECT x.*, t.name AS target_name FROM topology_sla_target_status_history x
-                JOIN sla_targets t ON t.id = x.target_id
-                {where}
-                ORDER BY x.id DESC LIMIT ?""",
-            (*params, max(1, int(limit))),
-        )
-        return rows_to_list(await cursor.fetchall())
+        while len(found) < limit:
+            wanted = clauses + ["x.id < ?" for _ in before]
+            where = ("WHERE " + " AND ".join(wanted)) if wanted else ""
+            cursor = await db.execute(
+                f"""SELECT x.*, t.name AS target_name FROM topology_sla_target_status_history x
+                    JOIN sla_targets t ON t.id = x.target_id
+                    {where}
+                    ORDER BY x.id DESC LIMIT ?""",  # nosec B608 - fixed clauses, placeholders only
+                (*params, *before, page),
+            )
+            rows = rows_to_list(await cursor.fetchall())
+            found.extend(r for r in rows if not index.match_rule(r))
+            if len(rows) < page:
+                break
+            before = [rows[-1]["id"]]
+        return found[:limit]
     finally:
         await db.close()
