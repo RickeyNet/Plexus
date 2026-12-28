@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Upgrades: the file picker of **Upload Software Image** now offers `.swi` files (Arista EOS and Aruba), so you no longer have to switch it to all files.
 - Fixed: Software: the hardware end-of-support alert of a Meraki device now closes as soon as you save a choice that stops monitoring it, instead of at the next software refresh. See [Meraki hardware end of life](docs/software-versions.md#meraki-hardware-end-of-life).
 - Fixed: Software: a Cisco PSIRT or Meraki advisory sync that Cisco refuses before answering any query no longer counts as the source's last successful sync.
 - Appearance: the **Sandstone** theme is now a dark, earthy theme: warm brown surfaces, sand-coloured text and terracotta accents over the same painting. Before, it was a light sage green. **Light** and **1998** are the light themes.
