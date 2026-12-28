@@ -10,5 +10,5 @@ vi.mock('@/components/Modal', () => ({ Modal: ({ children }: { children: ReactNo
 it('lets every image kind the server takes be picked, IOS-XR .iso and Cisco IOS stack .tar included', () => {
   const html = renderToStaticMarkup(<NewImageModal isOpen onClose={() => {}} />);
   const accept = /accept="([^"]*)"/.exec(html)?.[1].split(',');
-  expect(accept).toEqual(expect.arrayContaining(['.bin', '.iso', '.tar', '.enc', '.zip']));
+  expect(accept).toEqual(expect.arrayContaining(['.bin', '.iso', '.tar', '.swi', '.enc', '.zip']));
 });
