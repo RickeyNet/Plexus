@@ -208,8 +208,11 @@ therefore not raised.
   with **Likely cause** and the evidence, and webhook and PagerDuty payloads
   carry `outage_cause` (`cause`, `confidence`, `evidence`, `text`).
 - The appliance's alert keeps it when the appliance is an inventory device
-  (`outage_cause`, JSON, in the alert's API answer). The alert pages do not
-  show it yet.
+  (`outage_cause`, JSON, in the alert's API answer). The alert's own page
+  (Monitoring > Alerts, open the alert) shows it under **Likely cause** with
+  its confidence and evidence; after a re-check changed it, also what was
+  thought before. **Unknown** shows no confidence and says what was missing.
+  The list of alerts does not show causes.
 - An uplink's cause is in its notification only: an uplink alert has no
   inventory host, so it is not listed under Alerts (except when a down
   summary stands for it, which stores it with the cause).

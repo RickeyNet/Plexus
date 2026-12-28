@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Monitoring: an alert's own page now shows the likely cause of the outage it keeps, how sure Plexus is, the evidence and, after a re-check changed it, what was thought before. See [Likely outage cause](docs/meraki-alerts.md#likely-outage-cause).
 - Monitoring: when a site or device comes back, the cause on its outage alert changes to **Power problem** if a UPS there ran on battery or a device there restarted during the outage. The alert keeps what was thought at the time, and no second notification is sent. See [After the site is back](docs/meraki-alerts.md#after-the-site-is-back).
 - Monitoring: when three or more sites on the same ISP and in the same area lose it within an hour, their availability alerts say a **Regional ISP outage** is likely and count the affected sites out of the comparable ones. Sites of all organizations and vendors are compared, open alerts are updated as more sites join, and nothing is said when Plexus or a vendor's cloud lost contact instead. See [Regional ISP outage](docs/meraki-alerts.md#regional-isp-outage).
 - Monitoring, Meraki: when a site's appliance or a WAN uplink goes down, its availability alert now carries the likely cause, how sure Plexus is and the evidence in its notification. The appliance's alert also keeps it; an uplink's cause is in the notification only. See [Likely outage cause](docs/meraki-alerts.md#likely-outage-cause).

@@ -238,6 +238,54 @@ describe('AlertDetail', () => {
     expect(render()).not.toContain(STOP);
   });
 
+  const withCause = (cause: unknown) =>
+    ok({ ...DETAIL, alert: { ...DETAIL.alert, outage_cause: JSON.stringify(cause) } });
+
+  it('shows a known outage cause with its confidence and evidence', () => {
+    state.result = withCause({ cause: 'isp_link_down', confidence: 'high', evidence: ['WAN 1 is down.', 'WAN 2 works.'] });
+    const html = render();
+    expect(html).toContain('aria-label="Likely cause"');
+    expect(html).toContain('ISP link down');
+    expect(html).toContain('high confidence');
+    expect(html).toContain('<li>WAN 1 is down.</li><li>WAN 2 works.</li>');
+    expect(html).not.toContain('Before the re-check');
+  });
+
+  it('says for an unknown cause what evidence was missing', () => {
+    state.result = withCause({ cause: 'unknown', confidence: 'low', evidence: ['There is no WAN reading for this site.'] });
+    const html = render();
+    expect(html).toContain('<strong>Unknown</strong>');
+    expect(html).toContain('did not have the evidence to name a cause');
+    expect(html).toContain('What Plexus saw and what was missing');
+    expect(html).toContain('<li>There is no WAN reading for this site.</li>');
+    expect(html).not.toContain('low confidence');
+  });
+
+  it('shows what was thought before a re-check changed the cause', () => {
+    const changed = { cause: 'power', confidence: 'medium', evidence: ['ups-1 was running on battery during the outage.'] };
+    state.result = withCause({
+      ...changed,
+      thought_at_the_time: { cause: 'isp_link_down', confidence: 'low', evidence: ['WAN 1 read as down.'] },
+    });
+    const [now, before] = render().split('Before the re-check');
+    expect(now).toContain('Power problem');
+    expect(now).toContain('medium confidence');
+    expect(before).toContain('ISP link down');
+    expect(before).toContain('low confidence');
+    expect(before).toContain('<li>WAN 1 read as down.</li>');
+
+    state.result = withCause({ ...changed, thought_at_the_time: null });
+    expect(render()).toContain('No cause was given at the time of the outage.');
+  });
+
+  it('shows nothing about a cause for an alert without a usable one', () => {
+    expect(render()).not.toContain('Likely cause');
+    for (const outage_cause of [null, '', 'not json', 'null', '{"cause":"power"}']) {
+      state.result = ok({ ...DETAIL, alert: { ...DETAIL.alert, outage_cause } });
+      expect(render()).not.toContain('Likely cause');
+    }
+  });
+
   it('shows the alert facts, what raised it and the actions', () => {
     const html = render();
     expect(state.asked.at(-1)).toBe(42);
