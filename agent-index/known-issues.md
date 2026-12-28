@@ -78,7 +78,7 @@ Path trace (Path Mode) entries are in
   Two layouts are unconfirmed and would silently drop a neighbor: a
   `show cdp neighbors` row that wraps before its Port ID, and a
   `show lldp neighbors` Device ID that fills its column and runs into Local Intf.
- 
+  Needs captures from a lab router.
 - **IOS-XR upgrades cover part of their design**
   (`docs/superpowers/specs/2026-12-21-upgrade-cisco-iosxr-design.md`;
   `netcontrol/routes/upgrades.py`): several SDRs are not refused (`show sdr`
