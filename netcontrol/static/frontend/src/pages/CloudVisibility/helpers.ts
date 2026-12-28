@@ -1,6 +1,6 @@
 import type { CloudConnection, CloudDiscoverResult, CloudPolicyRule, CloudProvider, CloudPullResult } from '@/api/cloud';
 import { cloudProviderTerms, topologyLabel, topologyResourceTypeLabel } from '@/lib/cloudProviderTerms';
-import { formatCount } from '@/lib/formatCount';
+import { countLabel, formatCount } from '@/lib/formatCount';
 
 export { formatCount, topologyLabel, topologyResourceTypeLabel };
 
@@ -84,8 +84,7 @@ export function discoverOutcome(
       text: `${accountName}: discovery completed but found no resources${where}. Check ${check}.`,
     };
   }
-  const plural = (n: number, word: string) => `${formatCount(n)} ${word}${n === 1 ? '' : 's'}`;
-  const counts = `${plural(resources, 'resource')} and ${plural(Number(summary.connections ?? 0), 'connection')}`;
+  const counts = `${countLabel(resources, 'resource', 'resources')} and ${countLabel(Number(summary.connections ?? 0), 'connection', 'connections')}`;
   const note = skippedNote(result?.message);
   return {
     kind: 'success',
