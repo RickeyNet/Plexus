@@ -41,15 +41,12 @@ Update changed surface rows and their **Decisions**.
 ## Target layout
 
 Decided 2026-12-11; a reason against a step: **Decisions**.
+Devices, Events, Services and Capacity keep their tabs.
 
 | Where | Today | Target |
 |-------|-------|--------|
-| Monitoring > Devices | Devices, Wireless (+ clients), Certificates | unchanged |
 | Monitoring > Alerts | Alerts, Vendor alerts | one list by the Source filter; done (MC-08) |
-| Monitoring > Events | Syslog & traps, Security (IDS) | unchanged |
 | Monitoring > Availability & SLA | Devices, Integrations, SLA + table tabs | no third row; done (MC-11) |
-| Monitoring > Services | Services, Probes, Path tests | unchanged |
-| Monitoring > Capacity | one view | unchanged |
 | Monitoring > Configure | 9 sub-tabs | 5 (MC-14) |
 | Device page | 12 tabs | 7: Overview, Interfaces (errors and QoS per interface), Routes, Flow, Timeline (alerts, syslog, changes, up / down by kind), Compliance, Hardware (certificates with it); done (MC-05) |
 
