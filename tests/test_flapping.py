@@ -320,13 +320,19 @@ async def test_muted_device_left_down_after_a_resolve_raises_nothing(notices):
     await _collect(host, "online", "offline", "online", "offline", "online", "offline")
     [alert] = await db_module.get_monitoring_alerts(acknowledged=False)
     assert alert["metric"] == flapping.ENTITY_METRIC
-    await db_module.create_topology_mute(
+    mute = await db_module.create_topology_mute(
         "appgate", ORG, "entity", entity_type="device", entity_id="gw1", reason="lab", created_by="admin"
     )
     notices.clear()
     assert await db_module.resolve_alerts_by_operator([alert["id"]], "admin") == 1
     for _ in range(2):
         await tracking.evaluate_flapping()
+    assert await _open() == []
+    assert notices == []
+    # Unmuting raises nothing retroactively, also with the device still down.
+    assert await db_module.delete_topology_mute(mute["id"])
+    await tracking.evaluate_flapping()
+    await _collect(host, "offline")
     assert await _open() == []
     assert notices == []
 
