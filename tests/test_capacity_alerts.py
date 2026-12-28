@@ -141,6 +141,21 @@ async def test_leaving_full_monitoring_resolves_the_alert(monkeypatch, mode, his
     assert await db.list_open_monitoring_alert_keys(host, include_held=True) == [], key
 
 
+async def test_a_host_of_a_not_monitored_kind_is_not_judged(monkeypatch):
+    _group, host = await add_host("cisco_ios")
+    rule_id = await _rule(P95, ">=", 80)
+    _history(monkeypatch, _trend(host, "Te1/1/1", 95.0, 0.0))
+    kind_id, _closed = await db.create_monitoring_kind_rule({"device_type": "cisco_ios"}, "operator-a")
+
+    assert await capacity_alerts.run_pass(NOW) == {"raised": 0, "failed": 0}
+    assert await open_alerts(host) == {}
+
+    # The choice turned off: the same host and history raise one.
+    await db.set_monitoring_kind_rule_enabled(kind_id, False)
+    assert await capacity_alerts.run_pass(NOW) == {"raised": 1, "failed": 0}
+    assert list(await open_alerts(host)) == [ir.interface_alert_key(host, P95, rule_id, "Te1/1/1")]
+
+
 async def test_the_pass_is_made_once_a_day_after_the_history_is_ready(monkeypatch):
     covered = {"to": (NOW - timedelta(days=1)).timestamp()}
 
