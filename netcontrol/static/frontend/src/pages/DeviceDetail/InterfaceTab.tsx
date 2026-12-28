@@ -50,11 +50,11 @@ import {
   isTunnel,
   isVlan,
 } from './format';
-import { InterfaceChoicesCard } from './InterfaceChoicesCard';
+import { InterfacePollingCell } from './InterfacePollingCell';
 import { interfaceRows, trafficSeries } from './interfaceTraffic';
 import { interfaceTrends, trendScale } from './interfaceTrend';
 import { TrendCell } from './TrendCell';
-import { typeLabel } from './interfaceChoices';
+import { typeLabel, withChoices, type ListedInterface } from './interfaceChoices';
 import {
   criticalTableNames,
   filterInterfaces,
@@ -65,21 +65,17 @@ import {
   type InterfaceColumn,
 } from './interfaceTable';
 
-interface MergedInterface {
-  if_index: number;
-  name: string;
-  status: string;
-  speed_mbps: number;
+interface MergedInterface extends ListedInterface {
   in_octets?: number;
   out_octets?: number;
-  in_rate_bps: number | null;
-  out_rate_bps: number | null;
-  utilization_pct: number | null;
   lacp_active_members?: number;
   lacp_members?: number;
-  alias?: string;
-  alias_read?: boolean;
-  if_type?: number | null;
+}
+
+/** What the tables need to show and save each row's polling choice. */
+interface Polling {
+  hostId: number;
+  canWrite: boolean;
 }
 
 const SORT_OPTIONS = { firstDir: INTERFACE_FIRST_DIR, tieBreak: INTERFACE_TIE_BREAK };
@@ -145,7 +141,7 @@ function useCriticalControl(hostId: number | null) {
   const canWrite = canWriteFeature('monitoring', useAuthStatus().data) && canWriteHost(hostId);
   const sources = useMemo(() => criticalSources(query.data), [query.data]);
   const ports = useMemo(() => portVerdicts(query.data), [query.data]);
-  if (hostId == null || !query.data) return { query, control: null };
+  if (hostId == null || !query.data) return { query, control: null, canWrite };
   const control: CriticalControl = {
     sources,
     ports,
@@ -165,7 +161,7 @@ function useCriticalControl(hostId: number | null) {
         }
       }),
   };
-  return { query, control };
+  return { query, control, canWrite };
 }
 
 // Narrowest column a table card may take before the grid drops to one column.
@@ -196,7 +192,18 @@ export function InterfaceTab({ ifData, previous, latestPoll, loading = false, ho
     [hasLatest, ifData, tsInterfaces, latestPoll],
   );
   const averageNote = !hasLatest && latest.length > 0 && bucketLabel(ifData?.bucket_seconds);
-  const allMerged = useMemo(() => mergeInterfaces(latest, latestPoll), [latest, latestPoll]);
+  // Every interface once: the polled rows with their choices, then the left out and unreported ones.
+  const allMerged = useMemo(
+    (): MergedInterface[] =>
+      withChoices(
+        mergeInterfaces(latest, latestPoll),
+        choices.data?.interfaces ?? [],
+        new Set(polledInterfaces(latestPoll).map((i) => i.name ?? '')),
+      ),
+    [latest, latestPoll, choices.data],
+  );
+  const polling: Polling | null =
+    hostId != null && choices.data?.interfaces.length ? { hostId, canWrite: critical.canWrite } : null;
   const [query, setQuery] = useState('');
   const merged = useMemo(() => filterInterfaces(allMerged, query), [allMerged, query]);
   const sorting = useTableSort<MergedInterface, InterfaceColumn>(merged, INTERFACE_COMPARATORS, { key: 'name', dir: 'asc' }, SORT_OPTIONS);
@@ -239,7 +246,8 @@ export function InterfaceTab({ ifData, previous, latestPoll, loading = false, ho
   }, [tsInterfaces]);
 
   if (!allMerged.length && !tsInterfaces.length) {
-    if (loading) return <LoadingState text="Loading interfaces…" />;
+    if (loading || choices.isLoading) return <LoadingState text="Loading interfaces…" />;
+    if (choices.isError && !choices.data) return <QueryError what="the interface choices" query={choices} />;
     if (control?.ports?.size) return <PortVerdictTable ports={[...control.ports.values()]} />;
     return (
       <EmptyState compact message="No interface data available. Ensure SNMP is configured and at least one poll has
@@ -266,7 +274,9 @@ export function InterfaceTab({ ifData, previous, latestPoll, loading = false, ho
     ? missingCritical(critical.query.data, criticalTableNames(allMerged))
     : [];
   // Badges describe the whole device, not the rows the search left.
-  const counts = statusCounts(allMerged, control ? control.sources : null);
+  const counts = statusCounts(allMerged.filter((i) => !i.off), control ? control.sources : null);
+  const unreported = allMerged.filter((i) => i.choice?.monitored === null && i.off).length;
+  const leftOut = allMerged.filter((i) => i.off).length - unreported;
   const { up: upCount, down: downCount, adminDown: adminDownCount, criticalDown } = counts;
 
   return (
@@ -292,6 +302,8 @@ export function InterfaceTab({ ifData, previous, latestPoll, loading = false, ho
           {criticalDown > 0 && (
             <span className="badge badge-danger">{criticalDown} Critical Down</span>
           )}
+          {leftOut > 0 && <span className="badge badge-secondary">{leftOut} Left out</span>}
+          {unreported > 0 && <span className="badge badge-secondary">{unreported} Not reported</span>}
           <span style={{ color: 'var(--text-light)' }}>|</span>
           <span style={{ color: 'var(--text-light)' }}>{physicals.length} Physical</span>
           {portChannels.length > 0 && (
@@ -331,7 +343,14 @@ export function InterfaceTab({ ifData, previous, latestPoll, loading = false, ho
         <p className="text-muted" style={{ margin: 0, fontSize: '0.85rem' }}>{CRITICAL_READ_ONLY_REASON}</p>
       )}
       {control && missing.length > 0 && <MissingCritical items={missing} control={control} />}
-      {hostId != null && <InterfaceChoicesCard hostId={hostId} canWrite={control?.canWrite ?? false} />}
+      {choices.isError && !choices.data && <QueryError what="the interface choices" query={choices} />}
+      {polling && (
+        <p className="text-muted" style={{ margin: 0, fontSize: '0.85rem' }}>
+          An interface left out is not polled for traffic, errors, history or alerts. Under Polling, &quot;By
+          rules&quot; follows the types and name pattern in Settings &gt; Monitoring, and a bandwidth (Mbit/s) replaces
+          the speed for utilization. Changes apply from the next poll.
+        </p>
+      )}
 
       {averageNote && (
         <p className="text-muted" role="note" style={{ margin: 0, fontSize: '0.85rem' }}>
@@ -363,10 +382,10 @@ export function InterfaceTab({ ifData, previous, latestPoll, loading = false, ho
         }}
       >
         <SectionCard title={`Physical Interfaces (${physicals.length})`}>
-          <FullInterfaceTable interfaces={physicals} critical={control} links={links} sortProps={sortProps} trends={trends} trendMax={trendMax} />
+          <FullInterfaceTable polling={polling} interfaces={physicals} critical={control} links={links} sortProps={sortProps} trends={trends} trendMax={trendMax} />
         </SectionCard>
         <SectionCard title={`VLANs (${vlans.length})`}>
-          <VlanTable interfaces={vlans} links={links} sortProps={sortProps} />
+          <VlanTable polling={polling} interfaces={vlans} links={links} sortProps={sortProps} />
         </SectionCard>
       </div>
 
@@ -380,17 +399,17 @@ export function InterfaceTab({ ifData, previous, latestPoll, loading = false, ho
         >
           {portChannels.length > 0 && (
             <SectionCard title={`Port-Channels (${portChannels.length})`}>
-              <CompactInterfaceTable interfaces={portChannels} critical={control} links={links} sortProps={sortProps} trends={trends} trendMax={trendMax} />
+              <CompactInterfaceTable polling={polling} interfaces={portChannels} critical={control} links={links} sortProps={sortProps} trends={trends} trendMax={trendMax} />
             </SectionCard>
           )}
           {tunnels.length > 0 && (
             <SectionCard title={`Tunnels (${tunnels.length})`}>
-              <CompactInterfaceTable interfaces={tunnels} critical={control} links={links} sortProps={sortProps} trends={trends} trendMax={trendMax} />
+              <CompactInterfaceTable polling={polling} interfaces={tunnels} critical={control} links={links} sortProps={sortProps} trends={trends} trendMax={trendMax} />
             </SectionCard>
           )}
           {other.length > 0 && (
             <SectionCard title={`Loopback / Management / Other (${other.length})`}>
-              <CompactInterfaceTable interfaces={other} links={links} sortProps={sortProps} trends={trends} trendMax={trendMax} />
+              <CompactInterfaceTable polling={polling} interfaces={other} links={links} sortProps={sortProps} trends={trends} trendMax={trendMax} />
             </SectionCard>
           )}
         </div>
@@ -402,7 +421,7 @@ export function InterfaceTab({ ifData, previous, latestPoll, loading = false, ho
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(360px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 360px), 1fr))',
               gap: 'var(--space-3)',
             }}
           >
@@ -441,6 +460,32 @@ function StatusBadge({ status }: { status: string }) {
   if (status === 'admin_down')
     return <span className="badge badge-secondary">Admin Down</span>;
   return <span className="badge badge-danger">Down</span>;
+}
+
+/** The status, or the mark of an interface that is left out or not reported. */
+function StatusCell({ row }: { row: MergedInterface }) {
+  if (row.off) return <span className="badge badge-secondary">{row.off}</span>;
+  return <StatusBadge status={row.status} />;
+}
+
+/** The row's polling choice; a dash for one the choices do not list. */
+function PollingTd({ row, polling }: { row: MergedInterface; polling: Polling | null }) {
+  if (!polling) return null;
+  const choice = row.choice;
+  return (
+    <td>
+      {choice ? (
+        <InterfacePollingCell
+          key={`${choice.name}:${choice.setting_monitored}:${choice.in_bandwidth_mbps}:${choice.out_bandwidth_mbps}`}
+          hostId={polling.hostId}
+          row={choice}
+          canWrite={polling.canWrite}
+        />
+      ) : (
+        <span className="text-muted">-</span>
+      )}
+    </td>
+  );
 }
 
 /** Whether a port counts when it is down, and why. */
@@ -563,6 +608,7 @@ function SectionCard({ title, children }: { title: string; children: React.React
 }
 
 function FullInterfaceTable({
+  polling,
   interfaces,
   critical,
   links,
@@ -570,6 +616,7 @@ function FullInterfaceTable({
   trends,
   trendMax,
 }: {
+  polling: Polling | null;
   interfaces: MergedInterface[];
   critical: CriticalControl | null;
   links: RowLinks;
@@ -598,11 +645,12 @@ function FullInterfaceTable({
             <Th col="out" sortProps={sortProps}>Out</Th>
             <Th col="util" sortProps={sortProps}>Util</Th>
             <th>Trend</th>
+            {polling && <th>Polling</th>}
           </tr>
         </thead>
         <tbody>
           {interfaces.map((i) => (
-            <tr key={i.if_index} aria-current={links.selected === i.name ? 'true' : undefined} style={rowStyle(links, i.name)}>
+            <tr key={`${i.if_index}:${i.name}`} aria-current={links.selected === i.name ? 'true' : undefined} style={rowStyle(links, i.name)}>
               <td>
                 <InterfaceName name={i.name} links={links} ifType={i.if_type} />
               </td>
@@ -612,16 +660,16 @@ function FullInterfaceTable({
                 )}
               </td>
               <td>
-                <StatusBadge status={i.status} />
+                <StatusCell row={i} />
               </td>
               {critical && (
                 <td>
-                  <CriticalCell name={i.name} status={i.status} control={critical} />
+                  <CriticalCell name={i.name} status={i.status} off={!!i.off} control={critical} />
                 </td>
               )}
               {critical?.ports && (
                 <td>
-                  <CountsCell verdict={critical.ports.get(i.name)} />
+                  <CountsCell verdict={i.off ? undefined : critical.ports.get(i.name)} />
                 </td>
               )}
               <td>{formatSpeed(i.speed_mbps)}</td>
@@ -631,8 +679,9 @@ function FullInterfaceTable({
                 <UtilBar pct={i.utilization_pct} />
               </td>
               <td>
-                <TrendCell trend={trends.get(i.if_index)} scale={trendMax} />
+                <TrendCell trend={i.off ? undefined : trends.get(i.if_index)} scale={trendMax} />
               </td>
+              <PollingTd row={i} polling={polling} />
             </tr>
           ))}
         </tbody>
@@ -642,10 +691,12 @@ function FullInterfaceTable({
 }
 
 function VlanTable({
+  polling,
   interfaces,
   links,
   sortProps,
 }: {
+  polling: Polling | null;
   interfaces: MergedInterface[];
   links: RowLinks;
   sortProps: TableSortProps;
@@ -656,8 +707,9 @@ function VlanTable({
         No VLANs detected
       </p>
     );
-  const vlanUp = interfaces.filter((i) => i.status === 'up').length;
-  const vlanDown = interfaces.length - vlanUp;
+  const monitored = interfaces.filter((i) => !i.off);
+  const vlanUp = monitored.filter((i) => i.status === 'up').length;
+  const vlanDown = monitored.length - vlanUp;
   return (
     <>
       <div
@@ -679,19 +731,21 @@ function VlanTable({
               <Th col="status" sortProps={sortProps}>Status</Th>
               <Th col="in" sortProps={sortProps}>In</Th>
               <Th col="out" sortProps={sortProps}>Out</Th>
+              {polling && <th>Polling</th>}
             </tr>
           </thead>
           <tbody>
             {interfaces.map((i) => (
-              <tr key={i.if_index} aria-current={links.selected === i.name ? 'true' : undefined} style={rowStyle(links, i.name)}>
+              <tr key={`${i.if_index}:${i.name}`} aria-current={links.selected === i.name ? 'true' : undefined} style={rowStyle(links, i.name)}>
                 <td>
                   <InterfaceName name={i.name} links={links} alias={i.alias} ifType={i.if_type} />
                 </td>
                 <td>
-                  <StatusBadge status={i.status} />
+                  <StatusCell row={i} />
                 </td>
                 <td style={{ fontSize: '0.78rem' }}>{formatRate(i.in_rate_bps)}</td>
                 <td style={{ fontSize: '0.78rem' }}>{formatRate(i.out_rate_bps)}</td>
+                <PollingTd row={i} polling={polling} />
               </tr>
             ))}
           </tbody>
@@ -702,6 +756,7 @@ function VlanTable({
 }
 
 function CompactInterfaceTable({
+  polling,
   interfaces,
   critical = null,
   links,
@@ -709,6 +764,7 @@ function CompactInterfaceTable({
   trends,
   trendMax,
 }: {
+  polling: Polling | null;
   interfaces: MergedInterface[];
   critical?: CriticalControl | null;
   links: RowLinks;
@@ -730,16 +786,17 @@ function CompactInterfaceTable({
             <Th col="in" sortProps={sortProps}>In</Th>
             <Th col="out" sortProps={sortProps}>Out</Th>
             <th>Trend</th>
+            {polling && <th>Polling</th>}
           </tr>
         </thead>
         <tbody>
           {interfaces.map((i) => (
-            <tr key={i.if_index} aria-current={links.selected === i.name ? 'true' : undefined} style={rowStyle(links, i.name)}>
+            <tr key={`${i.if_index}:${i.name}`} aria-current={links.selected === i.name ? 'true' : undefined} style={rowStyle(links, i.name)}>
               <td>
                 <InterfaceName name={i.name} links={links} alias={i.alias} ifType={i.if_type} />
               </td>
               <td>
-                <StatusBadge status={i.status} />
+                <StatusCell row={i} />
                 {i.lacp_members != null && (
                   <span className="text-muted" style={{ marginLeft: '0.4rem', fontSize: '0.78rem', whiteSpace: 'nowrap' }}>
                     {i.lacp_active_members ?? 0} of {i.lacp_members} members
@@ -748,20 +805,21 @@ function CompactInterfaceTable({
               </td>
               {critical && (
                 <td>
-                  <CriticalCell name={i.name} status={i.status} control={critical} />
+                  <CriticalCell name={i.name} status={i.status} off={!!i.off} control={critical} />
                 </td>
               )}
               {critical?.ports && (
                 <td>
-                  <CountsCell verdict={critical.ports.get(i.name)} />
+                  <CountsCell verdict={i.off ? undefined : critical.ports.get(i.name)} />
                 </td>
               )}
               <td>{formatSpeed(i.speed_mbps)}</td>
               <td>{formatRate(i.in_rate_bps)}</td>
               <td>{formatRate(i.out_rate_bps)}</td>
               <td>
-                <TrendCell trend={trends.get(i.if_index)} scale={trendMax} />
+                <TrendCell trend={i.off ? undefined : trends.get(i.if_index)} scale={trendMax} />
               </td>
+              <PollingTd row={i} polling={polling} />
             </tr>
           ))}
         </tbody>
@@ -779,8 +837,9 @@ function LinkedNote({ name }: { name: string }) {
   );
 }
 
-/** Whether an interface is critical, and the control to mark or unmark it. */
-function CriticalCell({ name, status, control }: { name: string; status: string; control: CriticalControl }) {
+/** Whether an interface is critical, and the control to mark or unmark it. One
+ *  that is not monitored can only be unmarked. */
+function CriticalCell({ name, status, off, control }: { name: string; status: string; off: boolean; control: CriticalControl }) {
   const source = control.sources.get(name);
   const badge = source && (
     <span className={`badge ${status === 'down' ? 'badge-danger' : 'badge-warning'}`}>
@@ -789,7 +848,7 @@ function CriticalCell({ name, status, control }: { name: string; status: string;
   );
   let action = null;
   if (source === 'link') action = <LinkedNote name={name} />;
-  else if (control.canWrite)
+  else if (control.canWrite && (source || !off))
     action = (
       <BusyButton
         className="btn btn-sm btn-secondary"
@@ -802,7 +861,7 @@ function CriticalCell({ name, status, control }: { name: string; status: string;
         {source ? 'Unmark' : 'Mark critical'}
       </BusyButton>
     );
-  else if (!source) return <span className="text-muted">No</span>;
+  else if (!source) return <span className="text-muted">{off ? '-' : 'No'}</span>;
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', whiteSpace: 'nowrap' }}>
       {badge}
@@ -905,8 +964,11 @@ function mergeInterfaces(
     });
   });
 
+  const polledNames = new Set([...ifMap.values()].map((i) => i.name));
   latest.forEach((d) => {
     const idx = String(d.if_index);
+    // An older sample under a former index of a polled interface: not a second interface.
+    if (!ifMap.has(idx) && d.if_name && polledNames.has(d.if_name)) return;
     const existing =
       ifMap.get(idx) ||
       ({

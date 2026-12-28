@@ -2052,6 +2052,7 @@ export function usePollHostNow(hostId: number) {
         'device-alerts',
         'metrics',
         'interface-timeseries',
+        'interface-choices',
         'monitoring-polls',
         'monitoring-alerts',
       ]) {
