@@ -10,7 +10,9 @@ from __future__ import annotations
 import importlib
 import json
 import sqlite3
+import time
 
+import netcontrol.app as app_module
 import netcontrol.routes.meraki_alerts as meraki_routes
 import netcontrol.routes.monitoring as monitoring
 import netcontrol.routes.state as state
@@ -26,6 +28,7 @@ from netcontrol.integrations.meraki.sample import build_sample_raw
 from tools import migrate_sqlite_to_postgres as sqlite_tool
 
 from mcp_helpers import admin_client
+from query_counter import statements_counted
 from snmp_health_fakes import add_host, evaluate, open_alerts
 from test_interface_rules import _flag, _host_via_api, _if, _result
 
@@ -91,6 +94,59 @@ async def _dashboard_count(host_id: int, table: list[dict]) -> int:
     rows = [r for r in await db.get_latest_monitoring_polls(limit=None) if r["host_id"] == host_id]
     assert await monitoring.annotate_interface_down_scope(rows) == "network_links"
     return rows[0]["if_down_alert_count"]
+
+
+# ── The Dashboard's cost ─────────────────────────────────────────────────────
+
+
+async def _down_hosts(group_id: int, first: int, count: int) -> list[int]:
+    """Switches of 48 ports, each with its uplink and a desk PC's port down."""
+    table = [_if(5, PC, "down"), _if(49, UPLINK, "down")]
+    table += [_if(100 + n, f"Gi1/0/{n}") for n in range(6, 52)]
+    host_ids = []
+    for n in range(first, first + count):
+        address = f"2001:db8::{n + 1:x}"
+        host_id = await db.add_host(group_id, f"switch-{n:04}", address, "cisco_ios")
+        neighbors = [{**nb, "source_host_id": host_id} for nb in (PC_NEIGHBOR, SWITCH_NEIGHBOR)]
+        await topology._write_links_and_stats(host_id, neighbors, [])
+        await db.create_monitoring_poll(host_id, if_down_count=2, if_details=json.dumps(table))
+        host_ids.append(host_id)
+    return host_ids
+
+
+async def test_the_dashboard_reads_down_ports_in_a_fixed_number_of_statements(monkeypatch):
+    """The statements of a Dashboard summary do not grow with the hosts that
+    have a down port. ``pytest -s`` shows the time of the down port query."""
+    await db.init_db()
+    group_id = await db.create_group("switches")
+
+    async def _measured() -> tuple[list[str], dict[int, int]]:
+        # A first build, so that only the two memories cleared here are cold
+        # in one measurement and not in the other.
+        await app_module._build_dashboard()
+        monitoring.clear_critical_interface_cache()
+        port_links.clear()
+        with statements_counted(monkeypatch) as seen:
+            payload = await app_module._build_dashboard()
+        rows = payload.value["device_health"]
+        return seen, {r["host_id"]: r["if_down_alert_count"] for r in rows}
+
+    host_ids = await _down_hosts(group_id, 0, 3)
+    few, counts = await _measured()
+    assert counts == dict.fromkeys(host_ids, 1)
+
+    host_ids += await _down_hosts(group_id, 3, 397)
+    many, counts = await _measured()
+    assert counts == dict.fromkeys(host_ids, 1)
+    assert len(many) == len(few)
+
+    times = []
+    for _ in range(5):
+        started = time.perf_counter()
+        down = await db.list_down_interfaces(host_ids)
+        times.append(time.perf_counter() - started)
+    assert len(down) == 2 * len(host_ids)
+    print(f"list_down_interfaces, {len(host_ids)} hosts: best of 5 {min(times) * 1000:.1f} ms")
 
 
 # ── What a neighbor is ───────────────────────────────────────────────────────

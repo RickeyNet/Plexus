@@ -438,6 +438,19 @@ async def close_uncovered_alerts(metric_name: str) -> int:
     )
 
 
+async def close_orphaned_alerts() -> int:
+    """``close_uncovered_alerts`` for every metric with an open or held
+    deviation alert. Run at app start: a rule turned off or deleted before
+    rule changes closed their alerts left them open. Returns how many were
+    open."""
+    keys = await db.list_open_monitoring_alert_keys(None, alert_type="baseline_deviation", include_held=True)
+    metrics = {key.partition(":baseline:")[2] for key in keys} - {""}
+    closed = 0
+    for metric_name in sorted(metrics):
+        closed += await close_uncovered_alerts(metric_name)
+    return closed
+
+
 # ═════════════════════════════════════════════════════════════════════════════
 # Background Baseline Computation Loop
 # ═════════════════════════════════════════════════════════════════════════════

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Monitoring: baseline deviation alerts left open by a baseline rule turned off or deleted on an earlier release now close when Plexus starts, with no recovery notice
 - Appearance: the sign-in page now shows the background painting of the **Sandstone** theme. Before, it was plain green.
 - Appearance: muted text in the **Sandstone** theme is darker, so descriptions and hints that sit directly on the background painting are easier to read.
 - Appearance: the **Sandstone** theme has a new background painting, Thomas Moran's "Cliffs of the Upper Colorado River, Wyoming Territory" (1882, public domain), the one on the project website.
