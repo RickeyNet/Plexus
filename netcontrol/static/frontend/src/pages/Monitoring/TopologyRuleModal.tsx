@@ -8,7 +8,7 @@ import { ModalActions } from '@/components/ModalActions';
 import { ModalForm } from '@/components/ModalForm';
 import { formatCount } from '@/lib/formatCount';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
-import { TOPOLOGY_ENTITY_TYPES } from '@/pages/Dashboard/sourceHealth';
+import { entityTypeLabel, TOPOLOGY_ENTITY_TYPES } from '@/pages/Dashboard/sourceHealth';
 import { sourceTypeLabel } from '@/pages/Topology/merakiHelpers';
 
 import {
@@ -81,6 +81,8 @@ export function TopologyRuleModal({
   const providers = [
     ...new Set([...(tracked?.orgs ?? []).map((o) => o.provider), ...(values.provider ? [values.provider] : [])]),
   ];
+  const typeKeys = TOPOLOGY_ENTITY_TYPES.map((entry) => entry.key);
+  if (values.entity_type && !typeKeys.includes(values.entity_type)) typeKeys.push(values.entity_type);
   const suggestions = (field: 'raw_status' | 'site') => [
     ...new Set((tracked?.entities ?? []).map((e) => e[field]).filter(Boolean)),
   ];
@@ -169,8 +171,8 @@ export function TopologyRuleModal({
             onChange={(e) => set({ entity_type: e.target.value })}
           >
             <option value="">Any type</option>
-            {TOPOLOGY_ENTITY_TYPES.map((t) => (
-              <option key={t.key} value={t.key}>{t.label}</option>
+            {typeKeys.map((type) => (
+              <option key={type} value={type}>{entityTypeLabel(type)}</option>
             ))}
           </select>
         </div>
