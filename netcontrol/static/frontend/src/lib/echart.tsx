@@ -7,7 +7,7 @@ import { chartTooltipFormatter, formatBpsTick, formatBpsValue } from './chartFor
 import { chartStats, formatStat } from './chartStats';
 import { setCursorGroup } from './chartSync';
 import { ZOOM_TOOLBOX, keepZoom, outerRange, zoomComponent, zoomRangeFrom, type ZoomRange } from './chartZoom';
-import { chartTime, hasLegend, markLabels, legendRight, resetZoomRoom, lineChartTop, showsSymbols } from './chartLayout';
+import { chartTime, hasLegend, markAlign, markLabels, legendRight, resetZoomRoom, lineChartTop, showsSymbols } from './chartLayout';
 import { maxOf, minOf } from './extent';
 import { EVENT_CATEGORY_COLORS, SERIES_COLORS, resolveThemeVars, useThemeName } from './themeColors';
 import { useEChart } from './useEChart';
@@ -212,11 +212,14 @@ export function TimeSeriesChart({
     const activeZoom = keepZoom(zoom, outer);
     const marks = (annotations ?? []).filter((e) => e.timestamp);
     const shown = activeZoom ?? outer;
+    const from = shown?.[0] ?? 0;
+    const to = shown?.[1] ?? 0;
+    const plotPx = chart.getWidth() * 0.85;
     const labels = markLabels(
       marks.map((e) => ({ time: chartTime(e.timestamp), title: e.title || e.action || '' })),
-      shown?.[0] ?? 0,
-      shown?.[1] ?? 0,
-      chart.getWidth() * 0.85,
+      from,
+      to,
+      plotPx,
     );
     const markLineData: Record<string, unknown>[] = marks.map((e, i) => {
       const color = ANNOTATION_COLORS[e.category ?? 'default'] ?? ANNOTATION_COLORS.default;
@@ -225,6 +228,9 @@ export function TimeSeriesChart({
         label: {
           formatter: labels[i],
           position: 'start' as const,
+          // Under the time labels, which end about 20px below the plot.
+          distance: 22,
+          align: markAlign(chartTime(e.timestamp), labels[i], from, to, plotPx),
           fontSize: 9,
           color,
         },
