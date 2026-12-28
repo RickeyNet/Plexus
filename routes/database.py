@@ -5196,6 +5196,7 @@ from routes.db.opnsense_alias_tables import *  # noqa: E402,F403
 from routes.db.opnsense_filterlog import *  # noqa: E402,F403
 from routes.db.opnsense_rule_counters import *  # noqa: E402,F403
 from routes.db.organization import *  # noqa: E402,F403
+from routes.db.outage_review import *  # noqa: E402,F403
 from routes.db.path_tests import *  # noqa: E402,F403
 from routes.db.playbooks import *  # noqa: E402,F403
 from routes.db.poll_intervals import *  # noqa: E402,F403

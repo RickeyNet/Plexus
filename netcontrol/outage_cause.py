@@ -220,6 +220,40 @@ def regional_cause(found: RegionalOutage, more: Sequence[str] = ()) -> OutageCau
     return OutageCause(REGIONAL, CONFIDENCES[many + most], [*evidence, *more], found)
 
 
+def later_cause(
+    earlier: dict | None, on_battery: Sequence[str], found_after: Sequence[str], restarted: Sequence[str]
+) -> OutageCause | None:
+    """The cause of an outage that is over, from the devices of the site that
+    ran on battery or restarted during it, or were first found on battery right
+    after it (``found_after``); ``None`` when what was said then (``earlier``,
+    ``None`` for nothing) stands.
+
+    A UPS on battery is a power signal and outweighs another cause, as in
+    ``likely_cause``. A restart alone can be a planned one, so it only
+    explains an outage that had no known cause."""
+    before = (earlier or {}).get("cause")
+    battery = bool(on_battery or found_after)
+    if before == POWER or not (battery or restarted):
+        return None
+    unexplained = before in (None, UNKNOWN)
+    if not battery and not unexplained:
+        return None
+    case = _Case(int(battery) + int(battery and bool(restarted)) - int(not unexplained))
+    case.evidence += [f"{device} was running on battery during the outage." for device in on_battery]
+    case.evidence += [f"{device} was found on battery right after the site came back." for device in found_after]
+    case.evidence += [f"{device} restarted during the outage." for device in restarted]
+    if not battery:
+        case.evidence.append("No UPS reported running on battery, and a planned restart would look the same.")
+    if earlier:
+        label = str(before).replace("_", " ")
+        case.evidence.append(
+            f"At the time of the outage the cause was thought to be {label} ({earlier.get('confidence')} confidence)."
+        )
+    else:
+        case.evidence.append("No cause was given at the time of the outage.")
+    return case.result(POWER)
+
+
 def likely_cause(site: SiteWan, *, now: datetime, lost_at: datetime | None = None) -> OutageCause:
     """Why ``site`` most likely lost its connectivity at ``lost_at`` (``None``
     when that is not known). Times are aware; ``now`` only tells how old the

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import datetime, timedelta
 
 import netcontrol.alert_outage_cause as outage
 import netcontrol.routes.topology_availability as tracking
@@ -175,3 +176,87 @@ async def test_alert_without_a_cause_still_opens_and_keeps_one_once_known(notice
 @pytest.mark.parametrize("stored", [None, "", "not json", "[]", '{"cause": "vpn"}'])
 def test_unusable_stored_cause_is_left_out(stored):
     assert outage_cause_of({"outage_cause": stored}) is None
+
+
+T2 = "2026-01-02 00:10:00"
+UPS_ID = 9412
+
+
+async def _add_ups_on_battery() -> None:
+    """A UPS placed at the same Geolocation site as the appliance."""
+    db = await db_module.get_db()
+    try:
+        await db.execute(
+            "INSERT INTO hosts (id, group_id, hostname, ip_address, device_type) "
+            f"VALUES ({UPS_ID}, 941, 'branch-ups.example.com', '192.0.2.42', 'apc_ups')"
+        )
+        await db.execute("INSERT INTO geo_sites (id, name) VALUES (941, 'Branch')")
+        await db.execute("INSERT INTO geo_floors (id, site_id, name) VALUES (941, 941, 'Ground')")
+        for host_id in (HOST_ID, UPS_ID):
+            await db.execute(f"INSERT INTO geo_placements (floor_id, host_id) VALUES (941, {host_id})")
+        await db.commit()
+    finally:
+        await db.close()
+    await db_module.create_monitoring_alert(
+        host_id=UPS_ID, poll_id=None, alert_type="status", metric="ups_on_battery", message="UPS on battery"
+    )
+
+
+async def _come_back() -> None:
+    await tracking.record_snapshot_states("meraki", 41, _snapshot(), now=T2)
+
+
+async def test_unknown_becomes_power_when_the_site_is_back(notices):
+    await _darken()
+    await _add_ups_on_battery()
+    sent = len(notices)
+    await _come_back()
+    stored = json.loads((await _appliance_alert())["outage_cause"])
+    assert stored["cause"] == "power" and stored["confidence"] == "medium"
+    assert stored["thought_at_the_time"]["cause"] == "unknown"
+    assert any("thought to be unknown" in line for line in stored["evidence"])
+    assert len(notices) == sent
+
+
+async def test_a_cause_stays_without_new_evidence(notices):
+    await _darken()
+    before = (await _appliance_alert())["outage_cause"]
+    await _come_back()
+    assert (await _appliance_alert())["outage_cause"] == before
+
+
+async def test_a_restart_of_plexus_during_the_outage(notices):
+    """Nothing is kept in memory: the alert is stored, the device restart is
+    polled after the site is back, and a later read picks it up."""
+    await _darken()
+    await _come_back()
+    await db_module.create_monitoring_alert(
+        host_id=HOST_ID, poll_id=None, alert_type="event", metric="device_restarted", message="Restarted", value=60.0
+    )
+    await tracking.record_snapshot_states("meraki", 41, _snapshot(), now="2026-01-02 00:20:00")
+    stored = json.loads((await _appliance_alert())["outage_cause"])
+    assert stored["cause"] == "power" and stored["confidence"] == "low"
+
+
+@pytest.mark.parametrize(("after", "expected"), [(timedelta(minutes=3), "power"), (timedelta(hours=1), "unknown")])
+async def test_a_ups_first_read_after_the_return(notices, after, expected):
+    """On battery right after the site is back counts; long after does not."""
+    await _darken()
+    await _come_back()
+    await _add_ups_on_battery()
+    back = datetime.fromisoformat(str((await _appliance_alert())["cleared_at"]))
+    raised = (back + after).strftime("%Y-%m-%d %H:%M:%S")
+    db = await db_module.get_db()
+    try:
+        await db.execute(
+            "UPDATE monitoring_alerts SET created_at = ?, last_seen_at = ? WHERE metric = 'ups_on_battery'",
+            (raised, raised),
+        )
+        await db.commit()
+    finally:
+        await db.close()
+    sent = len(notices)
+    await tracking.record_snapshot_states("meraki", 41, _snapshot(), now="2026-01-02 00:20:00")
+    stored = json.loads((await _appliance_alert())["outage_cause"])
+    assert stored["cause"] == expected
+    assert len(notices) == sent

@@ -215,10 +215,33 @@ therefore not raised.
   summary stands for it, which stores it with the cause).
 - A down summary does not list causes.
 - A Meraki site with one WAN that goes dark with no other sign reads
-  **Unknown**. Degradation and power are not found yet from Meraki readings.
+  **Unknown**. Degradation is not found yet from Meraki readings, and power
+  only [after the site is back](#after-the-site-is-back).
 - Which alerts are raised, held, muted or grouped does not depend on the
   cause. If it cannot be decided within a few seconds, the alert goes out
   without one.
+
+### After the site is back
+
+Some signs of a power problem only arrive once a site is reachable again, so
+Plexus looks at the outage once more, for alerts of every source that reports
+WAN uplinks. For two hours after a site or device comes back, it reads the
+**UPS on battery** and **Device restarted** alerts of the inventory devices at
+that site: the source's own devices there, and any device placed at the same
+Geolocation site. A UPS that is only in the same inventory group is not found.
+
+- **UPS on battery** during the outage, in the two hours before it, or first
+  found within 15 minutes after the site came back (a UPS there often cannot
+  be read while the site is dark): the cause becomes **Power problem**,
+  whatever it was.
+- **Only a restart** during the outage: **Unknown**, or no cause, becomes
+  **Power problem** with low confidence. Another cause stays, since a restart
+  can be a planned one.
+- What was thought at the time stays in the evidence and in the alert's API
+  answer (`outage_cause.thought_at_the_time`).
+- No second notification is sent. An uplink's alert is not looked at again.
+- A Plexus restart during the outage changes nothing: all of this is read from
+  stored alerts.
 
 ### Regional ISP outage
 

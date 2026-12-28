@@ -57,7 +57,7 @@ from urllib.parse import urlencode
 import routes.database as db
 from routes.db.host_dependencies import parse_behind
 
-from netcontrol import alert_outage_cause, flapping, site_wan_links
+from netcontrol import alert_outage_cause, flapping, outage_review, site_wan_links
 from netcontrol.integrations.availability import (
     CERTIFICATE_CRITICAL_DAYS,
     CERTIFICATE_TIER_RANK,
@@ -1061,6 +1061,8 @@ async def record_snapshot_states(
         except Exception as exc:  # noqa: BLE001 - delivery must never break the collection
             LOGGER.warning("topology availability: resolving %s failed: %s", dedup_key(t), type(exc).__name__)
     if has_wan:
+        # What was only learned since an outage ended: its cause may be power.
+        await outage_review.review(provider, org_ref, now=read_at)
         # The open alerts of every source: this read may have added sites to an outage.
         await site_wan_links.refresh_alerts(provider, org_ref, now=read_at)
     if result["transitions"]:
