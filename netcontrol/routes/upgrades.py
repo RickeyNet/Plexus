@@ -6386,7 +6386,7 @@ async def _upload_image(
             session=session,
         )
     except asyncio.CancelledError:
-        stop.set()  # the thread runs on until its next read of the file
+        stop.set()  # the thread runs on until the upload sees this
         raise
 
 
