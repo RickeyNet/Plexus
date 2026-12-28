@@ -246,6 +246,10 @@ async def _pg_forget_new_install_settings() -> None:
         await conn.close()
 
 
+# The build runs outside every test, so pytest-timeout does not cover it.
+_PG_TEMPLATE_BUILD_LIMIT_S = 600
+
+
 def _pg_build_template() -> None:
     _pg_run(
         _pg_admin(
@@ -257,7 +261,7 @@ def _pg_build_template() -> None:
     _db.APP_DATABASE_URL = _PG_TEMPLATE_URL
     loop = asyncio.new_event_loop()
     try:
-        loop.run_until_complete(_db.init_db())
+        loop.run_until_complete(asyncio.wait_for(_db.init_db(), _PG_TEMPLATE_BUILD_LIMIT_S))
         loop.run_until_complete(_pg_forget_new_install_settings())
         loop.run_until_complete(_pg_close_db_pool_per_loop())
     finally:
@@ -267,14 +271,22 @@ def _pg_build_template() -> None:
         _db.APP_DATABASE_URL = saved_url
 
 
-@pytest.fixture(scope="session", autouse=True)
-def _pg_session_template():
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtestloop(session):
+    """Build the template before the first test, not inside it: a session
+    fixture counts against that test's ``timeout``, and building the schema on
+    a fresh server takes most of it."""
+    option = session.config.option
+    # Nothing will run: --collect-only, no tests, or collection errors.
+    if option.collectonly or not session.items:
+        return
+    if session.testsfailed and not option.continue_on_collection_errors:
+        return
     _pg_build_template()
-    yield
 
 
 @pytest.fixture(autouse=True)
-def _pg_fresh_database(_pg_session_template):
+def _pg_fresh_database():
     """Give the test a pristine clone of the template DB."""
     global _pg_dirty
     if _pg_dirty:

@@ -19,8 +19,8 @@ that step locally. The per-file test list is in `agent-index/generated/test-file
 1. At import it validates `PLEXUS_TEST_PG_URL`: scheme `postgresql://`/`postgres://`, a database name ending
    in `_test`, not `plexus`; else `pytest.UsageError` before anything imports `routes.*`.
 2. It forces `APP_DB_ENGINE=postgres`, `APP_DATABASE_URL=<per-test DB>` and patches `routes.database`.
-3. Session fixture `_pg_session_template`: `DROP ... WITH (FORCE)` + `CREATE` of `<name>_template`, then
-   `routes.database.init_db()` (base schema, migrations, seed rows) into it once.
+3. `pytest_runtestloop` hook: rebuilds `<name>_template` once with `init_db()` (schema, migrations, seed rows),
+   before the first test so its `timeout` excludes the build (capped at 600 s).
 4. Autouse `_pg_fresh_database`: if the previous test touched the DB, re-clone `<name>` from the
    template (`CREATE DATABASE ... TEMPLATE`, ~0.2 s). It clears process-global caches keyed by row ids
    (`netcontrol.routes.state` rate-limit / login-failure trackers and `HEALTH_PROBE`, `netcontrol.payload_cache`,
