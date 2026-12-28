@@ -27,6 +27,7 @@ _OLD_SHA = "b2" * 32
 _IP = "192.0.2.10"
 _PASSWORD = "invented-secret"
 _PREVIOUS = "primary:10.12.0006"
+_PREVIOUS_TEXT = "Previous image: primary slot, release 10.12.0006"
 _CONTINUE = "This will reboot the entire switch.\nContinue (y/n)? "
 _SAVE = "Do you want to save the current configuration (y/n)? "
 _STATE_OK = {"interfaces": _area("ok", items={"1/1/1": "up", "1/1/2": "up"})}
@@ -530,7 +531,7 @@ async def test_the_switch_does_not_come_back(ready) -> None:
 async def test_a_wrong_version_after_the_reboot(ready) -> None:
     ready.switch.boots = "primary"
     await ready("activate")
-    _failed(ready, "Version mismatch", "came back on the release it ran before", _PREVIOUS)
+    _failed(ready, "Version mismatch", "came back on the release it ran before", _PREVIOUS_TEXT)
     assert "To go back to 10.12.0006, run 'boot system primary'" in _messages(ready, "warn")
     assert [phase for phase, _ in ready.record["order"]] == ["before"]
 
@@ -548,7 +549,7 @@ async def test_a_failed_comparison_never_finishes_the_upgrade(ready) -> None:
     """Not by Activate, Verify, Transfer or Check status: only by a state that matches."""
     ready.record["states"]["after"] = _STATE_LOSS
     await ready("activate")
-    _failed(ready, "differs from the state before Activate", _PREVIOUS)
+    _failed(ready, "differs from the state before Activate", _PREVIOUS_TEXT)
     assert ready.record["row"]["state_verdict"] == "failed"
     for phase in ("activate", "verify"):
         await ready(phase)

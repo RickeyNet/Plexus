@@ -6627,6 +6627,15 @@ def _point_back_commands(driver: Driver, previous: str) -> list[str]:
     return [*commands, driver.upgrade_bootcode_command()] if _has_backup_slot(driver) else commands
 
 
+def _previous_image_text(driver: Driver, previous: str) -> str:
+    """The recorded way back, for a failure message. A two-slot platform
+    stores ``slot:release``, which would read like a file path."""
+    if not _has_slots(driver):
+        return previous
+    slot, _, release = previous.partition(":")
+    return f"{slot} slot, release {release}" if release else f"{slot} slot"
+
+
 async def _slot_units_outstanding(conn, device_type, expected_version, members: int) -> list[str]:
     """What is not back on a switch with a backup slot after its reload."""
     driver = get_driver(device_type)
@@ -8376,7 +8385,7 @@ async def _finish_on_target(
         if pair_key:
             fields["pair_state"] = pair_state
         if previous_image:
-            message = f"{message} Previous image: {previous_image}"
+            message = f"{message} Previous image: {_previous_image_text(driver, previous_image)}"
         if previous_image and _boots_default_slot(driver):
             steps = driver.upgrade_rollback_steps(previous_image, router=False, stacked=False)
             message = f"{message}. To go back: {'. '.join(steps)}"
@@ -10754,7 +10763,7 @@ async def _device_activate(campaign_id, dev, credentials, image_map, options, *,
                             booted = await _booted_slot(new_conn, driver)
                             diagnosis += f". It runs from the {booted or 'unknown'} slot"
                         if previous_image:
-                            diagnosis += f". Previous image: {previous_image}"
+                            diagnosis += f". Previous image: {_previous_image_text(driver, previous_image)}"
                     suffix = f". {diagnosis}" if diagnosis else ""
                     if _runs_release(running_version, expected_version, device_type):
                         suffix = f", not{_wrong_label(label)}{suffix}"
