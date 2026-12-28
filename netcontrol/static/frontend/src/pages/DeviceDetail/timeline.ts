@@ -8,6 +8,7 @@ import type { MonitoringAlert, SyslogEvent } from '@/api/deviceDetail';
 import type { ObjectChange } from '@/api/objectChanges';
 import { toDate } from '@/lib/datetime';
 import { actionLabel } from '@/lib/objectChanges';
+import { statusLabel } from '@/lib/severity';
 
 export const TIMELINE_KINDS = [
   { key: 'all', label: 'All' },
@@ -73,8 +74,8 @@ function changeDetail(c: ObjectChange): string {
 }
 
 function stateText(t: AvailabilityTransition, interfaceName: string | undefined): string {
-  const to = t.new_state || 'unknown';
-  const from = t.old_state && t.old_state !== 'unknown' ? ` (was ${t.old_state})` : '';
+  const to = statusLabel(t.new_state || 'unknown');
+  const from = t.old_state && t.old_state !== 'unknown' ? ` (was ${statusLabel(t.old_state)})` : '';
   if (t.entity_type === 'interface') return `Interface ${interfaceName || t.entity_id || '?'} ${to}${from}`;
   return `Device ${to}${from}`;
 }

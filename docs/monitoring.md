@@ -1857,7 +1857,10 @@ collect; not sites, services or certificates.
   takes the same number of new changes to start again. A collected device,
   link or tunnel that is still down or degraded when you resolve it gets its
   normal alert with one notice at the next check (within a minute), unless it
-  is muted, not monitored or down behind another.
+  is muted, not monitored or down behind another. A polled device that is
+  still down when you resolve it gets its down alert at the next check, with
+  its notice also when it joins an [incident](#incidents); while it is
+  suppressed or down behind another, that waits until it no longer is.
 
 The changes are counted from the stored state history, so a restart of
 Plexus changes nothing. A change between two polls or collections is not
@@ -1877,6 +1880,8 @@ and the interface down alert is raised with its notice.
   none.
 - The alert ends without a notice if the port stops counting, is shut down by
   an operator or leaves the interface table.
+- An operator shutting a port down or enabling it again is not a change, so
+  doing it repeatedly raises no flapping alert.
 - A device that is flapping itself keeps its own alert only. While a device is
   down or its interface table is not read, nothing about its ports changes.
 - Alerts from SNMP traps, syslog rules and your own alert rules are separate
@@ -3587,7 +3592,10 @@ device and rule. **Polls in a row** and the active schedule do not apply.
   device's next poll.
 - **Changes take effect at the next daily check**, so a new or edited rule
   can take up to a day to raise or resolve.
-- Only devices whose monitoring mode is **Full** are checked. The check
+- Only devices whose monitoring mode is **Full** are checked. When a device
+  leaves **Full**, the next daily check resolves its open capacity alerts,
+  acknowledged ones too, with no recovery notice (setting it to **Off**
+  [closes them at once](#monitoring-mode-per-group-and-host)). The check
   looks hourly whether the day's history is ready, so it runs some time
   after midnight UTC; after a restart it is made then if it was not yet.
 
