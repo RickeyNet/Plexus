@@ -300,6 +300,58 @@ async def test_collected_device_flapping_resolved_by_a_person(notices, last, lef
     assert notices == sent
 
 
+async def test_collected_device_left_degraded_after_a_resolve_alerts_once(notices):
+    host = await _host()
+    await _collect(host, "online", "offline", "online", "offline", "online", "alerting")
+    [alert] = await db_module.get_monitoring_alerts(acknowledged=False)
+    assert alert["metric"] == flapping.ENTITY_METRIC
+    notices.clear()
+    assert await db_module.resolve_alerts_by_operator([alert["id"]], "admin") == 1
+    for _ in range(2):  # the second check adds nothing
+        await tracking.evaluate_flapping()
+    [degraded] = await db_module.get_monitoring_alerts(acknowledged=False)
+    assert (degraded["metric"], degraded["severity"]) == (_DOWN, "warning")
+    assert "is degraded" in degraded["message"]
+    assert notices == [("raised", _DOWN)]
+
+
+async def test_muted_device_left_down_after_a_resolve_raises_nothing(notices):
+    host = await _host()
+    await _collect(host, "online", "offline", "online", "offline", "online", "offline")
+    [alert] = await db_module.get_monitoring_alerts(acknowledged=False)
+    assert alert["metric"] == flapping.ENTITY_METRIC
+    mute = await db_module.create_topology_mute(
+        "appgate", ORG, "entity", entity_type="device", entity_id="gw1", reason="lab", created_by="admin"
+    )
+    notices.clear()
+    assert await db_module.resolve_alerts_by_operator([alert["id"]], "admin") == 1
+    for _ in range(2):
+        await tracking.evaluate_flapping()
+    assert await _open() == []
+    assert notices == []
+    # Unmuting raises nothing retroactively, also with the device still down.
+    assert await db_module.delete_topology_mute(mute["id"])
+    await tracking.evaluate_flapping()
+    await _collect(host, "offline")
+    assert await _open() == []
+    assert notices == []
+
+
+async def test_acknowledged_flapping_alert_brings_no_down_alert(notices):
+    host = await _host()
+    await _collect(host, "online", "offline", "online", "offline", "online", "offline")
+    [alert] = await db_module.get_monitoring_alerts(acknowledged=False)
+    assert alert["metric"] == flapping.ENTITY_METRIC
+    notices.clear()
+    assert await db_module.acknowledge_monitoring_alert(alert["id"], "admin")
+    for _ in range(2):
+        await tracking.evaluate_flapping()
+    assert await _open() == []
+    assert notices == []
+    # Still flapping: the acknowledged alert stays, unresolved.
+    assert len(await db_module.list_flapping_alerts((flapping.ENTITY_METRIC,))) == 1
+
+
 async def test_muted_device_raises_no_flapping_alert(notices):
     host = await _host()
     await _collect(host, "online")
