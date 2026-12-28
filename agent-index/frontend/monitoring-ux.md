@@ -77,6 +77,7 @@ lists, dashboard lists and switcher, setup guide and Top Talkers (flow addresses
 | /monitoring/incidents/<id> | IncidentDetail.tsx, IncidentsPanel.tsx | incident, alert | title, device, metric | reason line | - | - |
 | /monitoring/alerts?source= | AlertSourceEntriesPanel.tsx, AlertFeedPanel.tsx, CatoCheckPanel.tsx | feed entry, finding | device; entry, resource: `?entity=` | how alerted | - | - |
 | /monitoring/configure?kind=feed | AlertFeedsTab.tsx | feed, check | Poll, Run | status | - | - |
+| /monitoring/configure?kind=grouping | GroupingTestResults.tsx | alert a tested rule would group, by incident | device name: device page | severity badge, rule or metric, message | - | - |
 | /monitoring/events | EventsTab.tsx, EventDetailModal.tsx, EventParts.tsx | event | sender, alert; row: `?event=` | severity, rule | - | - |
 | /monitoring/configure?kind=syslog | SyslogActivitySection.tsx | sender, tag | Events `?q=` | rule badge | - | - |
 | /monitoring/events/security | SecurityTab.tsx, SecurityEventDetailModal.tsx | IDS event | device, alert; row: `?event=` | action, rule | - | - |
