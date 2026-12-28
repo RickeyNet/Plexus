@@ -759,7 +759,7 @@ button.card {
     --card-bg-hover: #ccd2bd;
     --text: #2a1818;
     --text-light: #4a2420;
-    --text-muted: #3c4230;
+    --text-muted: #2a2f21;
     --border: #8b9379;
     --border-light: #7a826a;
     --primary-soft: rgba(92, 40, 40, 0.12);
@@ -799,11 +799,14 @@ button.card {
 /* ─── Sandstone depth & immersion overrides ─── */
 
 /* Sandstone: use desert painting as background, hide stars.
+   Thomas Moran, "Cliffs of the Upper Colorado River, Wyoming Territory"
+   (1882), Smithsonian American Art Museum open access (CC0, 1936.12.4).
+   The painting is dark: a thinner sand wash makes page text hard to read.
    Image lives on .animated-bg (already position:fixed) - avoids
    background-attachment:fixed which kills GPU compositing on scroll. */
 [data-theme="sandstone"] .animated-bg {
     background:
-        linear-gradient(rgba(194, 178, 148, 0.72), rgba(194, 178, 148, 0.72)),
+        linear-gradient(rgba(194, 178, 148, 0.8), rgba(194, 178, 148, 0.8)),
         url('../img/sandstone-bg.webp') center/cover no-repeat;
 }
 

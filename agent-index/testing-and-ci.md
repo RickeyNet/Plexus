@@ -66,7 +66,7 @@ each other's databases mid-test (masses of asyncpg errors).
 2. Names follow features, not modules: `netcontrol/routes/config_backups.py` → `tests/test_config_backups_api.py`,
    `tests/test_config_backup_search.py`, `tests/test_config_backup_secrets.py`. Grep for the import too:
    `grep -l "routes.config_backups\|config_backups import" tests/*.py`.
-3. For IPAM, Software, DCIM or Circuits, [feature lookup](generated/feature-lookup.md) joins selected UI actions,
+3. For IPAM, Software, Upgrades, DCIM, Circuits or Monitoring, [feature lookup](generated/feature-lookup.md) joins selected UI actions,
    endpoints and explicit test candidates. `verify.py` adds those backend candidates and labels them
    separately from reference and filename matches.
 4. `tools/coverage_gate.py` comments often name the test file for a module.
