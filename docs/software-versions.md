@@ -692,9 +692,13 @@ nothing. A device raises none when it is not monitored: a
 [not monitored rule](monitoring.md#mute-or-not-monitored-rule) covers it, or
 its inventory host or that host's group is set not to be monitored (mutes are
 not considered). The alert resolves when the Dashboard no longer reports end of
-support, when the device leaves the collection, and when the device stops being
-monitored (at the next software refresh), and at once when the setting is
-turned off. A collection that could not read the status leaves the alert as it
+support and when the device leaves the collection. It resolves at once when the
+setting is turned off, and when a saved choice stops the device being
+monitored: a group's or host's monitoring mode, a move to another group, a not
+monitored rule, or **Stop monitoring** for a kind of device. A choice that
+monitors the device again raises the alert again at once. A host moved to
+another group by a file import takes effect at the next software refresh. A
+collection that could not read the status leaves the alert as it
 is. A status stored by a collection made before the update raises its alert
 after the next collection.
 

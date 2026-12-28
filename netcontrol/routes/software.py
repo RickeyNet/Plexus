@@ -603,6 +603,26 @@ async def refresh_software(*, notify: bool = True) -> dict[str, Any]:
         return result
 
 
+async def _sync_hardware_alerts() -> None:
+    """The Meraki end-of-support advisories and the alerts, up to date. Under
+    the refresh lock: a refresh that read the old settings or monitoring
+    choices cannot write its advisories after these."""
+    async with _refresh_lock:
+        await sync_hardware_advisories()
+        await evaluate_software_alerts(notify=True)
+
+
+async def refresh_after_monitoring_choice() -> None:
+    """Called when a choice of what is monitored was saved: the end-of-support
+    alert of a device no longer monitored closes now. Never raises."""
+    try:
+        if str((await db.get_software_settings()).get(EOX_ALERTS_SETTING) or "").lower() != "true":
+            return
+        await _sync_hardware_alerts()
+    except Exception as exc:  # noqa: BLE001 - the choice is already stored; the next refresh catches up
+        LOGGER.warning("software: refresh after a monitoring choice failed: %s", type(exc).__name__, exc_info=True)
+
+
 async def refresh_after_collection() -> None:
     """Called when a topology collection or an inventory discovery sync was
     stored, or one host's version was recorded. Never raises."""
@@ -769,12 +789,14 @@ async def _sync_meraki_advisories(
     job_id: str,
     done: int,
     nvd: NvdVersionSource | None = None,
-) -> int:
+) -> tuple[int, int]:
     """Ask Cisco for the advisories of each tracked Meraki family and store
-    them. A failed query only skips its family. Returns the records written."""
+    them. A failed query only skips its family. Returns the records written and
+    the searches Cisco answered."""
     stored = {a["advisory_id"]: a for a in await db.list_software_advisories()}
     seen: set[str] = set()
     written = 0
+    answered = 0
     for platform, text in _meraki_queries(devices):
         background_jobs.update_progress(job_id, done=done, current=text)
         done += 1
@@ -785,6 +807,7 @@ async def _sync_meraki_advisories(
             if exc.status_code in (401, 403):
                 break
             continue
+        answered += 1
         for advisory in advisories:
             # The search is a wildcard: keep what names this family (or, for the
             # family-unknown search, names Meraki with no family).
@@ -793,7 +816,7 @@ async def _sync_meraki_advisories(
                 continue
             seen.add(advisory["advisory_id"])
             written += await _store_meraki_advisory(advisory, stored, nvd)
-    return written
+    return written, answered
 
 
 async def _meraki_nvd_source(raw: dict[str, str], stack: AsyncExitStack, errors: list[str]) -> NvdVersionSource | None:
@@ -843,6 +866,9 @@ async def run_psirt_sync(job_id: str, user: str, *, cisco_versions: bool = True)
         async with _psirt_client(client_id, secret) as client:
             # A refused login fails the whole sync; a failed query only skips its version.
             await client.authenticate()
+            # Counted, not inferred from the errors: a refused query ends the
+            # loop, so the ones after it have neither an answer nor an error.
+            answered = 0
             for index, (os_type, version) in enumerate(targets):
                 background_jobs.update_progress(job_id, done=index, current=f"{os_type} {version}")
                 try:
@@ -852,6 +878,7 @@ async def run_psirt_sync(job_id: str, user: str, *, cisco_versions: bool = True)
                     if exc.status_code in (401, 403):
                         break
                     continue
+                answered += 1
                 os_platform = _PLATFORM_OF_OS_TYPE[os_type]
                 for advisory in advisories:
                     existing = await db.get_software_advisory(advisory["advisory_id"])
@@ -885,15 +912,14 @@ async def run_psirt_sync(job_id: str, user: str, *, cisco_versions: bool = True)
                         merge_lists=True,
                     )
                     found += 1
-            # Answered: at least one query that did not fail. With nothing to
-            # ask, the time of an earlier sync stays.
-            if len(errors) < len(targets):
+            # With nothing to ask or nothing answered, the time of an earlier
+            # sync stays.
+            if answered:
                 succeeded[PSIRT_LAST_SUCCESS] = started
             if meraki_queries:
                 async with AsyncExitStack() as stack:
                     nvd = await _meraki_nvd_source(raw_settings, stack, errors)
-                    failed_before = len(errors)
-                    meraki_found = await _sync_meraki_advisories(
+                    meraki_found, meraki_answered = await _sync_meraki_advisories(
                         client,
                         devices,
                         _clamp(raw_settings.get("meraki_max_pages"), DEFAULT_MERAKI_MAX_PAGES, 1, MAX_MERAKI_MAX_PAGES),
@@ -902,7 +928,7 @@ async def run_psirt_sync(job_id: str, user: str, *, cisco_versions: bool = True)
                         len(targets),
                         nvd,
                     )
-                    if len(errors) - failed_before < len(meraki_queries):
+                    if meraki_answered:
                         succeeded[MERAKI_LAST_SUCCESS] = started
                     if nvd is not None:
                         errors.extend(nvd.errors[:5])
@@ -1569,11 +1595,7 @@ async def update_settings_api(body: SettingsBody, request: Request):
         await sync_lifecycle_advisories()
         await evaluate_software_alerts(notify=True)
     if EOX_ALERTS_SETTING in values:
-        # Under the refresh lock: a refresh that read the old value cannot
-        # write its advisories after these.
-        async with _refresh_lock:
-            await sync_hardware_advisories()
-            await evaluate_software_alerts(notify=True)
+        await _sync_hardware_alerts()
     changed = sorted(key.replace("_enc", "") for key in values)
     await _audit(
         "software",

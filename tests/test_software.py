@@ -1728,6 +1728,52 @@ def test_overview_coverage_does_not_count_a_sync_with_nothing_to_ask(api, monkey
     assert (row["status"], row["last_sync_at"]) == ("ok", "2026-01-02 03:04:05")
 
 
+@pytest.mark.parametrize("source", ["cisco-psirt", "cisco-psirt-meraki"])
+def test_overview_coverage_does_not_count_a_sync_whose_first_query_is_refused(api, monkeypatch, source):
+    import test_software_meraki_advisories as meraki
+
+    api.get("/api/software/overview")  # the first visit rebuilds the tracked set
+    meraki._setup(api, monkeypatch)
+    api.put("/api/software/settings", json={"psirt_enabled": True})
+    cisco = source == "cisco-psirt"
+    entries = (
+        [meraki._entry("device-1", "ios-xe", "17.9.4a"), meraki._entry("device-2", "ios", "15.2(4)E10")]
+        if cisco
+        else [meraki._entry("device-1", "meraki-mx", "18.107.1"), meraki._entry("device-2", "meraki-mr", "30.5")]
+    )
+    asyncio.run(db_module.replace_software_versions(entries))
+    platform = entries[0]["platform"]
+    key = software_routes.PSIRT_LAST_SUCCESS if cisco else software_routes.MERAKI_LAST_SUCCESS
+    asked: list[str] = []
+    refuse_from = 1  # the number of the first query Cisco refuses
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "id.cisco.com":
+            return httpx.Response(200, json={"access_token": "tok", "expires_in": 3599})
+        asked.append(str(request.url))
+        if len(asked) >= refuse_from:
+            return httpx.Response(403, json={"errorCode": "FORBIDDEN"})
+        return httpx.Response(404, json={"errorCode": "NOT_FOUND"})
+
+    monkeypatch.setattr(software_routes, "_PSIRT_TRANSPORT", httpx.MockTransport(handler))
+
+    def run() -> str:
+        asked.clear()
+        assert meraki._sync(api)["status"] == "partial"
+        return next(s for s in _coverage(api)[platform]["sources"] if s["source"] == source)["last_sync_at"]
+
+    # No earlier sync: still none.
+    assert run() == ""
+    assert len(asked) == 1
+    # An earlier sync's time stays.
+    asyncio.run(db_module.set_software_settings({key: "2026-01-02 03:04:05"}))
+    assert run() == "2026-01-02 03:04:05"
+    # Answered before the refusal: that is a sync.
+    refuse_from = 2
+    assert run() not in ("", "2026-01-02 03:04:05")
+    assert len(asked) == 2
+
+
 def test_psirt_sync_with_nothing_to_ask_keeps_a_time_stored_before_success_times(api, monkeypatch):
     import test_software_meraki_advisories as meraki
 
