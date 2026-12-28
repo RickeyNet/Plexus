@@ -57,12 +57,13 @@ from urllib.parse import urlencode
 import routes.database as db
 from routes.db.host_dependencies import parse_behind
 
-from netcontrol import alert_outage_cause, flapping
+from netcontrol import alert_outage_cause, flapping, site_wan_links
 from netcontrol.integrations.availability import (
     CERTIFICATE_CRITICAL_DAYS,
     CERTIFICATE_TIER_RANK,
     CERTIFICATE_TIER_SEVERITY,
     CERTIFICATE_WARNING_DAYS,
+    CLOUD_PROVIDERS,
     FAILOVER_ROLES,
     certificate_expiry_text,
     clean_entity_types,
@@ -71,6 +72,7 @@ from netcontrol.integrations.availability import (
 from netcontrol.integrations.link_metrics import SAMPLE_KEYS, lookback_since, new_samples
 from netcontrol.integrations.meraki.alerts import DEVICE_DOWN
 from netcontrol.integrations.meraki.incident_match import summary_text
+from netcontrol.integrations.traffic import store_time
 from netcontrol.public_url import absolute_url, load_base_url
 from netcontrol.routes import entity_root_cause, meraki_incident_evidence, notification_channels, siem_forwarder
 from netcontrol.telemetry import configure_logging
@@ -885,6 +887,11 @@ async def record_snapshot_states(
     ``base_snapshot`` (its last collection; ``snapshot`` when not given).
     Alerts, mutes and recoveries work as for a collection."""
     clean = frozenset() if status_read else clean_entity_types(provider, snapshot)
+    # A cloud has no sites behind an ISP.
+    has_wan = provider not in CLOUD_PROVIDERS
+    read_at = now or store_time(datetime.now(UTC))
+    if has_wan:
+        await site_wan_links.note_read(provider, org_ref, read_at)
     try:
         snapshot = snapshot or {}
         entities = [e.as_dict() for e in extract_entity_states(provider, org_ref, snapshot)]
@@ -896,7 +903,7 @@ async def record_snapshot_states(
             entities,
             org_name=str((snapshot.get("org") or {}).get("name") or ""),
             snapshot_ref=snapshot_ref,
-            now=now,
+            now=read_at,
             clean_types=clean,
             status_read=status_read,
         )
@@ -915,6 +922,8 @@ async def record_snapshot_states(
         }
     if not status_read:
         await _record_metrics(provider, org_ref, entities, now)
+        if has_wan:
+            await site_wan_links.record(provider, org_ref, snapshot, entities, clean=clean)
     removed = await finish_removal(result["removed"])
     if "device" in clean:
         await _drop_site_mutes_of_gone_sites(provider, org_ref, snapshot)
@@ -960,7 +969,8 @@ async def record_snapshot_states(
     ]
     org_name = str((snapshot.get("org") or {}).get("name") or "")
     # Why the sites (by their appliance) and uplinks about to alert are likely down.
-    outage_causes = await alert_outage_cause.causes(down, snapshot, now=now)
+    regional = await site_wan_links.outages(provider, org_ref, down, now=read_at) if has_wan else {}
+    outage_causes = await alert_outage_cause.causes(down, snapshot, now=now, regional=regional)
     summed, woken = await _down_summary(
         provider,
         org_ref,
@@ -1050,6 +1060,9 @@ async def record_snapshot_states(
             await db.resolve_monitoring_alerts(dedup_key(t), "auto-resolved", notify=bool(t.get("host_id")))
         except Exception as exc:  # noqa: BLE001 - delivery must never break the collection
             LOGGER.warning("topology availability: resolving %s failed: %s", dedup_key(t), type(exc).__name__)
+    if has_wan:
+        # The open alerts of every source: this read may have added sites to an outage.
+        await site_wan_links.refresh_alerts(provider, org_ref, now=read_at)
     if result["transitions"]:
         LOGGER.info(
             "topology availability: %s org %s: %s entities, %s change(s), %s alert(s)",

@@ -9,14 +9,17 @@ stored before the site carried its address has it only as the device's
 
 from __future__ import annotations
 
+from collections import defaultdict
+from collections.abc import Collection
 from typing import Any
 
 import routes.database as db
 
 from netcontrol.integrations.availability import EDGE_STATES, node_state
-from netcontrol.integrations.meraki.wan_diagnostics import norm_iface, parse_snapshot
+from netcontrol.integrations.meraki.wan_diagnostics import parse_snapshot
 from netcontrol.port_links import meraki_device_of
-from netcontrol.wan_facts import SiteWan, WanTunnel, WanUplink, add_networks
+from netcontrol.site_wan_links import CircuitIsps
+from netcontrol.wan_facts import SiteWan, WanTunnel, WanUplink, name_networks
 
 
 def _text(value: Any) -> str | None:
@@ -50,16 +53,29 @@ def _old_address(members: list[dict]) -> str | None:
     return None
 
 
-def site_wan_facts(snapshot: dict, site_id: str) -> SiteWan | None:
-    """What ``snapshot`` holds about the WAN of the site ``site_id``;
-    ``None`` when it has no such site. ``asn`` is not filled in here."""
-    site = next(
-        (s for s in snapshot.get("sites") or [] if s.get("id") == site_id and not site_id.startswith("__")), None
-    )
-    if site is None:
-        return None
-    members = [n for n in snapshot.get("nodes") or [] if n.get("site") == site_id and str(n.get("id")).startswith("d:")]
+def sites_wan_facts(snapshot: dict, site_ids: Collection[str]) -> dict[str, SiteWan]:
+    """What ``snapshot`` holds about the WAN of each of ``site_ids`` it has,
+    by site. ``asn`` is not filled in here."""
     views = parse_snapshot(snapshot)
+    members: dict[str, list[dict]] = defaultdict(list)
+    for node in snapshot.get("nodes") or []:
+        if str(node.get("id")).startswith("d:"):
+            members[str(node.get("site") or "")].append(node)
+    wanted = {i for i in site_ids if not i.startswith("__")}
+    return {
+        str(site["id"]): _site_facts(snapshot, site, members[str(site["id"])], views)
+        for site in snapshot.get("sites") or []
+        if site.get("id") in wanted
+    }
+
+
+def site_wan_facts(snapshot: dict, site_id: str) -> SiteWan | None:
+    """``sites_wan_facts`` of one site; ``None`` when there is no such site."""
+    return sites_wan_facts(snapshot, [site_id]).get(site_id)
+
+
+def _site_facts(snapshot: dict, site: dict, members: list[dict], views: dict[str, dict[str, Any]]) -> SiteWan:
+    site_id = str(site["id"])
     facts = SiteWan(
         site_id=site_id,
         name=str(site.get("name") or site_id),
@@ -106,31 +122,28 @@ def site_wan_facts(snapshot: dict, site_id: str) -> SiteWan | None:
     return facts
 
 
-async def _circuit_isps(org_ref: int, site: SiteWan) -> dict[tuple[str, str], str]:
-    """The provider of the active circuit that ends on each uplink: its
-    termination names the appliance's inventory host and the uplink as the
-    interface. An uplink two providers claim gets none."""
-    ends = [
-        (int(t["host_id"]), norm_iface(t.get("interface_name")), str(circuit.get("provider_name") or ""))
-        for circuit in await db.list_circuits(status="active")
-        for t in circuit.get("terminations") or []
-        if t.get("host_id") is not None
-    ]
-    if not ends:
-        return {}
-    linked = {h["id"]: meraki_device_of(h) for h in await db.get_hosts_by_ids(sorted({e[0] for e in ends}))}
-    found: dict[tuple[str, str], set[str]] = {}
-    for host_id, iface, provider in ends:
-        for uplink in site.uplinks:
-            if iface == uplink.name and provider:
-                if host_id == uplink.host_id or linked.get(host_id) == (org_ref, uplink.device):
-                    found.setdefault((uplink.device, uplink.name), set()).add(provider)
-    return {key: names.pop() for key, names in found.items() if len(names) == 1}
+async def read_sites_wan_facts(org_ref: int, snapshot: dict, site_ids: Collection[str]) -> dict[str, SiteWan]:
+    """The whole WAN record of these sites of the Meraki source ``org_ref``,
+    by site. Takes the same few queries for one site as for thousands.
+
+    A circuit names the ISP of an uplink when its termination has the
+    appliance's inventory host and the uplink as the interface."""
+    sites = sites_wan_facts(snapshot, site_ids)
+    circuits = await CircuitIsps.load()
+    hosts: dict[str, set[int]] = defaultdict(set)
+    for host in await db.get_hosts_by_ids(circuits.host_ids) if circuits.host_ids else []:
+        linked = meraki_device_of(host)
+        if linked and linked[0] == org_ref:
+            hosts[linked[1]].add(int(host["id"]))
+
+    def circuit_isp(uplink: WanUplink) -> str | None:
+        own = {int(uplink.host_id)} if uplink.host_id else set()
+        return circuits.isp(hosts.get(uplink.device, set()) | own, uplink.name)
+
+    await name_networks([u for site in sites.values() for u in site.uplinks], circuit_isp)
+    return sites
 
 
 async def read_site_wan_facts(org_ref: int, snapshot: dict, site_id: str) -> SiteWan | None:
-    """The whole WAN record of one site of the Meraki source ``org_ref``."""
-    site = site_wan_facts(snapshot, site_id)
-    if site is None:
-        return None
-    return await add_networks(site, await _circuit_isps(org_ref, site))
+    """``read_sites_wan_facts`` of one site; ``None`` when there is no such site."""
+    return (await read_sites_wan_facts(org_ref, snapshot, [site_id])).get(site_id)

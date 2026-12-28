@@ -6,35 +6,40 @@ it is and the evidence in plain words. The rules, first match wins:
 
 1. ``POWER``: a power signal around the drop, unless a reading taken after
    the drop shows the site still online.
-2. ``DEGRADATION``: loss or latency rose on a link right before it dropped.
-3. ``ISP_LINK``: a link is down while another one works.
-4. ``VPN``: a tunnel is down while the links are fine.
-5. ``DEGRADATION``: as 2, on a link that still reads as up.
-6. ``UNKNOWN``: nothing above. A site that is dark on its only link lands
+2. ``REGIONAL``: other sites in the area lost the same ISP at about the same
+   time (``netcontrol.regional_outage`` compares them).
+3. ``DEGRADATION``: loss or latency rose on a link right before it dropped.
+4. ``ISP_LINK``: a link is down while another one works.
+5. ``VPN``: a tunnel is down while the links are fine.
+6. ``DEGRADATION``: as 3, on a link that still reads as up.
+7. ``UNKNOWN``: nothing above. A site that is dark on its only link lands
    here: a failed link, a failed device and a power cut look the same from
    outside, so the provider is not blamed.
 
 Each reading that is missing, or that speaks against the cause, takes the
 confidence down one level. A stale WAN reading takes it to the lowest, except
 for ``POWER``, which does not rest on that reading: there it counts as one.
+``REGIONAL`` does not rest on it either: how sure it is follows from how many
+sites are affected.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from statistics import median
 
 from netcontrol.integrations.traffic import parse_time
-from netcontrol.wan_facts import PowerSignal, SiteWan, WanSample, WanUplink
+from netcontrol.wan_facts import PowerSignal, RegionalOutage, SiteWan, WanSample, WanUplink
 
 POWER = "power"
+REGIONAL = "regional_isp_outage"
 DEGRADATION = "circuit_degradation"
 ISP_LINK = "isp_link_down"
 VPN = "vpn"
 UNKNOWN = "unknown"
-CAUSES = (ISP_LINK, DEGRADATION, VPN, POWER, UNKNOWN)
+CAUSES = (REGIONAL, ISP_LINK, DEGRADATION, VPN, POWER, UNKNOWN)
 CONFIDENCES = ("low", "medium", "high")
 
 # A reading older than this no longer says how the site is now.
@@ -51,6 +56,10 @@ LATENCY_RISE_MS = 50.0
 # after it (the drop is noticed late, or the signal is) belongs to the drop.
 POWER_BEFORE = timedelta(hours=2)
 POWER_AFTER = timedelta(minutes=15)
+# A regional outage with this many sites, or this share of the comparable
+# ones, is likelier than one with fewer.
+REGIONAL_SITES = 5
+REGIONAL_SHARE = 0.5
 
 
 @dataclass
@@ -58,6 +67,8 @@ class OutageCause:
     cause: str
     confidence: str
     evidence: list[str]
+    # The counts behind ``REGIONAL``; ``None`` for any other cause.
+    regional: RegionalOutage | None = None
 
 
 @dataclass
@@ -190,6 +201,25 @@ def _spread(site: SiteWan) -> str:
     return f"{site.other_sites_down} other sites are down too, so the trouble may not be isolated to this site."
 
 
+def _regional_words(found: RegionalOutage) -> str:
+    return (
+        f"{found.affected} of {found.comparable} comparable sites lost {found.isp} "
+        f"within {found.minutes} minutes of each other."
+    )
+
+
+def regional_cause(found: RegionalOutage, more: Sequence[str] = ()) -> OutageCause:
+    """The cause of a site that is part of a regional outage; ``more`` is
+    what the site's own readings add to the evidence."""
+    area = "in the same city" if found.radius_km is None else f"within about {found.radius_km} km"
+    evidence = [_regional_words(found), f"Comparable sites use the same ISP {area}."]
+    if found.others_work:
+        evidence.append("Sites on other ISPs in the area did not go down with them.")
+    many = found.affected >= REGIONAL_SITES
+    most = found.affected >= REGIONAL_SHARE * found.comparable
+    return OutageCause(REGIONAL, CONFIDENCES[many + most], [*evidence, *more], found)
+
+
 def likely_cause(site: SiteWan, *, now: datetime, lost_at: datetime | None = None) -> OutageCause:
     """Why ``site`` most likely lost its connectivity at ``lost_at`` (``None``
     when that is not known). Times are aware; ``now`` only tells how old the
@@ -277,8 +307,15 @@ def likely_cause(site: SiteWan, *, now: datetime, lost_at: datetime | None = Non
             case.doubt(f"On {_name(site, uplink)}, {words} before the connection was lost, which speaks for the link.")
         if working and observed is None:
             case.doubt(f"{_names(site, working)} {'reads' if len(working) == 1 else 'read'} as up.")
+        if site.regional:
+            case.doubt(f"{_regional_words(site.regional)} That speaks for the ISP.")
         reading_age(case, stale_levels=1)
         return case.result(POWER)
+
+    if site.regional:
+        own = [f"On {_name(site, uplink)}, {words} before the connection was lost." for uplink, words in rises]
+        own += [f"{words} That speaks for a power problem." for words in power.words()]
+        return regional_cause(site.regional, own)
 
     dropped = [(u, words) for u, words in rises if dark or before_drop or u.state not in ("up", "degraded")]
     if dropped:

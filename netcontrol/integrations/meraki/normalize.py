@@ -399,6 +399,17 @@ def _inventory_ref(host: dict) -> dict:
 # ── Snapshot builder ─────────────────────────────────────────────────────────
 
 
+# Where the Dashboard puts a device that nobody has placed: Meraki's own office.
+_UNPLACED = (37.41810, -122.09853)
+
+
+def _device_position(device: dict) -> tuple[float, float] | None:
+    found = valid_latlng(device.get("lat"), device.get("lng"))
+    if found and all(abs(a - b) < 0.0001 for a, b in zip(found, _UNPLACED, strict=True)):
+        return None
+    return found
+
+
 class _Builder:
     def __init__(self, raw: dict, inventory: InventoryIndex) -> None:
         self.raw = raw
@@ -1120,7 +1131,8 @@ class _Builder:
     def _site_location(self, members: list[dict]) -> dict[str, Any]:
         """The ``address``, ``lat`` and ``lng`` of a site, each only when its
         devices give it: what the appliances say or, when they say nothing,
-        what the other devices say. Devices that disagree give nothing."""
+        what the other devices say. Devices that disagree give nothing. The
+        position of a device nobody placed on its map is none."""
         serials = {m["serial"] for m in members}
         devices = [d for d in self.raw.get("devices") or [] if d.get("serial") in serials]
         groups = ([d for d in devices if _device_kind(d) == "appliance"], devices)
@@ -1136,7 +1148,7 @@ class _Builder:
         address = agreed(lambda d: str(d.get("address") or "").strip())
         if address:
             out["address"] = address
-        position = agreed(lambda d: valid_latlng(d.get("lat"), d.get("lng")))
+        position = agreed(_device_position)
         if position:
             out["lat"], out["lng"] = position
         return out

@@ -192,9 +192,9 @@ availability alert, whose message names the Meraki alert.
 ### Likely outage cause
 
 When a Meraki site or WAN uplink goes down, its availability alert carries
-the likely cause: **ISP link down**, **Circuit degradation**, **VPN or hub
-problem**, **Power problem** or **Unknown**, with a confidence (low, medium
-or high) and the evidence in plain words. Plexus reads it from what it has
+the likely cause: **Regional ISP outage** (below), **ISP link down**,
+**Circuit degradation**, **VPN or hub problem**, **Power problem** or
+**Unknown**, with a confidence (low, medium or high) and the evidence in plain words. Plexus reads it from what it has
 already collected and pings nothing.
 
 A site that goes down alerts as its appliance (MX or Z), so that device
@@ -219,6 +219,42 @@ therefore not raised.
 - Which alerts are raised, held, muted or grouped does not depend on the
   cause. If it cannot be decided within a few seconds, the alert goes out
   without one.
+
+### Regional ISP outage
+
+When several sites lose the same ISP in the same area, their alerts say that a
+**Regional ISP outage** is likely, with a count such as "4 of 5 comparable
+sites lost Example Fibre within 60 minutes of each other". Plexus compares the
+sites of every source that reports WAN uplinks (Meraki, Cato, FMC, Panorama,
+OPNsense), whatever organization or vendor they belong to, and pings nothing.
+
+- **How many.** At least 3 sites, and at least 20% of the comparable ones.
+  Confidence is higher from 5 sites on and from half of the comparable ones.
+- **Same ISP.** The provider of an active circuit record that ends on the
+  link, else the name the vendor gives, else the owner of the public address
+  in the ASN database (`APP_FLOW_ASN_DB`). Names are matched without endings
+  such as "Inc." or "Communications"; the same network number (ASN) also
+  makes two links one ISP.
+- **Same area.** Within about 50 km. A site's position is that of the
+  Geolocation site its inventory device is placed at, else the one Meraki
+  holds. A site with only a city (Cato) is compared with sites in that city;
+  place its device under Geolocation to compare it with other vendors' sites.
+- **What counts as lost.** The site's link with that ISP is down, or the whole
+  site is offline and that ISP was its only one.
+- **Not compared.** Sites whose ISP or area is unknown, and drops first seen
+  after more than 90 minutes without a read of the source.
+- **Lost contact.** If a source's sites elsewhere or on other ISPs went
+  offline too, the vendor's cloud or Plexus lost contact, and the source's
+  offline sites are left out. If sites on other ISPs in the area went offline
+  as well (a power cut), no ISP is blamed.
+- **Later sites.** An open alert is updated when more sites join; it sends no
+  second notice, and the count does not go down as sites recover. An uplink
+  alert that went out as a notification only is not updated.
+- **Privacy.** The alert holds counts and the site's own ISP, never the names
+  of other sites.
+
+A source is compared after its next collection following the upgrade, which
+stores the ISP and position of its links.
 
 ### What Meraki reports about an availability alert
 

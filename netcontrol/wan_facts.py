@@ -1,7 +1,7 @@
 """One vendor-neutral record of a site's WAN facts.
 
 A vendor reader fills a ``SiteWan`` from what that vendor's last collection
-stored (``netcontrol.integrations.meraki.wan_facts``); ``add_networks`` then
+stored (``netcontrol.integrations.meraki.wan_facts``); ``name_networks`` then
 adds what Plexus can look up without asking the site or an outside service:
 the network number (ASN) of each uplink's public address
 (``netcontrol.flow_asn``, offline) and the ISP's name.
@@ -13,7 +13,7 @@ lost its connectivity.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 
 from netcontrol.flow_asn import lookup_flow_asns
@@ -69,6 +69,24 @@ class WanTunnel:
 
 
 @dataclass
+class RegionalOutage:
+    """An ISP that is down in an area (``netcontrol.regional_outage``).
+    Counts only: it goes to users who may not see the other sites."""
+
+    # The ISP as this site's own link names it.
+    isp: str
+    affected: int
+    # The affected sites and those that could have been: same ISP and area.
+    comparable: int
+    # How close to each other the sites went down.
+    minutes: int
+    # How far around the area reaches; ``None``: one city.
+    radius_km: int | None = None
+    # Whether sites of other ISPs in the area were compared, and did not drop.
+    others_work: bool = False
+
+
+@dataclass
 class SiteWan:
     site_id: str
     name: str
@@ -85,22 +103,22 @@ class SiteWan:
     power: list[PowerSignal] = field(default_factory=list)
     # How many other sites are down at the same time.
     other_sites_down: int | None = None
+    regional: RegionalOutage | None = None
 
 
-async def add_networks(site: SiteWan, circuit_isps: Mapping[tuple[str, str], str] | None = None) -> SiteWan:
-    """Fill in ``asn`` and ``isp`` of the uplinks of ``site`` and return it.
+async def name_networks(uplinks: Collection[WanUplink], circuit_isp: Callable[[WanUplink], str | None]) -> None:
+    """Fill in ``asn`` and ``isp`` of ``uplinks``, all with one lookup.
 
-    ``circuit_isps`` is the provider of the circuit record of an uplink, by
-    ``(device, name)``. It wins over the vendor's name, which wins over the
-    owner of the address in the ASN database."""
-    found = await lookup_flow_asns([u.public_ip for u in site.uplinks if u.public_ip])
-    for uplink in site.uplinks:
+    ``circuit_isp`` gives the provider of the circuit record of an uplink. It
+    wins over the vendor's name, which wins over the owner of the address in
+    the ASN database."""
+    found = await lookup_flow_asns([u.public_ip for u in uplinks if u.public_ip])
+    for uplink in uplinks:
         record = found.get(uplink.public_ip or "")
         if record:
             uplink.asn = record["asn"]
-        circuit = (circuit_isps or {}).get((uplink.device, uplink.name))
+        circuit = circuit_isp(uplink)
         if circuit:
             uplink.isp, uplink.isp_source = circuit, "circuit"
         elif not uplink.isp and record and record["asn_organization"]:
             uplink.isp, uplink.isp_source = record["asn_organization"], "asn"
-    return site

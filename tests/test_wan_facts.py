@@ -137,3 +137,9 @@ def test_whether_the_appliance_still_reports(status, online):
 
 def test_unknown_site():
     assert site_wan_facts(build_snapshot(_raw()), "N_404") is None
+
+
+async def test_device_nobody_placed_on_the_map_gives_no_position(no_records, asn):
+    unplaced = (37.4180951010362, -122.098531723022)
+    site = await read_site_wan_facts(1, build_snapshot(_raw(position=unplaced)), SITE)
+    assert (site.address, site.lat, site.lng) == ("1 Example Way", None, None)

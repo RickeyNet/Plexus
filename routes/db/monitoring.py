@@ -12,7 +12,7 @@ import ipaddress
 import json
 import os
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -108,7 +108,9 @@ __all__ = [
     "RULE_REMOVED_RESOLVED_BY",
     "resolve_stale_monitoring_alerts",
     "list_open_monitoring_alert_keys",
+    "list_open_alert_causes",
     "list_open_monitoring_alerts_by_metric",
+    "set_alert_causes",
     "create_route_snapshot",
     "get_route_snapshots",
     "get_latest_route_snapshot",
@@ -2280,6 +2282,49 @@ async def list_open_monitoring_alert_keys(
             tuple(params),
         )
         return [str(r["dedup_key"]) for r in rows_to_list(await cursor.fetchall()) if r["dedup_key"]]
+    finally:
+        await db.close()
+
+
+# Open or acknowledged, its condition still going on; worded for the two
+# indexes on ``dedup_key``.
+_GOING_ON = "(acknowledged = 0 OR (acknowledged = 1 AND cleared_at IS NULL)) AND state <> 'resolved'"
+
+
+async def list_open_alert_causes(dedup_keys: Iterable[str]) -> list[dict]:
+    """``id``, ``dedup_key`` and ``outage_cause`` (JSON text or None) of the
+    alerts of these keys that are not resolved, acknowledged ones included."""
+    keys = sorted({str(k) for k in dedup_keys})
+    if not keys:
+        return []
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT id, dedup_key, outage_cause FROM monitoring_alerts
+                WHERE {_GOING_ON} AND dedup_key = ANY(CAST(? AS text[]))
+                ORDER BY id""",  # nosec B608 - a fixed clause
+            (keys,),
+        )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def set_alert_causes(causes: Mapping[int, str]) -> None:
+    """Set the ``outage_cause`` (JSON text) of each alert by id, unless it
+    was resolved meanwhile. One statement; no notice is sent."""
+    if not causes:
+        return
+    ids = sorted(causes)
+    db = await _dbcore.get_db()
+    try:
+        await db.execute(
+            f"""UPDATE monitoring_alerts SET outage_cause = t.cause
+                FROM unnest(CAST(? AS bigint[]), CAST(? AS text[])) AS t(alert_id, cause)
+                WHERE monitoring_alerts.id = t.alert_id AND {_GOING_ON}""",  # nosec B608 - a fixed clause
+            (ids, [causes[i] for i in ids]),
+        )
+        await db.commit()
     finally:
         await db.close()
 

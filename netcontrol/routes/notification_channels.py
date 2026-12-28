@@ -895,6 +895,7 @@ def alert_summary(alert: dict) -> str:
 
 
 _CAUSE_LABELS = {
+    "regional_isp_outage": "Regional ISP outage",
     "isp_link_down": "ISP link down",
     "circuit_degradation": "Circuit degradation",
     "vpn": "VPN or hub problem",
