@@ -603,6 +603,26 @@ async def refresh_software(*, notify: bool = True) -> dict[str, Any]:
         return result
 
 
+async def _sync_hardware_alerts() -> None:
+    """The Meraki end-of-support advisories and the alerts, up to date. Under
+    the refresh lock: a refresh that read the old settings or monitoring
+    choices cannot write its advisories after these."""
+    async with _refresh_lock:
+        await sync_hardware_advisories()
+        await evaluate_software_alerts(notify=True)
+
+
+async def refresh_after_monitoring_choice() -> None:
+    """Called when a choice of what is monitored was saved: the end-of-support
+    alert of a device no longer monitored closes now. Never raises."""
+    try:
+        if str((await db.get_software_settings()).get(EOX_ALERTS_SETTING) or "").lower() != "true":
+            return
+        await _sync_hardware_alerts()
+    except Exception as exc:  # noqa: BLE001 - the choice is already stored; the next refresh catches up
+        LOGGER.warning("software: refresh after a monitoring choice failed: %s", type(exc).__name__, exc_info=True)
+
+
 async def refresh_after_collection() -> None:
     """Called when a topology collection or an inventory discovery sync was
     stored, or one host's version was recorded. Never raises."""
@@ -1575,11 +1595,7 @@ async def update_settings_api(body: SettingsBody, request: Request):
         await sync_lifecycle_advisories()
         await evaluate_software_alerts(notify=True)
     if EOX_ALERTS_SETTING in values:
-        # Under the refresh lock: a refresh that read the old value cannot
-        # write its advisories after these.
-        async with _refresh_lock:
-            await sync_hardware_advisories()
-            await evaluate_software_alerts(notify=True)
+        await _sync_hardware_alerts()
     changed = sorted(key.replace("_enc", "") for key in values)
     await _audit(
         "software",

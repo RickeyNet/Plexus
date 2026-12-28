@@ -7368,6 +7368,13 @@ async def _close_ruled_alerts() -> int:
         return 0
 
 
+async def _rule_choice_saved() -> None:
+    """A rule also decides which software alerts a device raises."""
+    from netcontrol.routes.software import refresh_after_monitoring_choice
+
+    await refresh_after_monitoring_choice()
+
+
 @router.get("/api/availability/topology/rules")
 @scoped("list")
 async def list_topology_rules_api(request: Request):
@@ -7418,6 +7425,7 @@ async def create_topology_rule_api(body: TopologyRuleBody, request: Request):
         reason=body.reason, created_by=_session_user(request), **_rule_conditions(body)
     )
     await _audit_rule(request, "topology.rule_created", rule)
+    await _rule_choice_saved()
     return {"rule": _rule_out(rule), "closed": await _close_ruled_alerts()}
 
 
@@ -7437,6 +7445,7 @@ async def update_topology_rule_api(rule_id: int, body: TopologyRuleBody, request
     if rule is None:
         raise HTTPException(status_code=404, detail=_RULE_NOT_FOUND)
     await _audit_rule(request, "topology.rule_updated", rule)
+    await _rule_choice_saved()
     return {"rule": _rule_out(rule), "closed": await _close_ruled_alerts()}
 
 
@@ -7449,6 +7458,7 @@ async def enable_topology_rule_api(rule_id: int, body: TopologyRuleEnabled, requ
     if rule is None:
         raise HTTPException(status_code=404, detail=_RULE_NOT_FOUND)
     await _audit_rule(request, "topology.rule_enabled" if body.enabled else "topology.rule_disabled", rule)
+    await _rule_choice_saved()
     return {"rule": _rule_out(rule), "closed": await _close_ruled_alerts() if body.enabled else 0}
 
 
@@ -7462,6 +7472,7 @@ async def delete_topology_rule_api(rule_id: int, request: Request):
     if rule is None or not await db.delete_topology_monitoring_rule(rule_id):
         raise HTTPException(status_code=404, detail=_RULE_NOT_FOUND)
     await _audit_rule(request, "topology.rule_deleted", rule)
+    await _rule_choice_saved()
     return {"ok": True}
 
 

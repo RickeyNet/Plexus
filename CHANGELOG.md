@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Software: the hardware end-of-support alert of a Meraki device now closes as soon as you save a choice that stops monitoring it, instead of at the next software refresh. See [Meraki hardware end of life](docs/software-versions.md#meraki-hardware-end-of-life).
 - Fixed: Software: a Cisco PSIRT or Meraki advisory sync that Cisco refuses before answering any query no longer counts as the source's last successful sync.
 - Fixed: Monitoring: **Undo monitoring change** on an old change no longer fails, or makes a new change fail, with a database error when **Set monitoring** or **Stop monitoring** runs on the same devices at the same moment.
 - Monitoring: setting thousands of down interfaces at once, or undoing it, is now saved in one step instead of one interface at a time.
