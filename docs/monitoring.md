@@ -444,6 +444,14 @@ own (`netcontrol/monitoring_mode.py`, migration 0167):
   as do those of hosts in the group with their own mode other than **Off**.
   A poll still running at that moment is stored when it ends and leaves no
   alert open.
+  The alerts of the topology STP scan (Settings > Discovery) stay open too:
+  **root bridge changed**, **unexpected root bridge** and **root election
+  instability** (`stp_root_bridge`, `stp_unexpected_root_election`,
+  `stp_root_election_instability`). Nothing resolves them on its own, in any
+  mode, so use **Resolve** on them. The scan is not the poll: it still reads
+  devices that are **Off** and can raise its alerts for them again, its
+  topology change storm alert (`stp_topology_change_storm`, which setting
+  **Off** does close) included.
 - **Source state.** A `source` host's state is its entity's: `up` and
   `degraded` show up (degraded counts as available, as in the availability
   tracker), `down` shows the host down since the entity went down, `unknown`
@@ -3305,7 +3313,8 @@ Turning off or deleting a baseline rule, or changing its metric or scope,
 resolves at once the open alerts of that metric on every device no enabled
 baseline rule on it still covers, with no recovery notice
 (`auto-resolved (rule removed)`). A device another such rule covers keeps
-its alert.
+its alert. Plexus makes the same check each time it starts, so an alert left
+open by a rule turned off or deleted on an earlier release closes too.
 
 ### Running state checks
 
