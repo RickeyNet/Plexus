@@ -138,13 +138,29 @@ async def test_limit_zero_turns_summaries_off(monkeypatch):
     assert len(await _outbox()) == LIMIT + 1
 
 
-async def test_a_channel_below_its_severity_floor_gets_no_summary(monkeypatch):
+async def test_a_channel_nothing_routes_to_gets_no_summary(monkeypatch):
     _idle_channel()
-    routed = _idle_channel("other", severity_floor="critical")
+    unrouted = _idle_channel("other")
     nc._default_channel_ids.remove("other")
     await _outage(monkeypatch, LIMIT)
     assert len(await _outbox()) == 1
-    assert await _outbox(routed.config.id) == []  # no rule or default sends to it
+    assert await _outbox(unrouted.config.id) == []  # no rule or default sends to it
+
+
+async def test_a_channel_below_its_severity_floor_gets_no_summary():
+    takes = _idle_channel()
+    above = _idle_channel("other", severity_floor="critical")
+    alerts = [
+        {"dedup_key": f"topo:meraki:3:e{i}", "severity": "warning", "type_label": "Uplink", "site": "Branch A"}
+        for i in range(LIMIT)
+    ]
+    woken = await nc.queue_down_summary("Meraki (Example Org)", "meraki:3", alerts, alerts, "/monitoring/alerts")
+    assert woken == [takes]
+    (notice,) = await _outbox()
+    assert notice["summary_count"] == LIMIT
+    assert await _outbox(above.config.id) == []
+    assert above.dropped_below_severity == LIMIT
+    assert takes.dropped_below_severity == 0
 
 
 async def test_summary_is_stored_before_the_alerts_so_a_restart_keeps_it(monkeypatch):

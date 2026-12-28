@@ -126,10 +126,13 @@ async def list_rows(
 
 
 async def add_since(rows: list[dict]) -> None:
-    """Give each row ``since``, when it went down (None: not known)."""
-    since = await db.get_interface_down_since(row["host_id"] for row in rows)
+    """Give each row ``since``, when it went down (None: not known). Never
+    known for a never monitored one: the polls that leave it out record no
+    transition, so it may have come up and gone down since the last one."""
+    since = await db.get_interface_down_since(row["host_id"] for row in rows if not row["never_monitored"])
     for row in rows:
-        row["since"] = since.get((row["host_id"], str(row.get("if_index") or "")))
+        key = (row["host_id"], str(row.get("if_index") or ""))
+        row["since"] = None if row["never_monitored"] else since.get(key)
 
 
 def _flags_of(critical: interface_rules.CriticalSet | None, if_name: str) -> list[str]:

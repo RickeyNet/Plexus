@@ -142,6 +142,21 @@ def test_all_matching_over_pages_and_undo(monkeypatch, request):
     assert asyncio.run(db.list_critical_interfaces(sw_a)) == [(sw_a, "Gi1/0/1"), (sw_a, "Gi1/0/2"), (sw_a, "Gi1/0/4")]
 
 
+def test_never_monitored_shows_no_old_down_since(monkeypatch, request):
+    client, _first, _second, sw_a, _sw_b = _setup(monkeypatch, request)
+    target = [{"host_id": sw_a, "if_name": "Gi1/0/3"}]
+    assert client.post(f"{URL}/choice", json={"action": "never", "interfaces": target}).json()["changed"] == 1
+    # It comes up and goes down again while the polls leave it out.
+    for status in ("up", "down"):
+        interface_choices.clear_settings_cache()
+        details = [_iface(3, "Gi1/0/3", status) if d["name"] == "Gi1/0/3" else d for d in DETAILS]
+        asyncio.run(_store_poll(sw_a, details))
+    data = _list(client, show="never")
+    assert _keys(data) == [("sw-a", "Gi1/0/3")]
+    assert data["interfaces"][0]["since"] is None
+    assert all(r["since"] for r in _list(client)["interfaces"])
+
+
 def test_back_to_rules_and_critical(monkeypatch, request):
     client, _first, _second, sw_a, _sw_b = _setup(monkeypatch, request)
     target = [{"host_id": sw_a, "if_name": "Gi1/0/3"}]
