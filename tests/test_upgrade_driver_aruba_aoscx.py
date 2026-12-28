@@ -226,6 +226,8 @@ def test_release_of_a_slot():
 
 def test_no_prompt_and_failures():
     assert CX.upgrade_activate_prompt("Copying configuration: [Success]\nswitch#") is None
+    # The read can stop on the save reply, before anything follows it.
+    assert CX.upgrade_activate_prompt("Copying configuration: [Success]") is None
     assert CX.upgrade_activate_prompt("") is None
     assert CX.upgrade_activate_failure("ok\nInvalid input: boot\n") == "Invalid input: boot"
     assert CX.upgrade_activate_failure("Default boot image set.\n") == ""
