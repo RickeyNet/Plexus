@@ -241,12 +241,12 @@ def run(monkeypatch: pytest.MonkeyPatch, tmp_path):
     monkeypatch.setattr(upgrades, "BACKUPS_DIR", str(tmp_path / "backups"))
     monkeypatch.setattr(aoscx_rest, "_transport", httpx.MockTransport(switch.rest))
 
-    async def phase(name: str, **options):
+    async def phase(name: str, images=(("6300M", _IMAGE),), **options):
         dev = {"id": 5, "ip_address": _IP, "hostname": "example-switch", "target_image": "", **record["row"]}
         step = getattr(upgrades, f"_device_{name}")
         options = {"state_settle_wait": 0, "chassis_health_wait": 0, **options}
         credentials = {"username": "admin", "password": _PASSWORD}
-        await step(1, dev, credentials, [("6300M", _IMAGE)], options)
+        await step(1, dev, credentials, list(images), options)
         assert all(_PASSWORD not in message for _level, message in record["events"])
         return record["row"]
 
@@ -776,6 +776,25 @@ async def test_check_status_reads_the_slot(run) -> None:
 
 
 # The image library
+
+
+@pytest.mark.asyncio
+async def test_prestage_names_a_misnamed_image(run) -> None:
+    name = "FL_10.13.1000.swi"
+    listed = upgrades._with_version({"filename": name, "platform": "iosxe", "version": ""})
+    assert listed["platform"] == "iosxe"
+    images = upgrades._images_for_device([("6300M", name)], {name: "iosxe"}, "aruba_aoscx")
+    row = await run("prestage", images=images)
+    assert row["prestage_status"] == "failed"
+    assert name in row["error_message"] and "not an AOS-CX image name" in row["error_message"]
+
+
+def test_a_misnamed_image_never_wins_over_a_fitting_one() -> None:
+    platforms = {"renamed.swi": "iosxe", _IMAGE: "aos-cx", "switch.bin": "iosxe"}
+    image_map = [("6300M", "renamed.swi"), ("63", _IMAGE), ("6", "switch.bin")]
+    images = upgrades._images_for_device(image_map, platforms, "aruba_aoscx")
+    assert images == [("63", _IMAGE), ("6300M", "renamed.swi")]
+    assert upgrades._resolve_image("6300M", images) == _IMAGE
 
 
 @pytest.mark.parametrize(

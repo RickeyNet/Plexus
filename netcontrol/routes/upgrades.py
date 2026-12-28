@@ -4722,17 +4722,29 @@ def _resolve_image(model, image_map):
 def _images_for_device(image_map, image_platforms: dict, device_type: str) -> list:
     """The campaign's ``(pattern, image)`` pairs whose image is for this
     device type, longest pattern first. A file the library does not list
-    keeps its place: the phase reports it as missing."""
+    keeps its place: the phase reports it as missing.
+
+    Last come the ``.swi`` files no platform's names claim, still stored with
+    the default platform, on a platform that takes over such rows: one is
+    matched only where no other image is, so the phase can refuse its name."""
     items = image_map.items() if isinstance(image_map, dict) else image_map or []
-    return sorted(
-        (
-            (pattern, name)
-            for pattern, name in items
-            if name not in image_platforms or image_fits_device(image_platforms[name], device_type)
-        ),
-        key=lambda x: len(x[0]),
-        reverse=True,
-    )
+    items = sorted(items, key=lambda x: len(x[0]), reverse=True)
+    fitting = [
+        (pattern, name)
+        for pattern, name in items
+        if name not in image_platforms or image_fits_device(image_platforms[name], device_type)
+    ]
+    if not get_driver(device_type).upgrade_adopts_default_images:
+        return fitting
+    misnamed = [
+        (pattern, name)
+        for pattern, name in items
+        if name.lower().endswith(".swi")
+        and name in image_platforms
+        and (image_platforms[name] or DEFAULT_IMAGE_PLATFORM) == DEFAULT_IMAGE_PLATFORM
+        and image_file_driver(name) is None
+    ]
+    return fitting + misnamed
 
 
 async def _run_install_add_prestage(
@@ -5835,6 +5847,17 @@ async def _run_prestage(campaign_id, dev, credentials, image_map, options, faile
         if boot_err:
             await _fail_upgrade_device(campaign_id, dev_id, ip, boot_err, status_keys=("prestage_status",))
             return
+
+        # A ``.swi`` under another name (``_images_for_device``): say so here,
+        # not only at Transfer.
+        if target_image and driver.upgrade_adopts_default_images:
+            name = os.path.basename(target_image)
+            problem = driver.upgrade_image_problem(name)
+            if problem:
+                await _fail_upgrade_device(
+                    campaign_id, dev_id, ip, f"{name}: {problem}", status_keys=("prestage_status",)
+                )
+                return
 
         if _has_backup_slot(driver) and await _backup_slot_prestage(
             conn, campaign_id, dev, device_type, target_image, model, current_version, failed_reason
