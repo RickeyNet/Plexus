@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import os
 import re
+import string
 import threading
 from collections.abc import Callable
 
@@ -832,7 +833,11 @@ class ArubaOSSwitchDriver(Driver):
         return release if _OS_RUNNING.fullmatch(release) else None
 
     def upgrade_release_matches(self, running: str | None, target: str | None) -> bool:
-        return bool(running) and running == target
+        # A running release may end in a letter (``K.15.18.0013m``) that the
+        # image name (``K_15_18_0013.swi``) cannot carry.
+        if not running:
+            return False
+        return target in (running, running.rstrip(string.ascii_lowercase))
 
     def upgrade_release_problem(
         self, running: str | None, target: str | None, *, issu: bool = False, model: str | None = None

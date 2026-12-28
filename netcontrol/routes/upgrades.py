@@ -5019,10 +5019,14 @@ async def _detect_release(conn, ip, device_type) -> tuple[str | None, str | None
 
 def _runs_release(running: str | None, expected: str | None, device_type: str) -> bool:
     """Whether the device runs the target. Where the driver reads the release
-    the two must be equal: ``10.6(3)`` is not ``10.6(3s)``."""
+    the two must be equal, ``10.6(3)`` is not ``10.6(3s)``, unless the driver
+    has its own ``upgrade_release_matches``."""
     if not running or not expected:
         return False
-    if get_driver(device_type).implements("upgrade_running_version"):
+    driver = get_driver(device_type)
+    if driver.implements("upgrade_release_matches"):
+        return driver.upgrade_release_matches(running, expected)
+    if driver.implements("upgrade_running_version"):
         return running == expected
     return expected in running
 
