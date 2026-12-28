@@ -5,12 +5,14 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import netcontrol.incidents as incidents
+import netcontrol.routes.meraki_alerts as meraki_feed
 import netcontrol.routes.monitoring as monitoring
 import netcontrol.routes.state as state
 import netcontrol.routes.topology_availability as tracking
 import pytest
 import routes.database as db_module
 from netcontrol import flapping
+from netcontrol.integrations.meraki import alerts as meraki_alerts, alerts_sample as sample
 from netcontrol.routes.monitoring import _track_availability_from_poll
 from routes.db import monitoring as db_monitoring
 
@@ -377,3 +379,23 @@ async def test_interface_shut_and_enabled_is_not_flapping(notices):
     host = await _host()
     await _poll_port(host, "up", "admin_down", "up", "admin_down", "up")
     assert flapping.INTERFACE_METRIC not in await _open()
+
+
+# ── Vendor alert feeds ───────────────────────────────────────────────────────
+
+
+async def test_meraki_down_alert_of_a_flapping_device_is_not_notified(notices):
+    org = await db_module.create_meraki_org("Example Retail", org_id=sample.ORG_ID, api_key="k")
+    node = {"id": f"d:{sample.AP_SERIAL}", "kind": "wireless", "label": sample.AP_NAME, "serial": sample.AP_SERIAL}
+    # Ends online, so only the flapping alert can hold the feed alert back.
+    for status in ("online", "offline", "online", "offline", "online"):
+        await tracking.record_snapshot_states("meraki", org["id"], {"nodes": [dict(node, status=status)], "sites": []})
+    assert await _open() == [flapping.ENTITY_METRIC]
+    notices.clear()
+
+    event = meraki_alerts.from_webhook(sample.webhook_payload(), org_ref=org["id"])
+    assert (await meraki_feed.ingest([event]))["alerted"] == 1
+    (row,) = await db_module.list_meraki_alerts()
+    assert (row["condition"], row["alert_via"]) == (meraki_alerts.DEVICE_DOWN, "topology")
+    assert await _open() == [flapping.ENTITY_METRIC]
+    assert notices == []
