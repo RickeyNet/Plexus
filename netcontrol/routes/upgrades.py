@@ -8408,7 +8408,7 @@ async def _finish_on_target(
         return False, f"The install state could not be matched to {running_version} ({told}), so it may be uncommitted"
 
     await _log_install_reply(conn, campaign_id, dev_id, ip, driver.upgrade_install_history_show_command())
-    status = await _read_install_status(conn, device_type)
+    status = await _wait_for_install_request(conn, campaign_id, dev_id, ip, device_type, options)
     if status in ("failed", "running"):
         reasons = (await _read_install_log(conn, device_type)).get("reasons") or [] if status == "failed" else []
         why = f": {'; '.join(reasons[-3:])}" if reasons else ""
@@ -8627,6 +8627,23 @@ async def _finish_on_target(
         return await fail(commit_err)
     await _mark_verified(campaign_id, dev_id, ip, device_type, options, running_version, expected_version)
     return True
+
+
+async def _wait_for_install_request(conn, campaign_id, dev_id, ip, device_type, options) -> str:
+    """``_read_install_status`` after the reload, read again while the install
+    still runs, for as long as the nodes are waited for. A read that fails
+    during that wait does not end it."""
+    max_wait = max(_seconds_option(options, "chassis_health_wait", REDUNDANT_CHASSIS_HEALTH_WAIT), 0)
+    waited = 0
+    status = await _read_install_status(conn, device_type)
+    while status == "running" and waited < max_wait:
+        await _emit(campaign_id, dev_id, "dim", f"The install still runs ({waited // 60} min)...", host=ip)
+        await asyncio.sleep(CHASSIS_HEALTH_CHECK_INTERVAL)
+        waited += CHASSIS_HEALTH_CHECK_INTERVAL
+        status = await _read_install_status(conn, device_type)
+        if status == "lost":
+            status = "running"
+    return status
 
 
 async def _wait_for_firmware(conn, campaign_id, dev_id, ip, device_type, options) -> str:
