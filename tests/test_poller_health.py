@@ -97,24 +97,33 @@ async def test_a_pass_stores_its_heartbeat_and_a_failure_its_exception_class():
     assert row["last_error"] == "ConnectionError"
 
 
-async def test_the_scheduled_loop_body_reports_its_passes():
+async def test_the_scheduled_loop_body_reports_its_passes(monkeypatch):
     ran = asyncio.Event()
+    stored = asyncio.Event()
+    record_pass = poller_health.record_pass
 
     async def run_pass():
         ran.set()
 
-    task = asyncio.create_task(run_on_schedule(ScheduleWake(), lambda: 0.0, lambda: True, run_pass, name="demo_sync"))
+    async def record_and_tell(*args):
+        await record_pass(*args)
+        stored.set()
+
+    # One pass, then a long wait, and the cancel comes once the heartbeat is
+    # stored: it must never land in the middle of a database write.
+    monkeypatch.setattr(poller_health, "record_pass", record_and_tell)
+    task = asyncio.create_task(
+        run_on_schedule(
+            ScheduleWake(), lambda: 3600.0 if ran.is_set() else 0.0, lambda: True, run_pass, name="demo_sync"
+        )
+    )
     try:
-        await asyncio.wait_for(ran.wait(), timeout=5)
-        for _ in range(50):
-            if "demo_sync" in await db.get_loop_heartbeats():
-                break
-            await asyncio.sleep(0.05)
+        await asyncio.wait_for(stored.wait(), timeout=30)
     finally:
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-    assert (await db.get_loop_heartbeats())["demo_sync"]["passes"] >= 1
+    assert (await db.get_loop_heartbeats())["demo_sync"]["passes"] == 1
 
 
 async def test_a_registered_task_that_died_is_named_with_its_exception(monkeypatch):
