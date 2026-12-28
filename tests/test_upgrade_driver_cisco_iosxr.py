@@ -470,6 +470,19 @@ async def test_transfer_of_an_image_already_there(run: _Run) -> None:
 
 
 @pytest.mark.asyncio
+async def test_transfer_of_an_image_already_there_needs_no_room_for_a_copy(
+    run: _Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 1 GB free: the margin, but not the image on top of it.
+    run.router.replies["show media"] = _media(disk_free="1.0G")
+    monkeypatch.setattr(upgrades, "file_transfer", lambda *_args, **_kwargs: pytest.fail("copied"))
+    await run.phase("transfer")
+    assert run.row["transfer_status"] == "completed", run.log
+    assert CHECKSUM in run.router.commands and "show media" in run.router.commands
+    _nothing_installed(run)
+
+
+@pytest.mark.asyncio
 async def test_transfer_to_a_full_flash_copies_nothing(run: _Run, monkeypatch: pytest.MonkeyPatch) -> None:
     run.router.replies["show media"] = _media(rootfs=97)
     del run.router.replies[f"dir harddisk:{ISO}"]

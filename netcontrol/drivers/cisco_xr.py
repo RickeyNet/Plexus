@@ -447,27 +447,33 @@ class CiscoXRDriver(CiscoShowInventory, Driver):
 
     def upgrade_storage_needed(self, image_size: int, *, on_device: bool = False) -> int:
         # The image's size either way: the check derives both partitions'
-        # figures from it, and rootfs needs the same with the file in place.
+        # figures from it. An image already there changes only what harddisk:
+        # needs, which is ``upgrade_held_storage_problem``'s to say.
         return image_size
 
     def upgrade_storage_problem(self, outputs: dict[str, str], needed_bytes: int, *, members: int = 1) -> str:
         """``needed_bytes`` is the image's size. A partition that cannot be
         read is not a problem but a warning (``upgrade_storage_warning``)."""
+        return self._partition_problem(outputs, needed_bytes, needed_bytes + _HARDDISK_MARGIN)
+
+    def upgrade_held_storage_problem(self, outputs: dict[str, str], needed_bytes: int) -> str:
+        """The image takes no more of ``harddisk:``, which keeps its margin;
+        ``rootfs:`` needs the same as before the copy."""
+        return self._partition_problem(outputs, needed_bytes, _HARDDISK_MARGIN)
+
+    def _partition_problem(self, outputs: dict[str, str], image_size: int, harddisk_needed: int) -> str:
         found = _partitions(outputs.get("show media") or "")
         problems: list[str] = []
         if "rootfs" in found:
             percent, free = found["rootfs"]
             if percent > _ROOTFS_LIMIT_PCT:
                 problems.append(f"rootfs: is {percent}% used and installs are blocked above {_ROOTFS_LIMIT_PCT}%")
-            if free < 2 * needed_bytes:
-                problems.append(f"rootfs: has {free // 1024**2} MB free, {-(-2 * needed_bytes // 1024**2)} MB needed")
+            if free < 2 * image_size:
+                problems.append(f"rootfs: has {free // 1024**2} MB free, {-(-2 * image_size // 1024**2)} MB needed")
         if "harddisk" in found:
             free = found["harddisk"][1]
-            if free < needed_bytes + _HARDDISK_MARGIN:
-                problems.append(
-                    f"harddisk: has {free // 1024**2} MB free, "
-                    f"{-(-(needed_bytes + _HARDDISK_MARGIN) // 1024**2)} MB needed"
-                )
+            if free < harddisk_needed:
+                problems.append(f"harddisk: has {free // 1024**2} MB free, {-(-harddisk_needed // 1024**2)} MB needed")
         if not problems:
             return ""
         return f"Not enough space: {'; '.join(problems)}. Remove old .iso and .tar files and try again"
