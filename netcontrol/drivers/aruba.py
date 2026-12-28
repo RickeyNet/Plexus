@@ -97,6 +97,8 @@ _SAVE = re.compile(
 )
 _YES_NO = re.compile(r"[\[(]\s*y(?:es)?\s*/\s*n(?:o)?\s*[\])]\s*[?:]?$", re.IGNORECASE)
 _OTHER_QUESTION = re.compile(r"(?:\?|password:|\[[^\]]*\]:?)$", re.IGNORECASE)
+# A result the switch reports in brackets ('Copying configuration: [Success]').
+_STATUS_REPORT = re.compile(r":[ \t]*\[(?:success|ok|done)\]$", re.IGNORECASE)
 # ``boot system`` says so before its last question when parts stay behind.
 _UNSAFE_LEFT_OUT = re.compile(r"non-?failsafe device\(s\) also need|run the '?allow-unsafe-updates", re.IGNORECASE)
 _UNSAFE_PART = re.compile(r"non-?failsafe|unsafe", re.IGNORECASE)
@@ -594,7 +596,7 @@ class ArubaAOSCXDriver(CiscoStyleTables, Driver):
             return UpgradeAnswer("y")
         if _YES_NO.search(line):
             return UpgradeAnswer("n", f"Unexpected question, answered no: {line}")
-        if _OTHER_QUESTION.search(line):
+        if _OTHER_QUESTION.search(line) and not _STATUS_REPORT.search(line):
             return UpgradeAnswer("", f"Unexpected question, not answered: {line}")
         return None
 

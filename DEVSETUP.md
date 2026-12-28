@@ -463,8 +463,9 @@ pytest tests/test_meraki_topology.py -rA
 
 How it works (`tests/conftest.py`): the engine is pinned to `postgres`, the
 schema is built once per session into `plexus_test_template` (`init_db()`,
-including its seed rows), and before each test that follows a test which
-touched the database, `plexus_test` is dropped and re-cloned from the
+including its seed rows; no test's timeout counts this), and before each test
+that follows a test which touched the database, `plexus_test` is dropped and
+re-cloned from the
 template (about 0.2 s). With `pytest -n auto` each xdist worker uses its own
 `plexus_test_<worker>` database.
 
