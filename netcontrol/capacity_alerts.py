@@ -19,7 +19,8 @@ Too little history (under two days; under ``MIN_ESTIMATE_DAYS`` for the
 estimate) or no value for yesterday changes nothing: nothing raised or
 resolved. An interface with no history for ``STALE_DAYS`` days, while the
 host has some for yesterday, has its alert resolved; a host with none for
-yesterday is left as it is.
+yesterday is left as it is. A host that is not in monitoring mode Full has
+its capacity alerts resolved, with no recovery notice.
 """
 
 from __future__ import annotations
@@ -49,6 +50,8 @@ LOOP_NAME = "Capacity alerts"
 RUN_NAME = "capacity_alerts"
 SETTING = "capacity_alerts"
 _WAKE = ScheduleWake()
+# Who resolved the alert of a host that left monitoring mode Full.
+NOT_FULL_RESOLVED_BY = "auto-resolved (not fully monitored)"
 
 
 def host_readings(
@@ -89,11 +92,15 @@ def host_readings(
 
 
 async def run_pass(now: datetime | None = None) -> dict[str, int]:
-    """Judge every enabled capacity rule over the stored history. Returns the
-    alerts ``raised`` (an open one counted again included) and the hosts that
+    """Judge every enabled capacity rule over the stored history, and resolve
+    the capacity alerts of hosts no longer fully monitored. Returns the alerts
+    ``raised`` (an open one counted again included) and the hosts that
     ``failed``."""
     now = now or datetime.now(UTC)
     counts = {"raised": 0, "failed": 0}
+    # Before the rules and the history: a host can have an open alert and
+    # neither any more.
+    await _resolve_not_full(counts)
     rules = [
         rule
         for rule in await db.get_alert_rules(enabled_only=True)
@@ -110,11 +117,7 @@ async def run_pass(now: datetime | None = None) -> dict[str, int]:
     critical = await monitoring.critical_interface_sets()
     for host in hosts:
         host_id = int(host["host_id"])
-        # Only a fully monitored host has its interfaces watched.
-        mode, _origin = monitoring_mode.effective_mode(
-            host.get("host_monitoring_mode"), host.get("group_monitoring_mode"), host.get("kind_off")
-        )
-        if mode != monitoring_mode.MODE_FULL:
+        if not _fully_monitored(host):
             continue
         try:
             counts["raised"] += await _judge_host(host, by_host[host_id], rules, suppressions, critical, now)
@@ -122,6 +125,34 @@ async def run_pass(now: datetime | None = None) -> dict[str, int]:
             counts["failed"] += 1
             LOGGER.warning("capacity alerts: host %s not judged: %s", host_id, type(exc).__name__)
     return counts
+
+
+def _fully_monitored(host: dict) -> bool:
+    """Only a fully monitored host has its interfaces watched."""
+    mode, _origin = monitoring_mode.effective_mode(
+        host.get("host_monitoring_mode"), host.get("group_monitoring_mode"), host.get("kind_off")
+    )
+    return mode == monitoring_mode.MODE_FULL
+
+
+async def _resolve_not_full(counts: dict[str, int]) -> None:
+    """Resolve the capacity alerts, acknowledged ones too, of hosts that are
+    not fully monitored: nothing else judges them again. No recovery notice."""
+    alerts = await db.list_open_monitoring_alerts_by_metric(interface_rules.CAPACITY_METRICS, include_held=True)
+    host_ids = {int(a["host_id"]) for a in alerts if a.get("host_id") is not None}
+    hosts = await db.get_monitoring_mode_hosts(host_ids=host_ids)
+    left = {int(h["host_id"]) for h in hosts if not _fully_monitored(h)}
+    failed: set[int] = set()
+    for alert in alerts:
+        host_id = alert.get("host_id")
+        if host_id not in left:
+            continue
+        try:
+            await db.resolve_monitoring_alerts(str(alert["dedup_key"]), NOT_FULL_RESOLVED_BY, notify=False)
+        except Exception as exc:  # noqa: BLE001 - the other alerts are still resolved
+            failed.add(host_id)
+            LOGGER.warning("capacity alerts: host %s not resolved: %s", host_id, type(exc).__name__)
+    counts["failed"] += len(failed)
 
 
 async def _judge_host(

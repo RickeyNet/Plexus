@@ -3578,7 +3578,10 @@ device and rule. **Polls in a row** and the active schedule do not apply.
   device's next poll.
 - **Changes take effect at the next daily check**, so a new or edited rule
   can take up to a day to raise or resolve.
-- Only devices whose monitoring mode is **Full** are checked. The check
+- Only devices whose monitoring mode is **Full** are checked. When a device
+  leaves **Full**, the next daily check resolves its open capacity alerts,
+  acknowledged ones too, with no recovery notice (setting it to **Off**
+  [closes them at once](#monitoring-mode-per-group-and-host)). The check
   looks hourly whether the day's history is ready, so it runs some time
   after midnight UTC; after a restart it is made then if it was not yet.
 
