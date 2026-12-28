@@ -142,18 +142,40 @@ async def create_topology_monitoring_rule(*, reason: str = "", created_by: str =
     return row
 
 
-async def update_topology_monitoring_rule(rule_id: int, *, reason: str = "", **conditions: Any) -> dict | None:
+async def update_topology_monitoring_rule(
+    rule_id: int, *, reason: str = "", previous: dict[str, Any] | None = None, **conditions: Any
+) -> dict | None:
     """Replace the conditions and reason of a rule (one not given is no
     longer set). It keeps its id, author and creation time. ``None`` when it
-    is gone; ``ValueError`` as for ``create_topology_monitoring_rule``."""
-    return await _one(
-        f"""UPDATE topology_monitoring_rules
-            SET provider = ?, org_ref = ?, entity_type = ?, raw_status = ?, site = ?, name_contains = ?,
-                down_days = ?, reason = ?, updated_at = ?
-            WHERE id = ? RETURNING {_COLUMNS}""",  # nosec B608 - fixed columns
-        (*_conditions(conditions), str(reason).strip(), _now(), int(rule_id)),
-        write=True,
-    )
+    is gone; ``ValueError`` as for ``create_topology_monitoring_rule``.
+    ``previous``, when given, is filled with the rule this change replaced."""
+    values = (*_conditions(conditions), str(reason).strip(), _now(), int(rule_id))
+    db = await _dbcore.get_db()
+    try:
+        # The row stays locked between the read and the write, so a change
+        # saved at the same moment cannot come between them.
+        async with db.atomic():
+            cursor = await db.execute(
+                f"SELECT {_COLUMNS} FROM topology_monitoring_rules WHERE id = ? FOR UPDATE",  # nosec B608 - fixed columns
+                (int(rule_id),),
+            )
+            before = rows_to_list(await cursor.fetchall())
+            cursor = await db.execute(
+                f"""UPDATE topology_monitoring_rules
+                    SET provider = ?, org_ref = ?, entity_type = ?, raw_status = ?, site = ?, name_contains = ?,
+                        down_days = ?, reason = ?, updated_at = ?
+                    WHERE id = ? RETURNING {_COLUMNS}""",  # nosec B608 - fixed columns
+                values,
+            )
+            after = rows_to_list(await cursor.fetchall())
+        await db.commit()
+    finally:
+        await db.close()
+    if not after:
+        return None
+    if previous is not None:
+        previous.update(before[0])
+    return dict(after[0])
 
 
 async def set_topology_monitoring_rule_enabled(rule_id: int, enabled: bool) -> dict | None:

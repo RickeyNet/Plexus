@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fixed: moving a legacy SQLite install to PostgreSQL no longer fails with `setval: value 0 is out of bounds` when a table such as jobs or credentials has no rows.
+- Fixed: Monitoring: editing a **not monitored** rule whose type is not one the form offers now shows that type in the **Type** field, not **Any type**.
+- Fixed: Monitoring: changing a **not monitored** rule now records its old conditions in the audit log next to the new ones.
 - Fixed: Software: the hardware end-of-support alert of a Meraki device now closes as soon as you save a choice that stops monitoring it, instead of at the next software refresh. See [Meraki hardware end of life](docs/software-versions.md#meraki-hardware-end-of-life).
 - Fixed: Software: a Cisco PSIRT or Meraki advisory sync that Cisco refuses before answering any query no longer counts as the source's last successful sync.
 - Appearance: the **Sandstone** theme is now a dark, earthy theme: warm brown surfaces, sand-coloured text and terracotta accents over the same painting. Before, it was a light sage green. **Light** and **1998** are the light themes.

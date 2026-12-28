@@ -146,13 +146,15 @@ async def _insert_rows(
 async def _set_sequences(conn: Any) -> None:
     for table in SEQUENCE_TABLES:
         safe = _safe_table(table)
+        # A sequence cannot be set below 1. With no rows, the flag below is
+        # false, so the next id handed out is 1.
         await conn.execute(
             """
             SELECT setval(
                 pg_get_serial_sequence($1, 'id'),
-                COALESCE((SELECT MAX(id) FROM ONLY """
+                GREATEST((SELECT MAX(id) FROM ONLY """
             + safe
-            + """), 0),
+            + """), 1),
                 COALESCE((SELECT MAX(id) FROM ONLY """
             + safe
             + """), 0) > 0
