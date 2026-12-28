@@ -72,6 +72,8 @@ async def _allow_rule_change(_request, rule, _changes, **_kwargs):
 
 async def _host() -> tuple[int, int]:
     await db_module.init_db()
+    # Takes the first group id, so a test that swaps the two returned ids fails.
+    await db_module.create_group("unused")
     group_id = await db_module.create_group("lifecycle")
     host_id = await db_module.add_host(group_id, "edge-1", "192.0.2.10")
     return group_id, host_id
@@ -1282,7 +1284,7 @@ async def _baseline_alerts(**second_rule) -> tuple:
     given) and one open deviation alert on a host of the group."""
     from netcontrol.routes import baseline_alerting
 
-    host_id, group_id = await _host()
+    group_id, host_id = await _host()
     rule_id = await db_module.create_baseline_alert_rule(name="first", metric_name="cpu_percent", group_id=group_id)
     other_id = None
     if second_rule:
@@ -1342,7 +1344,7 @@ async def test_a_rule_that_does_not_cover_keeps_no_baseline_alert_open(monkeypat
 
 
 async def test_a_baseline_rule_turned_off_during_a_poll_leaves_no_alert_open(baseline, monkeypatch):
-    host_id, _ = await _host()
+    _, host_id = await _host()
     reads = iter([await db_module.list_baseline_alert_rules(enabled_only=True), []])
 
     async def _rules(**_kwargs):
