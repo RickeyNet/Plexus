@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Appearance: the **Sandstone** theme is now a dark, earthy theme: warm brown surfaces, sand-coloured text and terracotta accents over the same painting. Before, it was a light sage green. **Light** and **1998** are the light themes.
 - Fixed: Monitoring: **Undo monitoring change** on an old change no longer fails, or makes a new change fail, with a database error when **Set monitoring** or **Stop monitoring** runs on the same devices at the same moment.
 - Monitoring: setting thousands of down interfaces at once, or undoing it, is now saved in one step instead of one interface at a time.
 - Fixed: Monitoring: shutting a port down and enabling it again no longer counts toward flapping, so it raises no flapping alert and is left out of the interfaces with the most up/down changes. The device's history now shows such a port as **admin down**. See [Flapping](docs/monitoring.md#flapping).

@@ -25,7 +25,7 @@ export const VALID_THEMES = [
 export type ThemeName = (typeof VALID_THEMES)[number];
 
 /** Themes with light surfaces; canvas renderers pick dark-on-light fallbacks for them. */
-export const LIGHT_THEMES: readonly ThemeName[] = ['light', 'sandstone', '1998'];
+export const LIGHT_THEMES: readonly ThemeName[] = ['light', '1998'];
 
 export const THEME_LABELS: Record<ThemeName, string> = {
   forest: 'Forest',

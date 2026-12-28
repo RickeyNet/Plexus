@@ -130,8 +130,8 @@ Which hook calls a URL, and which handler serves it: grep `agent-index/generated
 
 - One stylesheet, `netcontrol/static/css/style.css` (~6k lines), imported by `main.tsx`. No CSS modules, Tailwind,
   styled-components; no new CSS file. Inline `style={{}}` only for layout one-offs (flex/grid gap, widths, max-height).
-- Themes via `[data-theme=…]` on `:root` tokens (`lib/appearance.ts`, default `sandstone`; light themes include
-  `light`, `sandstone`, `1998`). Use tokens, not hex: `var(--success|--danger|--warning|--info|--text-muted|--border|--bg-secondary|--on-primary)`,
+- Themes via `[data-theme=…]` on `:root` tokens (`lib/appearance.ts`, default `sandstone`; light themes:
+  `light`, `1998`). Use tokens, not hex: `var(--success|--danger|--warning|--info|--text-muted|--border|--bg-secondary|--on-primary)`,
   spacing `--space-1..6`, `--radius-*`, `--text-xs..3xl`, `--control-h(-sm)`, `--card-pad(-sm)`, `--target-min` (28px).
   Canvas code (ECharts, vis) reads tokens through `themeColor` / `themeColorReader` (`lib/themeColors.ts`).
 - Class vocabulary: `card` (`card-sm`, `card-inset` for grouping, `card-clickable` only if clickable; cards carry no
