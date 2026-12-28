@@ -4689,7 +4689,9 @@ async def _connect_device(ip, credentials, options, retries=1, device_type="cisc
             if attempt < retries:
                 await asyncio.sleep(min(15 * (2 ** (attempt - 1)), 120))
 
-    raise ConnectionError(f"Failed to connect to {ip} after {retries} attempts: {last_err}") from last_err
+    error = f"Failed to connect to {ip} after {retries} attempts: {last_err}"
+    problem = get_driver(device["device_type"]).upgrade_refused_session_problem(str(last_err))
+    raise ConnectionError(f"{problem} ({error})" if problem else error) from last_err
 
 
 async def _disconnect_quietly(conn, ip) -> None:
@@ -5019,10 +5021,14 @@ async def _detect_release(conn, ip, device_type) -> tuple[str | None, str | None
 
 def _runs_release(running: str | None, expected: str | None, device_type: str) -> bool:
     """Whether the device runs the target. Where the driver reads the release
-    the two must be equal: ``10.6(3)`` is not ``10.6(3s)``."""
+    the two must be equal, ``10.6(3)`` is not ``10.6(3s)``, unless the driver
+    has its own ``upgrade_release_matches``."""
     if not running or not expected:
         return False
-    if get_driver(device_type).implements("upgrade_running_version"):
+    driver = get_driver(device_type)
+    if driver.implements("upgrade_release_matches"):
+        return driver.upgrade_release_matches(running, expected)
+    if driver.implements("upgrade_running_version"):
         return running == expected
     return expected in running
 
@@ -5360,7 +5366,8 @@ async def _storage_gate(
                 needed -= 0 if held else driver.parse_image_size(output, image_name) or 0
             if warnings is not None and (unread := driver.upgrade_storage_warning({command: output})):
                 warnings.append(unread)
-            return driver.upgrade_storage_problem({command: output}, needed)
+            check = driver.upgrade_held_storage_problem if held else driver.upgrade_storage_problem
+            return check({command: output}, needed)
 
         problems.append(await _read_problem(conn, command, no_room))
     return "; ".join(problem for problem in problems if problem)
@@ -6386,7 +6393,7 @@ async def _upload_image(
             session=session,
         )
     except asyncio.CancelledError:
-        stop.set()  # the thread runs on until its next read of the file
+        stop.set()  # the thread runs on until the upload sees this
         raise
 
 
@@ -8407,7 +8414,7 @@ async def _finish_on_target(
         return False, f"The install state could not be matched to {running_version} ({told}), so it may be uncommitted"
 
     await _log_install_reply(conn, campaign_id, dev_id, ip, driver.upgrade_install_history_show_command())
-    status = await _read_install_status(conn, device_type)
+    status = await _wait_for_install_request(conn, campaign_id, dev_id, ip, device_type, options)
     if status in ("failed", "running"):
         reasons = (await _read_install_log(conn, device_type)).get("reasons") or [] if status == "failed" else []
         why = f": {'; '.join(reasons[-3:])}" if reasons else ""
@@ -8626,6 +8633,23 @@ async def _finish_on_target(
         return await fail(commit_err)
     await _mark_verified(campaign_id, dev_id, ip, device_type, options, running_version, expected_version)
     return True
+
+
+async def _wait_for_install_request(conn, campaign_id, dev_id, ip, device_type, options) -> str:
+    """``_read_install_status`` after the reload, read again while the install
+    still runs, for as long as the nodes are waited for. A read that fails
+    during that wait does not end it."""
+    max_wait = max(_seconds_option(options, "chassis_health_wait", REDUNDANT_CHASSIS_HEALTH_WAIT), 0)
+    waited = 0
+    status = await _read_install_status(conn, device_type)
+    while status == "running" and waited < max_wait:
+        await _emit(campaign_id, dev_id, "dim", f"The install still runs ({waited // 60} min)...", host=ip)
+        await asyncio.sleep(CHASSIS_HEALTH_CHECK_INTERVAL)
+        waited += CHASSIS_HEALTH_CHECK_INTERVAL
+        status = await _read_install_status(conn, device_type)
+        if status == "lost":
+            status = "running"
+    return status
 
 
 async def _wait_for_firmware(conn, campaign_id, dev_id, ip, device_type, options) -> str:

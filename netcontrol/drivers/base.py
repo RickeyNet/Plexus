@@ -1150,6 +1150,11 @@ class Driver:
         on a chassis with two supervisors or a stack of ``members``."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_storage_commands()")
 
+    def upgrade_held_storage_problem(self, outputs: dict[str, str], needed_bytes: int) -> str:
+        """``upgrade_storage_problem`` where the image is already there. A
+        platform whose ``needed_bytes`` cannot say so overrides this."""
+        return self.upgrade_storage_problem(outputs, needed_bytes)
+
     def upgrade_storage_problem(self, outputs: dict[str, str], needed_bytes: int, *, members: int = 1) -> str:
         """Why the replies of ``upgrade_storage_commands()`` do not show room
         for ``needed_bytes`` on every filesystem and member, or ``""``. A figure that
@@ -1658,6 +1663,11 @@ class Driver:
         """Why no file may be copied to ``path`` (the running image is never
         overwritten), or ``""``."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_overwrite_refusal()")
+
+    def upgrade_refused_session_problem(self, error: str) -> str:
+        """What a failed sign-in's ``error`` means for an upgrade, or ``""``
+        when the error itself is all there is to say."""
+        return ""
 
     def upgrade_storage_show_command(self, dest_path: str) -> str:
         """The command that shows the free space of a filesystem."""

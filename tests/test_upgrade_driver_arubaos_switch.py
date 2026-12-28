@@ -19,6 +19,7 @@ from netcontrol.drivers.base import (
     upgrade_refusal,
     upgrade_steps,
 )
+from netcontrol.routes.upgrades import _runs_release
 
 SW = get_driver("aruba_osswitch")
 NAME = "WC_16_11_0002.swi"
@@ -139,6 +140,16 @@ def test_branch_and_downgrade_refusals():
     assert SW.upgrade_release_matches(NEW, NEW)
     assert not SW.upgrade_release_matches(OLD, NEW)
     assert not SW.upgrade_release_matches(None, None)
+
+
+def test_a_letter_suffix_is_still_the_release_of_the_image():
+    target = SW.upgrade_image_version("K_15_18_0013.swi")
+    running = SW.upgrade_running_version(version("K.15.18.0013m"))
+    assert running == "K.15.18.0013m"
+    for matches in (SW.upgrade_release_matches, lambda now, then: _runs_release(now, then, "aruba_osswitch")):
+        assert matches(running, target)
+        assert not matches("K.15.18.0014m", target)
+        assert not matches("KB.15.18.0013m", target)
 
 
 # ── Storage check ────────────────────────────────────────────────────────────

@@ -480,6 +480,28 @@ async def test_failed_install_request_ends_the_wait(run: _Run) -> None:
 
 
 @pytest.mark.asyncio
+async def test_verify_waits_for_an_install_still_listed_as_running(run: _Run) -> None:
+    """Verify after the reload has no earlier wait for the install, as Activate's reconnect has."""
+    _committed_itself(run)
+    run.router.replies.update(run.router.after_reload)
+    run.router.replies["show install request"] = RUNNING
+    send = run.router.send_command
+    reads = []
+
+    def finishing(command: str, **kwargs) -> str:
+        if command == "show install request":
+            reads.append(command)
+            if len(reads) == 3:
+                run.router.replies[command] = IDLE
+        return send(command, **kwargs)
+
+    run.router.send_command = finishing
+    await run.phase("verify")
+    assert _finished(run), run.log
+    assert len(reads) == 3 and run.logged("dim", "The install still runs")
+
+
+@pytest.mark.asyncio
 async def test_failure_listed_before_the_install_is_not_this_one(run: _Run) -> None:
     old = "State: Failure since 1999\n"
     run.router.replies["show install request"] = f"{STAMP}{old}"

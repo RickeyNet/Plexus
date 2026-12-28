@@ -253,7 +253,8 @@ function SlaHostsList({
             className="row-clickable"
             {...clickableProps(() => onSelect(h.host_id), { role: null })}
           >
-            <td>
+            {/* The long miss line under Status would otherwise squeeze this column and split names at a hyphen. */}
+            <td style={{ whiteSpace: 'nowrap' }}>
               <strong onClick={stop}>
                 <DeviceLink hostId={h.host_id} name={h.hostname} address={h.ip_address} />
               </strong>

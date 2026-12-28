@@ -1,7 +1,8 @@
 """Meraki hardware end-of-support alerts of the software tracker.
 
-:func:`sync_hardware_advisories` runs in every software refresh and when the
-setting ``meraki_eox_alerts_enabled`` (off by default) is saved. It writes one
+:func:`sync_hardware_advisories` runs in every software refresh, when the
+setting ``meraki_eox_alerts_enabled`` (off by default) is saved and, with it on,
+when a choice of what is monitored is saved. It writes one
 generated advisory of the source ``hardware`` per Meraki device at end of
 support (``netcontrol.integrations.software.hardware_findings``) and withdraws
 (keeps with no affected versions, which resolves its alert) the others: the

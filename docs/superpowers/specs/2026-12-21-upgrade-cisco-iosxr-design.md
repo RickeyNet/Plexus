@@ -97,7 +97,8 @@ At Transfer, before the copy:
    is blocked there.
 3. Refuse when `harddisk:` cannot take the image plus 1 GB of margin, or
    `rootfs:` has less free than twice the image size (the 8000 guide's
-   recommendation). The 1 GB margin is Plexus's own choice.
+   recommendation). The 1 GB margin is Plexus's own choice. A matching copy of the
+   image already on `harddisk:` leaves only the margin to be free there.
 
 **Unconfirmed:** the same 92 % and two-times figures on ASR 9000 and NCS 5500,
 and `show media` output on eXR releases. A `show media` that cannot be parsed

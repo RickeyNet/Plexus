@@ -35,6 +35,7 @@ Path trace (Path Mode) entries are in
 | Upgrades | On a platform with no install state (not `cisco_xe`, `nxos`, `arista_eos`, `aruba_aoscx` or `juniper_junos`), a device whose Activate was cut off after the reload, or whose state comparison failed, is marked verified without a passing comparison by a later Activate, Verify, Check status or Transfer that finds it on the target. | `_mark_device_on_target_version` callers in `netcontrol/routes/upgrades.py` |
 | State captures | The AOS-CX readers were not checked on a lab switch: only the fan, PoE and spanning tree layouts come from published switch output; CDP, VRRP, power supplies, LAGs, VSF and VSX rest on documentation or invented output. Compare them with a real switch first (fan names vary by model). | `_cx_*` readers and `_fhrp` in `netcontrol/device_state.py` |
 | Netgear | The route table reader keeps no port for a `directly connected, 0/11` route (the manual's form), nor for `via <address>, 0/1`, so a state capture misses a route moving ports | `netcontrol/integrations/pathtrace/route_tables.py` |
+| Upgrades (AOS-Switch) | The image checks after Transfer and before Activate compare the `show flash` version with the image name's exactly. If `show flash` prints a release's letter suffix (not confirmed on a switch), a good copy of such a release is refused. | `upgrade_slot_problem` in `netcontrol/drivers/aruba.py`; the slot check in `netcontrol/routes/upgrades.py` |
 | Upgrades | An NX-OS switch in ACI mode is not recognised as such. Texts marked Unconfirmed in `docs/superpowers/specs/2026-12-21-upgrade-cisco-nxos-design.md` were not checked on a lab switch. | `netcontrol/routes/upgrades.py`, `netcontrol/drivers/cisco_nxos.py` |
 | Upgrades | The Add image file picker does not offer Arista EOS `.swi` files; the server takes them. | `netcontrol/static/frontend/src/pages/Upgrades/NewImageModal.tsx` |
 | Upgrades | On Cisco IOS-XR, Prestage's health check reads CPU and memory with IOS-XE commands (`show processes cpu`, `show platform resources`), so neither is judged; power supplies and fans are not read. | `netcontrol/routes/upgrades.py` (`_resource_use`, `_environment_problems`) |
@@ -60,7 +61,6 @@ Path trace (Path Mode) entries are in
 | UI | At 768 px and narrower only the menu button and sidebar can be tapped: the closed sidebar's invisible (`opacity: 0`) full-window backdrop takes every click. Fix: `pointer-events: none` until `visible`. | `.sidebar-backdrop` in `netcontrol/static/css/style.css`, `netcontrol/static/frontend/src/App.tsx` |
 | AP planner | An import, a Sync and the imported network's settings accept a `fallback_floor_id` of another site (only its existence is checked), so the APs on no floor plan of one site can land on another site's floor. | `netcontrol/routes/geo_aps.py` |
 | AP planner | A floor's main plan image changed by an import, a Sync, **Replace Image**, **Make Main** or the deletion of the main plan keeps the floor's previous pixel size (`image_width`, `image_height`) until someone with write access opens the floor in the planner; the anchor fit places APs by the old size meanwhile. | `save_floor_image` in `netcontrol/floor_images.py`, `_sync_floor_image` in `routes/db/geolocation.py` |
-| Software | A Cisco PSIRT or Meraki sync of several queries stops if the first is refused (401 or 403 after login), yet records a success time. | `run_psirt_sync` in `netcontrol/routes/software.py`: success is judged as fewer errors than queries |
 | Software | **Check connectivity** naming one connected Cato remote user traces from their device and VPN address, but the path step still names the typed source: the trace's note naming both is dropped. | `trace_summary` and `_path_stage` in `netcontrol/routes/software_connectivity.py` |
 | HTML export | The bundled tidy layout script throws `process is not defined` when the file opens: Vite library mode leaves `process.env.NODE_ENV` in the React code pulled into the bundle, so the export cannot use that layout. | `netcontrol/static/frontend/vite.viewer.config.ts`, `src/pages/Topology/viewerLayout.ts` |
 | Dashboards | Adding or editing a panel through the API (`POST`/`PUT /api/dashboards/{id}/panels`) does not check `chart_type`: an unknown type (`top_list` for `toplist`) is stored and shown as No data, and the dashboard's export then fails to import. The panel routes should use the file import's `CHART_TYPES`. | `netcontrol/routes/dashboards.py` |
@@ -81,7 +81,7 @@ Path trace (Path Mode) entries are in
   Two layouts are unconfirmed and would silently drop a neighbor: a
   `show cdp neighbors` row that wraps before its Port ID, and a
   `show lldp neighbors` Device ID that fills its column and runs into Local Intf.
- 
+  Needs captures from a lab router.
 - **IOS-XR upgrades cover part of their design**
   (`docs/superpowers/specs/2026-12-21-upgrade-cisco-iosxr-design.md`;
   `netcontrol/routes/upgrades.py`): several SDRs are not refused (`show sdr`

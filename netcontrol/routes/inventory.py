@@ -289,6 +289,13 @@ class HostUpdate(HostDeviceValues, HostPlacementValues):
     monitoring_mode: str | None = None
 
 
+async def _monitoring_choice_saved() -> None:
+    """Close the alerts that do not wait for a poll to notice the choice."""
+    from netcontrol.routes.software import refresh_after_monitoring_choice
+
+    await refresh_after_monitoring_choice()
+
+
 def _checked_monitoring_mode(value: object, *, allow_inherit: bool) -> str | None:
     """A group or host monitoring mode from a request
     (``monitoring_mode.validate_mode``); a 400 naming the field otherwise."""
@@ -1962,6 +1969,7 @@ async def update_group(group_id: int, body: GroupUpdate, request: Request):
     if set_mode and mode is not None:
         await db.set_group_monitoring_mode(group_id, mode)
         await _audit_monitoring_mode(request, "group", f"group={group_id}", mode)
+        await _monitoring_choice_saved()
     return {"ok": True}
 
 
@@ -2355,6 +2363,7 @@ async def update_host(host_id: int, body: HostUpdate, request: Request):
     if set_mode and prior:
         await db.set_hosts_monitoring_mode([host_id], mode)
         await _audit_monitoring_mode(request, "host", f"host={host_id}", mode)
+        await _monitoring_choice_saved()
     if prior and placement_values and await apply_host_placement(host_id, placement_values):
         await audit_device_write(request, "host_place", f"host={host_id} {describe_values(placement_values)}")
     _invalidate_topology_cache()
@@ -2369,6 +2378,9 @@ async def update_host(host_id: int, body: HostUpdate, request: Request):
             if "unique" in msg or "duplicate key" in msg:
                 raise HTTPException(409, "Target group already has a host with this IP address")
             raise
+        # Another group can mean another monitoring mode.
+        if prior and int(body.group_id) != prior.get("group_id"):
+            await _monitoring_choice_saved()
     await after_host_write(host_id, body.hostname, body.ip_address, created=False, prior_ip=prior_ip)
     return {"ok": True}
 
@@ -2582,6 +2594,7 @@ async def move_hosts(body: dict, request: Request):
     # Moving needs write on every host's group too.
     await require_hosts(request, host_ids, write=True)
     moved = await db.move_hosts(host_ids, target_group_id)
+    await _monitoring_choice_saved()
     return {"moved": moved}
 
 
@@ -2622,6 +2635,7 @@ async def set_hosts_monitoring_mode(body: HostMonitoringModeAssign, request: Req
     await _audit_monitoring_mode(
         request, "host", f"hosts={updated} skipped={skipped} alerts_closed={closed}", mode
     )
+    await _monitoring_choice_saved()
     return {"ok": True, "updated": updated, "skipped": skipped, "alerts_closed": closed, "change_id": change_id}
 
 
@@ -2651,6 +2665,7 @@ async def undo_monitoring_mode_change(change_id: int, request: Request):
         detail=f"change={change_id} " + " ".join(f"{key}={value}" for key, value in result.items()),
         correlation_id=_corr_id(request),
     )
+    await _monitoring_choice_saved()
     return {"ok": True, **result}
 
 
@@ -2729,6 +2744,7 @@ async def create_monitoring_kind_rule(body: MonitoringKind, request: Request):
     session = _get_session(request)
     rule_id, closed = await db.create_monitoring_kind_rule(conditions, session["user"] if session else "")
     await _audit_monitoring_kind(request, "saved", f"rule={rule_id} {conditions} alerts_closed={closed}")
+    await _monitoring_choice_saved()
     return {"ok": True, "id": rule_id, "alerts_closed": closed}
 
 
@@ -2740,6 +2756,7 @@ async def set_monitoring_kind_rule_enabled(rule_id: int, body: MonitoringKindEna
     if closed is None:
         raise HTTPException(404, "This choice no longer exists.")
     await _audit_monitoring_kind(request, "enabled" if body.enabled else "disabled", f"rule={rule_id}")
+    await _monitoring_choice_saved()
     return {"ok": True, "alerts_closed": closed}
 
 
@@ -2750,6 +2767,7 @@ async def delete_monitoring_kind_rule(rule_id: int, request: Request):
     if not await db.delete_monitoring_kind_rule(rule_id):
         raise HTTPException(404, "This choice no longer exists.")
     await _audit_monitoring_kind(request, "deleted", f"rule={rule_id}")
+    await _monitoring_choice_saved()
     return {"ok": True}
 
 
