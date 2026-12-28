@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import os
 import re
+import string
 import threading
 from collections.abc import Callable
 
@@ -96,6 +97,8 @@ _SAVE = re.compile(
 )
 _YES_NO = re.compile(r"[\[(]\s*y(?:es)?\s*/\s*n(?:o)?\s*[\])]\s*[?:]?$", re.IGNORECASE)
 _OTHER_QUESTION = re.compile(r"(?:\?|password:|\[[^\]]*\]:?)$", re.IGNORECASE)
+# A result the switch reports in brackets ('Copying configuration: [Success]').
+_STATUS_REPORT = re.compile(r":[ \t]*\[(?:success|ok|done)\]$", re.IGNORECASE)
 # ``boot system`` says so before its last question when parts stay behind.
 _UNSAFE_LEFT_OUT = re.compile(r"non-?failsafe device\(s\) also need|run the '?allow-unsafe-updates", re.IGNORECASE)
 _UNSAFE_PART = re.compile(r"non-?failsafe|unsafe", re.IGNORECASE)
@@ -593,7 +596,7 @@ class ArubaAOSCXDriver(CiscoStyleTables, Driver):
             return UpgradeAnswer("y")
         if _YES_NO.search(line):
             return UpgradeAnswer("n", f"Unexpected question, answered no: {line}")
-        if _OTHER_QUESTION.search(line):
+        if _OTHER_QUESTION.search(line) and not _STATUS_REPORT.search(line):
             return UpgradeAnswer("", f"Unexpected question, not answered: {line}")
         return None
 
@@ -832,7 +835,11 @@ class ArubaOSSwitchDriver(Driver):
         return release if _OS_RUNNING.fullmatch(release) else None
 
     def upgrade_release_matches(self, running: str | None, target: str | None) -> bool:
-        return bool(running) and running == target
+        # A running release may end in a letter (``K.15.18.0013m``) that the
+        # image name (``K_15_18_0013.swi``) cannot carry.
+        if not running:
+            return False
+        return target in (running, running.rstrip(string.ascii_lowercase))
 
     def upgrade_release_problem(
         self, running: str | None, target: str | None, *, issu: bool = False, model: str | None = None
@@ -904,6 +911,16 @@ class ArubaOSSwitchDriver(Driver):
             "default": slot,
             "releases": {name: version for name, (_, version) in _os_flash_images(output).items()},
         }
+
+    def upgrade_refused_session_problem(self, error: str) -> str:
+        # The session asks for manager level as it opens, so an account that
+        # stays at operator level never gets one.
+        if "Failed to enter enable mode" not in error:
+            return ""
+        return (
+            "The account does not reach manager level on the switch. Use a credential with a manager login, "
+            "or one whose enable secret is the manager password"
+        )
 
     def upgrade_overwrite_refusal(self, path: str, state: dict | None) -> str:
         """``state``: ``parse_boot_vars`` of a ``show flash`` read just before

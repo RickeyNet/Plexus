@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import threading
+import time
 
 import httpx
 import pytest
@@ -401,6 +402,27 @@ def test_upload_client(monkeypatch: pytest.MonkeyPatch, tmp_path, kwargs: dict, 
     with pytest.raises(ImageUploadError, match=text):
         aoscx_rest.upload_firmware(_IP, "admin", _PASSWORD, "secondary", _IMAGE, str(image), **kwargs)
     assert switch.requests[-1] == "/logout"
+
+
+def test_cancel_while_the_switch_has_not_replied(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    switch = _Switch()
+    stop = threading.Event()
+
+    async def rest(request: httpx.Request) -> httpx.Response:
+        response = switch.rest(request)
+        if request.url.path.endswith("/firmware"):
+            stop.set()  # the whole image has arrived
+            await asyncio.sleep(30)
+        return response
+
+    monkeypatch.setattr(aoscx_rest, "_transport", httpx.MockTransport(rest))
+    image = tmp_path / _IMAGE
+    image.write_bytes(_CONTENT)
+    started = time.monotonic()
+    with pytest.raises(ImageUploadError, match="The upload was cancelled"):
+        aoscx_rest.upload_firmware(_IP, "admin", _PASSWORD, "secondary", _IMAGE, str(image), stop=stop)
+    assert time.monotonic() - started < 5
+    assert switch.requests == ["/login", "/firmware", "/logout"]
 
 
 # ── Activate, Verify, Commit and Rollback ────────────────────────────────────

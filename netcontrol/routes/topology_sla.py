@@ -33,7 +33,7 @@ that turns into a breach escalates the open alert to critical with its
 stored but raises nothing. One a rule marks as not monitored
 (``routes.db.topology_rules``) is stored the same way, so that it alerts no
 sooner once the rule is gone, but is left out of the counts, the compliance
-list and the resolving of met targets. An entity whose target is met again has its SLA
+list, the history of changes as read and the resolving of met targets. An entity whose target is met again has its SLA
 alert resolved, as a host's is, with a recovery notice; no data resolves
 nothing.
 """

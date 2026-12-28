@@ -73,15 +73,39 @@ export function chartTime(time: string): number | string {
   return parseBackendDate(time)?.getTime() ?? time;
 }
 
-/** Rough printed width (px) of a 9px mark label; the label is centred on its line. */
+/** Rough printed width (px) of a 9px mark label. */
 function markLabelWidth(text: string): number {
   return text.length * 5.5 + 6;
 }
 
+// Canvas past each end of the plot that a label may run into: the y axis
+// labels on the left, the grid's right margin on the right.
+const MARK_LEFT_SPILL = 40;
+const MARK_RIGHT_SPILL = 16;
+
+/**
+ * How a mark's label sits on its line: centred, unless that would cut it off at
+ * the edge of the chart (an alert just raised is at the right end), where it
+ * ends or starts at the line instead. Arguments as for `markLabels`.
+ */
+export function markAlign(
+  time: number | string,
+  text: string,
+  from: number,
+  to: number,
+  plotPx: number,
+): 'left' | 'center' | 'right' {
+  if (typeof time !== 'number' || !(to > from) || !(plotPx > 0) || time < from || time > to) return 'center';
+  const x = ((time - from) / (to - from)) * plotPx;
+  const half = markLabelWidth(text) / 2;
+  if (plotPx - x + MARK_RIGHT_SPILL < half) return 'right';
+  return x + MARK_LEFT_SPILL < half ? 'left' : 'center';
+}
+
 /**
  * The text to print for each mark (same order as `marks`; '' prints nothing).
- * Labels are centred on their line, so a mark whose label would touch the
- * last printed one (half of each width, from the text length) prints nothing
+ * A mark whose label would touch the last printed one (widths from the text
+ * length, placed as `markAlign` says) prints nothing
  * and is counted on that one ("Raised cpu (critical) +2"); its line still
  * draws. `from`/`to` is the time shown (the zoomed range when zoomed, so
  * zooming in spreads a run and prints each title) and `plotPx` the plot's
@@ -100,6 +124,14 @@ export function markLabels(
     .map((m, i) => ({ i, t: typeof m.time === 'number' ? m.time : NaN }))
     .filter((m) => m.t >= from && m.t <= to)
     .sort((a, b) => a.t - b.t);
+  // Where a label starts and ends, in pixels from the left of the plot.
+  const span = (time: number, text: string) => {
+    const width = markLabelWidth(text);
+    const align = markAlign(time, text, from, to, plotPx);
+    const before = align === 'left' ? 0 : align === 'right' ? width : width / 2;
+    const start = (time - from) / msPerPx - before;
+    return { start, end: start + width };
+  };
   let head = -1;
   let count = 0;
   const close = () => {
@@ -109,8 +141,7 @@ export function markLabels(
     const title = labels[order[k].i];
     if (head >= 0) {
       const prev = labels[order[head].i] + (count > 0 ? ` +${count + 1}` : ' +1');
-      const reach = ((markLabelWidth(prev) + markLabelWidth(title)) / 2) * msPerPx;
-      if (title && labels[order[head].i] && order[k].t - order[head].t < reach) {
+      if (title && labels[order[head].i] && span(order[k].t, title).start < span(order[head].t, prev).end) {
         labels[order[k].i] = '';
         count++;
         continue;

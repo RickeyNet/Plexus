@@ -744,56 +744,54 @@ button.card {
 /* ─── Sandstone theme ────────────────────────────────────────────── */
 
 [data-theme="sandstone"] {
-    color-scheme: light;
-    --primary: #5c2828;
-    --primary-dark: #481d1d;
-    --primary-light: #662d2d;
-    --secondary: #6e7560;
-    --success: #1f4a07;
-    --warning: #663000;
-    --danger: #7d1515;
-    --bg: #b0b89d;
-    --bg-secondary: #b8bfa6;
-    --bg-dark: #a8b095;
-    --card-bg: #c2c9b1;
-    --card-bg-hover: #ccd2bd;
-    --text: #2a1818;
-    --text-light: #4a2420;
-    --text-muted: #2a2f21;
-    --border: #8b9379;
-    --border-light: #7a826a;
-    --primary-soft: rgba(92, 40, 40, 0.12);
-    --primary-soft-strong: rgba(92, 40, 40, 0.24);
-    --primary-glow: rgba(92, 40, 40, 0.18);
-    --overlay: rgba(26, 30, 20, 0.5);
-    --shadow: 0 2px 6px rgba(40, 30, 20, 0.2), 0 1px 3px rgba(40, 30, 20, 0.15);
-    --shadow-lg: 0 8px 24px rgba(40, 30, 20, 0.25), 0 4px 8px rgba(40, 30, 20, 0.18);
-    --topo-accent-rgb: 92, 40, 40;
-    --info: #173f6b;
-    --violet: #4f2a66;
-    --on-primary: #f5f0e6;
+    --primary: #d99469;
+    --primary-dark: #c07b50;
+    --primary-light: #e6ad89;
+    --secondary: #8f8a6c;
+    --success: #a9bf72;
+    --warning: #e2b354;
+    --danger: #f0917d;
+    --bg: #2a211a;
+    --bg-secondary: #322820;
+    --bg-dark: #201811;
+    --card-bg: #3a2f25;
+    --card-bg-hover: #44382d;
+    --text: #efe6d6;
+    --text-light: #d8c8b0;
+    --text-muted: #bfae95;
+    --border: #574838;
+    --border-light: #6b5946;
+    --primary-soft: rgba(217, 148, 105, 0.15);
+    --primary-soft-strong: rgba(217, 148, 105, 0.26);
+    --primary-glow: rgba(217, 148, 105, 0.2);
+    --overlay: rgba(18, 12, 8, 0.78);
+    --shadow: 0 2px 6px rgba(12, 8, 5, 0.4), 0 1px 3px rgba(12, 8, 5, 0.3);
+    --shadow-lg: 0 8px 24px rgba(12, 8, 5, 0.5), 0 4px 8px rgba(12, 8, 5, 0.35);
+    --topo-accent-rgb: 217, 148, 105;
+    --info: #a3c2d4;
+    --violet: #cfaad4;
 
-    --topo-cisco-bg: #f5e6d0;       --topo-cisco-border: #5c2828;
-    --topo-cisco-hi-bg: #eedcc0;    --topo-cisco-hi-border: #481d1d;
-    --topo-juniper-bg: #c8e0b8;     --topo-juniper-border: #1f4a07;
-    --topo-juniper-hi-bg: #b8d4a6;  --topo-juniper-hi-border: #163805;
-    --topo-arista-bg: #f0d890;      --topo-arista-border: #663000;
-    --topo-arista-hi-bg: #e8cc78;   --topo-arista-hi-border: #402b00;
-    --topo-fortinet-bg: #f2c4b6;    --topo-fortinet-border: #7d1515;
-    --topo-fortinet-hi-bg: #e8b4a4; --topo-fortinet-hi-border: #5e0f0f;
-    --topo-unknown-bg: #d0d0c0;     --topo-unknown-border: #3f4533;
-    --topo-unknown-hi-bg: #c4c4b4;  --topo-unknown-hi-border: #2c3124;
+    --topo-cisco-bg: #5a3220;       --topo-cisco-border: #d99469;
+    --topo-cisco-hi-bg: #6c3e29;    --topo-cisco-hi-border: #efc0a0;
+    --topo-juniper-bg: #3d4a24;     --topo-juniper-border: #a9bf72;
+    --topo-juniper-hi-bg: #4b5a2e;  --topo-juniper-hi-border: #c9da9c;
+    --topo-arista-bg: #5a4316;      --topo-arista-border: #e2b354;
+    --topo-arista-hi-bg: #6b511d;   --topo-arista-hi-border: #f0cd86;
+    --topo-fortinet-bg: #5e2620;    --topo-fortinet-border: #f0917d;
+    --topo-fortinet-hi-bg: #70312a; --topo-fortinet-hi-border: #f7b8aa;
+    --topo-unknown-bg: #40362b;     --topo-unknown-border: #a08f77;
+    --topo-unknown-hi-bg: #4e4336;  --topo-unknown-hi-border: #c7b69d;
 
-    --topo-edge-cdp: #5c2828;       --topo-edge-cdp-hi: #3a1616;
-    --topo-edge-lldp: #1f4a07;      --topo-edge-lldp-hi: #163805;
-    --topo-edge-ospf: #663000;      --topo-edge-ospf-hi: #402b00;
-    --topo-edge-bgp: #4f2a66;       --topo-edge-bgp-hi: #3a1d4d;
+    --topo-edge-cdp: #d99469;       --topo-edge-cdp-hi: #efc0a0;
+    --topo-edge-lldp: #a9bf72;      --topo-edge-lldp-hi: #c9da9c;
+    --topo-edge-ospf: #e2b354;      --topo-edge-ospf-hi: #f0cd86;
+    --topo-edge-bgp: #cfaad4;       --topo-edge-bgp-hi: #e3cbe6;
 
-    --topo-path-glow: rgba(92, 40, 40, 0.5);
-    --topo-dim-bg: rgba(176, 184, 157, 0.5);
-    --topo-dim-border: rgba(139, 147, 121, 0.5);
-    --topo-dim-edge: rgba(122, 130, 106, 0.3);
-    --topo-dim-edge-hi: rgba(122, 130, 106, 0.4);
+    --topo-path-glow: rgba(217, 148, 105, 0.6);
+    --topo-dim-bg: rgba(42, 33, 26, 0.45);
+    --topo-dim-border: rgba(87, 72, 56, 0.45);
+    --topo-dim-edge: rgba(120, 100, 78, 0.25);
+    --topo-dim-edge-hi: rgba(120, 100, 78, 0.35);
 }
 
 /* ─── Sandstone depth & immersion overrides ─── */
@@ -801,14 +799,14 @@ button.card {
 /* Sandstone: use desert painting as background, hide stars.
    Thomas Moran, "Cliffs of the Upper Colorado River, Wyoming Territory"
    (1882), Smithsonian American Art Museum open access (CC0, 1936.12.4).
-   The painting is dark: a thinner sand wash makes page text hard to read.
+   A thinner brown wash lets its bright clouds make page text hard to read.
    Image lives on .animated-bg (already position:fixed) - avoids
    background-attachment:fixed which kills GPU compositing on scroll.
    The login page has no .animated-bg, so its own full-page box holds it. */
 [data-theme="sandstone"] .animated-bg,
 [data-theme="sandstone"] .login-screen {
     background:
-        linear-gradient(rgba(194, 178, 148, 0.8), rgba(194, 178, 148, 0.8)),
+        linear-gradient(rgba(36, 27, 20, 0.76), rgba(36, 27, 20, 0.76)),
         url('../img/sandstone-bg.webp') center/cover no-repeat;
 }
 
@@ -828,105 +826,91 @@ button.card {
 
 [data-theme="sandstone"] body {
     background:
-        radial-gradient(ellipse 80% 60% at 50% 0%, rgba(112, 59, 59, 0.08) 0%, transparent 70%),
+        radial-gradient(ellipse 80% 60% at 50% 0%, rgba(217, 148, 105, 0.08) 0%, transparent 70%),
         var(--bg);
 }
 
 [data-theme="sandstone"] .login-card {
     border-color: var(--border);
     box-shadow:
-        0 8px 32px rgba(40, 30, 20, 0.25),
-        0 2px 8px rgba(40, 30, 20, 0.15);
+        0 8px 32px rgba(12, 8, 5, 0.45),
+        0 2px 8px rgba(12, 8, 5, 0.27);
 }
 
 [data-theme="sandstone"] .sidebar {
     background:
-        linear-gradient(180deg, rgba(112, 59, 59, 0.05) 0%, transparent 40%),
+        linear-gradient(180deg, rgba(217, 148, 105, 0.05) 0%, transparent 40%),
         rgba(from var(--card-bg) r g b / 0.65);
     backdrop-filter: blur(12px);
     border-right-color: rgba(from var(--border) r g b / 0.6);
     box-shadow:
-        4px 0 24px rgba(40, 30, 20, 0.2),
+        4px 0 24px rgba(12, 8, 5, 0.36),
         inset -1px 0 0 rgba(255, 255, 255, 0.06);
 }
 
 [data-theme="sandstone"] .card {
     box-shadow:
-        0 2px 8px rgba(40, 30, 20, 0.18),
-        0 1px 3px rgba(40, 30, 20, 0.12),
-        inset 0 1px 0 rgba(255, 255, 255, 0.08);
-    border-top: 1px solid rgba(255, 255, 255, 0.1);
+        0 2px 8px rgba(12, 8, 5, 0.32),
+        0 1px 3px rgba(12, 8, 5, 0.22),
+        inset 0 1px 0 rgba(255, 240, 220, 0.05);
+    border-top: 1px solid rgba(255, 240, 220, 0.07);
 }
 
 [data-theme="sandstone"] .card-clickable:hover {
     box-shadow:
-        0 8px 24px rgba(40, 30, 20, 0.25),
-        inset 0 1px 0 rgba(255, 255, 255, 0.1);
+        0 8px 24px rgba(12, 8, 5, 0.45),
+        inset 0 1px 0 rgba(255, 240, 220, 0.07);
     background: rgba(from var(--card-bg-hover) r g b / 0.6);
 }
 
 [data-theme="sandstone"] .nav-brand-text {
     text-shadow:
-        0 1px 0 rgba(255, 255, 255, 0.15),
-        0 0 20px rgba(112, 59, 59, 0.2);
+        0 1px 0 rgba(12, 8, 5, 0.4),
+        0 0 20px rgba(217, 148, 105, 0.2);
 }
 
 [data-theme="sandstone"] .stat-ring-fill {
-    filter: drop-shadow(0 0 4px rgba(112, 59, 59, 0.35));
+    filter: drop-shadow(0 0 4px rgba(217, 148, 105, 0.35));
 }
 
 [data-theme="sandstone"] .stat-ring-value {
-    text-shadow: 0 0 8px rgba(112, 59, 59, 0.3);
+    text-shadow: 0 0 8px rgba(217, 148, 105, 0.3);
 }
 
 [data-theme="sandstone"] .stat-value {
-    text-shadow: 0 0 8px rgba(112, 59, 59, 0.3);
+    text-shadow: 0 0 8px rgba(217, 148, 105, 0.3);
 }
 
+/* The title is gradient text: a dark shadow would paint over it. */
 [data-theme="sandstone"] .page-title {
-    text-shadow:
-        0 1px 0 rgba(255, 255, 255, 0.12),
-        0 0 20px rgba(112, 59, 59, 0.08);
+    text-shadow: none;
 }
 
 [data-theme="sandstone"] .sidebar .nav-link.active {
     box-shadow:
         inset 3px 0 0 var(--primary-light),
-        0 0 12px rgba(112, 59, 59, 0.12);
+        0 0 12px rgba(217, 148, 105, 0.12);
 }
 
 [data-theme="sandstone"] .btn-primary {
     box-shadow:
-        0 2px 8px rgba(92, 46, 46, 0.3),
-        0 1px 2px rgba(92, 46, 46, 0.2);
+        0 2px 8px rgba(12, 8, 5, 0.3),
+        0 1px 2px rgba(12, 8, 5, 0.2);
 }
 
 [data-theme="sandstone"] .btn-primary:hover:not(:disabled) {
     box-shadow:
-        0 4px 16px rgba(92, 46, 46, 0.35),
-        0 2px 4px rgba(92, 46, 46, 0.25);
+        0 4px 16px rgba(12, 8, 5, 0.35),
+        0 2px 4px rgba(12, 8, 5, 0.25);
 }
 
 [data-theme="sandstone"] .data-table {
-    box-shadow: 0 1px 4px rgba(40, 30, 20, 0.12);
+    box-shadow: 0 1px 4px rgba(12, 8, 5, 0.22);
 }
-
-/* Sandstone status inks are dark, so badges are filled chips with light text. */
-[data-theme="sandstone"] .badge {
-    box-shadow: 0 1px 3px rgba(40, 30, 20, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.1);
-    border: 1px solid rgba(40, 30, 20, 0.2);
-    background: var(--text-muted);
-    color: var(--on-primary);
-}
-[data-theme="sandstone"] .badge-success { background: var(--success); }
-[data-theme="sandstone"] .badge-warning { background: var(--warning); }
-[data-theme="sandstone"] .badge-danger { background: var(--danger); }
-[data-theme="sandstone"] .badge-info { background: var(--info); }
-[data-theme="sandstone"] .badge-secondary { background: var(--text-muted); }
 
 [data-theme="sandstone"] .form-input,
 [data-theme="sandstone"] .form-select {
-    box-shadow: inset 0 1px 3px rgba(40, 30, 20, 0.1);
+    box-shadow: inset 0 1px 3px rgba(12, 8, 5, 0.18);
 }
 
 [data-theme="light"] {
@@ -982,7 +966,6 @@ button.card {
 
 /* Tag chip palette for the light themes (dark text on a pale fill, at least 6:1). */
 [data-theme="light"],
-[data-theme="sandstone"],
 [data-theme="1998"] {
     --tag-gray-bg: #e5e7eb;   --tag-gray-fg: #374151;
     --tag-red-bg: #fee2e2;    --tag-red-fg: #991b1b;
@@ -1793,9 +1776,7 @@ button.card {
 [data-theme="1998"] .card-title,
 [data-theme="1998"] .section h3,
 [data-theme="light"] .card-title,
-[data-theme="light"] .section h3,
-[data-theme="sandstone"] .card-title,
-[data-theme="sandstone"] .section h3 {
+[data-theme="light"] .section h3 {
     text-shadow: none;
 }
 

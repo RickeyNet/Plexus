@@ -225,6 +225,60 @@ def test_rule_update_and_delete(monkeypatch, request):
     assert client.get(f"/api/monitoring/rules/{rule_id}").status_code == 404
 
 
+def test_rule_capacity_threshold(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+    base = {"name": "days to full", "metric": "if_days_to_threshold", "operator": "<=", "value": 30}
+
+    def _stored(rule_id: int):
+        return client.get(f"/api/monitoring/rules/{rule_id}").json()["capacity_threshold_pct"]
+
+    def _create(**fields) -> int:
+        resp = client.post("/api/monitoring/rules", json={**base, **fields})
+        assert resp.status_code == 201, resp.text
+        return resp.json()["id"]
+
+    def _update(rule_id: int, **fields) -> None:
+        resp = client.put(f"/api/monitoring/rules/{rule_id}", json=fields)
+        assert resp.status_code == 200, resp.text
+
+    def _refused(resp) -> None:
+        assert resp.status_code == 400, resp.text
+        assert "capacity_threshold_pct" in resp.json()["error"]["message"]
+
+    assert _stored(_create()) == 80
+    assert _stored(_create(capacity_threshold_pct=1000)) == 1000
+    rule_id = _create(capacity_threshold_pct=90)
+    assert _stored(rule_id) == 90
+
+    # An edit that does not name it keeps it, also one that repeats the metric.
+    _update(rule_id, value=14)
+    assert _stored(rule_id) == 90
+    _update(rule_id, metric="if_days_to_threshold")
+    assert _stored(rule_id) == 90
+    _update(rule_id, capacity_threshold_pct=75)
+    assert _stored(rule_id) == 75
+
+    for bad in (0, -5, 1000.5, "lots"):
+        _refused(client.post("/api/monitoring/rules", json={**base, "capacity_threshold_pct": bad}))
+        _refused(client.put(f"/api/monitoring/rules/{rule_id}", json={"capacity_threshold_pct": bad}))
+    assert _stored(rule_id) == 75
+
+    # Only the days-to-threshold metric takes one.
+    other = {"name": "high cpu", "metric": "cpu", "value": 85}
+    _refused(client.post("/api/monitoring/rules", json={**other, "capacity_threshold_pct": 90}))
+    other_id = _create(**other, operator=">=")
+    assert _stored(other_id) is None
+    _refused(client.put(f"/api/monitoring/rules/{other_id}", json={"capacity_threshold_pct": 90}))
+    _refused(client.put(f"/api/monitoring/rules/{rule_id}", json={"metric": "cpu", "capacity_threshold_pct": 90}))
+    assert _stored(rule_id) == 75
+
+    # A change to another metric clears it, and a change back starts at the default.
+    _update(rule_id, metric="cpu")
+    assert _stored(rule_id) is None
+    _update(rule_id, metric="if_days_to_threshold")
+    assert _stored(rule_id) == 80
+
+
 def test_rule_update_edits_fields_and_clears_scope(monkeypatch, request):
     client = _auth_client(monkeypatch, request)
 

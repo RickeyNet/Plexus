@@ -248,7 +248,7 @@ properties first: `var(--success)`, `var(--danger)`, `var(--warning)`,
 uses `var(--on-primary)`; a tint is `rgba(from var(--danger) r g b / 0.15)`.
 Hard-coded hex values should be rare and justified: every token is tuned
 per theme for contrast (text 4.5:1 on each surface), and a literal that
-reads well on a dark theme is usually unreadable on Light or Sandstone.
+reads well on a dark theme is usually unreadable on Light or 1998.
 A canvas (vis-network, ECharts) cannot resolve `var()`; read the token
 through the helper in `src/lib/themeColors.ts`.
 
