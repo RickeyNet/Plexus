@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Monitoring: on a device's **Interfaces** tab the **Alias** column is now **Description**, and it reads **No description** when the device returned an empty one and **Not read** when Plexus does not know, instead of a dash for both. Interfaces of devices behind an upgraded remote poller now show their descriptions, and the name skip rule matches them. See [Interfaces](docs/monitoring.md#interfaces-which-are-polled-alias-type-and-bandwidth).
 - Fixed: Monitoring: the **Never monitored** view of **Interfaces down** no longer shows an old **Down since** time for an interface the polls leave out. It shows `-`, since when it last went down is not known.
 - Fixed: moving a legacy SQLite install to PostgreSQL no longer fails with `setval: value 0 is out of bounds` when a table such as jobs or credentials has no rows.
 - Fixed: Monitoring: editing a **not monitored** rule whose type is not one the form offers now shows that type in the **Type** field, not **Any type**.

@@ -493,7 +493,7 @@ describe('InterfaceTab polling choices', () => {
     ],
   };
 
-  it('shows each interface alias in its own column and the type under its name', () => {
+  it('shows each interface description in its own column and the type under its name', () => {
     state.choices = CHOICES;
     const poll: MonitoringPoll = {
       if_details: [{ if_index: 1, name: 'Gi1/0/1', status: 'up', speed_mbps: 1000, alias: 'uplink to core', if_type: 6 }],
@@ -503,6 +503,23 @@ describe('InterfaceTab polling choices', () => {
     expect(html).toContain('<td>uplink to core</td>');
     expect(html).toContain('aria-label="Search interfaces"');
     expect(html).toContain('aria-sort="ascending"');
+  });
+
+  it('tells an empty description from one that was not read', () => {
+    state.choices = CHOICES;
+    const port = (if_index: number) => ({ if_index, name: `Gi1/0/${if_index}`, status: 'up', speed_mbps: 1000 });
+    const cells = (rows: NonNullable<Exclude<MonitoringPoll['if_details'], string>>) => {
+      const html = renderToStaticMarkup(
+        <InterfaceTab ifData={{ data: [] }} latestPoll={{ if_details: rows }} hostId={7} />,
+      );
+      expect(html).toContain('>Description');
+      return [html.split('>No description<').length - 1, html.split('>Not read<').length - 1];
+    };
+    expect(cells([{ ...port(1), alias: 'uplink to core', alias_read: true }])).toEqual([0, 0]);
+    expect(cells([{ ...port(2), alias: '', alias_read: true }])).toEqual([1, 0]);
+    expect(cells([{ ...port(3), alias: '', alias_read: false }])).toEqual([0, 1]);
+    // A poll stored before the description was marked as read, or with none.
+    expect(cells([{ ...port(4), alias: '' }, port(5)])).toEqual([0, 2]);
   });
 
   it('lists the interfaces left out with their choice and bandwidth', () => {

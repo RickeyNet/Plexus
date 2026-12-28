@@ -917,3 +917,13 @@ def test_the_agent_refuses_plain_http_and_a_missing_token():
     assert rp.check_url("https://plexus.example.com", allow_http=False) == "https://plexus.example.com"
     with pytest.raises(SystemExit):
         rp.read_token("", "not-a-poller-token")
+
+
+def test_a_remote_result_keeps_the_description_and_whether_it_was_read():
+    sent = [("uplink to core", True), ("", True), ("", False)]
+    rows = [{**_iface(i, "up"), "alias": alias, "alias_read": read} for i, (alias, read) in enumerate(sent, 1)]
+    # Older pollers: an empty text for either case, or no description at all.
+    rows += [{**_iface(4, "up"), "alias": ""}, _iface(5, "up")]
+    result, _dropped = clean_result(1, {"if_details": rows})
+    stored = [(row.get("alias"), row.get("alias_read")) for row in result["if_details"]]
+    assert stored == [*sent, ("", None), (None, None)]

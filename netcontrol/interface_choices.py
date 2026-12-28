@@ -109,12 +109,16 @@ def _int_or_none(value: Any) -> int | None:
 
 def extra_fields(values: dict[str, Any], counter_width: int) -> dict[str, Any]:
     """The added fields of one interface row from its ``EXTRA_COLUMNS``
-    values (None: not returned): ``alias``, ``if_type``, the counters (None
-    when not read, never 0) and ``counter_bits`` 32 when its octets are the
-    32-bit counters."""
+    values (None: not returned): ``alias``, ``alias_read``, ``if_type``, the
+    counters (None when not read, never 0) and ``counter_bits`` 32 when its
+    octets are the 32-bit counters. ``alias`` is '' both for an empty
+    description and for one not returned; ``alias_read`` tells them apart (a
+    row without it, stored before it existed, says nothing about an empty
+    ``alias``)."""
     alias = values.get("ifAlias")
     fields: dict[str, Any] = {
         "alias": str(alias).strip() if alias is not None else "",
+        "alias_read": alias is not None,
         "if_type": _int_or_none(values.get("ifType")),
     }
     for field, column in _COUNTER_FIELDS.items():

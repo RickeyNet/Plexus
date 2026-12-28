@@ -328,7 +328,20 @@ a 1 Gbit/s port reads its real fill. The utilization alert rules and
 charts use it.
 
 The poll also reads each interface's **alias** (`ifAlias`, its description)
-and **type** (`ifType`), shown under its name on the **Interfaces** tab.
+and **type** (`ifType`), shown on the **Interfaces** tab: the description in
+the physical interfaces table's **Description** column (under the name in the
+other tables), the type under the name. The **Description** column reads one of
+three ways:
+
+- **The text**: the description set on the device.
+- **No description**: the device answered with an empty description, so none
+  is set.
+- **Not read**: Plexus does not know. The device did not return `ifAlias` for
+  the interface, the walk failed or was cut short before reaching it, or the
+  stored poll does not say (it, or the remote poller that made it, is from
+  before this was recorded, or its source reads no descriptions). The next
+  poll of a polled device replaces an old stored one; a remote poller has to
+  be upgraded first.
 
 ### How interface rates are counted
 
@@ -4109,15 +4122,17 @@ inventory group the account may not read is left out. The Alerts list (**Map**)
 and an alert's details (**Show on map**) open the map on the alert's device.
 
 The **Interfaces** tab has a search box above its tables: it keeps the
-interfaces whose name, alias or status contain every word typed (any case), in
-all the tables at once, and the count shows how many of the total match. An
-interface with no alias is never matched by a word that only the alias could
-hold. Each column header sorts every table the same way, and a second click
-reverses it: name (numbers in order, so Gi1/0/2 comes before Gi1/0/10), alias,
-status, speed, in, out and utilization (the last three start busiest first). The
-physical interfaces table has its own **Alias** column; interfaces without an
-alias show a dash, sort together (first when ascending, last when descending)
-and keep name order among themselves.
+interfaces whose name, description or status contain every word typed (any
+case), in all the tables at once, and the count shows how many of the total
+match. An interface with no description is never matched by a word that only a
+description could hold (**No description** and **Not read** are not
+searched). Each column header sorts every table the same way, and a second
+click reverses it: name (numbers in order, so Gi1/0/2 comes before Gi1/0/10),
+description, status, speed, in, out and utilization (the last three start
+busiest first). The physical interfaces table has its own **Description**
+column; interfaces shown as **No description** or **Not read** sort together
+(first when ascending, last when descending) and keep name order among
+themselves.
 
 Every interface table (physical, port-channel, tunnel, and loopback / management / other) ends with a **Trend** column: a small
 line of the interface's traffic (in plus out) over the range chosen above, drawn

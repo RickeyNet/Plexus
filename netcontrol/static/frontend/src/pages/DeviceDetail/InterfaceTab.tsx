@@ -78,6 +78,7 @@ interface MergedInterface {
   lacp_active_members?: number;
   lacp_members?: number;
   alias?: string;
+  alias_read?: boolean;
   if_type?: number | null;
 }
 
@@ -314,7 +315,7 @@ export function InterfaceTab({ ifData, previous, latestPoll, loading = false, ho
         style={{ maxWidth: 360 }}
         value={query}
         onChange={(e) => setQuery(e.target.value)}
-        placeholder="Search interfaces: name, alias, status…"
+        placeholder="Search interfaces: name, description, status…"
         aria-label="Search interfaces"
       />
       {query.trim() && merged.length === 0 && (
@@ -588,7 +589,7 @@ function FullInterfaceTable({
         <thead>
           <tr>
             <Th col="name" sortProps={sortProps}>Name</Th>
-            <Th col="alias" sortProps={sortProps}>Alias</Th>
+            <Th col="alias" sortProps={sortProps}>Description</Th>
             <Th col="status" sortProps={sortProps}>Status</Th>
             {critical && <th>Critical</th>}
             {critical?.ports && <th>Counts when down</th>}
@@ -605,7 +606,11 @@ function FullInterfaceTable({
               <td>
                 <InterfaceName name={i.name} links={links} ifType={i.if_type} />
               </td>
-              <td>{i.alias?.trim() || <span className="text-muted">—</span>}</td>
+              <td>
+                {i.alias?.trim() || (
+                  <span className="text-muted">{i.alias_read ? 'No description' : 'Not read'}</span>
+                )}
+              </td>
               <td>
                 <StatusBadge status={i.status} />
               </td>
@@ -895,6 +900,7 @@ function mergeInterfaces(
       lacp_active_members: iface.lacp_active_members,
       lacp_members: iface.lacp_members,
       alias: iface.alias,
+      alias_read: iface.alias_read,
       if_type: iface.if_type,
     });
   });
