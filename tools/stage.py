@@ -661,8 +661,10 @@ def verify(repo: Repo) -> int:
             if ruff is None:
                 notes.append("ruff not found: lint skipped")
             else:
+                # An argument file, one path per line: a big batch is longer than a Windows command line may be.
+                (tmp / ".git" / "ruff-args").write_text("\n".join(py) + "\n", encoding="utf-8", newline="\n")
                 proc = subprocess.run(
-                    [*ruff, "check", "--no-cache", "--force-exclude", *py],
+                    [*ruff, "check", "--no-cache", "--force-exclude", "@.git/ruff-args"],
                     cwd=tmp,
                     capture_output=True,
                     text=True,
