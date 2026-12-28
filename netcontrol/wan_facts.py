@@ -1,0 +1,77 @@
+"""One vendor-neutral record of a site's WAN facts.
+
+A vendor reader fills a ``SiteWan`` from what that vendor's last collection
+stored (``netcontrol.integrations.meraki.wan_facts``); ``add_networks`` then
+adds what Plexus can look up without asking the site or an outside service:
+the network number (ASN) of each uplink's public address
+(``netcontrol.flow_asn``, offline) and the ISP's name.
+
+A fact nobody gave is ``None``. It is never guessed and never zero.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+
+from netcontrol.flow_asn import lookup_flow_asns
+
+
+@dataclass
+class WanUplink:
+    device: str
+    name: str
+    # "up", "degraded", "down" or "not_connected".
+    state: str | None = None
+    public_ip: str | None = None
+    isp: str | None = None
+    # Who named the ISP: "circuit" (a circuit record), "vendor" or "asn".
+    isp_source: str | None = None
+    asn: int | None = None
+    loss_pct: float | None = None
+    latency_ms: float | None = None
+    # The end of the period the loss and latency were measured over.
+    measured_at: str | None = None
+    # The inventory host the device is, when known.
+    host_id: int | None = None
+
+
+@dataclass
+class WanTunnel:
+    device: str
+    peer: str
+    # "up", "degraded" or "down".
+    state: str | None = None
+    third_party: bool = False
+
+
+@dataclass
+class SiteWan:
+    site_id: str
+    name: str
+    uplinks: list[WanUplink]
+    tunnels: list[WanTunnel]
+    address: str | None = None
+    lat: float | None = None
+    lng: float | None = None
+    # When the collection the facts come from was made.
+    observed_at: str | None = None
+
+
+async def add_networks(site: SiteWan, circuit_isps: Mapping[tuple[str, str], str] | None = None) -> SiteWan:
+    """Fill in ``asn`` and ``isp`` of the uplinks of ``site`` and return it.
+
+    ``circuit_isps`` is the provider of the circuit record of an uplink, by
+    ``(device, name)``. It wins over the vendor's name, which wins over the
+    owner of the address in the ASN database."""
+    found = await lookup_flow_asns([u.public_ip for u in site.uplinks if u.public_ip])
+    for uplink in site.uplinks:
+        record = found.get(uplink.public_ip or "")
+        if record:
+            uplink.asn = record["asn"]
+        circuit = (circuit_isps or {}).get((uplink.device, uplink.name))
+        if circuit:
+            uplink.isp, uplink.isp_source = circuit, "circuit"
+        elif not uplink.isp and record and record["asn_organization"]:
+            uplink.isp, uplink.isp_source = record["asn_organization"], "asn"
+    return site

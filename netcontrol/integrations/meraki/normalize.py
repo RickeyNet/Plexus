@@ -32,6 +32,7 @@ import re
 from datetime import UTC, datetime
 from typing import Any
 
+from netcontrol.floor_geometry import valid_latlng
 from netcontrol.integrations.meraki import eox as meraki_eox, firmware as meraki_firmware
 from netcontrol.integrations.meraki.dhcp_subnets import snapshot_pools as dhcp_snapshot_pools
 from netcontrol.integrations.meraki.forwarding import appliance_block, canonical, peer_block, share, switch_block
@@ -1116,6 +1117,30 @@ class _Builder:
 
     # ── Sites ──────────────────────────────────────────────────────────────
 
+    def _site_location(self, members: list[dict]) -> dict[str, Any]:
+        """The ``address``, ``lat`` and ``lng`` of a site, each only when its
+        devices give it: what the appliances say or, when they say nothing,
+        what the other devices say. Devices that disagree give nothing."""
+        serials = {m["serial"] for m in members}
+        devices = [d for d in self.raw.get("devices") or [] if d.get("serial") in serials]
+        groups = ([d for d in devices if _device_kind(d) == "appliance"], devices)
+
+        def agreed(read: Any) -> Any:
+            for group in groups:
+                found = {value for d in group if (value := read(d))}
+                if found:
+                    return found.pop() if len(found) == 1 else None
+            return None
+
+        out: dict[str, Any] = {}
+        address = agreed(lambda d: str(d.get("address") or "").strip())
+        if address:
+            out["address"] = address
+        position = agreed(lambda d: valid_latlng(d.get("lat"), d.get("lng")))
+        if position:
+            out["lat"], out["lng"] = position
+        return out
+
     def build_sites(self) -> list[dict]:
         sites: list[dict] = []
         nodes_by_site: dict[str, list[dict]] = {}
@@ -1181,6 +1206,7 @@ class _Builder:
                     "status": _worst([m["status"] for m in members]) if members else "unknown",
                     "device_count": len(members),
                     "sections": sections,
+                    **self._site_location(members),
                 }
             )
 

@@ -15,6 +15,7 @@ must satisfy the Vendor Monitoring Parity Standard. Per-file one-liners are in
 | Source CRUD, build job, scheduled collection, snapshot store, sample data, `/api/sources/*`, `/api/topology/path` | `netcontrol/routes/meraki_topology.py` (`_run_build`, `_store_snapshot`, `_SNAPSHOT_BUILDERS`, `CLOUDS`, `_availability_changed`, `cloud_availability_changed`, `run_scheduled_collections`) |
 | Merge snapshots into the one `/api/topology` graph | `netcontrol/integrations/meraki/unified.py` (`merge_meraki_into_graph`), `netcontrol/routes/topology.py` |
 | Shared snapshot format (reference normaliser) | `netcontrol/integrations/meraki/normalize.py` (`build_snapshot`, `status_snapshot`, `_STATUS_RANK`, `_UPLINK_STATUS`) |
+| A site's WAN facts as one vendor-neutral record (uplinks, ISP, ASN, loss, latency, tunnels, address) | `netcontrol/wan_facts.py`; Meraki reader of a stored snapshot: `netcontrol/integrations/meraki/wan_facts.py` (`read_site_wan_facts`) |
 | Status vocabulary -> up/degraded/down/unknown | `netcontrol/integrations/availability.py` (`extract_entity_states`, `NODE_STATES`, `EDGE_STATES`, `METRIC_KEYS`, `_SITE_PROVIDERS`, `_edge_type`) |
 | Availability tracker (transitions, alerts, mutes) | `netcontrol/routes/topology_availability.py` (`record_snapshot_states`, `deliver_alert`), `routes/db/topology_availability.py` |
 | Topology SLA targets | `netcontrol/routes/topology_sla.py` (`evaluate_topology_sla_targets`) |
