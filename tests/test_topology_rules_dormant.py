@@ -95,16 +95,12 @@ async def test_an_alert_says_dormant_where_the_vendor_does():
     assert "is down (was up)" in messages["LAB-off"]
 
 
-async def test_loading_old_sqlite_data_turns_the_rule_off(tmp_path, monkeypatch):
+async def test_loading_old_sqlite_data_turns_the_rule_off(tmp_path):
     source = tmp_path / "old.db"
     with sqlite3.connect(source) as old:
         for table in sqlite_tool.TABLE_ORDER:
             old.execute(f"CREATE TABLE {table} (id INTEGER)")
 
-    async def _no_sequences(_conn) -> None:
-        """The tool cannot reset the sequence of a table with no rows."""
-
-    monkeypatch.setattr(sqlite_tool, "_set_sequences", _no_sequences)
     assert await sqlite_tool.migrate(str(source), db.APP_DATABASE_URL, False, False) == 0
 
     (rule,) = await db.list_topology_monitoring_rules()
