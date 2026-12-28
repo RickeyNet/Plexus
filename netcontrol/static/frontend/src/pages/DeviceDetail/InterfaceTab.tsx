@@ -50,6 +50,7 @@ import {
   isTunnel,
   isVlan,
 } from './format';
+import { MuteBar, MuteButton, MuteTickTd } from './InterfaceMuteControls';
 import { InterfacePollingCell } from './InterfacePollingCell';
 import { interfaceRows, trafficSeries } from './interfaceTraffic';
 import { interfaceTrends, trendScale } from './interfaceTrend';
@@ -64,6 +65,7 @@ import {
   statusCounts,
   type InterfaceColumn,
 } from './interfaceTable';
+import { useInterfaceMute, type InterfaceMute } from './useInterfaceMute';
 
 interface MergedInterface extends ListedInterface {
   in_octets?: number;
@@ -76,6 +78,8 @@ interface MergedInterface extends ListedInterface {
 interface Polling {
   hostId: number;
   canWrite: boolean;
+  /** Muting and the tickboxes; null for a user who may not change the device. */
+  mute: InterfaceMute | null;
 }
 
 const SORT_OPTIONS = { firstDir: INTERFACE_FIRST_DIR, tieBreak: INTERFACE_TIE_BREAK };
@@ -202,8 +206,11 @@ export function InterfaceTab({ ifData, previous, latestPoll, loading = false, ho
       ),
     [latest, latestPoll, choices.data],
   );
+  const mute = useInterfaceMute(hostId, choices.data?.interfaces ?? []);
   const polling: Polling | null =
-    hostId != null && choices.data?.interfaces.length ? { hostId, canWrite: critical.canWrite } : null;
+    hostId != null && choices.data?.interfaces.length
+      ? { hostId, canWrite: critical.canWrite, mute: critical.canWrite ? mute : null }
+      : null;
   const [query, setQuery] = useState('');
   const merged = useMemo(() => filterInterfaces(allMerged, query), [allMerged, query]);
   const sorting = useTableSort<MergedInterface, InterfaceColumn>(merged, INTERFACE_COMPARATORS, { key: 'name', dir: 'asc' }, SORT_OPTIONS);
@@ -348,9 +355,12 @@ export function InterfaceTab({ ifData, previous, latestPoll, loading = false, ho
         <p className="text-muted" style={{ margin: 0, fontSize: '0.85rem' }}>
           An interface left out is not polled for traffic, errors, history or alerts. Under Polling, &quot;By
           rules&quot; follows the types and name pattern in Settings &gt; Monitoring, and a bandwidth (Mbit/s) replaces
-          the speed for utilization. Changes apply from the next poll.
+          the speed for utilization.{polling.mute && ' Mute sets "Never"; Unmute goes back to "By rules".'} Changes
+          apply from the next poll.
         </p>
       )}
+
+      {polling?.mute && <MuteBar mute={polling.mute} shown={merged.flatMap((i) => (i.choice ? [i.choice.name] : []))} />}
 
       {averageNote && (
         <p className="text-muted" role="note" style={{ margin: 0, fontSize: '0.85rem' }}>
@@ -475,12 +485,17 @@ function PollingTd({ row, polling }: { row: MergedInterface; polling: Polling | 
   return (
     <td>
       {choice ? (
-        <InterfacePollingCell
-          key={`${choice.name}:${choice.setting_monitored}:${choice.in_bandwidth_mbps}:${choice.out_bandwidth_mbps}`}
-          hostId={polling.hostId}
-          row={choice}
-          canWrite={polling.canWrite}
-        />
+        <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.3rem' }}>
+          {polling.mute && <MuteButton choice={choice} mute={polling.mute} />}
+          <div>
+            <InterfacePollingCell
+              key={`${choice.name}:${choice.setting_monitored}:${choice.in_bandwidth_mbps}:${choice.out_bandwidth_mbps}`}
+              hostId={polling.hostId}
+              row={choice}
+              canWrite={polling.canWrite}
+            />
+          </div>
+        </div>
       ) : (
         <span className="text-muted">-</span>
       )}
@@ -635,6 +650,7 @@ function FullInterfaceTable({
       <table className="data-table table-sm">
         <thead>
           <tr>
+            {polling?.mute && <th aria-label="Select" />}
             <Th col="name" sortProps={sortProps}>Name</Th>
             <Th col="alias" sortProps={sortProps}>Description</Th>
             <Th col="status" sortProps={sortProps}>Status</Th>
@@ -651,6 +667,7 @@ function FullInterfaceTable({
         <tbody>
           {interfaces.map((i) => (
             <tr key={`${i.if_index}:${i.name}`} aria-current={links.selected === i.name ? 'true' : undefined} style={rowStyle(links, i.name)}>
+              {polling?.mute && <MuteTickTd choice={i.choice} mute={polling.mute} />}
               <td>
                 <InterfaceName name={i.name} links={links} ifType={i.if_type} />
               </td>
@@ -727,6 +744,7 @@ function VlanTable({
         <table className="data-table table-sm">
           <thead>
             <tr>
+              {polling?.mute && <th aria-label="Select" />}
               <Th col="name" sortProps={sortProps}>VLAN</Th>
               <Th col="status" sortProps={sortProps}>Status</Th>
               <Th col="in" sortProps={sortProps}>In</Th>
@@ -737,6 +755,7 @@ function VlanTable({
           <tbody>
             {interfaces.map((i) => (
               <tr key={`${i.if_index}:${i.name}`} aria-current={links.selected === i.name ? 'true' : undefined} style={rowStyle(links, i.name)}>
+                {polling?.mute && <MuteTickTd choice={i.choice} mute={polling.mute} />}
                 <td>
                   <InterfaceName name={i.name} links={links} alias={i.alias} ifType={i.if_type} />
                 </td>
@@ -778,6 +797,7 @@ function CompactInterfaceTable({
       <table className="data-table table-sm">
         <thead>
           <tr>
+            {polling?.mute && <th aria-label="Select" />}
             <Th col="name" sortProps={sortProps}>Name</Th>
             <Th col="status" sortProps={sortProps}>Status</Th>
             {critical && <th>Critical</th>}
@@ -792,6 +812,7 @@ function CompactInterfaceTable({
         <tbody>
           {interfaces.map((i) => (
             <tr key={`${i.if_index}:${i.name}`} aria-current={links.selected === i.name ? 'true' : undefined} style={rowStyle(links, i.name)}>
+              {polling?.mute && <MuteTickTd choice={i.choice} mute={polling.mute} />}
               <td>
                 <InterfaceName name={i.name} links={links} alias={i.alias} ifType={i.if_type} />
               </td>

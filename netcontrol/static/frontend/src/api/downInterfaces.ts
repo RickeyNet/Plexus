@@ -52,7 +52,8 @@ export interface DownInterfaceUndo extends DownInterfaceTarget {
   after: ChoiceState;
 }
 
-export type DownInterfaceChoice = { action: DownInterfaceAction } & (
+/** `always` is offered by a device's Interfaces tab only. */
+export type DownInterfaceChoice = { action: DownInterfaceAction | 'always' } & (
   | { interfaces: DownInterfaceTarget[] }
   | { all_matching: DownInterfaceFilters & { expected: number } }
 );

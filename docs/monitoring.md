@@ -343,7 +343,29 @@ control and its **Polling** choice in the same row:
   too, as **Not reported now**. **By rules** with both bandwidths empty removes
   the saved choice.
 
-The up / down counts include monitored interfaces only. Changing a choice or a
+#### Muting an interface
+
+To mute an interface is to set its **Polling** choice to **Never**: it is not
+polled, so it has no traffic, history or alerts. Unmuting puts it back to
+**By rules**. Both apply from the device's next poll.
+
+- **One interface**: press **Mute** (or **Unmute**) in its row. It saves at
+  once, with no **Save** button.
+- **Several**: tick their rows, or **Select all shown** (every row the search
+  leaves), and press **Mute** or **Unmute** above the tables. The number on
+  each button is how many of the ticked interfaces it changes.
+- **Undo**, in the message that follows, puts back what each interface had,
+  except where someone changed it again since. It is offered until you
+  dismiss the message, make another change this way or leave the page.
+- **Still left out**: when a type or name rule also matches an unmuted
+  interface, the message names it and the rule. **Set to Always** monitors it
+  anyway.
+
+Muting never changes an interface's saved bandwidth. As on
+[Interfaces down](#interfaces-down), muting and unmuting remove a critical
+mark you set (**Undo** restores it); one that comes from a neighbor link stays.
+
+The up / down counts include monitored interfaces only. Muting, changing a choice or a
 bandwidth needs Modify on **Monitoring** and the device in your groups; without
 them the row shows the state and no controls.
 

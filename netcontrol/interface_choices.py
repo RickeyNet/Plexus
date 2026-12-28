@@ -299,7 +299,8 @@ async def host_interfaces(host_id: int, polled: list[dict]) -> dict:
     """The device page's interface list: the interfaces of the last poll
     (``polled``: its ``if_details``) and those it left out, each with its
     stored choice (``monitored``: True, False or None for "by the rules";
-    the bandwidths) and whether it is monitored now."""
+    the bandwidths), whether it is monitored now, and the skip rule that
+    matches it whatever its choice (``rule_reason``)."""
     settings = await db.get_interface_settings(host_id)
     skipped = await db.get_host_skipped_interfaces(host_id)
     rows: list[dict] = []
@@ -325,6 +326,7 @@ async def host_interfaces(host_id: int, polled: list[dict]) -> dict:
                 "speed_mbps": iface.get("speed_mbps"),
                 "monitored": monitored_now,
                 "skip_reason": reason,
+                "rule_reason": rule_skips(iface),
                 "setting_monitored": None if stored is None else bool(stored),
                 "in_bandwidth_mbps": choice.get("in_bandwidth_mbps"),
                 "out_bandwidth_mbps": choice.get("out_bandwidth_mbps"),
@@ -346,6 +348,7 @@ async def host_interfaces(host_id: int, polled: list[dict]) -> dict:
                 "speed_mbps": None,
                 "monitored": None,
                 "skip_reason": "",
+                "rule_reason": rule_skips({"name": name}),
                 "setting_monitored": None if stored is None else bool(stored),
                 "in_bandwidth_mbps": choice.get("in_bandwidth_mbps"),
                 "out_bandwidth_mbps": choice.get("out_bandwidth_mbps"),

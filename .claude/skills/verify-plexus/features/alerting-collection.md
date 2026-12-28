@@ -27,7 +27,7 @@ User guides: `docs/monitoring.md`, `docs/alert-notification-channels.md`,
 - Capacity: **Interface Utilization Estimates** (empty until two days of
   daily interface history).
 - Configure > OID Profiles: **REST pollers**, **MIBs** (upload), **SNMP walk**.
-- Device > Interfaces: the **Polling** column of the interface tables (only
+- Device > Interfaces: the **Polling** column of the interface tables (**Mute** and tickboxes for several; only
   once the device has interface data).
 - Settings > Notifications: **Add Routing Rule** (disabled until a channel
   exists), Escalation policies, On-call rotations.

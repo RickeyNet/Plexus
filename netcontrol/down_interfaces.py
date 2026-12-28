@@ -32,6 +32,7 @@ SHOW_NEVER: Final = "never"
 ACTION_NEVER: Final = "never"
 ACTION_RULES: Final = "rules"
 ACTION_CRITICAL: Final = "critical"
+ACTION_ALWAYS: Final = "always"
 MAX_CHANGES: Final = 20_000
 
 
@@ -187,6 +188,8 @@ async def set_choice(action: str, targets: list[tuple[int, str]], *, updated_by:
             after = {"monitored": False, "flags": []}
         elif action == ACTION_RULES:
             after = {"monitored": None, "flags": []}
+        elif action == ACTION_ALWAYS:
+            after = {"monitored": True, "flags": before["flags"]}
         else:
             # A flagged interface the rules left out would alert as missing.
             keep = None if monitored is None else True

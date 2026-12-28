@@ -26,6 +26,8 @@ const state = vi.hoisted(() => ({
   chartProps: [] as Array<Record<string, unknown>>,
   mutateAsync: vi.fn(),
   saveChoice: vi.fn(),
+  setMany: vi.fn(),
+  undoMany: vi.fn(),
   // The selects and inputs of the rows, by label, as last built.
   fields: new Map<string, (e: { target: { value: string } }) => void>(),
   toggles: new Map<string, () => void>(),
@@ -125,6 +127,11 @@ vi.mock('@/api/monitoring', async (importOriginal) => ({
   useSetCriticalInterfaces: () => ({ isPending: false, mutateAsync: state.mutateAsync }),
   useInterfaceChoices: () => ({ data: state.choices ?? undefined, isError: false }),
   useSetInterfaceChoice: () => ({ isPending: false, isError: false, mutate: state.saveChoice }),
+}));
+
+vi.mock('@/api/downInterfaces', () => ({
+  useSetDownInterfaces: () => ({ isPending: false, mutateAsync: state.setMany }),
+  useUndoDownInterfaces: () => ({ isPending: false, mutateAsync: state.undoMany }),
 }));
 
 // Invented rows in the shape GET /api/metrics/interfaces/{id}?range=30d returns:
@@ -485,6 +492,7 @@ describe('InterfaceTab polling choices', () => {
         speed_mbps: 1000,
         monitored: true,
         skip_reason: '',
+        rule_reason: '',
         setting_monitored: null,
         in_bandwidth_mbps: 100,
         out_bandwidth_mbps: null,
@@ -499,6 +507,7 @@ describe('InterfaceTab polling choices', () => {
         speed_mbps: 0,
         monitored: false,
         skip_reason: 'type',
+        rule_reason: '',
         setting_monitored: null,
         in_bandwidth_mbps: null,
         out_bandwidth_mbps: null,
@@ -549,6 +558,7 @@ describe('InterfaceTab polling choices', () => {
     speed_mbps: null,
     monitored: null,
     skip_reason: '' as const,
+    rule_reason: '',
     setting_monitored: false,
   };
   const ONE_PORT: MonitoringPoll = { if_details: [{ if_index: 1, name: 'Gi1/0/1', status: 'up', speed_mbps: 1000 }] };
@@ -605,6 +615,70 @@ describe('InterfaceTab polling choices', () => {
     });
   });
 
+  const settle = () => new Promise((resolve) => setTimeout(resolve));
+  const tick = (label: string) => state.fields.get(label)!({ target: { checked: true } } as never);
+  /** The last recorded button with this text, for those without a label of their own. */
+  const press = (text: string) => {
+    const found = state.buttons.filter((b) => [b.children].flat().join('') === text).at(-1);
+    if (!found) throw new Error(`no button ${text}`);
+    (found.onClick as () => void)();
+  };
+  const UNDO = [{ host_id: 7, if_name: 'Gi1/0/1' }];
+  const startMute = (choices: InterfaceChoices = CHOICES) => {
+    state.choices = choices;
+    state.slots = [];
+    state.setMany.mockReset().mockResolvedValue({ changed: 1, skipped: 0, undo: UNDO });
+    state.undoMany.mockReset().mockResolvedValue({ restored: 1, left: 0 });
+    return renderChoices();
+  };
+  const sentFor = (...names: string[]) => names.map((if_name) => ({ host_id: 7, if_name }));
+
+  it('mutes one interface in one click and undoes it', async () => {
+    startMute();
+    expect(button('Mute Gi1/0/1').title).toContain('Applies from the next poll');
+    click('Mute Gi1/0/1');
+    await settle();
+    expect(state.setMany).toHaveBeenCalledWith({ action: 'never', interfaces: sentFor('Gi1/0/1') });
+    expect(state.saveChoice).not.toHaveBeenCalled();
+    expect(renderChoices()).toContain('Gi1/0/1 muted. Applies from the next poll.');
+    press('Undo');
+    await settle();
+    expect(state.undoMany).toHaveBeenCalledWith(UNDO);
+    expect(renderChoices()).toContain('1 interface put back.');
+  });
+
+  it('mutes several ticked interfaces in one action', async () => {
+    startMute();
+    tick('Select Gi1/0/1');
+    renderChoices();
+    tick('Select Loopback0');
+    renderChoices();
+    press('Mute 2');
+    await settle();
+    expect(state.setMany).toHaveBeenCalledTimes(1);
+    expect(state.setMany).toHaveBeenCalledWith({ action: 'never', interfaces: sentFor('Gi1/0/1', 'Loopback0') });
+  });
+
+  it('says which rule still leaves an unmuted interface out and offers Always', async () => {
+    const muted = { ...CHOICES.interfaces[1], skip_reason: 'setting' as const, rule_reason: 'type' as const, setting_monitored: false };
+    startMute({ ...CHOICES, interfaces: [CHOICES.interfaces[0], muted] });
+    click('Unmute Loopback0');
+    await settle();
+    expect(state.setMany).toHaveBeenCalledWith({ action: 'rules', interfaces: sentFor('Loopback0') });
+    expect(renderChoices()).toContain('Still left out: Loopback0 (by the type rule).');
+    press('Set to Always');
+    await settle();
+    expect(state.setMany).toHaveBeenLastCalledWith({ action: 'always', interfaces: sentFor('Loopback0') });
+  });
+
+  it('has no mute controls for a user who may not change this device', () => {
+    state.choices = CHOICES;
+    state.hostWritable = false;
+    const html = renderChoices();
+    expect(html).not.toContain('type="checkbox"');
+    expect(html).not.toContain('Mute');
+  });
+
   it('shows the state without controls to a user without Modify', () => {
     state.choices = CHOICES;
     state.role = 'user';
@@ -614,6 +688,8 @@ describe('InterfaceTab polling choices', () => {
     expect(html).toContain('>Left out by type rule</span>');
     expect(html).not.toContain('<select');
     expect(html).not.toContain('aria-label="Bandwidth of');
+    expect(html).not.toContain('type="checkbox"');
+    expect(html).not.toContain('Mute');
   });
 });
 

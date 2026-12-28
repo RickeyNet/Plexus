@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Monitoring: on a device's **Interfaces** tab you can now **Mute** an interface in one click, or several ticked ones at once, with **Undo**. Mute is the **Never** choice (not polled: no traffic, history or alerts, from the next poll); **Unmute** goes back to **By rules** and offers **Always** when a type or name rule would still leave the interface out. Saved bandwidths are kept.
 - Monitoring: a device's **Interfaces** tab now lists each interface once. The **Polling choices** section is gone: **By rules / Always / Never** and the bandwidth in and out are in each interface's row, and interfaces left out of polling, or no longer reported, stay in the tables with a mark saying so. See [Interfaces](docs/monitoring.md#interfaces-which-are-polled-alias-type-and-bandwidth).
 - Monitoring: on a device's **Interfaces** tab the **Alias** column is now **Description**, and it reads **No description** when the device returned an empty one and **Not read** when Plexus does not know, instead of a dash for both. Interfaces of devices behind an upgraded remote poller now show their descriptions, and the name skip rule matches them. See [Interfaces](docs/monitoring.md#interfaces-which-are-polled-alias-type-and-bandwidth).
 - Fixed: Monitoring: the **Never monitored** view of **Interfaces down** no longer shows an old **Down since** time for an interface the polls leave out. It shows `-`, since when it last went down is not known.

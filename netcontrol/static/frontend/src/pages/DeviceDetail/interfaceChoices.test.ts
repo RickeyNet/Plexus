@@ -37,6 +37,7 @@ describe('interface choices helpers', () => {
     speed_mbps: 1000,
     monitored: false,
     skip_reason: 'setting',
+    rule_reason: '',
     setting_monitored: false,
     in_bandwidth_mbps: null,
     out_bandwidth_mbps: null,
