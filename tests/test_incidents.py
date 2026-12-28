@@ -309,8 +309,26 @@ def test_incident_api_lists_and_shows_scoped(monkeypatch, request):
     assert other.get("/api/monitoring/incidents").json()["total"] == 0
     assert other.get(f"/api/monitoring/incidents/{incident_id}").status_code == 404
 
+    # A root cause device in a group the scoped user may not read, with an
+    # alert behind it on a device they may: the incident shows, its address not.
+    async def _behind_root() -> tuple[int, int]:
+        core = await _host("api-core-1", "198.51.100.13", group="grp-api-b")
+        edge = await _host("api-edge-1", "198.51.100.14", group="grp-api-a")
+        behind = await _alert(
+            edge, "host_unreachable", "info", alert_type="status", notify=False, root_host_id=core
+        )
+        return core, int(await _incident_of(behind))
 
-# ── notice ───────────────────────────────────────────────────────────────────
+    core, root_incident_id = asyncio.run(_behind_root())
+    for client, address in ((admin, "198.51.100.13"), (scoped, "")):
+        resp = client.get(f"/api/monitoring/incidents/{root_incident_id}")
+        assert resp.status_code == 200, resp.text
+        shown = resp.json()["incident"]
+        assert shown["root_host_id"] == core
+        assert shown["root_ip_address"] == address
+
+
+# ── notice───────────────────────────────────────────────────────────────────
 
 
 def test_an_incident_notice_reads_as_one():
