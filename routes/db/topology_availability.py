@@ -633,6 +633,19 @@ async def count_topology_entity_states() -> list[dict]:
         await db.close()
 
 
+def _down_since(row: dict | None, state: str, now: str) -> str:
+    """Since when an entity now in ``state`` has been down, from its stored
+    ``row``: kept through ``unknown``, ended by ``up`` or ``degraded``."""
+    since = ""
+    if row is not None:
+        since = str(row.get("down_since") or "")
+        if not since and row.get("state") == "down":
+            since = str(row.get("state_since") or "")
+    if state == "down":
+        return since or now
+    return since if state == "unknown" else ""
+
+
 async def apply_topology_entity_states(
     provider: str,
     org_ref: int,
@@ -741,6 +754,7 @@ async def apply_topology_entity_states(
                         now,
                         alert_state,
                         meta,
+                        _down_since(None, state, now),
                     )
                 )
                 continue
@@ -749,10 +763,11 @@ async def apply_topology_entity_states(
             if state != row["state"]:
                 alert_state = transition(entity, str(row["state"]), state, alert_state, baseline=False)
                 since = now
+            down_since = _down_since(row, state, now)
             if status_read:
                 raw = str(entity.get("raw_status") or "")
                 if state != row["state"] or raw != str(row.get("raw_status") or "") or row.get("missing"):
-                    state_updates.append((raw, state, since, alert_state, row["id"]))
+                    state_updates.append((raw, state, since, down_since, alert_state, row["id"]))
                 continue
             updates.append(
                 (
@@ -763,6 +778,7 @@ async def apply_topology_entity_states(
                     now,
                     alert_state,
                     meta,
+                    down_since,
                     row["id"],
                 )
             )
@@ -782,35 +798,37 @@ async def apply_topology_entity_states(
             if row["state"] != "unknown":
                 alert_state = transition(row, str(row["state"]), "unknown", alert_state, baseline=False)
                 since = now
-            missing.append((since, alert_state, row["id"]))
+            missing.append((since, _down_since(row, "unknown", now), alert_state, row["id"]))
 
         if inserts:
             await db.executemany(
                 """INSERT INTO topology_entity_state
                    (provider, org_ref, org_name, entity_type, entity_id, name, site, model, host_id,
-                    raw_status, state, state_since, first_seen, last_seen, alert_state, meta_json)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    raw_status, state, state_since, first_seen, last_seen, alert_state, meta_json, down_since)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 inserts,
             )
         if updates:
             await db.executemany(
                 """UPDATE topology_entity_state
                    SET org_name = ?, name = ?, site = ?, model = ?, host_id = ?, raw_status = ?,
-                       state = ?, state_since = ?, last_seen = ?, missing = 0, alert_state = ?, meta_json = ?
+                       state = ?, state_since = ?, last_seen = ?, missing = 0, alert_state = ?, meta_json = ?,
+                       down_since = ?
                    WHERE id = ?""",
                 updates,
             )
         if state_updates:
             await db.executemany(
                 """UPDATE topology_entity_state
-                   SET raw_status = ?, state = ?, state_since = ?, missing = 0, alert_state = ?
+                   SET raw_status = ?, state = ?, state_since = ?, down_since = ?, missing = 0, alert_state = ?
                    WHERE id = ?""",
                 state_updates,
             )
         if missing:
             await db.executemany(
                 """UPDATE topology_entity_state
-                   SET state = 'unknown', raw_status = '', state_since = ?, missing = 1, alert_state = ?
+                   SET state = 'unknown', raw_status = '', state_since = ?, down_since = ?, missing = 1,
+                       alert_state = ?
                    WHERE id = ?""",
                 missing,
             )
@@ -1593,21 +1611,35 @@ async def get_topology_sla_compliance_history(
     entity_id: str | None = None,
     limit: int = 100,
 ) -> list[dict]:
-    """Status changes of the topology targets, newest first."""
+    """Status changes of the topology targets, newest first. Those of an
+    entity a rule marks as not monitored are left out, before ``limit``."""
+    index = await load_topology_mute_index(provider, org_ref)
+    limit = max(1, int(limit))
+    # Read in pages: rows left out must not use up the limit.
+    page = max(limit, 1000)
     clauses, params = _filters("x", provider, org_ref, None, entity_id)
     if target_id is not None:
         clauses.append("x.target_id = ?")
         params.append(int(target_id))
-    where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+    found: list[dict] = []
+    before: list[int] = []  # the id the next page starts under
     db = await _dbcore.get_db(read_only=True)
     try:
-        cursor = await db.execute(
-            f"""SELECT x.*, t.name AS target_name FROM topology_sla_target_status_history x
-                JOIN sla_targets t ON t.id = x.target_id
-                {where}
-                ORDER BY x.id DESC LIMIT ?""",
-            (*params, max(1, int(limit))),
-        )
-        return rows_to_list(await cursor.fetchall())
+        while len(found) < limit:
+            wanted = clauses + ["x.id < ?" for _ in before]
+            where = ("WHERE " + " AND ".join(wanted)) if wanted else ""
+            cursor = await db.execute(
+                f"""SELECT x.*, t.name AS target_name FROM topology_sla_target_status_history x
+                    JOIN sla_targets t ON t.id = x.target_id
+                    {where}
+                    ORDER BY x.id DESC LIMIT ?""",  # nosec B608 - fixed clauses, placeholders only
+                (*params, *before, page),
+            )
+            rows = rows_to_list(await cursor.fetchall())
+            found.extend(r for r in rows if not index.match_rule(r))
+            if len(rows) < page:
+                break
+            before = [rows[-1]["id"]]
+        return found[:limit]
     finally:
         await db.close()

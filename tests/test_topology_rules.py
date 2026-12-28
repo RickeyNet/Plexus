@@ -212,6 +212,18 @@ async def test_down_for_needs_more_than_the_days_and_ends_when_it_is_up():
     assert await _matched() == set()  # down again: counted from then
 
 
+async def test_down_for_is_not_restarted_by_an_unknown_reading():
+    await db.create_topology_monitoring_rule(down_days=7)
+    # Dated from the real clock: the dashboard judges the rule at it, not at NOW.
+    today = datetime.now(UTC)
+    for days, state in ((20, "down"), (2, "unknown"), (1, "down")):
+        await db.apply_topology_entity_states(
+            "meraki", 7, [_entity("A", state)], now=(today - timedelta(days=days)).strftime(FMT)
+        )
+    summary = await tracking.dashboard_topology_summary()
+    assert (summary["entity_counts"]["down"], summary["entity_counts"]["not_monitored"]) == (0, 1)
+
+
 async def test_one_collected_later_matches_and_the_first_rule_is_named():
     first = await db.create_topology_monitoring_rule(name_contains="lab")
     await db.create_topology_monitoring_rule(site="Hub")
@@ -392,6 +404,23 @@ async def test_sla_targets_leave_it_out_and_its_alert_closes(hooks):
     assert await _open() == [f"sla:topo:{target_id}:meraki:7:device:d:mx-1"]
     result = await evaluate()
     assert result["evaluated"] == 1 and result["breach"] == 1 and hooks["resolved"] == []
+
+
+async def test_the_sla_history_leaves_it_out_while_the_rule_is_on():
+    await _apply([_entity("mx-1", "down"), _entity("spare-1", "down")], days=2)
+    rule = await db.create_topology_monitoring_rule(name_contains="spare")
+    target_id = await db.create_sla_target("Uptime", "uptime", 99.9, 99.0, window_days=1, provider="meraki", org_ref=7)
+    await topology_sla.evaluate_topology_sla_targets(await db.get_sla_targets(), now=NOW.replace(tzinfo=UTC))
+
+    async def history(**kwargs) -> list[str]:
+        rows = await db.get_topology_sla_compliance_history(target_id=target_id, **kwargs)
+        return sorted(r["entity_id"] for r in rows)
+
+    assert await history() == ["d:mx-1"]
+    # A row left out does not use up the limit.
+    assert await history(limit=1) == ["d:mx-1"]
+    await db.delete_topology_monitoring_rule(rule["id"])
+    assert await history() == ["d:mx-1", "d:spare-1"]
 
 
 # ── Vendor feeds, security events, DHCP pools ────────────────────────────────

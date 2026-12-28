@@ -13,7 +13,8 @@ more conditions and matches an entity that meets all of them:
     any case;
   - ``name_contains``: the entity's name contains the text, any case;
   - ``down_days``: the entity is down now, and has been for more than that
-    many days. One that comes back up stops matching.
+    many days, counted from ``down_since``: a collection that reads it as
+    unknown does not restart the count. One that comes back up stops matching.
 
 A rule that is turned off (``enabled`` 0) is kept and matches nothing.
 
@@ -104,7 +105,8 @@ def topology_rule_matches(rule: dict, entity: dict, now: datetime) -> bool:
         if entity.get("state") != "down":
             return False
         try:
-            since = datetime.strptime(text(entity, "state_since")[:19].replace("T", " "), _FMT)
+            started = text(entity, "down_since") or text(entity, "state_since")
+            since = datetime.strptime(started[:19].replace("T", " "), _FMT)
         except ValueError:
             return False  # not known since when: still monitored
         return now - since > timedelta(days=int(rule["down_days"]))
