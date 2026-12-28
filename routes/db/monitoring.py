@@ -1009,6 +1009,7 @@ async def _bump_or_continue_alert(
     message: str,
     cooldown_minutes: int,
     hold_acknowledged: bool,
+    cause_json: str | None,
 ) -> int | None:
     """The id of the alert a new occurrence of ``dedup_key`` counts on (the
     open one, else a closed one it continues, ``_continue_closed_alert``),
@@ -1031,6 +1032,8 @@ async def _bump_or_continue_alert(
                WHERE id = ?""",
             (value, poll_id, message, eid),
         )
+        if cause_json:  # none this time: the one already kept stays
+            await db.execute("UPDATE monitoring_alerts SET outage_cause = ? WHERE id = ?", (cause_json, eid))
         if hold_acknowledged:
             await db.execute("UPDATE monitoring_alerts SET auto_clear = 1 WHERE id = ? AND auto_clear = 0", (eid,))
         return eid
@@ -1061,8 +1064,13 @@ async def create_monitoring_alert(
     subject_name: str = "",
     root_host_id: int | None = None,
     own_notice: bool = False,
+    outage_cause: dict | None = None,
 ) -> int:
     """Create or deduplicate a monitoring alert.
+
+    ``outage_cause``: the likely cause of the outage the alert is about
+    (``netcontrol.alert_outage_cause``), kept with it (also when it counts on
+    an open alert) and included in its notice.
 
     ``root_host_id``: the down host the alert is behind or about (the root
     cause of a host down, ``netcontrol.host_reachability``), for its
@@ -1113,6 +1121,7 @@ async def create_monitoring_alert(
     if host_id is None and not subject_kind:
         raise ValueError("an alert needs a host or a subject")
     subject_name = str(subject_name or "")[:200]
+    cause_json = json.dumps(outage_cause) if outage_cause else None
     if not dedup_key:
         dedup_key = (
             f"{host_id}:{metric}:{alert_type}"
@@ -1131,7 +1140,7 @@ async def create_monitoring_alert(
             attempt += 1
             try:
                 found = await _bump_or_continue_alert(
-                    db, dedup_key, value, poll_id, message, cooldown_minutes, hold_acknowledged
+                    db, dedup_key, value, poll_id, message, cooldown_minutes, hold_acknowledged, cause_json
                 )
                 if found is not None:
                     await db.commit()
@@ -1141,8 +1150,8 @@ async def create_monitoring_alert(
                        (host_id, poll_id, rule_id, alert_type, metric, message,
                         severity, original_severity, value, threshold,
                         dedup_key, occurrence_count, last_seen_at, created_at, auto_clear,
-                        subject_kind, subject_ref, subject_name)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, datetime('now'), datetime('now'), ?, ?, ?, ?)""",
+                        subject_kind, subject_ref, subject_name, outage_cause)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, datetime('now'), datetime('now'), ?, ?, ?, ?, ?)""",
                     (
                         host_id,
                         poll_id,
@@ -1159,6 +1168,7 @@ async def create_monitoring_alert(
                         subject_kind,
                         str(subject_ref or ""),
                         subject_name,
+                        cause_json,
                     ),
                 )
                 await db.commit()
@@ -1199,6 +1209,7 @@ async def create_monitoring_alert(
             "dedup_key": dedup_key,
             "channel_ids": channel_ids,
             "timestamp": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            **({"outage_cause": outage_cause} if outage_cause else {}),
         }
         if _alert_raised_hook is not None:
             try:
@@ -3301,7 +3312,7 @@ async def _notify_escalated(
 # An alert row as a notice is built from (``_notice_from_row``).
 _NOTICE_SELECT = """SELECT a.severity, a.host_id, a.rule_id, a.alert_type, a.metric, a.message,
                       a.value, a.threshold, a.dedup_key, a.subject_kind, a.subject_ref,
-                      a.subject_name, a.poll_id, h.hostname, r.channel_ids
+                      a.subject_name, a.poll_id, a.outage_cause, h.hostname, r.channel_ids
                FROM monitoring_alerts a
                LEFT JOIN hosts h ON h.id = a.host_id
                LEFT JOIN alert_rules r ON r.id = a.rule_id
@@ -3329,6 +3340,8 @@ def _notice_from_row(alert_id: int, row: dict) -> dict:
         "dedup_key": row.get("dedup_key") or "",
         "channel_ids": row.get("channel_ids") or "",
         "timestamp": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        # The stored JSON text; NULL on an alert with no cause.
+        **({"outage_cause": row["outage_cause"]} if row.get("outage_cause") else {}),
     }
 
 

@@ -189,6 +189,37 @@ a device and the next collection sees that device degraded, the channels
 get two notices: one for the Meraki alert, and one for the degraded
 availability alert, whose message names the Meraki alert.
 
+### Likely outage cause
+
+When a Meraki site or WAN uplink goes down, its availability alert carries
+the likely cause: **ISP link down**, **Circuit degradation**, **VPN or hub
+problem**, **Power problem** or **Unknown**, with a confidence (low, medium
+or high) and the evidence in plain words. Plexus reads it from what it has
+already collected and pings nothing.
+
+A site that goes down alerts as its appliance (MX or Z), so that device
+alert carries the site's cause; its uplinks are behind it and raise no alert
+of their own. An appliance whose standby partner still works gets no cause,
+and neither do switches, access points and other devices. Nor is there one
+when Meraki's own device-down alert came first and the availability alert is
+therefore not raised.
+
+- The cause is part of the alert's notification: email and chat messages end
+  with **Likely cause** and the evidence, and webhook and PagerDuty payloads
+  carry `outage_cause` (`cause`, `confidence`, `evidence`, `text`).
+- The appliance's alert keeps it when the appliance is an inventory device
+  (`outage_cause`, JSON, in the alert's API answer). The alert pages do not
+  show it yet.
+- An uplink's cause is in its notification only: an uplink alert has no
+  inventory host, so it is not listed under Alerts (except when a down
+  summary stands for it, which stores it with the cause).
+- A down summary does not list causes.
+- A Meraki site with one WAN that goes dark with no other sign reads
+  **Unknown**. Degradation and power are not found yet from Meraki readings.
+- Which alerts are raised, held, muted or grouped does not depend on the
+  cause. If it cannot be decided within a few seconds, the alert goes out
+  without one.
+
 ### What Meraki reports about an availability alert
 
 A `topology_availability` alert only says that a Meraki device, uplink or

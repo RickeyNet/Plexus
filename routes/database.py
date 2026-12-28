@@ -1298,7 +1298,10 @@ CREATE TABLE IF NOT EXISTS monitoring_alerts (
     notices_quiet_before TEXT,
     -- On a flapping alert a person resolved: the ``resolved_at`` the next
     -- flapping or reachability check has followed up (migration 0253).
-    resolve_followed_up TEXT
+    resolve_followed_up TEXT,
+    -- The likely cause of the outage as JSON (cause, confidence, evidence);
+    -- NULL: none (migration 0256).
+    outage_cause    TEXT
 );
 -- Open alerts only: dedup and resolve look up unacknowledged rows, which
 -- stay few while acknowledged ones accumulate until retention. Unique: one

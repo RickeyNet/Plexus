@@ -57,7 +57,7 @@ from urllib.parse import urlencode
 import routes.database as db
 from routes.db.host_dependencies import parse_behind
 
-from netcontrol import flapping
+from netcontrol import alert_outage_cause, flapping
 from netcontrol.integrations.availability import (
     CERTIFICATE_CRITICAL_DAYS,
     CERTIFICATE_TIER_RANK,
@@ -304,6 +304,7 @@ async def deliver_alert(
     escalate: bool = False,
     notify: bool = True,
     own_notice: bool = False,
+    outage_cause: dict | None = None,
 ) -> str:
     """Raise an alert about a topology entity: a monitoring alert on its
     inventory host when it has one, else straight to the notification
@@ -325,7 +326,9 @@ async def deliver_alert(
 
     ``notify=False``: the alert's notice is in a down summary; it is stored
     and goes to the SIEM sinks only. ``own_notice``: as in
-    ``create_monitoring_alert``."""
+    ``create_monitoring_alert``. ``outage_cause`` is kept with a monitoring
+    alert and is part of the notice either way."""
+    cause = {"outage_cause": outage_cause} if outage_cause else {}
     host = await db.get_host(int(host_id)) if host_id else None
     if host or subject_kind:
         alert_id = await db.create_monitoring_alert(
@@ -346,17 +349,18 @@ async def deliver_alert(
             subject_name=str(subject_name or name or "") if subject_kind else "",
             notify=notify,
             own_notice=own_notice,
+            outage_cause=outage_cause,
         )
         if not notify:
             event = _notice_event(alert_id, name, alert_type, metric, message, severity, value, threshold, dedup_key)
-            await siem_forwarder.enqueue_alert(event)
+            await siem_forwarder.enqueue_alert({**event, **cause})
         if escalate and severity == "critical":
             existing = await db.get_monitoring_alert(alert_id)
             if existing and existing.get("severity") == "warning" and not existing.get("acknowledged"):
                 await db.escalate_alert(alert_id, "critical", message=message, value=value)
         return "monitoring"
     event = _notice_event(dedup_key, name, alert_type, metric, message, severity, value, threshold, dedup_key)
-    await notification_channels.on_alert_created(event)
+    await notification_channels.on_alert_created({**event, **cause})
     return "notification"
 
 
@@ -421,10 +425,26 @@ async def _close_feed_down_alerts(row: dict) -> None:
         await db.resolve_monitoring_alerts(key, flapping.REPLACED_BY, notify=False)
 
 
+async def _last_snapshot(row: dict) -> dict:
+    """The last stored collection of the source of a down site, uplink or
+    device, for its outage cause; empty when there is none to use. Never raises."""
+    if row.get("provider") != "meraki" or row.get("entity_type") not in alert_outage_cause.ENTITY_TYPES:
+        return {}
+    try:
+        snapshot_id = dict(await db.get_latest_meraki_snapshot_ids()).get(int(row["org_ref"]))
+        stored = await db.get_meraki_snapshot(snapshot_id) if snapshot_id else None
+        return (stored or {}).get("snapshot") or {}
+    except Exception as exc:  # noqa: BLE001 - the alert goes out without a cause
+        LOGGER.warning("topology availability: snapshot for the outage cause not read: %s", type(exc).__name__)
+        return {}
+
+
 async def _raise_after_flapping(row: dict) -> None:
     """The normal down (or degraded) alert, with its notice, of an entity
     whose flapping alert is over while it is not up."""
     state = str(row.get("state") or "")
+    ident = (str(row["entity_type"]), str(row["entity_id"]))
+    causes = await alert_outage_cause.causes([row], await _last_snapshot(row), lost_now=False)
     await deliver_alert(
         host_id=row.get("host_id"),
         name=row["name"],
@@ -434,6 +454,7 @@ async def _raise_after_flapping(row: dict) -> None:
         severity="critical" if state == "down" else "warning",
         dedup_key=dedup_key(row),
         own_notice=True,
+        outage_cause=causes.get(ident),
     )
 
 
@@ -622,6 +643,7 @@ async def _raise_alert(t: dict, *, folded: bool = False) -> str:
         severity="critical" if t["new_state"] == "down" else "warning",
         dedup_key=dedup_key(t),
         escalate=True,
+        outage_cause=t.get("outage_cause"),
         **stored,
     )
 
@@ -937,6 +959,8 @@ async def record_snapshot_states(
         and not (index and index.covered({**t, "meta": metas.get((t["entity_type"], t["entity_id"]), {})}))
     ]
     org_name = str((snapshot.get("org") or {}).get("name") or "")
+    # Why the sites (by their appliance) and uplinks about to alert are likely down.
+    outage_causes = await alert_outage_cause.causes(down, snapshot, now=now)
     summed, woken = await _down_summary(
         provider,
         org_ref,
@@ -971,6 +995,7 @@ async def record_snapshot_states(
                     "behind_note": cause.notes.get((t["entity_type"], t["entity_id"]), ""),
                     "meta": metas.get((t["entity_type"], t["entity_id"]), {}),
                     **({"incident_rows": incident_rows} if provider == "meraki" else {}),
+                    "outage_cause": outage_causes.get((t["entity_type"], t["entity_id"])),
                 },
                 folded=dedup_key(t) in summed,
             )

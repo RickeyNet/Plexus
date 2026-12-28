@@ -17,6 +17,7 @@ must satisfy the Vendor Monitoring Parity Standard. Per-file one-liners are in
 | Shared snapshot format (reference normaliser) | `netcontrol/integrations/meraki/normalize.py` (`build_snapshot`, `status_snapshot`, `_STATUS_RANK`, `_UPLINK_STATUS`) |
 | A site's WAN facts as one vendor-neutral record (uplinks, ISP, ASN, loss, latency, tunnels, address) | `netcontrol/wan_facts.py`; Meraki reader of a stored snapshot: `netcontrol/integrations/meraki/wan_facts.py` (`read_site_wan_facts`) |
 | The likely cause of a site's lost connectivity, with a confidence and the evidence (pure; reads only the WAN record) | `netcontrol/outage_cause.py` (`likely_cause`) |
+| The cause a site or uplink down alert carries (which providers have a reader, time budget, never raises) | `netcontrol/alert_outage_cause.py` (`causes`), asked by the availability tracker; stored in `monitoring_alerts.outage_cause`, shown in notices by `outage_cause_of` (`netcontrol/routes/notification_channels.py`) |
 | Status vocabulary -> up/degraded/down/unknown | `netcontrol/integrations/availability.py` (`extract_entity_states`, `NODE_STATES`, `EDGE_STATES`, `METRIC_KEYS`, `_SITE_PROVIDERS`, `_edge_type`) |
 | Availability tracker (transitions, alerts, mutes) | `netcontrol/routes/topology_availability.py` (`record_snapshot_states`, `deliver_alert`), `routes/db/topology_availability.py` |
 | Topology SLA targets | `netcontrol/routes/topology_sla.py` (`evaluate_topology_sla_targets`) |

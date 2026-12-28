@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Monitoring, Meraki: when a site's appliance or a WAN uplink goes down, its availability alert now carries the likely cause, how sure Plexus is and the evidence in its notification. The appliance's alert also keeps it; an uplink's cause is in the notification only. See [Likely outage cause](docs/meraki-alerts.md#likely-outage-cause).
 - Fixed: Monitoring: the **Never monitored** view of **Interfaces down** no longer shows an old **Down since** time for an interface the polls leave out. It shows `-`, since when it last went down is not known.
 - Fixed: moving a legacy SQLite install to PostgreSQL no longer fails with `setval: value 0 is out of bounds` when a table such as jobs or credentials has no rows.
 - Fixed: Monitoring: editing a **not monitored** rule whose type is not one the form offers now shows that type in the **Type** field, not **Any type**.
