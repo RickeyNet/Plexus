@@ -210,21 +210,17 @@ lists, dashboard lists and switcher, setup guide and Top Talkers (flow addresses
   /api/availability/topology/entity` returns `{entity, sla, host, alerts}`
   summary entities carry `behind`. `topologyEntityReasons` writes an
   entity's why, `slaMiss.ts` a missed target's.
-- 2026-12-12 (MC-12; its map rows dropped: ServiceListTab, ProbesTab,
-  PathTestsTab and their details): details are list parameters
+- 2026-12-12 (MC-12): details are list parameters
   (`lib/serviceMonitoringPaths.ts`): `?service=`, `?probe=`, `?path_test=`,
   opened by `useDetailParam`; a gone id says "not found". Services keep
   `?days=`. Why: `serviceCauses`, `probeReasonLine`, `pathTestReasonLine`
   (`lastAnsweringHop`).
-- 2026-12-12 (MC-13; its map rows dropped: CapacityTab, DhcpPoolsPanel,
-  QosTopDropsPanel): filters in the URL (`?metric=`, `?range=`, `?group=`,
+- 2026-12-12 (MC-13): filters in the URL (`?metric=`, `?range=`, `?group=`,
   `?threshold=`, `none` = cleared; `?dhcp_q=`, `?dhcp_level=`). Why:
   `capacityReasonLine`, `dhcpPoolReason`, `qosDropReason`. An estimate
   opens `capacityChartPath` (Overview `?metric=`: CPU / memory outlined,
   others charted on top); a pool `?pool=<id>`; a QoS class `?if=`.
-- 2026-12-12 (MC-15; its map rows dropped: the Dashboard panels,
-  AlertsRightNow, NodeDetails, MonitoringSummary, HostDataTabs, EdgeDetails,
-  HostPanel): a Needs attention / Right now `Issue` lists `IssueItem`s
+- 2026-12-12 (MC-15): a Needs attention / Right now `Issue` lists `IssueItem`s
   (`{text, to?, why?}`, `criticalIssues.ts`); `IssueList` links each item,
   the count and the action open `target`, and `issueReason` writes the row's
   line (the first item's why). A Dashboard device's why is `deviceWhy`
@@ -238,8 +234,7 @@ lists, dashboard lists and switcher, setup guide and Top Talkers (flow addresses
   view, type `device`); the state mark opens it, the alert pill
   `alertsHref`. Inventory host panel: `useHostHealth`, badge to the device
   page, top reason via `reasonLink`.
-- 2026-12-12 (MC-14; its map rows dropped: RulesTab, SuppressionsTab,
-  SlaTargetsTab, SyslogRulesTab, TrapRulesSection): six sub-tabs
+- 2026-12-12 (MC-14): six sub-tabs
   (`CONFIGURE_TABS`): Rules (`ConfigureRulesTab.tsx`, `?kind=`
   `metric|syslog|trap|feed|grouping`; feeds are a Kind),
   Suppressions, SLA Targets, OID Profiles, Graphs (`GraphsTab.tsx`,
@@ -250,7 +245,7 @@ lists, dashboard lists and switcher, setup guide and Top Talkers (flow addresses
   unacknowledged, object scope; `RuleAlertCount`): an alert rule by id
   (Alerts `?rule=<id>`), a syslog or trap rule by metric (`?metric=`; no
   `rule_id`). One-device scope: `ScopeLabel`.
-- 2026-12-12 (MC-17; its row dropped): the catalog
+- 2026-12-12 (MC-17): the catalog
   `netcontrol/alert_guidance.py` gives alert detail and health reasons
   `guidance`, list rows `guidance_key` (`/api/monitoring/alert-guidance`);
   UI: `WhatToCheck`.

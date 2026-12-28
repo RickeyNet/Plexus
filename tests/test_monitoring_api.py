@@ -243,7 +243,7 @@ def test_rule_capacity_threshold(monkeypatch, request):
 
     def _refused(resp) -> None:
         assert resp.status_code == 400, resp.text
-        assert "capacity_threshold_pct" in resp.json()["detail"]
+        assert "capacity_threshold_pct" in resp.json()["error"]["message"]
 
     assert _stored(_create()) == 80
     assert _stored(_create(capacity_threshold_pct=1000)) == 1000
