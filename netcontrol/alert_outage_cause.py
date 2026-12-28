@@ -8,7 +8,8 @@ stored snapshot in ``_reader``; the rules that pick the cause
 
 A site's cause goes to the alert that stands for it. A vendor that tracks
 sites (Cato) has a site entity; a Meraki site has none: when it goes dark, the
-alert is that of its appliance, and the uplinks are held behind it. So the
+alert is that of its appliance, and the uplinks are held behind it. An
+OPNsense firewall has no site entity either: its gateways alert as uplinks. So the
 down alert of an appliance gets the site's cause, unless another appliance of
 the site still works (a standby pair: the site is not down). Other devices get
 none.
@@ -56,6 +57,10 @@ def _reader(provider: str) -> Reader | None:
         from netcontrol.integrations.cato.wan_facts import read_sites_wan_facts as read_cato
 
         return read_cato
+    if provider == "opnsense":
+        from netcontrol.integrations.opnsense.wan_facts import read_sites_wan_facts as read_opnsense
+
+        return read_opnsense
     return None
 
 

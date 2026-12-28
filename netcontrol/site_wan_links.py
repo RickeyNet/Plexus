@@ -81,12 +81,14 @@ class CircuitIsps:
     def host_ids(self) -> list[int]:
         return sorted({host_id for host_id, _ in self._by_host})
 
-    def isp(self, host_ids: Collection[int], interface: str) -> str | None:
-        """The provider on ``interface`` of a device that is any of these
-        hosts; ``None`` when there is none, or two claim it."""
+    def isp(self, host_ids: Collection[int], *interfaces: str) -> str | None:
+        """The provider on a link of a device that is any of these hosts;
+        ``interfaces`` are the names the link goes by. ``None`` when there is
+        none, or two claim it."""
         names: set[str] = set()
         for host_id in host_ids:
-            names |= self._by_host.get((host_id, iface_key(interface)), set())
+            for interface in interfaces:
+                names |= self._by_host.get((host_id, iface_key(interface)), set())
         return names.pop() if len(names) == 1 else None
 
 
@@ -115,6 +117,12 @@ async def _read_links(provider: str, org_ref: int, snapshot: dict, entities: lis
     sites = {_text(s.get("id")): s for s in snapshot.get("sites") or [] if isinstance(s, dict)}
     ports = {
         (_text(e.get("a")), _text(e.get("b"))): _text(e.get("b_port"))
+        for e in snapshot.get("edges") or []
+        if isinstance(e, dict) and e.get("kind") == "uplink"
+    }
+    # Other names a link goes by (the interface an OPNsense gateway is on).
+    aliases = {
+        (_text(e.get("b")), _text(e.get("b_port"))): e.get("interfaces") or []
         for e in snapshot.get("edges") or []
         if isinstance(e, dict) and e.get("kind") == "uplink"
     }
@@ -159,7 +167,9 @@ async def _read_links(provider: str, org_ref: int, snapshot: dict, entities: lis
             }
         )
     circuits = await CircuitIsps.load() if uplinks else CircuitIsps()
-    await name_networks(uplinks, lambda u: circuits.isp(hosts.get(u.device, ()), u.name))
+    await name_networks(
+        uplinks, lambda u: circuits.isp(hosts.get(u.device, ()), u.name, *aliases.get((u.device, u.name), ()))
+    )
     placed = await db.list_host_positions({h for u in uplinks for h in hosts.get(u.device, ())})
     for row, uplink in zip(rows, uplinks, strict=True):
         site = sites.get(row["site_id"]) or {}

@@ -25,6 +25,7 @@ __all__ = [
     "delete_orphaned_site_wan_links",
     "last_source_seen",
     "list_host_positions",
+    "list_host_sites",
     "list_site_wan_links",
     "list_source_hosts",
     "load_site_links",
@@ -166,19 +167,35 @@ async def list_source_hosts(provider: str, org_ref: int) -> list[dict]:
     )
 
 
-async def list_host_positions(host_ids: Iterable[int]) -> dict[int, tuple[float, float]]:
-    """The position of the Geolocation site each of these hosts is placed at;
-    a host placed at none, or at one without coordinates, is left out."""
+async def list_host_sites(host_ids: Iterable[int]) -> dict[int, dict]:
+    """The Geolocation site each of these hosts is placed at (``address``,
+    ``lat``, ``lng``; the last two ``None`` without coordinates), one with
+    coordinates first; a host placed at none is left out."""
     ids = sorted({int(i) for i in host_ids})
     if not ids:
         return {}
     rows = await _select(
-        """SELECT p.host_id, s.lat, s.lng
+        """SELECT p.host_id, s.address, s.lat, s.lng
            FROM geo_placements p
            JOIN geo_floors f ON f.id = p.floor_id
            JOIN geo_sites s ON s.id = f.site_id
-           WHERE s.lat IS NOT NULL AND s.lng IS NOT NULL AND p.host_id = ANY(CAST(? AS bigint[]))
-           ORDER BY p.id DESC""",
+           WHERE p.host_id = ANY(CAST(? AS bigint[]))
+           ORDER BY (s.lat IS NOT NULL AND s.lng IS NOT NULL), p.id DESC""",
         (ids,),
     )
-    return {int(r["host_id"]): (float(r["lat"]), float(r["lng"])) for r in rows}
+    found: dict[int, dict] = {}
+    for r in rows:
+        placed = r["lat"] is not None and r["lng"] is not None
+        found[int(r["host_id"])] = {
+            "address": str(r["address"] or ""),
+            "lat": float(r["lat"]) if placed else None,
+            "lng": float(r["lng"]) if placed else None,
+        }
+    return found
+
+
+async def list_host_positions(host_ids: Iterable[int]) -> dict[int, tuple[float, float]]:
+    """The position of the Geolocation site each of these hosts is placed at;
+    a host placed at none, or at one without coordinates, is left out."""
+    sites = await list_host_sites(host_ids)
+    return {h: (s["lat"], s["lng"]) for h, s in sites.items() if s["lat"] is not None}
