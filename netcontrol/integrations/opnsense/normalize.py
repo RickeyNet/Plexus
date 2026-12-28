@@ -1762,7 +1762,17 @@ class _Builder:
                 label="Gateway",
                 detail=detail,
                 metrics=gateway_metrics(item),
+                # What a circuit record may call the link besides the gateway.
+                interfaces=self._interface_names(address),
             )
+
+    def _interface_names(self, gateway: str) -> list[str]:
+        """The description, identifier and device of the one interface that
+        has ``gateway``; empty when none or several have it."""
+        rows = [r for r in self.interfaces if gateway and gateway in (r.get("gateways") or [])]
+        if len(rows) != 1:
+            return []
+        return [n for key in ("description", "identifier", "device") if (n := _text(rows[0].get(key)))]
 
     # ── Tunnels ────────────────────────────────────────────────────────────
 

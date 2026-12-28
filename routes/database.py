@@ -64,6 +64,8 @@ Tables:
     escalation_policies    - steps of channels and on-call rotations notified while an alert stays open (migration 0204)
     oncall_rotations       - members taking turns on call, named by an escalation policy step (migration 0204)
     alert_escalation_steps - each escalation policy step an alert reached: its timeline (migration 0204)
+    site_wan_links         - each site's WAN links with their ISP and position, of every integration, compared to
+                             find a regional ISP outage (migration 0257)
     host_vendor_status     - newest vendor-specific poll state per host, e.g. an APC UPS (migration 0114)
     route_snapshots        - route table captures for churn detection
     route_changes          - per-prefix route table changes between two reads, with route_watches (migration 0169)
@@ -1298,7 +1300,10 @@ CREATE TABLE IF NOT EXISTS monitoring_alerts (
     notices_quiet_before TEXT,
     -- On a flapping alert a person resolved: the ``resolved_at`` the next
     -- flapping or reachability check has followed up (migration 0253).
-    resolve_followed_up TEXT
+    resolve_followed_up TEXT,
+    -- The likely cause of the outage as JSON (cause, confidence, evidence);
+    -- NULL: none (migration 0256).
+    outage_cause    TEXT
 );
 -- Open alerts only: dedup and resolve look up unacknowledged rows, which
 -- stay few while acknowledged ones accumulate until retention. Unique: one
@@ -4078,6 +4083,27 @@ CREATE TABLE IF NOT EXISTS lab_drift_runs (
 );
 CREATE INDEX IF NOT EXISTS idx_lab_drift_runs_device
     ON lab_drift_runs (lab_device_id, checked_at);
+
+-- 0257: the WAN links of every site an integration reports, with the ISP and
+-- position each had when last read (netcontrol/site_wan_links.py). Kept
+-- while the site is offline, when the vendor stops reporting them. gap_at:
+-- the last read of the source that came after a long time without one.
+CREATE TABLE IF NOT EXISTS site_wan_links (
+    provider    TEXT    NOT NULL,
+    org_ref     INTEGER NOT NULL,
+    entity_id   TEXT    NOT NULL,
+    device_id   TEXT    NOT NULL,
+    site_id     TEXT    NOT NULL,
+    name        TEXT    NOT NULL DEFAULT '',
+    isp         TEXT    NOT NULL DEFAULT '',
+    isp_source  TEXT    NOT NULL DEFAULT '',
+    asn         BIGINT,
+    lat         REAL,
+    lng         REAL,
+    place       TEXT    NOT NULL DEFAULT '',
+    gap_at      TEXT    NOT NULL DEFAULT '',
+    PRIMARY KEY (provider, org_ref, entity_id)
+);
 """
 
 
@@ -5149,6 +5175,7 @@ from routes.db.incidents import *  # noqa: E402,F403
 from routes.db.intended_config import *  # noqa: E402,F403
 from routes.db.interface_history import *  # noqa: E402,F403
 from routes.db.inventory import *  # noqa: E402,F403
+from routes.db.inventory_sites import *  # noqa: E402,F403
 from routes.db.ipam import *  # noqa: E402,F403
 from routes.db.ipam_model import *  # noqa: E402,F403
 from routes.db.ipam_reach import *  # noqa: E402,F403
@@ -5170,6 +5197,7 @@ from routes.db.opnsense_alias_tables import *  # noqa: E402,F403
 from routes.db.opnsense_filterlog import *  # noqa: E402,F403
 from routes.db.opnsense_rule_counters import *  # noqa: E402,F403
 from routes.db.organization import *  # noqa: E402,F403
+from routes.db.outage_review import *  # noqa: E402,F403
 from routes.db.path_tests import *  # noqa: E402,F403
 from routes.db.playbooks import *  # noqa: E402,F403
 from routes.db.poll_intervals import *  # noqa: E402,F403
@@ -5187,6 +5215,7 @@ from routes.db.secrets_providers import *  # noqa: E402,F403
 from routes.db.security_events import *  # noqa: E402,F403
 from routes.db.services import *  # noqa: E402,F403
 from routes.db.session_locks import *  # noqa: E402,F403
+from routes.db.site_wan_links import *  # noqa: E402,F403
 from routes.db.software import *  # noqa: E402,F403
 from routes.db.software_eol import *  # noqa: E402,F403
 from routes.db.source_status import *  # noqa: E402,F403

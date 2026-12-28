@@ -57,12 +57,13 @@ from urllib.parse import urlencode
 import routes.database as db
 from routes.db.host_dependencies import parse_behind
 
-from netcontrol import flapping
+from netcontrol import alert_outage_cause, flapping, outage_review, site_wan_links
 from netcontrol.integrations.availability import (
     CERTIFICATE_CRITICAL_DAYS,
     CERTIFICATE_TIER_RANK,
     CERTIFICATE_TIER_SEVERITY,
     CERTIFICATE_WARNING_DAYS,
+    CLOUD_PROVIDERS,
     FAILOVER_ROLES,
     certificate_expiry_text,
     clean_entity_types,
@@ -71,6 +72,7 @@ from netcontrol.integrations.availability import (
 from netcontrol.integrations.link_metrics import SAMPLE_KEYS, lookback_since, new_samples
 from netcontrol.integrations.meraki.alerts import DEVICE_DOWN
 from netcontrol.integrations.meraki.incident_match import summary_text
+from netcontrol.integrations.traffic import store_time
 from netcontrol.public_url import absolute_url, load_base_url
 from netcontrol.routes import entity_root_cause, meraki_incident_evidence, notification_channels, siem_forwarder
 from netcontrol.telemetry import configure_logging
@@ -304,6 +306,7 @@ async def deliver_alert(
     escalate: bool = False,
     notify: bool = True,
     own_notice: bool = False,
+    outage_cause: dict | None = None,
 ) -> str:
     """Raise an alert about a topology entity: a monitoring alert on its
     inventory host when it has one, else straight to the notification
@@ -325,7 +328,9 @@ async def deliver_alert(
 
     ``notify=False``: the alert's notice is in a down summary; it is stored
     and goes to the SIEM sinks only. ``own_notice``: as in
-    ``create_monitoring_alert``."""
+    ``create_monitoring_alert``. ``outage_cause`` is kept with a monitoring
+    alert and is part of the notice either way."""
+    cause = {"outage_cause": outage_cause} if outage_cause else {}
     host = await db.get_host(int(host_id)) if host_id else None
     if host or subject_kind:
         alert_id = await db.create_monitoring_alert(
@@ -346,17 +351,18 @@ async def deliver_alert(
             subject_name=str(subject_name or name or "") if subject_kind else "",
             notify=notify,
             own_notice=own_notice,
+            outage_cause=outage_cause,
         )
         if not notify:
             event = _notice_event(alert_id, name, alert_type, metric, message, severity, value, threshold, dedup_key)
-            await siem_forwarder.enqueue_alert(event)
+            await siem_forwarder.enqueue_alert({**event, **cause})
         if escalate and severity == "critical":
             existing = await db.get_monitoring_alert(alert_id)
             if existing and existing.get("severity") == "warning" and not existing.get("acknowledged"):
                 await db.escalate_alert(alert_id, "critical", message=message, value=value)
         return "monitoring"
     event = _notice_event(dedup_key, name, alert_type, metric, message, severity, value, threshold, dedup_key)
-    await notification_channels.on_alert_created(event)
+    await notification_channels.on_alert_created({**event, **cause})
     return "notification"
 
 
@@ -421,10 +427,27 @@ async def _close_feed_down_alerts(row: dict) -> None:
         await db.resolve_monitoring_alerts(key, flapping.REPLACED_BY, notify=False)
 
 
+async def _last_snapshot(row: dict) -> dict:
+    """The last stored collection of the source of a down site, uplink or
+    device, for its outage cause; empty when there is none to use. Never raises."""
+    provider = str(row.get("provider") or "")
+    if not alert_outage_cause.has_reader(provider) or row.get("entity_type") not in alert_outage_cause.ENTITY_TYPES:
+        return {}
+    try:
+        snapshot_id = dict(await db.get_latest_meraki_snapshot_ids()).get(int(row["org_ref"]))
+        stored = await db.get_meraki_snapshot(snapshot_id) if snapshot_id else None
+        return (stored or {}).get("snapshot") or {}
+    except Exception as exc:  # noqa: BLE001 - the alert goes out without a cause
+        LOGGER.warning("topology availability: snapshot for the outage cause not read: %s", type(exc).__name__)
+        return {}
+
+
 async def _raise_after_flapping(row: dict) -> None:
     """The normal down (or degraded) alert, with its notice, of an entity
     whose flapping alert is over while it is not up."""
     state = str(row.get("state") or "")
+    ident = (str(row["entity_type"]), str(row["entity_id"]))
+    causes = await alert_outage_cause.causes([row], await _last_snapshot(row), lost_now=False)
     await deliver_alert(
         host_id=row.get("host_id"),
         name=row["name"],
@@ -434,6 +457,7 @@ async def _raise_after_flapping(row: dict) -> None:
         severity="critical" if state == "down" else "warning",
         dedup_key=dedup_key(row),
         own_notice=True,
+        outage_cause=causes.get(ident),
     )
 
 
@@ -622,6 +646,7 @@ async def _raise_alert(t: dict, *, folded: bool = False) -> str:
         severity="critical" if t["new_state"] == "down" else "warning",
         dedup_key=dedup_key(t),
         escalate=True,
+        outage_cause=t.get("outage_cause"),
         **stored,
     )
 
@@ -863,6 +888,11 @@ async def record_snapshot_states(
     ``base_snapshot`` (its last collection; ``snapshot`` when not given).
     Alerts, mutes and recoveries work as for a collection."""
     clean = frozenset() if status_read else clean_entity_types(provider, snapshot)
+    # A cloud has no sites behind an ISP.
+    has_wan = provider not in CLOUD_PROVIDERS
+    read_at = now or store_time(datetime.now(UTC))
+    if has_wan:
+        await site_wan_links.note_read(provider, org_ref, read_at)
     try:
         snapshot = snapshot or {}
         entities = [e.as_dict() for e in extract_entity_states(provider, org_ref, snapshot)]
@@ -874,7 +904,7 @@ async def record_snapshot_states(
             entities,
             org_name=str((snapshot.get("org") or {}).get("name") or ""),
             snapshot_ref=snapshot_ref,
-            now=now,
+            now=read_at,
             clean_types=clean,
             status_read=status_read,
         )
@@ -893,6 +923,8 @@ async def record_snapshot_states(
         }
     if not status_read:
         await _record_metrics(provider, org_ref, entities, now)
+        if has_wan:
+            await site_wan_links.record(provider, org_ref, snapshot, entities, clean=clean)
     removed = await finish_removal(result["removed"])
     if "device" in clean:
         await _drop_site_mutes_of_gone_sites(provider, org_ref, snapshot)
@@ -937,6 +969,9 @@ async def record_snapshot_states(
         and not (index and index.covered({**t, "meta": metas.get((t["entity_type"], t["entity_id"]), {})}))
     ]
     org_name = str((snapshot.get("org") or {}).get("name") or "")
+    # Why the sites (by their appliance) and uplinks about to alert are likely down.
+    regional = await site_wan_links.outages(provider, org_ref, down, now=read_at) if has_wan else {}
+    outage_causes = await alert_outage_cause.causes(down, snapshot, now=now, regional=regional)
     summed, woken = await _down_summary(
         provider,
         org_ref,
@@ -971,6 +1006,7 @@ async def record_snapshot_states(
                     "behind_note": cause.notes.get((t["entity_type"], t["entity_id"]), ""),
                     "meta": metas.get((t["entity_type"], t["entity_id"]), {}),
                     **({"incident_rows": incident_rows} if provider == "meraki" else {}),
+                    "outage_cause": outage_causes.get((t["entity_type"], t["entity_id"])),
                 },
                 folded=dedup_key(t) in summed,
             )
@@ -1025,6 +1061,11 @@ async def record_snapshot_states(
             await db.resolve_monitoring_alerts(dedup_key(t), "auto-resolved", notify=bool(t.get("host_id")))
         except Exception as exc:  # noqa: BLE001 - delivery must never break the collection
             LOGGER.warning("topology availability: resolving %s failed: %s", dedup_key(t), type(exc).__name__)
+    if has_wan:
+        # What was only learned since an outage ended: its cause may be power.
+        await outage_review.review(provider, org_ref, now=read_at)
+        # The open alerts of every source: this read may have added sites to an outage.
+        await site_wan_links.refresh_alerts(provider, org_ref, now=read_at)
     if result["transitions"]:
         LOGGER.info(
             "topology availability: %s org %s: %s entities, %s change(s), %s alert(s)",

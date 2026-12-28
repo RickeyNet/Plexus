@@ -1,7 +1,7 @@
 // Monitoring > Alerts > one alert (/monitoring/alerts/:alertId): everything
 // known about an alert (GET /api/monitoring/alerts/{id}): its facts, what
 // raised it (the rule a link to its editor), the measured value against the
-// threshold over time, its own timeline (raised, notified on which channel,
+// threshold over time, the likely cause of an outage (`OutageCauseSection`), its own timeline (raised, notified on which channel,
 // escalated, acknowledged, cleared or resolved), its handling (owner,
 // acknowledge for a while or until resolved, resolve, notes), its host (inventory record, monitoring
 // mode, the topology source device it is linked to), what to check next
@@ -50,6 +50,7 @@ import { AlertLifecyclePanel } from './AlertLifecyclePanel';
 import { AlertPathMode } from './AlertPathMode';
 import { alertChartRange, alertCompareTo, alertFlowLink, alertSampleMetric, alertTimeline, alertValueSeries } from './alertDetailParts';
 import { alertOrigin } from './alertOrigin';
+import { OutageCauseSection } from './OutageCauseSection';
 import { ProblemMap } from './ProblemMap';
 import { baselineMetricOfAlert } from './baselineRules';
 import {
@@ -245,6 +246,8 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
           </p>
         )}
       </section>
+
+      <OutageCauseSection stored={alert.outage_cause} />
 
       <ProblemMap kind="alerts" id={alert.id} centerHostId={alert.host_id} />
 
