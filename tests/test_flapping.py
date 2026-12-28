@@ -345,6 +345,23 @@ async def test_host_down_after_flapping_is_notified_from_an_incident(grouped_not
     assert _down_notices(grouped_notices) == grouped_notices
 
 
+async def test_host_flapping_resolved_by_a_person_while_down_is_notified_from_an_incident(grouped_notices):
+    host = await _site_host()
+    await _poll(host, "ok")
+    await _other_alerts(host, 2)
+    await _poll(host, "error", "ok", "error", "ok", "error")
+    (flap,) = [a for a in await db_module.get_monitoring_alerts(acknowledged=False) if a["metric"] == "host_flapping"]
+    assert flap["incident_id"] is not None
+    grouped_notices.clear()
+
+    assert await db_module.resolve_alerts_by_operator([flap["id"]], "admin") == 1
+    for _ in range(2):  # the second pass adds nothing
+        await monitoring._evaluate_host_reachability([])
+    assert "host_down" in await _open()
+    assert len(grouped_notices) == 1
+    assert _down_notices(grouped_notices) == grouped_notices
+
+
 async def test_collected_device_down_after_flapping_is_notified_from_an_incident(grouped_notices):
     host = await _site_host()
     await _collect(host, "online")

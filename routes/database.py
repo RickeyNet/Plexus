@@ -1297,7 +1297,7 @@ CREATE TABLE IF NOT EXISTS monitoring_alerts (
     -- it are not sent (migration 0250).
     notices_quiet_before TEXT,
     -- On a flapping alert a person resolved: the ``resolved_at`` the next
-    -- flapping check has followed up (migration 0253).
+    -- flapping or reachability check has followed up (migration 0253).
     resolve_followed_up TEXT
 );
 -- Open alerts only: dedup and resolve look up unacknowledged rows, which

@@ -1849,7 +1849,10 @@ collect; not sites, services or certificates.
   takes the same number of new changes to start again. A collected device,
   link or tunnel that is still down or degraded when you resolve it gets its
   normal alert with one notice at the next check (within a minute), unless it
-  is muted, not monitored or down behind another.
+  is muted, not monitored or down behind another. A polled device that is
+  still down when you resolve it gets its down alert at the next check, with
+  its notice also when it joins an [incident](#incidents); while it is
+  suppressed or down behind another, that waits until it no longer is.
 
 The changes are counted from the stored state history, so a restart of
 Plexus changes nothing. A change between two polls or collections is not
