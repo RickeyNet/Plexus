@@ -15,6 +15,7 @@ from netcontrol.drivers.aruba import ArubaOSSwitchDriver
 from netcontrol.drivers.base import ImageUploadError
 from netcontrol.routes import upgrades
 
+_CONNECT = upgrades._connect_device  # the ``run`` fixture replaces it
 _IMAGE = "WC_16_11_0002.swi"
 _CONTENT = b"invented image bytes " * 500
 _SIZE = len(_CONTENT)
@@ -288,6 +289,23 @@ async def test_a_session_dropped_before_the_backup_copies_nothing(run) -> None:
     await _prestage()
     assert row["prestage_status"] == "failed" and "Config backup failed" in row["error_message"]
     assert switch.uploads == []
+
+
+@pytest.mark.asyncio
+async def test_an_operator_level_account_is_refused(run, monkeypatch: pytest.MonkeyPatch) -> None:
+    switch, row, *_, tmp_path = run
+
+    def operator_session(**device):
+        # The session asks for manager level as it opens and stays at ">".
+        raise ValueError("Failed to enter enable mode. Please ensure you pass the 'secret' argument")
+
+    monkeypatch.setattr(upgrades, "_connect_device", _CONNECT)
+    monkeypatch.setattr(upgrades, "ConnectHandler", operator_session)
+    await _prestage(retries=1)
+    assert row["prestage_status"] == "failed"
+    assert "does not reach manager level" in row["error_message"]
+    assert not (tmp_path / "backups").exists()
+    assert switch.uploads == [] and switch.commands == []
 
 
 @pytest.mark.asyncio
@@ -644,3 +662,17 @@ async def test_a_stale_run_fails_only_this_platform(monkeypatch: pytest.MonkeyPa
     # A row that has moved on is left alone.
     await db.update_upgrade_device(device_id, activate_status="completed")
     assert not await db.fail_interrupted_upgrade_step(device_id, "activate_status", "late")
+
+
+# ── The image library ────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("stored", ["aos-cx", "iosxe", ""])
+def test_an_image_stored_earlier_is_read_as_aos_switch(stored: str) -> None:
+    listed = upgrades._with_version({"filename": "WC_16_07_0002.swi", "platform": stored, "version": ""})
+    assert listed["platform"] == "aos-switch"
+
+
+def test_an_aos_cx_image_is_not_read_as_aos_switch() -> None:
+    listed = upgrades._with_version({"filename": "FL_10_13_1000.swi", "platform": "aos-cx", "version": ""})
+    assert listed["platform"] == "aos-cx"
