@@ -2506,6 +2506,14 @@ mode (**Full**, **Ping only**, **From topology source**, **Off** or
 **Inherit from group**), then confirms with the number of devices that will
 change, what **Off** does and how many selected devices you may not change;
 those are left as they are.
+A host reported down shows **Down**, or
+**Unreachable behind** and the down host it is behind (see
+[Host down and unreachable hosts](#host-down-and-unreachable-hosts)).
+**Search devices…** finds hosts by hostname or IP
+address across every polled host (the server searches, not the page). The
+list shows 200 hosts a page, by hostname; **Previous** and **Next** move
+between pages when there are more. **Poll Now** polls every host now and
+shows the progress per host. The tab refreshes every 60 seconds.
 
 **Undoing a monitoring change.** A change of many devices at once (**Set
 monitoring** here or in an inventory group's host selection, and **Stop
@@ -2522,14 +2530,6 @@ that altered a device. A change of one device on its host form, or of a
 group's mode, has no undo, nor do changes made before this was added. The API
 is `GET /api/hosts/monitoring-mode/changes` and `POST
 /api/hosts/monitoring-mode/changes/{id}/undo`.
-A host reported down shows **Down**, or
-**Unreachable behind** and the down host it is behind (see
-[Host down and unreachable hosts](#host-down-and-unreachable-hosts)).
-**Search devices…** finds hosts by hostname or IP
-address across every polled host (the server searches, not the page). The
-list shows 200 hosts a page, by hostname; **Previous** and **Next** move
-between pages when there are more. **Poll Now** polls every host now and
-shows the progress per host. The tab refreshes every 60 seconds.
 
 ### Interfaces down
 
@@ -3823,7 +3823,9 @@ without one does not match a choice by model until the model is known; choose
 the device type or category to leave it out from the start.
 
 The API: `GET` and `POST /api/monitoring-kind-rules`, `POST
-/api/monitoring-kind-rules/preview`, `PUT
+/api/monitoring-kind-rules/preview`, `POST /api/monitoring-kind-rules/shared`
+(from a list of `host_ids`, the device type, category and model they all share,
+empty where they differ; it fills in the form from an alert's devices), `PUT
 /api/monitoring-kind-rules/{rule_id}/enabled` and `DELETE
 /api/monitoring-kind-rules/{rule_id}`.
 

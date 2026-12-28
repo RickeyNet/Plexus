@@ -21,6 +21,7 @@ import asyncio
 import netcontrol.app as app_module
 import pytest
 import routes.database as db
+import routes.db.monitoring as db_monitoring
 from netcontrol import monitored_hosts
 
 import pg_raw
@@ -1277,6 +1278,81 @@ def test_undo_bulk_change_is_audited_and_sends_no_overdue_escalation(monkeypatch
     assert audits[0][1]["detail"] == f"change={change_id} action=resolve restored=1 skipped=0 changed_since=0"
     assert _alert_rows()[w["a2"]]["notices_quiet_before"]
     assert client.post(f"{_CHANGES_URL}/{change_id}/undo").status_code == 404
+
+
+_UTC_MINUTES_AGO = "to_char((NOW() AT TIME ZONE 'UTC') - make_interval(mins => $1), 'YYYY-MM-DD HH24:MI:SS')"
+
+
+def test_undone_alerts_send_only_the_escalation_notices_due_after_the_undo(monkeypatch, request):
+    from netcontrol import escalation_policies
+    from netcontrol.routes import monitoring, state
+
+    client = _auth_client(monkeypatch, request)
+    w = _match_world()
+    monkeypatch.setitem(state.MONITORING_CONFIG, "escalation_enabled", True)
+    monkeypatch.setitem(state.MONITORING_CONFIG, "escalation_after_minutes", 30)
+    # Steps due 30 and 55 minutes after an alert was raised.
+    policy_id = asyncio.run(
+        db.create_escalation_policy(
+            name="Undo",
+            description="",
+            steps=[
+                {"after_minutes": 30, "channel_ids": ["noc-mail"], "rotation_id": None},
+                {"after_minutes": 55, "channel_ids": ["lead-page"], "rotation_id": None},
+            ],
+            repeat_after_minutes=0,
+            repeat_count=0,
+            is_default=True,
+            enabled=True,
+            created_by="admin",
+        )
+    )
+    asyncio.run(
+        pg_raw.execute(
+            f"UPDATE escalation_policies SET created_at = {_UTC_MINUTES_AGO} WHERE id = $2",  # nosec B608
+            120,
+            policy_id,
+        )
+    )
+    # a1 was raised 60 minutes ago, a6 35 minutes ago.
+    for key, age in (("a1", 60), ("a6", 35)):
+        asyncio.run(
+            pg_raw.execute(
+                f"UPDATE monitoring_alerts SET created_at = {_UTC_MINUTES_AGO} WHERE id = $2",  # nosec B608
+                age,
+                w[key],
+            )
+        )
+
+    change_id = client.post(_RESOLVE_URL, json={"metric": "cpu"}).json()["change_id"]
+    assert client.post(f"{_CHANGES_URL}/{change_id}/undo").json()["restored"] == 3
+    assert all(_alert_rows()[w[key]]["notices_quiet_before"] for key in ("a1", "a6"))
+    # As if the undo was 20 minutes ago, so a step can have come due since.
+    asyncio.run(
+        pg_raw.execute(
+            f"UPDATE monitoring_alerts SET notices_quiet_before = {_UTC_MINUTES_AGO} "  # nosec B608
+            "WHERE notices_quiet_before IS NOT NULL",
+            20,
+        )
+    )
+    sent: list[dict] = []
+
+    async def hook(alert: dict) -> None:
+        sent.append(alert)
+
+    monkeypatch.setattr(db_monitoring, "_alert_created_hook", hook)
+
+    # Severity escalation: a1's came due before the undo, a6's after it.
+    assert asyncio.run(monitoring._run_alert_escalation()) == 2
+    assert [(n["event"], n["alert_id"]) for n in sent] == [("escalated", w["a6"])]
+    rows = _alert_rows()
+    assert rows[w["a1"]]["severity"] == rows[w["a6"]]["severity"] == "critical"
+
+    # Policy steps: only a1's first came due before the undo.
+    sent.clear()
+    assert asyncio.run(escalation_policies.run_policy_pass()) == 3
+    assert sorted((n["alert_id"], n["step_number"]) for n in sent) == sorted([(w["a1"], 2), (w["a6"], 1)])
+    assert {n["event"] for n in sent} == {escalation_policies.POLICY_STEP_EVENT}
 
 
 def _detail_world() -> dict[str, int]:
