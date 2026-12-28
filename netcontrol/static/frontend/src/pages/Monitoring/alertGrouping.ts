@@ -2,7 +2,7 @@
  * The grouped view of the Alerts list (`?group_by=`): the choices, the names
  * of the groups and the address of an opened group. The server groups
  * (GET /api/monitoring/alerts/groups). Pure, unit tested in
- * alertGrouping.test.ts.
+ * AlertGroups.test.tsx.
  */
 import type { AlertGroup, AlertGroupBy } from '@/api/monitoring';
 import { deviceTypeName } from '@/lib/deviceTypes';
