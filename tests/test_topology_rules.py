@@ -212,6 +212,18 @@ async def test_down_for_needs_more_than_the_days_and_ends_when_it_is_up():
     assert await _matched() == set()  # down again: counted from then
 
 
+async def test_down_for_is_not_restarted_by_an_unknown_reading():
+    await db.create_topology_monitoring_rule(down_days=7)
+    # Dated from the real clock: the dashboard judges the rule at it, not at NOW.
+    today = datetime.now(UTC)
+    for days, state in ((20, "down"), (2, "unknown"), (1, "down")):
+        await db.apply_topology_entity_states(
+            "meraki", 7, [_entity("A", state)], now=(today - timedelta(days=days)).strftime(FMT)
+        )
+    summary = await tracking.dashboard_topology_summary()
+    assert (summary["entity_counts"]["down"], summary["entity_counts"]["not_monitored"]) == (0, 1)
+
+
 async def test_one_collected_later_matches_and_the_first_rule_is_named():
     first = await db.create_topology_monitoring_rule(name_contains="lab")
     await db.create_topology_monitoring_rule(site="Hub")

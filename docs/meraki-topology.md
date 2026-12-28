@@ -1195,6 +1195,10 @@ and is left out of the problem and down counts, the uptime averages and the
 SLA targets. Deleting, turning off or narrowing a rule makes its entities
 monitored again, and nothing is raised for what was already down.
 
+The days a thing has been down are counted from the first reading of it as down.
+A collection that reads it as unknown, or misses it, does not start the count
+again; reading it as up or degraded does.
+
 **Mute or rule?** Mute what you still care about and expect back: a site not
 installed yet, a repair under way. It is one entity or one site, needs a
 reason, keeps the state in the history and is meant to be removed. Make a
