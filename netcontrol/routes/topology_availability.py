@@ -430,7 +430,8 @@ async def _close_feed_down_alerts(row: dict) -> None:
 async def _last_snapshot(row: dict) -> dict:
     """The last stored collection of the source of a down site, uplink or
     device, for its outage cause; empty when there is none to use. Never raises."""
-    if row.get("provider") != "meraki" or row.get("entity_type") not in alert_outage_cause.ENTITY_TYPES:
+    provider = str(row.get("provider") or "")
+    if not alert_outage_cause.has_reader(provider) or row.get("entity_type") not in alert_outage_cause.ENTITY_TYPES:
         return {}
     try:
         snapshot_id = dict(await db.get_latest_meraki_snapshot_ids()).get(int(row["org_ref"]))

@@ -6,7 +6,8 @@ alert it is about to raise. A provider takes part by having a reader of its
 stored snapshot in ``_reader``; the rules that pick the cause
 (``netcontrol.outage_cause``) are the same for every provider.
 
-A Meraki site has no availability entity of its own: when it goes dark, the
+A site's cause goes to the alert that stands for it. A vendor that tracks
+sites (Cato) has a site entity; a Meraki site has none: when it goes dark, the
 alert is that of its appliance, and the uplinks are held behind it. So the
 down alert of an appliance gets the site's cause, unless another appliance of
 the site still works (a standby pair: the site is not down). Other devices get
@@ -51,7 +52,16 @@ def _reader(provider: str) -> Reader | None:
         from netcontrol.integrations.meraki.wan_facts import read_sites_wan_facts
 
         return read_sites_wan_facts
+    if provider == "cato":
+        from netcontrol.integrations.cato.wan_facts import read_sites_wan_facts as read_cato
+
+        return read_cato
     return None
+
+
+def has_reader(provider: str) -> bool:
+    """Whether an outage cause is read from the snapshots of ``provider``."""
+    return _reader(provider) is not None
 
 
 class _Snapshot:

@@ -90,7 +90,7 @@ class CircuitIsps:
         return names.pop() if len(names) == 1 else None
 
 
-def _kv(item: dict, *wanted: str) -> dict[str, str]:
+def section_values(item: dict, *wanted: str) -> dict[str, str]:
     """The first value of each wanted row in the detail sections of a site or node."""
     found: dict[str, str] = {}
     for section in item.get("sections") or []:
@@ -103,7 +103,7 @@ def _kv(item: dict, *wanted: str) -> dict[str, str]:
 
 def _place(site: dict) -> str:
     """The city a vendor names for a site, with its state and country."""
-    rows = _kv(site, "City", "State", "Country")
+    rows = section_values(site, "City", "State", "Country")
     if not rows.get("City"):
         return ""
     return "|".join(rows.get(key, "").lower() for key in ("City", "State", "Country"))
@@ -135,7 +135,7 @@ async def _read_links(provider: str, org_ref: int, snapshot: dict, entities: lis
         site_id = _text((nodes.get(device_id) or {}).get("site"))
         if not site_id:
             continue
-        told = _kv(wan, "Provider", "Public IP")
+        told = section_values(wan, "Provider", "Public IP")
         name = ports.get((_text(meta.get("a")), device_id)) or str(entity["entity_id"])
         isp = told.get("Provider") or None
         uplinks.append(

@@ -191,7 +191,7 @@ availability alert, whose message names the Meraki alert.
 
 ### Likely outage cause
 
-When a Meraki site or WAN uplink goes down, its availability alert carries
+When a Meraki or Cato site or WAN uplink goes down, its availability alert carries
 the likely cause: **Regional ISP outage** (below), **ISP link down**,
 **Circuit degradation**, **VPN or hub problem**, **Power problem** or
 **Unknown**, with a confidence (low, medium or high) and the evidence in plain words. Plexus reads it from what it has
@@ -203,6 +203,12 @@ of their own. An appliance whose standby partner still works gets no cause,
 and neither do switches, access points and other devices. Nor is there one
 when Meraki's own device-down alert came first and the availability alert is
 therefore not raised.
+
+A Cato site that goes down alerts as the site or, when its Socket is an
+inventory host, as the Socket, and either carries the site's cause. Only a
+Socket's alert is kept (as below); a site's cause is in its notification. See
+[Vendor monitoring coverage](vendor-monitoring-coverage.md) for what Cato
+supplies.
 
 - The cause is part of the alert's notification: email and chat messages end
   with **Likely cause** and the evidence, and webhook and PagerDuty payloads

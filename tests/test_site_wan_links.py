@@ -402,3 +402,17 @@ async def test_five_thousand_sites_take_no_query_per_site(monkeypatch):
     assert len(regional) == 2500
     assert {(o.affected, o.comparable) for o in regional.values()} == {(25, 25)}
     assert {cause["cause"] for cause in causes.values()} == {REGIONAL} and len(causes) == 2500
+
+
+async def test_a_cato_site_and_meraki_sites_on_one_isp_are_counted_together(notices):
+    """Two Meraki sites are too few: the Cato site is what makes them three."""
+    await _add_hosts()
+    await _all_up()
+    await _read(41, _meraki({"alpha": "dark", "bravo": "dark"}), 5)
+    assert (await _cause("alpha"))["cause"] != REGIONAL
+    await _read(43, _cato("dark"), 10, "cato")
+    cause = await _cause("alpha")
+    assert cause["cause"] == REGIONAL
+    assert f"3 of 5 comparable sites lost {FIBRE}" in cause["evidence"][0]
+    cato = [n.get("outage_cause") or {} for n in notices if n["dedup_key"].startswith("topo:cato:43:")]
+    assert any(c.get("cause") == REGIONAL for c in cato)
