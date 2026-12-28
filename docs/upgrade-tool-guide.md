@@ -1574,7 +1574,7 @@ Each refusal stops before anything is changed. None has an override unless it na
 
 | Refused | The message says |
 |---|---|
-| File name with no release, or not a `.swi` file | The image name is not an AOS-CX image name |
+| File name with no release, or not a `.swi` file. A renamed `.swi` file that is the only match for the model fails Prestage, which names the file | The image name is not an AOS-CX image name |
 | Platform code or family does not match the switch | The image is for another series |
 | Running release cannot be read | The current release is unknown |
 | Target release is older than the running one | Downgrades are done by hand: the target release is older than the running one |

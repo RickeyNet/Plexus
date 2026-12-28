@@ -158,7 +158,7 @@ async def test_a_single_missed_poll_does_not_end_flapping(notices, monkeypatch):
 # ── Interfaces of polled hosts ───────────────────────────────────────────────
 
 
-async def _poll_port(host_id: int, *statuses: str) -> None:
+async def _poll_port(host_id: int, *statuses: str, suppressions: list | None = None) -> None:
     for status in statuses:
         res = monitoring.failed_poll_result(host_id, "")
         res.update(
@@ -168,7 +168,7 @@ async def _poll_port(host_id: int, *statuses: str) -> None:
         )
         poll_id = await db_module.create_monitoring_poll(host_id, poll_status="ok")
         await _track_availability_from_poll(res, poll_id)
-        await monitoring._evaluate_alerts_for_poll(res, poll_id, None, [], suppressions=[])
+        await monitoring._evaluate_alerts_for_poll(res, poll_id, None, [], suppressions=suppressions or [])
 
 
 @pytest.mark.parametrize(
@@ -200,6 +200,34 @@ async def test_interface_flapping_turned_off(notices, monkeypatch):
     host = await _host()
     await _poll_port(host, "up", "down", "up", "down", "up")
     assert flapping.INTERFACE_METRIC not in await _open()
+
+
+async def test_non_critical_port_outside_the_down_scope_raises_no_flapping_alert(notices, monkeypatch):
+    monkeypatch.setitem(state.MONITORING_CONFIG, "interface_down_alert_scope", "critical")
+    host = await _host()
+    await _poll_port(host, "up", "down", "up", "down", "up")
+    assert await _open() == []
+    assert notices == []
+
+
+async def test_port_with_down_alerts_suppressed_raises_no_flapping_alert(notices, monkeypatch):
+    monkeypatch.setitem(state.MONITORING_CONFIG, "interface_down_alert_scope", "all")
+    host = await _host()
+    suppression = [{"host_id": host, "group_id": None, "metric": "interface_down"}]
+    await _poll_port(host, "up", "down", "up", "down", "up", suppressions=suppression)
+    assert await _open() == []
+    assert notices == []
+
+
+async def test_port_of_a_flapping_host_raises_no_flapping_alert(notices, monkeypatch):
+    monkeypatch.setitem(state.MONITORING_CONFIG, "interface_down_alert_scope", "all")
+    host = await _host()
+    await _poll(host, "ok", "error", "ok", "error", "ok")
+    assert await _open() == [flapping.HOST_METRIC]
+    notices.clear()
+    await _poll_port(host, "up", "down", "up", "down", "up")
+    assert await _open() == [flapping.HOST_METRIC]
+    assert ("raised", flapping.INTERFACE_METRIC) not in notices
 
 
 # ── Collected devices ────────────────────────────────────────────────────────

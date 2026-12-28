@@ -4327,7 +4327,8 @@ the count and the filters), resolving (**Resolve all matching**: one
 either (`alerts.bulk_change_undone`, the change and the counts), rules, suppressions, critical interface flags (the host id
 and the count), watched prefixes (`route_watches.updated`, the host or
 group id and the count), OID profiles, Poll Now and settings changes are written to
-the audit log under `monitoring`.
+the audit log under `monitoring`. The entry for a changed **not monitored** rule
+lists its new conditions and, after `was`, the ones it had before.
 
 ## API
 

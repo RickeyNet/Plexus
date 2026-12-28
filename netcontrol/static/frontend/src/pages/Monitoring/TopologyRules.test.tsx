@@ -254,6 +254,15 @@ describe('Configure > Not monitored', () => {
     });
   });
 
+  it('shows the type of a rule that is not among the offered ones', async () => {
+    state.rules = [{ ...RULE, entity_type: 'gateway' }];
+    await show(<NotMonitoredTab />);
+    await click('Edit');
+    const select = field<HTMLSelectElement>('type');
+    expect(select.value).toBe('gateway');
+    expect(select.selectedOptions[0].textContent).toBe('gateway');
+  });
+
   it('turns a rule off, and deletes one only after a confirm', async () => {
     await show(<NotMonitoredTab />);
     await click('Turn off');

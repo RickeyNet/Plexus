@@ -634,7 +634,7 @@ def test_api_lists_creates_changes_turns_off_and_deletes_a_rule(admin):
         [
             ("topology.rule_created", "admin", rid + "name_contains=lab"),
             ("topology.rule_disabled", "admin", rid + "name_contains=lab"),
-            ("topology.rule_updated", "admin", rid + "site=Hub down_days=3"),
+            ("topology.rule_updated", "admin", rid + "site=Hub down_days=3; was name_contains=lab"),
             ("topology.rule_enabled", "admin", rid + "site=Hub down_days=3"),
             ("topology.rule_deleted", "admin", rid + "site=Hub down_days=3"),
         ]

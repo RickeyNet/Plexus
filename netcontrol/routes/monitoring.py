@@ -7346,14 +7346,20 @@ def _rule_out(rule: dict) -> dict:
     return {**rule, "enabled": bool(rule["enabled"])}
 
 
-async def _audit_rule(request: Request, action: str, rule: dict) -> None:
+def _rule_audit_conditions(rule: dict) -> str:
     # The reason is free text: kept out of the audit detail.
-    conditions = " ".join(f"{k}={rule[k]}" for k in db.TOPOLOGY_RULE_CONDITIONS if rule.get(k) not in ("", None))
+    return " ".join(f"{k}={rule[k]}" for k in db.TOPOLOGY_RULE_CONDITIONS if rule.get(k) not in ("", None))
+
+
+async def _audit_rule(request: Request, action: str, rule: dict, previous: dict | None = None) -> None:
+    detail = f"rule {rule['id']}: {_rule_audit_conditions(rule)}"
+    if previous:
+        detail += f"; was {_rule_audit_conditions(previous)}"
     await _audit(
         "monitoring",
         action,
         user=_session_user(request),
-        detail=f"rule {rule['id']}: {conditions}",
+        detail=detail,
         correlation_id=_corr_id(request),
     )
 
@@ -7437,14 +7443,15 @@ async def update_topology_rule_api(rule_id: int, body: TopologyRuleBody, request
     with nothing raised for what happened meanwhile."""
     await refuse_scoped(request)
     conditions = _rule_conditions(body)
+    previous: dict = {}
     rule = (
-        await db.update_topology_monitoring_rule(rule_id, reason=body.reason, **conditions)
+        await db.update_topology_monitoring_rule(rule_id, reason=body.reason, previous=previous, **conditions)
         if 0 < rule_id <= _DB_INT_MAX
         else None
     )
     if rule is None:
         raise HTTPException(status_code=404, detail=_RULE_NOT_FOUND)
-    await _audit_rule(request, "topology.rule_updated", rule)
+    await _audit_rule(request, "topology.rule_updated", rule, previous)
     await _rule_choice_saved()
     return {"rule": _rule_out(rule), "closed": await _close_ruled_alerts()}
 

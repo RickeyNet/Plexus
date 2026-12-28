@@ -468,7 +468,7 @@ async def test_an_upgrade_remembers_the_uplinks_it_knew():
     assert (await monitoring.port_verdicts(host_id, [UPLINK]))[UPLINK].reason == "network"
 
 
-async def test_loading_old_sqlite_data_keeps_every_interface(tmp_path, monkeypatch):
+async def test_loading_old_sqlite_data_keeps_every_interface(tmp_path):
     await db.init_db()
     await _migrate()
     source = tmp_path / "old.db"
@@ -476,10 +476,6 @@ async def test_loading_old_sqlite_data_keeps_every_interface(tmp_path, monkeypat
         for table in sqlite_tool.TABLE_ORDER:
             old.execute(f"CREATE TABLE {table} (id INTEGER)")
 
-    async def _no_sequences(_conn) -> None:
-        """The tool cannot reset the sequence of a table with no rows."""
-
-    monkeypatch.setattr(sqlite_tool, "_set_sequences", _no_sequences)
     assert await sqlite_tool.migrate(str(source), db.APP_DATABASE_URL, False, False) == 0
     assert await db.get_auth_setting("monitoring") is None
 
