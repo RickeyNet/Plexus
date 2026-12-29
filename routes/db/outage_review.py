@@ -134,7 +134,7 @@ async def list_host_power_alerts(host_ids: Iterable[int], metrics: Iterable[str]
     if not ids:
         return []
     return await _select(
-        """SELECT a.host_id, h.hostname, a.metric, a.value, a.created_at, a.last_seen_at, a.cleared_at
+        """SELECT a.host_id, h.hostname, h.group_id, a.metric, a.value, a.created_at, a.last_seen_at, a.cleared_at
            FROM monitoring_alerts a JOIN hosts h ON h.id = a.host_id
            WHERE a.host_id = ANY(CAST(? AS bigint[])) AND a.metric = ANY(CAST(? AS text[]))
              AND (a.cleared_at IS NULL OR a.last_seen_at >= ?)

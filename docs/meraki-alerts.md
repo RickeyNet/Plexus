@@ -220,10 +220,39 @@ link. A port that never had a link is ignored. A link you unplug for good stays
 down: mute it or mark it not monitored.
 
 An OPNsense gateway that goes down alerts as a WAN uplink, which carries the
-cause. A firewall that cannot be reached at all is
-not read, so no cause comes from it. See
+cause. See
 [Vendor monitoring coverage](vendor-monitoring-coverage.md) for what OPNsense
 supplies.
+
+A firewall that was read before and **cannot be connected to** any more alerts
+too, as the firewall (its site), with a cause. Plexus goes by its collections
+alone, with no extra read and no ping:
+
+- It takes two collections in a row, at least five minutes apart, that could
+  not connect (no connection accepted in time, or no route to it). With hourly
+  collections the alert comes about an hour after the first failure.
+- A refused API key, a certificate error, a refused connection, a name that
+  does not resolve, a TLS handshake that fails or hangs, a slow or unreadable
+  answer, and an address that was changed and never read raise nothing.
+- So that trouble with Plexus's own uplink is not read as outages, when Plexus
+  has other sources, something beyond that uplink must have been read since the
+  first failure: a Meraki or Cato source, a cloud account, or a source at a
+  public address (not an OPNsense firewall whose gateways all read as down). A
+  source on a private address or name may be on Plexus's own network and does
+  not count. **If every other source is like that, for example firewalls all
+  reached over a VPN, no alert is raised.**
+- With no other source, a monitored inventory host must have answered since;
+  when only hosts on private addresses did, the alert says that trouble with
+  the uplink cannot be ruled out. When Plexus has nothing else to read, the
+  alert goes out and says so.
+- A firewall whose inventory host Plexus monitors itself raises nothing here:
+  its host down alert covers it.
+- The cause is picked as for any other outage. The firewall's last readings are
+  from before the drop, so it is often **Unknown**; a regional ISP outage, a
+  UPS on battery or loss that rose before the drop can name one.
+- The alert closes at the next collection that reads the firewall, and its
+  cause is checked again as under [After the site is back](#after-the-site-is-back).
+  Its gateways and tunnels keep their last state meanwhile.
 
 - The cause is part of the alert's notification: email and chat messages end
   with **Likely cause** and the evidence, and webhook and PagerDuty payloads
