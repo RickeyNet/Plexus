@@ -2,10 +2,13 @@
 
 Some evidence only arrives afterwards: a device that restarted is seen at its
 next poll. The availability tracker (``netcontrol.routes.topology_availability``)
-calls ``review`` after each collection, for every source. For a site or device
-that came back within ``REVIEW_FOR`` it looks at the UPS on-battery and device
-restart alerts of the inventory hosts of that site: the source's own devices
-there, and whatever is placed at the same Geolocation site. With such evidence
+calls ``review`` after each collection, for every source. For a site, device or WAN
+uplink that came back within ``REVIEW_FOR`` it looks at the UPS on-battery and
+device restart alerts of the inventory hosts of that site: the source's own
+devices there, and whatever is placed at the same Geolocation site. When none
+of the source's devices there is placed at a Geolocation site (it may have no
+inventory host at all), the Geolocation site with the site's name is taken to
+be it. With such evidence
 the cause on its outage alert becomes ``power`` (``outage_cause.later_cause``),
 keeping what was thought at the time.
 
@@ -104,8 +107,15 @@ async def _review(provider: str, org_ref: int, moment: datetime) -> int:
     placed: dict[int, set[int]] = defaultdict(set)
     for row in await db.list_hosts_placed_with({h for found in hosts.values() for h in found}):
         placed[int(row["host_id"])].add(int(row["other_id"]))
-    for found in hosts.values():
+    # A site that nothing places goes by its name.
+    unplaced = {a["id"] for a in alerts if not any(h in placed for h in hosts[a["id"]])}
+    names = {a["id"]: str(by_key[a["dedup_key"]]["site"] or "").strip().lower() for a in alerts if a["id"] in unplaced}
+    named: dict[str, set[int]] = defaultdict(set)
+    for row in await db.list_hosts_at_named_sites(names.values()):
+        named[row["name"]].add(int(row["host_id"]))
+    for alert_id, found in hosts.items():
         found.update(*[placed.get(h, set()) for h in found])
+        found.update(named.get(names.get(alert_id, ""), set()))
     return await _decide(alerts, hosts)
 
 

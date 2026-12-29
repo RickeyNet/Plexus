@@ -39,6 +39,8 @@ from netcontrol.integrations.meraki.sample import build_sample_raw as meraki_raw
 from netcontrol.routes import meraki_topology, state
 from netcontrol.routes.cloud_status import StatusRows, overlay, status_snapshot as cloud_status_snapshot
 
+from stored_notices import capture_stored_notices
+
 T0 = "2026-01-01 00:00:00"
 T1 = "2026-01-01 00:05:00"
 T2 = "2026-01-01 00:10:00"
@@ -60,6 +62,7 @@ def notifications(monkeypatch):
         events.append(event)
 
     monkeypatch.setattr(tracking.notification_channels, "on_alert_created", _capture)
+    capture_stored_notices(monkeypatch, _capture)
     return events
 
 

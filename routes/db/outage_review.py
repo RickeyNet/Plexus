@@ -18,6 +18,7 @@ __all__ = [
     "list_came_back_entities",
     "list_cleared_alerts",
     "list_host_power_alerts",
+    "list_hosts_at_named_sites",
     "list_hosts_placed_with",
     "list_source_site_hosts",
     "set_cleared_alert_causes",
@@ -34,8 +35,8 @@ async def _select(sql: str, params: tuple) -> list[dict]:
 
 
 async def list_came_back_entities(provider: str, org_ref: int, since: str) -> list[dict]:
-    """The sites and devices of a source that came up at ``since`` or later and
-    are still up: ``entity_type``, ``entity_id``, ``site``, ``host_id`` and
+    """The sites, devices and uplinks of a source that came up at ``since`` or
+    later and are still up: ``entity_type``, ``entity_id``, ``site``, ``host_id`` and
     ``meta_json``."""
     return await _select(
         """SELECT DISTINCT s.entity_type, s.entity_id, s.site, s.host_id, s.meta_json
@@ -44,7 +45,7 @@ async def list_came_back_entities(provider: str, org_ref: int, since: str) -> li
              ON s.provider = t.provider AND s.org_ref = t.org_ref
             AND s.entity_type = t.entity_type AND s.entity_id = t.entity_id
            WHERE t.provider = ? AND t.org_ref = ? AND t.transition_at >= ?
-             AND t.entity_type IN ('site', 'device')
+             AND t.entity_type IN ('site', 'device', 'uplink')
              AND t.new_state IN ('up', 'degraded') AND s.state IN ('up', 'degraded')""",
         (provider, int(org_ref), since),
     )
@@ -106,6 +107,23 @@ async def list_hosts_placed_with(host_ids: Iterable[int]) -> list[dict]:
             JOIN placed o ON o.site_id = p.site_id
             WHERE p.host_id = ANY(CAST(? AS bigint[]))""",  # nosec B608 - fixed fragment
         (ids,),
+    )
+
+
+async def list_hosts_at_named_sites(names: Iterable[str]) -> list[dict]:
+    """``name`` (lower case) and ``host_id``: each host at a Geolocation site
+    with one of these names, in any case, placed as for
+    ``list_hosts_placed_with``."""
+    wanted = sorted({str(n).strip().lower() for n in names if str(n or "").strip()})
+    if not wanted:
+        return []
+    return await _select(
+        f"""WITH {PLACED_HOSTS_CTE}
+            SELECT LOWER(TRIM(s.name)) AS name, p.host_id
+            FROM placed p
+            JOIN geo_sites s ON s.id = p.site_id
+            WHERE LOWER(TRIM(s.name)) = ANY(CAST(? AS text[]))""",  # nosec B608 - fixed fragment
+        (wanted,),
     )
 
 

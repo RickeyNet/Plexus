@@ -12,9 +12,11 @@ entity turns ``degraded`` or ``down``:
     gets a monitoring alert on that host (``create_monitoring_alert``): it is
     listed in the Alerts tab, deduplicated while unacknowledged, and the
     alert-created hook hands it to the notification channels;
-  - any other entity (most of them: ``monitoring_alerts`` rows need a host)
-    goes straight to the notification channels
-    (``notification_channels.on_alert_created``), like software alerts.
+  - any other entity (most of them) goes straight to the notification
+    channels (``notification_channels.on_alert_created``), like software
+    alerts. The down alert of a site, WAN uplink or WAN appliance that has an
+    outage cause is instead stored as a monitoring alert with no host, about
+    the entity (``_cause_page``): same notice, and no recovery notice.
 
 No alert is raised again while the entity stays down (or degraded); one
 that recovers to ``up`` can alert again. An entity down behind another down
@@ -386,6 +388,21 @@ async def deliver_alert(
     return "notification"
 
 
+async def _cause_page(row: dict, cause: dict | None) -> dict[str, Any]:
+    """What ``deliver_alert`` takes to store the down alert of a site, WAN
+    uplink or WAN appliance that has an outage cause and no inventory host, so
+    that it has a page showing the cause and is decided again once back.
+    Empty for any other alert, which is delivered as it would be without."""
+    if (
+        not cause
+        or not alert_outage_cause.has_reader(str(row.get("provider") or ""))
+        or row.get("entity_type") not in alert_outage_cause.ENTITY_TYPES
+        or (row.get("host_id") and await db.get_host(int(row["host_id"])))
+    ):
+        return {}
+    return {"subject_kind": ENTITY_SUBJECT_KIND, "subject_ref": entity_subject_ref(row)}
+
+
 async def alert_suppressed(host: dict | None, metric: str) -> bool:
     """Whether an alert suppression covers ``metric`` for an alert
     ``deliver_alert`` would raise: one of the inventory host (``host``:
@@ -468,6 +485,7 @@ async def _raise_after_flapping(row: dict) -> None:
     state = str(row.get("state") or "")
     ident = (str(row["entity_type"]), str(row["entity_id"]))
     causes = await alert_outage_cause.causes([row], await _last_snapshot(row), lost_now=False)
+    cause = causes.get(ident)
     await deliver_alert(
         host_id=row.get("host_id"),
         name=row["name"],
@@ -477,7 +495,8 @@ async def _raise_after_flapping(row: dict) -> None:
         severity="critical" if state == "down" else "warning",
         dedup_key=dedup_key(row),
         own_notice=True,
-        outage_cause=causes.get(ident),
+        outage_cause=cause,
+        **await _cause_page(row, cause),
     )
 
 
@@ -640,9 +659,10 @@ async def _raise_alert(t: dict, *, folded: bool = False) -> str:
     """Raise the alert of one transition. Returns how: ``monitoring``,
     ``notification``, ``meraki`` (already raised by the Meraki alerts, whose
     open alert then keeps the outage cause) or
-    ``vendor_alert`` (already raised by a vendor alert feed). ``folded``: its
-    notice is in a down summary; an entity with no inventory host is then
-    stored as an alert about the entity, so the summary's list has it."""
+    ``vendor_alert`` (already raised by a vendor alert feed). An entity with no
+    inventory host is stored as an alert about the entity when it has an
+    outage cause (``_cause_page``), and when ``folded``: its notice is in a
+    down summary, whose list then has it."""
     if keys := await _meraki_alert_already_raised(t):
         if cause := t.get("outage_cause"):
             await _keep_cause_on_meraki_alerts(keys, cause)
@@ -653,7 +673,7 @@ async def _raise_alert(t: dict, *, folded: bool = False) -> str:
         # What Meraki itself reports about the entity: named in the message
         # only; the key, mutes and notification are those of any state alert.
         t = {**t, "explained": summary_text(meraki_incident_evidence.for_transition(t, t["incident_rows"]))}
-    stored: dict[str, Any] = {}
+    stored: dict[str, Any] = await _cause_page(t, t.get("outage_cause"))
     if folded:
         stored = {
             "subject_kind": ENTITY_SUBJECT_KIND,
@@ -1086,8 +1106,9 @@ async def record_snapshot_states(
         try:
             # The state alert of an inventory host closes with a recovery
             # notice; an entity without a host alerted by notification only.
-            # With no host, a stored alert is a down summary's: the recovery
-            # stays silent, as for one that alerted by notification only.
+            # With no host, a stored alert (one with an outage cause, or a
+            # down summary's) closes silently: no recovery notice, as for one
+            # that alerted by notification only.
             await db.resolve_monitoring_alerts(dedup_key(t), "auto-resolved", notify=bool(t.get("host_id")))
         except Exception as exc:  # noqa: BLE001 - delivery must never break the collection
             LOGGER.warning("topology availability: resolving %s failed: %s", dedup_key(t), type(exc).__name__)

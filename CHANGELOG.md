@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Monitoring, Meraki, Cato and OPNsense: a down alert of a site, WAN link or WAN appliance with a likely cause is now kept when nothing in the inventory is matched to it, so it has its own page under **Alerts** with the cause, confidence and evidence. The cause is checked again when it comes back, WAN links included, with no second notification; a site with no inventory device from its source is matched to the Geolocation site of the same name. Only users who are not limited to some devices see these alerts. See [Likely outage cause](docs/meraki-alerts.md#likely-outage-cause).
 - Fixed: Monitoring, ThousandEyes: the line a ThousandEyes outage adds to an alert now says that the report covers the ISP's whole network and may be about another area. See [Outside outage sources](docs/meraki-alerts.md#outside-outage-sources).
 - Fixed: Monitoring: a device from a source, and a UPS, that have only their **Site** or rack set, with no floor plan pin, now count as being at that site in the regional ISP outage comparison and when the cause is checked again after the site is back.
 - Fixed: Monitoring, Cato: at a site with two Sockets, the likely cause of an outage now names a link by the Socket's name instead of an internal ID.

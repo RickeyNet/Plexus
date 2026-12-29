@@ -2153,7 +2153,8 @@ the site is reachable again. For two hours after a site or device comes back,
 Plexus reads the **UPS on battery** and **Device restarted** alerts of the
 inventory devices at that site: the source's own devices there, and any
 device placed at the same Geolocation site. A UPS that is only in the same
-inventory group is not found.
+inventory group is not found. A collected site with no placed device of its
+source is taken to be the Geolocation site of the same name.
 
 - A UPS on battery during the outage, in the two hours before it, or first
   found within 15 minutes after the site came back (a UPS there often cannot
@@ -2167,7 +2168,7 @@ inventory group is not found.
 - No second notification is sent.
 - The alert's cause is only decided again from stored alerts, so a Plexus
   restart changes nothing.
-- An uplink's alert is not decided again once it is back.
+- A WAN uplink's alert is decided again the same way once the link is back.
 - Later sites joining raise the count of an open regional alert, and its
   cause is replaced by **Regional ISP outage** with the new count and
   evidence. The count does not go down as sites recover. An open alert with
