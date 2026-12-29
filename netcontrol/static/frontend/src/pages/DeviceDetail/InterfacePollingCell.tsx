@@ -82,7 +82,7 @@ export function InterfacePollingCell({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '0.25rem' }}>
-      <div style={{ display: 'flex', gap: '0.3rem', whiteSpace: 'nowrap' }}>
+      <div className="polling-controls" style={{ display: 'flex', gap: '0.3rem', whiteSpace: 'nowrap' }}>
         <select aria-label={`Monitored: ${row.name}`} value={choice} onChange={(e) => setChoice(e.target.value as MonitoredChoice)}>
           {Object.entries(CHOICE_LABELS).map(([value, label]) => (
             <option key={value} value={value}>
