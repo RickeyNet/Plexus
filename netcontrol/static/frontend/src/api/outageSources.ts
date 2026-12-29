@@ -26,7 +26,7 @@ const KEY = ['outage-sources'];
 export function useOutageSources() {
   return useQuery({
     queryKey: KEY,
-    queryFn: () => apiRequest<{ sources: OutageSource[] }>('/admin/outage-sources'),
+    queryFn: ({ signal }) => apiRequest<{ sources: OutageSource[] }>('/admin/outage-sources', { signal }),
   });
 }
 
