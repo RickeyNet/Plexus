@@ -2,8 +2,8 @@
 snapshot.
 
 Nothing is asked of Cato or of the site. A Socket's WAN links give their
-state, public address, ISP and, after a full collection, the loss and latency
-history. Cato gives no coordinates, no power signal, and no state per IPsec
+state, public address, ISP and, after a full collection, the newest loss and
+latency; earlier ones come from what Plexus stored. Cato gives no coordinates, no power signal, and no state per IPsec
 tunnel: an IPsec site's tunnels are only known to be down when the whole site
 is.
 """
@@ -18,7 +18,14 @@ import routes.database as db
 from netcontrol.integrations.availability import EDGE_STATES, node_state
 from netcontrol.integrations.link_metrics import edge_samples
 from netcontrol.site_wan_links import CircuitIsps, section_values
-from netcontrol.wan_facts import SiteWan, WanSample, WanTunnel, WanUplink, name_networks
+from netcontrol.wan_facts import (
+    SiteWan,
+    WanSample,
+    WanTunnel,
+    WanUplink,
+    add_stored_samples,
+    name_networks,
+)
 
 
 def _uplink(device: str, socket: dict, edge: dict, wan: dict) -> WanUplink:
@@ -106,6 +113,7 @@ async def read_sites_wan_facts(org_ref: int, snapshot: dict, site_ids: Collectio
     A circuit names the ISP of a link when its termination has the Socket's
     inventory host and the link as the interface."""
     sites = sites_wan_facts(snapshot, site_ids)
+    await add_stored_samples("cato", org_ref, snapshot, sites.values())
     circuits = await CircuitIsps.load()
     hosts: dict[str, set[int]] = defaultdict(set)
     for host in await db.list_source_hosts("cato", org_ref) if circuits.host_ids else []:

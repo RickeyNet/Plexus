@@ -2079,7 +2079,7 @@ does not change when the site is taken to have gone dark.
 |---|---|---|
 | **Regional ISP outage** | Several sites in one area lost the same ISP at about the same time. | The count of comparable sites that lost that ISP; see [Regional ISP outage](meraki-alerts.md#regional-isp-outage). |
 | **ISP link down** | One WAN link of the site is down and another still works, so the ISP's link is the likely fault. Integration sites only. | Which link is down and its ISP, the working link, tunnels that are down too, and whether the site's device still reports. |
-| **Circuit degradation** | Loss or latency rose on a link just before it dropped. Integration sites only. | Loss and latency readings. Only Cato's collected history has them, and only when a full collection is the one that finds the drop. Meraki and OPNsense readings are a single current value, so this is not found for them. |
+| **Circuit degradation** | Loss or latency rose on a link just before it dropped. Integration sites only. | The loss and latency Plexus has stored for the link over the 24 hours before the drop, for Meraki uplinks, Cato WAN links and OPNsense gateways, whether a collection or a status read finds the drop. It needs an earlier reading to compare with and two raised readings in the 30 minutes before the drop: with fewer, or with collections further apart, it is not found. |
 | **VPN or hub problem** | A tunnel is down while the site's links work. | The tunnel's peer and the links that work. Whether the far end is up is not read from any source yet, so the evidence does not say it. |
 | **Power problem** | A UPS at the site ran on battery when the site went dark. | UPS on-battery alerts of the site's inventory devices. For an integration site, power is found only after the site is back (see below). |
 | **Unknown** | Nothing above fits, or the evidence is not enough to name one. | What was seen and what was missing. An unknown cause shows no confidence. |
@@ -2153,7 +2153,8 @@ the site is reachable again. For two hours after a site or device comes back,
 Plexus reads the **UPS on battery** and **Device restarted** alerts of the
 inventory devices at that site: the source's own devices there, and any
 device placed at the same Geolocation site. A UPS that is only in the same
-inventory group is not found.
+inventory group is not found. A collected site with no placed device of its
+source is taken to be the Geolocation site of the same name.
 
 - A UPS on battery during the outage, in the two hours before it, or first
   found within 15 minutes after the site came back (a UPS there often cannot
@@ -2167,7 +2168,7 @@ inventory group is not found.
 - No second notification is sent.
 - The alert's cause is only decided again from stored alerts, so a Plexus
   restart changes nothing.
-- An uplink's alert is not decided again once it is back.
+- A WAN uplink's alert is decided again the same way once the link is back.
 - Later sites joining raise the count of an open regional alert, and its
   cause is replaced by **Regional ISP outage** with the new count and
   evidence. The count does not go down as sites recover. An open alert with

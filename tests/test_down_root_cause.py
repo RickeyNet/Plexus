@@ -31,6 +31,7 @@ from netcontrol.routes import entity_root_cause, monitoring
 from netcontrol.routes.monitoring import _track_availability_from_poll
 
 from mcp_helpers import admin_client, user_client
+from stored_notices import capture_stored_notices
 from test_topology_availability import SNAPSHOTS
 
 T0 = "2026-02-01 00:00:00"
@@ -254,6 +255,7 @@ def notifications(monkeypatch):
         events.append(event)
 
     monkeypatch.setattr(tracking.notification_channels, "on_alert_created", _capture)
+    capture_stored_notices(monkeypatch, _capture)
     return events
 
 

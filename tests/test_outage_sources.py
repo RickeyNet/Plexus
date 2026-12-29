@@ -284,7 +284,10 @@ async def test_thousandeyes_outage_of_the_isp_is_added(thousandeyes):
     for name in ("alpha", "bravo"):
         cause = await _cause(name)
         assert cause["cause"] == "isp_link_down"
-        assert any("ThousandEyes reports a known outage" in line for line in cause["evidence"])
+        assert (
+            "ThousandEyes reports a known outage since 2026-01-01 12:00 UTC on this ISP's network "
+            f"(AS{ASN}). The report covers the ISP's whole network and may be about another area."
+        ) in cause["evidence"]
     assert await _add(7) == 0
     # One list for all sites, naming no ISP or country.
     [request] = thousandeyes["asked"]

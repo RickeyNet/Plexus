@@ -210,8 +210,7 @@ second notification, so the cause is on the alert's page only, and later
 re-checks, later regional counts and outside sources do not update it.
 
 A Cato site that goes down alerts as the site or, when its Socket is an
-inventory host, as the Socket, and either carries the site's cause. Only a
-Socket's alert is kept (as below); a site's cause is in its notification. See
+inventory host, as the Socket, and either carries the site's cause. See
 [Vendor monitoring coverage](vendor-monitoring-coverage.md) for what Cato
 supplies.
 
@@ -220,8 +219,8 @@ disconnected with no public address, is down when Plexus already tracks that
 link. A port that never had a link is ignored. A link you unplug for good stays
 down: mute it or mark it not monitored.
 
-An OPNsense gateway that goes down alerts as a WAN uplink, and its
-notification carries the cause. A firewall that cannot be reached at all is
+An OPNsense gateway that goes down alerts as a WAN uplink, which carries the
+cause. A firewall that cannot be reached at all is
 not read, so no cause comes from it. See
 [Vendor monitoring coverage](vendor-monitoring-coverage.md) for what OPNsense
 supplies.
@@ -229,19 +228,25 @@ supplies.
 - The cause is part of the alert's notification: email and chat messages end
   with **Likely cause** and the evidence, and webhook and PagerDuty payloads
   carry `outage_cause` (`cause`, `confidence`, `evidence`, `text`).
-- The appliance's alert keeps it when the appliance is an inventory device
-  (`outage_cause`, JSON, in the alert's API answer). The alert's own page
+- The down alert of a site, WAN uplink or WAN appliance that has a cause is
+  stored and keeps it (`outage_cause`, JSON, in the alert's API answer), with
+  or without an inventory host. The alert's own page
   (Monitoring > Alerts, open the alert) shows it under **Likely cause** with
   its confidence and evidence; after a re-check changed it, also what was
   thought before. **Unknown** shows no confidence and says what was missing.
   The list of alerts does not show causes.
-- An uplink's cause is in its notification only: an uplink alert has no
-  inventory host, so it is not listed under Alerts (except when a down
-  summary stands for it, which stores it with the cause).
+- An alert with no inventory host is listed under Alerts and closes when the
+  site or link is back, with no recovery notice. Only users who are not
+  limited to some devices can see it. A degraded link's alert, and an alert
+  with no cause, stay a notification only.
 - A down summary does not list causes.
 - A Meraki site with one WAN that goes dark with no other sign reads
-  **Unknown**. Degradation is not found yet from Meraki readings, and power
-  only [after the site is back](#after-the-site-is-back).
+  **Unknown**. Power is found only
+  [after the site is back](#after-the-site-is-back).
+- **Circuit degradation** comes from the loss and latency Plexus stored for the
+  link, so a collection or a status read can find it. It needs an earlier
+  reading and two raised ones in the 30 minutes before the drop: Meraki and
+  Cato give five-minute readings, an OPNsense gateway one at each collection.
 - Which alerts are raised, held, muted or grouped does not depend on the
   cause. If it cannot be decided within a few seconds, the alert goes out
   without one.
@@ -250,10 +255,13 @@ supplies.
 
 Some signs of a power problem only arrive once a site is reachable again, so
 Plexus looks at the outage once more, for alerts of every source that reports
-WAN uplinks. For two hours after a site or device comes back, it reads the
-**UPS on battery** and **Device restarted** alerts of the inventory devices at
-that site: the source's own devices there, and any device placed at the same
-Geolocation site. A UPS that is only in the same inventory group is not found.
+WAN uplinks. For two hours after a site, device or WAN uplink comes back, it
+reads the **UPS on battery** and **Device restarted** alerts of the inventory
+devices at that site: the source's own devices there, and any device placed at
+the same Geolocation site. When none of the source's devices there is placed
+(there may be none in the inventory), the devices at the Geolocation site
+with the same name as the site count. A UPS that is only in the same inventory
+group is not found.
 
 - **UPS on battery** during the outage, in the two hours before it, or first
   found within 15 minutes after the site came back (a UPS there often cannot
@@ -264,7 +272,7 @@ Geolocation site. A UPS that is only in the same inventory group is not found.
   can be a planned one.
 - What was thought at the time stays in the evidence and in the alert's API
   answer (`outage_cause.thought_at_the_time`).
-- No second notification is sent. An uplink's alert is not looked at again.
+- No second notification is sent.
 - A Plexus restart during the outage changes nothing: all of this is read from
   stored alerts.
 
@@ -296,8 +304,8 @@ OPNsense), whatever organization or vendor they belong to, and pings nothing.
   offline sites are left out. If sites on other ISPs in the area went offline
   as well (a power cut), no ISP is blamed.
 - **Later sites.** An open alert is updated when more sites join; it sends no
-  second notice, and the count does not go down as sites recover. An uplink
-  alert that went out as a notification only is not updated.
+  second notice, and the count does not go down as sites recover. An alert
+  that went out as a notification only is not updated.
 - **What was thought before.** An open alert that changes to Regional ISP
   outage from another cause, or from none, keeps the earlier one
   (`outage_cause.thought_at_the_time`, empty for none). Later rises in the
@@ -364,7 +372,9 @@ outages of the last 7 days (`POST /v7/internet-insights/outages/filter`) and
 looks in it for the ISP's network number. The list is asked for once, kept for
 15 minutes, and only while an outage of a link with a known ISP is open. It
 backs causes as a report about the ISP's network does (below); it gives no
-country reports and names no power cuts. A token without access, or an account
+country reports and names no power cuts. An outage is matched by the network
+number alone, so the line it adds to an alert says that the report covers the
+ISP's whole network and may be about another area. A token without access, or an account
 without the license, is shown as a refused key by **Test**, which asks for the
 same list. The token's default account group is the one asked.
 
@@ -471,8 +481,8 @@ say otherwise.
   for it. After a refused token it is left alone for an hour, and after a rate
   limit for at least 15 minutes (saving the settings asks again).
 - **Where it shows.** On the alert's page. It is added after the alert was
-  raised, so the notification does not carry it, and an uplink alert that went
-  out as a notification only gets none. Host down alerts of inventory hosts
+  raised, so the notification does not carry it, and an alert that went out
+  as a notification only gets none. Host down alerts of inventory hosts
   are not asked about.
 
 ### What Meraki reports about an availability alert

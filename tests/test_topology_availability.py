@@ -50,6 +50,8 @@ from netcontrol.integrations.opnsense.sample import build_sample_raw as opnsense
 from netcontrol.integrations.panorama.normalize import build_snapshot as build_panorama
 from netcontrol.integrations.panorama.sample import build_sample_raw as panorama_raw
 
+from stored_notices import capture_stored_notices
+
 T0 = "2026-01-01 00:00:00"
 T1 = "2026-01-02 00:00:00"
 T2 = "2026-01-03 00:00:00"
@@ -455,6 +457,7 @@ def notifications(monkeypatch):
         events.append(event)
 
     monkeypatch.setattr(tracking.notification_channels, "on_alert_created", _capture)
+    capture_stored_notices(monkeypatch, _capture)
     return events
 
 
