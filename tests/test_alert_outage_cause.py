@@ -220,8 +220,9 @@ T2 = "2026-01-02 00:10:00"
 UPS_ID = 9412
 
 
-async def _add_ups_on_battery() -> None:
-    """A UPS placed at the same Geolocation site as the appliance."""
+async def _add_ups_on_battery(place: str = "pin") -> None:
+    """A UPS at the same Geolocation site as the appliance: both pinned on a
+    floor plan of it, or with no pin and only their Site or rack set."""
     db = await db_module.get_db()
     try:
         await db.execute(
@@ -230,8 +231,13 @@ async def _add_ups_on_battery() -> None:
         )
         await db.execute("INSERT INTO geo_sites (id, name) VALUES (941, 'Branch')")
         await db.execute("INSERT INTO geo_floors (id, site_id, name) VALUES (941, 941, 'Ground')")
+        await db.execute("INSERT INTO racks (id, site_id, name) VALUES (941, 941, 'R1')")
         for host_id in (HOST_ID, UPS_ID):
-            await db.execute(f"INSERT INTO geo_placements (floor_id, host_id) VALUES (941, {host_id})")
+            if place == "pin":
+                await db.execute(f"INSERT INTO geo_placements (floor_id, host_id) VALUES (941, {host_id})")
+            else:
+                column = {"site": "site_id", "rack": "rack_id"}[place]
+                await db.execute(f"UPDATE hosts SET {column} = 941 WHERE id = {host_id}")
         await db.commit()
     finally:
         await db.close()
@@ -244,9 +250,10 @@ async def _come_back() -> None:
     await tracking.record_snapshot_states("meraki", 41, _snapshot(), now=T2)
 
 
-async def test_unknown_becomes_power_when_the_site_is_back(notices):
+@pytest.mark.parametrize("place", ["pin", "site", "rack"])
+async def test_unknown_becomes_power_when_the_site_is_back(notices, place):
     await _darken()
-    await _add_ups_on_battery()
+    await _add_ups_on_battery(place)
     sent = len(notices)
     await _come_back()
     stored = json.loads((await _appliance_alert())["outage_cause"])

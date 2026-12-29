@@ -30,11 +30,11 @@ _ENDS = """
     WHERE t.site_id IS NOT NULL
 """
 
-# Each host's one site: its own Site, else its rack's, else a floor plan pin's
-# (one with coordinates first), as ``get_geo_site_hosts`` counts them; circuit
-# records count only for a host with none of these, when they name one site.
-_MEMBERS = f"""
-    WITH placed AS (
+# ``placed``: each host's one site, its own Site, else its rack's, else a floor
+# plan pin's (one with coordinates first), as ``get_geo_site_hosts`` counts
+# them. Shared with the queries that leave circuit records out.
+PLACED_HOSTS_CTE = """
+    placed AS (
         SELECT DISTINCT ON (c.host_id) c.host_id, c.site_id
         FROM (
             SELECT id AS host_id, site_id, 1 AS rank, 0 AS pin FROM hosts
@@ -45,7 +45,13 @@ _MEMBERS = f"""
         ) c
         JOIN geo_sites s ON s.id = c.site_id
         ORDER BY c.host_id, c.rank, (s.lat IS NULL OR s.lng IS NULL), c.pin DESC
-    ), ends AS ({_ENDS}
+    )
+"""
+
+# Circuit records count only for a host that is not ``placed``, when they name
+# one site.
+_MEMBERS = f"""
+    WITH {PLACED_HOSTS_CTE}, ends AS ({_ENDS}
     ), members AS (
         SELECT host_id, site_id FROM placed
         UNION ALL

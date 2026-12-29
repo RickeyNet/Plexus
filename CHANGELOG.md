@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Monitoring: a device from a source, and a UPS, that have only their **Site** or rack set, with no floor plan pin, now count as being at that site in the regional ISP outage comparison and when the cause is checked again after the site is back.
 - Fixed: Monitoring, Cato: at a site with two Sockets, the likely cause of an outage now names a link by the Socket's name instead of an internal ID.
 - Fixed: Monitoring: when an open outage alert's likely cause changes to **Regional ISP outage**, the alert now keeps what was thought before, and its page shows it.
 - Fixed: Monitoring: resolving an outage alert by hand while the site or device is still down no longer stops Plexus from finding afterwards that the cause was power; the two hours it looks now start when it comes back.

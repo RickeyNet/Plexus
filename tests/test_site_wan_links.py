@@ -109,6 +109,35 @@ async def _add_hosts() -> None:
         await db.close()
 
 
+@pytest.mark.parametrize("column", ["site_id", "rack_id"])
+async def test_a_site_or_rack_places_a_device_and_its_ups_without_a_pin(column):
+    """An integration device and a UPS with only their Site (or rack) set."""
+    await _add_hosts()
+    device, ups = HOSTS["delta"], 9499
+    db = await db_module.get_db()
+    try:
+        await db.execute("DELETE FROM geo_placements")
+        await db.execute(
+            "INSERT INTO hosts (id, group_id, hostname, ip_address, device_type) "
+            f"VALUES ({ups}, {GROUPS['delta']}, 'delta-ups', '192.0.2.99', 'apc_ups')"
+        )
+        await db.execute("INSERT INTO racks (id, site_id, name) VALUES (951, 951, 'R1')")
+        await db.execute(f"UPDATE hosts SET {column} = 951 WHERE id IN ({device}, {ups})")
+        await db.commit()
+    finally:
+        await db.close()
+
+    positions = await db_module.list_host_positions([device, ups])
+    assert set(positions) == {device, ups}
+    assert positions[device] == positions[ups] == pytest.approx((10.1, 20.1))
+    together = {(r["host_id"], r["other_id"]) for r in await db_module.list_hosts_placed_with([device])}
+    assert together == {(device, device), (device, ups)}
+
+    await _read(43, _cato("up"), 0, "cato")
+    (link,) = [r for r in await db_module.list_site_wan_links("cato", 43) if r["device_id"] == "d:71"]
+    assert (float(link["lat"]), float(link["lng"])) == pytest.approx((10.1, 20.1))
+
+
 async def _read(org: int, snapshot: dict, minutes: int, provider: str = "meraki", **more) -> None:
     await tracking.record_snapshot_states(provider, org, snapshot, now=_at(minutes), **more)
 

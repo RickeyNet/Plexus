@@ -12,6 +12,7 @@ from collections.abc import Iterable, Mapping
 
 import routes.database as _dbcore
 from routes.database import rows_to_list
+from routes.db.inventory_sites import PLACED_HOSTS_CTE
 
 __all__ = [
     "list_came_back_entities",
@@ -93,18 +94,17 @@ async def list_source_site_hosts(provider: str, org_ref: int, sites: Iterable[st
 
 
 async def list_hosts_placed_with(host_ids: Iterable[int]) -> list[dict]:
-    """``host_id`` and ``other_id``: each host placed at the same Geolocation
-    site as one of these."""
+    """``host_id`` and ``other_id``: each host at the same Geolocation site as
+    one of these, by its Site, else its rack's, else a floor plan pin's."""
     ids = sorted({int(i) for i in host_ids})
     if not ids:
         return []
     return await _select(
-        """SELECT DISTINCT p.host_id, o.host_id AS other_id
-           FROM geo_placements p
-           JOIN geo_floors f ON f.id = p.floor_id
-           JOIN geo_floors g ON g.site_id = f.site_id
-           JOIN geo_placements o ON o.floor_id = g.id
-           WHERE p.host_id = ANY(CAST(? AS bigint[]))""",
+        f"""WITH {PLACED_HOSTS_CTE}
+            SELECT p.host_id, o.host_id AS other_id
+            FROM placed p
+            JOIN placed o ON o.site_id = p.site_id
+            WHERE p.host_id = ANY(CAST(? AS bigint[]))""",  # nosec B608 - fixed fragment
         (ids,),
     )
 
