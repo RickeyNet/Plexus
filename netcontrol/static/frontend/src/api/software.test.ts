@@ -19,6 +19,17 @@ describe('softwareExportUrl', () => {
     expect(softwareExportUrl({ platform: 'ios' })).toBe('/api/software/export?platform=ios');
   });
 
+  it('keeps the platform filter in browsers without URLSearchParams.size', () => {
+    const proto = URLSearchParams.prototype;
+    const size = Object.getOwnPropertyDescriptor(proto, 'size');
+    try {
+      expect(Reflect.deleteProperty(proto, 'size')).toBe(true);
+      expect(softwareExportUrl({ platform: 'ios' })).toBe('/api/software/export?platform=ios');
+    } finally {
+      if (size) Object.defineProperty(proto, 'size', size);
+    }
+  });
+
   it('filters by source alone', () => {
     expect(softwareExportUrl({ source: 'meraki' })).toBe('/api/software/export?source=meraki');
   });

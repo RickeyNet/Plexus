@@ -5,7 +5,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { apiRequest } from './client';
+import { apiRequest, queryString } from './client';
 import type { SoftwareEolState, SoftwareEolStatus } from './softwareEol';
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -417,12 +417,7 @@ interface SoftwareFilters {
 }
 
 function softwareQuery({ platform, source, search, eolFilter }: SoftwareFilters) {
-  const params = new URLSearchParams();
-  if (platform) params.set('platform', platform);
-  if (source) params.set('source', source);
-  if (search?.trim()) params.set('search', search.trim());
-  if (eolFilter) params.set('eol_status', eolFilter);
-  return params.size ? `?${params}` : '';
+  return queryString({ platform, source, search: search?.trim(), eol_status: eolFilter });
 }
 
 /** The overview filters end of life locally; the workbook needs that choice too. */
