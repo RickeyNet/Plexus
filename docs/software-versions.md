@@ -746,6 +746,10 @@ organization.
 
 ## API reference
 
+`GET /api/software/export` downloads a workbook with one row per device and open alert, including acknowledged alerts. A device with none has one **No open alerts** row. **Devices** lists all matching rows; **Summary** records the UTC export time, filters, alert counts by severity and device counts by source. Each source in the export also has its own tab. The export includes only devices the caller can read and has no overview alert limit.
+
+Use `search`, `platform` and `source` as for the overview. `eol_status` takes the combined software and hardware status (`supported`, `ending`, `end_of_life`, `end_of_sale` or `unknown`). Omit the filters to export all tracked devices in scope.
+
 | Method | Path | Notes |
 |---|---|---|
 | `GET` | `/api/software/overview` | `summary` (`advisories` counts the whole catalogue, `field_notices` the field notices in it), `platforms` (the spread), `platform_catalog`, `devices`, open `alerts`, `advisories`, `advisories_total` (the catalogue's size before a search), recent `changes`, `settings` (no secrets), `advisory_coverage` (what checks each platform; see [Advisory coverage](#advisory-coverage)). Query `platform` and `source` (`inventory`, `meraki`, `cato`, `fmc`, `probe`) narrow `devices` only. `search` narrows `devices` (name, model, serial, site, organization, version, or the ID, a CVE or a bug ID of an advisory the device has an open alert for), `alerts` (those of the devices found) and `advisories` (those whose ID, title, CVE or bug ID it names, and those with an alert on a device found); see [Bug IDs and search](#bug-ids-and-search). A device of an application probe whose application reports a newer release has `update_available` (that version) |

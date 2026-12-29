@@ -50,6 +50,7 @@ from netcontrol.integrations.software.versions import (
     version_tokens,
 )
 
+import xlsx_reader
 from mcp_helpers import user_client
 
 # ── versions ─────────────────────────────────────────────────────────────────
@@ -1108,7 +1109,8 @@ def test_overview_search_by_bug_id_shows_only_the_devices_of_the_caller_s_scope(
     assert "branch-sw-01" not in found.text and "host:9004" not in found.text
 
 
-def test_alerts_of_one_device_carry_the_advisory_and_keep_the_caller_s_scope(api):
+@pytest.fixture
+def alerted_fleet(api):
     _seed_hosts()
     snapshot_key = "meraki:7:Q2XX/0000:0001"  # a key holding ':' and '/'
 
@@ -1129,8 +1131,9 @@ def test_alerts_of_one_device_carry_the_advisory_and_keep_the_caller_s_scope(api
         db = await db_module.get_db()
         try:
             await db.execute(
-                "INSERT INTO software_versions (device_key, source, name, platform, version) "
-                "VALUES (?, 'meraki', 'branch-ap', 'meraki-mr', '30.5')",
+                "INSERT INTO software_versions (device_key, source, name, platform, version, eox_status, "
+                "eox_end_of_support) VALUES (?, 'meraki', 'branch-ap', 'meraki-mr', '30.5', "
+                "'end_of_support', '2024-01-01')",
                 (snapshot_key,),
             )
             await db.execute(
@@ -1187,6 +1190,76 @@ def test_alerts_of_one_device_carry_the_advisory_and_keep_the_caller_s_scope(api
             await db.close()
 
     asyncio.run(_seed_unconfirmed_exploited_alert())
+    return snapshot_key
+
+
+def test_software_export_filters_and_scope(api, alerted_fleet):
+    def sheets(client, **filters):
+        response = client.get("/api/software/export", params=filters)
+        assert response.status_code == 200, response.text
+        return xlsx_reader.sheets(response.content)
+
+    overview = api.get("/api/software/overview?source=meraki").json()
+    alert_id = overview["alerts"][0]["id"]
+    assert api.post(f"/api/software/alerts/{alert_id}/acknowledge").status_code == 200
+    book = sheets(api)
+    assert list(book) == ["Devices", "Summary", "Inventory", "Meraki"]
+    header, *rows = book["Devices"]
+    assert book["Meraki"] == [header, *(r for r in rows if r[0] == "branch-ap")]
+    assert book["Inventory"] == [header, *(r for r in rows if r[0] != "branch-ap")]
+    summary = dict(book["Summary"][1:])
+    assert summary["Devices"] == "4" and summary["Open alerts"] == "4"
+    assert summary["Devices: Meraki"] == "1" and summary["Open alerts: critical"] == "3"
+    records = [dict(zip(header, row, strict=True)) for row in rows]
+    assert len(records) == 5 and sum(r["Acknowledged"] == "Yes" for r in records) == 1
+    assert [r["Device"] for r in records if r["Alert"] == "No open alerts"] == ["edge-1"]
+    flagged, = [r for r in records if r["Unconfirmed"] == "Yes"]
+    assert flagged["Known exploited"] == "Yes" and flagged["Hardware end of support"] == "2024-01-01"
+    for filters, names in [
+        ({"search": "meraki-mr-sa-1"}, ["branch-ap", "branch-ap"]),
+        ({"platform": "ios"}, ["edge-1"]),
+        ({"source": "meraki"}, ["branch-ap", "branch-ap"]),
+        ({"eol_status": "end_of_life"}, ["branch-ap", "branch-ap"]),
+    ]:
+        filtered = sheets(api, **filters)
+        assert [r[0] for r in filtered["Devices"][1:]] == names
+        assert next(iter(filters.values())) in dict(filtered["Summary"][1:]).values()
+    empty = sheets(api, platform="ios", source="meraki")
+    assert list(empty) == ["Devices", "Summary"] and empty["Devices"] == [header]
+    assert dict(empty["Summary"][1:])["Open alerts"] == "0"
+
+    reader = user_client(api, "software-export-reader", features=["software"], read_groups=[907])
+    limited = sheets(reader)
+    assert list(limited) == ["Devices", "Summary", "Inventory"]
+    assert limited["Inventory"] == limited["Devices"]
+    assert [r[0] for r in limited["Devices"][1:]] == ["core-1", "edge-1"]
+    assert dict(limited["Summary"][1:])["Open alerts"] == "1"
+
+
+def test_software_export_includes_alerts_beyond_the_overview_limit(api):
+    _seed_hosts()
+    assert api.get("/api/software/export").status_code == 200
+    ids = [(f"sample-notice-{i}",) for i in range(software_routes._OVERVIEW_ALERT_LIMIT + 1)]
+
+    async def seed_alerts():
+        db = await db_module.get_db()
+        try:
+            await db.executemany("INSERT INTO software_advisories (advisory_id) VALUES (?)", ids)
+            await db.executemany("INSERT INTO software_alerts (device_key, advisory_id) VALUES ('host:9001', ?)", ids)
+            await db.commit()
+        finally:
+            await db.close()
+
+    asyncio.run(seed_alerts())
+    book = xlsx_reader.sheets(api.get("/api/software/export?search=core-1").content)
+    header, *rows = book["Devices"]
+    assert {r[header.index("Advisory ID")] for r in rows} == {key for key, in ids}
+    assert len(rows) == len(ids) and book["Inventory"] == book["Devices"]
+    assert dict(book["Summary"][1:])["Open alerts"] == str(len(ids))
+
+
+def test_alerts_of_one_device_carry_the_advisory_and_keep_the_caller_s_scope(api, alerted_fleet):
+    snapshot_key = alerted_fleet
 
     def alerts(client, key: str, **params) -> list[dict]:
         res = client.get("/api/software/alerts", params={"device_key": key, **params})

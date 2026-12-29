@@ -615,7 +615,7 @@ async def sync_software_alerts(matches: list[dict]) -> dict:
 
 async def list_software_alerts(
     include_resolved: bool = False,
-    limit: int = 500,
+    limit: int | None = 500,
     *,
     alert_id: int | None = None,
     device_key: str | None = None,
@@ -638,6 +638,10 @@ async def list_software_alerts(
         clauses.append(scope_sql.removeprefix(" AND "))
         params.extend(scope_params)
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    limit_sql = ""
+    if limit is not None:
+        limit_sql = "LIMIT ?"
+        params.append(max(1, int(limit)))
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
@@ -654,8 +658,8 @@ async def list_software_alerts(
                 LEFT JOIN software_versions v ON v.device_key = a.device_key
                 {where}
                 ORDER BY {_SEVERITY_CASE.replace("severity", "a.severity")}, a.first_seen DESC, a.id DESC
-                LIMIT ?""",
-            (*params, max(1, int(limit))),
+                {limit_sql}""",
+            tuple(params),
         )
         alerts = rows_to_list(await cursor.fetchall())
     finally:
