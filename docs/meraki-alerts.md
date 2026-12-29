@@ -299,7 +299,8 @@ stores the ISP and position of its links.
 ### Outside outage sources
 
 Plexus can also ask an outside source whether an ISP or a country has a known
-outage, or whether there is a power outage around a site. There are three
+outage, whether users report trouble with an ISP, or whether there is a power
+outage around a site. There are four
 sources, and each one's Settings entry says the same things in short:
 
 - **Cloudflare Radar** covers known internet outages and verified traffic
@@ -314,6 +315,9 @@ sources, and each one's Settings entry says the same things in short:
   the UK report around a site's coordinates. It is paid: it needs your own API
   subscription with the **Standard + Locations** package
   ([below](#poweroutageus)).
+- **Downdetector** covers spikes in user reports about an ISP. The reports cover
+  a whole country, never one site. It is paid: it needs your own Downdetector
+  **Enterprise API** plan ([below](#downdetector)).
 
 Every source is off until an administrator turns it on with its own API key,
 and nothing needs one. Outage causes work without any of them: a cause is always
@@ -329,14 +333,17 @@ Cloudflare Radar key**, which asks first and turns the source off. Plexus must b
 `api.cloudflare.com` over HTTPS. Check that Cloudflare's terms for Radar data
 allow your use.
 
-**Country of sites whose vendor names none** is on the Cloudflare Radar entry
-only. ThousandEyes and PowerOutage.us have no country field.
+**Country of sites whose vendor names none** is on the Cloudflare Radar and
+Downdetector entries, each with its own. ThousandEyes and PowerOutage.us have no
+country field.
 
 **Test** sends the key you entered, or else the saved one, once and says whether
 it answered or refused the key. It saves nothing. For Cloudflare Radar it asks
 about one country: the one in the Country field, else the saved one, else US.
 For ThousandEyes it asks for the same outage list as below. For PowerOutage.us
-it asks about one fixed point in the middle of the US, not a site's.
+it asks about one fixed point in the middle of the US, not a site's. For
+Downdetector it asks for one company of the country, chosen as for Cloudflare
+Radar.
 
 **ThousandEyes** is turned on the same way, under **ThousandEyes**, with the
 OAuth bearer token of a ThousandEyes user as the **API key**. Plexus must be
@@ -376,8 +383,43 @@ removed.
   not tried with a real key: an answer Plexus cannot read is shown by **Test** as
   no usable answer, never taken as "no outage".
 
-The points below are about the other two sources, except where they say
-otherwise.
+#### Downdetector
+
+Turn it on the same way, under **Downdetector**, with the ready bearer token from
+your Downdetector API dashboard (a client ID and client secret are not
+supported). Save a country too when your sites' vendor names none. Plexus must
+be able to reach `downdetectorapi.com` over HTTPS. Check that your plan and the
+service's terms of use allow this use of the data: the line it adds to an alert
+is read by whoever and whatever you let read alerts, and stays there after the
+source is turned off.
+
+- **What is sent.** The ISP's name (as the vendor, your circuit record or the
+  ASN database gives it, without endings such as "Inc"), a two-letter country
+  code and your API key. No site name, device or address.
+- **Which company.** Downdetector lists companies by name, not by network
+  number. Only one company of that country whose name is the ISP's counts;
+  capitals, punctuation and endings such as "Inc" or "Cable" are ignored. With
+  none, or more than one, or more results than fit one page, nothing is added.
+  A match by name can still be wrong, so the alert names the company.
+- **When.** Only for open availability alerts of WAN uplinks, or of a site that
+  is offline, that dropped within the last 2 hours, and whose country and ISP
+  are known. A dark site with more than one ISP is not asked about. An answer is
+  kept for 15 minutes.
+- **What counts as a spike.** Downdetector's `danger` status for the company now.
+  `warning` and `success` add nothing.
+- **What changes.** The alert's evidence says there is a spike, that it covers
+  the whole country and that it is weak evidence for this one site. Otherwise it
+  counts as a report about the ISP's network (below): an **Unknown** cause
+  becomes **ISP link down** with low confidence, and ISP link, regional and
+  degradation causes gain one level.
+- **Failures.** A refused key leaves the source alone for an hour; a rate limit
+  for as long as it says (at least 15 minutes, at most an hour). This source was
+  not tried with a real key, and its limits and error codes are not confirmed:
+  an answer Plexus cannot read is shown by **Test** as no usable answer, never
+  taken as normal levels.
+
+The points below are about Cloudflare Radar and ThousandEyes, except where they
+say otherwise.
 
 - **What is sent to Cloudflare Radar.** For each question, either the network
   number (ASN) of the ISP or a two-letter country code, and your API key. No site

@@ -1,10 +1,12 @@
-"""Outside outage sources: whether an ISP or a country has a known outage, or
-there is a power outage around a site.
+"""Outside outage sources: whether an ISP or a country has a known outage,
+users are reporting trouble with an ISP, or there is a power outage around a
+site.
 
 Each source is off until an administrator turns it on with the customer's own
 API key (``netcontrol.routes.outage_sources``), stored encrypted
 (``routes.db.users.AUTH_SETTING_SECRET_PATHS``): Cloudflare Radar, and
-ThousandEyes and PowerOutage.us for customers who subscribe to them. A source is one entry of
+ThousandEyes, PowerOutage.us and Downdetector for customers who subscribe to
+them. A source is one entry of
 :data:`SOURCES`: what the settings page says about it and how it is asked, so
 another needs no page of its own.
 
@@ -12,7 +14,8 @@ After the availability tracker has stored its alerts it calls :func:`start`,
 which looks at the open alerts of links that are down, asks once per network
 number and once per country (never per site), or once for a source that only
 lists every outage (a source of power outages is asked about the coordinates
-of the sites instead, many in one request), and adds what a source reports to
+of the sites instead, many in one request; a source of user reports about the
+name of each ISP and its country), and adds what a source reports to
 the alert's outage cause. It runs on its own, so a source that is
 slow, refuses or limits its callers delays and changes nothing else. Answers are
 kept for ``CACHE_SECONDS``; no answer is kept as long, and a refused key or a
@@ -26,7 +29,7 @@ import json
 import time
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any
@@ -36,7 +39,7 @@ import routes.database as db
 
 from netcontrol import site_wan_links
 from netcontrol.client_cache import fingerprint
-from netcontrol.integrations import cloudflare_radar, poweroutage_us, thousandeyes
+from netcontrol.integrations import cloudflare_radar, downdetector, poweroutage_us, thousandeyes
 from netcontrol.integrations.outage_reports import Reported, SourceError
 from netcontrol.integrations.traffic import parse_time
 from netcontrol.outage_cause import (
@@ -49,7 +52,7 @@ from netcontrol.outage_cause import (
     UNKNOWN,
     add_outside,
 )
-from netcontrol.regional_outage import WINDOW
+from netcontrol.regional_outage import WINDOW, isp_name
 from netcontrol.task_supervision import supervise_task
 from netcontrol.telemetry import configure_logging
 
@@ -59,6 +62,7 @@ SETTING = "outage_sources"
 CLOUDFLARE_RADAR = "cloudflare_radar"
 THOUSANDEYES = "thousandeyes"
 POWEROUTAGE_US = "poweroutage_us"
+DOWNDETECTOR = "downdetector"
 
 
 @dataclass(frozen=True)
@@ -74,13 +78,17 @@ class Source:
     token_help: str
     # ``ask(token, asn=..., country=..., transport=...)`` as
     # :func:`cloudflare_radar.known_outages`; for a ``by_point`` source,
-    # ``ask(token, points, transport=...)`` as :func:`poweroutage_us.outages_at`.
-    ask: Callable[..., Awaitable[list[Any]]]
+    # ``ask(token, points, transport=...)`` as :func:`poweroutage_us.outages_at`;
+    # for a ``by_isp`` one, ``ask(token, isp=..., country=..., transport=...)``
+    # as :func:`downdetector.reported_spike`.
+    ask: Callable[..., Awaitable[Any]]
     # Its only question is for the list of all network outages: no network
     # number or country is sent, and it reports nothing about a country.
     one_list: bool = False
     # It is asked whether there is a power outage at sites' coordinates.
     by_point: bool = False
+    # It is asked whether users report trouble with an ISP, by name and country.
+    by_isp: bool = False
     # What a test sends, when the source is asked nothing about a country.
     test_sends: str = "A test sends the same request."
     # What to check besides the key when it is refused.
@@ -142,13 +150,35 @@ SOURCES = {
         test_sends="A test sends the key and one fixed point in the middle of the US, not a site's.",
         refused_help="Check the key and that your plan includes the Standard + Locations package.",
     ),
+    DOWNDETECTOR: Source(
+        name="Downdetector",
+        covers=(
+            "A spike in user reports about an ISP, for a link or site that went down in the last 2 hours. Reports "
+            "cover a whole country, so they are weak evidence for one site."
+        ),
+        paid=True,
+        cost=(
+            "It needs your own Downdetector Enterprise API plan. Check that your plan and its terms allow this use "
+            "of the data."
+        ),
+        sends=(
+            "The name of the ISP of a link with an open outage, as the vendor, your circuit record or the ASN "
+            "database gives it.",
+            "A two-letter country code: the one Cato gives for the site, or else the one saved here.",
+            "Your API key, to sign the request.",
+        ),
+        token_help="Use the ready bearer token from your Downdetector API dashboard, not a client ID and secret.",
+        ask=downdetector.reported_spike,
+        by_isp=True,
+        refused_help="Check the key and that you have an Enterprise API plan.",
+    ),
 }
 # A key is tried on this country when none is saved or entered.
 CHECK_COUNTRY = "US"
 CHECK_POINT = (39.828, -98.58)
-# A point source only says what is out now, which says nothing about a drop
-# longer ago than this.
-POINT_MAX_AGE = POWER_BEFORE
+# A source that only says how things are now (by point or by ISP) says nothing
+# about a drop longer ago than this.
+CURRENT_MAX_AGE = POWER_BEFORE
 # Saving rewrites every source's settings at once.
 _SAVE_LOCK = asyncio.Lock()
 CACHE_SECONDS = 15 * 60
@@ -160,9 +190,10 @@ MAX_AGE = timedelta(days=7)
 
 # Replaces the network in tests.
 _TRANSPORT: httpx.AsyncBaseTransport | None = None
-# (source, key fingerprint, "asn", "country" or "point", value) -> (until,
-# answer); ``None`` for a question that got no answer. A point's answer is
-# whether there is an outage there.
+# (source, key fingerprint, "asn", "country", "point" or "isp", value) ->
+# (until, answer); ``None`` for a question that got no answer. A point's answer
+# is whether there is an outage there, an ISP's the company whose reports are
+# spiking or "".
 _CACHE: dict[tuple[str, str, str, str], tuple[float, Any]] = {}
 # (source, key fingerprint) -> not asked before this.
 _PAUSED: dict[tuple[str, str], float] = {}
@@ -293,24 +324,40 @@ async def _ask(source: str, token: str, kind: str, value: str) -> list[Reported]
             return answer
         return [r for r in answer if int(value) in r.asns]
 
+    question = partial(
+        info.ask,
+        token,
+        asn=int(value) if kind == "asn" and not info.one_list else None,
+        country=value if kind == "country" else None,
+        transport=_TRANSPORT,
+    )
+    return about(await _cached(who, key, question))
+
+
+async def _cached(who: tuple[str, str], key: tuple[str, str, str, str], question: Callable[[], Awaitable[Any]]) -> Any:
+    """The kept answer to ``key``, or else what ``question`` gets; ``None``
+    when there is none to be had."""
     now = time.monotonic()
     cached = _CACHE.get(key)
     if cached and cached[0] > now:
-        return about(cached[1])
+        return cached[1]
     if _PAUSED.get(who, 0) > now:
         return None
-    answer: list[Reported] | None = None
+    answer = None
     try:
-        answer = await info.ask(
-            token,
-            asn=int(value) if kind == "asn" and not info.one_list else None,
-            country=value if kind == "country" else None,
-            transport=_TRANSPORT,
-        )
+        answer = await question()
     except SourceError as exc:
         _failed(who, exc, now)
     _keep(key, answer, now)
-    return about(answer)
+    return answer
+
+
+async def _ask_isp(source: str, token: str, isp: str, country: str) -> str | None:
+    """The company of ``country`` going by ``isp`` whose user reports are
+    spiking, "" for none, ``None`` without an answer."""
+    who = (source, fingerprint(token))
+    question = partial(SOURCES[source].ask, token, isp=isp, country=country, transport=_TRANSPORT)
+    return await _cached(who, (*who, "isp", f"{country}:{isp_name(isp)}"), question)
 
 
 def _failed(who: tuple[str, str], exc: SourceError, now: float) -> None:
@@ -370,6 +417,8 @@ class _Down:
     point: tuple[float, float] | None
     # The whole site is offline, not only one of its links.
     dark: bool
+    # The ISP's name; "" when unknown.
+    isp: str = ""
 
 
 def _point(row: dict) -> tuple[float, float] | None:
@@ -394,13 +443,15 @@ def _down_entities(rows: list[dict], moment: datetime) -> dict[str, _Down]:
     one: a dark site with two ISPs says nothing about either."""
     found: dict[str, _Down] = {}
 
-    def add(row: dict, kind: str, ident: str, since: Any, asn: int | None, *, dark: bool = False) -> None:
+    def add(
+        row: dict, kind: str, ident: str, since: Any, asn: int | None, *, isp: str, dark: bool = False
+    ) -> None:
         at = parse_time(since)
         # A drop found after a long time without a read happened at no known time.
         if at is None or since == row.get("gap_at") or moment - at > MAX_AGE:
             return
         key = f"topo:{row['provider']}:{int(row['org_ref'])}:{kind}:{ident}"
-        found[key] = _Down(at, asn, _country(row), _point(row), dark)
+        found[key] = _Down(at, asn, _country(row), _point(row), dark, isp)
 
     sites: dict[tuple, list[dict]] = defaultdict(list)
     for row in rows:
@@ -412,17 +463,20 @@ def _down_entities(rows: list[dict], moment: datetime) -> dict[str, _Down]:
             # lost it, the ISP did not.
             works = any(r["name"] == row["name"] and r["device_id"] in live and r["state"] == "up" for r in links)
             if row["device_id"] in live and row["state"] == "down" and not works:
-                add(row, "uplink", row["entity_id"], row["down_since"], row["asn"])
+                add(row, "uplink", row["entity_id"], row["down_since"], row["asn"], isp=str(row["isp"] or ""))
         if live or any(r["device_state"] != "down" for r in links):
             continue
         asns = {r["asn"] for r in links}
         asn = asns.pop() if len(asns) == 1 else None
+        names = {isp_name(r["isp"]) for r in links}
+        one_isp = len(names) == 1 and len({r["asn"] for r in links if r["asn"]}) <= 1
+        isp = str(links[0]["isp"] or "") if one_isp else ""
         since = max(str(r["device_down_since"] or "") for r in links)
         for row in links:
-            add(row, "device", row["device_id"], since, asn, dark=True)
+            add(row, "device", row["device_id"], since, asn, isp=isp, dark=True)
             if row["state"] == "down":
-                add(row, "uplink", row["entity_id"], since, asn, dark=True)
-        add(next((r for r in links if _point(r)), links[0]), "site", site_id, since, asn, dark=True)
+                add(row, "uplink", row["entity_id"], since, asn, isp=isp, dark=True)
+        add(next((r for r in links if _point(r)), links[0]), "site", site_id, since, asn, isp=isp, dark=True)
     return found
 
 
@@ -440,18 +494,28 @@ def _said(source: str, found: Reported) -> str:
     return f"{SOURCES[source].name} reports {what} {when}"
 
 
-def _added(stored: str | None, source: str, down: _Down, isp: Reported | None, area: Reported | None) -> str | None:
+def _added(
+    stored: str | None,
+    source: str,
+    down: _Down,
+    isp: Reported | None = None,
+    area: Reported | None = None,
+    spike: str = "",
+) -> str | None:
     """The alert's cause with what ``source`` reports, or ``None`` to leave it.
 
     A report about the ISP's network backs a cause that already points at the
     ISP and explains one that was unknown; when it names a power cut it backs
     a power cause too. A report about the whole country is only told, as it
     does not say that this ISP or site is affected, unless it is of a power
-    cut across the country: that backs a power cause."""
+    cut across the country: that backs a power cause.
+
+    A ``spike`` in user reports about the ISP (the company's name) counts as a
+    report about the ISP, and says that it is weak evidence for one site."""
     try:
         cause = json.loads(stored) if stored else None
         if cause is None:
-            if isp is None:
+            if isp is None and not spike:
                 return None
             cause = {"cause": UNKNOWN, "confidence": CONFIDENCES[0], "evidence": [], "regional": None}
         if isp is not None:
@@ -459,6 +523,13 @@ def _added(stored: str | None, source: str, down: _Down, isp: Reported | None, a
             what = ", caused by a power cut" if isp.power else ""
             line = f"{_said(source, isp)} on this ISP's network (AS{down.asn}){what}."
             backs = [ISP_LINK, REGIONAL, DEGRADATION, *([POWER] if isp.power else [])]
+        elif spike:
+            mark = source
+            line = (
+                f"{SOURCES[source].name} reports a spike in user reports about {spike} while this link was down. "
+                f"The reports cover the whole country ({down.country}), so this is weak evidence for this one site."
+            )
+            backs = [ISP_LINK, REGIONAL, DEGRADATION]
         elif area is not None:
             power = area.power and area.nationwide
             mark = f"{source} country power" if power else f"{source} country"
@@ -470,7 +541,7 @@ def _added(stored: str | None, source: str, down: _Down, isp: Reported | None, a
         if mark in cause.get("outside", {}):
             return None
         add_outside(cause, mark, line, backs)
-        if isp is not None and cause["cause"] == UNKNOWN:
+        if (isp is not None or spike) and cause["cause"] == UNKNOWN:
             cause.update(cause=ISP_LINK, confidence=CONFIDENCES[0])
             cause["evidence"].append("With that report, the ISP link is now thought to be the cause.")
         return json.dumps(cause)
@@ -526,15 +597,23 @@ async def add_to_alerts(*, now: str | None = None, settings: dict[str, dict] | N
                 for alert in alerts:
                     key = str(alert["dedup_key"])
                     point = down[key].point
-                    if point and moment - down[key].since <= POINT_MAX_AGE:
+                    if point and moment - down[key].since <= CURRENT_MAX_AGE:
                         places[key] = point
                 out = await _ask_points(source, own["api_token"], set(places.values()))
                 found = {k: partial(_powered, source=source, down=down[k]) for k, p in places.items() if p in out}
             for alert in [] if by_point else alerts:
                 key = str(alert["dedup_key"])
                 item = down[key]
+                # A copy: the country saved with one source is not another's.
                 if item.country == "":
-                    item.country = own["country"]
+                    item = replace(item, country=own["country"])
+                if SOURCES[source].by_isp:
+                    current = moment - item.since <= CURRENT_MAX_AGE
+                    if current and item.country and isp_name(item.isp):
+                        spike = await _ask_isp(source, own["api_token"], item.isp, item.country)
+                        if spike:
+                            found[key] = partial(_added, source=source, down=item, spike=spike)
+                    continue
                 isp = area = None
                 if item.asn:
                     answer = await _ask(source, own["api_token"], "asn", str(item.asn))

@@ -32,7 +32,7 @@ has its own guide, this page gives a short summary and the link.
 | **NetFlow** | The NetFlow, IPFIX and sFlow collector |
 | **Syslog & Traps** | The receivers for device syslog messages (UDP, TCP and TLS) and SNMP traps, the syslog TLS certificate, and what a received syslog message triggers |
 | **Listener Sources** | Which source addresses the syslog, trap and flow listeners accept, their per-source rate limits and drop counters |
-| **Outage Sources** | Outside services asked about a known outage of an ISP or country, or a power outage around a site: on or off, API key and test ([Outside outage sources](meraki-alerts.md#outside-outage-sources)) |
+| **Outage Sources** | Outside services asked about a known outage of an ISP or country, user reports about an ISP, or a power outage around a site: on or off, API key and test ([Outside outage sources](meraki-alerts.md#outside-outage-sources)) |
 | **Notifications** | Alert notification channels |
 | **Features** | Which features appear in the navigation |
 | **Custom Fields & Tags** | Extra fields and tags for hosts, groups and IPAM prefixes |

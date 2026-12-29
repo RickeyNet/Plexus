@@ -1,5 +1,5 @@
-"""Outside outage sources (Cloudflare Radar, ThousandEyes, PowerOutage.us) with
-invented answers: off, a match, no match, a refused key, a rate limit and a
+"""Outside outage sources (Cloudflare Radar, ThousandEyes, PowerOutage.us,
+Downdetector) with invented answers: off, a match, no match, a refused key, a rate limit and a
 timeout; for power outages also a site without coordinates."""
 
 from __future__ import annotations
@@ -459,3 +459,112 @@ async def test_an_unknown_power_outage_answer_fails_the_test(poweroutage, body):
     ok, message = await outage_sources.check_source("poweroutage_us", api_token=None, country=None)
     assert not ok
     assert "no usable answer" in message
+
+
+# Downdetector: invented answers.
+DD_TOKEN = "invented-downdetector-token"
+DD_COMPANY = {"id": 7, "name": "Example Fibre Inc.", "country_iso": "US"}
+
+
+@pytest.fixture
+def downdetector(radar, monkeypatch):
+    """Downdetector on in place of Radar: set ``companies`` (the search's
+    answer), ``level`` (the company's status), ``status`` and ``headers``;
+    ``asked`` collects the requests."""
+    state = {"status": 200, "companies": [DD_COMPANY], "level": "danger", "headers": {}, "asked": []}
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        state["asked"].append(request)
+        if state["status"] != 200:
+            body = {"error": True, "message": "invented"}
+        elif request.url.path == "/v2/companies/search":
+            body = state["companies"]
+        else:
+            body = {"id": 7, "status": state["level"]}
+        return httpx.Response(state["status"], json=body, headers=state["headers"])
+
+    monkeypatch.setattr(outage_sources, "_TRANSPORT", httpx.MockTransport(answer))
+    return state
+
+
+async def _turn_downdetector_on() -> None:
+    await outage_sources.save_source("downdetector", enabled=None, api_token=DD_TOKEN, country="US")
+    await outage_sources.save_source("downdetector", enabled=True, api_token=None, country=None)
+
+
+async def test_a_spike_in_reports_about_the_isp_is_added_as_weak_evidence(downdetector):
+    await _two_sites_go_dark()
+    await _turn_downdetector_on()
+    assert await _add() >= 2
+    for name in ("alpha", "bravo"):
+        cause = await _cause(name)
+        assert (cause["cause"], cause["confidence"]) == ("isp_link_down", "low")
+        assert any("weak evidence for this one site" in line for line in cause["evidence"])
+    assert await _add(7) == 0
+    # One search and one status, whatever the number of sites.
+    search, company = downdetector["asked"]
+    assert search.url.params["name"] == FIBRE
+    assert search.url.params["country"] == "US"
+    assert company.url.path == "/v2/companies/7"
+    assert search.headers["authorization"] == f"Bearer {DD_TOKEN}"
+
+
+@pytest.mark.parametrize("level", ["success", "warning"])
+async def test_normal_report_levels_change_nothing(downdetector, level):
+    await _two_sites_go_dark()
+    await _turn_downdetector_on()
+    downdetector["level"] = level
+    before = (await _stored("alpha"))["outage_cause"]
+    assert await _add() == 0
+    assert await _add(7) == 0
+    assert len(downdetector["asked"]) == 2
+    assert (await _stored("alpha"))["outage_cause"] == before
+
+
+@pytest.mark.parametrize(
+    ("companies", "headers"),
+    [
+        ([], {}),
+        ([{**DD_COMPANY, "name": "Example Fibre Mobile"}], {}),
+        ([DD_COMPANY, {**DD_COMPANY, "id": 8, "name": "Example Fibre"}], {}),
+        ([DD_COMPANY], {"x-page-next": "2"}),
+    ],
+    ids=["not-listed", "another-name", "two-fit", "more-pages"],
+)
+async def test_an_isp_downdetector_cannot_single_out_adds_nothing(downdetector, companies, headers):
+    await _two_sites_go_dark()
+    await _turn_downdetector_on()
+    downdetector["companies"] = companies
+    downdetector["headers"] = headers
+    before = (await _stored("alpha"))["outage_cause"]
+    assert await _add() == 0
+    assert len(downdetector["asked"]) == 1
+    assert (await _stored("alpha"))["outage_cause"] == before
+
+
+async def test_a_refused_downdetector_key_is_left_alone(downdetector, caplog):
+    await _two_sites_go_dark()
+    await _turn_downdetector_on()
+    downdetector["status"] = 401
+    before = (await _stored("alpha"))["outage_cause"]
+    assert await _add() == 0
+    assert await _add(30) == 0
+    assert len(downdetector["asked"]) == 1
+    assert (await _stored("alpha"))["outage_cause"] == before
+    ok, message = await outage_sources.check_source("downdetector", api_token=None, country=None)
+    assert not ok
+    assert "Enterprise API plan" in message
+    assert DD_TOKEN not in message + caplog.text
+
+
+async def test_a_downdetector_rate_limit_is_waited_out(downdetector):
+    await _two_sites_go_dark()
+    await _turn_downdetector_on()
+    downdetector["status"] = 429
+    downdetector["headers"] = {"retry-after": "1800"}
+    before = (await _stored("alpha"))["outage_cause"]
+    assert await _add() == 0
+    assert len(downdetector["asked"]) == 1
+    assert (await _stored("alpha"))["outage_cause"] == before
+    [until] = outage_sources._PAUSED.values()
+    assert 1700 < until - time.monotonic() <= 1800
