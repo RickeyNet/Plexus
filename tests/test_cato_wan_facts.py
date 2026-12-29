@@ -116,6 +116,26 @@ async def test_a_status_read_finds_degradation_in_the_stored_history(notices):
     assert any("packet loss rose from 0% to at least 30%" in line for line in cause["evidence"])
 
 
+async def test_overlapping_buckets_of_one_short_loss_are_not_degradation(notices):
+    """The second collection's bucket overlaps the stored one by three minutes:
+    the two are one raised reading."""
+
+    def lossy(minutes: int, second_up: bool, *buckets: tuple[str, str, float]) -> dict:
+        snapshot = _snapshot(minutes, second_up=second_up)
+        edge = next(e for e in snapshot["edges"] if e["kind"] == "uplink" and e["b_port"] == "WAN 02")
+        edge["metric_samples"] = [
+            {"start": start, "at": end, "loss_pct": loss, "latency_ms": 20.0} for start, end, loss in buckets
+        ]
+        return snapshot
+
+    baseline = ("2026-01-01 10:55:00", "2026-01-01 11:00:00", 0.0)
+    raised = ("2026-01-01 11:58:00", _at(3), 30.0)
+    await tracking.record_snapshot_states("cato", 44, lossy(3, True, baseline, raised), now=_at(3))
+    await tracking.record_snapshot_states("cato", 44, lossy(10, False, (_at(0), _at(5), 30.0)), now=_at(10))
+    (cause,) = [n["outage_cause"] for n in notices if n.get("outage_cause")]
+    assert cause["cause"] == "isp_link_down"
+
+
 async def _add_ups_on_battery(site_name: str, cleared_at: str | None) -> None:
     """A UPS at the Geolocation site ``site_name``, read on battery shortly
     before 12:05, its alert cleared at ``cleared_at``."""

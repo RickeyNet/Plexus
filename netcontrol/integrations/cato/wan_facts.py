@@ -12,11 +12,12 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Collection
+from datetime import timedelta
 
 import routes.database as db
 
 from netcontrol.integrations.availability import EDGE_STATES, node_state
-from netcontrol.integrations.link_metrics import edge_samples
+from netcontrol.integrations.link_metrics import WINDOW_SECONDS, edge_samples
 from netcontrol.site_wan_links import CircuitIsps, section_values
 from netcontrol.wan_facts import (
     SiteWan,
@@ -113,7 +114,10 @@ async def read_sites_wan_facts(org_ref: int, snapshot: dict, site_ids: Collectio
     A circuit names the ISP of a link when its termination has the Socket's
     inventory host and the link as the interface."""
     sites = sites_wan_facts(snapshot, site_ids)
-    await add_stored_samples("cato", org_ref, snapshot, sites.values())
+    # Cato's buckets start where the collection asked from, so they can overlap.
+    await add_stored_samples(
+        "cato", org_ref, snapshot, sites.values(), bucket=timedelta(seconds=WINDOW_SECONDS)
+    )
     circuits = await CircuitIsps.load()
     hosts: dict[str, set[int]] = defaultdict(set)
     for host in await db.list_source_hosts("cato", org_ref) if circuits.host_ids else []:
