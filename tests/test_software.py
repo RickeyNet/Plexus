@@ -1209,21 +1209,21 @@ def test_software_export_filters_and_scope(api, alerted_fleet):
     assert book["Inventory"] == [header, *(r for r in rows if r[0] != "branch-ap")]
     summary = dict(book["Summary"][1:])
     assert summary["Devices"] == "4" and summary["Open alerts"] == "4"
-    assert summary["Devices: Meraki"] == "1" and summary["Open alerts: critical"] == "3"
+    assert summary["Devices: Meraki"] == "1" and summary["Open alerts: Critical"] == "3"
     records = [dict(zip(header, row, strict=True)) for row in rows]
     assert len(records) == 5 and sum(r["Acknowledged"] == "Yes" for r in records) == 1
     assert [r["Device"] for r in records if r["Alert"] == "No open alerts"] == ["edge-1"]
     flagged, = [r for r in records if r["Unconfirmed"] == "Yes"]
     assert flagged["Known exploited"] == "Yes" and flagged["Hardware end of support"] == "2024-01-01"
-    for filters, names in [
-        ({"search": "meraki-mr-sa-1"}, ["branch-ap", "branch-ap"]),
-        ({"platform": "ios"}, ["edge-1"]),
-        ({"source": "meraki"}, ["branch-ap", "branch-ap"]),
-        ({"eol_status": "end_of_life"}, ["branch-ap", "branch-ap"]),
+    for filters, metric, value, names in [
+        ({"search": "meraki-mr-sa-1"}, "Search", "meraki-mr-sa-1", ["branch-ap", "branch-ap"]),
+        ({"platform": "ios"}, "Platform", "Cisco IOS", ["edge-1"]),
+        ({"source": "meraki"}, "Source", "Meraki", ["branch-ap", "branch-ap"]),
+        ({"eol_status": "end_of_life"}, "End-of-life status", "Ended", ["branch-ap", "branch-ap"]),
     ]:
         filtered = sheets(api, **filters)
         assert [r[0] for r in filtered["Devices"][1:]] == names
-        assert next(iter(filters.values())) in dict(filtered["Summary"][1:]).values()
+        assert dict(filtered["Summary"][1:])[metric] == value
     empty = sheets(api, platform="ios", source="meraki")
     assert list(empty) == ["Devices", "Summary"] and empty["Devices"] == [header]
     assert dict(empty["Summary"][1:])["Open alerts"] == "0"
