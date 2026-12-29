@@ -1040,8 +1040,13 @@ How it behaves:
   raised again while the entity stays down, and is raised again after the
   entity has been back `up`. A device matched to an inventory host gets a
   monitoring alert on that host (listed under **Alerts**, deduplicated while
-  unacknowledged); any other entity is handed straight to the notification
-  channels.
+  unacknowledged). With no inventory host, the down alert of a site, WAN
+  uplink or WAN appliance that has a
+  [likely outage cause](meraki-alerts.md#likely-outage-cause) is also stored
+  and listed under **Alerts**, and it closes when the site or link is back,
+  with no recovery notice; so is an alert listed in a
+  [down summary](alert-notification-channels.md#down-summary). Any other is
+  handed straight to the notification channels.
 - A member of a redundancy group whose role changes between `MASTER` and
   `BACKUP` from one collection to the next (an OPNsense CARP group) raises a
   failover warning the same way (metric `topology failover`, dedup key
