@@ -55,6 +55,8 @@ class WanUplink:
     host_id: int | None = None
     # Earlier loss and latency, in any order.
     samples: list[WanSample] = field(default_factory=list)
+    # The device no longer reported, so the states are its last known ones.
+    device_offline: bool = False
 
 
 @dataclass

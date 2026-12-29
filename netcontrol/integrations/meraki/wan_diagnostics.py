@@ -247,10 +247,14 @@ def _newest(samples: Any) -> dict[str, Any] | None:
     return max(rows, key=lambda s: _text(s.get("at"))) if rows else None
 
 
-def parse_snapshot(snapshot: Any) -> dict[str, dict[str, Any]]:
+def parse_snapshot(snapshot: Any, *, tunnels_without_uplinks: bool = False) -> dict[str, dict[str, Any]]:
     """``{SERIAL: {"table": {iface: row}, "wan": {iface: {"rows", "sample"}},
     "tunnels": [{"peer_ids", "status", "sample", "ours_first"}]}}`` of the
-    appliances and cellular gateways of a topology snapshot body."""
+    appliances and cellular gateways of a topology snapshot body.
+
+    A device the collection holds no uplink rows for is left out, unless
+    ``tunnels_without_uplinks`` asks for those that have VPN tunnels; their
+    ``table`` and ``wan`` are empty."""
     snap = snapshot if isinstance(snapshot, dict) else {}
     nodes = {str(n.get("id")): n for n in snap.get("nodes") or [] if isinstance(n, dict)}
     site_names = {
@@ -259,9 +263,7 @@ def parse_snapshot(snapshot: Any) -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
     for node_id, node in nodes.items():
         if node_id.startswith("d:"):
-            table = _table(node)
-            if table:
-                out[node_id[2:].upper()] = {"table": table, "wan": {}, "tunnels": []}
+            out[node_id[2:].upper()] = {"table": _table(node), "wan": {}, "tunnels": []}
     for edge in snap.get("edges") or []:
         if not isinstance(edge, dict):
             continue
@@ -296,7 +298,7 @@ def parse_snapshot(snapshot: Any) -> dict[str, dict[str, Any]]:
                             "third_party": kind == "vpn3p",
                         }
                     )
-    return out
+    return {k: v for k, v in out.items() if v["table"] or (tunnels_without_uplinks and v["tunnels"])}
 
 
 # ── The diagnosis ────────────────────────────────────────────────────────────

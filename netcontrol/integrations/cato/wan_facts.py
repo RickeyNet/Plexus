@@ -84,7 +84,9 @@ def sites_wan_facts(snapshot: dict, site_ids: Collection[str]) -> dict[str, Site
         site = found[node["site"]]
         if kind == "uplink":
             host_id = (node.get("inventory") or {}).get("host_id")
-            site.uplinks.append(_uplink(end, edge, nodes.get(str(edge.get("a"))) or {}, host_id))
+            found_link = _uplink(end, edge, nodes.get(str(edge.get("a"))) or {}, host_id)
+            found_link.device_offline = node_state(node.get("status")) == "down"
+            site.uplinks.append(found_link)
             continue
         peer = nodes.get(str(edge.get("b"))) or {}
         state = EDGE_STATES.get(str(edge.get("status") or "").lower())

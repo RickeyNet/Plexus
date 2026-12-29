@@ -56,7 +56,7 @@ def _old_address(members: list[dict]) -> str | None:
 def sites_wan_facts(snapshot: dict, site_ids: Collection[str]) -> dict[str, SiteWan]:
     """What ``snapshot`` holds about the WAN of each of ``site_ids`` it has,
     by site. ``asn`` is not filled in here."""
-    views = parse_snapshot(snapshot)
+    views = parse_snapshot(snapshot, tunnels_without_uplinks=True)
     members: dict[str, list[dict]] = defaultdict(list)
     for node in snapshot.get("nodes") or []:
         if str(node.get("id")).startswith("d:"):
@@ -92,7 +92,8 @@ def _site_facts(snapshot: dict, site: dict, members: list[dict], views: dict[str
         view = views.get(device)
         if view is None:
             continue
-        edges.add(node_state(node.get("status")))
+        reported = node_state(node.get("status"))
+        edges.add(reported)
         for iface, row in view["table"].items():
             entry = view["wan"].get(iface) or {}
             sample = entry.get("sample") or {}
@@ -109,6 +110,7 @@ def _site_facts(snapshot: dict, site: dict, members: list[dict], views: dict[str
                     latency_ms=_number(sample.get("latency_ms")),
                     measured_at=_text(sample.get("at")),
                     host_id=(node.get("inventory") or {}).get("host_id"),
+                    device_offline=reported == "down",
                 )
             )
         facts.tunnels += [

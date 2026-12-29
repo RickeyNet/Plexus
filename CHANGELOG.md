@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed: Monitoring: at a site where one WAN device is offline and another is not, the likely cause of an outage no longer says that a link of the offline device works.
+- Fixed: Monitoring, Meraki: a site whose uplink status was not collected no longer loses its VPN tunnels when Plexus works out the likely cause of an outage.
 - Fixed: Topology: a device that a switch hears over both CDP and LLDP on one port, such as a Meraki access point on a Cisco Catalyst switch, is now drawn with one link instead of two.
 - Fixed: Monitoring: the **Top Interfaces by Utilization** chart on a device's **Interfaces** tab no longer shows an old figure for an interface that is left out of polling or not reported now.
 - Fixed: Monitoring: the search on a device's **Interfaces** tab now finds interfaces by the mark in their **Status** column, such as **left out** or **not reported**.
