@@ -58,8 +58,8 @@ from netcontrol.integrations.provider_keys import provider_key
 from netcontrol.integrations.software.cve_enrichment import CveFeedError
 from netcontrol.integrations.software.lifecycle import (
     MAX_WARN_DAYS,
+    STATUSES as SERIES_STATUSES,
     WARN_DAYS_SETTING,
-    status_counts,
     warn_days_setting,
 )
 from netcontrol.integrations.software.meraki_advisories import (
@@ -1223,6 +1223,18 @@ def _search_catalogue(
     return alerts[:_OVERVIEW_ALERT_LIMIT], entries
 
 
+def _lifecycle_filter_status(series: dict | None, hardware: str | None) -> str:
+    """The worse of the two badges, for the Versions filter only."""
+    status = series.get("status") if series else None
+    if status == "end_of_life" or hardware == "end_of_support":
+        return "end_of_life"
+    if status == "ending" or hardware == "near_end_of_support":
+        return "ending"
+    if hardware == "end_of_sale":
+        return "end_of_sale"
+    return "supported" if status == "supported" else "unknown"
+
+
 async def _overview_payload(request: Request, raw: dict, platform: str, search: str, source: str) -> dict:
     """The overview of the tracked software the caller of ``request`` may read.
 
@@ -1263,7 +1275,8 @@ async def _overview_payload(request: Request, raw: dict, platform: str, search: 
         open_alerts, catalogue = _search_catalogue(search, filtered, open_alerts, advisories)
     spread = version_spread(every)
     newest = {entry["platform"]: entry["newest_version"] for entry in spread}
-    lifecycle = await device_statuses(every, all_devices=tracked)
+    lifecycle = await device_statuses(filtered, all_devices=tracked)
+    lifecycle_counts = dict.fromkeys((*SERIES_STATUSES, "end_of_sale"), 0)
     # The newer release an application reports as available (application probes).
     updates = (
         app_monitors.update_versions(await db.list_synthetic_probes())
@@ -1274,6 +1287,8 @@ async def _overview_payload(request: Request, raw: dict, platform: str, search: 
         if device["device_key"] in updates:
             device["update_available"] = updates[device["device_key"]]
         device["lifecycle"] = lifecycle.get(device["device_key"])
+        device["lifecycle_status"] = _lifecycle_filter_status(device["lifecycle"], device.get("eox_status"))
+        lifecycle_counts[device["lifecycle_status"]] += 1
         counts = alerts_by_device.get(device["device_key"]) or {}
         device["behind_newest"] = bool(device["version"]) and device["version"] != newest.get(device["platform"])
         device["platform_label"] = PLATFORMS.get(device["platform"], PLATFORMS["other"])["label"]
@@ -1299,8 +1314,8 @@ async def _overview_payload(request: Request, raw: dict, platform: str, search: 
             # Of the catalogue entries above, the Cisco field notices.
             "field_notices": sum(1 for a in advisories if a["kind"] == FIELD_NOTICE),
             "sources": sources,
-            # Devices per end-of-life status of the series they run.
-            "lifecycle": status_counts(list(lifecycle.values())),
+            # The filter counts exactly the rows returned, including during a search.
+            "lifecycle": lifecycle_counts,
             "last_refresh_at": raw.get("last_refresh_at") or "",
         },
         "platforms": spread,

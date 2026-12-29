@@ -6,7 +6,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiRequest } from './client';
-import type { SoftwareEolStatus } from './softwareEol';
+import type { SoftwareEolState, SoftwareEolStatus } from './softwareEol';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -14,6 +14,8 @@ export type Severity = 'critical' | 'high' | 'medium' | 'low' | 'info';
 
 /** A catalogue entry: a security advisory (PSIRT, GitHub, imported, by hand) or a Cisco field notice. */
 export type AdvisoryKind = 'advisory' | 'field-notice';
+
+export type DeviceLifecycleStatus = SoftwareEolState | 'end_of_sale';
 
 export interface SoftwareDevice {
   id: number;
@@ -44,6 +46,8 @@ export interface SoftwareDevice {
   worst_severity?: string;
   /** End-of-life status of the release series the device runs. */
   lifecycle?: SoftwareEolStatus | null;
+  /** The worse of the series and hardware statuses, for the Versions filter. */
+  lifecycle_status?: DeviceLifecycleStatus;
   /**
    * The hardware status the vendor reports (Meraki): '' when none, absent
    * from an older server.
@@ -290,8 +294,8 @@ export interface SoftwareSummary {
   field_notices: number;
   enabled_advisories: number;
   sources: Record<string, number>;
-  /** Devices per end-of-life status of the series they run. */
-  lifecycle?: Record<string, number>;
+  /** Counts by lifecycle_status for the devices in this response. */
+  lifecycle?: Record<DeviceLifecycleStatus, number>;
   last_refresh_at: string;
 }
 

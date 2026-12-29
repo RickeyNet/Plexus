@@ -585,11 +585,27 @@ exact date.
 | `end_of_life` | The date has come (on the date itself, security fixes have stopped), or the firewall reports a newer major series |
 | `unknown` | No entry covers the version and the platform has no built-in rule |
 
-Each device's status (series, status, date, days left or past, source
+Each device's series status (series, status, date, days left or past, source
 `entry` / `estimate` / `reported` and a one-line basis) is in the overview
-(`devices[].lifecycle`), with a count per status (`summary.lifecycle`). The
-device table shows it as a chip under the version ("End of life since
-2026-01-31 (estimate)", "Ends in 23 days") and has a filter for it.
+(`devices[].lifecycle`). The device table shows it under the version
+("End of life since 2026-01-31 (estimate)", "Ends in 23 days"), alongside
+a separate [hardware badge](#meraki-hardware-end-of-life) when available.
+
+The **End of life** filter on **Versions** counts each device once. The
+first matching row below wins, so a device running a supported release on
+hardware past end of support appears under **Ended**.
+
+| Filter | When |
+|---|---|
+| **Ended** | The release series has reached end of life or hardware support has ended. |
+| **Ending soon** | The series is in its warning window or hardware is near end of support. |
+| **End of sale** | The vendor no longer sells the hardware. |
+| **Supported** | The release series is supported. |
+| **Unknown** | Neither the series nor the hardware has a known status. |
+
+The overview returns this choice in `devices[].lifecycle_status` and the
+counts in `summary.lifecycle`. They reflect the devices you can see after
+applying the search, platform and source filters.
 
 ### Alerts
 
@@ -677,9 +693,9 @@ the first collection and software refresh after the update, because stored
 collections made before it do not hold the status. The status is the
 Dashboard's own, as of the last collection: Plexus does not work it out from
 the dates. These devices are also listed, with the dates, on
-[Software > Lifecycle](hardware-lifecycle.md#meraki-devices). The status is not
-part of the [software end-of-life](#software-end-of-life) status, which is
-about the release series, not the hardware.
+[Software > Lifecycle](hardware-lifecycle.md#meraki-devices). On **Versions**,
+the [end-of-life filter](#software-end-of-life) uses both the hardware
+status and the release series.
 
 **Alerts.** A device that reaches end of support can raise a software alert.
 This is off until an administrator turns on **Settings → Meraki advisories →

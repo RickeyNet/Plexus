@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: The **Software > Versions** end-of-life filter now counts each device once under the worse of its software and hardware statuses. Before, a Meraki device past end of support could appear under **Unknown**. See [Software end of life](docs/software-versions.md#software-end-of-life).
+
 ## 1.1.0 - 2026-12-29
 
 - Fixed: Monitoring, Meraki, Cato and OPNsense: a down alert of a site, appliance or WAN link now takes a **UPS on battery** at the same site into account when it is raised, so it can say **Power problem** at once. Before, power was found only after the site was back. See [Likely outage cause](docs/meraki-alerts.md#likely-outage-cause).

@@ -1,5 +1,5 @@
-import type { AdvisoryKind, SoftwareAdvisoryPayload } from '@/api/software';
-import type { SoftwareEolEntryPayload, SoftwareEolState, SoftwareEolStatus } from '@/api/softwareEol';
+import type { AdvisoryKind, DeviceLifecycleStatus, SoftwareAdvisoryPayload, SoftwareDevice } from '@/api/software';
+import type { SoftwareEolEntryPayload, SoftwareEolStatus } from '@/api/softwareEol';
 import { isValidDate } from '@/lib/circuits';
 import { formatDays } from '@/lib/lifecycle';
 import type { Tone } from '@/lib/severity';
@@ -355,17 +355,21 @@ export function softwareEolTone(status: SoftwareEolStatus | null | undefined): T
   }
 }
 
-/** The series statuses the device filter offers, in severity order. */
-export const SOFTWARE_EOL_FILTERS: readonly { value: SoftwareEolState; label: string }[] = [
-  { value: 'end_of_life', label: 'End of life' },
+/** The combined series and hardware statuses, in severity order. */
+export const SOFTWARE_EOL_FILTERS: readonly { value: DeviceLifecycleStatus; label: string }[] = [
+  { value: 'end_of_life', label: 'Ended' },
   { value: 'ending', label: 'Ending soon' },
+  { value: 'end_of_sale', label: 'End of sale' },
   { value: 'supported', label: 'Supported' },
   { value: 'unknown', label: 'Unknown' },
 ];
 
-/** Whether a device passes the series status filter ('' = every device). */
-export function matchesSoftwareEolFilter(status: SoftwareEolStatus | null | undefined, filter: string): boolean {
-  return !filter || (status?.status ?? 'unknown') === filter;
+/** Older servers supplied only the series status and its counts. */
+export function matchesSoftwareEolFilter(
+  device: Pick<SoftwareDevice, 'lifecycle_status' | 'lifecycle'>,
+  filter: string,
+): boolean {
+  return !filter || (device.lifecycle_status ?? device.lifecycle?.status ?? 'unknown') === filter;
 }
 
 export interface SoftwareEolEntryErrors {

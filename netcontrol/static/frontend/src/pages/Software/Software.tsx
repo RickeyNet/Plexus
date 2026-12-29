@@ -201,7 +201,7 @@ function VersionsTab() {
 
   const data = overview.data;
   const summary = data?.summary;
-  const devices = (data?.devices ?? []).filter((d) => matchesSoftwareEolFilter(d.lifecycle, eolFilter));
+  const devices = (data?.devices ?? []).filter((d) => matchesSoftwareEolFilter(d, eolFilter));
   const spread = data?.platforms ?? [];
   const alerts = data?.alerts ?? [];
   const advisories = data?.advisories ?? [];
@@ -392,12 +392,12 @@ function VersionsTab() {
           ))}
         </select>
         <select
-          aria-label="Series end of life"
+          aria-label="End of life"
           className="form-select form-select-sm"
           value={eolFilter}
           onChange={(e) => setEolFilter(e.target.value)}
         >
-          <option value="">Any series status</option>
+          <option value="">Any end-of-life status</option>
           {SOFTWARE_EOL_FILTERS.map((f) => (
             <option key={f.value} value={f.value}>
               {f.label} ({summary?.lifecycle?.[f.value] ?? 0})
@@ -478,7 +478,7 @@ function VersionsTab() {
         guide="Software-Versions-and-Vulnerabilities"
         pageKey="software"
         title="Software Versions & Vulnerability Alerts"
-        text="Every software version Plexus knows - inventory hosts polled by SNMP/SSH, and the Meraki, Cato and Cisco FMC devices of the latest topology collections - in one list, with the version spread per platform, a history of upgrades and downgrades, and alerts when a device runs a version an advisory or Cisco field notice names. Add advisories by hand, import them, or let Plexus ask Cisco PSIRT about every Cisco version it tracks; add field notices by hand or import them. The search also finds CVEs and Cisco bug IDs."
+        text="Every software version Plexus knows - inventory hosts polled by SNMP/SSH, and the Meraki, Cato and Cisco FMC devices of the latest topology collections - in one list, with the version spread per platform, a history of upgrades and downgrades, and alerts when a device runs a version an advisory or Cisco field notice names. The end-of-life filter counts each device once, using the worse of its release series and hardware statuses. Add advisories by hand, import them, or let Plexus ask Cisco PSIRT about every Cisco version it tracks; add field notices by hand or import them. The search also finds CVEs and Cisco bug IDs."
       />
 
       <div className="stack">

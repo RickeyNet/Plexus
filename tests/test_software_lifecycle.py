@@ -371,7 +371,9 @@ def test_api_overview_carries_the_status_per_device(api, today):  # noqa: F811
     assert status["series"] == "25.7" and status["status"] == "end_of_life"
     assert status["source"] == "estimate" and status["date"] == "2026-01-31" and status["estimate"] is True
     assert _device(overview, "core-1")["lifecycle"]["status"] == "unknown"
-    assert overview["summary"]["lifecycle"] == {"supported": 0, "ending": 0, "end_of_life": 1, "unknown": 2}
+    assert overview["summary"]["lifecycle"] == {
+        "supported": 0, "ending": 0, "end_of_life": 1, "end_of_sale": 0, "unknown": 2,
+    }
 
     # The end-of-life series raises an alert for the firewall with no page opened.
     (alert,) = _alerts(api, "lifecycle:opnsense:25.7")
@@ -387,6 +389,86 @@ def test_api_overview_carries_the_status_per_device(api, today):  # noqa: F811
         "lifecycle"
     ]
     assert status["source"] == "entry" and status["status"] == "supported" and status["date"] == "2027-06-30"
+
+
+def test_overview_counts_each_visible_device_by_its_worst_lifecycle_status(api, today):  # noqa: F811
+    # Seed the tracked set as after a refresh, including devices without a
+    # hardware report and one linked to a host in each of two inventory groups.
+    async def seed():
+        mine = await db_module.create_group("my-switches")
+        other = await db_module.create_group("other-switches")
+        hosts = {
+            "hardware-ended": await db_module.add_host(mine, "mine", "192.0.2.10", "cisco_ios"),
+            "hardware-near": await db_module.add_host(other, "other", "192.0.2.11", "cisco_ios"),
+        }
+        rows = [
+            ("hardware-ended", "14.1", "end_of_support"),
+            ("hardware-near", "14.1", "near_end_of_support"),
+            ("hardware-sale", "14.1", "end_of_sale"),
+            ("neither", "14.1", ""),
+            ("series-ended", "15.1", ""),
+            ("series-ending", "16.1", ""),
+            ("series-supported", "17.1", ""),
+            ("both-ended", "16.1", "end_of_support"),
+            ("both-ending", "16.1", "end_of_sale"),
+            ("both-sale", "17.1", "end_of_sale"),
+        ]
+        await db_module.replace_software_versions(
+            [
+                {
+                    "device_key": f"meraki:1:{name}",
+                    "source": "meraki",
+                    "org_ref": 1,
+                    "host_id": hosts.get(name),
+                    "platform": "meraki-ms",
+                    "name": name,
+                    "version": version,
+                    "eox_status": hardware,
+                }
+                for name, version, hardware in rows
+            ]
+        )
+        await db_module.set_software_settings({"last_refresh_at": "2026-11-21 00:00:00"})
+        return mine
+
+    group_id = asyncio.run(seed())
+    entries = [
+        _entry("meraki-ms", "15.1", "2026-11-01"),
+        _entry("meraki-ms", "16.1", "2026-12-01"),
+        _entry("meraki-ms", "17.1", "2027-12-01"),
+    ]
+    assert api.post(f"{ENTRIES}/import", json={"entries": entries}).status_code == 200
+
+    def check(overview, **expected):
+        counts = overview["summary"]["lifecycle"]
+        assert set(counts) == {"end_of_life", "ending", "end_of_sale", "supported", "unknown"}
+        for status, count in counts.items():
+            names = {d["name"] for d in overview["devices"] if d["lifecycle_status"] == status}
+            assert names == expected.get(status, set())
+            assert count == len(names)
+        assert sum(counts.values()) == len(overview["devices"])
+
+    path = "/api/software/overview"
+    overview = api.get(path).json()
+    check(
+        overview,
+        end_of_life={"hardware-ended", "series-ended", "both-ended"},
+        ending={"hardware-near", "series-ending", "both-ending"},
+        end_of_sale={"hardware-sale", "both-sale"},
+        supported={"series-supported"},
+        unknown={"neither"},
+    )
+    both = _device(overview, "both-ended")
+    assert both["lifecycle"]["status"] == "ending" and both["eox_status"] == "end_of_support"
+    check(
+        api.get(f"{path}?search=both").json(),
+        end_of_life={"both-ended"},
+        ending={"both-ending"},
+        end_of_sale={"both-sale"},
+    )
+    check(api.get(f"{path}?source=inventory").json())
+    reader = user_client(api, "switch-reader", features=["software"], read_groups=[group_id])
+    check(reader.get(path).json(), end_of_life={"hardware-ended"})
 
 
 def test_api_setting_widens_the_warning_window(api, today):  # noqa: F811
