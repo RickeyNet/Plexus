@@ -95,7 +95,7 @@ def _join(names: list[str]) -> str:
 def _name(site: SiteWan, uplink: WanUplink) -> str:
     """The link's name, with its device when the site has several."""
     several = len({u.device for u in site.uplinks}) > 1
-    return f"{uplink.name} on {uplink.device}" if several else uplink.name
+    return f"{uplink.name} on {uplink.device_name or uplink.device}" if several else uplink.name
 
 
 def _names(site: SiteWan, uplinks: list[WanUplink]) -> str:
