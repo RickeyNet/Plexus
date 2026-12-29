@@ -2195,9 +2195,9 @@ inventory group is not found.
 - **Site.** Set the **Site** on each inventory host, or put it in a rack of a
   site, or pin it on a floor plan of a site. Those are used in that order;
     only when none is set does a circuit whose ends all name one site place the
-  host. A host with none gets no cause. For an integration alert's regional
-  comparison, only a floor plan pin places a device; the Site set on the host
-  does not. See [Device model](device-model.md) and
+  host. A host with none gets no cause. For an integration alert, the Site,
+  rack or pin of the device's inventory host counts the same way; a circuit
+  does not place it. See [Device model](device-model.md) and
   [Floor plans](floor-plan.md).
 - **Circuit.** An active circuit record with its termination on the
   appliance's inventory host and on an interface such as WAN 1 names that
@@ -2214,14 +2214,14 @@ inventory group is not found.
   longitude, not by its street address, so fill in **Latitude** and
   **Longitude** on the Geolocation site. An inventory host's site without
   them is not compared. For an integration site, a device counts at the
-  Geolocation site it is pinned on a floor plan of, when that site has
-  coordinates; without a pin, the coordinates the vendor gives are used. A
-  Cato site with only a city is compared only with sites in that city, and an
-  OPNsense firewall with no site record has no location until it is pinned.
+  Geolocation site of its Site, rack or pin, when that site has coordinates;
+  else the coordinates the vendor gives are used. A Cato site with only a city
+  is compared only with sites in that city, and an OPNsense firewall with no
+  site record has no location until it has a Site, rack or pin.
 - **UPS and restart alerts.** For an inventory host's alert, they count for
   devices at the same site: its Site, rack or pin, or a circuit at it. For an
   integration alert, they count for the source's own devices at that site, and
-  for devices pinned on a floor plan of the same Geolocation site. A UPS in the
+  for devices at the same Geolocation site by Site, rack or pin. A UPS in the
   same inventory group alone is not found.
 
 An alert names no host outside its own host's group.

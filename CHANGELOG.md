@@ -2,11 +2,13 @@
 
 ## Unreleased
 
+- Fixed: Monitoring: a device from a source, and a UPS, that have only their **Site** or rack set, with no floor plan pin, now count as being at that site in the regional ISP outage comparison and when the cause is checked again after the site is back.
 - Fixed: Monitoring, Cato: at a site with two Sockets, the likely cause of an outage now names a link by the Socket's name instead of an internal ID.
 - Fixed: Monitoring: when an open outage alert's likely cause changes to **Regional ISP outage**, the alert now keeps what was thought before, and its page shows it.
 - Fixed: Monitoring: resolving an outage alert by hand while the site or device is still down no longer stops Plexus from finding afterwards that the cause was power; the two hours it looks now start when it comes back.
 - Fixed: Monitoring: a WAN link that reconnects with no public address and then fails is still compared with the other links of its ISP, so a **Regional ISP outage** counts it.
 - Fixed: Monitoring, Meraki and Cato: a WAN link that worked and then reads as **not connected** (Meraki), or disconnected with no public address (Cato), is now recorded as down, alerts and counts towards a regional ISP outage. Before, it was dropped without an alert. A port that never had a link is still ignored.
+- Fixed: Monitoring: when Cloudflare Radar limits an outage to part of a country, the line it adds to an alert now names that part. See [Outside outage sources](docs/meraki-alerts.md#outside-outage-sources).
 - Fixed: Monitoring, Meraki: when Meraki's own alert reports a site's appliance down before Plexus sees it, that alert now shows the likely cause of the outage once a collection does. No second alert or notification is sent. See [Likely outage cause](docs/meraki-alerts.md#likely-outage-cause).
 - Fixed: Monitoring: on a device's **Interfaces** tab, muting or unmuting one interface now shows the busy spinner on that row's button only; the other rows' buttons are disabled without one. Before, every row showed it.
 - Fixed: Monitoring: in a narrow window, such as on a phone, each **Polling** choice on a device's **Interfaces** tab now shows the interface's name above it, so you can see which interface you are changing after scrolling sideways.

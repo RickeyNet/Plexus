@@ -43,6 +43,7 @@ def _reported(kind: str, item: Any, asns: tuple[int, ...]) -> Reported | None:
         return None
     # Only a published outage has this: its cause and how much it covers.
     outage = item.get("outage") or {}
+    scope = item.get("scope")
     return Reported(
         kind,
         start,
@@ -50,6 +51,8 @@ def _reported(kind: str, item: Any, asns: tuple[int, ...]) -> Reported | None:
         asns,
         power=outage.get("outageCause") == "POWER_OUTAGE",
         nationwide=outage.get("outageType") == "NATIONWIDE",
+        # Free text that goes on an alert: one line, and not a long one.
+        scope=" ".join(scope.split())[:200] if isinstance(scope, str) else "",
     )
 
 

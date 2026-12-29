@@ -534,7 +534,11 @@ def _added(
             power = area.power and area.nationwide
             mark = f"{source} country power" if power else f"{source} country"
             what = ", caused by a power cut across the country" if power else ""
-            line = f"{_said(source, area)} in this country ({down.country}){what}; it does not say that this ISP is affected."
+            where = f", for this area: {area.scope}" if area.scope else ""
+            line = (
+                f"{_said(source, area)} in this country ({down.country}){where}{what}; "
+                "it does not say that this ISP is affected."
+            )
             backs = [POWER] if power else []
         else:
             return None

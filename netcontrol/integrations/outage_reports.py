@@ -29,6 +29,8 @@ class Reported:
     # The source names a power cut as the cause.
     power: bool = False
     nationwide: bool = False
+    # The part of the country or network the source limits it to, in its words.
+    scope: str = ""
 
 
 class SourceError(Exception):
