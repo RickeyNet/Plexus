@@ -85,7 +85,6 @@ from netcontrol.integrations.software.versions import (
     advisory_matches_search,
     classify_host,
     compare_versions,
-    find_advisory_matches,
     normalize_bug_ids,
     normalize_field_notice_id,
     normalize_severity,
@@ -560,10 +559,7 @@ async def evaluate_software_alerts(
     the alerts up to date. ``renotify_advisories``: advisories that have
     just become known exploited, whose open alerts are notified again
     (CVE enrichment)."""
-    devices = await db.list_software_versions()
-    advisories = await db.list_software_advisories(enabled_only=True)
-    matches = find_advisory_matches(devices, advisories)
-    result = await db.sync_software_alerts(matches)
+    result = await db.sync_software_alerts(None)
     _overview_changed()
     notified = 0
     to_notify = [*result["new"], *result["reopened"], *result["escalated"]]

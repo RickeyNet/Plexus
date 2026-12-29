@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Overlapping refreshes no longer mark a confirmed [Meraki software alert](docs/software-versions.md#alerts) as **Unconfirmed** and send a duplicate notification on the next refresh.
 - Software: Anyone who can view **Software > Versions** can now use [**Export to Excel**](docs/software-versions.md#export-to-excel) to download devices and their open alerts, with a tab for each source. The workbook follows the search, platform, source and end-of-life filters.
 - Added: The [Software Versions API](docs/software-versions.md#api-reference) exports tracked devices and all their open alerts in a spreadsheet, with a summary and a tab for each device source.
 - Fixed: In **Software > Versions**, each device's **Alerts** cell shows open counts by severity, most severe first. Before, it labeled the total with the worst severity. See [Software alerts](docs/software-versions.md#alerts).

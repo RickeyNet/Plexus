@@ -24,6 +24,7 @@ from netcontrol.integrations.software.versions import (
     UNCONFIRMED,
     advisory_match_confidence,
     advisory_search_terms,
+    find_advisory_matches,
 )
 
 import routes.database as _dbcore
@@ -550,19 +551,26 @@ async def rename_software_advisory(old_id: str, new_id: str) -> bool:
 _ALERT_SYNC_LOCK_KEY = 0x5357414C  # SWAL
 
 
-async def sync_software_alerts(matches: list[dict]) -> dict:
-    """Make ``matches`` (device, advisory, severity and match confidence) the
+async def sync_software_alerts(matches: list[dict] | None) -> dict:
+    """Pass ``None`` to evaluate current devices and advisories under the lock.
+    An explicit list supplies the complete match set (empty resolves all).
+
+    Make ``matches`` (device, advisory, severity and match confidence) the
     set of open alerts: a new match opens an alert, a match that was
     resolved earlier reopens it (unacknowledged again), and an open alert
     that no longer matches is resolved. Only an open match becoming confirmed
     is listed as ``escalated`` for notification, never a severity change."""
-    now = _now()
     db = await _dbcore.get_db()
     try:
-        # A feed sync and a refresh can overlap. Hold the lock through commit
-        # so only one can observe the transition to confirmed.
+        # Lock before reading either input: a waiting refresh must not replay
+        # an old wildcard over a confirmation committed by a feed sync.
         async with db.atomic():
             await db.execute("SELECT pg_advisory_xact_lock(?)", (_ALERT_SYNC_LOCK_KEY,))
+            if matches is None:
+                devices = await list_software_versions()
+                advisories = await list_software_advisories(enabled_only=True)
+                matches = find_advisory_matches(devices, advisories)
+        now = _now()
         cursor = await db.execute("SELECT id, device_key, advisory_id, match_confidence, resolved_at FROM software_alerts")
         existing = {(row["device_key"], row["advisory_id"]): row for row in rows_to_list(await cursor.fetchall())}
         new: list[dict] = []
