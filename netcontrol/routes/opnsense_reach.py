@@ -109,12 +109,50 @@ async def _beyond_uplink(source: dict) -> bool:
     return not states or any(s != "down" for s in states)
 
 
+async def _cloud_reads(since: datetime) -> tuple[bool, bool]:
+    """Whether a cloud account was read since ``since``, and whether Plexus
+    has cloud accounts that count as another source: one read on a schedule
+    (discovery, or status reads), or one with a read since. A read that worked
+    shows nothing once the other kind of read of that cloud has failed."""
+    # Imported here: it imports the topology routes, which import this module.
+    from netcontrol.routes.source_status import global_interval
+
+    accounts = [a for a in await db.list_cloud_accounts(enabled_only=True) if a.get("auth_type") != "sample"]
+    rows = [r for r in await db.list_source_status_reads() if r["provider"] in CLOUD_PROVIDERS]
+    discovery = state.CLOUD_DISCOVERY_SYNC_CONFIG.get("enabled")
+    status_read = {r["provider"] for r in rows} if global_interval() else set()
+    scheduled = any(discovery or a["provider"] in status_read for a in accounts)
+    # (kind of read, provider, when, whether it worked)
+    reads = [
+        (
+            "status",
+            r["provider"],
+            parse_time(r.get("last_read_at")) or since,
+            # A failed read keeps the time of the last one that worked.
+            not r.get("last_error") and (parse_time(r.get("last_ok_at")) or since) > since,
+        )
+        for r in rows
+    ]
+    reads += [
+        ("discovery", a["provider"], parse_time(a.get("last_sync_at")) or since, a.get("last_sync_status") == "success")
+        for a in accounts
+    ]
+    reads = [read for read in reads if read[2] > since]
+    answered = any(
+        ok and not any(p == provider and k != kind and not other and t > at for k, p, t, other in reads)
+        for kind, provider, at, ok in reads
+    )
+    return answered, scheduled or bool(reads)
+
+
 async def _network_works(org_ref: int, since: datetime) -> tuple[bool, str]:
     """Whether Plexus has read something else since ``since``, and what the
-    alert says about that. When Plexus has other sources, something beyond its
-    uplink must have answered (``_beyond_uplink``, or a cloud account): what is
-    on its own LAN still answers when the uplink is gone. Without another
-    source, a monitored host must have answered; one on a private address is
+    alert says about that. Only the latest read of a source counts: one that
+    answered and has failed since shows nothing. When Plexus has other
+    sources, something beyond its uplink must have answered
+    (``_beyond_uplink``, or a cloud account, ``_cloud_reads``): what is on its
+    own LAN still answers when the uplink is gone. Without another source, a
+    monitored host must have answered; one on a private address is
     taken, and the alert says what that leaves open. With nothing else to read,
     the alert goes out and says so."""
 
@@ -125,21 +163,30 @@ async def _network_works(org_ref: int, since: datetime) -> tuple[bool, str]:
     beyond = "Plexus read something beyond its own network since, so its uplink works."
     orgs = await db.list_meraki_orgs()
     others = {o["id"]: o for o in orgs if o["id"] != org_ref and o.get("has_api_key") and o.get("auto_collect", True)}
-    answered = {
-        o["id"]
-        for o in others.values()
-        if o.get("last_build_status") in ("success", "partial") and after(o.get("last_build_at"))
+    # Per source: when it was last read, by a collection or a status read, and
+    # whether that read worked.
+    latest = {
+        ref: (at, o.get("last_build_status") in ("success", "partial"))
+        for ref, o in others.items()
+        if (at := parse_time(o.get("last_build_at"))) is not None
     }
+    cloud_answered, cloud = await _cloud_reads(since)  # a cloud account is another source too
+    if cloud_answered:
+        return True, beyond
     for read in await db.list_source_status_reads():
-        if not after(read.get("last_ok_at")):
+        at = parse_time(read.get("last_read_at"))
+        if read["provider"] in CLOUD_PROVIDERS or at is None or at <= since:
             continue
-        if read["provider"] in CLOUD_PROVIDERS:
-            return True, beyond
-        answered.add(int(read["org_ref"]))
+        # A failed read keeps the time of the last one that worked.
+        ok = not read.get("last_error") and after(read.get("last_ok_at"))
+        ref = int(read["org_ref"])
+        if ref not in latest or at > latest[ref][0]:
+            latest[ref] = (at, ok)
+    answered = {ref for ref, (at, ok) in latest.items() if ok and at > since}
     for ref in sorted(answered & others.keys()):
         if await _beyond_uplink(others[ref]):
             return True, beyond
-    if others:
+    if others or cloud:
         return False, ""
     polls = [p for p in await db.get_latest_monitoring_polls(limit=None) if p["monitored_by"] in _HOST_DOWN_MODES]
     if not polls:

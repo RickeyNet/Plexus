@@ -63,6 +63,8 @@ CLOUDFLARE_RADAR = "cloudflare_radar"
 THOUSANDEYES = "thousandeyes"
 POWEROUTAGE_US = "poweroutage_us"
 DOWNDETECTOR = "downdetector"
+# Also marks a stored ISP link cause as one that only an outside report explains.
+_ISP_THOUGHT = "With that report, the ISP link is now thought to be the cause."
 
 
 @dataclass(frozen=True)
@@ -498,6 +500,29 @@ def _said(source: str, found: Reported) -> str:
     return f"{SOURCES[source].name} reports {what} {when}"
 
 
+def _power_cut(cause: dict, down: _Down) -> bool:
+    """Make ``cause`` a power cut when a source reports a power outage around a
+    site that is offline, and the cause is unknown or is the ISP link only
+    because of an outside report about the ISP, so the order the sources are
+    asked in does not matter. Says whether it did."""
+    unexplained = cause["cause"] == UNKNOWN or (cause["cause"] == ISP_LINK and _ISP_THOUGHT in cause["evidence"])
+    notes = {mark.split()[0]: note for mark, note in cause.get("outside", {}).items()}
+    if not down.dark or not unexplained or not any(SOURCES[source].by_point for source in notes):
+        return False
+    # One level surer for each other source that names a power cut.
+    backers = {
+        mark.split()[0]
+        for mark, note in cause["outside"].items()
+        if POWER in note["backs"] and not SOURCES[mark.split()[0]].by_point
+    }
+    cause.update(cause=POWER, confidence=CONFIDENCES[min(len(backers), len(CONFIDENCES) - 1)])
+    cause["evidence"] = [
+        *(line for line in cause["evidence"] if line != _ISP_THOUGHT),
+        "With the power outage reported around the site, a power cut is now thought to be the cause.",
+    ]
+    return True
+
+
 def _added(
     stored: str | None,
     source: str,
@@ -509,7 +534,8 @@ def _added(
     """The alert's cause with what ``source`` reports, or ``None`` to leave it.
 
     A report about the ISP's network backs a cause that already points at the
-    ISP and explains one that was unknown; when it names a power cut it backs
+    ISP and explains one that was unknown, unless a power outage is reported
+    around a site that is offline (:func:`_power_cut`); when it names a power cut it backs
     a power cause too. A report about the whole country is only told, as it
     does not say that this ISP or site is affected, unless it is of a power
     cut across the country: that backs a power cause. Each is added once, and
@@ -545,9 +571,9 @@ def _added(
             if mark not in cause.get("outside", {}):
                 add_outside(cause, mark, line, backs)
                 added = True
-                if cause["cause"] == UNKNOWN:
+                if cause["cause"] == UNKNOWN and not _power_cut(cause, down):
                     cause.update(cause=ISP_LINK, confidence=CONFIDENCES[0])
-                    cause["evidence"].append("With that report, the ISP link is now thought to be the cause.")
+                    cause["evidence"].append(_ISP_THOUGHT)
         if area is not None:
             power = area.power and area.nationwide
             mark = f"{source} country power" if power else f"{source} country"
@@ -568,23 +594,23 @@ def _added(
 def _powered(stored: str | None, source: str, down: _Down) -> str | None:
     """The alert's cause with a power outage ``source`` reports around the
     site, or ``None`` to leave it. It backs a power cause, and explains the
-    unknown cause of a site that is offline; a site that still answers has
-    power, so there it is only told."""
+    cause of a site that is offline when that was unknown or only an outside
+    report about the ISP explained it (:func:`_power_cut`); a site that still
+    answers has power, so there it is only told."""
     try:
         cause = json.loads(stored) if stored else None
         if cause is None:
             if not down.dark:
                 return None
             cause = {"cause": UNKNOWN, "confidence": CONFIDENCES[0], "evidence": [], "regional": None}
-        if source in cause.get("outside", {}):
-            return None
-        name = SOURCES[source].name
-        line = f"{name} reported a power outage around this site while it was down. Powered by {name}."
-        add_outside(cause, source, line, [POWER])
-        if down.dark and cause["cause"] == UNKNOWN:
-            cause.update(cause=POWER, confidence=CONFIDENCES[0])
-            cause["evidence"].append("With that report, a power cut is now thought to be the cause.")
-        return json.dumps(cause)
+        added = source not in cause.get("outside", {})
+        if added:
+            name = SOURCES[source].name
+            line = f"{name} reported a power outage around this site while it was down. Powered by {name}."
+            add_outside(cause, source, line, [POWER])
+        # Also after a new read of the site made the cause unknown again.
+        explained = _power_cut(cause, down)
+        return json.dumps(cause) if added or explained else None
     except AttributeError, KeyError, TypeError, ValueError:
         return None
 
