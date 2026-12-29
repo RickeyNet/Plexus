@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: Monitoring: when the cause of an outage at an offline site was unknown and both an ISP outage source and **PowerOutage.us** reported an outage, the alert named the ISP link. It now says **Power problem** and keeps both reports as evidence. See [Outside outage sources](docs/meraki-alerts.md#outside-outage-sources).
+
 ## 1.1.0 - 2026-12-29
 
 - Fixed: Monitoring, Meraki, Cato and OPNsense: a down alert of a site, appliance or WAN link now takes a **UPS on battery** at the same site into account when it is raised, so it can say **Power problem** at once. Before, power was found only after the site was back. See [Likely outage cause](docs/meraki-alerts.md#likely-outage-cause).

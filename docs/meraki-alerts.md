@@ -426,8 +426,9 @@ removed.
 - **What changes.** When there is an outage at the site, the alert's evidence
   says so, with "Powered by PowerOutage.us"; nothing else of the answer is kept.
   It backs a **Power** cause. An **Unknown** cause of a site that is offline
-  becomes **Power** with low confidence. For a link down at a site that still
-  answers it is only told. No outage changes nothing: not every utility shares
+  becomes **Power** with low confidence, also when another source reports an
+  outage of the site's ISP, whichever answers first; both reports stay in the
+  evidence. For a link down at a site that still answers it is only told. No outage changes nothing: not every utility shares
   where its outages are, so it is not proof the power is on.
 - **Failures.** A refused key leaves the source alone for an hour; a rate limit
   for as long as it says (at least 15 minutes, at most an hour). This source was
