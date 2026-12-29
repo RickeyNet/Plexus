@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Docs: When Plexus raises a Meraki, Cato or OPNsense down alert for a site, appliance or WAN link, it considers a **UPS on battery** alert at the same site as evidence of a **Power problem**. If any reader might lack access to the UPS, the alert says “A UPS at the site” instead of naming it. See [Likely outage cause](docs/meraki-alerts.md#likely-outage-cause).
 - Fixed: Monitoring, OPNsense: when the only other sources were AWS, Azure or GCP accounts that could not be read, a host on Plexus's own network could let a firewall raise a false down alert, such as when Plexus lost its internet link. See [Likely outage cause](docs/meraki-alerts.md#likely-outage-cause).
 - Fixed: Monitoring, OPNsense: a firewall that cannot be connected to no longer raises a down alert on the strength of another source that answered after the first failure and has failed since, such as when Plexus lost its own network. See [Likely outage cause](docs/meraki-alerts.md#likely-outage-cause).
 - Fixed: Monitoring, Cato: one short burst of packet loss or latency on a WAN link could be counted twice and give **Circuit degradation** as the likely cause of an outage. See [Likely outage cause](docs/meraki-alerts.md#likely-outage-cause).
