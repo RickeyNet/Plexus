@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Monitoring: the **Top Interfaces by Utilization** chart on a device's **Interfaces** tab no longer shows an old figure for an interface that is left out of polling or not reported now.
 - Fixed: Monitoring: the search on a device's **Interfaces** tab now finds interfaces by the mark in their **Status** column, such as **left out** or **not reported**.
 - Monitoring: customers with their own ThousandEyes subscription and Internet Insights license can turn **ThousandEyes** on under **Settings > Outage Sources**; a network outage it reports for the ISP of a down link is added to the alert's likely cause. It is off until an administrator enters an API token. See [Outside outage sources](docs/meraki-alerts.md#outside-outage-sources).
 - Settings: outside outage sources are now under **Settings > Outage Sources** (moved from the vendor alert feeds), where each says what it covers, whether it is paid and what is sent to it, and its API key can be tested before or after saving. See [Outside outage sources](docs/meraki-alerts.md#outside-outage-sources).

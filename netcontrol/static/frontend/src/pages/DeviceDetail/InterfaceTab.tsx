@@ -219,8 +219,10 @@ export function InterfaceTab({ ifData, previous, latestPoll, loading = false, ho
   const trends = useMemo(() => interfaceTrends(tsInterfaces), [tsInterfaces]);
   const trendMax = useMemo(() => trendScale(trends.values()), [trends]);
 
-  // Summary bar chart of top 20 interfaces by utilization
+  // Summary bar chart of top 20 interfaces by utilization. One left out or not
+  // reported now still has older samples in the range, which are not current.
   const summaryData = useMemo(() => {
+    const off = new Set(allMerged.filter((i) => i.off).map((i) => i.name));
     const ifMap = new Map<string, InterfaceTimeSeriesEntry>();
     latest.forEach((d) => {
       const key = d.if_name || `idx-${d.if_index}`;
@@ -229,9 +231,10 @@ export function InterfaceTab({ ifData, previous, latestPoll, loading = false, ho
       if (!existing || d.sampled_at > existing.sampled_at) ifMap.set(key, d);
     });
     return [...ifMap.values()]
+      .filter((d) => !off.has(d.if_name ?? ''))
       .sort((a, b) => (b.utilization_pct || 0) - (a.utilization_pct || 0))
       .slice(0, 20);
-  }, [latest]);
+  }, [latest, allMerged]);
 
   // Per-interface time-series data, top 12 by activity. The server returns
   // rows ordered by interface then time, so each series is already sorted.
