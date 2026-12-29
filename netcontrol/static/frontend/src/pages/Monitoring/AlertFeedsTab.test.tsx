@@ -17,6 +17,7 @@ const state = vi.hoisted(() => ({
 
 vi.mock('@/api/auth', () => ({ useAuthStatus: () => ({ data: { role: state.role, feature_access: [] } }) }));
 vi.mock('@/components/DialogProvider-context', () => ({ useDialogs: () => ({ alert: state.alert }) }));
+vi.mock('@/pages/Monitoring/OutageSourcesSettings', () => ({ OutageSourcesSettings: () => 'outage-source-settings' }));
 vi.mock('@/pages/Topology/MerakiAlertsSettings', () => ({ MerakiAlertsSettings: () => 'meraki-settings' }));
 vi.mock('@/pages/Topology/VendorAlertsSettings', () => ({
   VendorAlertsSettings: ({ provider }: { provider: string }) => `${provider}-settings`,

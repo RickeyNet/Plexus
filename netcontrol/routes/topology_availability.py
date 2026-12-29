@@ -57,7 +57,7 @@ from urllib.parse import urlencode
 import routes.database as db
 from routes.db.host_dependencies import parse_behind
 
-from netcontrol import alert_outage_cause, flapping, outage_review, site_wan_links
+from netcontrol import alert_outage_cause, flapping, outage_review, outage_sources, site_wan_links
 from netcontrol.integrations.availability import (
     CERTIFICATE_CRITICAL_DAYS,
     CERTIFICATE_TIER_RANK,
@@ -1066,6 +1066,8 @@ async def record_snapshot_states(
         await outage_review.review(provider, org_ref, now=read_at)
         # The open alerts of every source: this read may have added sites to an outage.
         await site_wan_links.refresh_alerts(provider, org_ref, now=read_at)
+        # What outside sources report of those outages; does not wait for them.
+        await outage_sources.start(now=read_at)
     if result["transitions"]:
         LOGGER.info(
             "topology availability: %s org %s: %s entities, %s change(s), %s alert(s)",

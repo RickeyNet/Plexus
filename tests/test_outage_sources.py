@@ -1,0 +1,243 @@
+"""Outside outage sources (Cloudflare Radar) with invented answers: off, a
+match, no match, a refused key, a rate limit and a timeout."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+
+import httpx
+import pytest
+import routes.database as db_module
+from netcontrol import outage_sources, site_wan_links, wan_facts
+from netcontrol.routes import outbound_http
+
+from mcp_helpers import admin_client, user_client
+from test_site_wan_links import FIBRE, _add_hosts, _all_up, _at, _cause, _meraki, _read, _stored
+
+ASN = 64500
+TOKEN = "invented-radar-token"
+OUTAGE = {
+    "eventType": "OUTAGE",
+    "asns": [ASN],
+    "startDate": "2026-01-01T12:00:00Z",
+    "endDate": None,
+}
+
+
+@pytest.fixture(autouse=True)
+def radar(monkeypatch):
+    """Invented answers in place of Radar: set ``reply`` to a status, an
+    exception, or annotations; ``anomalies`` is what the traffic anomalies
+    give; ``asked`` collects the requests."""
+    state = {"reply": [], "anomalies": [], "asked": []}
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        state["asked"].append(request)
+        reply = state["reply"]
+        if isinstance(reply, Exception):
+            raise reply
+        if isinstance(reply, int):
+            return httpx.Response(reply, json={"success": False})
+        key = "annotations" if "annotations" in request.url.path else "trafficAnomalies"
+        found = reply if key == "annotations" else state["anomalies"]
+        return httpx.Response(200, json={"success": True, "result": {key: found}})
+
+    async def no_guard(url: str) -> list:
+        return []
+
+    async def lookup(ips):
+        return {ip: {"asn": ASN, "asn_organization": FIBRE} for ip in ips if ip == "198.51.100.10"}
+
+    monkeypatch.setattr(outbound_http, "guard_url", no_guard)
+    monkeypatch.setattr(wan_facts, "lookup_flow_asns", lookup)
+    monkeypatch.setattr(outage_sources, "_TRANSPORT", httpx.MockTransport(answer))
+    outage_sources.clear_cache()
+    yield state
+    outage_sources.clear_cache()
+
+
+async def _turn_on() -> None:
+    await outage_sources.save_source("cloudflare_radar", enabled=None, api_token=TOKEN, country=None)
+    await outage_sources.save_source("cloudflare_radar", enabled=True, api_token=None, country=None)
+
+
+async def _two_sites_go_dark() -> None:
+    await _add_hosts()
+    await _all_up()
+    await _read(41, _meraki({"alpha": "dark", "bravo": "dark"}), 5)
+
+
+async def _add(minutes: int = 6) -> int:
+    return await outage_sources.add_to_alerts(now=_at(minutes))
+
+
+async def test_off_asks_nothing(radar):
+    await _two_sites_go_dark()
+    before = await _stored("alpha")
+    await outage_sources.start(now=_at(6))
+    assert await _add() == 0
+    assert radar["asked"] == []
+    assert (await _stored("alpha"))["outage_cause"] == before["outage_cause"]
+
+
+async def test_a_match_is_added_once_and_the_isp_is_asked_about_once(radar):
+    await _two_sites_go_dark()
+    await _turn_on()
+    radar["reply"] = [OUTAGE]
+    assert await _add() >= 2
+    for name in ("alpha", "bravo"):
+        cause = await _cause(name)
+        assert cause["cause"] == "isp_link_down"
+        assert any("Cloudflare Radar reports a known outage" in line for line in cause["evidence"])
+    # One network number, both endpoints, whatever the number of sites.
+    assert len(radar["asked"]) == 2
+    assert all(r.url.params["asn"] == str(ASN) for r in radar["asked"])
+    assert radar["asked"][0].headers["authorization"] == f"Bearer {TOKEN}"
+    assert await _add(7) == 0
+    assert len(radar["asked"]) == 2
+
+
+def _anomaly(asn: str) -> dict:
+    """As Radar's API reference shapes it: the network number is text."""
+    return {
+        "type": "AS",
+        "status": "VERIFIED",
+        "asnDetails": {"asn": asn, "name": "Example"},
+        "startDate": "2026-01-01T12:00:00Z",
+        "endDate": None,
+    }
+
+
+@pytest.mark.parametrize(("asn", "matches"), [(str(ASN), True), ("64501", False)], ids=["this-network", "another"])
+async def test_a_traffic_anomaly_of_the_network_is_added(radar, asn, matches):
+    await _two_sites_go_dark()
+    await _turn_on()
+    radar["anomalies"] = [_anomaly(asn)]
+    before = (await _stored("alpha"))["outage_cause"]
+    changed = await _add()
+    if not matches:
+        assert changed == 0
+        assert (await _stored("alpha"))["outage_cause"] == before
+        return
+    cause = await _cause("alpha")
+    assert cause["cause"] == "isp_link_down"
+    assert any("Cloudflare Radar reports a traffic anomaly" in line for line in cause["evidence"])
+
+
+async def test_no_match_changes_nothing_and_is_cached(radar):
+    await _two_sites_go_dark()
+    await _turn_on()
+    radar["reply"] = [{**OUTAGE, "startDate": "2025-12-28T00:00:00Z", "endDate": "2025-12-28T01:00:00Z"}]
+    before = (await _stored("alpha"))["outage_cause"]
+    assert await _add() == 0
+    assert await _add(7) == 0
+    assert len(radar["asked"]) == 2
+    assert (await _stored("alpha"))["outage_cause"] == before
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [401, 403, 429, httpx.ReadTimeout("invented timeout")],
+    ids=["refused-key", "forbidden", "rate-limit", "timeout"],
+)
+async def test_a_source_that_does_not_answer_changes_nothing(radar, reply, caplog):
+    await _two_sites_go_dark()
+    await _turn_on()
+    radar["reply"] = reply
+    before = (await _stored("alpha"))["outage_cause"]
+    assert await _add() == 0
+    assert await _add(7) == 0
+    # Not asked again at once.
+    assert len(radar["asked"]) == 1
+    assert (await _stored("alpha"))["outage_cause"] == before
+    assert TOKEN not in caplog.text
+
+
+async def test_the_regional_update_and_the_report_keep_each_other(radar):
+    await _two_sites_go_dark()
+    await _turn_on()
+    radar["reply"] = [OUTAGE]
+    await _add()
+    await _read(42, _meraki({"charlie": "dark", "spared": "up"}), 10)
+    await _add(11)
+    cause = await _cause("alpha")
+    assert cause["cause"] == "regional_isp_outage"
+    assert any("Cloudflare Radar" in line for line in cause["evidence"])
+    await site_wan_links.refresh_alerts("meraki", 41, now=_at(12))
+    assert await _cause("alpha") == cause
+
+
+async def test_an_answer_published_after_the_alert_was_raised_is_added(radar):
+    await _two_sites_go_dark()
+    await _turn_on()
+    before = (await _stored("alpha"))["outage_cause"]
+    assert await _add() == 0
+    assert (await _stored("alpha"))["outage_cause"] == before
+    # The kept answer has run out; Radar has published the outage since.
+    outage_sources._CACHE.clear()
+    radar["reply"] = [OUTAGE]
+    assert await _add(25) >= 2
+    cause = await _cause("alpha")
+    assert cause["cause"] == "isp_link_down"
+    assert any("known outage since 2026-01-01 12:00 UTC" in line for line in cause["evidence"])
+
+
+async def test_a_later_update_keeps_the_report_when_the_source_fails(radar):
+    await _two_sites_go_dark()
+    await _turn_on()
+    radar["reply"] = [OUTAGE]
+    await _add()
+    outage_sources.clear_cache()
+    radar["reply"] = 429
+    await _read(42, _meraki({"charlie": "dark", "spared": "up"}), 10)
+    await _add(11)
+    cause = await _cause("alpha")
+    assert cause["cause"] == "regional_isp_outage"
+    assert any("Cloudflare Radar" in line for line in cause["evidence"])
+
+
+@pytest.mark.parametrize(
+    ("outage", "confidence"),
+    [({"outageCause": "POWER_OUTAGE"}, "medium"), ({"outageCause": "CABLE_CUT"}, "low")],
+    ids=["power-cut", "cable-cut"],
+)
+async def test_only_a_reported_power_cut_backs_a_power_cause(radar, outage, confidence):
+    await _two_sites_go_dark()
+    await _turn_on()
+    alert = await _stored("alpha")
+    power = {"cause": "power", "confidence": "low", "evidence": [], "regional": None}
+    await db_module.set_alert_causes({alert["id"]: json.dumps(power)})
+    radar["reply"] = [{**OUTAGE, "outage": outage}]
+    await _add()
+    cause = await _cause("alpha")
+    assert (cause["cause"], cause["confidence"]) == ("power", confidence)
+
+
+def test_the_token_is_stored_encrypted_and_never_returned(monkeypatch, request):
+    client = admin_client(monkeypatch, request)
+    saved = client.put("/api/admin/outage-sources/cloudflare_radar", json={"api_token": TOKEN})
+    assert saved.status_code == 200, saved.text
+    for response in (saved, client.get("/api/admin/outage-sources")):
+        assert TOKEN not in response.text
+        assert response.json()["sources"][0]["has_api_token"] is True
+        assert response.json()["sources"][0]["enabled"] is False
+
+    async def stored() -> str:
+        db = await db_module.get_db()
+        try:
+            cursor = await db.execute("SELECT value FROM auth_settings WHERE key = 'outage_sources'")
+            return (await cursor.fetchone())[0]
+        finally:
+            await db.close()
+
+    value = asyncio.run(stored())
+    assert TOKEN not in value
+    assert json.loads(value)["cloudflare_radar"]["api_token"]
+
+
+def test_only_administrators_reach_the_settings(monkeypatch, request):
+    client = user_client(admin_client(monkeypatch, request))
+    assert client.get("/api/admin/outage-sources").status_code == 403
+    put = client.put("/api/admin/outage-sources/cloudflare_radar", json={"enabled": True})
+    assert put.status_code == 403

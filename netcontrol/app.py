@@ -389,6 +389,7 @@ from netcontrol.routes.organization import (
     router as organization_router,
 )
 from netcontrol.routes.os_cve_feeds import router as os_cve_feeds_router
+from netcontrol.routes.outage_sources import admin_router as outage_sources_admin_router
 from netcontrol.routes.path_tests import (
     admin_router as path_tests_admin_router,
     path_test_loop,
@@ -3485,6 +3486,8 @@ app.include_router(
     dependencies=[Depends(require_admin)],
 )
 app.include_router(meraki_webhook_router)
+# Outside outage sources (their API keys): admin only.
+app.include_router(outage_sources_admin_router, dependencies=[Depends(require_admin)])
 # Vendor alert feeds (the Cato events feed): the list follows monitoring
 # access; settings and Poll Now are admin-only.
 app.include_router(

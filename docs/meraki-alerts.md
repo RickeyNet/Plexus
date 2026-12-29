@@ -296,6 +296,47 @@ OPNsense), whatever organization or vendor they belong to, and pings nothing.
 A source is compared after its next collection following the upgrade, which
 stores the ISP and position of its links.
 
+### Outside outage sources
+
+Plexus can also ask an outside source whether an ISP or a country has a known
+outage. The first is **Cloudflare Radar**. Every source is off until an
+administrator turns it on, and nothing needs one.
+
+To turn it on, create a Cloudflare API token with the **Radar Read**
+permission, open **Monitoring > Configure > Rules**, Kind **Vendor alert
+feeds**, then **Outage source: Cloudflare Radar**, save the token and tick
+**Use Cloudflare Radar**. The token is stored encrypted and never shown again.
+Plexus must be able to reach `api.cloudflare.com` over HTTPS. Check that
+Cloudflare's terms for Radar data allow your use.
+
+- **What is sent.** The network number (ASN) of the ISP, and the two-letter
+  country code. No site, device or address is sent. The network number comes
+  from the link's public address in the ASN database (`APP_FLOW_ASN_DB`);
+  without it an ISP is not asked about.
+- **Country.** The code Cato gives for a site. For sites whose vendor names no
+  country (Meraki, OPNsense), the country saved with the source, if any.
+- **When.** Only for open availability alerts of WAN uplinks, or of a site
+  that is offline, that dropped within the last 7 days. One question per
+  network number or country, whatever the number of sites; an answer is kept
+  for 15 minutes.
+- **What changes.** A report about the ISP's network that covers the time of
+  the drop is added to the evidence. An **Unknown** cause becomes **ISP link
+  down** with low confidence; ISP link, regional and degradation causes gain
+  one level of confidence, once for each source. **Power problem** gains a
+  level only from a report that names a power cut, on the ISP's network or
+  across the whole country. **VPN or hub problem** stays. Any other report
+  about the whole country is only added to the evidence.
+- **It is kept.** What a source added stays on the alert when a later regional
+  update changes the cause, also when the source no longer answers. A report
+  published after the alert was raised is added when it is next asked for.
+- **When it does not answer.** The alerts stay as they are and nothing waits
+  for it. After a refused token it is left alone for an hour, and after a rate
+  limit for at least 15 minutes (saving the settings asks again).
+- **Where it shows.** On the alert's page. It is added after the alert was
+  raised, so the notification does not carry it, and an uplink alert that went
+  out as a notification only gets none. Host down alerts of inventory hosts
+  are not asked about.
+
 ### What Meraki reports about an availability alert
 
 A `topology_availability` alert only says that a Meraki device, uplink or
@@ -867,6 +908,8 @@ See the "Meraki alerts" section of [api-reference.md](api-reference.md) and
 - `GET /api/monitoring/meraki-alerts` (monitoring feature)
 - `GET` / `PUT /api/monitoring/meraki-alerts/settings` (admin)
 - `POST /api/monitoring/meraki-alerts/poll` (admin)
+- `GET /api/admin/outage-sources`, `PUT /api/admin/outage-sources/{source}`
+  (admin; [outside outage sources](#outside-outage-sources))
 - `POST /api/webhooks/meraki` (Meraki only, shared secret)
 
 ## Troubleshooting
