@@ -308,7 +308,8 @@ export function Elevation({ blocks, onEmptyClick }: { blocks: ElevationBlock[]; 
               <button
                 type="button"
                 className="btn btn-sm btn-secondary"
-                style={{ padding: '0 0.4rem' }}
+                // Fits inside the unit row: the new interface's button minimum is taller than one.
+                style={{ padding: '0 0.4rem', height: UNIT_PX - 2, minHeight: 0 }}
                 onClick={() => onEmptyClick(b.units[0])}
               >
                 Place here

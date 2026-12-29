@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Monitoring: Plexus can now ask Cloudflare Radar whether the ISP or country of an open WAN outage has a known outage, and adds it to the alert's likely cause. It is off until an administrator enters an API token. See [Outside outage sources](docs/meraki-alerts.md#outside-outage-sources).
+- Fixed: DCIM: in the new interface, the **Place here** buttons of a rack view now stay inside their own unit row instead of overlapping the rows above and below.
 - Monitoring: when a whole site of inventory hosts of any vendor stops answering, the host down alert now carries the likely cause, from the site's circuit records, the other sites of the same provider and UPS alerts. A host with no site, or at a site that still has a host answering, gets none. See [Likely cause of a site outage](docs/monitoring.md#likely-cause-of-a-site-outage).
 - Monitoring, OPNsense: when a gateway goes down, its availability alert now carries the likely cause, how sure Plexus is and the evidence in its notification. A circuit record on the firewall names the gateway's provider, whether it gives the gateway or its interface; an OPNsense source shows the interface from its next collection. See [Likely outage cause](docs/meraki-alerts.md#likely-outage-cause).
 - Monitoring: an alert's own page now shows the likely cause of the outage it keeps, how sure Plexus is, the evidence and, after a re-check changed it, what was thought before. See [Likely outage cause](docs/meraki-alerts.md#likely-outage-cause).
