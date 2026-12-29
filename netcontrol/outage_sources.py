@@ -508,7 +508,8 @@ def _added(
     ISP and explains one that was unknown; when it names a power cut it backs
     a power cause too. A report about the whole country is only told, as it
     does not say that this ISP or site is affected, unless it is of a power
-    cut across the country: that backs a power cause.
+    cut across the country: that backs a power cause. Each is added once, and
+    both can be.
 
     A ``spike`` in user reports about the ISP (the company's name) counts as a
     report about the ISP, and says that it is weak evidence for one site."""
@@ -518,19 +519,27 @@ def _added(
             if isp is None and not spike:
                 return None
             cause = {"cause": UNKNOWN, "confidence": CONFIDENCES[0], "evidence": [], "regional": None}
-        if isp is not None:
-            mark = f"{source} power" if isp.power else source
-            what = ", caused by a power cut" if isp.power else ""
-            line = f"{_said(source, isp)} on this ISP's network (AS{down.asn}){what}."
-            backs = [ISP_LINK, REGIONAL, DEGRADATION, *([POWER] if isp.power else [])]
-        elif spike:
-            mark = source
-            line = (
-                f"{SOURCES[source].name} reports a spike in user reports about {spike} while this link was down. "
-                f"The reports cover the whole country ({down.country}), so this is weak evidence for this one site."
-            )
-            backs = [ISP_LINK, REGIONAL, DEGRADATION]
-        elif area is not None:
+        added = False
+        if isp is not None or spike:
+            if isp is not None:
+                mark = f"{source} power" if isp.power else source
+                what = ", caused by a power cut" if isp.power else ""
+                line = f"{_said(source, isp)} on this ISP's network (AS{down.asn}){what}."
+                backs = [ISP_LINK, REGIONAL, DEGRADATION, *([POWER] if isp.power else [])]
+            else:
+                mark = source
+                line = (
+                    f"{SOURCES[source].name} reports a spike in user reports about {spike} while this link was down. "
+                    f"The reports cover the whole country ({down.country}), so this is weak evidence for this one site."
+                )
+                backs = [ISP_LINK, REGIONAL, DEGRADATION]
+            if mark not in cause.get("outside", {}):
+                add_outside(cause, mark, line, backs)
+                added = True
+                if cause["cause"] == UNKNOWN:
+                    cause.update(cause=ISP_LINK, confidence=CONFIDENCES[0])
+                    cause["evidence"].append("With that report, the ISP link is now thought to be the cause.")
+        if area is not None:
             power = area.power and area.nationwide
             mark = f"{source} country power" if power else f"{source} country"
             what = ", caused by a power cut across the country" if power else ""
@@ -539,16 +548,10 @@ def _added(
                 f"{_said(source, area)} in this country ({down.country}){where}{what}; "
                 "it does not say that this ISP is affected."
             )
-            backs = [POWER] if power else []
-        else:
-            return None
-        if mark in cause.get("outside", {}):
-            return None
-        add_outside(cause, mark, line, backs)
-        if (isp is not None or spike) and cause["cause"] == UNKNOWN:
-            cause.update(cause=ISP_LINK, confidence=CONFIDENCES[0])
-            cause["evidence"].append("With that report, the ISP link is now thought to be the cause.")
-        return json.dumps(cause)
+            if mark not in cause.get("outside", {}):
+                add_outside(cause, mark, line, [POWER] if power else [])
+                added = True
+        return json.dumps(cause) if added else None
     except AttributeError, KeyError, TypeError, ValueError:
         return None
 
@@ -622,8 +625,12 @@ async def add_to_alerts(*, now: str | None = None, settings: dict[str, dict] | N
                 if item.asn:
                     answer = await _ask(source, own["api_token"], "asn", str(item.asn))
                     isp = _overlapping(answer, item.since)
-                if isp is None and item.country and not SOURCES[source].one_list:
+                # A report about the ISP that names no power cut leaves a power
+                # cause to be backed by one across the country.
+                if (isp is None or not isp.power) and item.country and not SOURCES[source].one_list:
                     answer = await _ask(source, own["api_token"], "country", item.country)
+                    if isp is not None:
+                        answer = [r for r in answer or () if r.power and r.nationwide]
                     area = _overlapping(answer, item.since)
                 if isp or area:
                     found[key] = partial(_added, source=source, down=item, isp=isp, area=area)

@@ -458,6 +458,8 @@ say otherwise.
   across the whole country. **VPN or hub problem** stays. Any other report
   about the whole country is only added to the evidence; when Radar limits an
   outage to part of the country, that line names the part in Radar's words.
+  When there is a report about the ISP's network that names no power cut, the
+  only report about the country that is added as well is a power cut across it.
 - **It is kept.** What a source added stays on the alert when a later regional
   update changes the cause, also when the source no longer answers. A report
   published after the alert was raised is added when that source is next asked,
