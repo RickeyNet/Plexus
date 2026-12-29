@@ -299,8 +299,9 @@ stores the ISP and position of its links.
 ### Outside outage sources
 
 Plexus can also ask an outside source whether an ISP or a country has a known
-outage. The first is **Cloudflare Radar**. Every source is off until an
-administrator turns it on, and nothing needs one.
+outage: **Cloudflare Radar**, and **ThousandEyes** for customers who subscribe
+to it. Every source is off until an administrator turns it on, and nothing
+needs one.
 
 To turn it on, create a Cloudflare API token with the **Radar Read**
 permission, open **Settings > Outage Sources** (administrators), save the token
@@ -315,7 +316,20 @@ for Radar data allow your use.
 about one country (the one entered, or US), and says whether it answered or
 refused the key. It saves nothing.
 
-- **What is sent.** The network number (ASN) of the ISP, the two-letter
+**ThousandEyes** needs your own subscription with an **Internet Insights**
+license. Turn it on the same way, under **ThousandEyes**, with the OAuth bearer
+token of a ThousandEyes user as the **API key**. Plexus must be able to reach
+`api.thousandeyes.com` over HTTPS. It asks for the list of network outages of
+the last 7 days (`POST /v7/internet-insights/outages/filter`) and looks in it
+for the ISP's network number, so no ISP, country or site is sent. The list is
+asked for once, kept for 15 minutes, and only while an outage of a link with a
+known ISP is open. It backs causes as a report about the ISP's network does
+(below); it gives no country reports and names no power cuts. A token without
+access, or an account without the license, is shown as a refused key by
+**Test**, which asks for the same list. The token's default account group is
+the one asked. ThousandEyes for Government does not offer this list.
+
+- **What is sent to Cloudflare Radar.** The network number (ASN) of the ISP, the two-letter
   country code and your API key. No site name, device, address or coordinates
   are sent. The network number comes
   from the link's public address in the ASN database (`APP_FLOW_ASN_DB`);

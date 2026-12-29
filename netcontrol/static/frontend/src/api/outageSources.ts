@@ -18,6 +18,8 @@ export interface OutageSource {
   token_help: string;
   /** The country a test asks about when none is saved or entered. */
   check_country: string;
+  /** False for a source that is asked nothing about a country. */
+  asks_country: boolean;
   enabled: boolean;
   has_api_token: boolean;
   /** Two-letter code for sites whose vendor gives no country; '' for none. */

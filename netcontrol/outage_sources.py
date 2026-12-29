@@ -2,15 +2,17 @@
 
 Each source is off until an administrator turns it on with the customer's own
 API key (``netcontrol.routes.outage_sources``), stored encrypted
-(``routes.db.users.AUTH_SETTING_SECRET_PATHS``). Cloudflare Radar is the
-first. A source is one entry of :data:`SOURCES`: what the settings page says
-about it and how it is asked, so another needs no page of its own.
+(``routes.db.users.AUTH_SETTING_SECRET_PATHS``): Cloudflare Radar, and
+ThousandEyes for customers who subscribe to it. A source is one entry of
+:data:`SOURCES`: what the settings page says about it and how it is asked, so
+another needs no page of its own.
 
 After the availability tracker has stored its alerts it calls :func:`start`,
 which looks at the open alerts of links that are down, asks once per network
-number and once per country (never per site) and adds what a source reports to
-the alert's outage cause. It runs on its own, so a source that is slow,
-refuses or limits its callers delays and changes nothing else. Answers are
+number and once per country (never per site), or once for a source that only
+lists every outage, and adds what a source reports to the alert's outage
+cause. It runs on its own, so a source that is
+slow, refuses or limits its callers delays and changes nothing else. Answers are
 kept for ``CACHE_SECONDS``; no answer is kept as long, and a refused key or a
 rate limit leaves the source alone for a while.
 """
@@ -31,8 +33,8 @@ import routes.database as db
 
 from netcontrol import site_wan_links
 from netcontrol.client_cache import fingerprint
-from netcontrol.integrations import cloudflare_radar
-from netcontrol.integrations.cloudflare_radar import Reported, SourceError
+from netcontrol.integrations import cloudflare_radar, thousandeyes
+from netcontrol.integrations.outage_reports import Reported, SourceError
 from netcontrol.integrations.traffic import parse_time
 from netcontrol.outage_cause import (
     CONFIDENCES,
@@ -51,6 +53,7 @@ LOGGER = configure_logging("plexus.outage_sources")
 
 SETTING = "outage_sources"
 CLOUDFLARE_RADAR = "cloudflare_radar"
+THOUSANDEYES = "thousandeyes"
 
 
 @dataclass(frozen=True)
@@ -67,6 +70,11 @@ class Source:
     # ``ask(token, asn=..., country=..., transport=...)`` as
     # :func:`cloudflare_radar.known_outages`.
     ask: Callable[..., Awaitable[list[Reported]]]
+    # Its only question is for the list of all network outages: no network
+    # number or country is sent, and it reports nothing about a country.
+    one_list: bool = False
+    # What to check besides the key when it is refused.
+    refused_help: str = "Check the key and its permissions."
 
 
 SOURCES = {
@@ -85,6 +93,23 @@ SOURCES = {
         ),
         token_help="Create a Cloudflare API token with the Radar Read permission.",
         ask=cloudflare_radar.known_outages,
+    ),
+    THOUSANDEYES: Source(
+        name="ThousandEyes",
+        covers=(
+            "Network outages that ThousandEyes Internet Insights detected on an ISP's network over the last "
+            "7 days. It does not see a single site or circuit, and says nothing about a whole country."
+        ),
+        paid=True,
+        cost="It needs your own ThousandEyes subscription with an Internet Insights license.",
+        sends=(
+            "A request for the network outages of the last 7 days. It names no ISP, country or site.",
+            "Your API key, to sign the request.",
+        ),
+        token_help="Use the OAuth bearer token of a ThousandEyes user.",
+        ask=thousandeyes.known_outages,
+        one_list=True,
+        refused_help="Check the key, its permissions and that the account has an Internet Insights license.",
     ),
 }
 # A key is tried on this country when none is saved or entered.
@@ -141,6 +166,7 @@ def public_settings(settings: dict[str, dict]) -> list[dict]:
             "sends": list(info.sends),
             "token_help": info.token_help,
             "check_country": CHECK_COUNTRY,
+            "asks_country": not info.one_list,
             "enabled": settings[source]["enabled"],
             "has_api_token": bool(settings[source]["api_token"]),
             "country": settings[source]["country"],
@@ -186,8 +212,8 @@ async def save_source(source: str, *, enabled: bool | None, api_token: str | Non
 
 
 async def check_source(source: str, *, api_token: str | None, country: str | None) -> tuple[bool, str]:
-    """Ask ``source`` about one country, with the entered token or else the
-    stored one, and say whether it answered. Saves nothing. Raises
+    """Ask ``source`` about one country (or for its one list), with
+    the entered token or else the stored one, and say whether it answered. Saves nothing. Raises
     ``ValueError`` when there is nothing to ask with; neither that nor the
     message holds the token."""
     info = SOURCES[source]
@@ -201,7 +227,7 @@ async def check_source(source: str, *, api_token: str | None, country: str | Non
     except SourceError as exc:
         LOGGER.warning("outage source %s: test got no answer (%s)", source, exc.reason)
         if exc.reason == "refused":
-            return False, f"{info.name} refused the API key. Check the key and its permissions."
+            return False, f"{info.name} refused the API key. {info.refused_help}"
         if exc.reason == "rate_limited":
             return False, f"{info.name} is limiting requests. Try again later."
         return False, f"{info.name} gave no usable answer. Check that Plexus can reach it, then try again."
@@ -215,20 +241,28 @@ async def check_source(source: str, *, api_token: str | None, country: str | Non
 
 async def _ask(source: str, token: str, kind: str, value: str) -> list[Reported] | None:
     """The source's answer about one network or country, from the cache when
-    it has one; ``None`` when there is none to be had."""
+    it has one; ``None`` when there is none to be had. A source with one list
+    is asked for it once, and a network's outages are picked out of it."""
+    info = SOURCES[source]
     who = (source, fingerprint(token))
-    key = (*who, kind, value)
+    key = (*who, "list", "") if info.one_list else (*who, kind, value)
+
+    def about(answer: list[Reported] | None) -> list[Reported] | None:
+        if answer is None or not info.one_list:
+            return answer
+        return [r for r in answer if int(value) in r.asns]
+
     now = time.monotonic()
     cached = _CACHE.get(key)
     if cached and cached[0] > now:
-        return cached[1]
+        return about(cached[1])
     if _PAUSED.get(who, 0) > now:
         return None
     answer: list[Reported] | None = None
     try:
-        answer = await SOURCES[source].ask(
+        answer = await info.ask(
             token,
-            asn=int(value) if kind == "asn" else None,
+            asn=int(value) if kind == "asn" and not info.one_list else None,
             country=value if kind == "country" else None,
             transport=_TRANSPORT,
         )
@@ -241,7 +275,7 @@ async def _ask(source: str, token: str, kind: str, value: str) -> list[Reported]
     for old in [k for k, (until, _) in _CACHE.items() if until <= now]:
         del _CACHE[old]
     _CACHE[key] = (now + CACHE_SECONDS, answer)
-    return answer
+    return about(answer)
 
 
 @dataclass
@@ -379,7 +413,7 @@ async def add_to_alerts(*, now: str | None = None, settings: dict[str, dict] | N
                 if item.asn:
                     answer = await _ask(source, own["api_token"], "asn", str(item.asn))
                     isp = _overlapping(answer, item.since)
-                if isp is None and item.country:
+                if isp is None and item.country and not SOURCES[source].one_list:
                     answer = await _ask(source, own["api_token"], "country", item.country)
                     area = _overlapping(answer, item.since)
                 if isp or area:

@@ -22,6 +22,7 @@ vi.mock('@/components/DialogProvider-context', () => ({ useDialogs: () => ({ con
 
 const RADAR: OutageSource = {
   source: 'cloudflare_radar',
+  asks_country: true,
   name: 'Cloudflare Radar',
   covers: 'Known outages of a network or a country.',
   paid: false,

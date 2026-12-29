@@ -15,7 +15,8 @@ import { useReportUnsaved } from './unsaved-context';
 /**
  * Settings > Outage sources (administrators only): one section per source the
  * server lists, with what it says about itself, on or off, the API key, a test
- * and the country. A new source needs nothing here.
+ * and, where the source is asked about countries, the country. A new source
+ * needs nothing here.
  */
 export function OutageSourcesTab() {
   const sources = useOutageSources();
@@ -84,7 +85,9 @@ function SourceSettings({ source }: { source: OutageSource }) {
               <li key={line}>{line}</li>
             ))}
           </ul>
-          A test sends the key and one country code: the one entered below, or {source.check_country} when there is none.
+          {source.asks_country
+            ? `A test sends the key and one country code: the one entered below, or ${source.check_country} when there is none.`
+            : 'A test sends the same request.'}
         </div>
         {save.error && <Callout tone="danger">Could not save the {source.name} settings: {save.error.message}</Callout>}
         <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', margin: 0 }}>
@@ -113,18 +116,22 @@ function SourceSettings({ source }: { source: OutageSource }) {
         <div id={`${id}-token-help`} className="text-muted" style={{ fontSize: 'var(--text-sm)' }}>
           {source.token_help} {source.has_api_token ? 'A key is saved. It is never shown again.' : 'No key is saved.'}
         </div>
-        <label className="form-label" htmlFor={`${id}-country`}>Country of sites whose vendor names none</label>
-        <input
-          id={`${id}-country`}
-          className="form-input"
-          maxLength={2}
-          value={country ?? source.country}
-          placeholder="Two letters, e.g. US"
-          onChange={(e) => {
-            test.reset();
-            setCountry(e.target.value);
-          }}
-        />
+        {source.asks_country && (
+          <>
+            <label className="form-label" htmlFor={`${id}-country`}>Country of sites whose vendor names none</label>
+            <input
+              id={`${id}-country`}
+              className="form-input"
+              maxLength={2}
+              value={country ?? source.country}
+              placeholder="Two letters, e.g. US"
+              onChange={(e) => {
+                test.reset();
+                setCountry(e.target.value);
+              }}
+            />
+          </>
+        )}
         {test.error && <Callout tone="danger">Could not test {source.name}: {test.error.message}</Callout>}
         {test.data && (
           <Callout tone={test.data.ok ? 'success' : 'danger'}>
