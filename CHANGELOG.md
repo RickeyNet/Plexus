@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Monitoring: when an open outage alert's likely cause changes to **Regional ISP outage**, the alert now keeps what was thought before, and its page shows it.
 - Fixed: Monitoring: resolving an outage alert by hand while the site or device is still down no longer stops Plexus from finding afterwards that the cause was power; the two hours it looks now start when it comes back.
 - Fixed: Monitoring: a WAN link that reconnects with no public address and then fails is still compared with the other links of its ISP, so a **Regional ISP outage** counts it.
 - Fixed: Monitoring, Meraki and Cato: a WAN link that worked and then reads as **not connected** (Meraki), or disconnected with no public address (Cato), is now recorded as down, alerts and counts towards a regional ISP outage. Before, it was dropped without an alert. A port that never had a link is still ignored.

@@ -298,6 +298,10 @@ OPNsense), whatever organization or vendor they belong to, and pings nothing.
 - **Later sites.** An open alert is updated when more sites join; it sends no
   second notice, and the count does not go down as sites recover. An uplink
   alert that went out as a notification only is not updated.
+- **What was thought before.** An open alert that changes to Regional ISP
+  outage from another cause, or from none, keeps the earlier one
+  (`outage_cause.thought_at_the_time`, empty for none). Later rises in the
+  count keep that first one.
 - **Privacy.** The alert holds counts and the site's own ISP, never the names
   of other sites.
 

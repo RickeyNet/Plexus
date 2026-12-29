@@ -75,6 +75,7 @@ from netcontrol.integrations.link_metrics import SAMPLE_KEYS, lookback_since, ne
 from netcontrol.integrations.meraki.alerts import DEVICE_DOWN
 from netcontrol.integrations.meraki.incident_match import summary_text
 from netcontrol.integrations.traffic import store_time
+from netcontrol.outage_cause import keep_earlier
 from netcontrol.public_url import absolute_url, load_base_url
 from netcontrol.routes import entity_root_cause, meraki_incident_evidence, notification_channels, siem_forwarder
 from netcontrol.telemetry import configure_logging
@@ -249,8 +250,9 @@ async def _keep_cause_on_meraki_alerts(alert_keys: list[str], outage_cause: dict
 
     try:
         stored = await db.list_open_alert_causes(meraki_alerts.dedup_key(k) for k in alert_keys)
-        cause_json = json.dumps(outage_cause)
-        await db.set_alert_causes({int(a["id"]): cause_json for a in stored})
+        await db.set_alert_causes(
+            {int(a["id"]): json.dumps(keep_earlier(a.get("outage_cause"), outage_cause)) for a in stored}
+        )
     except Exception as exc:  # noqa: BLE001 - the alert stays as it is
         LOGGER.warning("topology availability: outage cause not kept on the Meraki alert: %s", type(exc).__name__)
 

@@ -2175,6 +2175,10 @@ inventory group is not found.
   its site, except a power problem, which stays. An open host down alert with
   no cause gets one once its whole site is dark. No second notification is
   sent.
+- When an open alert changes to **Regional ISP outage** from another cause, or
+  from none, it keeps the earlier one as `thought_at_the_time` (empty for
+  none), and the alert's page shows it. Later rises in the count keep that
+  first one.
 
 **Limits.**
 

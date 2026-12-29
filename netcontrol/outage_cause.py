@@ -250,6 +250,26 @@ def keep_outside(stored: str | None, cause: dict) -> dict:
         return cause
 
 
+def keep_earlier(stored: str | None, cause: dict) -> dict:
+    """``cause``, which is about to replace ``stored`` on an open alert. A
+    regional outage keeps what was thought before it as
+    ``thought_at_the_time``, ``None`` for no cause; over another regional one
+    (more sites joined) what that one kept stays."""
+    if cause.get("cause") != REGIONAL:
+        return cause
+    try:
+        before = json.loads(stored or "null")
+    except ValueError:
+        before = None
+    if not isinstance(before, dict):
+        before = None
+    if before is None or before.get("cause") != REGIONAL:
+        return {**cause, "thought_at_the_time": before}
+    if "thought_at_the_time" not in before:
+        return cause
+    return {**cause, "thought_at_the_time": before["thought_at_the_time"]}
+
+
 def later_cause(
     earlier: dict | None, on_battery: Sequence[str], found_after: Sequence[str], restarted: Sequence[str]
 ) -> OutageCause | None:

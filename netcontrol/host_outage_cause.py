@@ -30,7 +30,14 @@ import routes.database as db
 from netcontrol import inventory_sites, site_wan_links
 from netcontrol.integrations.apc.snmp import ALERT_ON_BATTERY
 from netcontrol.integrations.traffic import parse_time, store_time
-from netcontrol.outage_cause import POWER, POWER_AFTER, POWER_BEFORE, REGIONAL, likely_cause
+from netcontrol.outage_cause import (
+    POWER,
+    POWER_AFTER,
+    POWER_BEFORE,
+    REGIONAL,
+    keep_earlier,
+    likely_cause,
+)
 from netcontrol.regional_outage import WINDOW
 from netcontrol.telemetry import configure_logging
 from netcontrol.wan_facts import PowerSignal, RegionalOutage, SiteWan, WanUplink
@@ -150,7 +157,7 @@ async def refresh(down_since: dict[int, Any], *, now: datetime | None = None) ->
             stored = alerts[host_id]["outage_cause"]
             grown = cause["cause"] == REGIONAL and site_wan_links.grown(stored, RegionalOutage(**cause["regional"]))
             if not stored or grown:
-                changed[int(alerts[host_id]["id"])] = json.dumps(cause)
+                changed[int(alerts[host_id]["id"])] = json.dumps(keep_earlier(stored, cause))
         await db.set_alert_causes(changed)
         return len(changed)
     except Exception as exc:  # noqa: BLE001 - the alerts stay as they are
