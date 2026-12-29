@@ -167,6 +167,33 @@ async def test_open_alerts_of_every_source_are_updated_as_sites_join(notices):
     assert "4 of 5 comparable sites" in (await _cause("alpha"))["evidence"][0]
 
 
+@pytest.mark.parametrize("had_cause", [True, False])
+async def test_an_updated_alert_keeps_what_was_thought_first(notices, had_cause):
+    """The change to a regional outage keeps the earlier cause, or that there
+    was none; a later rise in the count leaves that as it is."""
+    await _add_hosts()
+    await _all_up()
+    await _read(41, _meraki({"alpha": "dark", "bravo": "dark"}), 5)
+    before = await _cause("alpha") if had_cause else None
+    if before is None:
+        await db_module.set_alert_causes({int((await _stored("alpha"))["id"]): None})
+    else:
+        assert before["cause"] != REGIONAL
+
+    await _read(42, _meraki({"charlie": "dark", "spared": "up"}), 10)
+    changed = await _cause("alpha")
+    assert changed["cause"] == REGIONAL
+    assert changed["thought_at_the_time"] == before
+    # An alert that said so from the start was never changed.
+    assert "thought_at_the_time" not in await _cause("charlie")
+
+    await _read(43, _cato("dark"), 15, "cato")
+    grown = await _cause("alpha")
+    assert "4 of 5 comparable sites" in grown["evidence"][0]
+    assert grown["thought_at_the_time"] == before
+    assert "thought_at_the_time" not in await _cause("charlie")
+
+
 async def test_a_restart_before_the_update_is_made_up_for_by_the_next_read(notices, monkeypatch):
     await _add_hosts()
     await _all_up()

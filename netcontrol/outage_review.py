@@ -126,7 +126,7 @@ async def _decide(alerts: list[dict], hosts: dict[int, set[int]], groups: dict[i
 
     changed: dict[int, str] = {}
     for alert in alerts:
-        lost_at, back_at = parse_time(alert["created_at"]), parse_time(alert["cleared_at"])
+        lost_at, back_at = parse_time(alert["created_at"]), parse_time(alert["back_at"])
         if lost_at is None or back_at is None:
             continue
         rows = [row for host in sorted(hosts[alert["id"]]) for row in evidence.get(host, ())]

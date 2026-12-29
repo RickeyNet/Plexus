@@ -21,7 +21,7 @@ from netcontrol.site_wan_links import CircuitIsps, section_values
 from netcontrol.wan_facts import SiteWan, WanSample, WanTunnel, WanUplink, name_networks
 
 
-def _uplink(device: str, edge: dict, wan: dict, host_id: int | None) -> WanUplink:
+def _uplink(device: str, socket: dict, edge: dict, wan: dict) -> WanUplink:
     told = section_values(wan, "Public IP", "Provider")
     samples = [
         WanSample(at=s["at"], loss_pct=s.get("loss_pct"), latency_ms=s.get("latency_ms"))
@@ -32,6 +32,7 @@ def _uplink(device: str, edge: dict, wan: dict, host_id: int | None) -> WanUplin
     isp = told.get("Provider")
     return WanUplink(
         device=device,
+        device_name=str(socket.get("label") or "") or None,
         name=str(edge.get("b_port") or wan.get("id")),
         state=EDGE_STATES.get(str(edge.get("status") or "").lower()),
         public_ip=told.get("Public IP"),
@@ -40,7 +41,7 @@ def _uplink(device: str, edge: dict, wan: dict, host_id: int | None) -> WanUplin
         loss_pct=latest.loss_pct if latest else None,
         latency_ms=latest.latency_ms if latest else None,
         measured_at=latest.at if latest else None,
-        host_id=host_id,
+        host_id=(socket.get("inventory") or {}).get("host_id"),
         samples=samples,
     )
 
@@ -83,8 +84,7 @@ def sites_wan_facts(snapshot: dict, site_ids: Collection[str]) -> dict[str, Site
             continue
         site = found[node["site"]]
         if kind == "uplink":
-            host_id = (node.get("inventory") or {}).get("host_id")
-            found_link = _uplink(end, edge, nodes.get(str(edge.get("a"))) or {}, host_id)
+            found_link = _uplink(end, node, edge, nodes.get(str(edge.get("a"))) or {})
             found_link.device_offline = node_state(node.get("status")) == "down"
             site.uplinks.append(found_link)
             continue

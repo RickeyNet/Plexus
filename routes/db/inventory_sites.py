@@ -133,16 +133,30 @@ async def list_covered_sites(site_ids: Iterable[int]) -> list[dict]:
 
 
 async def list_cleared_host_down_alerts(since: str) -> list[dict]:
-    """The ``host_down`` alerts with a cause that cleared at ``since`` or
-    later, of hosts that are up now."""
+    """The ``host_down`` alerts with a cause, of hosts that are up now, whose
+    ``back_at`` is ``since`` or later.
+
+    ``back_at`` is when the condition cleared, or, for an alert a person
+    resolved while the host was still down, when the host next came up."""
     return await _select(
-        """SELECT a.id, a.host_id, a.outage_cause, a.created_at, a.cleared_at FROM monitoring_alerts a
-           WHERE a.acknowledged = 1 AND a.cleared_at >= ? AND a.metric = 'host_down'
-             AND a.outage_cause IS NOT NULL
-             AND (SELECT t.new_state FROM availability_transitions t
-                  WHERE t.host_id = a.host_id AND t.entity_type = 'host' AND t.entity_id = ''
-                    AND t.new_state <> 'unknown'
-                  ORDER BY t.id DESC LIMIT 1) = 'up'
-           ORDER BY a.id""",
+        """SELECT id, host_id, outage_cause, created_at, back_at FROM (
+             SELECT a.id, a.host_id, a.outage_cause, a.created_at,
+                    GREATEST(a.cleared_at, (
+                      SELECT MIN(u.transition_at) FROM availability_transitions u
+                      WHERE u.host_id = a.host_id AND u.entity_type = 'host' AND u.entity_id = ''
+                        AND u.new_state = 'up'
+                        AND u.transition_at >= GREATEST(a.created_at, (
+                          SELECT MAX(r.reopened_at) FROM monitoring_alert_reopens r WHERE r.alert_id = a.id))
+                    )) AS back_at
+             FROM monitoring_alerts a
+             WHERE a.acknowledged = 1 AND a.cleared_at IS NOT NULL AND a.metric = 'host_down'
+               AND a.outage_cause IS NOT NULL
+               AND (SELECT t.new_state FROM availability_transitions t
+                    WHERE t.host_id = a.host_id AND t.entity_type = 'host' AND t.entity_id = ''
+                      AND t.new_state <> 'unknown'
+                    ORDER BY t.id DESC LIMIT 1) = 'up'
+           ) cleared
+           WHERE back_at >= ?
+           ORDER BY id""",
         (since,),
     )

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fixed: Monitoring, Cato: at a site with two Sockets, the likely cause of an outage now names a link by the Socket's name instead of an internal ID.
+- Fixed: Monitoring: when an open outage alert's likely cause changes to **Regional ISP outage**, the alert now keeps what was thought before, and its page shows it.
+- Fixed: Monitoring: resolving an outage alert by hand while the site or device is still down no longer stops Plexus from finding afterwards that the cause was power; the two hours it looks now start when it comes back.
 - Fixed: Monitoring: a WAN link that reconnects with no public address and then fails is still compared with the other links of its ISP, so a **Regional ISP outage** counts it.
 - Fixed: Monitoring, Meraki and Cato: a WAN link that worked and then reads as **not connected** (Meraki), or disconnected with no public address (Cato), is now recorded as down, alerts and counts towards a regional ISP outage. Before, it was dropped without an alert. A port that never had a link is still ignored.
 - Fixed: Monitoring, Meraki: when Meraki's own alert reports a site's appliance down before Plexus sees it, that alert now shows the likely cause of the outage once a collection does. No second alert or notification is sent. See [Likely outage cause](docs/meraki-alerts.md#likely-outage-cause).

@@ -50,15 +50,32 @@ async def list_came_back_entities(provider: str, org_ref: int, since: str) -> li
 
 
 async def list_cleared_alerts(dedup_keys: Iterable[str], since: str) -> list[dict]:
-    """The alerts of these keys whose condition cleared at ``since`` or later."""
+    """The alerts of these keys whose ``back_at`` is ``since`` or later.
+
+    ``back_at`` is when the condition cleared, or, for an alert a person
+    resolved while it was still down, when its entity next came up."""
     keys = sorted({str(k) for k in dedup_keys})
     if not keys:
         return []
     return await _select(
-        """SELECT id, dedup_key, host_id, outage_cause, created_at, cleared_at FROM monitoring_alerts
-           WHERE acknowledged = 1 AND cleared_at >= ? AND dedup_key = ANY(CAST(? AS text[]))
+        """SELECT id, dedup_key, host_id, outage_cause, created_at, back_at FROM (
+             SELECT a.id, a.dedup_key, a.host_id, a.outage_cause, a.created_at,
+                    GREATEST(a.cleared_at, (
+                      SELECT MIN(t.transition_at) FROM topology_availability_transitions t
+                      WHERE t.provider = s.provider AND t.org_ref = s.org_ref
+                        AND t.entity_type = s.entity_type AND t.entity_id = s.entity_id
+                        AND t.new_state IN ('up', 'degraded')
+                        AND t.transition_at >= GREATEST(a.created_at, (
+                          SELECT MAX(r.reopened_at) FROM monitoring_alert_reopens r WHERE r.alert_id = a.id))
+                    )) AS back_at
+             FROM monitoring_alerts a
+             JOIN topology_entity_state s
+               ON a.dedup_key = 'topo:' || s.provider || ':' || s.org_ref || ':' || s.entity_type || ':' || s.entity_id
+             WHERE a.acknowledged = 1 AND a.cleared_at IS NOT NULL AND a.dedup_key = ANY(CAST(? AS text[]))
+           ) cleared
+           WHERE back_at >= ?
            ORDER BY id""",
-        (since, keys),
+        (keys, since),
     )
 
 

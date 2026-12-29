@@ -38,10 +38,13 @@ class PowerSignal:
 
 @dataclass
 class WanUplink:
+    # Tells the site's devices apart; circuit records are matched to it.
     device: str
     name: str
     # "up", "degraded", "down" or "not_connected".
     state: str | None = None
+    # The device's name for people; ``device`` is shown when there is none.
+    device_name: str | None = None
     public_ip: str | None = None
     isp: str | None = None
     # Who named the ISP: "circuit" (a circuit record), "vendor" or "asn".
