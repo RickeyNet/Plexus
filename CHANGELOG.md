@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Monitoring: at a site where one WAN device is offline and another is not, the likely cause of an outage no longer says that a link of the offline device works.
 - Fixed: Monitoring, Meraki: a site whose uplink status was not collected no longer loses its VPN tunnels when Plexus works out the likely cause of an outage.
 - Monitoring: customers with their own ThousandEyes subscription and Internet Insights license can turn **ThousandEyes** on under **Settings > Outage Sources**; a network outage it reports for the ISP of a down link is added to the alert's likely cause. It is off until an administrator enters an API token. See [Outside outage sources](docs/meraki-alerts.md#outside-outage-sources).
 - Settings: outside outage sources are now under **Settings > Outage Sources** (moved from the vendor alert feeds), where each says what it covers, whether it is paid and what is sent to it, and its API key can be tested before or after saving. See [Outside outage sources](docs/meraki-alerts.md#outside-outage-sources).

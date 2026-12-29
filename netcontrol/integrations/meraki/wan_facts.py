@@ -92,7 +92,8 @@ def _site_facts(snapshot: dict, site: dict, members: list[dict], views: dict[str
         view = views.get(device)
         if view is None:
             continue
-        edges.add(node_state(node.get("status")))
+        reported = node_state(node.get("status"))
+        edges.add(reported)
         for iface, row in view["table"].items():
             entry = view["wan"].get(iface) or {}
             sample = entry.get("sample") or {}
@@ -109,6 +110,7 @@ def _site_facts(snapshot: dict, site: dict, members: list[dict], views: dict[str
                     latency_ms=_number(sample.get("latency_ms")),
                     measured_at=_text(sample.get("at")),
                     host_id=(node.get("inventory") or {}).get("host_id"),
+                    device_offline=reported == "down",
                 )
             )
         facts.tunnels += [

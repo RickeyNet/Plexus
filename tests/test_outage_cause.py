@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -252,6 +253,28 @@ def test_offline_device_whose_other_link_reads_as_up():
     cause, _, evidence = _cause(_dark(_link(), _link("wan2", "down")))
     assert cause == UNKNOWN
     assert "wan1 last read as up" in evidence
+
+
+@pytest.mark.parametrize("state", ["up", "degraded"])
+@pytest.mark.parametrize(
+    ("other", "samples"), [("up", []), ("down", []), ("up", LOSSY), (None, [])], ids=["up", "down", "rise", "unread"]
+)
+def test_offline_device_beside_an_online_one(state, other, samples):
+    stale = _link("wan1", state, device="edge-2", device_offline=True, samples=samples)
+    site = _site(_link("wan1", other), stale, tunnels=[WanTunnel("edge-1", "hub", "down")])
+    _, _, evidence = _cause(site)
+    assert "works on another device" not in evidence
+    for sentence in evidence.split(". "):
+        if "wan1 on edge-2" in sentence and "cannot confirm" not in sentence:
+            assert not re.search(r"\b(works?|still|reads? as (up|working))\b", sentence)
+
+
+def test_offline_device_does_not_make_a_down_link_the_isps_fault():
+    stale = _link("wan2", device="edge-2", device_offline=True)
+    cause, _, evidence = _cause(_site(_link(state="down"), stale))
+    assert cause == UNKNOWN
+    assert "wan2 on edge-2 last read as up, which an offline device cannot confirm." in evidence
+    assert "no link reads as up" not in evidence
 
 
 def test_tunnel_down_and_one_of_two_links_degraded():
