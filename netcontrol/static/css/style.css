@@ -5452,6 +5452,23 @@ code {
     min-width: 0;
 }
 
+/* Wrap between severity counts, keeping each badge and its comma together. */
+.software-device-alerts {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    max-width: 16rem;
+    white-space: nowrap;
+    text-decoration: none;
+}
+
+@media (max-width: 640px) {
+    .software-device-alerts {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+}
+
 @media (max-width: 1400px) {
     .software-layout {
         grid-template-columns: minmax(0, 1fr);

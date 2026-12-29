@@ -799,7 +799,9 @@ def test_api_advisories_open_acknowledge_and_resolve_alerts(api, monkeypatch):
     assert alert["title"] == "IOS XE web UI" and alert["fixed_versions"] == ["17.12.1"] and not alert["acknowledged"]
     core = _device(overview, "core-1")
     assert core["alert_count"] == 1 and core["worst_severity"] == "critical" and core["unacknowledged_alerts"] == 1
+    assert core["alerts_by_severity"] == {"critical": 1}
     assert _device(overview, "edge-1")["alert_count"] == 0
+    assert _device(overview, "edge-1")["alerts_by_severity"] == {}
 
     # A medium advisory on classic IOS is opened but, below the floor, not notified.
     api.post(
@@ -830,6 +832,7 @@ def test_api_advisories_open_acknowledge_and_resolve_alerts(api, monkeypatch):
     assert api.get("/api/software/alerts").json()["alerts"][0]["advisory_id"] == "cisco-sa-ios-1"
     resolved = api.get("/api/software/alerts?include_resolved=true").json()["alerts"]
     assert any(a["id"] == alert["id"] and a["resolved"] for a in resolved)
+    assert _device(api.get("/api/software/overview").json(), "core-1")["alerts_by_severity"] == {}
     _set_version(9001, "17.9.4a")
     result = api.post("/api/software/refresh").json()
     assert result["alerts"]["reopened"] == 1 and len(sent) == 2
@@ -858,6 +861,31 @@ def test_api_advisories_open_acknowledge_and_resolve_alerts(api, monkeypatch):
     remaining = api.get("/api/software/alerts?include_resolved=true").json()["alerts"]
     assert {a["advisory_id"] for a in remaining} == {"cisco-sa-xe-1"}
     assert api.get("/api/software/overview").json()["summary"]["open_alerts"] == 0
+
+
+def test_overview_counts_all_open_alerts_by_device_and_severity_during_search(api, monkeypatch):
+    _seed_hosts()
+    api.get("/api/software/overview")
+    advisories = [
+        {"advisory_id": f"core-notice-{i}", "severity": severity, "affected_versions": ["17.9.*"]}
+        for i, severity in enumerate(("medium", "high", "medium", "critical"))
+    ]
+    advisories.append({"advisory_id": "edge-notice", "severity": "low", "affected_versions": ["15.2(4)E10"]})
+    result = api.post("/api/software/advisories/import", json={"advisories": advisories})
+    assert result.json()["alerts"]["open"] == 5
+    overview = api.get("/api/software/overview").json()
+    assert _device(overview, "edge-1")["alerts_by_severity"] == {"low": 1}
+    alert = next(a for a in overview["alerts"] if a["advisory_id"] == "core-notice-0")
+    assert api.post(f"/api/software/alerts/{alert['id']}/acknowledge").status_code == 200
+
+    # The overview caps the alert list, but the device button still opens all four.
+    monkeypatch.setattr(software_routes, "_OVERVIEW_ALERT_LIMIT", 1)
+    found = api.get("/api/software/overview?search=core-1").json()
+    assert len(found["alerts"]) == 1
+    core = _device(found, "core-1")
+    assert core["alerts_by_severity"] == {"critical": 1, "high": 1, "medium": 2}
+    assert core["alert_count"] == 4 and core["worst_severity"] == "critical"
+    assert core["unacknowledged_alerts"] == 3
 
 
 def test_api_import_replaces_advisories_by_id(api):

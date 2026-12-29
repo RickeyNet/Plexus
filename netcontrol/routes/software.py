@@ -1295,6 +1295,7 @@ async def _overview_payload(request: Request, raw: dict, platform: str, search: 
         device["behind_newest"] = bool(device["version"]) and device["version"] != newest.get(device["platform"])
         device["platform_label"] = PLATFORMS.get(device["platform"], PLATFORMS["other"])["label"]
         device["alert_count"] = counts.get("count", 0)
+        device["alerts_by_severity"] = counts.get("by_severity", {})
         device["unacknowledged_alerts"] = counts.get("unacknowledged", 0)
         device["worst_severity"] = counts.get("worst", "")
     sources: dict[str, int] = {}

@@ -42,6 +42,8 @@ export interface SoftwareDevice {
   /** Application probes: the newer release the application reports as available. */
   update_available?: string;
   alert_count?: number;
+  /** All open alerts for this device, including acknowledged ones. */
+  alerts_by_severity?: Record<string, number>;
   unacknowledged_alerts?: number;
   worst_severity?: string;
   /** End-of-life status of the release series the device runs. */

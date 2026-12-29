@@ -454,14 +454,15 @@ against all enabled advisories:
   alert **reopened**, unacknowledged.
 
 Open alerts are listed under **Software Alerts**, most severe first,
-with the device, its version, the advisory and the fixed versions; the
-device table shows a count per device with its worst severity, and the
-**Open Alerts** summary card turns red when a critical or high alert is
+with the device, its version, the advisory and the fixed versions.
+In the device table, **Alerts** shows each device's open counts by severity,
+most severe first (for example, **1 critical, 4 high, 5 medium**).
+The **Open Alerts** summary card turns red when a critical or high alert is
 open. **Acknowledge** marks an alert as seen (it stays open until the
 device no longer matches). Deleting an advisory removes its alerts.
 
 **One device's advisories.** Click a device's name, or its **Alerts**
-count, in the device table (both are buttons, so Tab and Enter work too)
+cell, in the device table (both are buttons, so Tab and Enter work too)
 to open a dialog with everything that device has an open alert for. It
 shows the device's version and its end-of-life chip (and, for a Meraki
 device the Dashboard reports as end of sale or end of support, its

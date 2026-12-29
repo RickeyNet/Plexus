@@ -2,7 +2,7 @@ import type { AdvisoryKind, DeviceLifecycleStatus, SoftwareAdvisoryPayload, Soft
 import type { SoftwareEolEntryPayload, SoftwareEolStatus } from '@/api/softwareEol';
 import { isValidDate } from '@/lib/circuits';
 import { formatDays } from '@/lib/lifecycle';
-import type { Tone } from '@/lib/severity';
+import { severityRank, type Tone } from '@/lib/severity';
 
 export function severityLabel(severity: string | null | undefined): string {
   const s = (severity ?? '').toLowerCase();
@@ -312,11 +312,21 @@ export function barWidth(count: number, max: number): number {
   return Math.max(4, Math.round((count / max) * 100));
 }
 
-/** Tooltip and accessible name of a device row's Alerts cell, which opens the device's advisories. */
-export function deviceAlertsLabel(device: { name: string; alert_count?: number; unacknowledged_alerts?: number }): string {
-  const count = device.alert_count ?? 0;
-  if (count <= 0) return `Show advisories for ${device.name}: no open alerts`;
-  return `Show advisories for ${device.name}: ${count} open alert${count === 1 ? '' : 's'}, ${device.unacknowledged_alerts ?? 0} unacknowledged`;
+/** Keep the Alerts button, its accessible name and its tooltip in the same order. */
+export function deviceAlertSummary(device: SoftwareDevice) {
+  const counts = Object.entries(device.alerts_by_severity ?? {})
+    .filter(([, n]) => n > 0)
+    .sort(([a], [b]) => severityRank(a) - severityRank(b));
+  const parts = counts.map(([severity, n]) => ({ severity, text: `${n} ${severity}` }));
+  const count = device.alert_count ?? counts.reduce((sum, [, n]) => sum + n, 0);
+  const prefix = `Show advisories for ${device.name}: `;
+  if (!count) return { parts, label: `${prefix}no open alerts` };
+  const total = `${count} open alert${count === 1 ? '' : 's'}`;
+  const breakdown = parts.length ? ` (${parts.map((part) => part.text).join(', ')})` : '';
+  const label = `${prefix}${total}${breakdown}, ${device.unacknowledged_alerts ?? 0} unacknowledged`;
+  // Older servers only give the total and the worst severity, not how many are that severe.
+  if (!parts.length) parts.push({ severity: '', text: total });
+  return { parts, label };
 }
 
 export type SoftwareTab = 'versions' | 'upgrades' | 'lifecycle';

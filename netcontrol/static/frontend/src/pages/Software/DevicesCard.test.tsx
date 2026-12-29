@@ -36,8 +36,17 @@ function deviceRow(overrides: Partial<SoftwareDevice>): SoftwareDevice {
   };
 }
 
-const WITH_ALERTS = deviceRow({});
-const WITHOUT_ALERTS = deviceRow({ id: 2, device_key: 'host:2', host_id: 2, name: 'edge-rtr-01', alert_count: 0, unacknowledged_alerts: 0, worst_severity: '' });
+const WITH_ALERTS = deviceRow({ alerts_by_severity: { high: 2 } });
+const WITHOUT_ALERTS = deviceRow({
+  id: 2, device_key: 'host:2', host_id: 2, name: 'edge-rtr-01',
+  alert_count: 0, alerts_by_severity: {}, unacknowledged_alerts: 0, worst_severity: '',
+});
+const MIXED = deviceRow({
+  id: 3, device_key: 'host:3', host_id: 3, name: 'branch-sw-01',
+  alert_count: 10, worst_severity: 'critical',
+  alerts_by_severity: { medium: 5, low: 0, high: 4, critical: 1 },
+});
+const WITHOUT_BREAKDOWN = deviceRow({ id: 4, device_key: 'host:4', host_id: 4, name: 'lab-sw-01' });
 
 let root: Root;
 let host: HTMLElement;
@@ -52,7 +61,7 @@ beforeEach(async () => {
   await act(async () =>
     root.render(
       <DevicesCard
-        devices={[WITH_ALERTS, WITHOUT_ALERTS]}
+        devices={[WITH_ALERTS, WITHOUT_ALERTS, MIXED, WITHOUT_BREAKDOWN]}
         loading={false}
         filtered={false}
         onHistory={(d) => opened.push(`history:${d.device_key}`)}
@@ -74,10 +83,29 @@ describe('DevicesCard', () => {
     const [name, alerts] = rowButtons(0);
     expect(name.textContent).toBe('core-sw-01');
     expect(alerts.textContent).toBe('2 high');
-    expect(alerts.getAttribute('aria-label')).toBe('Show advisories for core-sw-01: 2 open alerts, 1 unacknowledged');
+    expect(alerts.getAttribute('aria-label')).toBe('Show advisories for core-sw-01: 2 open alerts (2 high), 1 unacknowledged');
     await act(async () => name.click());
     await act(async () => alerts.click());
     expect(opened).toEqual(['advisories:host:1', 'advisories:host:1']);
+  });
+
+  it('shows and announces nonzero counts worst first in one device button', async () => {
+    const [, alerts] = rowButtons(2);
+    expect(alerts.textContent).toBe('1 critical, 4 high, 5 medium');
+    const badges = [...alerts.querySelectorAll<HTMLElement>('.badge')];
+    expect(badges.map((badge) => badge.textContent)).toEqual(['1 critical', '4 high', '5 medium']);
+    expect(alerts.getAttribute('aria-label')).toBe(
+      'Show advisories for branch-sw-01: 10 open alerts (1 critical, 4 high, 5 medium), 1 unacknowledged',
+    );
+    expect(alerts.title).toBe(alerts.getAttribute('aria-label'));
+    await act(async () => badges[2].click());
+    expect(opened).toEqual(['advisories:host:3']);
+  });
+
+  it('does not assign the total to the worst severity on an older server', () => {
+    const [, alerts] = rowButtons(3);
+    expect(alerts.textContent).toBe('2 open alerts');
+    expect(alerts.getAttribute('aria-label')).toBe('Show advisories for lab-sw-01: 2 open alerts, 1 unacknowledged');
   });
 
   it('keeps both targets on a device with no alerts', async () => {

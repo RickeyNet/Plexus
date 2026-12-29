@@ -109,6 +109,7 @@ _SEVERITY_SOURCES = ("default", "enriched", "vendor", "admin")
 _SEVERITY_CASE = (
     "CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END"
 )
+_ALERT_COUNTS = "severity, COUNT(*) AS n, SUM(CASE WHEN acknowledged_at = '' THEN 1 ELSE 0 END) AS unacked"
 
 
 def _now() -> str:
@@ -695,22 +696,24 @@ async def acknowledge_software_alert(alert_id: int, user: str) -> bool:
 
 
 async def count_open_alerts_by_device() -> dict[str, dict]:
-    """``device_key`` -> open alert count and worst severity."""
+    """Open totals, counts by severity and worst severity for each device with open alerts."""
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
-            "SELECT device_key, severity, acknowledged_at FROM software_alerts WHERE resolved_at = '' "
-            f"ORDER BY {_SEVERITY_CASE}"
+            f"SELECT device_key, {_ALERT_COUNTS} FROM software_alerts WHERE resolved_at = '' "
+            f"GROUP BY device_key, severity ORDER BY {_SEVERITY_CASE}"
         )
         rows = rows_to_list(await cursor.fetchall())
     finally:
         await db.close()
     counts: dict[str, dict] = {}
     for row in rows:
-        entry = counts.setdefault(row["device_key"], {"count": 0, "worst": row["severity"], "unacknowledged": 0})
-        entry["count"] += 1
-        if not row["acknowledged_at"]:
-            entry["unacknowledged"] += 1
+        entry = counts.setdefault(
+            row["device_key"], {"count": 0, "worst": row["severity"], "unacknowledged": 0, "by_severity": {}}
+        )
+        entry["by_severity"][row["severity"]] = row["n"]
+        entry["count"] += row["n"]
+        entry["unacknowledged"] += row["unacked"]
     return counts
 
 
@@ -723,8 +726,7 @@ async def software_alert_summary(group_ids: Iterable[int] | None = None) -> dict
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
-            "SELECT severity, COUNT(*) AS n, SUM(CASE WHEN acknowledged_at = '' THEN 1 ELSE 0 END) AS unacked "
-            f"FROM software_alerts WHERE resolved_at = ''{scope_sql} GROUP BY severity",
+            f"SELECT {_ALERT_COUNTS} FROM software_alerts WHERE resolved_at = ''{scope_sql} GROUP BY severity",
             scope_params,
         )
         rows = rows_to_list(await cursor.fetchall())
