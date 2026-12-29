@@ -700,6 +700,15 @@ The TLS certificates of inventory hosts (read by a scheduled TLS handshake on th
 | GET    | `/api/admin/monitoring/certificates/overrides` | Admin. `{"overrides": [{"scope" (`host`, `group`), "host_id", "group_id", "name", "enabled" (true, false: opted out, null: inherited), "ports", "updated_by", "updated_at"}]}` |
 | PUT    | `/api/admin/monitoring/certificates/overrides/{scope}/{id}` | Admin. `scope` `host` or `group`; body `enabled`, `ports` (extra ports, at most 16). `enabled` null with no ports removes the override. Returns the overrides; `404` for an unknown scope, host or group |
 
+### Outage sources
+
+Optional outside sources asked about the ISP or country of an open outage. See [Outside outage sources](meraki-alerts.md#outside-outage-sources).
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET    | `/api/admin/outage-sources` | Admin. `sources`: each with `source`, `name`, `enabled`, `has_api_token` and `country`. The token is never returned |
+| PUT    | `/api/admin/outage-sources/{source}` | Admin, audited. Any of `enabled` (needs a stored token), `api_token` (write-only; empty removes it and turns the source off) and `country` (two letters, or empty). `source` is `cloudflare_radar`. Returns the same body as GET |
+
 ### Meraki alerts
 Near-real-time Meraki alerts from the assurance-alert poll and the webhook receiver. See [meraki-alerts.md](meraki-alerts.md).
 

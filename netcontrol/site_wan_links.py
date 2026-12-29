@@ -44,7 +44,7 @@ LOGGER = configure_logging("plexus.site_wan_links")
 # An alert does not wait longer than this for the comparison.
 BUDGET_SECONDS = 5.0
 # One refresh at a time: a slower one must not write an older count.
-_REFRESH_LOCK = asyncio.Lock()
+REFRESH_LOCK = asyncio.Lock()
 
 
 def _text(value: Any) -> str:
@@ -183,6 +183,7 @@ async def _read_links(provider: str, org_ref: int, snapshot: dict, entities: lis
             lat=position[0] if position else None,
             lng=position[1] if position else None,
             place=_place(site),
+            country=_text(site.get("country_code")).upper(),
             up=uplink.state in ("up", "degraded"),
         )
     return rows
@@ -335,7 +336,7 @@ async def refresh_alerts(provider: str, org_ref: int, *, now: str | None = None)
         since = moment - WINDOW
         if await db.count_recent_drops(store_time(since)) < MIN_SITES:
             return 0
-        async with _REFRESH_LOCK:
+        async with REFRESH_LOCK:
             found = await _compare(provider, org_ref, moment, since=since, idents=())
             by_key = {"topo:" + ":".join(str(part) for part in ident): outage for ident, outage in found.items()}
             changed = {

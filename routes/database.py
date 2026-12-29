@@ -4102,6 +4102,7 @@ CREATE TABLE IF NOT EXISTS site_wan_links (
     lng         REAL,
     place       TEXT    NOT NULL DEFAULT '',
     gap_at      TEXT    NOT NULL DEFAULT '',
+    country     TEXT    NOT NULL DEFAULT '',
     PRIMARY KEY (provider, org_ref, entity_id)
 );
 """

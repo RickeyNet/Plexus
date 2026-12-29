@@ -2486,6 +2486,8 @@ class _Builder:
                     "status": _worst([status, *(m["status"] for m in members)]),
                     "device_count": len(members),
                     "sections": sections,
+                    # The "Country" row names it; outside outage sources take the code.
+                    **({"country_code": code} if (code := _text(info.get("countryCode"))) else {}),
                 }
             )
 
