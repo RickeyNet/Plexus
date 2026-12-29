@@ -222,6 +222,29 @@ async def test_a_source_that_failed_since_it_answered_shows_nothing(notices, fir
     assert len(notices) == 1
 
 
+@pytest.mark.parametrize("provider", ["aws", "gcp"])
+async def test_a_failing_cloud_account_beside_a_local_host_shows_nothing(notices, firewall, provider):
+    """A host on Plexus's own network still answers when the uplink is gone."""
+    org = await _source()
+    account = await db_module.create_cloud_account(provider, "Cloud")
+    host_group = await db_module.create_group("Local")
+    host = await db_module.add_host(host_group, "local-switch", "10.0.0.5")
+    await _collect(org)
+    firewall.error = httpx.ConnectTimeout("timed out")
+    await _collect(org)
+    await db_monitoring.create_monitoring_poll(host, poll_status="ok", icmp_alive=1)
+    if provider == "aws":
+        await db_module.record_source_status_read(provider, 1, ok=False, error="connection failed")
+    else:  # read by discovery only
+        await db_module.set_cloud_account_sync_status(account["id"], status="error", message="connection failed")
+    await _collect(org)
+    assert notices == []
+
+    await db_module.set_cloud_account_sync_status(account["id"], status="success")
+    await _collect(org)
+    assert len(notices) == 1
+
+
 async def test_a_local_source_does_not_show_that_the_uplink_works(notices, firewall):
     """The head office firewall is read over the LAN while its uplink is down."""
     org = await _source("Branch firewall", "https://203.0.113.20")

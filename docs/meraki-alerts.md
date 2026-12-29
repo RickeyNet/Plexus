@@ -243,6 +243,10 @@ alone, with no extra read and no ping:
   reached over a VPN, no alert is raised.** Only the latest read of a source
   counts, so one that answered after the first failure and has failed since
   does not. One that has not been read again since it answered still does.
+- A cloud account is another source when Plexus reads it on a schedule
+  (discovery or status reads) or has tried to read it since the first failure.
+  A discovery or status read of it that worked since counts; while its reads
+  fail, a monitored host on Plexus's own network does not stand in for it.
 - With no other source, a monitored inventory host must have answered since;
   when only hosts on private addresses did, the alert says that trouble with
   the uplink cannot be ruled out. When Plexus has nothing else to read, the
