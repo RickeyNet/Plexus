@@ -50,6 +50,7 @@ logged and never fails the collection.
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
@@ -68,6 +69,7 @@ from netcontrol.integrations.availability import (
     certificate_expiry_text,
     clean_entity_types,
     extract_entity_states,
+    with_tracked_unplugged,
 )
 from netcontrol.integrations.link_metrics import SAMPLE_KEYS, lookback_since, new_samples
 from netcontrol.integrations.meraki.alerts import DEVICE_DOWN
@@ -221,20 +223,36 @@ def _message(t: dict) -> str:
     return f"{label} is {state} (was {t['old_state']}){t.get('behind_note') or ''}{t.get('explained') or ''}"
 
 
-async def _meraki_alert_already_raised(t: dict) -> bool:
-    """A Meraki device going down whose device-down alert the near-real-time
-    Meraki alerts (``netcontrol.routes.meraki_alerts``) already raised: the
-    same condition is not notified twice. Any failure means "not raised"."""
+async def _meraki_alert_already_raised(t: dict) -> list[str]:
+    """The keys of the device-down alerts the near-real-time Meraki alerts
+    (``netcontrol.routes.meraki_alerts``) already raised for a Meraki device
+    going down: the same condition is not notified twice. Empty when there is
+    none; any failure means "not raised"."""
     entity_id = str(t.get("entity_id") or "")
     if t.get("provider") != "meraki" or t.get("entity_type") != "device" or t.get("new_state") != "down":
-        return False
+        return []
     if not entity_id.startswith("d:"):
-        return False
+        return []
     try:
-        return await db.meraki_device_down_alerted(int(t["org_ref"]), entity_id[2:])
+        return await db.meraki_device_down_alert_keys(int(t["org_ref"]), entity_id[2:])
     except Exception as exc:  # noqa: BLE001 - fall back to alerting
         LOGGER.debug("topology availability: meraki alert lookup failed: %s", type(exc).__name__)
-        return False
+        return []
+
+
+async def _keep_cause_on_meraki_alerts(alert_keys: list[str], outage_cause: dict) -> None:
+    """Keep ``outage_cause`` on the open alerts of these Meraki alert keys,
+    which were raised before the collection showed the device down and so have
+    none. Sends no notice. Never raises."""
+    # Imported here: it imports this module.
+    from netcontrol.routes import meraki_alerts
+
+    try:
+        stored = await db.list_open_alert_causes(meraki_alerts.dedup_key(k) for k in alert_keys)
+        cause_json = json.dumps(outage_cause)
+        await db.set_alert_causes({int(a["id"]): cause_json for a in stored})
+    except Exception as exc:  # noqa: BLE001 - the alert stays as it is
+        LOGGER.warning("topology availability: outage cause not kept on the Meraki alert: %s", type(exc).__name__)
 
 
 async def _vendor_alert_already_raised(t: dict) -> bool:
@@ -618,11 +636,14 @@ async def evaluate_flapping(
 
 async def _raise_alert(t: dict, *, folded: bool = False) -> str:
     """Raise the alert of one transition. Returns how: ``monitoring``,
-    ``notification``, ``meraki`` (already raised by the Meraki alerts) or
+    ``notification``, ``meraki`` (already raised by the Meraki alerts, whose
+    open alert then keeps the outage cause) or
     ``vendor_alert`` (already raised by a vendor alert feed). ``folded``: its
     notice is in a down summary; an entity with no inventory host is then
     stored as an alert about the entity, so the summary's list has it."""
-    if await _meraki_alert_already_raised(t):
+    if keys := await _meraki_alert_already_raised(t):
+        if cause := t.get("outage_cause"):
+            await _keep_cause_on_meraki_alerts(keys, cause)
         return "meraki"
     if await _vendor_alert_already_raised(t):
         return "vendor_alert"
@@ -895,6 +916,13 @@ async def record_snapshot_states(
         await site_wan_links.note_read(provider, org_ref, read_at)
     try:
         snapshot = snapshot or {}
+        # A tracked link that now reads as an empty port is down, not gone.
+        # Read here: without the stored rows such a link would be deleted.
+        if snapshot.get("unplugged_uplinks") or (base_snapshot or {}).get("unplugged_uplinks"):
+            stored = await db.list_topology_entity_states(provider, org_ref)
+            snapshot = with_tracked_unplugged(provider, snapshot, stored)
+            if base_snapshot:
+                base_snapshot = with_tracked_unplugged(provider, base_snapshot, stored)
         entities = [e.as_dict() for e in extract_entity_states(provider, org_ref, snapshot)]
         # The roles as they were, before this collection overwrites them.
         roles_before = await _stored_roles(provider, org_ref, entities)

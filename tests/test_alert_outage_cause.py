@@ -115,6 +115,44 @@ async def test_appliance_alert_keeps_the_cause_and_its_notice_carries_it(notices
     assert "Likely cause: Unknown" in "\n".join(notice_lines(notice))
 
 
+async def test_an_open_meraki_alert_takes_the_cause_when_the_collection_shows_the_device_down(notices):
+    """Meraki's own device-down alert came first: no second alert or notice."""
+    await _add_host()
+    await tracking.record_snapshot_states("meraki", 41, _snapshot(), now=T0)
+    await db_module.apply_meraki_alert_events(
+        [
+            {
+                "key": "meraki:41:device_down:example",
+                "status": "open",
+                "source": "poll",
+                "org_ref": 41,
+                "condition": "device_down",
+                "severity": "critical",
+                "device_serial": SERIAL,
+            }
+        ]
+    )
+    await db_module.set_meraki_alert_raised("meraki:41:device_down:example", "critical", "monitoring", HOST_ID)
+    await db_module.create_monitoring_alert(
+        host_id=HOST_ID,
+        poll_id=None,
+        alert_type="meraki_alert",
+        metric="meraki connectivity",
+        message="Appliance went offline",
+        severity="critical",
+        dedup_key="meraki_alert:meraki:41:device_down:example",
+    )
+    sent = len(notices)
+
+    await tracking.record_snapshot_states("meraki", 41, _snapshot(status="offline"), now=T1)
+
+    (alert,) = [a for a in await db_module.get_monitoring_alerts(host_id=HOST_ID)]
+    assert alert["metric"] == "meraki connectivity" and alert["occurrence_count"] == 1
+    stored = json.loads(alert["outage_cause"])
+    assert stored["cause"] == "unknown" and stored["confidence"] == "low" and stored["evidence"]
+    assert [n for n in notices[sent:] if n["metric"] == "topology device" and SERIAL in n["dedup_key"]] == []
+
+
 async def test_uplink_notice_carries_the_cause(notices):
     await _go_from(_snapshot(), _snapshot("failed"))
     notice = _notice(notices, "topology uplink")

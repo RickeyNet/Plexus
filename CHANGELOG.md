@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fixed: Monitoring: a WAN link that reconnects with no public address and then fails is still compared with the other links of its ISP, so a **Regional ISP outage** counts it.
+- Fixed: Monitoring, Meraki and Cato: a WAN link that worked and then reads as **not connected** (Meraki), or disconnected with no public address (Cato), is now recorded as down, alerts and counts towards a regional ISP outage. Before, it was dropped without an alert. A port that never had a link is still ignored.
+- Fixed: Monitoring, Meraki: when Meraki's own alert reports a site's appliance down before Plexus sees it, that alert now shows the likely cause of the outage once a collection does. No second alert or notification is sent. See [Likely outage cause](docs/meraki-alerts.md#likely-outage-cause).
 - Fixed: Monitoring: on a device's **Interfaces** tab, muting or unmuting one interface now shows the busy spinner on that row's button only; the other rows' buttons are disabled without one. Before, every row showed it.
 - Fixed: Monitoring: in a narrow window, such as on a phone, each **Polling** choice on a device's **Interfaces** tab now shows the interface's name above it, so you can see which interface you are changing after scrolling sideways.
 - Fixed: Monitoring: at a site where one WAN device is offline and another is not, the likely cause of an outage no longer says that a link of the offline device works.

@@ -221,10 +221,11 @@ async def test_links_go_with_their_device_and_stay_while_it_is_offline():
     assert links == {"d:Q2-alpha": FIBRE, "d:Q2-elsewhere": "Example Cable"}
 
 
-def _two_links(total: int, *, failed=(), offline=(), one_link=(), vendor_named=()) -> dict:
+def _two_links(total: int, *, failed=(), reconnecting=(), offline=(), one_link=(), vendor_named=()) -> dict:
     """An organization whose sites have wan1 on one ISP and, except those in
     ``one_link``, wan2 on another. The wan1 of ``failed`` sites is down with
-    no public address, and ``offline`` sites report no uplinks, as Meraki
+    no public address, that of ``reconnecting`` sites is connecting without
+    one, and ``offline`` sites report no uplinks, as Meraki
     does. The device of site n is the inventory host 9600 + n."""
     devices, statuses, uplinks = [], [], []
     for n in range(total):
@@ -236,6 +237,8 @@ def _two_links(total: int, *, failed=(), offline=(), one_link=(), vendor_named=(
         links = [{"interface": "wan1", "status": "active", "publicIp": f"198.51.100.{n + 1}"}]
         if n in failed:
             links = [{"interface": "wan1", "status": "failed"}]
+        if n in reconnecting:
+            links = [{"interface": "wan1", "status": "connecting"}]
         if n in vendor_named:
             links[0]["provider"] = FIBRE
         if n not in one_link:
@@ -257,12 +260,14 @@ def _two_links(total: int, *, failed=(), offline=(), one_link=(), vendor_named=(
 
 @pytest.fixture
 def networks(monkeypatch):
-    """An ASN database in which wan1 and wan2 are on two networks."""
+    """An ASN database in which wan1 and wan2 are on two networks, and which,
+    like a real one, knows no private address."""
 
     async def lookup(ips):
         carrier = {"asn": 64500, "asn_organization": "Example Carrier"}
         cable = {"asn": 64501, "asn_organization": "Example Cable"}
-        return {ip: carrier if ip.startswith("198.51.100.") else cable for ip in ips}
+        known = {"198.51.100": carrier, "203.0.113": cable}
+        return {ip: known[net] for ip in ips if (net := ip.rsplit(".", 1)[0]) in known}
 
     monkeypatch.setattr(wan_facts, "lookup_flow_asns", lookup)
 
@@ -321,6 +326,19 @@ async def test_a_failed_link_keeps_its_network_number_over_later_collections(net
         await _read(41, _two_links(3, failed=(0,)), minutes)
     links = await db_module.list_site_wan_links("meraki", 41)
     assert {(r["isp"], r["asn"]) for r in links if r["name"] == "wan1"} == {(FIBRE, 64500)}
+
+@pytest.mark.parametrize("private", [None, "10.0.0.5"], ids=["no address", "private address only"])
+async def test_a_reconnecting_link_keeps_its_network_number_until_it_fails(networks, private):
+    reconnecting = _two_links(3, reconnecting=(0,))
+    if private:
+        (node,) = [n for n in reconnecting["nodes"] if n["id"] == "w:Q2-s0:wan1"]
+        node["ip"] = private
+    collections = (_two_links(3), reconnecting, _two_links(3, failed=(0,)))
+    for minutes, snapshot in zip((0, 5, 10), collections, strict=True):
+        await _read(41, snapshot, minutes)
+        links = await db_module.list_site_wan_links("meraki", 41)
+        (link,) = [r for r in links if r["device_id"] == "d:Q2-s0" and r["name"] == "wan1"]
+        assert (link["isp"], link["asn"]) == ("Example Carrier", 64500), minutes
 
 
 def test_a_user_limited_to_some_devices_is_told_counts_and_no_names(monkeypatch, request):

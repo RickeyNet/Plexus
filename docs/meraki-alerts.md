@@ -202,15 +202,23 @@ their host down alert: see
 A site that goes down alerts as its appliance (MX or Z), so that device
 alert carries the site's cause; its uplinks are behind it and raise no alert
 of their own. An appliance whose standby partner still works gets no cause,
-and neither do switches, access points and other devices. Nor is there one
-when Meraki's own device-down alert came first and the availability alert is
-therefore not raised.
+and neither do switches, access points and other devices. When Meraki's own
+device-down alert came first, the availability alert is not raised; the
+collection that shows the appliance down keeps the cause on the open Meraki
+alert instead, whether or not the appliance is an inventory device. It sends no
+second notification, so the cause is on the alert's page only, and later
+re-checks, later regional counts and outside sources do not update it.
 
 A Cato site that goes down alerts as the site or, when its Socket is an
 inventory host, as the Socket, and either carries the site's cause. Only a
 Socket's alert is kept (as below); a site's cause is in its notification. See
 [Vendor monitoring coverage](vendor-monitoring-coverage.md) for what Cato
 supplies.
+
+A Meraki uplink that reads **not connected**, or a Cato WAN link that is
+disconnected with no public address, is down when Plexus already tracks that
+link. A port that never had a link is ignored. A link you unplug for good stays
+down: mute it or mark it not monitored.
 
 An OPNsense gateway that goes down alerts as a WAN uplink, and its
 notification carries the cause. A firewall that cannot be reached at all is
