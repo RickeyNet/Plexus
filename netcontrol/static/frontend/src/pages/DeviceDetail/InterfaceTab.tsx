@@ -576,20 +576,27 @@ function UtilBar({ pct }: { pct: number | null }) {
   );
 }
 
+/** What stands for a missing description: the device has none, or Plexus does not know. */
+function noDescription(aliasRead: boolean | undefined): string {
+  return aliasRead ? 'No description' : 'Not read';
+}
+
 /** An interface's name: a link to its row detail when the tab has them. */
 function InterfaceName({
   name,
   links,
-  alias,
+  description,
   ifType,
 }: {
   name: string;
   links: RowLinks;
-  alias?: string;
+  /** For a table with no Description column: the row whose description goes under the name. */
+  description?: { alias?: string; alias_read?: boolean };
   ifType?: number | null;
 }) {
   // The interface description and type under the name.
-  const meta = [alias, typeLabel(ifType, links.typeNames)].filter(Boolean).join(' · ');
+  const text = description && (description.alias?.trim() || noDescription(description.alias_read));
+  const meta = [text, typeLabel(ifType, links.typeNames)].filter(Boolean).join(' · ');
   const label = !links.linkFor ? (
     <strong>{name}</strong>
   ) : (
@@ -673,7 +680,7 @@ function FullInterfaceTable({
               </td>
               <td>
                 {i.alias?.trim() || (
-                  <span className="text-muted">{i.alias_read ? 'No description' : 'Not read'}</span>
+                  <span className="text-muted">{noDescription(i.alias_read)}</span>
                 )}
               </td>
               <td>
@@ -757,7 +764,7 @@ function VlanTable({
               <tr key={`${i.if_index}:${i.name}`} aria-current={links.selected === i.name ? 'true' : undefined} style={rowStyle(links, i.name)}>
                 {polling?.mute && <MuteTickTd choice={i.choice} mute={polling.mute} />}
                 <td>
-                  <InterfaceName name={i.name} links={links} alias={i.alias} ifType={i.if_type} />
+                  <InterfaceName name={i.name} links={links} description={i} ifType={i.if_type} />
                 </td>
                 <td>
                   <StatusCell row={i} />
@@ -814,7 +821,7 @@ function CompactInterfaceTable({
             <tr key={`${i.if_index}:${i.name}`} aria-current={links.selected === i.name ? 'true' : undefined} style={rowStyle(links, i.name)}>
               {polling?.mute && <MuteTickTd choice={i.choice} mute={polling.mute} />}
               <td>
-                <InterfaceName name={i.name} links={links} alias={i.alias} ifType={i.if_type} />
+                <InterfaceName name={i.name} links={links} description={i} ifType={i.if_type} />
               </td>
               <td>
                 <StatusCell row={i} />

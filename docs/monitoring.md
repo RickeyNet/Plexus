@@ -372,8 +372,9 @@ them the row shows the state and no controls.
 The poll also reads each interface's **alias** (`ifAlias`, its description)
 and **type** (`ifType`), shown on the **Interfaces** tab: the description in
 the physical interfaces table's **Description** column (under the name in the
-other tables), the type under the name. The **Description** column reads one of
-three ways:
+other tables: port-channels, tunnels, VLANs and loopback / management / other),
+the type under the name. In either place the description reads one of three
+ways:
 
 - **The text**: the description set on the device.
 - **No description**: the device answered with an empty description, so none
