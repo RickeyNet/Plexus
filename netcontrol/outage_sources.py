@@ -85,6 +85,9 @@ class Source:
     # Its only question is for the list of all network outages: no network
     # number or country is sent, and it reports nothing about a country.
     one_list: bool = False
+    # Its report about a network is matched by network number alone, with no
+    # place, and the alert's line says so.
+    no_place: bool = False
     # It is asked whether there is a power outage at sites' coordinates.
     by_point: bool = False
     # It is asked whether users report trouble with an ISP, by name and country.
@@ -127,6 +130,7 @@ SOURCES = {
         token_help="Use the OAuth bearer token of a ThousandEyes user.",
         ask=thousandeyes.known_outages,
         one_list=True,
+        no_place=True,
         refused_help="Check the key, its permissions and that the account has an Internet Insights license.",
     ),
     POWEROUTAGE_US: Source(
@@ -511,6 +515,9 @@ def _added(
     cut across the country: that backs a power cause. Each is added once, and
     both can be.
 
+    For a source that gives no place, the line about the ISP's network says
+    that the report may be about another area.
+
     A ``spike`` in user reports about the ISP (the company's name) counts as a
     report about the ISP, and says that it is weak evidence for one site."""
     try:
@@ -525,6 +532,8 @@ def _added(
                 mark = f"{source} power" if isp.power else source
                 what = ", caused by a power cut" if isp.power else ""
                 line = f"{_said(source, isp)} on this ISP's network (AS{down.asn}){what}."
+                if SOURCES[source].no_place:
+                    line += " The report covers the ISP's whole network and may be about another area."
                 backs = [ISP_LINK, REGIONAL, DEGRADATION, *([POWER] if isp.power else [])]
             else:
                 mark = source

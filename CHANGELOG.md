@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Monitoring, ThousandEyes: the line a ThousandEyes outage adds to an alert now says that the report covers the ISP's whole network and may be about another area. See [Outside outage sources](docs/meraki-alerts.md#outside-outage-sources).
 - Fixed: Monitoring: a device from a source, and a UPS, that have only their **Site** or rack set, with no floor plan pin, now count as being at that site in the regional ISP outage comparison and when the cause is checked again after the site is back.
 - Fixed: Monitoring, Cato: at a site with two Sockets, the likely cause of an outage now names a link by the Socket's name instead of an internal ID.
 - Fixed: Monitoring: when an open outage alert's likely cause changes to **Regional ISP outage**, the alert now keeps what was thought before, and its page shows it.

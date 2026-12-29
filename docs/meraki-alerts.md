@@ -364,7 +364,9 @@ outages of the last 7 days (`POST /v7/internet-insights/outages/filter`) and
 looks in it for the ISP's network number. The list is asked for once, kept for
 15 minutes, and only while an outage of a link with a known ISP is open. It
 backs causes as a report about the ISP's network does (below); it gives no
-country reports and names no power cuts. A token without access, or an account
+country reports and names no power cuts. An outage is matched by the network
+number alone, so the line it adds to an alert says that the report covers the
+ISP's whole network and may be about another area. A token without access, or an account
 without the license, is shown as a refused key by **Test**, which asks for the
 same list. The token's default account group is the one asked.
 
