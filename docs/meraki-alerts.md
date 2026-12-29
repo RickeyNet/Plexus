@@ -189,6 +189,113 @@ a device and the next collection sees that device degraded, the channels
 get two notices: one for the Meraki alert, and one for the degraded
 availability alert, whose message names the Meraki alert.
 
+### Likely outage cause
+
+When a Meraki or Cato site or WAN uplink, or an OPNsense gateway, goes down, its availability alert carries
+the likely cause: **Regional ISP outage** (below), **ISP link down**,
+**Circuit degradation**, **VPN or hub problem**, **Power problem** or
+**Unknown**, with a confidence (low, medium or high) and the evidence in plain words. Plexus reads it from what it has
+already collected and pings nothing. Inventory hosts of any vendor get one too, on
+their host down alert: see
+[Likely cause of a site outage](monitoring.md#likely-cause-of-a-site-outage).
+
+A site that goes down alerts as its appliance (MX or Z), so that device
+alert carries the site's cause; its uplinks are behind it and raise no alert
+of their own. An appliance whose standby partner still works gets no cause,
+and neither do switches, access points and other devices. Nor is there one
+when Meraki's own device-down alert came first and the availability alert is
+therefore not raised.
+
+A Cato site that goes down alerts as the site or, when its Socket is an
+inventory host, as the Socket, and either carries the site's cause. Only a
+Socket's alert is kept (as below); a site's cause is in its notification. See
+[Vendor monitoring coverage](vendor-monitoring-coverage.md) for what Cato
+supplies.
+
+An OPNsense gateway that goes down alerts as a WAN uplink, and its
+notification carries the cause. A firewall that cannot be reached at all is
+not read, so no cause comes from it. See
+[Vendor monitoring coverage](vendor-monitoring-coverage.md) for what OPNsense
+supplies.
+
+- The cause is part of the alert's notification: email and chat messages end
+  with **Likely cause** and the evidence, and webhook and PagerDuty payloads
+  carry `outage_cause` (`cause`, `confidence`, `evidence`, `text`).
+- The appliance's alert keeps it when the appliance is an inventory device
+  (`outage_cause`, JSON, in the alert's API answer). The alert's own page
+  (Monitoring > Alerts, open the alert) shows it under **Likely cause** with
+  its confidence and evidence; after a re-check changed it, also what was
+  thought before. **Unknown** shows no confidence and says what was missing.
+  The list of alerts does not show causes.
+- An uplink's cause is in its notification only: an uplink alert has no
+  inventory host, so it is not listed under Alerts (except when a down
+  summary stands for it, which stores it with the cause).
+- A down summary does not list causes.
+- A Meraki site with one WAN that goes dark with no other sign reads
+  **Unknown**. Degradation is not found yet from Meraki readings, and power
+  only [after the site is back](#after-the-site-is-back).
+- Which alerts are raised, held, muted or grouped does not depend on the
+  cause. If it cannot be decided within a few seconds, the alert goes out
+  without one.
+
+### After the site is back
+
+Some signs of a power problem only arrive once a site is reachable again, so
+Plexus looks at the outage once more, for alerts of every source that reports
+WAN uplinks. For two hours after a site or device comes back, it reads the
+**UPS on battery** and **Device restarted** alerts of the inventory devices at
+that site: the source's own devices there, and any device placed at the same
+Geolocation site. A UPS that is only in the same inventory group is not found.
+
+- **UPS on battery** during the outage, in the two hours before it, or first
+  found within 15 minutes after the site came back (a UPS there often cannot
+  be read while the site is dark): the cause becomes **Power problem**,
+  whatever it was.
+- **Only a restart** during the outage: **Unknown**, or no cause, becomes
+  **Power problem** with low confidence. Another cause stays, since a restart
+  can be a planned one.
+- What was thought at the time stays in the evidence and in the alert's API
+  answer (`outage_cause.thought_at_the_time`).
+- No second notification is sent. An uplink's alert is not looked at again.
+- A Plexus restart during the outage changes nothing: all of this is read from
+  stored alerts.
+
+### Regional ISP outage
+
+When several sites lose the same ISP in the same area, their alerts say that a
+**Regional ISP outage** is likely, with a count such as "4 of 5 comparable
+sites lost Example Fibre within 60 minutes of each other". Plexus compares the
+sites of every source that reports WAN uplinks (Meraki, Cato, FMC, Panorama,
+OPNsense), whatever organization or vendor they belong to, and pings nothing.
+
+- **How many.** At least 3 sites, and at least 20% of the comparable ones.
+  Confidence is higher from 5 sites on and from half of the comparable ones.
+- **Same ISP.** The provider of an active circuit record that ends on the
+  link, else the name the vendor gives, else the owner of the public address
+  in the ASN database (`APP_FLOW_ASN_DB`). Names are matched without endings
+  such as "Inc." or "Communications"; the same network number (ASN) also
+  makes two links one ISP.
+- **Same area.** Within about 50 km. A site's position is that of the
+  Geolocation site its inventory device is placed at, else the one Meraki
+  holds. A site with only a city (Cato) is compared with sites in that city;
+  place its device under Geolocation to compare it with other vendors' sites.
+- **What counts as lost.** The site's link with that ISP is down, or the whole
+  site is offline and that ISP was its only one.
+- **Not compared.** Sites whose ISP or area is unknown, and drops first seen
+  after more than 90 minutes without a read of the source.
+- **Lost contact.** If a source's sites elsewhere or on other ISPs went
+  offline too, the vendor's cloud or Plexus lost contact, and the source's
+  offline sites are left out. If sites on other ISPs in the area went offline
+  as well (a power cut), no ISP is blamed.
+- **Later sites.** An open alert is updated when more sites join; it sends no
+  second notice, and the count does not go down as sites recover. An uplink
+  alert that went out as a notification only is not updated.
+- **Privacy.** The alert holds counts and the site's own ISP, never the names
+  of other sites.
+
+A source is compared after its next collection following the upgrade, which
+stores the ISP and position of its links.
+
 ### What Meraki reports about an availability alert
 
 A `topology_availability` alert only says that a Meraki device, uplink or
