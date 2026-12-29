@@ -240,7 +240,13 @@ alone, with no extra read and no ping:
   public address (not an OPNsense firewall whose gateways all read as down). A
   source on a private address or name may be on Plexus's own network and does
   not count. **If every other source is like that, for example firewalls all
-  reached over a VPN, no alert is raised.**
+  reached over a VPN, no alert is raised.** Only the latest read of a source
+  counts, so one that answered after the first failure and has failed since
+  does not. One that has not been read again since it answered still does.
+- A cloud account is another source when Plexus reads it on a schedule
+  (discovery or status reads) or has tried to read it since the first failure.
+  A discovery or status read of it that worked since counts; while its reads
+  fail, a monitored host on Plexus's own network does not stand in for it.
 - With no other source, a monitored inventory host must have answered since;
   when only hosts on private addresses did, the alert says that trouble with
   the uplink cannot be ruled out. When Plexus has nothing else to read, the
@@ -269,13 +275,21 @@ alone, with no extra read and no ping:
   limited to some devices can see it. A degraded link's alert, and an alert
   with no cause, stay a notification only.
 - A down summary does not list causes.
-- A Meraki site with one WAN that goes dark with no other sign reads
-  **Unknown**. Power is found only
-  [after the site is back](#after-the-site-is-back).
+- A **UPS on battery** at the site is considered when the alert is raised. If
+  Plexus already holds that alert, still open or cleared only after the drop,
+  and last read it on battery within the two hours before the drop, a site that
+  no longer answers reads **Power problem** at once. The devices that count as
+  at the site are those under [After the site is back](#after-the-site-is-back).
+- A Meraki site with one WAN that goes dark with no such UPS alert or other sign
+  reads **Unknown**. A later look,
+  [after the site is back](#after-the-site-is-back), can still find a power
+  problem.
 - **Circuit degradation** comes from the loss and latency Plexus stored for the
   link, so a collection or a status read can find it. It needs an earlier
   reading and two raised ones in the 30 minutes before the drop: Meraki and
   Cato give five-minute readings, an OPNsense gateway one at each collection.
+  If the stored readings cannot be read in time, the cause is decided without
+  them.
 - Which alerts are raised, held, muted or grouped does not depend on the
   cause. If it cannot be decided within a few seconds, the alert goes out
   without one.
@@ -426,8 +440,9 @@ removed.
 - **What changes.** When there is an outage at the site, the alert's evidence
   says so, with "Powered by PowerOutage.us"; nothing else of the answer is kept.
   It backs a **Power** cause. An **Unknown** cause of a site that is offline
-  becomes **Power** with low confidence. For a link down at a site that still
-  answers it is only told. No outage changes nothing: not every utility shares
+  becomes **Power** with low confidence, also when another source reports an
+  outage of the site's ISP, whichever answers first; both reports stay in the
+  evidence. For a link down at a site that still answers it is only told. No outage changes nothing: not every utility shares
   where its outages are, so it is not proof the power is on.
 - **Failures.** A refused key leaves the source alone for an hour; a rate limit
   for as long as it says (at least 15 minutes, at most an hour). This source was

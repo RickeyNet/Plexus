@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 
 import netcontrol.alert_outage_cause as outage
 import netcontrol.routes.topology_availability as tracking
+import netcontrol.wan_facts as wan_facts
 import pytest
 import routes.database as db_module
 from netcontrol.integrations.meraki.normalize import build_snapshot
@@ -193,6 +194,21 @@ async def test_a_reading_that_hangs_does_not_hold_the_alert(notices, monkeypatch
     assert "outage_cause" not in _notice(notices, "topology device")
 
 
+async def test_a_history_read_that_hangs_costs_only_the_history(notices, monkeypatch):
+    """The cause is then decided from the snapshot alone."""
+    asked: list[str] = []
+
+    async def _hang(*_args, **_kwargs):
+        asked.append("history")
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(db_module, "list_topology_entity_quality_samples", _hang)
+    monkeypatch.setattr(wan_facts, "SAMPLE_READ_SECONDS", 0.05)
+    await _go_from(_snapshot(), _snapshot("failed"))
+    assert asked
+    assert _notice(notices, "topology uplink")["outage_cause"]["cause"] == "isp_link_down"
+
+
 async def test_alert_without_a_cause_still_opens_and_keeps_one_once_known(notices):
     await _add_host()
     cause = {"cause": "vpn", "confidence": "low", "evidence": ["The tunnel to hub is down."]}
@@ -261,6 +277,22 @@ async def test_unknown_becomes_power_when_the_site_is_back(notices, place):
     assert stored["thought_at_the_time"]["cause"] == "unknown"
     assert any("thought to be unknown" in line for line in stored["evidence"])
     assert len(notices) == sent
+
+
+async def test_the_later_cause_does_not_name_a_ups_of_another_group(notices):
+    await _darken()
+    await _add_ups_on_battery()
+    await _sql(
+        "INSERT INTO inventory_groups (id, name) VALUES (942, 'Power')",
+        f"UPDATE hosts SET group_id = 942 WHERE id = {UPS_ID}",
+    )
+    await _come_back()
+    stored = json.loads((await _appliance_alert())["outage_cause"])
+    assert stored["cause"] == "power"
+    assert "A device at the site was running on battery during the outage." in stored["evidence"] or (
+        "A device at the site was found on battery right after the site came back." in stored["evidence"]
+    )
+    assert not any("branch-ups" in line for line in stored["evidence"])
 
 
 async def test_a_cause_stays_without_new_evidence(notices):

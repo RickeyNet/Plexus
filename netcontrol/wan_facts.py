@@ -14,6 +14,8 @@ lost its connectivity.
 
 from __future__ import annotations
 
+import asyncio
+from bisect import bisect_right
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -29,6 +31,9 @@ LOGGER = configure_logging("plexus.wan_facts")
 
 # How far back the earlier loss and latency of an uplink go.
 SAMPLE_HISTORY = timedelta(hours=24)
+# For reading it. Well under the time all the causes of a collection share
+# (``alert_outage_cause.BUDGET_SECONDS``): a slow read costs the history only.
+SAMPLE_READ_SECONDS = 2.0
 
 
 @dataclass
@@ -129,13 +134,20 @@ async def add_stored_samples(
     snapshot: dict,
     sites: Collection[SiteWan],
     device_of: Callable[[str], str] = str,
+    bucket: timedelta = timedelta(0),
 ) -> None:
     """Add the loss and latency stored for each uplink of ``sites`` over the
     ``SAMPLE_HISTORY`` up to ``snapshot`` to its ``samples``, all with one
     read. A time the snapshot already has a sample of is left as it is.
 
+    ``bucket`` is the length of the period a sample was measured over, for a
+    vendor whose buckets of two collections need not line up: a stored one that
+    overlaps a measured one of the snapshot is the same loss read again, and is
+    left out.
+
     ``device_of`` turns the node id of a device into ``WanUplink.device``.
-    Never raises: without the history an uplink keeps what the snapshot had."""
+    Never raises: without the history, also when it is not read within
+    ``SAMPLE_READ_SECONDS``, an uplink keeps what the snapshot had."""
     until = parse_time(snapshot.get("generated_at"))
     if until is None:
         return
@@ -148,13 +160,16 @@ async def add_stored_samples(
             if key in uplinks:
                 links[edge_entity_id(provider, edge)] = uplinks[key]
     try:
-        stored = await db.list_topology_entity_quality_samples(
-            provider,
-            org_ref,
-            "uplink",
-            links,
-            since=store_time(until - SAMPLE_HISTORY),
-            until=store_time(until),
+        stored = await asyncio.wait_for(
+            db.list_topology_entity_quality_samples(
+                provider,
+                org_ref,
+                "uplink",
+                links,
+                since=store_time(until - SAMPLE_HISTORY),
+                until=store_time(until),
+            ),
+            SAMPLE_READ_SECONDS,
         )
     except Exception as exc:  # noqa: BLE001 - the cause is decided without it
         LOGGER.warning("wan facts: %s org %s history not read: %s", provider, org_ref, type(exc).__name__)
@@ -162,11 +177,24 @@ async def add_stored_samples(
     for entity_id, rows in stored.items():
         uplink = links[entity_id]
         have = {parse_time(s.at) for s in uplink.samples}
-        uplink.samples += [
-            WanSample(at=r["sampled_at"], loss_pct=r["loss_pct"], latency_ms=r["latency_ms"])
-            for r in rows
-            if parse_time(r["sampled_at"]) not in have
-        ]
+        # When the measured buckets of the snapshot end.
+        ends = sorted(
+            at
+            for s in uplink.samples
+            if (s.loss_pct is not None or s.latency_ms is not None) and (at := parse_time(s.at))
+        )
+        for row in rows:
+            at = parse_time(row["sampled_at"])
+            if at in have:
+                continue
+            if at is not None:
+                # The first snapshot bucket that ends after this one starts.
+                first = bisect_right(ends, at - bucket)
+                if first < len(ends) and ends[first] < at + bucket:
+                    continue
+            uplink.samples.append(
+                WanSample(at=row["sampled_at"], loss_pct=row["loss_pct"], latency_ms=row["latency_ms"])
+            )
 
 
 async def name_networks(uplinks: Collection[WanUplink], circuit_isp: Callable[[WanUplink], str | None]) -> None:

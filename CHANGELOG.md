@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Docs: When Plexus raises a Meraki, Cato or OPNsense down alert for a site, appliance or WAN link, it considers a **UPS on battery** alert at the same site as evidence of a **Power problem**. If any reader might lack access to the UPS, the alert says “A UPS at the site” instead of naming it. See [Likely outage cause](docs/meraki-alerts.md#likely-outage-cause).
+- Fixed: Monitoring, OPNsense: when the only other sources were AWS, Azure or GCP accounts that could not be read, a host on Plexus's own network could let a firewall raise a false down alert, such as when Plexus lost its internet link. See [Likely outage cause](docs/meraki-alerts.md#likely-outage-cause).
+- Fixed: Monitoring, OPNsense: a firewall that cannot be connected to no longer raises a down alert on the strength of another source that answered after the first failure and has failed since, such as when Plexus lost its own network. See [Likely outage cause](docs/meraki-alerts.md#likely-outage-cause).
+- Fixed: Monitoring, Cato: one short burst of packet loss or latency on a WAN link could be counted twice and give **Circuit degradation** as the likely cause of an outage. See [Likely outage cause](docs/meraki-alerts.md#likely-outage-cause).
+- Fixed: Monitoring, Meraki, Cato and OPNsense: when very many links dropped at once and their stored loss and latency took too long to read, the down alerts could go out with no likely cause. The cause is now decided without that history. See [Likely outage cause](docs/meraki-alerts.md#likely-outage-cause).
+- Fixed: Monitoring: when the cause of an outage at an offline site was unknown and both an ISP outage source and **PowerOutage.us** reported an outage, the alert named the ISP link. It now says **Power problem** and keeps both reports as evidence. See [Outside outage sources](docs/meraki-alerts.md#outside-outage-sources).
+
 ## 1.1.0 - 2026-12-29
 
 - Fixed: Monitoring, Meraki, Cato and OPNsense: a down alert of a site, appliance or WAN link now takes a **UPS on battery** at the same site into account when it is raised, so it can say **Power problem** at once. Before, power was found only after the site was back. See [Likely outage cause](docs/meraki-alerts.md#likely-outage-cause).

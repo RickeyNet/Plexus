@@ -392,6 +392,33 @@ async def test_a_power_outage_at_the_site_is_added_and_nearby_sites_share_a_requ
     assert len(json.loads(request.content)["points"]) == 1
 
 
+@pytest.mark.parametrize("first", ["cloudflare_radar", "poweroutage_us"])
+async def test_a_power_outage_explains_the_site_over_an_isp_outage(radar, monkeypatch, first):
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/at-point"):
+            points = json.loads(request.content)["points"]
+            results = [{"outageAtPoint": True, "outages": [], "utilities": []} for _ in points]
+            return httpx.Response(200, json={"results": results})
+        found = {"annotations": [OUTAGE]} if "annotations" in request.url.path else {"trafficAnomalies": []}
+        return httpx.Response(200, json={"success": True, "result": found})
+
+    monkeypatch.setattr(outage_sources, "_TRANSPORT", httpx.MockTransport(answer))
+    await _two_sites_go_dark()
+    await _turn_on()
+    await _turn_poweroutage_on()
+    assert (await _cause("alpha"))["cause"] == "unknown"
+    settings = await outage_sources.load_settings()
+    # The sources are asked in the order of the settings.
+    ordered = {first: settings[first], **settings}
+    assert await outage_sources.add_to_alerts(now=_at(6), settings=ordered) >= 2
+    for name in ("alpha", "bravo"):
+        cause = await _cause(name)
+        assert (cause["cause"], cause["confidence"]) == ("power", "low")
+        assert any("Cloudflare Radar reports a known outage" in line for line in cause["evidence"])
+        assert any("Powered by PowerOutage.us" in line for line in cause["evidence"])
+        assert not any("ISP link is now thought" in line for line in cause["evidence"])
+
+
 async def test_a_power_outage_elsewhere_changes_nothing(poweroutage):
     await _two_sites_go_dark()
     await _turn_poweroutage_on()
