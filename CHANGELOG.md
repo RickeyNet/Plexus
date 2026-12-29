@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Settings: outside outage sources are now under **Settings > Outage Sources** (moved from the vendor alert feeds), where each says what it covers, whether it is paid and what is sent to it, and its API key can be tested before or after saving. See [Outside outage sources](docs/meraki-alerts.md#outside-outage-sources).
 - Monitoring: Plexus can now ask Cloudflare Radar whether the ISP or country of an open WAN outage has a known outage, and adds it, with the source and time, to the alert's likely cause; a reported power cut also backs a power cause. It is off until an administrator enters an API token. See [Outside outage sources](docs/meraki-alerts.md#outside-outage-sources).
 - Monitoring: on a device's **Interfaces** tab you can now **Mute** an interface in one click, or several ticked ones at once, with **Undo**. Mute is the **Never** choice (not polled: no traffic, history or alerts, from the next poll); **Unmute** goes back to **By rules** and offers **Always** when a type or name rule would still leave the interface out. Saved bandwidths are kept.
 - Monitoring: a device's **Interfaces** tab now lists each interface once. The **Polling choices** section is gone: **By rules / Always / Never** and the bandwidth in and out are in each interface's row, and interfaces left out of polling, or no longer reported, stay in the tables with a mark saying so. See [Interfaces](docs/monitoring.md#interfaces-which-are-polled-alias-type-and-bandwidth).

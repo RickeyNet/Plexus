@@ -1,6 +1,7 @@
 /**
- * Outside outage sources (Cloudflare Radar): admin-only settings under
- * /api/admin/outage-sources. The API token is written and never returned.
+ * Outside outage sources: admin-only settings under /api/admin/outage-sources.
+ * The server lists the sources and says what each covers, costs and is sent.
+ * The API token is written and never returned.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
@@ -9,6 +10,14 @@ import { apiRequest } from './client';
 export interface OutageSource {
   source: string;
   name: string;
+  covers: string;
+  paid: boolean;
+  cost: string;
+  /** Everything a request to the source holds, one line each. */
+  sends: string[];
+  token_help: string;
+  /** The country a test asks about when none is saved or entered. */
+  check_country: string;
   enabled: boolean;
   has_api_token: boolean;
   /** Two-letter code for sites whose vendor gives no country; '' for none. */
@@ -36,5 +45,15 @@ export function useUpdateOutageSource(source: string) {
     mutationFn: (body: OutageSourceUpdate) =>
       apiRequest<{ sources: OutageSource[] }>(`/admin/outage-sources/${source}`, { method: 'PUT', body }),
     onSuccess: (data) => client.setQueryData(KEY, data),
+    // Refused: someone else may have changed the source since it was read.
+    onError: () => client.invalidateQueries({ queryKey: KEY }),
+  });
+}
+
+/** Ask the source once with the entered key, or else the saved one. Saves nothing. */
+export function useTestOutageSource(source: string) {
+  return useMutation({
+    mutationFn: (body: Pick<OutageSourceUpdate, 'api_token' | 'country'>) =>
+      apiRequest<{ ok: boolean; message: string }>(`/admin/outage-sources/${source}/test`, { method: 'POST', body }),
   });
 }

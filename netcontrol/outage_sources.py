@@ -3,7 +3,8 @@
 Each source is off until an administrator turns it on with the customer's own
 API key (``netcontrol.routes.outage_sources``), stored encrypted
 (``routes.db.users.AUTH_SETTING_SECRET_PATHS``). Cloudflare Radar is the
-first.
+first. A source is one entry of :data:`SOURCES`: what the settings page says
+about it and how it is asked, so another needs no page of its own.
 
 After the availability tracker has stored its alerts it calls :func:`start`,
 which looks at the open alerts of links that are down, asks once per network
@@ -20,6 +21,7 @@ import asyncio
 import json
 import time
 from collections import defaultdict
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -49,7 +51,46 @@ LOGGER = configure_logging("plexus.outage_sources")
 
 SETTING = "outage_sources"
 CLOUDFLARE_RADAR = "cloudflare_radar"
-SOURCES = {CLOUDFLARE_RADAR: "Cloudflare Radar"}
+
+
+@dataclass(frozen=True)
+class Source:
+    """One outside source, as an administrator is told about it. ``sends`` is
+    everything a request to it holds: keep it true to ``ask``."""
+
+    name: str
+    covers: str
+    paid: bool
+    cost: str
+    sends: tuple[str, ...]
+    token_help: str
+    # ``ask(token, asn=..., country=..., transport=...)`` as
+    # :func:`cloudflare_radar.known_outages`.
+    ask: Callable[..., Awaitable[list[Reported]]]
+
+
+SOURCES = {
+    CLOUDFLARE_RADAR: Source(
+        name="Cloudflare Radar",
+        covers=(
+            "Known internet outages and verified traffic anomalies of an ISP's network or a whole country "
+            "over the last 7 days. It does not see a single site or circuit."
+        ),
+        paid=False,
+        cost="It needs a Cloudflare account.",
+        sends=(
+            "The network number (ASN) of the ISP of a link with an open outage.",
+            "A two-letter country code: the one Cato gives for the site, or else the one saved here.",
+            "Your API key, to sign the request.",
+        ),
+        token_help="Create a Cloudflare API token with the Radar Read permission.",
+        ask=cloudflare_radar.known_outages,
+    ),
+}
+# A key is tried on this country when none is saved or entered.
+CHECK_COUNTRY = "US"
+# Saving rewrites every source's settings at once.
+_SAVE_LOCK = asyncio.Lock()
 CACHE_SECONDS = 15 * 60
 REFUSED_SECONDS = 60 * 60
 # The longest a source's own "retry after" is followed.
@@ -93,40 +134,83 @@ def public_settings(settings: dict[str, dict]) -> list[dict]:
     return [
         {
             "source": source,
-            "name": name,
+            "name": info.name,
+            "covers": info.covers,
+            "paid": info.paid,
+            "cost": info.cost,
+            "sends": list(info.sends),
+            "token_help": info.token_help,
+            "check_country": CHECK_COUNTRY,
             "enabled": settings[source]["enabled"],
             "has_api_token": bool(settings[source]["api_token"]),
             "country": settings[source]["country"],
         }
-        for source, name in SOURCES.items()
+        for source, info in SOURCES.items()
     ]
+
+
+def _clean_token(value: str) -> str:
+    token = value.strip()
+    if token and (len(token) > 500 or not token.isascii() or not token.isprintable() or " " in token):
+        raise ValueError("The API key holds characters a key cannot have")
+    return token
+
+
+def _clean_country(value: str) -> str:
+    code = value.strip().upper()
+    if code and not (len(code) == 2 and code.isascii() and code.isalpha()):
+        raise ValueError("The country is a two-letter code such as US or DE")
+    return code
 
 
 async def save_source(source: str, *, enabled: bool | None, api_token: str | None, country: str | None) -> dict:
     """Change one source (``None`` keeps a value, an empty token removes it
     and turns the source off). Raises ``ValueError`` with the reason, which
     never holds the token."""
-    settings = await load_settings()
-    own = settings[source]
-    if api_token is not None:
-        token = api_token.strip()
-        if token and (len(token) > 500 or not token.isascii() or not token.isprintable() or " " in token):
-            raise ValueError("The API token holds characters a token cannot have")
-        own["api_token"] = token
-        if not token:
-            own["enabled"] = False
-    if country is not None:
-        code = country.strip().upper()
-        if code and not (len(code) == 2 and code.isascii() and code.isalpha()):
-            raise ValueError("The country is a two-letter code such as US or DE")
-        own["country"] = code
-    if enabled is not None:
-        if enabled and not own["api_token"]:
-            raise ValueError(f"{SOURCES[source]} needs an API token before it can be turned on")
-        own["enabled"] = enabled
-    await db.set_auth_setting(SETTING, settings)
+    async with _SAVE_LOCK:
+        settings = await load_settings()
+        own = settings[source]
+        if api_token is not None:
+            own["api_token"] = _clean_token(api_token)
+            if not own["api_token"]:
+                own["enabled"] = False
+        if country is not None:
+            own["country"] = _clean_country(country)
+        if enabled is not None:
+            if enabled and not own["api_token"]:
+                raise ValueError(f"{SOURCES[source].name} needs an API key before it can be turned on")
+            own["enabled"] = enabled
+        await db.set_auth_setting(SETTING, settings)
     clear_cache()
     return own
+
+
+async def check_source(source: str, *, api_token: str | None, country: str | None) -> tuple[bool, str]:
+    """Ask ``source`` about one country, with the entered token or else the
+    stored one, and say whether it answered. Saves nothing. Raises
+    ``ValueError`` when there is nothing to ask with; neither that nor the
+    message holds the token."""
+    info = SOURCES[source]
+    own = (await load_settings())[source]
+    token = _clean_token(api_token or "") or own["api_token"]
+    if not token:
+        raise ValueError(f"{info.name} needs an API key to be tested")
+    code = own["country"] if country is None else _clean_country(country)
+    try:
+        await info.ask(token, country=code or CHECK_COUNTRY, transport=_TRANSPORT)
+    except SourceError as exc:
+        LOGGER.warning("outage source %s: test got no answer (%s)", source, exc.reason)
+        if exc.reason == "refused":
+            return False, f"{info.name} refused the API key. Check the key and its permissions."
+        if exc.reason == "rate_limited":
+            return False, f"{info.name} is limiting requests. Try again later."
+        return False, f"{info.name} gave no usable answer. Check that Plexus can reach it, then try again."
+    # A token that works again is not left alone for an earlier refusal.
+    who = (source, fingerprint(token))
+    _PAUSED.pop(who, None)
+    for key in [k for k, (_, answer) in _CACHE.items() if k[:2] == who and answer is None]:
+        del _CACHE[key]
+    return True, f"{info.name} accepted the API key and answered."
 
 
 async def _ask(source: str, token: str, kind: str, value: str) -> list[Reported] | None:
@@ -142,7 +226,7 @@ async def _ask(source: str, token: str, kind: str, value: str) -> list[Reported]
         return None
     answer: list[Reported] | None = None
     try:
-        answer = await cloudflare_radar.known_outages(
+        answer = await SOURCES[source].ask(
             token,
             asn=int(value) if kind == "asn" else None,
             country=value if kind == "country" else None,
@@ -228,7 +312,7 @@ def _said(source: str, found: Reported) -> str:
     when = f"since {found.start.astimezone(UTC):%Y-%m-%d %H:%M} UTC"
     if found.end is not None:
         when += f" until {found.end.astimezone(UTC):%Y-%m-%d %H:%M} UTC"
-    return f"{SOURCES[source]} reports {what} {when}"
+    return f"{SOURCES[source].name} reports {what} {when}"
 
 
 def _added(stored: str | None, source: str, down: _Down, isp: Reported | None, area: Reported | None) -> str | None:

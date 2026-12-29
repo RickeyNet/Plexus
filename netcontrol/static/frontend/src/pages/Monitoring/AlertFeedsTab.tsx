@@ -4,7 +4,6 @@ import { useAuthStatus } from '@/api/auth';
 import { useRunCatoEgressCheck, useRunCatoSharedHostCheck, type CatoCheckRunResult } from '@/api/monitoring';
 import { BusyButton } from '@/components/BusyButton';
 import { useDialogs } from '@/components/DialogProvider-context';
-import { OutageSourcesSettings } from '@/pages/Monitoring/OutageSourcesSettings';
 import { MerakiAlertsSettings } from '@/pages/Topology/MerakiAlertsSettings';
 import { VendorAlertsSettings } from '@/pages/Topology/VendorAlertsSettings';
 
@@ -32,7 +31,6 @@ export function AlertFeedsTab() {
           <VendorAlertsSettings provider="cato" />
           <VendorAlertsSettings provider="aws" />
           <VendorAlertsSettings provider="azure" />
-          <OutageSourcesSettings />
         </>
       ) : (
         <p className="text-muted" style={{ margin: 0 }}>Only administrators change the feed settings or poll a feed.</p>

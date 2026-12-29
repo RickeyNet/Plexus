@@ -303,14 +303,21 @@ outage. The first is **Cloudflare Radar**. Every source is off until an
 administrator turns it on, and nothing needs one.
 
 To turn it on, create a Cloudflare API token with the **Radar Read**
-permission, open **Monitoring > Configure > Rules**, Kind **Vendor alert
-feeds**, then **Outage source: Cloudflare Radar**, save the token and tick
-**Use Cloudflare Radar**. The token is stored encrypted and never shown again.
-Plexus must be able to reach `api.cloudflare.com` over HTTPS. Check that
-Cloudflare's terms for Radar data allow your use.
+permission, open **Settings > Outage Sources** (administrators), save the token
+as the **API key** of **Cloudflare Radar** and tick **Use Cloudflare Radar**.
+The page says for each source what it covers, whether it is paid and what is
+sent to it. The key is stored encrypted and never shown again; type a new one
+to replace it, or **Remove** it, which also turns the source off. Plexus must
+be able to reach `api.cloudflare.com` over HTTPS. Check that Cloudflare's terms
+for Radar data allow your use.
 
-- **What is sent.** The network number (ASN) of the ISP, and the two-letter
-  country code. No site, device or address is sent. The network number comes
+**Test** asks the source once with the key you entered, or else the saved one,
+about one country (the one entered, or US), and says whether it answered or
+refused the key. It saves nothing.
+
+- **What is sent.** The network number (ASN) of the ISP, the two-letter
+  country code and your API key. No site name, device, address or coordinates
+  are sent. The network number comes
   from the link's public address in the ASN database (`APP_FLOW_ASN_DB`);
   without it an ISP is not asked about.
 - **Country.** The code Cato gives for a site. For sites whose vendor names no
@@ -908,7 +915,8 @@ See the "Meraki alerts" section of [api-reference.md](api-reference.md) and
 - `GET /api/monitoring/meraki-alerts` (monitoring feature)
 - `GET` / `PUT /api/monitoring/meraki-alerts/settings` (admin)
 - `POST /api/monitoring/meraki-alerts/poll` (admin)
-- `GET /api/admin/outage-sources`, `PUT /api/admin/outage-sources/{source}`
+- `GET /api/admin/outage-sources`, `PUT /api/admin/outage-sources/{source}`,
+  `POST /api/admin/outage-sources/{source}/test`
   (admin; [outside outage sources](#outside-outage-sources))
 - `POST /api/webhooks/meraki` (Meraki only, shared secret)
 
