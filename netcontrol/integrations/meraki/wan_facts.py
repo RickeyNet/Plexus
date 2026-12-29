@@ -56,7 +56,7 @@ def _old_address(members: list[dict]) -> str | None:
 def sites_wan_facts(snapshot: dict, site_ids: Collection[str]) -> dict[str, SiteWan]:
     """What ``snapshot`` holds about the WAN of each of ``site_ids`` it has,
     by site. ``asn`` is not filled in here."""
-    views = parse_snapshot(snapshot)
+    views = parse_snapshot(snapshot, tunnels_without_uplinks=True)
     members: dict[str, list[dict]] = defaultdict(list)
     for node in snapshot.get("nodes") or []:
         if str(node.get("id")).startswith("d:"):

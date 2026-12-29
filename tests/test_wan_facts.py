@@ -99,6 +99,16 @@ async def test_missing_asn_database(no_records, monkeypatch, tmp_path):
     assert [(u.asn, u.isp, u.isp_source) for u in site.uplinks] == [(None, None, None)] * 2
 
 
+def test_tunnels_are_kept_when_no_uplink_status_was_read():
+    raw = _raw()
+    del raw["org"]["uplink_statuses"]
+    site = site_wan_facts(build_snapshot(raw), SITE)
+    assert site.uplinks == []
+    assert [(t.device, t.peer, t.state, t.third_party) for t in site.tunnels] == [
+        ("Q2XX-0001", "partner", "down", True)
+    ]
+
+
 def test_snapshot_stored_before_sites_carried_a_location():
     snapshot = build_snapshot(_raw())
     for stored in snapshot["sites"]:
