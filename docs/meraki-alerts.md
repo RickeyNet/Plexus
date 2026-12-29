@@ -299,8 +299,8 @@ stores the ISP and position of its links.
 ### Outside outage sources
 
 Plexus can also ask an outside source whether an ISP or a country has a known
-outage. There are two sources, and each one's Settings entry says the same
-things in short:
+outage, or whether there is a power outage around a site. There are three
+sources, and each one's Settings entry says the same things in short:
 
 - **Cloudflare Radar** covers known internet outages and verified traffic
   anomalies of an ISP's network or a whole country over the last 7 days. It
@@ -310,9 +310,13 @@ things in short:
   detected on an ISP's network over the last 7 days. It does not see a single
   site or circuit, and says nothing about a whole country. It is paid: it needs
   your own ThousandEyes subscription with an **Internet Insights** license.
+- **PowerOutage.us** covers power outages that utilities in the US, Canada and
+  the UK report around a site's coordinates. It is paid: it needs your own API
+  subscription with the **Standard + Locations** package
+  ([below](#poweroutageus)).
 
 Every source is off until an administrator turns it on with its own API key,
-and nothing needs one. Outage causes work without either: a cause is always
+and nothing needs one. Outage causes work without any of them: a cause is always
 worked out from what Plexus has already collected, as described above.
 
 To turn on Cloudflare Radar, create a Cloudflare API token with the **Radar
@@ -326,12 +330,13 @@ Cloudflare Radar key**, which asks first and turns the source off. Plexus must b
 allow your use.
 
 **Country of sites whose vendor names none** is on the Cloudflare Radar entry
-only. ThousandEyes has no country field.
+only. ThousandEyes and PowerOutage.us have no country field.
 
 **Test** sends the key you entered, or else the saved one, once and says whether
 it answered or refused the key. It saves nothing. For Cloudflare Radar it asks
 about one country: the one in the Country field, else the saved one, else US.
-For ThousandEyes it asks for the same outage list as below.
+For ThousandEyes it asks for the same outage list as below. For PowerOutage.us
+it asks about one fixed point in the middle of the US, not a site's.
 
 **ThousandEyes** is turned on the same way, under **ThousandEyes**, with the
 OAuth bearer token of a ThousandEyes user as the **API key**. Plexus must be
@@ -343,6 +348,36 @@ backs causes as a report about the ISP's network does (below); it gives no
 country reports and names no power cuts. A token without access, or an account
 without the license, is shown as a refused key by **Test**, which asks for the
 same list. The token's default account group is the one asked.
+
+#### PowerOutage.us
+
+Turn it on the same way, under **PowerOutage.us**, with your account's API key.
+Plexus must be able to reach `poweroutage.us` over HTTPS. Check that your plan
+and the service's terms of use allow this use of the data: the line it adds to
+an alert is read by whoever and whatever you let read alerts (including the API
+and AI access), and stays there after the source is turned off or the key
+removed.
+
+- **What is sent.** The coordinates, rounded to about 100 metres, of the sites
+  with an open outage, several in one request, and your API key. No site name, device or
+  address. A site without coordinates is skipped. Coordinates come from the
+  device's Geolocation site, or else from the vendor.
+- **When.** Only for open availability alerts of WAN uplinks, or of a site that
+  is offline, that dropped within the last 2 hours: the service says what is out
+  now, which says nothing about an older drop. An answer is kept for 15 minutes.
+- **What changes.** When there is an outage at the site, the alert's evidence
+  says so, with "Powered by PowerOutage.us"; nothing else of the answer is kept.
+  It backs a **Power** cause. An **Unknown** cause of a site that is offline
+  becomes **Power** with low confidence. For a link down at a site that still
+  answers it is only told. No outage changes nothing: not every utility shares
+  where its outages are, so it is not proof the power is on.
+- **Failures.** A refused key leaves the source alone for an hour; a rate limit
+  for as long as it says (at least 15 minutes, at most an hour). This source was
+  not tried with a real key: an answer Plexus cannot read is shown by **Test** as
+  no usable answer, never taken as "no outage".
+
+The points below are about the other two sources, except where they say
+otherwise.
 
 - **What is sent to Cloudflare Radar.** For each question, either the network
   number (ASN) of the ISP or a two-letter country code, and your API key. No site

@@ -1,6 +1,6 @@
-"""Outside outage sources (Cloudflare Radar, ThousandEyes) with invented
-answers: off, a match,
-no match, a refused key, a rate limit and a timeout."""
+"""Outside outage sources (Cloudflare Radar, ThousandEyes, PowerOutage.us) with
+invented answers: off, a match, no match, a refused key, a rate limit and a
+timeout; for power outages also a site without coordinates."""
 
 from __future__ import annotations
 
@@ -342,3 +342,120 @@ async def test_thousandeyes_rate_limit_is_waited_out(thousandeyes, monkeypatch):
     [until] = outage_sources._PAUSED.values()
     # Until the reset time, past the 15 minutes an unanswered question is kept.
     assert 1700 < until - time.monotonic() <= 1800
+
+
+# PowerOutage.us: invented answers. Which points have an outage is up to the test.
+PO_TOKEN = "invented-poweroutage-token"
+
+
+@pytest.fixture
+def poweroutage(radar, monkeypatch):
+    """PowerOutage.us on in place of Radar: ``out`` says whether a point has an
+    outage, ``status`` and ``headers`` shape a refusal, ``body`` replaces the
+    answer; ``asked`` collects the requests."""
+    state = {"status": 200, "out": lambda lat, lon: True, "headers": {}, "body": None, "asked": []}
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        state["asked"].append(request)
+        if state["status"] != 200:
+            return httpx.Response(state["status"], json={"title": "invented"}, headers=state["headers"])
+        points = json.loads(request.content)["points"]
+        results = [{"outageAtPoint": state["out"](p["lat"], p["lon"]), "outages": [], "utilities": []} for p in points]
+        return httpx.Response(200, json=state["body"] or {"results": results})
+
+    monkeypatch.setattr(outage_sources, "_TRANSPORT", httpx.MockTransport(answer))
+    return state
+
+
+async def _turn_poweroutage_on() -> None:
+    await outage_sources.save_source("poweroutage_us", enabled=None, api_token=PO_TOKEN, country=None)
+    await outage_sources.save_source("poweroutage_us", enabled=True, api_token=None, country=None)
+
+
+async def test_a_power_outage_at_the_site_is_added_and_nearby_sites_share_a_request(poweroutage):
+    await _two_sites_go_dark()
+    await _turn_poweroutage_on()
+    assert await _add() >= 2
+    for name in ("alpha", "bravo"):
+        cause = await _cause(name)
+        assert (cause["cause"], cause["confidence"]) == ("power", "low")
+        assert any("Powered by PowerOutage.us" in line for line in cause["evidence"])
+    assert await _add(7) == 0
+    [request] = poweroutage["asked"]
+    assert request.method == "POST"
+    assert request.url.path == "/api/v2/geojson/at-point"
+    assert request.headers["authorization"] == f"Bearer {PO_TOKEN}"
+    # Both sites are at one place: one point.
+    assert len(json.loads(request.content)["points"]) == 1
+
+
+async def test_a_power_outage_elsewhere_changes_nothing(poweroutage):
+    await _two_sites_go_dark()
+    await _turn_poweroutage_on()
+    poweroutage["out"] = lambda lat, lon: False
+    before = (await _stored("alpha"))["outage_cause"]
+    assert await _add() == 0
+    assert await _add(7) == 0
+    assert len(poweroutage["asked"]) == 1
+    assert (await _stored("alpha"))["outage_cause"] == before
+
+
+async def test_a_site_without_coordinates_is_not_asked_about(poweroutage):
+    await _two_sites_go_dark()
+    await _turn_poweroutage_on()
+    db = await db_module.get_db()
+    try:
+        await db.execute("UPDATE site_wan_links SET lat = NULL, lng = NULL")
+        await db.commit()
+    finally:
+        await db.close()
+    assert await _add() == 0
+    assert poweroutage["asked"] == []
+
+
+async def test_a_drop_long_ago_is_not_asked_about(poweroutage):
+    await _two_sites_go_dark()
+    await _turn_poweroutage_on()
+    assert await _add(180) == 0
+    assert poweroutage["asked"] == []
+
+
+async def test_a_refused_power_outage_key_is_left_alone(poweroutage, caplog):
+    await _two_sites_go_dark()
+    await _turn_poweroutage_on()
+    poweroutage["status"] = 401
+    before = (await _stored("alpha"))["outage_cause"]
+    assert await _add() == 0
+    assert await _add(30) == 0
+    assert len(poweroutage["asked"]) == 1
+    assert (await _stored("alpha"))["outage_cause"] == before
+    ok, message = await outage_sources.check_source("poweroutage_us", api_token=None, country=None)
+    assert not ok
+    assert "Standard + Locations" in message
+    assert PO_TOKEN not in message + caplog.text
+
+
+async def test_a_power_outage_rate_limit_is_waited_out(poweroutage):
+    await _two_sites_go_dark()
+    await _turn_poweroutage_on()
+    poweroutage["status"] = 429
+    poweroutage["headers"] = {"retry-after": "1800"}
+    before = (await _stored("alpha"))["outage_cause"]
+    assert await _add() == 0
+    assert len(poweroutage["asked"]) == 1
+    assert (await _stored("alpha"))["outage_cause"] == before
+    [until] = outage_sources._PAUSED.values()
+    assert 1700 < until - time.monotonic() <= 1800
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{"title": "invented"}, {"results": []}, {"results": [{"inOutage": False}]}],
+    ids=["no-list", "too-few", "no-answer-field"],
+)
+async def test_an_unknown_power_outage_answer_fails_the_test(poweroutage, body):
+    await _turn_poweroutage_on()
+    poweroutage["body"] = body
+    ok, message = await outage_sources.check_source("poweroutage_us", api_token=None, country=None)
+    assert not ok
+    assert "no usable answer" in message

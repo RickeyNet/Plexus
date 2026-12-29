@@ -87,7 +87,7 @@ function SourceSettings({ source }: { source: OutageSource }) {
           </ul>
           {source.asks_country
             ? `A test sends the key and one country code: the one entered below, or ${source.check_country} when there is none.`
-            : 'A test sends the same request.'}
+            : source.test_sends}
         </div>
         {save.error && <Callout tone="danger">Could not save the {source.name} settings: {save.error.message}</Callout>}
         <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', margin: 0 }}>

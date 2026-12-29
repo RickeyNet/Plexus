@@ -55,6 +55,7 @@ async def request_json(
     json: Any = None,
     accept: str = "application/json",
     reset_header: str = "",
+    timeout_s: float = _TIMEOUT_SECONDS,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> Any:
     """The JSON a source answers with. A rate limit says how long to wait in
@@ -66,8 +67,8 @@ async def request_json(
             url,
             json=json,
             headers={"Authorization": f"Bearer {token}", "Accept": accept},
-            timeout_s=_TIMEOUT_SECONDS,
-            total_timeout_s=_TIMEOUT_SECONDS,
+            timeout_s=timeout_s,
+            total_timeout_s=timeout_s,
             transport=transport,
         )
     except (httpx.HTTPError, outbound_http.OutboundRequestError, OSError) as exc:
