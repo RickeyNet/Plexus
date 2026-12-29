@@ -20,7 +20,7 @@ Everything is in the browser, with a REST API behind it.
 [Keep records](#keep-records) ·
 [Check security and control access](#check-security-and-control-access)
 
-The pictures show invented devices in the new interface, which is turned on in Settings > Appearance. Each caption names the theme shown.
+The pictures show invented devices, in the Sandstone theme and the new interface, which is turned on in Settings > Appearance.
 
 ### See your network
 
@@ -81,9 +81,9 @@ Know which versions you run, which have known vulnerabilities, and upgrade in co
 
 Keep one place that says what you own, where it is and which addresses it uses.
 
-![The Plexus DCIM page in the Coral theme, with the top bar and the Assets pages under it: beside the list of racks and rack roles, the front of the 24-unit rack MDF-R01 at site HQ, 11 units used and 13 free, with two WAN routers, four core switches and three distribution switches in their units, and units 3 and 4 reserved for a new firewall pair.](docs/images/rack-elevation-coral.png)
+![The Plexus DCIM page in the Sandstone theme, with the top bar and the Assets pages under it: beside the list of racks and rack roles, the front of the 24-unit rack MDF-R01 at site HQ, 11 units used and 13 free, with two WAN routers, four core switches and three distribution switches in their units, and units 3 and 4 reserved for a new firewall pair.](docs/images/rack-elevation-sandstone.png)
 
-*A rack in DCIM in the new interface, Coral theme, with invented devices: which one sits in which unit, what is reserved and what is free.*
+*A rack in DCIM in the new interface, Sandstone theme, with invented devices: which one sits in which unit, what is reserved and what is free.*
 
 - **[Inventory](docs/core-concepts.md)** - devices in groups and sub-groups, used by every other part of Plexus.
 - **[Device model](docs/device-model.md)** - manufacturer, device type, role, lifecycle status and site for each device, to filter, bulk edit and export by. Discovery fills in the manufacturer and type, and the role when it can tell.
@@ -96,9 +96,9 @@ Keep one place that says what you own, where it is and which addresses it uses.
 
 Test devices against your rules, and decide who can see and change what.
 
-![The Plexus Compliance page in the Coral theme, with the top bar and the Change pages under it, on the Scan Results tab: 12 hosts scanned against the CIS IOS Hardening - Management Plane profile. Nine passed all 18 rules, and ACC-A2, ACC-B1 and CORE-SW1 are non-compliant, each with a button to view its violations.](docs/images/compliance-results-coral.png)
+![The Plexus Compliance page in the Sandstone theme, with the top bar and the Change pages under it, on the Scan Results tab: 12 hosts scanned against the CIS IOS Hardening - Management Plane profile. Nine passed all 18 rules, and ACC-A2, ACC-B1 and CORE-SW1 are non-compliant, each with a button to view its violations.](docs/images/compliance-results-sandstone.png)
 
-*Compliance scan results in the new interface, Coral theme, with sample data: which devices pass a set of rules, and how many rules the others break.*
+*Compliance scan results in the new interface, Sandstone theme, with sample data: which devices pass a set of rules, and how many rules the others break.*
 
 - **[Compliance audits](docs/compliance.md)** - check running configurations against your own rules. The built-in profiles are for Cisco IOS and [Meraki](docs/meraki-compliance.md) only.
 - **Single sign-on** - sign in with [OpenID Connect](docs/sso-oidc.md) or [SAML](docs/sso-saml.md) through Entra ID, Okta, Keycloak and others, with admin rights and access groups taken from the provider's groups. Local, [RADIUS](RADIUS_CONFIGURATION_GUIDE.md), [TACACS+](TACACS_CONFIGURATION_GUIDE.md) and LDAP passwords work next to it.
