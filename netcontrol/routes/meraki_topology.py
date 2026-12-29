@@ -984,8 +984,11 @@ async def collect_source_now(org: dict, user: str) -> str | None:
     if org["id"] in _running_builds:
         return None
     job_id = _start_build_job(org)
+    # Held from the start: a finished record is dropped after its TTL, which
+    # may pass while ``_run_build`` is still writing its audit entry.
+    job = background_jobs.get_job(job_id) or {}
     await _run_build(job_id, org, user)
-    return str((background_jobs.get_job(job_id) or {}).get("status") or "")
+    return str(job.get("status") or "")
 
 
 async def run_scheduled_collections(now: datetime | None = None) -> dict[str, int]:
