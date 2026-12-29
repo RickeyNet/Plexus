@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 
 from netcontrol import xlsx
+from netcontrol.integrations.meraki import eox as meraki_eox
 from netcontrol.integrations.software.versions import PLATFORMS, SEVERITIES, UNCONFIRMED
 
 _SOURCES = {
@@ -14,6 +15,19 @@ _SOURCES = {
     "appgate": "Appgate SDP",
     "opnsense": "OPNsense",
     "probe": "Application probe",
+}
+_PLATFORM_LABELS = {key: platform["label"] for key, platform in PLATFORMS.items()}
+_LIFECYCLE_LABELS = {
+    **meraki_eox.LABELS,
+    "end_of_life": "Ended",
+    "ending": "Ending soon",
+    "supported": "Supported",
+    "unknown": "Unknown",
+}
+_FILTER_LABELS = {
+    "Platform": _PLATFORM_LABELS,
+    "Source": _SOURCES,
+    "End-of-life status": _LIFECYCLE_LABELS,
 }
 _DEVICE_COLUMNS = (
     "Device",
@@ -54,7 +68,7 @@ def _alert_cells(alert: dict) -> list:
         "Open",
         alert["advisory_id"],
         alert["title"],
-        alert["severity"],
+        alert["severity"].capitalize(),
         alert["cvss"],
         ", ".join(alert["cves"]),
         ", ".join(alert["bug_ids"]),
@@ -82,19 +96,22 @@ def software_workbook(devices: list[dict], alerts: list[dict], generated_at: str
         source = _SOURCES.get(device["source"], device["source"])
         source_counts[source] += 1
         series = device.get("lifecycle") or {}
+        status = device["lifecycle_status"]
+        software = series.get("status") or ""
+        hardware = device.get("eox_status") or ""
         fields = [
             device["name"],
             source,
-            PLATFORMS.get(device["platform"], PLATFORMS["other"])["label"],
+            _PLATFORM_LABELS.get(device["platform"], _PLATFORM_LABELS["other"]),
             device.get("model"),
             device.get("serial"),
             device.get("site"),
             device.get("org_name"),
             device.get("version"),
-            device["lifecycle_status"],
-            series.get("status"),
+            _LIFECYCLE_LABELS.get(status, status),
+            _LIFECYCLE_LABELS.get(software, software),
             series.get("date"),
-            device.get("eox_status"),
+            _LIFECYCLE_LABELS.get(hardware, hardware),
             device.get("eox_end_of_sale"),
             device.get("eox_end_of_support"),
         ]
@@ -109,10 +126,10 @@ def software_workbook(devices: list[dict], alerts: list[dict], generated_at: str
     sources = sorted(by_source, key=str.casefold)
     summary: list[list] = [
         ["Generated (UTC)", generated_at],
-        *([name, value or "All"] for name, value in filters.items()),
+        *([name, _FILTER_LABELS.get(name, {}).get(value, value) or "All"] for name, value in filters.items()),
         ["Devices", len(devices)],
         ["Open alerts", severities.total()],
-        *([f"Open alerts: {severity}", severities[severity]] for severity in SEVERITIES),
+        *([f"Open alerts: {severity.capitalize()}", severities[severity]] for severity in SEVERITIES),
         *([f"Devices: {source}", source_counts[source]] for source in sources),
     ]
     columns = _DEVICE_COLUMNS + _ALERT_COLUMNS
