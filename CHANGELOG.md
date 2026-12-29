@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Monitoring: the search on a device's **Interfaces** tab now finds interfaces by the mark in their **Status** column, such as **left out** or **not reported**.
 - Monitoring: customers with their own ThousandEyes subscription and Internet Insights license can turn **ThousandEyes** on under **Settings > Outage Sources**; a network outage it reports for the ISP of a down link is added to the alert's likely cause. It is off until an administrator enters an API token. See [Outside outage sources](docs/meraki-alerts.md#outside-outage-sources).
 - Settings: outside outage sources are now under **Settings > Outage Sources** (moved from the vendor alert feeds), where each says what it covers, whether it is paid and what is sent to it, and its API key can be tested before or after saving. See [Outside outage sources](docs/meraki-alerts.md#outside-outage-sources).
 - Monitoring: Plexus can now ask Cloudflare Radar whether the ISP or country of an open WAN outage has a known outage, and adds it, with the source and time, to the alert's likely cause; a reported power cut also backs a power cause. It is off until an administrator enters an API token. See [Outside outage sources](docs/meraki-alerts.md#outside-outage-sources).
