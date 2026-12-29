@@ -7,73 +7,24 @@ what is asked, caches the answers and says what they mean for an alert.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import datetime
 from typing import Any
 
 import httpx
 
+from netcontrol.integrations.outage_reports import Reported, SourceError, request_json
 from netcontrol.integrations.traffic import parse_time
-from netcontrol.routes import outbound_http
 
 BASE_URL = "https://api.cloudflare.com/client/v4/radar"
-_TIMEOUT_SECONDS = 10.0
 # How far back Radar is asked; an outage that began earlier is not looked for.
 DATE_RANGE = "7d"
 
 
-@dataclass(frozen=True)
-class Reported:
-    """An outage or traffic anomaly Radar knows of. ``asns`` is empty for one
-    of a whole country."""
-
-    # "outage" or "traffic anomaly".
-    kind: str
-    start: datetime
-    # ``None``: still going on.
-    end: datetime | None
-    asns: tuple[int, ...] = ()
-    # Radar names a power cut as the cause.
-    power: bool = False
-    nationwide: bool = False
-
-
-class SourceError(Exception):
-    """No answer. ``reason`` is "refused", "rate_limited" or "unavailable"."""
-
-    def __init__(self, reason: str, retry_after: float | None = None) -> None:
-        super().__init__(reason)
-        self.reason = reason
-        self.retry_after = retry_after
-
-
 async def _get(path: str, token: str, params: dict[str, str], transport: httpx.AsyncBaseTransport | None) -> dict:
     url = str(httpx.URL(f"{BASE_URL}{path}", params=params))
+    body = await request_json("GET", url, token, transport=transport)
     try:
-        response = await outbound_http.send_request(
-            "GET",
-            url,
-            headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
-            timeout_s=_TIMEOUT_SECONDS,
-            total_timeout_s=_TIMEOUT_SECONDS,
-            transport=transport,
-        )
-    except (httpx.HTTPError, outbound_http.OutboundRequestError, OSError) as exc:
-        raise SourceError("unavailable") from exc
-    if response.status_code in (401, 403):
-        raise SourceError("refused")
-    if response.status_code == 429:
-        try:
-            wait = float(response.headers.get("retry-after", ""))
-        except ValueError:
-            wait = None
-        raise SourceError("rate_limited", wait)
-    if response.status_code != 200:
-        raise SourceError("unavailable")
-    try:
-        body = response.json()
         result = body["result"]
-    except (ValueError, KeyError, TypeError) as exc:
+    except (KeyError, TypeError) as exc:
         raise SourceError("unavailable") from exc
     if not body.get("success") or not isinstance(result, dict):
         raise SourceError("unavailable")

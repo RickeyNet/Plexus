@@ -1,10 +1,12 @@
-"""Outside outage sources (Cloudflare Radar) with invented answers: off, a
-match, no match, a refused key, a rate limit and a timeout."""
+"""Outside outage sources (Cloudflare Radar, ThousandEyes) with invented
+answers: off, a match,
+no match, a refused key, a rate limit and a timeout."""
 
 from __future__ import annotations
 
 import asyncio
 import json
+import time
 
 import httpx
 import pytest
@@ -241,3 +243,102 @@ def test_only_administrators_reach_the_settings(monkeypatch, request):
     assert client.get("/api/admin/outage-sources").status_code == 403
     put = client.put("/api/admin/outage-sources/cloudflare_radar", json={"enabled": True})
     assert put.status_code == 403
+
+
+# ThousandEyes: invented answers in the format of its API reference.
+TE_TOKEN = "invented-thousandeyes-token"
+TE_OUTAGE = {
+    "id": "invented-outage",
+    "providerName": "Example Fibre",
+    "asn": ASN,
+    "startDate": "2026-01-01T12:00:00Z",
+    "affectedInterfacesCount": 3,
+}
+
+
+@pytest.fixture
+def thousandeyes(radar, monkeypatch):
+    """ThousandEyes on in place of Radar: set ``status``, ``outages`` and
+    ``headers``; ``asked`` collects the requests."""
+    state = {"status": 200, "outages": [], "headers": {}, "asked": []}
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        state["asked"].append(request)
+        body = {"outages": state["outages"]} if state["status"] == 200 else {"title": "invented"}
+        return httpx.Response(state["status"], json=body, headers=state["headers"])
+
+    monkeypatch.setattr(outage_sources, "_TRANSPORT", httpx.MockTransport(answer))
+    return state
+
+
+async def _turn_thousandeyes_on() -> None:
+    await outage_sources.save_source("thousandeyes", enabled=None, api_token=TE_TOKEN, country=None)
+    await outage_sources.save_source("thousandeyes", enabled=True, api_token=None, country=None)
+
+
+async def test_thousandeyes_outage_of_the_isp_is_added(thousandeyes):
+    await _two_sites_go_dark()
+    await _turn_thousandeyes_on()
+    thousandeyes["outages"] = [TE_OUTAGE]
+    assert await _add() >= 2
+    for name in ("alpha", "bravo"):
+        cause = await _cause(name)
+        assert cause["cause"] == "isp_link_down"
+        assert any("ThousandEyes reports a known outage" in line for line in cause["evidence"])
+    assert await _add(7) == 0
+    # One list for all sites, naming no ISP or country.
+    [request] = thousandeyes["asked"]
+    assert request.method == "POST"
+    assert request.url.path == "/v7/internet-insights/outages/filter"
+    assert json.loads(request.content) == {"window": "7d", "outageScope": "all"}
+    assert request.headers["authorization"] == f"Bearer {TE_TOKEN}"
+
+
+@pytest.mark.parametrize(
+    "outage",
+    [
+        {**TE_OUTAGE, "asn": 64501},
+        {**TE_OUTAGE, "startDate": "2025-12-28T00:00:00Z", "endDate": "2025-12-28T01:00:00Z"},
+        {**TE_OUTAGE, "type": "app", "name": "Example App"},
+    ],
+    ids=["another-network", "ended-before", "application"],
+)
+async def test_thousandeyes_without_a_match_changes_nothing(thousandeyes, outage):
+    await _two_sites_go_dark()
+    await _turn_thousandeyes_on()
+    thousandeyes["outages"] = [outage]
+    before = (await _stored("alpha"))["outage_cause"]
+    assert await _add() == 0
+    assert await _add(7) == 0
+    assert len(thousandeyes["asked"]) == 1
+    assert (await _stored("alpha"))["outage_cause"] == before
+
+
+async def test_thousandeyes_without_the_license_is_refused_and_left_alone(thousandeyes, caplog):
+    await _two_sites_go_dark()
+    await _turn_thousandeyes_on()
+    thousandeyes["status"] = 403
+    before = (await _stored("alpha"))["outage_cause"]
+    assert await _add() == 0
+    assert await _add(30) == 0
+    assert len(thousandeyes["asked"]) == 1
+    assert (await _stored("alpha"))["outage_cause"] == before
+    ok, message = await outage_sources.check_source("thousandeyes", api_token=None, country=None)
+    assert not ok
+    assert "Internet Insights license" in message
+    assert TE_TOKEN not in message + caplog.text
+
+
+async def test_thousandeyes_rate_limit_is_waited_out(thousandeyes, monkeypatch):
+    await _two_sites_go_dark()
+    await _turn_thousandeyes_on()
+    thousandeyes["status"] = 429
+    reset = int(time.time()) + 1800
+    thousandeyes["headers"] = {"x-organization-rate-limit-reset": str(reset)}
+    before = (await _stored("alpha"))["outage_cause"]
+    assert await _add() == 0
+    assert len(thousandeyes["asked"]) == 1
+    assert (await _stored("alpha"))["outage_cause"] == before
+    [until] = outage_sources._PAUSED.values()
+    # Until the reset time, past the 15 minutes an unanswered question is kept.
+    assert 1700 < until - time.monotonic() <= 1800
