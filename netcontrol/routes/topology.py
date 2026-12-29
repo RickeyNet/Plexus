@@ -28,7 +28,7 @@ from netcontrol import port_links
 from netcontrol.db_errors import client_error_for
 from netcontrol.device_neighbors import name_key as _name_key
 from netcontrol.integrations.meraki.unified import external_key, external_keys
-from netcontrol.interface_rules import normalize_interface_name as _normalize_iface
+from netcontrol.interface_rules import normalize_interface_name as _normalize_iface, port_key
 from netcontrol.managed_targets import ADDRESS_AWAITING_CONFIRMATION, split_by_confirmation
 from netcontrol.neighbor_kind import PHONE_CAPABILITIES, capability_words, neighbor_is_end_device
 from netcontrol.object_scope import (
@@ -1504,6 +1504,25 @@ async def _topology_payload(group_id: int | None, scope: ObjectScope | None) -> 
     return await _TOPOLOGY_CACHE.get_or_build(key, build)
 
 
+def _one_link_per_neighbor(edges: list[dict]) -> list[dict]:
+    """``edges`` with one link per device port and neighbor. A neighbor can
+    answer CDP and LLDP under two names and two port names (a Meraki access
+    point: its MAC address and ``Port 0``, its name and ``0``), which only
+    turn out to be one device once every node is resolved. CDP's row is kept,
+    as in ``parse_cdp_lldp_neighbors``. Only the port the device reports as
+    its own counts: what it says of the far port may be a description that
+    several ports share."""
+    kept: dict[Any, dict] = {}
+    for index, edge in enumerate(edges):
+        port = port_key(str(edge.get("source_interface") or ""))
+        key: Any = index
+        if port and edge.get("source") != "meraki" and edge.get("protocol") in ("cdp", "lldp"):
+            key = (str(edge["from"]), port, str(edge["to"]))
+        if key not in kept or (edge.get("protocol") == "cdp" and kept[key].get("protocol") == "lldp"):
+            kept[key] = edge
+    return list(kept.values())
+
+
 async def _build_topology(group_id: int | None, links_scope: LinkScope | None = None) -> dict:
     """Assemble the topology graph (nodes + edges + change count) from the DB.
     Uncached; called by get_topology behind the TTL cache. ``links_scope``:
@@ -1795,7 +1814,7 @@ async def _build_topology(group_id: int | None, links_scope: LinkScope | None = 
 
         return {
             "nodes": list(nodes_by_id.values()),
-            "edges": edges,
+            "edges": _one_link_per_neighbor(edges),
             "unacknowledged_changes": change_count,
         }
     except Exception as exc:

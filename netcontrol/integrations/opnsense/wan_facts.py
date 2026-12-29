@@ -72,6 +72,7 @@ def sites_wan_facts(snapshot: dict, site_ids: Collection[str]) -> dict[str, Site
                 latency_ms=latency,
                 measured_at=observed if loss is not None or latency is not None else None,
                 host_id=(node.get("inventory") or {}).get("host_id"),
+                device_offline=node_state(node.get("status")) == "down",
             )
         )
     return found
