@@ -179,7 +179,8 @@ The Monitoring and device page rows of [new-ui-checklist.md](new-ui-checklist.md
 - [x] link: Overview certificates section
 - [ ] link: Interfaces table groups (Physical, VLANs, Port-Channels, Tunnels, Loopback / Management / Other) with search, trend, and an interface detail view with Close and Compare metrics — Physical group, search, interface detail with Close and Compare metrics seen; the VLANs, Port-Channels, Tunnels and Loopback groups and the trend line not seen: the seeded interfaces are all physical and have no traffic samples
 - [x] action: Mark and Unmark critical interface, with modify access to `monitoring` and the device
-- [x] action: Polling choices card (Monitored, Bandwidth in and out in Mbit/s per interface, Save per interface), editable only with modify access to `monitoring` and the device
+- [x] action: Polling column of the interface tables (By rules / Always / Never, Bandwidth in and out in Mbit/s, Save per interface; left out and unreported interfaces stay listed), editable only with modify access to `monitoring` and the device
+- [x] action: Mute / Unmute per interface row and for ticked rows (Never / By rules through the bulk choice), with Undo and Set to Always for one a rule still leaves out; same access as Polling
 - [ ] action: IPsec peers Stop tracking, shown only with modify access to `monitoring` and the device — not seen: the seeded device has no IPsec peers
 - [ ] link: Interfaces errors and QoS summary, interface addresses, IPsec peers, neighbors and circuits; BGP intent when the user can read routing — errors and QoS summary, interface addresses and the empty states of BGP intent and circuits seen; IPsec peers, neighbors, a QoS policy and a circuit not seen: no seeded rows
 - [x] filter: Routes Filter, "Table now against" window and Show all prefixes

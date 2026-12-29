@@ -314,21 +314,76 @@ decided as each poll is stored (central and remote pollers alike):
   such as 24 loopback, 131 tunnel, 135 VLAN subinterface, 53 virtual), and
   a regular expression matched anywhere in the name or alias
   (`interface_skip_name_pattern`, up to 256 characters). None by default.
-- **An interface's own choice**, on the device page (**Interfaces** tab,
-  **Polling choices**): **By rules**, **Always** or **Never**, which
+- **An interface's own choice**, on the device page (**Interfaces** tab, the
+  **Polling** column of its row): **By rules**, **Always** or **Never**, which
   overrides the rules, and a **bandwidth in and out** in Mbit/s.
 
 An interface left out is not stored at all: no counters, traffic or error
 rates, history, availability changes or alerts, and it is not counted in
-the up / down totals. **Polling choices** lists it with why (its own choice,
-its type or its name) so it can be turned back on; a choice applies from
-the device's next poll. A bandwidth replaces the interface's speed for
+the up / down totals. A choice applies from the device's next poll.
+A bandwidth replaces the interface's speed for
 utilization, each direction against its own: an asymmetric WAN circuit on
 a 1 Gbit/s port reads its real fill. The utilization alert rules and
 charts use it.
 
+The tab's tables list every interface once, with its figures, its **Critical**
+control and its **Polling** choice in the same row:
+
+- **To change a choice**, pick **By rules**, **Always** or **Never** and press
+  **Save**. Until the next poll the row says what will happen, for example
+  **Monitored from the next poll**.
+- **To set a bandwidth**, press **Bandwidth** in the row, type **In** and
+  **Out** in Mbit/s and press **Save** (empty: the interface's speed). The
+  button reads **Bandwidth (set)** when one is stored.
+- **An interface left out** stays in its table, without figures. In place of
+  its status it says why: **Left out by its own choice**, **by type rule** or
+  **by name rule**. Set it to **Always** (or **By rules**, when its own
+  **Never** left it out) to turn it back on.
+- **A saved choice for an interface the device no longer reports** is listed
+  too, as **Not reported now**. **By rules** with both bandwidths empty removes
+  the saved choice.
+
+#### Muting an interface
+
+To mute an interface is to set its **Polling** choice to **Never**: it is not
+polled, so it has no traffic, history or alerts. Unmuting puts it back to
+**By rules**. Both apply from the device's next poll.
+
+- **One interface**: press **Mute** (or **Unmute**) in its row. It saves at
+  once, with no **Save** button.
+- **Several**: tick their rows, or **Select all shown** (every row the search
+  leaves), and press **Mute** or **Unmute** above the tables. The number on
+  each button is how many of the ticked interfaces it changes.
+- **Undo**, in the message that follows, puts back what each interface had,
+  except where someone changed it again since. It is offered until you
+  dismiss the message, make another change this way or leave the page.
+- **Still left out**: when a type or name rule also matches an unmuted
+  interface, the message names it and the rule. **Set to Always** monitors it
+  anyway.
+
+Muting never changes an interface's saved bandwidth. As on
+[Interfaces down](#interfaces-down), muting and unmuting remove a critical
+mark you set (**Undo** restores it); one that comes from a neighbor link stays.
+
+The up / down counts include monitored interfaces only. Muting, changing a choice or a
+bandwidth needs Modify on **Monitoring** and the device in your groups; without
+them the row shows the state and no controls.
+
 The poll also reads each interface's **alias** (`ifAlias`, its description)
-and **type** (`ifType`), shown under its name on the **Interfaces** tab.
+and **type** (`ifType`), shown on the **Interfaces** tab: the description in
+the physical interfaces table's **Description** column (under the name in the
+other tables), the type under the name. The **Description** column reads one of
+three ways:
+
+- **The text**: the description set on the device.
+- **No description**: the device answered with an empty description, so none
+  is set.
+- **Not read**: Plexus does not know. The device did not return `ifAlias` for
+  the interface, the walk failed or was cut short before reaching it, or the
+  stored poll does not say (it, or the remote poller that made it, is from
+  before this was recorded, or its source reads no descriptions). The next
+  poll of a polled device replaces an old stored one; a remote poller has to
+  be upgraded first.
 
 ### How interface rates are counted
 
@@ -4272,15 +4327,17 @@ inventory group the account may not read is left out. The Alerts list (**Map**)
 and an alert's details (**Show on map**) open the map on the alert's device.
 
 The **Interfaces** tab has a search box above its tables: it keeps the
-interfaces whose name, alias or status contain every word typed (any case), in
-all the tables at once, and the count shows how many of the total match. An
-interface with no alias is never matched by a word that only the alias could
-hold. Each column header sorts every table the same way, and a second click
-reverses it: name (numbers in order, so Gi1/0/2 comes before Gi1/0/10), alias,
-status, speed, in, out and utilization (the last three start busiest first). The
-physical interfaces table has its own **Alias** column; interfaces without an
-alias show a dash, sort together (first when ascending, last when descending)
-and keep name order among themselves.
+interfaces whose name, description or status contain every word typed (any
+case), in all the tables at once, and the count shows how many of the total
+match. An interface with no description is never matched by a word that only a
+description could hold (**No description** and **Not read** are not
+searched). Each column header sorts every table the same way, and a second
+click reverses it: name (numbers in order, so Gi1/0/2 comes before Gi1/0/10),
+description, status, speed, in, out and utilization (the last three start
+busiest first). The physical interfaces table has its own **Description**
+column; interfaces shown as **No description** or **Not read** sort together
+(first when ascending, last when descending) and keep name order among
+themselves.
 
 Every interface table (physical, port-channel, tunnel, and loopback / management / other) ends with a **Trend** column: a small
 line of the interface's traffic (in plus out) over the range chosen above, drawn
@@ -4331,7 +4388,7 @@ DHCP pools shows them below, with their [utilization](#dhcp-pool-utilization).
 | Tab | Shows |
 |---|---|
 | **Overview** | CPU %, Memory %, Response Time (ms) and Packet Loss (%) charts, each with the range learned as normal for each hour shaded behind it once a [baseline](#baseline-rules-configure--rules-kind-baseline-rules) is learned; for an APC UPS, [its own charts](apc-ups.md) in place of CPU and memory. Below them, when the device has them, **IP SLA operations** (round-trip time, jitter, loss, MOS) and **Sensors** (temperature, voltage, current), one line per operation or sensor (see [IP SLA statistics and sensor readings](#ip-sla-statistics-and-sensor-readings)) |
-| **Interfaces** | Every interface with status, speed, in, out and utilization (its alias and type under its name), **Polling choices** (which interfaces are monitored and their bandwidth in and out; see [Interfaces: which are polled](#interfaces-which-are-polled-alias-type-and-bandwidth)), traffic charts for the 12 busiest, and the interface addresses. **Errors and QoS by interface** lists the open interface error events (**Ack**, **Resolve**) and each interface with errors or discards in the range or a QoS policy. An interface's name opens its detail (`?if=<name>` in the URL): its traffic, its error, discard and CRC counts with their trend chart (and a chart of broadcast and multicast packets) and error events, and the classes of its QoS service policies per direction with their rates, drops and queue depth at the last read, and a class's history (Cisco IOS / IOS XE; see [QoS policy monitoring](#qos-policy-monitoring)). **Top talkers on** *interface name* in the detail opens the **Flow** tab cut to that interface |
+| **Interfaces** | Every interface with status, speed, in, out and utilization (its alias and type under its name), each interface's **Polling** choice (monitored or not, and its bandwidth in and out; see [Interfaces: which are polled](#interfaces-which-are-polled-alias-type-and-bandwidth)), traffic charts for the 12 busiest, and the interface addresses. **Errors and QoS by interface** lists the open interface error events (**Ack**, **Resolve**) and each interface with errors or discards in the range or a QoS policy. An interface's name opens its detail (`?if=<name>` in the URL): its traffic, its error, discard and CRC counts with their trend chart (and a chart of broadcast and multicast packets) and error events, and the classes of its QoS service policies per direction with their rates, drops and queue depth at the last read, and a class's history (Cisco IOS / IOS XE; see [QoS policy monitoring](#qos-policy-monitoring)). **Top talkers on** *interface name* in the detail opens the **Flow** tab cut to that interface |
 | **Routes** | The watched prefixes of the host and its group, the current route table, the recent per-prefix changes and the diff over a window (see [Route table monitoring](#route-table-monitoring)) |
 | **Flow** | Flow records this device exported (hidden when Traffic Analysis is hidden): Top Talkers, Applications, Conversations, Interfaces and Timeline over a window of 1h to 30d. The view, the window and an interface the views are cut to are in the URL (`?view=`, `?window=`, `?if=<name>` or `?if_index=<n>`); an interface's detail, its traffic alert and Capacity link there (see [Who is using an interface](flow-collector.md#who-is-using-an-interface)) |
 | **Timeline** | The last 50 alerts, the last 100 syslog messages, the newest 50 edits of the host record and the newest 100 up / down changes of the host and its interfaces in one list, newest first, with a **Kind** filter (All, Alerts, Syslog, Changes, Up / down). An alert opens its alert page; **Correlate** lists deployments and configuration drift in the 30 minutes before it. **Changes** shows every edit field by field, paged |

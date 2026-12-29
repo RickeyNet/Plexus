@@ -244,6 +244,12 @@ def _interface(raw: Any) -> dict[str, Any]:
     for key in _IF_EXTRA:
         if key in raw:
             row[key] = _int(raw, key, 0, 10_000)
+    # The description. An older poller sends none, or no ``alias_read``: an
+    # empty one then stays unknown (interface_choices.extra_fields).
+    if "alias" in raw:
+        row["alias"] = _text(raw["alias"], MAX_TEXT)
+    if "alias_read" in raw:
+        row["alias_read"] = _bool(raw, "alias_read")
     return row
 
 
