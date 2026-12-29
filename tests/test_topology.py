@@ -890,6 +890,71 @@ async def test_get_topology_one_node_per_address_for_a_shared_name_and_end_devic
     assert {e["to"] for e in result["edges"] if e["id"] in (4, 5)} == {"ext_core-rtr"}
 
 
+@pytest.mark.asyncio
+async def test_get_topology_draws_one_link_for_a_meraki_ap_seen_by_cdp_and_lldp(monkeypatch):
+    """A Catalyst hears a Meraki access point over CDP (named by its MAC) and
+    LLDP (named by its name), with two port names: one cable, one link."""
+    import netcontrol.routes.meraki_topology as meraki_module
+
+    def link(link_id, name, src_iface, tgt_iface, protocol):
+        return {
+            "id": link_id,
+            "source_host_id": 10,
+            "target_host_id": None,
+            "target_device_name": name,
+            "target_ip": "",
+            "source_interface": src_iface,
+            "target_interface": tgt_iface,
+            "protocol": protocol,
+        }
+
+    fake_links = [
+        link(1, "lobby-ap", "Gi1/0/5", "0", "lldp"),
+        link(2, "00005e005301", "GigabitEthernet1/0/5", "Port 0", "cdp"),
+        # The access point's second port is a second cable.
+        link(3, "lobby-ap", "Gi1/0/6", "1", "lldp"),
+        # A phone and the PC behind it share a port and stay two links.
+        link(4, "phone-1", "Gi1/0/7", "Port 1", "cdp"),
+        link(5, "pc-1", "Gi1/0/7", "eth0", "lldp"),
+    ]
+    switch = {
+        "id": 10,
+        "hostname": "acc-1",
+        "ip_address": "192.0.2.1",
+        "device_type": "cisco_ios",
+        "group_id": 1,
+        "status": "online",
+    }
+    ap = {"id": "d:Q2XX-0000-0001", "kind": "wireless", "label": "lobby-ap", "mac": "00:00:5e:00:53:01", "site": "N1"}
+    snapshot = {"provider": "meraki", "sites": [{"id": "N1", "name": "HQ"}], "nodes": [ap], "edges": []}
+    monkeypatch.setattr(meraki_module, "latest_snapshots", AsyncMock(return_value=[(3, snapshot)]))
+    monkeypatch.setattr(app_module.db, "get_topology_links", AsyncMock(return_value=fake_links))
+    monkeypatch.setattr(app_module.db, "get_hosts_by_ids", AsyncMock(return_value=[switch]))
+    monkeypatch.setattr(app_module.db, "get_all_groups", AsyncMock(return_value=[{"id": 1, "name": "Access"}]))
+    monkeypatch.setattr(app_module.db, "get_interface_stats_by_hosts", AsyncMock(return_value=[]))
+    monkeypatch.setattr(app_module.db, "get_topology_changes_count", AsyncMock(return_value=0))
+    monkeypatch.setattr(app_module.db, "get_ipam_overview", AsyncMock(return_value={"subnets": []}))
+
+    result = json.loads((await topology_module.get_topology(group_id=None)).body)
+    ap_id = "meraki:3:d:Q2XX-0000-0001"
+    assert ap_id in {n["id"] for n in result["nodes"]}
+    # CDP's row is the one kept.
+    assert sorted(e["id"] for e in result["edges"] if e["to"] == ap_id) == [2, 3]
+    assert sorted(e["id"] for e in result["edges"] if e["to"] != ap_id) == [4, 5]
+
+
+def test_one_link_per_neighbor_keeps_what_may_be_separate_cables():
+    edges = [
+        {"id": 1, "from": 1, "to": 2, "protocol": "cdp", "source_interface": "Gi1/0/1", "target_interface": "uplink"},
+        {"id": 2, "from": 1, "to": 2, "protocol": "cdp", "source_interface": "Gi1/0/2", "target_interface": "uplink"},
+        {"id": 3, "from": 1, "to": 2, "protocol": "ospf", "source_interface": "Gi1/0/1"},
+        {"id": 4, "from": 1, "to": 2, "protocol": "lldp", "source_interface": ""},
+        {"id": 5, "from": 1, "to": 2, "protocol": "lldp", "source_interface": ""},
+        {"id": 6, "from": 1, "to": 2, "protocol": "lldp", "source_interface": "Gi1/0/1", "source": "meraki"},
+    ]
+    assert topology_module._one_link_per_neighbor(edges) == edges
+
+
 # ═════════════════════════════════════════════════════════════════════════════
 # 6. POST /api/topology/discover/{group_id}
 # ═════════════════════════════════════════════════════════════════════════════
