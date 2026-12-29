@@ -863,12 +863,9 @@ AUTH_SETTING_SECRET_PATHS: dict[str, tuple[str, ...]] = {
     "siem_sinks": tuple(f"sinks.*.{p}" for p in SIEM_SINK_SECRET_FIELDS),
     "notification_channels": tuple(f"channels.*.{p}" for p in NOTIFICATION_CHANNEL_SECRET_FIELDS),
     "syslog_tls": SYSLOG_TLS_SECRET_FIELDS,
-    "outage_sources": (
-        "cloudflare_radar.api_token",
-        "thousandeyes.api_token",
-        "poweroutage_us.api_token",
-        "downdetector.api_token",
-    ),
+    # One entry per source of ``netcontrol.outage_sources.SOURCES``, so ``*``:
+    # a source added there has its key encrypted too.
+    "outage_sources": ("*.api_token",),
 }
 
 
