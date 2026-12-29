@@ -26,6 +26,7 @@ Path trace (Path Mode) entries are in
 
 | Area | Issue | Where |
 |------|-------|-------|
+| Remote pollers | Central drops an interface's type (`if_type`) and its CRC, broadcast and multicast counters from a remote poller's result, so a remote-polled device shows no type, gets no rates for those counters, and the skip rule by type does not apply to it. | `_interface` in `netcontrol/remote_poller_protocol.py` |
 | Down interfaces list | Each page load reads and classifies every down interface of every readable device, then cuts out one page. Not timed on a large network. | `list_rows` in `netcontrol/down_interfaces.py` |
 | Spanning tree scan | The topology STP scan walks devices in monitoring mode **Off** and raises alerts for them. Its root bridge alerts (type `anomaly`) are never resolved on their own, and setting **Off** leaves them open. | `_run_stp_discovery_once` and `_snmp_hosts` in `netcontrol/routes/topology.py` |
 | Upgrades (Netgear) | A one-unit M4300 or M4350 that rejects `show switch` passes the after-reload member check (Verify, Check status); the reload is refused. | `upgrade_members_problem` in `netcontrol/drivers/netgear.py` |

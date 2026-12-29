@@ -1906,6 +1906,8 @@ export interface InterfaceChoice {
   monitored: boolean | null;
   /** Why it was left out: its own choice ("setting"), its type or its name. */
   skip_reason: '' | 'setting' | 'type' | 'name';
+  /** The skip rule that would leave it out under "By rules", whatever its choice. */
+  rule_reason: '' | 'type' | 'name';
   /** The stored choice: always (true), never (false) or by the rules (null). */
   setting_monitored: boolean | null;
   in_bandwidth_mbps: number | null;
@@ -2054,6 +2056,7 @@ export function usePollHostNow(hostId: number) {
         'device-alerts',
         'metrics',
         'interface-timeseries',
+        'interface-choices',
         'monitoring-polls',
         'monitoring-alerts',
       ]) {

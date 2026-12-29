@@ -61,6 +61,8 @@ export interface PollIfDetail {
   lacp_members?: number;
   /** The interface description (ifAlias) and type number (ifType). */
   alias?: string;
+  /** The poll got an answer for the description; absent on older polls. */
+  alias_read?: boolean;
   if_type?: number | null;
   /** An operator's bandwidth in and out (Mbit/s), used for utilization over the speed. */
   in_bandwidth_mbps?: number;

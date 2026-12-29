@@ -25,6 +25,12 @@ const state = vi.hoisted(() => ({
   buttons: [] as ButtonProps[],
   chartProps: [] as Array<Record<string, unknown>>,
   mutateAsync: vi.fn(),
+  saveChoice: vi.fn(),
+  setMany: vi.fn(),
+  undoMany: vi.fn(),
+  // The selects and inputs of the rows, by label, as last built.
+  fields: new Map<string, (e: { target: { value: string } }) => void>(),
+  toggles: new Map<string, () => void>(),
   alert: vi.fn(),
   // Kept state for the tests that type or sort: useState reads these slots by call order.
   slots: null as null | unknown[],
@@ -58,6 +64,12 @@ vi.mock('react/jsx-dev-runtime', async (importOriginal) => {
     ...actual,
     jsxDEV: (type: unknown, props: Record<string, unknown>, ...rest: unknown[]) => {
       if (type === 'input' && props['aria-label'] === 'Search interfaces') state.searchInput = props as never;
+      if ((type === 'input' || type === 'select') && typeof props['aria-label'] === 'string') {
+        state.fields.set(props['aria-label'], props.onChange as never);
+      }
+      if (type === 'button' && typeof props['aria-label'] === 'string') {
+        state.toggles.set(props['aria-label'], props.onClick as () => void);
+      }
       if (typeof props.sortKey === 'string' && typeof props.onSort === 'function') {
         state.headers.push({ column: props.sortKey, onSort: props.onSort as (column: string) => void });
       }
@@ -114,7 +126,12 @@ vi.mock('@/api/monitoring', async (importOriginal) => ({
   }),
   useSetCriticalInterfaces: () => ({ isPending: false, mutateAsync: state.mutateAsync }),
   useInterfaceChoices: () => ({ data: state.choices ?? undefined, isError: false }),
-  useSetInterfaceChoice: () => ({ isPending: false, isError: false, mutate: vi.fn() }),
+  useSetInterfaceChoice: () => ({ isPending: false, isError: false, mutate: state.saveChoice }),
+}));
+
+vi.mock('@/api/downInterfaces', () => ({
+  useSetDownInterfaces: () => ({ isPending: false, mutateAsync: state.setMany }),
+  useUndoDownInterfaces: () => ({ isPending: false, mutateAsync: state.undoMany }),
 }));
 
 // Invented rows in the shape GET /api/metrics/interfaces/{id}?range=30d returns:
@@ -199,6 +216,9 @@ beforeEach(() => {
   state.slotAt = 0;
   state.searchInput = null;
   state.headers = [];
+  state.fields.clear();
+  state.toggles.clear();
+  state.saveChoice.mockReset();
   state.mutateAsync.mockReset();
   state.mutateAsync.mockResolvedValue(CRITICAL);
   state.alert.mockReset();
@@ -472,6 +492,7 @@ describe('InterfaceTab polling choices', () => {
         speed_mbps: 1000,
         monitored: true,
         skip_reason: '',
+        rule_reason: '',
         setting_monitored: null,
         in_bandwidth_mbps: 100,
         out_bandwidth_mbps: null,
@@ -486,6 +507,7 @@ describe('InterfaceTab polling choices', () => {
         speed_mbps: 0,
         monitored: false,
         skip_reason: 'type',
+        rule_reason: '',
         setting_monitored: null,
         in_bandwidth_mbps: null,
         out_bandwidth_mbps: null,
@@ -493,7 +515,7 @@ describe('InterfaceTab polling choices', () => {
     ],
   };
 
-  it('shows each interface alias in its own column and the type under its name', () => {
+  it('shows each interface description in its own column and the type under its name', () => {
     state.choices = CHOICES;
     const poll: MonitoringPoll = {
       if_details: [{ if_index: 1, name: 'Gi1/0/1', status: 'up', speed_mbps: 1000, alias: 'uplink to core', if_type: 6 }],
@@ -505,14 +527,169 @@ describe('InterfaceTab polling choices', () => {
     expect(html).toContain('aria-sort="ascending"');
   });
 
-  it('lists the interfaces left out with their choice and bandwidth', () => {
-    state.choices = CHOICES;
-    const html = renderDevice();
-    expect(html).toContain('Polling choices');
-    expect(html).toContain('2 interfaces, 1 left out');
-    expect(html).toContain('Left out by type rule');
+  it('tells an empty description from one that was not read', () => {
+    const port = (if_index: number) => ({ if_index, name: `Gi1/0/${if_index}`, status: 'up', speed_mbps: 1000 });
+    const cells = (rows: NonNullable<Exclude<MonitoringPoll['if_details'], string>>) => {
+      const html = renderToStaticMarkup(
+        <InterfaceTab ifData={{ data: [] }} latestPoll={{ if_details: rows }} hostId={7} />,
+      );
+      expect(html).toContain('>Description');
+      return [html.split('>No description<').length - 1, html.split('>Not read<').length - 1];
+    };
+    expect(cells([{ ...port(1), alias: 'uplink to core', alias_read: true }])).toEqual([0, 0]);
+    expect(cells([{ ...port(2), alias: '', alias_read: true }])).toEqual([1, 0]);
+    expect(cells([{ ...port(3), alias: '', alias_read: false }])).toEqual([0, 1]);
+    // A poll stored before the description was marked as read, or with none.
+    expect(cells([{ ...port(4), alias: '' }, port(5)])).toEqual([0, 2]);
+  });
+
+  // The newest sample of an interface the poll now leaves out, still inside the range.
+  const STALE: InterfaceTimeSeriesResult = {
+    data: [],
+    latest: [point({ if_index: 9, if_name: 'Loopback0', in_rate_bps: 4_500_000, utilization_pct: 61 })],
+  };
+  const GONE = {
+    ...CHOICES.interfaces[1],
+    if_index: null,
+    name: 'Gi1/0/48',
+    if_type: null,
+    if_type_name: null,
+    status: '',
+    speed_mbps: null,
+    monitored: null,
+    skip_reason: '' as const,
+    rule_reason: '',
+    setting_monitored: false,
+  };
+  const ONE_PORT: MonitoringPoll = { if_details: [{ if_index: 1, name: 'Gi1/0/1', status: 'up', speed_mbps: 1000 }] };
+  const renderChoices = () => {
+    state.slotAt = 0;
+    state.buttons = [];
+    return renderToStaticMarkup(<InterfaceTab ifData={STALE} latestPoll={ONE_PORT} hostId={7} />);
+  };
+  const rowsNamed = (html: string, name: string) => html.split(`<strong>${name}</strong>`).length - 1;
+  const type = (label: string, value: string) => state.fields.get(label)!({ target: { value } });
+
+  it('lists each interface once, the left out and unreported ones marked and without figures', () => {
+    state.choices = { ...CHOICES, interfaces: [...CHOICES.interfaces, GONE] };
+    const html = renderChoices();
+    for (const name of ['Gi1/0/1', 'Loopback0', 'Gi1/0/48']) expect(rowsNamed(html, name)).toBe(1);
+    expect(html).not.toContain('Polling choices');
+    expect(html).toContain('>Left out by type rule</span>');
+    expect(html).toContain('>Not reported now</span>');
     expect(html).toContain('softwareLoopback (24)');
-    expect(html).toContain('value="100"');
+    expect(html).not.toContain('4.50 Mbps</td>');
+    expect(html).not.toContain('61.0%');
+    expect(html).toContain('>1 Up</span>');
+    expect(html).not.toContain('Down</span>');
+    expect(html).toContain('>1 Left out</span>');
+    expect(html).toContain('>1 Not reported</span>');
+  });
+
+  it('turns a left out interface back on from its row', () => {
+    state.choices = CHOICES;
+    state.slots = [];
+    renderChoices();
+    expect(state.buttons.some((b) => b['aria-label'] === 'Save Loopback0')).toBe(false);
+    type('Monitored: Loopback0', 'always');
+    renderChoices();
+    click('Save Loopback0');
+    expect(state.saveChoice).toHaveBeenCalledWith({
+      hostId: 7,
+      choice: { if_name: 'Loopback0', monitored: true, in_bandwidth_mbps: null, out_bandwidth_mbps: null },
+    });
+  });
+
+  it('saves a bandwidth from its row, keeping the stored choice and the other direction', () => {
+    state.choices = CHOICES;
+    state.slots = [];
+    expect(renderChoices()).not.toContain('Bandwidth out, Mbit/s: Gi1/0/1');
+    state.toggles.get('Bandwidth of Gi1/0/1')!();
+    expect(renderChoices()).toContain('value="100"');
+    type('Bandwidth out, Mbit/s: Gi1/0/1', '20');
+    renderChoices();
+    click('Save Gi1/0/1');
+    expect(state.saveChoice).toHaveBeenCalledWith({
+      hostId: 7,
+      choice: { if_name: 'Gi1/0/1', monitored: null, in_bandwidth_mbps: 100, out_bandwidth_mbps: 20 },
+    });
+  });
+
+  const settle = () => new Promise((resolve) => setTimeout(resolve));
+  const tick = (label: string) => state.fields.get(label)!({ target: { checked: true } } as never);
+  /** The last recorded button with this text, for those without a label of their own. */
+  const press = (text: string) => {
+    const found = state.buttons.filter((b) => [b.children].flat().join('') === text).at(-1);
+    if (!found) throw new Error(`no button ${text}`);
+    (found.onClick as () => void)();
+  };
+  const UNDO = [{ host_id: 7, if_name: 'Gi1/0/1' }];
+  const startMute = (choices: InterfaceChoices = CHOICES) => {
+    state.choices = choices;
+    state.slots = [];
+    state.setMany.mockReset().mockResolvedValue({ changed: 1, skipped: 0, undo: UNDO });
+    state.undoMany.mockReset().mockResolvedValue({ restored: 1, left: 0 });
+    return renderChoices();
+  };
+  const sentFor = (...names: string[]) => names.map((if_name) => ({ host_id: 7, if_name }));
+
+  it('mutes one interface in one click and undoes it', async () => {
+    startMute();
+    expect(button('Mute Gi1/0/1').title).toContain('Applies from the next poll');
+    click('Mute Gi1/0/1');
+    await settle();
+    expect(state.setMany).toHaveBeenCalledWith({ action: 'never', interfaces: sentFor('Gi1/0/1') });
+    expect(state.saveChoice).not.toHaveBeenCalled();
+    expect(renderChoices()).toContain('Gi1/0/1 muted. Applies from the next poll.');
+    press('Undo');
+    await settle();
+    expect(state.undoMany).toHaveBeenCalledWith(UNDO);
+    expect(renderChoices()).toContain('1 interface put back.');
+  });
+
+  it('mutes several ticked interfaces in one action', async () => {
+    startMute();
+    tick('Select Gi1/0/1');
+    renderChoices();
+    tick('Select Loopback0');
+    renderChoices();
+    press('Mute 2');
+    await settle();
+    expect(state.setMany).toHaveBeenCalledTimes(1);
+    expect(state.setMany).toHaveBeenCalledWith({ action: 'never', interfaces: sentFor('Gi1/0/1', 'Loopback0') });
+  });
+
+  it('says which rule still leaves an unmuted interface out and offers Always', async () => {
+    const muted = { ...CHOICES.interfaces[1], skip_reason: 'setting' as const, rule_reason: 'type' as const, setting_monitored: false };
+    startMute({ ...CHOICES, interfaces: [CHOICES.interfaces[0], muted] });
+    click('Unmute Loopback0');
+    await settle();
+    expect(state.setMany).toHaveBeenCalledWith({ action: 'rules', interfaces: sentFor('Loopback0') });
+    expect(renderChoices()).toContain('Still left out: Loopback0 (by the type rule).');
+    press('Set to Always');
+    await settle();
+    expect(state.setMany).toHaveBeenLastCalledWith({ action: 'always', interfaces: sentFor('Loopback0') });
+  });
+
+  it('has no mute controls for a user who may not change this device', () => {
+    state.choices = CHOICES;
+    state.hostWritable = false;
+    const html = renderChoices();
+    expect(html).not.toContain('type="checkbox"');
+    expect(html).not.toContain('Mute');
+  });
+
+  it('shows the state without controls to a user without Modify', () => {
+    state.choices = CHOICES;
+    state.role = 'user';
+    const html = renderChoices();
+    expect(html).toContain('By rules');
+    expect(html).toContain('Bandwidth in 100 / out - Mbit/s');
+    expect(html).toContain('>Left out by type rule</span>');
+    expect(html).not.toContain('<select');
+    expect(html).not.toContain('aria-label="Bandwidth of');
+    expect(html).not.toContain('type="checkbox"');
+    expect(html).not.toContain('Mute');
   });
 });
 

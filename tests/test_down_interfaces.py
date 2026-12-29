@@ -240,3 +240,23 @@ def test_of_two_changes_for_one_interface_the_later_wins(monkeypatch, request):
     )
     assert asyncio.run(db.get_interface_settings(sw_a))["Gi1/0/3"]["monitored"] == 1
     assert asyncio.run(db.list_critical_interfaces(sw_a)) == []
+
+
+def test_always_keeps_the_bandwidth_and_flag_and_names_the_rule(monkeypatch, request):
+    client, _first, _second, sw_a, _sw_b = _setup(monkeypatch, request)
+    monkeypatch.setitem(state.MONITORING_CONFIG, "interface_skip_name_pattern", "^Gi1/0/3$")
+    asyncio.run(
+        db.set_interface_setting(sw_a, "Gi1/0/3", monitored=False, in_bandwidth_mbps=50, out_bandwidth_mbps=None)
+    )
+    asyncio.run(db.replace_critical_interfaces(sw_a, ["Gi1/0/3"]))
+    listed = asyncio.run(interface_choices.host_interfaces(sw_a, DETAILS))["interfaces"]
+    assert {r["name"]: r["rule_reason"] for r in listed if r["rule_reason"]} == {"Gi1/0/3": "name"}
+    body = {"action": "always", "interfaces": [{"host_id": sw_a, "if_name": "Gi1/0/3"}]}
+    done = client.post(f"{URL}/choice", json=body)
+    assert done.status_code == 200, done.text
+    stored = asyncio.run(db.get_interface_settings(sw_a))["Gi1/0/3"]
+    assert stored["monitored"] == 1
+    assert stored["in_bandwidth_mbps"] == 50
+    assert asyncio.run(db.list_critical_interfaces(sw_a)) == [(sw_a, "Gi1/0/3")]
+    assert client.post(f"{URL}/undo", json={"changes": done.json()["undo"]}).json() == {"restored": 1, "left": 0}
+    assert asyncio.run(db.get_interface_settings(sw_a))["Gi1/0/3"]["monitored"] == 0

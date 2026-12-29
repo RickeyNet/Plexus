@@ -10,7 +10,7 @@ Escalation policies, On-call rotations), Settings > Discovery (Discovery
 crawl), the Streaming telemetry receiver and the new Settings > Monitoring
 fields. Source (under `netcontrol/static/frontend/src/pages/`):
 `Monitoring/{IncidentsPanel,IncidentDetail,EventsTab,EventSavedSearches,EventVolumeChart,BaselineRulesTab,RulesTab,RuleTestResults,InterfaceCapacityPanel,RestPollersPanel,MibsPanel,OidWalkPanel}.tsx`,
-`DeviceDetail/InterfaceChoicesCard.tsx`,
+`DeviceDetail/InterfacePollingCell.tsx`,
 `Settings/{NotificationRoutesSection,EscalationPoliciesSection,DiscoveryCrawlSection,EventReceiversTab,MonitoringTab}.tsx`.
 User guides: `docs/monitoring.md`, `docs/alert-notification-channels.md`,
 `docs/discovery.md`.
@@ -27,8 +27,8 @@ User guides: `docs/monitoring.md`, `docs/alert-notification-channels.md`,
 - Capacity: **Interface Utilization Estimates** (empty until two days of
   daily interface history).
 - Configure > OID Profiles: **REST pollers**, **MIBs** (upload), **SNMP walk**.
-- Device > Interfaces: **Polling choices** (only once the device has
-  interface data).
+- Device > Interfaces: the **Polling** column of the interface tables (**Mute** and tickboxes for several; only
+  once the device has interface data).
 - Settings > Notifications: **Add Routing Rule** (disabled until a channel
   exists), Escalation policies, On-call rotations.
 - Settings > Discovery: **Discovery crawl**, **Crawl finds**.
@@ -78,7 +78,7 @@ PYTHONUTF8=1 MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe .claude/skills/verify-p
   --wait-text "[role=dialog] >> Test rule" --click-text "[role=dialog] >> Test rule" --wait-text "[role=dialog] >> in the last 24 h" --shot 05-rule-test --press Escape \
   --goto /monitoring/capacity --wait-text "Interface Utilization Estimates" --wait-text "No interface history to estimate from yet." --shot 06-capacity \
   --goto /monitoring/configure/oid-profiles --wait-text "REST pollers" --wait-text "MIBs" --wait-text "SNMP walk" --shot 07-oid-profiles \
-  --goto /devices/16/interfaces --wait-text "Polling choices" --shot 08-polling-choices \
+  --goto /devices/16/interfaces --wait-text "Polling" --shot 08-polling-column \
   --goto /settings/notifications --wait-text "Add Routing Rule" --wait-text "Escalation policies" --wait-text "On-call rotations" \
   --click-text "Add Routing Rule" --wait-text "[role=dialog] >> New Routing Rule" --shot 09-routing-rule-form --press Escape \
   --goto /settings/discovery --wait-text "Discovery crawl" --wait-text "Crawl finds" --shot 10-discovery-crawl \
@@ -89,7 +89,7 @@ PYTHONUTF8=1 MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe .claude/skills/verify-p
 Proof: the incident of the two routers on the card and its page with the
 site's alerts, the event volume and a saved search kept (the API lists it), the
 Baseline rules kind, a rule Test answered in the form, the capacity
-estimates' empty state, the custom poller panels, Polling choices on a
+estimates' empty state, the custom poller panels, the Polling column on a
 device with interface data, the routing rule form, the crawl, the telemetry
 receiver and the new monitoring settings; no "Failed to load".
 
@@ -104,8 +104,8 @@ receiver and the new monitoring settings; no "Failed to load".
   rule: that rule's metric (`packet_loss_pct`, put in by SQL) is not one
   the rule API takes, so its Test answers 400 "is not a metric the poll
   reads", shown in the form (correct).
-- **Polling choices** sits under the interface table, which needs interface
-  data: no demo host answers SNMP, hence the SQL samples. Its count reads 0
-  interfaces while the host's newest poll read none.
+- The **Polling** column is in the interface tables, which need interface
+  data: no demo host answers SNMP, hence the SQL samples. Its cells read a
+  dash for an interface the host's newest poll did not read.
 - The incident's title names one router, either one: the journey waits for
   "down at Journey WAN site" and opens it by its link.

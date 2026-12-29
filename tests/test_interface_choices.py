@@ -253,6 +253,20 @@ async def test_a_device_without_64_bit_counters_falls_back_to_32_bit(monkeypatch
     assert iface["in_crc_errors"] is None and iface["alias"] == ""
 
 
+async def test_the_poll_tells_an_empty_description_from_one_not_returned(monkeypatch):
+    _group, host_id = await add_host("cisco_ios")
+    rows = {f"{SYS_UPTIME}.0": 1000}
+    for idx in (1, 2, 3):
+        rows.update(_rows(idx, **{IF_OPER: 1, IF_ADMIN: 1, IF_NAME: f"Gi1/0/{idx}"}))
+    rows[f"{EXTRA['ifAlias']}.1"] = "uplink to core"
+    rows[f"{EXTRA['ifAlias']}.2"] = ""
+    result = await poll(
+        monkeypatch, {"id": host_id, "ip_address": "192.0.2.90", "device_type": "cisco_ios"}, Agent(rows)
+    )
+    expected = [("uplink to core", True), ("", True), ("", False)]
+    assert [(i["alias"], i["alias_read"]) for i in result["if_details"]] == expected
+
+
 # ── Stored: rows left out, the counters' rates, the API ──────────────────────
 
 
