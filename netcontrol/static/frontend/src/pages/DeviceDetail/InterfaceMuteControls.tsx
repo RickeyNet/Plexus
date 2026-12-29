@@ -11,10 +11,11 @@ export function MuteButton({ choice, mute }: { choice: InterfaceChoice; mute: In
   return (
     <BusyButton
       className="btn btn-sm btn-secondary"
-      busy={mute.busy}
+      busy={mute.isSaving(choice.name)}
+      disabled={mute.busy}
       title={muted ? UNMUTE_TITLE : MUTE_TITLE}
       aria-label={`${muted ? 'Unmute' : 'Mute'} ${choice.name}`}
-      onClick={() => void mute.apply(muted ? 'rules' : 'never', [choice])}
+      onClick={() => void mute.apply(muted ? 'rules' : 'never', [choice], choice.name)}
     >
       {muted ? 'Unmute' : 'Mute'}
     </BusyButton>
@@ -53,7 +54,8 @@ export function MuteBar({ shown, mute }: { shown: string[]; mute: InterfaceMute 
           {done.leftOut.length > 0 && (
             <BusyButton
               className="btn btn-sm btn-secondary"
-              busy={mute.busy}
+              busy={mute.barSaving}
+              disabled={mute.busy}
               title="Monitor whatever the rules say. Applies from the next poll."
               onClick={() => void mute.alwaysLeftOut()}
             >
@@ -86,7 +88,8 @@ export function MuteBar({ shown, mute }: { shown: string[]; mute: InterfaceMute 
             {toMute.length > 0 && (
               <BusyButton
                 className="btn btn-sm btn-secondary"
-                busy={mute.busy}
+                busy={mute.barSaving}
+                disabled={mute.busy}
                 title={MUTE_TITLE}
                 onClick={() => void mute.apply('never', toMute)}
               >
@@ -96,7 +99,8 @@ export function MuteBar({ shown, mute }: { shown: string[]; mute: InterfaceMute 
             {toUnmute.length > 0 && (
               <BusyButton
                 className="btn btn-sm btn-secondary"
-                busy={mute.busy}
+                busy={mute.barSaving}
+                disabled={mute.busy}
                 title={UNMUTE_TITLE}
                 onClick={() => void mute.apply('rules', toUnmute)}
               >
