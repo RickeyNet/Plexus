@@ -32,7 +32,15 @@ from netcontrol.client_cache import fingerprint
 from netcontrol.integrations import cloudflare_radar
 from netcontrol.integrations.cloudflare_radar import Reported, SourceError
 from netcontrol.integrations.traffic import parse_time
-from netcontrol.outage_cause import CONFIDENCES, DEGRADATION, ISP_LINK, REGIONAL, UNKNOWN
+from netcontrol.outage_cause import (
+    CONFIDENCES,
+    DEGRADATION,
+    ISP_LINK,
+    POWER,
+    REGIONAL,
+    UNKNOWN,
+    add_outside,
+)
 from netcontrol.regional_outage import WINDOW
 from netcontrol.task_supervision import supervise_task
 from netcontrol.telemetry import configure_logging
@@ -212,7 +220,7 @@ def _down_entities(rows: list[dict], moment: datetime) -> dict[str, _Down]:
 def _overlapping(answer: list[Reported] | None, since: datetime) -> Reported | None:
     """The reported outage that was going on when the link went down."""
     matches = [r for r in answer or () if r.start <= since + WINDOW and (r.end is None or r.end >= since)]
-    return min(matches, key=lambda r: (r.kind != "outage", r.start)) if matches else None
+    return min(matches, key=lambda r: (not r.power, r.kind != "outage", r.start)) if matches else None
 
 
 def _said(source: str, found: Reported) -> str:
@@ -227,32 +235,35 @@ def _added(stored: str | None, source: str, down: _Down, isp: Reported | None, a
     """The alert's cause with what ``source`` reports, or ``None`` to leave it.
 
     A report about the ISP's network backs a cause that already points at the
-    ISP and explains one that was unknown. A report about the whole country
-    is only told: it does not say that this ISP is affected."""
+    ISP and explains one that was unknown; when it names a power cut it backs
+    a power cause too. A report about the whole country is only told, as it
+    does not say that this ISP or site is affected, unless it is of a power
+    cut across the country: that backs a power cause."""
     try:
         cause = json.loads(stored) if stored else None
-        if cause is not None and source in cause.get("outside", ()):
-            return None
         if cause is None:
             if isp is None:
                 return None
             cause = {"cause": UNKNOWN, "confidence": CONFIDENCES[0], "evidence": [], "regional": None}
-        evidence = list(cause["evidence"])
         if isp is not None:
-            evidence.append(f"{_said(source, isp)} on this ISP's network (AS{down.asn}).")
-            if cause["cause"] == UNKNOWN:
-                cause.update(cause=ISP_LINK, confidence=CONFIDENCES[0])
-                evidence.append("With that report, the ISP link is now thought to be the cause.")
-            elif cause["cause"] in (ISP_LINK, REGIONAL, DEGRADATION):
-                level = CONFIDENCES.index(cause["confidence"])
-                cause["confidence"] = CONFIDENCES[min(level + 1, len(CONFIDENCES) - 1)]
+            mark = f"{source} power" if isp.power else source
+            what = ", caused by a power cut" if isp.power else ""
+            line = f"{_said(source, isp)} on this ISP's network (AS{down.asn}){what}."
+            backs = [ISP_LINK, REGIONAL, DEGRADATION, *([POWER] if isp.power else [])]
         elif area is not None:
-            evidence.append(
-                f"{_said(source, area)} in this country ({down.country}); it does not say that this ISP is affected."
-            )
+            power = area.power and area.nationwide
+            mark = f"{source} country power" if power else f"{source} country"
+            what = ", caused by a power cut across the country" if power else ""
+            line = f"{_said(source, area)} in this country ({down.country}){what}; it does not say that this ISP is affected."
+            backs = [POWER] if power else []
         else:
             return None
-        cause.update(evidence=evidence, outside=[*cause.get("outside", ()), source])
+        if mark in cause.get("outside", {}):
+            return None
+        add_outside(cause, mark, line, backs)
+        if isp is not None and cause["cause"] == UNKNOWN:
+            cause.update(cause=ISP_LINK, confidence=CONFIDENCES[0])
+            cause["evidence"].append("With that report, the ISP link is now thought to be the cause.")
         return json.dumps(cause)
     except AttributeError, KeyError, TypeError, ValueError:
         return None

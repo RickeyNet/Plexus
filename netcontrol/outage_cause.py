@@ -25,6 +25,7 @@ sites are affected.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -218,6 +219,35 @@ def regional_cause(found: RegionalOutage, more: Sequence[str] = ()) -> OutageCau
     many = found.affected >= REGIONAL_SITES
     most = found.affected >= REGIONAL_SHARE * found.comparable
     return OutageCause(REGIONAL, CONFIDENCES[many + most], [*evidence, *more], found)
+
+
+def add_outside(cause: dict, mark: str, line: str, backs: Sequence[str]) -> None:
+    """Add what an outside source reports to a cause in its stored form.
+
+    ``mark`` names the source first (then what kind of report, so one is told
+    once) and ``backs`` the causes the report speaks for: such a cause is one
+    level surer, once for each source. Nothing here lowers a confidence."""
+    outside = dict(cause.get("outside") or {})
+    source = mark.split()[0]
+    backed = any(k.split()[0] == source and cause["cause"] in note["backs"] for k, note in outside.items())
+    if cause["cause"] in backs and not backed:
+        level = CONFIDENCES.index(cause["confidence"])
+        cause["confidence"] = CONFIDENCES[min(level + 1, len(CONFIDENCES) - 1)]
+    cause["evidence"] = [*cause["evidence"], line]
+    cause["outside"] = {**outside, mark: {"line": line, "backs": list(backs)}}
+
+
+def keep_outside(stored: str | None, cause: dict) -> dict:
+    """``cause``, which is about to replace ``stored``, with what outside
+    sources had added to that: a source that no longer answers takes nothing
+    back."""
+    try:
+        replaced = dict(cause)
+        for mark, note in json.loads(stored or "{}").get("outside", {}).items():
+            add_outside(replaced, mark, note["line"], note["backs"])
+        return replaced
+    except AttributeError, KeyError, TypeError, ValueError:
+        return cause
 
 
 def later_cause(

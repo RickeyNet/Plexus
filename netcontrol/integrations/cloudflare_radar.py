@@ -33,6 +33,9 @@ class Reported:
     # ``None``: still going on.
     end: datetime | None
     asns: tuple[int, ...] = ()
+    # Radar names a power cut as the cause.
+    power: bool = False
+    nationwide: bool = False
 
 
 class SourceError(Exception):
@@ -85,7 +88,18 @@ def _numbers(values: Any) -> tuple[int, ...]:
 
 def _reported(kind: str, item: Any, asns: tuple[int, ...]) -> Reported | None:
     start = parse_time(item.get("startDate"))
-    return Reported(kind, start, parse_time(item.get("endDate")), asns) if start else None
+    if not start:
+        return None
+    # Only a published outage has this: its cause and how much it covers.
+    outage = item.get("outage") or {}
+    return Reported(
+        kind,
+        start,
+        parse_time(item.get("endDate")),
+        asns,
+        power=outage.get("outageCause") == "POWER_OUTAGE",
+        nationwide=outage.get("outageType") == "NATIONWIDE",
+    )
 
 
 async def known_outages(

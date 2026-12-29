@@ -168,6 +168,52 @@ async def test_the_regional_update_and_the_report_keep_each_other(radar):
     assert await _cause("alpha") == cause
 
 
+async def test_an_answer_published_after_the_alert_was_raised_is_added(radar):
+    await _two_sites_go_dark()
+    await _turn_on()
+    before = (await _stored("alpha"))["outage_cause"]
+    assert await _add() == 0
+    assert (await _stored("alpha"))["outage_cause"] == before
+    # The kept answer has run out; Radar has published the outage since.
+    outage_sources._CACHE.clear()
+    radar["reply"] = [OUTAGE]
+    assert await _add(25) >= 2
+    cause = await _cause("alpha")
+    assert cause["cause"] == "isp_link_down"
+    assert any("known outage since 2026-01-01 12:00 UTC" in line for line in cause["evidence"])
+
+
+async def test_a_later_update_keeps_the_report_when_the_source_fails(radar):
+    await _two_sites_go_dark()
+    await _turn_on()
+    radar["reply"] = [OUTAGE]
+    await _add()
+    outage_sources.clear_cache()
+    radar["reply"] = 429
+    await _read(42, _meraki({"charlie": "dark", "spared": "up"}), 10)
+    await _add(11)
+    cause = await _cause("alpha")
+    assert cause["cause"] == "regional_isp_outage"
+    assert any("Cloudflare Radar" in line for line in cause["evidence"])
+
+
+@pytest.mark.parametrize(
+    ("outage", "confidence"),
+    [({"outageCause": "POWER_OUTAGE"}, "medium"), ({"outageCause": "CABLE_CUT"}, "low")],
+    ids=["power-cut", "cable-cut"],
+)
+async def test_only_a_reported_power_cut_backs_a_power_cause(radar, outage, confidence):
+    await _two_sites_go_dark()
+    await _turn_on()
+    alert = await _stored("alpha")
+    power = {"cause": "power", "confidence": "low", "evidence": [], "regional": None}
+    await db_module.set_alert_causes({alert["id"]: json.dumps(power)})
+    radar["reply"] = [{**OUTAGE, "outage": outage}]
+    await _add()
+    cause = await _cause("alpha")
+    assert (cause["cause"], cause["confidence"]) == ("power", confidence)
+
+
 def test_the_token_is_stored_encrypted_and_never_returned(monkeypatch, request):
     client = admin_client(monkeypatch, request)
     saved = client.put("/api/admin/outage-sources/cloudflare_radar", json={"api_token": TOKEN})

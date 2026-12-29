@@ -322,8 +322,13 @@ Cloudflare's terms for Radar data allow your use.
 - **What changes.** A report about the ISP's network that covers the time of
   the drop is added to the evidence. An **Unknown** cause becomes **ISP link
   down** with low confidence; ISP link, regional and degradation causes gain
-  one level of confidence; **Power problem** and **VPN or hub problem** stay.
-  A report about the whole country is only added to the evidence.
+  one level of confidence, once for each source. **Power problem** gains a
+  level only from a report that names a power cut, on the ISP's network or
+  across the whole country. **VPN or hub problem** stays. Any other report
+  about the whole country is only added to the evidence.
+- **It is kept.** What a source added stays on the alert when a later regional
+  update changes the cause, also when the source no longer answers. A report
+  published after the alert was raised is added when it is next asked for.
 - **When it does not answer.** The alerts stay as they are and nothing waits
   for it. After a refused token it is left alone for an hour, and after a rate
   limit for at least 15 minutes (saving the settings asks again).

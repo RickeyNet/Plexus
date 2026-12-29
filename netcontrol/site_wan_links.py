@@ -34,7 +34,7 @@ from netcontrol import inventory_sites
 from netcontrol.floor_geometry import valid_latlng
 from netcontrol.integrations.meraki.wan_diagnostics import norm_iface
 from netcontrol.integrations.traffic import parse_time, store_time
-from netcontrol.outage_cause import POWER, REGIONAL, regional_cause
+from netcontrol.outage_cause import POWER, REGIONAL, keep_outside, regional_cause
 from netcontrol.regional_outage import MAX_READ_GAP, MIN_SITES, WINDOW, Ident, SiteLink, regional_outages
 from netcontrol.telemetry import configure_logging
 from netcontrol.wan_facts import RegionalOutage, WanUplink, name_networks
@@ -319,7 +319,7 @@ def grown(stored: str | None, outage: RegionalOutage) -> bool:
             return True
         said = cause["regional"]
         return (outage.affected, outage.comparable) > (int(said["affected"]), int(said["comparable"]))
-    except (AttributeError, KeyError, TypeError, ValueError):
+    except AttributeError, KeyError, TypeError, ValueError:
         return True
 
 
@@ -340,7 +340,9 @@ async def refresh_alerts(provider: str, org_ref: int, *, now: str | None = None)
             found = await _compare(provider, org_ref, moment, since=since, idents=())
             by_key = {"topo:" + ":".join(str(part) for part in ident): outage for ident, outage in found.items()}
             changed = {
-                int(alert["id"]): json.dumps(asdict(regional_cause(by_key[str(alert["dedup_key"])])))
+                int(alert["id"]): json.dumps(
+                    keep_outside(alert.get("outage_cause"), asdict(regional_cause(by_key[str(alert["dedup_key"])])))
+                )
                 for alert in await db.list_open_alert_causes(by_key)
                 if grown(alert.get("outage_cause"), by_key[str(alert["dedup_key"])])
             }
