@@ -79,7 +79,13 @@ from netcontrol.integrations.meraki.incident_match import summary_text
 from netcontrol.integrations.traffic import store_time
 from netcontrol.outage_cause import keep_earlier
 from netcontrol.public_url import absolute_url, load_base_url
-from netcontrol.routes import entity_root_cause, meraki_incident_evidence, notification_channels, siem_forwarder
+from netcontrol.routes import (
+    entity_root_cause,
+    meraki_incident_evidence,
+    notification_channels,
+    opnsense_reach,
+    siem_forwarder,
+)
 from netcontrol.telemetry import configure_logging
 
 LOGGER = configure_logging("plexus.topology_availability")
@@ -473,7 +479,12 @@ async def _last_snapshot(row: dict) -> dict:
     try:
         snapshot_id = dict(await db.get_latest_meraki_snapshot_ids()).get(int(row["org_ref"]))
         stored = await db.get_meraki_snapshot(snapshot_id) if snapshot_id else None
-        return (stored or {}).get("snapshot") or {}
+        snapshot = (stored or {}).get("snapshot") or {}
+        if provider == opnsense_reach.PROVIDER and row.get("entity_type") == "device" and row.get("state") == "down":
+            org = await db.get_meraki_org(int(row["org_ref"]))
+            if org and org.get("unreachable_since"):
+                return opnsense_reach.offline_snapshot(snapshot, org["unreachable_since"])
+        return snapshot
     except Exception as exc:  # noqa: BLE001 - the alert goes out without a cause
         LOGGER.warning("topology availability: snapshot for the outage cause not read: %s", type(exc).__name__)
         return {}

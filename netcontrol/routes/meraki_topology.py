@@ -227,7 +227,7 @@ from netcontrol.object_scope import (
     require_group,
     scoped,
 )
-from netcontrol.routes import background_jobs, state
+from netcontrol.routes import background_jobs, opnsense_reach, state
 from netcontrol.routes.cloud_collectors import skipped_note
 from netcontrol.routes.cloud_visibility import discovery_progress
 from netcontrol.routes.opnsense_filterlog import attach_trace_evidence
@@ -1687,6 +1687,8 @@ async def _run_build(job_id: str, org: dict, user: str) -> None:
             from netcontrol.routes.opnsense_collection import after_collection
 
             await after_collection(raw, snapshot, org_ref)
+            # Before the states are recorded, so a recovery is not held up.
+            await opnsense_reach.answered(org_ref)
         else:
             # The lease feed: the addresses in use (Cato's remote users and
             # site hosts; Appgate, FMC and GlobalProtect users' tunnel
@@ -1732,6 +1734,8 @@ async def _run_build(job_id: str, org: dict, user: str) -> None:
         error = _opnsense_error_message(exc)
         # The message and detail never hold the key or the secret.
         LOGGER.warning("opnsense: build failed for %s: %s", org["name"], redact_value(f"{exc} {exc.detail}"))
+        # While the build is still held, so no other collection runs meanwhile.
+        await opnsense_reach.failed(org_ref, unreachable=exc.unreachable)
     except ValueError as exc:
         error = str(exc)
     except Exception as exc:  # noqa: BLE001 - job must always reach a terminal state

@@ -178,6 +178,9 @@ async def causes(
 
     ``lost_now``: ``snapshot`` is the reading that found them down, so its
     time is when the connection was lost; otherwise that time is not known.
+    A snapshot with ``lost_at`` is a last reading of a source that could not be
+    connected to since then (``routes.opnsense_reach``): its ``lost_note`` is
+    added to the evidence of the device.
     A transition with ``was_behind`` went down earlier, so it is not either."""
     found: dict[tuple[str, str], dict[str, Any]] = {}
     down = [
@@ -213,11 +216,15 @@ async def causes(
             outage = (regional or {}).get((*source, str(t["entity_type"]), str(t["entity_id"])))
             site = facts.get((*source, site_of.get(ident, "")))
             if site is not None:
-                lost_at = parse_time(site.observed_at) if lost_now and "was_behind" not in t else None
+                lost_at = None
+                if lost_now and "was_behind" not in t:
+                    lost_at = parse_time(snapshot.get("lost_at")) or parse_time(site.observed_at)
                 alerts, group_id = power.get(ident, ([], None))
                 signals = site_power.signals(alerts, lost_at, group_id)
                 site = replace(site, regional=outage, power=[*site.power, *signals])
                 found[ident] = asdict(likely_cause(site, now=at, lost_at=lost_at))
+                if t["entity_type"] == "device" and (note := snapshot.get("lost_note")):
+                    found[ident]["evidence"] = [*found[ident]["evidence"], note]
             elif outage is not None:
                 found[ident] = asdict(regional_cause(outage))
         except Exception as exc:  # noqa: BLE001 - a cause must never cost an alert

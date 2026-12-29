@@ -48,7 +48,7 @@ __all__ = [
 _ORG_COLUMNS = (
     "id, name, provider, org_id, base_url, options_json, last_build_at, last_build_status, "
     "last_build_message, auto_collect, collect_interval_seconds, status_interval_seconds, created_by, created_at, "
-    "updated_at, "
+    "updated_at, unreachable_since, address_unread, "
     "(api_key_enc <> '') AS has_api_key"
 )
 _SNAPSHOT_META_COLUMNS = "id, org_ref, summary_json, warning_count, duration_seconds, built_by, created_at"
@@ -192,7 +192,12 @@ async def list_meraki_orgs() -> list[dict]:
 async def update_meraki_org(org_ref: int, **kwargs) -> dict | None:
     """Update the given fields. ``api_key`` is encrypted; ``options`` is
     JSON-encoded. A ``None`` value means "leave unchanged"; a negative
-    ``status_interval_seconds`` stores NULL (the global interval)."""
+    ``status_interval_seconds`` stores NULL (the global interval). A changed
+    ``base_url`` has not been read yet (``address_unread``)."""
+    if kwargs.get("base_url") is not None:
+        before = await get_meraki_org(org_ref)
+        if before and before.get("base_url") != kwargs["base_url"]:
+            kwargs.update(address_unread=True, unreachable_since="")
     column_for = {
         "name": "name",
         "org_id": "org_id",
@@ -205,6 +210,8 @@ async def update_meraki_org(org_ref: int, **kwargs) -> dict | None:
         "auto_collect": "auto_collect",
         "collect_interval_seconds": "collect_interval_seconds",
         "status_interval_seconds": "status_interval_seconds",
+        "unreachable_since": "unreachable_since",
+        "address_unread": "address_unread",
     }
     sets: list[str] = []
     vals: list = []
@@ -217,7 +224,7 @@ async def update_meraki_org(org_ref: int, **kwargs) -> dict | None:
             value = json.dumps(value)
         elif key == "last_build_at":
             value = _stamp_param(value)
-        elif key == "auto_collect":
+        elif key in ("auto_collect", "address_unread"):
             value = 1 if value else 0
         elif key == "collect_interval_seconds":
             value = int(value)

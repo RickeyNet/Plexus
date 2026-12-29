@@ -2067,7 +2067,10 @@ and polls nothing extra: no ping goes to the site or to an ISP gateway, and
 no paid outside service is needed. Meraki, Cato and OPNsense sites get the
 same kind of cause on their own alerts; see
 [Likely outage cause](meraki-alerts.md#likely-outage-cause) and
-[Vendor monitoring coverage](vendor-monitoring-coverage.md).
+[Vendor monitoring coverage](vendor-monitoring-coverage.md). An OPNsense
+firewall that is not a monitored inventory host and can no longer be connected
+to alerts from its failed collections; see
+[Likely outage cause](meraki-alerts.md#likely-outage-cause).
 
 **Dark.** The site is dark when no polled host at it answers and no integration has read
 one of its devices as up since. A device that has been dead for longer than polls are kept
