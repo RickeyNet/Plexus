@@ -125,8 +125,10 @@ async def test_the_poll_gives_the_same_interface_rows_as_the_old_join(monkeypatc
                 "in_discards": _counter(column(IF_IN_DISCARDS), idx),
                 "out_discards": _counter(column(IF_OUT_DISCARDS), idx),
                 # The added reads (netcontrol/interface_choices.py): not in
-                # this agent's rows, so empty and None, never 0.
+                # this agent's rows, so empty (and marked not read) and None,
+                # never 0.
                 "alias": "",
+                "alias_read": False,
                 "if_type": None,
                 "in_crc_errors": None,
                 "in_broadcast_pkts": None,

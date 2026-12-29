@@ -6030,7 +6030,7 @@ class DownInterfaceMatching(DownInterfaceFilters):
 
 
 class DownInterfaceChoiceBody(BaseModel):
-    action: Literal["never", "rules", "critical"]
+    action: Literal["never", "rules", "critical", "always"]
     interfaces: list[DownInterfaceTarget] | None = Field(default=None, max_length=down_interfaces.MAX_CHANGES)
     all_matching: DownInterfaceMatching | None = None
 
@@ -6092,7 +6092,7 @@ def _interface_choices_changed() -> None:
 @scoped("hosts")
 async def set_down_interface_choice(body: DownInterfaceChoiceBody, request: Request):
     """Set the ticked interfaces, or all that match the filters, to never
-    monitored, back to by rules, or critical. ``skipped``: matching ones on
+    monitored, back to by rules, critical, or always monitored. ``skipped``: matching ones on
     devices the caller may not change."""
     if (body.interfaces is None) == (body.all_matching is None):
         raise HTTPException(status_code=400, detail="Give either interfaces or all_matching")

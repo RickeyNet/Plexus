@@ -83,6 +83,14 @@ describe('Settings tabs', () => {
     expect(state.loaded.has('device-credentials')).toBe(false);
   });
 
+  it('does not offer a non-admin the outage sources, even by their link', async () => {
+    state.role = 'user';
+    state.features = ['credentials'];
+    const html = await renderAt('/settings/outage-sources');
+    expect(html).toContain('appearance-tab-body');
+    expect(html).not.toContain('Outage Sources');
+  });
+
   it('shows a non-admin holding credentials only the credential sections of Authentication', async () => {
     state.role = 'user';
     state.features = ['credentials'];

@@ -46,6 +46,7 @@ SITE_WAN_LINK_COLUMNS = (
     "lat",
     "lng",
     "place",
+    "country",
 )
 _COLUMNS = ", ".join(SITE_WAN_LINK_COLUMNS)
 

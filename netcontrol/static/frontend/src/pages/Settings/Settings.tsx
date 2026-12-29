@@ -56,6 +56,7 @@ const CertificateSettingsSection = lazy(() =>
   import('./CertificateSettingsSection').then((m) => ({ default: m.CertificateSettingsSection })),
 );
 const NetFlowTab = lazy(() => import('./NetFlowTab').then((m) => ({ default: m.NetFlowTab })));
+const OutageSourcesTab = lazy(() => import('./OutageSourcesTab').then((m) => ({ default: m.OutageSourcesTab })));
 const NotificationsTab = lazy(() => import('./NotificationsTab').then((m) => ({ default: m.NotificationsTab })));
 const PluginsTab = lazy(() => import('./PluginsTab').then((m) => ({ default: m.PluginsTab })));
 const SecurityCheckTab = lazy(() => import('./SecurityCheckTab').then((m) => ({ default: m.SecurityCheckTab })));
@@ -81,6 +82,7 @@ type Tab =
   | 'netflow'
   | 'event-receivers'
   | 'listener-sources'
+  | 'outage-sources'
   | 'lab-images'
   | 'notifications'
   | 'webhooks'
@@ -158,6 +160,11 @@ const TAB_HELP: Record<Tab, { title: string; guide: string; text: string }> = {
     title: 'Listener Sources',
     guide: 'Administration#listener-sources',
     text: 'Choose which source addresses the syslog and SNMP trap receivers and the flow collector accept datagrams from: inventory hosts plus extra networks, or any source. Set a per-source rate limit for each listener and see how many datagrams each one dropped.',
+  },
+  'outage-sources': {
+    title: 'Outside Outage Sources',
+    guide: 'Meraki-Alerts#outside-outage-sources',
+    text: 'Outside services Plexus can ask whether an ISP or a country has a known outage when a link or site is down. Each one is off until you enter your own API key and turn it on; none is needed.',
   },
   'lab-images': {
     title: 'Lab Image Allowlist',
@@ -274,6 +281,7 @@ const ADMIN_GROUPS: { title: string; tabs: TabItem[] }[] = [
       { key: 'netflow', label: 'NetFlow' },
       { key: 'event-receivers', label: 'Syslog & Traps' },
       { key: 'listener-sources', label: 'Listener Sources' },
+      { key: 'outage-sources', label: 'Outage Sources' },
     ],
   },
   {
@@ -439,6 +447,7 @@ export function Settings() {
               {tab === 'netflow' && <NetFlowTab />}
               {tab === 'event-receivers' && <EventReceiversTab />}
               {tab === 'listener-sources' && <ListenerSourcesTab />}
+              {tab === 'outage-sources' && <OutageSourcesTab />}
               {tab === 'lab-images' && <LabImagesTab />}
               {tab === 'notifications' && <NotificationsTab />}
               {tab === 'webhooks' && <WebhooksTab />}

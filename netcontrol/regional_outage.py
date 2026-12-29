@@ -87,6 +87,8 @@ class SiteLink:
     lng: float | None = None
     # City, state and country, for a site with no position.
     place: str = ""
+    # The country code a vendor gives, for ``netcontrol.outage_sources``.
+    country: str = ""
     # "up", "degraded", "down", "unknown", or "" for a link not reported now.
     state: str = ""
     down_since: datetime | None = None

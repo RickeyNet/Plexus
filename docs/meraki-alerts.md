@@ -296,6 +296,93 @@ OPNsense), whatever organization or vendor they belong to, and pings nothing.
 A source is compared after its next collection following the upgrade, which
 stores the ISP and position of its links.
 
+### Outside outage sources
+
+Plexus can also ask an outside source whether an ISP or a country has a known
+outage. There are two sources, and each one's Settings entry says the same
+things in short:
+
+- **Cloudflare Radar** covers known internet outages and verified traffic
+  anomalies of an ISP's network or a whole country over the last 7 days. It
+  does not see a single site or circuit. The page does not mark it as paid; it
+  needs a Cloudflare account.
+- **ThousandEyes** covers network outages that ThousandEyes Internet Insights
+  detected on an ISP's network over the last 7 days. It does not see a single
+  site or circuit, and says nothing about a whole country. It is paid: it needs
+  your own ThousandEyes subscription with an **Internet Insights** license.
+
+Every source is off until an administrator turns it on with its own API key,
+and nothing needs one. Outage causes work without either: a cause is always
+worked out from what Plexus has already collected, as described above.
+
+To turn on Cloudflare Radar, create a Cloudflare API token with the **Radar
+Read** permission, open **Settings > Outage Sources** (administrators), and save
+the token as the **Cloudflare Radar API key**. Then tick **Use Cloudflare Radar**,
+which is available only once a key is saved. The page says for each source what
+it covers, whether it is paid and what is sent to it. The key is stored
+encrypted and never shown again; type a new one to replace it, or **Remove
+Cloudflare Radar key**, which asks first and turns the source off. Plexus must be able to reach
+`api.cloudflare.com` over HTTPS. Check that Cloudflare's terms for Radar data
+allow your use.
+
+**Country of sites whose vendor names none** is on the Cloudflare Radar entry
+only. ThousandEyes has no country field.
+
+**Test** sends the key you entered, or else the saved one, once and says whether
+it answered or refused the key. It saves nothing. For Cloudflare Radar it asks
+about one country: the one in the Country field, else the saved one, else US.
+For ThousandEyes it asks for the same outage list as below.
+
+**ThousandEyes** is turned on the same way, under **ThousandEyes**, with the
+OAuth bearer token of a ThousandEyes user as the **API key**. Plexus must be
+able to reach `api.thousandeyes.com` over HTTPS. It asks for the list of network
+outages of the last 7 days (`POST /v7/internet-insights/outages/filter`) and
+looks in it for the ISP's network number. The list is asked for once, kept for
+15 minutes, and only while an outage of a link with a known ISP is open. It
+backs causes as a report about the ISP's network does (below); it gives no
+country reports and names no power cuts. A token without access, or an account
+without the license, is shown as a refused key by **Test**, which asks for the
+same list. The token's default account group is the one asked.
+
+- **What is sent to Cloudflare Radar.** For each question, either the network
+  number (ASN) of the ISP or a two-letter country code, and your API key. No site
+  name, device, address or coordinates are sent. The network number comes from
+  the link's public address in the ASN database (`APP_FLOW_ASN_DB`); without it
+  an ISP is not asked about.
+- **What is sent to ThousandEyes.** A request for the network outages of the
+  last 7 days, which names no ISP, country or site, and your API key.
+- **Country.** For Cloudflare Radar's country question: the country code the
+  site's vendor gives (Cato gives one per site). For a site whose vendor gives
+  no country code (Meraki, OPNsense), the country saved with the source, if any.
+  A site whose vendor names a country that is not a two-letter code is not asked
+  about a country.
+- **When.** Only for open availability alerts of WAN uplinks, or of a site
+  that is offline, that dropped within the last 7 days. One question per
+  network number or country, whatever the number of sites; an answer is kept
+  for 15 minutes.
+- **What changes.** A report about the ISP's network (a known outage, or a
+  verified traffic anomaly of the network, which the alert words as less traffic
+  than usual) that covers the time of the drop is added to the evidence. An **Unknown** cause becomes **ISP link
+  down** with low confidence; ISP link, regional and degradation causes gain
+  one level of confidence, once for each source. **Power problem** gains a
+  level only from a report that names a power cut, on the ISP's network or
+  across the whole country. **VPN or hub problem** stays. Any other report
+  about the whole country is only added to the evidence.
+- **It is kept.** What a source added stays on the alert when a later regional
+  update changes the cause, also when the source no longer answers. A report
+  published after the alert was raised is added when that source is next asked,
+  unless it was published after the link came back, which is not added.
+- **A new occurrence.** When an open alert counts a new occurrence that has its
+  own cause, what a source had added goes with the old cause, until that source
+  is asked again and still reports the outage.
+- **When it does not answer.** The alerts stay as they are and nothing waits
+  for it. After a refused token it is left alone for an hour, and after a rate
+  limit for at least 15 minutes (saving the settings asks again).
+- **Where it shows.** On the alert's page. It is added after the alert was
+  raised, so the notification does not carry it, and an uplink alert that went
+  out as a notification only gets none. Host down alerts of inventory hosts
+  are not asked about.
+
 ### What Meraki reports about an availability alert
 
 A `topology_availability` alert only says that a Meraki device, uplink or
@@ -867,6 +954,9 @@ See the "Meraki alerts" section of [api-reference.md](api-reference.md) and
 - `GET /api/monitoring/meraki-alerts` (monitoring feature)
 - `GET` / `PUT /api/monitoring/meraki-alerts/settings` (admin)
 - `POST /api/monitoring/meraki-alerts/poll` (admin)
+- `GET /api/admin/outage-sources`, `PUT /api/admin/outage-sources/{source}`,
+  `POST /api/admin/outage-sources/{source}/test`
+  (admin; [outside outage sources](#outside-outage-sources))
 - `POST /api/webhooks/meraki` (Meraki only, shared secret)
 
 ## Troubleshooting
