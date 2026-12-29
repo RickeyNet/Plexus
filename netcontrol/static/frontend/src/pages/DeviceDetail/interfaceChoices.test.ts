@@ -54,7 +54,9 @@ describe('interface choices helpers', () => {
       out_rate_bps: 5,
       utilization_pct: 1,
     };
-    expect(withChoices([row], [choice({})], new Set(['Gi1/0/1']))[0]).toMatchObject({ in_rate_bps: 5, off: undefined });
+    const kept = withChoices([row], [choice({})], new Set(['Gi1/0/1']))[0]!;
+    expect(kept).toMatchObject({ in_rate_bps: 5 });
+    expect('off' in kept ? kept.off : undefined).toBeUndefined();
     expect(withChoices([row], [choice({})], new Set())).toEqual([
       expect.objectContaining({ in_rate_bps: null, status: '', off: 'Left out by its own choice' }),
     ]);
