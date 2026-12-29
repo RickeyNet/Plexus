@@ -333,3 +333,40 @@ async def test_a_ups_first_read_after_the_return(notices, after, expected):
     stored = json.loads((await _appliance_alert())["outage_cause"])
     assert stored["cause"] == expected
     assert len(notices) == sent
+
+
+def _read_at(minute: str, wan2: str = "active", losses: tuple[tuple[str, float], ...] = ()) -> dict:
+    """A reading at 11:``minute``, ``wan2`` carrying a loss sample for each
+    ``(end of its five minutes, percent)`` of ``losses``."""
+    snapshot = _snapshot(wan2)
+    snapshot["generated_at"] = f"2026-01-02 11:{minute}:00"
+    edge = next(e for e in snapshot["edges"] if e["kind"] == "uplink" and e["b_port"] == "wan2")
+    edge["metric_samples"] = [
+        {"start": f"2026-01-02 {end}:00", "at": f"2026-01-02 {end}:00", "loss_pct": loss, "latency_ms": 20.0}
+        for end, loss in losses
+    ]
+    return snapshot
+
+
+@pytest.mark.parametrize("status_read", [False, True])
+@pytest.mark.parametrize(
+    ("losses", "rose"),
+    [
+        ((("10:00", 0.0), ("10:50", 30.0), ("10:55", 30.0)), True),
+        # The same loss all along.
+        ((("10:00", 30.0), ("10:50", 30.0), ("10:55", 30.0)), False),
+        # One raised reading only.
+        ((("10:00", 0.0), ("10:55", 30.0)), False),
+    ],
+)
+async def test_stored_uplink_history_shows_degradation(notices, status_read, losses, rose):
+    """The reading that finds the drop has no sample: the history is the stored one."""
+    before = _read_at("00", losses=losses)
+    await tracking.record_snapshot_states("meraki", 41, before, now=before["generated_at"])
+    after = _read_at("05", "failed")
+    await tracking.record_snapshot_states(
+        "meraki", 41, after, now=after["generated_at"], status_read=status_read, base_snapshot=before
+    )
+    cause = _notice(notices, "topology uplink")["outage_cause"]
+    assert cause["cause"] == ("circuit_degradation" if rose else "isp_link_down")
+    assert any("packet loss rose from 0% to at least 30%" in line for line in cause["evidence"]) is rose

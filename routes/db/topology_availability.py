@@ -67,6 +67,7 @@ __all__ = [
     "TOPOLOGY_SLA_STATUS_COLUMNS",
     "record_topology_entity_metrics",
     "latest_topology_entity_metric_times",
+    "list_topology_entity_quality_samples",
     "get_topology_entity_metric_values",
     "get_topology_entity_metric_history",
     "purge_topology_entity_metrics",
@@ -1357,6 +1358,37 @@ async def latest_topology_entity_metric_times(
     finally:
         await db.close()
     return {(str(r["entity_type"]), str(r["entity_id"])): str(r["newest"]) for r in rows if r.get("newest")}
+
+
+async def list_topology_entity_quality_samples(
+    provider: str, org_ref: int, entity_type: str, entity_ids: Collection[str], *, since: str, until: str
+) -> dict[str, list[dict[str, Any]]]:
+    """``{entity_id: [{"sampled_at", "latency_ms", "loss_pct"}, ...]}`` (oldest
+    first): the raw samples with a latency or loss of these entities of one
+    source, taken from ``since`` to ``until``. One query for up to 500
+    entities."""
+    ids = sorted({str(i) for i in entity_ids})
+    found: dict[str, list[dict[str, Any]]] = {}
+    if not ids:
+        return found
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        for start in range(0, len(ids), 500):
+            chunk = ids[start : start + 500]
+            cursor = await db.execute(
+                f"""SELECT entity_id, sampled_at, latency_ms, loss_pct FROM topology_entity_metrics
+                    WHERE provider = ? AND org_ref = ? AND entity_type = ?
+                      AND entity_id IN ({",".join("?" * len(chunk))})
+                      AND sampled_at >= ? AND sampled_at <= ?
+                      AND (latency_ms IS NOT NULL OR loss_pct IS NOT NULL)
+                    ORDER BY sampled_at, id""",
+                (str(provider), int(org_ref), str(entity_type), *chunk, since, until),
+            )
+            for row in rows_to_list(await cursor.fetchall()):
+                found.setdefault(str(row.pop("entity_id")), []).append(row)
+    finally:
+        await db.close()
+    return found
 
 
 def _metric_window(days: int, now: str | None) -> tuple[str, str, str]:

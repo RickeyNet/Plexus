@@ -2,7 +2,8 @@
 snapshot.
 
 Nothing is asked of Meraki or of the site: uplinks, tunnels, loss and latency
-are read as the alert diagnostics read them (``wan_diagnostics``). A snapshot
+are read as the alert diagnostics read them (``wan_diagnostics``), and earlier
+loss and latency from what Plexus stored. A snapshot
 stored before the site carried its address has it only as the device's
 "Address" detail, and has no coordinates.
 """
@@ -19,7 +20,7 @@ from netcontrol.integrations.availability import EDGE_STATES, node_state
 from netcontrol.integrations.meraki.wan_diagnostics import parse_snapshot
 from netcontrol.port_links import meraki_device_of
 from netcontrol.site_wan_links import CircuitIsps
-from netcontrol.wan_facts import SiteWan, WanTunnel, WanUplink, name_networks
+from netcontrol.wan_facts import SiteWan, WanTunnel, WanUplink, add_stored_samples, name_networks
 
 
 def _text(value: Any) -> str | None:
@@ -131,6 +132,7 @@ async def read_sites_wan_facts(org_ref: int, snapshot: dict, site_ids: Collectio
     A circuit names the ISP of an uplink when its termination has the
     appliance's inventory host and the uplink as the interface."""
     sites = sites_wan_facts(snapshot, site_ids)
+    await add_stored_samples("meraki", org_ref, snapshot, sites.values(), lambda node: node[2:].upper())
     circuits = await CircuitIsps.load()
     hosts: dict[str, set[int]] = defaultdict(set)
     for host in await db.get_hosts_by_ids(circuits.host_ids) if circuits.host_ids else []:

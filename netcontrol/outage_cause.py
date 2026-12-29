@@ -32,7 +32,14 @@ from datetime import datetime, timedelta
 from statistics import median
 
 from netcontrol.integrations.traffic import parse_time
-from netcontrol.wan_facts import PowerSignal, RegionalOutage, SiteWan, WanSample, WanUplink
+from netcontrol.wan_facts import (
+    SAMPLE_HISTORY,
+    PowerSignal,
+    RegionalOutage,
+    SiteWan,
+    WanSample,
+    WanUplink,
+)
 
 POWER = "power"
 REGIONAL = "regional_isp_outage"
@@ -47,7 +54,7 @@ CONFIDENCES = ("low", "medium", "high")
 STALE_AFTER = timedelta(hours=1)
 # "Right before the drop", and what it is compared with.
 RECENT = timedelta(minutes=30)
-BASELINE = timedelta(hours=24)
+BASELINE = SAMPLE_HISTORY
 # How much of a change is a rise. Both conditions of a measure must hold.
 LOSS_FLOOR_PCT = 5.0
 LOSS_RISE_PCT = 5.0

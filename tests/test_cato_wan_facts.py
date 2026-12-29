@@ -85,3 +85,19 @@ async def test_a_site_with_one_link_down_names_the_isp_link(notices):
     cause = notice["outage_cause"]
     assert cause["cause"] == "isp_link_down"
     assert "WAN 02 (Example Cable) is down." in cause["evidence"]
+
+
+async def test_a_status_read_finds_degradation_in_the_stored_history(notices):
+    before = _snapshot()
+    edge = next(e for e in before["edges"] if e["kind"] == "uplink" and e["b_port"] == "WAN 02")
+    edge["metric_samples"] = [
+        {"start": at, "at": at, "loss_pct": loss, "latency_ms": 20.0}
+        for at, loss in (("2026-01-01 11:00:00", 0.0), (_at(0), 30.0), (_at(5), 30.0))
+    ]
+    await tracking.record_snapshot_states("cato", 42, before, now=_at(5))
+    await tracking.record_snapshot_states(
+        "cato", 42, _snapshot(10, second_up=False), now=_at(10), status_read=True, base_snapshot=before
+    )
+    (cause,) = [n["outage_cause"] for n in notices if n.get("outage_cause")]
+    assert cause["cause"] == "circuit_degradation"
+    assert any("packet loss rose from 0% to at least 30%" in line for line in cause["evidence"])

@@ -304,7 +304,7 @@ def _edge_type(provider: str, edge: dict) -> str:
     return ""
 
 
-def _edge_entity_id(provider: str, edge: dict) -> str:
+def edge_entity_id(provider: str, edge: dict) -> str:
     """Edge ids are positional ("e12"); the ends and label are not."""
     tag = _edge_label(provider, edge) or _text(edge.get("a_port")) or _text(edge.get("b_port"))
     return f"{_text(edge.get('kind'))}:{_text(edge.get('a'))}>{_text(edge.get('b'))}" + (f":{tag}" if tag else "")
@@ -317,7 +317,7 @@ def with_tracked_unplugged(provider: str, snapshot: dict, stored: list[dict]) ->
     a link stays out."""
     tracked = {str(r["entity_id"]) for r in stored if r["entity_type"] == "uplink"}
     lost = [
-        u for u in snapshot.get("unplugged_uplinks") or [] if _edge_entity_id(provider, u["edge"]) in tracked
+        u for u in snapshot.get("unplugged_uplinks") or [] if edge_entity_id(provider, u["edge"]) in tracked
     ]
     if not lost:
         return snapshot
@@ -559,7 +559,7 @@ def extract_entity_states(provider: str, org_ref: int, snapshot: dict | None) ->
         if _text(a.get("kind")) in _USER_KINDS or _text(b.get("kind")) in _USER_KINDS:
             continue  # remote users come and go: not an outage
         label = _edge_label(provider, edge)
-        entity_id = _edge_entity_id(provider, edge)
+        entity_id = edge_entity_id(provider, edge)
         device = b if entity_type == "uplink" else (a if a.get("kind") not in ("wan", "vpn_peer") else b)
         meta = {"kind": _text(edge.get("kind")), "a": a_id, "b": b_id, **traffic_meta(edge)}
         if _edge_detail(edge):

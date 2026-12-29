@@ -241,8 +241,12 @@ supplies.
   with no cause, stay a notification only.
 - A down summary does not list causes.
 - A Meraki site with one WAN that goes dark with no other sign reads
-  **Unknown**. Degradation is not found yet from Meraki readings, and power
-  only [after the site is back](#after-the-site-is-back).
+  **Unknown**. Power is found only
+  [after the site is back](#after-the-site-is-back).
+- **Circuit degradation** comes from the loss and latency Plexus stored for the
+  link, so a collection or a status read can find it. It needs an earlier
+  reading and two raised ones in the 30 minutes before the drop: Meraki and
+  Cato give five-minute readings, an OPNsense gateway one at each collection.
 - Which alerts are raised, held, muted or grouped does not depend on the
   cause. If it cannot be decided within a few seconds, the alert goes out
   without one.
