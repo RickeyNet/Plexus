@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import netcontrol.alert_outage_cause as outage
 import netcontrol.routes.topology_availability as tracking
@@ -274,6 +274,34 @@ async def test_a_restart_of_plexus_during_the_outage(notices):
     await tracking.record_snapshot_states("meraki", 41, _snapshot(), now="2026-01-02 00:20:00")
     stored = json.loads((await _appliance_alert())["outage_cause"])
     assert stored["cause"] == "power" and stored["confidence"] == "low"
+
+
+async def test_an_alert_a_person_resolved_before_the_site_was_back(notices):
+    """The site returns three hours after the resolve: the restart found then counts."""
+    await _darken()
+    alert_id = (await _appliance_alert())["id"]
+    assert await db_module.resolve_alerts_by_operator([alert_id], "operator") == 1
+    db = await db_module.get_db()
+    try:
+        await db.execute(
+            "UPDATE monitoring_alerts SET created_at = datetime('now', '-4 hours'), "
+            "cleared_at = datetime('now', '-3 hours'), resolved_at = datetime('now', '-3 hours') WHERE id = ?",
+            (alert_id,),
+        )
+        await db.commit()
+    finally:
+        await db.close()
+    await db_module.create_monitoring_alert(
+        host_id=HOST_ID, poll_id=None, alert_type="event", metric="device_restarted", message="Restarted", value=60.0
+    )
+    sent = len(notices)
+    await tracking.record_snapshot_states(
+        "meraki", 41, _snapshot(), now=datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
+    )
+    stored = json.loads((await _appliance_alert())["outage_cause"])
+    assert stored["cause"] == "power" and stored["confidence"] == "low"
+    assert stored["thought_at_the_time"]["cause"] == "unknown"
+    assert len(notices) == sent
 
 
 @pytest.mark.parametrize(("after", "expected"), [(timedelta(minutes=3), "power"), (timedelta(hours=1), "unknown")])
