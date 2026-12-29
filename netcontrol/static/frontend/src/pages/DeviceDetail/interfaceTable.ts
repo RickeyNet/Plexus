@@ -11,6 +11,8 @@ export interface InterfaceRow {
   name: string;
   alias?: string | null;
   status: string;
+  /** The mark shown in place of the status (left out, or not reported now). */
+  off?: string;
   speed_mbps: number;
   in_rate_bps: number | null;
   out_rate_bps: number | null;
@@ -42,7 +44,7 @@ export const INTERFACE_TIE_BREAK: Comparator<InterfaceRow> = (a, b) =>
   byInterfaceName(a, b) || a.if_index - b.if_index;
 
 /**
- * The rows whose name, alias or status contain every word of `query`
+ * The rows whose name, alias or status (or the mark shown in its place) contain every word of `query`
  * (case-insensitive). A blank query keeps all rows; a missing alias matches
  * nothing, so an alias-only search leaves out the interfaces without one.
  */
@@ -50,7 +52,7 @@ export function filterInterfaces<T extends InterfaceRow>(rows: readonly T[], que
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return [...rows];
   return rows.filter((r) => {
-    const hay = `${r.name}\n${r.alias ?? ''}\n${r.status}`.toLowerCase();
+    const hay = `${r.name}\n${r.alias ?? ''}\n${r.off ?? r.status}`.toLowerCase();
     return words.every((w) => hay.includes(w));
   });
 }
