@@ -55,19 +55,22 @@ async def request_json(
     json: Any = None,
     accept: str = "application/json",
     reset_header: str = "",
+    response_headers: dict[str, str] | None = None,
+    timeout_s: float = _TIMEOUT_SECONDS,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> Any:
     """The JSON a source answers with. A rate limit says how long to wait in
     ``retry-after``, or else in ``reset_header`` as the epoch time it ends.
-    Raises :class:`SourceError`."""
+    ``response_headers`` is filled with the headers of an answer, names in
+    lower case. Raises :class:`SourceError`."""
     try:
         response = await outbound_http.send_request(
             method,
             url,
             json=json,
             headers={"Authorization": f"Bearer {token}", "Accept": accept},
-            timeout_s=_TIMEOUT_SECONDS,
-            total_timeout_s=_TIMEOUT_SECONDS,
+            timeout_s=timeout_s,
+            total_timeout_s=timeout_s,
             transport=transport,
         )
     except (httpx.HTTPError, outbound_http.OutboundRequestError, OSError) as exc:
@@ -82,6 +85,8 @@ async def request_json(
         raise SourceError("rate_limited", wait)
     if response.status_code != 200:
         raise SourceError("unavailable")
+    if response_headers is not None:
+        response_headers.update(response.headers)
     try:
         return response.json()
     except ValueError as exc:

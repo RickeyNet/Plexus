@@ -702,13 +702,13 @@ The TLS certificates of inventory hosts (read by a scheduled TLS handshake on th
 
 ### Outage sources
 
-Optional outside sources asked about the ISP or country of an open outage. See [Outside outage sources](meraki-alerts.md#outside-outage-sources).
+Optional outside sources asked about the ISP (by network number or name), country or coordinates of an open outage. See [Outside outage sources](meraki-alerts.md#outside-outage-sources).
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET    | `/api/admin/outage-sources` | Admin. `sources`: each with `source`, `name`, `covers`, `paid`, `cost`, `sends` (what a request holds, one line each), `token_help`, `check_country`, `asks_country`, `enabled`, `has_api_token` and `country`. The token is never returned |
-| PUT    | `/api/admin/outage-sources/{source}` | Admin, audited. Any of `enabled` (needs a stored token), `api_token` (write-only; empty removes it and turns the source off) and `country` (two letters, or empty). `source` is `cloudflare_radar` or `thousandeyes`. Returns the same body as GET |
-| POST   | `/api/admin/outage-sources/{source}/test` | Admin, audited. Optional `api_token` (else the stored one; `400` when there is neither) and `country` (else the stored one, else `check_country`). Asks the source about that country (`thousandeyes` is asked for its outage list), saves nothing and returns `ok` and `message` (also `200` when the token is refused) |
+| GET    | `/api/admin/outage-sources` | Admin. `sources`: each with `source`, `name`, `covers`, `paid`, `cost`, `sends` (what a request holds, one line each), `token_help`, `check_country`, `asks_country`, `test_sends`, `enabled`, `has_api_token` and `country`. The token is never returned |
+| PUT    | `/api/admin/outage-sources/{source}` | Admin, audited. Any of `enabled` (needs a stored token), `api_token` (write-only; empty removes it and turns the source off) and `country` (two letters, or empty). `source` is `cloudflare_radar`, `thousandeyes`, `poweroutage_us` or `downdetector`. Returns the same body as GET |
+| POST   | `/api/admin/outage-sources/{source}/test` | Admin, audited. Optional `api_token` (else the stored one; `400` when there is neither) and `country` (else the stored one, else `check_country`). Asks the source about that country (`thousandeyes` is asked for its outage list, `poweroutage_us` about one fixed point, `downdetector` for one company of the country), saves nothing and returns `ok` and `message` (also `200` when the token is refused) |
 
 ### Meraki alerts
 Near-real-time Meraki alerts from the assurance-alert poll and the webhook receiver. See [meraki-alerts.md](meraki-alerts.md).
