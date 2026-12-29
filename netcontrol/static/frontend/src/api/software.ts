@@ -409,17 +409,31 @@ function invalidateAll(qc: ReturnType<typeof useQueryClient>) {
 
 // ── Queries ────────────────────────────────────────────────────────────────
 
+interface SoftwareFilters {
+  platform?: string;
+  source?: string;
+  search?: string;
+  eolFilter?: string;
+}
+
+function softwareQuery({ platform, source, search, eolFilter }: SoftwareFilters) {
+  const params = new URLSearchParams();
+  if (platform) params.set('platform', platform);
+  if (source) params.set('source', source);
+  if (search?.trim()) params.set('search', search.trim());
+  if (eolFilter) params.set('eol_status', eolFilter);
+  return params.size ? `?${params}` : '';
+}
+
+/** The overview filters end of life locally; the workbook needs that choice too. */
+export function softwareExportUrl(filters: SoftwareFilters = {}): string {
+  return `/api/software/export${softwareQuery(filters)}`;
+}
+
 export function useSoftwareOverview(platform: string, source: string, search: string) {
   return useQuery<SoftwareOverview>({
     queryKey: KEYS.overview(platform, source, search),
-    queryFn: ({ signal }) => {
-      const params: Record<string, string> = {};
-      if (platform) params.platform = platform;
-      if (source) params.source = source;
-      if (search.trim()) params.search = search.trim();
-      const qs = new URLSearchParams(params).toString();
-      return apiRequest(`/software/overview${qs ? `?${qs}` : ''}`, { signal });
-    },
+    queryFn: ({ signal }) => apiRequest(`/software/overview${softwareQuery({ platform, source, search })}`, { signal }),
   });
 }
 

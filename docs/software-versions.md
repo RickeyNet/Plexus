@@ -14,7 +14,7 @@ is the hardware lifecycle (end-of-life notices and support contracts; the
 `lifecycle` feature), described in [hardware-lifecycle.md](hardware-lifecycle.md).
 Each tab is shown only to users with its feature.
 
-- Permission: the `software` feature to view, `software.write` to refresh,
+- Permission: the `software` feature to view and export, `software.write` to refresh,
   acknowledge alerts and manage advisories and end-of-life entries, admin
   for the settings and the Cisco PSIRT credentials
 - API: `/api/software/*`
@@ -39,6 +39,17 @@ network firmware advisories. See [Ubuntu host monitoring](ubuntu-host-monitoring
    of a Cisco API Console application under **Settings**, then click **Sync
    Cisco PSIRT**. Plexus asks Cisco about every Cisco version it tracks and
    stores the advisories that affect them.
+
+## Export to Excel
+
+On **Software → Versions**, select **Export to Excel** beside the filters.
+The workbook includes devices that match the current search, **Platform**,
+**Source** and **End of life** choices, along with all their open alerts.
+To export every tracked device you can view, clear the search and select
+**All platforms**, **All sources** and **Any end-of-life status**.
+
+The **Devices** tab lists all matches. **Summary** shows the filters and
+counts. Each source with matching devices also has its own tab.
 
 ## Where the versions come from
 

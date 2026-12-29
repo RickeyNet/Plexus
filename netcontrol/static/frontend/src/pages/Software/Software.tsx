@@ -20,6 +20,7 @@ import {
   type SoftwareDevice,
   type SoftwarePlatformSpread,
   type SoftwareVersionChange,
+  softwareExportUrl,
   useAcknowledgeSoftwareAlert,
   useCveEnrichmentJob,
   useDeleteSoftwareAdvisory,
@@ -404,6 +405,14 @@ function VersionsTab() {
             </option>
           ))}
         </select>
+        <a
+          className="btn btn-secondary btn-sm"
+          href={softwareExportUrl({ platform, source, search, eolFilter })}
+          download
+          title="Download devices matching the current filters and all their open alerts, with a tab for each source."
+        >
+          Export to Excel
+        </a>
         <span className="toolbar-spacer" />
         {canWrite && (
           <button type="button" className="btn btn-secondary btn-sm" onClick={handleRefresh} disabled={refresh.isPending}>
@@ -478,7 +487,7 @@ function VersionsTab() {
         guide="Software-Versions-and-Vulnerabilities"
         pageKey="software"
         title="Software Versions & Vulnerability Alerts"
-        text="Every software version Plexus knows - inventory hosts polled by SNMP/SSH, and the Meraki, Cato and Cisco FMC devices of the latest topology collections - in one list, with the version spread per platform, a history of upgrades and downgrades, and alerts when a device runs a version an advisory or Cisco field notice names. Select a device's open alert counts by severity to see its advisories and field notices. The end-of-life filter counts each device once, using the worse of its release series and hardware statuses. Add advisories by hand, import them, or let Plexus ask Cisco PSIRT about every Cisco version it tracks; add field notices by hand or import them. The search also finds CVEs and Cisco bug IDs."
+        text="Every software version Plexus knows - inventory hosts polled by SNMP/SSH, and the Meraki, Cato and Cisco FMC devices of the latest topology collections - in one list, with the version spread per platform, a history of upgrades and downgrades, and alerts when a device runs a version an advisory or Cisco field notice names. Select a device's open alert counts by severity to see its advisories and field notices. The end-of-life filter counts each device once, using the worse of its release series and hardware statuses. Export to Excel downloads the filtered devices and all their open alerts, with a tab for each source. Add advisories by hand, import them, or let Plexus ask Cisco PSIRT about every Cisco version it tracks; add field notices by hand or import them. The search also finds CVEs and Cisco bug IDs."
       />
 
       <div className="stack">
