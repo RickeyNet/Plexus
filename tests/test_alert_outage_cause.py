@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 
 import netcontrol.alert_outage_cause as outage
 import netcontrol.routes.topology_availability as tracking
+import netcontrol.wan_facts as wan_facts
 import pytest
 import routes.database as db_module
 from netcontrol.integrations.meraki.normalize import build_snapshot
@@ -191,6 +192,21 @@ async def test_a_reading_that_hangs_does_not_hold_the_alert(notices, monkeypatch
     await _darken()
     assert (await _appliance_alert())["outage_cause"] is None
     assert "outage_cause" not in _notice(notices, "topology device")
+
+
+async def test_a_history_read_that_hangs_costs_only_the_history(notices, monkeypatch):
+    """The cause is then decided from the snapshot alone."""
+    asked: list[str] = []
+
+    async def _hang(*_args, **_kwargs):
+        asked.append("history")
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(db_module, "list_topology_entity_quality_samples", _hang)
+    monkeypatch.setattr(wan_facts, "SAMPLE_READ_SECONDS", 0.05)
+    await _go_from(_snapshot(), _snapshot("failed"))
+    assert asked
+    assert _notice(notices, "topology uplink")["outage_cause"]["cause"] == "isp_link_down"
 
 
 async def test_alert_without_a_cause_still_opens_and_keeps_one_once_known(notices):

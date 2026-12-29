@@ -276,6 +276,8 @@ alone, with no extra read and no ping:
   link, so a collection or a status read can find it. It needs an earlier
   reading and two raised ones in the 30 minutes before the drop: Meraki and
   Cato give five-minute readings, an OPNsense gateway one at each collection.
+  If the stored readings cannot be read in time, the cause is decided without
+  them.
 - Which alerts are raised, held, muted or grouped does not depend on the
   cause. If it cannot be decided within a few seconds, the alert goes out
   without one.

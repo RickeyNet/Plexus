@@ -14,6 +14,7 @@ lost its connectivity.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -29,6 +30,9 @@ LOGGER = configure_logging("plexus.wan_facts")
 
 # How far back the earlier loss and latency of an uplink go.
 SAMPLE_HISTORY = timedelta(hours=24)
+# For reading it. Well under the time all the causes of a collection share
+# (``alert_outage_cause.BUDGET_SECONDS``): a slow read costs the history only.
+SAMPLE_READ_SECONDS = 2.0
 
 
 @dataclass
@@ -135,7 +139,8 @@ async def add_stored_samples(
     read. A time the snapshot already has a sample of is left as it is.
 
     ``device_of`` turns the node id of a device into ``WanUplink.device``.
-    Never raises: without the history an uplink keeps what the snapshot had."""
+    Never raises: without the history, also when it is not read within
+    ``SAMPLE_READ_SECONDS``, an uplink keeps what the snapshot had."""
     until = parse_time(snapshot.get("generated_at"))
     if until is None:
         return
@@ -148,13 +153,16 @@ async def add_stored_samples(
             if key in uplinks:
                 links[edge_entity_id(provider, edge)] = uplinks[key]
     try:
-        stored = await db.list_topology_entity_quality_samples(
-            provider,
-            org_ref,
-            "uplink",
-            links,
-            since=store_time(until - SAMPLE_HISTORY),
-            until=store_time(until),
+        stored = await asyncio.wait_for(
+            db.list_topology_entity_quality_samples(
+                provider,
+                org_ref,
+                "uplink",
+                links,
+                since=store_time(until - SAMPLE_HISTORY),
+                until=store_time(until),
+            ),
+            SAMPLE_READ_SECONDS,
         )
     except Exception as exc:  # noqa: BLE001 - the cause is decided without it
         LOGGER.warning("wan facts: %s org %s history not read: %s", provider, org_ref, type(exc).__name__)
