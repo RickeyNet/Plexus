@@ -269,9 +269,15 @@ alone, with no extra read and no ping:
   limited to some devices can see it. A degraded link's alert, and an alert
   with no cause, stay a notification only.
 - A down summary does not list causes.
-- A Meraki site with one WAN that goes dark with no other sign reads
-  **Unknown**. Power is found only
-  [after the site is back](#after-the-site-is-back).
+- A **UPS on battery** at the site is considered when the alert is raised. If
+  Plexus already holds that alert, still open or cleared only after the drop,
+  and last read it on battery within the two hours before the drop, a site that
+  no longer answers reads **Power problem** at once. The devices that count as
+  at the site are those under [After the site is back](#after-the-site-is-back).
+- A Meraki site with one WAN that goes dark with no such UPS alert or other sign
+  reads **Unknown**. A later look,
+  [after the site is back](#after-the-site-is-back), can still find a power
+  problem.
 - **Circuit degradation** comes from the loss and latency Plexus stored for the
   link, so a collection or a status read can find it. It needs an earlier
   reading and two raised ones in the 30 minutes before the drop: Meraki and
