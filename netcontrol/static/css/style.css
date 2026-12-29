@@ -5320,6 +5320,23 @@ code {
     box-shadow: inset 3px 0 0 var(--primary);
 }
 
+/* A device's interface tables on a phone: Polling is the last of many columns
+   and the name is out of view once scrolled to it. Repeat the name above the
+   control, and let the control's buttons wrap so both fit the window. */
+@media (max-width: 640px) {
+    .data-table td.polling-cell[data-name]::before {
+        content: attr(data-name);
+        display: block;
+        min-width: 10rem;
+        font-weight: 600;
+        overflow-wrap: anywhere;
+    }
+
+    .polling-cell .polling-controls {
+        flex-wrap: wrap;
+    }
+}
+
 .data-table.table-sticky th {
     position: sticky;
     top: 0;

@@ -486,7 +486,9 @@ function PollingTd({ row, polling }: { row: MergedInterface; polling: Polling | 
   if (!polling) return null;
   const choice = row.choice;
   return (
-    <td>
+    // data-name: on a phone the name column scrolls out of view, so the style
+    // sheet repeats the name above the control.
+    <td className="polling-cell" data-name={choice ? row.name : undefined}>
       {choice ? (
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.3rem' }}>
           {polling.mute && <MuteButton choice={choice} mute={polling.mute} />}

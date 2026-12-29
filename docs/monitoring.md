@@ -327,7 +327,9 @@ a 1 Gbit/s port reads its real fill. The utilization alert rules and
 charts use it.
 
 The tab's tables list every interface once, with its figures, its **Critical**
-control and its **Polling** choice in the same row:
+control and its **Polling** choice in the same row (in a window 640px wide or
+narrower, the **Polling** column also shows the interface's name above the
+choice, since the name column scrolls out of view):
 
 - **To change a choice**, pick **By rules**, **Always** or **Never** and press
   **Save**. Until the next poll the row says what will happen, for example

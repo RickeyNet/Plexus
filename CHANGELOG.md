@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed: Monitoring: on a device's **Interfaces** tab, muting or unmuting one interface now shows the busy spinner on that row's button only; the other rows' buttons are disabled without one. Before, every row showed it.
+- Fixed: Monitoring: in a narrow window, such as on a phone, each **Polling** choice on a device's **Interfaces** tab now shows the interface's name above it, so you can see which interface you are changing after scrolling sideways.
 - Fixed: Monitoring: at a site where one WAN device is offline and another is not, the likely cause of an outage no longer says that a link of the offline device works.
 - Fixed: Monitoring, Meraki: a site whose uplink status was not collected no longer loses its VPN tunnels when Plexus works out the likely cause of an outage.
 - Fixed: Topology: a device that a switch hears over both CDP and LLDP on one port, such as a Meraki access point on a Cisco Catalyst switch, is now drawn with one link instead of two.
