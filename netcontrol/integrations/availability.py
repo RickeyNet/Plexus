@@ -81,6 +81,8 @@ EDGE_STATES: dict[str, str] = {
     "reachable": "up",
     "degraded": "degraded",
     "unreachable": "down",
+    # A Meraki uplink that was tracked (``with_tracked_unplugged``).
+    "not connected": "down",
 }
 
 # Measurements a normaliser may put on an edge or node as ``metrics``
@@ -300,6 +302,30 @@ def _edge_type(provider: str, edge: dict) -> str:
     if kind in ("stack", "manage"):
         return "link"  # an HA pair / cluster link, an Appgate peer link
     return ""
+
+
+def _edge_entity_id(provider: str, edge: dict) -> str:
+    """Edge ids are positional ("e12"); the ends and label are not."""
+    tag = _edge_label(provider, edge) or _text(edge.get("a_port")) or _text(edge.get("b_port"))
+    return f"{_text(edge.get('kind'))}:{_text(edge.get('a'))}>{_text(edge.get('b'))}" + (f":{tag}" if tag else "")
+
+
+def with_tracked_unplugged(provider: str, snapshot: dict, stored: list[dict]) -> dict:
+    """``snapshot`` with those of its ``unplugged_uplinks`` (WAN ports with
+    no link) that ``stored``, the source's state rows, already tracks: such a
+    link worked or was reported before, so it is down. A port that never had
+    a link stays out."""
+    tracked = {str(r["entity_id"]) for r in stored if r["entity_type"] == "uplink"}
+    lost = [
+        u for u in snapshot.get("unplugged_uplinks") or [] if _edge_entity_id(provider, u["edge"]) in tracked
+    ]
+    if not lost:
+        return snapshot
+    return {
+        **snapshot,
+        "nodes": [*(snapshot.get("nodes") or []), *(u["node"] for u in lost)],
+        "edges": [*(snapshot.get("edges") or []), *(u["edge"] for u in lost)],
+    }
 
 
 def _edge_name(entity_type: str, label: str, edge: dict, a: dict, b: dict) -> str:
@@ -532,10 +558,8 @@ def extract_entity_states(provider: str, org_ref: int, snapshot: dict | None) ->
         a, b = nodes.get(a_id) or {}, nodes.get(b_id) or {}
         if _text(a.get("kind")) in _USER_KINDS or _text(b.get("kind")) in _USER_KINDS:
             continue  # remote users come and go: not an outage
-        # Edge ids are positional ("e12"); the ends and label are not.
         label = _edge_label(provider, edge)
-        tag = label or _text(edge.get("a_port")) or _text(edge.get("b_port"))
-        entity_id = f"{_text(edge.get('kind'))}:{a_id}>{b_id}" + (f":{tag}" if tag else "")
+        entity_id = _edge_entity_id(provider, edge)
         device = b if entity_type == "uplink" else (a if a.get("kind") not in ("wan", "vpn_peer") else b)
         meta = {"kind": _text(edge.get("kind")), "a": a_id, "b": b_id, **traffic_meta(edge)}
         if _edge_detail(edge):

@@ -422,6 +422,8 @@ class _Builder:
 
         self.nodes: dict[str, dict] = {}
         self.edges: list[dict] = []
+        # WAN ports with no link (``availability.with_tracked_unplugged``).
+        self.unplugged: list[dict] = []
         # LLDP / CDP neighbors by serial and port (``port_links``).
         self.port_neighbors: list[dict[str, str]] = []
         self._pair_edges: dict[frozenset, list[dict]] = {}
@@ -738,8 +740,11 @@ class _Builder:
                 continue
             for uplink in row.get("uplinks") or []:
                 raw_status = str(uplink.get("status") or "").lower()
-                if raw_status in ("", "not connected"):
+                if not raw_status:
                     continue
+                # Nothing plugged in, or a link that was lost: one collection
+                # cannot tell, so it is listed apart from the map.
+                unplugged = raw_status == "not connected"
                 iface = str(uplink.get("interface") or "wan")
                 wan_id = f"w:{serial}:{iface}"
                 samples = history.get((str(serial), iface)) or []
@@ -768,7 +773,7 @@ class _Builder:
                         ],
                     ),
                 )
-                self.nodes[wan_id] = {
+                wan = {
                     "id": wan_id,
                     "kind": "wan",
                     "label": f"{iface.upper()} {address}".strip(),
@@ -781,7 +786,12 @@ class _Builder:
                     "parent": node_id,
                     "sections": wan_sections,
                 }
-                edge = self._add_edge(wan_id, node_id, "uplink", a_port="", b_port=iface, status=raw_status)
+                if unplugged:
+                    edge: dict | None = {"a": wan_id, "b": node_id, "kind": "uplink", "b_port": iface, "status": raw_status}
+                    self.unplugged.append({"node": wan, "edge": edge})
+                else:
+                    self.nodes[wan_id] = wan
+                    edge = self._add_edge(wan_id, node_id, "uplink", a_port="", b_port=iface, status=raw_status)
                 if edge is not None and samples:
                     # Stored bucket by bucket by availability tracking.
                     edge["metric_samples"] = samples
@@ -1996,6 +2006,7 @@ def build_snapshot(raw: dict, inventory: InventoryIndex | None = None) -> dict[s
         "sites": sites,
         "nodes": nodes,
         "edges": builder.edges,
+        **({"unplugged_uplinks": builder.unplugged} if builder.unplugged else {}),
         # The appliances' DHCP subnets for the DHCP pool monitoring, when read.
         **({"dhcp_pools": pools} if (pools := dhcp_snapshot_pools(raw)) else {}),
         # The MR access points with clients and channel use, when read.

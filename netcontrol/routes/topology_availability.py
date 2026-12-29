@@ -69,6 +69,7 @@ from netcontrol.integrations.availability import (
     certificate_expiry_text,
     clean_entity_types,
     extract_entity_states,
+    with_tracked_unplugged,
 )
 from netcontrol.integrations.link_metrics import SAMPLE_KEYS, lookback_since, new_samples
 from netcontrol.integrations.meraki.alerts import DEVICE_DOWN
@@ -915,6 +916,13 @@ async def record_snapshot_states(
         await site_wan_links.note_read(provider, org_ref, read_at)
     try:
         snapshot = snapshot or {}
+        # A tracked link that now reads as an empty port is down, not gone.
+        # Read here: without the stored rows such a link would be deleted.
+        if snapshot.get("unplugged_uplinks") or (base_snapshot or {}).get("unplugged_uplinks"):
+            stored = await db.list_topology_entity_states(provider, org_ref)
+            snapshot = with_tracked_unplugged(provider, snapshot, stored)
+            if base_snapshot:
+                base_snapshot = with_tracked_unplugged(provider, base_snapshot, stored)
         entities = [e.as_dict() for e in extract_entity_states(provider, org_ref, snapshot)]
         # The roles as they were, before this collection overwrites them.
         roles_before = await _stored_roles(provider, org_ref, entities)

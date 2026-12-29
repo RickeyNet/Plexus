@@ -215,6 +215,11 @@ Socket's alert is kept (as below); a site's cause is in its notification. See
 [Vendor monitoring coverage](vendor-monitoring-coverage.md) for what Cato
 supplies.
 
+A Meraki uplink that reads **not connected**, or a Cato WAN link that is
+disconnected with no public address, is down when Plexus already tracks that
+link. A port that never had a link is ignored. A link you unplug for good stays
+down: mute it or mark it not monitored.
+
 An OPNsense gateway that goes down alerts as a WAN uplink, and its
 notification carries the cause. A firewall that cannot be reached at all is
 not read, so no cause comes from it. See
