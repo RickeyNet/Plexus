@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Topology: a device that a switch hears over both CDP and LLDP on one port, such as a Meraki access point on a Cisco Catalyst switch, is now drawn with one link instead of two.
 - Fixed: Monitoring: the **Top Interfaces by Utilization** chart on a device's **Interfaces** tab no longer shows an old figure for an interface that is left out of polling or not reported now.
 - Fixed: Monitoring: the search on a device's **Interfaces** tab now finds interfaces by the mark in their **Status** column, such as **left out** or **not reported**.
 - Monitoring: customers with their own ThousandEyes subscription and Internet Insights license can turn **ThousandEyes** on under **Settings > Outage Sources**; a network outage it reports for the ISP of a down link is added to the alert's likely cause. It is off until an administrator enters an API token. See [Outside outage sources](docs/meraki-alerts.md#outside-outage-sources).
