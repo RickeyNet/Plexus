@@ -32,6 +32,7 @@ import routes.database as db
 
 from netcontrol import inventory_sites
 from netcontrol.floor_geometry import valid_latlng
+from netcontrol.integrations.meraki.forwarding import is_public_address
 from netcontrol.integrations.meraki.wan_diagnostics import norm_iface
 from netcontrol.integrations.traffic import parse_time, store_time
 from netcontrol.outage_cause import POWER, REGIONAL, keep_outside, regional_cause
@@ -185,6 +186,8 @@ async def _read_links(provider: str, org_ref: int, snapshot: dict, entities: lis
             place=_place(site),
             country=_text(site.get("country_code")).upper(),
             up=uplink.state in ("up", "degraded"),
+            # Not stored: whether this read could tell the network number.
+            addressed=is_public_address(uplink.public_ip),
         )
     return rows
 
@@ -223,11 +226,12 @@ async def _status_reads() -> dict[tuple[str, int], datetime | None]:
 async def record(
     provider: str, org_ref: int, snapshot: dict, entities: list[dict], *, clean: Collection[str] = ()
 ) -> None:
-    """Store the links of a full collection. A link that is down keeps the
-    network number it had, and its ISP when nothing names one now: vendors
-    leave the address of a failed link out, and without its number it would
-    not be compared with the links of its ISP that work. A link the collection does not report is forgotten only
-    when that proves it is gone (``clean``, see ``clean_entity_types``) and
+    """Store the links of a full collection. A link that is down, or up (also
+    reconnecting) with no public address, keeps the network number it had, and
+    its ISP when nothing names one now: vendors leave the address of such a
+    link out, and without its number it would not be compared with the links
+    of its ISP that work. A link the collection does not report is forgotten
+    only when that proves it is gone (``clean``, see ``clean_entity_types``) and
     its device works: an offline device reports no links."""
     try:
         old = {str(r["entity_id"]): r for r in await db.list_site_wan_links(provider, org_ref)}
@@ -235,7 +239,11 @@ async def record(
         changed = []
         for row in rows:
             before = old.get(row["entity_id"])
-            if before and not row["up"] and row["asn"] is None:
+            if (
+                before
+                and row["asn"] is None
+                and (not row["up"] or (not row["addressed"] and before["asn"] is not None))
+            ):
                 row["asn"] = before["asn"]
                 if not row["isp"]:
                     row.update(isp=before["isp"], isp_source=before["isp_source"])
