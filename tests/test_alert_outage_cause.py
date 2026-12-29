@@ -370,3 +370,61 @@ async def test_stored_uplink_history_shows_degradation(notices, status_read, los
     cause = _notice(notices, "topology uplink")["outage_cause"]
     assert cause["cause"] == ("circuit_degradation" if rose else "isp_link_down")
     assert any("packet loss rose from 0% to at least 30%" in line for line in cause["evidence"]) is rose
+
+
+async def _sql(*statements: str) -> None:
+    db = await db_module.get_db()
+    try:
+        for statement in statements:
+            await db.execute(statement)
+        await db.commit()
+    finally:
+        await db.close()
+
+
+async def _go_dark_with_ups(*, ups: str = "open", elsewhere: bool = False, other_group: bool = False) -> None:
+    """The site goes dark at ``T1``; before that a UPS was read on battery,
+    still ``open`` then or ``ended`` before it, at the site or ``elsewhere``."""
+    await _add_host()
+    await _add_ups_on_battery()
+    cleared = "'2026-01-01 23:40:00'" if ups == "ended" else "NULL"
+    await _sql(
+        "UPDATE monitoring_alerts SET created_at = '2026-01-01 23:30:00', "
+        f"last_seen_at = '2026-01-01 23:35:00', cleared_at = {cleared} WHERE metric = 'ups_on_battery'"
+    )
+    if elsewhere:
+        await _sql(
+            "INSERT INTO geo_sites (id, name) VALUES (942, 'Depot')",
+            "INSERT INTO geo_floors (id, site_id, name) VALUES (942, 942, 'Ground')",
+            f"UPDATE geo_placements SET floor_id = 942 WHERE host_id = {UPS_ID}",
+        )
+    if other_group:
+        await _sql(
+            "INSERT INTO inventory_groups (id, name) VALUES (942, 'Power')",
+            f"UPDATE hosts SET group_id = 942 WHERE id = {UPS_ID}",
+        )
+    before, dark = _snapshot(), _snapshot(status="offline")
+    before["generated_at"], dark["generated_at"] = T0, T1
+    await _go_from(before, dark)
+
+
+@pytest.mark.parametrize(
+    ("other_group", "said"),
+    [(False, "branch-ups.example.com was running on battery."), (True, "A UPS at the site was running on battery.")],
+)
+async def test_a_dark_site_with_a_ups_on_battery_alerts_as_a_power_cut(notices, other_group, said):
+    await _go_dark_with_ups(other_group=other_group)
+    stored = json.loads((await _appliance_alert())["outage_cause"])
+    assert stored["cause"] == "power" and stored["confidence"] == "medium"
+    assert said in stored["evidence"]
+    notice = _notice(notices, "topology device")
+    assert notice["outage_cause"] == stored
+    assert ("branch-ups" in "\n".join(notice_lines(notice))) is not other_group
+
+
+@pytest.mark.parametrize(("ups", "elsewhere"), [("ended", False), ("open", True)])
+async def test_a_ups_that_does_not_belong_to_the_drop_changes_nothing(notices, ups, elsewhere):
+    await _go_dark_with_ups(ups=ups, elsewhere=elsewhere)
+    stored = json.loads((await _appliance_alert())["outage_cause"])
+    assert stored["cause"] == "unknown"
+    assert not any("battery" in line for line in stored["evidence"])
