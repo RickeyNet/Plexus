@@ -501,7 +501,9 @@ async def _notify(alerts: list[dict], raw_settings: dict[str, str]) -> int:
     advisories = {a["advisory_id"]: a for a in await db.list_software_advisories()}
     sent = 0
     for alert in alerts:
-        if not severity_at_least(alert["severity"], floor):
+        # Check the evaluated match as well as the current advisory below:
+        # a feed may have changed the range since the alert was evaluated.
+        if alert.get("match_confidence") == UNCONFIRMED or not severity_at_least(alert["severity"], floor):
             continue
         device = devices.get(alert["device_key"]) or {}
         advisory = advisories.get(alert["advisory_id"]) or {}

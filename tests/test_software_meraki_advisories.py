@@ -9,9 +9,11 @@ No network: Cisco's product search and the CSAF documents are
 from __future__ import annotations
 
 import asyncio
+import importlib
 
 import httpx
 import netcontrol.routes.software as software_routes
+import pytest
 import routes.database as db_module
 from netcontrol.integrations.software.psirt import PsirtClient
 
@@ -179,14 +181,107 @@ def test_meraki_match_fixed_release_and_unconfirmed_match(api, monkeypatch):
     assert alerts[("mx-old", MX_ID)]["match_confidence"] == "confirmed"
     # Already on the fixed release: no alert for that advisory.
     assert ("mx-fixed", MX_ID) not in alerts
-    # No affected version stated: matched to the family, shown as information.
+    # No affected version stated: retain the advisory rating and flag the match.
     unconfirmed = alerts[("mr-1", MR_ID)]
-    assert unconfirmed["severity"] == "info" and unconfirmed["match_confidence"] == "unconfirmed"
+    assert unconfirmed["severity"] == "high" and unconfirmed["match_confidence"] == "unconfirmed"
     assert unconfirmed["match_note"] == "Affected version not stated by Cisco"
+    assert alerts[("mr-1", f"{BOTH_ID}:meraki-mr")]["severity"] == "medium"
     assert ("mx-old", f"{BOTH_ID}:meraki-mx") in alerts and ("mr-1", f"{BOTH_ID}:meraki-mr") in alerts
     assert ("mr-1", MX_ID) not in alerts and ("mx-old", MR_ID) not in alerts
     # Only the confirmed alert reaches the channels, though the floor is info.
     assert [e["dedup_key"] for e in fake.sent] == [f"software:meraki:1:mx-old:{MX_ID}"]
+
+
+def test_only_unconfirmed_high_alerts_agree_across_the_software_page(api, monkeypatch):
+    fake = _setup(api, monkeypatch)
+    device = _entry("mr-1", "meraki-mr", "30.5")
+
+    async def _collect():
+        return [device]
+
+    monkeypatch.setattr(software_routes, "collect_software_entries", _collect)
+    for advisory_id in (MR_ID, BOTH_ID):
+        asyncio.run(
+            db_module.upsert_software_advisory(
+                {
+                    "advisory_id": advisory_id,
+                    "source": "cisco-psirt-meraki",
+                    "platform": "meraki-mr",
+                    "affected_versions": ["*"],
+                    "severity": "high",
+                    "cvss": 8.1,
+                }
+            )
+        )
+    assert api.post("/api/software/refresh").json()["alerts"]["new"] == 2
+    overview = api.get("/api/software/overview").json()
+    (row,) = overview["devices"]
+    assert (row["alert_count"], row["worst_severity"]) == (2, "high")
+    assert overview["summary"]["alerts_by_severity"] == {"high": 2}
+    assert overview["summary"]["critical_alerts"] == 2
+    dialog = api.get("/api/software/alerts", params={"device_key": device["device_key"]}).json()["alerts"]
+    for alerts in (overview["alerts"], dialog):
+        assert {a["advisory_id"] for a in alerts} == {MR_ID, BOTH_ID}
+        assert all(a["severity"] == "high" and a["match_confidence"] == "unconfirmed" for a in alerts)
+        assert all(a["match_note"] == "Affected version not stated by Cisco" for a in alerts)
+    # Even a known-exploited re-notification and a reopen stay silent.
+    asyncio.run(software_routes.evaluate_software_alerts(renotify_advisories={MR_ID}))
+    asyncio.run(db_module.sync_software_alerts([]))
+    assert api.post("/api/software/refresh").json()["alerts"]["reopened"] == 2
+    assert fake.sent == []
+
+
+async def _upgrade_legacy_alerts():
+    db = await db_module.get_db()
+    try:
+        # Simulate old info rows with the new column's default, before backfill.
+        await db.execute("UPDATE software_alerts SET severity = 'info', match_confidence = 'confirmed'")
+        await importlib.import_module("routes.migrations.0260_software_alert_confidence").up(db)
+    finally:
+        await db.close()
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_meraki_confirmation_notifies_once(api, monkeypatch, legacy):
+    fake = _setup(api, monkeypatch)
+    fake.csaf_status = 503
+    assert _sync(api)["status"] == "completed"
+    before = _alerts()[("mx-old", MX_ID)]
+    assert before["severity"] == "high" and before["match_confidence"] == "unconfirmed"
+    assert fake.sent == []
+
+    if legacy:
+        # Version data can arrive immediately after upgrade, before a refresh.
+        asyncio.run(_upgrade_legacy_alerts())
+    fake.csaf_status = 0
+    assert _sync(api)["status"] == "completed"
+    assert _sync(api)["status"] == "completed"
+    alerts = _alerts()
+    after = alerts[("mx-old", MX_ID)]
+    assert after["id"] == before["id"] and after["severity"] == "high" and after["match_confidence"] == "confirmed"
+    assert ("mx-fixed", MX_ID) not in alerts
+    assert [e["dedup_key"] for e in fake.sent] == [f"software:meraki:1:mx-old:{MX_ID}"]
+
+
+def test_refresh_corrects_legacy_info_without_notifying_or_losing_acknowledgement(api, monkeypatch):
+    fake = _setup(api, monkeypatch)
+    fake.csaf_status = 503
+    assert _sync(api)["status"] == "completed"
+    original = _alerts()[("mx-old", MX_ID)]
+    assert asyncio.run(db_module.acknowledge_software_alert(original["id"], "operator"))
+
+    asyncio.run(_upgrade_legacy_alerts())
+    before = _alerts()[("mx-old", MX_ID)]
+    assert before["severity"] == "info" and before["acknowledged_at"]
+    monkeypatch.setattr(software_routes, "collect_software_entries", db_module.list_software_versions)
+    result = api.post("/api/software/refresh").json()["alerts"]
+    assert result["new"] == result["reopened"] == result["notified"] == 0
+    corrected = _alerts()[("mx-old", MX_ID)]
+    assert corrected["severity"] == "high" and corrected["match_confidence"] == "unconfirmed"
+    assert corrected["acknowledged_by"] == "operator"
+    for field in ("id", "first_seen", "acknowledged_at"):
+        assert corrected[field] == before[field]
+    assert fake.sent == []
 
 
 def test_advisory_without_a_family_matches_devices_of_unknown_family(api, monkeypatch):
@@ -202,7 +297,7 @@ def test_advisory_without_a_family_matches_devices_of_unknown_family(api, monkey
     # Only the advisory naming no family is kept for the unknown-family search.
     assert stored[CW_ID]["platform"] == "meraki" and MR_ID not in stored
     alert = _alerts()[("cw-1", CW_ID)]
-    assert alert["match_confidence"] == "unconfirmed" and alert["severity"] == "info"
+    assert alert["match_confidence"] == "unconfirmed" and alert["severity"] == "high"
     assert ("mx-old", CW_ID) not in _alerts()
 
 
@@ -350,7 +445,7 @@ def test_ios_answer_for_a_meraki_stored_id_never_widens_the_meraki_record(api, m
     assert by_device["mr-1"] == {f"{MR_ID}:meraki-mr", f"{BOTH_ID}:meraki-mr"}
     assert by_device["mx-fixed"] == {f"{BOTH_ID}:meraki-mx"} and "other-1" not in by_device
     unconfirmed = alerts[("mr-1", f"{MR_ID}:meraki-mr")]
-    assert unconfirmed["severity"] == "info" and unconfirmed["match_confidence"] == "unconfirmed"
+    assert unconfirmed["severity"] == "high" and unconfirmed["match_confidence"] == "unconfirmed"
     assert alerts[("mx-old", f"{MX_ID}:meraki-mx")]["match_confidence"] == "confirmed"
     assert not [e for e in fake.sent if "mr-1" in e["dedup_key"] or "other-1" in e["dedup_key"]]
 

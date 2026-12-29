@@ -394,7 +394,7 @@ Open alerts follow the advisory: an alert's severity is its advisory's, so
 the alert list, the device table and the summary show the enriched severity
 at the next evaluation, which a run ends with. No notification is sent for
 a severity that changes; when an advisory that was enriched before becomes
-known exploited, its open alerts are sent to the notification channels once
+known exploited, its confirmed open alerts are sent to the notification channels once
 more (subject to the severity floor; the message says *known exploited*).
 The first run re-notifies nothing, and nor does the first run after a failed
 KEV download.
@@ -503,7 +503,7 @@ users see the reason only. The page reads this from the overview's
 [advisory coverage](#advisory-coverage); with a Plexus server from before
 that list existed, the line and the warnings are not shown.
 
-A new or reopened alert at or above the severity floor in **Settings**
+A new or reopened alert for a confirmed match at or above the severity floor in **Settings**
 (default: high) is sent to the notification channels configured under
 **Settings → Notifications**, like a monitoring alert: critical and high
 advisories arrive as *critical*, medium as *warning*, low and info as
@@ -513,7 +513,23 @@ the CVSS score as the value and a dedup key of
 version, the advisory, the first fixed versions and up to three bug IDs; a
 field notice reads "affected by field notice FN74035: ...".
 
-**Meraki and firmware alerts.** An advisory that states no affected firmware for a Meraki family is **unconfirmed**: it matches every device of that family whose version is not already at or above the fix of its own release train, its severity is **info**, the alert shows an **Unconfirmed** marker ("Affected version not stated by Cisco"), and it is never sent to a notification channel. A later sync that gets a range replaces the unconfirmed match. Firmware status findings (see Meraki firmware status) are alerts of severity info or low and follow the severity floor like any other alert, so at the default (high) they are not sent.
+**Meraki and firmware alerts.** When an advisory names a Meraki family but
+no affected firmware, the alert shows **Unconfirmed** ("Affected version
+not stated by Cisco"). It matches devices in that family unless they already
+run a fixed or later version in their release train. The device row, its
+dialog, the alert list and the counts all use the advisory's severity. For
+example, two unconfirmed high alerts show as **2 high**. The next refresh
+corrects older **info** labels without sending notifications or clearing
+acknowledgements.
+
+An unconfirmed match never goes to a notification channel, even at the
+lowest severity floor. If a later sync confirms that the device's version
+is affected, Plexus sends one notification, subject to the usual settings.
+If the version is outside the affected range, the alert closes.
+
+Firmware status findings (see Meraki firmware status) are alerts of severity
+info or low and follow the severity floor like any other alert, so at the
+default (high) they are not sent.
 
 ## Software end of life
 
@@ -761,7 +777,8 @@ Every write is recorded in the audit log under category `software`. Tables:
 `software_alerts`, `software_settings` (migration 0067), `cve_enrichment` and
 the advisories' severity source and KEV columns (migration 0129), `software_eol_entries`
 and `software_versions.major_upgrade` (migration 0130), the advisories' `kind` and
-`bug_ids_json` (migration 0185).
+`bug_ids_json` (migration 0185), and `software_alerts.match_confidence`
+(migration 0260).
 
 ### Advisory coverage
 

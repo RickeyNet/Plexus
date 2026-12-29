@@ -587,22 +587,18 @@ def advisory_applies(device: dict, advisory: dict) -> bool:
 
 
 def find_advisory_matches(devices: list[dict], advisories: list[dict]) -> list[dict[str, Any]]:
-    """Every ``(device_key, advisory_id, severity)`` where the advisory
-    applies to the device, most severe first."""
+    """Matching devices and advisories, most severe first. Confidence in the
+    version match is independent of the advisory's severity."""
     matches: list[dict[str, Any]] = []
     for device in devices:
         for advisory in advisories:
             if advisory_applies(device, advisory):
-                # An unconfirmed match is information, never a page.
-                confidence = advisory_match_confidence(advisory)
                 matches.append(
                     {
                         "device_key": device["device_key"],
                         "advisory_id": advisory["advisory_id"],
-                        "severity": "info"
-                        if confidence == UNCONFIRMED
-                        else normalize_severity(advisory.get("severity")),
-                        "match_confidence": confidence,
+                        "severity": normalize_severity(advisory.get("severity")),
+                        "match_confidence": advisory_match_confidence(advisory),
                     }
                 )
     matches.sort(key=lambda m: (_SEVERITY_RANK[m["severity"]], m["device_key"], m["advisory_id"]))

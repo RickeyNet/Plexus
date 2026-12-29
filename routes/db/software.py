@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 
 from netcontrol.integrations.software.versions import (
     ADVISORY_KINDS,
+    CONFIRMED,
     UNCONFIRMED,
     advisory_match_confidence,
     advisory_search_terms,
@@ -545,19 +546,23 @@ async def rename_software_advisory(old_id: str, new_id: str) -> bool:
 # ── Alerts ───────────────────────────────────────────────────────────────────
 
 
+_ALERT_SYNC_LOCK_KEY = 0x5357414C  # SWAL
+
+
 async def sync_software_alerts(matches: list[dict]) -> dict:
-    """Make ``matches`` (``device_key``, ``advisory_id``, ``severity``) the
+    """Make ``matches`` (device, advisory, severity and match confidence) the
     set of open alerts: a new match opens an alert, a match that was
     resolved earlier reopens it (unacknowledged again), and an open alert
-    that no longer matches is resolved. An open alert that was only information
-    (an unconfirmed advisory that Cisco later gave versions) and now has a
-    real severity is listed as ``escalated`` so it can be notified. Returns what changed."""
+    that no longer matches is resolved. Only an open match becoming confirmed
+    is listed as ``escalated`` for notification, never a severity change."""
     now = _now()
     db = await _dbcore.get_db()
     try:
-        cursor = await db.execute(
-            "SELECT id, device_key, advisory_id, severity, resolved_at, acknowledged_at FROM software_alerts"
-        )
+        # A feed sync and a refresh can overlap. Hold the lock through commit
+        # so only one can observe the transition to confirmed.
+        async with db.atomic():
+            await db.execute("SELECT pg_advisory_xact_lock(?)", (_ALERT_SYNC_LOCK_KEY,))
+        cursor = await db.execute("SELECT id, device_key, advisory_id, match_confidence, resolved_at FROM software_alerts")
         existing = {(row["device_key"], row["advisory_id"]): row for row in rows_to_list(await cursor.fetchall())}
         new: list[dict] = []
         reopened: list[dict] = []
@@ -569,29 +574,30 @@ async def sync_software_alerts(matches: list[dict]) -> dict:
                 continue
             seen.add(key)
             severity = str(match.get("severity") or "medium")
+            confidence = match.get("match_confidence") or CONFIRMED
+            alert = {"device_key": key[0], "advisory_id": key[1], "severity": severity, "match_confidence": confidence}
             row = existing.get(key)
             if row is None:
                 cursor = await db.execute(
-                    "INSERT INTO software_alerts (device_key, advisory_id, severity, first_seen, last_seen) "
-                    "VALUES (?, ?, ?, ?, ?)",
-                    (*key, severity, now, now),
+                    "INSERT INTO software_alerts (device_key, advisory_id, severity, match_confidence, first_seen, last_seen) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (*key, severity, confidence, now, now),
                 )
-                new.append({"id": cursor.lastrowid, "device_key": key[0], "advisory_id": key[1], "severity": severity})
+                new.append({"id": cursor.lastrowid, **alert})
             elif row["resolved_at"]:
                 await db.execute(
                     "UPDATE software_alerts SET resolved_at = '', acknowledged_at = '', acknowledged_by = '', "
-                    "severity = ?, last_seen = ? WHERE id = ?",
-                    (severity, now, row["id"]),
+                    "severity = ?, match_confidence = ?, last_seen = ? WHERE id = ?",
+                    (severity, confidence, now, row["id"]),
                 )
-                reopened.append({"id": row["id"], "device_key": key[0], "advisory_id": key[1], "severity": severity})
+                reopened.append({"id": row["id"], **alert})
             else:
                 await db.execute(
-                    "UPDATE software_alerts SET severity = ?, last_seen = ? WHERE id = ?", (severity, now, row["id"])
+                    "UPDATE software_alerts SET severity = ?, match_confidence = ?, last_seen = ? WHERE id = ?",
+                    (severity, confidence, now, row["id"]),
                 )
-                if row["severity"] == "info" and severity != "info":
-                    escalated.append(
-                        {"id": row["id"], "device_key": key[0], "advisory_id": key[1], "severity": severity}
-                    )
+                if row["match_confidence"] == UNCONFIRMED and confidence == CONFIRMED:
+                    escalated.append({"id": row["id"], **alert})
         resolved = 0
         for key, row in existing.items():
             if key not in seen and not row["resolved_at"]:

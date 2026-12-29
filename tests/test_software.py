@@ -1450,26 +1450,28 @@ def test_api_requires_the_software_feature(monkeypatch, request):
     assert "software" in app_module.FEATURE_FLAGS and "software.write" in app_module.FEATURE_FLAGS
 
 
-def test_an_open_alert_whose_severity_rises_is_listed_as_escalated(api):
-    """An unconfirmed (info) alert that becomes confirmed once Cisco adds
-    version data is open already, so only the rise lets it be notified."""
+def test_only_confirmation_escalates_an_open_software_alert(api):
+    """A rating change, even from a genuine info rating, is not confirmation."""
 
-    def _sync(severity):
-        return asyncio.run(
-            db_module.sync_software_alerts(
-                [{"device_key": "host:1", "advisory_id": "example-sa-0002", "severity": severity}]
-            )
-        )
+    def _sync(severity, confidence="confirmed"):
+        match = {
+            "device_key": "host:1",
+            "advisory_id": "example-sa-0002",
+            "severity": severity,
+            "match_confidence": confidence,
+        }
+        return asyncio.run(db_module.sync_software_alerts([match]))
 
-    first = _sync("info")
+    first = _sync("high", "unconfirmed")
     assert len(first["new"]) == 1 and first["escalated"] == []
-    assert _sync("info")["escalated"] == []
-    rose = _sync("high")
-    assert rose["new"] == [] and rose["reopened"] == []
-    assert [(a["advisory_id"], a["severity"]) for a in rose["escalated"]] == [("example-sa-0002", "high")]
+    assert _sync("high", "unconfirmed")["escalated"] == []
+    confirmed = _sync("high")
+    assert confirmed["new"] == [] and confirmed["reopened"] == []
+    assert [a["id"] for a in confirmed["escalated"]] == [first["new"][0]["id"]]
     assert _sync("high")["escalated"] == []
-    assert _sync("critical")["escalated"] == []  # a rise between real severities stays quiet
-    assert _sync("low")["escalated"] == []  # a fall is not notified
+    assert _sync("info")["escalated"] == []
+    assert _sync("high")["escalated"] == []
+    assert _sync("critical")["escalated"] == []
 
 
 def test_evaluate_notifies_an_escalated_alert(api, monkeypatch):

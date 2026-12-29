@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: **Software** shows and counts **Unconfirmed** Meraki alerts at the advisory's severity instead of **info**. The next refresh corrects open alerts and keeps acknowledgements. Notifications wait for a confirmed version match. See [Software alerts](docs/software-versions.md#alerts).
 - Fixed: The **Software > Versions** end-of-life filter now counts each device once under the worse of its software and hardware statuses. Before, a Meraki device past end of support could appear under **Unknown**. See [Software end of life](docs/software-versions.md#software-end-of-life).
 
 ## 1.1.0 - 2026-12-29
