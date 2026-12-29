@@ -263,6 +263,22 @@ async def test_unknown_becomes_power_when_the_site_is_back(notices, place):
     assert len(notices) == sent
 
 
+async def test_the_later_cause_does_not_name_a_ups_of_another_group(notices):
+    await _darken()
+    await _add_ups_on_battery()
+    await _sql(
+        "INSERT INTO inventory_groups (id, name) VALUES (942, 'Power')",
+        f"UPDATE hosts SET group_id = 942 WHERE id = {UPS_ID}",
+    )
+    await _come_back()
+    stored = json.loads((await _appliance_alert())["outage_cause"])
+    assert stored["cause"] == "power"
+    assert "A device at the site was running on battery during the outage." in stored["evidence"] or (
+        "A device at the site was found on battery right after the site came back." in stored["evidence"]
+    )
+    assert not any("branch-ups" in line for line in stored["evidence"])
+
+
 async def test_a_cause_stays_without_new_evidence(notices):
     await _darken()
     before = (await _appliance_alert())["outage_cause"]
