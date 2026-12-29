@@ -38,7 +38,7 @@ __all__ = [
     "list_meraki_alert_sources",
     "list_meraki_alerts",
     "list_meraki_alerts_active_since",
-    "meraki_device_down_alerted",
+    "meraki_device_down_alert_keys",
     "purge_meraki_alerts",
     "resolve_missing_meraki_alerts",
     "set_meraki_alert_raised",
@@ -413,22 +413,21 @@ async def set_meraki_alert_raised(alert_key: str, severity: str, via: str, host_
         await db.close()
 
 
-async def meraki_device_down_alerted(org_ref: int, serial: str) -> bool:
-    """Whether an open device-down Meraki alert for this device has already
-    been raised, so the topology availability tracker need not raise the
-    same condition again."""
+async def meraki_device_down_alert_keys(org_ref: int, serial: str) -> list[str]:
+    """The keys of the open device-down Meraki alerts already raised for this
+    device: the topology availability tracker does not raise the same
+    condition again."""
     if not serial:
-        return False
+        return []
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
-            """SELECT 1 FROM meraki_alerts
+            """SELECT alert_key FROM meraki_alerts
                WHERE org_ref = ? AND device_serial = ? AND condition = 'device_down'
-                 AND status = 'open' AND alert_state <> ''
-               LIMIT 1""",
+                 AND status = 'open' AND alert_state <> ''""",
             (int(org_ref), serial.upper()),
         )
-        return (await cursor.fetchone()) is not None
+        return [str(row["alert_key"]) for row in rows_to_list(await cursor.fetchall())]
     finally:
         await db.close()
 
