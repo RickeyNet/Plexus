@@ -40,6 +40,7 @@ from routes.db.inventory import group_ids_condition
 from routes.db.like import like_prefix, search_clause
 from routes.db.metrics import time_weighted_uptime
 from routes.db.monitoring import record_target_statuses
+from routes.db.site_wan_links import delete_orphaned_site_wan_links
 from routes.db.topology_rules import list_topology_monitoring_rules, topology_rule_matches
 
 __all__ = [
@@ -934,7 +935,7 @@ async def purge_topology_availability(retention_days: int, sla_retention_days: i
     """Delete transitions older than ``sla_retention_days`` (default
     ``retention_days``) and the state of entities no collection has
     reported for ``retention_days`` (a deleted organization or account, a
-    decommissioned device). The transitions are the availability record the
+    decommissioned device), with the WAN links of its devices. The transitions are the availability record the
     SLA reports compute from, so they live as long as a host's
     (``delete_old_availability_transitions``). Returns the number of rows
     deleted."""
@@ -944,6 +945,7 @@ async def purge_topology_availability(retention_days: int, sla_retention_days: i
     sla_cutoff = _fmt(today - timedelta(days=max(1, int(sla_days))))
     deleted = await _dbcore.chunked_delete("topology_availability_transitions", "transition_at < ?", (sla_cutoff,))
     deleted += await _dbcore.chunked_delete("topology_entity_state", "last_seen < ?", (cutoff,))
+    await delete_orphaned_site_wan_links()
     return deleted
 
 

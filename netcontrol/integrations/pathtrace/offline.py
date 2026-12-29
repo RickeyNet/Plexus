@@ -32,6 +32,7 @@ from netcontrol.integrations.pathtrace.engine import Tracer
 # export carries their source so the file runs the engine the server runs.
 MODULES = (
     "netcontrol/__init__.py",
+    "netcontrol/floor_geometry.py",
     "netcontrol/integrations/__init__.py",
     "netcontrol/integrations/aws/__init__.py",
     "netcontrol/integrations/aws/failures.py",

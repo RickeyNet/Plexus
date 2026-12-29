@@ -143,6 +143,8 @@ export interface MonitoringAlert {
   /** The value read, and the limit it was compared with, when the check has them. */
   value?: number | null;
   threshold?: number | null;
+  /** The likely cause of the outage it is about, as JSON text (`parseOutageCause`). */
+  outage_cause?: string | null;
   /** The key the same condition is counted under while the alert is open. */
   dedup_key?: string;
   acknowledged: boolean;

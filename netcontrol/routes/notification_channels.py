@@ -894,6 +894,40 @@ def alert_summary(alert: dict) -> str:
     return f"[Plexus][{sev}] {host}: {metric}"
 
 
+_CAUSE_LABELS = {
+    "regional_isp_outage": "Regional ISP outage",
+    "isp_link_down": "ISP link down",
+    "circuit_degradation": "Circuit degradation",
+    "vpn": "VPN or hub problem",
+    "power": "Power problem",
+    "unknown": "Unknown",
+}
+
+
+def outage_cause_of(alert: dict) -> dict | None:
+    """The outage cause a notice carries, ready to show: ``cause``,
+    ``confidence``, ``evidence`` and ``text`` (cause and confidence in words).
+    ``None`` for a recovery, a digest, and a notice without a usable one."""
+    if is_recovery(alert) or is_digest(alert) or is_down_summary(alert):
+        return None
+    stored = alert.get("outage_cause")
+    try:
+        found: Any = json.loads(stored) if isinstance(stored, str) else stored
+        cause, confidence = str(found["cause"]), str(found["confidence"])
+        evidence = [str(line) for line in found["evidence"]]
+    except (KeyError, TypeError, ValueError):
+        return None
+    text = f"{_CAUSE_LABELS.get(cause, cause)} ({confidence} confidence)"
+    return {"cause": cause, "confidence": confidence, "evidence": evidence, "text": text}
+
+
+def _cause_lines(alert: dict) -> list[str]:
+    found = outage_cause_of(alert)
+    if not found:
+        return []
+    return ["", f"Likely cause: {found['text']}", *(f"- {line}" for line in found["evidence"])]
+
+
 _SUMMARY_FIELDS = ("summary_count", "summary_by_type", "summary_by_site", "summary_url")
 
 
@@ -918,6 +952,8 @@ def format_pagerduty(alert: dict, cfg: ChannelConfig) -> dict:
         custom["threshold"] = alert.get("threshold")
     if alert.get("rule_id") is not None:
         custom["rule_id"] = alert.get("rule_id")
+    if found := outage_cause_of(alert):
+        custom["outage_cause"] = found
     if is_digest(alert):
         custom["digest_count"] = alert.get("digest_count")
         custom["digest_items"] = alert.get("digest_items") or []
@@ -978,6 +1014,7 @@ def format_webhook(alert: dict) -> dict:
         "subject_kind": alert.get("subject_kind", ""),
         "subject_ref": alert.get("subject_ref", ""),
         "timestamp": alert.get("timestamp", ""),
+        **({"outage_cause": found} if (found := outage_cause_of(alert)) else {}),
         **(
             {
                 "policy_name": alert.get("policy_name", ""),
@@ -1042,6 +1079,8 @@ def alert_facts(alert: dict) -> list[tuple[str, str]]:
         facts.append(("Threshold", str(alert.get("threshold"))))
     if alert.get("timestamp"):
         facts.append(("Time", str(alert.get("timestamp"))))
+    if found := outage_cause_of(alert):
+        facts.append(("Likely cause", found["text"]))
     return facts
 
 
@@ -1063,7 +1102,10 @@ def format_teams(alert: dict) -> dict:
             {
                 "activityTitle": "Plexus Network Monitoring Alert",
                 "facts": facts,
-                "text": str(alert.get("message", "")),
+                # Markdown: a blank line keeps each line of the evidence apart.
+                "text": "\n\n".join(
+                    [str(alert.get("message", "")), *(line for line in _cause_lines(alert) if line)]
+                ),
             }
         ],
     }
@@ -1123,7 +1165,7 @@ def notice_lines(alert: dict) -> list[str]:
         lines.append(f"Time:      {alert.get('timestamp')}")
     lines.append("")
     lines.append(str(alert.get("message", "")))
-    return lines
+    return lines + _cause_lines(alert)
 
 
 # ── Channel drivers ──────────────────────────────────────────────────────────

@@ -2056,6 +2056,33 @@ Limits:
   connection, a Cato site): only on other inventory hosts.
 - A host behind several root causes names those its walk back reaches.
 
+### Likely cause of a site outage
+
+A `host_down` alert also carries a likely cause when the host's **whole
+site** stops answering, for every vendor. Plexus reads what it already has
+and polls nothing extra.
+
+- **The site** is the Geolocation site of the host: the **Site** set on the
+  host, else its rack's site, else the site of a floor plan it is pinned on.
+  A host with none of these takes the site of the circuit terminations that
+  name it, when they all name one. A host with no site gets no cause.
+- **Dark:** no polled host at the site answers, and no integration has read
+  one as up since. A host only unreachable behind another gets no cause of
+  its own. A device that has been dead for longer than polls are kept does not
+  change when the site is taken to have gone dark.
+- **ISPs** come from the active circuits that end at the site. When three or
+  more sites on one ISP in one area go dark together, the cause is
+  **Regional ISP outage**, with the same rules and limits as for
+  integration sites ([Regional ISP outage](meraki-alerts.md#regional-isp-outage)),
+  and the two kinds of site are counted together. Open alerts are updated as
+  more sites join, without a second notification.
+- **Power problem:** a UPS at the site was on battery. After the site is
+  back, a UPS or restart alert can still change the cause
+  ([After the site is back](meraki-alerts.md#after-the-site-is-back)).
+- Otherwise the cause is **Unknown**, with the evidence.
+
+An alert names no host outside its own host's group.
+
 ### Health reasons
 
 Each inventory host has one answer to "what state is it in, and why",
