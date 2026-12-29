@@ -32,9 +32,10 @@ import routes.database as db
 
 from netcontrol import inventory_sites
 from netcontrol.floor_geometry import valid_latlng
+from netcontrol.integrations.meraki.forwarding import is_public_address
 from netcontrol.integrations.meraki.wan_diagnostics import norm_iface
 from netcontrol.integrations.traffic import parse_time, store_time
-from netcontrol.outage_cause import POWER, REGIONAL, keep_outside, regional_cause
+from netcontrol.outage_cause import POWER, REGIONAL, keep_earlier, keep_outside, regional_cause
 from netcontrol.regional_outage import MAX_READ_GAP, MIN_SITES, WINDOW, Ident, SiteLink, regional_outages
 from netcontrol.telemetry import configure_logging
 from netcontrol.wan_facts import RegionalOutage, WanUplink, name_networks
@@ -185,6 +186,8 @@ async def _read_links(provider: str, org_ref: int, snapshot: dict, entities: lis
             place=_place(site),
             country=_text(site.get("country_code")).upper(),
             up=uplink.state in ("up", "degraded"),
+            # Not stored: whether this read could tell the network number.
+            addressed=is_public_address(uplink.public_ip),
         )
     return rows
 
@@ -223,11 +226,12 @@ async def _status_reads() -> dict[tuple[str, int], datetime | None]:
 async def record(
     provider: str, org_ref: int, snapshot: dict, entities: list[dict], *, clean: Collection[str] = ()
 ) -> None:
-    """Store the links of a full collection. A link that is down keeps the
-    network number it had, and its ISP when nothing names one now: vendors
-    leave the address of a failed link out, and without its number it would
-    not be compared with the links of its ISP that work. A link the collection does not report is forgotten only
-    when that proves it is gone (``clean``, see ``clean_entity_types``) and
+    """Store the links of a full collection. A link that is down, or up (also
+    reconnecting) with no public address, keeps the network number it had, and
+    its ISP when nothing names one now: vendors leave the address of such a
+    link out, and without its number it would not be compared with the links
+    of its ISP that work. A link the collection does not report is forgotten
+    only when that proves it is gone (``clean``, see ``clean_entity_types``) and
     its device works: an offline device reports no links."""
     try:
         old = {str(r["entity_id"]): r for r in await db.list_site_wan_links(provider, org_ref)}
@@ -235,7 +239,11 @@ async def record(
         changed = []
         for row in rows:
             before = old.get(row["entity_id"])
-            if before and not row["up"] and row["asn"] is None:
+            if (
+                before
+                and row["asn"] is None
+                and (not row["up"] or (not row["addressed"] and before["asn"] is not None))
+            ):
                 row["asn"] = before["asn"]
                 if not row["isp"]:
                     row.update(isp=before["isp"], isp_source=before["isp_source"])
@@ -339,13 +347,12 @@ async def refresh_alerts(provider: str, org_ref: int, *, now: str | None = None)
         async with REFRESH_LOCK:
             found = await _compare(provider, org_ref, moment, since=since, idents=())
             by_key = {"topo:" + ":".join(str(part) for part in ident): outage for ident, outage in found.items()}
-            changed = {
-                int(alert["id"]): json.dumps(
-                    keep_outside(alert.get("outage_cause"), asdict(regional_cause(by_key[str(alert["dedup_key"])])))
-                )
-                for alert in await db.list_open_alert_causes(by_key)
-                if grown(alert.get("outage_cause"), by_key[str(alert["dedup_key"])])
-            }
+            changed = {}
+            for alert in await db.list_open_alert_causes(by_key):
+                stored, outage = alert.get("outage_cause"), by_key[str(alert["dedup_key"])]
+                if grown(stored, outage):
+                    cause = keep_outside(stored, asdict(regional_cause(outage)))
+                    changed[int(alert["id"])] = json.dumps(keep_earlier(stored, cause))
             await db.set_alert_causes(changed)
         return len(changed)
     except Exception as exc:  # noqa: BLE001 - the alerts stay as they are

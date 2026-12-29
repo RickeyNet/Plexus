@@ -2251,6 +2251,8 @@ class _Builder:
         self.sites_raw: list[dict] = [s for s in raw.get("sites") or [] if isinstance(s, dict) and s.get("id")]
         self.nodes: dict[str, dict] = {}
         self.edges: list[dict] = []
+        # WAN ports with no link (``availability.with_tracked_unplugged``).
+        self.unplugged: list[dict] = []
         self.sites: list[dict] = []
         # The boxes of the Cato cloud: one per PoP, and the users with no PoP.
         self.cloud_boxes: list[dict] = []
@@ -2645,8 +2647,9 @@ class _Builder:
         for index, iface in enumerate(interfaces):
             connected = bool(iface.get("connected"))
             address = _text(iface.get("tunnelRemoteIP"))
-            if not connected and not address:
-                continue  # an unused port, not a WAN link
+            # An unused port, or a link that was lost with its address: one
+            # collection cannot tell, so it is listed apart from the map.
+            unplugged = not connected and not address
             name = _text(iface.get("name")) or _text(iface.get("id")) or f"wan{index + 1}"
             remote = _obj(iface.get("tunnelRemoteIPInfo"))
             info = _obj(iface.get("info"))
@@ -2661,6 +2664,8 @@ class _Builder:
                 ip=address,
                 parent=node["id"],
             )
+            if unplugged:
+                del self.nodes[wan_id]
             _add(
                 wan["sections"],
                 kv_section(
@@ -2682,7 +2687,12 @@ class _Builder:
                     ],
                 ),
             )
-            edge = self._edge(wan_id, node["id"], "uplink", b_port=name, status="active" if connected else "failed")
+            status = "active" if connected else "failed"
+            if unplugged:
+                edge: dict | None = {"a": wan_id, "b": node["id"], "kind": "uplink", "b_port": name, "status": status}
+                self.unplugged.append({"node": wan, "edge": edge})
+            else:
+                edge = self._edge(wan_id, node["id"], "uplink", b_port=name, status=status)
             if edge is not None and samples:
                 # Stored bucket by bucket by availability tracking.
                 edge["metric_samples"] = samples
@@ -3725,6 +3735,7 @@ def build_snapshot(raw: dict, inventory: InventoryIndex | None = None) -> dict[s
         "sites": sites,
         "nodes": nodes,
         "edges": builder.edges,
+        **({"unplugged_uplinks": builder.unplugged} if builder.unplugged else {}),
         # What a path trace asked about an application knows of it.
         "applications": applications_of(raw),
     }

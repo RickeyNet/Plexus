@@ -20,6 +20,8 @@ export interface OutageSource {
   check_country: string;
   /** False for a source that is asked nothing about a country. */
   asks_country: boolean;
+  /** What a test sends, when the source is asked nothing about a country. */
+  test_sends: string;
   enabled: boolean;
   has_api_token: boolean;
   /** Two-letter code for sites whose vendor gives no country; '' for none. */

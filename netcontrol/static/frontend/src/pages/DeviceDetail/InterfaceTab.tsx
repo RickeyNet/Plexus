@@ -219,8 +219,10 @@ export function InterfaceTab({ ifData, previous, latestPoll, loading = false, ho
   const trends = useMemo(() => interfaceTrends(tsInterfaces), [tsInterfaces]);
   const trendMax = useMemo(() => trendScale(trends.values()), [trends]);
 
-  // Summary bar chart of top 20 interfaces by utilization
+  // Summary bar chart of top 20 interfaces by utilization. One left out or not
+  // reported now still has older samples in the range, which are not current.
   const summaryData = useMemo(() => {
+    const off = new Set(allMerged.filter((i) => i.off).map((i) => i.name));
     const ifMap = new Map<string, InterfaceTimeSeriesEntry>();
     latest.forEach((d) => {
       const key = d.if_name || `idx-${d.if_index}`;
@@ -229,9 +231,10 @@ export function InterfaceTab({ ifData, previous, latestPoll, loading = false, ho
       if (!existing || d.sampled_at > existing.sampled_at) ifMap.set(key, d);
     });
     return [...ifMap.values()]
+      .filter((d) => !off.has(d.if_name ?? ''))
       .sort((a, b) => (b.utilization_pct || 0) - (a.utilization_pct || 0))
       .slice(0, 20);
-  }, [latest]);
+  }, [latest, allMerged]);
 
   // Per-interface time-series data, top 12 by activity. The server returns
   // rows ordered by interface then time, so each series is already sorted.
@@ -483,7 +486,9 @@ function PollingTd({ row, polling }: { row: MergedInterface; polling: Polling | 
   if (!polling) return null;
   const choice = row.choice;
   return (
-    <td>
+    // data-name: on a phone the name column scrolls out of view, so the style
+    // sheet repeats the name above the control.
+    <td className="polling-cell" data-name={choice ? row.name : undefined}>
       {choice ? (
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.3rem' }}>
           {polling.mute && <MuteButton choice={choice} mute={polling.mute} />}
@@ -576,20 +581,27 @@ function UtilBar({ pct }: { pct: number | null }) {
   );
 }
 
+/** What stands for a missing description: the device has none, or Plexus does not know. */
+function noDescription(aliasRead: boolean | undefined): string {
+  return aliasRead ? 'No description' : 'Not read';
+}
+
 /** An interface's name: a link to its row detail when the tab has them. */
 function InterfaceName({
   name,
   links,
-  alias,
+  description,
   ifType,
 }: {
   name: string;
   links: RowLinks;
-  alias?: string;
+  /** For a table with no Description column: the row whose description goes under the name. */
+  description?: { alias?: string; alias_read?: boolean };
   ifType?: number | null;
 }) {
   // The interface description and type under the name.
-  const meta = [alias, typeLabel(ifType, links.typeNames)].filter(Boolean).join(' · ');
+  const text = description && (description.alias?.trim() || noDescription(description.alias_read));
+  const meta = [text, typeLabel(ifType, links.typeNames)].filter(Boolean).join(' · ');
   const label = !links.linkFor ? (
     <strong>{name}</strong>
   ) : (
@@ -673,7 +685,7 @@ function FullInterfaceTable({
               </td>
               <td>
                 {i.alias?.trim() || (
-                  <span className="text-muted">{i.alias_read ? 'No description' : 'Not read'}</span>
+                  <span className="text-muted">{noDescription(i.alias_read)}</span>
                 )}
               </td>
               <td>
@@ -757,7 +769,7 @@ function VlanTable({
               <tr key={`${i.if_index}:${i.name}`} aria-current={links.selected === i.name ? 'true' : undefined} style={rowStyle(links, i.name)}>
                 {polling?.mute && <MuteTickTd choice={i.choice} mute={polling.mute} />}
                 <td>
-                  <InterfaceName name={i.name} links={links} alias={i.alias} ifType={i.if_type} />
+                  <InterfaceName name={i.name} links={links} description={i} ifType={i.if_type} />
                 </td>
                 <td>
                   <StatusCell row={i} />
@@ -814,7 +826,7 @@ function CompactInterfaceTable({
             <tr key={`${i.if_index}:${i.name}`} aria-current={links.selected === i.name ? 'true' : undefined} style={rowStyle(links, i.name)}>
               {polling?.mute && <MuteTickTd choice={i.choice} mute={polling.mute} />}
               <td>
-                <InterfaceName name={i.name} links={links} alias={i.alias} ifType={i.if_type} />
+                <InterfaceName name={i.name} links={links} description={i} ifType={i.if_type} />
               </td>
               <td>
                 <StatusCell row={i} />

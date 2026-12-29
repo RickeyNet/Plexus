@@ -32,7 +32,14 @@ from datetime import datetime, timedelta
 from statistics import median
 
 from netcontrol.integrations.traffic import parse_time
-from netcontrol.wan_facts import PowerSignal, RegionalOutage, SiteWan, WanSample, WanUplink
+from netcontrol.wan_facts import (
+    SAMPLE_HISTORY,
+    PowerSignal,
+    RegionalOutage,
+    SiteWan,
+    WanSample,
+    WanUplink,
+)
 
 POWER = "power"
 REGIONAL = "regional_isp_outage"
@@ -47,7 +54,7 @@ CONFIDENCES = ("low", "medium", "high")
 STALE_AFTER = timedelta(hours=1)
 # "Right before the drop", and what it is compared with.
 RECENT = timedelta(minutes=30)
-BASELINE = timedelta(hours=24)
+BASELINE = SAMPLE_HISTORY
 # How much of a change is a rise. Both conditions of a measure must hold.
 LOSS_FLOOR_PCT = 5.0
 LOSS_RISE_PCT = 5.0
@@ -95,7 +102,7 @@ def _join(names: list[str]) -> str:
 def _name(site: SiteWan, uplink: WanUplink) -> str:
     """The link's name, with its device when the site has several."""
     several = len({u.device for u in site.uplinks}) > 1
-    return f"{uplink.name} on {uplink.device}" if several else uplink.name
+    return f"{uplink.name} on {uplink.device_name or uplink.device}" if several else uplink.name
 
 
 def _names(site: SiteWan, uplinks: list[WanUplink]) -> str:
@@ -250,6 +257,26 @@ def keep_outside(stored: str | None, cause: dict) -> dict:
         return cause
 
 
+def keep_earlier(stored: str | None, cause: dict) -> dict:
+    """``cause``, which is about to replace ``stored`` on an open alert. A
+    regional outage keeps what was thought before it as
+    ``thought_at_the_time``, ``None`` for no cause; over another regional one
+    (more sites joined) what that one kept stays."""
+    if cause.get("cause") != REGIONAL:
+        return cause
+    try:
+        before = json.loads(stored or "null")
+    except ValueError:
+        before = None
+    if not isinstance(before, dict):
+        before = None
+    if before is None or before.get("cause") != REGIONAL:
+        return {**cause, "thought_at_the_time": before}
+    if "thought_at_the_time" not in before:
+        return cause
+    return {**cause, "thought_at_the_time": before["thought_at_the_time"]}
+
+
 def later_cause(
     earlier: dict | None, on_battery: Sequence[str], found_after: Sequence[str], restarted: Sequence[str]
 ) -> OutageCause | None:
@@ -294,7 +321,8 @@ def likely_cause(site: SiteWan, *, now: datetime, lost_at: datetime | None = Non
 
     # An offline device cannot say that its link works.
     read_up = [u for u in site.uplinks if u.state in ("up", "degraded")]
-    working = [] if dark else read_up
+    working = [] if dark else [u for u in read_up if not u.device_offline]
+    stale_up = [u for u in read_up if u not in working]
     down = [u for u in site.uplinks if u.state == "down"]
     unread = [u for u in site.uplinks if u.state is None]
     # The same link working on another device of the site (a standby pair):
@@ -381,7 +409,7 @@ def likely_cause(site: SiteWan, *, now: datetime, lost_at: datetime | None = Non
         own += [f"{words} That speaks for a power problem." for words in power.words()]
         return regional_cause(site.regional, own)
 
-    dropped = [(u, words) for u, words in rises if dark or before_drop or u.state not in ("up", "degraded")]
+    dropped = [(u, words) for u, words in rises if dark or before_drop or u.device_offline or u.state not in ("up", "degraded")]
     if dropped:
         # Sure only when the site itself still reports that the link is down.
         seen = working and any(u in down for u, _ in dropped)
@@ -441,14 +469,14 @@ def likely_cause(site: SiteWan, *, now: datetime, lost_at: datetime | None = Non
         case.evidence.append(f"{_names(site, down)} {'reads' if len(down) == 1 else 'read'} as down.")
     if elsewhere:
         case.evidence.append(f"{_names(site, elsewhere)} is down, but the same link works on another device.")
-    if dark and read_up:
-        case.evidence.append(f"{_names(site, read_up)} last read as up, which an offline device cannot confirm.")
-    elif working:
+    if stale_up:
+        case.evidence.append(f"{_names(site, stale_up)} last read as up, which an offline device cannot confirm.")
+    if working:
         case.evidence.append(f"{_names(site, working)} {'reads' if len(working) == 1 else 'read'} as up.")
         case.evidence += [trouble for u in working if (trouble := ailing(u))]
         if tunnels_down:
             case.evidence.append(f"VPN tunnels are down: {_join([t.peer for t in tunnels_down])}.")
-    if site.edge_online and not working and down:
+    if site.edge_online and not read_up and down:
         case.evidence.append("The site's WAN device still reports, although no link reads as up.")
     if unread:
         case.evidence.append(f"There is no state for {_names(site, unread)}.")

@@ -48,10 +48,13 @@ from typing import Any
 import httpx
 
 from netcontrol.integrations.http_common import (
+    UNREACHABLE_CONNECT,
+    UNREACHABLE_CONNECT_TIMEOUT,
     RequestPacer,
     connect_failure,
     guard_api_host,
     retry_delay,
+    unreachable_kind,
     validate_https_host,
 )
 from netcontrol.routes.outbound_http import guarded_transport
@@ -82,7 +85,11 @@ class OpnsenseApiError(RuntimeError):
     ``status_code`` is the HTTP status (``None`` when no answer came back or
     the answer could not be read). ``transport`` is true when the firewall
     could not be reached at all; ``detail`` is the message OPNsense answered
-    with; ``path`` the API path that failed.
+    with; ``path`` the API path that failed. ``unreachable`` is true when no
+    TCP connection could be made at all and the firewall had not answered
+    anything before: not for a refused connection, a name that does not
+    resolve, a TLS handshake that failed, was reset or took too long, or an
+    answer that did.
     """
 
     def __init__(
@@ -93,12 +100,14 @@ class OpnsenseApiError(RuntimeError):
         detail: str = "",
         transport: bool = False,
         path: str = "",
+        unreachable: bool = False,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.detail = detail
         self.transport = transport
         self.path = path
+        self.unreachable = unreachable
 
 
 def validate_base_url(url: str) -> str:
@@ -159,6 +168,10 @@ class OpnsenseClient:
         self._client: httpx.AsyncClient | None = None
         # Why the last request got no HTTP answer.
         self._failure = ""
+        # Whether it was a connection that could not be made.
+        self._no_connection = False
+        # Whether the firewall has accepted a connection or answered.
+        self._answered = False
         self._pacer = RequestPacer(requests_per_second)
         self._lock = asyncio.Lock()
         # Counters surfaced in the snapshot's collection report.
@@ -192,6 +205,13 @@ class OpnsenseClient:
         raises :class:`OpnsenseApiError`."""
         path = "/" + path.strip("/")
         attempt = 0
+
+        async def trace(event: str, _info: dict) -> None:
+            # A failed TLS handshake is raised like a failed connect: the
+            # accepted TCP connection tells them apart.
+            if event == "connection.connect_tcp.complete":
+                self._answered = True
+
         while True:
             await self._pacer.wait()
             self.stats["requests"] += 1
@@ -202,10 +222,15 @@ class OpnsenseClient:
                     params=params,
                     json=body if method == "POST" else None,
                     headers={"Accept": "application/json, */*"},
+                    extensions={"trace": trace},
                 )
             except httpx.HTTPError as exc:
                 self._failure = connect_failure(exc, DEVICE, CERTIFICATE_OPTION)
+                self._no_connection = isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout) and (
+                    unreachable_kind(exc)[0] in (UNREACHABLE_CONNECT, UNREACHABLE_CONNECT_TIMEOUT)
+                )
                 resp = None
+            self._answered = self._answered or resp is not None
             if resp is not None and resp.status_code < 300:
                 if len(resp.content) > MAX_BODY_BYTES:
                     raise OpnsenseApiError(f"OPNsense {method} {path} answered with too large a body", path=path)
@@ -214,7 +239,12 @@ class OpnsenseClient:
             retryable = resp is None or rate_limited or resp.status_code >= 500
             if not retryable or attempt >= self._max_retries:
                 if resp is None:
-                    raise OpnsenseApiError(f"{self._failure} ({method} {path})", transport=True, path=path)
+                    raise OpnsenseApiError(
+                        f"{self._failure} ({method} {path})",
+                        transport=True,
+                        path=path,
+                        unreachable=self._no_connection and not self._answered,
+                    )
                 raise OpnsenseApiError(
                     f"OPNsense {method} {path} -> HTTP {resp.status_code}",
                     status_code=resp.status_code,

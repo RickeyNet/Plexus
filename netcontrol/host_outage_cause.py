@@ -27,10 +27,16 @@ from typing import Any
 
 import routes.database as db
 
-from netcontrol import inventory_sites, site_wan_links
+from netcontrol import inventory_sites, site_power, site_wan_links
 from netcontrol.integrations.apc.snmp import ALERT_ON_BATTERY
 from netcontrol.integrations.traffic import parse_time, store_time
-from netcontrol.outage_cause import POWER, POWER_AFTER, POWER_BEFORE, REGIONAL, likely_cause
+from netcontrol.outage_cause import (
+    POWER,
+    POWER_BEFORE,
+    REGIONAL,
+    keep_earlier,
+    likely_cause,
+)
 from netcontrol.regional_outage import WINDOW
 from netcontrol.telemetry import configure_logging
 from netcontrol.wan_facts import PowerSignal, RegionalOutage, SiteWan, WanUplink
@@ -56,20 +62,7 @@ def _uplinks(site: inventory_sites.Site) -> list[WanUplink]:
 
 
 def _power(site: inventory_sites.Site, group_id: Any, alerts: list[dict], lost_at: datetime) -> list[PowerSignal]:
-    """The UPS on-battery alerts of the site that were not over when it went
-    dark, timed by the last reading up to then."""
-    out = []
-    for alert in alerts:
-        host = site.hosts.get(int(alert["host_id"]))
-        created, seen = parse_time(alert["created_at"]), parse_time(alert["last_seen_at"])
-        cleared = parse_time(alert["cleared_at"])
-        if host is None or created is None or seen is None:
-            continue
-        if created > lost_at + POWER_AFTER or (cleared is not None and cleared < lost_at):
-            continue
-        name = host.hostname if host.group_id == group_id else "A UPS at the site"
-        out.append(PowerSignal(name, "on_battery", store_time(max(created, min(seen, lost_at)))))
-    return out
+    return site_power.signals([a for a in alerts if int(a["host_id"]) in site.hosts], lost_at, group_id)
 
 
 async def _causes(host_ids: Collection[int], moment: datetime) -> dict[int, dict]:
@@ -150,7 +143,7 @@ async def refresh(down_since: dict[int, Any], *, now: datetime | None = None) ->
             stored = alerts[host_id]["outage_cause"]
             grown = cause["cause"] == REGIONAL and site_wan_links.grown(stored, RegionalOutage(**cause["regional"]))
             if not stored or grown:
-                changed[int(alerts[host_id]["id"])] = json.dumps(cause)
+                changed[int(alerts[host_id]["id"])] = json.dumps(keep_earlier(stored, cause))
         await db.set_alert_causes(changed)
         return len(changed)
     except Exception as exc:  # noqa: BLE001 - the alerts stay as they are

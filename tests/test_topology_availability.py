@@ -50,6 +50,8 @@ from netcontrol.integrations.opnsense.sample import build_sample_raw as opnsense
 from netcontrol.integrations.panorama.normalize import build_snapshot as build_panorama
 from netcontrol.integrations.panorama.sample import build_sample_raw as panorama_raw
 
+from stored_notices import capture_stored_notices
+
 T0 = "2026-01-01 00:00:00"
 T1 = "2026-01-02 00:00:00"
 T2 = "2026-01-03 00:00:00"
@@ -455,6 +457,7 @@ def notifications(monkeypatch):
         events.append(event)
 
     monkeypatch.setattr(tracking.notification_channels, "on_alert_created", _capture)
+    capture_stored_notices(monkeypatch, _capture)
     return events
 
 
@@ -1278,3 +1281,51 @@ def test_api_topology_sla_targets_metrics_and_compliance(api):
         # The demo firewall's subnets must not reach other test files' maps.
         assert client.delete(f"/api/sources/{org_ref}", headers=headers).status_code == 200
         topology_routes._SNAPSHOT_CACHE.clear()
+
+
+# ── A WAN link that reads as an empty port ───────────────────────────────────
+
+
+def _meraki_wans(lost: bool) -> dict:
+    """The sample with one working uplink (``lost``: reading as not
+    connected) and, on the same appliance, a port that never had a link."""
+    raw = meraki_raw()
+    row = next(r for r in raw["org"]["uplink_statuses"] if r["uplinks"][0]["status"] == "active")
+    if lost:
+        row["uplinks"][0] = {"interface": "wan1", "status": "not connected"}
+    row["uplinks"].append({"interface": "cellular", "status": "not connected"})
+    return build_meraki(raw)
+
+
+def _cato_wans(lost: bool) -> dict:
+    """The sample with one working WAN link (``lost``: disconnected with no
+    address) and, on the same Socket, a port that never had a link."""
+    raw = cato_raw()
+    interfaces = next(
+        d["interfaces"] for s in raw["sites"] for d in s.get("devices") or [] if d.get("interfaces")
+    )
+    link = next(i for i in interfaces if i["connected"])
+    if lost:
+        link.update(connected=False, tunnelRemoteIP=None, tunnelRemoteIPInfo=None)
+    interfaces.append({"id": "unused", "name": "Unused port", "connected": False})
+    return build_cato(raw)
+
+
+@pytest.mark.parametrize(("provider", "build"), [("meraki", _meraki_wans), ("cato", _cato_wans)])
+async def test_a_tracked_link_that_reads_as_an_empty_port_is_down(notifications, provider, build):
+    base, lost = build(False), build(True)
+    await tracking.record_snapshot_states(provider, 61, base, now=T0)
+    result = await tracking.record_snapshot_states(provider, 61, lost, now=T1)
+
+    changed = [t for t in result["alerts"] if t["entity_type"] == "uplink"]
+    assert [(t["old_state"], t["new_state"]) for t in changed] == [("up", "down")]
+    assert result["removed"] == 0
+    assert any(e["dedup_key"].endswith(changed[0]["entity_id"]) for e in notifications)
+
+    # Still down at the next collection, and the empty port was never added.
+    again = await tracking.record_snapshot_states(provider, 61, lost, now=T2)
+    assert again["alerts"] == [] and again["removed"] == 0
+    rows = await db_module.list_topology_entity_states(provider, 61)
+    states = {r["entity_id"]: r["state"] for r in rows if r["entity_type"] == "uplink"}
+    assert states[changed[0]["entity_id"]] == "down"
+    assert len(states) == sum(1 for e in availability.extract_entity_states(provider, 61, base) if e.entity_type == "uplink")

@@ -202,38 +202,80 @@ their host down alert: see
 A site that goes down alerts as its appliance (MX or Z), so that device
 alert carries the site's cause; its uplinks are behind it and raise no alert
 of their own. An appliance whose standby partner still works gets no cause,
-and neither do switches, access points and other devices. Nor is there one
-when Meraki's own device-down alert came first and the availability alert is
-therefore not raised.
+and neither do switches, access points and other devices. When Meraki's own
+device-down alert came first, the availability alert is not raised; the
+collection that shows the appliance down keeps the cause on the open Meraki
+alert instead, whether or not the appliance is an inventory device. It sends no
+second notification, so the cause is on the alert's page only, and later
+re-checks, later regional counts and outside sources do not update it.
 
 A Cato site that goes down alerts as the site or, when its Socket is an
-inventory host, as the Socket, and either carries the site's cause. Only a
-Socket's alert is kept (as below); a site's cause is in its notification. See
+inventory host, as the Socket, and either carries the site's cause. See
 [Vendor monitoring coverage](vendor-monitoring-coverage.md) for what Cato
 supplies.
 
-An OPNsense gateway that goes down alerts as a WAN uplink, and its
-notification carries the cause. A firewall that cannot be reached at all is
-not read, so no cause comes from it. See
+A Meraki uplink that reads **not connected**, or a Cato WAN link that is
+disconnected with no public address, is down when Plexus already tracks that
+link. A port that never had a link is ignored. A link you unplug for good stays
+down: mute it or mark it not monitored.
+
+An OPNsense gateway that goes down alerts as a WAN uplink, which carries the
+cause. See
 [Vendor monitoring coverage](vendor-monitoring-coverage.md) for what OPNsense
 supplies.
+
+A firewall that was read before and **cannot be connected to** any more alerts
+too, as the firewall (its site), with a cause. Plexus goes by its collections
+alone, with no extra read and no ping:
+
+- It takes two collections in a row, at least five minutes apart, that could
+  not connect (no connection accepted in time, or no route to it). With hourly
+  collections the alert comes about an hour after the first failure.
+- A refused API key, a certificate error, a refused connection, a name that
+  does not resolve, a TLS handshake that fails or hangs, a slow or unreadable
+  answer, and an address that was changed and never read raise nothing.
+- So that trouble with Plexus's own uplink is not read as outages, when Plexus
+  has other sources, something beyond that uplink must have been read since the
+  first failure: a Meraki or Cato source, a cloud account, or a source at a
+  public address (not an OPNsense firewall whose gateways all read as down). A
+  source on a private address or name may be on Plexus's own network and does
+  not count. **If every other source is like that, for example firewalls all
+  reached over a VPN, no alert is raised.**
+- With no other source, a monitored inventory host must have answered since;
+  when only hosts on private addresses did, the alert says that trouble with
+  the uplink cannot be ruled out. When Plexus has nothing else to read, the
+  alert goes out and says so.
+- A firewall whose inventory host Plexus monitors itself raises nothing here:
+  its host down alert covers it.
+- The cause is picked as for any other outage. The firewall's last readings are
+  from before the drop, so it is often **Unknown**; a regional ISP outage, a
+  UPS on battery or loss that rose before the drop can name one.
+- The alert closes at the next collection that reads the firewall, and its
+  cause is checked again as under [After the site is back](#after-the-site-is-back).
+  Its gateways and tunnels keep their last state meanwhile.
 
 - The cause is part of the alert's notification: email and chat messages end
   with **Likely cause** and the evidence, and webhook and PagerDuty payloads
   carry `outage_cause` (`cause`, `confidence`, `evidence`, `text`).
-- The appliance's alert keeps it when the appliance is an inventory device
-  (`outage_cause`, JSON, in the alert's API answer). The alert's own page
+- The down alert of a site, WAN uplink or WAN appliance that has a cause is
+  stored and keeps it (`outage_cause`, JSON, in the alert's API answer), with
+  or without an inventory host. The alert's own page
   (Monitoring > Alerts, open the alert) shows it under **Likely cause** with
   its confidence and evidence; after a re-check changed it, also what was
   thought before. **Unknown** shows no confidence and says what was missing.
   The list of alerts does not show causes.
-- An uplink's cause is in its notification only: an uplink alert has no
-  inventory host, so it is not listed under Alerts (except when a down
-  summary stands for it, which stores it with the cause).
+- An alert with no inventory host is listed under Alerts and closes when the
+  site or link is back, with no recovery notice. Only users who are not
+  limited to some devices can see it. A degraded link's alert, and an alert
+  with no cause, stay a notification only.
 - A down summary does not list causes.
 - A Meraki site with one WAN that goes dark with no other sign reads
-  **Unknown**. Degradation is not found yet from Meraki readings, and power
-  only [after the site is back](#after-the-site-is-back).
+  **Unknown**. Power is found only
+  [after the site is back](#after-the-site-is-back).
+- **Circuit degradation** comes from the loss and latency Plexus stored for the
+  link, so a collection or a status read can find it. It needs an earlier
+  reading and two raised ones in the 30 minutes before the drop: Meraki and
+  Cato give five-minute readings, an OPNsense gateway one at each collection.
 - Which alerts are raised, held, muted or grouped does not depend on the
   cause. If it cannot be decided within a few seconds, the alert goes out
   without one.
@@ -242,10 +284,13 @@ supplies.
 
 Some signs of a power problem only arrive once a site is reachable again, so
 Plexus looks at the outage once more, for alerts of every source that reports
-WAN uplinks. For two hours after a site or device comes back, it reads the
-**UPS on battery** and **Device restarted** alerts of the inventory devices at
-that site: the source's own devices there, and any device placed at the same
-Geolocation site. A UPS that is only in the same inventory group is not found.
+WAN uplinks. For two hours after a site, device or WAN uplink comes back, it
+reads the **UPS on battery** and **Device restarted** alerts of the inventory
+devices at that site: the source's own devices there, and any device placed at
+the same Geolocation site. When none of the source's devices there is placed
+(there may be none in the inventory), the devices at the Geolocation site
+with the same name as the site count. A UPS that is only in the same inventory
+group is not found.
 
 - **UPS on battery** during the outage, in the two hours before it, or first
   found within 15 minutes after the site came back (a UPS there often cannot
@@ -256,7 +301,7 @@ Geolocation site. A UPS that is only in the same inventory group is not found.
   can be a planned one.
 - What was thought at the time stays in the evidence and in the alert's API
   answer (`outage_cause.thought_at_the_time`).
-- No second notification is sent. An uplink's alert is not looked at again.
+- No second notification is sent.
 - A Plexus restart during the outage changes nothing: all of this is read from
   stored alerts.
 
@@ -288,8 +333,12 @@ OPNsense), whatever organization or vendor they belong to, and pings nothing.
   offline sites are left out. If sites on other ISPs in the area went offline
   as well (a power cut), no ISP is blamed.
 - **Later sites.** An open alert is updated when more sites join; it sends no
-  second notice, and the count does not go down as sites recover. An uplink
-  alert that went out as a notification only is not updated.
+  second notice, and the count does not go down as sites recover. An alert
+  that went out as a notification only is not updated.
+- **What was thought before.** An open alert that changes to Regional ISP
+  outage from another cause, or from none, keeps the earlier one
+  (`outage_cause.thought_at_the_time`, empty for none). Later rises in the
+  count keep that first one.
 - **Privacy.** The alert holds counts and the site's own ISP, never the names
   of other sites.
 
@@ -299,8 +348,9 @@ stores the ISP and position of its links.
 ### Outside outage sources
 
 Plexus can also ask an outside source whether an ISP or a country has a known
-outage. There are two sources, and each one's Settings entry says the same
-things in short:
+outage, whether users report trouble with an ISP, or whether there is a power
+outage around a site. There are four
+sources, and each one's Settings entry says the same things in short:
 
 - **Cloudflare Radar** covers known internet outages and verified traffic
   anomalies of an ISP's network or a whole country over the last 7 days. It
@@ -310,9 +360,16 @@ things in short:
   detected on an ISP's network over the last 7 days. It does not see a single
   site or circuit, and says nothing about a whole country. It is paid: it needs
   your own ThousandEyes subscription with an **Internet Insights** license.
+- **PowerOutage.us** covers power outages that utilities in the US, Canada and
+  the UK report around a site's coordinates. It is paid: it needs your own API
+  subscription with the **Standard + Locations** package
+  ([below](#poweroutageus)).
+- **Downdetector** covers spikes in user reports about an ISP. The reports cover
+  a whole country, never one site. It is paid: it needs your own Downdetector
+  **Enterprise API** plan ([below](#downdetector)).
 
 Every source is off until an administrator turns it on with its own API key,
-and nothing needs one. Outage causes work without either: a cause is always
+and nothing needs one. Outage causes work without any of them: a cause is always
 worked out from what Plexus has already collected, as described above.
 
 To turn on Cloudflare Radar, create a Cloudflare API token with the **Radar
@@ -325,13 +382,17 @@ Cloudflare Radar key**, which asks first and turns the source off. Plexus must b
 `api.cloudflare.com` over HTTPS. Check that Cloudflare's terms for Radar data
 allow your use.
 
-**Country of sites whose vendor names none** is on the Cloudflare Radar entry
-only. ThousandEyes has no country field.
+**Country of sites whose vendor names none** is on the Cloudflare Radar and
+Downdetector entries, each with its own. ThousandEyes and PowerOutage.us have no
+country field.
 
 **Test** sends the key you entered, or else the saved one, once and says whether
 it answered or refused the key. It saves nothing. For Cloudflare Radar it asks
 about one country: the one in the Country field, else the saved one, else US.
-For ThousandEyes it asks for the same outage list as below.
+For ThousandEyes it asks for the same outage list as below. For PowerOutage.us
+it asks about one fixed point in the middle of the US, not a site's. For
+Downdetector it asks for one company of the country, chosen as for Cloudflare
+Radar.
 
 **ThousandEyes** is turned on the same way, under **ThousandEyes**, with the
 OAuth bearer token of a ThousandEyes user as the **API key**. Plexus must be
@@ -340,9 +401,76 @@ outages of the last 7 days (`POST /v7/internet-insights/outages/filter`) and
 looks in it for the ISP's network number. The list is asked for once, kept for
 15 minutes, and only while an outage of a link with a known ISP is open. It
 backs causes as a report about the ISP's network does (below); it gives no
-country reports and names no power cuts. A token without access, or an account
+country reports and names no power cuts. An outage is matched by the network
+number alone, so the line it adds to an alert says that the report covers the
+ISP's whole network and may be about another area. A token without access, or an account
 without the license, is shown as a refused key by **Test**, which asks for the
 same list. The token's default account group is the one asked.
+
+#### PowerOutage.us
+
+Turn it on the same way, under **PowerOutage.us**, with your account's API key.
+Plexus must be able to reach `poweroutage.us` over HTTPS. Check that your plan
+and the service's terms of use allow this use of the data: the line it adds to
+an alert is read by whoever and whatever you let read alerts (including the API
+and AI access), and stays there after the source is turned off or the key
+removed.
+
+- **What is sent.** The coordinates, rounded to about 100 metres, of the sites
+  with an open outage, several in one request, and your API key. No site name, device or
+  address. A site without coordinates is skipped. Coordinates come from the
+  device's Geolocation site, or else from the vendor.
+- **When.** Only for open availability alerts of WAN uplinks, or of a site that
+  is offline, that dropped within the last 2 hours: the service says what is out
+  now, which says nothing about an older drop. An answer is kept for 15 minutes.
+- **What changes.** When there is an outage at the site, the alert's evidence
+  says so, with "Powered by PowerOutage.us"; nothing else of the answer is kept.
+  It backs a **Power** cause. An **Unknown** cause of a site that is offline
+  becomes **Power** with low confidence. For a link down at a site that still
+  answers it is only told. No outage changes nothing: not every utility shares
+  where its outages are, so it is not proof the power is on.
+- **Failures.** A refused key leaves the source alone for an hour; a rate limit
+  for as long as it says (at least 15 minutes, at most an hour). This source was
+  not tried with a real key: an answer Plexus cannot read is shown by **Test** as
+  no usable answer, never taken as "no outage".
+
+#### Downdetector
+
+Turn it on the same way, under **Downdetector**, with the ready bearer token from
+your Downdetector API dashboard (a client ID and client secret are not
+supported). Save a country too when your sites' vendor names none. Plexus must
+be able to reach `downdetectorapi.com` over HTTPS. Check that your plan and the
+service's terms of use allow this use of the data: the line it adds to an alert
+is read by whoever and whatever you let read alerts, and stays there after the
+source is turned off.
+
+- **What is sent.** The ISP's name (as the vendor, your circuit record or the
+  ASN database gives it, without endings such as "Inc"), a two-letter country
+  code and your API key. No site name, device or address.
+- **Which company.** Downdetector lists companies by name, not by network
+  number. Only one company of that country whose name is the ISP's counts;
+  capitals, punctuation and endings such as "Inc" or "Cable" are ignored. With
+  none, or more than one, or more results than fit one page, nothing is added.
+  A match by name can still be wrong, so the alert names the company.
+- **When.** Only for open availability alerts of WAN uplinks, or of a site that
+  is offline, that dropped within the last 2 hours, and whose country and ISP
+  are known. A dark site with more than one ISP is not asked about. An answer is
+  kept for 15 minutes.
+- **What counts as a spike.** Downdetector's `danger` status for the company now.
+  `warning` and `success` add nothing.
+- **What changes.** The alert's evidence says there is a spike, that it covers
+  the whole country and that it is weak evidence for this one site. Otherwise it
+  counts as a report about the ISP's network (below): an **Unknown** cause
+  becomes **ISP link down** with low confidence, and ISP link, regional and
+  degradation causes gain one level.
+- **Failures.** A refused key leaves the source alone for an hour; a rate limit
+  for as long as it says (at least 15 minutes, at most an hour). This source was
+  not tried with a real key, and its limits and error codes are not confirmed:
+  an answer Plexus cannot read is shown by **Test** as no usable answer, never
+  taken as normal levels.
+
+The points below are about Cloudflare Radar and ThousandEyes, except where they
+say otherwise.
 
 - **What is sent to Cloudflare Radar.** For each question, either the network
   number (ASN) of the ISP or a two-letter country code, and your API key. No site
@@ -367,7 +495,10 @@ same list. The token's default account group is the one asked.
   one level of confidence, once for each source. **Power problem** gains a
   level only from a report that names a power cut, on the ISP's network or
   across the whole country. **VPN or hub problem** stays. Any other report
-  about the whole country is only added to the evidence.
+  about the whole country is only added to the evidence; when Radar limits an
+  outage to part of the country, that line names the part in Radar's words.
+  When there is a report about the ISP's network that names no power cut, the
+  only report about the country that is added as well is a power cut across it.
 - **It is kept.** What a source added stays on the alert when a later regional
   update changes the cause, also when the source no longer answers. A report
   published after the alert was raised is added when that source is next asked,
@@ -379,8 +510,8 @@ same list. The token's default account group is the one asked.
   for it. After a refused token it is left alone for an hour, and after a rate
   limit for at least 15 minutes (saving the settings asks again).
 - **Where it shows.** On the alert's page. It is added after the alert was
-  raised, so the notification does not carry it, and an uplink alert that went
-  out as a notification only gets none. Host down alerts of inventory hosts
+  raised, so the notification does not carry it, and an alert that went out
+  as a notification only gets none. Host down alerts of inventory hosts
   are not asked about.
 
 ### What Meraki reports about an availability alert

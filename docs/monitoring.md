@@ -327,7 +327,9 @@ a 1 Gbit/s port reads its real fill. The utilization alert rules and
 charts use it.
 
 The tab's tables list every interface once, with its figures, its **Critical**
-control and its **Polling** choice in the same row:
+control and its **Polling** choice in the same row (in a window 640px wide or
+narrower, the **Polling** column also shows the interface's name above the
+choice, since the name column scrolls out of view):
 
 - **To change a choice**, pick **By rules**, **Always** or **Never** and press
   **Save**. Until the next poll the row says what will happen, for example
@@ -372,8 +374,9 @@ them the row shows the state and no controls.
 The poll also reads each interface's **alias** (`ifAlias`, its description)
 and **type** (`ifType`), shown on the **Interfaces** tab: the description in
 the physical interfaces table's **Description** column (under the name in the
-other tables), the type under the name. The **Description** column reads one of
-three ways:
+other tables: port-channels, tunnels, VLANs and loopback / management / other),
+the type under the name. In either place the description reads one of three
+ways:
 
 - **The text**: the description set on the device.
 - **No description**: the device answered with an empty description, so none
@@ -2064,7 +2067,10 @@ and polls nothing extra: no ping goes to the site or to an ISP gateway, and
 no paid outside service is needed. Meraki, Cato and OPNsense sites get the
 same kind of cause on their own alerts; see
 [Likely outage cause](meraki-alerts.md#likely-outage-cause) and
-[Vendor monitoring coverage](vendor-monitoring-coverage.md).
+[Vendor monitoring coverage](vendor-monitoring-coverage.md). An OPNsense
+firewall that is not a monitored inventory host and can no longer be connected
+to alerts from its failed collections; see
+[Likely outage cause](meraki-alerts.md#likely-outage-cause).
 
 **Dark.** The site is dark when no polled host at it answers and no integration has read
 one of its devices as up since. A device that has been dead for longer than polls are kept
@@ -2076,9 +2082,9 @@ does not change when the site is taken to have gone dark.
 |---|---|---|
 | **Regional ISP outage** | Several sites in one area lost the same ISP at about the same time. | The count of comparable sites that lost that ISP; see [Regional ISP outage](meraki-alerts.md#regional-isp-outage). |
 | **ISP link down** | One WAN link of the site is down and another still works, so the ISP's link is the likely fault. Integration sites only. | Which link is down and its ISP, the working link, tunnels that are down too, and whether the site's device still reports. |
-| **Circuit degradation** | Loss or latency rose on a link just before it dropped. Integration sites only. | Loss and latency readings. Only Cato's collected history has them, and only when a full collection is the one that finds the drop. Meraki and OPNsense readings are a single current value, so this is not found for them. |
+| **Circuit degradation** | Loss or latency rose on a link just before it dropped. Integration sites only. | The loss and latency Plexus has stored for the link over the 24 hours before the drop, for Meraki uplinks, Cato WAN links and OPNsense gateways, whether a collection or a status read finds the drop. It needs an earlier reading to compare with and two raised readings in the 30 minutes before the drop: with fewer, or with collections further apart, it is not found. |
 | **VPN or hub problem** | A tunnel is down while the site's links work. | The tunnel's peer and the links that work. Whether the far end is up is not read from any source yet, so the evidence does not say it. |
-| **Power problem** | A UPS at the site ran on battery when the site went dark. | UPS on-battery alerts of the site's inventory devices. For an integration site, power is found only after the site is back (see below). |
+| **Power problem** | A UPS at the site ran on battery when the site went dark. | UPS on-battery alerts of the site's inventory devices. |
 | **Unknown** | Nothing above fits, or the evidence is not enough to name one. | What was seen and what was missing. An unknown cause shows no confidence. |
 
 Plexus takes the first cause that fits, in this order: power (unless the
@@ -2091,6 +2097,15 @@ An inventory host's cause comes from its site alone: no link state, loss
 history or tunnel state is read for it. So for an inventory host the cause
 is only **Regional ISP outage**, **Power problem** or **Unknown**. An ISP
 link, degradation or a VPN is never named for a host.
+
+**UPS alerts when the alert is raised.** A Meraki, Cato or OPNsense site,
+appliance or uplink alert takes the **UPS on battery** alerts of the inventory
+devices at its site into account: the same devices as the re-check after the
+site is back (see below). A UPS alert that was over before the connection was
+lost does not count, nor does one last read more than two hours before it.
+When the time of the drop is not known, only a UPS alert that is still open
+and was read in the last two hours counts. A site that its own reading shows
+online is not called a power problem.
 
 **Confidence.** Confidence says how well the evidence holds up the cause:
 **high**, **medium** or **low**. For every cause but a regional ISP outage, it starts from a level that depends on the cause, and each thing that is missing or speaks against the cause takes it down one level. A regional ISP outage takes its confidence from the count alone:
@@ -2137,7 +2152,7 @@ line is always that no polled device at its site answers.
   only its own evidence counts.
 - No UPS alert and no regional count.
 - For a Meraki or OPNsense site, a rise in loss or latency before the drop
-  is not known, and power is found only after the site is back. A Cato site
+  is not known. A Cato site
   has that history only when a full collection is the one that finds the
   drop.
 - A cause that could not be decided within a few seconds: the alert goes out
@@ -2150,7 +2165,8 @@ the site is reachable again. For two hours after a site or device comes back,
 Plexus reads the **UPS on battery** and **Device restarted** alerts of the
 inventory devices at that site: the source's own devices there, and any
 device placed at the same Geolocation site. A UPS that is only in the same
-inventory group is not found.
+inventory group is not found. A collected site with no placed device of its
+source is taken to be the Geolocation site of the same name.
 
 - A UPS on battery during the outage, in the two hours before it, or first
   found within 15 minutes after the site came back (a UPS there often cannot
@@ -2164,7 +2180,7 @@ inventory group is not found.
 - No second notification is sent.
 - The alert's cause is only decided again from stored alerts, so a Plexus
   restart changes nothing.
-- An uplink's alert is not decided again once it is back.
+- A WAN uplink's alert is decided again the same way once the link is back.
 - Later sites joining raise the count of an open regional alert, and its
   cause is replaced by **Regional ISP outage** with the new count and
   evidence. The count does not go down as sites recover. An open alert with
@@ -2172,6 +2188,10 @@ inventory group is not found.
   its site, except a power problem, which stays. An open host down alert with
   no cause gets one once its whole site is dark. No second notification is
   sent.
+- When an open alert changes to **Regional ISP outage** from another cause, or
+  from none, it keeps the earlier one as `thought_at_the_time` (empty for
+  none), and the alert's page shows it. Later rises in the count keep that
+  first one.
 
 **Limits.**
 
@@ -2188,9 +2208,9 @@ inventory group is not found.
 - **Site.** Set the **Site** on each inventory host, or put it in a rack of a
   site, or pin it on a floor plan of a site. Those are used in that order;
     only when none is set does a circuit whose ends all name one site place the
-  host. A host with none gets no cause. For an integration alert's regional
-  comparison, only a floor plan pin places a device; the Site set on the host
-  does not. See [Device model](device-model.md) and
+  host. A host with none gets no cause. For an integration alert, the Site,
+  rack or pin of the device's inventory host counts the same way; a circuit
+  does not place it. See [Device model](device-model.md) and
   [Floor plans](floor-plan.md).
 - **Circuit.** An active circuit record with its termination on the
   appliance's inventory host and on an interface such as WAN 1 names that
@@ -2207,17 +2227,19 @@ inventory group is not found.
   longitude, not by its street address, so fill in **Latitude** and
   **Longitude** on the Geolocation site. An inventory host's site without
   them is not compared. For an integration site, a device counts at the
-  Geolocation site it is pinned on a floor plan of, when that site has
-  coordinates; without a pin, the coordinates the vendor gives are used. A
-  Cato site with only a city is compared only with sites in that city, and an
-  OPNsense firewall with no site record has no location until it is pinned.
+  Geolocation site of its Site, rack or pin, when that site has coordinates;
+  else the coordinates the vendor gives are used. A Cato site with only a city
+  is compared only with sites in that city, and an OPNsense firewall with no
+  site record has no location until it has a Site, rack or pin.
 - **UPS and restart alerts.** For an inventory host's alert, they count for
   devices at the same site: its Site, rack or pin, or a circuit at it. For an
   integration alert, they count for the source's own devices at that site, and
-  for devices pinned on a floor plan of the same Geolocation site. A UPS in the
+  for devices at the same Geolocation site by Site, rack or pin. A UPS in the
   same inventory group alone is not found.
 
-An alert names no host outside its own host's group.
+An alert names no host outside its own host's group: another one is "a UPS
+(or a device) at the site". An alert with no inventory host of its own names
+none.
 
 ### Health reasons
 

@@ -12,9 +12,11 @@ entity turns ``degraded`` or ``down``:
     gets a monitoring alert on that host (``create_monitoring_alert``): it is
     listed in the Alerts tab, deduplicated while unacknowledged, and the
     alert-created hook hands it to the notification channels;
-  - any other entity (most of them: ``monitoring_alerts`` rows need a host)
-    goes straight to the notification channels
-    (``notification_channels.on_alert_created``), like software alerts.
+  - any other entity (most of them) goes straight to the notification
+    channels (``notification_channels.on_alert_created``), like software
+    alerts. The down alert of a site, WAN uplink or WAN appliance that has an
+    outage cause is instead stored as a monitoring alert with no host, about
+    the entity (``_cause_page``): same notice, and no recovery notice.
 
 No alert is raised again while the entity stays down (or degraded); one
 that recovers to ``up`` can alert again. An entity down behind another down
@@ -50,6 +52,7 @@ logged and never fails the collection.
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
@@ -68,13 +71,21 @@ from netcontrol.integrations.availability import (
     certificate_expiry_text,
     clean_entity_types,
     extract_entity_states,
+    with_tracked_unplugged,
 )
 from netcontrol.integrations.link_metrics import SAMPLE_KEYS, lookback_since, new_samples
 from netcontrol.integrations.meraki.alerts import DEVICE_DOWN
 from netcontrol.integrations.meraki.incident_match import summary_text
 from netcontrol.integrations.traffic import store_time
+from netcontrol.outage_cause import keep_earlier
 from netcontrol.public_url import absolute_url, load_base_url
-from netcontrol.routes import entity_root_cause, meraki_incident_evidence, notification_channels, siem_forwarder
+from netcontrol.routes import (
+    entity_root_cause,
+    meraki_incident_evidence,
+    notification_channels,
+    opnsense_reach,
+    siem_forwarder,
+)
 from netcontrol.telemetry import configure_logging
 
 LOGGER = configure_logging("plexus.topology_availability")
@@ -221,20 +232,37 @@ def _message(t: dict) -> str:
     return f"{label} is {state} (was {t['old_state']}){t.get('behind_note') or ''}{t.get('explained') or ''}"
 
 
-async def _meraki_alert_already_raised(t: dict) -> bool:
-    """A Meraki device going down whose device-down alert the near-real-time
-    Meraki alerts (``netcontrol.routes.meraki_alerts``) already raised: the
-    same condition is not notified twice. Any failure means "not raised"."""
+async def _meraki_alert_already_raised(t: dict) -> list[str]:
+    """The keys of the device-down alerts the near-real-time Meraki alerts
+    (``netcontrol.routes.meraki_alerts``) already raised for a Meraki device
+    going down: the same condition is not notified twice. Empty when there is
+    none; any failure means "not raised"."""
     entity_id = str(t.get("entity_id") or "")
     if t.get("provider") != "meraki" or t.get("entity_type") != "device" or t.get("new_state") != "down":
-        return False
+        return []
     if not entity_id.startswith("d:"):
-        return False
+        return []
     try:
-        return await db.meraki_device_down_alerted(int(t["org_ref"]), entity_id[2:])
+        return await db.meraki_device_down_alert_keys(int(t["org_ref"]), entity_id[2:])
     except Exception as exc:  # noqa: BLE001 - fall back to alerting
         LOGGER.debug("topology availability: meraki alert lookup failed: %s", type(exc).__name__)
-        return False
+        return []
+
+
+async def _keep_cause_on_meraki_alerts(alert_keys: list[str], outage_cause: dict) -> None:
+    """Keep ``outage_cause`` on the open alerts of these Meraki alert keys,
+    which were raised before the collection showed the device down and so have
+    none. Sends no notice. Never raises."""
+    # Imported here: it imports this module.
+    from netcontrol.routes import meraki_alerts
+
+    try:
+        stored = await db.list_open_alert_causes(meraki_alerts.dedup_key(k) for k in alert_keys)
+        await db.set_alert_causes(
+            {int(a["id"]): json.dumps(keep_earlier(a.get("outage_cause"), outage_cause)) for a in stored}
+        )
+    except Exception as exc:  # noqa: BLE001 - the alert stays as it is
+        LOGGER.warning("topology availability: outage cause not kept on the Meraki alert: %s", type(exc).__name__)
 
 
 async def _vendor_alert_already_raised(t: dict) -> bool:
@@ -366,6 +394,21 @@ async def deliver_alert(
     return "notification"
 
 
+async def _cause_page(row: dict, cause: dict | None) -> dict[str, Any]:
+    """What ``deliver_alert`` takes to store the down alert of a site, WAN
+    uplink or WAN appliance that has an outage cause and no inventory host, so
+    that it has a page showing the cause and is decided again once back.
+    Empty for any other alert, which is delivered as it would be without."""
+    if (
+        not cause
+        or not alert_outage_cause.has_reader(str(row.get("provider") or ""))
+        or row.get("entity_type") not in alert_outage_cause.ENTITY_TYPES
+        or (row.get("host_id") and await db.get_host(int(row["host_id"])))
+    ):
+        return {}
+    return {"subject_kind": ENTITY_SUBJECT_KIND, "subject_ref": entity_subject_ref(row)}
+
+
 async def alert_suppressed(host: dict | None, metric: str) -> bool:
     """Whether an alert suppression covers ``metric`` for an alert
     ``deliver_alert`` would raise: one of the inventory host (``host``:
@@ -436,7 +479,12 @@ async def _last_snapshot(row: dict) -> dict:
     try:
         snapshot_id = dict(await db.get_latest_meraki_snapshot_ids()).get(int(row["org_ref"]))
         stored = await db.get_meraki_snapshot(snapshot_id) if snapshot_id else None
-        return (stored or {}).get("snapshot") or {}
+        snapshot = (stored or {}).get("snapshot") or {}
+        if provider == opnsense_reach.PROVIDER and row.get("entity_type") == "device" and row.get("state") == "down":
+            org = await db.get_meraki_org(int(row["org_ref"]))
+            if org and org.get("unreachable_since"):
+                return opnsense_reach.offline_snapshot(snapshot, org["unreachable_since"])
+        return snapshot
     except Exception as exc:  # noqa: BLE001 - the alert goes out without a cause
         LOGGER.warning("topology availability: snapshot for the outage cause not read: %s", type(exc).__name__)
         return {}
@@ -448,6 +496,7 @@ async def _raise_after_flapping(row: dict) -> None:
     state = str(row.get("state") or "")
     ident = (str(row["entity_type"]), str(row["entity_id"]))
     causes = await alert_outage_cause.causes([row], await _last_snapshot(row), lost_now=False)
+    cause = causes.get(ident)
     await deliver_alert(
         host_id=row.get("host_id"),
         name=row["name"],
@@ -457,7 +506,8 @@ async def _raise_after_flapping(row: dict) -> None:
         severity="critical" if state == "down" else "warning",
         dedup_key=dedup_key(row),
         own_notice=True,
-        outage_cause=causes.get(ident),
+        outage_cause=cause,
+        **await _cause_page(row, cause),
     )
 
 
@@ -618,11 +668,15 @@ async def evaluate_flapping(
 
 async def _raise_alert(t: dict, *, folded: bool = False) -> str:
     """Raise the alert of one transition. Returns how: ``monitoring``,
-    ``notification``, ``meraki`` (already raised by the Meraki alerts) or
-    ``vendor_alert`` (already raised by a vendor alert feed). ``folded``: its
-    notice is in a down summary; an entity with no inventory host is then
-    stored as an alert about the entity, so the summary's list has it."""
-    if await _meraki_alert_already_raised(t):
+    ``notification``, ``meraki`` (already raised by the Meraki alerts, whose
+    open alert then keeps the outage cause) or
+    ``vendor_alert`` (already raised by a vendor alert feed). An entity with no
+    inventory host is stored as an alert about the entity when it has an
+    outage cause (``_cause_page``), and when ``folded``: its notice is in a
+    down summary, whose list then has it."""
+    if keys := await _meraki_alert_already_raised(t):
+        if cause := t.get("outage_cause"):
+            await _keep_cause_on_meraki_alerts(keys, cause)
         return "meraki"
     if await _vendor_alert_already_raised(t):
         return "vendor_alert"
@@ -630,7 +684,7 @@ async def _raise_alert(t: dict, *, folded: bool = False) -> str:
         # What Meraki itself reports about the entity: named in the message
         # only; the key, mutes and notification are those of any state alert.
         t = {**t, "explained": summary_text(meraki_incident_evidence.for_transition(t, t["incident_rows"]))}
-    stored: dict[str, Any] = {}
+    stored: dict[str, Any] = await _cause_page(t, t.get("outage_cause"))
     if folded:
         stored = {
             "subject_kind": ENTITY_SUBJECT_KIND,
@@ -895,6 +949,13 @@ async def record_snapshot_states(
         await site_wan_links.note_read(provider, org_ref, read_at)
     try:
         snapshot = snapshot or {}
+        # A tracked link that now reads as an empty port is down, not gone.
+        # Read here: without the stored rows such a link would be deleted.
+        if snapshot.get("unplugged_uplinks") or (base_snapshot or {}).get("unplugged_uplinks"):
+            stored = await db.list_topology_entity_states(provider, org_ref)
+            snapshot = with_tracked_unplugged(provider, snapshot, stored)
+            if base_snapshot:
+                base_snapshot = with_tracked_unplugged(provider, base_snapshot, stored)
         entities = [e.as_dict() for e in extract_entity_states(provider, org_ref, snapshot)]
         # The roles as they were, before this collection overwrites them.
         roles_before = await _stored_roles(provider, org_ref, entities)
@@ -1056,8 +1117,9 @@ async def record_snapshot_states(
         try:
             # The state alert of an inventory host closes with a recovery
             # notice; an entity without a host alerted by notification only.
-            # With no host, a stored alert is a down summary's: the recovery
-            # stays silent, as for one that alerted by notification only.
+            # With no host, a stored alert (one with an outage cause, or a
+            # down summary's) closes silently: no recovery notice, as for one
+            # that alerted by notification only.
             await db.resolve_monitoring_alerts(dedup_key(t), "auto-resolved", notify=bool(t.get("host_id")))
         except Exception as exc:  # noqa: BLE001 - delivery must never break the collection
             LOGGER.warning("topology availability: resolving %s failed: %s", dedup_key(t), type(exc).__name__)

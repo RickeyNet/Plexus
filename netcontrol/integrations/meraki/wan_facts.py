@@ -2,7 +2,8 @@
 snapshot.
 
 Nothing is asked of Meraki or of the site: uplinks, tunnels, loss and latency
-are read as the alert diagnostics read them (``wan_diagnostics``). A snapshot
+are read as the alert diagnostics read them (``wan_diagnostics``), and earlier
+loss and latency from what Plexus stored. A snapshot
 stored before the site carried its address has it only as the device's
 "Address" detail, and has no coordinates.
 """
@@ -19,7 +20,7 @@ from netcontrol.integrations.availability import EDGE_STATES, node_state
 from netcontrol.integrations.meraki.wan_diagnostics import parse_snapshot
 from netcontrol.port_links import meraki_device_of
 from netcontrol.site_wan_links import CircuitIsps
-from netcontrol.wan_facts import SiteWan, WanTunnel, WanUplink, name_networks
+from netcontrol.wan_facts import SiteWan, WanTunnel, WanUplink, add_stored_samples, name_networks
 
 
 def _text(value: Any) -> str | None:
@@ -56,7 +57,7 @@ def _old_address(members: list[dict]) -> str | None:
 def sites_wan_facts(snapshot: dict, site_ids: Collection[str]) -> dict[str, SiteWan]:
     """What ``snapshot`` holds about the WAN of each of ``site_ids`` it has,
     by site. ``asn`` is not filled in here."""
-    views = parse_snapshot(snapshot)
+    views = parse_snapshot(snapshot, tunnels_without_uplinks=True)
     members: dict[str, list[dict]] = defaultdict(list)
     for node in snapshot.get("nodes") or []:
         if str(node.get("id")).startswith("d:"):
@@ -92,7 +93,8 @@ def _site_facts(snapshot: dict, site: dict, members: list[dict], views: dict[str
         view = views.get(device)
         if view is None:
             continue
-        edges.add(node_state(node.get("status")))
+        reported = node_state(node.get("status"))
+        edges.add(reported)
         for iface, row in view["table"].items():
             entry = view["wan"].get(iface) or {}
             sample = entry.get("sample") or {}
@@ -109,6 +111,7 @@ def _site_facts(snapshot: dict, site: dict, members: list[dict], views: dict[str
                     latency_ms=_number(sample.get("latency_ms")),
                     measured_at=_text(sample.get("at")),
                     host_id=(node.get("inventory") or {}).get("host_id"),
+                    device_offline=reported == "down",
                 )
             )
         facts.tunnels += [
@@ -129,6 +132,7 @@ async def read_sites_wan_facts(org_ref: int, snapshot: dict, site_ids: Collectio
     A circuit names the ISP of an uplink when its termination has the
     appliance's inventory host and the uplink as the interface."""
     sites = sites_wan_facts(snapshot, site_ids)
+    await add_stored_samples("meraki", org_ref, snapshot, sites.values(), lambda node: node[2:].upper())
     circuits = await CircuitIsps.load()
     hosts: dict[str, set[int]] = defaultdict(set)
     for host in await db.get_hosts_by_ids(circuits.host_ids) if circuits.host_ids else []:

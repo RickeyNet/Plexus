@@ -18,6 +18,7 @@ from collections.abc import Iterable
 
 import routes.database as _dbcore
 from routes.database import rows_to_list
+from routes.db.inventory_sites import PLACED_HOSTS_CTE
 
 __all__ = [
     "SITE_WAN_LINK_COLUMNS",
@@ -171,19 +172,18 @@ async def list_source_hosts(provider: str, org_ref: int) -> list[dict]:
 
 
 async def list_host_sites(host_ids: Iterable[int]) -> dict[int, dict]:
-    """The Geolocation site each of these hosts is placed at (``address``,
-    ``lat``, ``lng``; the last two ``None`` without coordinates), one with
-    coordinates first; a host placed at none is left out."""
+    """The Geolocation site each of these hosts is at (``address``, ``lat``,
+    ``lng``; the last two ``None`` without coordinates): its Site, else its
+    rack's, else a floor plan pin's. A host with none is left out."""
     ids = sorted({int(i) for i in host_ids})
     if not ids:
         return {}
     rows = await _select(
-        """SELECT p.host_id, s.address, s.lat, s.lng
-           FROM geo_placements p
-           JOIN geo_floors f ON f.id = p.floor_id
-           JOIN geo_sites s ON s.id = f.site_id
-           WHERE p.host_id = ANY(CAST(? AS bigint[]))
-           ORDER BY (s.lat IS NOT NULL AND s.lng IS NOT NULL), p.id DESC""",
+        f"""WITH {PLACED_HOSTS_CTE}
+            SELECT p.host_id, s.address, s.lat, s.lng
+            FROM placed p
+            JOIN geo_sites s ON s.id = p.site_id
+            WHERE p.host_id = ANY(CAST(? AS bigint[]))""",  # nosec B608 - fixed fragment
         (ids,),
     )
     found: dict[int, dict] = {}
@@ -198,7 +198,7 @@ async def list_host_sites(host_ids: Iterable[int]) -> dict[int, dict]:
 
 
 async def list_host_positions(host_ids: Iterable[int]) -> dict[int, tuple[float, float]]:
-    """The position of the Geolocation site each of these hosts is placed at;
-    a host placed at none, or at one without coordinates, is left out."""
+    """The position of the Geolocation site each of these hosts is at; a host
+    at none, or at one without coordinates, is left out."""
     sites = await list_host_sites(host_ids)
     return {h: (s["lat"], s["lng"]) for h, s in sites.items() if s["lat"] is not None}

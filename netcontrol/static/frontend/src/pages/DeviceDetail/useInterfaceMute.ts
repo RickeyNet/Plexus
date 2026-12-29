@@ -31,11 +31,14 @@ export function useInterfaceMute(hostId: number | null, choices: readonly Interf
   const undo = useUndoDownInterfaces();
   const [picked, setPicked] = useState({ hostId, names: new Set<string>() });
   const [done, setDone] = useState<Done | null>(null);
+  /** The row whose own button started the latest save; null for one started above the tables. */
+  const [row, setRow] = useState<{ hostId: number; name: string } | null>(null);
   const names = picked.hostId === hostId ? picked.names : new Set<string>();
   const ticked = choices.filter((c) => names.has(c.name));
 
-  async function apply(action: MuteAction, targets: readonly InterfaceChoice[]) {
+  async function apply(action: MuteAction, targets: readonly InterfaceChoice[], fromRow?: string) {
     if (hostId == null || !targets.length) return;
+    setRow(fromRow === undefined ? null : { hostId, name: fromRow });
     const sent = targets.map((c) => c.name);
     try {
       const result = await setChoice.mutateAsync({
@@ -55,7 +58,12 @@ export function useInterfaceMute(hostId: number | null, choices: readonly Interf
   }
 
   return {
+    /** A save or an Undo is running: every action waits for it. */
     busy: setChoice.isPending || undo.isPending,
+    /** A save started above the tables is running. */
+    barSaving: setChoice.isPending && !row,
+    /** The row's own button started the running save. */
+    isSaving: (name: string) => setChoice.isPending && row?.hostId === hostId && row.name === name,
     undoing: undo.isPending,
     done: done && done.hostId === hostId ? done : null,
     isTicked: (name: string) => names.has(name),

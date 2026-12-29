@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import netcontrol.routes.topology_availability as tracking
 import pytest
+import routes.database as db
 from netcontrol.integrations.cato.normalize import build_snapshot
 from netcontrol.integrations.cato.sample import _iface, _site, _socket
 from netcontrol.integrations.cato.wan_facts import sites_wan_facts
@@ -17,22 +18,34 @@ def _at(minutes: int) -> str:
     return f"2026-01-01 12:{minutes:02d}:00"
 
 
-def _snapshot(minutes: int = 0, *, second_up: bool = True, provider: str = "Example Cable") -> dict:
-    """An account with one Socket site of two WAN links."""
+def _snapshot(
+    minutes: int = 0, *, second_up: bool = True, provider: str = "Example Cable", dark: bool = False
+) -> dict:
+    """An account with one Socket site of two WAN links; ``dark``: the whole
+    site is disconnected."""
 
     def wan(ident: str, ip: str, isp: str, up: bool) -> dict:
         return _iface(ident, f"WAN 0{ident}", pop="Example PoP" if up else "", ip=ip, provider=isp,
                       role=f"wan_{ident}", up=100, down=100)
 
     socket = _socket(
-        "71", "delta-socket", "S-71", "X1500", connected=True, pop="Example PoP",
-        wans=[wan("1", "203.0.113.10", FIBRE, True), wan("2", "198.51.100.20", provider, second_up)],
+        "71", "delta-socket", "S-71", "X1500", connected=not dark, pop="" if dark else "Example PoP",
+        wans=[wan("1", "203.0.113.10", FIBRE, not dark), wan("2", "198.51.100.20", provider, second_up and not dark)],
     )
     snapshot = build_snapshot(
         {
             "account": {"id": "1", "name": "Example"},
             "timestamp": "",
-            "sites": [_site("71", "delta-site", pop="Example PoP", city="Example City", devices=[socket])],
+            "sites": [
+                _site(
+                    "71",
+                    "delta-site",
+                    status="disconnected" if dark else "connected",
+                    pop=None if dark else "Example PoP",
+                    city="Example City",
+                    devices=[socket],
+                )
+            ],
             "errors": [],
             "options": {"include_users": False},
         }
@@ -85,3 +98,65 @@ async def test_a_site_with_one_link_down_names_the_isp_link(notices):
     cause = notice["outage_cause"]
     assert cause["cause"] == "isp_link_down"
     assert "WAN 02 (Example Cable) is down." in cause["evidence"]
+
+
+async def test_a_status_read_finds_degradation_in_the_stored_history(notices):
+    before = _snapshot()
+    edge = next(e for e in before["edges"] if e["kind"] == "uplink" and e["b_port"] == "WAN 02")
+    edge["metric_samples"] = [
+        {"start": at, "at": at, "loss_pct": loss, "latency_ms": 20.0}
+        for at, loss in (("2026-01-01 11:00:00", 0.0), (_at(0), 30.0), (_at(5), 30.0))
+    ]
+    await tracking.record_snapshot_states("cato", 42, before, now=_at(5))
+    await tracking.record_snapshot_states(
+        "cato", 42, _snapshot(10, second_up=False), now=_at(10), status_read=True, base_snapshot=before
+    )
+    (cause,) = [n["outage_cause"] for n in notices if n.get("outage_cause")]
+    assert cause["cause"] == "circuit_degradation"
+    assert any("packet loss rose from 0% to at least 30%" in line for line in cause["evidence"])
+
+
+async def _add_ups_on_battery(site_name: str, cleared_at: str | None) -> None:
+    """A UPS at the Geolocation site ``site_name``, read on battery shortly
+    before 12:05, its alert cleared at ``cleared_at``."""
+    conn = await db.get_db()
+    try:
+        await conn.execute("INSERT INTO inventory_groups (id, name) VALUES (961, 'Power')")
+        await conn.execute("INSERT INTO geo_sites (id, name) VALUES (961, ?)", (site_name,))
+        await conn.execute(
+            "INSERT INTO hosts (id, group_id, hostname, ip_address, device_type, site_id) "
+            "VALUES (9611, 961, 'delta-ups.example.com', '192.0.2.61', 'apc_ups', 961)"
+        )
+        await conn.commit()
+    finally:
+        await conn.close()
+    await db.create_monitoring_alert(
+        host_id=9611, poll_id=None, alert_type="status", metric="ups_on_battery", message="UPS on battery"
+    )
+    conn = await db.get_db()
+    try:
+        await conn.execute(
+            "UPDATE monitoring_alerts SET created_at = ?, last_seen_at = ?, cleared_at = ? "
+            "WHERE metric = 'ups_on_battery'",
+            (_at(1), _at(2), cleared_at),
+        )
+        await conn.commit()
+    finally:
+        await conn.close()
+
+
+@pytest.mark.parametrize(
+    ("site_name", "cleared_at", "expected"),
+    [("delta-site", None, "power"), ("delta-site", _at(3), "unknown"), ("Depot", None, "unknown")],
+)
+async def test_a_dark_site_takes_a_ups_on_battery_into_account(notices, site_name, cleared_at, expected):
+    """The UPS counts while its alert is open at the drop and at this site."""
+    await tracking.record_snapshot_states("cato", 44, _snapshot(0), now=_at(0))
+    await _add_ups_on_battery(site_name, cleared_at)
+    await tracking.record_snapshot_states("cato", 44, _snapshot(5, dark=True), now=_at(5))
+    (notice,) = [n for n in notices if n["metric"] == "topology site"]
+    cause = notice["outage_cause"]
+    assert cause["cause"] == expected
+    # The alert has no inventory host, so it names none.
+    assert ("A UPS at the site was running on battery." in cause["evidence"]) is (expected == "power")
+    assert not any("delta-ups" in line for line in cause["evidence"])

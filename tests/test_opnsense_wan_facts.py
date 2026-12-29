@@ -8,6 +8,7 @@ import pytest
 import routes.database as db_module
 from netcontrol.integrations.opnsense.normalize import build_snapshot
 from netcontrol.integrations.opnsense.wan_facts import read_sites_wan_facts, sites_wan_facts
+from netcontrol.wan_facts import WanSample
 from routes.db import monitoring as db_monitoring
 
 SITE = "opnsense:example-fw"
@@ -72,7 +73,8 @@ def test_gateways_are_read_and_the_rest_stays_unknown():
     assert (first.name, first.state, first.public_ip, first.loss_pct, first.latency_ms) == (
         "WAN_GW", "up", "203.0.113.1", 0.0, 5.0)
     assert (second.name, second.state, second.loss_pct, second.latency_ms) == ("WAN2_GW", "degraded", 20.0, 40.0)
-    assert (second.isp, second.samples, second.measured_at) == (None, [], _at(0))
+    assert (second.isp, second.measured_at) == (None, _at(0))
+    assert second.samples == [WanSample(_at(0), 20.0, 40.0)]
     assert (site.address, site.lat, site.lng, site.power) == (None, None, None, [])
     assert site.edge_online is True
 
@@ -126,3 +128,25 @@ async def test_the_site_and_circuit_records_give_location_and_isp(monkeypatch):
     assert (site.address, site.lat, site.lng) == ("1 Example Road", 10.0, 20.0)
     assert (site.uplinks[1].isp, site.uplinks[1].isp_source) == (FIBRE, "circuit")
     assert site.uplinks[0].isp is None
+
+
+@pytest.mark.parametrize(
+    ("readings", "rose"),
+    [
+        # Normal, then two raised readings shortly before the drop.
+        ([(0, "none"), (35, "loss"), (45, "loss")], True),
+        # The same loss all along.
+        ([(0, "loss"), (35, "loss"), (45, "loss")], False),
+        # One raised reading only.
+        ([(0, "none"), (45, "loss")], False),
+        # The two readings are too far apart.
+        ([(0, "none"), (5, "loss"), (45, "loss")], False),
+    ],
+)
+async def test_stored_readings_show_loss_that_rose_before_the_drop(notices, readings, rose):
+    for minutes, state in readings:
+        await tracking.record_snapshot_states("opnsense", 44, _snapshot(minutes, second=state), now=_at(minutes))
+    await tracking.record_snapshot_states("opnsense", 44, _snapshot(50, second="down"), now=_at(50))
+    (cause,) = [n["outage_cause"] for n in notices if n.get("outage_cause")]
+    assert (cause["cause"] == "circuit_degradation") is rose
+    assert any("packet loss rose from 0% to at least 20%" in line for line in cause["evidence"]) is rose

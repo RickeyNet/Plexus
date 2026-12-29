@@ -3,7 +3,8 @@ topology snapshot.
 
 Nothing is asked of the firewall or of an outside service. Each gateway is a
 WAN link with its monitor's state, loss and latency at the collection, and the
-gateway's address. The snapshot keeps no earlier readings, and OPNsense gives
+gateway's address. Earlier readings are those Plexus stored at its
+collections. OPNsense gives
 no ISP, position or power signal: the ISP comes from a circuit record (else
 the address), the position from the Geolocation site the firewall is placed at.
 """
@@ -16,7 +17,14 @@ import routes.database as db
 
 from netcontrol.integrations.availability import EDGE_STATES, entity_metrics, node_state
 from netcontrol.site_wan_links import CircuitIsps
-from netcontrol.wan_facts import SiteWan, WanTunnel, WanUplink, name_networks
+from netcontrol.wan_facts import (
+    SiteWan,
+    WanSample,
+    WanTunnel,
+    WanUplink,
+    add_stored_samples,
+    name_networks,
+)
 
 
 def sites_wan_facts(snapshot: dict, site_ids: Collection[str]) -> dict[str, SiteWan]:
@@ -62,6 +70,7 @@ def sites_wan_facts(snapshot: dict, site_ids: Collection[str]) -> dict[str, Site
             continue
         metrics = entity_metrics(edge)
         loss, latency = metrics.get("loss_pct"), metrics.get("latency_ms")
+        measured = observed if loss is not None or latency is not None else None
         site.uplinks.append(
             WanUplink(
                 device=end,
@@ -70,8 +79,10 @@ def sites_wan_facts(snapshot: dict, site_ids: Collection[str]) -> dict[str, Site
                 public_ip=str(other.get("ip") or "") or None,
                 loss_pct=loss,
                 latency_ms=latency,
-                measured_at=observed if loss is not None or latency is not None else None,
+                measured_at=measured,
+                samples=[WanSample(at=measured, loss_pct=loss, latency_ms=latency)] if measured else [],
                 host_id=(node.get("inventory") or {}).get("host_id"),
+                device_offline=node_state(node.get("status")) == "down",
             )
         )
     return found
@@ -85,6 +96,7 @@ async def read_sites_wan_facts(org_ref: int, snapshot: dict, site_ids: Collectio
     firewall's inventory host and, as the interface, the gateway or the
     interface the gateway is on."""
     sites = sites_wan_facts(snapshot, site_ids)
+    await add_stored_samples("opnsense", org_ref, snapshot, sites.values())
     imported: dict[str, set[int]] = {}
     for host in await db.list_source_hosts("opnsense", org_ref):
         imported.setdefault(str(host.get("source_device_id") or ""), set()).add(int(host["id"]))

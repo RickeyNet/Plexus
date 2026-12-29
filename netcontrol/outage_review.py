@@ -2,10 +2,13 @@
 
 Some evidence only arrives afterwards: a device that restarted is seen at its
 next poll. The availability tracker (``netcontrol.routes.topology_availability``)
-calls ``review`` after each collection, for every source. For a site or device
-that came back within ``REVIEW_FOR`` it looks at the UPS on-battery and device
-restart alerts of the inventory hosts of that site: the source's own devices
-there, and whatever is placed at the same Geolocation site. With such evidence
+calls ``review`` after each collection, for every source. For a site, device or WAN
+uplink that came back within ``REVIEW_FOR`` it looks at the UPS on-battery and
+device restart alerts of the inventory hosts of that site: the source's own
+devices there, and whatever is placed at the same Geolocation site. When none
+of the source's devices there is placed at a Geolocation site (it may have no
+inventory host at all), the Geolocation site with the site's name is taken to
+be it. With such evidence
 the cause on its outage alert becomes ``power`` (``outage_cause.later_cause``),
 keeping what was thought at the time.
 
@@ -19,11 +22,10 @@ import json
 from collections import defaultdict
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
-from typing import Any
 
 import routes.database as db
 
-from netcontrol import alert_outage_cause, device_restart, inventory_sites
+from netcontrol import alert_outage_cause, device_restart, inventory_sites, site_power
 from netcontrol.integrations.apc.snmp import ALERT_ON_BATTERY
 from netcontrol.integrations.traffic import parse_time, store_time
 from netcontrol.outage_cause import POWER_AFTER, POWER_BEFORE, later_cause
@@ -92,27 +94,17 @@ async def _review(provider: str, org_ref: int, moment: datetime) -> int:
     if not alerts:
         return 0
 
-    at_site: dict[str, set[int]] = defaultdict(set)
-    sites = [by_key[a["dedup_key"]]["site"] for a in alerts]
-    for row in await db.list_source_site_hosts(provider, org_ref, sites):
-        at_site[row["site"]].add(int(row["host_id"]))
-    hosts: dict[int, set[int]] = {}
+    sites = {}
     for alert in alerts:
         entity = by_key[alert["dedup_key"]]
         own = {int(h) for h in (alert["host_id"], entity["host_id"]) if h is not None}
-        hosts[alert["id"]] = own | at_site.get(entity["site"], set())
-    placed: dict[int, set[int]] = defaultdict(set)
-    for row in await db.list_hosts_placed_with({h for found in hosts.values() for h in found}):
-        placed[int(row["host_id"])].add(int(row["other_id"]))
-    for found in hosts.values():
-        found.update(*[placed.get(h, set()) for h in found])
-    return await _decide(alerts, hosts)
+        sites[alert["id"]] = (entity["site"], own)
+    return await _decide(alerts, await site_power.hosts_at_source_sites(provider, org_ref, sites))
 
 
-async def _decide(alerts: list[dict], hosts: dict[int, set[int]], groups: dict[int, Any] | None = None) -> int:
+async def _decide(alerts: list[dict], hosts: dict[int, set[int]]) -> int:
     """Change the cause of each of these cleared alerts from the power and
-    restart alerts of its ``hosts``. ``groups``: the inventory group of each
-    host, for alerts that must not name a host outside their own host's."""
+    restart alerts of its ``hosts``."""
     lost = [t for a in alerts if (t := parse_time(a["created_at"])) is not None]
     if not lost:
         return 0
@@ -124,18 +116,15 @@ async def _decide(alerts: list[dict], hosts: dict[int, set[int]], groups: dict[i
     ):
         evidence[int(row["host_id"])].append(row)
 
+    groups = await site_power.groups_of([int(a["host_id"]) for a in alerts if a["host_id"] is not None])
     changed: dict[int, str] = {}
     for alert in alerts:
-        lost_at, back_at = parse_time(alert["created_at"]), parse_time(alert["cleared_at"])
+        lost_at, back_at = parse_time(alert["created_at"]), parse_time(alert["back_at"])
         if lost_at is None or back_at is None:
             continue
         rows = [row for host in sorted(hosts[alert["id"]]) for row in evidence.get(host, ())]
-        if groups is not None:
-            own_group = groups.get(int(alert["host_id"]))
-            rows = [
-                row if groups.get(int(row["host_id"])) == own_group else {**row, "hostname": "A device at the site"}
-                for row in rows
-            ]
+        group = None if alert["host_id"] is None else groups.get(int(alert["host_id"]))
+        rows = [{**row, "hostname": site_power.shown_name(row, group, "A device at the site")} for row in rows]
         earlier = _object(alert["outage_cause"]) or None
         later = later_cause(earlier, *_power_evidence(rows, lost_at, back_at))
         if later is not None:
@@ -162,8 +151,7 @@ async def _review_hosts(moment: datetime) -> int:
     sites = await inventory_sites.load([int(a["host_id"]) for a in alerts])
     site_of = {host_id: site for site in sites.values() for host_id in site.hosts}
     hosts = {a["id"]: set(site_of[int(a["host_id"])].hosts) for a in alerts if int(a["host_id"]) in site_of}
-    groups = {host_id: site.hosts[host_id].group_id for host_id, site in site_of.items()}
-    return await _decide([a for a in alerts if a["id"] in hosts], hosts, groups)
+    return await _decide([a for a in alerts if a["id"] in hosts], hosts)
 
 
 async def review_hosts(*, now: datetime | None = None) -> int:

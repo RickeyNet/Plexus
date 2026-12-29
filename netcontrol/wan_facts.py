@@ -3,7 +3,8 @@
 A vendor reader fills a ``SiteWan`` from what that vendor's last collection
 stored (``netcontrol.integrations.meraki.wan_facts``); ``name_networks`` then
 adds what Plexus can look up without asking the site or an outside service:
-the network number (ASN) of each uplink's public address
+the loss and latency stored for each uplink (``add_stored_samples``), the
+network number (ASN) of each uplink's public address
 (``netcontrol.flow_asn``, offline) and the ISP's name.
 
 A fact nobody gave is ``None`` (or an empty list). It is never guessed and
@@ -15,8 +16,19 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
+from datetime import timedelta
+
+import routes.database as db
 
 from netcontrol.flow_asn import lookup_flow_asns
+from netcontrol.integrations.availability import edge_entity_id
+from netcontrol.integrations.traffic import parse_time, store_time
+from netcontrol.telemetry import configure_logging
+
+LOGGER = configure_logging("plexus.wan_facts")
+
+# How far back the earlier loss and latency of an uplink go.
+SAMPLE_HISTORY = timedelta(hours=24)
 
 
 @dataclass
@@ -38,10 +50,13 @@ class PowerSignal:
 
 @dataclass
 class WanUplink:
+    # Tells the site's devices apart; circuit records are matched to it.
     device: str
     name: str
     # "up", "degraded", "down" or "not_connected".
     state: str | None = None
+    # The device's name for people; ``device`` is shown when there is none.
+    device_name: str | None = None
     public_ip: str | None = None
     isp: str | None = None
     # Who named the ISP: "circuit" (a circuit record), "vendor" or "asn".
@@ -55,6 +70,8 @@ class WanUplink:
     host_id: int | None = None
     # Earlier loss and latency, in any order.
     samples: list[WanSample] = field(default_factory=list)
+    # The device no longer reported, so the states are its last known ones.
+    device_offline: bool = False
 
 
 @dataclass
@@ -104,6 +121,52 @@ class SiteWan:
     # How many other sites are down at the same time.
     other_sites_down: int | None = None
     regional: RegionalOutage | None = None
+
+
+async def add_stored_samples(
+    provider: str,
+    org_ref: int,
+    snapshot: dict,
+    sites: Collection[SiteWan],
+    device_of: Callable[[str], str] = str,
+) -> None:
+    """Add the loss and latency stored for each uplink of ``sites`` over the
+    ``SAMPLE_HISTORY`` up to ``snapshot`` to its ``samples``, all with one
+    read. A time the snapshot already has a sample of is left as it is.
+
+    ``device_of`` turns the node id of a device into ``WanUplink.device``.
+    Never raises: without the history an uplink keeps what the snapshot had."""
+    until = parse_time(snapshot.get("generated_at"))
+    if until is None:
+        return
+    uplinks = {(u.device, u.name): u for site in sites for u in site.uplinks}
+    # By the id availability tracking stores a link's samples under.
+    links: dict[str, WanUplink] = {}
+    for edge in snapshot.get("edges") or []:
+        if edge.get("kind") == "uplink":
+            key = (device_of(str(edge.get("b"))), str(edge.get("b_port") or edge.get("a")))
+            if key in uplinks:
+                links[edge_entity_id(provider, edge)] = uplinks[key]
+    try:
+        stored = await db.list_topology_entity_quality_samples(
+            provider,
+            org_ref,
+            "uplink",
+            links,
+            since=store_time(until - SAMPLE_HISTORY),
+            until=store_time(until),
+        )
+    except Exception as exc:  # noqa: BLE001 - the cause is decided without it
+        LOGGER.warning("wan facts: %s org %s history not read: %s", provider, org_ref, type(exc).__name__)
+        return
+    for entity_id, rows in stored.items():
+        uplink = links[entity_id]
+        have = {parse_time(s.at) for s in uplink.samples}
+        uplink.samples += [
+            WanSample(at=r["sampled_at"], loss_pct=r["loss_pct"], latency_ms=r["latency_ms"])
+            for r in rows
+            if parse_time(r["sampled_at"]) not in have
+        ]
 
 
 async def name_networks(uplinks: Collection[WanUplink], circuit_isp: Callable[[WanUplink], str | None]) -> None:

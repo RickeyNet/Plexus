@@ -17,6 +17,9 @@ none.
 An entity that is part of a regional ISP outage (``netcontrol.site_wan_links``)
 gets that cause for every provider, also one with no reader.
 
+The UPS on-battery alerts of the inventory hosts at a site
+(``netcontrol.site_power``) are its power signals, whatever the provider.
+
 It only adds to an alert: it never raises, and it gives up after
 ``BUDGET_SECONDS`` so that alerts are not held up. An entity it could not
 decide in time, or at all, is left out and alerts as it would without it.
@@ -32,9 +35,13 @@ from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from typing import Any
 
+import routes.database as db
+
+from netcontrol import site_power
+from netcontrol.integrations.apc.snmp import ALERT_ON_BATTERY
 from netcontrol.integrations.availability import node_state
-from netcontrol.integrations.traffic import parse_time
-from netcontrol.outage_cause import likely_cause, regional_cause
+from netcontrol.integrations.traffic import parse_time, store_time
+from netcontrol.outage_cause import POWER_BEFORE, likely_cause, regional_cause
 from netcontrol.telemetry import configure_logging
 from netcontrol.wan_facts import RegionalOutage, SiteWan
 
@@ -123,6 +130,39 @@ async def _read_facts(
     return site_of, facts
 
 
+async def _read_power(
+    down: list[dict], idents: Collection[tuple[str, str]], since: datetime
+) -> dict[tuple[str, str], tuple[list[dict], Any]]:
+    """For each entity of ``idents``: the UPS on-battery alerts, open or seen
+    since ``since``, of the hosts at its site, and the inventory group of its
+    own host (``None`` without one)."""
+    sources: dict[tuple[str, int], dict[tuple[str, str], tuple[str, set[int]]]] = defaultdict(dict)
+    for t in down:
+        ident = (t["entity_type"], t["entity_id"])
+        if ident in idents:
+            own = {int(t["host_id"])} if t.get("host_id") else set()
+            sources[str(t["provider"]), int(t["org_ref"])][ident] = (str(t.get("site") or ""), own)
+    hosts: dict[tuple[str, str], set[int]] = {}
+    own_host: dict[tuple[str, str], int] = {}
+    for (provider, org_ref), sites in sources.items():
+        hosts.update(await site_power.hosts_at_source_sites(provider, org_ref, sites))
+        own_host.update({ident: min(own) for ident, (_, own) in sites.items() if own})
+    alerts = await db.list_host_power_alerts(
+        {h for found in hosts.values() for h in found}, (ALERT_ON_BATTERY,), store_time(since)
+    )
+    groups = await site_power.groups_of(own_host.values()) if alerts else {}
+    by_host: dict[int, list[dict]] = defaultdict(list)
+    for alert in alerts:
+        by_host[int(alert["host_id"])].append(alert)
+    return {
+        ident: (
+            [a for h in sorted(found) for a in by_host.get(h, ())],
+            groups.get(own_host.get(ident, 0)),
+        )
+        for ident, found in hosts.items()
+    }
+
+
 async def causes(
     transitions: list[dict],
     snapshot: dict,
@@ -138,6 +178,9 @@ async def causes(
 
     ``lost_now``: ``snapshot`` is the reading that found them down, so its
     time is when the connection was lost; otherwise that time is not known.
+    A snapshot with ``lost_at`` is a last reading of a source that could not be
+    connected to since then (``routes.opnsense_reach``): its ``lost_note`` is
+    added to the evidence of the device.
     A transition with ``was_behind`` went down earlier, so it is not either."""
     found: dict[tuple[str, str], dict[str, Any]] = {}
     down = [
@@ -149,11 +192,23 @@ async def causes(
         return found
     site_of: dict[tuple[str, str], str] = {}
     facts: dict[tuple[str, int, str], SiteWan] = {}
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + BUDGET_SECONDS
     try:
         site_of, facts = await asyncio.wait_for(_read_facts(down, snapshot), BUDGET_SECONDS)
     except Exception as exc:  # noqa: BLE001 - a cause must never cost an alert
         LOGGER.warning("outage cause: sites not read: %s", type(exc).__name__)
     at = parse_time(now) or datetime.now(UTC)
+    power: dict[tuple[str, str], tuple[list[dict], Any]] = {}
+    if site_of:
+        read_times = [when for site in facts.values() if (when := parse_time(site.observed_at))]
+        try:
+            power = await asyncio.wait_for(
+                _read_power(down, site_of.keys(), min([at, *read_times]) - POWER_BEFORE),
+                max(0.0, deadline - loop.time()),
+            )
+        except Exception as exc:  # noqa: BLE001 - the cause is decided without it
+            LOGGER.warning("outage cause: UPS alerts not read: %s", type(exc).__name__)
     for t in down:
         ident = (t["entity_type"], t["entity_id"])
         try:
@@ -161,8 +216,15 @@ async def causes(
             outage = (regional or {}).get((*source, str(t["entity_type"]), str(t["entity_id"])))
             site = facts.get((*source, site_of.get(ident, "")))
             if site is not None:
-                lost_at = parse_time(site.observed_at) if lost_now and "was_behind" not in t else None
-                found[ident] = asdict(likely_cause(replace(site, regional=outage), now=at, lost_at=lost_at))
+                lost_at = None
+                if lost_now and "was_behind" not in t:
+                    lost_at = parse_time(snapshot.get("lost_at")) or parse_time(site.observed_at)
+                alerts, group_id = power.get(ident, ([], None))
+                signals = site_power.signals(alerts, lost_at, group_id)
+                site = replace(site, regional=outage, power=[*site.power, *signals])
+                found[ident] = asdict(likely_cause(site, now=at, lost_at=lost_at))
+                if t["entity_type"] == "device" and (note := snapshot.get("lost_note")):
+                    found[ident]["evidence"] = [*found[ident]["evidence"], note]
             elif outage is not None:
                 found[ident] = asdict(regional_cause(outage))
         except Exception as exc:  # noqa: BLE001 - a cause must never cost an alert

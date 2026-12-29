@@ -30,11 +30,11 @@ _ENDS = """
     WHERE t.site_id IS NOT NULL
 """
 
-# Each host's one site: its own Site, else its rack's, else a floor plan pin's
-# (one with coordinates first), as ``get_geo_site_hosts`` counts them; circuit
-# records count only for a host with none of these, when they name one site.
-_MEMBERS = f"""
-    WITH placed AS (
+# ``placed``: each host's one site, its own Site, else its rack's, else a floor
+# plan pin's (one with coordinates first), as ``get_geo_site_hosts`` counts
+# them. Shared with the queries that leave circuit records out.
+PLACED_HOSTS_CTE = """
+    placed AS (
         SELECT DISTINCT ON (c.host_id) c.host_id, c.site_id
         FROM (
             SELECT id AS host_id, site_id, 1 AS rank, 0 AS pin FROM hosts
@@ -45,7 +45,13 @@ _MEMBERS = f"""
         ) c
         JOIN geo_sites s ON s.id = c.site_id
         ORDER BY c.host_id, c.rank, (s.lat IS NULL OR s.lng IS NULL), c.pin DESC
-    ), ends AS ({_ENDS}
+    )
+"""
+
+# Circuit records count only for a host that is not ``placed``, when they name
+# one site.
+_MEMBERS = f"""
+    WITH {PLACED_HOSTS_CTE}, ends AS ({_ENDS}
     ), members AS (
         SELECT host_id, site_id FROM placed
         UNION ALL
@@ -133,16 +139,30 @@ async def list_covered_sites(site_ids: Iterable[int]) -> list[dict]:
 
 
 async def list_cleared_host_down_alerts(since: str) -> list[dict]:
-    """The ``host_down`` alerts with a cause that cleared at ``since`` or
-    later, of hosts that are up now."""
+    """The ``host_down`` alerts with a cause, of hosts that are up now, whose
+    ``back_at`` is ``since`` or later.
+
+    ``back_at`` is when the condition cleared, or, for an alert a person
+    resolved while the host was still down, when the host next came up."""
     return await _select(
-        """SELECT a.id, a.host_id, a.outage_cause, a.created_at, a.cleared_at FROM monitoring_alerts a
-           WHERE a.acknowledged = 1 AND a.cleared_at >= ? AND a.metric = 'host_down'
-             AND a.outage_cause IS NOT NULL
-             AND (SELECT t.new_state FROM availability_transitions t
-                  WHERE t.host_id = a.host_id AND t.entity_type = 'host' AND t.entity_id = ''
-                    AND t.new_state <> 'unknown'
-                  ORDER BY t.id DESC LIMIT 1) = 'up'
-           ORDER BY a.id""",
+        """SELECT id, host_id, outage_cause, created_at, back_at FROM (
+             SELECT a.id, a.host_id, a.outage_cause, a.created_at,
+                    GREATEST(a.cleared_at, (
+                      SELECT MIN(u.transition_at) FROM availability_transitions u
+                      WHERE u.host_id = a.host_id AND u.entity_type = 'host' AND u.entity_id = ''
+                        AND u.new_state = 'up'
+                        AND u.transition_at >= GREATEST(a.created_at, (
+                          SELECT MAX(r.reopened_at) FROM monitoring_alert_reopens r WHERE r.alert_id = a.id))
+                    )) AS back_at
+             FROM monitoring_alerts a
+             WHERE a.acknowledged = 1 AND a.cleared_at IS NOT NULL AND a.metric = 'host_down'
+               AND a.outage_cause IS NOT NULL
+               AND (SELECT t.new_state FROM availability_transitions t
+                    WHERE t.host_id = a.host_id AND t.entity_type = 'host' AND t.entity_id = ''
+                      AND t.new_state <> 'unknown'
+                    ORDER BY t.id DESC LIMIT 1) = 'up'
+           ) cleared
+           WHERE back_at >= ?
+           ORDER BY id""",
         (since,),
     )

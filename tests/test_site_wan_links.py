@@ -109,6 +109,35 @@ async def _add_hosts() -> None:
         await db.close()
 
 
+@pytest.mark.parametrize("column", ["site_id", "rack_id"])
+async def test_a_site_or_rack_places_a_device_and_its_ups_without_a_pin(column):
+    """An integration device and a UPS with only their Site (or rack) set."""
+    await _add_hosts()
+    device, ups = HOSTS["delta"], 9499
+    db = await db_module.get_db()
+    try:
+        await db.execute("DELETE FROM geo_placements")
+        await db.execute(
+            "INSERT INTO hosts (id, group_id, hostname, ip_address, device_type) "
+            f"VALUES ({ups}, {GROUPS['delta']}, 'delta-ups', '192.0.2.99', 'apc_ups')"
+        )
+        await db.execute("INSERT INTO racks (id, site_id, name) VALUES (951, 951, 'R1')")
+        await db.execute(f"UPDATE hosts SET {column} = 951 WHERE id IN ({device}, {ups})")
+        await db.commit()
+    finally:
+        await db.close()
+
+    positions = await db_module.list_host_positions([device, ups])
+    assert set(positions) == {device, ups}
+    assert positions[device] == positions[ups] == pytest.approx((10.1, 20.1))
+    together = {(r["host_id"], r["other_id"]) for r in await db_module.list_hosts_placed_with([device])}
+    assert together == {(device, device), (device, ups)}
+
+    await _read(43, _cato("up"), 0, "cato")
+    (link,) = [r for r in await db_module.list_site_wan_links("cato", 43) if r["device_id"] == "d:71"]
+    assert (float(link["lat"]), float(link["lng"])) == pytest.approx((10.1, 20.1))
+
+
 async def _read(org: int, snapshot: dict, minutes: int, provider: str = "meraki", **more) -> None:
     await tracking.record_snapshot_states(provider, org, snapshot, now=_at(minutes), **more)
 
@@ -167,6 +196,33 @@ async def test_open_alerts_of_every_source_are_updated_as_sites_join(notices):
     assert "4 of 5 comparable sites" in (await _cause("alpha"))["evidence"][0]
 
 
+@pytest.mark.parametrize("had_cause", [True, False])
+async def test_an_updated_alert_keeps_what_was_thought_first(notices, had_cause):
+    """The change to a regional outage keeps the earlier cause, or that there
+    was none; a later rise in the count leaves that as it is."""
+    await _add_hosts()
+    await _all_up()
+    await _read(41, _meraki({"alpha": "dark", "bravo": "dark"}), 5)
+    before = await _cause("alpha") if had_cause else None
+    if before is None:
+        await db_module.set_alert_causes({int((await _stored("alpha"))["id"]): None})
+    else:
+        assert before["cause"] != REGIONAL
+
+    await _read(42, _meraki({"charlie": "dark", "spared": "up"}), 10)
+    changed = await _cause("alpha")
+    assert changed["cause"] == REGIONAL
+    assert changed["thought_at_the_time"] == before
+    # An alert that said so from the start was never changed.
+    assert "thought_at_the_time" not in await _cause("charlie")
+
+    await _read(43, _cato("dark"), 15, "cato")
+    grown = await _cause("alpha")
+    assert "4 of 5 comparable sites" in grown["evidence"][0]
+    assert grown["thought_at_the_time"] == before
+    assert "thought_at_the_time" not in await _cause("charlie")
+
+
 async def test_a_restart_before_the_update_is_made_up_for_by_the_next_read(notices, monkeypatch):
     await _add_hosts()
     await _all_up()
@@ -221,10 +277,11 @@ async def test_links_go_with_their_device_and_stay_while_it_is_offline():
     assert links == {"d:Q2-alpha": FIBRE, "d:Q2-elsewhere": "Example Cable"}
 
 
-def _two_links(total: int, *, failed=(), offline=(), one_link=(), vendor_named=()) -> dict:
+def _two_links(total: int, *, failed=(), reconnecting=(), offline=(), one_link=(), vendor_named=()) -> dict:
     """An organization whose sites have wan1 on one ISP and, except those in
     ``one_link``, wan2 on another. The wan1 of ``failed`` sites is down with
-    no public address, and ``offline`` sites report no uplinks, as Meraki
+    no public address, that of ``reconnecting`` sites is connecting without
+    one, and ``offline`` sites report no uplinks, as Meraki
     does. The device of site n is the inventory host 9600 + n."""
     devices, statuses, uplinks = [], [], []
     for n in range(total):
@@ -236,6 +293,8 @@ def _two_links(total: int, *, failed=(), offline=(), one_link=(), vendor_named=(
         links = [{"interface": "wan1", "status": "active", "publicIp": f"198.51.100.{n + 1}"}]
         if n in failed:
             links = [{"interface": "wan1", "status": "failed"}]
+        if n in reconnecting:
+            links = [{"interface": "wan1", "status": "connecting"}]
         if n in vendor_named:
             links[0]["provider"] = FIBRE
         if n not in one_link:
@@ -257,12 +316,14 @@ def _two_links(total: int, *, failed=(), offline=(), one_link=(), vendor_named=(
 
 @pytest.fixture
 def networks(monkeypatch):
-    """An ASN database in which wan1 and wan2 are on two networks."""
+    """An ASN database in which wan1 and wan2 are on two networks, and which,
+    like a real one, knows no private address."""
 
     async def lookup(ips):
         carrier = {"asn": 64500, "asn_organization": "Example Carrier"}
         cable = {"asn": 64501, "asn_organization": "Example Cable"}
-        return {ip: carrier if ip.startswith("198.51.100.") else cable for ip in ips}
+        known = {"198.51.100": carrier, "203.0.113": cable}
+        return {ip: known[net] for ip in ips if (net := ip.rsplit(".", 1)[0]) in known}
 
     monkeypatch.setattr(wan_facts, "lookup_flow_asns", lookup)
 
@@ -321,6 +382,19 @@ async def test_a_failed_link_keeps_its_network_number_over_later_collections(net
         await _read(41, _two_links(3, failed=(0,)), minutes)
     links = await db_module.list_site_wan_links("meraki", 41)
     assert {(r["isp"], r["asn"]) for r in links if r["name"] == "wan1"} == {(FIBRE, 64500)}
+
+@pytest.mark.parametrize("private", [None, "10.0.0.5"], ids=["no address", "private address only"])
+async def test_a_reconnecting_link_keeps_its_network_number_until_it_fails(networks, private):
+    reconnecting = _two_links(3, reconnecting=(0,))
+    if private:
+        (node,) = [n for n in reconnecting["nodes"] if n["id"] == "w:Q2-s0:wan1"]
+        node["ip"] = private
+    collections = (_two_links(3), reconnecting, _two_links(3, failed=(0,)))
+    for minutes, snapshot in zip((0, 5, 10), collections, strict=True):
+        await _read(41, snapshot, minutes)
+        links = await db_module.list_site_wan_links("meraki", 41)
+        (link,) = [r for r in links if r["device_id"] == "d:Q2-s0" and r["name"] == "wan1"]
+        assert (link["isp"], link["asn"]) == ("Example Carrier", 64500), minutes
 
 
 def test_a_user_limited_to_some_devices_is_told_counts_and_no_names(monkeypatch, request):

@@ -114,6 +114,17 @@ def isp_name(name: str) -> str:
     return " ".join(words)
 
 
+def isp_search_name(name: str) -> str:
+    """``name`` as written, without the endings :func:`isp_name` drops: what to
+    search an outside list for. "" for an ISP that is unknown."""
+    if not isp_name(name):
+        return ""
+    words = str(name).split()
+    while len(words) > 1 and re.sub(r"[^\w]+", "", words[-1].lower()) in _ENDINGS | {""}:
+        words.pop()
+    return " ".join(words).rstrip(",")
+
+
 def isp_keys(links: Collection[SiteLink]) -> dict[int, str]:
     """The ISP of each link (by ``id``), one key for all links of an ISP;
     a link whose ISP is unknown is left out.
