@@ -201,6 +201,27 @@ async def test_nothing_alerts_while_no_other_source_answers(notices, firewall):
     assert len(notices) == 1
 
 
+@pytest.mark.parametrize("provider", ["meraki", "aws"])
+async def test_a_source_that_failed_since_it_answered_shows_nothing(notices, firewall, provider):
+    """Plexus lost its own network after a brief failure of the firewall."""
+    org = await _source()
+    if provider == "meraki":
+        ref = (await db_module.create_meraki_org("Cloud", provider=provider, org_id="1", api_key="key"))["id"]
+    else:
+        ref = 1  # a cloud account
+    await _collect(org)
+    firewall.error = httpx.ConnectTimeout("timed out")
+    await _collect(org)
+    await db_module.record_source_status_read(provider, ref, ok=True)
+    await db_module.record_source_status_read(provider, ref, ok=False, error="connection failed")
+    await _collect(org)
+    assert notices == []
+
+    await db_module.record_source_status_read(provider, ref, ok=True)
+    await _collect(org)
+    assert len(notices) == 1
+
+
 async def test_a_local_source_does_not_show_that_the_uplink_works(notices, firewall):
     """The head office firewall is read over the LAN while its uplink is down."""
     org = await _source("Branch firewall", "https://203.0.113.20")

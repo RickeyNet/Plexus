@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Monitoring, OPNsense: a firewall that cannot be connected to no longer raises a down alert on the strength of another source that answered after the first failure and has failed since, such as when Plexus lost its own network. See [Likely outage cause](docs/meraki-alerts.md#likely-outage-cause).
 - Fixed: Monitoring, Cato: one short burst of packet loss or latency on a WAN link could be counted twice and give **Circuit degradation** as the likely cause of an outage. See [Likely outage cause](docs/meraki-alerts.md#likely-outage-cause).
 - Fixed: Monitoring, Meraki, Cato and OPNsense: when very many links dropped at once and their stored loss and latency took too long to read, the down alerts could go out with no likely cause. The cause is now decided without that history. See [Likely outage cause](docs/meraki-alerts.md#likely-outage-cause).
 - Fixed: Monitoring: when the cause of an outage at an offline site was unknown and both an ISP outage source and **PowerOutage.us** reported an outage, the alert named the ISP link. It now says **Power problem** and keeps both reports as evidence. See [Outside outage sources](docs/meraki-alerts.md#outside-outage-sources).

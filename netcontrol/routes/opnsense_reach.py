@@ -111,10 +111,11 @@ async def _beyond_uplink(source: dict) -> bool:
 
 async def _network_works(org_ref: int, since: datetime) -> tuple[bool, str]:
     """Whether Plexus has read something else since ``since``, and what the
-    alert says about that. When Plexus has other sources, something beyond its
-    uplink must have answered (``_beyond_uplink``, or a cloud account): what is
-    on its own LAN still answers when the uplink is gone. Without another
-    source, a monitored host must have answered; one on a private address is
+    alert says about that. Only the latest read of a source counts: one that
+    answered and has failed since shows nothing. When Plexus has other
+    sources, something beyond its uplink must have answered
+    (``_beyond_uplink``, or a cloud account): what is on its own LAN still
+    answers when the uplink is gone. Without another source, a monitored host must have answered; one on a private address is
     taken, and the alert says what that leaves open. With nothing else to read,
     the alert goes out and says so."""
 
@@ -125,21 +126,33 @@ async def _network_works(org_ref: int, since: datetime) -> tuple[bool, str]:
     beyond = "Plexus read something beyond its own network since, so its uplink works."
     orgs = await db.list_meraki_orgs()
     others = {o["id"]: o for o in orgs if o["id"] != org_ref and o.get("has_api_key") and o.get("auto_collect", True)}
-    answered = {
-        o["id"]
-        for o in others.values()
-        if o.get("last_build_status") in ("success", "partial") and after(o.get("last_build_at"))
+    # Per source: when it was last read, by a collection or a status read, and
+    # whether that read worked.
+    latest = {
+        ref: (at, o.get("last_build_status") in ("success", "partial"))
+        for ref, o in others.items()
+        if (at := parse_time(o.get("last_build_at"))) is not None
     }
+    cloud_failed = False  # a cloud account is another source too
     for read in await db.list_source_status_reads():
-        if not after(read.get("last_ok_at")):
+        at = parse_time(read.get("last_read_at"))
+        if at is None or at <= since:
             continue
+        # A failed read keeps the time of the last one that worked.
+        ok = not read.get("last_error") and after(read.get("last_ok_at"))
         if read["provider"] in CLOUD_PROVIDERS:
-            return True, beyond
-        answered.add(int(read["org_ref"]))
+            if ok:
+                return True, beyond
+            cloud_failed = True
+            continue
+        ref = int(read["org_ref"])
+        if ref not in latest or at > latest[ref][0]:
+            latest[ref] = (at, ok)
+    answered = {ref for ref, (at, ok) in latest.items() if ok and at > since}
     for ref in sorted(answered & others.keys()):
         if await _beyond_uplink(others[ref]):
             return True, beyond
-    if others:
+    if others or cloud_failed:
         return False, ""
     polls = [p for p in await db.get_latest_monitoring_polls(limit=None) if p["monitored_by"] in _HOST_DOWN_MODES]
     if not polls:

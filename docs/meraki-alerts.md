@@ -240,7 +240,9 @@ alone, with no extra read and no ping:
   public address (not an OPNsense firewall whose gateways all read as down). A
   source on a private address or name may be on Plexus's own network and does
   not count. **If every other source is like that, for example firewalls all
-  reached over a VPN, no alert is raised.**
+  reached over a VPN, no alert is raised.** Only the latest read of a source
+  counts, so one that answered after the first failure and has failed since
+  does not. One that has not been read again since it answered still does.
 - With no other source, a monitored inventory host must have answered since;
   when only hosts on private addresses did, the alert says that trouble with
   the uplink cannot be ruled out. When Plexus has nothing else to read, the
