@@ -456,7 +456,8 @@ say otherwise.
   one level of confidence, once for each source. **Power problem** gains a
   level only from a report that names a power cut, on the ISP's network or
   across the whole country. **VPN or hub problem** stays. Any other report
-  about the whole country is only added to the evidence.
+  about the whole country is only added to the evidence; when Radar limits an
+  outage to part of the country, that line names the part in Radar's words.
 - **It is kept.** What a source added stays on the alert when a later regional
   update changes the cause, also when the source no longer answers. A report
   published after the alert was raised is added when that source is next asked,
