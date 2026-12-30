@@ -44,6 +44,23 @@ reports whether Plexus accepted the first report (HTTP 204). Check the
 Application log, source `PlexusServerAgent`, for changes in reporting status.
 The service retries after a failed report and starts automatically after reboot.
 
+## Storage health
+
+Each heartbeat includes physical disks, storage pools (excluding the system's
+pool of unallocated disks) and virtual disks visible to the service through
+the Windows Storage provider. This is independent of the volumes you select.
+Windows reports the health of the devices it sees, not individual drives
+hidden behind a hardware RAID controller. The service sends names and health,
+not serial numbers or raw SMART data.
+
+Open the server's **Readings > Storage health** in **Settings > Monitoring**.
+Windows warnings show as **Degraded**; unhealthy devices and explicit failures,
+including predictive disk failure, show as **Failed**. Either opens a storage
+alert. An unreadable device shows **Unknown**. If a provider query fails, that
+group shows **Unknown (collection failed)** and the others still report.
+The report lists up to 16 physical disks, 32 pools and 32 virtual disks, with
+problems first. Only a complete healthy report clears the alert.
+
 ## Update, rotate or remove
 
 Run the next signed package's installer with `-PublisherThumbprint $pin`.

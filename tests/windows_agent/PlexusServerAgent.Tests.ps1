@@ -51,6 +51,11 @@ Describe 'Windows server agent' {
             [pscustomobject]@{ Name = 'Spooler'; State = 'Paused' }
         )
         $global:PlexusTestKeys = @('W32Time', 'Dnscache', 'Spooler', 'hidden')
+        $global:PlexusTestStorage = @{
+            MSFT_PhysicalDisk = @([pscustomobject]@{ DeviceId = '0'; FriendlyName = 'Example'; HealthStatus = $null; OperationalStatus = @(2) })
+            MSFT_StoragePool = @([pscustomobject]@{ FriendlyName = 'Pool A'; HealthStatus = 0; OperationalStatus = @(2); IsReadOnly = $false })
+            MSFT_VirtualDisk = @([pscustomobject]@{ FriendlyName = 'Data'; HealthStatus = 0; OperationalStatus = @(2) })
+        }
         $global:PlexusTestStatus = 204
 
         Mock -ModuleName PlexusServerAgent Write-PlexusLog {}
@@ -67,6 +72,9 @@ Describe 'Windows server agent' {
                 'Win32_OperatingSystem' { $global:PlexusTestOs }
                 'Win32_Volume' { $global:PlexusTestVolumes }
                 'Win32_Service' { $global:PlexusTestServices }
+                'MSFT_PhysicalDisk' { $global:PlexusTestStorage.MSFT_PhysicalDisk }
+                'MSFT_StoragePool' { $global:PlexusTestStorage.MSFT_StoragePool }
+                'MSFT_VirtualDisk' { $global:PlexusTestStorage.MSFT_VirtualDisk }
             }
         }
         Mock -ModuleName PlexusServerAgent Get-PlexusServiceKeyNames {
@@ -218,6 +226,74 @@ Describe 'Windows server agent' {
         }
     }
 
+    Context 'Windows storage' {
+        It 'reports <Expected> for physical disks, pools and virtual disks' -ForEach @(
+            @{ Health = 0; Expected = 'healthy' }
+            @{ Health = 1; Expected = 'degraded' }
+            @{ Health = 2; Expected = 'failed' }
+            @{ Health = 5; Expected = 'unknown' }
+            @{ Health = $null; Expected = 'unknown' }
+            @{ Health = 99; Expected = 'unknown' }
+        ) {
+            foreach ($rows in $global:PlexusTestStorage.Values) { $rows[0].HealthStatus = $Health }
+            $storage = (New-PlexusHealthReport -Settings $Settings).storage.windows
+            foreach ($kind in 'physical_disks', 'pools', 'virtual_disks') {
+                $storage[$kind].items[0].health | Should -BeExactly $Expected
+            }
+            Should -Invoke -ModuleName PlexusServerAgent Invoke-PlexusCim -ParameterFilter {
+                $Namespace -eq 'root\Microsoft\Windows\Storage' -and $ClassName -eq 'MSFT_StoragePool' -and
+                $Filter -eq 'IsPrimordial = FALSE'
+            }
+        }
+
+        It 'uses all operational codes and keeps a disk with no health field' {
+            $global:PlexusTestStorage.MSFT_PhysicalDisk = @(
+                [pscustomobject]@{ FriendlyName = 'A'; OperationalStatus = @(2); SerialNumber = 'not-sent' }
+                [pscustomobject]@{ FriendlyName = 'B'; HealthStatus = 0; OperationalStatus = @(2, 5) }
+                [pscustomobject]@{ FriendlyName = 'C'; HealthStatus = 0; OperationalStatus = @(13) }
+                [pscustomobject]@{ FriendlyName = 'D'; HealthStatus = 5; OperationalStatus = @(53252) }
+                [pscustomobject]@{ FriendlyName = 'E'; HealthStatus = 1; OperationalStatus = @(3, 53272) }
+            )
+            $global:PlexusTestStorage.MSFT_StoragePool[0].OperationalStatus = @(2, 3)
+            $global:PlexusTestStorage.MSFT_StoragePool[0].IsReadOnly = $true
+            $global:PlexusTestStorage.MSFT_VirtualDisk[0].OperationalStatus = @(53284)
+            $storage = (New-PlexusHealthReport -Settings $Settings).storage.windows
+            $storage.physical_disks.items.name | Should -Be @('B', 'D', 'E', 'A', 'C')
+            $storage.physical_disks.items.health | Should -Be @('failed', 'failed', 'failed', 'unknown', 'unknown')
+            $storage.pools.items[0].health | Should -BeExactly 'degraded'
+            $storage.pools.items[0].read_only | Should -BeTrue
+            $storage.virtual_disks.items[0].health | Should -BeExactly 'failed'
+            ConvertTo-PlexusJson $storage | Should -Not -Match 'not-sent'
+        }
+
+        It 'distinguishes an inaccessible check from an empty one and keeps the other readings' {
+            $global:PlexusTestFail = @('MSFT_StoragePool')
+            $global:PlexusTestStorage.MSFT_PhysicalDisk[0].HealthStatus = 2
+            $global:PlexusTestStorage.MSFT_VirtualDisk = @()
+            $report = New-PlexusHealthReport -Settings $Settings
+            $report.storage.windows.physical_disks.items[0].health | Should -BeExactly 'failed'
+            $report.storage.windows.pools.status | Should -BeExactly 'error'
+            (ConvertTo-PlexusJson $report.storage.windows.virtual_disks) | Should -BeExactly '{"status":"ok","total":0,"items":[]}'
+            $report.memory_percent | Should -Be 61.3
+        }
+
+        It 'prioritises faults beyond each detail limit and bounds the name' {
+            foreach ($class in @($global:PlexusTestStorage.Keys)) {
+                $global:PlexusTestStorage[$class] = @([pscustomobject]@{ FriendlyName = 'Good'; HealthStatus = 0 }) * 32
+                $global:PlexusTestStorage[$class] += [pscustomobject]@{ FriendlyName = 'x' * 210; HealthStatus = 2 }
+            }
+            $storage = (New-PlexusHealthReport -Settings $Settings).storage.windows
+            $storage.physical_disks.items.Count | Should -Be 16
+            $storage.pools.items.Count | Should -Be 32
+            $storage.virtual_disks.items.Count | Should -Be 32
+            foreach ($check in $storage.Values) {
+                $check.total | Should -Be 33
+                $check.items[0].health | Should -BeExactly 'failed'
+                $check.items[0].name.Length | Should -Be 200
+            }
+        }
+    }
+
     Context 'Health report' {
         It 'is the report the Plexus server accepts (tests/test_server_agents.py posts the same file)' {
             $expected = Get-Content -LiteralPath $FixturePath -Raw | ConvertFrom-Json | ConvertTo-Json -Depth 8 -Compress
@@ -254,7 +330,8 @@ Describe 'Windows server agent' {
 
         It 'sends nothing as healthy when every read fails' {
             $global:PlexusTestFail = @(
-                'Win32_PerfRawData_PerfOS_Processor', 'Win32_OperatingSystem', 'Win32_Volume', 'Win32_Service', 'Registry'
+                'Win32_PerfRawData_PerfOS_Processor', 'Win32_OperatingSystem', 'Win32_Volume', 'Win32_Service', 'Registry',
+                'MSFT_PhysicalDisk', 'MSFT_StoragePool', 'MSFT_VirtualDisk'
             )
             $report = New-PlexusHealthReport -Settings $Settings
             $report.cpu_percent | Should -Be $null
@@ -262,6 +339,7 @@ Describe 'Windows server agent' {
             $report.uptime_seconds | Should -Be $null
             @($report.mounts.Values | Where-Object { $null -ne $_ }).Count | Should -Be 0
             @($report.services.Values | Where-Object { $_ -ne 'unknown' }).Count | Should -Be 0
+            foreach ($check in $report.storage.windows.Values) { $check.status | Should -BeExactly 'error' }
         }
 
         It 'logs the kind of error and never its text' {

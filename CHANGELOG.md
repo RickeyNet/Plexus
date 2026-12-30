@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Monitoring: Windows Server **Readings** now shows physical disks, storage pools and virtual disks. Plexus raises a storage alert when any is degraded or failing. A disk without a health reading shows **Unknown**.
 - Monitoring: Administrators can install Windows Server health reporting as an automatic service, update it without re-entering the token, and remove it with its local credentials. See `deploy/windows/server-agent/README.md`.
 - Added: Inventory: discovery, the SNMP test and adding a device now recognise a device's make and kind from what it reports over SNMP, including the number its maker gave that kind of device, and say why. A certain match sets the type of a newly discovered device. An uncertain or conflicting match, and any match for a device already in the inventory, is shown on the host as a suggestion you accept or dismiss, so a type you chose is never replaced. See [How a device is recognised](docs/monitoring.md#how-a-device-is-recognised).
 - Added: Monitoring: Plexus can now read a kind of SNMP device from a **device definition**, a file that lists its CPU, memory and uptime objects, its power supply, fan and temperature tables and its special readings. The values use the same metrics, checks and alerts as other devices, on central and on remote pollers. The first definition covers the Fortinet FortiGate and reads what was read before. See [Device definitions](docs/monitoring.md#device-definitions).

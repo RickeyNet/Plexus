@@ -88,7 +88,7 @@ function Details({ hostId, now, onClose }: { hostId: number; now: number; onClos
                   ))}</ul> : <p>No required services configured.</p>}
                 </div>
                 <DockerResults docker={health.docker} />
-                <StorageResults storage={health.storage} smart={posture?.smart} />
+                <StorageResults storage={health.storage} smart={posture?.smart} windows={health.distro === 'windows'} />
               </>
             )}
             <MetricHistory hostId={hostId} />

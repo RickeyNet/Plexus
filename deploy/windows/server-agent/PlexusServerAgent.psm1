@@ -54,8 +54,9 @@ function Write-PlexusFailure {
 }
 
 function Invoke-PlexusCim {
-    param([Parameter(Mandatory)][string]$ClassName, [string]$Filter, [string[]]$Property)
+    param([Parameter(Mandatory)][string]$ClassName, [string]$Filter, [string[]]$Property, [string]$Namespace)
     $arguments = @{ ClassName = $ClassName; ErrorAction = 'Stop'; OperationTimeoutSec = 20 }
+    if ($Namespace) { $arguments.Namespace = $Namespace }
     if ($Filter) { $arguments.Filter = $Filter }
     if ($Property) { $arguments.Property = $Property }
     return @(Get-CimInstance @arguments)
@@ -195,6 +196,83 @@ function Get-PlexusServiceStates {
     return $result
 }
 
+function ConvertTo-PlexusStorageHealth {
+    param($Health, $Operational)
+    # MSFT_* HealthStatus and OperationalStatus are different enumerations.
+    # A predictive failure, failed medium, hardware error or loss of redundancy
+    # can be a secondary status even when the first operational status is OK.
+    # Compare as strings so null never casts to Healthy (0).
+    $state = switch ([string]$Health) {
+        '0' { 'healthy' }
+        '1' { 'degraded' }
+        '2' { return 'failed' }
+        default { 'unknown' }
+    }
+    foreach ($code in $Operational) {
+        if ($code -in 5, 6, 7, 53252, 53272, 53284) { return 'failed' }
+        if ($code -in 3, 53251) { $state = 'degraded' }
+        # Lost communication, maintenance etc. are not proof of good health.
+        if ($code -ne 2 -and $state -eq 'healthy') { $state = 'unknown' }
+    }
+    return $state
+}
+
+function Get-PlexusStorageItem {
+    param($Row, [string]$ClassName)
+    $item = [ordered]@{ name = 'Unnamed'; health = 'unknown' }
+    try {
+        # Use the underlying CIM numbers even if the Storage module has
+        # overlaid display strings on the PowerShell properties.
+        $fields = $Row.PSObject.Properties
+        if ($Row -is [Microsoft.Management.Infrastructure.CimInstance]) {
+            $fields = $Row.psBase.CimInstanceProperties
+        }
+        $name = ''
+        if ($fields['FriendlyName']) { $name = ([string]$fields['FriendlyName'].Value).Trim() }
+        if ($ClassName -eq 'MSFT_PhysicalDisk' -and $fields['DeviceId'] -and
+            [string]$fields['DeviceId'].Value -match '^\d+$') {
+            $name = ("Disk $($fields['DeviceId'].Value) $name").Trim()
+        }
+        if ($name) { $item.name = $name.Substring(0, [math]::Min(200, $name.Length)) }
+        $health, $operational = $null, $null
+        if ($fields['HealthStatus']) { $health = $fields['HealthStatus'].Value }
+        if ($fields['OperationalStatus']) { $operational = $fields['OperationalStatus'].Value }
+        $item.health = ConvertTo-PlexusStorageHealth $health $operational
+        if ($ClassName -eq 'MSFT_StoragePool' -and $fields['IsReadOnly'] -and $fields['IsReadOnly'].Value -is [bool]) {
+            $item.read_only = $fields['IsReadOnly'].Value
+        }
+    } catch {
+        # A property unavailable on this disk must not hide the other disks.
+        Write-PlexusFailure $ClassName $_
+    }
+    return $item
+}
+
+function Get-PlexusStorageCheck {
+    param([string]$ClassName, [int]$Limit)
+    $properties = @('FriendlyName', 'HealthStatus', 'OperationalStatus')
+    $filter = ''
+    if ($ClassName -eq 'MSFT_PhysicalDisk') { $properties += 'DeviceId' }
+    if ($ClassName -eq 'MSFT_StoragePool') {
+        $filter = 'IsPrimordial = FALSE'  # exclude the system's set of unallocated disks
+        $properties += 'IsReadOnly'
+    }
+    try {
+        $rows = @(Invoke-PlexusCim -Namespace 'root\Microsoft\Windows\Storage' -ClassName $ClassName -Property $properties -Filter $filter)
+        $items = @(foreach ($row in $rows) { Get-PlexusStorageItem $row $ClassName })
+        # Don't let healthy disks crowd a failure out of the bounded report.
+        $rank = @{ failed = 0; degraded = 1; unknown = 2; healthy = 3 }
+        return [ordered]@{
+            status = 'ok'
+            total  = $rows.Count
+            items  = @($items | Sort-Object { $rank[$_.health] }, { $_.name } | Select-Object -First $Limit)
+        }
+    } catch {
+        Write-PlexusFailure $ClassName $_
+        return [ordered]@{ status = 'error' }
+    }
+}
+
 function New-PlexusHealthReport {
     param([Parameter(Mandatory)]$Settings)
     $release, $kernel, $cpu, $memory, $uptime = 'unknown', 'unknown', $null, $null, $null
@@ -221,7 +299,15 @@ function New-PlexusHealthReport {
         services       = Get-PlexusServiceStates -Services $Settings.services
         # Containers on Windows are not read: unavailable neither raises nor clears an alert.
         docker         = & $unavailable
-        storage        = [ordered]@{ md = & $unavailable; zfs = & $unavailable }
+        storage        = [ordered]@{
+            md = & $unavailable
+            zfs = & $unavailable
+            windows = [ordered]@{
+                physical_disks = Get-PlexusStorageCheck 'MSFT_PhysicalDisk' $script:Protocol.MaxDisks
+                pools          = Get-PlexusStorageCheck 'MSFT_StoragePool' $script:Protocol.MaxArrays
+                virtual_disks  = Get-PlexusStorageCheck 'MSFT_VirtualDisk' $script:Protocol.MaxArrays
+            }
+        }
     }
 }
 
