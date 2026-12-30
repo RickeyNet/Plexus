@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from routes.db.inventory import _tree_ordered
 
 import netcontrol.routes.state as state
-from netcontrol import monitored_hosts, monitoring_mode, poll_schedule
+from netcontrol import device_recognition, monitored_hosts, monitoring_mode, poll_schedule
 from netcontrol.account_rules import API_TOKEN_USER
 from netcontrol.bulk_import import host_csv_header, host_csv_row, host_export_records
 from netcontrol.data_validation import enforce as enforce_validation_rules, pick as rule_values
@@ -1042,6 +1042,9 @@ def _normalize_discovered_entry(host: dict) -> dict | None:
         "snmp_reachable": probe_protocol.startswith("snmp"),
         # The device_type is the OS the device's own show version reported.
         "ssh_typed": discovery.get("device_type_source") == "ssh",
+        # What the SNMP read made of the make and kind; back from the
+        # browser on an onboard, so held to its fields.
+        "recognition": device_recognition.clean(discovery.get("recognition")),
     }
 
 
@@ -1144,6 +1147,13 @@ def _build_discovery_plan(
         sw = next((e["software_version"] for e in entries if e["software_version"]), "")
         category = next((e["device_category"] for e in entries if e["device_category"]), "")
         status = next((e["status"] for e in snmp_entries), entries[0]["status"])
+        # What SNMP made of the make and kind. Not kept when show version
+        # over SSH named the type: that read stands over the SNMP one.
+        recognition = None if ssh_typed else next((e["recognition"] for e in snmp_entries if e["recognition"]), None)
+        # The type is a device definition's, not the built-in rules'.
+        definition_typed = (
+            device_recognition.set_by_definition(recognition) and device_type == (recognition or {}).get("device_type")
+        )
 
         # Canonical existing host: serial > known IP (primary/alias) > sysName.
         canonical = None
@@ -1186,6 +1196,7 @@ def _build_discovery_plan(
                     "device_category": category,
                     "serial_number": serial,
                     "alias_ips": sorted(full_ips - {primary_ip}),
+                    "recognition": recognition,
                 }
             )
         else:
@@ -1206,6 +1217,16 @@ def _build_discovery_plan(
                 eff_dt = existing_dt
             elif device_type == "unknown" and existing_dt != "unknown":
                 eff_dt = existing_dt
+            elif definition_typed or device_recognition.keeps_accepted_type(
+                canonical.get("type_recognition"), existing_dt
+            ):
+                # A host in the inventory is never retyped by a device
+                # definition: the match is kept as a suggestion a person
+                # accepts. And a type a person accepted is not changed back.
+                eff_dt = existing_dt
+                if definition_typed:
+                    # The definition's category goes with its type.
+                    category = ""
             plan["update"].append(
                 {
                     "host_id": canonical_id,
@@ -1218,6 +1239,7 @@ def _build_discovery_plan(
                     "device_category": category,
                     "serial_number": serial,
                     "alias_ips": sorted(full_ips - {primary_ip}),
+                    "recognition": recognition,
                 }
             )
 
@@ -1225,6 +1247,56 @@ def _build_discovery_plan(
     # pre-dedup meaning of "how many discovered devices were processed".
     plan["matched"] = len(plan["add"]) + len(plan["update"])
     return plan
+
+
+async def _store_recognition(host_id: int, recognition: dict | None, device_type: str, existing: dict | None) -> None:
+    """Keep what an SNMP read made of a host's make and kind, and the
+    device type suggestion it leaves (``device_recognition.for_host``).
+    ``device_type``: the type the host has now; ``existing``: its row
+    before the read, None for a host just added. The type is not written
+    here."""
+    stored = device_recognition.for_host(
+        recognition,
+        device_type,
+        (existing or {}).get("type_recognition") or "",
+        new_host=existing is None,
+        source_owned=bool((existing or {}).get("source_provider")),
+    )
+    if stored is not None:
+        await db.set_host_type_recognition(host_id, stored)
+
+
+# The longest an added host waits for its SNMP answer (below).
+ADD_RECOGNITION_SECONDS = 5.0
+
+
+async def _recognise_added_host(host_id: int) -> None:
+    """Ask a host a person just added what it is over SNMP, and keep the
+    answer as a suggestion when it names another device type than the one
+    the person chose: their choice is never replaced. Asked only of an
+    address an admin confirmed (the SNMP config is shared) and only where
+    SNMP is enabled for the host. Best-effort: a silent device, a slow one
+    or a fault leaves the host as it was added."""
+    try:
+        host = await db.get_host(host_id)
+        if not host or not host_address_confirmed(host):
+            return
+        if str(host.get("device_type") or "") in device_recognition.NOTHING_SUGGESTED_TYPES:
+            return
+        snmp_config = state._resolve_host_snmp_config(host)
+        if not snmp_config.get("enabled"):
+            return
+        timeout = float(snmp_config.get("timeout_seconds", 1.2))
+        hit = await asyncio.wait_for(
+            _probe_discovery_target_snmp(str(host["ip_address"]), timeout, snmp_config),
+            timeout=ADD_RECOGNITION_SECONDS,
+        )
+        recognition = ((hit or {}).get("discovery") or {}).get("recognition")
+        # ``existing``: the person's type stands, so this is not a new
+        # host whose type the read set.
+        await _store_recognition(host_id, recognition, str(host.get("device_type") or ""), host)
+    except Exception as exc:
+        LOGGER.warning("inventory: device recognition of added host %s failed: %s", host_id, type(exc).__name__)
 
 
 async def _sync_group_hosts(
@@ -1337,6 +1409,7 @@ async def _sync_group_hosts(
             updated += 1
         await _write_device_info(item["host_id"], item, existing)
         await db.update_host_status(item["host_id"], item["status"])
+        await _store_recognition(item["host_id"], item.get("recognition"), item["device_type"], existing)
 
     # ── Adds ──────────────────────────────────────────────────────────────
     for item in plan["add"]:
@@ -1360,6 +1433,7 @@ async def _sync_group_hosts(
             source_hint="discovery-add",
         )
         await _write_device_info(new_id, item, None)
+        await _store_recognition(new_id, item.get("recognition"), item["device_type"], None)
         try:
             await db.apply_graph_templates_to_host(new_id)
         except Exception as exc:
@@ -2122,6 +2196,7 @@ async def add_host(group_id: int, body: HostCreate, request: Request):
     device_values = sent_device_values(body)
     if device_values:
         await audit_device_write(request, "host_create", f"host={hid} {describe_values(device_values)}")
+    await _recognise_added_host(hid)
     # The map may have a place for the host already (an AWS instance with
     # its address or ID): show it on the next load, not after the cache TTL.
     _invalidate_topology_cache()
@@ -2383,6 +2458,63 @@ async def update_host(host_id: int, body: HostUpdate, request: Request):
             await _monitoring_choice_saved()
     await after_host_write(host_id, body.hostname, body.ip_address, created=False, prior_ip=prior_ip)
     return {"ok": True}
+
+
+class TypeSuggestionAnswer(BaseModel):
+    """A person's answer to a host's device type suggestion."""
+
+    action: str = Field(pattern="^(accept|dismiss)$")
+    # The suggested type the person saw: one of a conflict's choices.
+    device_type: str = Field(min_length=1, max_length=64)
+
+    model_config = ConfigDict(extra="forbid")
+
+
+@router.post("/api/hosts/{host_id}/type-suggestion")
+@scoped("host")
+async def answer_type_suggestion(host_id: int, body: TypeSuggestionAnswer, request: Request):
+    """Accept or dismiss the device type suggested for a host from what it
+    reports over SNMP. Accepting sets the host's device type; until then
+    the host keeps the type it has."""
+    host = await require_host(request, host_id, write=True)
+    seen = str(host.get("type_recognition") or "")
+    accept = body.action == "accept"
+    gone = "This suggestion is no longer open: it was answered already or the device has been read again."
+    try:
+        stored, choice = device_recognition.answered(seen, body.device_type, accept=accept)
+    except device_recognition.NoSuggestion:
+        raise HTTPException(409, gone) from None
+    new_type = choice["device_type"]
+    if accept:
+        await enforce_validation_rules(
+            "host",
+            {
+                "hostname": host.get("hostname"),
+                "ip_address": host.get("ip_address"),
+                "device_type": new_type,
+                "vrf_name": host.get("vrf_name"),
+                "vlan_id": host.get("vlan_id"),
+                "aws_instance_id": host.get("aws_instance_id"),
+            },
+            existing=rule_values(host, "host"),
+        )
+    # Only while the host still holds the suggestion this answer was made
+    # to: of two people answering at once, the second is told.
+    if not await db.answer_host_type_suggestion(
+        host_id, seen, stored, new_type if accept else None, choice.get("category") or ""
+    ):
+        raise HTTPException(409, gone)
+    session = _get_session(request)
+    await _audit(
+        "inventory",
+        "host.type_suggestion." + body.action,
+        user=session["user"] if session else API_TOKEN_USER,
+        detail=f"host={host_id} device_type={new_type} was={host.get('device_type')}",
+        correlation_id=_corr_id(request),
+    )
+    if accept:
+        _invalidate_topology_cache()
+    return {"ok": True, "device_type": new_type if accept else host.get("device_type")}
 
 
 _VALID_CATEGORIES = {*DEVICE_CATEGORIES, ""}

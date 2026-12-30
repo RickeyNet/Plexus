@@ -131,6 +131,7 @@ several things. Map the UI word here before grepping for it.
 | On screen | In the code |
 |-----------|-------------|
 | Delegator (sidebar) | `pages/Jobs/Jobs.tsx` under the assignments, approvals, tasks and instructions URLs; features `jobs`, `playbooks`, `templates` |
+| Saved job (Delegator > Saved Jobs, `/saved-jobs`) | `saved_jobs` tables, `netcontrol/routes/saved_jobs.py`, `/api/saved-jobs`, frontend `api/savedJobs.ts` and `pages/Jobs/SavedJob*.tsx`; never "job template" (a `template` is an instruction set) or "preset" (ChatOps job presets are a separate thing) |
 | Delegator > Tasks / Instructions | playbooks (`templates/playbooks/`) / config templates (`routes/builtin_templates.py`) |
 | Changes (sidebar) | `pages/ChangeManagement/` (change-management URL); risk analysis, deployments, maintenance, change log |
 | Configuration | `pages/Configuration/`; features `config-backups`, `config-drift` |

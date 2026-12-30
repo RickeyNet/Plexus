@@ -275,6 +275,15 @@ jobs:
         if: needs.changes.outputs.backend == 'true'
         run: python tools/check_requirements_lock.py
 
+      # Nothing is downloaded when an Ansible job runs, so the image has to
+      # hold the collection of every device type Plexus maps to Ansible
+      # (requirements-ansible.yml, exact versions). Fails when a mapped device
+      # type has neither a pinned collection nor an entry as unsupported, and
+      # when docs/jobs.md does not list what is included. Not gated on the
+      # changed files: the guide is one of its inputs.
+      - name: Ansible collections cover the mapped device types
+        run: python tools/check_ansible_collections.py
+
       - name: Validate Docker Compose profiles and Ubuntu host monitoring override
         if: needs.changes.outputs.backend == 'true'
         env:
@@ -466,12 +475,58 @@ jobs:
       - name: Build (vite)
         run: npm run build
 
+  # The Windows server agent (deploy/windows/server-agent) is written for
+  # Windows PowerShell 5.1, the version Windows Server ships, so its tests run
+  # under that (shell: powershell), not PowerShell 7. Every reader is mocked:
+  # nothing on the runner is read, installed as a task, or sent.
+  windows-agent:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: powershell
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The runner image carries both modules; install only when one is absent.
+      - name: Test tools (Pester 5, PSScriptAnalyzer)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Module -ListAvailable Pester | Where-Object { $_.Version -ge [version]'5.5.0' })) {
+            Install-Module Pester -MinimumVersion 5.5.0 -MaximumVersion 5.99.99 -Scope CurrentUser -Force -SkipPublisherCheck
+          }
+          if (-not (Get-Module -ListAvailable PSScriptAnalyzer)) {
+            Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
+          }
+
+      - name: Lint (PSScriptAnalyzer)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $found = @(Invoke-ScriptAnalyzer -Path deploy/windows/server-agent -Recurse -Severity Error, ParseError)
+          $found | Format-Table -AutoSize RuleName, ScriptName, Line, Message
+          if ($found.Count) { exit 1 }
+
+      - name: Tests (Pester)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Import-Module Pester -MinimumVersion 5.5.0
+          $config = New-PesterConfiguration
+          $config.Run.Path = 'tests/windows_agent'
+          $config.Run.PassThru = $true
+          $config.Output.Verbosity = 'Detailed'
+          $result = Invoke-Pester -Configuration $config
+          # No test found is a failure too: a moved file must not pass silently.
+          if ($result.Result -ne 'Passed' -or $result.PassedCount -eq 0) { exit 1 }
+
   # Publishes the `edge` image that the in-app "edge" update channel pulls.
   # Runs only after every check on a push to main has passed. amd64 only to
   # keep it fast; tagged releases (release.yml) build multi-arch and run the
   # trivy gate.
   publish-edge:
-    needs: [changes, secret-scan, build-test, frontend]
+    needs: [changes, secret-scan, build-test, frontend, windows-agent]
     # !failure() so a frontend job skipped for a backend-only change does
     # not skip the publish; any failed or cancelled job still blocks it.
     if: ${{ !failure() && !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}

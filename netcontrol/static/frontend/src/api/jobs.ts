@@ -153,6 +153,8 @@ export interface Job {
   /** Devices the job finished on and failed on (set when it ends). */
   hosts_ok?: number | null;
   hosts_failed?: number | null;
+  /** The saved job it was launched from; null once that saved job is deleted. */
+  saved_job_id?: number | null;
 }
 
 export interface JobLaunchBody {

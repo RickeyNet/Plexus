@@ -797,7 +797,13 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
                     return _vlan_get
 
                 health_get = layer2_health.VlanGet(_get, _get_in_vlan)
-                result.update(await health_checks.read_health(host["id"], device_type, health_get, _walk_table))
+                # The plan is the device type's (its device definition's when
+                # it has one); a remote poller's work gives it the plan.
+                result.update(
+                    await health_checks.read_health(
+                        host["id"], device_type, health_get, _walk_table, host.get(health_checks.REMOTE_PLAN_KEY)
+                    )
+                )
                 if remote_oid_map is None:
                     await health_memory.flush(host["id"])
                 # Port-channel member counts on the interface rows.

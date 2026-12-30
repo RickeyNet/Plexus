@@ -18,11 +18,36 @@ import { invalidateTopologyMaps } from './topology';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
+/** One device type a recognition names. */
+export interface RecognitionChoice {
+  key: string;
+  title: string;
+  device_type: string;
+}
+
+/**
+ * What Plexus made of a device's make and kind from what it reports over
+ * SNMP. `uncertain`: a guess from its description; `conflict`: more than one
+ * kind fits, see `choices`.
+ */
+export interface DeviceRecognition {
+  outcome: 'certain' | 'uncertain' | 'conflict' | 'unknown';
+  /** The one device type it names ('' for a conflict or an unknown device). */
+  device_type: string;
+  title: string;
+  why: string;
+  choices: RecognitionChoice[];
+  /** On a host: `suggested` waits for a person; the host keeps its type until then. */
+  state?: 'applied' | 'matches' | 'suggested' | 'accepted' | 'dismissed';
+}
+
 export interface InventoryHost {
   id: number;
   hostname: string;
   ip_address: string;
   device_type?: string | null;
+  /** The host's `DeviceRecognition` as JSON text ('' when nothing was read). */
+  type_recognition?: string | null;
   model?: string | null;
   serial_number?: string | null;
   software_version?: string | null;
@@ -191,6 +216,8 @@ export interface DiscoveredHost {
     protocol?: string;
     /** "ssh" when device_type is the OS the device's show version reported. */
     device_type_source?: string;
+    /** The make and kind read over SNMP, how sure and why. */
+    recognition?: DeviceRecognition;
     /** The show version read over SSH: ok, or the error on this host. */
     ssh?: { ok: boolean; error?: string };
     [key: string]: unknown;
@@ -293,6 +320,7 @@ export interface SnmpTestResponse {
       vendor?: string;
       os?: string;
       sys_descr?: string;
+      recognition?: DeviceRecognition;
     };
   };
 }
@@ -445,6 +473,20 @@ function invalidateHosts(qc: ReturnType<typeof useQueryClient>) {
   invalidateInventory(qc);
   qc.invalidateQueries({ queryKey: DEVICE_MODEL_QUERY_ROOT });
   qc.invalidateQueries({ queryKey: ['geo', 'sites'] });
+}
+
+/** Accept (the host takes the type) or dismiss a host's device type suggestion. */
+export function useAnswerTypeSuggestion() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { hostId: number; action: 'accept' | 'dismiss'; deviceType: string }) =>
+      apiRequest<{ ok: boolean; device_type: string }>(`/hosts/${input.hostId}/type-suggestion`, {
+        method: 'POST',
+        body: { action: input.action, device_type: input.deviceType },
+      }),
+    // Also after a refusal: someone else answered, so the listing is stale.
+    onSettled: () => invalidateInventory(qc),
+  });
 }
 
 export function useReorderInventoryGroups() {

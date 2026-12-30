@@ -45,6 +45,8 @@ of ``snmp_health.OIDS_PER_GET``, and walks each table column (and its label
 column), in the SNMP session it already has; at most ``MAX_OIDS_PER_HOST``
 entries per host (profiles in id order; a metric name a profile earlier in
 that order already took is skipped), ``MAX_TABLES_PER_HOST`` of them tables.
+After the profiles come the special readings of the device type's
+definition (``netcontrol/device_definitions``), under the same limits.
 A remote poller gets the entries of each of its hosts with its work
 (``entries_json``) and reads them the same way. An instance the device does
 not have, or a value of the wrong kind, is skipped; a request the device
@@ -104,7 +106,7 @@ MAX_ASSIGNED = 500
 # Lower-case letters, digits and underscores, starting with a letter.
 METRIC_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
 # Dotted numeric, at least two arcs (a leading dot is accepted and dropped).
-_OID_RE = re.compile(r"^[0-2](?:\.\d{1,10}){1,127}$")
+OID_RE = re.compile(r"^[0-2](?:\.\d{1,10}){1,127}$")
 # A walk of one column capped at a number of rows: its rows and whether it
 # ran to its end (the poll's ``_walk_table``).
 WalkTable = Callable[[str, int], Awaitable[tuple[dict, bool]]]
@@ -178,7 +180,7 @@ def _oid(item: dict, key: str, n: int, *, required: bool = True) -> str:
     oid = str(item.get(key) or "").strip().removeprefix(".")
     if not oid and not required:
         return ""
-    if len(oid) > MAX_OID_LENGTH or not _OID_RE.match(oid):
+    if len(oid) > MAX_OID_LENGTH or not OID_RE.match(oid):
         raise ValueError(
             f"OID mapping {n}: {key} must be a dotted numeric OID such as 1.3.6.1.2.1.1.3.0, "
             "or the name of an object of an uploaded MIB"
@@ -199,9 +201,11 @@ def _enum(raw: Any, n: int) -> dict[str, str]:
     return out
 
 
-def parse_entries(raw: Any) -> list[OidEntry]:
+def parse_entries(raw: Any, *, most: int = MAX_ENTRIES_PER_PROFILE) -> list[OidEntry]:
     """The entries of an ``oids_json`` (a JSON text or an already parsed
-    list); ``ValueError`` with the reason when it is not valid."""
+    list); ``ValueError`` with the reason when it is not valid. ``most``:
+    how many the list may hold (a profile's; a remote poller's work holds
+    all those of a host, ``MAX_OIDS_PER_HOST``)."""
     if isinstance(raw, str):
         try:
             raw = json.loads(raw or "[]")
@@ -209,8 +213,8 @@ def parse_entries(raw: Any) -> list[OidEntry]:
             raise ValueError("OID mappings must be valid JSON") from None
     if not isinstance(raw, list):
         raise ValueError("OID mappings must be a JSON list")
-    if len(raw) > MAX_ENTRIES_PER_PROFILE:
-        raise ValueError(f"A profile holds at most {MAX_ENTRIES_PER_PROFILE} OID mappings")
+    if len(raw) > most:
+        raise ValueError(f"A profile holds at most {most} OID mappings")
     entries: list[OidEntry] = []
     seen: set[str] = set()
     for n, item in enumerate(raw, start=1):
@@ -297,7 +301,7 @@ async def resolve_names(raw: Any) -> Any:
         item = dict(item)
         for key in ("oid", "label_oid"):
             value = str(item.get(key) or "").strip()
-            if not value or _OID_RE.match(value.removeprefix(".")):
+            if not value or OID_RE.match(value.removeprefix(".")):
                 continue
             found = await snmp_mibs.resolve_name(value)
             if found is None:
@@ -382,8 +386,12 @@ async def entries_for_host(
     device_type: str, vendor: str, host_id: int | None = None, group_id: int | None = None
 ) -> list[OidEntry]:
     """The entries the poll reads from a host: those of the profiles that
-    apply, one per metric name, at most ``MAX_OIDS_PER_HOST`` and
-    ``MAX_TABLES_PER_HOST`` tables."""
+    apply, then the readings of the device type's definition
+    (``netcontrol/device_definitions``), one per metric name, at most
+    ``MAX_OIDS_PER_HOST`` and ``MAX_TABLES_PER_HOST`` tables. The profiles
+    come first, so a profile's entry beats a definition's reading of the
+    same metric name and a host at its limit reads what its profiles
+    say."""
     profiles = await _PROFILE_CACHE.get_or_build(_CACHE_KEY, _load_profiles)
     chosen: list[OidEntry] = []
     taken: set[str] = set()
@@ -402,7 +410,28 @@ async def entries_for_host(
                 tables += 1
             taken.add(entry.metric_name)
             chosen.append(entry)
+    for entry in _definition_readings(device_type):
+        if entry.metric_name in taken:
+            continue
+        if len(chosen) >= MAX_OIDS_PER_HOST:
+            break
+        if entry.table:
+            if tables >= MAX_TABLES_PER_HOST:
+                continue
+            tables += 1
+        taken.add(entry.metric_name)
+        chosen.append(entry)
     return chosen
+
+
+def _definition_readings(device_type: str) -> tuple[OidEntry, ...]:
+    """The special readings of the device type's definition; none when it
+    has no definition."""
+    # device_definitions imports this module (its readings are OidEntry).
+    from netcontrol import device_definitions  # noqa: PLC0415
+
+    definition = device_definitions.definition_for(device_type)
+    return definition.readings if definition is not None else ()
 
 
 # ── Values ───────────────────────────────────────────────────────────────────

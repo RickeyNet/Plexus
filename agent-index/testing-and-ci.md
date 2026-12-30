@@ -47,7 +47,7 @@ each other's databases mid-test (masses of asyncpg errors).
   Many files define their own `_client` / `_login`; new tests use the shared helpers below.
 - Optional SDKs (`boto3`, `botocore`, `netmiko`, `pysnmp`, `uvloop`) take `pytest.importorskip`: CI installs
   `requirements-dev.txt` only (no cloud SDKs).
-- Use invented data only: `example.com` names, `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`.
+- Invented data only: see `tests/CLAUDE.md`.
 
 | Helper module | Use it for |
 |---|---|
@@ -116,7 +116,7 @@ schema needs no `CREATE EXTENSION`.
 
 | Workflow | Trigger | Jobs |
 |---|---|---|
-| `ci.yml` (CI) | push to `main`/`master`, every pull request; PR runs cancel older ones | `changes`, `secret-scan`, `test-shard` (x4), `build-test`, `frontend`, `publish-edge` |
+| `ci.yml` (CI) | push to `main`/`master`, every pull request; PR runs cancel older ones | `changes`, `secret-scan`, `test-shard` (x4), `build-test`, `frontend`, `windows-agent`, `publish-edge` |
 | `airgap.yml` | PR/push to main touching `Dockerfile`, `.dockerignore`, `docker-compose.yml`, `.env.example`, `requirements*.txt`, `netcontrol/version.py`, `scripts/fetch_pyodide.py`, `deploy/**`, the workflow; tags `v*.*.*`; weekly cron (Mon 05:23); manual | `bundle-and-install`: `deploy/airgap/bundle.sh`, offline `install.sh`, re-install, update to a newer bundle, roll back a broken one, restore a DB snapshot |
 | `release.yml` | tag `v*.*.*`, manual (`release_tag`) | `ci-gate` (waits ≤60 min for a green `ci.yml` run of the commit), `validate-and-publish` (`python tools/check_release_consistency.py <tag>`, amd64 build, trivy CRITICAL/HIGH `ignore-unfixed` gate, multi-arch push `:<tag>` + `:latest` to GHCR), `airgap-bundle` (attaches bundle + `.sha256`, < 2 GiB) |
 | `release-sbom.yml` | release published, manual | pip-audit CycloneDX SBOMs of `requirements-lock.txt` and `requirements-cloud-lock.txt` on the release |
@@ -163,6 +163,7 @@ schema needs no `CREATE EXTENSION`.
 | Critical module gate | backend | `python tools/coverage_gate.py coverage.json` |
 | Index, docs and frontend source tests | **not** backend | `pytest tests/test_build_agent_index.py tests/test_agent_index_runtime.py tests/test_agent_index_hooks.py tests/test_agent_index_impact.py tests/test_check_rules.py tests/test_build_wiki.py tests/test_help_docs.py tests/test_aws_services.py` |
 | **frontend** (if frontend; Node 26; cwd `netcontrol/static/frontend`) | | `npm ci`; `npm run audit:gate` (`node scripts/audit-gate.mjs --audit-level=high`, minus `audit-allowlist.json`); `npm run lint`; `npm run typecheck`; `npm test`; `npm run build` (`tsc --noEmit && vite build && vite build -c vite.viewer.config.ts`) |
+| **windows-agent** (backend; PowerShell 5.1) | | PSScriptAnalyzer errors in `deploy/windows/server-agent`; Pester on `tests/windows_agent` |
 | **publish-edge** | push to main, nothing failed/cancelled | amd64 image, `INSTALL_CLOUD_SDKS=true`, `PLEXUS_VERSION=<_FALLBACK_VERSION>+edge.<sha12>`, tags `:edge`, `:sha-<sha12>` on GHCR |
 
 ### Gates in detail

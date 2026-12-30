@@ -23,6 +23,8 @@ const state = vi.hoisted(() => ({
   /** Frames the fake socket delivers, in order, the first time it is opened. */
   frames: [] as unknown[],
   close: (() => {}) as () => void,
+  auth: undefined as unknown,
+  savedJobs: [] as unknown[],
 }));
 
 const query = (data: unknown) => ({
@@ -43,6 +45,11 @@ vi.mock('@/api/jobs', async (importOriginal) => ({
   useCancelJob: () => mutation,
   useRetryJob: () => mutation,
   useRerunJobLive: () => mutation,
+}));
+vi.mock('@/api/auth', () => ({ useAuthStatus: () => ({ data: state.auth }) }));
+vi.mock('@/api/savedJobs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/savedJobs')>()),
+  useSavedJobs: () => query(state.savedJobs),
 }));
 vi.mock('@/components/DialogProvider-context', () => ({
   useDialogs: () => ({ confirm: async () => true, alert: async () => {} }),
@@ -145,6 +152,41 @@ describe('JobOutputModal stream', () => {
     expect(html).toContain(`>${statusLabel('success')}<`);
     expect(state.close).toHaveBeenCalledOnce();
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['job', 52] });
+  });
+});
+
+describe('JobOutputModal saved jobs', () => {
+  const RUNNING: Job = { ...QUEUED, status: 'running', launched_by: 'operator-a' };
+  const writer = (username: string) => ({ role: 'user', username, feature_access: ['jobs', 'jobs.write'] });
+
+  beforeEach(() => {
+    state.job = RUNNING;
+    state.queue = undefined;
+    state.frames = [];
+    state.auth = writer('operator-a');
+    state.savedJobs = [];
+  });
+
+  it('offers Save Job on a running and on a finished job to the user who launched it', () => {
+    expect(render()).toContain('>Save Job<');
+    state.job = { ...RUNNING, status: 'success' };
+    expect(render()).toContain('>Save Job<');
+  });
+
+  it('offers it to an admin, and not to another user or a read-only user', () => {
+    state.auth = { role: 'admin', username: 'root-admin' };
+    expect(render()).toContain('>Save Job<');
+    state.auth = writer('operator-b');
+    expect(render()).not.toContain('>Save Job<');
+    state.auth = { role: 'user', username: 'operator-a', feature_access: ['jobs'] };
+    expect(render()).not.toContain('>Save Job<');
+  });
+
+  it('names the saved job a job came from only when this user may see it', () => {
+    state.job = { ...RUNNING, saved_job_id: 7 };
+    expect(render()).not.toContain('From saved job');
+    state.savedJobs = [{ id: 7, name: 'Branch VLAN push' }];
+    expect(render()).toContain('From saved job: Branch VLAN push');
   });
 });
 

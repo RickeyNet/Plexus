@@ -12,12 +12,13 @@ them and run them from the UI.
 
 ## Where it is
 
-Open **Change > Delegator**. The page has six tabs. The UI uses its own
+Open **Change > Delegator**. The page has seven tabs. The UI uses its own
 names for the core objects:
 
 | Tab | What it holds | Core concept | Feature you need |
 |---|---|---|---|
 | **Assignments** | Jobs: launch, watch and history | Job | `jobs` |
+| **Saved Jobs** | Jobs kept under a name, to launch again ([Saved jobs](#saved-jobs)) | Job | `jobs` |
 | **Approvals** | Jobs waiting for your approval | Job | `jobs.approve` |
 | **Show Commands** | Read-only show commands run on devices ([Show commands](command-runner.md)) | - | `jobs` |
 | **Diagnosis** | Runbooks of read-only checks that look for the cause of a problem ([Diagnosis runbooks](diagnosis-runbooks.md)) | - | `jobs` |
@@ -61,6 +62,10 @@ task or of another task; save a changed copy under a new filename.
 
 Choose **Create**. Use **Edit** to change a task and the delete button to
 remove it. The search box filters by name, description, filename and tag.
+
+An Ansible task can use the modules built into Ansible and the collections
+the Plexus image holds. Nothing is downloaded when a job runs. See
+[Ansible collections in the image](#ansible-collections-in-the-image).
 
 ### Run inputs
 
@@ -360,6 +365,108 @@ Launch the job again to run the new text.`, and the next queued job starts.
 before this check existed run with the text the instruction set holds when
 they start.
 
+## Saved jobs
+
+A saved job keeps a whole launch under a name: the task, the targets, the
+instruction set, the task inputs, the priority and the mode. You launch it
+again from **Change > Delegator > Saved Jobs** without filling in the launch
+form, and you can share it with other users. Seeing the tab needs the `jobs`
+feature; everything but reading needs **Modify** (`jobs.write`).
+
+A saved job holds no credential. Everyone who launches it signs in to the
+devices with a credential of their own, and every launch passes the same
+checks as [Launching a job](#launching-a-job) for the person who launches it:
+the task's run and commit permission, write access to every target, the
+secret rules and approval. Sharing a saved job lends nobody a right they do
+not have.
+
+### The list
+
+Each row shows the name, a **Dry run** or **Commit** badge for the saved
+mode, who it is shared with (**Private**, **Access groups** or **Everyone**),
+the task, the targets, the instruction set, the owner and the last launch. A
+badge says how many fields it asks for at launch. The search box filters by
+name, description, task, owner and target group.
+
+**Needs attention** marks a saved job that cannot be launched as it is, with
+the reason under it: its task, its instruction set or its target group was
+deleted, some of its hosts no longer exist, or a stored input no longer fits
+the task's inputs. Its owner or an admin repairs it with **Edit**.
+
+A user limited to some inventory groups sees a saved job only when they may
+read every target stored on it. A saved job on a dynamic group is the
+exception: the group is worked out within the launcher's own groups when the
+job starts.
+
+### Create, edit, copy and delete
+
+**+ New Saved Job** opens the launch form's fields with these added:
+
+| Field | What it does |
+|---|---|
+| **Name** | 1 to 80 letters, digits, spaces, dots, dashes or underscores, starting with a letter or digit. You cannot have two saved jobs of the same name; two users can each have one. |
+| **Description** | Optional, up to 500 characters. |
+| **Run on** | **Chosen hosts**, **An inventory group** or **A dynamic group**. A group is saved as the group, so each launch runs on the hosts it has at that moment. **Ad-Hoc IP Addresses** can be added to any of them. |
+| **Mode** | **Dry run** (default) or **Commit**: the mode it is saved with. A task with no dry-run mode is always **Commit**. |
+| **Ask at launch** | The fields that are asked for at every launch: **Targets**, **Instructions**, **Priority**, and each task input by itself. Nothing is ticked at first. |
+| **Shared with** | **Nobody: only you and admins**, **Members of access groups** or **Everyone who can see jobs**. Only an admin can choose the access groups; another owner keeps the groups an admin chose, or changes to one of the other two. |
+| **Credential** | Only when you create or copy: one of your credentials, remembered for your own launches. **Default credential** remembers none. |
+
+Saving runs the launch checks that need no credential for you, so you cannot
+save a job you could not launch yourself. **Depends On** is not saved.
+
+- **Edit** and **Delete** are on a saved job you own, and on every saved job
+  for an admin. If someone else saved a change while your form was open, the
+  save is refused and names who changed it and when; **Load the new version**
+  starts the form again from the saved job as it is now, without your changes.
+- **Copy** opens the form filled from a saved job you can see, named
+  `Copy of <name>`. The copy is yours and starts private.
+- **Delete** asks first. Jobs already launched from the saved job keep
+  running and stay in the job list.
+
+### Save a job you ran
+
+The job window has **Save Job** for the user who launched the job, and for
+an admin, whatever the job's status: running, waiting or finished. The dialog
+asks for a **Name**, an optional **Description**, **Ask at launch** and
+**Shared with**. The task, targets, instruction set, inputs, priority and
+mode are taken from the job. The job's credential is remembered for you when
+it is your own. Open the new saved job with **Edit** on the **Saved Jobs**
+tab to change the rest.
+
+### Launch
+
+**Launch** on a row starts the job at once and opens its output when all of
+this is true: the saved job asks for no field, its mode is **Dry run**, you
+have a credential remembered for it, and it does not need attention.
+Otherwise a dialog opens:
+
+- The fields the saved job keeps fixed are shown as text and cannot be
+  changed: the task, and the targets, instruction set, priority and inputs
+  that are not asked for.
+- Under **Asked at launch** are the fields it leaves open, filled in with
+  the saved values. An open input you empty is sent as empty, so the task's
+  default applies, not the saved value.
+- **Your credential** lists your credentials. The first choice is the one
+  you last used for this saved job, or **Default credential** when there is
+  none. One you choose is remembered for your next launch of this saved job,
+  for you only. Nobody, admins included, sees which credential another user
+  chose.
+- **Run dry-run** and **Run and commit** work as in the launch form, whatever
+  mode the saved job has. **Run and commit** always asks you to confirm.
+
+If the saved job was changed after the dialog opened, the launch is refused
+with who changed it and when, and the dialog shows the saved job as it is
+now so that you can review it and launch again. If it was deleted, or is no
+longer shared with you, the dialog says so. A saved job that needs attention
+cannot be launched until it is repaired, unless the broken field is one it
+asks for at launch: then you choose a new value in the dialog.
+
+The new job is an ordinary job, launched by you. Its row in the job list has
+a **Saved job** badge and its window a **From saved job** line, both only
+when you may see that saved job. Changing or deleting the saved job later
+does not change a job that is waiting or running.
+
 ## Watching a job
 
 **View Output** on a job row opens the job window. It shows a **Dry run** or
@@ -367,7 +474,9 @@ they start.
 and the log. The status follows the job while the window is open: a queued
 job shows **Waiting to start**, and the log says whether every job slot is
 in use; once the job runs the window shows **Streaming** and the log
-streams in. An early log line
+streams in. An Ansible task streams too: each play, task and host result
+appears as Ansible reports it, not when the playbook has ended, and a job
+that fails partway or is cancelled keeps the lines it had. An early log line
 states the mode (`DRY-RUN` or `LIVE MODE`). When the job ends a `[Job Complete]` line appears,
 with the status the job ended in. For the
 stream protocol see [WebSocket usage](websocket-usage.md).
@@ -469,12 +578,110 @@ A task of your own gets the two inputs and the same session by using
 `run_device_session` (see
 [Writing playbooks](writing-playbooks.md#device-sessions)).
 
+## Ansible collections in the image
+
+An Ansible task runs on the Plexus host with the Ansible installed in the
+Plexus image. Ansible itself carries only its built-in modules
+(`ansible.builtin`); the modules and connection plugins for network devices
+come in collections. The image holds the collections below at fixed versions,
+readable by the user Plexus runs as, so a job starts with no download, also
+on a server with no Internet access. A collection that is not in the list is
+not fetched when a job runs: a play that names one fails.
+
+| Collection | Version | Used for |
+|---|---|---|
+| `ansible.netcommon` | 8.8.0 | The SSH command-line connection (`network_cli`) of every network device type, and `cli_command` / `cli_config` |
+| `ansible.utils` | 6.1.1 | Needed by `ansible.netcommon` |
+| `cisco.ios` | 11.7.1 | Cisco IOS and IOS XE |
+| `cisco.nxos` | 13.0.0 | Cisco NX-OS |
+| `cisco.iosxr` | 13.0.1 | Cisco IOS XR |
+| `cisco.asa` | 6.1.0 | Cisco ASA, and FTD through its ASA-style command line |
+| `arista.eos` | 12.3.0 | Arista EOS |
+| `junipernetworks.junos` | 11.0.0 | Juniper Junos |
+| `vyos.vyos` | 6.2.0 | VyOS |
+| `fortinet.fortios` | 2.6.0 | Fortinet FortiOS |
+| `dellemc.os10` | 1.1.1 | Dell OS10 |
+
+A build of the image downloads these collections from Ansible Galaxy. When
+Galaxy does not answer, the build takes the same releases from the Git
+repositories of the collections on `github.com`, at fixed commits
+(`requirements-ansible-git.yml`), so an outage of Galaxy does not stop a
+build. Either way the build fails when what it installed is not the versions
+above.
+
+Plexus builds the inventory of a run from the hosts of the job. The device
+type of a host decides the collection and the connection:
+
+| Device type | Collection | Notes |
+|---|---|---|
+| `cisco_ios` | `cisco.ios` | |
+| `cisco_xe` | `cisco.ios` | |
+| `cisco_nxos` | `cisco.nxos` | |
+| `cisco_nxos_ssh` | `cisco.nxos` | |
+| `cisco_xr` | `cisco.iosxr` | |
+| `cisco_asa` | `cisco.asa` | The collection has left the Ansible community package; 6.1.0 is its last release there. |
+| `cisco_ftd` | `cisco.asa` | As `cisco_asa`. |
+| `arista_eos` | `arista.eos` | |
+| `juniper_junos` | `junipernetworks.junos` | Over the command line only: see the limits below. The collection has left the Ansible community package; 11.0.0 is its last release there. |
+| `vyos` | `vyos.vyos` | |
+| `fortinet` | `fortinet.fortios` | Over the HTTPS API only: the play must set the connection, see below. |
+| `dell_os10` | `dellemc.os10` | The collection left the Ansible community package long ago; 1.1.1 is its last release there. |
+| `linux` | built in | Plain SSH and the modules built into Ansible. |
+| `linux_ssh` | built in | As `linux`. |
+| `hp_comware` | Not supported | The plugin Plexus names (`community.network.comware`) does not exist, and `community.network` is no longer part of the Ansible community package. |
+| `hp_procurve` | Not supported | As `hp_comware`: `community.network.procurve` does not exist. |
+| `aruba_procurve` | Not supported | As `hp_procurve`. |
+| `aruba_osswitch` | Not supported | As `hp_procurve`. |
+| `aruba_aoscx` | Not supported | The `arubanetworks.aoscx` collection is not in the image: most of its modules need a Python library the image does not include. |
+| `paloalto_panos` | Not supported | The `paloaltonetworks.panos` collection has no SSH plugin for the connection Plexus sets, and its modules need a Python library the image does not include. |
+
+A job with hosts of a device type marked **Not supported** still starts.
+Its log first says, once per such device type, that Ansible cannot manage
+it from this install and why; those hosts then fail. Use a Python task for
+these devices.
+
+Limits:
+
+- A device type that is not in the table gets its own name as the
+  `ansible_network_os`, which no collection matches: its hosts fail.
+- Every network device type connects over SSH to the command line
+  (`ansible.netcommon.network_cli`), with the job credential and, when the
+  credential has an enable secret, privilege escalation by `enable`.
+- **Junos:** modules that need NETCONF do not work: the image does not
+  include its Python library (`ncclient`). Use the command-line modules, for
+  example `ansible.netcommon.cli_command` and `ansible.netcommon.cli_config`.
+- **FortiOS:** the collection has no SSH plugin, so with the connection
+  Plexus sets a task fails with `network os fortinet.fortios.fortios is not
+  supported`. Set the HTTPS API connection in the play, which then signs in
+  with the job credential (set `ansible_httpapi_validate_certs` to `false`
+  for a firewall with a self-signed certificate):
+
+  ```yaml
+  - hosts: all
+    gather_facts: false
+    vars:
+      ansible_connection: ansible.netcommon.httpapi
+      ansible_httpapi_use_ssl: true
+      ansible_httpapi_validate_certs: true
+    tasks:
+      - name: Read the system status
+        fortinet.fortios.fortios_monitor_fact:
+          selector: system_status
+  ```
+
+- The collections were loaded with the Ansible of the image; nothing has
+  been run against a real device of each platform.
+- The versions change only with a Plexus update. An install that does not use
+  the Plexus image (Plexus run from source) has only the collections its own
+  Ansible has.
+
 ## Reading the job list
 
 Each row shows the task name, the inventory group, the start (or queue)
 time, the status, `DRY RUN` or `COMMIT` for the mode, and who launched it. A priority
-badge appears when the priority is not Normal, and a `deps:` badge lists
-the jobs it waits for.
+badge appears when the priority is not Normal, a `deps:` badge lists
+the jobs it waits for, and a **Saved job** badge names the
+[saved job](#saved-jobs) it was launched from.
 
 | Status | Colour | Meaning |
 |---|---|---|
@@ -573,6 +780,11 @@ days** or **Last 30 days**.
 | Read job output as written, device secrets included | Admin, or `config-backups.write` and write access to every target of the job; everyone else reads it with the secrets masked ([below](#device-secrets-in-job-output)) |
 | Launch a Python task, cancel, retry, run live, change a queued job's priority | `jobs` Modify (`jobs.write`) and the task's run permission; for a job, also being the user who launched it, or an admin |
 | Commit changes (run live, Run Live, retry a live job) | The task's commit permission |
+| See the saved jobs that are yours, shared with one of your access groups or with everyone | `jobs` feature (View); with a limit to some inventory groups, also read access to every stored target |
+| Launch a saved job you can see, create one, copy one | `jobs` Modify (`jobs.write`), and everything a normal launch of that job needs |
+| Save a job as a saved job | `jobs` Modify (`jobs.write`), and being the user who launched the job, or an admin |
+| Edit, share or delete a saved job | `jobs` Modify (`jobs.write`), and being its owner, or an admin |
+| Choose the access groups a saved job is shared with | Admin |
 | Launch, retry or run live an Ansible task | Admin (a queued Ansible job whose launcher is not an admin fails when it starts) |
 | Set a task's run and commit permissions, and whether it requires approval | Admin |
 | Approve or deny jobs (not your own) | `jobs.approve` (admins always); `jobs.write` is not needed |
@@ -608,6 +820,23 @@ POST   /api/jobs/{id}/deny            (jobs.approve; {comment?})
 PATCH  /api/jobs/{id}/priority        (queued jobs only)
 WS     /ws/jobs/{id}
 ```
+
+[Saved jobs](#saved-jobs), a job launch kept under a name (reading needs
+`jobs`, the rest `jobs.write`):
+
+```
+GET    /api/saved-jobs
+GET    /api/saved-jobs/{id}
+POST   /api/saved-jobs                    (fields of a launch, or from_job_id)
+PUT    /api/saved-jobs/{id}               (owner or admin; sends version)
+DELETE /api/saved-jobs/{id}               (owner or admin)
+POST   /api/saved-jobs/{id}/launch        (version; commit, credential_id, and the fields it opens)
+PUT    /api/saved-jobs/{id}/credential    (your own credential for it)
+```
+
+A saved job never holds a credential: everyone who launches it uses a
+credential of their own, and passes the same checks as with
+`POST /api/jobs/launch`.
 
 Task inputs and permissions (under the `playbooks` feature):
 

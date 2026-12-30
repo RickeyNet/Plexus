@@ -59,7 +59,13 @@ from pydantic import BaseModel, Field
 
 import netcontrol.routes.monitoring as monitoring
 import netcontrol.routes.state as state
-from netcontrol import custom_oids, path_tests as path_engine, remote_pollers, synthetic_probes as probe_engine
+from netcontrol import (
+    custom_oids,
+    device_definitions,
+    path_tests as path_engine,
+    remote_pollers,
+    synthetic_probes as probe_engine,
+)
 from netcontrol.listener_sources import canonical_address
 from netcontrol.managed_targets import split_by_confirmation
 from netcontrol.mcp.auth import extract_bearer, generate_token, hash_token
@@ -555,7 +561,8 @@ async def poller_work(request: Request) -> JSONResponse:
     """The poller's hosts with what a poll needs: address, device type,
     effective interval and SNMP settings with their credentials (never an
     SSH credential), the collection settings, the OID map of each device
-    type and the hosts a manual poll asked for."""
+    type, the health plan of each device type that has a device definition
+    with one (``health_tables``) and the hosts a manual poll asked for."""
     poller = await _authenticate(request)
     await _check_in(request, poller)
     config = state.MONITORING_CONFIG
@@ -564,11 +571,19 @@ async def poller_work(request: Request) -> JSONResponse:
     ids = {int(h["id"]) for h, _cred, _cfg in targets}
     poll_now = sorted(set(await db.take_remote_poller_poll_now(poller["id"])) & ids)
     oid_maps: dict[str, dict] = {}
+    # Per device type, the ``health`` list of its device definition (readers
+    # by name and declared state tables): an optional key an older agent
+    # ignores, and one the agent checks with central's own validator.
+    health_tables: dict[str, dict] = {}
     hosts: list[dict] = []
     for host, _cred, snmp_cfg in targets:
         device_type = str(host.get("device_type") or "cisco_ios")
         if device_type != "icmp_only" and device_type not in oid_maps:
             oid_maps[device_type] = {k: v for k, v in (await resolve_oids_for_device(device_type)).items() if v}
+            definition = device_definitions.definition_for(device_type)
+            plan = definition.health_work() if definition is not None else None
+            if plan is not None:
+                health_tables[device_type] = plan
         snmp = {"enabled": False}
         if snmp_cfg.get("enabled"):
             resolved = await _resolve_snmp_secrets(snmp_cfg)
@@ -606,6 +621,7 @@ async def poller_work(request: Request) -> JSONResponse:
         "poller": {"id": poller["id"], "name": poller["name"]},
         "settings": settings,
         "oid_maps": oid_maps,
+        "health_tables": health_tables,
         "hosts": hosts,
         "poll_now": poll_now,
         "probes": probes,
