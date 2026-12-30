@@ -4,8 +4,8 @@ Endpoints (feature ``jobs``; ``GET`` needs ``jobs``, the rest ``jobs.write``):
 
     POST   /api/job-schedules/preview      the next starts of a rule; stores nothing
     GET    /api/job-schedules/notification-channels   the channels a schedule may name
-    GET    /api/job-schedules              the caller's schedules (an admin: everyone's)
-    GET    /api/job-schedules/{id}         one, with its next starts
+    GET    /api/job-schedules              the caller's schedules (an admin: everyone's), each with its last run
+    GET    /api/job-schedules/{id}         one, with its next starts and its last run
     GET    /api/job-schedules/{id}/runs    its history: each due start and what became of it
     POST   /api/job-schedules              create, for a saved job the caller may launch
     PUT    /api/job-schedules/{id}         edit (its creator only)
@@ -501,6 +501,24 @@ def _describe(row: dict, caller: _Caller, now: datetime) -> dict:
     return item
 
 
+def _last_run(run: dict | None) -> dict | None:
+    """The latest start of a schedule as its list shows it: when it was due
+    and what became of it. Never the job's number: whether the caller may
+    see that job is checked where the history is read."""
+    if not run:
+        return None
+    reason = run.get("reason") or ""
+    return {
+        "due_utc": run["due_utc"],
+        "local": run.get("local_time") or "",
+        "offset": run.get("utc_offset") or "",
+        "outcome": run["outcome"],
+        "reason": reason,
+        "message": RUN_REASONS.get(reason, ""),
+        "job_status": run.get("live_status") or run.get("job_status") or "",
+    }
+
+
 def _stale(row: dict, caller: _Caller, now: datetime, action: str) -> HTTPException:
     return HTTPException(
         status_code=409,
@@ -550,7 +568,8 @@ async def list_job_schedules(request: Request):
         group_ids=None if scope.unrestricted or not caller.admin else scope.read_groups,
     )
     now = await db.database_utc_now()
-    return [_describe(row, caller, now) for row in rows]
+    latest = await db.latest_job_schedule_runs(int(row["id"]) for row in rows)
+    return [{**_describe(row, caller, now), "last_run": _last_run(latest.get(int(row["id"])))} for row in rows]
 
 
 @router.get("/{schedule_id}")
@@ -558,7 +577,8 @@ async def list_job_schedules(request: Request):
 async def get_job_schedule(schedule_id: int, request: Request):
     """One schedule with its next starts."""
     row, caller = await _require_schedule(request, schedule_id)
-    return _describe(row, caller, await db.database_utc_now())
+    latest = await db.latest_job_schedule_runs([schedule_id])
+    return {**_describe(row, caller, await db.database_utc_now()), "last_run": _last_run(latest.get(int(schedule_id)))}
 
 
 # What each reason code of a run says (``job_schedule_runs.reason``).

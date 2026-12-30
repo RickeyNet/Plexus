@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useLocation } from 'react-router';
 
 import { Badge, StatusBadge } from '@/components/Badge';
 import { BusyButton } from '@/components/BusyButton';
@@ -31,6 +32,7 @@ import {
 } from './helpers';
 import { JobOutputModal } from './JobOutputModal';
 import { LaunchJobModal } from './LaunchJobModal';
+import { jobIdFromSearch } from './schedules';
 
 type StatusFilter =
   | 'all'
@@ -69,7 +71,9 @@ export function JobsTab() {
   const [dateRange, setDateRange] = useState<DateRange>('all');
 
   const [showLaunch, setShowLaunch] = useState(false);
-  const [viewJobId, setViewJobId] = useState<number | null>(null);
+  // A link to one job (`/jobs?job=12`, as a schedule's past runs and its notices give) opens that job's window.
+  const { search } = useLocation();
+  const [viewJobId, setViewJobId] = useState<number | null>(() => jobIdFromSearch(search));
 
   const filtered = useMemo(() => {
     const items = jobsQuery.data ?? [];

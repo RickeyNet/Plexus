@@ -11,24 +11,27 @@ import { resolveTab, visibleTabs } from '@/lib/tabGating';
 
 import { tabFromRoutePath } from './helpers';
 import { JobsTab } from './JobsTab';
+import { SCHEDULE_PATH, scheduleIdFromPath } from './schedules';
 
 // Assignments, the tab the sidebar opens, ships with the page; the others
 // are their own chunks, fetched when first opened.
 const ApprovalsTab = lazyNamed(() => import('./ApprovalsTab'), 'ApprovalsTab');
 const CommandsTab = lazyNamed(() => import('./CommandsTab'), 'CommandsTab');
 const SavedJobsTab = lazyNamed(() => import('./SavedJobsTab'), 'SavedJobsTab');
+const SchedulesTab = lazyNamed(() => import('./SchedulesTab'), 'SchedulesTab');
 const RunbooksTab = lazyNamed(() => import('./RunbooksTab'), 'RunbooksTab');
 const PlaybooksTab = lazyNamed(() => import('./PlaybooksTab'), 'PlaybooksTab');
 const TemplatesTab = lazyNamed(() => import('./TemplatesTab'), 'TemplatesTab');
 
 // Device credentials and secret variables live in Settings > Authentication.
-type Tab = 'assignments' | 'saved' | 'approvals' | 'commands' | 'diagnosis' | 'tasks' | 'instructions';
+type Tab = 'assignments' | 'saved' | 'schedules' | 'approvals' | 'commands' | 'diagnosis' | 'tasks' | 'instructions';
 
 // Each tab gates on the backend feature its API requires, so a user granted
 // only some Delegator features never lands on a tab whose data they can't load.
 const TABS: { key: Tab; label: string; path: string; feature: string }[] = [
   { key: 'assignments', label: 'Assignments', path: '/assignments', feature: 'jobs' },
   { key: 'saved', label: 'Saved Jobs', path: '/saved-jobs', feature: 'jobs' },
+  { key: 'schedules', label: 'Schedules', path: SCHEDULE_PATH, feature: 'jobs' },
   // Jobs awaiting approval: only for holders of jobs.approve (and admins).
   { key: 'approvals', label: 'Approvals', path: '/approvals', feature: 'jobs.approve' },
   { key: 'commands', label: 'Show Commands', path: '/show-commands', feature: 'jobs' },
@@ -48,6 +51,11 @@ const TAB_HELP: Record<Tab, { title: string; text: string; guide?: string }> = {
     title: 'Launch a Job Again in One Step',
     text: 'A saved job keeps a whole launch under a name: the task, the targets, the instructions, the inputs, the priority and the mode. Launch it again in one step, or share it with others. It holds no credential: whoever launches it uses one of their own.',
     guide: 'Running-Jobs#saved-jobs',
+  },
+  schedules: {
+    title: 'Run a Saved Job on a Schedule',
+    text: 'A schedule runs a saved job once or on a calendar, as the person who made it and with a credential of theirs. Each row shows the next run and how the last one ended; open a schedule for its past runs, also the ones that could not start.',
+    guide: 'Running-Jobs#schedules',
   },
   approvals: {
     title: 'Approve Held Jobs',
@@ -87,6 +95,8 @@ const TAB_BY_PATH: ReadonlyMap<string, Tab> = new Map([
 ]);
 
 function tabFromPath(pathname: string): Tab {
+  // The page of one schedule (/job-schedules/<id>) is part of the Schedules tab.
+  if (scheduleIdFromPath(pathname) != null) return 'schedules';
   return tabFromRoutePath(pathname, TAB_BY_PATH, 'assignments');
 }
 
@@ -143,6 +153,7 @@ export function Jobs() {
       <Suspense fallback={<PageLoader />}>
         {tab === 'assignments' && <JobsTab />}
         {tab === 'saved' && <SavedJobsTab />}
+        {tab === 'schedules' && <SchedulesTab />}
         {tab === 'approvals' && <ApprovalsTab />}
         {tab === 'commands' && <CommandsTab />}
         {tab === 'diagnosis' && <RunbooksTab />}
