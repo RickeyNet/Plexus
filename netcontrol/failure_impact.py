@@ -54,6 +54,7 @@ __all__ = [
 ]
 
 UP, DOWN, DEGRADED, UNKNOWN, UNREACHABLE = "up", "down", "degraded", "unknown", "unreachable"
+WORKING_SERVICE = (UP, DEGRADED)
 ENDS_AT_FAILED = "ends_at_failed"
 CUT_OFF = (
     "A device is listed as unreachable when no link of the map joins it any longer to most of the devices "
@@ -346,26 +347,48 @@ def _backup(members: list[dict[str, Any]], status: str) -> str:
     return f"A backup takes over: another member of {groups} is still up."
 
 
-def service_rows(services: Iterable[Mapping[str, Any]], found: Reach) -> list[dict[str, Any]]:
+def service_rows(
+    services: Iterable[Mapping[str, Any]], found: Reach, *, include_unavailable: bool = False
+) -> list[dict[str, Any]]:
     """The services with a member the failure changes. ``before``: the
     status the last evaluation stored; ``after``: the status by the service
     rule with those members down. A member the failure leaves undecided is
     tried both ways, and the service is ``unknown`` when they disagree.
     ``sla``: its targets; ``sla_at_risk``: it would be down, and time down
-    counts against an uptime target it has."""
+    counts against an uptime target it has. The single point check also
+    needs an unavailable service when the affected member is already down,
+    and tries missing readings both ways: only a service that still works
+    in the worst case proves there is a backup. A service that a missing
+    reading may already have taken down (its stored status counts an unread
+    member as no loss) shows neither: every member the failure touches is
+    kept and ``after`` is ``unknown``."""
     rows = []
     for service in services:
         if not service.get("enabled"):
             continue
+        baseline = str(service.get("status") or UNKNOWN)
+        listed = service.get("members") or []
+        # With each missing reading counted as down, does the service work now?
+        may_be_out = include_unavailable and (
+            service_status((UP if m.get("state") == UP else DOWN, str(m.get("group_name") or "")) for m in listed)
+            not in WORKING_SERVICE
+        )
+        keep_unchanged = include_unavailable and (baseline not in WORKING_SERVICE or may_be_out)
         members: list[dict[str, Any]] = []
         worst: list[tuple[str, str]] = []
         best: list[tuple[str, str]] = []
-        for member in service.get("members") or []:
+        for member in listed:
             group, before = str(member.get("group_name") or ""), _known(member.get("state"))
             after, why = _member_after(member, found)
-            worst.append((DOWN if after else before, group))
-            best.append((before if after in ("", UNKNOWN) else after, group))
-            if after and after != before:
+            if include_unavailable and before == UNKNOWN:
+                # service_status calls (down, unknown) degraded even when
+                # the unread member is the group's only possible backup.
+                worst.append((DOWN, group))
+                best.append((DOWN if after == DOWN else UP, group))
+            else:
+                worst.append((DOWN if after else before, group))
+                best.append((before if after in ("", UNKNOWN) else after, group))
+            if after and (after != before or keep_unchanged or (include_unavailable and after == UNKNOWN)):
                 members.append(
                     {
                         "type": member.get("member_type"),
@@ -379,10 +402,17 @@ def service_rows(services: Iterable[Mapping[str, Any]], found: Reach) -> list[di
         if not members:
             continue
         low, high = service_status(worst), service_status(best)
-        status = low if low == high else UNKNOWN
+        both_work = low in WORKING_SERVICE and high in WORKING_SERVICE
+        status = low if low == high or (include_unavailable and both_work) else UNKNOWN
+        if may_be_out:
+            status = UNKNOWN
         sla = dict(service.get("sla") or {})
         target = sla.get("uptime_target_pct")
-        summary = _backup(members, status)
+        summary = (
+            "It is not known whether a backup would take over."
+            if include_unavailable and status == UNKNOWN
+            else _backup(members, status)
+        )
         at_risk = status == DOWN and target is not None
         if at_risk:
             summary += f" Time down counts against its uptime target of {target:g}% over {sla.get('window_days')} days."
@@ -390,7 +420,7 @@ def service_rows(services: Iterable[Mapping[str, Any]], found: Reach) -> list[di
             {
                 "id": int(service["id"]),
                 "name": str(service.get("name") or ""),
-                "before": str(service.get("status") or UNKNOWN),
+                "before": baseline,
                 "after": status,
                 "summary": summary,
                 "sla": sla,
@@ -442,12 +472,29 @@ def path_skipped(path: Mapping[str, Any], why: str) -> dict[str, Any]:
     }
 
 
+def _drawn(trace: Mapping[str, Any] | None) -> dict[str, list[Any]]:
+    """The devices and links of the map a trace passes, request and replies,
+    every equal-cost path included: what a screen draws for it."""
+    nodes: dict[Any, None] = {}
+    edges: dict[Any, None] = {}
+    for name in ("request", "reply"):
+        direction = (trace or {}).get(name) or {}
+        for walk in (direction, *(direction.get("paths") or [])):
+            for hop in walk.get("hops") or []:
+                if hop.get("node") is not None:
+                    nodes[hop["node"]] = None
+                if hop.get("edge") is not None:
+                    edges[hop["edge"]] = None
+    return {"nodes": list(nodes), "edges": list(edges)}
+
+
 def path_row(path: Mapping[str, Any], result: Mapping[str, Any], failed: set[Any]) -> dict[str, Any] | None:
     """The row of a saved path from its simulation (``failure.simulate``);
     ``None`` for one the failure does not affect. ``before`` is the verdict
     of the trace now, ``after`` the result. A path that starts or ends at a
     failed device (``failed``) is ``ends_at_failed``: its end is gone, so it
-    is not counted as a broken path."""
+    is not counted as a broken path. ``map`` holds the devices and links the
+    path passes now (``present``) and with the failure (``simulated``)."""
     if result.get("result") == failure.NOT_AFFECTED:
         return None
     present = result.get("present") or {}
@@ -460,6 +507,7 @@ def path_row(path: Mapping[str, Any], result: Mapping[str, Any], failed: set[Any
         "summary": result.get("summary"),
         "checked": True,
         "rules": list(result.get("rules") or []),
+        "map": {"present": _drawn(present), "simulated": _drawn(result.get("simulated"))},
     }
     if hops and (hops[0].get("node") in failed or hops[-1].get("node") in failed):
         end = hops[0] if hops[0].get("node") in failed else hops[-1]

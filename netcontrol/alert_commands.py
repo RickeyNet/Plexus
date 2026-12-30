@@ -41,6 +41,8 @@ ENTRY_TOPICS: dict[str, tuple[str, ...]] = {
     "type:synthetic_probe": ("interfaces", "routes", "log"),
     "type:path_test": ("interfaces", "routes", "log"),
     "type:saved_path": ("interfaces", "routes", "log"),
+    # The lost backup is a link or a neighbour beside the device named.
+    "type:single_point": ("interfaces", "neighbors", "log"),
     "type:watched_address": ("interfaces", "log"),
     "type:new_address": ("interfaces", "log"),
     "type:service_status": ("interfaces", "log"),

@@ -227,6 +227,69 @@ and rules say. **Close** takes the run off the map. The card needs the
 `monitoring` feature as well as `topology`, and shows only the runs of tests
 you can read.
 
+## Simulating a failure on the map
+
+**Simulate failure** in the map's toolbar answers: if this went away, what
+would break? It is a simulation worked out from the data Plexus has
+collected. Nothing is failed, sent or changed on the network, and the card
+says so with every result.
+
+1. Choose **Simulate failure**. A card opens above the map.
+2. Pick what fails: click a device or a link on the map, or choose a site or
+   a circuit in the card (circuits need the `circuits` feature). A second
+   click on a device or a link takes it out again, as does the **x** beside
+   its name. Up to four fail together; a site or a circuit counts as one. A
+   fifth pick is refused with a note, and the four stay.
+3. Choose **Simulate failure** in the card. A large map with many saved
+   paths can take up to a minute.
+
+The result lists what was failed together, then every saved path the failure
+affects, worst first:
+
+| Shown as | Means | On the map |
+|---|---|---|
+| **Lost** | The traffic no longer passes: it has nowhere to go, or a rule blocks it on the path it would take. | Red, along the path it takes now |
+| **Undecided** | Plexus cannot show another path and cannot show there is none, or the path was not checked. The row says why and what to collect. | Amber, along the path it takes now |
+| **Changed** | The traffic takes another path, in full or in part. | Blue, along the path it would take |
+| **Ends at what was failed** | An end of the path is itself failed, so it is not counted as broken. | Not drawn |
+
+What is failed is drawn in red with a thick border, and a device no link
+joins to the rest any longer with a red border. Where paths share a device
+or a link, the worst result is drawn. **Show on map** on a row draws that
+path alone, a changed one with the path it takes now in grey beside the new
+one; **Show all paths** draws them all again. Below the paths the card lists
+the services, sites and devices the failure affects. A path that is not
+affected is counted, not listed. Undecided is never counted as unaffected.
+
+**How old the data is.** Every result says when the oldest route table,
+configuration or routing state it rests on was collected. A change on the
+network since then is not in the result: collect the devices again first
+when the date is old.
+
+**Changing the picks.** A result stays on screen until the next one is asked
+for. When the picks are changed after a run, the card says the result is
+still for the earlier picks, and the map shows only the new picks until
+**Simulate failure** is chosen again.
+
+**Sharing and downloading.** The page address holds the picks of the result
+(`/topology?fail=device:12,link:<link id>,site:3`). **Copy link** copies it;
+whoever opens it gets the simulation run again on the data collected by
+then, over the part of the map their account can read. **Download** saves
+the result as a CSV file: that it is a simulation, the age of the data, the
+link, what was failed, and one row per path, service, site and device.
+
+On a phone the paths are listed as cards under each other instead of a
+table. An account limited to some inventory groups gets no saved paths (they
+cover the whole map); it sees the devices, sites and services it can read,
+and the card says what was left out. A site or a circuit tied to nothing on
+the map is refused with the reason. **Close** ends the simulation and takes
+it off the map; Path Mode, the search highlight and a path test run each
+replace it, as it replaces them.
+
+The same answer is served by `GET /api/topology/failure/impact`. The single
+points of failure, their schedule and alerts, and the limits of the
+simulation are in [Failure Simulation](failure-simulation.md).
+
 ## A trace as of a past date
 
 Set **As of** in the Path card to a past date and time (your local time) and
