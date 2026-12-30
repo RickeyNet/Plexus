@@ -1,16 +1,14 @@
 # Operations: build, deploy, configure, release
 
-Read this when a change touches the image, compose stack, deploy scripts, environment variables, key files,
-versioning/changelog or the in-app updater, or when you need to know how Plexus runs outside `pytest`.
-Lookup reference; the operator docs are `deploy/DEPLOYMENT.md`, `deploy/airgap/README.md`, `DEVSETUP.md`.
-Testing and CI live in `agent-index/testing-and-ci.md`; code architecture in `agent-index/backend/` and `agent-index/frontend/`.
+Operator guides: `deploy/DEPLOYMENT.md`, `deploy/airgap/README.md`, `DEVSETUP.md`.
+CI: `agent-index/testing-and-ci.md`. Architecture: `agent-index/backend/` and `agent-index/frontend/`.
 
 ## Image (`Dockerfile`)
 
 | Stage | What it does |
 |---|---|
 | 1 `frontend-build` (`node:26-alpine`, digest-pinned) | `npm ci --no-audit --no-fund`, copies `netcontrol/static/{css,fonts,img}` and the SPA, `npm run build` |
-| 2 runtime (`python:3.14-slim`, digest-pinned) | apt upgrade + `libldap2-dev libsasl2-dev libssl-dev gcc gosu git openssh-client`; `pip install --require-hashes -r requirements-pip.txt`, then `-r requirements-lock.txt` (or `requirements-cloud-lock.txt` when `INSTALL_CLOUD_SDKS=true`), then **uninstalls pip**; `COPY . .`; `python scripts/fetch_pyodide.py` when `INCLUDE_PYODIDE=true`; deletes everything in `netcontrol/static/frontend` except `dist/` and copies the built `dist/`; user `plexus` (uid 1000) |
+| 2 runtime (`python:3.14-slim`, digest-pinned) | apt upgrade + `libldap2-dev libsasl2-dev libssl-dev gcc gosu git openssh-client`; `pip install --require-hashes -r requirements-pip.txt`, then `-r requirements-lock.txt` (or `requirements-cloud-lock.txt` when `INSTALL_CLOUD_SDKS=true`), then **uninstalls pip**; installs collections from Ansible Galaxy (`requirements-ansible.yml`), falling back to the same releases at pinned Git commits (`requirements-ansible-git.yml`); `COPY . .`; `python scripts/fetch_pyodide.py` when `INCLUDE_PYODIDE=true`; deletes everything in `netcontrol/static/frontend` except `dist/` and copies the built `dist/`; user `plexus` (uid 1000) |
 
 - Build args: `INSTALL_CLOUD_SDKS` (default `false` in the Dockerfile, `true` in compose and published images),
   `INCLUDE_PYODIDE` (default `true`), `PLEXUS_VERSION`, `PLEXUS_GIT_SHA` (baked into env for `/api/version`).

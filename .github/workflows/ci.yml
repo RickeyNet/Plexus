@@ -275,6 +275,15 @@ jobs:
         if: needs.changes.outputs.backend == 'true'
         run: python tools/check_requirements_lock.py
 
+      # Nothing is downloaded when an Ansible job runs, so the image has to
+      # hold the collection of every device type Plexus maps to Ansible
+      # (requirements-ansible.yml, exact versions). Fails when a mapped device
+      # type has neither a pinned collection nor an entry as unsupported, and
+      # when docs/jobs.md does not list what is included. Not gated on the
+      # changed files: the guide is one of its inputs.
+      - name: Ansible collections cover the mapped device types
+        run: python tools/check_ansible_collections.py
+
       - name: Validate Docker Compose profiles and Ubuntu host monitoring override
         if: needs.changes.outputs.backend == 'true'
         env:

@@ -1,3 +1,5 @@
+import { recognitionHeadline } from '@/lib/deviceRecognition';
+
 import type { SnmpTestOutcome } from './helpers';
 
 /** The result of an SNMP profile test: what the device answered, or why it failed. */
@@ -15,6 +17,7 @@ export function SnmpTestResultCard({ outcome }: { outcome: SnmpTestOutcome }) {
     );
   }
   const data = outcome.data;
+  const recognition = data?.discovery?.recognition;
   return (
     <div
       className="card card-sm"
@@ -35,6 +38,14 @@ export function SnmpTestResultCard({ outcome }: { outcome: SnmpTestOutcome }) {
             <td style={{ opacity: 0.7 }}>Device Type</td>
             <td>{data?.device_type || ''}</td>
           </tr>
+          {recognition && (
+            <tr>
+              <td style={{ opacity: 0.7 }}>Recognised</td>
+              <td style={{ wordBreak: 'break-word' }}>
+                {recognitionHeadline(recognition)}. {recognition.why}
+              </td>
+            </tr>
+          )}
           <tr>
             <td style={{ opacity: 0.7 }}>Protocol</td>
             <td>{data?.discovery?.protocol || ''}</td>

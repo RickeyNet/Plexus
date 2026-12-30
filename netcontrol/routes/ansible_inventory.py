@@ -17,6 +17,7 @@ import logging
 import routes.database as db
 from fastapi import APIRouter, HTTPException, Query, Request
 
+from netcontrol.ansible_device_types import DEVICE_TYPE_MAP, ansible_connection, map_network_os
 from netcontrol.object_scope import ObjectScope, request_scope, scoped
 
 _LOGGER = logging.getLogger("plexus.ansible_inventory")
@@ -26,40 +27,11 @@ router = APIRouter()
 # Late-bound auth dependency
 
 
-# ── Device type mapping (mirrors routes/ansible_runner_backend.py) ───────────
+# ── Device type mapping (shared with routes/ansible_runner_backend.py) ───────
 
-_DEVICE_TYPE_MAP = {
-    "cisco_ios": "cisco.ios.ios",
-    "cisco_xe": "cisco.ios.ios",
-    "cisco_nxos": "cisco.nxos.nxos",
-    "cisco_nxos_ssh": "cisco.nxos.nxos",
-    "cisco_asa": "cisco.asa.asa",
-    "cisco_ftd": "cisco.asa.asa",
-    "cisco_xr": "cisco.iosxr.iosxr",
-    "arista_eos": "arista.eos.eos",
-    "juniper_junos": "junipernetworks.junos.junos",
-    "paloalto_panos": "paloaltonetworks.panos.panos",
-    "linux": "linux",
-    "linux_ssh": "linux",
-    "vyos": "vyos.vyos.vyos",
-    "fortinet": "fortinet.fortios.fortios",
-    "hp_comware": "community.network.comware",
-    "hp_procurve": "community.network.procurve",
-    "aruba_procurve": "community.network.procurve",
-    "aruba_osswitch": "community.network.procurve",
-    "aruba_aoscx": "arubanetworks.aoscx.aoscx",
-    "dell_os10": "dellemc.os10.os10",
-}
-
-
-def _map_network_os(device_type: str) -> str:
-    return _DEVICE_TYPE_MAP.get(device_type, device_type)
-
-
-def _ansible_connection(device_type: str) -> str:
-    if device_type in ("linux", "linux_ssh"):
-        return "ssh"
-    return "ansible.netcommon.network_cli"
+_DEVICE_TYPE_MAP = DEVICE_TYPE_MAP
+_map_network_os = map_network_os
+_ansible_connection = ansible_connection
 
 
 def _sanitize_group_name(name: str) -> str:

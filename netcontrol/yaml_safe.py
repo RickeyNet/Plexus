@@ -33,6 +33,20 @@ class _NoAliasLoader(yaml.SafeLoader):
         return super().compose_node(parent, index)
 
 
+def compose_no_alias(text: str) -> tuple[Any, yaml.SafeLoader]:
+    """The node tree of the one document in ``text`` (None when it is empty)
+    and the loader that built it, for a caller that needs each value's line
+    (``node.start_mark``) and builds the values itself with
+    ``loader.construct_object``. An alias raises ``yaml.YAMLError``. The
+    caller disposes of the loader."""
+    loader = _NoAliasLoader(text)
+    try:
+        return loader.get_single_node(), loader
+    except BaseException:
+        loader.dispose()
+        raise
+
+
 def safe_load_no_alias(text: str) -> Any:
     """``yaml.safe_load(text)``, except that a document with an alias
     raises ``yaml.YAMLError`` before anything is built from it."""
