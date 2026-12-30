@@ -1090,6 +1090,14 @@ IPAM_SNAPSHOT_MAX_FORECAST_DAYS = 365
 
 IPAM_SNAPSHOT_CONFIG: dict = dict(IPAM_SNAPSHOT_DEFAULTS)
 
+# The scheduled run of the single point of failure check
+# (netcontrol/routes/single_points.py; auth setting "single_point_schedule").
+SINGLE_POINT_SCHEDULE_DEFAULTS = {"enabled": False, "interval_hours": 24}
+SINGLE_POINT_SCHEDULE_MIN_HOURS = 1
+SINGLE_POINT_SCHEDULE_MAX_HOURS = 168  # a week
+
+SINGLE_POINT_SCHEDULE_CONFIG: dict = dict(SINGLE_POINT_SCHEDULE_DEFAULTS)
+
 # The CDP / LLDP discovery crawl (netcontrol/discovery_crawl.py; auth setting
 # "discovery_crawl"): from the seed devices out to max_hops neighbors, inside
 # address_ranges only, its finds listed for review before they are added.
@@ -1324,6 +1332,22 @@ def _sanitize_ipam_snapshot_config(data: dict | None) -> dict:
     cfg["critical_pct"] = number("critical_pct", 2, 100)
     cfg["warning_pct"] = number("warning_pct", 1, cfg["critical_pct"] - 1)
     cfg["forecast_days"] = number("forecast_days", 0, IPAM_SNAPSHOT_MAX_FORECAST_DAYS)
+    return cfg
+
+
+def _sanitize_single_point_schedule_config(data: dict | None) -> dict:
+    """The schedule of the single point of failure check (auth setting
+    ``single_point_schedule``): the interval clamped to its bounds; a value
+    that is no number keeps the default."""
+    cfg = dict(SINGLE_POINT_SCHEDULE_DEFAULTS)
+    if not isinstance(data, dict):
+        return cfg
+    cfg["enabled"] = bool(data.get("enabled", cfg["enabled"]))
+    try:
+        hours = int(data.get("interval_hours", cfg["interval_hours"]))
+    except TypeError, ValueError:
+        hours = int(cfg["interval_hours"])
+    cfg["interval_hours"] = max(SINGLE_POINT_SCHEDULE_MIN_HOURS, min(SINGLE_POINT_SCHEDULE_MAX_HOURS, hours))
     return cfg
 
 

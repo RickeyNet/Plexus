@@ -105,6 +105,7 @@ PAGES: list[tuple[str, list[tuple[str, str]]]] = [
         "Topology",
         [
             ("Path-Trace", "docs/path-trace.md"),
+            ("Failure-Simulation", "docs/failure-simulation.md"),
             ("AWS-Topology", "docs/aws-topology.md"),
             ("Azure-Topology", "docs/azure-topology.md"),
             ("GCP-Topology", "docs/gcp-topology.md"),

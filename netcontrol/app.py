@@ -65,6 +65,7 @@ from netcontrol.http_middleware import PlexusHTTPMiddleware
 from netcontrol.integrations.cisco_fdm.collector import fdm_poll_loop
 from netcontrol.integrations.os_cves.sync import os_cve_feed_loop
 from netcontrol.ipam_snapshots import LOOP_NAME as ipam_snapshot_loop_name, ipam_snapshot_loop
+from netcontrol.job_schedule_dispatch import job_schedule_loop
 from netcontrol.key_widening import key_widening_loop
 from netcontrol.mcp.server import build_mcp_app
 from netcontrol.monitored_hosts import apply_to_dashboard as apply_monitoring_modes, unpolled_dashboard_rows
@@ -308,6 +309,7 @@ from netcontrol.routes.ipam import SYNC_WAKE as ipam_sync_wake, router as ipam_r
 from netcontrol.routes.ipam_adapters import IpamAdapterError, collect_ipam_snapshot
 from netcontrol.routes.ipam_model import admin_router as ipam_model_admin_router, router as ipam_model_router
 from netcontrol.routes.ipam_reconciliation import run_reconciliation
+from netcontrol.routes.job_schedules import router as job_schedules_router
 from netcontrol.routes.jobs import (
     _MAX_CONCURRENT_JOBS as _jobs_MAX_CONCURRENT_JOBS,
     _job_semaphore as _jobs_job_semaphore,
@@ -449,6 +451,7 @@ from netcontrol.routes.services import (
     service_evaluation_loop,
 )
 from netcontrol.routes.shared import caller_features
+from netcontrol.routes.single_points import LOOP_NAME as single_points_loop_name, single_points_loop
 from netcontrol.routes.snmp import (
     PYSMNP_AVAILABLE,
     _build_snmp_auth,
@@ -504,6 +507,11 @@ from netcontrol.routes.virtualization import (
     router as virtualization_router,
 )
 from netcontrol.routes.wireless import router as wireless_router
+from netcontrol.routes.workflow_runs import (
+    approvals_router as workflow_approvals_router,
+    router as workflow_runs_router,
+)
+from netcontrol.routes.workflows import router as workflows_router
 from netcontrol.sample_history import sample_history_move_loop
 from netcontrol.schedule_wake import run_on_schedule
 from netcontrol.scoped_dashboard import (
@@ -546,6 +554,7 @@ from netcontrol.telemetry import (
     snapshot_metrics,
 )
 from netcontrol.version import APP_VERSION
+from netcontrol.workflow_engine import workflow_loop
 
 LOGGER = configure_logging("plexus.app")
 APP_START_TIME = time.time()
@@ -1367,6 +1376,8 @@ async def _cleanup_expired_jobs() -> int:
     if deleted:
         LOGGER.info("Deleted %s expired job(s) older than %s day(s)", deleted, retention_days)
         increment_metric("jobs.retention.deleted")
+    await db.delete_expired_job_schedule_runs(retention_days)
+    await db.delete_expired_workflow_runs(retention_days)
     runs = await db.delete_expired_command_runs(retention_days)
     if runs:
         LOGGER.info("Deleted %s expired command run(s) older than %s day(s)", runs, retention_days)
@@ -1505,6 +1516,8 @@ async def _load_persisted_security_settings():
     state.DHCP_SYNC_CONFIG = state._sanitize_dhcp_sync_config(dhcp_sync)
     ipam_snapshot = await db.get_auth_setting("ipam_snapshot")
     state.IPAM_SNAPSHOT_CONFIG = state._sanitize_ipam_snapshot_config(ipam_snapshot)
+    single_point_schedule = await db.get_auth_setting("single_point_schedule")
+    state.SINGLE_POINT_SCHEDULE_CONFIG = state._sanitize_single_point_schedule_config(single_point_schedule)
     discovery_crawl = await db.get_auth_setting("discovery_crawl")
     state.DISCOVERY_CRAWL_CONFIG = state._sanitize_discovery_crawl_config(discovery_crawl)
     meraki_alerts_config = await db.get_auth_setting("meraki_alerts")
@@ -2178,6 +2191,10 @@ async def lifespan(app: FastAPI):
     # same second.
     start_at_once = (
         _discovery_sync_loop,
+        # A start that came due while the server was down has five minutes.
+        job_schedule_loop,
+        # A run a stopped server left behind goes on at once.
+        workflow_loop,
         _interface_addresses_backfill,
         _opnsense_backup_encryption_backfill,
         sample_history_move_loop,
@@ -2186,6 +2203,8 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(loop() if loop in start_at_once else _start_jittered(loop), name=loop.__name__)
         for loop in (
             _job_retention_cleanup_loop,
+            job_schedule_loop,
+            workflow_loop,
             _discovery_sync_loop,
             _topology_discovery_loop,
             _stp_discovery_loop,
@@ -2240,6 +2259,7 @@ async def lifespan(app: FastAPI):
             sync_jobs_loop,
             os_cve_feed_loop,
             capacity_alert_loop,
+            single_points_loop,
         )
     ]
     for task in background_tasks:
@@ -2264,6 +2284,7 @@ async def lifespan(app: FastAPI):
                 (mac_tracking_loop, mac_tracking_loop_name),
                 (status_poll.status_poll_loop, status_poll.LOOP_NAME),
                 (capacity_alert_loop, capacity_alert_loop_name),
+                (single_points_loop, single_points_loop_name),
             )
         },
     )
@@ -3073,6 +3094,26 @@ app.include_router(jobs_ws_router)  # WebSocket - handles its own auth
 app.include_router(
     saved_jobs_router,
     dependencies=[Depends(require_auth), Depends(require_feature_method("jobs"))],
+)
+# Job schedules: reading needs jobs; a preview and every change jobs.write.
+app.include_router(
+    job_schedules_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("jobs"))],
+)
+# Workflows: reading needs jobs; checking, creating, editing and deleting jobs.write.
+app.include_router(
+    workflows_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("jobs"))],
+)
+# Workflow runs: reading needs jobs; starting, cancelling and a choice on a held step jobs.write.
+app.include_router(
+    workflow_runs_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("jobs"))],
+)
+# Approve / deny of an approval step need jobs.approve (checked in the handler), not jobs.write.
+app.include_router(
+    workflow_approvals_router,
+    dependencies=[Depends(require_auth), Depends(require_feature("jobs"))],
 )
 # Command runner: reading runs needs jobs, starting one jobs.write.
 app.include_router(

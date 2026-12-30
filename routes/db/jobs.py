@@ -22,12 +22,14 @@ from routes.database import (
     row_to_dict,
     rows_to_list,
 )
-from routes.db.change_events import tracks_changes
+from routes.db.change_events import emit_object_change, fetch_object_snapshot, tracks_changes, wants_object_type
 from routes.db.playbooks import get_template_digest
 from routes.db.scalars import fetch_scalar
 
 __all__ = [
     "host_ids_json_condition",
+    "insert_job_row",
+    "announce_job_created",
     "job_scope_condition",
     "target_scope_condition",
     "get_all_jobs",
@@ -37,6 +39,7 @@ __all__ = [
     "add_job_event",
     "add_job_events",
     "get_job_events",
+    "get_job_failed_hosts",
     "delete_expired_jobs",
     "start_job",
     "cancel_job",
@@ -44,6 +47,8 @@ __all__ = [
     "JOB_PENDING_APPROVAL",
     "JOB_DENIED",
     "JOB_FINISHED_STATUSES",
+    "JOB_END_INTERRUPTED",
+    "JOB_END_NOT_STARTED",
     "job_finished_condition",
     "decide_job_approval",
     "get_jobs_pending_approval",
@@ -68,6 +73,10 @@ JOB_DENIED = "denied"
 # The statuses of a job that is over: it never runs (again). Retention
 # cleanup deletes these; a credential delete clears their credential.
 JOB_FINISHED_STATUSES: tuple[str, ...] = ("success", "partial", "failed", "cancelled", JOB_DENIED)
+# ``jobs.end_reason`` of a failed job that did not run to its end: refused
+# before it started, or ended by a server restart. ``''``: it ran and failed.
+JOB_END_NOT_STARTED = "not_started"
+JOB_END_INTERRUPTED = "interrupted"
 
 
 def job_finished_condition(column: str = "status", *, finished: bool = True) -> tuple[str, tuple[str, ...]]:
@@ -227,42 +236,99 @@ async def create_job(
     template_sha256 = await get_template_digest(template_id)
     db = await _dbcore.get_db()
     try:
-        deps_json = json.dumps(depends_on or [])
-        host_ids_json = json.dumps(host_ids) if host_ids else None
-        ad_hoc_json = json.dumps(ad_hoc_ips) if ad_hoc_ips else None
-        params_json = json.dumps(parameters) if parameters else None
-        now = datetime.now(UTC).isoformat()
-        cursor = await db.execute(
-            """INSERT INTO jobs
-               (playbook_id, inventory_group_id, credential_id, template_id,
-                dry_run, status, priority, depends_on, queued_at, launched_by,
-                host_ids, ad_hoc_ips, parameters, dynamic_group_id, approval_status,
-                template_sha256, saved_job_id)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-            (
-                playbook_id,
-                inventory_group_id,
-                credential_id,
-                template_id,
-                1 if dry_run else 0,
-                JOB_PENDING_APPROVAL if approval_required else "queued",
-                priority,
-                deps_json,
-                now,
-                launched_by,
-                host_ids_json,
-                ad_hoc_json,
-                params_json,
-                dynamic_group_id,
-                "pending" if approval_required else "not_required",
-                template_sha256,
-                saved_job_id,
-            ),
+        job_id = await insert_job_row(
+            db,
+            playbook_id=playbook_id,
+            inventory_group_id=inventory_group_id,
+            credential_id=credential_id,
+            template_id=template_id,
+            dry_run=dry_run,
+            launched_by=launched_by,
+            priority=priority,
+            depends_on=depends_on,
+            host_ids=host_ids,
+            ad_hoc_ips=ad_hoc_ips,
+            parameters=parameters,
+            dynamic_group_id=dynamic_group_id,
+            approval_required=approval_required,
+            saved_job_id=saved_job_id,
+            template_sha256=template_sha256,
         )
         await db.commit()
-        return cursor.lastrowid
+        return job_id
     finally:
         await db.close()
+
+
+async def announce_job_created(job_id: int) -> None:
+    """Tell the object-change subscribers of a job stored with
+    ``insert_job_row``, once its transaction is committed (``create_job``
+    does this itself)."""
+    if not wants_object_type("job"):
+        return
+    after = await fetch_object_snapshot("job", int(job_id))
+    if after is not None:
+        await emit_object_change("job", "create", int(job_id), after=after)
+
+
+async def insert_job_row(
+    db,
+    *,
+    playbook_id: int,
+    inventory_group_id: int | None,
+    credential_id: int | None,
+    template_id: int | None,
+    dry_run: bool,
+    launched_by: str,
+    priority: int = 2,
+    depends_on: list[int] | None = None,
+    host_ids: list[int] | None = None,
+    ad_hoc_ips: list[str] | None = None,
+    parameters: dict | None = None,
+    dynamic_group_id: int | None = None,
+    approval_required: bool = False,
+    saved_job_id: int | None = None,
+    template_sha256: str | None = None,
+    workflow_run_id: int | None = None,
+    workflow_step: str | None = None,
+) -> int:
+    """Insert a job on the caller's connection and return its id. Nothing
+    is committed: the caller's transaction decides, so a job and what
+    records it (a schedule's run, a step of a workflow run) are stored
+    together or not at all. ``template_sha256``: the caller's
+    ``get_template_digest`` of the template, read before its transaction.
+    ``workflow_run_id`` and ``workflow_step``: the run and step the job is
+    made for. The other fields are ``create_job``'s."""
+    cursor = await db.execute(
+        """INSERT INTO jobs
+           (playbook_id, inventory_group_id, credential_id, template_id,
+            dry_run, status, priority, depends_on, queued_at, launched_by,
+            host_ids, ad_hoc_ips, parameters, dynamic_group_id, approval_status,
+            template_sha256, saved_job_id, workflow_run_id, workflow_step)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (
+            playbook_id,
+            inventory_group_id,
+            credential_id,
+            template_id,
+            1 if dry_run else 0,
+            JOB_PENDING_APPROVAL if approval_required else "queued",
+            priority,
+            json.dumps(depends_on or []),
+            datetime.now(UTC).isoformat(),
+            launched_by,
+            json.dumps(host_ids) if host_ids else None,
+            json.dumps(ad_hoc_ips) if ad_hoc_ips else None,
+            json.dumps(parameters) if parameters else None,
+            dynamic_group_id,
+            "pending" if approval_required else "not_required",
+            template_sha256,
+            saved_job_id,
+            workflow_run_id,
+            workflow_step,
+        ),
+    )
+    return int(cursor.lastrowid)
 
 
 @tracks_changes("job", "update", id_arg="job_id")
@@ -274,11 +340,20 @@ async def finish_job(
     hosts_skipped: int = 0,
     *,
     only_from: Iterable[str] | None = None,
+    before_its_run: bool = False,
 ) -> bool:
     """End a job in ``status``. ``only_from``: only while the job is in one
     of these statuses, so that a job cancelled meanwhile keeps its status.
-    Returns whether the job was changed."""
+    ``before_its_run``: the queue ends it and no runner reported; its
+    ``end_reason`` becomes ``not_started`` when it was still queued (nothing
+    was sent to a device), else ``interrupted`` (it was marked running, and
+    how far it got is not known). Returns whether the job was changed."""
     params: list = [status, datetime.now(UTC).isoformat(), hosts_ok, hosts_failed, hosts_skipped, job_id]
+    reason = (
+        f", end_reason = CASE WHEN status = 'queued' THEN '{JOB_END_NOT_STARTED}' ELSE '{JOB_END_INTERRUPTED}' END"
+        if before_its_run
+        else ""
+    )
     condition = ""
     if only_from is not None:
         current = tuple(only_from)
@@ -288,7 +363,7 @@ async def finish_job(
     try:
         cursor = await db.execute(
             f"""UPDATE jobs SET status=?, finished_at=?, hosts_ok=?,
-               hosts_failed=?, hosts_skipped=? WHERE id=?{condition}""",  # nosec B608 - placeholders only
+               hosts_failed=?, hosts_skipped=?{reason} WHERE id=?{condition}""",  # nosec B608 - placeholders and constants only
             tuple(params),
         )
         await db.commit()
@@ -334,8 +409,26 @@ async def get_job_events(job_id: int, limit: int = 10000) -> list[dict]:
         await db.close()
 
 
+async def get_job_failed_hosts(job_id: int, limit: int = 20) -> list[str]:
+    """The devices of a job that failed, by name, at most ``limit``: the
+    hosts an ``error`` event names, which is how a run counts a failed
+    device (``routes.runner.HostOutcomes``). Names only: the text of an
+    event is device output and is not returned."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            "SELECT DISTINCT host FROM job_events WHERE job_id = ? AND level = 'error' AND host <> '' "
+            "ORDER BY host LIMIT ?",
+            (int(job_id), max(1, int(limit))),
+        )
+        return [str(row["host"]) for row in rows_to_list(await cursor.fetchall())]
+    finally:
+        await db.close()
+
+
 async def delete_expired_jobs(retention_days: int) -> int:
-    """Delete completed jobs older than retention_days and return deleted row count."""
+    """Delete completed jobs older than retention_days and return deleted row count.
+    A job that a step of an unfinished workflow run points at is kept."""
     db = await _dbcore.get_db()
     try:
         safe_days = max(1, int(retention_days))
@@ -346,6 +439,9 @@ async def delete_expired_jobs(retention_days: int) -> int:
             WHERE {finished_sql}
               AND COALESCE(finished_at, started_at, queued_at) IS NOT NULL
               AND COALESCE(finished_at, started_at, queued_at)::timestamp <= (NOW() - (?::int * INTERVAL '1 day'))
+              AND NOT EXISTS (
+                  SELECT 1 FROM workflow_run_steps s JOIN workflow_runs r ON r.id = s.run_id
+                  WHERE s.job_id = jobs.id AND r.state IN ('running', 'held', 'cancelling'))
             """,  # nosec B608 - fixed condition, values bound
             (*finished_params, safe_days),
         )
@@ -563,6 +659,8 @@ async def reap_orphaned_running_jobs() -> list[int]:
     which can permanently wedge the queue after a restart. Called once at
     startup. Re-queuing is deliberately avoided: an interrupted config/
     firmware push must not silently re-execute - the operator re-runs it.
+    ``end_reason`` says ``interrupted``, so a workflow run holds at that step
+    instead of following its failure link.
 
     Returns the affected job ids so the caller can emit job events.
     """
@@ -572,8 +670,8 @@ async def reap_orphaned_running_jobs() -> list[int]:
         ids = [row[0] for row in await cursor.fetchall()]
         if ids:
             await db.execute(
-                "UPDATE jobs SET status = 'failed', finished_at = ? WHERE status = 'running'",
-                (datetime.now(UTC).isoformat(),),
+                "UPDATE jobs SET status = 'failed', finished_at = ?, end_reason = ? WHERE status = 'running'",
+                (datetime.now(UTC).isoformat(), JOB_END_INTERRUPTED),
             )
             await db.commit()
         return ids

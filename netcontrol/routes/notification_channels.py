@@ -635,6 +635,10 @@ def _notice_state(alert: dict) -> str:
         return "Unacknowledged"
     if is_incident(alert):
         return "Incident"
+    if is_job_schedule(alert):
+        return str(alert.get("result_text") or "Run ended")
+    if is_workflow_approval(alert):
+        return "Waits for approval"
     return "Raised"
 
 
@@ -663,9 +667,16 @@ def render_template(text: str, alert: dict) -> str:
 def templated_notice(cfg: ChannelConfig, alert: dict) -> dict:
     """The notice ``alert`` as ``cfg`` sends it: with its title
     (``notice_title``, one line) and text (``message``) from the channel's
-    templates when it has them. A digest and a down summary keep their own
-    wording."""
-    if is_digest(alert) or is_down_summary(alert) or not (cfg.title_template or cfg.body_template):
+    templates when it has them. A digest, a down summary, a job
+    schedule's notice and a workflow's keep their own wording (the
+    templates are written for alerts)."""
+    if (
+        is_digest(alert)
+        or is_down_summary(alert)
+        or is_job_schedule(alert)
+        or is_workflow_approval(alert)
+        or not (cfg.title_template or cfg.body_template)
+    ):
         return alert
     out = dict(alert)
     if cfg.title_template:
@@ -855,6 +866,64 @@ def is_down_summary(alert: dict) -> bool:
     return alert.get("event") == "down_summary"
 
 
+def is_job_schedule(alert: dict) -> bool:
+    """Whether the notice says how a job schedule's run ended
+    (``netcontrol.job_schedule_notices``), not an alert: it carries
+    ``schedule_id``, ``schedule_name``, ``saved_job_name``, ``run_id``,
+    ``job_id`` (``None``: no job was made), ``result`` (``failed``,
+    ``partial``, ``not_started``, ``cancelled``, ``success``) with
+    ``result_text``, ``reason``, ``scheduled_for``, ``failed_devices``
+    (names) with ``failed_device_count``, and ``job_path`` / ``job_url``."""
+    return alert.get("event") == "job_schedule"
+
+
+def is_workflow_approval(alert: dict) -> bool:
+    """Whether the notice says that an approval step of a workflow run
+    waits for a person (``netcontrol.workflow_notices``), not an alert: it
+    carries ``workflow_id``, ``workflow_name``, ``run_id``, ``step_key``,
+    ``step_name``, ``note``, ``started_by``, ``deadline_utc`` and
+    ``approvals_path`` / ``approvals_url``."""
+    return alert.get("event") == "workflow_approval"
+
+
+_WORKFLOW_APPROVAL_FIELDS = (
+    "workflow_id",
+    "workflow_name",
+    "run_id",
+    "step_key",
+    "step_name",
+    "note",
+    "started_by",
+    "deadline_utc",
+    "approvals_url",
+)
+
+
+def _notice_fields(alert: dict) -> dict:
+    """The fields of its own that a job schedule's or a workflow's notice
+    carries beside an alert's keys."""
+    if is_job_schedule(alert):
+        return {k: alert.get(k) for k in _JOB_SCHEDULE_FIELDS}
+    if is_workflow_approval(alert):
+        return {k: alert.get(k) for k in _WORKFLOW_APPROVAL_FIELDS}
+    return {}
+
+
+_JOB_SCHEDULE_FIELDS = (
+    "schedule_id",
+    "schedule_name",
+    "saved_job_name",
+    "run_id",
+    "job_id",
+    "result",
+    "reason",
+    "scheduled_for",
+    "failed_devices",
+    "failed_device_count",
+    "job_url",
+)
+
+
 def policy_step_text(alert: dict) -> str:
     """``step 2, repeat 1, on call: Alex`` for a policy step's notice, else ''."""
     if not is_policy_step(alert):
@@ -879,6 +948,12 @@ def alert_summary(alert: dict) -> str:
     if is_down_summary(alert):
         sev = _severity_label(alert.get("severity", "warning")).upper()
         return f"[Plexus][{sev}] {alert.get('hostname')}: {alert.get('summary_count')} newly down"
+    if is_job_schedule(alert):
+        sev = _severity_label(alert.get("severity", "warning")).upper()
+        return f"[Plexus][{sev}] Schedule {alert.get('schedule_name')}: {alert.get('result_text')}"
+    if is_workflow_approval(alert):
+        sev = _severity_label(alert.get("severity", "warning")).upper()
+        return f"[Plexus][{sev}] Workflow {alert.get('workflow_name')}: {alert.get('step_name')} waits for approval"
     host = alert.get("hostname") or f"host {alert.get('host_id', '?')}"
     sev = "RESOLVED" if is_recovery(alert) else _severity_label(alert.get("severity", "warning")).upper()
     metric = alert.get("metric", "alert")
@@ -915,7 +990,7 @@ def outage_cause_of(alert: dict) -> dict | None:
         found: Any = json.loads(stored) if isinstance(stored, str) else stored
         cause, confidence = str(found["cause"]), str(found["confidence"])
         evidence = [str(line) for line in found["evidence"]]
-    except (KeyError, TypeError, ValueError):
+    except KeyError, TypeError, ValueError:
         return None
     text = f"{_CAUSE_LABELS.get(cause, cause)} ({confidence} confidence)"
     return {"cause": cause, "confidence": confidence, "evidence": evidence, "text": text}
@@ -957,6 +1032,7 @@ def format_pagerduty(alert: dict, cfg: ChannelConfig) -> dict:
     if is_digest(alert):
         custom["digest_count"] = alert.get("digest_count")
         custom["digest_items"] = alert.get("digest_items") or []
+    custom.update(_notice_fields(alert))
 
     payload: dict[str, Any] = {
         "routing_key": cfg.routing_key,
@@ -997,6 +1073,10 @@ def format_webhook(alert: dict) -> dict:
             if is_digest(alert)
             else "monitoring.down_summary"
             if is_down_summary(alert)
+            else "jobs.schedule.run"
+            if is_job_schedule(alert)
+            else "jobs.workflow.approval"
+            if is_workflow_approval(alert)
             else "monitoring.alert"
         ),
         "alert_id": alert.get("alert_id"),
@@ -1041,6 +1121,7 @@ def format_webhook(alert: dict) -> dict:
             else {}
         ),
         **({k: alert.get(k) for k in _SUMMARY_FIELDS} if is_down_summary(alert) else {}),
+        **_notice_fields(alert),
     }
 
 
@@ -1059,6 +1140,25 @@ def alert_facts(alert: dict) -> list[tuple[str, str]]:
             ("Severity", sev.upper()),
             ("Newly down", str(alert.get("summary_count") or 0)),
             ("Time", str(alert.get("timestamp") or "")),
+        ]
+    if is_job_schedule(alert):
+        facts = [
+            ("Schedule", str(alert.get("schedule_name") or "")),
+            ("Result", str(alert.get("result_text") or "")),
+            ("Saved job", str(alert.get("saved_job_name") or "")),
+            ("Scheduled for", str(alert.get("scheduled_for") or "")),
+        ]
+        if alert.get("failed_device_count"):
+            facts.append(("Failed devices", str(alert.get("failed_device_count"))))
+        if alert.get("job_id") is not None:
+            facts.append(("Job", str(alert.get("job_id"))))
+        return facts
+    if is_workflow_approval(alert):
+        return [
+            ("Workflow", str(alert.get("workflow_name") or "")),
+            ("Step", str(alert.get("step_name") or "")),
+            ("Started by", str(alert.get("started_by") or "")),
+            ("Answer by", str(alert.get("deadline_utc") or "")),
         ]
     host = alert.get("hostname") or f"host {alert.get('host_id', '?')}"
     facts = [("Host", str(host)), ("Severity", sev.upper()), ("Metric", str(alert.get("metric", "")))]
@@ -1100,12 +1200,14 @@ def format_teams(alert: dict) -> dict:
         "title": alert_summary(alert),
         "sections": [
             {
-                "activityTitle": "Plexus Network Monitoring Alert",
+                "activityTitle": "Plexus job schedule"
+                if is_job_schedule(alert)
+                else "Plexus workflow"
+                if is_workflow_approval(alert)
+                else "Plexus Network Monitoring Alert",
                 "facts": facts,
                 # Markdown: a blank line keeps each line of the evidence apart.
-                "text": "\n\n".join(
-                    [str(alert.get("message", "")), *(line for line in _cause_lines(alert) if line)]
-                ),
+                "text": "\n\n".join([str(alert.get("message", "")), *(line for line in _cause_lines(alert) if line)]),
             }
         ],
     }
@@ -1145,7 +1247,7 @@ def build_email(
 def notice_lines(alert: dict) -> list[str]:
     """The text of a notice, line by line: the email body (without its
     signature), a ticket's description."""
-    if is_digest(alert) or is_down_summary(alert):
+    if is_digest(alert) or is_down_summary(alert) or is_job_schedule(alert) or is_workflow_approval(alert):
         return [str(alert.get("message", ""))]
     sev = _severity_label(alert.get("severity", "warning")).upper()
     host = alert.get("hostname") or f"host {alert.get('host_id', '?')}"
@@ -1797,6 +1899,43 @@ async def on_alert_created(alert: dict) -> None:
         await _record_drops(dropped, DROP_QUEUE_FULL)
     except Exception as exc:  # pragma: no cover - defensive
         LOGGER.warning("notify: on_alert_created failed: %s", type(exc).__name__)
+
+
+async def queue_chosen(channel_ids: Any, notice: dict, store: Any) -> int | None:
+    """Queue ``notice`` for the channels a person chose for it by id (a job
+    schedule's, ``netcontrol.job_schedule_notices``), not by an alert's
+    routing: every configured, enabled channel among ``channel_ids``,
+    whatever its severity floor, since the choice was made for this kind of
+    notice. A removed or disabled channel gets nothing.
+
+    ``store(entries, payload)`` stores the outbox rows (the arguments of
+    ``db.add_notification_outbox``) together with the caller's own mark
+    that the notice is queued, in one transaction, and is called even with
+    no entries. It returns the rows a full channel dropped, or ``None``
+    when it stored nothing because the notice had been queued before.
+
+    Returns how many channels the notice was queued for; ``None`` when it
+    had been queued before."""
+    # Imported here: the settings module is loaded with the routes.
+    from netcontrol.routes import state
+
+    wanted = set(parse_channel_ids(channel_ids))
+    rank = _severity_rank(notice.get("severity"))
+    entries = [
+        (str(cfg.id), rank, int(cfg.queue_size))
+        for cfg in state.NOTIFICATION_CHANNELS
+        if str(cfg.id) in wanted and cfg.enabled
+    ]
+    dropped = await store(entries, json.dumps(notice, default=str))
+    if dropped is None:
+        return None
+    for cid, _rank, _size in entries:
+        rt = _channels.get(cid)
+        if rt is not None:
+            # A sender on this server looks now; any other within _IDLE_LOOK_SECONDS.
+            rt.wake.set()
+    await _record_drops(dropped, DROP_QUEUE_FULL)
+    return len(entries)
 
 
 def build_down_summary(source: str, key: str, alerts: list[dict], folded: list[dict], url: str) -> dict:

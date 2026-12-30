@@ -1146,6 +1146,7 @@ export type AlertSubjectKind =
   | 'flow'
   | 'saved_path'
   | 'endpoint'
+  | 'single_point'
   | 'source';
 
 export interface MonitoringAlertsPage {

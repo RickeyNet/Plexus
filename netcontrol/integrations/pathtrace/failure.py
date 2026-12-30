@@ -29,9 +29,32 @@ protocol that is not worked out here (``_Decision.stale``) stands while the
 path over it is whole and unchanged, and makes the result unknown once the
 path ends or a later device's route was replaced.
 
-The six results are ``RESULTS``. Gateway groups, port channels, spanning
-tree, firewall pairs, tunnels, sites and circuits are later steps of the
-design: where one of them would decide, the result is unknown.
+Takeovers inside a site are followed from the routing state captures
+(``pathtrace.takeover`` reads them):
+
+* port channel: a channel that loses a member stays up while a bundled
+  member and its minimum number of links are left (``_settle_port``); else
+  it goes down as a failed interface, with the far ends of its members
+* spanning tree: two devices in a VLAN still reach each other when a chain
+  of links that carry it is left, over switches whose spanning tree is
+  collected and can open the ports it blocks now (``_reach``)
+* HSRP, VRRP and the like: the address of a group moves to a member that
+  is healthy now (``_gateway``); tracking that is not decided is followed
+  both ways
+* stack: a failed member (``MEMBER``) is its ports; the stack stands while
+  another member is shown to be up
+* firewall pair: the standby takes over when it is ready, in sync and its
+  own links are on the map (``_pair``)
+
+A standby that is unhealthy now is no backup, and what is not collected is
+unknown. The six results are ``RESULTS``. Tunnels are a later step of the
+design: where one would decide, the result is unknown.
+
+A site or a circuit is failed as the devices and interfaces that belong to
+it (``netcontrol.failure_impact`` names them): each such ``Failure`` carries
+its ``origin``, the whole counts as one pick (``pick_count``) and is listed as
+one (``failed`` of a result). ``FailureTracer.removed`` gives the devices and
+links that are down, which the list of what a failure affects is built on.
 
 What is read beyond the trace's inputs comes in ``Collected``, per inventory
 host: its routing state captures (``netcontrol.routing_state``) and what
@@ -47,9 +70,10 @@ from __future__ import annotations
 import heapq
 import ipaddress
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
+from netcontrol.integrations.pathtrace import takeover
 from netcontrol.integrations.pathtrace.device_config import StaticRoute
 from netcontrol.integrations.pathtrace.engine import MAX_PATHS, Tracer, _Arrival, _Walk
 from netcontrol.integrations.pathtrace.model import (
@@ -57,6 +81,8 @@ from netcontrol.integrations.pathtrace.model import (
     BLOCKED,
     INFO,
     LINK,
+    NOTE,
+    OK,
     PARTIAL,
     ROUTE,
     UNKNOWN,
@@ -79,21 +105,28 @@ from netcontrol.integrations.pathtrace.route_tables import (
 )
 
 __all__ = [
+    "CIRCUIT",
     "DEVICE",
     "INTERFACE",
     "LINK_PICK",
     "MAX_ELEMENTS",
+    "MEMBER",
     "RESULTS",
+    "SITE",
     "Collected",
     "Failure",
     "FailureTracer",
     "HostConfig",
     "PickError",
     "bgp_settings",
+    "failed_elements",
     "host_config",
+    "pick_count",
     "simulate",
 ]
-DEVICE, LINK_PICK, INTERFACE = "device", "link", "interface"
+DEVICE, LINK_PICK, INTERFACE, MEMBER = "device", "link", "interface", "member"
+# What a failure can be part of (``Failure.origin``).
+SITE, CIRCUIT = "site", "circuit"
 MAX_ELEMENTS = 4
 BGP_ROUNDS = 8
 # The routers one BGP prefix is worked out over.
@@ -124,10 +157,14 @@ SETTLED = (
     "whether connections that are open survive and whether the remaining path has the capacity are not predicted."
 )
 _SIMULATED = "simulated"
+_WAS_DOWN = "was_down"
 _DEFAULT_LOCAL_PREF = 100
 _OSPF_DISTANCE = 110
 _ORIGINS = {"i": 0, "e": 1, "?": 2}
 _COLLECT = "Collect its routing state (Sources > All other devices (SSH) > Collect)."
+# The platforms whose configuration says ``switchport`` and ``channel-group``.
+_SWITCHPORT_PLATFORMS = ("ios", "eos", "nxos")
+_NOT_PREDICTED = "One path that remains is shown; the tree spanning tree settles on is not predicted."
 
 
 class PickError(ValueError):
@@ -137,12 +174,25 @@ class PickError(ValueError):
 @dataclass(frozen=True)
 class Failure:
     """One element of a failure set: a device (``node``), a link of the map
-    (``edge``, its id) or an interface of a device (``node``, ``interface``)."""
+    (``edge``, its id), an interface of a device (``node``, ``interface``)
+    or a member of a stack (``node``, ``member``, its number): the ports of
+    that member, not the whole stack. ``origin``: the site or circuit it is
+    failed as part of, ``(SITE or CIRCUIT, its id, its name)``; every
+    failure of one origin is one pick."""
 
     kind: str
     node: Any = None
     edge: Any = None
     interface: str = ""
+    member: str = ""
+    origin: tuple = ()
+
+
+def pick_count(failures: Iterable[Failure]) -> int:
+    """How many picks a failure set is: a site or a circuit counts as one,
+    whatever belongs to it."""
+    rows = list(failures)
+    return sum(1 for f in rows if not f.origin) + len({f.origin for f in rows if f.origin})
 
 
 @dataclass
@@ -150,7 +200,8 @@ class HostConfig:
     """What a host's configuration backup says that a failure needs: every
     static route, also the ones not in the route table now, the routing
     protocols it runs and its BGP settings (``bgp_settings``; ``None`` on a
-    platform they are not read from)."""
+    platform they are not read from), and its switch ports (``switching``;
+    ``None`` on a platform they are not read from)."""
 
     statics: list[StaticRoute] = field(default_factory=list)
     routing: list[str] = field(default_factory=list)
@@ -159,6 +210,7 @@ class HostConfig:
     captured_at: str = ""
     ospf_limits: bool = False
     distance_changed: bool = False
+    switching: takeover.Switching | None = None
 
     def static_of(self, route: dict) -> StaticRoute | None:
         prefix, hop, vrf = net(route.get("prefix")), str(route.get("next_hop") or ""), str(route.get("vrf") or "")
@@ -311,6 +363,7 @@ def host_config(device_type: str, config_text: str) -> HostConfig | None:
         distance_changed=any(line.strip().lower().startswith("distance ") for line in config_text.splitlines()),
         # The neighbor statements of IOS, IOS-XE and EOS; the other platforms nest them.
         bgp=bgp_settings(config_text) if platform.key in ("ios", "eos") else None,
+        switching=takeover.switching(config_text) if platform.key in _SWITCHPORT_PLATFORMS else None,
     )
 
 
@@ -551,6 +604,29 @@ def _same(a: dict | None, b: dict | None) -> bool:
     )
 
 
+def _member_ports(sources: dict[str, Any], node: Any, member: str) -> tuple[list[str], list[str], bool]:
+    """``(the ports of stack member ``member`` of a device, the ports of its
+    other members, whether one of those is up now)``, from the device's
+    collected interfaces and the links of the map."""
+    block = (sources.get("host_forwarding") or {}).get(node)
+    names: dict[str, bool] = {}
+    for interface in (block or {}).get("interfaces") or [] if isinstance(block, dict) else []:
+        if isinstance(interface, dict) and not interface.get("of") and takeover.stack_member(interface.get("name")):
+            names[str(interface["name"])] = bool(interface.get("enabled", True))
+    for edge in sources["graph"].get("edges") or []:
+        for end, port in (
+            (edge.get("from"), edge.get("source_interface")),
+            (edge.get("to"), edge.get("target_interface")),
+        ):
+            if end == node and takeover.stack_member(port):
+                known = {interface_key(name) for name in names}
+                if interface_key(str(port)) not in known:
+                    names[str(port)] = not Tracer._down(edge)
+    mine = sorted(name for name in names if takeover.stack_member(name) == member)
+    others = sorted(name for name in names if takeover.stack_member(name) != member)
+    return mine, others, any(names[name] for name in others)
+
+
 class _NotDecided(Exception):
     """A BGP prefix that the collected data does not decide."""
 
@@ -562,32 +638,57 @@ class FailureTracer(Tracer):
         self, sources: dict[str, Any], failures: list[Failure], collected: Collected, choices: dict | None = None
     ) -> None:
         if not failures:
-            raise PickError("Pick at least one device, link or interface to fail.")
-        if len(failures) > MAX_ELEMENTS:
-            raise PickError(f"At most {MAX_ELEMENTS} devices, links or interfaces can be failed together.")
+            raise PickError("Pick at least one device, link, interface or stack member to fail.")
+        if pick_count(failures) > MAX_ELEMENTS:
+            raise PickError(
+                f"At most {MAX_ELEMENTS} devices, links, interfaces or stack members can be failed together."
+            )
         graph = sources["graph"]
         self.captures = sources.get("route_captures")
         self.dates: set[str] = set()
         self.choices = dict(choices or {})
         self.alternatives: list[dict] = []
         self.assumptions: list[str] = []
-        known = {n["id"] for n in graph.get("nodes") or [] if isinstance(n, dict)}
+        self.rules: list[str] = []
+        known = {n["id"]: n for n in graph.get("nodes") or [] if isinstance(n, dict)}
         for failure in failures:
-            if failure.kind not in (DEVICE, INTERFACE, LINK_PICK):
-                raise PickError("Pick a device, link or interface.")
-            if failure.kind in (DEVICE, INTERFACE) and failure.node not in known:
+            if failure.kind not in (DEVICE, INTERFACE, LINK_PICK, MEMBER):
+                raise PickError("Pick a device, link, interface or stack member.")
+            if failure.kind in (DEVICE, INTERFACE, MEMBER) and failure.node not in known:
                 raise PickError("A device picked to fail is not on the map.")
         # Read while the base class builds its indexes (``forwarding``).
         self.failed_nodes: set[Any] = {f.node for f in failures if f.kind == DEVICE}
+        # A stack member is its ports; with no other member up, the whole stack.
+        down: list[tuple[Any, str]] = [(f.node, f.interface) for f in failures if f.kind == INTERFACE]
+        alone: dict[Any, str] = {}
+        for failure in failures:
+            if failure.kind != MEMBER:
+                continue
+            name = str(known[failure.node].get("label") or failure.node)
+            mine, others, up = _member_ports(sources, failure.node, str(failure.member).strip())
+            if not mine:
+                raise PickError(f"{name} has no port of stack member {failure.member or '(none)'} on the map.")
+            if others and not up:
+                self.failed_nodes.add(failure.node)
+                self.rules.append(
+                    f"{name}: no port of another stack member is up now, so no member is left to take over: "
+                    "the whole stack is down."
+                )
+                continue
+            if not others:
+                alone[failure.node] = (
+                    f"no port of another stack member of {name} is collected, so whether a member is left to "
+                    "take over is not known"
+                )
+            down.extend((failure.node, port) for port in mine)
         links = {str(f.edge) for f in failures if f.kind == LINK_PICK}
         ports = {
-            (f.node, interface_key(f.interface))
-            for f in failures
-            if f.kind == INTERFACE
-            and not interface_key(f.interface).startswith(("vlan", "loopback", "tunnel", "irb", "svi"))
-            and "." not in f.interface
+            (node, interface_key(name))
+            for node, name in down
+            if not interface_key(name).startswith(("vlan", "loopback", "tunnel", "irb", "svi")) and "." not in name
         }
         self._cut: list[dict] = []
+        self._extra_down: set[int] = set()
         edges: list[dict] = []
         found: set[str] = set()
         for edge in graph.get("edges") or []:
@@ -600,7 +701,7 @@ class FailureTracer(Tracer):
                 for node, name in ((a, edge.get("source_interface")), (b, edge.get("target_interface")))
             )
             if picked or on_port or a in self.failed_nodes or b in self.failed_nodes:
-                edge = {**edge, "status": "failed", _SIMULATED: True}
+                edge = {**edge, "status": "failed", _SIMULATED: True, _WAS_DOWN: Tracer._down(edge)}
                 self._cut.append(edge)
             edges.append(edge)
         if links - found:
@@ -618,19 +719,33 @@ class FailureTracer(Tracer):
         # Device -> the keys of its interfaces that are down, and the devices
         # that lose something they may or may not see go, with why.
         self.lost_ports: dict[Any, set[str]] = {}
-        self.unsure: dict[Any, str] = {}
+        self.unsure: dict[Any, str] = dict(alone)
         # Why no OSPF or BGP route can be worked out anew (``""``: it can).
         self.poison = ""
-        for failure in failures:
-            if failure.kind == INTERFACE:
-                self._fail_interface(failure.node, failure.interface)
+        # The ports with no address that went down, until ``_settle`` says
+        # what goes with each; the links of a port channel that stays up
+        # (link id -> the id they are compared by).
+        self._loose: list[tuple[Any, str]] = []
+        self._settled: set[tuple[Any, str]] = set()
+        self.bundles: dict[Any, Any] = {}
+        self._kept: dict[tuple[Any, str], str] = {}
+        self._gateways: dict[str, tuple[str, Any, str]] = {}
+        self._stays: dict[str, str] = {}
+        self._reached: dict[tuple, tuple[dict[Any, list[dict]], dict[Any, str]]] = {}
+        self._segments: dict[tuple, tuple[str, str]] = {}
+        self._joins: dict[tuple, tuple[str, str] | None] = {}
+        self._layer2: dict[Any, list[dict]] | None = None
+        # Set while a hop is walked: something of the simulation decided its way on.
+        self._hop_changed = False
+        for node, name in down:
+            self._fail_interface(node, name)
         for node in self.failed_nodes:
             if self._real(node)[0] is None:
                 self.poison = (
                     f"the addresses of {self.label(node)} are not collected, so which router of the routing "
                     "protocols it is is not known"
                 )
-        for edge in self._cut:
+        for edge in list(self._cut):
             a, b = edge.get("from"), edge.get("to")
             for end, port, other in ((a, edge.get("source_interface"), b), (b, edge.get("target_interface"), a)):
                 if end not in self.failed_nodes and end in self.nodes and other in self.nodes:
@@ -638,6 +753,7 @@ class FailureTracer(Tracer):
                         continue
                     direct = str(edge.get("protocol") or "").lower() in ("cdp", "lldp")
                     self._lose(end, str(port or ""), other, direct)
+        self._settle()
         if self.unsure and not self.poison:
             self.poison = next(iter(self.unsure.values()))
         self._decisions: dict[tuple, _Decision] = {}
@@ -652,9 +768,15 @@ class FailureTracer(Tracer):
         self._changed: set[int] = set()
         self.touched: set[int] = set()
         self.incomplete: set[str] = set()
-        self.rules: list[str] = []
 
     # ── What is down ───────────────────────────────────────────────────────
+    def removed(self) -> tuple[set[Any], set[str], dict[Any, set[str]]]:
+        """``(the devices that are down, the ids of the links that go down,
+        device -> the ``interface_key`` of each of its interfaces that goes
+        down)`` with what was failed."""
+        ports = {node: set(keys) for node, keys in self.lost_ports.items() if keys}
+        return set(self.failed_nodes), {str(edge.get("id")) for edge in self._cut}, ports
+
     def _choice(self, key: tuple, yes: str, no: str) -> bool:
         """Keep one decision consistent across both walks; replay its other
         outcome with exactly the preceding decisions, bounded by MAX_PATHS."""
@@ -666,6 +788,14 @@ class FailureTracer(Tracer):
         if assumption not in self.assumptions:
             self.assumptions.append(assumption)
         return self.choices[key]
+
+    def _down(self, edge: dict) -> bool:  # type: ignore[override]
+        # Also asked while the base class builds its indexes.
+        return Tracer._down(edge) or id(edge) in self.__dict__.get("_extra_down", ())
+
+    def _say(self, text: str) -> None:
+        if text and text not in self.rules:
+            self.rules.append(text)
 
     def _real(self, gid: Any) -> tuple[dict | None, int | None]:
         return Tracer.forwarding(self, gid)
@@ -725,20 +855,206 @@ class FailureTracer(Tracer):
             )
             if end == gid and port
         )
-        if not name.strip() or (not mine and not on_link):
+        config = self.collected.configs.get(gid)
+        configured = bool(config and config.switching and key in config.switching.ports)
+        if not name.strip() or (not mine and not on_link and not configured):
             raise PickError(f"{self.label(gid)} has no interface {name or '(none)'} on the map.")
         self._port_down(gid, name)
 
     def _port_down(self, gid: Any, name: str) -> None:
         key = interface_key(name)
         self.lost_ports.setdefault(gid, set()).add(key)
+        self._dead_sets = None
         mine = [i for i in self._interfaces(gid) if interface_key(str(i.get("name") or "")) == key]
         if not any(i.get("ip") or i.get("cidr") for i in mine):
-            self.unsure.setdefault(
-                gid,
-                f"{self.label(gid)} loses port {name}, which has no address of its own: whether a VLAN interface "
-                "or a port channel goes down with it is not collected",
+            # A port with no address of its own: a member of a port channel
+            # or a switch port (``_settle``).
+            self._loose.append((gid, name))
+
+    def _links_on(self, gid: Any, key: str) -> list[tuple[dict, Any, str]]:
+        """``(link, the device at its far end, the port there)`` of the map's
+        links on a port of ``gid``."""
+        found = []
+        for edges in self.between.values():
+            for edge in edges:
+                a, b = edge.get("from"), edge.get("to")
+                for end, port, other, far in (
+                    (a, edge.get("source_interface"), b, edge.get("target_interface")),
+                    (b, edge.get("target_interface"), a, edge.get("source_interface")),
+                ):
+                    if end == gid and port and interface_key(str(port)) == key:
+                        found.append((edge, other, str(far or "")))
+        return found
+
+    def _take_down(self, edge: dict) -> None:
+        """A link that goes down with what was failed (a member of a port
+        channel that is shut)."""
+        if self._down(edge):
+            return
+        self._extra_down.add(id(edge))
+        self._cut.append(edge)
+        for end in (edge.get("from"), edge.get("to")):
+            self.adjacency[end] = [entry for entry in self.adjacency.get(end, []) if entry[2] is not edge]
+
+    def _port_up(self, gid: Any, key: str) -> bool | None:
+        """Whether a port is up now, as collected; ``None``: not collected."""
+        mine = [i for i in self._interfaces(gid) if interface_key(str(i.get("name") or "")) == key]
+        if not mine:
+            return None
+        return any(i.get("enabled", True) for i in mine)
+
+    def _settle(self) -> None:
+        """What goes down with each port that has no address of its own."""
+        while self._loose:
+            gid, name = self._loose.pop()
+            key = interface_key(name)
+            if (gid, key) in self._settled:
+                continue
+            self._settled.add((gid, key))
+            if gid in self.unsure:
+                continue
+            reason = self._settle_port(gid, name, key)
+            if reason:
+                self.unsure.setdefault(gid, reason)
+        for (gid, key), told in self._kept.items():
+            if key not in self.lost_ports.get(gid, set()):
+                self._say(told)
+
+    def _settle_port(self, gid: Any, name: str, key: str) -> str:
+        """Apply the port channel rule, then the VLAN interfaces the port
+        was the last carrier of. Returns why it is not known (``""``: it is)."""
+        label = self.label(gid)
+        if not self._modelled(gid):
+            return (
+                f"{label} loses port {name}, which has no address of its own: whether a VLAN interface "
+                "or a port channel goes down with it is not collected"
             )
+        config = self._config(gid)
+        switching = config.switching if config else None
+        channels, _when, why = self._state(gid, "port_channel", "port channel")
+        found = takeover.channel_of(channels, name)
+        lost = self.lost_ports.setdefault(gid, set())
+        if found is None and channels is None:
+            port = switching.ports.get(key) if switching else None
+            if port is None or port.channel:
+                return (
+                    f"{label} loses port {name}, and whether a port channel goes down with it is not known: "
+                    f"{why[0].lower()}{why[1:].rstrip('.')}"
+                )
+        if found is not None:
+            channel, member = found
+            channel_name = str(channel.get("name") or "the port channel")
+            channel_key = interface_key(channel_name)
+            members = [m for m in channel.get("members") or [] if isinstance(m, dict)]
+            if any(m.get("bundled") is None for m in members):
+                return (
+                    f"{label} loses port {name} of {channel_name}, and which of its members carry it now is "
+                    "not read on this platform"
+                )
+            if not member.get("bundled"):
+                self._say(f"{label}: {name} does not carry {channel_name} now, so losing it changes nothing there.")
+                return ""
+            bundled = [m for m in members if m.get("bundled")]
+            left = [m for m in bundled if interface_key(str(m.get("port") or "")) not in lost]
+            if switching is None:
+                return (
+                    f"{label} loses port {name} of {channel_name}, and the minimum number of links of "
+                    f"{channel_name} cannot be read: the configuration of {label} is not collected"
+                )
+            if channel_key in switching.peer_links:
+                return (
+                    f"{channel_name} is the peer link of the pair {label} is in: what such a pair shuts when it "
+                    "loses a member is not worked out"
+                )
+            minimum = max(1, switching.min_links.get(channel_key, 1))
+            if len(left) >= minimum:
+                names = ", ".join(str(m.get("port")) for m in left)
+                # Said once every port is settled: the far end may still shut the channel.
+                self._kept[(gid, channel_key)] = (
+                    f"{label}: {channel_name} keeps {len(left)} of {len(bundled)} links ({names})."
+                )
+                kept = {interface_key(str(m.get("port") or "")) for m in left}
+                for _edge, other, _far in self._links_on(gid, key):
+                    joining = self.between.get(frozenset((gid, other)), [])
+                    alive = [
+                        e
+                        for e in joining
+                        if not self._down(e)
+                        and any(
+                            end == gid and port and interface_key(str(port)) in kept
+                            for end, port in (
+                                (e.get("from"), e.get("source_interface")),
+                                (e.get("to"), e.get("target_interface")),
+                            )
+                        )
+                    ]
+                    if not alive:
+                        return (
+                            f"{channel_name} of {label} keeps {names}, and the map holds no link on "
+                            f"{'it' if len(left) == 1 else 'them'} to {self.label(other)}: where "
+                            f"{'it leads' if len(left) == 1 else 'they lead'} is not collected"
+                        )
+                    same = min(str(e.get("id")) for e in joining)
+                    for each in joining:
+                        self.bundles[each.get("id")] = same
+                return ""
+            gone = (
+                "no member is left"
+                if not left
+                else f"{len(left)} of the {minimum} links it needs {'is' if len(left) == 1 else 'are'} left"
+            )
+            self._kept.pop((gid, channel_key), None)
+            self._say(f"{label}: {channel_name} goes down with {name}: {gone}.")
+            for each in left:
+                port_key = interface_key(str(each.get("port") or ""))
+                lost.add(port_key)
+                self._settled.add((gid, port_key))
+                for edge, other, far in self._links_on(gid, port_key):
+                    self._take_down(edge)
+                    if far and other not in self.failed_nodes and self._real(other)[0] is not None:
+                        if interface_key(far) not in self.lost_ports.get(other, set()):
+                            self._port_down(other, far)
+            self._port_down(gid, channel_name)
+            return ""
+        # A switch port: the VLAN interfaces it was the last port of go down.
+        if switching is None or key not in switching.ports:
+            return (
+                f"{label} loses port {name}, which has no address of its own: which VLANs it carries is not read "
+                "from its configuration. Back up its configuration"
+            )
+        for interface in self._interfaces(gid):
+            vlan = takeover.vlan_of(interface.get("name"))
+            if vlan is None or interface.get("of") or not interface.get("cidr"):
+                continue
+            mine = takeover.carries(switching, key, vlan)
+            if mine is False:
+                continue
+            svi = str(interface.get("name"))
+            if mine is None:
+                return (
+                    f"{label} loses port {name}, and whether it carries VLAN {vlan} is not read from its configuration"
+                )
+            # The other ports that carry the VLAN, each up, down or not known
+            # (its state, or whether it carries the VLAN, is not collected).
+            states = [
+                self._port_up(gid, other) if takeover.carries(switching, other, vlan) else None
+                for other, port in switching.ports.items()
+                if other != key
+                and other not in lost
+                and not port.channel
+                and takeover.vlan_of(port.name) is None
+                and (takeover.carries(switching, other, vlan) or (port.switchport and port.mode == "trunk"))
+            ]
+            if any(states):
+                continue
+            if any(state is None for state in states):
+                return (
+                    f"{label} loses port {name} in VLAN {vlan}, and whether {svi} stays up is not known: the state "
+                    "of its other ports in that VLAN is not collected"
+                )
+            self._say(f"{label}: {svi} goes down with {name}: no other port that carries VLAN {vlan} is up.")
+            self._port_down(gid, svi)
+        return ""
 
     def _lose(self, gid: Any, port: str, other: Any, direct: bool) -> None:
         """``gid`` loses its end of a link to ``other``: the port the link
@@ -812,14 +1128,36 @@ class FailureTracer(Tracer):
         ]
         return bool(holders) and all(down(i) for i in holders)
 
-    def _cut_off(self, gid: Any, other: Any) -> bool:
+    def _cut_direct(self, gid: Any, other: Any) -> bool:
+        """Every link of the map between the two is down, by the simulation."""
         edges = self.between.get(frozenset((gid, other)), [])
-        return bool(edges) and all(self._down(e) for e in edges) and any(e.get(_SIMULATED) for e in edges)
+        return (
+            bool(edges)
+            and all(self._down(e) for e in edges)
+            and any(e.get(_SIMULATED) or id(e) in self._extra_down for e in edges)
+        )
+
+    def _cut_off(self, gid: Any, other: Any) -> bool:
+        """The two no longer reach each other: their links are down and no
+        chain of links that carries a VLAN they share is shown or possible."""
+        if not self._cut_direct(gid, other):
+            return False
+        joined = self._joined(gid, other)
+        return joined is None or joined[0] == "down"
 
     def _dead(self, gid: Any, route: dict) -> bool:
         """Whether the next hop of ``route`` no longer answers: every device
-        that holds it is failed, or cut off from ``gid`` by a failed link."""
+        that holds it is failed, or cut off from ``gid`` by a failed link.
+        An address several devices share answers where ``_gateway`` puts it."""
         address = str(route.get("next_hop") or "")
+        if len(self.ip_owner.get(address, [])) > 1:
+            kind, holder, _text = self._gateway(address)
+            if kind == "unknown":
+                return False  # followed, and ended as unknown where it is sent
+            if kind == "none":
+                return True
+            if kind == "node":
+                return holder != gid and self._cut_off(gid, holder)
         if address in self._failed_addresses()[0]:
             return True
         owners = [g for g in self.ip_owner.get(address, []) if g != gid]
@@ -829,6 +1167,519 @@ class FailureTracer(Tracer):
         keys = self.lost_ports.get(gid) or set()
         names = sorted(str(i.get("name")) for i in self._interfaces(gid) if interface_key(str(i.get("name"))) in keys)
         return ", ".join(names) or "a link"
+
+    # ── Layer 2: a VLAN over the links that are left ───────────────────────
+    def _l2(self) -> dict[Any, list[dict]]:
+        if self._layer2 is None:
+            found: dict[Any, list[dict]] = {}
+            for edges in self.between.values():
+                for edge in edges:
+                    if str(edge.get("protocol") or "").lower().startswith(("vpn", "autovpn")):
+                        continue
+                    found.setdefault(edge.get("from"), []).append(edge)
+                    found.setdefault(edge.get("to"), []).append(edge)
+            self._layer2 = found
+        return self._layer2
+
+    def _end_carries(self, gid: Any, port: str, vlan: int, after: bool) -> tuple[bool | None, str, dict | None]:
+        """``(whether the port carries the VLAN, why that is not known, its
+        spanning tree entry)``. After the failure a port also has to be one
+        spanning tree can bring into use: it is up in the VLAN now and in no
+        state spanning tree does not recover from."""
+        label = self.label(gid)
+        if not port:
+            return None, f"the link names no port of {label}", None
+        if any(
+            (i.get("ip") or i.get("cidr")) and interface_key(str(i.get("name") or "")) == interface_key(port)
+            for i in self._interfaces(gid)
+        ):
+            return False, "", None  # a routed port
+        config = self._config(gid) if self._modelled(gid) else None
+        switching = config.switching if config else None
+        if switching is None:
+            return None, f"the switch ports of {label} are not read from a configuration backup", None
+        told = takeover.carries(switching, port, vlan)
+        if told is None:
+            return None, f"whether {label} {port} carries VLAN {vlan} is not read from its configuration", None
+        if not told or not after:
+            return told, "", None
+        if takeover.filters_bpdus(switching, port):
+            return None, f"{label} {port} filters spanning tree messages", None
+        data, _when, why = self._state(gid, "spanning_tree", "spanning tree")
+        if data is None:
+            return None, f"{why[0].lower()}{why[1:].rstrip('.')}", None
+        own = switching.ports.get(interface_key(port))
+        name = own.channel if own is not None and own.channel else port
+        reason, entry = takeover.stp_port(data, vlan, name)
+        if reason:
+            return None, f"{label}: {reason}", None
+        if entry is None or takeover.stp_stuck(data, vlan, name, entry):
+            return False, "", None  # not a port spanning tree can open
+        return True, "", entry
+
+    def _reach(self, start: Any, vlan: int, after: bool) -> tuple[dict[Any, list[dict]], dict[Any, str]]:
+        """The devices ``start`` reaches in ``vlan`` over links whose both
+        ports carry it: ``(device -> the links of one chain to it, device ->
+        why a chain to it is not shown)``. ``after``: with the failure
+        applied, over switches whose spanning tree is collected. A port
+        spanning tree blocks now counts: it is the backup."""
+        key = (start, vlan, after)
+        if key in self._reached:
+            return self._reached[key]
+        sure: dict[Any, list[dict]] = {start: []}
+        maybe: dict[Any, str] = {}
+
+        def usable(edge: dict, other: Any) -> bool:
+            if not after:
+                return not (edge.get(_WAS_DOWN) if edge.get(_SIMULATED) else Tracer._down(edge))
+            if self._down(edge) or other in self.failed_nodes:
+                return False
+            return not any(
+                port and interface_key(str(port)) in self.lost_ports.get(end, set())
+                for end, port in (
+                    (edge.get("from"), edge.get("source_interface")),
+                    (edge.get("to"), edge.get("target_interface")),
+                )
+            )
+
+        def ends(edge: dict, node: Any) -> tuple[Any, str, str]:
+            a, b = edge.get("from"), edge.get("to")
+            near, far = str(edge.get("source_interface") or ""), str(edge.get("target_interface") or "")
+            return (b, near, far) if a == node else (a, far, near)
+
+        queue = [start]
+        while queue:
+            node = queue.pop(0)
+            for edge in self._l2().get(node, []):
+                other, near, far = ends(edge, node)
+                if other in sure or not usable(edge, other):
+                    continue
+                mine = self._end_carries(node, near, vlan, after)
+                theirs = self._end_carries(other, far, vlan, after)
+                if mine[0] is False or theirs[0] is False:
+                    continue
+                if mine[0] is None or theirs[0] is None:
+                    maybe.setdefault(other, mine[1] or theirs[1])
+                    continue
+                step = {"from": node, "to": other, "near": near, "far": far, "stp": (mine[2], theirs[2])}  # one link
+                sure[other] = [*sure[node], step]
+                queue.append(other)
+        for node in sure:
+            maybe.pop(node, None)
+        if after:
+            # Past a link that is not decided, nothing is: every device a
+            # chain may still lead to is undecided for the same reason.
+            queue = list(maybe)
+            while queue:
+                node = queue.pop(0)
+                for edge in self._l2().get(node, []):
+                    other, near, far = ends(edge, node)
+                    if other in sure or other in maybe or not usable(edge, other):
+                        continue
+                    if False in (
+                        self._end_carries(node, near, vlan, True)[0],
+                        self._end_carries(other, far, vlan, True)[0],
+                    ):
+                        continue
+                    maybe[other] = maybe[node]
+                    queue.append(other)
+        self._reached[key] = (sure, maybe)
+        return sure, maybe
+
+    def _step_text(self, step: dict) -> tuple[str, bool]:
+        """One link of a chain, and whether spanning tree blocks it now."""
+        text = f"{self.label(step['from'])} {step['near']} to {self.label(step['to'])} {step['far']}"
+        for entry in step["stp"]:
+            role, state = str((entry or {}).get("role") or ""), str((entry or {}).get("state") or "")
+            if state in ("blocking", "discarding") or role in ("alternate", "backup"):
+                return f"{text}, blocked now ({role or state}); spanning tree opens it", True
+        return text, False
+
+    def _and(self, nodes: Iterable[Any]) -> str:
+        names = sorted(self.label(node) for node in nodes)
+        return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+    def _segment(self, gid: Any, vlan: int, address: str) -> tuple[str, str]:
+        """Whether what is attached in ``vlan`` still reaches ``gid``, its
+        gateway there, after the failure: ``("", "")`` when the failure is
+        not in the VLAN, ``("ok", the chain)``, ``("unknown", why)`` or
+        ``("lost", why)``. Where ``address`` is attached is not collected, so
+        every switch that carried the VLAN to ``gid`` has to reach it still."""
+        key = (gid, vlan)
+        if key in self._segments:
+            return self._segments[key]
+        before, leaves = self._reach(gid, vlan, False)
+        members = [node for node in (*before, *leaves) if node != gid]
+        inside = {gid, *members}
+        hit = any(node in self.failed_nodes for node in members) or any(
+            edge.get("from") in inside and edge.get("to") in inside for edge in self._cut
+        )
+        left = [node for node in members if node not in self.failed_nodes]
+        found = ("", "")
+        if hit and left:
+            label = self.label(gid)
+            sure, maybe = self._reach(gid, vlan, True)
+            unknown = [node for node in left if node not in sure and node in maybe]
+            gone = [node for node in left if node not in sure and node not in maybe]
+            if unknown:
+                found = (
+                    "unknown",
+                    f"VLAN {vlan}: whether {self._and(unknown)} still "
+                    f"{'reaches' if len(unknown) == 1 else 'reach'} {label} at layer 2 cannot be shown: "
+                    f"{maybe[unknown[0]]}.",
+                )
+            elif gone and len(gone) == len(left):
+                found = ("lost", f"No link that carries VLAN {vlan} joins {self._and(gone)} to {label}.")
+            elif gone:
+                found = (
+                    "unknown",
+                    f"VLAN {vlan}: {self._and(gone)} no longer "
+                    f"{'reaches' if len(gone) == 1 else 'reach'} {label}, and whether {address} is attached "
+                    "there is not collected.",
+                )
+            else:
+                opened = list(
+                    dict.fromkeys(
+                        told for node in left for told, blocked in map(self._step_text, sure[node]) if blocked
+                    )
+                )
+                if opened:
+                    text = f"VLAN {vlan}: {'; '.join(opened)}. {_NOT_PREDICTED}"
+                else:
+                    text = (
+                        f"VLAN {vlan}: {self._and(left)} still {'reaches' if len(left) == 1 else 'reach'} "
+                        f"{label} over links that are up now."
+                    )
+                fallen = [node for node in members if node in self.failed_nodes]
+                if fallen:
+                    text += f" What is attached to {self._and(fallen)} alone is down with it."
+                found = ("ok", text)
+        self._segments[key] = found
+        return found
+
+    def _joined(self, a: Any, b: Any) -> tuple[str, str] | None:
+        """Whether ``a`` still reaches ``b`` at layer 2 in a VLAN both have
+        an interface in: ``("up", the chain)``, ``("unknown", why)`` or
+        ``("down", why)``; ``None`` when they share no VLAN."""
+        key = (a, b)
+        if key in self._joins:
+            return self._joins[key]
+
+        def vlans(gid: Any) -> dict[int, str]:
+            return {
+                vlan: str(i.get("cidr"))
+                for i in self._interfaces(gid)
+                if i.get("cidr")
+                and not i.get("of")
+                and (vlan := takeover.vlan_of(i.get("name"))) is not None
+                and interface_key(str(i.get("name"))) not in self.lost_ports.get(gid, set())
+            }
+
+        found: tuple[str, str] | None = None
+        if b not in self.failed_nodes and a not in self.failed_nodes:
+            mine, theirs = vlans(a), vlans(b)
+            for vlan in sorted(v for v in mine if theirs.get(v) == mine[v]):
+                sure, maybe = self._reach(a, vlan, True)
+                if b in sure:
+                    chain = ", then ".join(self._step_text(step)[0] for step in sure[b])
+                    found = ("up", f"VLAN {vlan}: {chain}. {_NOT_PREDICTED}")
+                    break
+                if b in maybe:
+                    found = (
+                        "unknown",
+                        f"VLAN {vlan}: whether {self.label(a)} still reaches {self.label(b)} at layer 2 cannot "
+                        f"be shown: {maybe[b]}.",
+                    )
+                elif found is None:
+                    found = ("down", f"No link that carries VLAN {vlan} joins {self.label(a)} to {self.label(b)}.")
+        self._joins[key] = found
+        return found
+
+    # ── Who answers on a shared address ────────────────────────────────────
+    def _gateway(self, address: str) -> tuple[str, Any, str]:
+        """Which of the devices that share ``address`` answers on it after
+        the failure: ``("keep", None, "")`` when none of them is touched,
+        ``("node", device, what the rule did)``, ``("unknown", None, why)``
+        or ``("none", None, why)`` when no healthy member is left."""
+        if address not in self._gateways:
+            self._gateways[address] = ("unknown", None, f"Who answers on {address} depends on itself.")
+            self._gateways[address] = self._gateway_after(address)
+        return self._gateways[address]
+
+    def _holds_on(self, gid: Any, address: str) -> str:
+        """The key of the interface ``gid`` holds ``address`` on."""
+        for interface in self._interfaces(gid):
+            if interface.get("ip") == address:
+                return interface_key(str(interface.get("of") or interface.get("name") or ""))
+        return ""
+
+    def _gateway_after(self, address: str) -> tuple[str, Any, str]:
+        owners = list(self.ip_owner.get(address, []))
+        if len(owners) < 2:
+            return "keep", None, ""
+        gone = [
+            m
+            for m in owners
+            if m in self.failed_nodes or ((key := self._holds_on(m, address)) and key in self.lost_ports.get(m, set()))
+        ]
+        partly = [m for m in owners if m not in gone and self.lost_ports.get(m)]
+        if not gone and not partly:
+            return "keep", None, ""
+        alive = [m for m in owners if m not in gone]
+        groups: dict[Any, dict | None] = {}
+        reasons: list[str] = []
+        for member in owners:
+            data, _when, why = self._state(member, "gateway", "gateway group")
+            groups[member] = takeover.group_of(data, address)
+            if data is None:
+                reasons.append(why)
+        if not any(groups.values()):
+            return self._pair(address, owners, gone, partly, alive, reasons)
+        told = next(group for group in groups.values() if group)
+        name = f"{str(told.get('protocol') or 'gateway').upper()} group {told.get('group')}".strip()
+        if not alive:
+            return "none", None, f"Every device that holds {address} ({name}) is down."
+        lacking = [m for m in alive if not groups[m]]
+        if lacking:
+            return (
+                "unknown",
+                None,
+                f"{self._and(lacking)} would answer on {address} ({name}), and the state of that group there is "
+                f"not collected. {_COLLECT}",
+            )
+
+        def state(member: Any) -> str:
+            return str((groups[member] or {}).get("state") or "").lower()
+
+        healthy = [m for m in alive if state(m) in takeover.HEALTHY_STATES]
+        unfit = [
+            f"{self.label(m)} is in state {state(m).capitalize() or 'unknown'} now and does not count as a backup"
+            for m in alive
+            if m not in healthy
+        ]
+        active = sorted((m for m in healthy if state(m) in takeover.ACTIVE_STATES), key=self.label)
+        if gone:
+            if not healthy:
+                return "none", None, f"No gateway is left for {address} ({name}): {'; '.join(unfit)}."
+            if active:
+                # The member that holds the address now stays: no path changes by this rule.
+                second = [m for m in healthy if m != active[0]]
+                stays = f"Gateway {address} stays on {self.label(active[0])} ({name})." + (
+                    "" if second else f" No second gateway is left for {address}."
+                )
+                self._say(stays)
+                self._stays[address] = stays
+                return "node", active[0], ""
+            if len(healthy) == 1:
+                only = "the only member left" if len(alive) == 1 else "the only healthy member left"
+                return "node", healthy[0], f"Gateway {address} moves to {self.label(healthy[0])} ({name}, {only})."
+            return self._highest(address, name, healthy, groups)
+        if len(active) != 1:
+            return (
+                "unknown",
+                None,
+                f"Which device answers on {address} ({name}) now is not shown by the collected group state, so "
+                f"what the loss of {self._lost_names(partly[0])} on {self.label(partly[0])} changes is not known.",
+            )
+        holder = active[0]
+        others = [m for m in healthy if m != holder]
+        group = groups[holder] or {}
+        if holder not in partly or not others or group.get("tracking") == []:
+            return "node", holder, ""
+        moves = self._tracking(holder, group, [groups[m] or {} for m in others])
+        if moves is False:
+            return "node", holder, ""
+        kind, other, text = (
+            ("node", others[0], "") if len(others) == 1 else self._highest(address, name, others, groups)
+        )
+        if kind != "node":
+            return kind, other, text
+        lost = self._lost_names(holder)
+        if moves is None:
+            moves = self._choice(
+                ("gateway", address),
+                f"{address} moves to {self.label(other)}.",
+                f"{address} stays on {self.label(holder)}.",
+            )
+        if moves:
+            return (
+                "node",
+                other,
+                f"Gateway {address} moves to {self.label(other)} ({name}): {self.label(holder)} gives it up "
+                f"after losing {lost}.",
+            )
+        return "node", holder, f"Gateway {address} stays on {self.label(holder)} ({name}) after it loses {lost}."
+
+    def _highest(
+        self, address: str, name: str, members: list[Any], groups: dict[Any, dict | None]
+    ) -> tuple[str, Any, str]:
+        """Of several members that can take the address, the one with the
+        highest collected priority; each is followed when that is not collected."""
+        priorities = {m: (groups[m] or {}).get("priority") for m in members}
+        if all(isinstance(value, int) for value in priorities.values()):
+            top = max(priorities.values())  # type: ignore[type-var]
+            first = [m for m in members if priorities[m] == top]
+            if len(first) == 1:
+                return (
+                    "node",
+                    first[0],
+                    f"Gateway {address} moves to {self.label(first[0])} ({name}, priority {top}, the highest of "
+                    "those left).",
+                )
+        ordered = sorted(members, key=self.label)
+        for member in ordered[:-1]:
+            label = self.label(member)
+            if self._choice(
+                ("gateway", address, member), f"{address} moves to {label}.", f"{address} does not move to {label}."
+            ):
+                return "node", member, f"Gateway {address} moves to {label} ({name}); priorities are not collected."
+        last = ordered[-1]
+        return "node", last, f"Gateway {address} moves to {self.label(last)} ({name}); priorities are not collected."
+
+    def _tracking(self, holder: Any, group: dict, others: list[dict]) -> bool | None:
+        """Whether the member that holds a group's address gives it up for
+        what it lost; ``None`` when priority, decrement and the other
+        members' priority and preempt do not decide it."""
+        tracking, priority = group.get("tracking"), group.get("priority")
+        if tracking is None or not isinstance(priority, int):
+            return None
+        lost = self.lost_ports.get(holder, set())
+        drop = 0
+        for tracked in tracking:
+            if tracked.get("kind") != "interface":
+                return None  # an object: what it watches is not read
+            if interface_key(str(tracked.get("name") or "")) in lost:
+                if not isinstance(tracked.get("decrement"), int):
+                    return None
+                drop += tracked["decrement"]
+        if not drop:
+            return False
+        if any(not isinstance(o.get("priority"), int) or o.get("preempt") is None for o in others):
+            return None
+        return any(o["preempt"] and o["priority"] > priority - drop for o in others)
+
+    def _pair(
+        self, address: str, owners: list[Any], gone: list[Any], partly: list[Any], alive: list[Any], reasons: list[str]
+    ) -> tuple[str, Any, str]:
+        """The firewall pair rule: the standby takes over the addresses and
+        rules of the active unit when it is ready and in sync now and its
+        own links are on the map."""
+        data: dict | None = None
+        when = ""
+        for member in owners:
+            found, read, _why = self._state(member, "pair", "firewall pair")
+            if found and found.get("paired"):
+                data, when = found, read
+                break
+        names = self._and(owners)
+        if data is None:
+            why = f" {reasons[0]}" if reasons else ""
+            return (
+                "unknown",
+                None,
+                f"{names} share {address}, and no gateway group or firewall pair state that says which of them "
+                f"answers on it is collected.{why}",
+            )
+        if data.get("mode") != "active-passive":
+            return (
+                "unknown",
+                None,
+                f"{names} are a firewall pair whose units are both active: it is not worked out as one device.",
+            )
+        units = {m: takeover.unit_of(data, self.label(m)) for m in owners}
+        primary = [m for m in owners if (units[m] or {}).get("role") == "primary"]
+        if any(unit is None for unit in units.values()) or len(primary) != 1:
+            return (
+                "unknown",
+                None,
+                f"The units of the firewall pair that holds {address} could not be matched to {names} by name.",
+            )
+        active = primary[0]
+        standby = [m for m in alive if m != active]
+        if active not in gone:
+            if active not in partly or not standby:
+                if gone:
+                    self._say(f"No second firewall is left for {self.label(active)}.")
+                return "node", active, ""
+            serial = str((units[active] or {}).get("serial") or "")
+            monitored = {
+                interface_key(str(row.get("interface") or ""))
+                for row in data.get("monitored") or []
+                if str(row.get("unit") or "") == serial
+            }
+            if monitored and not monitored & self.lost_ports.get(active, set()):
+                return "node", active, ""
+            lost = self._lost_names(active)
+            if not self._choice(
+                ("pair", address),
+                f"The pair switches to {self.label(standby[0])}.",
+                f"The pair stays on {self.label(active)}.",
+            ):
+                return "node", active, f"{self.label(active)} stays the active firewall after it loses {lost}."
+        if not standby:
+            return "none", None, f"No unit of the firewall pair that holds {address} is left."
+        other = standby[0]
+        label, unit = self.label(other), units[other] or {}
+        ready, synced = data.get("standby_ready"), data.get("in_sync")
+        if unit.get("in_sync") is False:
+            synced = False
+        if ready is False:
+            health = str(data.get("health") or "not healthy")
+            return (
+                "none",
+                None,
+                f"{label} is not ready to take over now (the pair reports {health}) and does not count as a backup.",
+            )
+        if ready is None or synced is None:
+            return (
+                "unknown",
+                None,
+                f"{label} would take over {address}, and whether it is ready and in sync is not collected. {_COLLECT}",
+            )
+        if synced is False:
+            return (
+                "unknown",
+                None,
+                f"{label} would take over {address}, but its configuration is not in sync with "
+                f"{self.label(active)}: which rules it applies is not known.",
+            )
+        if not self.linked.get(other) or self._real(other)[0] is None:
+            return (
+                "unknown",
+                None,
+                f"{label} would take over, but its own connections are not collected: add {label} to the "
+                "inventory and collect its neighbors.",
+            )
+        return (
+            "node",
+            other,
+            f"{label} takes over {address} and the rules of {self.label(active)}; {label} reported in sync"
+            f"{f' on {when}' if when else ''}.",
+        )
+
+    def _lone_pair(self, gid: Any) -> str:
+        """Why the loss of ``gid`` is not decided when it is a firewall pair
+        the map shows as one device (``""``: it is not one)."""
+        if not self._modelled(gid):
+            return ""
+        if not self.collected.has(gid):
+            self.collected.wanted.add(gid)
+            return ""
+        row = self.collected.routing.get(gid, {}).get("pair") or {}
+        data = row.get("data") or {}
+        if row.get("status") != "ok" or not data.get("paired"):
+            return ""
+        label = self.label(gid)
+        mine = takeover.unit_of(data, label)
+        other = next(
+            (str(u.get("name")) for u in data.get("units") or [] if u is not mine and u.get("role") == "secondary"),
+            "the other unit",
+        )
+        return (
+            f"{label} is a firewall pair that the map shows as one device. {other[0].upper()}{other[1:]} would "
+            f"take over, but its own connections are not collected: add {other} to the inventory and collect its "
+            "neighbors."
+        )
 
     # ── What is collected ──────────────────────────────────────────────────
     def _config(self, gid: Any) -> HostConfig | None:
@@ -922,7 +1773,9 @@ class FailureTracer(Tracer):
                 found.changed = True
                 where = f" on {best['interface']}" if best.get("interface") else ""
                 found.notes.append(f"{label} loses {best.get('prefix')}{where}, which is down.")
-                table, again = self._after_loss(gid, table, str(best["prefix"]), vrf, found, "connected", _distance(best))
+                table, again = self._after_loss(
+                    gid, table, str(best["prefix"]), vrf, found, "connected", _distance(best)
+                )
             else:
                 again = False
             if not again or found.unknown:
@@ -2072,52 +2925,151 @@ class FailureTracer(Tracer):
             return False
         owners = self.ip_owner.get(address, [])
         if len(owners) > 1:
-            self._end_hop(walk, current, UNKNOWN, f"Whether another device takes over {address} is not known.")
+            kind, holder, told = self._gateway(address)
+            if kind == "node" and holder == current["node"] and holder not in self.failed_nodes:
+                return False  # the member that answers on it now
+            if kind == "none":
+                self._end_hop(walk, current, BLOCKED, told)
+            else:
+                why = told if kind == "unknown" else f"Whether another device takes over {address} is not known."
+                self._end_hop(walk, current, UNKNOWN, why)
         else:
             self._end_hop(walk, current, BLOCKED, f"The device or interface holding {address} is down.")
         return True
 
+    def _route_target(
+        self,
+        gid: Any,
+        org_ref: int | None,
+        route: dict,
+        egress: dict | None,
+        interfaces: list[dict],
+        items: list[dict],
+        source: str,
+        public_dst: bool,
+    ) -> dict:
+        """A next hop several devices share goes to the one that answers on
+        it after the failure (``_gateway``)."""
+        target = super()._route_target(gid, org_ref, route, egress, interfaces, items, source, public_dst)
+        address = str(target.get("via_ip") or "")
+        if target.get("node") is None or not address:
+            return target
+        kind, holder, told = self._gateway(address)
+        if kind == "unknown":
+            items.append(item(ROUTE, UNKNOWN, SIMULATION, told))
+            self._hop_changed = True
+            return {**target, "node": None}
+        if kind == "none":
+            items.append(item(ROUTE, BLOCKED, SIMULATION, told))
+            self._hop_changed = True
+            return {**target, "node": None}
+        if kind == "node" and holder != gid and holder != target["node"]:
+            self._hop_changed = True
+            if not told and address in self._stays:
+                items.append(item(NOTE, INFO, SIMULATION, self._stays[address]))
+            return {**target, "node": holder}
+        return target
+
+    def _same_place(self, reached: Any, walk: _Walk, on: str = "") -> bool:
+        """The member that answers on an address after the failure stands
+        for the member the flow was asked about."""
+        if super()._same_place(reached, walk, on):
+            return True
+        for interface in self._interfaces(reached):
+            address = str(interface.get("ip") or "")
+            if address and walk.dest in self.ip_owner.get(address, []):
+                if self._gateway(address)[:2] == ("node", reached):
+                    return True
+        return False
+
+    def _end_at(self, at: _Arrival, walk: _Walk, status: str, text: str, ingress: str = "") -> None:
+        current = self._new_hop(at.node, at.edge, ingress or at.label)
+        walk.hops.append(current)
+        self._end_hop(walk, current, status, text)
+
     def _device(self, at: _Arrival, walk: _Walk, block: dict, org_ref: int | None) -> _Arrival | None:
         gid = at.node
         label = self.label(gid)
+        source = str(walk.flow.src.network_address)
+        interfaces = self._interfaces(gid)
+        ingress = self._ingress(at, walk.flow, interfaces, (self._real(gid)[0] or {}).get("routes") or [])
+        name = str((ingress or {}).get("of") or (ingress or {}).get("name") or "")
+        # The address the flow was sent to, when several devices share it:
+        # the next hop, or where the flow starts the gateway of its network.
+        shared = at.via_ip if at.via_ip and len(self.ip_owner.get(at.via_ip, [])) > 1 else ""
+        if not shared and at.first:
+            shared = self._shared_address(gid, ingress)
+        moved = ""
+        if shared:
+            kind, holder, told = self._gateway(shared)
+            if kind in ("unknown", "none"):
+                self._end_at(at, walk, UNKNOWN if kind == "unknown" else BLOCKED, told, name)
+                return None
+            if kind == "node" and holder != gid:
+                there, its_org = self.forwarding(holder)
+                if not at.first or holder in self.failed_nodes or not there:
+                    why = (
+                        f"{self.label(holder)} answers on {shared} after the failure, and no route table or "
+                        "configuration is collected for it."
+                        if at.first
+                        else f"The flow is sent to {label}, and {self.label(holder)} answers on {shared} after the "
+                        "failure: how it gets there is not shown."
+                    )
+                    self._end_at(at, walk, UNKNOWN, why, name)
+                    return None
+                # A flow that starts behind the gateway starts at the member that holds it now.
+                return self._device(replace(at, node=holder), walk, there, its_org)
+            if kind == "node":
+                moved = told
         if gid in self.failed_nodes:
-            current = self._new_hop(gid, at.edge, at.label)
-            walk.hops.append(current)
-            source = str(walk.flow.src.network_address)
-            if at.first and source not in self._addresses(gid):
-                text = (
-                    f"{label} is down in this simulation, and it is where {source} enters the network. Whether "
-                    "another gateway takes over is not worked out: gateway groups are not simulated."
-                )
-                self._end_hop(walk, current, UNKNOWN, text)
-            elif at.via_ip and len(self.ip_owner.get(at.via_ip, [])) > 1:
-                text = (
-                    f"{label} is down in this simulation, and it shares {at.via_ip} with another device. Whether "
-                    "that address moves is not worked out: gateway groups are not simulated."
-                )
-                self._end_hop(walk, current, UNKNOWN, text)
+            pair = self._lone_pair(gid)
+            if pair:
+                self._end_at(at, walk, UNKNOWN, pair)
+            elif at.first and source not in self._addresses(gid):
+                cidr = str((ingress or {}).get("cidr") or "")
+                others = [
+                    g
+                    for g in self.nodes
+                    if g != gid
+                    and g not in self.failed_nodes
+                    and cidr
+                    and any(i.get("cidr") == cidr for i in self._interfaces(g))
+                ]
+                if ingress is None:
+                    told = (
+                        f"{label} is down in this simulation, and it is where {source} enters the network. Its "
+                        "interfaces are not collected, so whether another gateway takes over is not known."
+                    )
+                    self._end_at(at, walk, UNKNOWN, told)
+                elif others:
+                    told = (
+                        f"{label} is down in this simulation, and it is where {source} enters the network. "
+                        f"{self._and(others)} also {'holds' if len(others) == 1 else 'hold'} {cidr}, and no "
+                        f"gateway address shared with {label} is collected: which gateway {source} uses is not known."
+                    )
+                    self._end_at(at, walk, UNKNOWN, told)
+                else:
+                    told = (
+                        f"{label} is down in this simulation, and it is where {source} enters the network: no "
+                        f"other device on the map holds a gateway for {cidr}."
+                    )
+                    self._end_at(at, walk, BLOCKED, told)
             else:
-                self._end_hop(walk, current, BLOCKED, f"{label} is down in this simulation: the flow ends here.")
+                self._end_at(at, walk, BLOCKED, f"{label} is down in this simulation: the flow ends here.")
             return None
         index = len(walk.hops)
         lost = self.lost_ports.get(gid, set())
+        if lost and interface_key(name) in lost:
+            self._end_at(at, walk, BLOCKED, f"The flow enters {label} by {name}, which is down.", name)
+            return None
+        # Where the flow starts in a VLAN, what is attached there has to
+        # reach this device still (``_segment``).
+        vlan = takeover.vlan_of(name) if at.first and self._modelled(gid) else None
+        joined = self._segment(gid, vlan, source) if vlan is not None else ("", "")
+        if joined[0] in ("unknown", "lost"):
+            self._end_at(at, walk, UNKNOWN if joined[0] == "unknown" else BLOCKED, joined[1], name)
+            return None
         if lost:
-            interfaces = self._interfaces(gid)
-            ingress = self._ingress(at, walk.flow, interfaces, block.get("routes") or [])
-            name = str((ingress or {}).get("of") or (ingress or {}).get("name") or "")
-            shared = self._shared_address(gid, ingress)
-            if shared or interface_key(name) in lost:
-                current = self._new_hop(gid, at.edge, name)
-                walk.hops.append(current)
-                if shared:
-                    text = (
-                        f"{label} shares the gateway address {shared} with another device and loses "
-                        f"{self._lost_names(gid)}. Whether the address moves depends on tracking, which is not collected."
-                    )
-                    self._end_hop(walk, current, UNKNOWN, text)
-                else:
-                    self._end_hop(walk, current, BLOCKED, f"The flow enters {label} by {name}, which is down.")
-                return None
             if str(walk.flow.dst.network_address) in self._addresses(gid):
                 current = self._new_hop(gid, at.edge, name)
                 if self._failed_endpoint(walk, current):
@@ -2135,8 +3087,20 @@ class FailureTracer(Tracer):
                 ],
             }
         self._pending = []
+        self._hop_changed = False
         following = super()._device(at, walk, block, org_ref)
         current = walk.hops[index]
+        for told in (moved, joined[1]):
+            if told:
+                # A takeover that brought the flow here: the path is not the
+                # present one, though no route of this device was replaced.
+                current["items"].append(item(NOTE, INFO, SIMULATION, told))
+                self._say(told)
+                self.touched.add(id(current))
+        if self._hop_changed:
+            self._changed.add(id(current))
+            self.touched.add(id(current))
+            self._hop_changed = False
         pending, self._pending = self._pending, []
         ended = ""
         for decision in pending:
@@ -2168,15 +3132,32 @@ class FailureTracer(Tracer):
 
     def _link(self, a: Any, b: Any, items: list[dict], prefer: str = "") -> tuple[Any, bool]:
         edges = self.between.get(frozenset((a, b)), [])
-        if self._cut_off(a, b):
-            text = (
-                f"{self.label(b)} is down in this simulation."
-                if b in self.failed_nodes
-                else f"The link between {self.label(a)} and {self.label(b)} is down in this simulation."
-            )
-            items.append(item(LINK, BLOCKED, f"Link to {self.label(b)}", text))
+        where = f"Link to {self.label(b)}"
+        if not self._cut_direct(a, b):
+            return super()._link(a, b, items, prefer)
+        self._hop_changed = True
+        joined = self._joined(a, b)
+        if joined is not None and joined[0] == "up":
+            # Their own link is down; the VLAN still joins them over others.
+            items.append(item(LINK, OK, where, joined[1]))
+            self._say(joined[1])
+            return edges[0].get("id"), True
+        if joined is not None and joined[0] == "unknown":
+            items.append(item(LINK, UNKNOWN, where, joined[1]))
             return edges[0].get("id"), False
-        return super()._link(a, b, items, prefer)
+        pair = self._lone_pair(b) if b in self.failed_nodes else ""
+        if pair:
+            items.append(item(LINK, UNKNOWN, where, pair))
+            return edges[0].get("id"), False
+        text = (
+            f"{self.label(b)} is down in this simulation."
+            if b in self.failed_nodes
+            else f"The link between {self.label(a)} and {self.label(b)} is down in this simulation."
+        )
+        if joined is not None:
+            text += f" {joined[1]}"
+        items.append(item(LINK, BLOCKED, where, text))
+        return edges[0].get("id"), False
 
     def _direction(self, walk: _Walk) -> dict[str, Any]:
         """A route that stands only while the path over it is whole
@@ -2229,8 +3210,14 @@ def _paths(direction: dict[str, Any]) -> list[dict[str, Any]]:
     return [direction, *(direction.get("paths") or [])]
 
 
-def _shape(direction: dict[str, Any]) -> list[str]:
-    return sorted(repr([(h["node"], h["edge"], h["in"], h["out"]) for h in path["hops"]]) for path in _paths(direction))
+def _shape(direction: dict[str, Any], same: dict[Any, Any] | None = None) -> list[str]:
+    """What a direction's paths pass. ``same``: the links of a port channel
+    that keeps a member (``FailureTracer.bundles``) count as one link."""
+    alias = same or {}
+    return sorted(
+        repr([(h["node"], alias.get(h["edge"], h["edge"]), h["in"], h["out"]) for h in path["hops"]])
+        for path in _paths(direction)
+    )
 
 
 def _judge(now: dict[str, Any], after: dict[str, Any], tracer: FailureTracer) -> dict[str, Any] | None:
@@ -2242,7 +3229,7 @@ def _judge(now: dict[str, Any], after: dict[str, Any], tracer: FailureTracer) ->
         not touched
         and after["verdict"] == now["verdict"]
         and (
-            (now["verdict"] == ALLOWED and _shape(now) == _shape(after))
+            (now["verdict"] == ALLOWED and _shape(now, tracer.bundles) == _shape(after, tracer.bundles))
             or (now["verdict"] in (BLOCKED, UNREACHABLE, PARTIAL) and after == now)
         )
     ):
@@ -2253,14 +3240,28 @@ def _judge(now: dict[str, Any], after: dict[str, Any], tracer: FailureTracer) ->
     return {"result": _OF_VERDICT[after["verdict"]], "summary": after["summary"]}
 
 
-def _failed(tracer: FailureTracer) -> list[dict[str, Any]]:
-    found = []
+def failed_elements(tracer: FailureTracer) -> list[dict[str, Any]]:
+    """What was failed, as a result lists it: a site or a circuit once, with
+    its ``parts``."""
+    found: list[dict[str, Any]] = []
+    wholes: dict[tuple, dict[str, Any]] = {}
     for failure in tracer.failures:
-        if failure.kind == DEVICE:
+        if failure.origin:
+            # A site or a circuit is listed once, with what belongs to it.
+            if failure.origin not in wholes:
+                kind, key, name = failure.origin
+                wholes[failure.origin] = {"kind": kind, "id": key, "label": name, "parts": []}
+                found.append(wholes[failure.origin])
+            part = tracer.label(failure.node)
+            wholes[failure.origin]["parts"].append(f"{part} {failure.interface}" if failure.interface else part)
+        elif failure.kind == DEVICE:
             found.append({"kind": DEVICE, "node": failure.node, "label": tracer.label(failure.node)})
         elif failure.kind == INTERFACE:
             label = f"{tracer.label(failure.node)} {failure.interface}"
             found.append({"kind": INTERFACE, "node": failure.node, "interface": failure.interface, "label": label})
+        elif failure.kind == MEMBER:
+            label = f"{tracer.label(failure.node)} stack member {failure.member}"
+            found.append({"kind": MEMBER, "node": failure.node, "member": failure.member, "label": label})
         else:
             edge = next(e for e in tracer._cut if str(e.get("id")) == str(failure.edge))
             label = f"{tracer.label(edge.get('from'))} to {tracer.label(edge.get('to'))}"
@@ -2270,7 +3271,7 @@ def _failed(tracer: FailureTracer) -> list[dict[str, Any]]:
 
 def _result(tracer: FailureTracer, present: dict, after: dict) -> dict[str, Any]:
     result: dict[str, Any] = {
-        "failed": _failed(tracer),
+        "failed": failed_elements(tracer),
         "result": UNDECIDED,
         "label": RESULTS[UNDECIDED],
         "summary": after["summary"],

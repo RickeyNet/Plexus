@@ -39,7 +39,7 @@ from routes.secret_resolver import (
 )
 
 import netcontrol.routes.state as state
-from netcontrol import job_inputs
+from netcontrol import job_inputs, job_schedule_guard
 from netcontrol.account_rules import API_TOKEN_USER
 from netcontrol.approvals import ApprovalDecision, decision_audit_detail, require_different_approver
 from netcontrol.dynamic_groups import resolve_group, scope_for_launcher
@@ -84,6 +84,7 @@ from netcontrol.routes.shared import (
     unattended_refusal,
     verify_ws_session,
 )
+from netcontrol.schedule_wake import WORKFLOW_ENGINE_WAKE
 from netcontrol.telemetry import configure_logging
 
 # Grace period (seconds) after a live job before re-probing SNMP on affected
@@ -303,6 +304,8 @@ async def _complete_job_stream(job_id: int, status: str) -> None:
     """Tell a job's viewers how it ended and end its stream."""
     await _broadcast_to_job_sockets(job_id, {"type": "job_complete", "job_id": job_id, "status": status})
     await _end_job_stream(job_id)
+    # A step of a workflow run may wait for this job: the engine looks now.
+    WORKFLOW_ENGINE_WAKE.wake()
 
 
 async def _fail_queued_job(job_id: int, message: str, *, only_from: tuple[str, ...] = ("queued",)) -> None:
@@ -312,14 +315,20 @@ async def _fail_queued_job(job_id: int, message: str, *, only_from: tuple[str, .
 
     Only a job still in ``only_from`` is failed: one cancelled while the
     queue was preparing it stays cancelled, and its stream ends with that
-    status."""
+    status. The job's ``end_reason`` says whether it was still queued
+    (``not_started``) or already marked running (``interrupted``)."""
     await _emit_job_event(job_id, "error", message)
-    if await db.finish_job(job_id, status="failed", only_from=only_from):
+    if await db.finish_job(job_id, status="failed", only_from=only_from, before_its_run=True):
         await _complete_job_stream(job_id, "failed")
     else:
         LOGGER.info("Queue: job %d was no longer %s when it failed; its status is kept", job_id, " or ".join(only_from))
         await _release_unstarted_job_stream(job_id)
 
+
+# What a launch is refused with when its group has no host now (a schedule
+# skips that start instead of pausing: ``netcontrol.job_schedule_dispatch``).
+NO_GROUP_HOSTS = "No hosts in inventory group"
+NO_DYNAMIC_GROUP_HOSTS = "The dynamic group matches no hosts"
 
 _running_job_tasks: dict[int, asyncio.Task] = {}  # job_id -> asyncio.Task for cancellation
 _running_tasks_lock = asyncio.Lock()
@@ -1057,6 +1066,28 @@ async def drain_running_jobs(grace_seconds: float | None = None) -> None:
         )
 
 
+def queue_is_draining() -> bool:
+    """Whether the server is shutting down and starts no new work."""
+    return _shutting_down
+
+
+async def kick_job_queue() -> None:
+    """Start what is queued and may start now (jobs stored without a kick,
+    or whose kick was lost with a server)."""
+    await _process_job_queue()
+
+
+async def cancel_late_scheduled_jobs(*, job_id: int | None = None) -> list[int]:
+    """Cancel the jobs schedules made that did not start before their
+    deadline and still await approval or are queued (``job_id``: only that
+    one), and tell their viewers why. Returns the cancelled job ids."""
+    cancelled = await db.expire_job_schedule_runs(await db.database_utc_now(), job_id=job_id)
+    for late_id in cancelled:
+        await _emit_job_event(late_id, "warning", job_schedule_guard.START_DEADLINE_LINE)
+        await _complete_job_stream(late_id, "cancelled")
+    return cancelled
+
+
 async def _queue_may_start_a_job() -> bool:
     """Whether the queue starts jobs now: not while shutting down, and not at
     the concurrency limit."""
@@ -1197,6 +1228,13 @@ async def _start_queued_job(next_job: dict) -> bool:
         return True
 
     hosts = await _resolve_job_hosts(next_job)
+
+    # A job a schedule made starts only in time, as its creator still, and
+    # outside a blocking maintenance window (checked again, now).
+    refusal = await job_schedule_guard.scheduled_start_refusal(next_job, hosts)
+    if refusal:
+        await _fail_queued_job(job_id, refusal)
+        return True
 
     # Reconstruct ad-hoc host dicts from stored IPs
     if next_job.get("ad_hoc_ips"):
@@ -1665,6 +1703,9 @@ async def _decide_job(job_id: int, body: ApprovalDecision, request: Request, *, 
         verb = "approve" if approve else "deny"
         raise HTTPException(400, f"Cannot {verb} job with status '{job['status']}'")
     require_different_approver(user, job.get("launched_by"), requester_label="requester")
+    if approve and await cancel_late_scheduled_jobs(job_id=job_id):
+        # An approval never revives a start that is over.
+        raise HTTPException(409, f"{job_schedule_guard.START_DEADLINE_LINE} The job was cancelled.")
     comment = body.comment.strip()
     if not await db.decide_job_approval(job_id, approve=approve, decided_by=user, comment=comment):
         raise HTTPException(409, "The job is no longer awaiting approval")
@@ -1741,9 +1782,16 @@ class LaunchPlan:
     # The inputs as the job stores them (``job_inputs.resolve_references``).
     parameters: dict
     priority: int
+    # The inventory hosts the launch resolved to now (a dynamic group
+    # included) and the inventory group of each (``None``: a host in no
+    # group, or an ad-hoc address).
+    target_host_ids: tuple[int, ...] = ()
+    target_group_ids: tuple[int | None, ...] = ()
 
 
-async def plan_launch(body: JobLaunch, request: Request, *, credential: bool = True) -> LaunchPlan:
+async def plan_launch(
+    body: JobLaunch, request: Request, *, credential: bool = True, deferred_inputs: frozenset[str] = frozenset()
+) -> LaunchPlan:
     """Every check of a job launch, for the caller of ``request``: the
     playbook and its run and commit rules, write access to every target,
     the credential, the inputs and every secret reference. Raises the
@@ -1751,7 +1799,9 @@ async def plan_launch(body: JobLaunch, request: Request, *, credential: bool = T
 
     The one place these are checked: ``POST /api/jobs/launch`` and a saved
     job's launch both go through it. ``credential=False`` leaves the
-    credential out: saving a saved job, which holds none."""
+    credential out: saving a saved job or checking a workflow. Only in this
+    preview may a workflow supply missing inputs later through bindings;
+    stored values and defaults still have to pass every launch check."""
     session = _get_session(request)
     LOGGER.debug(
         "JobLaunch request: playbook_id=%s host_ids=%s inventory_group_id=%s",
@@ -1795,7 +1845,7 @@ async def plan_launch(body: JobLaunch, request: Request, *, credential: bool = T
         await require_group(request, body.inventory_group_id, write=True, not_found="Inventory group not found")
         hosts = await db.get_hosts_for_group(body.inventory_group_id)
         if not hosts:
-            raise HTTPException(400, "No hosts in inventory group")
+            raise HTTPException(400, NO_GROUP_HOSTS)
         inventory_group_id = body.inventory_group_id
     elif body.dynamic_group_id:
         # Checked now so the caller hears about an unknown or empty group;
@@ -1804,7 +1854,7 @@ async def plan_launch(body: JobLaunch, request: Request, *, credential: bool = T
         if resolved is None:
             raise HTTPException(404, "Dynamic group not found")
         if not resolved:
-            raise HTTPException(400, "The dynamic group matches no hosts")
+            raise HTTPException(400, NO_DYNAMIC_GROUP_HOSTS)
         await require_host_ids(request, [h.get("id") for h in resolved], write=True)
         hosts = resolved
 
@@ -1875,6 +1925,8 @@ async def plan_launch(body: JobLaunch, request: Request, *, credential: bool = T
     # every error at once instead of mid-run in the job log. Host, group and
     # secret inputs must exist; secrets are stored as references only.
     schema, _source = effective_input_schema(playbook)
+    if not credential and deferred_inputs:
+        schema = [{**field, "required": False} if field.get("name") in deferred_inputs else field for field in schema]
     raw_inputs = body.inputs if body.inputs is not None else (body.parameters or {})
     coerced_params = _coerce_parameters(schema, raw_inputs)
     await _require_input_scope(request, schema, coerced_params)
@@ -1918,6 +1970,8 @@ async def plan_launch(body: JobLaunch, request: Request, *, credential: bool = T
         inputs=coerced_params,
         parameters=stored_params,
         priority=priority,
+        target_host_ids=tuple(int(h["id"]) for h in hosts if h.get("id") is not None),
+        target_group_ids=tuple(sorted({h.get("group_id") for h in hosts}, key=lambda g: (g is None, g or 0))),
     )
 
 

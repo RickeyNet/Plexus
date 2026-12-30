@@ -434,6 +434,15 @@ def _usage_sources() -> tuple[tuple[str, str, str, str, str, tuple], ...]:
             "",
             (),
         ),
+        # Counted only: a schedule is its creator's, in no inventory group.
+        (
+            "job_schedules",
+            "Job schedules that run with it",
+            "cleared",
+            "job_schedules WHERE credential_id = ? AND state <> 'archived'",
+            "",
+            (),
+        ),
         ("sync_connections", "Sync connections", "cleared", "sync_connections WHERE credential_id = ?", "id, name", ()),
         (
             "inventory_groups",
