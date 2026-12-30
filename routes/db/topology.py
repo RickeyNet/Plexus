@@ -3882,19 +3882,34 @@ async def update_deployment_status(
     deployment_id: int,
     status: str,
     rollback_status: str | None = None,
-) -> None:
+    *,
+    only_from: Iterable[str] | None = None,
+) -> bool:
+    """Set a deployment's status. With ``only_from``, only when its status is
+    one of those now, in one statement, so that of two callers racing for the
+    same step one wins. Returns whether the status was set."""
+    sets = "status = ?"
+    params: list = [status]
+    if rollback_status is not None:
+        sets += ", rollback_status = ?"
+        params.append(rollback_status)
+    where = "id = ?"
+    params.append(deployment_id)
+    if only_from is not None:
+        allowed = list(only_from)
+        if not allowed:
+            return False
+        where += f" AND status IN ({', '.join('?' for _ in allowed)})"
+        params.extend(allowed)
     db = await _dbcore.get_db()
     try:
-        if rollback_status is not None:
-            await db.execute(
-                "UPDATE deployments SET status = ?, rollback_status = ? WHERE id = ?",
-                (status, rollback_status, deployment_id),
-            )
-        else:
-            await db.execute(
-                "UPDATE deployments SET status = ? WHERE id = ?",
-                (status, deployment_id),
-            )
+        cursor = await db.execute(
+            f"UPDATE deployments SET {sets} WHERE {where}",  # nosec B608 - constant fragments and placeholders only
+            tuple(params),
+        )
+        if only_from is not None and (cursor.rowcount or 0) == 0:
+            await db.commit()
+            return False
         if status in ("executing",):
             await db.execute(
                 "UPDATE deployments SET started_at = datetime('now') WHERE id = ? AND started_at IS NULL",
@@ -3906,6 +3921,7 @@ async def update_deployment_status(
                 (deployment_id,),
             )
         await db.commit()
+        return True
     except Exception:
         await db.rollback()
         raise

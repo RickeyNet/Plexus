@@ -48,6 +48,10 @@ describe('action predicates', () => {
     expect(canRollback('verification_failed')).toBe(true);
     expect(canRollback('planning')).toBe(false);
     expect(canRollback('executing')).toBe(false);
+    // The server refuses these: wait for the verification, one rollback at a time.
+    expect(canRollback('verifying')).toBe(false);
+    expect(canRollback('rolling-back')).toBe(false);
+    expect(canRollback('rolled-back')).toBe(false);
   });
 
   it('canDelete excludes in-flight states', () => {
