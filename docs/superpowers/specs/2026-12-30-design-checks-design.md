@@ -1,0 +1,418 @@
+# Design checks: how several devices should fit together
+
+Status: proposed. Nothing is built. The decisions below were made by the
+assistant from the code as it stands and have not been reviewed by the
+owner. "Today" marks what the code does now; everything else is proposed.
+
+## Why
+
+A [running state check](../../monitoring.md#running-state-checks) looks at
+one device: this router has at least two BGP neighbors up. It cannot say
+that the two ends of a link allow the same VLANs, that exactly one of two
+gateways is active, or that every access switch has two uplinks. Each device
+can pass its own checks while the network is built wrong.
+
+A design check states a relation between several devices and tests it
+against what Plexus has already collected from each of them.
+
+## The one rule
+
+**A design check has no expected value for a single device. Its answer is
+always about how two or more devices compare.** If the right answer can be
+written down for one device alone, it belongs elsewhere (see "Staying apart
+from the features beside it").
+
+Three consequences hold everywhere below:
+
+1. **Stored data only.** A design check reads what the collections have
+   stored. It opens no session to a device and sends no command. So it needs
+   no credential and no `jobs` right, and its answer is as old as its oldest
+   reading, which every result shows.
+2. **A pass needs every reading.** A subject passes only when every device
+   it involves has a reading that is recent enough. A failure may be decided
+   from fewer readings only when no value of the missing ones could make it
+   pass (see "A missing reading is not a failure").
+3. **A design check changes nothing.** No fix commands, no remediation, no
+   deployment. It raises an alert and shows the difference.
+
+## Words
+
+| Word | Meaning |
+|---|---|
+| **Check** | One saved design check: a kind, its settings, a selection of devices, a severity and a schedule. |
+| **Subject** | The thing one result is about: a link (two interfaces), a pair or group of devices that share something (a virtual address, a BGP session), a set of devices (every device of a role at a site), or one device together with its neighbors. A check has many subjects. |
+| **Reading** | One stored fact about one device, with the time it was last confirmed. |
+| **Result** | `pass`, `fail`, `not_read` or `excepted`, per check and subject. |
+
+## The check kinds
+
+Eleven kinds in three families. "Read on" names the platforms that have the
+data today; a device of another platform gives *not read*, never *fail*.
+
+### Both ends of a link
+
+A link is a row of `topology_links` whose `target_host_id` is set: both ends
+are inventory devices, and the neighbor table (CDP or LLDP) names the
+interface on each side. Interface names are compared after the usual
+abbreviations (`normalize_interface_name` in `netcontrol/interface_rules.py`).
+A link reported from both sides is one subject, not two.
+
+| Kind | Passes when | Example | Data source |
+|---|---|---|---|
+| `link_speed_duplex` | Both interfaces report the same speed and the same duplex | `dist-01 Te1/0/1` reads 10000 Mb/s full, `access-07 Te1/1/1` reads 1000 Mb/s full: **fail**, "Speed differs: 10000 and 1000 Mb/s" | `interface_inventory.speed_mbps`, `.duplex`, filled by the device collection (`netcontrol/routes/inventory_collection.py`). An empty duplex or a speed of 0 is no reading. |
+| `link_vlans` | Both ends are trunks that allow the same VLANs, or both are access ports in the same VLAN. Option **Also require the VLAN to be defined on both devices**. | `dist-01` allows 10,20,30 and `access-07` allows 10,30: **fail**, "VLAN 20 is allowed on dist-01 only" | `interface_inventory.access_vlan`, `.trunk_vlans` (ranges read with `parse_vlan_ranges`); with the option, `vlan_definitions`. The native VLAN is not collected and not compared. |
+| `link_subnet` | The addresses of the two interfaces are in the same network with the same prefix length and the same VRF name, and are not the same address | `core-01 Gi0/1` has `192.0.2.1/30`, `core-02 Gi0/1` has `192.0.2.2/31`: **fail**, "Prefix length differs: /30 and /31" | `interface_addresses` (`address`, `prefix_length`, `network`, `vrf_name`; see `docs/vrfs-and-vlans.md`). A link with no address on either end is left out, not failed: it is a switched link. An address on one end only is a failure. |
+| `link_ospf` | Both interfaces are in OSPF, in the same area; with the option **Same cost both ways**, the costs are equal | `core-01 Gi0/1` is in area 0 at cost 10, `core-02 Gi0/1` in area 0 at cost 100: with the option, **fail**, "Cost differs: 10 and 100" | The `ospf` routing state capture (`routing_state_captures`, parsed by `netcontrol/routing_state.py`): its interfaces with area and cost. Read on Cisco IOS and IOS-XE and Fortinet FortiOS. Timers, network type and authentication are not collected and not compared. A link where neither end runs OSPF is left out. |
+| `link_port_channel` | Both interfaces are members of a port channel or neither is, both are bundled, and the two port channels have the same number of bundled members | `dist-01 Po1` has 2 bundled members, `dist-02 Po1` has 2 members of which 1 is bundled: **fail**, "Te1/0/2 on dist-02 is not bundled" | The `port_channel` routing state capture: members and whether each is bundled. Read on Cisco IOS, IOS-XE and NX-OS, Arista EOS, Aruba AOS-CX and Juniper Junos; members without the bundled state on Cisco IOS-XR and Aruba AOS-Switch, where only membership is compared. |
+| `link_mtu` | Both interfaces report the same MTU | `core-01 Gi0/1` reads 9000, `core-02 Gi0/1` reads 1500: **fail** | **Not collected today.** Step 8 adds an `mtu` column to `interface_inventory` and reads it in the device collection. Until then the kind cannot be chosen. |
+
+### Devices that share something
+
+The subject is found from the data: devices that name the same virtual
+address, or two devices that name each other as BGP peers.
+
+| Kind | Passes when | Example | Data source |
+|---|---|---|---|
+| `gateway_group` | For each virtual address held by two or more of the chosen devices: exactly one device is active, the others are standby or backup, and, where priorities are read, no two are equal. Option **At least two devices** fails a virtual address only one chosen device holds. | `dist-01` and `dist-02` both read Active for `192.0.2.254`: **fail**, "Two active gateways for 192.0.2.254" | The `gateway` routing state capture: protocol, group, state, virtual address and, where printed, priority and preempt. State and address on Cisco IOS, IOS-XE, NX-OS and IOS-XR, Arista EOS, Juniper Junos, Aruba AOS-CX and AOS-Switch; priority on IOS, IOS-XE and AOS-CX only, so equal priorities are judged only there. |
+| `bgp_session` | For each BGP session between two chosen devices: each lists the other, both read Established, and the AS each expects of the other is the other's own AS | `edge-01` lists `192.0.2.10` in AS 64512, Established; `192.0.2.10` is an address of `core-01`, whose own AS is 64513: **fail**, "edge-01 expects AS 64512, core-01 is AS 64513" | The `bgp` routing state capture: `local_as`, and per session the peer, `remote_as`, state and local address. A peer address is tied to a device through `interface_addresses`. Read on Cisco IOS and IOS-XE and Fortinet FortiOS. A peer that is no inventory device is no subject. |
+
+### Every device of a selection
+
+The subject is a set of devices. **Split by** (nothing, site, platform,
+model or role) cuts the selection into one set per value, so "the same
+version on every access switch of a site" is one check, with one subject a
+site.
+
+| Kind | Passes when | Example | Data source |
+|---|---|---|---|
+| `same_value` | Every device of the set has the same value of one chosen reading (the table below) | Split by site, value **Software version**: at the site Example North, 11 switches read 17.9.4 and `access-07` reads 17.6.5: **fail**, "access-07 differs from the other 11" | See the table of values below |
+| `root_in_set` | For each VLAN (or the VLANs named), the spanning tree root that the devices of the set report is one of the chosen devices | Selection: role Distribution. `access-07` reports itself as root of VLAN 20: **fail**, "The root of VLAN 20 is access-07, which is not in the selection" | `stp_port_states.root_bridge_id` and `.is_root_bridge`, read from the devices of the **Read from** selection. A root bridge id that belongs to no inventory device is a failure that says so. |
+| `linked_to` | Every device of the selection has links to at least N different devices of a second selection | Selection: role Access; second selection: role Distribution; N = 2. `access-07` has links to `dist-01` only: **fail**, "1 of 2 uplinks to Distribution" | `topology_links` and the two selections. This kind's subject is the device, with its neighbors. |
+
+Values a `same_value` check can compare:
+
+| Value | Data source |
+|---|---|
+| Software version | `hosts.software_version` |
+| Model | `hosts.model` |
+| Defined VLANs (as a set) | `vlan_definitions` |
+| Spanning tree mode | The `spanning_tree` routing state capture (Cisco IOS and IOS-XE) |
+| OSPF areas (as a set) | The `ospf` routing state capture |
+| A value taken from the configuration | The newest successful `config_backups` row: a regular expression with one capture group, run on RE2 as compliance patterns are; every match's captured text, as a set. Example: `^ntp server (\S+)` gives each device's set of NTP servers. |
+
+The last row reads configuration, which is compliance's ground. It is here
+only because the question differs: compliance asks "does this device name
+the server `192.0.2.53`", this asks "do these devices name the same
+servers", with no server written in the check. The form says so, and a
+check of this value whose selection can only ever hold one device (a single
+device picked by name) is refused.
+
+**Which device is the odd one.** A set fails as soon as two of its readings
+differ. Which devices are named as differing is decided by the majority:
+the value held by more than half of **all** devices of the set, read or
+not. With no such value the result names no device: "4 read 17.9.4, 4 read
+17.6.5".
+
+## Choosing devices
+
+A check holds one selection (two for `linked_to` and `root_in_set`). A
+selection is one of:
+
+| Selection | Stored as | Follows changes |
+|---|---|---|
+| Every device | `{"all": true}` | Yes |
+| Inventory groups, with or without sub-groups | The dynamic group filter keys `groups`, `include_subgroups` | A device moved into the group is covered at the next run |
+| Tags, all or any of them | `tag_ids`, `tag_match` | A tag added to a device covers it at the next run |
+| Roles, optionally with sites | `role_id`, `site_id` | As above |
+| A saved dynamic group | The id of the `dynamic_groups` row | The group is resolved at every run, so editing it changes what the check covers |
+
+The first four are the filter of a [dynamic group](../../dynamic-groups.md)
+written into the check, checked by `validate_filter` and resolved by
+`resolve_hosts` (`netcontrol/dynamic_groups.py`); the last is resolved by
+`resolve_group`. No second way of matching devices is written. Criteria may
+be combined as in a dynamic group (a role **and** a tag). An empty
+selection is refused, as an empty dynamic group filter is; "every device"
+must be chosen in so many words.
+
+- **A link is covered** when both ends are in the selection; with the
+  option **One end is enough**, when either is. The other end must still be
+  an inventory device.
+- **The run resolves the selection without object scope**: a check is the
+  installation's, not its author's. Who may see what is under "Who may".
+- **Resolved at every run.** A device that left the selection loses its
+  results, and alerts about subjects that no longer exist are resolved with
+  no notice, as `prune_running_check_results` does for a running state check
+  today.
+- **A deleted dynamic group, tag, role, site or inventory group** matches
+  no device, so deleting one never widens a check. The check is listed as
+  **Selection deleted**, its results are dropped and its alerts resolved,
+  and it does not run until someone picks a selection again.
+- **Fewer than two devices** in a set, or no subject at all: the result is
+  *not read*, "Nothing to compare", never a pass.
+- **The form shows the selection as it resolves now**: how many devices,
+  how many subjects, and how many of them have the readings the kind needs.
+  A selection that resolves to no readable subject is saved with a warning,
+  not refused: the devices may come later.
+
+## Results
+
+One row per check and subject holds the newest result; alerts are the
+history, as for running state checks.
+
+| Result | Meaning | Alert |
+|---|---|---|
+| `pass` | Every reading is there and recent, and the relation holds | Resolves the subject's alert |
+| `fail` | The relation does not hold, for certain | Raises one |
+| `not_read` | It could not be decided | Raises nothing and resolves nothing |
+| `excepted` | It fails, and an exception covers exactly this failure | Raises nothing; an open alert is closed with no notice |
+
+Each result stores the values compared, per device, the time of each
+reading, a one-line summary, and since when the subject has this result.
+
+### A missing reading is not a failure
+
+A reading is missing when:
+
+- the device has no row for it (never collected, or collected before the
+  data existed);
+- the capture's status is `unknown` (the platform has no reader, the device
+  refused the command, the answer was not recognised) or it is marked
+  `truncated`;
+- the value is empty (a duplex of `''`, a speed of 0);
+- it is too old: its last confirmation (`checked_at` of a routing state
+  capture, `collected_at` elsewhere, `captured_at` or `checked_at` of a
+  backup) is older than the check's **Oldest reading accepted** (default 48
+  hours, 1 to 720).
+
+The reason is stored with the device it concerns: "dist-02: port channels
+are not read on this platform", "access-07: last read 3 days ago".
+
+What a missing reading does:
+
+1. **It never makes a pass.** One missing reading in a subject and the
+   subject cannot pass.
+2. **It makes a failure only when nothing could save the subject.** Two
+   devices already read Active for one virtual address: a third, unread
+   device cannot undo that, so the result is *fail*. Two of twelve switches
+   read different versions: the set fails, whatever the other ten run. One
+   end of a link read and the other not: nothing can be compared, so *not
+   read*. "Exactly one active" with one device read Standby and one unread:
+   *not read*.
+3. **It leaves alerts and exceptions as they are.** A subject that goes
+   from *fail* to *not read* keeps its open alert. One that goes from
+   *excepted* to *not read* keeps its exception. One that goes from *pass*
+   to *not read* raises nothing. An outage of the collection, of a poller
+   or of Plexus's own network therefore neither clears a real alert nor
+   raises a false one.
+4. **A missing subject is not a passing subject.** A link that is no longer
+   in the neighbor table, a virtual address no device reports any more, a
+   BGP session neither end lists: the subject keeps its last result and its
+   alert, shown as *not read*, "No longer reported". After 7 days without
+   it, it is forgotten and its alert closed with no notice (the rule the
+   single point watch uses for an element that left the list). A device
+   deleted from the inventory is the exception: its subjects go with it at
+   once.
+
+### Readings taken at different times
+
+The two ends of a link are collected at different moments. A change made to
+both ends between the two collections looks like a difference for one
+round. So:
+
+- **A new failure is confirmed before it alerts.** The result is *fail* at
+  once and is marked **to be confirmed**. The alert is raised when the
+  subject still fails after every device it involves has a reading newer
+  than the ones the failure was first seen with. A device that is not read
+  again keeps the failure unconfirmed; it does not confirm it.
+- **A failure decided from readings taken within 10 minutes of each other**
+  needs no confirmation.
+- **A pass resolves at once**: it already needs every reading to be recent.
+
+This delays a real alert by up to one collection round. The result on
+screen is not delayed.
+
+## Exceptions
+
+An exception says: this failure is known and accepted until a date.
+
+- **What it names:** one check, one subject, and **the difference
+  accepted**: a stable key of the values that differ ("VLAN 20 on dist-01
+  only"). A different or wider difference on the same subject is not
+  covered and alerts.
+- **A reason and an end date are required.** The end date is at most 365
+  days ahead. There is no exception without an end.
+- **While it holds**, the result is *excepted*: listed and counted apart,
+  with the reason, who granted it and the date. It is never shown as a pass.
+- **When it ends**, the next run treats the subject as any other. If it
+  still fails, the alert is raised then, with no confirmation round: the
+  failure is not new. Exceptions that end within 14 days are marked in the
+  list.
+- **A pass does not end it.** If the subject is fixed and breaks again the
+  same way before the end date, the exception still covers it. The holder
+  may end it early.
+- **Not read does not end it and does not extend it.**
+- **Changing it:** the end date and the reason may be changed; the subject
+  and the difference may not (that is a new exception). Every grant, change
+  and early end goes to the audit log with the old and new values.
+- **Ended exceptions are kept** for 365 days, as the record of who accepted
+  what.
+
+An alert suppression (`alert_suppressions`) also has an end date, and still
+works on a design check's alert metric. It hides notifications for a device
+or group; it does not record that a difference was accepted, and the result
+stays *fail*. The form points at exceptions for that.
+
+The network audit report has overrides with an expiry of its own
+(`netcontrol/routes/audit.py`). They are per rule and device and are not
+reused: an exception here is per subject and difference.
+
+## Staying apart from the features beside it
+
+| Feature | Its question | What a design check never does |
+|---|---|---|
+| [Compliance](../../compliance.md) | Does this device's configuration follow a rule whose answer is written in the rule? It signs in, grades one device, and can carry fix commands. | Grade one device against a written value; hold a pattern that passes or fails a device alone; carry fix commands; appear on the Compliance page or in its scores. |
+| [Intended configuration](../../intended-config.md) | What should this device's configuration be? It renders a template per device, compares it with the backup, and remediates. | Render anything; hold or produce configuration text; open a deployment. A design check reads state where state exists, and configuration only to compare devices with each other. |
+| Running state checks | What does one device report now, against a number? They sign in. | Sign in; take an expected value for one device. |
+| Spanning tree root policies | Is the root of this VLAN the bridge named for this group? | Name a bridge. `root_in_set` asks whether the root is among devices chosen by role or tag; the policies stay as they are. |
+| The network audit report | A report run over the whole estate, with findings to read. Its port hygiene and VLAN consistency rules compare link ends. | Replace it. The audit is a report with no alerts and no selection. The comparison of two link ends is moved into one shared pure function that both call (step 2), so the two cannot disagree; the audit's findings do not change. |
+| Single points of failure | Would traffic survive a loss? Worked out by simulation. | Simulate. `linked_to` counts links; it does not say traffic would survive. |
+| [Data validation rules](../../validation-rules.md) | Do the records typed into Plexus follow conventions? | Check Plexus's own records. |
+
+Kept apart in the code as well: its own tables, its own pure module, its
+own alert metric prefix, its own Kind on the rules page. It imports the
+readers of collected data and the dynamic group resolver, and nothing from
+`compliance` or `intended_config`.
+
+## Where it lives
+
+- **Screen:** **Configure > Rules**, Kind **Design checks**
+  (`?kind=design`), beside **Running state checks**. The list shows each
+  check's kind and selection, when it last ran, how many subjects fail,
+  pass, were not read or are excepted, and its open alerts. The counts open
+  the results, where each row shows the values side by side and their ages.
+  **Run now** evaluates the check on the stored data; it collects nothing,
+  and says so.
+- **Schedule:** every N minutes (default 60, at least 15, 0 for only by
+  hand). Evaluating more often than the data is collected gives nothing new.
+- **Alerts:** one per check and subject, metric `design_check_<id>`, dedup
+  key `design_check:<id>:<subject key>`, with the check's severity. An
+  alert about a link or a pair is attached to the device with the lower id
+  and names the others; an alert about a set has the subject kind
+  `design_check` and no device, as a single point alert has its own subject
+  kind today. Cooldown, acknowledgement and suppression work as for other
+  alerts.
+- **API:** `GET/POST /api/monitoring/design-checks`,
+  `PUT/DELETE /api/monitoring/design-checks/{id}`, `GET .../{id}/results`,
+  `POST .../{id}/run`, `POST .../preview` (a selection and kind not yet
+  saved), and `GET/POST/PUT/DELETE .../{id}/exceptions`.
+- **Code:** `netcontrol/design_checks.py` (pure: subjects, comparison,
+  verdict), `netcontrol/routes/design_checks.py` (API, loop),
+  `routes/db/design_checks.py`.
+- **Tables:** `design_checks` (as `running_checks`, with `kind`,
+  `params_json`, `selection_json`, `revision`), `design_check_results`
+  (check, subject key, subject kind, the device ids, result, values,
+  summary, `to_confirm`, `checked_at`, `status_since`, `absent_since`),
+  `design_check_exceptions` (check, subject key, difference key, reason,
+  `ends_at`, who and when, `ended_at`, `ended_by`).
+
+### Who may
+
+- Reading needs `monitoring`; adding, changing, running and deleting a
+  check, and granting or ending an exception, need **Modify** on it.
+- **A user limited to some inventory groups** cannot add, change, run or
+  delete a check, nor grant an exception: a check covers devices by a
+  filter, as a dynamic group does, and the same reason applies. Such a user
+  sees the checks, and a result only when **every** device of its subject
+  is one they may read. A result with a hidden device is not listed and not
+  counted, and no hidden device is named or counted in a summary.
+- A design check sends nothing to a device, so it needs no `jobs` right.
+
+## Runs, restarts and several users
+
+- **A restart partway.** One evaluation reads the stored data, decides
+  every subject in memory, and writes the check's results in one
+  transaction. Interrupted before that, it stored nothing and the check is
+  due again; no half result exists. Alerts are raised from the stored
+  results by a pass that compares results with open alerts, so a restart
+  between storing and alerting is repaired at the next pass.
+- **A check changed while it runs.** `revision` counts the changes of what
+  is checked (as `running_checks.revision` does today): a run that started
+  before a change stores nothing.
+- **Changing a choice.** Changing the kind or its settings asks a different
+  question: results are dropped, alerts resolved, and the exceptions of
+  that check are ended, which the confirmation names ("This ends 3
+  exceptions"). Changing the selection drops only the subjects no longer
+  covered; exceptions of subjects still covered survive. Changing the name,
+  severity or schedule keeps everything; a new severity applies to alerts
+  raised from then on.
+- **Two users on one check.** A change sends the `revision` it was made
+  from; one made from an older revision answers 409 with the present
+  check, so the second user sees what the first did. An exception granted
+  on a check that was deleted meanwhile answers 404.
+- **Run now during a run.** One evaluation a check at a time, claimed in
+  the database. A second request answers that a run is under way and
+  returns the stored results.
+- **Two exceptions on one subject and difference.** Refused with 409, which
+  shows the one that holds.
+- **Several processes or checkouts.** The claim is a database row, so two
+  servers on one database do not evaluate the same check together. Nothing
+  is cached between runs.
+- **A missing program.** Nothing new is installed: pure Python over stored
+  data, and RE2, which compliance and dynamic groups already use.
+- **Old data.** The migration adds tables and changes none. A device
+  collected before a reading existed has none: *not read*, "Collect this
+  device again". Existing running state checks, compliance profiles, audit
+  overrides and spanning tree root policies are untouched.
+- **A large network.** Readings are loaded in bulk per kind (for example
+  `get_latest_routing_state_for_hosts`), the comparison runs in a worker
+  thread, and a check stores at most 20,000 subjects: beyond that the check
+  is marked **cut short** and the subjects left out are not judged. Nothing
+  is cut silently.
+
+## Not in this design
+
+- Collecting on demand before a run ("collect, then check").
+- Native VLAN, OSPF timers, network type and authentication, BFD, LACP
+  mode: not collected today.
+- Devices that exist only in a vendor or cloud collection and are not
+  inventory hosts.
+- Links from cabling records (`cables`): only links the devices report.
+- Fixing what a check finds.
+- A history of results other than the alerts.
+- Design checks over MCP, GraphQL or ChatOps.
+
+## Steps
+
+Each step ships alone. From step 1 on, a kind that is not built cannot be
+chosen, and no later step turns a decided result into another one.
+
+| # | Step | Done when |
+|---|---|---|
+| 1 | **The frame.** Tables, the pure module with subjects and the four results, selections through the dynamic group resolver, the loop with its claim and `revision`, the alert pass, the missing-reading rules, the API, object scope. One kind: `linked_to`, which needs only links and selections. | A device with too few uplinks fails; a device whose neighbors were not collected is *not read* and keeps its alert; a restart mid-run leaves no half result; a limited user sees no result with a hidden device. |
+| 2 | **Link ends: speed, duplex, VLANs.** `link_speed_duplex`, `link_vlans`; one subject per link reported from both sides; the shared comparison that the audit's two rules also call. | The two examples; an end with no reading is *not read*; the audit's findings for the same data are unchanged. |
+| 3 | **Readings at different times.** The confirmation round and the 10 minute rule. | A difference seen with one new and one old reading raises no alert until both are newer; the result shows *fail, to be confirmed* at once. |
+| 4 | **Exceptions.** Grant, change, end, the difference key, the end date, the audit log entries, kept for 365 days. | An excepted failure raises nothing; a wider difference alerts; at the end date the alert is raised; *not read* changes nothing. |
+| 5 | **Link ends: addresses, OSPF, port channels.** `link_subnet`, `link_ospf`, `link_port_channel`. | The three examples; a platform without the capture is *not read* with the reason. |
+| 6 | **Shared things.** `gateway_group`, `bgp_session`; a failure decided from part of the readings only when certain. | Two active gateways fail even with a third device unread; one standby and one unread is *not read*. |
+| 7 | **Sets.** `same_value` with its values and **Split by**, the majority rule, `root_in_set`. | The examples; a set of one is *not read*; a configuration value check on a single named device is refused. |
+| 8 | **MTU.** The `mtu` column, read in the device collection per platform, `link_mtu`. | The example; a platform whose MTU is not read is *not read*. |
+| 9 | **The screen and the guide.** Kind **Design checks** on the rules page, the form with its live preview, results side by side, exceptions; the user guide with the table of what each platform is read for, and the per-vendor state in `docs/vendor-monitoring-coverage.md`. | Every result and reason in this document can be reached and read on the screen. |
+
+Until step 9 the checks are API only.
+
+## Decisions taken without the owner
+
+- Design checks read stored data and never sign in to a device.
+- A failure is decided from part of the readings only when it is certain;
+  everything else with a reading missing is *not read*.
+- *Not read* holds alerts and exceptions where they are.
+- A new failure waits for a second reading of each device before it alerts.
+- An exception is pinned to the difference it accepted, needs an end date
+  of at most 365 days, and is not ended by a pass.
+- Selections reuse the dynamic group filter; the run ignores object scope,
+  and limited users cannot change checks or grant exceptions.
+- A configuration value may be compared between devices, never graded on
+  one device.
+- The network audit report stays, sharing the link comparison.
+- MTU waits for its own collection step; native VLAN, timers and LACP mode
+  are left out.
