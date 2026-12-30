@@ -231,7 +231,7 @@ from netcontrol.object_scope import (
 from netcontrol.routes import background_jobs, opnsense_reach, state
 from netcontrol.routes.cloud_collectors import skipped_note
 from netcontrol.routes.cloud_visibility import discovery_progress
-from netcontrol.routes.failure_simulation import parse_picks, simulate_flow
+from netcontrol.routes.failure_simulation import impact as failure_impact_report, resolve_picks, simulate_flow
 from netcontrol.routes.opnsense_filterlog import attach_trace_evidence
 from netcontrol.routes.past_paths import forget_clouds, parse_as_of, past_tracer
 from netcontrol.routes.path_details import attach_path_details
@@ -2769,12 +2769,18 @@ async def topology_path_failure_api(
     link: list[str] = Query(default=[]),
     interface: list[str] = Query(default=[]),
     member: list[str] = Query(default=[]),
+    site: list[int] = Query(default=[]),
+    circuit: list[int] = Query(default=[]),
 ):
     """Trace a flow as if devices, links, interfaces or stack members were
     down (``pathtrace.failure``): ``device`` (graph node ids), ``link`` (link
     ids of the map), ``interface`` (``<node id>|<interface name>``) and
     ``member`` (``<node id>|<stack member number>``: the ports of that
-    member, not the whole stack), up to four in all, failed together. The flow is given as for
+    member, not the whole stack), up to four in all, failed together. A
+    ``site`` (its id) is every device placed at it and the interface of each
+    circuit termination there; a ``circuit`` (its id) is the interface each
+    of its terminations names. Each counts as one of the four, and one tied
+    to nothing on the map answers 400. The flow is given as for
     ``/api/topology/path`` (addresses or networks; no application, user or
     past date).
 
@@ -2804,10 +2810,11 @@ async def topology_path_failure_api(
     if any(address is None or address.version != 4 for address in ends):
         raise HTTPException(status_code=400, detail="Give an IPv4 address or network for each end of the flow.")
     try:
-        picks = parse_picks(device, link, interface, member)
+        sources = await _trace_sources()
+        picks = await resolve_picks(request, sources, device, link, interface, member, site, circuit)
         return await simulate_flow(
-            await _trace_sources(),
-            picks,
+            sources,
+            picks.failures,
             source,
             destination,
             source_node=_graph_node_id(source_node),
@@ -2815,6 +2822,56 @@ async def topology_path_failure_api(
             protocol=protocol,
             port=port,
         )
+    except PickError as exc:
+        raise HTTPException(status_code=400, detail=exc.args[0]) from exc
+
+
+@router.get("/api/topology/failure/impact")
+@scoped("list")
+async def topology_failure_impact_api(
+    request: Request,
+    device: list[str] = Query(default=[]),
+    link: list[str] = Query(default=[]),
+    interface: list[str] = Query(default=[]),
+    member: list[str] = Query(default=[]),
+    site: list[int] = Query(default=[]),
+    circuit: list[int] = Query(default=[]),
+):
+    """What a simulated failure affects. The picks are those of
+    ``/api/topology/path/failure`` (``device``, ``link``, ``interface``,
+    ``member``, ``site``, ``circuit``; up to four, failed together).
+
+    Answers ``failed`` (a site or a circuit once, with its ``parts``) and
+    four lists, each row with its state now (``before``) and with the
+    failure (``after``):
+
+    - ``saved_paths``: how many were ``checked`` and are ``not_affected``,
+      and the ``affected`` ones with the result of the simulation
+      (``survives``, ``survives_in_part``, ``blocked``, ``lost``,
+      ``unknown``, or ``ends_at_failed`` for a path whose own end is failed)
+    - ``services``: those with a member that goes down, with their status by
+      the service rule, their ``sla`` targets, whether time down counts
+      against one (``sla_at_risk``) and whether a backup takes over
+      (``summary``)
+    - ``sites``: those with a device that goes down or is cut off
+    - ``devices``: those that are ``down`` (failed) or ``unreachable`` (no
+      link of the map joins them to the rest any longer)
+
+    ``left_out`` says what is not listed. A caller limited to some inventory
+    groups is answered over the map it sees: no saved paths
+    (``saved_paths.available`` false), only devices, sites and services it
+    may read, ``unknown`` where a device loses every link it can see, and a
+    site or circuit only when it may read all of it (else 404). Services
+    need the ``monitoring`` feature, a circuit pick ``circuits``.
+
+    It reads what is stored; nothing is sent to a device and nothing is
+    saved. A pick that is not on the map, none, or more than four answer
+    400."""
+    scope = await request_scope(request)
+    try:
+        sources = await _trace_sources(scope)
+        picks = await resolve_picks(request, sources, device, link, interface, member, site, circuit)
+        return await failure_impact_report(request, sources, picks)
     except PickError as exc:
         raise HTTPException(status_code=400, detail=exc.args[0]) from exc
 

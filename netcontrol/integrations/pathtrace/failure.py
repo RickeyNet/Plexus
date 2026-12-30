@@ -47,9 +47,14 @@ Takeovers inside a site are followed from the routing state captures
   own links are on the map (``_pair``)
 
 A standby that is unhealthy now is no backup, and what is not collected is
-unknown. The six results are ``RESULTS``. Tunnels, sites and circuits are
-later steps of the design: where one of them would decide, the result is
-unknown.
+unknown. The six results are ``RESULTS``. Tunnels are a later step of the
+design: where one would decide, the result is unknown.
+
+A site or a circuit is failed as the devices and interfaces that belong to
+it (``netcontrol.failure_impact`` names them): each such ``Failure`` carries
+its ``origin``, the whole counts as one pick (``pick_count``) and is listed as
+one (``failed`` of a result). ``FailureTracer.removed`` gives the devices and
+links that are down, which the list of what a failure affects is built on.
 
 What is read beyond the trace's inputs comes in ``Collected``, per inventory
 host: its routing state captures (``netcontrol.routing_state``) and what
@@ -100,22 +105,28 @@ from netcontrol.integrations.pathtrace.route_tables import (
 )
 
 __all__ = [
+    "CIRCUIT",
     "DEVICE",
     "INTERFACE",
     "LINK_PICK",
     "MAX_ELEMENTS",
     "MEMBER",
     "RESULTS",
+    "SITE",
     "Collected",
     "Failure",
     "FailureTracer",
     "HostConfig",
     "PickError",
     "bgp_settings",
+    "failed_elements",
     "host_config",
+    "pick_count",
     "simulate",
 ]
 DEVICE, LINK_PICK, INTERFACE, MEMBER = "device", "link", "interface", "member"
+# What a failure can be part of (``Failure.origin``).
+SITE, CIRCUIT = "site", "circuit"
 MAX_ELEMENTS = 4
 BGP_ROUNDS = 8
 # The routers one BGP prefix is worked out over.
@@ -165,13 +176,23 @@ class Failure:
     """One element of a failure set: a device (``node``), a link of the map
     (``edge``, its id), an interface of a device (``node``, ``interface``)
     or a member of a stack (``node``, ``member``, its number): the ports of
-    that member, not the whole stack."""
+    that member, not the whole stack. ``origin``: the site or circuit it is
+    failed as part of, ``(SITE or CIRCUIT, its id, its name)``; every
+    failure of one origin is one pick."""
 
     kind: str
     node: Any = None
     edge: Any = None
     interface: str = ""
     member: str = ""
+    origin: tuple = ()
+
+
+def pick_count(failures: Iterable[Failure]) -> int:
+    """How many picks a failure set is: a site or a circuit counts as one,
+    whatever belongs to it."""
+    rows = list(failures)
+    return sum(1 for f in rows if not f.origin) + len({f.origin for f in rows if f.origin})
 
 
 @dataclass
@@ -618,7 +639,7 @@ class FailureTracer(Tracer):
     ) -> None:
         if not failures:
             raise PickError("Pick at least one device, link, interface or stack member to fail.")
-        if len(failures) > MAX_ELEMENTS:
+        if pick_count(failures) > MAX_ELEMENTS:
             raise PickError(
                 f"At most {MAX_ELEMENTS} devices, links, interfaces or stack members can be failed together."
             )
@@ -749,6 +770,13 @@ class FailureTracer(Tracer):
         self.incomplete: set[str] = set()
 
     # ── What is down ───────────────────────────────────────────────────────
+    def removed(self) -> tuple[set[Any], set[str], dict[Any, set[str]]]:
+        """``(the devices that are down, the ids of the links that go down,
+        device -> the ``interface_key`` of each of its interfaces that goes
+        down)`` with what was failed."""
+        ports = {node: set(keys) for node, keys in self.lost_ports.items() if keys}
+        return set(self.failed_nodes), {str(edge.get("id")) for edge in self._cut}, ports
+
     def _choice(self, key: tuple, yes: str, no: str) -> bool:
         """Keep one decision consistent across both walks; replay its other
         outcome with exactly the preceding decisions, bounded by MAX_PATHS."""
@@ -3212,10 +3240,21 @@ def _judge(now: dict[str, Any], after: dict[str, Any], tracer: FailureTracer) ->
     return {"result": _OF_VERDICT[after["verdict"]], "summary": after["summary"]}
 
 
-def _failed(tracer: FailureTracer) -> list[dict[str, Any]]:
-    found = []
+def failed_elements(tracer: FailureTracer) -> list[dict[str, Any]]:
+    """What was failed, as a result lists it: a site or a circuit once, with
+    its ``parts``."""
+    found: list[dict[str, Any]] = []
+    wholes: dict[tuple, dict[str, Any]] = {}
     for failure in tracer.failures:
-        if failure.kind == DEVICE:
+        if failure.origin:
+            # A site or a circuit is listed once, with what belongs to it.
+            if failure.origin not in wholes:
+                kind, key, name = failure.origin
+                wholes[failure.origin] = {"kind": kind, "id": key, "label": name, "parts": []}
+                found.append(wholes[failure.origin])
+            part = tracer.label(failure.node)
+            wholes[failure.origin]["parts"].append(f"{part} {failure.interface}" if failure.interface else part)
+        elif failure.kind == DEVICE:
             found.append({"kind": DEVICE, "node": failure.node, "label": tracer.label(failure.node)})
         elif failure.kind == INTERFACE:
             label = f"{tracer.label(failure.node)} {failure.interface}"
@@ -3232,7 +3271,7 @@ def _failed(tracer: FailureTracer) -> list[dict[str, Any]]:
 
 def _result(tracer: FailureTracer, present: dict, after: dict) -> dict[str, Any]:
     result: dict[str, Any] = {
-        "failed": _failed(tracer),
+        "failed": failed_elements(tracer),
         "result": UNDECIDED,
         "label": RESULTS[UNDECIDED],
         "summary": after["summary"],

@@ -4,8 +4,10 @@ Status: partly built. `GET /api/topology/path/failure` simulates one flow
 (`netcontrol/integrations/pathtrace/failure.py`): static, equal-cost, OSPF
 and BGP routes, and the takeovers inside a site (port channels, spanning
 tree, HSRP and VRRP, stacks, firewall pairs; see "As built: takeovers inside
-a site"). Tunnels, sites, circuits, batches, scope and the screen are not
-built. Collected: the live
+a site"). A site or a circuit can be failed as a whole, and
+`GET /api/topology/failure/impact` lists what a failure affects (see "As
+built: what a failure affects"). Tunnels, batches as stored jobs, the scope
+rules for one flow and the screen are not built. Collected: the live
 routing state of "What more is collected" (`netcontrol/routing_state.py`,
 table `routing_state_captures`, user guide: `docs/path-trace.md` "Routing
 state for backup paths", which lists what each platform is read for). The
@@ -711,6 +713,44 @@ assistant and has not been reviewed by the owner.
   another platform those are not read and the result is *unknown*.
 - **A multiple spanning tree instance is not matched to its VLANs**: a
   switch that runs it is *unknown* on the chain.
+
+## As built: what a failure affects
+
+`GET /api/topology/failure/impact` (`netcontrol/failure_impact.py`,
+`netcontrol/routes/failure_simulation.py`). Each choice was made by the
+assistant and has not been reviewed by the owner.
+
+- **A site or a circuit is one pick.** A site is every device placed at it
+  that is on the map, and the interface of each circuit termination there
+  that lands on a device placed elsewhere. A circuit is the interface each
+  termination names on a device of the map; the interface a cable leads to
+  is not followed. Either counts as one of the four picks and is listed
+  once, with its parts. One tied to nothing on the map answers 400.
+- **Four lists, each row with its state before and after.** Saved paths
+  (the result of the simulation; one whose own end is failed is "ends at
+  what was failed", not a broken path), services, sites and devices.
+- **The saved paths run in the request**, not as a stored job, for at most
+  60 seconds. One not reached by then, and one that asks about an
+  application, a user or an IPv6 address, is listed as not checked.
+- **A service is judged by its own rule.** A member on a failed or cut-off
+  device, or on an interface that goes down, is down. A member in a
+  redundancy group with another member up has a backup: the service is
+  degraded. A member without a group, or a group with no member left, is
+  down, and the row says when time down counts against an uptime target.
+  A probe tied to a device that goes away is not predicted: both readings
+  are tried and the service is *unknown* when they disagree.
+- **A device that could no longer be reached** is one no link of the map
+  joins any longer to the larger part of the devices it reached before. Two
+  parts of the same size are each cut off from the other. Where Plexus
+  itself stands is not on the map, so this is not "Plexus cannot poll it".
+  A site's device that is not on the map is counted for the site and its
+  services and is not in the device list.
+- **A limited user** is answered over the map it sees. It gets no saved
+  paths, only the devices, sites and services it can read, and a site or a
+  circuit only when it can read every device of it (else 404). A device
+  that loses every link it can see is *unknown*, never unreachable, and so
+  is what depends on it. `left_out` says each of these. The single-flow
+  simulation is still refused to a limited user.
 
 ## Not in this design
 

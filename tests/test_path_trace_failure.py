@@ -4,22 +4,29 @@ device, a link or an interface were down, with static, equal-cost, OSPF and
 BGP routes worked out again, the takeovers inside a site (a port channel
 that loses a member, spanning tree, HSRP and VRRP, a stack, a firewall pair),
 a return path that breaks, and the cases the collected data does not decide:
-a standby that is unhealthy now, and data that is missing. Every network
-here is invented.
+a standby that is unhealthy now, and data that is missing; and for what a
+failure affects (``netcontrol.failure_impact``,
+``GET /api/topology/failure/impact``): saved paths, services, sites and
+devices, for a failed device, link, site and circuit and for a user limited
+to some inventory groups. Every network here is invented.
 """
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
+import routes.database as db
+from netcontrol import failure_impact
 from netcontrol.integrations.meraki.forwarding import interface, new_block, policy_set, rule
 from netcontrol.integrations.pathtrace import failure, takeover
 from netcontrol.integrations.pathtrace.engine import Flow, Tracer, _Arrival, _Walk
 from netcontrol.integrations.pathtrace.ios_config import parse_config
 from netcontrol.integrations.pathtrace.route_tables import route_entry
+from netcontrol.routes import meraki_topology
 from netcontrol.routes.failure_simulation import parse_picks
 
 from mcp_helpers import admin_client, user_client
@@ -1494,3 +1501,448 @@ def test_api_is_refused_to_a_user_limited_to_some_groups(admin):
     limited = user_client(admin, "fs-limited", features=["topology"], read_groups=[int(created.json()["id"])])
     assert limited.get(f"{API}&device=1").status_code == 403
     assert user_client(admin, "fs-outsider", features=["inventory"]).get(f"{API}&device=1").status_code == 403
+
+
+# ── What a failure affects ───────────────────────────────────────────────────
+#
+# ``netcontrol.failure_impact`` and ``GET /api/topology/failure/impact``: the
+# saved paths, services, sites and devices listed with their state before and
+# after, for a failed device, link, site and circuit, a service with a backup
+# and one without, and a user limited to some inventory groups.
+#
+#     LAN A - R1 --- R2 --- R4 - LAN B
+#              \---- R3 ----/ \
+#                               Branch 01
+
+BRANCH = 5
+PATH = {"id": 11, "name": "LAN A to LAN B", "source": SOURCE, "destination": DESTINATION, "protocol": "", "port": None}
+SITE_EAST = {"id": 7, "name": "Site East"}
+SITE_WEST = {"id": 8, "name": "Site West"}
+MEMBERS = [
+    {"site_id": 7, "host_id": 4},
+    {"site_id": 7, "host_id": BRANCH},
+    {"site_id": 8, "host_id": 1},
+    {"site_id": 8, "host_id": 2},
+    {"site_id": 8, "host_id": 3},
+]
+ALL_UP = dict.fromkeys(range(1, 6), "up")
+
+
+def _map() -> dict:
+    """The square of the path tests with Branch 01 behind R4."""
+    sources = _square(back_through=3)
+    graph = sources["graph"]
+    sources["graph"] = {
+        "nodes": [*graph["nodes"], _node(BRANCH, "Branch 01", "203.0.113.18")],
+        "edges": [*graph["edges"], _edge("r4-b1", 4, f"{G}3", BRANCH, f"{G}0")],
+    }
+    sources["host_forwarding"][BRANCH] = _block({f"{G}0": "203.0.113.18/30"}, [])
+    port = _block({f"{G}3": "203.0.113.17/30"}, [])
+    for key in ("interfaces", "routes"):
+        sources["host_forwarding"][4][key].extend(port[key])
+    return sources
+
+
+def _reach(sources: dict, picks: list[failure.Failure], *, certain: bool = True) -> failure_impact.Reach:
+    tracer = failure.FailureTracer(sources, picks, failure.Collected())
+    return failure_impact.reach(sources["graph"], tracer, certain=certain)
+
+
+def _member(host: int, name: str, group: str = "", state: str = "up", **more) -> dict:
+    return {"member_type": "host", "host_id": host, "hostname": name, "group_name": group, "state": state, **more}
+
+
+def _service(service_id: int, name: str, members: list[dict], **sla) -> dict:
+    targets = {"uptime_target_pct": None, "uptime_warning_pct": None, "window_days": 30, **sla}
+    return {"id": service_id, "name": name, "enabled": True, "status": "up", "sla": targets, "members": members}
+
+
+# ── A device ─────────────────────────────────────────────────────────────────
+
+
+def test_a_failed_device_is_down_and_what_hangs_off_it_is_unreachable():
+    sources = _map()
+    found = _reach(sources, [failure.Failure(failure.DEVICE, node=4)])
+    rows = failure_impact.device_rows(sources["graph"], found, {**ALL_UP, BRANCH: "down"})
+    assert [(r["label"], r["before"], r["after"]) for r in rows] == [
+        ("R4", "up", "down"),
+        ("Branch 01", "down", "unreachable"),
+    ]
+    assert rows[0]["host_id"] == 4 and "3 of the devices" in rows[1]["reason"]
+
+
+def test_a_failed_transit_device_cuts_nothing_off_and_the_saved_path_survives():
+    sources = _map()
+    picks = [failure.Failure(failure.DEVICE, node=2)]
+    found = _reach(sources, picks)
+    assert found.failed == {2} and found.cut_off == {}
+    result = _simulate(sources, picks, _square_read(R1_FLOATING), 1, 4)
+    row = failure_impact.path_row(PATH, result, found.failed)
+    assert row is not None
+    assert (row["id"], row["before"], row["after"], row["label"]) == (11, "allowed", "survives", "Survives")
+    assert row["checked"] is True
+
+
+def test_a_saved_path_the_failure_does_not_touch_is_not_listed():
+    sources = _map()
+    picks = [failure.Failure(failure.LINK_PICK, edge="r4-b1")]
+    result = _simulate(sources, picks, _square_read(R1_FLOATING), 1, 4)
+    assert result["result"] == "not_affected"
+    assert failure_impact.path_row(PATH, result, set()) is None
+
+
+def test_a_saved_path_that_ends_at_a_failed_device_is_not_a_broken_path():
+    sources = _map()
+    picks = [failure.Failure(failure.DEVICE, node=4)]
+    result = _simulate(sources, picks, _square_read(R1_FLOATING), 1, 4)
+    row = failure_impact.path_row(PATH, result, {4})
+    assert row is not None and row["after"] == failure_impact.ENDS_AT_FAILED
+    assert row["before"] == "allowed" and row["summary"].startswith("R4 at one end")
+
+
+def test_a_saved_path_the_simulation_does_not_take_is_listed_as_not_checked():
+    assert failure_impact.unsimulated(PATH) == ""
+    for change in ({"destination_app": "example.com"}, {"source_user": "ada"}, {"destination": "2001:db8::10"}):
+        why = failure_impact.unsimulated({**PATH, **change})
+        assert why
+        row = failure_impact.path_skipped({**PATH, **change}, why)
+        assert row["after"] == "unknown" and row["checked"] is False and row["summary"].startswith("Not checked.")
+
+
+# ── A link ───────────────────────────────────────────────────────────────────
+
+
+def test_a_failed_link_cuts_off_the_smaller_side():
+    sources = _map()
+    found = _reach(sources, [failure.Failure(failure.LINK_PICK, edge="r4-b1")])
+    assert found.failed == set() and found.cut_off == {BRANCH: 4}
+    rows = failure_impact.device_rows(sources["graph"], found, ALL_UP)
+    assert [(r["label"], r["before"], r["after"]) for r in rows] == [("Branch 01", "up", "unreachable")]
+
+
+def test_a_failed_link_with_another_way_round_cuts_nothing_off():
+    sources = _map()
+    picks = [failure.Failure(failure.LINK_PICK, edge="r1-r2")]
+    assert _reach(sources, picks).cut_off == {}
+    result = _simulate(sources, picks, _square_read(R1_FLOATING), 1, 4)
+    row = failure_impact.path_row(PATH, result, set())
+    assert row is not None and (row["before"], row["after"]) == ("allowed", "survives")
+
+
+def test_a_link_that_is_down_now_joined_nothing_before():
+    sources = _map()
+    sources["graph"]["edges"][-1]["status"] = "unreachable"
+    found = _reach(sources, [failure.Failure(failure.LINK_PICK, edge="r1-r2")])
+    assert found.cut_off == {}
+
+
+def test_two_halves_of_the_same_size_are_each_cut_off_from_the_other():
+    nodes = [_node(1, "R1", "192.0.2.1"), _node(2, "R2", "192.0.2.2")]
+    blocks = {1: _block({f"{G}1": "203.0.113.1/30"}, []), 2: _block({f"{G}0": "203.0.113.2/30"}, [])}
+    sources = _sources(nodes, blocks, [_edge("r1-r2", 1, f"{G}1", 2, f"{G}0")])
+    found = _reach(sources, [failure.Failure(failure.LINK_PICK, edge="r1-r2")])
+    assert found.cut_off == {1: 1, 2: 1}
+
+
+# ── A site ───────────────────────────────────────────────────────────────────
+
+
+def test_a_site_is_failed_as_one_pick_with_everything_placed_at_it():
+    sources = _map()
+    on_map = {node["id"] for node in sources["graph"]["nodes"]}
+    # Host 99 is placed at the site and is not on the map.
+    picks = failure_impact.site_failures(SITE_EAST, [4, BRANCH, 99], [], on_map)
+    assert [(p.kind, p.node) for p in picks] == [("device", 4), ("device", BRANCH)]
+    assert failure.pick_count(picks) == 1
+    tracer = failure.FailureTracer(sources, picks, failure.Collected())
+    assert failure.failed_elements(tracer) == [
+        {"kind": "site", "id": 7, "label": "Site East", "parts": ["R4", "Branch 01"]}
+    ]
+    found = failure_impact.reach(sources["graph"], tracer)
+    found.failed |= {99}
+    rows = failure_impact.site_rows(
+        [SITE_EAST, SITE_WEST], [*MEMBERS, {"site_id": 7, "host_id": 99}], found, ALL_UP, [7]
+    )
+    assert rows == [
+        {
+            "id": 7,
+            "name": "Site East",
+            "devices": 3,
+            "failed": True,
+            "before": {"state": "up", "devices_down": 0},
+            "after": {"state": "down", "devices_down": 3},
+        }
+    ]
+    result = _simulate(sources, picks, _square_read(R1_FLOATING), 1, 4)
+    row = failure_impact.path_row(PATH, result, found.failed)
+    assert row is not None and row["after"] == failure_impact.ENDS_AT_FAILED
+
+
+def test_a_site_counts_as_one_of_the_four_picks_whatever_its_size():
+    sources = _map()
+    on_map = {node["id"] for node in sources["graph"]["nodes"]}
+    picks = failure_impact.site_failures(SITE_WEST, [1, 2, 3], [], on_map)
+    picks += failure_impact.site_failures(SITE_EAST, [4, BRANCH], [], on_map)
+    assert len(picks) == 5 and failure.pick_count(picks) == 2
+    failure.FailureTracer(sources, picks, failure.Collected())
+    assert parse_picks([], [], [], wholes=1) == []
+    with pytest.raises(failure.PickError):
+        parse_picks(["1", "2", "3"], [], [], wholes=2)
+
+
+def test_a_site_also_takes_the_circuit_end_on_a_device_placed_elsewhere():
+    sources = _map()
+    on_map = {node["id"] for node in sources["graph"]["nodes"]}
+    ends = [
+        {"site_id": 7, "host_id": 2, "interface_name": "Gi0/1"},
+        {"site_id": 7, "host_id": 4, "interface_name": "Gi0/0"},  # its device is failed already
+        {"site_id": 8, "host_id": 3, "interface_name": "Gi0/1"},  # another site's
+    ]
+    picks = failure_impact.site_failures(SITE_EAST, [4], ends, on_map)
+    assert [(p.kind, p.node, p.interface) for p in picks] == [("device", 4, ""), ("interface", 2, "Gi0/1")]
+
+
+def test_a_site_that_loses_one_device_is_degraded_and_one_untouched_is_not_listed():
+    sources = _map()
+    found = _reach(sources, [failure.Failure(failure.DEVICE, node=2)])
+    rows = failure_impact.site_rows([SITE_EAST, SITE_WEST], MEMBERS, found, ALL_UP)
+    assert [(r["name"], r["failed"], r["before"]["state"], r["after"]) for r in rows] == [
+        ("Site West", False, "up", {"state": "degraded", "devices_down": 1})
+    ]
+
+
+def test_a_site_tied_to_nothing_on_the_map_is_refused():
+    with pytest.raises(failure.PickError, match="Nothing on the map is tied to site Site East"):
+        failure_impact.site_failures(SITE_EAST, [99], [], {1, 2, 3})
+
+
+# ── A circuit ────────────────────────────────────────────────────────────────
+
+CIRCUIT = {
+    "id": 3,
+    "cid": "CKT-1001",
+    "terminations": [
+        {"term_side": "A", "site_id": 8, "host_id": 1, "interface_name": "Gi0/1"},
+        {"term_side": "Z", "provider_network_id": 1, "host_id": None, "interface_name": ""},
+    ],
+}
+
+
+def test_a_circuit_fails_the_interface_its_termination_names():
+    sources = _map()
+    on_map = {node["id"] for node in sources["graph"]["nodes"]}
+    picks = failure_impact.circuit_failures(CIRCUIT, on_map)
+    assert picks == [failure.Failure(failure.INTERFACE, node=1, interface="Gi0/1", origin=("circuit", 3, "CKT-1001"))]
+    result = _simulate(sources, picks, _square_read(R1_FLOATING), 1, 4)
+    assert result["failed"] == [{"kind": "circuit", "id": 3, "label": "CKT-1001", "parts": ["R1 Gi0/1"]}]
+    row = failure_impact.path_row(PATH, result, set())
+    assert row is not None and (row["before"], row["after"]) == ("allowed", "survives")
+    found = _reach(sources, picks)
+    assert found.failed == set() and found.cut_off == {} and "gigabitethernet0/1" in found.ports[1]
+    # A service that watches the circuit's interface goes down with it.
+    watched = {"member_type": "interface", "host_id": 1, "hostname": "R1", "if_name": "GigabitEthernet0/1"}
+    service = _service(1, "WAN", [{**watched, "group_name": "", "state": "up"}])
+    rows = failure_impact.service_rows([service], found)
+    assert rows[0]["after"] == "down" and rows[0]["members"][0]["label"] == "R1 GigabitEthernet0/1"
+
+
+def test_a_circuit_with_no_device_and_interface_is_refused():
+    loose = {"id": 4, "cid": "CKT-1002", "terminations": [{"site_id": 8, "host_id": 1, "interface_name": ""}]}
+    for circuit in (loose, {"id": 5, "cid": "CKT-1003", "terminations": []}):
+        with pytest.raises(failure.PickError, match="give a termination a device and an interface"):
+            failure_impact.circuit_failures(circuit, {1, 2, 3, 4})
+
+
+# ── Services ─────────────────────────────────────────────────────────────────
+
+
+def test_a_service_with_a_backup_is_degraded_and_one_without_is_down():
+    found = _reach(_map(), [failure.Failure(failure.DEVICE, node=2)])
+    paired = _service(
+        1,
+        "Core routing",
+        [_member(2, "R2", "core"), _member(3, "R3", "core")],
+        uptime_target_pct=99.9,
+        uptime_warning_pct=99.95,
+    )
+    single = _service(2, "Branch voice", [_member(2, "R2"), _member(1, "R1")], uptime_target_pct=99.9)
+    untouched = _service(3, "Edge", [_member(1, "R1")])
+    rows = failure_impact.service_rows([paired, single, untouched], found)
+    assert [(r["name"], r["before"], r["after"], r["sla_at_risk"]) for r in rows] == [
+        ("Branch voice", "up", "down", True),
+        ("Core routing", "up", "degraded", False),
+    ]
+    down, degraded = rows
+    assert down["summary"].startswith("No backup: R2 is required")
+    assert "uptime target of 99.9% over 30 days" in down["summary"]
+    assert degraded["summary"] == "A backup takes over: another member of core is still up."
+    assert degraded["sla"]["uptime_target_pct"] == 99.9
+    assert degraded["members"] == [
+        {
+            "type": "host",
+            "label": "R2",
+            "group": "core",
+            "before": "up",
+            "after": "down",
+            "reason": "Its device is failed.",
+        }
+    ]
+
+
+def test_a_backup_that_is_down_now_is_no_backup():
+    found = _reach(_map(), [failure.Failure(failure.DEVICE, node=2)])
+    service = _service(1, "Core routing", [_member(2, "R2", "core"), _member(3, "R3", "core", state="down")])
+    rows = failure_impact.service_rows([service], found)
+    assert rows[0]["after"] == "down"
+    assert rows[0]["summary"] == "No backup is left: every member of core is down."
+
+
+def test_a_service_member_that_is_cut_off_counts_as_down():
+    found = _reach(_map(), [failure.Failure(failure.LINK_PICK, edge="r4-b1")])
+    rows = failure_impact.service_rows([_service(1, "Branch", [_member(BRANCH, "Branch 01")])], found)
+    assert rows[0]["after"] == "down"
+    assert rows[0]["members"][0]["reason"] == "Its device is cut off from the rest of the map."
+
+
+def test_a_disabled_service_and_a_probe_whose_device_fails():
+    found = _reach(_map(), [failure.Failure(failure.DEVICE, node=2)])
+    off = {**_service(1, "Off", [_member(2, "R2")]), "enabled": False}
+    probe = {"member_type": "probe", "probe_id": 9, "probe_name": "DNS", "probe_host_id": 2, "group_name": ""}
+    probed = _service(2, "Names", [{**probe, "state": "up"}])
+    rows = failure_impact.service_rows([off, probed], found)
+    assert [(r["name"], r["after"]) for r in rows] == [("Names", "unknown")]
+    assert rows[0]["members"][0]["after"] == "unknown" and rows[0]["sla_at_risk"] is False
+
+
+# ── A user limited to some inventory groups ──────────────────────────────────
+
+
+def test_on_a_map_that_is_not_whole_a_cut_off_device_is_unknown_never_unreachable():
+    sources = _map()
+    found = _reach(sources, [failure.Failure(failure.LINK_PICK, edge="r4-b1")], certain=False)
+    rows = failure_impact.device_rows(sources["graph"], found, ALL_UP)
+    assert [(r["label"], r["after"]) for r in rows] == [("Branch 01", "unknown")]
+    assert "you cannot see" in rows[0]["reason"]
+    services = failure_impact.service_rows([_service(1, "Branch", [_member(BRANCH, "Branch 01")])], found)
+    assert services[0]["after"] == "unknown" and services[0]["members"][0]["after"] == "unknown"
+    sites = failure_impact.site_rows([SITE_EAST], MEMBERS, found, ALL_UP)
+    assert sites[0]["after"] == {"state": "unknown", "devices_down": 0, "devices_unknown": 1}
+
+
+IMPACT_API = "/api/topology/failure/impact"
+
+
+@pytest.fixture
+def estate(admin, monkeypatch) -> dict[str, int]:
+    """Groups east (hosts ``a`` and ``c``) and west (host ``b``). Site Both
+    holds ``a`` and ``b``, site Own holds ``c``. On the map ``a`` joins
+    ``b``, ``c`` and a switch that is no inventory host; a caller limited to
+    east is given the map without ``b``."""
+    e: dict[str, int] = {}
+    for key, name in (("east", "fi-east"), ("west", "fi-west")):
+        resp = admin.post("/api/inventory", json={"name": name})
+        assert resp.status_code == 201, resp.text
+        e[key] = int(resp.json()["id"])
+    for key, group, name, ip in (
+        ("a", "east", "fi-edge-a", "192.0.2.10"),
+        ("c", "east", "fi-edge-c", "192.0.2.30"),
+        ("b", "west", "fi-edge-b", "198.51.100.10"),
+    ):
+        resp = admin.post(f"/api/inventory/{e[group]}/hosts", json={"hostname": name, "ip_address": ip})
+        assert resp.status_code == 201, resp.text
+        e[key] = int(resp.json()["id"])
+
+    async def _seed() -> None:
+        for site, hosts, name in (("both", ("a", "b"), "fi-site-both"), ("own", ("c",), "fi-site-own")):
+            e[site] = (await db.create_geo_site(name))["id"]
+            floor = await db.create_geo_floor(e[site], "floor-1")
+            for host in hosts:
+                await db.upsert_geo_placement(floor["id"], e[host], 0.5, 0.5)
+
+    asyncio.run(_seed())
+
+    async def _fake_sources(scope=None) -> dict:
+        whole = scope is None or scope.unrestricted
+        nodes = [_node(e["a"], "fi-edge-a", "192.0.2.10"), _node(e["c"], "fi-edge-c", "192.0.2.30")]
+        nodes.append({"id": "sw-1", "label": "fi-switch", "in_inventory": False})
+        edges = [_edge("a-c", e["a"], f"{G}1", e["c"], f"{G}0"), _edge("a-sw", e["a"], f"{G}2", "sw-1", "")]
+        if whole:
+            nodes.append(_node(e["b"], "fi-edge-b", "198.51.100.10"))
+            edges.append(_edge("a-b", e["a"], f"{G}3", e["b"], f"{G}0"))
+        blocks = {e["a"]: _block({f"{G}1": "203.0.113.1/30"}, []), e["c"]: _block({f"{G}0": "203.0.113.2/30"}, [])}
+        return _sources(nodes, blocks, edges)
+
+    monkeypatch.setattr(meraki_topology, "_trace_sources", _fake_sources)
+    return e
+
+
+def test_api_lists_what_a_failed_device_affects_for_an_administrator(admin, estate):
+    resp = admin.get(f"{IMPACT_API}?device={estate['a']}")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["limited"] is False and body["left_out"] == []
+    assert body["failed"] == [{"kind": "device", "node": estate["a"], "label": "fi-edge-a"}]
+    assert body["saved_paths"] == {
+        "available": True,
+        "checked": 0,
+        "not_checked": 0,
+        "not_affected": 0,
+        "affected": [],
+    }
+    assert {(d["label"], d["after"]) for d in body["devices"]} == {
+        ("fi-edge-a", "down"),
+        ("fi-edge-b", "unreachable"),
+        ("fi-edge-c", "unreachable"),
+        ("fi-switch", "unreachable"),
+    }
+    assert [(s["name"], s["after"]["state"]) for s in body["sites"]] == [
+        ("fi-site-both", "down"),
+        ("fi-site-own", "down"),
+    ]
+    assert body["services"] == []
+
+
+def test_api_refuses_no_pick_an_unknown_one_and_a_site_tied_to_nothing(admin, estate):
+    assert admin.get(IMPACT_API).status_code == 400
+    assert admin.get(f"{IMPACT_API}?device=424242").status_code == 400
+    assert admin.get(f"{IMPACT_API}?site=424242").status_code == 404
+    assert admin.get(f"{IMPACT_API}?circuit=424242").status_code == 404
+    empty = asyncio.run(db.create_geo_site("fi-site-empty"))["id"]
+    refused = admin.get(f"{IMPACT_API}?site={empty}")
+    assert refused.status_code == 400, refused.text
+    assert "Nothing on the map is tied to site fi-site-empty" in refused.json()["error"]["message"]
+
+
+def test_api_answers_a_limited_user_over_what_it_may_read_and_says_what_is_left_out(admin, estate):
+    limited = user_client(admin, "fi-limited", features=["topology"], read_groups=[estate["east"]])
+    resp = limited.get(f"{IMPACT_API}?link=a-sw")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["limited"] is True
+    assert body["saved_paths"]["available"] is False and body["saved_paths"]["affected"] == []
+    assert body["left_out"] == [
+        failure_impact.LEFT_OUT_PATHS,
+        failure_impact.LEFT_OUT_HIDDEN,
+        failure_impact.LEFT_OUT_LINKS,
+        failure_impact.LEFT_OUT_SERVICES,
+    ]
+    # The switch loses the only link the user can see: unknown, never unreachable.
+    assert [(d["label"], d["after"]) for d in body["devices"]] == [("fi-switch", "unknown")]
+    assert "fi-edge-b" not in resp.text and "fi-site-both" not in resp.text
+
+    # A device outside its groups is not on its map: the answer of one that does not exist.
+    assert limited.get(f"{IMPACT_API}?device={estate['b']}").status_code == 400
+    assert limited.get(f"{IMPACT_API}?link=a-b").status_code == 400
+    # A site with a device it cannot read is the site that does not exist.
+    assert limited.get(f"{IMPACT_API}?site={estate['both']}").status_code == 404
+    own = limited.get(f"{IMPACT_API}?site={estate['own']}")
+    assert own.status_code == 200, own.text
+    assert own.json()["failed"] == [
+        {"kind": "site", "id": estate["own"], "label": "fi-site-own", "parts": ["fi-edge-c"]}
+    ]
+    assert [(s["name"], s["failed"], s["after"]["state"]) for s in own.json()["sites"]] == [
+        ("fi-site-own", True, "down")
+    ]
+    assert [(d["label"], d["after"]) for d in own.json()["devices"]] == [("fi-edge-c", "down")]
+    outsider = user_client(admin, "fi-outsider", features=["inventory"])
+    assert outsider.get(f"{IMPACT_API}?device={estate['a']}").status_code == 403
