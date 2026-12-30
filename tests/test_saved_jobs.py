@@ -89,7 +89,8 @@ def env(monkeypatch, request):
     ctx = _run(_groups())
     ctx["admin"] = admin
     ctx["owner"] = user_client(admin, "sj-owner", features=WRITE)
-    ctx["mate"] = user_client(admin, "sj-mate", features=WRITE)
+    # Also manages their own credentials: one test deletes the one they chose.
+    ctx["mate"] = user_client(admin, "sj-mate", features=[*WRITE, "credentials", "credentials.write"])
     ctx["viewer"] = user_client(admin, "sj-viewer", features=["jobs"])
     ctx["scoped"] = user_client(admin, "sj-scoped", features=WRITE, write_groups=[ctx["g2"]])
     ctx["outsider"] = user_client(admin, "sj-outsider", features=["inventory"])
@@ -161,6 +162,18 @@ def _job(job_id: int) -> dict:
 
 def _stored(saved_job_id: int) -> dict | None:
     return _run(db.get_saved_job(saved_job_id))
+
+
+def _delete_task(filename: str) -> None:
+    """Delete every task with ``filename``: the one a test made and the one
+    the first start adds for each registered task class."""
+
+    async def _all():
+        for row in await db.get_all_playbooks():
+            if row["filename"] == filename:
+                await db.delete_playbook(row["id"])
+
+    _run(_all())
 
 
 def _edit_body(env, version: int, **over) -> dict:
@@ -614,7 +627,7 @@ def test_missing_task(env):
     owner = env["owner"]
     once = _run(db.create_playbook("sj-once", _SavedJobOnce.filename, input_schema=SCHEMA))
     sid = _new(owner, env, playbook_id=once, credential_id=env["owner_cred"])
-    _run(db.delete_playbook(once))
+    _delete_task(_SavedJobOnce.filename)
 
     one = owner.get(f"{API}/{sid}").json()
     assert one["playbook_id"] is None
@@ -635,7 +648,7 @@ def test_a_task_that_comes_back_is_linked_again(env):
     owner = env["owner"]
     once = _run(db.create_playbook("sj-once", _SavedJobOnce.filename, input_schema=SCHEMA))
     sid = _new(owner, env, playbook_id=once, credential_id=env["owner_cred"])
-    _run(db.delete_playbook(once))
+    _delete_task(_SavedJobOnce.filename)
     assert owner.get(f"{API}/{sid}").json()["problems"][0]["field"] == "playbook_id"
 
     again = _run(db.create_playbook("sj-once", _SavedJobOnce.filename, input_schema=SCHEMA))
