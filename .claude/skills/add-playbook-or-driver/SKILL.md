@@ -23,8 +23,7 @@ description: Use when adding a Plexus playbook in templates/playbooks/ or an SSH
    `filename = "<name>.py"`; declare `parameters_schema` (include
    `*SESSION_INPUTS` for SSH playbooks); honour `dry_run` or set
    `supports_dry_run = False`.
-3. Vendor-specific commands belong in the driver (a `Driver` method), not in
-   `if device_type ==` chains.
+3. Put vendor commands in `Driver` methods, not `if device_type ==` chains.
 4. Add it to `BUILTIN_PLAYBOOK_FILES` in `netcontrol/routes/playbooks.py`.
 5. Tests: `tests/test_<name>_playbook.py` driving `execute_playbook` with a fake
    session (pattern: `tests/test_snmpv3_playbook.py`,
@@ -38,19 +37,20 @@ description: Use when adding a Plexus playbook in templates/playbooks/ or an SSH
    `display_name`; override only the capabilities it supports. A CLI platform
    also gets a `show_commands` allow list with its alert `topics` (`netcontrol/drivers/show_commands.py`).
 2. Import the module in `netcontrol/drivers/__init__.py`.
-3. Other device-type lists (grep an existing type such as `juniper_junos`):
+3. Check device-type lists (grep `juniper_junos`):
    `_SSH_SESSION_TYPES` and type inference in `netcontrol/routes/inventory.py`,
    SNMP detection in `netcontrol/routes/snmp.py`, `DEVICE_TYPE_MAP` in
-   `netcontrol/ansible_device_types.py` (with its collection in
-   `requirements-ansible.yml` and `requirements-ansible-git.yml`, or an `UNSUPPORTED_DEVICE_TYPES` entry, and a
-   row in `docs/jobs.md`; `python tools/check_ansible_collections.py`), `netcontrol/health_checks.py`,
+   `netcontrol/ansible_device_types.py` (pin the collection in
+   `requirements-ansible.yml` and `requirements-ansible-git.yml` or give a reason
+   in `UNSUPPORTED_DEVICE_TYPES`; add a `docs/jobs.md` row either way;
+   run `python tools/check_ansible_collections.py`), `netcontrol/health_checks.py`,
    `netcontrol/module_health.py`, `netcontrol/hardware_components.py`,
    `netcontrol/integrations/pathtrace/platforms.py`, frontend
    `src/lib/deviceTypes.ts`.
 4. Vendor parity: a version classifier in
    `netcontrol/integrations/software/versions.py`, an advisory source or a
    documented gap, a per-vendor doc, and `docs/vendor-monitoring-coverage.md`.
-5. Tests: cases in `tests/test_drivers.py` (or a vendor file such as
-   `tests/test_aruba_drivers.py`) built from invented sample output.
+5. Test with invented output in `tests/test_drivers.py` or a vendor file
+   like `tests/test_aruba_drivers.py`.
 
 Finish: `python tools/verify.py` (it rebuilds the agent index).
