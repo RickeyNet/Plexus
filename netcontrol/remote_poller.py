@@ -63,7 +63,15 @@ import httpx
 
 import netcontrol.routes.monitoring as monitoring
 import netcontrol.routes.state as state
-from netcontrol import custom_oids, ipsec_health, path_tests, poll_schedule, synthetic_probes
+from netcontrol import (
+    custom_oids,
+    device_definitions,
+    health_checks,
+    ipsec_health,
+    path_tests,
+    poll_schedule,
+    synthetic_probes,
+)
 from netcontrol.remote_poller_protocol import (
     ALLOW_HTTP_ENV,
     MAX_BUFFER_PER_HOST,
@@ -246,9 +254,30 @@ def _custom_entries(raw: Any) -> list:
     if raw is None:
         return []
     try:
-        return custom_oids.parse_entries(raw)
+        return custom_oids.parse_entries(raw, most=custom_oids.MAX_OIDS_PER_HOST)
     except ValueError:
         return []
+
+
+def _health_plans(raw: Any) -> dict[str, tuple]:
+    """The health plan central sent for each device type that has a device
+    definition (the work's ``health_tables``), compiled with the validator
+    a definition file goes through. One that is refused (a reader this
+    version does not have, a limit, a wrong value) is logged and left out:
+    its hosts read the plan this version has for their device type."""
+    plans: dict[str, tuple] = {}
+    if not isinstance(raw, dict):
+        return plans
+    for device_type, plan in list(raw.items())[: device_definitions.MAX_DEFINITIONS]:
+        try:
+            plans[str(device_type)] = device_definitions.compile_remote_plan(plan)
+        except device_definitions.DefinitionError as exc:
+            LOGGER.warning("remote poller: health plan of device type %s refused: %s", str(device_type)[:64], exc)
+        except Exception as exc:  # a plan must never stop the work of the other hosts
+            LOGGER.warning(
+                "remote poller: health plan of device type %s not read: %s", str(device_type)[:64], type(exc).__name__
+            )
+    return plans
 
 
 def parse_work(data: dict) -> tuple[dict[str, Any], list[tuple[dict, dict]], set[int]]:
@@ -257,6 +286,7 @@ def parse_work(data: dict) -> tuple[dict[str, Any], list[tuple[dict, dict]], set
     settings = clean_settings(data.get("settings"))
     maps_raw = data.get("oid_maps")
     oid_maps: dict = maps_raw if isinstance(maps_raw, dict) else {}
+    health_plans = _health_plans(data.get("health_tables"))
     hosts: list[tuple[dict, dict]] = []
     hosts_raw = data.get("hosts")
     raw_hosts: list = hosts_raw if isinstance(hosts_raw, list) else []
@@ -283,6 +313,8 @@ def parse_work(data: dict) -> tuple[dict[str, Any], list[tuple[dict, dict]], set
             monitoring._REMOTE_OID_MAP_KEY: {str(k): str(v) for k, v in oid_map.items() if isinstance(v, str)},
             custom_oids.REMOTE_ENTRIES_KEY: _custom_entries(raw.get("custom_oids")),
         }
+        if device_type in health_plans:
+            host[health_checks.REMOTE_PLAN_KEY] = health_plans[device_type]
         snmp_raw = raw.get("snmp")
         snmp: dict = snmp_raw if isinstance(snmp_raw, dict) else {"enabled": False}
         hosts.append((host, snmp))

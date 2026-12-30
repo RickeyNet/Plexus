@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added: Monitoring: Plexus can now read a kind of SNMP device from a **device definition**, a file that lists its CPU, memory and uptime objects, its power supply, fan and temperature tables and its special readings. The values use the same metrics, checks and alerts as other devices, on central and on remote pollers. The first definition covers the Fortinet FortiGate and reads what was read before. See [Device definitions](docs/monitoring.md#device-definitions).
+- Fixed: Monitoring: a host on a remote poller with more than 50 custom OID entries from several profiles no longer loses all of them.
 - Fixed: The [Software Versions export](docs/software-versions.md#export-to-excel) now uses the page's labels for filters, lifecycle statuses and alert severities. For example, **Summary** shows **Meraki** and **Ended** instead of `meraki` and `end_of_life`.
 - Fixed: Overlapping refreshes no longer mark a confirmed [Meraki software alert](docs/software-versions.md#alerts) as **Unconfirmed** and send a duplicate notification on the next refresh.
 - Software: Anyone who can view **Software > Versions** can now use [**Export to Excel**](docs/software-versions.md#export-to-excel) to download devices and their open alerts, with a tab for each source. The workbook follows the search, platform, source and end-of-life filters.

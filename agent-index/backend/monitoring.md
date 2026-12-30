@@ -19,6 +19,7 @@ Vendor collection: [integrations.md](integrations.md). [Routes and gates](../gen
 | Per-domain health modules | `module_health`, `environment_health`, `poe_health`, `routing_health`, `ha_health`, `layer2_health`, `ipsec_health`, `qos_health`, `wireless_health`, `dhcp_pools`, `route_monitor`, `interface_rules`, `device_restart`, `custom_oids`, `measured_values` (all `netcontrol/*.py`) |
 | Vendor poll extras | `integrations/apc/snmp.py`, `integrations/synology/snmp.py`, `integrations/opnsense/health.py` (via `_VENDOR_ALERTS`, `_VENDOR_STATES`) |
 | CPU / memory from OID walks | `netcontrol/cpu_memory.py`; `tests/test_cpu_memory_reads.py` (per vendor family) |
+| Device definitions: a device type's OID map, health plan (`use` readers, declared tables) and readings as YAML data; the work's `health_tables` | `netcontrol/device_definitions/` (`parse_definition`, `definition_for`, `compile_remote_plan`, the built-in `<key>.yaml` files); hooks in `metrics_engine.resolve_oids_for_device`, `health_checks.plan_for_device` (`SOURCES`, `GROUPS`), `custom_oids.entries_for_host`; `tests/test_device_definitions.py` |
 | Custom pollers: OID profiles, MIBs, walk, REST | `netcontrol/custom_oids.py`, `safe_expr.py`, `snmp_mibs.py`, `rest_pollers.py`; routes `reporting.py`, `rest_pollers.py` |
 | Status poll; interface choices and walks | `netcontrol/status_poll.py`, `interface_choices.py` |
 | Interface history tiers, day partitions, capacity trend (`interface_utilization_trends`) | `netcontrol/interface_history.py`, `routes/db/interface_history.py` |

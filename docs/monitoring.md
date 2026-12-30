@@ -813,6 +813,41 @@ which row it compares, such as *highest row*). The device page's
 and table row, text and enum names included, kept until the next poll that
 reads the device.
 
+### Device definitions
+
+A **device definition** is a file shipped with Plexus that says how one
+kind of SNMP device is read: its CPU, memory and uptime objects, its power
+supply, fan and temperature tables, and readings special to it. The poll
+finds the definition by the host's device type. The first one covers the
+Fortinet FortiGate, and reads exactly what Plexus read from a FortiGate
+before; definitions for kinds of device Plexus did not know follow.
+
+What a definition reads lands where the same values of other devices do:
+
+- CPU, memory and uptime are the host's ordinary metrics.
+- Power supplies, fans and temperature sensors raise the alerts of
+  [Power supplies, fans and temperature](#power-supplies-fans-and-temperature),
+  one per item down. A state the definition does not list shows as
+  `state <n>` and raises nothing.
+- A special reading is a custom metric, charted and alerted on like an entry
+  of a [custom OID profile](#custom-oid-profiles).
+
+Your own settings come first. A **Built-in Vendor OIDs** entry you add for a
+device type still decides its CPU, memory and uptime objects. The entries
+of your OID profiles are read before a definition's readings, and an entry
+with the same metric name replaces the reading. A host already at the
+profile limits reads what its profiles say.
+
+A definition that is not valid is not used at all. Plexus logs its name
+with the line at fault, and the device type reads what it read without the
+definition; every other definition and every other host are unaffected.
+
+A host polled by a [remote poller](#remote-pollers) is read the same way:
+the poller receives the definition's objects, tables and readings with its
+work and checks them before it uses them. A poller too old to read a
+definition's tables keeps the tables its own version has for the device
+type; CPU, memory and the special readings are still read.
+
 ### REST pollers
 
 A **REST poller** (on **Configure > OID Profiles**, under **REST pollers**)

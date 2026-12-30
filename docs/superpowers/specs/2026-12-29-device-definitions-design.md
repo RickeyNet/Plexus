@@ -1,8 +1,26 @@
 # Ready-made device definitions
 
-Status: design only (no application code changes with this document; calls
-made by the assistant under the "fewer questions, just build" rule; not yet
-reviewed by the owner).
+Status: design (calls made by the assistant under the "fewer questions, just
+build" rule; not yet reviewed by the owner). Built so far: the format, the
+loader and validator, the poll's use of a definition on central and on
+remote pollers, and the Fortinet FortiGate file with today's numbers only
+(`netcontrol/device_definitions/`). Three points differ from the text
+below, each for a reason found while building:
+
+- The module and the files share one package folder
+  (`netcontrol/device_definitions/__init__.py`), since a module and a folder
+  of one name cannot both exist.
+- The work's `health_tables` key carries a definition's whole `health` list
+  (readers by name and declared tables), not the declared tables alone, so
+  a poller reads central's plan and never a mix of two versions.
+- A declared table must be the only source of each of its kinds on a
+  device: a check's alerts are keyed by the row index alone, so two tables
+  of one kind would close each other's alerts. A `use` item may also give
+  `kinds`, which the Cisco plans need (the sensor threshold table read for
+  its optics only).
+
+Not built yet: recognition and identity at discovery, an administrator's
+own definitions, the pages, and the notices on the device and poller pages.
 
 ## Scope
 
