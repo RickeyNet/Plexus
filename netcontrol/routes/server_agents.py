@@ -11,7 +11,7 @@ from typing import Annotated, Any, Literal
 
 import routes.database as db
 from fastapi import APIRouter, HTTPException, Query, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
 from routes.db import server_agents as store
 
 from netcontrol import server_agent_protocol as protocol
@@ -158,13 +158,49 @@ class HealthReport(Report):
     storage: Storage | None = None  # agents before storage readings omit it
 
 
+class FirewallProfile(BaseModel):
+    """One Windows Firewall profile. None is a value the agent could not read."""
+
+    model_config = _STRICT
+    name: Literal["domain", "private", "public"]
+    enabled: bool | None = None
+    inbound: Literal["block", "allow"] | None = None
+    connected: bool | None = None  # a connected network uses this profile
+
+
 class Firewall(Check):
-    backend: Literal["ufw", "firewalld", "nftables"] | None = None
+    backend: Literal["ufw", "firewalld", "nftables", "windows"] | None = None
     active: bool | None = None
     incoming: Literal["deny", "reject", "allow"] | None = None
     default_zone: Text | None = None
     active_zones: list[Text] | None = Field(default=None, max_length=32)
     input_policies: list[Text] | None = Field(default=None, max_length=8)
+    profiles: list[FirewallProfile] | None = Field(default=None, max_length=3)
+
+    @model_validator(mode="after")
+    def _windows_sends_its_profiles(self) -> Firewall:
+        # Plexus judges a Windows firewall from its three profiles alone, so a
+        # completed read without them, or with a verdict of its own, is refused.
+        windows = self.backend == "windows"
+        if self.profiles is not None and not windows:
+            raise ValueError("only a Windows report has firewall profiles")
+        if windows and self.status == "ok":
+            if {profile.name for profile in self.profiles or []} != {"domain", "private", "public"}:
+                raise ValueError("a Windows firewall read names its three profiles once each")
+            if self.active is not None or self.incoming is not None:
+                raise ValueError("a Windows firewall read is judged from its profiles")
+        return self
+
+
+class DefenderCheck(Check):
+    """Microsoft Defender on a Windows server. None is a value the agent could not read."""
+
+    model_config = _STRICT
+    # off: the antivirus service is not running; passive: another product is the active antivirus.
+    mode: Literal["active", "passive", "off"] | None = None
+    antivirus_enabled: bool | None = None
+    realtime_enabled: bool | None = None
+    signature_age_days: Annotated[int, Field(ge=0, le=100_000)] | None = None
 
 
 class ServerCves(CveCheck):
@@ -183,7 +219,7 @@ OsField = Annotated[str, Field(max_length=200)]
 
 class PostureReport(Report):
     kind: Literal["posture"]
-    source: Literal["canonical", "dnf", "arch", "debian"] | None = None
+    source: Literal["canonical", "dnf", "arch", "debian", "windows"] | None = None
     # os-release VERSION_ID and VERSION_CODENAME and the running kernel; earlier agents omit them.
     release: OsField | None = None
     codename: OsField | None = None
@@ -196,6 +232,7 @@ class PostureReport(Report):
     unattended: UnattendedCheck | None = None
     image_cves: ImagesCheck | None = None
     smart: SmartCheck | None = None
+    defender: DefenderCheck | None = None  # Windows agents only
 
 
 _BODY = TypeAdapter(Annotated[HealthReport | PostureReport, Field(discriminator="kind")])
@@ -368,7 +405,7 @@ def conditions(row: dict, now: datetime) -> dict[str, tuple[str | None, float | 
         result["server_storage"] = storage
     if report is not None:
         # The package CVE check is the server's assessment (evaluate_agents puts it in the row).
-        result.update(posture.posture_conditions(row.get("cves"), report.get("firewall")))
+        result.update(posture.posture_conditions(row.get("cves"), report.get("firewall"), report.get("defender")))
     return result
 
 
@@ -460,6 +497,7 @@ async def _evaluate_agent(row: dict, opened: set[str]) -> None:
             updates=report.get("updates"),
             firewall=report.get("firewall"),
             docker=(row.get("health") or {}).get("docker"),
+            defender=report.get("defender"),
         )
         await store.record_posture_history(host, str(row["posture_at"]), samples)
 

@@ -397,6 +397,14 @@ Linux agents of this and earlier releases are unaffected.
 | The agent list and Readings page | show Windows and its version; hide md, ZFS, packages and Docker rows that do not apply instead of showing them as failed; the section title "Linux server agents" becomes "Server agents" |
 | Docs | a new `docs/windows-server-monitoring.md` and its entry in `netcontrol/docs_catalog.py`; `docs/api-reference.md`; `docs/vendor-monitoring-coverage.md`; `CHANGELOG.md` |
 
+As built, the posture report differs from the table in three ways. The agent
+sends the three firewall `profiles` (name, `enabled`, `inbound`, `connected`)
+and no `active` or `incoming` of its own: Plexus judges the profiles in use,
+so a value the agent could not read cannot clear an alert. Microsoft Defender
+is a reading the table did not have (`defender`: `mode`, `antivirus_enabled`,
+`realtime_enabled`, `signature_age_days`, alert `server_defender`). CVEs from
+pending security updates and the automatic update setting are not sent yet.
+
 Enrolment, rotation, revocation, the token format, the rate limit, the five
 minute heartbeat and the metric names stay as they are. `mounts` keys and
 service names are free text of up to 200 characters already, so `C:` and

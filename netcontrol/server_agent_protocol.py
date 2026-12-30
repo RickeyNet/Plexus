@@ -12,7 +12,9 @@ MAX_MOUNTS = 16
 DISK_WARNING = 90
 MAX_ARRAYS = 32  # md arrays and ZFS pools per report
 MAX_DISKS = 16  # SMART reads per posture run
+POSTURE_INTERVAL = 30 * 60  # the Windows service sends a posture report this often
 POSTURE_STALE_SECONDS = 2 * 3600
+DEFENDER_SIGNATURE_DAYS = 7  # Microsoft Defender definitions older than this raise an alert
 MAX_PACKAGES = 10_000  # inventory rows per report; the reported total stays the real count
 # Every value of an inventory row: a dpkg or pacman package name or version
 # (Debian Policy names and versions, Arch pkgname and epoch:pkgver-pkgrel).

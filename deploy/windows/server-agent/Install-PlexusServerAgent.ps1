@@ -2,7 +2,7 @@
 #Requires -RunAsAdministrator
 <#
 .SYNOPSIS
-Install or update the Plexus Windows Server health reporting service.
+Install or update the Plexus Windows Server health and security posture reporting service.
 .DESCRIPTION
 Run from a signed package in elevated 64-bit Windows PowerShell. Supply the
 expected signing certificate thumbprint independently. -TrustPublisher adds
@@ -200,10 +200,14 @@ function Remove-Agent {
     Write-Host 'Removed the service. Revoke the server token in Plexus.'
 }
 
-function New-ServiceHost([int]$Interval) {
+function New-ServiceHost([int]$Interval, [int]$PostureInterval) {
     # Compile only this signed source, with the .NET Framework on the server.
     # SCM needs a ServiceBase entry point; each report still runs in a fresh
     # PowerShell process with the service token, no profile and a hard deadline.
+    # Health and security posture run on their own threads, so a slow update
+    # search never delays the heartbeat. A refused or failed posture report
+    # (one sent too soon after a restart, for example) is tried again after
+    # five minutes.
     $source = @'
 using System;
 using System.Diagnostics;
@@ -213,26 +217,30 @@ using System.Threading;
 
 sealed class Agent : ServiceBase {
     readonly ManualResetEvent stop = new ManualResetEvent(false);
-    Thread worker;
+    Thread[] workers;
     public static void Main() { Run(new Agent()); }
     Agent() { ServiceName = "PlexusServerAgent"; AutoLog = false; CanShutdown = true; }
     protected override void OnStart(string[] args) {
         stop.Reset();
-        worker = new Thread(ReportLoop);
-        worker.Start();
+        workers = new Thread[] {
+            new Thread(() => ReportLoop("health", "Health", INTERVAL * 1000L, INTERVAL * 1000L, 120000, 204, 1)),
+            new Thread(() => ReportLoop("posture", "Security posture", POSTURE * 1000L, 300000, 900000, 205, 2))
+        };
+        foreach (Thread worker in workers) worker.Start();
     }
     protected override void OnShutdown() { OnStop(); }
-    protected override void OnStop() { stop.Set(); worker.Join(); }
+    protected override void OnStop() { stop.Set(); foreach (Thread worker in workers) worker.Join(); }
 
-    void ReportLoop() {
+    void ReportLoop(string kind, string label, long interval, long retry, long deadline, int acceptedId, int failedId) {
         string folder = AppDomain.CurrentDomain.BaseDirectory;
         var command = new ProcessStartInfo {
             FileName = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
             Arguments = "-NoProfile -NonInteractive -ExecutionPolicy AllSigned -File \"" +
-                        Path.Combine(folder, "Send-PlexusReport.ps1") + "\" health",
+                        Path.Combine(folder, "Send-PlexusReport.ps1") + "\" " + kind,
             WorkingDirectory = folder, UseShellExecute = false, CreateNoWindow = true
         };
         bool? previous = null;
+        long wait;
         var clock = new Stopwatch();
         do {
             clock.Restart();
@@ -240,7 +248,7 @@ sealed class Agent : ServiceBase {
             try {
                 using (var child = Process.Start(command)) {
                     while (!child.WaitForExit(250)) {
-                        if (stop.WaitOne(0) || clock.ElapsedMilliseconds >= 120000) {
+                        if (stop.WaitOne(0) || clock.ElapsedMilliseconds >= deadline) {
                             child.Kill();
                             child.WaitForExit();
                             break;
@@ -253,18 +261,19 @@ sealed class Agent : ServiceBase {
             if (stop.WaitOne(0)) return;
             if (previous != accepted) {
                 try {
-                    EventLog.WriteEntry(accepted ? "Health report accepted (HTTP 204)." : "Health report failed.",
-                        accepted ? EventLogEntryType.Information : EventLogEntryType.Warning, accepted ? 204 : 1);
+                    EventLog.WriteEntry(label + (accepted ? " report accepted (HTTP 204)." : " report failed."),
+                        accepted ? EventLogEntryType.Information : EventLogEntryType.Warning, accepted ? acceptedId : failedId);
                 } catch (Exception) { /* Logging must not stop reporting. */ }
                 previous = accepted;
             }
-        } while (!stop.WaitOne((int)Math.Max(1000, INTERVAL * 1000 - clock.ElapsedMilliseconds)));
+            wait = (accepted ? interval : retry) - clock.ElapsedMilliseconds;
+        } while (!stop.WaitOne((int)Math.Max(1000, wait)));
     }
 }
 '@
     $cs = Join-Path $stage 'host.cs'
     $exe = Join-Path $stage 'PlexusServerAgent.exe'
-    [IO.File]::WriteAllText($cs, $source.Replace('INTERVAL', [string]$Interval))
+    [IO.File]::WriteAllText($cs, $source.Replace('INTERVAL', [string]$Interval).Replace('POSTURE', [string]$PostureInterval))
     & $compiler /nologo /noconfig /target:winexe /reference:System.dll /reference:System.ServiceProcess.dll "/out:$exe" $cs
     if ($LASTEXITCODE) { throw 'Could not build the Windows service host.' }
     [IO.File]::Delete($cs)
@@ -309,7 +318,7 @@ function Install-Agent {
     if ($version -notmatch "^$versionPattern`$") { throw 'Invalid agent version.' }
     $release = Join-Path $code $version
     Import-Module $manifest -Force
-    New-ServiceHost (Get-PlexusProtocol).HealthInterval
+    New-ServiceHost (Get-PlexusProtocol).HealthInterval (Get-PlexusProtocol).PostureInterval
 
     if (-not [IO.File]::Exists($config)) {
         if ([IO.File]::Exists($token)) { throw 'Restore config.json before reusing an existing token.' }

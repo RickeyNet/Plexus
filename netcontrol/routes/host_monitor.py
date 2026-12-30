@@ -213,7 +213,7 @@ def forget_assessment(subject: str) -> None:
 # ── Posture alert conditions (agent and local report) ───────────────────────
 
 Condition = tuple[str | None, float | None]
-POSTURE_METRICS = ("server_cves_critical", "server_cves_high", "server_firewall")
+POSTURE_METRICS = ("server_cves_critical", "server_cves_high", "server_firewall", "server_defender")
 ALERT_SEVERITY = {"server_cves_critical": "critical"}
 
 
@@ -239,12 +239,95 @@ def firewall_condition(check: dict[str, Any] | None, backend: str = "") -> Condi
         return None
     if check["status"] != "ok":
         return (None, None)
+    if check.get("backend") == "windows":
+        return _windows_firewall_condition(check)
     name = check.get("backend") or backend or "host"
     if check.get("active") is False:
         return (f"The {name} firewall is inactive", 1.0)
     if check.get("incoming") == "allow":
         return (f"The {name} firewall allows incoming traffic by default", 1.0)
     return (None, None)
+
+
+def windows_firewall(check: dict[str, Any]) -> tuple[list[str], list[str], bool]:
+    """A Windows report's profiles that are off, those that allow incoming
+    traffic by default, and whether every reading that decides it is known.
+
+    Only the profiles in use are judged: those a connected network has. All
+    three are judged when no network is connected or that could not be read.
+    A value the agent could not read is unknown, never on or blocked.
+    """
+    profiles = check.get("profiles") or []
+    used = [profile for profile in profiles if profile.get("connected")]
+    if not used or any(profile.get("connected") is None for profile in profiles):
+        used = profiles
+    off = [profile["name"] for profile in used if profile.get("enabled") is False]
+    allow = [profile["name"] for profile in used if profile.get("inbound") == "allow"]
+    known = len(profiles) == 3 and all(
+        profile.get("enabled") is not None and profile.get("inbound") is not None for profile in used
+    )
+    return off, allow, known
+
+
+def _windows_firewall_condition(check: dict[str, Any]) -> Condition | None:
+    off, allow, known = windows_firewall(check)
+    problems = []
+    if off:
+        problems.append(f"Windows Firewall is off for the {', '.join(off)} profile(s)")
+    if allow:
+        problems.append(f"Windows Firewall allows incoming traffic by default for the {', '.join(allow)} profile(s)")
+    if problems:
+        return ("; ".join(problems), float(len(set(off) | set(allow))))
+    return (None, None) if known else None
+
+
+def firewall_active(check: dict[str, Any] | None) -> bool | None:
+    """Whether the firewall of a completed read is on; None when that is not known."""
+    if not check or check["status"] != "ok":
+        return None
+    if check.get("backend") != "windows":
+        return check.get("active")
+    off, _, known = windows_firewall(check)
+    return False if off else (True if known else None)
+
+
+def defender_problems(check: dict[str, Any]) -> list[str] | None:
+    """What is wrong with Microsoft Defender in a completed read; None when
+    the read leaves that unknown. In passive mode another product protects
+    the server, so Defender's own protection and definitions are not judged."""
+    mode = check.get("mode")
+    if mode == "off":
+        return ["Microsoft Defender is not running"]
+    if mode == "passive":
+        return []
+    if mode != "active":
+        return None
+    problems = []
+    if check.get("antivirus_enabled") is False:
+        problems.append("Microsoft Defender antivirus is off")
+    if check.get("realtime_enabled") is False:
+        problems.append("Microsoft Defender real-time protection is off")
+    age = check.get("signature_age_days")
+    if age is not None and age > protocol.DEFENDER_SIGNATURE_DAYS:
+        problems.append(f"Microsoft Defender definitions are {age} days old")
+    if problems:
+        return problems
+    unknown = age is None or check.get("antivirus_enabled") is None or check.get("realtime_enabled") is None
+    return None if unknown else []
+
+
+def defender_condition(check: dict[str, Any] | None) -> Condition | None:
+    """Microsoft Defender off, without real-time protection or with old
+    definitions. Not installed (unavailable) is nothing to watch; a report
+    without the reading, a failed read or an unread value is unknown."""
+    if check is None or check["status"] == "error":
+        return None
+    if check["status"] != "ok":
+        return (None, None)
+    problems = defender_problems(check)
+    if problems is None:
+        return None
+    return ("; ".join(problems), float(len(problems))) if problems else (None, None)
 
 
 def container_condition(docker: dict[str, Any] | None) -> Condition | None:
@@ -261,11 +344,16 @@ def container_condition(docker: dict[str, Any] | None) -> Condition | None:
     return (None, None) if len(containers) == docker.get("total") else None
 
 
-def posture_conditions(cves: dict[str, Any] | None, firewall: dict[str, Any] | None) -> dict[str, Condition]:
+def posture_conditions(
+    cves: dict[str, Any] | None, firewall: dict[str, Any] | None, defender: dict[str, Any] | None = None
+) -> dict[str, Condition]:
     result = cve_conditions(cves)
     wall = firewall_condition(firewall)
     if wall is not None:
         result["server_firewall"] = wall
+    antivirus = defender_condition(defender)
+    if antivirus is not None:
+        result["server_defender"] = antivirus
     return result
 
 
@@ -311,6 +399,8 @@ HISTORY_METRICS = (
     "server_updates_pending",
     "server_reboot_required",
     "server_firewall_active",
+    "server_defender_protected",
+    "server_defender_signature_age_days",
     "server_containers_running",
     "server_containers_stopped",
     "server_containers_unhealthy",
@@ -324,6 +414,7 @@ def posture_samples(
     updates: dict[str, Any] | None,
     firewall: dict[str, Any] | None,
     docker: dict[str, Any] | None,
+    defender: dict[str, Any] | None = None,
 ) -> list[tuple[str, str, float]]:
     """One report's posture as metric samples (labelled with its source):
     only completed reads, so a failed read is a gap, not a zero."""
@@ -337,8 +428,15 @@ def posture_samples(
             values["server_updates_pending"] = float(updates["total"])
         if updates.get("reboot_required") is not None:
             values["server_reboot_required"] = float(bool(updates["reboot_required"]))
-    if firewall and firewall["status"] == "ok" and firewall.get("active") is not None:
-        values["server_firewall_active"] = float(bool(firewall["active"]))
+    active = firewall_active(firewall)
+    if active is not None:
+        values["server_firewall_active"] = float(active)
+    if defender and defender["status"] == "ok":
+        problems = defender_problems(defender)
+        if problems is not None and defender.get("mode") != "passive":
+            values["server_defender_protected"] = float(not problems)
+        if defender.get("mode") == "active" and defender.get("signature_age_days") is not None:
+            values["server_defender_signature_age_days"] = float(defender["signature_age_days"])
     if docker and docker["status"] == "ok" and len(docker.get("containers") or []) == docker.get("total"):
         containers = docker.get("containers") or []
         problem = container_condition(docker)

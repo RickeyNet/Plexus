@@ -10,6 +10,7 @@ BeforeAll {
     $repo = Resolve-Path (Join-Path $PSScriptRoot '..\..')
     Import-Module (Join-Path $repo 'deploy\windows\server-agent\PlexusServerAgent.psd1') -Force
     $FixturePath = Join-Path $PSScriptRoot 'health-report.json'
+    $PostureFixturePath = Join-Path $PSScriptRoot 'posture-report.json'
     $Settings = [pscustomobject]@{
         server   = 'https://plexus.example.net'
         services = @('W32Time', 'Dnscache', 'Spooler', 'Ghost', 'Hidden')
@@ -57,6 +58,24 @@ Describe 'Windows server agent' {
             MSFT_VirtualDisk = @([pscustomobject]@{ FriendlyName = 'Data'; HealthStatus = 0; OperationalStatus = @(2) })
         }
         $global:PlexusTestStatus = 204
+        $global:PlexusTestNow = [datetime]::new(2026, 1, 3, 12, 0, 0, [DateTimeKind]::Utc)
+        $global:PlexusTestSearched = [datetime]::new(2026, 1, 3, 11, 0, 0, [DateTimeKind]::Utc)
+        $global:PlexusTestUpdates = @(
+            [pscustomobject]@{ Title = '2026-01 Cumulative Update for Windows Server (KB5099001)'; Articles = @('5099001') }
+            [pscustomobject]@{ Title = 'Example Driver Update'; Articles = @() }
+        )
+        $global:PlexusTestRestart = $true
+        $global:PlexusTestFirewall = @(
+            [pscustomobject]@{ Name = 'Domain'; Enabled = 'True'; DefaultInboundAction = 'Block' }
+            [pscustomobject]@{ Name = 'Private'; Enabled = 1; DefaultInboundAction = 4 }
+            [pscustomobject]@{ Name = 'Public'; Enabled = 'False'; DefaultInboundAction = 'Allow' }
+        )
+        $global:PlexusTestNetworks = @([pscustomobject]@{ NetworkCategory = [uint32]2 })
+        $global:PlexusTestDefender = @([pscustomobject]@{
+            AMRunningMode = 'Normal'; AntivirusEnabled = $true; RealTimeProtectionEnabled = $true
+            AntivirusSignatureAge = [uint32]1
+        })
+        $global:PlexusTestAbsent = $false
 
         Mock -ModuleName PlexusServerAgent Write-PlexusLog {}
         Mock -ModuleName PlexusServerAgent Start-Sleep {}
@@ -75,8 +94,28 @@ Describe 'Windows server agent' {
                 'MSFT_PhysicalDisk' { $global:PlexusTestStorage.MSFT_PhysicalDisk }
                 'MSFT_StoragePool' { $global:PlexusTestStorage.MSFT_StoragePool }
                 'MSFT_VirtualDisk' { $global:PlexusTestStorage.MSFT_VirtualDisk }
+                'MSFT_NetConnectionProfile' { $global:PlexusTestNetworks }
+                'MSFT_MpComputerStatus' { $global:PlexusTestDefender }
             }
         }
+        Mock -ModuleName PlexusServerAgent Get-PlexusNow { $global:PlexusTestNow }
+        Mock -ModuleName PlexusServerAgent Get-PlexusPendingUpdates {
+            if ($global:PlexusTestFail -contains 'Updates') { throw (New-Object System.UnauthorizedAccessException 'secret detail') }
+            $global:PlexusTestUpdates
+        }
+        Mock -ModuleName PlexusServerAgent Get-PlexusLastUpdateSearch {
+            if ($global:PlexusTestFail -contains 'LastSearch') { throw (New-Object System.UnauthorizedAccessException 'secret detail') }
+            $global:PlexusTestSearched
+        }
+        Mock -ModuleName PlexusServerAgent Get-PlexusRestartRequired {
+            if ($global:PlexusTestFail -contains 'Restart') { throw (New-Object System.UnauthorizedAccessException 'secret detail') }
+            $global:PlexusTestRestart
+        }
+        Mock -ModuleName PlexusServerAgent Get-PlexusFirewallProfileRows {
+            if ($global:PlexusTestFail -contains 'Firewall') { throw (New-Object System.UnauthorizedAccessException 'secret detail') }
+            $global:PlexusTestFirewall
+        }
+        Mock -ModuleName PlexusServerAgent Test-PlexusCimAbsent { $global:PlexusTestAbsent }
         Mock -ModuleName PlexusServerAgent Get-PlexusServiceKeyNames {
             if ($global:PlexusTestFail -contains 'Registry') {
                 throw (New-Object System.Security.SecurityException 'secret detail')
@@ -354,6 +393,229 @@ Describe 'Windows server agent' {
         }
     }
 
+    Context 'Security posture' {
+        It 'is the report the Plexus server accepts (tests/test_server_agents.py posts the same file)' {
+            $expected = (Get-Content -LiteralPath $PostureFixturePath -Raw).Trim()
+            ConvertTo-PlexusJson (New-PlexusPostureReport -Settings $Settings) | Should -BeExactly $expected
+        }
+
+        It 'counts the pending updates and names each by its article number' {
+            $check = Get-PlexusUpdateCheck -Settings $Settings
+            $check.status | Should -BeExactly 'ok'
+            $check.total | Should -Be 2
+            $check.packages[0].name | Should -BeExactly 'KB5099001'
+            $check.packages[1].name | Should -BeExactly 'Example Driver Update'
+            $check.indexes_refreshed_at | Should -BeExactly '2026-01-03T11:00:00Z'
+            Should -Invoke -ModuleName PlexusServerAgent Get-PlexusPendingUpdates -Times 1 -Exactly -ParameterFilter { -not $Online }
+        }
+
+        It 'keeps no update and one update as lists, and the real count past the limit' {
+            $global:PlexusTestUpdates = @()
+            (ConvertTo-PlexusJson (Get-PlexusUpdateCheck -Settings $Settings)) | Should -BeLike '*"total":0,"packages":`[`],*'
+            $global:PlexusTestUpdates = @([pscustomobject]@{ Title = 'Only Update'; Articles = @() })
+            (ConvertTo-PlexusJson (Get-PlexusUpdateCheck -Settings $Settings)) | Should -BeLike '*"total":1,"packages":`[{*'
+            $global:PlexusTestUpdates = @(1..205 | ForEach-Object { [pscustomobject]@{ Title = "Update $_"; Articles = @() } })
+            $check = Get-PlexusUpdateCheck -Settings $Settings
+            $check.total | Should -Be 205
+            $check.packages.Count | Should -Be 200
+        }
+
+        It 'reads a needed restart as <Value>' -ForEach @(
+            @{ Value = $true }
+            @{ Value = $false }
+        ) {
+            $global:PlexusTestRestart = $Value
+            (Get-PlexusUpdateCheck -Settings $Settings).reboot_required | Should -Be $Value
+        }
+
+        It 'leaves the restart unknown, never false, when it cannot be read' {
+            $global:PlexusTestFail = @('Restart')
+            $check = Get-PlexusUpdateCheck -Settings $Settings
+            $check.status | Should -BeExactly 'ok'
+            $check.Contains('reboot_required') | Should -Be $false
+            $check.total | Should -Be 2
+        }
+
+        It 'sends no count from a search that is <Why>' -ForEach @(
+            @{ Why = 'eight days old'; Searched = [datetime]::new(2025, 12, 26, 11, 0, 0, [DateTimeKind]::Utc); Sent = $true }
+            @{ Why = 'dated in the future'; Searched = [datetime]::new(2026, 2, 1, 0, 0, 0, [DateTimeKind]::Utc); Sent = $false }
+            @{ Why = 'not known to have ever succeeded'; Searched = $null; Sent = $false }
+        ) {
+            $global:PlexusTestSearched = $Searched
+            $global:PlexusTestUpdates = @()  # an empty list from old data must not read as "none pending"
+            $check = Get-PlexusUpdateCheck -Settings $Settings
+            $check.status | Should -BeExactly 'ok'
+            $check.Contains('total') | Should -Be $false
+            $check.Contains('packages') | Should -Be $false
+            $check.Contains('indexes_refreshed_at') | Should -Be $Sent
+            $check.reboot_required | Should -Be $true
+        }
+
+        It 'sends no count when the time of the last search cannot be read' {
+            $global:PlexusTestFail = @('LastSearch')
+            (Get-PlexusUpdateCheck -Settings $Settings).Contains('total') | Should -Be $false
+        }
+
+        It 'asks the update source only when the configuration says online, and dates that search now' {
+            $online = [pscustomobject]@{ update_search = 'online' }
+            $check = Get-PlexusUpdateCheck -Settings $online
+            $check.total | Should -Be 2
+            $check.indexes_refreshed_at | Should -BeExactly '2026-01-03T12:00:00Z'
+            Should -Invoke -ModuleName PlexusServerAgent Get-PlexusPendingUpdates -Times 1 -Exactly -ParameterFilter { $Online }
+        }
+
+        It 'reports a failed update search as failed, not as nothing pending' {
+            $global:PlexusTestFail = @('Updates')
+            $check = Get-PlexusUpdateCheck -Settings $Settings
+            $check.status | Should -BeExactly 'error'
+            $check.Count | Should -Be 1
+        }
+
+        It 'reports a disabled Windows Update service as unavailable' {
+            $global:PlexusTestServices = @([pscustomobject]@{ Name = 'wuauserv'; StartMode = 'Disabled' })
+            (Get-PlexusUpdateCheck -Settings $Settings).status | Should -BeExactly 'unavailable'
+            Should -Invoke -ModuleName PlexusServerAgent Get-PlexusPendingUpdates -Times 0 -Exactly
+        }
+
+        It 'still searches when the state of the update service cannot be read' {
+            $global:PlexusTestFail = @('Win32_Service')
+            (Get-PlexusUpdateCheck -Settings $Settings).total | Should -Be 2
+        }
+
+        It 'turns the firewall value <Value> into <Sent>' -ForEach @(
+            @{ Kind = 'enabled'; Value = 'True'; Sent = $true }
+            @{ Kind = 'enabled'; Value = 1; Sent = $true }
+            @{ Kind = 'enabled'; Value = $true; Sent = $true }
+            @{ Kind = 'enabled'; Value = 'False'; Sent = $false }
+            @{ Kind = 'enabled'; Value = 0; Sent = $false }
+            @{ Kind = 'enabled'; Value = 'NotConfigured'; Sent = $null }
+            @{ Kind = 'enabled'; Value = 2; Sent = $null }
+            @{ Kind = 'enabled'; Value = $null; Sent = $null }
+            @{ Kind = 'inbound'; Value = 'Block'; Sent = 'block' }
+            @{ Kind = 'inbound'; Value = 4; Sent = 'block' }
+            @{ Kind = 'inbound'; Value = 'Allow'; Sent = 'allow' }
+            @{ Kind = 'inbound'; Value = 2; Sent = 'allow' }
+            @{ Kind = 'inbound'; Value = 'NotConfigured'; Sent = $null }
+            @{ Kind = 'inbound'; Value = 0; Sent = $null }
+            @{ Kind = 'inbound'; Value = $null; Sent = $null }
+        ) {
+            ConvertTo-PlexusFirewallValue $Value $Kind | Should -Be $Sent
+        }
+
+        It 'reports the state and default inbound action of each profile and the profiles in use' {
+            $check = Get-PlexusFirewallCheck
+            $check.status | Should -BeExactly 'ok'
+            $check.backend | Should -BeExactly 'windows'
+            ($check.profiles | ForEach-Object { $_.name }) -join ',' | Should -BeExactly 'domain,private,public'
+            ($check.profiles | ForEach-Object { $_.enabled }) -join ',' | Should -BeExactly 'True,True,False'
+            ($check.profiles | ForEach-Object { $_.inbound }) -join ',' | Should -BeExactly 'block,block,allow'
+            ($check.profiles | ForEach-Object { $_.connected }) -join ',' | Should -BeExactly 'True,False,False'
+        }
+
+        It 'sends a profile value it does not recognise, and a profile that is not listed, as unknown' {
+            $global:PlexusTestFirewall = @(
+                [pscustomobject]@{ Name = 'Domain'; Enabled = 'NotConfigured'; DefaultInboundAction = 'NotConfigured' }
+                [pscustomobject]@{ Name = 'Private'; Enabled = 'True' }
+            )
+            $check = Get-PlexusFirewallCheck
+            $check.status | Should -BeExactly 'ok'
+            $check.profiles.Count | Should -Be 3
+            foreach ($item in $check.profiles) { $item.inbound | Should -Be $null }
+            $check.profiles[0].enabled | Should -Be $null
+            $check.profiles[1].enabled | Should -Be $true
+            $check.profiles[2].enabled | Should -Be $null
+            (ConvertTo-PlexusJson $check) | Should -BeLike '*"name":"public","enabled":null,"inbound":null,*'
+        }
+
+        It 'leaves the profiles in use unknown when the networks cannot be read' {
+            $global:PlexusTestFail = @('MSFT_NetConnectionProfile')
+            $check = Get-PlexusFirewallCheck
+            $check.status | Should -BeExactly 'ok'
+            foreach ($item in $check.profiles) { $item.connected | Should -Be $null }
+            $check.profiles[2].enabled | Should -Be $false
+        }
+
+        It 'marks no profile as in use when no network is connected' {
+            $global:PlexusTestNetworks = @()
+            foreach ($item in (Get-PlexusFirewallCheck).profiles) { $item.connected | Should -Be $false }
+        }
+
+        It 'reports a firewall that <Why> as failed' -ForEach @(
+            @{ Why = 'cannot be read'; Fail = @('Firewall'); Rows = $null }
+            @{ Why = 'lists no profile'; Fail = @(); Rows = @() }
+        ) {
+            $global:PlexusTestFail = $Fail
+            if ($null -ne $Rows) { $global:PlexusTestFirewall = $Rows }
+            $check = Get-PlexusFirewallCheck
+            $check.status | Should -BeExactly 'error'
+            $check.Count | Should -Be 1
+        }
+
+        It 'reads Microsoft Defender running as <Running> as <Mode>' -ForEach @(
+            @{ Running = 'Normal'; Mode = 'active' }
+            @{ Running = 'Passive Mode'; Mode = 'passive' }
+            @{ Running = 'SxS Passive Mode'; Mode = 'passive' }
+            @{ Running = 'EDR Block Mode'; Mode = 'passive' }
+            @{ Running = 'Not running'; Mode = 'off' }
+            @{ Running = 'Something New'; Mode = $null }
+        ) {
+            $global:PlexusTestDefender = @([pscustomobject]@{
+                AMRunningMode = $Running; AntivirusEnabled = $false; RealTimeProtectionEnabled = $false
+                AntivirusSignatureAge = [uint32]12
+            })
+            $check = Get-PlexusDefenderCheck
+            $check.status | Should -BeExactly 'ok'
+            $check.mode | Should -Be $Mode
+            $check.antivirus_enabled | Should -Be $false
+            $check.realtime_enabled | Should -Be $false
+            $check.signature_age_days | Should -Be 12
+        }
+
+        It 'sends Microsoft Defender values it cannot read as unknown, never as on or current' {
+            $global:PlexusTestDefender = @([pscustomobject]@{ AMRunningMode = 'Normal'; AntivirusSignatureAge = [uint32]4294967295 })
+            $check = Get-PlexusDefenderCheck
+            $check.status | Should -BeExactly 'ok'
+            $check.mode | Should -BeExactly 'active'
+            $check.antivirus_enabled | Should -Be $null
+            $check.realtime_enabled | Should -Be $null
+            $check.signature_age_days | Should -Be $null
+            (ConvertTo-PlexusJson $check) | Should -BeLike '*"antivirus_enabled":null,"realtime_enabled":null,"signature_age_days":null*'
+        }
+
+        It 'tells Microsoft Defender not installed from not readable' {
+            $global:PlexusTestFail = @('MSFT_MpComputerStatus')
+            (Get-PlexusDefenderCheck).status | Should -BeExactly 'error'
+            $global:PlexusTestAbsent = $true
+            (Get-PlexusDefenderCheck).status | Should -BeExactly 'unavailable'
+            $global:PlexusTestFail = @()
+            $global:PlexusTestDefender = @()
+            (Get-PlexusDefenderCheck).status | Should -BeExactly 'error'
+        }
+
+        It 'sends nothing as clean when every read fails' {
+            $global:PlexusTestFail = @(
+                'Win32_OperatingSystem', 'Win32_Service', 'Updates', 'LastSearch', 'Restart', 'Firewall',
+                'MSFT_NetConnectionProfile', 'MSFT_MpComputerStatus'
+            )
+            $report = New-PlexusPostureReport -Settings $Settings
+            $report.kind | Should -BeExactly 'posture'
+            $report.Contains('release') | Should -Be $false
+            foreach ($name in 'updates', 'firewall', 'defender') {
+                $report[$name].status | Should -BeExactly 'error'
+                $report[$name].Count | Should -Be 1
+            }
+        }
+
+        It 'logs the kind of error and never its text or an update title' {
+            $global:PlexusTestFail = @('Updates', 'Firewall', 'MSFT_MpComputerStatus')
+            $null = New-PlexusPostureReport -Settings $Settings
+            Should -Invoke -ModuleName PlexusServerAgent Write-PlexusLog -Times 3 -Exactly
+            Should -Invoke -ModuleName PlexusServerAgent Write-PlexusLog -Times 0 -Exactly -ParameterFilter {
+                $Message -like '*secret detail*' -or $Message -like '*Cumulative*'
+            }
+        }
+    }
+
     Context 'Configuration' {
         BeforeEach {
             $ConfigPath = Join-Path $TestDrive 'config.json'
@@ -368,6 +630,7 @@ Describe 'Windows server agent' {
             $config.server | Should -BeExactly 'https://plexus.example.net'
             $config.services | Should -Be @('W32Time', 'Dnscache')
             $config.volumes | Should -Be @('C:', 'D:\Data')
+            $config.update_search | Should -BeExactly 'offline'
             Should -Invoke -ModuleName PlexusServerAgent Write-PlexusLog -Times 1 -Exactly
         }
 
@@ -376,6 +639,12 @@ Describe 'Windows server agent' {
             $config = Read-PlexusAgentConfig -Path $ConfigPath -SkipAclCheck
             $config.volumes | Should -Be @('C:')
             @($config.services).Count | Should -Be 0
+            $config.update_search | Should -BeExactly 'offline'  # a configuration written before the setting existed
+        }
+
+        It 'searches the update source only when the configuration asks for it' {
+            Set-Content -LiteralPath $ConfigPath -Value '{"config_version": 1, "server": "https://plexus.example.net", "update_search": "online"}'
+            (Read-PlexusAgentConfig -Path $ConfigPath -SkipAclCheck).update_search | Should -BeExactly 'online'
         }
 
         It 'refuses <Why>' -ForEach @(
@@ -574,10 +843,25 @@ Describe 'Windows server agent' {
             }
         }
 
-        It 'does not send a posture report yet' {
+        It 'sends one posture report when asked for one' {
             $code = Invoke-PlexusServerAgent -Kind posture -ConfigDirectory $TestDrive
-            $code | Should -Be 2
-            Should -Invoke -ModuleName PlexusServerAgent Invoke-PlexusHttpPost -Times 0 -Exactly
+            $code | Should -Be 0
+            Should -Invoke -ModuleName PlexusServerAgent Invoke-PlexusHttpPost -Times 1 -Exactly -ParameterFilter {
+                [System.Text.Encoding]::UTF8.GetString($Body) -like '{"schema_version":1,"kind":"posture",*"defender":{*'
+            }
+        }
+
+        It 'ends with 1 when Plexus refuses a posture report, as it does one sent too soon' {
+            $global:PlexusTestStatus = 429
+            Invoke-PlexusServerAgent -Kind posture -ConfigDirectory $TestDrive | Should -Be 1
+        }
+
+        It 'sends a posture report every 30 minutes when asked to keep running' {
+            $code = Invoke-PlexusServerAgent -Kind posture -ConfigDirectory $TestDrive -Repeat -MaxRuns 2
+            $code | Should -Be 0
+            Should -Invoke -ModuleName PlexusServerAgent Start-Sleep -Times 1 -Exactly -ParameterFilter {
+                $Seconds -ge 1790 -and $Seconds -le 1800
+            }
         }
     }
 }

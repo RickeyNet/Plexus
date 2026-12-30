@@ -108,7 +108,7 @@ function Assert-Removed([switch]$KeepConfig) {
 # Handle one loopback HTTPS connection at a time on an OS-assigned port.
 $listen = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
 $server = [PowerShell]::Create()
-$state = [hashtable]::Synchronized(@{ LastReport = 0L; Error = ''; Token = 'plx_srv_' + ('a' * 43) })
+$state = [hashtable]::Synchronized(@{ LastReport = 0L; Error = ''; Posture = ''; Token = 'plx_srv_' + ('a' * 43) })
 $receive = {
     param($Listener, $Certificate, $State)
     $ErrorActionPreference = 'Stop'
@@ -137,6 +137,23 @@ $receive = {
             $chars = [char[]]::new($length)
             if ($reader.ReadBlock($chars, 0, $length) -ne $length) { throw 'Truncated report.' }
             $report = ConvertFrom-Json -InputObject (-join $chars)
+            if ($report.kind -eq 'posture') {
+                # The security posture report of the same service. Every reading says
+                # whether it was read; a firewall that was read names its three profiles.
+                $states = foreach ($check in 'updates', 'firewall', 'defender') {
+                    $status = $report.$check.status
+                    if ($status -notin 'ok', 'unavailable', 'error') { throw "Unexpected $check reading." }
+                    "$check $status"
+                }
+                if ($report.distro -ne 'windows' -or $report.source -ne 'windows' -or $report.schema_version -ne 1 -or
+                    ($report.firewall.status -eq 'ok' -and
+                     (($report.firewall.profiles | ForEach-Object { $_.name }) -join ',') -cne 'domain,private,public')) {
+                    throw 'Unexpected posture report.'
+                }
+                $writer.Write("HTTP/1.1 204 No Content`r`nConnection: close`r`n`r`n")
+                $State.Posture = $states -join ', '
+                continue
+            }
             if ($report.kind -ne 'health' -or $report.distro -ne 'windows' -or
                 $report.schema_version -ne 1) { throw 'Unexpected health report.' }
             $memory = $report.memory_percent
@@ -195,6 +212,14 @@ try {
     Invoke-Install $first $state.Token
     Wait-ForReport 0
     $initial = Assert-Installation '1.0.0'
+    # The service sends its first security posture report at start. The update
+    # search can be slow on a fresh runner, so allow it its own time.
+    $deadline = [DateTime]::UtcNow.AddMinutes(10)
+    while (-not $state.Posture) {
+        if ([DateTime]::UtcNow -gt $deadline) { throw "No security posture report. $($state.Error)" }
+        Start-Sleep -Milliseconds 500
+    }
+    Write-Host "Received a security posture report: $($state.Posture)."
     $encrypted = (Get-FileHash "$data\token.bin").Hash
     Restart-Service $name
     $restarted = Assert-Installation '1.0.0'

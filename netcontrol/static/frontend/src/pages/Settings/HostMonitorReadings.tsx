@@ -2,8 +2,8 @@ import { useState } from 'react';
 
 import { useMetricsQuery } from '@/api/dashboard';
 import { useDeviceName } from '@/pages/DeviceDetail/useDeviceName';
-import type { CveCheck, PackagesCheck } from '@/api/hostMonitor';
-import type { DockerReading, MdArray, SmartReading, StorageReading } from '@/api/serverAgents';
+import type { CveCheck, PackagesCheck, UpdateCheck } from '@/api/hostMonitor';
+import type { DefenderReading, DockerReading, FirewallReading, MdArray, SmartReading, StorageReading } from '@/api/serverAgents';
 import { Badge } from '@/components/Badge';
 import { Callout } from '@/components/Callout';
 import { LoadingState } from '@/components/LoadingState';
@@ -114,6 +114,76 @@ export function StorageResults({ storage, smart, windows = false }: { storage?: 
         <li key={disk.name}>{disk.name}: <Badge tone={disk.health === 'failing' ? 'danger' : disk.health === 'passed' ? 'success' : 'neutral'} size="sm">{SMART_LABEL[disk.health]}</Badge></li>
       ))}</ul>}
     </div>
+  );
+}
+
+const PROFILE_LABEL = { domain: 'Domain', private: 'Private', public: 'Public' } as const;
+
+/** A yes or no reading; one the agent could not read is Unknown, never the good answer. */
+function Reading({ value, good, yes, no }: { value?: boolean; good: boolean; yes: string; no: string }) {
+  if (value == null) return <Badge tone="neutral" size="sm">Unknown</Badge>;
+  return <Badge tone={value === good ? 'success' : 'danger'} size="sm">{value ? yes : no}</Badge>;
+}
+
+/** The Windows agent's posture readings: firewall profiles, Microsoft Defender, updates and restart. */
+export function WindowsPosture({ updates, firewall, defender }: { updates: UpdateCheck; firewall: FirewallReading; defender?: DefenderReading }) {
+  const profiles = firewall.profiles ?? [];
+  const named = profiles.filter((profile) => profile.connected != null);
+  // Plexus judges the profiles a connected network uses; all three when none is known to be in use.
+  const judgedAll = named.length < profiles.length || !profiles.some((profile) => profile.connected);
+  const age = defender?.signature_age_days;
+  return (
+    <>
+      <div>
+        <p><strong>Windows Firewall:</strong> {firewall.status === 'ok' ? '' : firewall.status === 'error' ? 'Unknown (collection failed)' : checkStatus(firewall)}</p>
+        {firewall.status === 'ok' && (
+          <ul>{profiles.map((profile) => (
+            <li key={profile.name}>
+              {PROFILE_LABEL[profile.name]}:{' '}
+              <Reading value={profile.enabled} good yes="On" no="Off" />{' · Default inbound: '}
+              {profile.inbound == null
+                ? <Badge tone="neutral" size="sm">Unknown</Badge>
+                : <Badge tone={profile.inbound === 'block' ? 'success' : 'danger'} size="sm">{profile.inbound === 'block' ? 'Block' : 'Allow'}</Badge>}
+              {' · '}{profile.connected == null ? 'In use: unknown' : profile.connected ? 'In use' : judgedAll ? 'No connected network' : 'Not in use'}
+            </li>
+          ))}</ul>
+        )}
+      </div>
+      <p><strong>Microsoft Defender:</strong>{' '}
+        {!defender && 'Not reported by this agent'}
+        {defender && defender.status === 'error' && 'Unknown (collection failed)'}
+        {defender && defender.status !== 'ok' && defender.status !== 'error' && 'Not installed'}
+        {defender?.status === 'ok' && defender.mode === 'off' && <Badge tone="danger" size="sm">Not running</Badge>}
+        {defender?.status === 'ok' && defender.mode === 'passive' && 'Passive: another antivirus product protects this server'}
+        {defender?.status === 'ok' && defender.mode !== 'off' && defender.mode !== 'passive' && (
+          <>
+            {defender.mode == null && <><Badge tone="neutral" size="sm">Running mode unknown</Badge>{' · '}</>}
+            Antivirus: <Reading value={defender.antivirus_enabled} good yes="On" no="Off" />
+            {' · Real-time protection: '}<Reading value={defender.realtime_enabled} good yes="On" no="Off" />
+            {' · Definitions: '}{age == null
+              ? <Badge tone="neutral" size="sm">Unknown</Badge>
+              : <Badge tone={age > 7 ? 'danger' : 'success'} size="sm">{age === 1 ? '1 day old' : `${age} days old`}</Badge>}
+          </>
+        )}
+      </p>
+      <p><strong>Pending updates:</strong>{' '}
+        {updates.status === 'error' && 'Unknown (the update search failed)'}
+        {updates.status !== 'ok' && updates.status !== 'error' && 'Not available: the Windows Update service is disabled'}
+        {updates.status === 'ok' && (updates.total ?? 'Unknown: Windows has not completed a search for updates in the last 7 days')}
+        {updates.status === 'ok' && <>{' · Last search for updates: '}{updates.indexes_refreshed_at ? formatBackendDateTime(updates.indexes_refreshed_at) : 'unknown'}</>}
+      </p>
+      <p><strong>Restart needed to finish updates:</strong>{' '}
+        {updates.status === 'ok' ? <Reading value={updates.reboot_required} good={false} yes="Yes" no="No" /> : <Badge tone="neutral" size="sm">Unknown</Badge>}
+      </p>
+      {!!updates.packages?.length && (
+        <details><summary>Show {updates.packages.length} of {updates.total ?? updates.packages.length} pending updates</summary><ul>
+          {updates.packages.map((update, index) => (
+            <li key={`${update.name}-${index}`}>{update.name === update.candidate ? update.name : `${update.name}: ${update.candidate}`}</li>
+          ))}
+        </ul></details>
+      )}
+      <p>Package and container CVEs are not assessed on Windows Server.</p>
+    </>
   );
 }
 

@@ -352,7 +352,10 @@ def test_windows_agent_repeats_the_protocol_constants():
         "MaxMounts": str(protocol.MAX_MOUNTS),
         "MaxDisks": str(protocol.MAX_DISKS),
         "MaxArrays": str(protocol.MAX_ARRAYS),
+        "PostureInterval": str(protocol.POSTURE_INTERVAL),
     }
+    # Two reports fit in the time after which the server calls a posture report stale.
+    assert 2 * protocol.POSTURE_INTERVAL < protocol.POSTURE_STALE_SECONDS
 
 
 def test_windows_health_report_is_valid_and_unknown_readings_stay_unknown():
@@ -1171,3 +1174,340 @@ async def test_local_report_alerts_and_history_on_the_linked_host(monkeypatch, t
     assert await open_alerts(host) == []
     await local.evaluate_host_monitor()
     assert await open_alerts(host) == []
+
+
+# ── Windows security posture: updates, restart, firewall profiles, Microsoft Defender ──
+
+# The report the Windows agent's own tests (tests/windows_agent, Pester) prove it builds.
+WINDOWS_POSTURE = Path(__file__).parent / "windows_agent" / "posture-report.json"
+DEFENDER_OK = {
+    "status": "ok",
+    "mode": "active",
+    "antivirus_enabled": True,
+    "realtime_enabled": True,
+    "signature_age_days": 1,
+}
+
+
+def windows_posture(**overrides):
+    report = {**json.loads(WINDOWS_POSTURE.read_text(encoding="utf-8")), **overrides}
+    return {key: value for key, value in report.items() if value is not None}
+
+
+def profiles(**changes):
+    """A Windows firewall read. Each profile is on, blocks incoming traffic and
+    is in use unless changed: ``name=(enabled, inbound, connected)``."""
+    rows = {name: (True, "block", True) for name in ("domain", "private", "public")} | changes
+    return {
+        "status": "ok",
+        "backend": "windows",
+        "profiles": [
+            {"name": name, "enabled": enabled, "inbound": inbound, "connected": connected}
+            for name, (enabled, inbound, connected) in rows.items()
+        ],
+    }
+
+
+def stored(report):
+    """The report as the server keeps it after accepting it."""
+    return endpoints._BODY.validate_json(json.dumps(report)).model_dump(mode="json", exclude_none=True)
+
+
+def history(report):
+    kept = stored(report)
+    samples = endpoints.posture.posture_samples(
+        "agent",
+        cves={"status": "unavailable"},
+        updates=kept["updates"],
+        firewall=kept["firewall"],
+        docker={"status": "unavailable"},
+        defender=kept.get("defender"),
+    )
+    return {metric: value for metric, _, value in samples}
+
+
+def test_windows_posture_report_is_valid_and_each_reading_is_kept():
+    report = endpoints._BODY.validate_json(WINDOWS_POSTURE.read_bytes())
+    assert isinstance(report, endpoints.PostureReport)
+    assert (report.distro, report.source, report.release, report.kernel) == ("windows", "windows", "2022", "10.0.20348")
+    assert (report.updates.status, report.updates.total, report.updates.reboot_required) == ("ok", 2, True)
+    assert [update.name for update in report.updates.packages] == ["KB5099001", "Example Driver Update"]
+    assert report.updates.indexes_refreshed_at == datetime(2026, 1, 3, 11, tzinfo=UTC)
+    assert [(p.name, p.enabled, p.inbound, p.connected) for p in report.firewall.profiles] == [
+        ("domain", True, "block", True),
+        ("private", True, "block", False),
+        ("public", False, "allow", False),
+    ]
+    assert report.defender.model_dump() == DEFENDER_OK
+    kept = stored(windows_posture())
+    # The public profile is off and open, but no connected network uses it.
+    assert endpoints.posture.firewall_condition(kept["firewall"]) == (None, None)
+    assert endpoints.posture.defender_condition(kept["defender"]) == (None, None)
+    assert history(windows_posture()) == {
+        "server_updates_pending": 2.0,
+        "server_reboot_required": 1.0,
+        "server_firewall_active": 1.0,
+        "server_defender_protected": 1.0,
+        "server_defender_signature_age_days": 1.0,
+    }
+
+
+@pytest.mark.parametrize(
+    ("updates", "pending", "restart"),
+    [
+        ({"status": "ok", "total": 0, "packages": [], "reboot_required": False}, 0.0, 0.0),
+        ({"status": "ok", "total": 14, "reboot_required": True}, 14.0, 1.0),
+        # The last search is too old for a count: the restart is known, the count is not.
+        ({"status": "ok", "reboot_required": True, "indexes_refreshed_at": "2025-11-01T00:00:00Z"}, None, 1.0),
+        # The restart could not be read: no value, never "no restart needed".
+        ({"status": "ok", "total": 3}, 3.0, None),
+        ({"status": "error"}, None, None),  # the search failed
+        ({"status": "unavailable"}, None, None),  # Windows Update is disabled
+    ],
+)
+def test_windows_updates_and_restart_are_kept_only_when_read(updates, pending, restart):
+    samples = history(windows_posture(updates=updates))
+    assert samples.get("server_updates_pending") == pending
+    assert samples.get("server_reboot_required") == restart
+
+
+@pytest.mark.parametrize(
+    ("check", "expected", "active"),
+    [
+        (profiles(), (None, None), True),
+        (profiles(public=(False, "block", True)), ("Windows Firewall is off for the public profile(s)", 1.0), False),
+        (
+            profiles(private=(True, "allow", True)),
+            ("Windows Firewall allows incoming traffic by default for the private profile(s)", 1.0),
+            True,
+        ),
+        (
+            profiles(domain=(False, "block", True), public=(True, "allow", True)),
+            (
+                "Windows Firewall is off for the domain profile(s); "
+                "Windows Firewall allows incoming traffic by default for the public profile(s)",
+                2.0,
+            ),
+            False,
+        ),
+        (profiles(public=(False, "allow", True)), None, False),  # one profile, both problems: checked below
+        # A profile no connected network uses is not judged, whatever it reads.
+        (profiles(public=(False, "allow", False)), (None, None), True),
+        (profiles(public=(None, None, False)), (None, None), True),
+        # No connected network, or the networks could not be read: all three are judged.
+        (
+            profiles(domain=(True, "block", False), private=(True, "block", False), public=(False, "block", False)),
+            ("Windows Firewall is off for the public profile(s)", 1.0),
+            False,
+        ),
+        (
+            profiles(domain=(True, "block", None), private=(False, "block", None), public=(True, "block", None)),
+            ("Windows Firewall is off for the private profile(s)", 1.0),
+            False,
+        ),
+        (
+            profiles(domain=(True, "block", True), private=(True, "block", None), public=(False, "block", False)),
+            ("Windows Firewall is off for the public profile(s)", 1.0),
+            False,
+        ),
+        # A value the agent could not read is unknown: it neither raises nor clears.
+        (profiles(public=(None, "block", True)), None, None),
+        (profiles(public=(True, None, True)), None, None),
+        (profiles(domain=(None, None, None), private=(None, None, None), public=(None, None, None)), None, None),
+        # A known problem is raised even when another profile could not be read.
+        (
+            profiles(domain=(False, "block", True), public=(None, None, True)),
+            ("Windows Firewall is off for the domain profile(s)", 1.0),
+            False,
+        ),
+        ({"status": "error", "backend": "windows"}, None, None),
+        ({"status": "error"}, None, None),
+        ({"status": "unavailable", "backend": "windows"}, (None, None), None),
+    ],
+)
+def test_windows_firewall_is_judged_from_each_profile_in_use(check, expected, active):
+    kept = stored(windows_posture(firewall=check))["firewall"]
+    condition = endpoints.posture.firewall_condition(kept)
+    if expected is None and check.get("status") == "ok" and active is False:
+        assert condition is not None and condition[1] == 1.0  # off and open is still one profile
+        assert "is off for the public" in condition[0] and "by default for the public" in condition[0]
+    else:
+        assert condition == expected
+    assert endpoints.posture.firewall_active(kept) is active
+    assert history(windows_posture(firewall=check)).get("server_firewall_active") == (
+        None if active is None else float(active)
+    )
+
+
+@pytest.mark.parametrize(
+    ("check", "expected", "protected"),
+    [
+        (DEFENDER_OK, (None, None), 1.0),
+        ({**DEFENDER_OK, "signature_age_days": protocol.DEFENDER_SIGNATURE_DAYS}, (None, None), 1.0),
+        (
+            {**DEFENDER_OK, "signature_age_days": protocol.DEFENDER_SIGNATURE_DAYS + 1},
+            ("Microsoft Defender definitions are 8 days old", 1.0),
+            0.0,
+        ),
+        (
+            {**DEFENDER_OK, "realtime_enabled": False},
+            ("Microsoft Defender real-time protection is off", 1.0),
+            0.0,
+        ),
+        (
+            {**DEFENDER_OK, "antivirus_enabled": False, "signature_age_days": 30},
+            ("Microsoft Defender antivirus is off; Microsoft Defender definitions are 30 days old", 2.0),
+            0.0,
+        ),
+        ({"status": "ok", "mode": "off"}, ("Microsoft Defender is not running", 1.0), 0.0),
+        # Passive: another product is the antivirus. Nothing of Defender's own is judged or charted.
+        (
+            {"status": "ok", "mode": "passive", "antivirus_enabled": False, "realtime_enabled": False},
+            (None, None),
+            None,
+        ),
+        # Values the agent could not read: unknown, never protected.
+        ({**DEFENDER_OK, "mode": None}, None, None),
+        ({"status": "ok", "antivirus_enabled": False, "realtime_enabled": False}, None, None),
+        ({**DEFENDER_OK, "antivirus_enabled": None}, None, None),
+        ({**DEFENDER_OK, "realtime_enabled": None}, None, None),
+        ({**DEFENDER_OK, "signature_age_days": None}, None, None),
+        # A known problem is raised even when another value could not be read.
+        (
+            {**DEFENDER_OK, "realtime_enabled": False, "signature_age_days": None},
+            ("Microsoft Defender real-time protection is off", 1.0),
+            0.0,
+        ),
+        ({"status": "error"}, None, None),
+        ({"status": "unavailable"}, (None, None), None),  # not installed: nothing to watch
+        (None, None, None),  # a Linux agent, or a Windows agent of the release before
+    ],
+)
+def test_windows_defender_state_raises_clears_or_stays_unknown(check, expected, protected):
+    report = windows_posture(defender=check)
+    kept = stored(report).get("defender")
+    assert (kept is None) == (check is None)
+    assert endpoints.posture.defender_condition(kept) == expected
+    conditions = endpoints.posture.posture_conditions({"status": "unavailable"}, profiles(), kept)
+    assert ("server_defender" in conditions) == (expected is not None)
+    samples = history(report)
+    assert samples.get("server_defender_protected") == protected
+    age = (check or {}).get("signature_age_days")
+    known = check is not None and check.get("mode") == "active" and age is not None
+    assert samples.get("server_defender_signature_age_days") == (float(age) if known else None)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"source": "windowz"},
+        # A completed Windows firewall read names its three profiles once each and gives no verdict of its own.
+        {"firewall": {"status": "ok", "backend": "windows"}},
+        {"firewall": {"status": "ok", "backend": "windows", "active": True, "incoming": "deny"}},
+        {"firewall": {**profiles(), "profiles": profiles()["profiles"][:2]}},
+        {"firewall": {**profiles(), "profiles": [profiles()["profiles"][0]] * 3}},
+        {"firewall": {**profiles(), "profiles": profiles()["profiles"] * 2}},
+        {"firewall": {**profiles(), "active": True}},
+        {"firewall": {**profiles(), "incoming": "deny"}},
+        {"firewall": {**profiles(), "backend": "ufw"}},
+        {"firewall": profiles(public=("yes", "block", True))},
+        {"firewall": profiles(public=(1, "block", True))},
+        {"firewall": profiles(public=(True, "deny", True))},
+        {"firewall": profiles(public=(True, "block", "yes"))},
+        {"firewall": {**profiles(), "profiles": [{**row, "rules": 4} for row in profiles()["profiles"]]}},
+        {"firewall": {**profiles(), "profiles": [{**row, "name": row["name"].title()} for row in profiles()["profiles"]]}},
+        {"defender": {**DEFENDER_OK, "status": "healthy"}},
+        {"defender": {**DEFENDER_OK, "mode": "on"}},
+        {"defender": {**DEFENDER_OK, "realtime_enabled": "true"}},
+        {"defender": {**DEFENDER_OK, "signature_age_days": -1}},
+        {"defender": {**DEFENDER_OK, "signature_age_days": 1.5}},
+        {"defender": {**DEFENDER_OK, "signature_age_days": 4294967295}},
+        {"defender": {**DEFENDER_OK, "engine": "1.1"}},
+        {"defender": {}},
+        {"updates": {"status": "ok", "total": -1}},
+        {"updates": {"status": "ok", "total": 1, "packages": [{"name": "KB5099001", "candidate": "Example Update"}] * 201}},
+    ],
+)
+def test_a_malformed_windows_posture_report_is_refused(change):
+    endpoints._BODY.validate_json(json.dumps(windows_posture()))
+    with pytest.raises(ValidationError):
+        endpoints._BODY.validate_json(json.dumps(windows_posture(**change)))
+
+
+async def posture_sent(host, seconds):
+    """Date the stored posture report: past 15 minutes the next one is accepted, past two hours it is stale."""
+    async with store.connection() as conn:
+        await conn.execute(
+            """UPDATE server_agents SET posture_at = NOW() - make_interval(secs => CAST(? AS DOUBLE PRECISION))
+               WHERE host_id = ?""",
+            (seconds, host),
+        )
+        await conn.commit()
+
+
+async def posture_history(host, metric):
+    return sorted(row["value"] for row in await db.query_metric_samples(metric, [host]))
+
+
+@pytest.mark.asyncio
+async def test_windows_posture_alerts_history_and_a_stale_or_failed_report():
+    host, token = await enrolled("win-posture", "192.0.2.41")
+    client = agent_client()
+    assert send(client, token, windows_health(**WINDOWS_OK)) == 204
+    assert await open_metrics(host) == []  # no posture report yet: nothing is raised and nothing is clean
+    exposed = windows_posture(
+        firewall=profiles(public=(False, "allow", True)),
+        defender={**DEFENDER_OK, "realtime_enabled": False, "signature_age_days": 30},
+    )
+    protected = windows_posture(firewall=profiles(), defender=DEFENDER_OK)
+    assert send(client, token, exposed) == 204
+    assert await open_metrics(host) == ["server_defender", "server_firewall"]
+    assert await open_metrics(host) == ["server_defender", "server_firewall"]  # one alert each, not one a pass
+    assert await open_alerts(host) == [("server_defender", "warning"), ("server_firewall", "warning")]
+    row = await store.detail(host)
+    # The readings are shown as sent; Windows package CVEs are not assessed, which is not "none found".
+    assert row["posture"]["firewall"]["profiles"][2] == {
+        "name": "public",
+        "enabled": False,
+        "inbound": "allow",
+        "connected": True,
+    }
+    assert row["posture"]["defender"]["signature_age_days"] == 30
+    assert row["posture"]["updates"]["reboot_required"] is True
+    assert await endpoints.agent_cves(host, row["posture_at"], row["posture"]) == {"status": "unavailable"}
+    # A clean report sent too soon is refused and clears nothing.
+    assert send(client, token, protected) == 429
+    assert await open_metrics(host) == ["server_defender", "server_firewall"]
+    # Reports whose readings failed, could not be read or are missing clear nothing either.
+    for firewall, defender in (
+        ({"status": "error"}, {"status": "error"}),
+        (profiles(public=(None, None, True)), {**DEFENDER_OK, "realtime_enabled": None}),
+        (profiles(public=(True, None, True)), {**DEFENDER_OK, "mode": None}),
+        ({"status": "error", "backend": "windows"}, None),
+    ):
+        await posture_sent(host, 1000)
+        assert send(client, token, windows_posture(firewall=firewall, defender=defender)) == 204
+        assert await open_metrics(host) == ["server_defender", "server_firewall"]
+    # A clean report that is already stale clears nothing; once it is current, both resolve.
+    await posture_sent(host, 1000)
+    assert send(client, token, protected) == 204
+    await posture_sent(host, 3 * 3600)
+    assert await open_metrics(host) == ["server_defender", "server_firewall"]
+    await posture_sent(host, 60)
+    assert await open_metrics(host) == []
+    # A stale report raises nothing and leaves no history.
+    await posture_sent(host, 1000)
+    assert send(client, token, exposed) == 204
+    await posture_sent(host, 3 * 3600)
+    assert await open_metrics(host) == []
+    # History: one sample for each completed reading of each current report, none for a failed or unread one.
+    assert await posture_history(host, "server_firewall_active") == [0.0, 1.0]
+    assert await posture_history(host, "server_defender_protected") == [0.0, 1.0]
+    assert await posture_history(host, "server_defender_signature_age_days") == [1.0, 1.0, 30.0]
+    assert await posture_history(host, "server_updates_pending") == [2.0] * 6
+    assert await posture_history(host, "server_reboot_required") == [1.0] * 6
+    # Without a heartbeat the server is offline; the posture alerts stay as they were.
+    await posture_sent(host, 60)
+    assert await open_metrics(host) == ["server_defender", "server_firewall"]
+    await silent_for(host, 6 * 60)
+    assert await open_metrics(host) == ["server_agent_offline", "server_defender", "server_firewall"]

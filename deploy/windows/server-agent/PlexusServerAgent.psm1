@@ -1,5 +1,5 @@
 #Requires -Version 5.1
-# Read-only, push-only health reporting for Windows Server. Run on the monitored
+# Read-only, push-only health and security posture reporting for Windows Server. Run on the monitored
 # server. Design: docs/superpowers/specs/2026-12-29-windows-server-agent-design.md.
 #
 # The rule every reader keeps: a value that could not be read is sent as null
@@ -20,6 +20,8 @@ $script:ServiceSid = 'S-1-5-80-245630484-3316466982-323354368-1818919763-2969102
 $script:ServiceName = '^[A-Za-z0-9_.$-]([A-Za-z0-9_.$ -]{0,198}[A-Za-z0-9_.$-])?\z'
 $script:VolumeName = '^[A-Za-z]:(\\[^\\/:*?"<>|\x00-\x1f]+)*\z'
 $script:Releases = @{ '17763' = '2019'; '20348' = '2022'; '26100' = '2025' }
+$script:MaxUpdates = 200  # update names in one report; the count stays the real one
+$script:UpdateSearchDays = 7  # an offline search older than this gives no count
 
 class PlexusAgentError : System.Exception {
     # The agent's own refusals. Their text is safe to log; other errors are logged by type only.
@@ -311,6 +313,227 @@ function New-PlexusHealthReport {
     }
 }
 
+function Get-PlexusField {
+    # A property of a CIM or cmdlet row, or null: strict mode throws on a missing one.
+    param($Row, [Parameter(Mandatory)][string]$Name)
+    if ($null -eq $Row) { return $null }
+    $field = $Row.PSObject.Properties[$Name]
+    if ($null -eq $field) { return $null }
+    return $field.Value
+}
+
+function Get-PlexusNow {
+    return [DateTime]::UtcNow
+}
+
+function Get-PlexusPendingUpdates {
+    # The Windows Update Agent's own search. Offline, it reads what the server
+    # already knows and contacts nothing; online, it asks the server's configured
+    # update source. One row for each update that is offered and not installed.
+    param([switch]$Online)
+    $session = New-Object -ComObject 'Microsoft.Update.Session'
+    $searcher = $session.CreateUpdateSearcher()
+    $searcher.Online = [bool]$Online
+    $found = $searcher.Search("IsInstalled=0 and IsHidden=0 and Type='Software'")
+    # OperationResultCode: 2 succeeded. Anything else is not a full list.
+    if ([int]$found.ResultCode -ne 2) { throw (New-PlexusError 'the update search did not complete') }
+    $rows = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($update in $found.Updates) {
+        $articles = @(foreach ($id in $update.KBArticleIDs) { [string]$id })
+        $rows.Add([pscustomobject]@{ Title = [string]$update.Title; Articles = $articles })
+    }
+    return $rows.ToArray()  # callers wrap it in @(): one update or none must stay a list
+}
+
+function Get-PlexusLastUpdateSearch {
+    # When Windows last completed a search for updates (UTC), or null when it never has.
+    $automatic = New-Object -ComObject 'Microsoft.Update.AutoUpdate'
+    $found = $automatic.Results.LastSearchSuccessDate
+    if ($found -isnot [datetime] -or $found.Year -lt 2000) { return $null }
+    return [datetime]::SpecifyKind($found, [DateTimeKind]::Utc)
+}
+
+function Get-PlexusRestartRequired {
+    # True when an installed update waits for a restart. Other reasons for a restart are not seen.
+    $system = New-Object -ComObject 'Microsoft.Update.SystemInfo'
+    $required = $system.RebootRequired
+    if ($required -isnot [bool]) { throw (New-PlexusError 'restart state not found') }
+    return $required
+}
+
+function Get-PlexusUpdateCheck {
+    # error: the search failed. unavailable: the Windows Update service is disabled.
+    # The count is sent only from a search no older than UpdateSearchDays: a list
+    # from an old search is not proof that nothing is pending.
+    param($Settings)
+    try {
+        $service = @(Invoke-PlexusCim -ClassName 'Win32_Service' -Filter "Name='wuauserv'" -Property 'Name', 'StartMode')
+        if ($service.Count -eq 1 -and [string]$service[0].StartMode -eq 'Disabled') {
+            return [ordered]@{ status = 'unavailable' }
+        }
+    } catch {
+        Write-PlexusFailure 'update service' $_  # the search below decides
+    }
+    $online = [string](Get-PlexusField $Settings 'update_search') -eq 'online'
+    try {
+        $rows = @(Get-PlexusPendingUpdates -Online:$online)
+    } catch {
+        Write-PlexusFailure 'updates' $_
+        return [ordered]@{ status = 'error' }
+    }
+    $check = [ordered]@{ status = 'ok' }
+    $now = Get-PlexusNow
+    $searched = $null
+    if ($online) {
+        $searched = $now
+    } else {
+        try { $searched = Get-PlexusLastUpdateSearch } catch { Write-PlexusFailure 'last update search' $_ }
+    }
+    if ($searched -is [datetime] -and $searched -le $now.AddDays(1)) {
+        if ($searched -ge $now.AddDays(-$script:UpdateSearchDays)) {
+            $check.total = [int]$rows.Count
+            $check.packages = @(foreach ($row in ($rows | Select-Object -First $script:MaxUpdates)) {
+                $title = ([string]$row.Title).Trim()
+                if (-not $title) { $title = 'Update' }
+                $title = $title.Substring(0, [math]::Min(200, $title.Length))
+                $name = $title
+                $articles = @($row.Articles | Where-Object { [string]$_ -match '^\d{1,12}\z' })
+                if ($articles.Count) { $name = 'KB' + [string]$articles[0] }
+                [ordered]@{ name = $name; candidate = $title }
+            })
+        }
+        $check.indexes_refreshed_at = $searched.ToString('yyyy-MM-ddTHH:mm:ssZ', [System.Globalization.CultureInfo]::InvariantCulture)
+    }
+    try {
+        $required = Get-PlexusRestartRequired
+        if ($required -is [bool]) { $check.reboot_required = $required }
+    } catch {
+        Write-PlexusFailure 'restart' $_
+    }
+    return $check
+}
+
+function Get-PlexusFirewallProfileRows {
+    # The policy in force: Group Policy and local settings together.
+    return @(Get-NetFirewallProfile -PolicyStore ActiveStore -ErrorAction Stop)
+}
+
+function Get-PlexusConnectedCategories {
+    # The category of every connected network: 0 public, 1 private, 2 domain.
+    $rows = @(Invoke-PlexusCim -Namespace 'root\StandardCimv2' -ClassName 'MSFT_NetConnectionProfile' -Property 'NetworkCategory')
+    return @(foreach ($row in $rows) { [int]$row.NetworkCategory })
+}
+
+function ConvertTo-PlexusFirewallValue {
+    # Enabled is True (1) or False (0); DefaultInboundAction is Allow (2) or Block (4).
+    # NotConfigured or anything else is unknown, never a guess.
+    param($Value, [Parameter(Mandatory)][ValidateSet('enabled', 'inbound')][string]$Kind)
+    $text = [string]$Value
+    if ($Kind -eq 'enabled') {
+        if ($text -in 'True', '1') { return $true }
+        if ($text -in 'False', '0') { return $false }
+        return $null
+    }
+    if ($text -in 'Allow', '2') { return 'allow' }
+    if ($text -in 'Block', '4') { return 'block' }
+    return $null
+}
+
+function Get-PlexusFirewallCheck {
+    # Each profile's state and default inbound action. Plexus, not the agent, judges them.
+    try {
+        $rows = @(Get-PlexusFirewallProfileRows)
+        if ($rows.Count -eq 0) { throw (New-PlexusError 'no firewall profile found') }
+    } catch {
+        Write-PlexusFailure 'firewall' $_
+        return [ordered]@{ status = 'error' }
+    }
+    $connected = $null
+    try { $connected = @(Get-PlexusConnectedCategories) } catch { Write-PlexusFailure 'networks' $_ }
+    $category = @{ domain = 2; private = 1; public = 0 }
+    $profiles = foreach ($name in 'domain', 'private', 'public') {
+        $item = [ordered]@{ name = $name; enabled = $null; inbound = $null; connected = $null }
+        try {
+            $found = @($rows | Where-Object { [string](Get-PlexusField $_ 'Name') -ieq $name })
+            if ($found.Count -eq 1) {
+                $item.enabled = ConvertTo-PlexusFirewallValue (Get-PlexusField $found[0] 'Enabled') 'enabled'
+                $item.inbound = ConvertTo-PlexusFirewallValue (Get-PlexusField $found[0] 'DefaultInboundAction') 'inbound'
+            }
+        } catch {
+            Write-PlexusFailure 'firewall profile' $_
+        }
+        if ($null -ne $connected) { $item.connected = [bool]($connected -contains $category[$name]) }
+        $item
+    }
+    return [ordered]@{ status = 'ok'; backend = 'windows'; profiles = @($profiles) }
+}
+
+function Test-PlexusCimAbsent {
+    # True when the error says the class or its namespace does not exist on this
+    # server. Access denied and every other failure are not proof of absence.
+    param($ErrorRecord)
+    $inner = $ErrorRecord.Exception
+    while ($null -ne $inner) {
+        if ($inner -is [Microsoft.Management.Infrastructure.CimException] -and
+            [string]$inner.NativeErrorCode -in 'InvalidNamespace', 'InvalidClass') { return $true }
+        $inner = $inner.InnerException
+    }
+    return $false
+}
+
+function Get-PlexusDefenderCheck {
+    # unavailable: Microsoft Defender is not installed. error: it could not be read.
+    try {
+        $rows = @(Invoke-PlexusCim -Namespace 'root\Microsoft\Windows\Defender' -ClassName 'MSFT_MpComputerStatus')
+    } catch {
+        if (Test-PlexusCimAbsent $_) { return [ordered]@{ status = 'unavailable' } }
+        Write-PlexusFailure 'defender' $_
+        return [ordered]@{ status = 'error' }
+    }
+    if ($rows.Count -ne 1) {
+        Write-PlexusLog 'defender read failed (no status)'
+        return [ordered]@{ status = 'error' }
+    }
+    $check = [ordered]@{ status = 'ok'; mode = $null; antivirus_enabled = $null; realtime_enabled = $null; signature_age_days = $null }
+    try {
+        switch ([string](Get-PlexusField $rows[0] 'AMRunningMode')) {
+            'Normal' { $check.mode = 'active' }
+            'Not running' { $check.mode = 'off' }
+            { $_ -in 'Passive Mode', 'SxS Passive Mode', 'EDR Block Mode' } { $check.mode = 'passive' }
+        }
+        $antivirus = Get-PlexusField $rows[0] 'AntivirusEnabled'
+        if ($antivirus -is [bool]) { $check.antivirus_enabled = $antivirus }
+        $realtime = Get-PlexusField $rows[0] 'RealTimeProtectionEnabled'
+        if ($realtime -is [bool]) { $check.realtime_enabled = $realtime }
+        # 4294967295 stands for "no definitions": out of range, so unknown.
+        $age = Get-PlexusField $rows[0] 'AntivirusSignatureAge'
+        if ($null -ne $age -and [decimal]$age -ge 0 -and [decimal]$age -le 100000) { $check.signature_age_days = [int]$age }
+    } catch {
+        Write-PlexusFailure 'defender status' $_
+    }
+    return $check
+}
+
+function New-PlexusPostureReport {
+    # Pending updates, a needed restart, the firewall profiles and Microsoft Defender.
+    param($Settings)
+    $report = [ordered]@{ schema_version = 1; kind = 'posture'; distro = 'windows'; source = 'windows' }
+    try {
+        $os = Get-PlexusOperatingSystem
+        try { $report.release = Get-PlexusRelease $os } catch { Write-PlexusFailure 'release' $_ }
+        try {
+            $version = [string]$os.Version
+            if ($version) { $report.kernel = $version.Substring(0, [math]::Min(200, $version.Length)) }
+        } catch { Write-PlexusFailure 'version' $_ }
+    } catch {
+        Write-PlexusFailure 'operating system' $_
+    }
+    $report.updates = Get-PlexusUpdateCheck -Settings $Settings
+    $report.firewall = Get-PlexusFirewallCheck
+    $report.defender = Get-PlexusDefenderCheck
+    return $report
+}
+
 function ConvertTo-PlexusJson {
     param([Parameter(Mandatory)]$Report)
     return ConvertTo-Json -InputObject $Report -Depth 8 -Compress
@@ -426,10 +649,13 @@ function Read-PlexusAgentConfig {
     if ($null -ne $search -and (@('offline', 'online') -cnotcontains $search.Value)) {
         throw (New-PlexusError 'config.json: "update_search" must be offline or online')
     }
+    $mode = 'offline'
+    if ($null -ne $search) { $mode = [string]$search.Value }
     return [pscustomobject]@{
-        server   = $origin.GetLeftPart([System.UriPartial]::Authority)
-        services = Get-PlexusNameList $config 'services' @() $script:Protocol.MaxUnits $script:ServiceName
-        volumes  = Get-PlexusNameList $config 'volumes' @('C:') $script:Protocol.MaxMounts $script:VolumeName
+        server        = $origin.GetLeftPart([System.UriPartial]::Authority)
+        services      = Get-PlexusNameList $config 'services' @() $script:Protocol.MaxUnits $script:ServiceName
+        volumes       = Get-PlexusNameList $config 'volumes' @('C:') $script:Protocol.MaxMounts $script:VolumeName
+        update_search = $mode
     }
 }
 
@@ -536,10 +762,18 @@ function Send-PlexusAgentReport {
 
 function Invoke-PlexusAgentRun {
     # One report. 0 when Plexus accepted it (or it was printed), 1 otherwise.
-    param([Parameter(Mandatory)][string]$ConfigDirectory, [switch]$PrintOnly)
+    param(
+        [Parameter(Mandatory)][string]$ConfigDirectory,
+        [switch]$PrintOnly,
+        [ValidateSet('health', 'posture')][string]$Kind = 'health'
+    )
     try {
         $settings = Read-PlexusAgentConfig -Path (Join-Path $ConfigDirectory 'config.json') -SkipAclCheck:$PrintOnly
-        $report = New-PlexusHealthReport -Settings $settings
+        if ($Kind -eq 'posture') {
+            $report = New-PlexusPostureReport -Settings $settings
+        } else {
+            $report = New-PlexusHealthReport -Settings $settings
+        }
         if ($PrintOnly) {
             [Console]::Out.WriteLine((ConvertTo-PlexusJson $report))
             return 0
@@ -549,9 +783,9 @@ function Invoke-PlexusAgentRun {
         return 0
     } catch {
         if ($_.Exception -is [PlexusAgentError]) {
-            Write-PlexusLog ('health reporting failed: ' + $_.Exception.Message)
+            Write-PlexusLog ($Kind + ' reporting failed: ' + $_.Exception.Message)
         } else {
-            Write-PlexusLog ('health reporting failed ({0})' -f (Get-PlexusErrorName $_))
+            Write-PlexusLog ('{0} reporting failed ({1})' -f $Kind, (Get-PlexusErrorName $_))
         }
         return 1
     }
@@ -559,7 +793,8 @@ function Invoke-PlexusAgentRun {
 
 function Invoke-PlexusServerAgent {
     # The entry point. Without -Repeat: one report, as the service runs it.
-    # With -Repeat: one report every HealthInterval seconds until stopped.
+    # With -Repeat: one report every HealthInterval seconds (posture:
+    # PostureInterval) until stopped.
     param(
         [ValidateSet('health', 'posture')][string]$Kind = 'health',
         [string]$ConfigDirectory = (Join-Path $env:ProgramData 'Plexus\ServerAgent'),
@@ -567,17 +802,15 @@ function Invoke-PlexusServerAgent {
         [switch]$Repeat,
         [int]$MaxRuns = 0
     )
-    if ($Kind -ne 'health') {
-        Write-PlexusLog 'posture reports are not part of this version'
-        return 2
-    }
+    $interval = $script:Protocol.HealthInterval
+    if ($Kind -eq 'posture') { $interval = $script:Protocol.PostureInterval }
     $runs = 0
     while ($true) {
         $started = [DateTime]::UtcNow
-        $code = Invoke-PlexusAgentRun -ConfigDirectory $ConfigDirectory -PrintOnly:$PrintOnly
+        $code = Invoke-PlexusAgentRun -ConfigDirectory $ConfigDirectory -PrintOnly:$PrintOnly -Kind $Kind
         $runs++
         if (-not $Repeat -or ($MaxRuns -gt 0 -and $runs -ge $MaxRuns)) { return $code }
-        $rest = $script:Protocol.HealthInterval - [int]([DateTime]::UtcNow - $started).TotalSeconds
+        $rest = $interval - [int]([DateTime]::UtcNow - $started).TotalSeconds
         Start-Sleep -Seconds ([math]::Max(1, $rest))
     }
 }

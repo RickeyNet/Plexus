@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { checkStatus, cveCheckStatus } from '@/lib/hostCheckStatus';
 
-import { CveResults, PackageInventory, StorageResults } from './HostMonitorReadings';
+import { CveResults, PackageInventory, StorageResults, WindowsPosture } from './HostMonitorReadings';
 import { ServerAgentsSection } from './ServerAgentsSection';
 
 const state = vi.hoisted(() => ({
@@ -68,6 +68,51 @@ describe('Server agents', () => {
     expect(html).toContain('Virtual disks:</strong> Unknown (collection failed)');
     expect(html).not.toContain('SMART');
     expect(renderToStaticMarkup(<StorageResults windows />)).toContain('Physical disks:</strong> Unknown');
+  });
+
+  it('shows each Windows posture reading and never shows an unread one as clean', () => {
+    const html = renderToStaticMarkup(<WindowsPosture
+      updates={{ status: 'ok', total: 2, reboot_required: true, indexes_refreshed_at: '2026-01-03T11:00:00Z', packages: [
+        { name: 'KB5099001', candidate: 'Example Cumulative Update (KB5099001)' }, { name: 'Example Driver Update', candidate: 'Example Driver Update' },
+      ] }}
+      firewall={{ status: 'ok', backend: 'windows', profiles: [
+        { name: 'domain', enabled: true, inbound: 'block', connected: true },
+        { name: 'private', enabled: false, inbound: 'allow', connected: false },
+        { name: 'public', connected: false },
+      ] }}
+      defender={{ status: 'ok', mode: 'active', antivirus_enabled: true, realtime_enabled: false, signature_age_days: 12 }}
+    />);
+    expect(html).toMatch(/Domain: <span[^>]*badge-success[^>]*>On<\/span> · Default inbound: <span[^>]*badge-success[^>]*>Block<\/span> · In use/);
+    expect(html).toMatch(/Private: <span[^>]*badge-danger[^>]*>Off<\/span> · Default inbound: <span[^>]*badge-danger[^>]*>Allow<\/span> · Not in use/);
+    expect(html).toMatch(/Public: <span[^>]*>Unknown<\/span> · Default inbound: <span[^>]*>Unknown<\/span>/);
+    expect(html).toMatch(/Antivirus: <span[^>]*badge-success[^>]*>On<\/span> · Real-time protection: <span[^>]*badge-danger[^>]*>Off<\/span> · Definitions: <span[^>]*badge-danger[^>]*>12 days old/);
+    expect(html).toMatch(/Pending updates:<\/strong> 2 · Last search for updates: /);
+    expect(html).toMatch(/Restart needed to finish updates:<\/strong> <span[^>]*badge-danger[^>]*>Yes/);
+    expect(html).toContain('Show 2 of 2 pending updates');
+    expect(html).toContain('<li>KB5099001: Example Cumulative Update (KB5099001)</li><li>Example Driver Update</li>');
+
+    const unread = renderToStaticMarkup(<WindowsPosture
+      updates={{ status: 'ok', indexes_refreshed_at: '2025-11-01T00:00:00Z' }}
+      firewall={{ status: 'error' }}
+      defender={{ status: 'ok' }}
+    />);
+    expect(unread).toContain('Windows Firewall:</strong> Unknown (collection failed)');
+    expect(unread).toMatch(/Running mode unknown<\/span> · Antivirus: <span[^>]*>Unknown<\/span> · Real-time protection: <span[^>]*>Unknown<\/span> · Definitions: <span[^>]*>Unknown/);
+    expect(unread).toContain('Pending updates:</strong> Unknown: Windows has not completed a search for updates in the last 7 days');
+    expect(unread).toMatch(/Restart needed to finish updates:<\/strong> <span[^>]*>Unknown/);
+    expect(unread).not.toMatch(/badge-success/);
+
+    const failed = renderToStaticMarkup(<WindowsPosture updates={{ status: 'error' }} firewall={{ status: 'unavailable' }} defender={{ status: 'error' }} />);
+    expect(failed).toContain('Pending updates:</strong> Unknown (the update search failed)');
+    expect(failed).toContain('Microsoft Defender:</strong> Unknown (collection failed)');
+    expect(failed).toMatch(/Restart needed to finish updates:<\/strong> <span[^>]*>Unknown/);
+    expect(failed).not.toMatch(/badge-success/);
+    const other = { updates: { status: 'unavailable' }, firewall: { status: 'error' } } as const;
+    expect(renderToStaticMarkup(<WindowsPosture {...other} defender={{ status: 'unavailable' }} />)).toContain('Microsoft Defender:</strong> Not installed');
+    expect(renderToStaticMarkup(<WindowsPosture {...other} defender={{ status: 'ok', mode: 'off' }} />)).toMatch(/badge-danger[^>]*>Not running/);
+    expect(renderToStaticMarkup(<WindowsPosture {...other} defender={{ status: 'ok', mode: 'passive', realtime_enabled: false }} />)).toContain('Passive: another antivirus product');
+    expect(renderToStaticMarkup(<WindowsPosture {...other} />)).toContain('Microsoft Defender:</strong> Not reported by this agent');
+    expect(renderToStaticMarkup(<WindowsPosture {...other} />)).toContain('the Windows Update service is disabled');
   });
 
   it('labels posture that is not assessed on this distribution', () => {
