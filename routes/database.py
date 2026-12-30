@@ -95,7 +95,7 @@ Tables:
                              alert and who accepted it as known (migration 0269)
     design_checks          - checks that compare several devices, with design_check_results (the newest
                              result per subject) and design_check_exceptions (a failure accepted
-                             until a date; migration 0270)
+                             until a date; migration 0273)
     mac_watches            - the watched MAC addresses and where each was last seen, with mac_new_rules (where
                              an address never seen before raises an alert), mac_known_addresses (every address
                              ever seen, per switch or Meraki network and VLAN) and switch_port_use (when each
@@ -2247,7 +2247,7 @@ CREATE TABLE IF NOT EXISTS single_point_states (
     PRIMARY KEY (kind, ref)
 );
 
--- 0270: design checks compare several devices with each other
+-- 0273: design checks compare several devices with each other
 -- (netcontrol/routes/design_checks.py, routes/db/design_checks.py).
 -- selection_json holds the selection and, for a kind with two, the second.
 CREATE TABLE IF NOT EXISTS design_checks (

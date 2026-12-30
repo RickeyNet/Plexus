@@ -1,5 +1,5 @@
 """
-Migration 0271: the MTU and the native VLAN of a port.
+Migration 0274: the MTU and the native VLAN of a port.
 
 ``interface_inventory`` gains ``mtu`` and ``native_vlan``, read by the
 device collection (``netcontrol/routes/inventory_collection.py``) and
@@ -12,7 +12,7 @@ Running it again changes nothing.
 
 from __future__ import annotations
 
-VERSION = 271
+VERSION = 274
 DESCRIPTION = "The MTU and native VLAN of a port"
 
 

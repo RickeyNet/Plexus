@@ -16,7 +16,7 @@ everything else is proposed.
 `netcontrol/design_checks.py`, `netcontrol/design_links.py` (pure: the
 links, the readings and the comparison of two link ends),
 `netcontrol/routes/design_checks.py`, `routes/db/design_checks.py`,
-migrations 0270 and 0271. Where the build settles something this document
+migrations 0273 and 0274. Where the build settles something this document
 left open:
 
 - **Link ends are compared by a run by hand.** `POST .../{id}/run`
@@ -33,7 +33,7 @@ left open:
 - **`link_ospf` also compares the neighbor**: each end must list the other
   (by the address of the other end's interface, where it is read) on the
   port of the link, in the state FULL or 2WAY.
-- **MTU and native VLAN are collected** (migration 0271: `mtu` and
+- **MTU and native VLAN are collected** (migration 0274: `mtu` and
   `native_vlan` in `interface_inventory`, 0 for not read). The device
   collection reads the MTU on Cisco IOS, IOS-XE and NX-OS and Arista EOS
   (one more command, `show interfaces` or `show interface`) and Aruba

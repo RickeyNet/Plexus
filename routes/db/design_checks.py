@@ -1,4 +1,4 @@
-"""Design checks (migration 0270): what is compared between which devices,
+"""Design checks (migration 0273): what is compared between which devices,
 the newest result per subject, and the exceptions that accept a failure
 until a date (``netcontrol/routes/design_checks.py``).
 

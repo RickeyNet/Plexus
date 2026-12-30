@@ -1,5 +1,5 @@
 """
-Migration 0270: design checks, which compare several devices.
+Migration 0273: design checks, which compare several devices.
 
 - ``design_checks``: what is compared (a kind and its settings), on which
   selection of devices, how often and how severe a failure is
@@ -16,7 +16,7 @@ first. No existing table changes. Running it again changes nothing.
 
 from __future__ import annotations
 
-VERSION = 270
+VERSION = 273
 DESCRIPTION = "Design checks, their results and exceptions"
 
 
