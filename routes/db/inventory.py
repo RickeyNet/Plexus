@@ -77,6 +77,8 @@ __all__ = [
     "update_host_device_info",
     "update_host_serial",
     "set_host_device_type",
+    "set_host_type_recognition",
+    "answer_host_type_suggestion",
     "get_all_hosts_for_export",
 ]
 
@@ -174,6 +176,7 @@ _GROUP_LISTING_HOST_COLUMNS = (
     "source_provider",
     "source_org_ref",
     "source_device_id",
+    "type_recognition",
 )
 # Host columns read back as '' when NULL.
 _GROUP_LISTING_TEXT_COLUMNS = (
@@ -186,6 +189,7 @@ _GROUP_LISTING_TEXT_COLUMNS = (
     "vrf_name",
     "vlan_id",
     "location_detail",
+    "type_recognition",
 )
 _GROUP_LISTING_HOST_SELECT = ",\n                ".join(
     [*(f"h.{c} AS host_{c}" for c in _GROUP_LISTING_HOST_COLUMNS), f"{KIND_OFF_SQL} AS host_kind_off"]
@@ -1308,6 +1312,51 @@ async def set_host_device_type(host_id: int, device_type: str) -> bool:
             "UPDATE hosts SET device_type = ? WHERE id = ? AND device_type IS DISTINCT FROM ?",
             (device_type, host_id, device_type),
         )
+        await db.commit()
+        return (cur.rowcount or 0) > 0
+    finally:
+        await db.close()
+
+
+async def set_host_type_recognition(host_id: int, recognition: str) -> None:
+    """Store what a read of the host over SNMP made of its make and kind
+    (``netcontrol.device_recognition.for_host``; '' clears it). The host's
+    device type is not touched."""
+    db = await _dbcore.get_db()
+    try:
+        await db.execute(
+            "UPDATE hosts SET type_recognition = ? WHERE id = ? AND type_recognition IS DISTINCT FROM ?",
+            (recognition, host_id, recognition),
+        )
+        await db.commit()
+    finally:
+        await db.close()
+
+
+@tracks_changes("host", "update", id_arg="host_id")
+async def answer_host_type_suggestion(
+    host_id: int, seen: str, recognition: str, device_type: str | None = None, category: str = ""
+) -> bool:
+    """A person's answer to a host's device type suggestion, in one
+    statement: store ``recognition`` and, when ``device_type`` is given
+    (accepted), set it and fill an empty category. Only while the host still
+    holds ``seen``, the suggestion the answer was made to; False when it
+    does not (someone else answered, or a later read changed it), and then
+    nothing is written."""
+    db = await _dbcore.get_db()
+    try:
+        if device_type is None:
+            cur = await db.execute(
+                "UPDATE hosts SET type_recognition = ? WHERE id = ? AND type_recognition = ?",
+                (recognition, host_id, seen),
+            )
+        else:
+            cur = await db.execute(
+                """UPDATE hosts SET type_recognition = ?, device_type = ?,
+                          device_category = CASE WHEN device_category = '' THEN ? ELSE device_category END
+                   WHERE id = ? AND type_recognition = ?""",
+                (recognition, device_type, category, host_id, seen),
+            )
         await db.commit()
         return (cur.rowcount or 0) > 0
     finally:

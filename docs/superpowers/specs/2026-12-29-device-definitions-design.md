@@ -19,8 +19,22 @@ below, each for a reason found while building:
   `kinds`, which the Cisco plans need (the sensor threshold table read for
   its optics only).
 
-Not built yet: recognition and identity at discovery, an administrator's
-own definitions, the pages, and the notices on the device and poller pages.
+Also built: recognition at discovery, at the SNMP test and when a device is
+added (`netcontrol/device_recognition.py`, `hosts.type_recognition`,
+`POST /api/hosts/{host_id}/type-suggestion`). Two points differ from
+[Recognition](#recognition) and [Conflicts](#conflicts-between-two-definitions):
+
+- A match on words of `sysDescr` alone is **uncertain** and is never
+  applied, not even to a new device: it is kept as a suggestion. Only a
+  match by `sys_object_id` or `answers` types a new device.
+- A definition that fits for certain while the built-in rules name another
+  type is shown as a conflict the person may settle; the built-in type
+  stands until then. A type a person accepted is not changed back by a
+  later discovery.
+
+Not built yet: identity at discovery, an administrator's own definitions
+(and so the "own before built-in" order), the pages, and the notices on the
+device and poller pages.
 
 ## Scope
 

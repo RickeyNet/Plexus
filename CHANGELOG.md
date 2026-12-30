@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added: Inventory: discovery, the SNMP test and adding a device now recognise a device's make and kind from what it reports over SNMP, including the number its maker gave that kind of device, and say why. A certain match sets the type of a newly discovered device. An uncertain or conflicting match, and any match for a device already in the inventory, is shown on the host as a suggestion you accept or dismiss, so a type you chose is never replaced. See [How a device is recognised](docs/monitoring.md#how-a-device-is-recognised).
 - Added: Monitoring: Plexus can now read a kind of SNMP device from a **device definition**, a file that lists its CPU, memory and uptime objects, its power supply, fan and temperature tables and its special readings. The values use the same metrics, checks and alerts as other devices, on central and on remote pollers. The first definition covers the Fortinet FortiGate and reads what was read before. See [Device definitions](docs/monitoring.md#device-definitions).
 - Fixed: Monitoring: a host on a remote poller with more than 50 custom OID entries from several profiles no longer loses all of them.
 - Fixed: **Rollback** now works for a deployment whose verification passed or failed. Before, it was refused for both, so a successful deployment could only be rolled back in its first minute. While the verification runs, rollback asks you to wait, and two requests at once start one rollback. See [Roll back](docs/deployments.md#roll-back).

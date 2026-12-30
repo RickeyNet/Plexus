@@ -491,6 +491,9 @@ CREATE TABLE IF NOT EXISTS hosts (
     source_provider TEXT NOT NULL DEFAULT '',
     source_org_ref INTEGER DEFAULT NULL,
     source_device_id TEXT NOT NULL DEFAULT '',
+    -- 0261: the make and kind read from the device over SNMP, why, and the
+    -- device type suggestion that waits for a person (JSON; '' none).
+    type_recognition TEXT NOT NULL DEFAULT '',
     UNIQUE(group_id, ip_address)
 );
 
