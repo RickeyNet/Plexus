@@ -105,9 +105,13 @@ too, by MAC address; those rows are dropped and the LLDP entry is kept.
 ## Ansible
 
 The Ansible inventory maps `aruba_aoscx` to `arubanetworks.aoscx.aoscx` and
-the AOS-Switch types to `community.network.procurve`. The collections are
-not installed with Plexus; install the one a playbook needs on the Ansible
-runner.
+the AOS-Switch types to `community.network.procurve`. Neither collection is
+in the Plexus image, so an Ansible task run from Plexus cannot manage these
+switches: see
+[Ansible collections in the image](jobs.md#ansible-collections-in-the-image)
+for the reasons. Use a Python task for them. The mapping still reaches a
+control node of your own through the Ansible inventory Plexus serves; there,
+note that `community.network` has no `procurve` plugin.
 
 ## Software advisories
 
