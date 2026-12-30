@@ -12,13 +12,14 @@ them and run them from the UI.
 
 ## Where it is
 
-Open **Change > Delegator**. The page has seven tabs. The UI uses its own
+Open **Change > Delegator**. The page has eight tabs. The UI uses its own
 names for the core objects:
 
 | Tab | What it holds | Core concept | Feature you need |
 |---|---|---|---|
 | **Assignments** | Jobs: launch, watch and history | Job | `jobs` |
 | **Saved Jobs** | Jobs kept under a name, to launch again ([Saved jobs](#saved-jobs)) | Job | `jobs` |
+| **Schedules** | Saved jobs that run once or on a calendar ([Schedules](#schedules)) | Job | `jobs` |
 | **Approvals** | Jobs waiting for your approval | Job | `jobs.approve` |
 | **Show Commands** | Read-only show commands run on devices ([Show commands](command-runner.md)) | - | `jobs` |
 | **Diagnosis** | Runbooks of read-only checks that look for the cause of a problem ([Diagnosis runbooks](diagnosis-runbooks.md)) | - | `jobs` |
@@ -469,6 +470,105 @@ a **Saved job** badge and its window a **From saved job** line, both only
 when you may see that saved job. Changing or deleting the saved job later
 does not change a job that is waiting or running.
 
+## Schedules
+
+A schedule runs a [saved job](#saved-jobs) once or on a calendar, with
+nobody at the keyboard. It runs as the person who made it, with a
+credential of theirs. Open **Change > Delegator > Schedules**.
+
+### The schedule list
+
+You see your own schedules. An admin sees everyone's. Each row shows:
+
+- the name, which opens the schedule's page,
+- **On** or **Paused**, and **Dry run** or **Commit** as its saved job is,
+- the saved job, when it repeats and in which time zone, and the
+  **Owner**: the person it runs as,
+- **Next run**: the next start, as the clock of the schedule's time zone
+  shows it, with the offset from UTC. A paused schedule has none,
+- **Last result**: how the latest start ended. It is the status of its job,
+  or **Missed**, **Skipped** or **Could not start** when there was no job to
+  run,
+- **Needs attention** when Plexus paused the schedule, or when something it
+  points to is gone. The row says why.
+
+The search covers the name, the saved job and the owner. The list refreshes
+every 30 seconds.
+
+### Create and edit
+
+**+ New Schedule** needs **Modify** on `jobs`. The dialog asks for:
+
+- **Name.**
+- **Saved job.** One you can see. A saved job that asks for a field at
+  launch, or runs on ad-hoc addresses, cannot be scheduled and is greyed
+  out: copy it to a saved job that fixes those fields, then schedule the
+  copy.
+- **Credential.** One of your own. The one you last used for that saved job
+  is filled in.
+- **Time zone.** An IANA name such as `America/New_York` or `UTC`. It starts
+  as your browser's zone. Every time in the dialog is a clock time in this
+  zone.
+- **Repeats.** **Once** (a date and a time), **Every hour** (the minute),
+  **Every day** (a time), **Every week** (one or more weekdays and a time),
+  **Every month** (the day and a time; a month without that day is skipped)
+  or **Cron expression** (five fields).
+- **This schedule may commit changes to devices.** Shown, and required, when
+  the saved job is not a dry run.
+- **Notification channels**, optional: who hears how a run ended. See
+  [Notices of a scheduled run](#notices-of-a-scheduled-run).
+
+**Show Next Starts** lists the next five starts with the offset from UTC,
+and says which times the clock skips or shows twice on a day the clocks
+change. Nothing is saved until you select **Create Schedule**.
+
+On save, Plexus makes every check of a launch for you, with that
+credential. What it refuses is shown under the field it names.
+
+Only the person who made a schedule can **Edit** it. Saving an edit reviews
+the saved job as it is now, so it also clears **Its saved job was changed
+after the schedule was reviewed**. A schedule that commits asks for the
+commit tick again on every edit. If the schedule was changed while the
+dialog was open, the save is refused with who changed it and when.
+
+### Pause, resume, run now and delete
+
+All four need **Modify** on `jobs`.
+
+- **Pause.** Its owner or an admin. The schedule has no next start until it
+  is resumed. A job it already started keeps running.
+- **Resume.** Its owner only. Plexus makes the launch checks again. The
+  next start is the first one after now: starts that passed while it was
+  paused do not run.
+- **Run Now.** Its owner only. It launches the saved job at once, as you,
+  with the schedule's credential, and opens the job's window. A schedule
+  that commits asks first. This is an ordinary launch of the saved job: it
+  is not listed under the schedule's past runs, and the next start stays as
+  it is. If the saved job was changed after the schedule was reviewed, the
+  launch is refused: edit the schedule to review it first.
+- **Delete.** Its owner or an admin. The schedule never runs again and
+  leaves the list. Jobs it already started are untouched.
+
+### A schedule's page and its past runs
+
+Select a schedule's name. Its page (`/job-schedules/<number>`) shows what it
+runs, when it repeats, its next five starts, the credential (for its owner
+only) and how many notification channels it tells. The same actions are
+there.
+
+**Past runs** lists every start that came due, latest first, up to 100:
+
+| Column | What it shows |
+|---|---|
+| **Scheduled for** | The start, as the clock of the schedule's time zone showed it |
+| **Result** | The job's status, or **Missed**, **Skipped** or **Could not start** |
+| **What happened** | The reason in words, such as **Its credential was deleted** or **Skipped: the run before it had not ended**. For a missed start after an outage, also the range of earlier starts that were given up with it |
+| **Job** | A link that opens the job in **Assignments**. **No job** when the start made none. A job you may not see, or one that retention removed, has no link |
+
+A start that could not run is listed like any other, so a schedule that
+stopped working shows when and why. [What happens when a start comes
+due](#api) explains each result.
+
 ## Watching a job
 
 **View Output** on a job row opens the job window. It shows a **Dry run** or
@@ -767,8 +867,9 @@ days** or **Last 30 days**.
   output, cancel, retry or run it live.
 - **Deleting a task.** A Python task whose file is still installed comes
   back the next time the task list loads.
-- **No scheduling.** Jobs start when you launch them. There is no job
-  schedule.
+- **Scheduling.** A job starts when you launch it, or when a
+  [schedule](#schedules) of a saved job comes due. Only a saved job can be
+  scheduled.
 - **Retention.** Finished jobs (`success`, `partial`, `failed`, `cancelled`, `denied`) older
   than the retention period are deleted. The default and minimum is 30
   days. An admin sets it under **Settings > System > Job history**. The
@@ -785,6 +886,10 @@ days** or **Last 30 days**.
 | See the saved jobs that are yours, shared with one of your access groups or with everyone | `jobs` feature (View); with a limit to some inventory groups, also read access to every stored target |
 | Launch a saved job you can see, create one, copy one | `jobs` Modify (`jobs.write`), and everything a normal launch of that job needs |
 | Save a job as a saved job | `jobs` Modify (`jobs.write`), and being the user who launched the job, or an admin |
+| See your own schedules and their past runs (an admin: everyone's) | `jobs` feature (View) |
+| Create a schedule | `jobs` Modify (`jobs.write`), a credential of your own, and everything a launch of that saved job needs |
+| Edit, resume or run a schedule now | `jobs` Modify (`jobs.write`), and being the person who made it |
+| Pause or delete a schedule | `jobs` Modify (`jobs.write`), and being the person who made it, or an admin |
 | Edit, share or delete a saved job | `jobs` Modify (`jobs.write`), and being its owner, or an admin |
 | Choose the access groups a saved job is shared with | Admin |
 | Launch, retry or run live an Ansible task | Admin (a queued Ansible job whose launcher is not an admin fails when it starts) |
@@ -845,8 +950,8 @@ Schedules for a saved job (reading needs `jobs`, the rest `jobs.write`):
 ```
 POST   /api/job-schedules/preview         (time_zone, rule; stores nothing)
 GET    /api/job-schedules/notification-channels   (the channels a schedule may name)
-GET    /api/job-schedules
-GET    /api/job-schedules/{id}
+GET    /api/job-schedules                 (each with last_run)
+GET    /api/job-schedules/{id}            (with last_run)
 GET    /api/job-schedules/{id}/runs       (its history: each due start and what became of it)
 POST   /api/job-schedules                 (saved_job_id and its version, credential_id, time_zone, rule)
 PUT    /api/job-schedules/{id}            (creator only; sends revision)
@@ -904,7 +1009,8 @@ check is made again for that start, as the creator is then.
 ones without a job, with the scheduled time, the outcome (`started`,
 `missed`, `skipped` or `refused`), the reason, and the job and its status
 where there is one. A one-time schedule is paused with the reason
-`once_done` after its start.
+`once_done` after its start. The list and one schedule carry the latest of
+these as `last_run`, without the job's number.
 
 #### Notices of a scheduled run
 

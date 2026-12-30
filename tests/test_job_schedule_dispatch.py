@@ -373,6 +373,12 @@ def test_a_start_is_skipped_while_the_run_before_it_has_not_ended(env, monkeypat
     ]
     assert history[3]["closed_at"] == _utc("2027-03-01T11:02:00")
 
+    # The list and the schedule itself show the latest start, without the job's number.
+    for shown in (env["owner"].get(API).json()[0], env["owner"].get(f"{API}/{schedule_id}").json()):
+        last = shown["last_run"]
+        assert (last["outcome"], last["job_status"], last["due_utc"]) == ("started", "queued", history[0]["due_utc"])
+        assert "job_id" not in last
+
 
 # ── Runs that cannot start ───────────────────────────────────────────────────
 

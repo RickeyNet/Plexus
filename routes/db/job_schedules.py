@@ -46,6 +46,7 @@ __all__ = [
     "get_job_schedule",
     "get_job_schedule_run_for_job",
     "has_queued_scheduled_job",
+    "latest_job_schedule_runs",
     "list_due_job_schedule_ids",
     "list_job_schedule_runs",
     "list_job_schedule_runs_to_notify",
@@ -581,6 +582,27 @@ async def list_job_schedule_runs(schedule_id: int, limit: int = 100) -> list[dic
             (int(schedule_id), max(1, min(500, int(limit)))),
         )
         return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def latest_job_schedule_runs(schedule_ids: Iterable[int]) -> dict[int, dict]:
+    """The latest run of each of ``schedule_ids`` that has one, by schedule
+    id, with ``live_status`` as in ``list_job_schedule_runs``. One query for
+    a whole list of schedules. Access to them is the caller's to check."""
+    ids = sorted({int(i) for i in schedule_ids})
+    if not ids:
+        return {}
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            "SELECT DISTINCT ON (r.schedule_id) r.*, j.status AS live_status "
+            "FROM job_schedule_runs r LEFT JOIN jobs j ON j.id = r.job_id "
+            f"WHERE r.schedule_id IN ({','.join('?' * len(ids))}) "  # nosec B608 - placeholders only
+            "ORDER BY r.schedule_id, r.due_utc DESC, r.id DESC",
+            tuple(ids),
+        )
+        return {int(row["schedule_id"]): row for row in rows_to_list(await cursor.fetchall())}
     finally:
         await db.close()
 
