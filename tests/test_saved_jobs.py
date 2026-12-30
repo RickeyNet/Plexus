@@ -15,6 +15,7 @@ import json
 
 import pytest
 import routes.database as db
+from netcontrol.chatops import dispatcher
 from routes.crypto import encrypt
 from routes.runner import BasePlaybook, LogEvent, register_playbook
 
@@ -90,7 +91,7 @@ def env(monkeypatch, request):
     ctx["admin"] = admin
     ctx["owner"] = user_client(admin, "sj-owner", features=WRITE)
     # Also manages their own credentials: one test deletes the one they chose.
-    ctx["mate"] = user_client(admin, "sj-mate", features=[*WRITE, "credentials", "credentials.write"])
+    ctx["mate"] = user_client(admin, "sj-mate", features=[*WRITE, "credentials", "credentials.write", "chatops"])
     ctx["viewer"] = user_client(admin, "sj-viewer", features=["jobs"])
     ctx["scoped"] = user_client(admin, "sj-scoped", features=WRITE, write_groups=[ctx["g2"]])
     ctx["outsider"] = user_client(admin, "sj-outsider", features=["inventory"])
@@ -186,6 +187,123 @@ def _edit_body(env, version: int, **over) -> dict:
     }
     body.update(over)
     return body
+
+
+# ── ChatOps presets ─────────────────────────────────────────────────────────
+
+PRESETS = "/api/admin/chatops/presets"
+
+
+@pytest.fixture
+def chat(env, monkeypatch):
+    from netcontrol.routes import state
+
+    monkeypatch.setattr(state, "API_RATE_LIMIT_TRACKER", {})
+    _run(
+        db.create_chatops_user_mapping(
+            platform="slack", chat_user_id="U0LABMATE", chat_label="", user_id=env["mate_id"], created_by="admin"
+        )
+    )
+
+    async def send(command):
+        user = await dispatcher.resolve_user("slack", ["U0LABMATE"])
+        return await dispatcher.handle(user, command, ["run", "job"])
+
+    return lambda command: _run(send(command))
+
+
+def test_chat_saved_job_uses_mapped_credential_and_preset_mode(env, chat):
+    sid = _new(
+        env["owner"],
+        env,
+        visibility="groups",
+        access_group_ids=[env["mate_group"]],
+        credential_id=env["owner_cred"],
+        commit=True,
+        priority=3,
+        template_id=env["tpl"],
+    )
+    body = {"name": "lab preview", "saved_job_id": sid}
+    assert env["mate"].post(PRESETS, json=body).status_code == 403
+    assert not chat("run lab preview").ok
+    admin = env["admin"]
+    assert admin.post(PRESETS, json={"name": "empty"}).status_code == 422
+    assert admin.post(PRESETS, json={**body, "job_id": 1}).status_code == 422
+    assert admin.post(PRESETS, json={**body, "saved_job_version": 2}).status_code == 409
+    created = admin.post(PRESETS, json={**body, "saved_job_version": 1})
+    assert created.status_code == 201, created.text
+    assert created.json()["saved_job_id"] == sid and created.json()["source_job_id"] is None
+    assert chat("run").items == ["lab preview (dry run): sj-echo"]
+    before = _job_count()
+    refused = chat("run lab preview")
+    assert not refused.ok and "credential" in refused.text and _job_count() == before
+    assert env["mate"].put(f"{API}/{sid}/credential", json={"credential_id": env["mate_cred"]}).status_code == 200
+    reply = chat("run Lab Preview")
+    assert reply.ok and reply.public and _job_count() == before + 1
+    job = _job(int(reply.actions[0].command.split()[1]))
+    assert job["saved_job_id"] == sid and job["launched_by"] == "sj-mate"
+    assert job["dry_run"] and job["credential_id"] == env["mate_cred"]
+    assert job["template_id"] == env["tpl"] and job["priority"] == 3
+    assert json.loads(job["parameters"]) == {"vlan": 10}
+    assert _stored(sid)["last_launched_at"]
+
+
+def test_chat_private_and_deleted_saved_job(env, chat):
+    sid = _new(env["owner"], env)
+    body = {"name": "private task", "saved_job_id": sid, "commit": True}
+    assert env["admin"].post(PRESETS, json=body).status_code == 201
+    before = _job_count()
+    assert not chat("run").items
+    for command in ("run private task", "run private task confirm"):
+        denied = chat(command)
+        assert not denied.ok and "no approved job preset" in denied.text and not denied.actions
+    assert env["owner"].delete(f"{API}/{sid}").status_code == 200
+    preset = env["admin"].get(PRESETS).json()[0]
+    assert preset["saved_job_id"] is None and preset["saved_job_missing"]
+    assert "no longer exists" in chat("run private task confirm").text
+    assert _job_count() == before
+
+
+@pytest.mark.parametrize("task", ["gated", "guarded", "limited"])
+def test_chat_commit_confirmation_checks_launcher_and_approval(env, chat, task):
+    sid = _new(env["owner"], env, visibility="everyone", playbook_id=env[task])
+    assert _run(db.set_saved_job_credential(sid, env["mate_id"], env["mate_cred"]))
+    body = {"name": "change lab", "saved_job_id": sid, "commit": True}
+    assert env["admin"].post(PRESETS, json=body).status_code == 201
+    before = _job_count()
+    prompt = chat("run change lab")
+    assert prompt.actions[0].danger and prompt.actions[0].command == "run change lab confirm"
+    assert _job_count() == before
+    reply = chat(prompt.actions[0].command)
+    if task == "gated":
+        assert reply.ok and "awaiting approval" in reply.title and _job_count() == before + 1
+        job = _job(int(reply.actions[0].command.split()[1]))
+        assert not job["dry_run"] and job["status"] == "pending_approval"
+    else:
+        assert not reply.ok and "not allowed" in reply.text and _job_count() == before
+
+
+def test_chat_saved_job_checks_secret_use_without_echoing_inputs(env, chat):
+    sid = _new(env["admin"], env, visibility="everyone", inputs={"vlan": 10, "key": "sj_admin_key"})
+    assert _run(db.set_saved_job_credential(sid, env["mate_id"], env["mate_cred"]))
+    assert env["admin"].post(PRESETS, json={"name": "lab key", "saved_job_id": sid}).status_code == 201
+    before = _job_count()
+    reply = chat("run lab key")
+    assert not reply.ok and "sj_admin_key" not in reply.plain() and _job_count() == before
+
+
+def test_chat_confirmation_does_not_authorize_an_edit(env, chat):
+    sid = _new(env["owner"], env, visibility="everyone")
+    assert _run(db.set_saved_job_credential(sid, env["mate_id"], env["mate_cred"]))
+    body = {"name": "change lab", "saved_job_id": sid, "commit": True}
+    assert env["admin"].post(PRESETS, json=body).status_code == 201
+    before = _job_count()
+    confirm = chat("run change lab").actions[0].command
+    edit = _edit_body(env, 1, inventory_group_id=env["g2"], visibility="everyone")
+    assert env["owner"].put(f"{API}/{sid}", json=edit).status_code == 200
+    assert env["admin"].get(PRESETS).json()[0]["saved_job_changed"]
+    refused = chat(confirm)
+    assert not refused.ok and "changed" in refused.text and _job_count() == before
 
 
 # ── Create, read, edit, delete ───────────────────────────────────────────────

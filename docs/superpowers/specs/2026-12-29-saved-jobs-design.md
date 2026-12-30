@@ -1,13 +1,16 @@
 # Saved jobs: a job kept under a name and launched again in one step
 
-Status: steps 1 to 4 are built (tables, the one launch function, the API, the
-Saved Jobs tab), with the "Saved jobs" section of `docs/jobs.md`. The ChatOps
-presets and the other guides of step 6 are not. The decisions below
+Status: steps 1 to 5 are built (tables, the one launch function, the API, the
+Saved Jobs tab and ChatOps presets), with the "Saved jobs" section of
+`docs/jobs.md` and the ChatOps guide. The decisions below
 were made by the assistant from the existing job launch, retry, credential
 and ChatOps preset code. They have not been reviewed by the owner.
 
 Built differently from the text below:
 
+- A ChatOps preset approves one saved-job version. After an edit, an admin
+  must review it and recreate the preset. Copied presets keep their original
+  launch checks and queue path so old stored specs still work.
 - The unique index is on `(owner_id, lower(name))` for saved jobs that have an
   owner only. With `COALESCE(owner_id, 0)`, deleting two users who each own a
   saved job of the same name would fail on the index when their rows lose
