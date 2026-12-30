@@ -33,6 +33,10 @@ what feeds and surrounds that merge:
     (``/api/topology/path``, ``netcontrol.integrations.pathtrace``)
   - The reachability sweep: one destination traced from every source
     network the filters keep, as JSON or CSV (``/api/topology/reachability``)
+  - The failure simulation of one flow (``/api/topology/path/failure``), what
+    a failure affects (``/api/topology/failure/impact``) and the single
+    points of failure as a background run
+    (``/api/topology/failure/single-points``, ``netcontrol.routes.single_points``)
   - The list of everything that feeds the map (``/api/topology/sources``):
     neighbor discovery, the inventory route/configuration collection
     (``netcontrol.routes.inventory_collection``), organizations and accounts,
@@ -236,6 +240,11 @@ from netcontrol.routes.opnsense_filterlog import attach_trace_evidence
 from netcontrol.routes.past_paths import forget_clouds, parse_as_of, past_tracer
 from netcontrol.routes.path_details import attach_path_details
 from netcontrol.routes.shared import _audit, _corr_id, _session_user, admin_session, supervise_task
+from netcontrol.routes.single_points import (
+    cancel as cancel_single_points,
+    start as start_single_points,
+    status as single_points_status,
+)
 from netcontrol.routes.topology_availability import metrics_lookback_seconds
 from netcontrol.routes.topology_traffic import record_collection_traffic
 from netcontrol.secret_fields import compared_tls_verify, refuse_secret_reuse, url_origin
@@ -2874,6 +2883,62 @@ async def topology_failure_impact_api(
         return await failure_impact_report(request, sources, picks)
     except PickError as exc:
         raise HTTPException(status_code=400, detail=exc.args[0]) from exc
+
+
+@router.get("/api/topology/failure/single-points")
+@scoped("list")
+async def topology_single_points_api(request: Request):
+    """The single points of failure: each device, link and circuit of the
+    map whose loss alone cuts off a saved path, a service or devices
+    (``netcontrol.single_points``). The check runs in the background
+    (``POST`` starts it); this answers where it stands and the newest list.
+
+    - ``running``: the run in progress with ``done``, ``total`` and
+      ``phase``, who started it and whether it was asked to stop; ``null``
+      when none runs
+    - ``last``: the newest run, whatever its end (``done``, ``cancelled``,
+      ``incomplete`` at the time limit, ``interrupted`` by a server stop,
+      ``failed``)
+    - ``report``: the newest list, with the run it is from. ``single_points``
+      is worst first: by the services that would go down, then the saved
+      paths that would be cut, then the devices that would be cut off. Each
+      row has its ``pick`` for ``/api/topology/failure/impact``, which gives
+      the full detail. ``undecided`` lists what cuts nothing off for certain
+      while a saved path or a service could not be decided, and
+      ``not_checked`` what a run that was cancelled or met the time limit
+      had not looked at in full: ``counts.redundant`` holds neither.
+      ``left_out`` says what else was not checked
+
+    A caller limited to some inventory groups has none (``available``
+    false): the check reads the whole map. Service names need the
+    ``monitoring`` feature and circuits ``circuits``."""
+    if (await request_scope(request)).restricted:
+        return {"available": False, "running": None, "last": None, "report": None}
+    return await single_points_status(request)
+
+
+@router.post("/api/topology/failure/single-points", status_code=202)
+@scoped("refused")
+async def start_topology_single_points_api(request: Request):
+    """Start the single point of failure check in the background and answer
+    its ``run``. It fails every device, every link that is up and every
+    circuit tied to a device of the map, one at a time, over what is stored:
+    nothing is sent to a device. One run at a time: 409 while one is in
+    progress. It ends by itself at the time limit, with what it had not
+    reached listed as not checked. Needs ``topology.write``; refused (403)
+    to a caller limited to some inventory groups."""
+    await refuse_scoped(request)
+    return await start_single_points(request, _trace_sources)
+
+
+@router.post("/api/topology/failure/single-points/cancel")
+@scoped("refused")
+async def cancel_topology_single_points_api(request: Request):
+    """Ask the check in progress to stop: it does within a few seconds and
+    keeps what it has finished, with the rest listed as not checked. For the
+    user who started it or an administrator (else 403); 409 when none runs."""
+    await refuse_scoped(request)
+    return await cancel_single_points(request)
 
 
 @router.get("/api/topology/path/apps")

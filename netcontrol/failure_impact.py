@@ -42,6 +42,7 @@ __all__ = [
     "LEFT_OUT_TIME",
     "Reach",
     "circuit_failures",
+    "cut_off_pieces",
     "device_rows",
     "path_row",
     "path_skipped",
@@ -188,15 +189,20 @@ def reach(graph: Mapping[str, Any], tracer: failure.FailureTracer, *, certain: b
     found = Reach(failed=set(failed), ports=ports, certain=certain)
     for group in before:
         pieces = list({id(piece): piece for node in group if (piece := after.get(node)) is not None}.values())
-        if len(pieces) < 2:
-            continue
-        sizes = sorted((len(piece) for piece in pieces), reverse=True)
-        rest = sizes[0] if sizes[0] > sizes[1] else None
-        standing = len(group - failed)
-        for piece in pieces:
-            if rest is None or len(piece) != rest:
-                found.cut_off.update(dict.fromkeys(piece, standing - len(piece)))
+        found.cut_off.update(cut_off_pieces(pieces, len(group - failed)))
     return found
+
+
+def cut_off_pieces(pieces: list[set[Any]], standing: int) -> dict[Any, int]:
+    """The devices cut off when a group of ``standing`` devices that are
+    still up falls into ``pieces``: device -> how many of the others it has
+    lost. The largest piece is the rest of the network and loses nothing;
+    two largest pieces of the same size are each cut off from the other."""
+    if len(pieces) < 2:
+        return {}
+    sizes = sorted((len(piece) for piece in pieces), reverse=True)
+    rest = sizes[0] if sizes[0] > sizes[1] else None
+    return {node: standing - len(piece) for piece in pieces if rest is None or len(piece) != rest for node in piece}
 
 
 # ── Devices ──────────────────────────────────────────────────────────────────

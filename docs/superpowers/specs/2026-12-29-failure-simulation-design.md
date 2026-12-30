@@ -6,8 +6,11 @@ and BGP routes, and the takeovers inside a site (port channels, spanning
 tree, HSRP and VRRP, stacks, firewall pairs; see "As built: takeovers inside
 a site"). A site or a circuit can be failed as a whole, and
 `GET /api/topology/failure/impact` lists what a failure affects (see "As
-built: what a failure affects"). Tunnels, batches as stored jobs, the scope
-rules for one flow and the screen are not built. Collected: the live
+built: what a failure affects"), and `/api/topology/failure/single-points`
+lists the single points of failure from a background run (see "As built:
+single points of failure"). Tunnels, the other batches (saved paths and
+sweeps against chosen failure sets, resume, pinned data, the download), the
+scope rules for one flow and the screen are not built. Collected: the live
 routing state of "What more is collected" (`netcontrol/routing_state.py`,
 table `routing_state_captures`, user guide: `docs/path-trace.md` "Routing
 state for backup paths", which lists what each platform is read for). The
@@ -751,6 +754,67 @@ assistant and has not been reviewed by the owner.
   that loses every link it can see is *unknown*, never unreachable, and so
   is what depends on it. `left_out` says each of these. The single-flow
   simulation is still refused to a limited user.
+
+## As built: single points of failure
+
+`/api/topology/failure/single-points` (`netcontrol/single_points.py`,
+`netcontrol/routes/single_points.py`, table `single_point_runs`). Each choice
+was made by the assistant and has not been reviewed by the owner. It is the
+first batch of step 12 and does less than that step asks: see the last item.
+
+- **What is failed.** Every device of the map, every link that is up now
+  and every circuit that names an interface of a device on the map, one at
+  a time. A circuit tied to nothing is named in `left_out`, not judged.
+- **A single point** cuts something off for certain: a saved path that
+  works now is *lost* or *blocked on the new path*, a service goes down by
+  its own rule, or a device loses every link to the larger part of the map.
+  A path that survives, a service that runs on a backup and a path whose
+  own end is the failed device do not count.
+- **Counted apart, never as redundant.** *Undecided*: nothing is cut off
+  for certain and a saved path or a service is *unknown*. *Not checked*:
+  the run was cancelled or met its time limit before the candidate was
+  looked at in full. `counts.redundant` holds only candidates checked in
+  full with nothing cut off and nothing unknown. Saved paths the simulation
+  does not take (an application, a user, IPv6) are checked against no
+  failure and listed once, in `saved_paths.not_checked`.
+- **Worst first:** by the services that would go down, then the saved paths
+  cut, then the devices cut off. Each row carries the pick that gives the
+  full detail from `/api/topology/failure/impact`.
+- **Staying fast.** The map is indexed once. What a candidate cuts off is
+  one walk of the map from the neighbors of what went down, by the rule of
+  the impact report, with no tracer built. Each saved path is traced once
+  as the network stands, and a failure is simulated for it only when it
+  takes away something the path rests on: a device or link on a followed
+  path, a link or port of such a device, a device that shares an address
+  with one (the other member of a gateway group or pair), or any device
+  when a device on the path holds a BGP route that covers an end of the
+  flow. The rest are *not affected* by the proof above. Everything heavy
+  runs in worker threads in small steps. A test states the time for a map
+  of 1,000 devices.
+- **Away from the impact report in one place.** The report builds a tracer
+  per failure, which also takes down the other members of a port channel
+  that falls under its minimum. The list does not, so such a link can be
+  missed as a single point for the devices behind it; the saved paths over
+  it are still simulated in full.
+- **One run at a time, in the background.** A database row is the claim,
+  so two servers on one database never run two. A second start answers 409
+  and names who is running. Progress and a request to cancel travel through
+  that row, every 2 seconds, so cancel works from any server. A cancelled
+  run and one that meets the 10 minute limit keep what they finished.
+- **A restart partway.** A run whose progress is older than 2 minutes died
+  with its server and is marked *interrupted* by the next look. Nothing of
+  it is kept: the check is started again and takes seconds to minutes. The
+  newest list that did end stays readable meanwhile. The newest 20 runs
+  are kept.
+- **Who.** Reading needs `topology`, starting and cancelling
+  `topology.write`; cancel is for the user who started the run or an
+  administrator. A limited user has none (`available` false, 403 to
+  start). Services are checked when the starter has `monitoring` and
+  circuits when it has `circuits`; a reader without them gets no service
+  names and no circuit rows, and is told so.
+- **Not built of step 12:** saved paths and sweeps against failure sets a
+  user chooses, a queue for a second run, resume of an interrupted run,
+  pinned data, the 2,000 failure set limit and the spreadsheet download.
 
 ## Not in this design
 
