@@ -199,7 +199,9 @@ def _read_vlans(conn: Any, driver: Driver, config: str | None) -> list[dict] | N
 
 def _read_interfaces(conn: Any, driver: Driver) -> list[dict] | None:
     """Blocking: the port table, merged with the switchport table when the
-    platform has one (without it a trunk's allowed VLANs stay unknown)."""
+    platform has one (without it a trunk's allowed VLANs stay unknown), with
+    each port's MTU and, on a trunk whose VLANs were read, its native VLAN
+    (0: not read)."""
     status = _read_parsed(conn, driver.interface_status_show_command(), driver)
     if status is None:
         return None
@@ -213,7 +215,21 @@ def _read_interfaces(conn: Any, driver: Driver) -> list[dict] | None:
         pass
     except Exception as exc:  # noqa: BLE001 - the status table still gives the ports
         LOGGER.debug("inventory collection: switchport table not read: %s", type(exc).__name__)
-    return driver.parse_interfaces(status, switchport)
+    ports = driver.parse_interfaces(status, switchport)
+    detail: list[dict] = []
+    try:
+        parsed = _read_parsed(conn, driver.interface_detail_show_command(), driver)
+        detail = parsed if isinstance(parsed, list) else []
+    except DriverCapabilityError:
+        pass
+    except Exception as exc:  # noqa: BLE001 - the ports are stored without their MTU
+        LOGGER.debug("inventory collection: interface details not read: %s", type(exc).__name__)
+    readings = driver.parse_port_readings(status, switchport, detail)
+    for port in ports:
+        read = readings.get(interface_key(str(port.get("name") or "")), {})
+        port["mtu"] = int(read.get("mtu") or 0)
+        port["native_vlan"] = int(read.get("native_vlan") or 0) if port.get("trunk_vlans") else 0
+    return ports
 
 
 def _read_neighbors(conn: Any, driver: Driver) -> list[dict] | None:

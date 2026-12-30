@@ -439,6 +439,19 @@ class Driver:
         """Return the show command that prints each port's access VLAN and trunk VLANs."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement interface_switchport_show_command()")
 
+    def interface_detail_show_command(self) -> str:
+        """Return the show command that prints each interface's MTU, for a
+        platform whose status table does not carry it."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement interface_detail_show_command()")
+
+    def parse_port_readings(
+        self, status_rows: list[dict], switchport_rows: list[dict], detail_rows: list[dict]
+    ) -> dict[str, dict[str, int]]:
+        """``interface_key(name) -> {"mtu", "native_vlan"}`` from the parsed
+        status, switchport and ``interface_detail_show_command()`` rows; 0
+        where a value was not printed."""
+        return Driver._parse_port_reading_rows(status_rows, switchport_rows, detail_rows)
+
     def neighbor_show_commands(self) -> list[tuple[str, str]]:
         """Return ``(protocol, command)`` pairs that print the CDP / LLDP neighbors, CDP first."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement neighbor_show_commands()")
@@ -554,6 +567,31 @@ class Driver:
                 }
             )
         return out
+
+    @staticmethod
+    def _parse_port_reading_rows(*tables: list[dict]) -> dict[str, dict[str, int]]:
+        """Shared helper: the MTU and the native VLAN of each port, from any
+        parsed table that names them (``mtu``; ``native_vlan`` or
+        ``vlan_native``). A later table wins; a value out of range is no
+        reading."""
+        from netcontrol.integrations.pathtrace.route_tables import interface_key
+
+        found: dict[str, dict[str, int]] = {}
+        for rows in tables:
+            for row in rows or []:
+                if not isinstance(row, dict):
+                    continue
+                name = _row_value(row, "port", "interface")
+                if not name:
+                    continue
+                entry = found.setdefault(interface_key(name), {"mtu": 0, "native_vlan": 0})
+                mtu = _row_value(row, "mtu")
+                if mtu.isdigit() and 64 <= int(mtu) <= 65535:
+                    entry["mtu"] = int(mtu)
+                native = _row_value(row, "native_vlan", "vlan_native")
+                if native.isdigit() and 1 <= int(native) <= 4094:
+                    entry["native_vlan"] = int(native)
+        return found
 
     @staticmethod
     def _parse_neighbor_rows(protocol: str, rows: list[dict]) -> list[dict]:

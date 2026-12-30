@@ -26,7 +26,9 @@ ALL = {"all": True}
     ("kind", "sent", "stored"),
     [
         ("link_speed_duplex", {}, {"one_end": False}),
+        ("link_mtu", {}, {"one_end": False}),
         ("link_vlans", {"require_defined": True}, {"one_end": False, "require_defined": True}),
+        ("link_native_vlan", {"one_end": True}, {"one_end": True}),
         ("link_subnet", {"one_end": True}, {"one_end": True}),
         ("link_ospf", {"same_cost": True}, {"one_end": False, "same_cost": True}),
         ("link_port_channel", None, {"one_end": False}),
@@ -58,7 +60,8 @@ def test_the_settings_of_each_kind(kind, sent, stored):
     ("kind", "sent", "says"),
     [
         ("link_duplex", {}, "Unknown kind"),
-        ("link_mtu", {}, "not collected"),
+        ("link_mtu", {"mtu": 9000}, "not a setting"),
+        ("link_native_vlan", {"native_vlan": 1}, "not a setting"),
         ("link_speed_duplex", {"one_end": "yes"}, "true or false"),
         ("link_speed_duplex", {"same_cost": True}, "not a setting"),
         ("link_vlans", {"native_vlan": 1}, "not a setting"),
@@ -96,7 +99,7 @@ def test_what_each_kind_refuses(kind, sent, says):
 
 
 def test_every_kind_is_covered_by_the_two_tables_above():
-    assert set(dc.KINDS) == set(dc.LINK_KINDS) | set(dc.SHARED_KINDS) | set(dc.SET_KINDS) and len(dc.KINDS) == 11
+    assert set(dc.KINDS) == set(dc.LINK_KINDS) | set(dc.SHARED_KINDS) | set(dc.SET_KINDS) and len(dc.KINDS) == 12
     assert set(dc.SECOND_SELECTION) == {"linked_to", "root_in_set"}
     for kind in dc.KINDS:
         if kind in dc.NOT_COLLECTED:
@@ -322,7 +325,7 @@ def test_a_saved_dynamic_group_is_followed_and_a_deleted_one_covers_nothing(admi
 def test_what_is_refused(admin):
     t = _tree(admin)
     for fields, says in (
-        ({"kind": "link_mtu"}, "not collected"),
+        ({"kind": "link_mtu", "params": {"mtu": 9000}}, "not a setting"),
         ({"kind": "link_everything"}, "Unknown kind"),
         ({"params": {"expected": "full"}}, "not a setting"),
         ({"kind": "same_value", "params": {"value": "config", "pattern": "^ntp server"}}, "one capture group"),
@@ -359,7 +362,7 @@ def test_what_is_refused(admin):
         ({"name": "No revision"}, "revision"),
         ({"revision": "1", "name": "x"}, "revision"),
         ({"revision": 1, "surprise": 1}, "surprise"),
-        ({"revision": 1, "kind": "link_mtu"}, "not collected"),
+        ({"revision": 1, "kind": "link_everything"}, "Unknown kind"),
         ({"revision": 1, "selection": {"groups": [987654]}}, "Unknown inventory group"),
         ({"revision": 1, "end_exceptions": "yes"}, "end_exceptions"),
     ):
@@ -631,3 +634,155 @@ def test_a_user_limited_to_some_groups(admin):
 
 def test_router_is_scope_enforced():
     assert "netcontrol.routes.design_checks:router" in object_scope.SCOPE_ENFORCED_ROUTERS
+
+
+# ── Running a check that compares link ends ──────────────────────────────────
+
+
+async def _link(t: dict[str, int], far: str = "a2", speed: int = 1000) -> None:
+    """A link from dist-01 Te1/0/1 to Te1/0/2 of ``far``, with both ports
+    in their port tables: 10000 Mb/s on dist-01, ``speed`` on the far end."""
+    await pg_execute(
+        """INSERT INTO topology_links
+               (source_host_id, source_ip, source_interface, target_host_id, target_device_name, target_interface)
+           VALUES ($1, '192.0.2.11', 'TenGigabitEthernet1/0/1', $2, $3, 'Te1/0/2')""",
+        t["a1"],
+        t[far],
+        f"far-end-{far}",
+    )
+    for host, name, mbps in ((t["a1"], "Te1/0/1", 10000), (t[far], "Te1/0/2", speed)):
+        await pg_execute(
+            """INSERT INTO interface_inventory (host_id, if_index, name, speed_mbps, duplex)
+               VALUES ($1, -1, $2, $3, 'full') ON CONFLICT (host_id, if_index) DO NOTHING""",
+            host,
+            name,
+            mbps,
+        )
+
+
+async def _far_speed(host_id: int, speed: int) -> None:
+    await pg_execute("UPDATE interface_inventory SET speed_mbps = $2 WHERE host_id = $1", host_id, speed)
+
+
+def _run(client: CsrfClient, check_id: int) -> dict:
+    ran = client.post(f"{API}/{check_id}/run")
+    assert ran.status_code == 200, ran.text
+    return ran.json()
+
+
+def test_running_a_link_check_stores_a_result_with_both_ends(admin):
+    t = _tree(admin)
+    asyncio.run(_link(t))
+    check = _make(admin)
+    path = f"{API}/{check['id']}"
+    # Never run: no result, and no last run.
+    assert admin.get(f"{path}/results").json() == {
+        "id": check["id"],
+        "evaluated": True,
+        "last_run_at": None,
+        "counts": {"fail": 0, "not_read": 0, "excepted": 0, "pass": 0},
+        "results": [],
+    }
+
+    ran = _run(admin, check["id"])
+    key = f"link:{t['a1']}:te1/0/1|{t['a2']}:te1/0/2"
+    assert ran["counts"] == {"fail": 1, "not_read": 0, "excepted": 0, "pass": 0}
+    assert ran["warnings"] == [] and not ran["cut_short"] and ran["last_run_at"]
+    [result] = ran["results"]
+    assert (result["subject_key"], result["subject_kind"], result["result"]) == (key, "link", "fail")
+    assert result["host_ids"] == [t["a1"], t["a2"]]
+    assert result["summary"] == "Speed differs: 10000 and 1000 Mb/s" and result["difference_key"] == "speed:10000|1000"
+    # Both devices, both ports and both values.
+    near, far = result["ends"]
+    assert (near["host_id"], near["device"], near["port"]) == (t["a1"], "dist-01.example.com", "TenGigabitEthernet1/0/1")
+    assert (far["host_id"], far["device"], far["port"]) == (t["a2"], "dist-02.example.com", "Te1/0/2")
+    assert near["value"] == {"speed_mbps": 10000, "duplex": "full"} and far["value"] == {"speed_mbps": 1000, "duplex": "full"}
+    assert near["read_at"] and far["read_at"] and near["reason"] == far["reason"] == ""
+    # What was stored is what is read back.
+    assert admin.get(f"{path}/results").json()["results"] == ran["results"]
+
+    # The failure is accepted by an exception for exactly this difference.
+    _grant(admin, check["id"], subject_key=key, difference_key="speed:10000|1000")
+    excepted = _run(admin, check["id"])
+    assert excepted["counts"] == {"fail": 0, "not_read": 0, "excepted": 1, "pass": 0}
+    assert excepted["results"][0]["result"] == "excepted"
+    # A wider difference is not what was accepted.
+    asyncio.run(_far_speed(t["a2"], 100))
+    assert _run(admin, check["id"])["results"][0]["result"] == "fail"
+
+    # The far end could not be read: neither a pass nor a failure.
+    asyncio.run(_far_speed(t["a2"], 0))
+    unread = _run(admin, check["id"])
+    assert unread["counts"] == {"fail": 0, "not_read": 1, "excepted": 0, "pass": 0}
+    assert unread["results"][0]["summary"] == "dist-02.example.com: the speed of Te1/0/2 was not read"
+    assert unread["results"][0]["ends"][1]["value"] == {"speed_mbps": None, "duplex": "full"}
+
+    # Both ends agree. The result is since this run; a second run keeps that time.
+    asyncio.run(_far_speed(t["a2"], 10000))
+    passed = _run(admin, check["id"])
+    assert passed["counts"] == {"fail": 0, "not_read": 0, "excepted": 0, "pass": 1}
+    assert passed["results"][0]["summary"] == "Both ends read 10000 Mb/s, full duplex"
+    again = _run(admin, check["id"])
+    assert again["results"][0]["status_since"] == passed["results"][0]["status_since"]
+
+    # The link left the neighbor tables: its result goes, and the run says there is nothing to compare.
+    asyncio.run(pg_execute("DELETE FROM topology_links"))
+    empty = _run(admin, check["id"])
+    assert empty["results"] == [] and len(empty["warnings"]) == 1 and "Nothing to compare" in empty["warnings"][0]
+    assert asyncio.run(_results(check["id"])) == 0
+
+
+def test_which_links_a_run_covers_and_what_cannot_be_run(admin):
+    t = _tree(admin)
+    asyncio.run(_link(t, far="b1", speed=10000))
+    # Both ends must be in the selection, unless one end is enough.
+    inside = _make(admin, selection={"groups": [t["a"]]})
+    assert _run(admin, inside["id"])["results"] == []
+    either = _make(admin, name="Either end", selection={"groups": [t["a"]]}, params={"one_end": True})
+    assert [r["result"] for r in _run(admin, either["id"])["results"]] == ["pass"]
+
+    # A kind that is not evaluated yet, and a check that is switched off.
+    session = _make(admin, name="Sessions", kind="bgp_session")
+    refused = admin.post(f"{API}/{session['id']}/run")
+    assert refused.status_code == 409 and "not evaluated yet" in refused.text
+    assert admin.get(f"{API}/{session['id']}/results").json()["evaluated"] is False
+    off = admin.put(f"{API}/{either['id']}", json={"revision": 1, "enabled": False})
+    assert off.status_code == 200, off.text
+    refused = admin.post(f"{API}/{either['id']}/run")
+    assert refused.status_code == 409 and "switched off" in refused.text
+    assert admin.post(f"{API}/999999/run").status_code == 404 and admin.get(f"{API}/999999/results").status_code == 404
+
+
+def test_a_check_changed_during_its_evaluation_stores_nothing(admin):
+    t = _tree(admin)
+    check = _make(admin)
+    asyncio.run(_result(check["id"], "link:kept", [t["a1"], t["a2"]]))
+    result = {"subject_key": "link:new", "subject_kind": "link", "host_ids": [t["a1"]], "result": "pass", "summary": ""}
+    now = datetime.now(UTC)
+    # An evaluation that read the check at an older revision: all of it is dropped.
+    assert asyncio.run(db.store_design_check_results(check["id"], [result], revision=0, now=now)) is None
+    assert asyncio.run(pg_fetchval("SELECT subject_key FROM design_check_results")) == "link:kept"
+    assert asyncio.run(pg_fetchval("SELECT last_run_at FROM design_checks WHERE id = $1", check["id"])) is None
+    # At the revision it was read at, the results are replaced as one.
+    assert asyncio.run(db.store_design_check_results(check["id"], [result], revision=1, now=now)) == {"pass": 1}
+    assert asyncio.run(pg_fetchval("SELECT subject_key FROM design_check_results")) == "link:new"
+
+
+def test_a_limited_user_sees_only_results_whose_devices_are_all_theirs(admin):
+    t = _tree(admin)
+    asyncio.run(_link(t))
+    asyncio.run(_link(t, far="b1"))
+    check = _make(admin)
+    path = f"{API}/{check['id']}"
+    assert _run(admin, check["id"])["counts"]["fail"] == 2
+
+    limited = user_client(admin, "dc-results", features=["monitoring", "monitoring.write"], write_groups=[t["a"]])
+    seen = limited.get(f"{path}/results")
+    assert seen.status_code == 200, seen.text
+    # The link to the hidden firewall is neither listed nor counted, and its device is not named.
+    assert seen.json()["counts"] == {"fail": 1, "not_read": 0, "excepted": 0, "pass": 0}
+    assert [r["host_ids"] for r in seen.json()["results"]] == [[t["a1"], t["a2"]]]
+    assert "edge-fw1" not in seen.text
+    # A run covers devices by a filter, so it is not theirs to start.
+    assert limited.post(f"{path}/run").status_code == 403
+    assert len(admin.get(f"{path}/results").json()["results"]) == 2

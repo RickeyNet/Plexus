@@ -3,20 +3,55 @@
 Status: proposed, partly built. Built: the three tables, the settings of
 every kind, selections, and the API that creates, reads, changes, copies,
 switches off and deletes checks, shows the devices a selection covers, and
-grants, changes and ends exceptions (see "Built so far"). Not built: any
-evaluation, so no check has a result or raises an alert yet. The decisions
+grants, changes and ends exceptions; and running by hand the kinds that
+compare the two ends of a link, with their results (see "Built so far").
+Not built: the schedule, alerts, the confirmation round, and the evaluation
+of `link_subnet` and of the kinds that are not about a link. The decisions
 below were made by the assistant from the code as it stands and have not
 been reviewed by the owner. "Today" marks what the code does now;
 everything else is proposed.
 
 ## Built so far
 
-`netcontrol/design_checks.py`, `netcontrol/routes/design_checks.py`,
-`routes/db/design_checks.py`, migration 0270. Where the build settles
-something this document left open:
+`netcontrol/design_checks.py`, `netcontrol/design_links.py` (pure: the
+links, the readings and the comparison of two link ends),
+`netcontrol/routes/design_checks.py`, `routes/db/design_checks.py`,
+migrations 0270 and 0271. Where the build settles something this document
+left open:
 
-- **Routes.** As under "Where it lives", without `.../results` and
-  `.../run`, and with `GET .../{id}`, `GET .../{id}/devices` (the devices
+- **Link ends are compared by a run by hand.** `POST .../{id}/run`
+  evaluates `link_speed_duplex`, `link_mtu`, `link_vlans`,
+  `link_native_vlan`, `link_port_channel` and `link_ospf` on the stored
+  data and replaces the check's results in one transaction; `GET
+  .../{id}/results` reads them. Every result holds both ends: device, port,
+  value, when it was read and, for an end not read, why. Any other kind
+  answers 409 to a run.
+- **`link_native_vlan`** is a twelfth kind, apart from `link_vlans`, so
+  that a platform whose native VLAN is not read still has its allowed
+  VLANs compared. It compares two trunks; a link with an access port on
+  either end is left out.
+- **`link_ospf` also compares the neighbor**: each end must list the other
+  (by the address of the other end's interface, where it is read) on the
+  port of the link, in the state FULL or 2WAY.
+- **MTU and native VLAN are collected** (migration 0271: `mtu` and
+  `native_vlan` in `interface_inventory`, 0 for not read). The device
+  collection reads the MTU on Cisco IOS, IOS-XE and NX-OS and Arista EOS
+  (one more command, `show interfaces` or `show interface`) and Aruba
+  AOS-CX, and a trunk's native VLAN on Cisco IOS, IOS-XE and NX-OS and
+  Aruba AOS-CX. The SNMP collector reads neither, and no other platform is
+  read: their links are *not read* for these two kinds.
+- **A port with two stored rows** (one by SNMP, one by SSH, spelled
+  differently) gives each value from the newest row that holds it.
+- **Left for the next steps:** a run stores no *to be confirmed* mark, so
+  the confirmation round is still to come with the alerts; a link that
+  left the neighbor table loses its result at the next run instead of
+  being kept 7 days as *No longer reported*; two runs of one check at once
+  both evaluate and write one after the other, the same results; with
+  **Also require the VLAN to be defined**, the age of the VLAN table is
+  not judged. The network audit report still has its own comparison of
+  speed, duplex and trunk VLANs (`netcontrol/routes/audit.py`): moving it
+  onto `netcontrol/design_links.py` is not done.
+- **Routes.** As under "Where it lives", with `GET .../{id}`, `GET .../{id}/devices` (the devices
   covered now) and `POST .../{id}/copy` (a copy, switched off, without
   results or exceptions). An exception is changed and ended at
   `.../{id}/exceptions/{exception id}`.
@@ -39,8 +74,7 @@ something this document left open:
   subjects no longer covered.
 - **A limited user sees an exception** only when a stored result of its
   subject names devices that are all theirs to read.
-- **`link_mtu`** is refused until the MTU is collected. The other ten kinds
-  can be saved, though none is evaluated yet.
+- **Every kind can be saved.** Only the six above are evaluated.
 - **A single named device** is a selection whose only way to match is a
   search for one whole name (`^name$`).
 
@@ -86,7 +120,7 @@ Three consequences hold everywhere below:
 
 ## The check kinds
 
-Eleven kinds in three families. "Read on" names the platforms that have the
+Twelve kinds in three families. "Read on" names the platforms that have the
 data today; a device of another platform gives *not read*, never *fail*.
 
 ### Both ends of a link
@@ -100,11 +134,12 @@ A link reported from both sides is one subject, not two.
 | Kind | Passes when | Example | Data source |
 |---|---|---|---|
 | `link_speed_duplex` | Both interfaces report the same speed and the same duplex | `dist-01 Te1/0/1` reads 10000 Mb/s full, `access-07 Te1/1/1` reads 1000 Mb/s full: **fail**, "Speed differs: 10000 and 1000 Mb/s" | `interface_inventory.speed_mbps`, `.duplex`, filled by the device collection (`netcontrol/routes/inventory_collection.py`). An empty duplex or a speed of 0 is no reading. |
-| `link_vlans` | Both ends are trunks that allow the same VLANs, or both are access ports in the same VLAN. Option **Also require the VLAN to be defined on both devices**. | `dist-01` allows 10,20,30 and `access-07` allows 10,30: **fail**, "VLAN 20 is allowed on dist-01 only" | `interface_inventory.access_vlan`, `.trunk_vlans` (ranges read with `parse_vlan_ranges`); with the option, `vlan_definitions`. The native VLAN is not collected and not compared. |
+| `link_vlans` | Both ends are trunks that allow the same VLANs, or both are access ports in the same VLAN. Option **Also require the VLAN to be defined on both devices**. | `dist-01` allows 10,20,30 and `access-07` allows 10,30: **fail**, "VLAN 20 is allowed on dist-01 only" | `interface_inventory.access_vlan`, `.trunk_vlans` (ranges read with `parse_vlan_ranges`); with the option, `vlan_definitions`: a VLAN the link carries must be defined on both devices or on neither. The native VLAN is `link_native_vlan`'s. |
+| `link_native_vlan` | Both ends are trunks with the same native VLAN | `dist-01 Te1/0/1` has native VLAN 99, `access-07 Te1/1/1` has 1: **fail**, "Native VLAN differs: 99 and 1" | `interface_inventory.native_vlan`, read by the device collection on Cisco IOS, IOS-XE and NX-OS and Aruba AOS-CX. 0 is no reading. A link with an access port on either end is left out. |
 | `link_subnet` | The addresses of the two interfaces are in the same network with the same prefix length and the same VRF name, and are not the same address | `core-01 Gi0/1` has `192.0.2.1/30`, `core-02 Gi0/1` has `192.0.2.2/31`: **fail**, "Prefix length differs: /30 and /31" | `interface_addresses` (`address`, `prefix_length`, `network`, `vrf_name`; see `docs/vrfs-and-vlans.md`). A link with no address on either end is left out, not failed: it is a switched link. An address on one end only is a failure. |
 | `link_ospf` | Both interfaces are in OSPF, in the same area; with the option **Same cost both ways**, the costs are equal | `core-01 Gi0/1` is in area 0 at cost 10, `core-02 Gi0/1` in area 0 at cost 100: with the option, **fail**, "Cost differs: 10 and 100" | The `ospf` routing state capture (`routing_state_captures`, parsed by `netcontrol/routing_state.py`): its interfaces with area and cost. Read on Cisco IOS and IOS-XE and Fortinet FortiOS. Timers, network type and authentication are not collected and not compared. A link where neither end runs OSPF is left out. |
 | `link_port_channel` | Both interfaces are members of a port channel or neither is, both are bundled, and the two port channels have the same number of bundled members | `dist-01 Po1` has 2 bundled members, `dist-02 Po1` has 2 members of which 1 is bundled: **fail**, "Te1/0/2 on dist-02 is not bundled" | The `port_channel` routing state capture: members and whether each is bundled. Read on Cisco IOS, IOS-XE and NX-OS, Arista EOS, Aruba AOS-CX and Juniper Junos; members without the bundled state on Cisco IOS-XR and Aruba AOS-Switch, where only membership is compared. |
-| `link_mtu` | Both interfaces report the same MTU | `core-01 Gi0/1` reads 9000, `core-02 Gi0/1` reads 1500: **fail** | **Not collected today.** Step 8 adds an `mtu` column to `interface_inventory` and reads it in the device collection. Until then the kind cannot be chosen. |
+| `link_mtu` | Both interfaces report the same MTU | `core-01 Gi0/1` reads 9000, `core-02 Gi0/1` reads 1500: **fail** | `interface_inventory.mtu`, read by the device collection on Cisco IOS, IOS-XE and NX-OS, Arista EOS and Aruba AOS-CX. 0 is no reading. |
 
 ### Devices that share something
 
@@ -412,8 +447,8 @@ readers of collected data and the dynamic group resolver, and nothing from
 ## Not in this design
 
 - Collecting on demand before a run ("collect, then check").
-- Native VLAN, OSPF timers, network type and authentication, BFD, LACP
-  mode: not collected today.
+- OSPF timers, network type and authentication, BFD, LACP mode: not
+  collected today.
 - Devices that exist only in a vendor or cloud collection and are not
   inventory hosts.
 - Links from cabling records (`cables`): only links the devices report.
@@ -454,5 +489,5 @@ Until step 9 the checks are API only.
 - A configuration value may be compared between devices, never graded on
   one device.
 - The network audit report stays, sharing the link comparison.
-- MTU waits for its own collection step; native VLAN, timers and LACP mode
-  are left out.
+- MTU and native VLAN are collected with the link checks that compare
+  them; timers and LACP mode are left out.

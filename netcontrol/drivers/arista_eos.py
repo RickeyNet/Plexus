@@ -188,6 +188,9 @@ class AristaEOSDriver(CiscoStyleTables, Driver):
     def interface_status_show_command(self) -> str:
         return "show interfaces status"
 
+    def interface_detail_show_command(self) -> str:
+        return "show interfaces"
+
     def neighbor_show_commands(self) -> list[tuple[str, str]]:
         # EOS speaks LLDP only; no switchport template ships for it, so a
         # trunk's allowed VLANs stay unknown.

@@ -22,6 +22,7 @@ ALERT_TYPE = "design_check"
 LINK_KINDS: tuple[str, ...] = (
     "link_speed_duplex",
     "link_vlans",
+    "link_native_vlan",
     "link_subnet",
     "link_ospf",
     "link_port_channel",
@@ -31,8 +32,8 @@ SHARED_KINDS: tuple[str, ...] = ("gateway_group", "bgp_session")
 SET_KINDS: tuple[str, ...] = ("same_value", "root_in_set", "linked_to")
 KINDS: tuple[str, ...] = (*LINK_KINDS, *SHARED_KINDS, *SET_KINDS)
 
-# Kinds whose data no collection stores yet: they cannot be chosen.
-NOT_COLLECTED: dict[str, str] = {"link_mtu": "The MTU of an interface is not collected yet"}
+# Kinds whose data no collection stores yet: they cannot be chosen. None now.
+NOT_COLLECTED: dict[str, str] = {}
 
 # Kinds with a second selection, and what it holds.
 SECOND_SELECTION: dict[str, str] = {
@@ -52,7 +53,9 @@ MIN_LINKS_MAX = 16
 # The yes-or-no settings of each kind, all off unless sent.
 _OPTIONS: dict[str, tuple[str, ...]] = {
     "link_speed_duplex": ("one_end",),
+    "link_mtu": ("one_end",),
     "link_vlans": ("one_end", "require_defined"),
+    "link_native_vlan": ("one_end",),
     "link_subnet": ("one_end",),
     "link_ospf": ("one_end", "same_cost"),
     "link_port_channel": ("one_end",),

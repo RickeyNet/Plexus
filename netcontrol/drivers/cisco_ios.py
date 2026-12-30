@@ -247,6 +247,9 @@ class CiscoIOSDriver(CiscoShowInventory, CiscoStyleTables, Driver):
     def interface_status_show_command(self) -> str:
         return "show interfaces status"
 
+    def interface_detail_show_command(self) -> str:
+        return "show interfaces"
+
     def interface_switchport_show_command(self) -> str:
         return "show interfaces switchport"
 

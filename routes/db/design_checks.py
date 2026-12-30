@@ -43,8 +43,10 @@ __all__ = [
     "get_design_check_exception",
     "holding_design_check_exception",
     "list_design_check_exceptions",
+    "list_design_check_results",
     "list_design_checks",
     "prune_design_check_exceptions",
+    "store_design_check_results",
     "update_design_check",
     "update_design_check_exception",
 ]
@@ -201,6 +203,117 @@ async def update_design_check(
 async def delete_design_check(check_id: int) -> bool:
     """Delete a check with its results and exceptions; whether it existed."""
     return bool(await _write("DELETE FROM design_checks WHERE id = ? RETURNING id", (int(check_id),)))
+
+
+# ── Results ──────────────────────────────────────────────────────────────────
+
+_RESULT_ORDER = "CASE r.result WHEN 'fail' THEN 0 WHEN 'not_read' THEN 1 WHEN 'excepted' THEN 2 ELSE 3 END"
+
+
+async def store_design_check_results(
+    check_id: int, results: list[dict], *, revision: int, now: datetime
+) -> dict[str, int] | None:
+    """Replace a check's results with those of one evaluation, in one
+    transaction: all of them are stored or none. None, storing nothing, when
+    the check is no longer at ``revision`` (changed or deleted since the
+    evaluation read it) or is switched off.
+
+    Each result has ``subject_key``, ``subject_kind``, ``host_ids``,
+    ``result``, ``summary``, ``values`` and ``difference`` (the key of what
+    differs, stored inside the values). A failure whose difference an
+    exception that holds accepts is stored as ``excepted``. A subject keeps
+    its ``status_since`` while its result stays the same. Returns how many
+    subjects have each result."""
+    db = await _dbcore.get_db()
+    try:
+        # Also the row lock that makes two evaluations of one check write in turn.
+        cursor = await db.execute(
+            "UPDATE design_checks SET last_run_at = ? WHERE id = ? AND revision = ? AND enabled = 1 RETURNING id",
+            (now, int(check_id), int(revision)),
+        )
+        if not await cursor.fetchall():
+            await db.rollback()
+            return None
+        cursor = await db.execute(
+            """SELECT subject_key, difference_key FROM design_check_exceptions
+                WHERE check_id = ? AND ended_at IS NULL AND ends_at > ?""",
+            (int(check_id), now),
+        )
+        accepted = {(row["subject_key"], row["difference_key"]) for row in rows_to_list(await cursor.fetchall())}
+        counts: dict[str, int] = {}
+        rows = []
+        for result in results:
+            key, verdict = str(result["subject_key"]), str(result["result"])
+            difference = str(result.get("difference") or "")
+            if verdict == "fail" and (key, difference) in accepted:
+                verdict = "excepted"
+            counts[verdict] = counts.get(verdict, 0) + 1
+            rows.append(
+                (
+                    int(check_id),
+                    key,
+                    str(result.get("subject_kind") or ""),
+                    json.dumps([int(host_id) for host_id in result.get("host_ids") or []]),
+                    verdict,
+                    json.dumps({**(result.get("values") or {}), "difference": difference}),
+                    str(result.get("summary") or ""),
+                    now,
+                    now,
+                )
+            )
+        if rows:
+            await db.executemany(
+                """INSERT INTO design_check_results
+                       (check_id, subject_key, subject_kind, host_ids_json, result, values_json, summary,
+                        checked_at, status_since)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT (check_id, subject_key) DO UPDATE SET
+                       subject_kind = excluded.subject_kind,
+                       host_ids_json = excluded.host_ids_json,
+                       values_json = excluded.values_json,
+                       summary = excluded.summary,
+                       checked_at = excluded.checked_at,
+                       status_since = CASE WHEN design_check_results.result = excluded.result
+                                           THEN design_check_results.status_since
+                                           ELSE excluded.status_since END,
+                       result = excluded.result""",
+                rows,
+            )
+        # A subject this evaluation did not find is dropped.
+        await db.execute(
+            "DELETE FROM design_check_results WHERE check_id = ? AND checked_at <> ?", (int(check_id), now)
+        )
+        await db.commit()
+        return counts
+    except Exception:
+        await db.rollback()
+        raise
+    finally:
+        await db.close()
+
+
+async def list_design_check_results(check_id: int, *, group_ids: Iterable[int] | None = None) -> list[dict]:
+    """A check's stored results, failures first; ``host_ids`` and ``values``
+    decoded. With ``group_ids``, only the results whose devices are all
+    still in the inventory and in those groups."""
+    readable, params = group_ids_condition("h.group_id", group_ids)
+    hidden = ""
+    if readable:
+        hidden = f""" AND r.host_ids_json <> '[]'
+                      AND NOT EXISTS (
+                          SELECT 1 FROM jsonb_array_elements_text(CAST(r.host_ids_json AS jsonb)) AS d(host_id)
+                            LEFT JOIN hosts h ON h.id = CAST(d.host_id AS INTEGER)
+                           WHERE h.id IS NULL OR h.group_id IS NULL OR NOT ({readable}))"""
+    rows = await _read(
+        f"""SELECT r.* FROM design_check_results r
+             WHERE r.check_id = ?{hidden}
+             ORDER BY {_RESULT_ORDER}, r.subject_key""",  # nosec B608 - fixed fragments and placeholders
+        (int(check_id), *params),
+    )
+    for row in rows:
+        row["host_ids"] = json.loads(row.pop("host_ids_json") or "[]")
+        row["values"] = json.loads(row.pop("values_json") or "{}")
+    return rows
 
 
 # ── Exceptions ───────────────────────────────────────────────────────────────

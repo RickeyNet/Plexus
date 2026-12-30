@@ -3,10 +3,15 @@ their exceptions (``/api/monitoring/design-checks``;
 docs/superpowers/specs/2026-12-30-design-checks-design.md).
 
 What a check may ask is ``netcontrol.design_checks``; storage is
-``routes.db.design_checks``. This module holds no evaluation: it saves,
-reads, changes, copies, switches off and deletes checks, shows the devices a
-selection covers before and after it is saved, and grants, changes and ends
-exceptions.
+``routes.db.design_checks``. This module saves, reads, changes, copies,
+switches off and deletes checks, shows the devices a selection covers before
+and after it is saved, and grants, changes and ends exceptions.
+
+``POST .../{id}/run`` evaluates a check that compares the two ends of a link
+(``netcontrol.design_links``) on the stored data, with no session to any
+device, and stores one result per link in one transaction; ``GET
+.../{id}/results`` reads them. The other kinds are not evaluated yet, and
+nothing runs on a schedule or raises an alert yet.
 
 Gated where the router is mounted: ``monitoring``, changes
 ``monitoring.write``. A design check sends nothing to a device, so it needs
@@ -17,7 +22,8 @@ so a caller limited to some inventory groups may read the checks but not
 add, change, copy or delete one, nor preview a selection, nor grant, change
 or end an exception (``refuse_scoped``). Such a caller sees and counts only
 the devices they may read, and an exception only when every device of its
-subject is one of those.
+subject is one of those, and a result only when every device of its subject
+is. Such a caller cannot run a check.
 
 A selection is ``{"all": true}``, the criteria of a dynamic group, or
 ``{"dynamic_group_id": n}``; it is checked by ``validate_filter`` and
@@ -34,6 +40,7 @@ and is refused with 409 and their number until it is sent again with
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -41,7 +48,7 @@ import routes.database as db
 from fastapi import APIRouter, Body, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from netcontrol import design_checks as dc
+from netcontrol import design_checks as dc, design_links as dl
 from netcontrol.dynamic_groups import (
     DynamicGroupFilterError,
     member_rows,
@@ -479,6 +486,125 @@ async def delete_check(check_id: int, request: Request) -> dict:
         correlation_id=_corr_id(request),
     )
     return {"ok": True, "alerts_resolved": resolved}
+
+
+# ── Results ──────────────────────────────────────────────────────────────────
+
+NOT_EVALUATED = "A check of this kind is not evaluated yet"
+SWITCHED_OFF = "This check is switched off: switch it on to run it"
+SELECTION_DELETED = "The selection of this check names something since deleted: choose the devices again"
+NO_LINK = "Nothing to compare: no link between the devices of the selection is in the neighbor tables"
+_RESULTS = (dl.FAIL, dl.NOT_READ, dl.EXCEPTED, dl.PASS)
+
+
+def _result_payload(row: dict) -> dict[str, Any]:
+    values = row.get("values") or {}
+    return {
+        "subject_key": row["subject_key"],
+        "subject_kind": row["subject_kind"],
+        "host_ids": row["host_ids"],
+        "result": row["result"],
+        "summary": row["summary"],
+        # What an exception for this failure names.
+        "difference_key": values.get("difference") or "",
+        "ends": values.get("ends") or [],
+        "to_confirm": bool(row.get("to_confirm")),
+        "checked_at": iso_z(row["checked_at"]),
+        "status_since": iso_z(row["status_since"]),
+    }
+
+
+async def _results(check: dict, request: Request) -> dict[str, Any]:
+    """The check's stored results as the caller may see them."""
+    group_ids = (await group_filter(request)).get("group_ids")
+    rows = [_result_payload(row) for row in await db.list_design_check_results(check["id"], group_ids=group_ids)]
+    counts = {name: sum(1 for row in rows if row["result"] == name) for name in _RESULTS}
+    return {
+        "id": check["id"],
+        "evaluated": check["kind"] in dl.KINDS,
+        "last_run_at": iso_z(check.get("last_run_at")),
+        "counts": counts,
+        "results": rows,
+    }
+
+
+@router.get("/{check_id}/results")
+@scoped("list")
+async def list_results(check_id: int, request: Request) -> dict:
+    """The newest result of each subject, failures first. Each names both
+    devices and ports and holds both values, or why one was not read. A
+    caller limited to some inventory groups gets, and has counted, only the
+    results whose devices are all theirs to read."""
+    return await _results(await _found(check_id), request)
+
+
+def _evaluate_links(
+    check: dict, links: list[dict], selected: list[int], readings: dict[str, Any], now: datetime
+) -> tuple[list[dict[str, Any]], bool]:
+    """Blocking: the subjects of a link check and their results; whether
+    subjects were left out as beyond the limit."""
+    subjects = dl.link_subjects(links, selected, one_end=bool(check["params"].get("one_end")))
+    cut = len(subjects) > dl.MAX_SUBJECTS
+    data = {**readings, "ports": {host: dl.port_table(rows) for host, rows in readings["ports"].items()}}
+    results = dl.evaluate(
+        check["kind"],
+        check["params"],
+        subjects[: dl.MAX_SUBJECTS],
+        data,
+        now=now,
+        max_age_hours=int(check["max_age_hours"]),
+    )
+    return results, cut
+
+
+@router.post("/{check_id}/run")
+@scoped("refused")
+async def run_check(check_id: int, request: Request) -> dict:
+    """Evaluate the check now on the stored data and store its results. It
+    collects nothing: every value is as old as its ``read_at``. A check
+    changed while it was evaluated stores nothing and answers 409."""
+    await refuse_scoped(request)
+    check = await _found(check_id)
+    if check["kind"] not in dl.KINDS:
+        raise HTTPException(409, NOT_EVALUATED)
+    if not check["enabled"]:
+        raise HTTPException(409, SWITCHED_OFF)
+    hosts = await db.get_all_hosts()
+    covered = await _covered(check, UNRESTRICTED, hosts)
+    if covered["deleted"]:
+        raise HTTPException(409, SELECTION_DELETED)
+    selected = [int(host["id"]) for host in covered["first"]]
+    links = [link for link in await db.get_topology_links() if link.get("target_host_id") is not None]
+    chosen = set(selected)
+    ends = sorted(
+        {
+            int(link[side])
+            for link in links
+            if int(link["source_host_id"]) in chosen or int(link["target_host_id"]) in chosen
+            for side in ("source_host_id", "target_host_id")
+        }
+    )
+    capture = dl.CAPTURES.get(check["kind"])
+    readings: dict[str, Any] = {
+        "hosts": {int(host["id"]): host for host in hosts},
+        "ports": {} if capture else await db.get_interface_inventory_for_hosts(ends),
+        "states": await db.get_latest_routing_state_for_hosts(ends, [capture]) if capture else {},
+        "vlans": await db.get_vlan_ids_for_hosts(ends) if check["params"].get("require_defined") else {},
+    }
+    now = datetime.now(UTC)
+    results, cut = await asyncio.to_thread(_evaluate_links, check, links, selected, readings, now)
+    if await db.store_design_check_results(check["id"], results, revision=check["revision"], now=now) is None:
+        raise await _conflict(check_id, request)
+    await _audit(
+        "monitoring",
+        "design_check.run",
+        user=_session_user(request),
+        detail=f"id={check['id']} subjects={len(results)}",
+        correlation_id=_corr_id(request),
+    )
+    shown = await _results(await _found(check_id), request)
+    warnings = [] if results else [NO_LINK]
+    return {**shown, "cut_short": cut, "warnings": warnings}
 
 
 # ── Exceptions ───────────────────────────────────────────────────────────────
