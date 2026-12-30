@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Added: Jobs: the API can keep a job under a name and launch it again in one request (`/api/saved-jobs`, feature `jobs`; **Modify** to create, change, delete or launch). A saved job can be private, shared with access groups or with everyone. Whoever launches it uses a credential of their own and passes every check of a normal launch, and can change only the fields the saved job leaves open. There is no page for it yet. See [Jobs API](docs/jobs.md#api).
+- Fixed: **Rollback** now works for a deployment whose verification passed or failed. Before, it was refused for both, so a successful deployment could only be rolled back in its first minute. While the verification runs, rollback asks you to wait, and two requests at once start one rollback. See [Roll back](docs/deployments.md#roll-back).
 - Fixed: The [Software Versions export](docs/software-versions.md#export-to-excel) now uses the page's labels for filters, lifecycle statuses and alert severities. For example, **Summary** shows **Meraki** and **Ended** instead of `meraki` and `end_of_life`.
 - Fixed: Overlapping refreshes no longer mark a confirmed [Meraki software alert](docs/software-versions.md#alerts) as **Unconfirmed** and send a duplicate notification on the next refresh.
 - Software: Anyone who can view **Software > Versions** can now use [**Export to Excel**](docs/software-versions.md#export-to-excel) to download devices and their open alerts, with a tab for each source. The workbook follows the search, platform, source and end-of-life filters.

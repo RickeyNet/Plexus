@@ -298,7 +298,14 @@ async def _run_post_deployment_verification(
     """Background task: wait, then compare the state of the deployed hosts
     and run drift checks and metric health checks on them."""
     try:
-        await db.update_deployment_status(deployment_id, "verifying")
+        # Only a run that is still ``completed`` is verified: a rollback asked
+        # for before this task got to run has taken the deployment, and its
+        # status is the rollback's from then on.
+        if not await db.update_deployment_status(deployment_id, "verifying", only_from=("completed",)):
+            await _broadcast_deploy_line(
+                job_id, f"{_clock()} Post-deployment verification skipped: the deployment is no longer completed.\n"
+            )
+            return
         await _broadcast_deploy_line(
             job_id,
             f"[{datetime.now(UTC).strftime('%H:%M:%S')}] Post-deployment verification: "
@@ -440,7 +447,11 @@ async def _run_post_deployment_verification(
                 all_passed = False
 
         final_status = "verified" if all_passed else "verification_failed"
-        await db.update_deployment_status(deployment_id, final_status)
+        if not await db.update_deployment_status(deployment_id, final_status, only_from=("verifying",)):
+            await _broadcast_deploy_line(
+                job_id, f"{_clock()} Verification result not recorded: the deployment is no longer verifying.\n"
+            )
+            return
 
         action = "deployment.verification.passed" if all_passed else "deployment.verification.failed"
         await _audit("deployments", action, user=user, detail=f"id={deployment_id} hosts={len(hosts)}")
@@ -455,7 +466,7 @@ async def _run_post_deployment_verification(
     except Exception as exc:
         LOGGER.error("post-deployment verification failed for deployment %d: %s", deployment_id, exc)
         await _broadcast_deploy_line(job_id, f"[{datetime.now(UTC).strftime('%H:%M:%S')}] Verification error: {exc}\n")
-        await db.update_deployment_status(deployment_id, "verification_failed")
+        await db.update_deployment_status(deployment_id, "verification_failed", only_from=("verifying",))
 
 
 async def _run_deployment_job(
@@ -1593,13 +1604,32 @@ async def reject_deployment(deployment_id: int, body: DeploymentApprovalDecision
     return {"ok": True, "approval_status": "rejected"}
 
 
+# The statuses a rollback may start from. ``verifying`` is left out: the
+# verification is still reading the devices and would judge a config that is
+# being put back.
+ROLLBACK_FROM_STATUSES = ("completed", "failed", "post-check", "verified", "verification_failed")
+
+
+def _require_rollback_status(status: str) -> None:
+    """400/409 unless a deployment in ``status`` can be rolled back."""
+    if status in ROLLBACK_FROM_STATUSES:
+        return
+    if status == "verifying":
+        raise HTTPException(
+            status_code=400,
+            detail="Verification is still running. Wait for it to finish, then roll back.",
+        )
+    if status == "rolling-back":
+        raise HTTPException(status_code=409, detail="Deployment is already being rolled back")
+    raise HTTPException(status_code=400, detail=f"Cannot rollback deployment in '{status}' status")
+
+
 @router.post("/api/deployments/{deployment_id}/rollback")
 @scoped("deployment")
 async def rollback_deployment(deployment_id: int, request: Request):
     """Roll back a deployment using pre-deployment snapshots."""
     dep = await _require_deployment(request, deployment_id, write=True)
-    if dep["status"] not in ("completed", "failed", "post-check"):
-        raise HTTPException(status_code=400, detail=f"Cannot rollback deployment in '{dep['status']}' status")
+    _require_rollback_status(dep["status"])
 
     await require_owner_or_admin(request, dep.get("created_by"))
     session = _get_session(request)
@@ -1616,6 +1646,16 @@ async def rollback_deployment(deployment_id: int, request: Request):
         hosts = await db.get_hosts_for_group(dep["group_id"])
     if not hosts:
         raise HTTPException(status_code=400, detail="No target hosts found")
+
+    # Take the deployment in one statement, so that of two rollback requests
+    # at once only one starts a job, and a verification that has not started
+    # yet finds the deployment gone (TOCTOU on the status check above).
+    if not await db.update_deployment_status(
+        deployment_id, "rolling-back", rollback_status="in_progress", only_from=ROLLBACK_FROM_STATUSES
+    ):
+        now = await db.get_deployment(deployment_id)
+        _require_rollback_status(now["status"] if now else "")
+        raise HTTPException(status_code=409, detail="Deployment is already being rolled back")
 
     job_id = str(uuid.uuid4())
     _deployment_jobs[job_id] = {
