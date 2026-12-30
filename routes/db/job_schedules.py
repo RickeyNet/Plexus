@@ -540,12 +540,13 @@ async def expire_job_schedule_runs(now: datetime, *, job_id: int | None = None) 
 
 
 async def has_queued_scheduled_job() -> bool:
-    """Whether a job that a schedule made is queued now."""
+    """Whether a job that a schedule or a workflow run made is queued now
+    (one query for both: the pass of each kicks the queue on it)."""
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
-            "SELECT 1 FROM job_schedule_runs r JOIN jobs j ON j.id = r.job_id "
-            "WHERE r.closed_at IS NULL AND j.status = 'queued' LIMIT 1"
+            "SELECT 1 FROM jobs j WHERE j.status = 'queued' AND (j.workflow_run_id IS NOT NULL OR EXISTS "
+            "(SELECT 1 FROM job_schedule_runs r WHERE r.job_id = j.id AND r.closed_at IS NULL)) LIMIT 1"
         )
         return await cursor.fetchone() is not None
     finally:

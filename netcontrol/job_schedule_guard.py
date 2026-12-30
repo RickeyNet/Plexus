@@ -89,7 +89,12 @@ async def scheduled_start_refusal(job: dict, hosts: list[dict]) -> str:
     It starts only before its deadline, while the schedule's creator may
     still run unattended work and is the account the job is stored under,
     and, for a live run, while no maintenance window blocks any of its
-    groups now. A start refused here is never put off to a later time."""
+    groups now. A start refused here is never put off to a later time.
+
+    A job a workflow run made (``workflow_run_id``) is asked
+    ``_workflow_start_refusal`` instead."""
+    if job.get("workflow_run_id") is not None:
+        return await _workflow_start_refusal(job, hosts)
     run = await db.get_job_schedule_run_for_job(int(job["id"]))
     if run is None:
         return ""
@@ -104,6 +109,43 @@ async def scheduled_start_refusal(job: dict, hosts: list[dict]) -> str:
         return "Not started: the account this schedule runs as is not the one this job is stored under."
     if not job.get("dry_run"):
         block = await window_block({h.get("group_id") for h in hosts if h.get("id") is not None}, now)
+        if block:
+            return f"Not started: {block}."
+    return ""
+
+
+_STARTER_LINES = {
+    "owner_deleted": "the account that started this workflow run no longer exists",
+    "owner_disabled": "the account that started this workflow run is disabled",
+    "owner_sign_in_unused": "the account that started this workflow run belongs to a sign-in that is not in use",
+    "owner_password_change": "the account that started this workflow run must change its password first",
+}
+
+
+async def _workflow_start_refusal(job: dict, hosts: list[dict]) -> str:
+    """Why a queued job that a workflow run made may not start now, or
+    ``""``. It starts only while its run goes on (not ended, not being
+    cancelled, so a job made just before a cancel cannot start after it),
+    while its step still points at this job, while the person who started
+    the run may still run unattended work and is the account the job is
+    stored under, and, for a live run, while no maintenance window blocks
+    any of its groups now."""
+    run = await db.get_workflow_run_for_job(int(job["id"]))
+    if run is None:
+        return ""
+    if run.get("state") not in ("running", "held"):
+        return "Not started: its workflow run was cancelled or has ended."
+    if run.get("step_job_id") != job.get("id"):
+        return "Not started: its workflow step no longer waits for this job."
+    code, user = await owner_refusal(run.get("started_by_id"))
+    if code:
+        return f"Not started: {_STARTER_LINES[code]}."
+    if (user or {}).get("username") != job.get("launched_by"):
+        return "Not started: the account that started this workflow run is not the one this job is stored under."
+    if not job.get("dry_run"):
+        block = await window_block(
+            {h.get("group_id") for h in hosts if h.get("id") is not None}, await db.database_utc_now()
+        )
         if block:
             return f"Not started: {block}."
     return ""
