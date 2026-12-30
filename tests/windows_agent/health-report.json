@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "kind": "health",
+  "distro": "windows",
+  "release": "2022",
+  "kernel": "10.0.20348",
+  "cpu_percent": 42.5,
+  "memory_percent": 61.3,
+  "uptime_seconds": 216000,
+  "mounts": {"C:": 54.5, "D:\\Data": 87.5, "E:": null},
+  "services": {
+    "W32Time": "active",
+    "Dnscache": "inactive",
+    "Spooler": "paused",
+    "Ghost": "missing",
+    "Hidden": "unknown"
+  },
+  "docker": {"status": "unavailable"},
+  "storage": {"md": {"status": "unavailable"}, "zfs": {"status": "unavailable"}}
+}
