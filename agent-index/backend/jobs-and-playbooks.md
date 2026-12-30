@@ -15,7 +15,8 @@ deployments, approvals, maintenance windows): [config-management.md](config-mana
 | `routes/db/jobs.py` | `create_job`, `start_job`, `finish_job`, `cancel_job`, `add_job_event(s)`, `get_queued_jobs`, `reap_orphaned_running_jobs`, `delete_expired_jobs`, scope conditions |
 | `routes/runner.py` | `BasePlaybook`, `LogEvent`, `@register_playbook`, `execute_playbook`, `HostOutcomes`, `STATUS_*` |
 | `templates/playbooks/` | Built-in Python playbooks; `__init__.py` imports every non-`_` module; `_common.py` device-session plumbing |
-| `routes/ansible_runner_backend.py` | `execute_ansible_playbook`, inventory build, `_DEVICE_TYPE_MAP` (Netmiko type → Ansible network_os), temp run dirs |
+| `routes/ansible_runner_backend.py` | `execute_ansible_playbook`, inventory build, temp run dirs |
+| `netcontrol/ansible_device_types.py` | `DEVICE_TYPE_MAP` (Netmiko type → Ansible network_os), `UNSUPPORTED_DEVICE_TYPES` (reason shown in the job log); shared with `netcontrol/routes/ansible_inventory.py`. A new type needs its collection in `requirements-ansible.yml` (exact version; the Dockerfile installs it with `ansible-galaxy --no-deps` into `/usr/share/ansible/collections`) or an unsupported entry, and a row in `docs/jobs.md`: `python tools/check_ansible_collections.py` (CI; `--installed DIR` in the image build) |
 | `routes/secret_resolver.py` | `{{secret.NAME}}` resolution, `usable_by` rules, `SecretScrubber` |
 | `netcontrol/job_inputs.py` | Typed playbook inputs (`parameters_schema` types), secret inputs, launcher permissions |
 | `routes/crypto.py` | AES-256-GCM `encrypt`/`decrypt` (legacy Fernet decrypt), `derive_key`, key file |

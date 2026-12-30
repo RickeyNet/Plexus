@@ -15,6 +15,12 @@ import tempfile
 import time
 
 import ansible_runner
+from netcontrol.ansible_device_types import (
+    DEVICE_TYPE_MAP,
+    ansible_connection,
+    map_network_os,
+    unsupported_notices,
+)
 from netcontrol.executors import run_long_blocking
 
 from routes.runner import LogEvent, PlaybookResult
@@ -84,45 +90,12 @@ def remove_run_dir(path: str) -> None:
 
 # ── Device type mapping ──────────────────────────────────────────────────────
 
-# Maps Netmiko device_type values to Ansible ansible_network_os values
-_DEVICE_TYPE_MAP = {
-    "cisco_ios": "cisco.ios.ios",
-    "cisco_xe": "cisco.ios.ios",
-    "cisco_nxos": "cisco.nxos.nxos",
-    "cisco_nxos_ssh": "cisco.nxos.nxos",
-    "cisco_asa": "cisco.asa.asa",
-    # FTD's LINA CLI is ASA-shaped - the cisco.asa.asa collection
-    # speaks the right show/configure dialect for FMC-managed and
-    # FDM-managed FTDs alike.  Native FTD collections exist but
-    # target FMC, not the device itself.
-    "cisco_ftd": "cisco.asa.asa",
-    "cisco_xr": "cisco.iosxr.iosxr",
-    "arista_eos": "arista.eos.eos",
-    "juniper_junos": "junipernetworks.junos.junos",
-    "paloalto_panos": "paloaltonetworks.panos.panos",
-    "linux": "linux",
-    "linux_ssh": "linux",
-    "vyos": "vyos.vyos.vyos",
-    "fortinet": "fortinet.fortios.fortios",
-    "hp_comware": "community.network.comware",
-    "hp_procurve": "community.network.procurve",
-    "aruba_procurve": "community.network.procurve",
-    "aruba_osswitch": "community.network.procurve",
-    "aruba_aoscx": "arubanetworks.aoscx.aoscx",
-    "dell_os10": "dellemc.os10.os10",
-}
-
-
-def _map_network_os(device_type: str) -> str:
-    """Map a Netmiko device_type to an Ansible network_os value."""
-    return _DEVICE_TYPE_MAP.get(device_type, device_type)
-
-
-def _ansible_connection(device_type: str) -> str:
-    """Determine the Ansible connection type from a device type."""
-    if device_type in ("linux", "linux_ssh"):
-        return "ssh"
-    return "ansible.netcommon.network_cli"
+# The table itself (Netmiko device_type -> ansible_network_os), the
+# connection plugin and the device types the image cannot manage live in
+# netcontrol/ansible_device_types.py, shared with the dynamic inventory.
+_DEVICE_TYPE_MAP = DEVICE_TYPE_MAP
+_map_network_os = map_network_os
+_ansible_connection = ansible_connection
 
 
 # ── Inventory generation ─────────────────────────────────────────────────────
@@ -356,6 +329,10 @@ async def execute_ansible_playbook(
                     f"group={group_name}, check_mode={dry_run})",
                 )
             )
+            # A device type with no usable collection fails for a reason
+            # Ansible's own error does not give: say it before the run.
+            for notice in unsupported_notices(host.get("device_type", "cisco_ios") for host in hosts):
+                await event_callback(LogEvent(level="warn", message=notice))
 
         # A whole run holds its thread for minutes: it gets the dedicated
         # pool, so it never queues logins and short to_thread calls.

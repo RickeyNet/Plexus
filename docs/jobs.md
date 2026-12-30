@@ -62,6 +62,10 @@ task or of another task; save a changed copy under a new filename.
 Choose **Create**. Use **Edit** to change a task and the delete button to
 remove it. The search box filters by name, description, filename and tag.
 
+An Ansible task can use the modules built into Ansible and the collections
+the Plexus image holds. Nothing is downloaded when a job runs. See
+[Ansible collections in the image](#ansible-collections-in-the-image).
+
 ### Run inputs
 
 A task can declare inputs: typed fields the launch dialog shows, checks and
@@ -468,6 +472,96 @@ Destination filename [startup-config]?
 A task of your own gets the two inputs and the same session by using
 `run_device_session` (see
 [Writing playbooks](writing-playbooks.md#device-sessions)).
+
+## Ansible collections in the image
+
+An Ansible task runs on the Plexus host with the Ansible installed in the
+Plexus image. Ansible itself carries only its built-in modules
+(`ansible.builtin`); the modules and connection plugins for network devices
+come in collections. The image holds the collections below at fixed versions,
+readable by the user Plexus runs as, so a job starts with no download, also
+on a server with no Internet access. A collection that is not in the list is
+not fetched when a job runs: a play that names one fails.
+
+| Collection | Version | Used for |
+|---|---|---|
+| `ansible.netcommon` | 8.8.0 | The SSH command-line connection (`network_cli`) of every network device type, and `cli_command` / `cli_config` |
+| `ansible.utils` | 6.1.1 | Needed by `ansible.netcommon` |
+| `cisco.ios` | 11.7.1 | Cisco IOS and IOS XE |
+| `cisco.nxos` | 13.0.0 | Cisco NX-OS |
+| `cisco.iosxr` | 13.0.1 | Cisco IOS XR |
+| `cisco.asa` | 6.1.0 | Cisco ASA, and FTD through its ASA-style command line |
+| `arista.eos` | 12.3.0 | Arista EOS |
+| `junipernetworks.junos` | 11.0.0 | Juniper Junos |
+| `vyos.vyos` | 6.2.0 | VyOS |
+| `fortinet.fortios` | 2.6.0 | Fortinet FortiOS |
+| `dellemc.os10` | 1.1.1 | Dell OS10 |
+
+Plexus builds the inventory of a run from the hosts of the job. The device
+type of a host decides the collection and the connection:
+
+| Device type | Collection | Notes |
+|---|---|---|
+| `cisco_ios` | `cisco.ios` | |
+| `cisco_xe` | `cisco.ios` | |
+| `cisco_nxos` | `cisco.nxos` | |
+| `cisco_nxos_ssh` | `cisco.nxos` | |
+| `cisco_xr` | `cisco.iosxr` | |
+| `cisco_asa` | `cisco.asa` | The collection has left the Ansible community package; 6.1.0 is its last release there. |
+| `cisco_ftd` | `cisco.asa` | As `cisco_asa`. |
+| `arista_eos` | `arista.eos` | |
+| `juniper_junos` | `junipernetworks.junos` | Over the command line only: see the limits below. The collection has left the Ansible community package; 11.0.0 is its last release there. |
+| `vyos` | `vyos.vyos` | |
+| `fortinet` | `fortinet.fortios` | Over the HTTPS API only: the play must set the connection, see below. |
+| `dell_os10` | `dellemc.os10` | The collection left the Ansible community package long ago; 1.1.1 is its last release there. |
+| `linux` | built in | Plain SSH and the modules built into Ansible. |
+| `linux_ssh` | built in | As `linux`. |
+| `hp_comware` | Not supported | The plugin Plexus names (`community.network.comware`) does not exist, and `community.network` is no longer part of the Ansible community package. |
+| `hp_procurve` | Not supported | As `hp_comware`: `community.network.procurve` does not exist. |
+| `aruba_procurve` | Not supported | As `hp_procurve`. |
+| `aruba_osswitch` | Not supported | As `hp_procurve`. |
+| `aruba_aoscx` | Not supported | The `arubanetworks.aoscx` collection is not in the image: most of its modules need a Python library the image does not include. |
+| `paloalto_panos` | Not supported | The `paloaltonetworks.panos` collection has no SSH plugin for the connection Plexus sets, and its modules need a Python library the image does not include. |
+
+A job with hosts of a device type marked **Not supported** still starts.
+Its log first says, once per such device type, that Ansible cannot manage
+it from this install and why; those hosts then fail. Use a Python task for
+these devices.
+
+Limits:
+
+- A device type that is not in the table gets its own name as the
+  `ansible_network_os`, which no collection matches: its hosts fail.
+- Every network device type connects over SSH to the command line
+  (`ansible.netcommon.network_cli`), with the job credential and, when the
+  credential has an enable secret, privilege escalation by `enable`.
+- **Junos:** modules that need NETCONF do not work: the image does not
+  include its Python library (`ncclient`). Use the command-line modules, for
+  example `ansible.netcommon.cli_command` and `ansible.netcommon.cli_config`.
+- **FortiOS:** the collection has no SSH plugin, so with the connection
+  Plexus sets a task fails with `network os fortinet.fortios.fortios is not
+  supported`. Set the HTTPS API connection in the play, which then signs in
+  with the job credential (set `ansible_httpapi_validate_certs` to `false`
+  for a firewall with a self-signed certificate):
+
+  ```yaml
+  - hosts: all
+    gather_facts: false
+    vars:
+      ansible_connection: ansible.netcommon.httpapi
+      ansible_httpapi_use_ssl: true
+      ansible_httpapi_validate_certs: true
+    tasks:
+      - name: Read the system status
+        fortinet.fortios.fortios_monitor_fact:
+          selector: system_status
+  ```
+
+- The collections were loaded with the Ansible of the image; nothing has
+  been run against a real device of each platform.
+- The versions change only with a Plexus update. An install that does not use
+  the Plexus image (Plexus run from source) has only the collections its own
+  Ansible has.
 
 ## Reading the job list
 

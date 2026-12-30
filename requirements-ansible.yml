@@ -1,0 +1,58 @@
+# Ansible collections the Docker image installs (Dockerfile), so an Ansible
+# task for a device type Plexus maps to Ansible starts with no download at
+# run time, also on an offline install. ansible-core itself is pinned in
+# requirements.txt and the locks.
+#
+# Every version is exact, and the image installs this list with --no-deps:
+# a collection another one depends on is listed here too (ansible.netcommon,
+# ansible.utils), so nothing unpinned is ever resolved at build time.
+#
+# tools/check_ansible_collections.py (a CI step) fails when a device type of
+# netcontrol/ansible_device_types.py has neither a collection here nor an
+# entry in UNSUPPORTED_DEVICE_TYPES, and when docs/jobs.md ("Ansible
+# collections in the image") does not list a line of this file. The image
+# build runs it again with --installed, against what was really installed.
+#
+# To change a version: edit it here and in docs/jobs.md, check that the
+# collection's meta/runtime.yml accepts the pinned ansible-core and that its
+# dependencies are still met by the pins below, then build the image.
+---
+collections:
+  # The network_cli connection every network device type uses, and its
+  # dependency.
+  - name: ansible.netcommon
+    version: "8.8.0"
+  - name: ansible.utils
+    version: "6.1.1"
+
+  # cisco_ios, cisco_xe
+  - name: cisco.ios
+    version: "11.7.1"
+  # cisco_nxos, cisco_nxos_ssh
+  - name: cisco.nxos
+    version: "13.0.0"
+  # cisco_xr
+  - name: cisco.iosxr
+    version: "13.0.1"
+  # cisco_asa, cisco_ftd. No longer part of the Ansible community package;
+  # 6.1.0 is its last release there.
+  - name: cisco.asa
+    version: "6.1.0"
+  # arista_eos
+  - name: arista.eos
+    version: "12.3.0"
+  # juniper_junos. No longer part of the Ansible community package; 11.0.0
+  # is its last release there.
+  - name: junipernetworks.junos
+    version: "11.0.0"
+  # vyos
+  - name: vyos.vyos
+    version: "6.2.0"
+  # fortinet. No SSH plugin: a play sets the HTTPS API connection itself
+  # (docs/jobs.md).
+  - name: fortinet.fortios
+    version: "2.6.0"
+  # dell_os10. Left the Ansible community package long ago; 1.1.1 is its
+  # last release there.
+  - name: dellemc.os10
+    version: "1.1.1"

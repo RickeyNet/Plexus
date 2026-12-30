@@ -85,7 +85,26 @@ RUN LOCK=requirements-lock.txt; \
     && pip install --no-cache-dir --require-hashes -r "$LOCK" \
     && pip uninstall -y pip
 
+# Ansible collections for the device types Plexus maps to Ansible
+# (netcontrol/ansible_device_types.py), so an Ansible task starts with no
+# download at run time, also on an offline install: ansible-core (in the
+# locks above) carries only the built-in modules. Every version is exact in
+# requirements-ansible.yml and --no-deps keeps the resolver from adding
+# anything that file does not pin. They go to the system collections path,
+# which Ansible searches for every user, and are made world-readable: the
+# app runs as plexus, not as the root that installs them here.
+COPY requirements-ansible.yml ./
+RUN ansible-galaxy collection install --no-deps -r requirements-ansible.yml -p /usr/share/ansible/collections \
+    && chmod -R a+rX /usr/share/ansible \
+    && rm -rf /root/.ansible
+
 COPY . .
+
+# What was installed is exactly what requirements-ansible.yml pins: the
+# versions, each collection's own dependencies, a connection plugin for every
+# supported device type, and read access for the app's user. A build that
+# would ship an image where a mapped device type cannot run stops here.
+RUN python tools/check_ansible_collections.py --installed /usr/share/ansible/collections
 
 # The Pyodide runtime (MPL-2.0) the Topology HTML export embeds so the file
 # traces paths itself, offline. On by default; --build-arg
