@@ -156,6 +156,9 @@ class StaticRoute:
     name: str = ""
     # Decides between routes of the same distance, the lowest first (FortiOS).
     priority: int | None = None
+    # The route is withdrawn when an object it tracks goes down (``track``,
+    # BFD): a failure the device does not see itself can remove it.
+    tracked: bool = False
 
 
 @dataclass
@@ -205,3 +208,6 @@ class RunningConfig:
     # state (an ASA's do; a switch, router or Junos filter matches the
     # replies again). Each policy in ``policies`` says so for itself.
     stateful: bool = False
+    # Whether ``StaticRoute.tracked`` was read: false means a static route
+    # may be tracked without this saying so.
+    tracking_read: bool = False

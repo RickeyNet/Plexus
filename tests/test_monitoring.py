@@ -571,7 +571,10 @@ async def _poll_routes(monkeypatch, host_id: int, device_type: str, outputs: dic
     host = {"id": host_id, "ip_address": "192.0.2.10", "hostname": "sw1", "device_type": device_type}
     cred = {"username": "admin", "password": "x", "secret": ""}
     result = await monitoring._poll_host_monitoring(host, cred, {"enabled": False})
-    return fake.sent, result
+    # The routing state read after a full route table (netcontrol/routing_state.py)
+    # has its own test below: these are the route table's commands.
+    routing_state = result.get("routing_state") or {}
+    return [command for command in fake.sent if command not in routing_state], result
 
 
 async def test_full_route_pull_adds_the_vrf_tables_on_ios(monkeypatch):
@@ -613,6 +616,54 @@ async def test_full_route_pull_sends_each_platform_its_own_commands(monkeypatch)
     outputs = {"show ip route": _GLOBAL_TABLE, "show ip route vrf *": "% Invalid input detected at '^' marker."}
     _sent, rejected = await _poll_routes(monkeypatch, 903, "cisco_ios", outputs)
     assert rejected["route_snapshot"] == _GLOBAL_TABLE.strip()
+
+
+async def test_full_route_pull_reads_the_routing_state_on_the_same_session(monkeypatch):
+    from netcontrol.routes.monitoring import _process_poll_result
+
+    group_id, host_id = await _init_clean_db()
+    standby = "Vlan20 - Group 20\n  State is Active\n  Virtual IP address is 192.0.2.1\n  Priority 110\n"
+    outputs = {"show ip route": _GLOBAL_TABLE, "show standby": standby}
+    _sent, result = await _poll_routes(monkeypatch, host_id, "cisco_xe", outputs)
+    # One session, after the route table: allow-listed show commands only.
+    read = result["routing_state"]
+    assert read["show standby"] == (standby, "") and "show etherchannel summary" in read
+    assert all(command.startswith("show ") for command in read)
+    await _process_poll_result(
+        {"id": host_id, "hostname": "sw1", "group_id": group_id, "device_type": "cisco_xe"}, result, []
+    )
+    stored = await db_module.get_latest_routing_state(host_id)
+    assert stored["gateway"]["status"] == "ok" and '"virtual_ip":"192.0.2.1"' in stored["gateway"]["state_json"]
+    assert stored["pair"]["status"] == "unknown"
+
+
+@pytest.mark.parametrize("device_type", ["paloalto_panos", "cisco_asa", "hp_comware"])
+async def test_a_poll_of_a_platform_whose_routing_state_cannot_be_read_stores_it_as_unknown(monkeypatch, device_type):
+    from netcontrol import routing_state
+    from netcontrol.routes.monitoring import _process_poll_result
+
+    group_id, host_id = await _init_clean_db()
+    table_command = get_driver_route_table(device_type)
+    sent, result = await _poll_routes(monkeypatch, host_id, device_type, {table_command: _GLOBAL_TABLE})
+    # Nothing but the route table is asked of it: an empty read, not a missing one.
+    assert result["routing_state"] == {} and all("route" in command for command in sent)
+    host = {"id": host_id, "hostname": "sw1", "group_id": group_id, "device_type": device_type}
+    await _process_poll_result(host, result, [])
+    stored = await db_module.get_latest_routing_state(host_id)
+    assert set(stored) == set(routing_state.KINDS)
+    assert {(row["status"], row["reason"]) for row in stored.values()} == {("unknown", routing_state.NOT_ON_PLATFORM)}
+    # The next poll finds the same and writes no second row.
+    _sent, again = await _poll_routes(monkeypatch, host_id, device_type, {table_command: _GLOBAL_TABLE})
+    await _process_poll_result(host, again, [])
+    after = await db_module.get_latest_routing_state(host_id)
+    assert {kind: row["id"] for kind, row in after.items()} == {kind: row["id"] for kind, row in stored.items()}
+
+
+def get_driver_route_table(device_type: str) -> str:
+    """The command that prints the route table of ``device_type`` in a poll."""
+    from netcontrol.routes.monitoring import _route_table_commands
+
+    return _route_table_commands(device_type).table
 
 
 async def test_stored_route_capture_keeps_the_path_trace_limit(monkeypatch):

@@ -52,6 +52,7 @@ from netcontrol.integrations.pathtrace.device_config import (
     StaticRoute,
     VirtualAddress,
 )
+from netcontrol.integrations.pathtrace.model import interface_key
 
 # Not-collected names a configuration gives when it uses what is not read.
 IPV6_ACCESS_LISTS = "IPv6 access lists"
@@ -818,10 +819,14 @@ def static_route(tokens: list[str], vrf: str) -> StaticRoute | None:
         if word in ("name", "description", "tag", "track", "vrf") and i + 1 < len(tokens):
             if word in ("name", "description"):
                 found.name = tokens[i + 1]
+            elif word == "track":
+                found.tracked = True
             i += 2
             continue
         if is_address(token) and not found.next_hop:
             found.next_hop = token
+        elif word in ("track", "bfd"):
+            found.tracked = True
         elif word.isdigit() and found.distance is None and (found.next_hop or found.interface):
             found.distance = int(word)
         elif (
@@ -887,8 +892,9 @@ def _router_virtual(protocol: str, children: list[tuple[int, str]]) -> list[tupl
 def parse_config(text: str) -> RunningConfig:
     """What a Cisco IOS / IOS-XE, NX-OS, IOS-XR or Arista EOS running
     configuration says about forwarding: interfaces, access lists, static
-    routes, routing protocols."""
-    config = RunningConfig()
+    routes (with whether each is tracked), routing protocols."""
+    config = RunningConfig(tracking_read=True)
+    bfd: set[tuple[str, str, str]] = set()
     groups = Groups()
     acl_blocks: list[tuple[str, bool, list[list[str]]]] = []
     numbered: dict[str, list[list[str]]] = {}
@@ -911,6 +917,12 @@ def parse_config(text: str) -> RunningConfig:
             config.interfaces.append(read_interface("".join(tokens[1:]), block.children, config))
         elif words[0] == "route-map" and len(tokens) > 1:
             read_route_map(tokens, children, config)
+        elif words[:4] == ["ip", "route", "static", "bfd"]:
+            # IOS also binds BFD to a next hop separately from the route.
+            vrf = tokens[5] if words[4:5] == ["vrf"] and len(tokens) > 5 else ""
+            start = 6 if vrf else 4
+            if len(tokens) > start + 1:
+                bfd.add((vrf, interface_key(tokens[start]), tokens[start + 1]))
         elif words[:2] == ["ip", "route"]:
             route = static_route(tokens[2:], "")
             if route is not None:
@@ -932,6 +944,9 @@ def parse_config(text: str) -> RunningConfig:
                 config.routing.append(name)
         elif words[:2] in (["vlan", "access-map"], ["vlan", "filter"]):
             add_note(config, VLAN_ACCESS_MAPS)
+    for static in config.static_routes:
+        if (static.vrf, interface_key(static.interface), static.next_hop) in bfd:
+            static.tracked = True
     for name, standard, lines in acl_blocks:
         acl_lines(config.access_lists.setdefault(name, []), lines, standard, groups)
     for name, lines in numbered.items():

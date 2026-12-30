@@ -18,6 +18,11 @@ credential or one the caller picks, reads and stores:
     (``host_ip_aliases``, which the map matches neighbors and integration
     records by) and its hostname, which replaces a discovery placeholder
     name (``discovered-192-0-2-1``) but never a name a user chose
+  - the routing state its route table does not show
+    (``routing_state_captures``, ``netcontrol/routing_state.py``: OSPF
+    database, BGP paths, gateway groups, port channels, spanning tree,
+    firewall pair), read last and best effort; it is not one of the parts
+    a result counts
 
 The show commands and the parsing of their ntc-templates rows come from the
 host's driver; a type without a driver gets the Cisco IOS ones, as the
@@ -75,6 +80,7 @@ from netcontrol.routes.route_capture import (
     read_route_table,
     store_route_snapshot,
 )
+from netcontrol.routes.routing_state_capture import read_routing_state, store_routing_state
 from netcontrol.routes.shared import (
     _FULL_CONFIG_READ_TIMEOUT_SECONDS,
     _audit,
@@ -105,6 +111,8 @@ TABLE_PARTS = ("vlans", "interfaces", "neighbors", "macs")
 PARTS = ("routes", "configs", *TABLE_PARTS)
 
 _SSH_TIMEOUT_SECONDS = 180
+# What the routing state reads (netcontrol/routing_state.py) may take of a session.
+_ROUTING_STATE_BUDGET_SECONDS = 60.0
 _READ_TIMEOUT_SECONDS = 60
 # The driver whose table commands a type without a driver gets.
 _FALLBACK_TABLE_TYPE = "cisco_ios"
@@ -315,6 +323,14 @@ def _capture_host(host: dict, credential: dict) -> dict[str, Any]:
         _read_part(outcome, "interfaces", "Port table", lambda: _read_interfaces(conn, driver))
         _read_part(outcome, "neighbors", "Neighbor table", lambda: _read_neighbors(conn, driver))
         _read_part(outcome, "macs", "MAC table", lambda: _read_macs(conn, driver))
+        # Last: a read that times out here costs no other part. Bounded, so
+        # one slow device does not hold the session to its limit.
+        try:
+            outcome["routing_state"] = read_routing_state(
+                conn, resolved_type, _READ_TIMEOUT_SECONDS, budget_seconds=_ROUTING_STATE_BUDGET_SECONDS
+            )
+        except Exception as exc:  # noqa: BLE001 - recorded in the collection report
+            outcome["errors"].append(f"Routing state not read ({_error_text(exc)})")
     finally:
         try:
             conn.disconnect()
@@ -419,6 +435,11 @@ async def _store_host(host: dict, outcome: dict[str, Any], rename_lock: asyncio.
     if outcome.get("macs") is not None:
         await store_mac_sightings(host_id, mac_sightings_from_cli(outcome["macs"]))
         stored["macs"] = True
+    # An empty read is a platform with nothing to read: stored as unknown.
+    # None: not read at all, so the last capture stays.
+    if outcome.get("routing_state") is not None:
+        device_type = str(outcome.get("device_type") or host.get("device_type") or "")
+        await store_routing_state(host_id, device_type, outcome["routing_state"])
     return stored
 
 
