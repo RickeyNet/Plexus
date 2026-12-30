@@ -132,7 +132,10 @@ def admin(monkeypatch, request) -> CsrfClient:
 
 
 def _tree(admin: CsrfClient) -> dict[str, int]:
-    """Two inventory groups: ``a`` with two switches, ``b`` with a firewall."""
+    """Two inventory groups: ``a`` with two switches, ``b`` with a firewall.
+    They are the only devices: startup seeds a demo inventory, and these
+    tests count what a selection of every device covers."""
+    asyncio.run(pg_execute("DELETE FROM hosts"))
     t: dict[str, int] = {}
     for key, name in (("a", "dc-site-a"), ("b", "dc-site-b")):
         made = admin.post("/api/inventory", json={"name": name})

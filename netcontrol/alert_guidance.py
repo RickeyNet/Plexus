@@ -168,6 +168,23 @@ ALERT_TYPE_ENTRIES: dict[str, dict[str, Any]] = {
         ),
         "timeline",
     ),
+    "design_check": _entry(
+        "A design check failed",
+        "A check that compares several devices with each other (both ends of a link, the members of a "
+        "gateway group, a set of devices that must agree) found a difference.",
+        (
+            "A setting changed on one device and not on the other: speed, duplex, MTU, VLANs or a routing setting.",
+            "A device, port or link was added or replaced without the settings of its peers.",
+            "One of the devices was last collected before a change, so an old value is compared.",
+        ),
+        (
+            "Read the message: it names the devices, the ports and the value found on each.",
+            "Collect the devices again, so both values are current, then run the check again.",
+            "Change the device that differs from the design. If the difference is accepted for a while, "
+            "give the check an exception with a reason and an end date.",
+        ),
+        "interfaces",
+    ),
     "flow": _entry(
         "Flow traffic crossed its threshold",
         "The flow records of a talker, an application or an interface added up to more than the rate a "

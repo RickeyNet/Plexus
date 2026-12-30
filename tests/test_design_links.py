@@ -43,9 +43,10 @@ def _port(name: str, **values) -> dict:
 
 
 def _ports(first: dict, second: dict | None) -> dict:
-    ports = {1: dl.port_table([_port("Te1/0/1", **first)])}
+    """The port tables of both ends; a ``name`` in the values renames the port."""
+    ports = {1: dl.port_table([_port(**{"name": "Te1/0/1", **first})])}
     if second is not None:
-        ports[2] = dl.port_table([_port("Te1/1/1", **second)])
+        ports[2] = dl.port_table([_port(**{"name": "Te1/1/1", **second})])
     return {"hosts": HOSTS, "ports": ports}
 
 
