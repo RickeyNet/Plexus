@@ -13,9 +13,14 @@
 # collections in the image") does not list a line of this file. The image
 # build runs it again with --installed, against what was really installed.
 #
+# requirements-ansible-git.yml lists the same releases as commits of their
+# Git repositories. The image build uses it when Ansible Galaxy does not
+# answer.
+#
 # To change a version: edit it here and in docs/jobs.md, check that the
 # collection's meta/runtime.yml accepts the pinned ansible-core and that its
-# dependencies are still met by the pins below, then build the image.
+# dependencies are still met by the pins below, put the commit of the new
+# release tag in requirements-ansible-git.yml, then build the image.
 ---
 collections:
   # The network_cli connection every network device type uses, and its

@@ -42,7 +42,7 @@ description: Use when adding a Plexus playbook in templates/playbooks/ or an SSH
    `_SSH_SESSION_TYPES` and type inference in `netcontrol/routes/inventory.py`,
    SNMP detection in `netcontrol/routes/snmp.py`, `DEVICE_TYPE_MAP` in
    `netcontrol/ansible_device_types.py` (with its collection in
-   `requirements-ansible.yml` or an `UNSUPPORTED_DEVICE_TYPES` entry, and a
+   `requirements-ansible.yml` and `requirements-ansible-git.yml`, or an `UNSUPPORTED_DEVICE_TYPES` entry, and a
    row in `docs/jobs.md`; `python tools/check_ansible_collections.py`), `netcontrol/health_checks.py`,
    `netcontrol/module_health.py`, `netcontrol/hardware_components.py`,
    `netcontrol/integrations/pathtrace/platforms.py`, frontend

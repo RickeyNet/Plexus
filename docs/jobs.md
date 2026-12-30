@@ -499,6 +499,13 @@ not fetched when a job runs: a play that names one fails.
 | `fortinet.fortios` | 2.6.0 | Fortinet FortiOS |
 | `dellemc.os10` | 1.1.1 | Dell OS10 |
 
+A build of the image downloads these collections from Ansible Galaxy. When
+Galaxy does not answer, the build takes the same releases from the Git
+repositories of the collections on `github.com`, at fixed commits
+(`requirements-ansible-git.yml`), so an outage of Galaxy does not stop a
+build. Either way the build fails when what it installed is not the versions
+above.
+
 Plexus builds the inventory of a run from the hosts of the job. The device
 type of a host decides the collection and the connection:
 

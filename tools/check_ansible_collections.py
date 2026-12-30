@@ -19,7 +19,10 @@ With no arguments (the CI step) this script fails when:
 * ``docs/jobs.md`` ("Ansible collections in the image") does not list a
   pinned collection with its version, or a mapped device type with its
   collection or as not supported;
-* the ``Dockerfile`` no longer installs the file.
+* ``requirements-ansible-git.yml``, the Git source the image build falls
+  back to when Ansible Galaxy does not answer, does not list as many
+  collections, or an entry is not a full commit of an https Git repository;
+* the ``Dockerfile`` no longer installs the file, or no longer falls back.
 
 With ``--installed DIR`` (a step of the image build, DIR being the
 collections path) it checks the table and, in place of the guide and the
@@ -53,6 +56,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 DEVICE_TYPES_FILE = "netcontrol/ansible_device_types.py"
 PINS_FILE = "requirements-ansible.yml"
+# The same releases from their Git repositories: what the image build uses
+# when Ansible Galaxy does not answer.
+GIT_PINS_FILE = "requirements-ansible-git.yml"
 GUIDE_FILE = "docs/jobs.md"
 GUIDE_HEADING = "## Ansible collections in the image"
 # What the guide says in the row of a device type that is not supported.
@@ -62,6 +68,8 @@ GUIDE_BUILT_IN = "built in"
 
 _EXACT_VERSION = re.compile(r"^\d+\.\d+\.\d+$")
 _COLLECTION_NAME = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
+_GIT_URL = re.compile(r"^https://[^\s,#]+\.git$")
+_COMMIT = re.compile(r"^[0-9a-f]{40}$")
 
 
 def load_device_types(root: Path) -> ModuleType:
@@ -200,6 +208,38 @@ def check_guide(root: Path, device_types: ModuleType, pins: dict[str, str]) -> l
     return errors
 
 
+def check_git_pins(root: Path, pins: dict[str, str]) -> list[str]:
+    """The Git source lists one pinned commit for every pinned collection."""
+    path = root / GIT_PINS_FILE
+    if not path.is_file():
+        return [f"{GIT_PINS_FILE} is missing"]
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    entries = data.get("collections") if isinstance(data, dict) else None
+    if not isinstance(entries, list) or not entries:
+        return [f"{GIT_PINS_FILE} has no 'collections' list"]
+    errors: list[str] = []
+    urls: set[str] = set()
+    for entry in entries:
+        if not isinstance(entry, dict) or set(entry) != {"name", "type", "version"}:
+            errors.append(f"{GIT_PINS_FILE}: every entry has exactly 'name', 'type' and 'version', not {entry!r}")
+            continue
+        url, version = entry["name"], entry["version"]
+        if entry["type"] != "git" or not isinstance(url, str) or not _GIT_URL.match(url):
+            errors.append(f"{GIT_PINS_FILE}: {url!r} must be an https URL ending in .git, with 'type: git'")
+            continue
+        if url in urls:
+            errors.append(f"{GIT_PINS_FILE}: {url} is listed twice")
+        urls.add(url)
+        if not isinstance(version, str) or not _COMMIT.match(version):
+            errors.append(f"{GIT_PINS_FILE}: {url} must be pinned to a full commit hash, not {version!r}")
+    if pins and len(entries) != len(pins):
+        errors.append(
+            f"{GIT_PINS_FILE} lists {len(entries)} collections and {PINS_FILE} {len(pins)}: "
+            "every pinned collection needs its Git source, and nothing else"
+        )
+    return errors
+
+
 def check_dockerfile(root: Path) -> list[str]:
     """The image build installs the pin file and checks the result."""
     path = root / "Dockerfile"
@@ -209,6 +249,10 @@ def check_dockerfile(root: Path) -> list[str]:
     errors: list[str] = []
     if not re.search(rf"ansible-galaxy collection install\b[^\n]*--no-deps[^\n]*-r {re.escape(PINS_FILE)}", text):
         errors.append(f"Dockerfile does not run 'ansible-galaxy collection install --no-deps -r {PINS_FILE}'")
+    if not re.search(rf"ansible-galaxy collection install\b[^\n]*--no-deps[^\n]*-r {re.escape(GIT_PINS_FILE)}", text):
+        errors.append(
+            f"Dockerfile does not fall back to 'ansible-galaxy collection install --no-deps -r {GIT_PINS_FILE}'"
+        )
     if "tools/check_ansible_collections.py --installed" not in text:
         errors.append("Dockerfile does not run 'tools/check_ansible_collections.py --installed' on the result")
     return errors
@@ -296,6 +340,7 @@ def run(root: Path, installed: Path | None) -> list[str]:
     errors += check_table(device_types, pins)
     if installed is None:
         errors += check_guide(root, device_types, pins)
+        errors += check_git_pins(root, pins)
         errors += check_dockerfile(root)
     else:
         # In the image build: the guide and the Dockerfile are CI's part.

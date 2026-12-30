@@ -93,8 +93,17 @@ RUN LOCK=requirements-lock.txt; \
 # anything that file does not pin. They go to the system collections path,
 # which Ansible searches for every user, and are made world-readable: the
 # app runs as plexus, not as the root that installs them here.
-COPY requirements-ansible.yml ./
+#
+# Ansible Galaxy is the first source. When it does not answer (it has been
+# down for hours at a time), the same releases are built from their Git
+# repositories, at the commits requirements-ansible-git.yml pins, with
+# nothing left of the failed try and no further call to Galaxy (--offline).
+# The check after "COPY . ." holds either result to the pinned versions.
+COPY requirements-ansible.yml requirements-ansible-git.yml ./
 RUN ansible-galaxy collection install --no-deps -r requirements-ansible.yml -p /usr/share/ansible/collections \
+    || { echo "Ansible Galaxy install failed: building the pinned releases from their Git repositories"; \
+         rm -rf /usr/share/ansible/collections; \
+         ansible-galaxy collection install --no-deps --offline -r requirements-ansible-git.yml -p /usr/share/ansible/collections; } \
     && chmod -R a+rX /usr/share/ansible \
     && rm -rf /root/.ansible
 

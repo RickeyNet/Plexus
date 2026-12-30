@@ -1,0 +1,67 @@
+# The second source of the Ansible collections of requirements-ansible.yml:
+# the same releases, built from each collection's own Git repository at the
+# commit of its release tag. The image build (Dockerfile) reads this file
+# only when Ansible Galaxy does not answer, so an outage there does not stop
+# a build or the offline bundle.
+#
+# One entry for every collection of requirements-ansible.yml, in the same
+# order. "version" is the full commit hash the release tag points to (for an
+# annotated tag the commit, not the tag object): a tag can be moved, a commit
+# cannot. To find it:
+#   git ls-remote --tags <repository> <tag> '<tag>^{}'
+#
+# tools/check_ansible_collections.py (a CI step) fails when the two files do
+# not list the same number of collections or an entry here is not a commit
+# of an https Git repository. A wrong commit shows in the image build: the
+# --installed check compares what was built with the versions pinned in
+# requirements-ansible.yml.
+#
+# To change a version: change it in requirements-ansible.yml as its header
+# says, and put the commit of the new release tag here.
+---
+collections:
+  # ansible.netcommon 8.8.0 (tag v8.8.0)
+  - name: https://github.com/ansible-collections/ansible.netcommon.git
+    type: git
+    version: d1f316d65852765acebf3827968fa2b093074a4e
+  # ansible.utils 6.1.1 (tag v6.1.1)
+  - name: https://github.com/ansible-collections/ansible.utils.git
+    type: git
+    version: 1f3e1bdfe2ba8904d397222dd6f90911d6f2402b
+
+  # cisco.ios 11.7.1 (tag v11.7.1)
+  - name: https://github.com/ansible-collections/cisco.ios.git
+    type: git
+    version: f8a0cc5d9723cfd4128ce06ef6f6171f1c86c24f
+  # cisco.nxos 13.0.0 (tag v13.0.0)
+  - name: https://github.com/ansible-collections/cisco.nxos.git
+    type: git
+    version: 5645581dc52134af8c6baa6218fb465867feacde
+  # cisco.iosxr 13.0.1 (tag v13.0.1)
+  - name: https://github.com/ansible-collections/cisco.iosxr.git
+    type: git
+    version: ee9ba029fd54a27442120f6980d2aab9d335b96e
+  # cisco.asa 6.1.0 (tag v6.1.0)
+  - name: https://github.com/ansible-collections/cisco.asa.git
+    type: git
+    version: 11e4af2de1f7eefe9945b2b3263312a0158fd867
+  # arista.eos 12.3.0 (tag v12.3.0)
+  - name: https://github.com/ansible-collections/arista.eos.git
+    type: git
+    version: 2346c36c5a72ec4d80f9aecfa9479b73dad53a7a
+  # junipernetworks.junos 11.0.0 (tag v11.0.0)
+  - name: https://github.com/ansible-collections/junipernetworks.junos.git
+    type: git
+    version: b5e95cd1cc5979b67329fb72c2557132f3917ae2
+  # vyos.vyos 6.2.0 (tag 6.2.0)
+  - name: https://github.com/vyos/vyos.vyos.git
+    type: git
+    version: a03e127ec4aa497603cfcddce08c04536e0cb648
+  # fortinet.fortios 2.6.0 (tag 2.6.0)
+  - name: https://github.com/fortinet-ansible-dev/ansible-galaxy-fortios-collection.git
+    type: git
+    version: 5174d341626cb099a079b18276906f3f91f4a110
+  # dellemc.os10 1.1.1 (tag v1.1.1)
+  - name: https://github.com/ansible-collections/dellemc.os10.git
+    type: git
+    version: 6dee94e0e8ad8677148494c2c3f38d2e3aefa587

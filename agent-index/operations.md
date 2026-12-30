@@ -10,7 +10,7 @@ Testing and CI live in `agent-index/testing-and-ci.md`; code architecture in `ag
 | Stage | What it does |
 |---|---|
 | 1 `frontend-build` (`node:26-alpine`, digest-pinned) | `npm ci --no-audit --no-fund`, copies `netcontrol/static/{css,fonts,img}` and the SPA, `npm run build` |
-| 2 runtime (`python:3.14-slim`, digest-pinned) | apt upgrade + `libldap2-dev libsasl2-dev libssl-dev gcc gosu git openssh-client`; `pip install --require-hashes -r requirements-pip.txt`, then `-r requirements-lock.txt` (or `requirements-cloud-lock.txt` when `INSTALL_CLOUD_SDKS=true`), then **uninstalls pip**; Ansible collections of `requirements-ansible.yml`; `COPY . .`; `python scripts/fetch_pyodide.py` when `INCLUDE_PYODIDE=true`; deletes everything in `netcontrol/static/frontend` except `dist/` and copies the built `dist/`; user `plexus` (uid 1000) |
+| 2 runtime (`python:3.14-slim`, digest-pinned) | apt upgrade + `libldap2-dev libsasl2-dev libssl-dev gcc gosu git openssh-client`; `pip install --require-hashes -r requirements-pip.txt`, then `-r requirements-lock.txt` (or `requirements-cloud-lock.txt` when `INSTALL_CLOUD_SDKS=true`), then **uninstalls pip**; Ansible collections of `requirements-ansible.yml` (from Ansible Galaxy; when it does not answer, the same releases from Git at the commits of `requirements-ansible-git.yml`); `COPY . .`; `python scripts/fetch_pyodide.py` when `INCLUDE_PYODIDE=true`; deletes everything in `netcontrol/static/frontend` except `dist/` and copies the built `dist/`; user `plexus` (uid 1000) |
 
 - Build args: `INSTALL_CLOUD_SDKS` (default `false` in the Dockerfile, `true` in compose and published images),
   `INCLUDE_PYODIDE` (default `true`), `PLEXUS_VERSION`, `PLEXUS_GIT_SHA` (baked into env for `/api/version`).
