@@ -1,0 +1,47 @@
+# Fortinet FortiGate: what the monitoring poll reads from one, as data.
+# Format: netcontrol/device_definitions/__init__.py. Every number below
+# restates what the code held before this file; a test compares the two.
+
+schema: 1
+key: fortinet_fortigate
+revision: 1
+title: Fortinet FortiGate
+vendor: Fortinet
+device_type: fortinet
+os: fortios
+category: firewall
+
+match:
+  # FORTINET-FORTIGATE-MIB fgModel: the sysObjectID of a FortiGate lies
+  # under fnFortiGateMib.1.
+  sys_object_id: ["1.3.6.1.4.1.12356.101.1"]
+
+identity:
+  name:
+    - oid: "1.3.6.1.2.1.1.5.0"                 # sysName
+  model:
+    - oid: "1.3.6.1.2.1.47.1.1.1.1.13.1"       # entPhysicalModelName.1
+  serial:
+    - oid: "1.3.6.1.2.1.47.1.1.1.1.11.1"       # entPhysicalSerialNum.1
+
+cpu:
+  oid: "1.3.6.1.4.1.12356.101.4.1.3.0"         # fgSysCpuUsage
+  walk: false
+memory:
+  used: "1.3.6.1.4.1.12356.101.4.1.4.0"        # fgSysMemUsage, a percent
+  free: ""
+  total: "1.3.6.1.4.1.12356.101.4.1.5.0"       # fgSysMemCapacity, KB
+uptime:
+  oid: "1.3.6.1.2.1.1.3"                       # sysUpTime
+
+health:
+  - use: fortinet_hw_sensor      # fgHwSensorEntAlarmStatus: power, fan, temperature by name
+  - use: standard                # BGP, OSPF, IS-IS, VRRP, PoE, LACP
+  - use: fortigate_ha            # fgHaSystemMode, fgHaStatsSyncStatus
+
+notes: >
+  FORTINET-CORE-MIB (fnCoreMib 1.3.6.1.4.1.12356.100) and
+  FORTINET-FORTIGATE-MIB (fnFortiGateMib 1.3.6.1.4.1.12356.101).
+  FortiSwitch and FortiAP are other kinds of device and are not matched.
+  No special readings yet: the fgSystemInfo scalars and the hardware sensor
+  values of the design's example wait for their check against the MIB text.

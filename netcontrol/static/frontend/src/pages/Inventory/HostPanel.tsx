@@ -21,6 +21,7 @@ import { DETAIL_STACK_STYLE } from '@/lib/wideDetail';
 import { DeviceDcim } from '@/pages/Dcim/DeviceDcim';
 import { DeviceCircuits } from '@/pages/Circuits/DeviceCircuits';
 import { DeviceInfoBar } from '@/pages/DeviceDetail/DeviceInfoBar';
+import { parseRecognition, recognitionHeadline } from '@/lib/deviceRecognition';
 import { DeviceLifecycle } from '@/pages/Software/DeviceLifecycle';
 import {
   HostAuditTab,
@@ -35,6 +36,7 @@ import { OpnsenseRulesTab } from '@/pages/Topology/OpnsenseRulesTab';
 import { HostClusters } from '@/pages/Virtualization/HostClusters';
 
 import { AwaitingConfirmationBadge, ConfirmAddressButton } from './AddressConfirmation';
+import { TypeSuggestion } from './TypeSuggestion';
 import { DeviceLink } from '@/components/DeviceLink';
 
 type TabKey = 'config' | 'rules' | 'interfaces' | 'vlans' | 'mac' | 'errors' | 'audit' | 'changelog';
@@ -191,8 +193,13 @@ function HostPoll({ hostId }: { hostId: number }) {
 /** The host's inventory record: what was entered or discovered for it. */
 function HostRecord({ host }: { host: InventoryHost }) {
   const custom = Object.entries(host.custom_fields ?? {}).filter(([, v]) => valueText(v) !== '');
+  const recognition = parseRecognition(host.type_recognition);
+  // Why the host has its type, when Plexus read it from the device.
+  const recognised =
+    recognition && recognition.state !== 'suggested' && recognition.state !== 'dismissed' && recognition.why;
   const rows: [string, ReactNode][] = [
     ['Platform', host.device_type || 'cisco_ios'],
+    ['Recognised', recognised && `${recognitionHeadline(recognition)}. ${recognition.why}`],
     ['Model', hostModelText(host)],
     ['Serial', host.serial_number],
     ['Software', host.software_version],
@@ -224,9 +231,12 @@ function HostRecord({ host }: { host: InventoryHost }) {
   ];
   const filled = rows.filter(([, v]) => v !== null && v !== undefined && v !== '' && v !== false && v !== '-');
   return (
-    <section aria-label="Inventory record">
-      <div style={{ fontWeight: 600, marginBottom: '0.45rem' }}>Inventory record</div>
-      <DefinitionList rows={filled} />
-    </section>
+    <>
+      <TypeSuggestion host={host} />
+      <section aria-label="Inventory record">
+        <div style={{ fontWeight: 600, marginBottom: '0.45rem' }}>Inventory record</div>
+        <DefinitionList rows={filled} />
+      </section>
+    </>
   );
 }

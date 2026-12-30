@@ -29,6 +29,7 @@ import {
   discoveryCredentialOptions,
   discoveredHostFacts,
   discoveredHostSshError,
+  discoveredHostTypeNote,
   NO_TARGET_GROUP_ERROR,
   type SnmpTestOutcome,
   snmpTestOutcome,
@@ -699,11 +700,17 @@ export function DiscoveryModal({ mode, group, groups, onClose }: Props) {
                   title={
                     host.discovery?.device_type_source === 'ssh'
                       ? 'Reported by show version over SSH'
-                      : 'Guessed from the SNMP description or SSH banner'
+                      : host.discovery?.recognition?.why ||
+                        'Guessed from the SNMP description or SSH banner'
                   }
                 >
                   {host.device_type || 'unknown'}
                   {host.discovery?.device_type_source === 'ssh' ? ' (SSH)' : ''}
+                  {discoveredHostTypeNote(host) && (
+                    <span style={{ display: 'block', color: 'var(--warning)' }}>
+                      {discoveredHostTypeNote(host)}
+                    </span>
+                  )}
                 </span>
               </label>
             ))

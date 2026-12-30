@@ -20,6 +20,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 
+from netcontrol import device_recognition
 from netcontrol.device_categories import device_type_category
 from netcontrol.routes.host_identity import configured_device_name, interface_ip, placeholder_hostname
 from netcontrol.routes.state import _resolve_snmp_discovery_config  # noqa: F401
@@ -608,6 +609,9 @@ _IDENTITY_OIDS = (
     f"{SYNOLOGY_MODEL_OID}.0",
     f"{SYNOLOGY_SERIAL_OID}.0",
     f"{SYNOLOGY_VERSION_OID}.0",
+    # sysObjectID: the maker's own number for the kind of device, which the
+    # device definitions are matched on (netcontrol.device_recognition).
+    device_recognition.SYS_OBJECT_ID_OID,
 )
 
 
@@ -772,7 +776,21 @@ async def _snmp_identity(
         hw_model = synology_model
         ent_serial = real_serial(_snmp_str(values.get(f"{SYNOLOGY_SERIAL_OID}.0", ""))) or ent_serial
         sw_version = _snmp_str(values.get(f"{SYNOLOGY_VERSION_OID}.0", "")) or sw_version
+    sys_object_id = device_recognition.object_id(values.get(device_recognition.SYS_OBJECT_ID_OID, ""))
+    recognition = device_recognition.discovery_entry(
+        detected_type,
+        vendor,
+        await _recognise_device(_get, auth_data, ip_address, sys_object_id, sys_descr),
+    )
+    if detected_type == "unknown" and device_recognition.set_by_definition(recognition):
+        # A kind the built-in rules do not name, and a definition that fits
+        # for certain: the definition names the make, kind and OS.
+        chosen = recognition["choices"][0]
+        vendor, detected_type = chosen["vendor"].lower() or vendor, chosen["device_type"]
+        os_name = chosen["os"] or os_name
     category = _infer_device_category(hw_model, sys_descr, detected_type)
+    if not category and device_recognition.set_by_definition(recognition):
+        category = recognition["choices"][0]["category"]
     return {
         "hostname": sys_name or placeholder_hostname("snmp", ip_address),
         "ip_address": ip_address,
@@ -793,9 +811,36 @@ async def _snmp_identity(
             "vendor": vendor,
             "os": os_name,
             "sys_descr": sys_descr,
+            "sys_object_id": sys_object_id,
+            # The make and kind read from the above, how sure and why.
+            "recognition": recognition,
             "auth": "configured",
         },
     }
+
+
+async def _recognise_device(
+    get: Callable[..., Awaitable[tuple[Any, Any, Any]]], auth: Any, ip_address: str, sys_object_id: str, sys_descr: str
+) -> device_recognition.Recognition:
+    """The device definition that fits a device. A definition that names
+    objects only its kind answers has them asked in one more GET with
+    ``get`` (``_snmp_get``'s GET), sent only to a device the rest of that
+    definition fits. Best-effort: a failed GET counts as no answer."""
+    try:
+        asked = device_recognition.answer_oids(device_recognition.shortlist(sys_object_id, sys_descr))
+    except Exception as exc:  # the definitions must never fail a discovery
+        LOGGER.error("device recognition failed for %s: %s", ip_address, type(exc).__name__)
+        return device_recognition.Recognition()
+    answered: list[str] = []
+    if asked:
+        try:
+            error_indication, error_status, var_binds = await get(auth, asked)
+        except Exception as exc:
+            LOGGER.warning("device recognition read failed for %s: %s", ip_address, exc)
+            error_indication, error_status, var_binds = True, None, []
+        if not error_indication and not error_status:
+            answered = [str(name) for name, value in var_binds if _snmp_str(value)]
+    return device_recognition.recognise(sys_object_id, sys_descr, answered)
 
 
 async def _apc_ups_identity(

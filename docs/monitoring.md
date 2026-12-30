@@ -813,6 +813,79 @@ which row it compares, such as *highest row*). The device page's
 and table row, text and enum names included, kept until the next poll that
 reads the device.
 
+### Device definitions
+
+A **device definition** is a file shipped with Plexus that says how one
+kind of SNMP device is read: its CPU, memory and uptime objects, its power
+supply, fan and temperature tables, and readings special to it. The poll
+finds the definition by the host's device type. The first one covers the
+Fortinet FortiGate, and reads exactly what Plexus read from a FortiGate
+before; definitions for kinds of device Plexus did not know follow.
+
+What a definition reads lands where the same values of other devices do:
+
+- CPU, memory and uptime are the host's ordinary metrics.
+- Power supplies, fans and temperature sensors raise the alerts of
+  [Power supplies, fans and temperature](#power-supplies-fans-and-temperature),
+  one per item down. A state the definition does not list shows as
+  `state <n>` and raises nothing.
+- A special reading is a custom metric, charted and alerted on like an entry
+  of a [custom OID profile](#custom-oid-profiles).
+
+Your own settings come first. A **Built-in Vendor OIDs** entry you add for a
+device type still decides its CPU, memory and uptime objects. The entries
+of your OID profiles are read before a definition's readings, and an entry
+with the same metric name replaces the reading. A host already at the
+profile limits reads what its profiles say.
+
+A definition that is not valid is not used at all. Plexus logs its name
+with the line at fault, and the device type reads what it read without the
+definition; every other definition and every other host are unaffected.
+
+A host polled by a [remote poller](#remote-pollers) is read the same way:
+the poller receives the definition's objects, tables and readings with its
+work and checks them before it uses them. A poller too old to read a
+definition's tables keeps the tables its own version has for the device
+type; CPU, memory and the special readings are still read.
+
+#### How a device is recognised
+
+Discovery, the SNMP test and adding a device ask the device what it is: its
+description (`sysDescr`) and the number its maker gave that kind of device
+(`sysObjectID`). Plexus holds both against its built-in rules and the device
+definitions, and says what it found, how sure it is and why.
+
+| What Plexus found | What it says | What happens to the device type |
+|---|---|---|
+| The maker's number, or an object only that kind answers, fits one definition | **Looks like** *kind* | A device new to the inventory gets the type. A device already in it gets a suggestion |
+| Only words of the description fit | **May be** *kind* **(not certain)** | Stays as it is; a suggestion |
+| Two definitions fit equally well, or the description names one type and the maker's number another | **Could be** *kind* **or** *kind* | Stays as it is; you choose |
+| Nothing fits | **Not recognised** | Stays `unknown` |
+
+A description can be changed on the device, so a match on its words alone is
+never applied for you. A type the built-in rules read from the description
+stands as before.
+
+**Your choice is kept.** A device already in the inventory, and a device
+you add with a type you chose, keeps its type. When what it reports names
+another type, the host panel in **Inventory** shows the suggestion with the
+reason and two answers:
+
+- **Set device type to** *kind* changes the type. Later discoveries leave it.
+- **Keep** *type* dismisses the suggestion. It is not shown again unless the
+  device later reports a different kind.
+
+Changing the type needs the right to edit the host. If two people answer at
+once, the second is told the suggestion is no longer open. Nothing is
+suggested for an ICMP-only host or for a host a vendor source imported.
+
+When you add a device by hand, Plexus asks it only if SNMP is enabled for
+the host or its group and an administrator set or confirmed its address; a
+device that does not answer in 5 seconds is added without a suggestion, and
+the next discovery asks again. The discovery list marks an uncertain or
+conflicting device under its type, and the SNMP test result has a
+**Recognised** row.
+
 ### REST pollers
 
 A **REST poller** (on **Configure > OID Profiles**, under **REST pollers**)

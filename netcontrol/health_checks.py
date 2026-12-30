@@ -53,6 +53,12 @@ except an APC UPS (read by its own module); PAN-OS and the Cisco firewalls,
 which run no VRRP and have no PoE ports, are asked for neither; of the
 other Cisco types only IOS and IOS XE (Catalyst switches) are asked for
 PoE.
+
+A device definition (``netcontrol/device_definitions``) may give a device
+type its plan as data: readers of this module by name (``SOURCES``,
+``GROUPS``) and state tables it declares itself. ``plan_for_device`` uses
+it when the type has one; a remote poller is given it by its work
+(``REMOTE_PLAN_KEY``).
 """
 
 from __future__ import annotations
@@ -244,12 +250,64 @@ DEVICE_PLANS: dict[str, tuple[Chain, ...]] = {
 NOT_READ = frozenset({"apc_ups", "synology_dsm", "cato_socket", "icmp_only"})
 
 
-def plan_for_device(device_type: str | None) -> tuple[Chain, ...]:
-    """The chains a device type reads; the standard routing and VRRP tables
-    for a type without a plan of its own."""
+# The host key a remote poller's work puts a device definition's plan under
+# (``remote_poller.parse_work``): the chains central resolved, compiled by
+# the agent with central's own validator.
+REMOTE_PLAN_KEY = "remote_health_plan"
+
+# The readers a device definition names in a ``use`` item: every source of
+# the plans above under its ``key``, and under a name of their own the ones
+# that share a key (the spanning tree readers, the ENTITY-STATE tables).
+_NAMED_SOURCES: dict[str, sh.Source] = {
+    "bridge_mib_stp": l2.STP,
+    "bridge_mib_stp_pvst": l2.STP_PVST,
+    "bridge_mib_stp_per_vlan": l2.STP_PER_VLAN,
+    "entity_state_oper": env.ENTITY_STATE_POWER,
+    "entity_state_oper_power_fan": env.ENTITY_STATE_POWER_FAN,
+}
+
+
+def _sources() -> dict[str, sh.Source]:
+    named = dict(_NAMED_SOURCES)
+    own_names = {id(source) for source in named.values()}
+    for plan in (*DEVICE_PLANS.values(), STANDARD):
+        for chain in plan:
+            for source in chain.sources:
+                if id(source) not in own_names:
+                    named.setdefault(source.key, source)
+    return named
+
+
+SOURCES: dict[str, sh.Source] = _sources()
+# Named groups of chains a ``use`` item may name instead of a source.
+GROUPS: dict[str, tuple[Chain, ...]] = {"standard": STANDARD, "standard_routing": STANDARD_ROUTING}
+# Every kind of item a check takes (a ``use`` item's ``kinds``).
+KINDS = frozenset(check.kind for check in (*CHECKS, *STATE_ONLY_CHECKS))
+
+
+def chain_of(sources: tuple[sh.Source, ...], kinds: frozenset[str] | None = None) -> Chain:
+    """A chain of ``sources`` tried in order, answering ``kinds`` (the first
+    source's when not given): what a ``use`` item or a declared table of a
+    device definition compiles to."""
+    return Chain(kinds if kinds is not None else sources[0].kinds, sources)
+
+
+def plan_for_device(device_type: str | None, remote_plan: tuple[Chain, ...] | None = None) -> tuple[Chain, ...]:
+    """The chains a device type reads: none for a type not read; the plan a
+    remote poller's work gave (``remote_plan``); else the plan of the
+    type's device definition when it has one; else the type's built-in
+    plan, the standard routing and VRRP tables for a type without one."""
     key = str(device_type or "").strip().lower()
     if key in NOT_READ:
         return ()
+    if remote_plan is not None:
+        return remote_plan
+    # device_definitions imports this module (its ``use`` items name SOURCES).
+    from netcontrol import device_definitions  # noqa: PLC0415
+
+    definition = device_definitions.definition_for(key)
+    if definition is not None and definition.plan is not None:
+        return definition.plan
     return DEVICE_PLANS.get(key, STANDARD)
 
 
@@ -328,13 +386,20 @@ async def _read_chain(
     return empty if confirmed and all(confirmed) else None
 
 
-async def read_health(host_id: int, device_type: str | None, get: sh.Get, walk_table: WalkTable) -> dict[str, Any]:
+async def read_health(
+    host_id: int,
+    device_type: str | None,
+    get: sh.Get,
+    walk_table: WalkTable,
+    remote_plan: tuple[Chain, ...] | None = None,
+) -> dict[str, Any]:
     """The poll result entries of every check the device type runs:
     ``{check.result_key: state}``, ``{}`` for a check whose table was not
     read; and the HA role changes its tables saw
     (``ha_health.ROLE_CHANGES_KEY``, when any). ``walk_table(oid) -> (rows,
-    complete)``; ``get(oids) -> {oid: value}``."""
-    plan = plan_for_device(device_type)
+    complete)``; ``get(oids) -> {oid: value}``. ``remote_plan``: the plan a
+    remote poller's work gave the host (``REMOTE_PLAN_KEY``)."""
+    plan = plan_for_device(device_type, remote_plan)
     shared: dict[int, asyncio.Future[SourceRead]] = {}
     tables = await asyncio.gather(*(_read_chain(chain, host_id, get, walk_table, shared) for chain in plan))
     states: dict[str, list[dict[str, Any]]] = {}

@@ -9,6 +9,7 @@ import type {
 import { credentialIdFromChoice, SETTINGS_SERVICE_CREDENTIAL } from '@/lib/credentialChoice';
 import { type CustomDataFilterValue, isEmptyFilter, matchesCustomData } from '@/lib/customData';
 import { isEmptyDeviceFilter, matchesDeviceFilter } from '@/lib/deviceModel';
+import { recognitionHeadline } from '@/lib/deviceRecognition';
 import { parseIpNetwork } from '@/lib/ipNetwork';
 import { parseJsonArray } from '@/lib/json';
 import { descendantIdsOf, treeOrder } from '@/lib/tree';
@@ -325,6 +326,18 @@ export function discoveredHostFacts(host: DiscoveredHost): string {
 export function discoveredHostSshError(host: DiscoveredHost): string {
   const ssh = host.discovery?.ssh;
   return ssh && !ssh.ok ? ssh.error || 'SSH failed' : '';
+}
+
+/**
+ * What to say beside a discovered host's device type when SNMP did not settle
+ * it: an uncertain match, or more than one kind that fits ('' otherwise). The
+ * type is then left as it is and offered on the host after it is added.
+ */
+export function discoveredHostTypeNote(host: DiscoveredHost): string {
+  const recognition = host.discovery?.recognition;
+  if (!recognition || host.discovery?.device_type_source === 'ssh') return '';
+  if (recognition.outcome !== 'uncertain' && recognition.outcome !== 'conflict') return '';
+  return recognitionHeadline(recognition);
 }
 
 /**
