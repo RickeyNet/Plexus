@@ -163,7 +163,7 @@ schema needs no `CREATE EXTENSION`.
 | Critical module gate | backend | `python tools/coverage_gate.py coverage.json` |
 | Index, docs and frontend source tests | **not** backend | `pytest tests/test_build_agent_index.py tests/test_agent_index_runtime.py tests/test_agent_index_hooks.py tests/test_agent_index_impact.py tests/test_check_rules.py tests/test_build_wiki.py tests/test_help_docs.py tests/test_aws_services.py` |
 | **frontend** (if frontend; Node 26; cwd `netcontrol/static/frontend`) | | `npm ci`; `npm run audit:gate` (`node scripts/audit-gate.mjs --audit-level=high`, minus `audit-allowlist.json`); `npm run lint`; `npm run typecheck`; `npm test`; `npm run build` (`tsc --noEmit && vite build && vite build -c vite.viewer.config.ts`) |
-| **windows-agent** (backend; PowerShell 5.1) | | PSScriptAnalyzer errors in `deploy/windows/server-agent`; Pester on `tests/windows_agent` |
+| **windows-agent** (backend; PowerShell 5.1) | | PSScriptAnalyzer errors in `deploy/windows/server-agent`; Pester on `tests/windows_agent`; `tests/windows_agent/ServiceLifecycle.ps1` installs a signed service and checks loopback HTTPS, restart, update and cleanup on a disposable Windows runner only |
 | **publish-edge** | push to main, nothing failed/cancelled | amd64 image, `INSTALL_CLOUD_SDKS=true`, `PLEXUS_VERSION=<_FALLBACK_VERSION>+edge.<sha12>`, tags `:edge`, `:sha-<sha12>` on GHCR |
 
 ### Gates in detail

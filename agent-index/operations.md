@@ -49,6 +49,7 @@ Memory and CPU at 100 to 10,000 devices, and disk per device, syslog message and
 | Path | Purpose |
 |---|---|
 | `DEPLOYMENT.md` | Operator guide: Docker install, `.env` reference, start, verify, TLS, firewall, day-to-day ops |
+| `windows/server-agent/` | Windows Server health service: signed PowerShell installer, service host built locally with .NET Framework, versioned updates and removal. See its `README.md`. |
 | `FIREWALL.md` | UFW reference ruleset and flow-packet verification |
 | `setup.sh` | Run once: creates `.env` (random `POSTGRES_PASSWORD`) and `certs/`; `--with-api-token` / `PLEXUS_ENABLE_API_TOKEN=true` also generates `APP_API_TOKEN`. Idempotent |
 | `bootstrap.sh` | Fresh Ubuntu 24.04/26.04 → running stack (install dir `PLEXUS_INSTALL_DIR`, default `/opt/plexus`), installs updater units |
@@ -185,7 +186,7 @@ mark the change as breaking in `CHANGELOG.md`.
   ChatOps `POST /api/chatops/slack/commands`, `.../slack/interactivity`, `.../teams`, `.../webex`,
   `.../matrix` (set in the chat app).
 - **Clients on other hosts:** server agents post to `POST /api/server-agent/v1/report`
-  (`deploy/systemd/plexus-server-agent@.service`); AI clients call the `/mcp` mount and its tool names; GraphQL
+  (`deploy/systemd/plexus-server-agent@.service` and `deploy/windows/server-agent/Send-PlexusReport.ps1`); AI clients call the `/mcp` mount and its tool names; GraphQL
   and API-token scripts call `/api/graphql` and `/api/...` routes, not only the SPA hooks.
 - **Other Plexus versions:** a federation sync (`netcontrol/routes/federation.py`) reads a peer's
   `/api/inventory/groups`, `/api/inventory/hosts`, `/api/monitoring/alerts`, `/api/compliance/profiles` and

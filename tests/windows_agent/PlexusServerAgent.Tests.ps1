@@ -347,9 +347,9 @@ Describe 'Windows server agent' {
             $Admins = [pscustomobject]@{ Sid = 'S-1-5-32-544'; Rights = $Full; Allow = $true }
         }
 
-        It 'accepts SYSTEM, Administrators and a scheduled task that can only read' {
-            $task = [pscustomobject]@{ Sid = 'S-1-5-87-1-2-3-4-5'; Rights = $Read; Allow = $true }
-            Test-PlexusAclEntries -Owner 'S-1-5-32-544' -Entries $System, $Admins, $task | Should -BeTrue
+        It 'accepts SYSTEM, Administrators and the Plexus service with read access' {
+            $service = [pscustomobject]@{ Sid = 'S-1-5-80-245630484-3316466982-323354368-1818919763-2969102675'; Rights = $Read; Allow = $true }
+            Test-PlexusAclEntries -Owner 'S-1-5-32-544' -Entries $System, $Admins, $service | Should -BeTrue
             Test-PlexusAclEntries -Owner 'S-1-5-18' -Entries $System, $Admins | Should -BeTrue
         }
 
@@ -357,7 +357,9 @@ Describe 'Windows server agent' {
             @{ Why = 'another owner'; Owner = 'S-1-5-21-1-2-3-1001'; Sid = 'S-1-5-18'; Rights = 'Read' }
             @{ Why = 'Users reading'; Owner = 'S-1-5-32-544'; Sid = 'S-1-5-32-545'; Rights = 'Read' }
             @{ Why = 'the shared LOCAL SERVICE account reading'; Owner = 'S-1-5-32-544'; Sid = 'S-1-5-19'; Rights = 'Read' }
-            @{ Why = 'a scheduled task that can write'; Owner = 'S-1-5-32-544'; Sid = 'S-1-5-87-1-2-3-4-5'; Rights = 'Modify' }
+            @{ Why = 'a scheduled task reading'; Owner = 'S-1-5-32-544'; Sid = 'S-1-5-87-1-2-3-4-5'; Rights = 'Read' }
+            @{ Why = 'another service reading'; Owner = 'S-1-5-32-544'; Sid = 'S-1-5-80-1-2-3-4-5'; Rights = 'Read' }
+            @{ Why = 'the Plexus service writing'; Owner = 'S-1-5-32-544'; Sid = 'S-1-5-80-245630484-3316466982-323354368-1818919763-2969102675'; Rights = 'Modify' }
         ) {
             $mask = if ($Rights -eq 'Read') { $Read } else { $Modify }
             $entry = [pscustomobject]@{ Sid = $Sid; Rights = $mask; Allow = $true }

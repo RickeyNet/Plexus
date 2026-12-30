@@ -14,7 +14,9 @@ $script:Manifest = Import-PowerShellDataFile -LiteralPath (Join-Path $PSScriptRo
 $script:Protocol = $script:Manifest.PrivateData.Protocol
 $script:SystemSid = 'S-1-5-18'
 $script:AdministratorsSid = 'S-1-5-32-544'
-$script:TaskSidPrefix = 'S-1-5-87-'  # NT TASK\<task path>: the scheduled tasks' own identities
+# sc.exe showsid PlexusServerAgent. This SID is stable across machines and
+# upgrades. Neither LOCAL SERVICE itself nor another service is a reader.
+$script:ServiceSid = 'S-1-5-80-245630484-3316466982-323354368-1818919763-2969102675'
 $script:ServiceName = '^[A-Za-z0-9_.$-]([A-Za-z0-9_.$ -]{0,198}[A-Za-z0-9_.$-])?\z'
 $script:VolumeName = '^[A-Za-z]:(\\[^\\/:*?"<>|\x00-\x1f]+)*\z'
 $script:Releases = @{ '17763' = '2019'; '20348' = '2022'; '26100' = '2025' }
@@ -230,15 +232,15 @@ function ConvertTo-PlexusJson {
 
 function Test-PlexusAclEntries {
     # True when only SYSTEM and Administrators own or can change the file, and
-    # the only other readers are scheduled task identities.
+    # only the Plexus service can also read it.
     param([Parameter(Mandatory)][string]$Owner, [object[]]$Entries = @())
     $trusted = $script:SystemSid, $script:AdministratorsSid
     if ($trusted -notcontains $Owner) { return $false }
-    $readOnly = [int][System.Security.AccessControl.FileSystemRights]'ReadAndExecute, Synchronize'
+    $readOnly = [int][System.Security.AccessControl.FileSystemRights]'Read, Synchronize'
     foreach ($entry in $Entries) {
         if (-not $entry.Allow -or $trusted -contains $entry.Sid) { continue }
         $extra = [int]$entry.Rights -band (-bnot $readOnly)
-        if (-not ([string]$entry.Sid).StartsWith($script:TaskSidPrefix) -or $extra -ne 0) { return $false }
+        if ($entry.Sid -ne $script:ServiceSid -or $extra -ne 0) { return $false }
     }
     return $true
 }
@@ -247,6 +249,11 @@ function Get-PlexusFileSecurity {
     param([Parameter(Mandatory)][string]$Path)
     $sid = [System.Security.Principal.SecurityIdentifier]
     $acl = Get-Acl -LiteralPath $Path
+    # A null DACL would look like an empty rule list but grants everyone access.
+    $raw = [System.Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
+    if ($null -eq $raw.DiscretionaryAcl -or ([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]::ReparsePoint)) {
+        throw (New-PlexusError 'unsafe file or missing access control list')
+    }
     $entries = foreach ($rule in $acl.GetAccessRules($true, $true, $sid)) {
         [pscustomobject]@{
             Sid    = $rule.IdentityReference.Value
@@ -261,12 +268,11 @@ function Assert-PlexusFileProtected {
     param([Parameter(Mandatory)][string]$Path)
     $security = Get-PlexusFileSecurity -Path $Path
     if (-not (Test-PlexusAclEntries -Owner $security.Owner -Entries $security.Entries)) {
-        throw (New-PlexusError ('{0} must be owned by Administrators or SYSTEM and readable by no other account' -f (Split-Path -Leaf $Path)))
+        throw (New-PlexusError ('{0} must be owned by Administrators or SYSTEM and readable only by them and the Plexus service' -f (Split-Path -Leaf $Path)))
     }
 }
 
 function Protect-PlexusAgentFile {
-    # Owner Administrators, no inherited entries, full control for SYSTEM and Administrators only.
     param([Parameter(Mandatory)][string]$Path)
     $security = New-Object System.Security.AccessControl.FileSecurity
     $security.SetOwner((New-Object System.Security.Principal.SecurityIdentifier $script:AdministratorsSid))
@@ -276,6 +282,8 @@ function Protect-PlexusAgentFile {
         $rule = New-Object System.Security.AccessControl.FileSystemAccessRule $account, 'FullControl', 'Allow'
         $security.AddAccessRule($rule)
     }
+    $reader = [System.Security.Principal.SecurityIdentifier]::new($script:ServiceSid)
+    $security.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($reader, 'Read', 'Allow'))
     [System.IO.File]::SetAccessControl($Path, $security)
 }
 
@@ -377,13 +385,16 @@ function Set-PlexusServerAgentToken {
         throw (New-PlexusError 'the configuration folder does not exist')
     }
     $target = Join-Path $ConfigDirectory 'token.bin'
-    $pending = $target + '.new'
+    $pending = $target + '.' + [guid]::NewGuid().ToString('N') + '.new'
     $scope = [System.Security.Cryptography.DataProtectionScope]::LocalMachine
     $bytes = [System.Security.Cryptography.ProtectedData]::Protect([System.Text.Encoding]::UTF8.GetBytes($token), $null, $scope)
     try {
-        [System.IO.File]::WriteAllBytes($pending, $bytes)
+        $stream = [IO.File]::Open($pending, 'CreateNew', 'Write', 'None')
+        $stream.Dispose()
         Protect-PlexusAgentFile -Path $pending
+        [System.IO.File]::WriteAllBytes($pending, $bytes)
         if (Test-Path -LiteralPath $target -PathType Leaf) {
+            Assert-PlexusFileProtected -Path $target
             [System.IO.File]::Replace($pending, $target, [NullString]::Value)
         } else {
             [System.IO.File]::Move($pending, $target)
@@ -461,7 +472,7 @@ function Invoke-PlexusAgentRun {
 }
 
 function Invoke-PlexusServerAgent {
-    # The entry point. Without -Repeat: one report, as a scheduled task runs it.
+    # The entry point. Without -Repeat: one report, as the service runs it.
     # With -Repeat: one report every HealthInterval seconds until stopped.
     param(
         [ValidateSet('health', 'posture')][string]$Kind = 'health',
