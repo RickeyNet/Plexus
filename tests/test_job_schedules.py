@@ -46,8 +46,15 @@ def _run(coro):
 
 @pytest.fixture
 def env(monkeypatch, request):
+    import netcontrol.app as app_module
     import netcontrol.routes.state as state
 
+    async def _idle_loop():
+        await asyncio.Event().wait()
+
+    # These tests move the clock: no pass may start a job behind their back
+    # (``test_job_schedule_dispatch.py`` covers the pass).
+    monkeypatch.setattr(app_module, "job_schedule_loop", _idle_loop)
     admin = admin_client(monkeypatch, request)
     monkeypatch.setitem(state.AUTH_CONFIG, "default_credential_id", None)
     ctx: dict = {"admin": admin}

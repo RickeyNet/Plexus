@@ -5,6 +5,7 @@ Endpoints (feature ``jobs``; ``GET`` needs ``jobs``, the rest ``jobs.write``):
     POST   /api/job-schedules/preview      the next starts of a rule; stores nothing
     GET    /api/job-schedules              the caller's schedules (an admin: everyone's)
     GET    /api/job-schedules/{id}         one, with its next starts
+    GET    /api/job-schedules/{id}/runs    its history: each due start and what became of it
     POST   /api/job-schedules              create, for a saved job the caller may launch
     PUT    /api/job-schedules/{id}         edit (its creator only)
     POST   /api/job-schedules/{id}/pause   pause (its creator or an admin)
@@ -25,7 +26,9 @@ there to answer when a schedule runs.
 
 The times come from ``netcontrol.job_schedule_calendar``, counted from the
 database clock. Deleting is archiving: the row stays and never runs again.
-This module stores and shows schedules; it starts no job.
+This module stores and shows schedules; the due starts are decided, and
+their jobs made, by ``netcontrol.job_schedule_dispatch``, which a saved
+change wakes.
 """
 
 from __future__ import annotations
@@ -34,7 +37,7 @@ import zoneinfo
 from datetime import UTC, datetime
 
 import routes.database as db
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from netcontrol import job_inputs
@@ -48,7 +51,7 @@ from netcontrol.job_schedule_calendar import (
 )
 from netcontrol.object_scope import request_scope, scope_exempt, scoped
 from netcontrol.organization import OrganizationValueError, clean_time_zone
-from netcontrol.routes.jobs import plan_launch
+from netcontrol.routes.jobs import LaunchPlan, job_visible, plan_launch
 from netcontrol.routes.saved_jobs import (
     SavedJobTargets,
     _Caller,
@@ -66,8 +69,13 @@ from netcontrol.routes.shared import (
     require_credential_access,
     unattended_refusal,
 )
+from netcontrol.schedule_wake import ScheduleWake
 
 router = APIRouter(prefix="/api/job-schedules")
+
+# Set when a schedule is saved or resumed, so the pass that decides due
+# starts looks at once instead of at its next turn.
+DISPATCH_WAKE = ScheduleWake()
 
 _NOT_FOUND = "Schedule not found"
 _CREATOR_ONLY = "Only the person who made a schedule can change or resume it"
@@ -271,13 +279,31 @@ async def _reviewed(
     credential_id: int | None,
     confirm_commit: bool,
 ) -> dict:
-    """The reference columns of a schedule, after every check that the
-    caller could launch the saved job as it is stored, unattended, with
-    ``credential_id``: it is shared with them and in their scope, it is the
-    version they were shown, it asks for nothing at launch, every target is
-    an inventory host or group, nothing it needs was deleted, the credential
-    is their own, and the launch checks pass (task run and commit rules,
-    write access to every target, inputs, secrets)."""
+    """The reference columns of a schedule, after every check of ``review``."""
+    fields, _plan, _row = await review(request, caller, saved_job_id, saved_job_version, credential_id, confirm_commit)
+    return fields
+
+
+async def review(
+    request: Request,
+    caller: _Caller,
+    saved_job_id: int,
+    saved_job_version: int,
+    credential_id: int | None,
+    confirm_commit: bool,
+) -> tuple[dict, LaunchPlan, dict]:
+    """Every check that the caller could launch the saved job as it is
+    stored, unattended, with ``credential_id``: it is shared with them and
+    in their scope, it is the version they were shown, it asks for nothing
+    at launch, every target is an inventory host or group, nothing it needs
+    was deleted, the credential is their own, and the launch checks pass
+    (task run and commit rules, write access to every target, inputs,
+    secrets). Raises the refusal; else the reference columns of a schedule,
+    the checked launch and the saved job's row.
+
+    Saving and resuming a schedule ask it for the signed-in creator; each
+    due start asks it again for the creator as they are then
+    (``netcontrol.job_schedule_dispatch``)."""
     row, _ = await _require_saved_job(request, saved_job_id)
     await _require_version(row, caller, saved_job_version, "schedule it")
 
@@ -319,7 +345,7 @@ async def _reviewed(
     # The caller's own personal credential: never a service one, never another user's.
     await require_credential_access(credential_id, session=credential_session(request))
 
-    await plan_launch(
+    plan = await plan_launch(
         _launch_request(
             int(row["playbook_id"]),
             SavedJobTargets(
@@ -335,7 +361,7 @@ async def _reviewed(
         ),
         request,
     )
-    return {
+    fields = {
         "saved_job_id": int(row["id"]),
         "saved_job_name": row.get("name") or "",
         "saved_job_version": int(row["version"]),
@@ -343,6 +369,7 @@ async def _reviewed(
         "template_sha256": await db.get_template_digest(row.get("template_id")),
         "credential_id": int(credential_id),
     }
+    return fields, plan, row
 
 
 def _name(raw: str) -> str:
@@ -468,6 +495,65 @@ async def get_job_schedule(schedule_id: int, request: Request):
     return _describe(row, caller, await db.database_utc_now())
 
 
+# What each reason code of a run says (``job_schedule_runs.reason``).
+RUN_REASONS = {
+    "seen_too_late": "Missed: Plexus saw this start more than five minutes late",
+    "previous_run_active": "Skipped: the run before it had not ended",
+    "maintenance_window": "Skipped: a maintenance window blocks changes to its targets",
+    "no_targets": "Skipped: its group had no hosts",
+    "start_deadline_passed": "Start deadline passed: the job did not start within one hour",
+    "owner_deleted": "The account it runs as no longer exists",
+    "owner_disabled": "The account it runs as is disabled",
+    "owner_sign_in_unused": "The account it runs as belongs to a sign-in that is not in use",
+    "owner_password_change": "The account it runs as must change its password",
+    "right_lost": "The account it runs as may no longer launch this job",
+    "saved_job_deleted": "Its saved job was deleted",
+    "saved_job_unavailable": "Its saved job is no longer shared with the account it runs as",
+    "saved_job_changed": "Its saved job was changed after the schedule was reviewed",
+    "task_changed": "The task of its saved job was changed after the schedule was reviewed",
+    "instructions_changed": "Its instruction text was changed after the schedule was reviewed",
+    "credential_deleted": "Its credential was deleted",
+    "credential_unavailable": "Its credential can no longer be used by the account it runs as",
+    "launch_check_failed": "The saved job no longer passes the launch checks",
+    "time_zone_unavailable": "Its time zone is not available on this server",
+    "rule_unreadable": "Its repeat rule can no longer be read",
+}
+
+
+@router.get("/{schedule_id}/runs")
+@scoped("job_schedule")
+async def list_job_schedule_runs(schedule_id: int, request: Request, limit: int = Query(100, ge=1, le=500)):
+    """The history of a schedule, latest start first: each start that came
+    due, when it was decided and what became of it: a job (``job_id`` only
+    when the caller may see that job) or the reason there is none."""
+    await _require_schedule(request, schedule_id)
+    scope = await request_scope(request)
+    caller = await _caller(request)
+    runs = []
+    for run in await db.list_job_schedule_runs(schedule_id, limit=limit):
+        job = await db.get_job(int(run["job_id"])) if run.get("job_id") is not None else None
+        visible = job is not None and await job_visible(scope, job, caller.username)
+        runs.append(
+            {
+                "id": run["id"],
+                "due_utc": run["due_utc"],
+                "local": run.get("local_time") or "",
+                "offset": run.get("utc_offset") or "",
+                "decided_at": run["decided_at"],
+                "missed_from_utc": run.get("missed_from_utc"),
+                "missed_to_utc": run.get("missed_to_utc"),
+                "deadline_utc": run.get("deadline_utc"),
+                "outcome": run["outcome"],
+                "reason": run.get("reason") or "",
+                "message": RUN_REASONS.get(run.get("reason") or "", ""),
+                "job_id": run["job_id"] if visible else None,
+                "job_status": run.get("live_status") or run.get("job_status") or "",
+                "closed_at": run.get("closed_at"),
+            }
+        )
+    return runs
+
+
 @router.post("", status_code=201)
 @scoped("saved_job")
 async def create_job_schedule(body: ScheduleCreate, request: Request):
@@ -503,6 +589,7 @@ async def create_job_schedule(body: ScheduleCreate, request: Request):
         ),
         correlation_id=_corr_id(request),
     )
+    DISPATCH_WAKE.wake()
     row, caller = await _current(request, schedule_id)
     return _describe(row, caller, after)
 
@@ -556,6 +643,7 @@ async def update_job_schedule(schedule_id: int, body: ScheduleUpdate, request: R
         ),
         correlation_id=_corr_id(request),
     )
+    DISPATCH_WAKE.wake()
     row, caller = await _current(request, schedule_id)
     return _describe(row, caller, after)
 
@@ -632,6 +720,7 @@ async def resume_job_schedule(schedule_id: int, body: ScheduleResume, request: R
         detail=f"resumed schedule {schedule_id} '{row['name']}' revision={body.revision + 1} next_due={next_due}",
         correlation_id=_corr_id(request),
     )
+    DISPATCH_WAKE.wake()
     row, caller = await _current(request, schedule_id)
     return _describe(row, caller, after)
 

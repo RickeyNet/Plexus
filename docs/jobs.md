@@ -846,6 +846,7 @@ Schedules for a saved job (reading needs `jobs`, the rest `jobs.write`):
 POST   /api/job-schedules/preview         (time_zone, rule; stores nothing)
 GET    /api/job-schedules
 GET    /api/job-schedules/{id}
+GET    /api/job-schedules/{id}/runs       (its history: each due start and what became of it)
 POST   /api/job-schedules                 (saved_job_id and its version, credential_id, time_zone, rule)
 PUT    /api/job-schedules/{id}            (creator only; sends revision)
 POST   /api/job-schedules/{id}/pause      (creator or admin)
@@ -866,9 +867,48 @@ job that asks for a field at launch or runs on ad-hoc addresses.
 
 A schedule belongs to the person who made it and is not shared with the
 saved job: only they edit or resume it, and an admin may read, pause or
-delete it. In this version a schedule is stored and shows when it is due.
-Plexus does not start jobs from schedules yet. See the
-[API reference](api-reference.md#jobs) for the fields.
+delete it. See the [API reference](api-reference.md#jobs) for the fields.
+
+When a start comes due, Plexus launches the saved job as the schedule's
+creator, with the credential they chose. It is an ordinary job in the
+queue, with the same output, approval and cancel controls. Every launch
+check is made again for that start, as the creator is then.
+
+- **Once per start.** Plexus looks for due schedules every 15 seconds, by
+  the database clock. Two servers that share the database make one job for
+  a start between them. A server that is restarted starts nothing twice.
+- **Late.** A start that Plexus sees more than five minutes late is
+  **Missed** and makes no job. After an outage only the latest start is
+  considered. The older ones are listed with it as one missed range.
+- **Busy.** While the job of the last run awaits approval, is queued or
+  runs, the next start is **Skipped**. So is a start that fell before that
+  job ended. Nothing is caught up later.
+- **Approval.** A task that needs approval gets a job that waits in
+  **Approvals**, one for each start. An approval covers that job only.
+- **Start deadline.** A scheduled job must start within one hour of its
+  scheduled time. A job still waiting for approval or in the queue then is
+  cancelled with **Start deadline passed**, and cannot be approved after.
+- **Maintenance windows.** A start of a job that commits changes is
+  **Skipped** when a [maintenance window](maintenance-windows.md) blocks
+  changes to any of its inventory groups at that moment. It is checked
+  again when the job leaves the queue. A dry run is not held back.
+- **Needs your attention.** The schedule is paused, and the start gets no
+  job, when the creator's account is disabled or deleted, when they lost
+  the right to launch the job, when the saved job, its task or its
+  instruction text changed after the schedule was reviewed, or when the
+  credential was deleted. The creator reviews and resumes it. Enabling
+  the account again resumes nothing.
+
+`GET /api/job-schedules/{id}/runs` lists each start that came due, also the
+ones without a job, with the scheduled time, the outcome (`started`,
+`missed`, `skipped` or `refused`), the reason, and the job and its status
+where there is one. A one-time schedule is paused with the reason
+`once_done` after its start.
+
+Not in this version: a job that was running when its server stopped is
+marked failed at the next start of any server, as every job is. A paused,
+edited or deleted schedule does not cancel a job it already made. Cancel
+that job yourself.
 
 Task inputs and permissions (under the `playbooks` feature):
 

@@ -22,12 +22,14 @@ from routes.database import (
     row_to_dict,
     rows_to_list,
 )
-from routes.db.change_events import tracks_changes
+from routes.db.change_events import emit_object_change, fetch_object_snapshot, tracks_changes, wants_object_type
 from routes.db.playbooks import get_template_digest
 from routes.db.scalars import fetch_scalar
 
 __all__ = [
     "host_ids_json_condition",
+    "insert_job_row",
+    "announce_job_created",
     "job_scope_condition",
     "target_scope_condition",
     "get_all_jobs",
@@ -227,42 +229,93 @@ async def create_job(
     template_sha256 = await get_template_digest(template_id)
     db = await _dbcore.get_db()
     try:
-        deps_json = json.dumps(depends_on or [])
-        host_ids_json = json.dumps(host_ids) if host_ids else None
-        ad_hoc_json = json.dumps(ad_hoc_ips) if ad_hoc_ips else None
-        params_json = json.dumps(parameters) if parameters else None
-        now = datetime.now(UTC).isoformat()
-        cursor = await db.execute(
-            """INSERT INTO jobs
-               (playbook_id, inventory_group_id, credential_id, template_id,
-                dry_run, status, priority, depends_on, queued_at, launched_by,
-                host_ids, ad_hoc_ips, parameters, dynamic_group_id, approval_status,
-                template_sha256, saved_job_id)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-            (
-                playbook_id,
-                inventory_group_id,
-                credential_id,
-                template_id,
-                1 if dry_run else 0,
-                JOB_PENDING_APPROVAL if approval_required else "queued",
-                priority,
-                deps_json,
-                now,
-                launched_by,
-                host_ids_json,
-                ad_hoc_json,
-                params_json,
-                dynamic_group_id,
-                "pending" if approval_required else "not_required",
-                template_sha256,
-                saved_job_id,
-            ),
+        job_id = await insert_job_row(
+            db,
+            playbook_id=playbook_id,
+            inventory_group_id=inventory_group_id,
+            credential_id=credential_id,
+            template_id=template_id,
+            dry_run=dry_run,
+            launched_by=launched_by,
+            priority=priority,
+            depends_on=depends_on,
+            host_ids=host_ids,
+            ad_hoc_ips=ad_hoc_ips,
+            parameters=parameters,
+            dynamic_group_id=dynamic_group_id,
+            approval_required=approval_required,
+            saved_job_id=saved_job_id,
+            template_sha256=template_sha256,
         )
         await db.commit()
-        return cursor.lastrowid
+        return job_id
     finally:
         await db.close()
+
+
+async def announce_job_created(job_id: int) -> None:
+    """Tell the object-change subscribers of a job stored with
+    ``insert_job_row``, once its transaction is committed (``create_job``
+    does this itself)."""
+    if not wants_object_type("job"):
+        return
+    after = await fetch_object_snapshot("job", int(job_id))
+    if after is not None:
+        await emit_object_change("job", "create", int(job_id), after=after)
+
+
+async def insert_job_row(
+    db,
+    *,
+    playbook_id: int,
+    inventory_group_id: int | None,
+    credential_id: int | None,
+    template_id: int | None,
+    dry_run: bool,
+    launched_by: str,
+    priority: int = 2,
+    depends_on: list[int] | None = None,
+    host_ids: list[int] | None = None,
+    ad_hoc_ips: list[str] | None = None,
+    parameters: dict | None = None,
+    dynamic_group_id: int | None = None,
+    approval_required: bool = False,
+    saved_job_id: int | None = None,
+    template_sha256: str | None = None,
+) -> int:
+    """Insert a job on the caller's connection and return its id. Nothing
+    is committed: the caller's transaction decides, so a job and what
+    records it (a schedule's run) are stored together or not at all.
+    ``template_sha256``: the caller's ``get_template_digest`` of the
+    template, read before its transaction. The fields are ``create_job``'s."""
+    cursor = await db.execute(
+        """INSERT INTO jobs
+           (playbook_id, inventory_group_id, credential_id, template_id,
+            dry_run, status, priority, depends_on, queued_at, launched_by,
+            host_ids, ad_hoc_ips, parameters, dynamic_group_id, approval_status,
+            template_sha256, saved_job_id)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (
+            playbook_id,
+            inventory_group_id,
+            credential_id,
+            template_id,
+            1 if dry_run else 0,
+            JOB_PENDING_APPROVAL if approval_required else "queued",
+            priority,
+            json.dumps(depends_on or []),
+            datetime.now(UTC).isoformat(),
+            launched_by,
+            json.dumps(host_ids) if host_ids else None,
+            json.dumps(ad_hoc_ips) if ad_hoc_ips else None,
+            json.dumps(parameters) if parameters else None,
+            dynamic_group_id,
+            "pending" if approval_required else "not_required",
+            template_sha256,
+            saved_job_id,
+        ),
+    )
+    return int(cursor.lastrowid)
 
 
 @tracks_changes("job", "update", id_arg="job_id")

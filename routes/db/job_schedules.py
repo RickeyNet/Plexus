@@ -8,6 +8,13 @@ archiving: the row stays, never runs again and is left out of lists. A
 schedule belongs to its creator; nobody else's is listed for a user who is
 not an admin, and an admin limited to some inventory groups is given only
 those whose saved job has every target readable (filtered in SQL).
+
+``job_schedule_runs`` is the history: one row per schedule and start that
+came due, with the job it made or why there is none. A start is decided in
+one transaction on the schedule's locked row (``decide_job_schedule_run``):
+the run, its job and the schedule's next start are stored together, so two
+servers on one database, or one server restarted in the middle, make one
+job for a start. ``active_run_id`` holds the run whose job has not ended.
 """
 
 from __future__ import annotations
@@ -18,18 +25,35 @@ from datetime import UTC, datetime
 
 import routes.database as _dbcore
 from routes.database import row_to_dict, rows_to_list
-from routes.db.jobs import target_scope_condition
+from routes.db import jobs as _jobs
+from routes.db.jobs import JOB_FINISHED_STATUSES, target_scope_condition
 
 __all__ = [
+    "JOB_SCHEDULE_RUN_OUTCOMES",
     "JOB_SCHEDULE_STATES",
     "create_job_schedule",
     "database_utc_now",
+    "decide_job_schedule_run",
+    "delete_expired_job_schedule_runs",
+    "expire_job_schedule_runs",
     "get_job_schedule",
+    "get_job_schedule_run_for_job",
+    "has_queued_scheduled_job",
+    "list_due_job_schedule_ids",
+    "list_job_schedule_runs",
     "list_job_schedules",
+    "release_finished_job_schedule_runs",
     "update_job_schedule",
 ]
 
 JOB_SCHEDULE_STATES = ("enabled", "paused", "archived")
+# What a schedule decided for a start: a job was made; the start was seen
+# too late; it was passed over (the run before it had not ended, a
+# maintenance window blocks changes, no host matched); or it could not be
+# made as the creator any more, which also pauses the schedule.
+JOB_SCHEDULE_RUN_OUTCOMES = ("started", "missed", "skipped", "refused")
+# The statuses of a job that has not started.
+_UNSTARTED = (_jobs.JOB_PENDING_APPROVAL, "queued")
 
 # The columns a create or a change may write.
 _COLUMNS = (
@@ -194,5 +218,361 @@ async def update_job_schedule(
     except Exception:
         await db.rollback()
         raise
+    finally:
+        await db.close()
+
+
+# ── Runs: what each due start became ─────────────────────────────────────────
+
+
+def _instant(text: object) -> datetime | None:
+    """A stored UTC instant, or None."""
+    if not isinstance(text, str) or not text:
+        return None
+    try:
+        value = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
+async def list_due_job_schedule_ids(now: datetime, limit: int = 50) -> list[int]:
+    """The enabled schedules whose next start is at or before ``now``,
+    longest due first, at most ``limit``."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            "SELECT id FROM job_schedules WHERE state = 'enabled' AND next_due_utc IS NOT NULL "
+            "AND next_due_utc <= ? ORDER BY next_due_utc, id LIMIT ?",
+            (now.astimezone(UTC).isoformat(), max(1, int(limit))),
+        )
+        return [int(row["id"]) for row in rows_to_list(await cursor.fetchall())]
+    finally:
+        await db.close()
+
+
+async def _lock_schedule(db, schedule_id: int) -> dict | None:
+    """The schedule's row, locked until the transaction ends. ``None`` when
+    another transaction holds it (another server is deciding, or an edit is
+    being saved) or it does not exist: the caller leaves it for later."""
+    cursor = await db.execute("SELECT * FROM job_schedules WHERE id = ? FOR UPDATE SKIP LOCKED", (int(schedule_id),))
+    return row_to_dict(await cursor.fetchone())
+
+
+async def _release(db, row: dict, now: datetime) -> bool:
+    """Free the locked schedule ``row`` when the job of its active run has
+    ended: the run keeps how the job ended, the schedule keeps when
+    (``last_release_utc``). ``row`` is updated. True when it was freed."""
+    run_id = row.get("active_run_id")
+    if run_id is None:
+        return False
+    cursor = await db.execute(
+        "SELECT r.id, r.job_id, r.job_status, j.status AS live_status, j.finished_at "
+        "FROM job_schedule_runs r LEFT JOIN jobs j ON j.id = r.job_id WHERE r.id = ?",
+        (int(run_id),),
+    )
+    run = row_to_dict(await cursor.fetchone())
+    released = now.astimezone(UTC)
+    if run is not None:
+        status = run.get("live_status")
+        if status is not None and status not in JOB_FINISHED_STATUSES:
+            return False
+        # A job that retention removed had ended; how is no longer known here.
+        ended = _instant(run.get("finished_at"))
+        released = min(released, ended) if ended is not None else released
+        await db.execute(
+            "UPDATE job_schedule_runs SET job_status = ?, closed_at = ? WHERE id = ?",
+            (status or run.get("job_status") or "removed", released.isoformat(), int(run_id)),
+        )
+    await db.execute(
+        "UPDATE job_schedules SET active_run_id = NULL, last_release_utc = ? WHERE id = ?",
+        (released.isoformat(), int(row["id"])),
+    )
+    row["active_run_id"], row["last_release_utc"] = None, released.isoformat()
+    return True
+
+
+async def _decide(db, schedule_id: int, decision: dict) -> dict:
+    row = await _lock_schedule(db, schedule_id)
+    if row is None:
+        return {"result": "locked"}
+    now = await _dbcore.database_utc_now()
+    await _release(db, row, now)
+    due = _instant(decision.get("due_utc"))
+    stale = {"result": "stale"}
+    if (
+        due is None
+        or row.get("state") != "enabled"
+        or int(row.get("revision") or 0) != int(decision.get("revision") or 0)
+        or row.get("next_due_utc") != decision.get("cursor")
+        or row.get("saved_job_id") != decision.get("saved_job_id")
+        or row.get("credential_id") != decision.get("credential_id")
+    ):
+        return stale
+    outcome, reason = str(decision.get("outcome") or ""), str(decision.get("reason") or "")
+    # A later start has come due since this one was looked at: it is the
+    # one to decide, and this one joins the starts missed before it.
+    stale_at = _instant(decision.get("stale_at"))
+    if stale_at is not None and now >= stale_at:
+        return stale
+    # Too late by now for anything but "missed": the next pass records that.
+    late_after = _instant(decision.get("late_after"))
+    if outcome != "missed" and late_after is not None and now > late_after:
+        return stale
+    if outcome == "launch":
+        cursor = await db.execute("SELECT version FROM saved_jobs WHERE id = ?", (row.get("saved_job_id"),))
+        saved = row_to_dict(await cursor.fetchone())
+        if saved is None or int(saved["version"]) != int(row.get("saved_job_version") or 0):
+            return stale
+
+    next_due = decision.get("next_due_utc")
+    consumed = _instant(row.get("last_consumed_utc"))
+    cursor = await db.execute(
+        "SELECT id FROM job_schedule_runs WHERE schedule_id = ? AND due_utc = ?", (int(schedule_id), due.isoformat())
+    )
+    if (consumed is not None and consumed >= due) or await cursor.fetchone() is not None:
+        # Already decided (the clock was set back, or an edit named a used start): only move on.
+        outcome, reason, pause = "", "", "" if next_due else "once_done"
+    else:
+        released = _instant(row.get("last_release_utc"))
+        busy = row.get("active_run_id") is not None or (released is not None and released > due)
+        if outcome in ("launch", "skipped") and busy:
+            outcome, reason = "skipped", "previous_run_active"
+        pause = reason if outcome == "refused" else ("" if next_due else "once_done")
+
+    job_id = None
+    job_status = ""
+    run_id = None
+    stamp = now.astimezone(UTC).isoformat()
+    if outcome:
+        if outcome == "launch":
+            job = dict(decision["job"])
+            job_id = await _jobs.insert_job_row(db, **job)
+            job_status = _jobs.JOB_PENDING_APPROVAL if job.get("approval_required") else "queued"
+            outcome = "started"
+        cursor = await db.execute(
+            """INSERT INTO job_schedule_runs
+               (schedule_id, due_utc, local_time, utc_offset, revision, decided_at, missed_from_utc,
+                missed_to_utc, deadline_utc, outcome, reason, job_id, closed_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id""",
+            (
+                int(schedule_id),
+                due.isoformat(),
+                str(decision.get("local_time") or ""),
+                str(decision.get("utc_offset") or ""),
+                int(row.get("revision") or 0),
+                stamp,
+                decision.get("missed_from_utc"),
+                decision.get("missed_to_utc"),
+                decision.get("deadline_utc") if job_id is not None else None,
+                outcome,
+                reason,
+                job_id,
+                None if job_id is not None else stamp,
+            ),
+        )
+        run_id = int(cursor.lastrowid)
+    last_consumed = max(consumed, due) if consumed is not None else due
+    assignments = "last_consumed_utc = ?, next_due_utc = ?, updated_at = ?"
+    params: list = [last_consumed.isoformat(), None if pause else next_due, stamp]
+    if job_id is not None:
+        # A skip or a miss leaves the hold of the run before it alone.
+        assignments += ", active_run_id = ?"
+        params.append(run_id)
+    if pause:
+        assignments += ", state = 'paused', reason = ?, revision = revision + 1, updated_by = ?"
+        params.extend([pause, "Plexus"])
+    await db.execute(f"UPDATE job_schedules SET {assignments} WHERE id = ?", (*params, int(schedule_id)))  # nosec B608 - fixed column names
+    return {
+        "result": "decided",
+        "outcome": outcome,
+        "reason": reason,
+        "run_id": run_id,
+        "job_id": job_id,
+        "job_status": job_status,
+        "paused": pause,
+    }
+
+
+async def decide_job_schedule_run(schedule_id: int, decision: dict) -> dict:
+    """Decide one due start of a schedule, in one transaction on its locked
+    row: store the run (and its job, when ``decision["outcome"]`` is
+    ``launch``) and move the schedule to its next start. Either all of it
+    is stored or none.
+
+    ``decision`` is what the caller prepared outside the transaction:
+    ``revision``, ``cursor`` (the ``next_due_utc`` it read), ``saved_job_id``
+    and ``credential_id`` as read; ``due_utc`` (the start decided, the
+    latest one due) with ``local_time`` and ``utc_offset``;
+    ``missed_from_utc``/``missed_to_utc`` (earlier starts given up with it);
+    ``outcome`` (``launch``, ``missed``, ``skipped`` or ``refused``) and
+    ``reason`` (a fixed code); ``next_due_utc`` (``None``: there is no later
+    start); ``stale_at`` (the start after ``due_utc``) and ``late_after``
+    (when ``due_utc`` is too late to start); ``deadline_utc``; and ``job``,
+    the keywords of ``insert_job_row``.
+
+    The answer's ``result``: ``locked`` (another server or an edit holds
+    the row), ``stale`` (the schedule or the clock moved on since the
+    preparation; nothing is stored and a later pass looks again) or
+    ``decided``, with ``outcome`` (``started``, ``missed``, ``skipped``,
+    ``refused``, or ``""`` when the start had been decided before),
+    ``reason``, ``run_id``, ``job_id``, ``job_status`` and ``paused`` (the
+    reason the schedule was paused with, else ``""``).
+
+    A start that would launch is skipped (``previous_run_active``) while
+    the job of the run before it has not ended, or ended after this start
+    (the hold ends when the job does, and that instant is not part of it).
+    A missed start stays missed and a refused one refused. A refused start
+    pauses the schedule for its creator to review; a schedule with no later
+    start is paused as ``once_done``."""
+    db = await _dbcore.get_db()
+    try:
+        async with db.atomic():
+            result = await _decide(db, int(schedule_id), decision)
+        await db.commit()
+        return result
+    except Exception:
+        await db.rollback()
+        raise
+    finally:
+        await db.close()
+
+
+async def release_finished_job_schedule_runs(limit: int = 200) -> int:
+    """Free the schedules whose active run's job has ended (or is gone), so
+    their history shows how it ended and their next start is not held up.
+    Returns how many were freed."""
+    finished = ",".join("?" * len(JOB_FINISHED_STATUSES))
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            f"""SELECT js.id FROM job_schedules js
+                LEFT JOIN job_schedule_runs r ON r.id = js.active_run_id
+                LEFT JOIN jobs j ON j.id = r.job_id
+                WHERE js.active_run_id IS NOT NULL AND (j.id IS NULL OR j.status IN ({finished}))
+                ORDER BY js.id LIMIT ?""",  # nosec B608 - placeholders only
+            (*JOB_FINISHED_STATUSES, max(1, int(limit))),
+        )
+        ids = [int(row["id"]) for row in rows_to_list(await cursor.fetchall())]
+        freed = 0
+        for schedule_id in ids:
+            async with db.atomic():
+                row = await _lock_schedule(db, schedule_id)
+                if row is not None and await _release(db, row, await _dbcore.database_utc_now()):
+                    freed += 1
+            await db.commit()
+        return freed
+    except Exception:
+        await db.rollback()
+        raise
+    finally:
+        await db.close()
+
+
+async def expire_job_schedule_runs(now: datetime, *, job_id: int | None = None) -> list[int]:
+    """Cancel the scheduled jobs that did not start before their deadline
+    (``deadline_utc``) and are still awaiting approval or queued; their run
+    gets the reason ``start_deadline_passed``. ``job_id``: only that job.
+    Returns the ids of the jobs cancelled. A job that started meanwhile is
+    left to finish."""
+    conditions = "r.closed_at IS NULL AND r.deadline_utc IS NOT NULL AND r.deadline_utc <= ?"
+    params: list = [now.astimezone(UTC).isoformat()]
+    if job_id is not None:
+        conditions += " AND r.job_id = ?"
+        params.append(int(job_id))
+    unstarted = ",".join("?" * len(_UNSTARTED))
+    # The database clock, like every instant a schedule is judged by.
+    stamp = now.astimezone(UTC).isoformat()
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            f"""SELECT r.id, r.job_id FROM job_schedule_runs r JOIN jobs j ON j.id = r.job_id
+                WHERE {conditions} AND j.status IN ({unstarted}) ORDER BY r.id LIMIT 200""",  # nosec B608 - fixed clauses, values bound
+            (*params, *_UNSTARTED),
+        )
+        cancelled: list[int] = []
+        for run in rows_to_list(await cursor.fetchall()):
+            cursor = await db.execute(
+                f"""UPDATE jobs SET status = 'cancelled', cancelled_at = ?, cancelled_by = ?,
+                    finished_at = COALESCE(finished_at, ?)
+                    WHERE id = ? AND status IN ({unstarted})""",  # nosec B608 - placeholders only
+                (stamp, "schedule", stamp, int(run["job_id"]), *_UNSTARTED),
+            )
+            if cursor.rowcount:
+                await db.execute(
+                    "UPDATE job_schedule_runs SET reason = 'start_deadline_passed' WHERE id = ?", (int(run["id"]),)
+                )
+                cancelled.append(int(run["job_id"]))
+            await db.commit()
+        return cancelled
+    except Exception:
+        await db.rollback()
+        raise
+    finally:
+        await db.close()
+
+
+async def has_queued_scheduled_job() -> bool:
+    """Whether a job that a schedule made is queued now."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            "SELECT 1 FROM job_schedule_runs r JOIN jobs j ON j.id = r.job_id "
+            "WHERE r.closed_at IS NULL AND j.status = 'queued' LIMIT 1"
+        )
+        return await cursor.fetchone() is not None
+    finally:
+        await db.close()
+
+
+async def get_job_schedule_run_for_job(job_id: int) -> dict | None:
+    """The run that made job ``job_id`` with its schedule's ``creator_id``,
+    ``schedule_name`` and ``active_run_id``; ``None`` for a job no schedule
+    made."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            "SELECT r.*, js.creator_id, js.name AS schedule_name, js.active_run_id "
+            "FROM job_schedule_runs r JOIN job_schedules js ON js.id = r.schedule_id WHERE r.job_id = ?",
+            (int(job_id),),
+        )
+        return row_to_dict(await cursor.fetchone())
+    finally:
+        await db.close()
+
+
+async def list_job_schedule_runs(schedule_id: int, limit: int = 100) -> list[dict]:
+    """The history of a schedule, latest start first: each run with
+    ``live_status``, the status its job has now (``None``: no job, or
+    retention removed it) and the job's ``launched_by`` and targets for the
+    caller's visibility check. Access to the schedule is the caller's to
+    check."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            "SELECT r.*, j.status AS live_status FROM job_schedule_runs r LEFT JOIN jobs j ON j.id = r.job_id "
+            "WHERE r.schedule_id = ? ORDER BY r.due_utc DESC, r.id DESC LIMIT ?",
+            (int(schedule_id), max(1, min(500, int(limit)))),
+        )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def delete_expired_job_schedule_runs(retention_days: int) -> int:
+    """Delete the runs that are over and older than ``retention_days`` (the
+    job retention). A run whose job has not ended is kept, and so is what
+    each schedule used up (``last_consumed_utc`` is on the schedule)."""
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            """DELETE FROM job_schedule_runs
+               WHERE closed_at IS NOT NULL
+                 AND decided_at::timestamptz <= (NOW() - (?::int * INTERVAL '1 day'))
+                 AND id NOT IN (SELECT active_run_id FROM job_schedules WHERE active_run_id IS NOT NULL)""",
+            (max(1, int(retention_days)),),
+        )
+        await db.commit()
+        return cursor.rowcount or 0
     finally:
         await db.close()

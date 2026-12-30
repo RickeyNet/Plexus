@@ -41,6 +41,7 @@ __all__ = [
     "Occurrence",
     "ScheduleRuleError",
     "compile_rule",
+    "latest_occurrence",
     "next_occurrences",
     "once_refusal",
     "parse_cron",
@@ -451,6 +452,56 @@ def next_occurrences(
         if len(out) >= count:
             break
     return out
+
+
+def latest_occurrence(
+    compiled: CompiledRule,
+    zone: zoneinfo.ZoneInfo,
+    at_or_before: datetime,
+    not_before: datetime,
+) -> Occurrence | None:
+    """The last start at or before the instant ``at_or_before`` that is not
+    before ``not_before`` (both timezone-aware); ``None`` when there is
+    none. Walks the days back from ``at_or_before``, so what it costs grows
+    with the days between the two and not with the minutes."""
+    if at_or_before.tzinfo is None or not_before.tzinfo is None:
+        raise ValueError("at_or_before and not_before must be timezone-aware")
+    upper, lower = at_or_before.astimezone(UTC), not_before.astimezone(UTC)
+    if lower > upper:
+        return None
+
+    def best_of(locals_: Iterator[datetime]) -> Occurrence | None:
+        best: Occurrence | None = None
+        for local in locals_:
+            instants = _instants(local, zone)
+            if not instants or not lower <= instants[0] <= upper:
+                continue
+            if best is None or instants[0] > best.utc:
+                best = Occurrence(
+                    utc=instants[0], local=local, offset=_offset(instants[0], zone), repeated=len(instants) > 1
+                )
+        return best
+
+    if compiled.once is not None:
+        return best_of(iter((compiled.once,)))
+
+    def minutes_of(day: date) -> Iterator[datetime]:
+        if compiled.matches_day(day):
+            for hour in compiled.hours:
+                for minute in compiled.minutes:
+                    yield datetime(day.year, day.month, day.day, hour, minute)
+
+    # A day beyond each end: the zone may be most of a day away from UTC.
+    day = (upper.astimezone(zone).replace(tzinfo=None) + timedelta(days=1)).date()
+    first = (lower.astimezone(zone).replace(tzinfo=None) - timedelta(days=1)).date()
+    while day >= first:
+        best = best_of(minutes_of(day))
+        if best is not None:
+            # In a repeated hour a minute of the day before can be the later instant.
+            earlier = best_of(minutes_of(day - timedelta(days=1)))
+            return earlier if earlier is not None and earlier.utc > best.utc else best
+        day -= timedelta(days=1)
+    return None
 
 
 def once_refusal(compiled: CompiledRule, zone: zoneinfo.ZoneInfo, after: datetime) -> dict[str, str]:

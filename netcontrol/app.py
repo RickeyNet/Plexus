@@ -65,6 +65,7 @@ from netcontrol.http_middleware import PlexusHTTPMiddleware
 from netcontrol.integrations.cisco_fdm.collector import fdm_poll_loop
 from netcontrol.integrations.os_cves.sync import os_cve_feed_loop
 from netcontrol.ipam_snapshots import LOOP_NAME as ipam_snapshot_loop_name, ipam_snapshot_loop
+from netcontrol.job_schedule_dispatch import job_schedule_loop
 from netcontrol.key_widening import key_widening_loop
 from netcontrol.mcp.server import build_mcp_app
 from netcontrol.monitored_hosts import apply_to_dashboard as apply_monitoring_modes, unpolled_dashboard_rows
@@ -1367,6 +1368,7 @@ async def _cleanup_expired_jobs() -> int:
     if deleted:
         LOGGER.info("Deleted %s expired job(s) older than %s day(s)", deleted, retention_days)
         increment_metric("jobs.retention.deleted")
+    await db.delete_expired_job_schedule_runs(retention_days)
     runs = await db.delete_expired_command_runs(retention_days)
     if runs:
         LOGGER.info("Deleted %s expired command run(s) older than %s day(s)", runs, retention_days)
@@ -2177,6 +2179,8 @@ async def lifespan(app: FastAPI):
     # same second.
     start_at_once = (
         _discovery_sync_loop,
+        # A start that came due while the server was down has five minutes.
+        job_schedule_loop,
         _interface_addresses_backfill,
         _opnsense_backup_encryption_backfill,
         sample_history_move_loop,
@@ -2185,6 +2189,7 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(loop() if loop in start_at_once else _start_jittered(loop), name=loop.__name__)
         for loop in (
             _job_retention_cleanup_loop,
+            job_schedule_loop,
             _discovery_sync_loop,
             _topology_discovery_loop,
             _stp_discovery_loop,

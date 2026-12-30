@@ -17,6 +17,8 @@ Tables:
     saved_jobs        - a job launch kept under a name, with saved_job_access_groups (who it is shared
                         with) and saved_job_credentials (each user's own credential for it; migration 0261)
     job_schedules     - a saved job run once or on a calendar as its creator (migration 0264)
+    job_schedule_runs - what a schedule decided for each start that came due: a job, or why none
+                        (migration 0265)
     command_runs      - read-only show commands run on hosts, with command_run_hosts and command_run_outputs
                         (what each host answered per command; migration 0216; alert_id, the alert
                         a run was made for: migration 0217)
@@ -675,12 +677,49 @@ CREATE TABLE IF NOT EXISTS job_schedules (
     last_consumed_utc TEXT,
     created_at        TEXT    NOT NULL DEFAULT (datetime('now')),
     updated_at        TEXT    NOT NULL DEFAULT (datetime('now')),
-    updated_by        TEXT    NOT NULL DEFAULT ''
+    updated_by        TEXT    NOT NULL DEFAULT '',
+    -- The run (job_schedule_runs.id) whose job has not ended yet: no other
+    -- start is made while it is set. last_release_utc: when the last such
+    -- job ended (migration 0265).
+    active_run_id     INTEGER,
+    last_release_utc  TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_job_schedules_due
     ON job_schedules (next_due_utc, id) WHERE state = 'enabled';
 CREATE INDEX IF NOT EXISTS idx_job_schedules_creator ON job_schedules (creator_id);
 CREATE INDEX IF NOT EXISTS idx_job_schedules_saved_job ON job_schedules (saved_job_id);
+
+-- What a schedule decided for each start that came due, one row per
+-- (schedule, start) for good: a job (outcome started), or why there is
+-- none (missed, skipped, refused; reason is a fixed code). Written by
+-- routes/db/job_schedules.py in the transaction that moves the schedule on
+-- (netcontrol/job_schedule_dispatch.py; migration 0265).
+CREATE TABLE IF NOT EXISTS job_schedule_runs (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    schedule_id     INTEGER NOT NULL REFERENCES job_schedules(id) ON DELETE CASCADE,
+    -- The start, UTC ISO 8601, and the wall-clock minute it is in the schedule's zone.
+    due_utc         TEXT    NOT NULL,
+    local_time      TEXT    NOT NULL DEFAULT '',
+    utc_offset      TEXT    NOT NULL DEFAULT '',
+    -- The schedule's revision when it was decided.
+    revision        INTEGER NOT NULL DEFAULT 0,
+    decided_at      TEXT    NOT NULL,
+    -- Earlier starts that passed unseen and were given up with this one.
+    missed_from_utc TEXT,
+    missed_to_utc   TEXT,
+    -- A job must start before this instant.
+    deadline_utc    TEXT,
+    outcome         TEXT    NOT NULL,
+    reason          TEXT    NOT NULL DEFAULT '',
+    -- NULL: no job was made, or retention removed it (job_status is kept).
+    job_id          INTEGER UNIQUE REFERENCES jobs(id) ON DELETE SET NULL,
+    job_status      TEXT    NOT NULL DEFAULT '',
+    -- When the job ended and the schedule was free again.
+    closed_at       TEXT,
+    UNIQUE (schedule_id, due_utc)
+);
+CREATE INDEX IF NOT EXISTS idx_job_schedule_runs_open
+    ON job_schedule_runs (deadline_utc) WHERE closed_at IS NULL;
 
 CREATE TABLE IF NOT EXISTS command_runs (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,

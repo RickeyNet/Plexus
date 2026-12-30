@@ -15,6 +15,7 @@ from netcontrol.job_schedule_calendar import (
     CRON_MAX_LENGTH,
     ScheduleRuleError,
     compile_rule,
+    latest_occurrence,
     next_occurrences,
     once_refusal,
 )
@@ -307,3 +308,37 @@ def test_the_start_must_carry_a_zone():
     compiled = compile_rule({"kind": "daily", "time": "09:15"})
     with pytest.raises(ValueError, match="timezone-aware"):
         next_occurrences(compiled, zoneinfo.ZoneInfo("UTC"), datetime(2027, 1, 1), 1)
+
+
+# ── The latest start that is due ─────────────────────────────────────────────
+
+
+def _latest(rule: dict, zone: str, at_or_before: str, not_before: str) -> str | None:
+    found = latest_occurrence(compile_rule(rule), zoneinfo.ZoneInfo(zone), _at(at_or_before), _at(not_before))
+    return found.utc.strftime("%Y-%m-%dT%H:%M") if found else None
+
+
+def test_the_latest_start_is_the_last_one_at_or_before_an_instant():
+    hourly = {"kind": "hourly", "minute": 0}
+    assert _latest(hourly, "UTC", "2027-03-01T11:03", "2027-03-01T09:00") == "2027-03-01T11:00"
+    # The instant itself counts, and so does the earliest instant allowed.
+    assert _latest(hourly, "UTC", "2027-03-01T11:00", "2027-03-01T09:00") == "2027-03-01T11:00"
+    assert _latest(hourly, "UTC", "2027-03-01T09:59", "2027-03-01T09:00") == "2027-03-01T09:00"
+    assert _latest(hourly, "UTC", "2027-03-01T08:59", "2027-03-01T08:30") is None
+    # Days without a start are walked over: the 31st, seen from the middle of April.
+    monthly = {"kind": "monthly", "day": 31, "time": "09:15"}
+    assert _latest(monthly, "UTC", "2027-04-15T00:00", "2027-01-01T00:00") == "2027-03-31T09:15"
+
+
+def test_the_latest_start_follows_both_clock_changes_and_a_one_time_rule():
+    # 02:30 does not exist on 14 March 2027 in New York: the day before is the latest.
+    assert _latest({"kind": "daily", "time": "02:30"}, NEW_YORK, "2027-03-14T12:00", "2027-03-01T00:00") == (
+        "2027-03-13T07:30"
+    )
+    # 01:30 comes twice on 7 November 2027: the earlier instant only.
+    assert _latest({"kind": "daily", "time": "01:30"}, NEW_YORK, "2027-11-07T07:00", "2027-11-01T00:00") == (
+        "2027-11-07T05:30"
+    )
+    once = {"kind": "once", "date": "2027-03-01", "time": "09:15"}
+    assert _latest(once, "UTC", "2027-03-01T09:16", "2027-03-01T09:15") == "2027-03-01T09:15"
+    assert _latest(once, "UTC", "2027-03-01T09:14", "2027-03-01T00:00") is None
