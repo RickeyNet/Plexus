@@ -38,6 +38,7 @@ import { AlertsTab } from './AlertsTab';
 import { AvailabilityTab } from './AvailabilityTab';
 import { CapacityTab } from './CapacityTab';
 import { CertificatesTab } from './CertificatesTab';
+import { DeviceDefinitionsTab } from './DeviceDefinitionsTab';
 import { DevicesTab } from './DevicesTab';
 import { DownInterfacesTab } from './DownInterfacesTab';
 import { EventsTab } from './EventsTab';
@@ -759,6 +760,20 @@ vi.mock('@/api/runningChecks', async (importOriginal) => ({
     },
   }),
 }));
+vi.mock('@/api/deviceDefinitions', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/deviceDefinitions')>()),
+  useDeviceDefinitions: () =>
+    query({
+      definitions: [
+        {
+          key: 'example_switch', title: 'Example switch', source: 'builtin', revision: 1, enabled: true, updated_at: null,
+          based_on_revision: null, builtin_revision: 1, problem: null, types: ['example_switch'], active_types: ['example_switch'],
+          replaced_by: {}, same_match: [],
+        },
+      ],
+      hosts: [{ id: 46, hostname: 'access-sw-46.example.com', ip_address: '192.0.2.46', device_type: 'example_switch' }],
+    }),
+}));
 vi.mock('@/api/qos', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/qos')>()),
   useQosTopDrops: () =>
@@ -1168,6 +1183,12 @@ const SURFACES: Surface[] = [
     render: () => at('/monitoring/configure?kind=state', <RunningCheckResultsModal check={RUNNING_CHECK} onClose={() => {}} />),
     devices: [{ id: 41, name: 'core-sw-41.example.com' }],
     reasons: ['1 BGP neighbor up, expected at least 2'],
+  },
+  {
+    name: '/monitoring/configure/device-definitions',
+    files: ['Monitoring/DeviceDefinitionsTab.tsx'],
+    render: () => at('/monitoring/configure/device-definitions', <DeviceDefinitionsTab />),
+    devices: [{ id: 46, name: 'access-sw-46.example.com' }],
   },
   {
     name: '/inventory (virtualized host rows)',
