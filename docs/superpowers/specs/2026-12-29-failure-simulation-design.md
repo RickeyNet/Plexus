@@ -1,11 +1,20 @@
 # Failure simulation: what breaks when something is lost
 
-Status: design only. No simulation is built. Collected so far: the live
+Status: partly built. `GET /api/topology/path/failure` simulates one flow
+(`netcontrol/integrations/pathtrace/failure.py`): static, equal-cost, OSPF
+and BGP routes, and the takeovers inside a site (port channels, spanning
+tree, HSRP and VRRP, stacks, firewall pairs; see "As built: takeovers inside
+a site"). A site or a circuit can be failed as a whole, and
+`GET /api/topology/failure/impact` lists what a failure affects (see "As
+built: what a failure affects"), and `/api/topology/failure/single-points`
+lists the single points of failure from a background run (see "As built:
+single points of failure"). Tunnels, the other batches (saved paths and
+sweeps against chosen failure sets, resume, pinned data, the download), the
+scope rules for one flow and the screen are not built. Collected: the live
 routing state of "What more is collected" (`netcontrol/routing_state.py`,
 table `routing_state_captures`, user guide: `docs/path-trace.md` "Routing
-state for backup paths", which lists what each platform is read for); the
-rows read from the configuration backup are not parsed yet. The decisions
-below were made by
+state for backup paths", which lists what each platform is read for). The
+decisions below were made by
 the assistant from the path trace as it stands
 (`netcontrol/integrations/pathtrace/`, `docs/path-trace.md`). They have not
 been reviewed by the owner. "Today" marks what the code does now; everything
@@ -672,6 +681,140 @@ cloud collection and has no saved paths. The simulation keeps to that.
   captures: its dynamic routes are *unknown* with "Collect this device
   again". A snapshot with no `forwarding` block is passed over as today.
   Results show the oldest capture they rest on.
+
+## As built: takeovers inside a site
+
+What the code does where this design left a choice. Each was decided by the
+assistant and has not been reviewed by the owner.
+
+- **Where a sender is attached is not collected.** The trace starts a flow
+  at its gateway, not at a switch. So when a failure is inside the VLAN the
+  flow starts in, every switch that carried the VLAN to the gateway has to
+  reach it still. All of them do: *survives*, with the chain. None does:
+  *lost*. Some do: *unknown*, since the sender may be behind one that does
+  not.
+- **A failure inside the starting VLAN is never *not affected*.** The tree
+  spanning tree forms may change, so the result is *survives* with the
+  chain shown.
+- **A stack member is a pick of its own** (`member`, `<node id>|<number>`):
+  the ports whose name carries that member's number. The stack stands while
+  a port of another member is up now. When none is, the whole stack is
+  failed. When no port of another member is collected, the result is
+  *unknown*.
+- **An unhealthy standby is no backup.** A gateway group member in a state
+  other than Active, Standby, Listen, Master or Backup does not take the
+  address over, and a firewall standby the pair reports as not ready does
+  not take over: with no other member the flow is *lost*. A firewall
+  standby that is ready and not in sync is *unknown*, as above.
+- **A port channel that goes down takes the far ends of its members with
+  it**, so the device at the other end sees its port channel go too.
+- **A VLAN interface goes down with the last port that carries its VLAN**
+  and is then a failed interface; while another such port is up it stays,
+  and layer 2 decides whether its next hop is still reached.
+- **Read from an IOS-style configuration only** (IOS, IOS-XE, NX-OS, EOS):
+  a port's VLANs, its port channel and the minimum number of links. On
+  another platform those are not read and the result is *unknown*.
+- **A multiple spanning tree instance is not matched to its VLANs**: a
+  switch that runs it is *unknown* on the chain.
+
+## As built: what a failure affects
+
+`GET /api/topology/failure/impact` (`netcontrol/failure_impact.py`,
+`netcontrol/routes/failure_simulation.py`). Each choice was made by the
+assistant and has not been reviewed by the owner.
+
+- **A site or a circuit is one pick.** A site is every device placed at it
+  that is on the map, and the interface of each circuit termination there
+  that lands on a device placed elsewhere. A circuit is the interface each
+  termination names on a device of the map; the interface a cable leads to
+  is not followed. Either counts as one of the four picks and is listed
+  once, with its parts. One tied to nothing on the map answers 400.
+- **Four lists, each row with its state before and after.** Saved paths
+  (the result of the simulation; one whose own end is failed is "ends at
+  what was failed", not a broken path), services, sites and devices.
+- **The saved paths run in the request**, not as a stored job, for at most
+  60 seconds. One not reached by then, and one that asks about an
+  application, a user or an IPv6 address, is listed as not checked.
+- **A service is judged by its own rule.** A member on a failed or cut-off
+  device, or on an interface that goes down, is down. A member in a
+  redundancy group with another member up has a backup: the service is
+  degraded. A member without a group, or a group with no member left, is
+  down, and the row says when time down counts against an uptime target.
+  A probe tied to a device that goes away is not predicted: both readings
+  are tried and the service is *unknown* when they disagree.
+- **A device that could no longer be reached** is one no link of the map
+  joins any longer to the larger part of the devices it reached before. Two
+  parts of the same size are each cut off from the other. Where Plexus
+  itself stands is not on the map, so this is not "Plexus cannot poll it".
+  A site's device that is not on the map is counted for the site and its
+  services and is not in the device list.
+- **A limited user** is answered over the map it sees. It gets no saved
+  paths, only the devices, sites and services it can read, and a site or a
+  circuit only when it can read every device of it (else 404). A device
+  that loses every link it can see is *unknown*, never unreachable, and so
+  is what depends on it. `left_out` says each of these. The single-flow
+  simulation is still refused to a limited user.
+
+## As built: single points of failure
+
+`/api/topology/failure/single-points` (`netcontrol/single_points.py`,
+`netcontrol/routes/single_points.py`, table `single_point_runs`). Each choice
+was made by the assistant and has not been reviewed by the owner. It is the
+first batch of step 12 and does less than that step asks: see the last item.
+
+- **What is failed.** Every device of the map, every link that is up now
+  and every circuit that names an interface of a device on the map, one at
+  a time. A circuit tied to nothing is named in `left_out`, not judged.
+- **A single point** cuts something off for certain: a saved path that
+  works now is *lost* or *blocked on the new path*, a service goes down by
+  its own rule, or a device loses every link to the larger part of the map.
+  A path that survives, a service that runs on a backup and a path whose
+  own end is the failed device do not count.
+- **Counted apart, never as redundant.** *Undecided*: nothing is cut off
+  for certain and a saved path or a service is *unknown*. *Not checked*:
+  the run was cancelled or met its time limit before the candidate was
+  looked at in full. `counts.redundant` holds only candidates checked in
+  full with nothing cut off and nothing unknown. Saved paths the simulation
+  does not take (an application, a user, IPv6) are checked against no
+  failure and listed once, in `saved_paths.not_checked`.
+- **Worst first:** by the services that would go down, then the saved paths
+  cut, then the devices cut off. Each row carries the pick that gives the
+  full detail from `/api/topology/failure/impact`.
+- **Staying fast.** The map is indexed once. What a candidate cuts off is
+  one walk of the map from the neighbors of what went down, by the rule of
+  the impact report, with no tracer built. Each saved path is traced once
+  as the network stands, and a failure is simulated for it only when it
+  takes away something the path rests on: a device or link on a followed
+  path, a link or port of such a device, a device that shares an address
+  with one (the other member of a gateway group or pair), or any device
+  when a device on the path holds a BGP route that covers an end of the
+  flow. The rest are *not affected* by the proof above. Everything heavy
+  runs in worker threads in small steps. A test states the time for a map
+  of 1,000 devices.
+- **Away from the impact report in one place.** The report builds a tracer
+  per failure, which also takes down the other members of a port channel
+  that falls under its minimum. The list does not, so such a link can be
+  missed as a single point for the devices behind it; the saved paths over
+  it are still simulated in full.
+- **One run at a time, in the background.** A database row is the claim,
+  so two servers on one database never run two. A second start answers 409
+  and names who is running. Progress and a request to cancel travel through
+  that row, every 2 seconds, so cancel works from any server. A cancelled
+  run and one that meets the 10 minute limit keep what they finished.
+- **A restart partway.** A run whose progress is older than 2 minutes died
+  with its server and is marked *interrupted* by the next look. Nothing of
+  it is kept: the check is started again and takes seconds to minutes. The
+  newest list that did end stays readable meanwhile. The newest 20 runs
+  are kept.
+- **Who.** Reading needs `topology`, starting and cancelling
+  `topology.write`; cancel is for the user who started the run or an
+  administrator. A limited user has none (`available` false, 403 to
+  start). Services are checked when the starter has `monitoring` and
+  circuits when it has `circuits`; a reader without them gets no service
+  names and no circuit rows, and is told so.
+- **Not built of step 12:** saved paths and sweeps against failure sets a
+  user chooses, a queue for a second run, resume of an interrupted run,
+  pinned data, the 2,000 failure set limit and the spreadsheet download.
 
 ## Not in this design
 
