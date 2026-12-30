@@ -227,12 +227,19 @@ It then reads the configuration again and reports whether it now matches
 the snapshot, or how many lines still differ. A host with no snapshot is
 skipped.
 
-Rollback is accepted for deployments in `completed`, `failed` or
-`post-check` status. The page also shows **Rollback** for `verified` and
-`verification_failed`, but the server refuses those with "Cannot rollback
-deployment in 'verified' status". Because verification starts right after
-a run completes, a successful deployment can in practice be rolled back
-only in the first 60 seconds.
+Rollback is accepted for deployments in `completed`, `failed`, `verified`,
+`verification_failed` or `post-check` status. So a deployment can be rolled
+back whether its verification passed or failed.
+
+While the status is `verifying`, rollback is refused with "Verification is
+still running. Wait for it to finish, then roll back." The verification
+starts right after a successful run and takes a little over 60 seconds.
+
+Only one rollback runs for a deployment at a time. If two people ask at
+once, one rollback starts and the other request gets "Deployment is already
+being rolled back" (`409`). A rollback asked for in the moment before the
+verification starts cancels that verification, so the status stays the
+rollback's.
 
 ## Read the results
 
