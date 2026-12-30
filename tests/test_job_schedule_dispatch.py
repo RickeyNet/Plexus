@@ -118,6 +118,9 @@ def env(monkeypatch, request):
     # The passes are the test's to call, and no job is run.
     monkeypatch.setattr(app_module, "job_schedule_loop", _idle_loop)
     monkeypatch.setattr(jobs_module, "_process_job_queue", _no_queue)
+    # A test before this one may have shut the app down in this process: the
+    # flag stays set, and a pass that sees it decides nothing.
+    monkeypatch.setattr(jobs_module, "_shutting_down", False)
     admin = admin_client(monkeypatch, request)
     monkeypatch.setitem(state.AUTH_CONFIG, "default_credential_id", None)
     ctx: dict = {"admin": admin, "owner": user_client(admin, "jd-owner", features=WRITE)}
