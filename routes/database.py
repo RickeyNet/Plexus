@@ -68,6 +68,9 @@ Tables:
                              find a regional ISP outage (migration 0257)
     host_vendor_status     - newest vendor-specific poll state per host, e.g. an APC UPS (migration 0114)
     route_snapshots        - route table captures for churn detection
+    routing_state_captures - what a device's route table does not show (OSPF database, BGP paths, gateway
+                             groups, port channels, spanning tree, firewall pair), parsed, per host and kind
+                             (migration 0261)
     route_changes          - per-prefix route table changes between two reads, with route_watches (migration 0169)
     alert_rules            - user-defined threshold/anomaly alert rules
     alert_rule_holds       - since when a rule's condition has held on a host (migration 0202)
@@ -1497,6 +1500,25 @@ CREATE TABLE IF NOT EXISTS route_snapshots (
     captured_at     TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_route_snapshots_host_id ON route_snapshots(host_id, id);
+
+-- Routing state captures (netcontrol/routing_state.py,
+-- routes/db/routing_state.py): per host and kind, the parsed state a backup
+-- path is worked out from. A row is written only when the state changed;
+-- checked_at is the last read that found it unchanged.
+CREATE TABLE IF NOT EXISTS routing_state_captures (
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
+    host_id         INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    kind            TEXT    NOT NULL,
+    status          TEXT    NOT NULL DEFAULT 'ok',
+    reason          TEXT    NOT NULL DEFAULT '',
+    truncated       INTEGER NOT NULL DEFAULT 0,
+    state_json      TEXT    NOT NULL DEFAULT '{}',
+    state_hash      TEXT    NOT NULL DEFAULT '',
+    captured_at     TEXT    NOT NULL DEFAULT (datetime('now')),
+    checked_at      TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_routing_state_captures_host_kind
+    ON routing_state_captures(host_id, kind, id);
 
 -- 0169: route table monitoring (netcontrol/route_monitor.py,
 -- routes/db/route_history.py): the per-prefix changes between two reads of
@@ -5209,6 +5231,7 @@ from routes.db.remote_pollers import *  # noqa: E402,F403
 from routes.db.reporting import *  # noqa: E402,F403
 from routes.db.route_history import *  # noqa: E402,F403
 from routes.db.routing import *  # noqa: E402,F403
+from routes.db.routing_state import *  # noqa: E402,F403
 from routes.db.running_checks import *  # noqa: E402,F403
 from routes.db.saml import *  # noqa: E402,F403
 from routes.db.saved_paths import *  # noqa: E402,F403

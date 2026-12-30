@@ -1,6 +1,11 @@
 # Failure simulation: what breaks when something is lost
 
-Status: design only. Nothing here is built. The decisions below were made by
+Status: design only. No simulation is built. Collected so far: the live
+routing state of "What more is collected" (`netcontrol/routing_state.py`,
+table `routing_state_captures`, user guide: `docs/path-trace.md` "Routing
+state for backup paths", which lists what each platform is read for); the
+rows read from the configuration backup are not parsed yet. The decisions
+below were made by
 the assistant from the path trace as it stands
 (`netcontrol/integrations/pathtrace/`, `docs/path-trace.md`). They have not
 been reviewed by the owner. "Today" marks what the code does now; everything

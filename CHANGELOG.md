@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added: Topology: Plexus now also collects what a device would route by if a link or neighbor were lost: the OSPF database, every BGP path of the prefixes that matter, HSRP and VRRP group state, port channel members, spanning tree and firewall pair state. It is read with the route table, on the same SSH session, by the monitoring poll and by **Sources > All other devices (SSH) > Collect**. A platform it cannot be read from is recorded as unknown. Nothing on the screen uses it yet. See [Routing state for backup paths](docs/path-trace.md#routing-state-for-backup-paths).
 - Fixed: The [Software Versions export](docs/software-versions.md#export-to-excel) now uses the page's labels for filters, lifecycle statuses and alert severities. For example, **Summary** shows **Meraki** and **Ended** instead of `meraki` and `end_of_life`.
 - Fixed: Overlapping refreshes no longer mark a confirmed [Meraki software alert](docs/software-versions.md#alerts) as **Unconfirmed** and send a duplicate notification on the next refresh.
 - Software: Anyone who can view **Software > Versions** can now use [**Export to Excel**](docs/software-versions.md#export-to-excel) to download devices and their open alerts, with a tab for each source. The workbook follows the search, platform, source and end-of-life filters.
