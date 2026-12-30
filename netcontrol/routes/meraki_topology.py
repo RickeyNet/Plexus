@@ -2768,11 +2768,13 @@ async def topology_path_failure_api(
     device: list[str] = Query(default=[]),
     link: list[str] = Query(default=[]),
     interface: list[str] = Query(default=[]),
+    member: list[str] = Query(default=[]),
 ):
-    """Trace a flow as if devices, links or interfaces were down
-    (``pathtrace.failure``): ``device`` (graph node ids), ``link`` (link ids
-    of the map) and ``interface`` (``<node id>|<interface name>``), up to
-    four in all, failed together. The flow is given as for
+    """Trace a flow as if devices, links, interfaces or stack members were
+    down (``pathtrace.failure``): ``device`` (graph node ids), ``link`` (link
+    ids of the map), ``interface`` (``<node id>|<interface name>``) and
+    ``member`` (``<node id>|<stack member number>``: the ports of that
+    member, not the whole stack), up to four in all, failed together. The flow is given as for
     ``/api/topology/path`` (addresses or networks; no application, user or
     past date).
 
@@ -2783,7 +2785,11 @@ async def topology_path_failure_api(
     the trace now (``present``) and the trace after the failure
     (``simulated``; ``null`` when the flow is not affected). ``outcomes``
     lists the alternatives if tracking or the far end of a link could
-    change the answer. ``oldest_capture`` dates the oldest route,
+    change the answer. Takeovers inside a site are followed from the stored
+    routing state: a port channel that keeps a member, a VLAN that spanning
+    tree still joins, an HSRP or VRRP address that moves to a member that is
+    healthy now, a stack that keeps a member and a firewall pair whose
+    standby is ready and in sync. ``oldest_capture`` dates the oldest route,
     configuration or routing state used when a date is available.
 
     It reads what is stored: route tables, configuration backups and routing
@@ -2798,7 +2804,7 @@ async def topology_path_failure_api(
     if any(address is None or address.version != 4 for address in ends):
         raise HTTPException(status_code=400, detail="Give an IPv4 address or network for each end of the flow.")
     try:
-        picks = parse_picks(device, link, interface)
+        picks = parse_picks(device, link, interface, member)
         return await simulate_flow(
             await _trace_sources(),
             picks,

@@ -3,8 +3,9 @@
 
 ``parse_picks`` reads the picks of the request. ``simulate_flow`` runs
 ``pathtrace.failure.simulate`` off the event loop and loads what it asks for
-(``Collected.wanted``): the newest OSPF and BGP routing state captures and
-the newest configuration backup of the inventory hosts whose routes the
+(``Collected.wanted``): the newest routing state captures (OSPF, BGP, gateway
+groups, port channels, spanning tree, firewall pair) and the newest
+configuration backup of the inventory hosts whose routes or takeovers the
 failure may change, and only those. It reads stored rows only: nothing is
 sent to a device and nothing is written.
 """
@@ -25,17 +26,22 @@ __all__ = ["MAX_LOADS", "parse_picks", "simulate_flow"]
 # How often the simulation may ask for more hosts before it answers with
 # what it has: each round reads the hosts the last one named.
 MAX_LOADS = 12
-_KINDS = ("ospf", "bgp")
+_KINDS = ("ospf", "bgp", "gateway", "port_channel", "spanning_tree", "pair")
 
 
-def parse_picks(devices: list[str], links: list[str], interfaces: list[str]) -> list[failure.Failure]:
-    """The failure set of a request: graph node ids, link (edge) ids and
-    interfaces as ``<node id>|<interface name>``. Raises
-    ``failure.PickError`` for one that is not in that form, for none and for
-    more than ``failure.MAX_ELEMENTS``."""
-    if len(devices) + len(links) + len(interfaces) > failure.MAX_ELEMENTS:
-        raise failure.PickError(f"At most {failure.MAX_ELEMENTS} devices, links or interfaces can be failed together.")
-    if any(not text.strip() or len(text) > 600 for text in (*devices, *links, *interfaces)):
+def parse_picks(
+    devices: list[str], links: list[str], interfaces: list[str], members: list[str] | None = None
+) -> list[failure.Failure]:
+    """The failure set of a request: graph node ids, link (edge) ids,
+    interfaces as ``<node id>|<interface name>`` and stack members as
+    ``<node id>|<member number>``. Raises ``failure.PickError`` for one that
+    is not in that form, for none and for more than ``failure.MAX_ELEMENTS``."""
+    members = list(members or [])
+    if len(devices) + len(links) + len(interfaces) + len(members) > failure.MAX_ELEMENTS:
+        raise failure.PickError(
+            f"At most {failure.MAX_ELEMENTS} devices, links, interfaces or stack members can be failed together."
+        )
+    if any(not text.strip() or len(text) > 600 for text in (*devices, *links, *interfaces, *members)):
         raise failure.PickError("Each pick must be between 1 and 600 characters.")
     picks = [failure.Failure(failure.DEVICE, node=graph_node_id(node)) for node in devices]
     picks += [failure.Failure(failure.LINK_PICK, edge=edge) for edge in links]
@@ -44,8 +50,13 @@ def parse_picks(devices: list[str], links: list[str], interfaces: list[str]) -> 
         if not separator or not node.strip() or not name.strip():
             raise failure.PickError("An interface to fail is given as <node id>|<interface name>.")
         picks.append(failure.Failure(failure.INTERFACE, node=graph_node_id(node.strip()), interface=name.strip()))
+    for text in members:
+        node, separator, number = text.partition("|")
+        if not separator or not node.strip() or not number.strip().isdigit():
+            raise failure.PickError("A stack member to fail is given as <node id>|<member number>.")
+        picks.append(failure.Failure(failure.MEMBER, node=graph_node_id(node.strip()), member=number.strip()))
     if not picks:
-        raise failure.PickError("Pick at least one device, link or interface to fail.")
+        raise failure.PickError("Pick at least one device, link, interface or stack member to fail.")
     return picks
 
 

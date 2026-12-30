@@ -1,8 +1,11 @@
 """Tests for the failure simulation of a path trace
 (``netcontrol.integrations.pathtrace.failure``): a flow traced as if a
 device, a link or an interface were down, with static, equal-cost, OSPF and
-BGP routes worked out again, a return path that breaks, and the cases the
-collected data does not decide. Every network here is invented.
+BGP routes worked out again, the takeovers inside a site (a port channel
+that loses a member, spanning tree, HSRP and VRRP, a stack, a firewall pair),
+a return path that breaks, and the cases the collected data does not decide:
+a standby that is unhealthy now, and data that is missing. Every network
+here is invented.
 """
 
 from __future__ import annotations
@@ -13,7 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 from netcontrol.integrations.meraki.forwarding import interface, new_block, policy_set, rule
-from netcontrol.integrations.pathtrace import failure
+from netcontrol.integrations.pathtrace import failure, takeover
 from netcontrol.integrations.pathtrace.engine import Flow, Tracer, _Arrival, _Walk
 from netcontrol.integrations.pathtrace.ios_config import parse_config
 from netcontrol.integrations.pathtrace.route_tables import route_entry
@@ -1004,6 +1007,13 @@ def test_picks_of_a_request():
     ):
         with pytest.raises(failure.PickError):
             parse_picks(devices, links, interfaces)
+    # A stack member: the device and the member's number.
+    assert parse_picks([], [], [], ["3|2"]) == [failure.Failure(failure.MEMBER, node=3, member="2")]
+    for members in (["3"], ["3|two"], ["|2"]):
+        with pytest.raises(failure.PickError):
+            parse_picks([], [], [], members)
+    with pytest.raises(failure.PickError):
+        parse_picks(["1", "2"], ["a"], ["3|GigabitEthernet0/1"], ["3|2"])
 
 
 def test_a_tracked_static_route_is_read_from_the_configuration():
@@ -1047,6 +1057,418 @@ def test_bgp_settings_of_a_configuration():
 API = f"/api/topology/path/failure?source={SOURCE}&destination={DESTINATION}"
 
 
+# ── Takeovers inside a site ──────────────────────────────────────────────────
+#
+#   192.0.2.50 - Access 01 --- Dist 01 --- Core 01 - LAN B
+#                    \            |          /
+#                     \------- Dist 02 -----/
+#
+# Dist 01 and Dist 02 hold the gateway 192.0.2.1 of VLAN 20. Access 01's
+# trunk to Dist 02 is the one spanning tree blocks now.
+
+GE = "GigabitEthernet1/0/"
+VIP = "192.0.2.1"
+SITE_NODES = [
+    _node(1, "Access 01", "192.0.2.10"),
+    _node(2, "Dist 01", "192.0.2.2"),
+    _node(3, "Dist 02", "192.0.2.3"),
+    _node(4, "Core 01", "198.51.100.1"),
+]
+
+
+def _ports(block: dict, *names: str) -> dict:
+    """Switch ports with no address of their own, up."""
+    block["interfaces"].extend(interface(name, "switch") for name in names)
+    return block
+
+
+def _dist(address: str, uplink: str, core: str, protocol: str) -> dict:
+    block = _block({"Vlan20": f"{address}/24", f"{GE}24": f"{uplink}/30"}, [_static(LAN_B, core)])
+    _ports(block, f"{GE}1", f"{GE}2")
+    block["interfaces"].append(interface(f"Vlan20 ({protocol} {VIP})", "routed", ip=VIP, cidr=LAN_A, of="Vlan20"))
+    return block
+
+
+def _site(*, protocol: str = "HSRP", access_to_dist2: bool = True, dist_link: bool = True) -> dict:
+    blocks = {
+        1: _ports(_block({}, []), f"{GE}47", f"{GE}48"),
+        2: _dist("192.0.2.2", "203.0.113.1", "203.0.113.2", protocol),
+        3: _dist("192.0.2.3", "203.0.113.5", "203.0.113.6", protocol),
+        4: _block(
+            {f"{G}0": "203.0.113.2/30", f"{G}1": "203.0.113.6/30", f"{G}2": "198.51.100.1/24"},
+            [_static(LAN_A, "203.0.113.1")],
+        ),
+    }
+    edges = [
+        _edge("a1-d1", 1, f"{GE}47", 2, f"{GE}1"),
+        _edge("d1-c", 2, f"{GE}24", 4, f"{G}0"),
+        _edge("d2-c", 3, f"{GE}24", 4, f"{G}1"),
+    ]
+    if access_to_dist2:
+        edges.append(_edge("a1-d2", 1, f"{GE}48", 3, f"{GE}1"))
+    if dist_link:
+        edges.append(_edge("d1-d2", 2, f"{GE}2", 3, f"{GE}2"))
+    return _sources(SITE_NODES, blocks, edges)
+
+
+def _trunk(name: str, allowed: str = "") -> str:
+    return f"interface {name}\n switchport mode trunk\n" + (
+        f" switchport trunk allowed vlan {allowed}\n" if allowed else ""
+    )
+
+
+def _dist_config(core: str) -> str:
+    return (
+        f"hostname dist\n{_trunk(f'{GE}1')}{_trunk(f'{GE}2')}"
+        f"interface {GE}24\n no switchport\nip route {LAN_B} {core}\n"
+    )
+
+
+def _stp(ports: dict[str, tuple[str, str]]) -> dict:
+    rows = [
+        {"port": name, "role": role, "state": state, "inconsistent": "", "cost": 4, "bpdu_filter": False}
+        for name, (role, state) in ports.items()
+    ]
+    instance = {"name": "VLAN0020", "mode": "rapid-pvst", "ports": rows}
+    return {"running": True, "instances": [instance], "inconsistent": [], "err_disabled": {}}
+
+
+SITE_STP = {
+    1: _stp({f"{GE}47": ("root", "forwarding"), f"{GE}48": ("alternate", "blocking")}),
+    2: _stp({f"{GE}1": ("designated", "forwarding"), f"{GE}2": ("designated", "forwarding")}),
+    3: _stp({f"{GE}1": ("designated", "forwarding"), f"{GE}2": ("root", "forwarding")}),
+}
+UPLINK_TRACKED = [{"kind": "interface", "name": f"{GE}24", "state": "Up", "decrement": 20}]
+
+
+def _site_read(
+    *,
+    protocol: str = "HSRP",
+    states: tuple[str, str] = ("Active", "Standby"),
+    gateway: bool = True,
+    stp: tuple[int, ...] = (1, 2, 3),
+    tracking: list[dict] | None = (),  # type: ignore[assignment]
+) -> failure.Collected:
+    """What was read of the site: the configurations, the spanning tree of
+    the switches in ``stp`` and, with ``gateway``, the group of Dist 01
+    (priority 110) and Dist 02 (priority 100). ``tracking`` ``None``: not
+    collected."""
+    configs = {
+        1: f"hostname access\n{_trunk(f'{GE}47')}{_trunk(f'{GE}48')}",
+        2: _dist_config("203.0.113.2"),
+        3: _dist_config("203.0.113.6"),
+        4: f"hostname core\nip route {LAN_A} 203.0.113.1\nip route {LAN_A} 203.0.113.5 250\n",
+    }
+    routing: dict[int, dict[str, dict]] = {host: {} for host in (1, 2, 3, 4)}
+    for host in stp:
+        routing[host]["spanning_tree"] = SITE_STP[host]
+    if gateway:
+        for host, state, priority in zip((2, 3), states, (110, 100), strict=True):
+            group = {
+                "protocol": protocol.lower(),
+                "interface": "Vlan20",
+                "group": "20",
+                "state": state,
+                "virtual_ip": VIP,
+                "priority": priority,
+                "preempt": True,
+                "tracking": None if tracking is None else list(tracking),
+            }
+            routing[host]["gateway"] = {"groups": [group]}
+    return _collected([1, 2, 3, 4], configs, routing)
+
+
+DIST_01 = [failure.Failure(failure.DEVICE, node=2)]
+BLOCKED_TRUNK_OPENS = f"VLAN 20: Dist 02 {GE}1 to Access 01 {GE}48, blocked now (alternate); spanning tree opens it."
+
+
+@pytest.mark.parametrize(("protocol", "states"), [("HSRP", ("Active", "Standby")), ("VRRP", ("Master", "Backup"))])
+def test_a_gateway_address_moves_to_the_member_that_is_left(protocol, states):
+    """The flow starts behind the failed gateway: it starts at the member
+    that takes the address over, and the replies come back to that one."""
+    result = _simulate(_site(protocol=protocol), DIST_01, _site_read(protocol=protocol, states=states), 2, 4)
+    assert _labels(result["present"]["request"]) == ["Dist 01", "Core 01"]
+    assert result["result"] == "survives", result["summary"]
+    assert _labels(result["simulated"]["request"]) == ["Dist 02", "Core 01"]
+    assert _labels(result["simulated"]["reply"]) == ["Core 01", "Dist 02"]
+    assert f"Gateway {VIP} moves to Dist 02 ({protocol} group 20, the only member left)." in result["rules"]
+    # Access 01 reaches the new gateway over the trunk spanning tree blocks now.
+    assert any(rule.startswith(BLOCKED_TRUNK_OPENS) for rule in result["rules"])
+
+
+def test_a_standby_gateway_that_is_unhealthy_now_is_no_backup():
+    result = _simulate(_site(), DIST_01, _site_read(states=("Active", "Init")), 2, 4)
+    assert result["result"] == "lost", result["summary"]
+    assert "Dist 02 is in state Init now and does not count as a backup" in result["summary"]
+
+
+def test_a_gateway_group_whose_state_is_not_collected_is_unknown():
+    result = _simulate(_site(), DIST_01, _site_read(gateway=False), 2, 4)
+    assert result["result"] == "unknown", result["summary"]
+    assert "no gateway group or firewall pair state" in result["summary"]
+    # One member's state alone does not say what the other would do.
+    read = _site_read()
+    del read.routing[3]["gateway"]
+    result = _simulate(_site(), DIST_01, read, 2, 4)
+    assert result["result"] == "unknown", result["summary"]
+    assert "the state of that group there is not collected" in result["summary"]
+
+
+def test_a_gateway_that_loses_its_uplink_is_followed_both_ways_without_tracking():
+    """Dist 01 keeps the address and has no other route out, or gives it up
+    to Dist 02: tracking, which is not collected, decides."""
+    picks = [failure.Failure(failure.INTERFACE, node=2, interface=f"{GE}24")]
+    result = _simulate(_site(), picks, _site_read(tracking=None), 2, 4)
+    assert result["result"] == "unknown", result["summary"]
+    assert {outcome["result"] for outcome in result["outcomes"]} == {"lost", "survives"}
+
+
+def test_collected_tracking_decides_that_the_gateway_moves():
+    picks = [failure.Failure(failure.INTERFACE, node=2, interface=f"{GE}24")]
+    result = _simulate(_site(), picks, _site_read(tracking=UPLINK_TRACKED), 2, 4)
+    assert result["result"] == "survives", result["summary"]
+    assert "outcomes" not in result
+    assert _labels(result["simulated"]["request"]) == ["Dist 02", "Core 01"]
+    moved = f"Gateway {VIP} moves to Dist 02 (HSRP group 20): Dist 01 gives it up after losing {GE}24."
+    assert moved in result["rules"]
+
+
+def test_spanning_tree_opens_the_blocked_trunk_when_the_other_is_lost():
+    result = _simulate(_site(), _link("a1-d1"), _site_read(), 2, 4)
+    assert result["result"] == "survives", result["summary"]
+    assert _labels(result["simulated"]["request"]) == ["Dist 01", "Core 01"]
+    assert any(rule.startswith(BLOCKED_TRUNK_OPENS) for rule in result["rules"])
+
+
+def test_a_vlan_with_no_link_left_to_its_gateway_is_lost():
+    sources = _site(access_to_dist2=False, dist_link=False)
+    result = _simulate(sources, _link("a1-d1"), _site_read(), 2, 4)
+    assert result["result"] == "lost", result["summary"]
+    assert "No link that carries VLAN 20 joins Access 01 to Dist 01." in result["summary"]
+
+
+def test_a_trunk_that_does_not_carry_the_vlan_is_no_backup():
+    """Dist 02 still reaches Dist 01, Access 01 does not: where 192.0.2.50
+    is attached is not collected, so the loss is not claimed."""
+    read = _site_read()
+    read.configs[1] = failure.host_config("cisco_ios", f"hostname access\n{_trunk(f'{GE}47')}{_trunk(f'{GE}48', '30')}")
+    result = _simulate(_site(), _link("a1-d1"), read, 2, 4)
+    assert result["result"] == "unknown", result["summary"]
+    assert "VLAN 20: Access 01 no longer reaches Dist 01" in result["summary"]
+
+
+def test_a_switch_on_the_only_chain_without_spanning_tree_data_is_unknown():
+    result = _simulate(_site(), _link("a1-d1"), _site_read(stp=(1, 2)), 2, 4)
+    assert result["result"] == "unknown", result["summary"]
+    assert "the spanning tree data of Dist 02 is not collected" in result["summary"]
+
+
+# Core 01 and Dist 01 joined by Po1, a routed port channel of two links.
+
+TE = "TenGigabitEthernet1/"
+STACK_PORTS = ("GigabitEthernet1/0/1", "GigabitEthernet2/0/1")
+
+
+def _bundle(core_ports: tuple[str, str] = (f"{TE}1", f"{TE}2")) -> dict:
+    nodes = [_node(1, "Core 01", "192.0.2.1"), _node(2, "Dist 01", "198.51.100.1")]
+    blocks = {
+        1: _ports(
+            _block({f"{G}0": "192.0.2.1/24", "Port-channel1": "203.0.113.1/30"}, [_static(LAN_B, "203.0.113.2")]),
+            *core_ports,
+        ),
+        2: _ports(
+            _block({"Port-channel1": "203.0.113.2/30", f"{G}0": "198.51.100.1/24"}, [_static(LAN_A, "203.0.113.1")]),
+            f"{TE}1",
+            f"{TE}2",
+        ),
+    }
+    edges = [_edge("po-a", 1, core_ports[0], 2, f"{TE}1"), _edge("po-b", 1, core_ports[1], 2, f"{TE}2")]
+    return _sources(nodes, blocks, edges)
+
+
+def _bundle_config(ports: tuple[str, str], route: str, channel: str = "") -> str:
+    members = "".join(f"interface {port}\n channel-group 1 mode active\n" for port in ports)
+    return f"hostname sw\n{members}interface Port-channel1\n no switchport\n{channel}ip route {route}\n"
+
+
+def _channel(members: tuple[str, str]) -> dict:
+    rows = [{"port": port, "flag": "P", "bundled": True} for port in members]
+    return {"channels": [{"name": "Po1", "flags": "RU", "protocol": "LACP", "up": True, "members": rows}]}
+
+
+def _bundle_read(
+    *,
+    core_ports: tuple[str, str] = (f"{TE}1", f"{TE}2"),
+    core_members: tuple[str, str] = ("Te1/1", "Te1/2"),
+    min_links: int = 0,
+    channels: bool = True,
+) -> failure.Collected:
+    minimum = f" port-channel min-links {min_links}\n" if min_links else ""
+    configs = {
+        1: _bundle_config(core_ports, f"{LAN_B} 203.0.113.2", minimum),
+        2: _bundle_config((f"{TE}1", f"{TE}2"), f"{LAN_A} 203.0.113.1"),
+    }
+    routing: dict[int, dict[str, dict]] = {1: {}, 2: {}}
+    if channels:
+        routing[1]["port_channel"] = _channel(core_members)
+        routing[2]["port_channel"] = _channel(("Te1/1", "Te1/2"))
+    return _collected([1, 2], configs, routing)
+
+
+def test_a_port_channel_that_loses_a_member_stays_up():
+    result = _simulate(_bundle(), _link("po-a"), _bundle_read(), 1, 2)
+    assert result["result"] == "not_affected", result["summary"]
+    assert result["simulated"] is None
+    assert "Core 01: Po1 keeps 1 of 2 links (Te1/2)." in result["rules"]
+    assert "Dist 01: Po1 keeps 1 of 2 links (Te1/2)." in result["rules"]
+
+
+def test_a_port_channel_below_its_minimum_links_goes_down():
+    """Core 01 needs two links: it shuts Po1, and Dist 01 loses the member
+    that was left with it."""
+    result = _simulate(_bundle(), _link("po-a"), _bundle_read(min_links=2), 1, 2)
+    assert result["result"] == "lost", result["summary"]
+    assert f"Core 01: Po1 goes down with {TE}1: 1 of the 2 links it needs is left." in result["rules"]
+    assert f"Dist 01: Po1 goes down with {TE}2: no member is left." in result["rules"]
+
+
+def test_a_port_whose_port_channel_membership_is_not_collected_is_unknown():
+    result = _simulate(_bundle(), _link("po-a"), _bundle_read(channels=False), 1, 2)
+    assert result["result"] == "unknown", result["summary"]
+    assert "whether a port channel goes down with it is not known" in result["summary"]
+    assert "the port channel data of Core 01 is not collected" in result["summary"]
+
+
+STACK_MEMBER_2 = [failure.Failure(failure.MEMBER, node=1, member="2")]
+
+
+def test_a_stack_that_loses_a_member_keeps_the_links_of_the_other():
+    """Core 01 is a stack of two: member 2 takes its port of Po1 with it,
+    member 1 carries on."""
+    read = _bundle_read(core_ports=STACK_PORTS, core_members=("Gi1/0/1", "Gi2/0/1"))
+    result = _simulate(_bundle(STACK_PORTS), STACK_MEMBER_2, read, 1, 2)
+    assert result["result"] == "not_affected", result["summary"]
+    assert "Core 01: Po1 keeps 1 of 2 links (Gi1/0/1)." in result["rules"]
+    assert result["failed"] == [{"kind": "member", "node": 1, "member": "2", "label": "Core 01 stack member 2"}]
+
+
+def test_a_stack_whose_other_member_is_down_now_goes_down_whole():
+    sources = _bundle(STACK_PORTS)
+    for port in sources["host_forwarding"][1]["interfaces"]:
+        if port["name"] == STACK_PORTS[0]:
+            port["enabled"] = False
+    read = _bundle_read(core_ports=STACK_PORTS, core_members=("Gi1/0/1", "Gi2/0/1"))
+    result = _simulate(sources, STACK_MEMBER_2, read, 1, 2)
+    assert result["result"] == "lost", result["summary"]
+    assert any("the whole stack is down" in rule for rule in result["rules"])
+
+
+def test_a_stack_member_with_no_port_on_the_map_is_refused():
+    with pytest.raises(failure.PickError):
+        _simulate(_bundle(STACK_PORTS), [failure.Failure(failure.MEMBER, node=1, member="3")], _bundle_read(), 1, 2)
+
+
+# Core 01 sends LAN B to 203.0.113.2, the address of a firewall pair.
+
+
+def _firewalls(*, standby: bool = True, standby_links: bool = True) -> dict:
+    """``standby`` false: the pair is one device on the map."""
+    nodes = [_node(1, "Core 01", "192.0.2.1"), _node(2, "fw-01a" if standby else "fw-01", "203.0.113.3")]
+    unit = {"port1": "203.0.113.2/29", "port2": "198.51.100.1/24"}
+    blocks = {
+        1: _ports(
+            _block({f"{G}0": "192.0.2.1/24", "Vlan30": "203.0.113.1/29"}, [_static(LAN_B, "203.0.113.2")]),
+            f"{G}2",
+            f"{G}3",
+        ),
+        2: _block(unit, [_static(LAN_A, "203.0.113.1")]),
+    }
+    edges = [_edge("c-fwa", 1, f"{G}2", 2, "port1")]
+    if standby:
+        nodes.append(_node(3, "fw-01b", "203.0.113.4"))
+        blocks[3] = _block(unit, [_static(LAN_A, "203.0.113.1")])
+        if standby_links:
+            edges.append(_edge("c-fwb", 1, f"{G}3", 3, "port1"))
+    return _sources(nodes, blocks, edges)
+
+
+def _firewalls_read(*, ready: bool | None = True, hosts: tuple[int, ...] = (1, 2, 3)) -> failure.Collected:
+    access = "".join(f"interface {G}{n}\n switchport mode access\n switchport access vlan 30\n" for n in (2, 3))
+    unit = f"hostname fw\nip route {LAN_A} 203.0.113.1\n"
+    configs = {1: f"hostname core\n{access}ip route {LAN_B} 203.0.113.2\n", 2: unit, 3: unit}
+    pair = {
+        "paired": True,
+        "mode": "active-passive",
+        "health": "OK" if ready else "ERROR",
+        "units": [
+            {"name": "fw-01a", "serial": "FG-A", "role": "primary", "in_sync": True},
+            {"name": "fw-01b", "serial": "FG-B", "role": "secondary", "in_sync": True},
+        ],
+        "standby_ready": ready,
+        "in_sync": True,
+        "monitored": [],
+    }
+    routing = {host: ({"pair": pair} if host != 1 and ready is not None else {}) for host in hosts}
+    return _collected(list(hosts), {host: configs[host] for host in hosts}, routing)
+
+
+FW_01A = [failure.Failure(failure.DEVICE, node=2)]
+
+
+def test_the_standby_of_a_firewall_pair_takes_over():
+    result = _simulate(_firewalls(), FW_01A, _firewalls_read(), 1, 2)
+    assert _labels(result["present"]["request"]) == ["Core 01", "fw-01a"]
+    assert result["result"] == "survives", result["summary"]
+    assert _labels(result["simulated"]["request"]) == ["Core 01", "fw-01b"]
+    took = f"fw-01b takes over 203.0.113.2 and the rules of fw-01a; fw-01b reported in sync on {WHEN}."
+    assert took in result["rules"]
+
+
+def test_a_standby_firewall_that_is_not_ready_now_is_no_backup():
+    result = _simulate(_firewalls(), FW_01A, _firewalls_read(ready=False), 1, 2)
+    assert result["result"] == "lost", result["summary"]
+    assert "fw-01b is not ready to take over now" in result["summary"]
+    assert "does not count as a backup" in result["summary"]
+
+
+def test_a_firewall_pair_is_unknown_without_its_state_or_the_standby_links():
+    result = _simulate(_firewalls(), FW_01A, _firewalls_read(ready=None), 1, 2)
+    assert result["result"] == "unknown", result["summary"]
+    assert "no gateway group or firewall pair state" in result["summary"]
+    result = _simulate(_firewalls(standby_links=False), FW_01A, _firewalls_read(), 1, 2)
+    assert result["result"] == "unknown", result["summary"]
+    assert "fw-01b would take over, but its own connections are not collected" in result["summary"]
+
+
+def test_a_firewall_pair_shown_as_one_device_is_unknown_when_it_fails():
+    result = _simulate(_firewalls(standby=False), FW_01A, _firewalls_read(hosts=(1, 2)), 1, 2)
+    assert result["result"] == "unknown", result["summary"]
+    assert "fw-01 is a firewall pair that the map shows as one device" in result["summary"]
+
+
+def test_switch_ports_of_a_configuration():
+    text = (
+        "interface GigabitEthernet1/0/1\n switchport mode trunk\n switchport trunk allowed vlan 10,20-22\n"
+        " switchport trunk allowed vlan add 30\n channel-group 4 mode active\n"
+        "interface GigabitEthernet1/0/2\n switchport access vlan 20\n spanning-tree bpdufilter enable\n"
+        "interface GigabitEthernet1/0/3\n no switchport\n"
+        "interface GigabitEthernet1/0/4\n switchport mode trunk\n switchport trunk allowed vlan except 5\n"
+        "interface Port-channel4\n switchport mode trunk\n switchport trunk allowed vlan 20\n port-channel min-links 2\n"
+        "interface Port-channel9\n vpc peer-link\n"
+    )
+    ports = takeover.switching(text)
+    assert ports.min_links == {"port-channel4": 2} and ports.peer_links == {"port-channel9"}
+    # A member carries what its port channel carries.
+    assert takeover.carries(ports, "Gi1/0/1", 20) is True and takeover.carries(ports, "Gi1/0/1", 30) is False
+    assert takeover.carries(ports, "Gi1/0/2", 20) is True and takeover.carries(ports, "Gi1/0/2", 1) is False
+    assert takeover.carries(ports, "Gi1/0/3", 20) is False
+    # Not read is not "none": an allowed list in a form that is not read, a port that is not configured.
+    assert takeover.carries(ports, "Gi1/0/4", 20) is None and takeover.carries(ports, "Gi1/0/9", 20) is None
+    assert takeover.filters_bpdus(ports, "Gi1/0/2") and not takeover.filters_bpdus(ports, "Gi1/0/1")
+    assert [takeover.stack_member(name) for name in ("Gi2/0/14", "ge-3/0/1", "Gi0/1", "Vlan20")] == ["2", "3", "", ""]
+    assert takeover.vlan_of("Vlan20") == 20 and takeover.vlan_of("Gi1/0/20") is None
+
+
 @pytest.fixture
 def admin(monkeypatch, request):
     return admin_client(monkeypatch, request)
@@ -1055,7 +1477,7 @@ def admin(monkeypatch, request):
 def test_api_refuses_a_request_with_no_pick_or_too_many(admin):
     none = admin.get(API)
     assert none.status_code == 400, none.text
-    assert none.json()["error"]["message"] == "Pick at least one device, link or interface to fail."
+    assert none.json()["error"]["message"] == "Pick at least one device, link, interface or stack member to fail."
     many = admin.get(API + "".join(f"&link=l{n}" for n in range(3)) + "&device=1&device=2")
     assert many.status_code == 400, many.text
     assert admin.get(f"{API}&interface=GigabitEthernet0/1").status_code == 400

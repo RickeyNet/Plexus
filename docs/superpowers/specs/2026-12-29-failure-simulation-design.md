@@ -1,11 +1,15 @@
 # Failure simulation: what breaks when something is lost
 
-Status: design only. No simulation is built. Collected so far: the live
+Status: partly built. `GET /api/topology/path/failure` simulates one flow
+(`netcontrol/integrations/pathtrace/failure.py`): static, equal-cost, OSPF
+and BGP routes, and the takeovers inside a site (port channels, spanning
+tree, HSRP and VRRP, stacks, firewall pairs; see "As built: takeovers inside
+a site"). Tunnels, sites, circuits, batches, scope and the screen are not
+built. Collected: the live
 routing state of "What more is collected" (`netcontrol/routing_state.py`,
 table `routing_state_captures`, user guide: `docs/path-trace.md` "Routing
-state for backup paths", which lists what each platform is read for); the
-rows read from the configuration backup are not parsed yet. The decisions
-below were made by
+state for backup paths", which lists what each platform is read for). The
+decisions below were made by
 the assistant from the path trace as it stands
 (`netcontrol/integrations/pathtrace/`, `docs/path-trace.md`). They have not
 been reviewed by the owner. "Today" marks what the code does now; everything
@@ -672,6 +676,41 @@ cloud collection and has no saved paths. The simulation keeps to that.
   captures: its dynamic routes are *unknown* with "Collect this device
   again". A snapshot with no `forwarding` block is passed over as today.
   Results show the oldest capture they rest on.
+
+## As built: takeovers inside a site
+
+What the code does where this design left a choice. Each was decided by the
+assistant and has not been reviewed by the owner.
+
+- **Where a sender is attached is not collected.** The trace starts a flow
+  at its gateway, not at a switch. So when a failure is inside the VLAN the
+  flow starts in, every switch that carried the VLAN to the gateway has to
+  reach it still. All of them do: *survives*, with the chain. None does:
+  *lost*. Some do: *unknown*, since the sender may be behind one that does
+  not.
+- **A failure inside the starting VLAN is never *not affected*.** The tree
+  spanning tree forms may change, so the result is *survives* with the
+  chain shown.
+- **A stack member is a pick of its own** (`member`, `<node id>|<number>`):
+  the ports whose name carries that member's number. The stack stands while
+  a port of another member is up now. When none is, the whole stack is
+  failed. When no port of another member is collected, the result is
+  *unknown*.
+- **An unhealthy standby is no backup.** A gateway group member in a state
+  other than Active, Standby, Listen, Master or Backup does not take the
+  address over, and a firewall standby the pair reports as not ready does
+  not take over: with no other member the flow is *lost*. A firewall
+  standby that is ready and not in sync is *unknown*, as above.
+- **A port channel that goes down takes the far ends of its members with
+  it**, so the device at the other end sees its port channel go too.
+- **A VLAN interface goes down with the last port that carries its VLAN**
+  and is then a failed interface; while another such port is up it stays,
+  and layer 2 decides whether its next hop is still reached.
+- **Read from an IOS-style configuration only** (IOS, IOS-XE, NX-OS, EOS):
+  a port's VLANs, its port channel and the minimum number of links. On
+  another platform those are not read and the result is *unknown*.
+- **A multiple spanning tree instance is not matched to its VLANs**: a
+  switch that runs it is *unknown* on the chain.
 
 ## Not in this design
 
