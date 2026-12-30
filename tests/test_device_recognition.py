@@ -109,7 +109,7 @@ def test_an_uncertain_device_is_known_only_by_words_of_its_description():
 def test_a_conflicting_device_fits_two_definitions_and_gets_neither():
     found = dr.recognise(f"{BASE}.5.1", "")
     assert found.outcome == dr.CONFLICT and found.definition is None
-    assert set(found.choices) == {RELAY_A, RELAY_B}
+    assert found.choices == (RELAY_A, RELAY_B)
     assert "Acme Relay A and Acme Relay B" in found.why
 
 
