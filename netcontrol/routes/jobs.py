@@ -1921,7 +1921,9 @@ async def plan_launch(body: JobLaunch, request: Request, *, credential: bool = T
     )
 
 
-async def launch_from_request(body: JobLaunch, request: Request, *, saved_job: dict | None = None) -> dict:
+async def launch_from_request(
+    body: JobLaunch, request: Request, *, saved_job: dict | None = None, audit_context: str = ""
+) -> dict:
     """Check a launch for the caller of ``request`` (``plan_launch``), store
     the job and kick the queue: ``{"job_id", "status"}``. ``saved_job``: the
     saved job (``id``, ``name``) the request was built from, kept on the job
@@ -1963,6 +1965,7 @@ async def launch_from_request(body: JobLaunch, request: Request, *, saved_job: d
             f"inputs={sorted(plan.parameters)}"
             + (" approval=pending" if needs_approval else "")
             + (f" saved_job='{saved_job['name']}'" if saved_job else "")
+            + (f" {audit_context}" if audit_context else "")
         ),
         correlation_id=_corr_id(request),
     )

@@ -8,7 +8,7 @@ only the job presets an admin approved.
 The read commands reuse the MCP query tools (``netcontrol.mcp.tools``):
 the same host resolution, the same queries, the same secret masking. The
 IPAM lookup reuses the IPAM routes' best-subnet logic, and ``run`` the job
-clone helpers of ``netcontrol.routes.jobs``.
+clone helpers of ``netcontrol.routes.jobs`` or the saved-job launch path.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from netcontrol.chat_relay import RELAY_PLATFORMS
 from netcontrol.chatops.replies import Action, Reply, error
 from netcontrol.mcp import redact, registry
 from netcontrol.mcp.auth import CATEGORIES, McpContext
-from netcontrol.routes.shared import _audit
+from netcontrol.routes.shared import MappedUserRequest, _audit
 
 FEATURE = "chatops"
 SEVERITIES = ("critical", "warning", "info")
@@ -591,8 +591,18 @@ async def _job(inv: Invocation, args: list[str]) -> Reply:
 
 
 async def _run(inv: Invocation, args: list[str]) -> Reply:
+    user = inv.user
+    if not user.user:
+        raise CommandError("Your chat account is not linked to a Plexus user.")
+    viewer = None if user.is_admin else int(user.user["id"])
+    groups = tuple(await db.get_user_group_ids(viewer)) if viewer is not None else ()
+    confirmed = len(args) > 1 and args[-1].lower() == "confirm"
+    name = " ".join(args[:-1] if confirmed else args)
+    presets = await db.list_chatops_job_presets(
+        enabled_only=True, user_id=viewer, access_group_ids=groups, name=name if args else None
+    )
     if not args:
-        presets = await db.list_chatops_job_presets(enabled_only=True)
+        presets = [p for p in presets if not p["saved_job_missing"] and not p["saved_job_changed"]]
         return Reply(
             title="Job presets",
             text=""
@@ -604,12 +614,14 @@ async def _run(inv: Invocation, args: list[str]) -> Reply:
             ],
             note="/plexus run <preset> launches one.",
         )
-    confirmed = len(args) > 1 and args[-1].lower() == "confirm"
-    name = " ".join(args[:-1] if confirmed else args)
-    preset = await db.get_chatops_job_preset_by_name(name)
-    if not preset or not preset.get("enabled"):
-        raise CommandError(f"There is no approved job preset named '{name}'. /plexus run lists them.")
-    spec = preset["spec"]
+    unknown = f"There is no approved job preset named '{name}'. /plexus run lists them."
+    if not presets:
+        raise CommandError(unknown)
+    preset = presets[0]
+    if preset["saved_job_missing"]:
+        raise CommandError("The preset's saved job no longer exists.")
+    if preset["saved_job_changed"]:
+        raise CommandError("The saved job changed. Ask an admin to approve it for chat again.")
     commit = bool(preset["commit"])
     if commit and not confirmed:
         return Reply(
@@ -618,13 +630,47 @@ async def _run(inv: Invocation, args: list[str]) -> Reply:
             actions=[Action("Run with commit", f"run {preset['name']} confirm", danger=True)],
             note=f"Or type /plexus run {preset['name']} confirm",
         )
-    job_id = await _launch(inv.user, preset, spec, commit)
+    status = "queued"
+    if preset["saved_job_id"] is not None:
+        result = await _launch_saved(MappedUserRequest(user.user), user.platform, preset, unknown)
+        job_id = result["job_id"]
+        if result["status"] == db.JOB_PENDING_APPROVAL:
+            status = "awaiting approval"
+    else:
+        job_id = await _launch(user, preset, preset["spec"], commit)
     return Reply(
-        title=f"Job #{job_id} queued: {preset['name']}",
+        title=f"Job #{job_id} {status}: {preset['name']}",
         text=f"Launched by {inv.user.username} as a {'commit' if commit else 'dry run'}.",
         actions=[Action("Job status", f"job {job_id}")] if inv.can("job") else [],
         public=True,
     )
+
+
+async def _launch_saved(request: MappedUserRequest, platform: str, preset: dict, unknown: str) -> dict:
+    from fastapi import HTTPException
+
+    from netcontrol.routes.saved_jobs import SavedJobLaunch, launch_saved_job_from_request
+
+    try:
+        return await launch_saved_job_from_request(
+            preset["saved_job_id"],
+            SavedJobLaunch(version=preset["spec"]["saved_job_version"], commit=preset["commit"]),
+            request,
+            chat_context=f"preset='{preset['name']}' via=chatops:{platform}",
+        )
+    except HTTPException as exc:
+        # Never forward job inputs, credential errors or a stale job
+        # response (which includes the entire saved job) into chat.
+        if exc.status_code == 404:
+            raise CommandError(unknown) from None
+        if isinstance(exc.detail, dict) and "credential_id" in exc.detail.get("fields", {}):
+            raise CommandError(
+                "Launch this saved job once from Change > Delegator > Saved Jobs "
+                "and choose your own credential before running it in chat."
+            ) from None
+        if exc.status_code == 403:
+            raise CommandError("Your Plexus account is not allowed to run this saved job in this mode.") from None
+        raise CommandError("This saved job cannot be launched. Review it under Saved Jobs in Plexus.") from None
 
 
 async def _launch(user: ChatUser, preset: dict, spec: dict, commit: bool) -> int:

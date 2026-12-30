@@ -75,6 +75,10 @@ export interface ChatJobPreset {
   description: string;
   playbook_name: string;
   source_job_id: number | null;
+  saved_job_id: number | null;
+  saved_job_name: string | null;
+  saved_job_missing: boolean;
+  saved_job_changed: boolean;
   targets: string;
   commit: boolean;
   enabled: boolean;
@@ -82,13 +86,12 @@ export interface ChatJobPreset {
   updated_by: string;
 }
 
-export interface ChatJobPresetCreate {
+export type ChatJobPresetCreate = {
   name: string;
   description: string;
-  job_id: number;
   commit: boolean;
   enabled: boolean;
-}
+} & ({ job_id: number } | { saved_job_id: number; saved_job_version: number });
 
 export type ChatOutcome = 'ok' | 'denied' | 'unmapped' | 'error' | 'unknown' | 'rate_limited';
 

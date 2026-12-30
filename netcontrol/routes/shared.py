@@ -467,9 +467,22 @@ def session_from_token(token: str | None) -> dict | None:
     return _verify_session_token_fn(token)
 
 
+class MappedUserRequest(Request):
+    """Run shared request checks for an already authenticated chat mapping.
+
+    No session cookie is issued. Only this in-process type supplies an
+    identity; an inbound HTTP request still needs its verified cookie.
+    """
+
+    def __init__(self, user: dict) -> None:
+        super().__init__({"type": "http", "headers": []})
+        self.state.auth_session = {"user_id": int(user["id"]), "user": user["username"]}
+
+
 def _get_session(request) -> dict | None:
-    """Extract session data from the request cookie without raising (None for
-    an object with no cookies, e.g. a route function called directly)."""
+    """Extract the mapped identity or the session from a request cookie."""
+    if isinstance(request, MappedUserRequest):
+        return request.state.auth_session
     return session_from_token((getattr(request, "cookies", None) or {}).get("session"))
 
 
