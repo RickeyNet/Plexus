@@ -1,6 +1,6 @@
 """Keep administrators' definitions outside the directory replaced on upgrade."""
 
-VERSION = 264
+VERSION = 275
 DESCRIPTION = "Administrator SNMP device definitions"
 
 

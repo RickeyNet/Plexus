@@ -490,7 +490,7 @@ def test_upgrade_keeps_custom_definition_and_shows_new_builtin(definition_admin,
         catalogue.stop()
         conn = await db.get_db()
         try:
-            await importlib.import_module("routes.migrations.0264_device_definitions").up(conn)
+            await importlib.import_module("routes.migrations.0275_device_definitions").up(conn)
         finally:
             await conn.close()
         await catalogue.refresh(force=True)
