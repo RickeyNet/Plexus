@@ -6,11 +6,12 @@ The Change pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out 
 
 ### Delegator (`/assignments`)
 
-Its other addresses (`/jobs`, `/approvals`, `/show-commands`, `/tasks`, `/instructions`, `/playbooks`, `/templates`) open the same page on one tab.
+Its other addresses (`/jobs`, `/saved-jobs`, `/approvals`, `/show-commands`, `/tasks`, `/instructions`, `/playbooks`, `/templates`) open the same page on one tab.
 
 - [x] gate: sidebar entry needs any of `playbooks`, `jobs`, `templates`; a user without `jobs` is sent to the first tab they can open
 - [x] link: page help "Delegate Work to the Fleet", and a help line for each tab (Show Commands links its guide)
 - [x] tab: Assignments (needs `jobs`)
+- [ ] tab: Saved Jobs (needs `jobs`)
 - [x] tab: Approvals (needs the job approval right; admins always have it)
 - [x] tab: Show Commands (needs `jobs`)
 - [x] tab: Tasks (needs `playbooks`)
@@ -23,6 +24,14 @@ Its other addresses (`/jobs`, `/approvals`, `/show-commands`, `/tasks`, `/instru
 - [x] action: View Output
 - [x] dialog: Job output (live log, Copy Output, Cancel Job, Retry, Run Live after a dry run, approval section)
 - [x] action: Load older jobs
+- [ ] link: "Saved job" badge on a job row, and "From saved job" in the job output dialog, for a job launched from a saved job the user may see
+- [ ] action: Save Job in the job output dialog, for the job's launcher or an admin with modify access to `jobs`
+- [ ] dialog: Save job as a saved job (Name, Description, Ask at launch, Shared with)
+- [ ] filter: Saved Jobs search "Search saved jobs"
+- [ ] link: saved job row badges (Dry run or Commit, sharing, "Asks N fields at launch", Needs attention with the reason)
+- [ ] action: + New Saved Job, and Launch, Edit, Copy and Delete on a row; all need modify access to `jobs`, Edit and Delete also the owner or an admin
+- [ ] dialog: New, Edit and Copy Saved Job (Name, Description, Task, Run on, Ad-Hoc IP Addresses, Instructions, Task Inputs, Priority, Mode, Ask at launch, Shared with, Credential)
+- [ ] dialog: Launch saved job (fixed fields as text, Asked at launch, Your credential; footer Cancel, Run dry-run, Run and commit)
 - [x] action: Approve and Deny on each waiting job, each with a confirmation and an optional comment
 - [x] link: Approvals empty state "No jobs are waiting for your approval"
 - [x] action: Compare Runs, enabled with exactly two runs ticked

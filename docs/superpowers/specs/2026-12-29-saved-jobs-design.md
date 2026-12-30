@@ -1,7 +1,8 @@
 # Saved jobs: a job kept under a name and launched again in one step
 
-Status: steps 1 to 3 are built (tables, the one launch function, the API).
-The page, the ChatOps presets and the user guide are not. The decisions below
+Status: steps 1 to 4 are built (tables, the one launch function, the API, the
+Saved Jobs tab), with the "Saved jobs" section of `docs/jobs.md`. The ChatOps
+presets and the other guides of step 6 are not. The decisions below
 were made by the assistant from the existing job launch, retry, credential
 and ChatOps preset code. They have not been reviewed by the owner.
 
@@ -19,6 +20,18 @@ Built differently from the text below:
 - A saved job whose target group was deleted has no readable target, so a
   user limited to some inventory groups no longer sees it; its owner needs an
   admin, or an unrestricted account, to repair it.
+- **Save Job** in the job window opens a short dialog (name, description,
+  ask at launch, sharing) and sends `from_job_id`; the server copies the rest
+  from the job. It does not open the whole form filled from the job.
+- **Launch** on a row opens the dialog for a saved job in commit mode too;
+  the dialog's **Run and commit** asks for the confirmation.
+- The access group list is admin only (`/api/admin/access-groups`), so only
+  an admin picks the groups a saved job is shared with. Another owner keeps
+  the groups already on it, or changes to private or everyone.
+- The page has no control for an admin to give a saved job a new owner
+  (`owner_id` in `PUT`); that stays API only.
+- **Copy** on a row: the form filled from a saved job, saved as a new,
+  private one of the person copying.
 
 ## Why
 

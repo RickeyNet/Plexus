@@ -272,6 +272,7 @@ export function App() {
               (/jobs, /playbooks, /templates) point at Jobs too so old deep
               links keep working - Jobs.tsx maps them to the right tab. */}
           <Route path="/assignments" element={<Jobs />} />
+          <Route path="/saved-jobs" element={<Jobs />} />
           <Route path="/approvals" element={<Jobs />} />
           <Route path="/show-commands" element={<Jobs />} />
           <Route path="/diagnosis" element={<Jobs />} />
