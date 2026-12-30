@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import routes.database as db
 from netcontrol import server_agent_protocol as protocol, server_health_agent as agent
 from netcontrol.mcp.auth import generate_token, hash_token
 from netcontrol.routes import server_agents as endpoints
+from pydantic import ValidationError
 from routes.db import server_agents as store
 from starlette.testclient import TestClient
 
@@ -330,6 +332,292 @@ def health(**overrides):
         },
         **overrides,
     }
+
+
+WINDOWS_AGENT = Path(__file__).parents[1] / "deploy" / "windows" / "server-agent"
+# The report the Windows agent's own tests (tests/windows_agent, Pester) prove it builds.
+WINDOWS_HEALTH = Path(__file__).parent / "windows_agent" / "health-report.json"
+
+
+def test_windows_agent_repeats_the_protocol_constants():
+    manifest = (WINDOWS_AGENT / "PlexusServerAgent.psd1").read_text(encoding="utf-8")
+    block = manifest.split("Protocol = @{", 1)[1]
+    values = dict(re.findall(r"^\s*(\w+)\s*=\s*'?([^'\n]+?)'?\s*$", block[: block.index("}")], re.MULTILINE))
+    assert values == {
+        "ReportPath": protocol.REPORT_PATH,
+        "TokenPrefix": protocol.TOKEN_PREFIX,
+        "HealthInterval": str(protocol.HEALTH_INTERVAL),
+        "MaxReportBytes": str(protocol.MAX_REPORT_BYTES),
+        "MaxUnits": str(protocol.MAX_UNITS),
+        "MaxMounts": str(protocol.MAX_MOUNTS),
+    }
+
+
+def test_windows_health_report_is_valid_and_unknown_readings_stay_unknown():
+    report = endpoints._BODY.validate_json(WINDOWS_HEALTH.read_bytes())
+    assert isinstance(report, endpoints.HealthReport)
+    assert (report.distro, report.release, report.uptime_seconds) == ("windows", "2022", 216000)
+    assert report.mounts["E:"] is None and report.services["Hidden"] == "unknown"
+    # A volume that could not be read is no sample, never a 0% one.
+    assert [row for row in endpoints.metric_rows(report) if "E:" in row[1]] == []
+    sent = json.loads(WINDOWS_HEALTH.read_text(encoding="utf-8"))
+    now = datetime.now(UTC)
+    row = {"enrolled_at": now - timedelta(minutes=10), "last_seen_at": now, "health": sent}
+    assert endpoints.conditions(row, now)["server_service"][1] == 3  # inactive, paused and missing; unknown is not
+    assert "server_disk_percent" not in endpoints.conditions(row, now)  # E: is unknown, so nothing clears
+    failed = {
+        **sent,
+        "cpu_percent": None,
+        "memory_percent": None,
+        "uptime_seconds": None,
+        "mounts": {"C:": None},
+        "services": {"W32Time": "unknown"},
+    }
+    assert endpoints._BODY.validate_python(failed).uptime_seconds is None
+    assert endpoints.conditions({**row, "health": failed}, now) == {"server_agent_offline": (None, None)}
+    for wrong in (-1, 1.5, "216000", 2**41):
+        with pytest.raises(ValidationError):
+            endpoints._BODY.validate_python({**sent, "uptime_seconds": wrong})
+
+
+@pytest.mark.asyncio
+async def test_windows_health_report_is_accepted_and_stored():
+    import netcontrol.app as app_module
+
+    host = await db.add_host(await db.create_group("Windows"), "files01", "192.0.2.31")
+    token, digest, _ = generate_token(protocol.TOKEN_PREFIX)
+    assert await store.enroll(host, digest)
+    client = TestClient(app_module.app, base_url="https://testserver")
+    answer = client.post(
+        protocol.REPORT_PATH,
+        content=WINDOWS_HEALTH.read_bytes(),
+        headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
+    )
+    assert (answer.status_code, answer.content) == (204, b"")
+    health_row = (await store.detail(host))["health"]
+    assert health_row["uptime_seconds"] == 216000
+    assert health_row["mounts"] == {"C:": 54.5, "D:\\Data": 87.5, "E:": None}
+    assert health_row["services"]["Ghost"] == "missing"
+    assert [v["value"] for v in await db.query_metric_samples("server_cpu_percent", [host])] == [42.5]
+
+
+def windows_health(**overrides):
+    return {**json.loads(WINDOWS_HEALTH.read_text(encoding="utf-8")), **overrides}
+
+
+WINDOWS_OK = {"mounts": {"C:": 54.5, "D:\\Data": 87.5}, "services": {"W32Time": "active", "Dnscache": "active"}}
+
+
+async def enrolled(name, address):
+    """An inventory host with an agent, and the agent's token."""
+    host = await db.add_host(await db.create_group(name), name, address)
+    token, digest, _ = generate_token(protocol.TOKEN_PREFIX)
+    assert await store.enroll(host, digest)
+    return host, token
+
+
+def agent_client():
+    import netcontrol.app as app_module
+
+    return TestClient(app_module.app, base_url="https://testserver")
+
+
+def send(client, token, report):
+    body = report if isinstance(report, bytes) else json.dumps(report).encode()
+    headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
+    return client.post(protocol.REPORT_PATH, content=body, headers=headers).status_code
+
+
+async def silent_for(host, seconds):
+    """Move the agent's last check-in back: past 20 seconds the next report is
+    accepted, past five minutes the agent counts as not checking in."""
+    async with store.connection() as conn:
+        await conn.execute(
+            """UPDATE server_agents SET last_seen_at = NOW() - make_interval(secs => CAST(? AS DOUBLE PRECISION))
+               WHERE host_id = ?""",
+            (seconds, host),
+        )
+        await conn.commit()
+
+
+async def open_metrics(host):
+    await endpoints.evaluate_agents()
+    keys = await db.list_open_monitoring_alert_keys(host, alert_type="server_agent")
+    return sorted(key.rsplit(":", 1)[1] for key in keys)
+
+
+async def volume_history(host, volume):
+    rows = await db.query_metric_samples("server_disk_percent", [host])
+    return sorted(row["value"] for row in rows if json.loads(row["labels_json"]) == {"mount": volume})
+
+
+@pytest.mark.asyncio
+async def test_windows_alerts_raise_and_resolve_and_history_is_kept():
+    host, token = await enrolled("win-alerts", "192.0.2.32")
+    client = agent_client()
+    # Enrolled five minutes ago and the agent never checked in.
+    async with store.connection() as conn:
+        await conn.execute(
+            "UPDATE server_agents SET enrolled_at = NOW() - INTERVAL '6 minutes' WHERE host_id = ?", (host,)
+        )
+        await conn.commit()
+    assert await open_metrics(host) == ["server_agent_offline"]
+    # The first report clears it and raises a full volume and a stopped service.
+    full = windows_health(mounts={"C:": 96.5, "D:\\Data": 40.0}, services={"W32Time": "inactive", "Dnscache": "active"})
+    assert send(client, token, full) == 204
+    assert await open_metrics(host) == ["server_disk_percent", "server_service"]
+    assert await open_metrics(host) == ["server_disk_percent", "server_service"]  # one alert each, not one a pass
+    # A healthy report sent too soon is refused and clears nothing.
+    assert send(client, token, windows_health(**WINDOWS_OK)) == 429
+    assert await open_metrics(host) == ["server_disk_percent", "server_service"]
+    # Unknown readings (a locked volume, a service that is stopping or cannot be read) clear nothing either.
+    await silent_for(host, 30)
+    unknown = windows_health(
+        mounts={"C:": None, "D:\\Data": 40.0}, services={"W32Time": "unknown", "Dnscache": "stop-pending"}
+    )
+    assert send(client, token, unknown) == 204
+    assert await open_metrics(host) == ["server_disk_percent", "server_service"]
+    # Space freed and the service started: both resolve.
+    await silent_for(host, 30)
+    assert send(client, token, windows_health(**WINDOWS_OK)) == 204
+    assert await open_metrics(host) == []
+    # A paused service is a stopped one.
+    await silent_for(host, 30)
+    paused = windows_health(**{**WINDOWS_OK, "services": {"W32Time": "paused", "Dnscache": "active"}})
+    assert send(client, token, paused) == 204
+    assert await open_metrics(host) == ["server_service"]
+    # No check-in for five minutes: raised next to what was open, and resolved by the next report.
+    await silent_for(host, 6 * 60)
+    assert await open_metrics(host) == ["server_agent_offline", "server_service"]
+    assert send(client, token, windows_health(**WINDOWS_OK)) == 204
+    assert await open_metrics(host) == []
+    # Every accepted report left its readings; the volume that could not be read left none.
+    assert await volume_history(host, "C:") == [54.5, 54.5, 54.5, 96.5]
+    assert await volume_history(host, "D:\\Data") == [40.0, 40.0, 87.5, 87.5, 87.5]
+    assert [row["value"] for row in await db.query_metric_samples("server_memory_percent", [host])] == [61.3] * 5
+
+
+@pytest.mark.asyncio
+async def test_a_malformed_or_oversized_windows_report_is_refused_and_is_no_check_in():
+    host, token = await enrolled("win-refused", "192.0.2.33")
+    client = agent_client()
+    assert send(client, token, windows_health(**WINDOWS_OK)) == 204
+    await silent_for(host, 6 * 60)
+    before = await store.detail(host)
+    malformed = [
+        b"{",
+        b'{"schema_version": 1, "kind": "health", "distro": "windows"',
+        b"[]",
+        *(
+            windows_health(**change)
+            for change in (
+                {"hostname": "other"},
+                {"host_id": host},
+                {"kind": "inventory"},
+                {"schema_version": 2},
+                {"schema_version": "1"},
+                {"cpu_percent": 150},
+                {"memory_percent": "61.3"},
+                {"uptime_seconds": 216000.5},
+                {"mounts": []},
+                {"mounts": {"C:": "full"}},
+                {"mounts": {"C:": -1}},
+                {"mounts": {"V" * 201: 10.0}},
+                {"mounts": {f"V{n}:": 10.0 for n in range(protocol.MAX_MOUNTS + 1)}},
+                {"services": "W32Time"},
+                {"services": {"W32Time": 4}},
+                {"services": {"W32Time": ""}},
+                {"services": {f"svc{n}": "active" for n in range(protocol.MAX_UNITS + 1)}},
+                {"docker": {"status": "fine"}},
+            )
+        ),
+        {key: value for key, value in windows_health().items() if key != "services"},
+    ]
+    for report in malformed:
+        assert send(client, token, report) == 422, report
+    assert send(client, token, windows_health(release="9" * protocol.MAX_REPORT_BYTES)) == 413
+    # None of them replaced the stored report, left a reading or counted as a check-in.
+    assert await store.detail(host) == before
+    assert len(await db.query_metric_samples("server_cpu_percent", [host])) == 1
+    assert await open_metrics(host) == ["server_agent_offline"]
+    # The agent's next good report is taken as usual.
+    assert send(client, token, windows_health(**WINDOWS_OK)) == 204
+    assert await open_metrics(host) == []
+
+
+@pytest.mark.asyncio
+async def test_a_revoked_or_replaced_windows_token_is_refused(monkeypatch):
+    import netcontrol.app as app_module
+
+    host, token = await enrolled("win-revoked", "192.0.2.34")
+    client = agent_client()
+    assert send(client, token, windows_health()) == 204  # a stopped, a paused and a missing service
+    assert await open_metrics(host) == ["server_service"]
+    # A new token replaces the old one at once; what the server knows of the host stays.
+    replaced, digest, _ = generate_token(protocol.TOKEN_PREFIX)
+    assert await store.rotate(host, digest)
+    await silent_for(host, 30)
+    assert send(client, token, windows_health(**WINDOWS_OK)) == 401
+    assert await open_metrics(host) == ["server_service"]
+    assert send(client, replaced, windows_health()) == 204
+    # Revoked: its alerts close, and no report, good or bad, is taken or answered with anything but 401.
+    monkeypatch.setattr(app_module, "APP_API_TOKEN", "general-test-credential")
+    admin = {"X-API-Token": "general-test-credential"}
+    assert client.delete(f"/api/admin/server-agents/{host}", headers=admin).status_code == 204
+    assert await open_metrics(host) == []
+    for old in (token, replaced):
+        assert send(client, old, windows_health()) == 401
+        assert send(client, old, b"{") == 401
+        assert send(client, old, b" " * (protocol.MAX_REPORT_BYTES + 1)) == 401
+    assert await store.detail(host) is None
+    assert await open_metrics(host) == []
+    # The readings it sent while enrolled are kept.
+    assert [row["value"] for row in await db.query_metric_samples("server_cpu_percent", [host])] == [42.5, 42.5]
+    # Enrolled again, the host starts with no report, and only the new token works.
+    fresh, digest, _ = generate_token(protocol.TOKEN_PREFIX)
+    assert await store.enroll(host, digest)
+    assert (await store.detail(host))["health"] is None
+    assert await open_metrics(host) == []
+    assert send(client, replaced, windows_health()) == 401
+    assert send(client, fresh, windows_health(**WINDOWS_OK)) == 204
+    assert await open_metrics(host) == []
+
+
+@pytest.mark.asyncio
+async def test_an_old_linux_agent_reports_and_alerts_as_before():
+    """An agent of the first release: no storage, uptime, release, kernel or
+    package inventory in its reports, and its own CVE check."""
+    host, token = await enrolled("old-linux", "192.0.2.35")
+    client = agent_client()
+    first = health()
+    assert not {"storage", "uptime_seconds"} & set(first)
+    cves = {"status": "ok", "total": 0, "counts": {}, "findings": []}
+    posture = {
+        "kind": "posture",
+        "distro": "ubuntu",
+        "schema_version": 1,
+        "updates": {"status": "ok", "total": 0},
+        "cves": cves,
+        "firewall": {"status": "ok", "backend": "ufw", "active": True},
+    }
+    assert send(client, token, first) == 204
+    assert send(client, token, posture) == 204
+    row = await store.detail(host)
+    assert row["health"] == first
+    assert row["posture"] == posture
+    assert await endpoints.agent_cves(host, row["posture_at"], row["posture"]) == cves
+    assert await store.packages(host) is None
+    # A filesystem at 95%, a failed systemd service and an unhealthy container; nothing is known of storage.
+    assert await open_metrics(host) == ["server_container", "server_disk_percent", "server_service"]
+    await silent_for(host, 30)
+    healthy = health(mounts={"/": 20}, services={"sshd.service": "active"}, docker={"status": "ok", "total": 0})
+    assert send(client, token, healthy) == 204
+    assert await open_metrics(host) == []
+    assert await volume_history(host, "/") == [20, 95]
+    await silent_for(host, 6 * 60)
+    assert await open_metrics(host) == ["server_agent_offline"]
+    assert send(client, token, healthy) == 204
+    assert await open_metrics(host) == []
 
 
 def test_conditions_do_not_treat_unknown_docker_or_mounts_as_recovery():

@@ -12,6 +12,7 @@ deployments, approvals, maintenance windows): [config-management.md](config-mana
 | File | What it owns |
 |---|---|
 | `netcontrol/routes/jobs.py` | Launch/cancel/retry/rerun/priority/approve routes, the queue (`_process_job_queue`), job start (`_start_queued_job`), runners (`_run_job`, `_run_ansible_job`), event writer, output scrubber, WebSocket `/ws/jobs/{job_id}` |
+| `netcontrol/routes/saved_jobs.py`, `routes/db/saved_jobs.py` | Saved jobs (`/api/saved-jobs`, feature `jobs`): a launch kept under a name, who it is shared with, each user's own credential for it; its launch calls `launch_from_request` |
 | `routes/db/jobs.py` | `create_job`, `start_job`, `finish_job`, `cancel_job`, `add_job_event(s)`, `get_queued_jobs`, `reap_orphaned_running_jobs`, `delete_expired_jobs`, scope conditions |
 | `routes/runner.py` | `BasePlaybook`, `LogEvent`, `@register_playbook`, `execute_playbook`, `HostOutcomes`, `STATUS_*` |
 | `templates/playbooks/` | Built-in Python playbooks; `__init__.py` imports every non-`_` module; `_common.py` device-session plumbing |
@@ -28,7 +29,7 @@ deployments, approvals, maintenance windows): [config-management.md](config-mana
 
 ## Job lifecycle
 
-1. `POST /api/jobs/launch` (`launch_job`): checks feature/playbook permission, object scope (all targets writable), credential access, secret-use rights; `db.create_job(...)` stores status `queued` (or `pending_approval` when the playbook needs approval; `approve`/`deny` need `jobs.approve`, a different approver). A template's text digest is pinned in `template_sha256`.
+1. `POST /api/jobs/launch` (`launch_job` → `launch_from_request`; the checks are `plan_launch`, also run by a saved job's launch and, without the credential, by its save): checks feature/playbook permission, object scope (all targets writable), credential access, secret-use rights; `db.create_job(...)` stores status `queued` (or `pending_approval` when the playbook needs approval; `approve`/`deny` need `jobs.approve`, a different approver). A template's text digest is pinned in `template_sha256`.
 2. `_process_job_queue()` (serialised by `_queue_dispatch_lock`) starts jobs while `db.get_running_job_count() < APP_MAX_CONCURRENT_JOBS` (default 4), in queue order, skipping jobs waiting on `depends_on`, failing jobs whose dependency did not succeed.
 3. `_start_queued_job`: re-validates everything against the **stored launcher** (`launched_by`): playbook still allowed, credential via `shared.require_credential_access(submitter_username=...)` then `device_login(cred)` (decrypts), managed-target address confirmation, template unchanged, secrets resolved (`resolve_secret_bodies(..., user=launcher)`), secret inputs (`job_inputs.resolve_secret_inputs`). Any failure → `_fail_queued_job` with a message that names no secret.
 4. Python playbook → `_run_job` → `execute_playbook(pb_class, hosts, credentials, template_commands, dry_run, on_event, parameters=..., template_by_device_type=...)`; Ansible (`playbook["type"] == "ansible"`) → `_run_ansible_job` → `execute_ansible_playbook` (runs on the `ansible` executor pool; `_EventStream` hands each event from the run's thread to the loop as Ansible emits it, so `on_event` is awaited while the playbook runs, and the run's artifacts are read at the end only for events the stream did not carry).
@@ -78,7 +79,7 @@ Steps to add a driver: the `add-playbook-or-driver` skill (`.claude/skills/add-p
 
 ## Reuse, don't rewrite
 
-`execute_playbook`, `BasePlaybook.run_hosts_concurrently`, `_common.run_device_session`/`DeviceSession`, `shared._open_netmiko_session`, `shared._run_show_command(s)`, `shared._read_show_commands` (errors apart from output), `command_runs.plan_host` + `execute_run` (allow-listed, stored), `shared._capture_running_config`, `shared._push_config_to_device`, `device_config.get_device_config`, `shared.require_credential_access` + `device_login`, `secret_resolver.*`, `SecretScrubber`, `routes.crypto.encrypt/decrypt`, `job_inputs`, `queue_job_from_spec` (queue a job from code), `netcontrol.executors.run_long_blocking("ssh", fn, ...)`, `netcontrol/routes/background_jobs.py` (in-memory poll-style tasks that are not queue jobs).
+`execute_playbook`, `BasePlaybook.run_hosts_concurrently`, `_common.run_device_session`/`DeviceSession`, `shared._open_netmiko_session`, `shared._run_show_command(s)`, `shared._read_show_commands` (errors apart from output), `command_runs.plan_host` + `execute_run` (allow-listed, stored), `shared._capture_running_config`, `shared._push_config_to_device`, `device_config.get_device_config`, `shared.require_credential_access` + `device_login`, `secret_resolver.*`, `SecretScrubber`, `routes.crypto.encrypt/decrypt`, `job_inputs`, `queue_job_from_spec` (queue a job from code), `plan_launch` + `launch_from_request` (every launch check for a request's caller; never repeat them), `targets_visible` / `routes.db.jobs.target_scope_condition` (object scope of a job's target columns), `netcontrol.executors.run_long_blocking("ssh", fn, ...)`, `netcontrol/routes/background_jobs.py` (in-memory poll-style tasks that are not queue jobs).
 
 ## Gotchas
 

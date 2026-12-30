@@ -29,6 +29,7 @@ from routes.db.scalars import fetch_scalar
 __all__ = [
     "host_ids_json_condition",
     "job_scope_condition",
+    "target_scope_condition",
     "get_all_jobs",
     "get_job",
     "create_job",
@@ -113,15 +114,27 @@ def job_scope_condition(
     ids = tuple(sorted({int(g) for g in group_ids}))
     if not ids:
         return "1 = 0", ()
+    return target_scope_condition(ids, f"{alias}.launched_by = ?", (launched_by or "",), alias)
+
+
+def target_scope_condition(
+    group_ids: Iterable[int], dynamic_sql: str, dynamic_params: tuple, alias: str
+) -> tuple[str, tuple]:
+    """The target rule of ``job_scope_condition`` for any table with a job's
+    target columns (``ad_hoc_ips``, ``host_ids``, ``dynamic_group_id``,
+    ``inventory_group_id``): ``jobs`` and ``saved_jobs``. ``dynamic_sql``
+    (with ``dynamic_params``) decides a row on a dynamic group. ``group_ids``
+    is not empty; ``dynamic_sql`` and ``alias`` are fixed text."""
+    ids = tuple(sorted({int(g) for g in group_ids}))
     a = alias
     hosts_sql, hosts_params = host_ids_json_condition(f"{a}.host_ids", ids)
     sql = (
         f"(COALESCE({a}.ad_hoc_ips, '') IN ('', '[]', 'null') AND CASE"
         f" WHEN COALESCE({a}.host_ids, '') NOT IN ('', '[]', 'null') THEN {hosts_sql}"
-        f" WHEN {a}.dynamic_group_id IS NOT NULL THEN {a}.launched_by = ?"
+        f" WHEN {a}.dynamic_group_id IS NOT NULL THEN {dynamic_sql}"
         f" ELSE {a}.inventory_group_id IN ({','.join('?' * len(ids))}) END)"
     )
-    return sql, (*hosts_params, launched_by or "", *ids)
+    return sql, (*hosts_params, *dynamic_params, *ids)
 
 
 def launched_by_condition(cond: str, params: tuple, username: str | None, alias: str = "j") -> tuple[str, tuple]:
@@ -198,9 +211,12 @@ async def create_job(
     parameters: dict | None = None,
     dynamic_group_id: int | None = None,
     approval_required: bool = False,
+    saved_job_id: int | None = None,
 ) -> int:
     """Store a new job. ``approval_required``: it waits in
     ``pending_approval`` (never started by the queue) instead of ``queued``.
+    ``saved_job_id``: the saved job it was launched from (only to say so;
+    the job is tied to it in no other way).
     ``launched_by``: the launcher's username, or the API token's reserved
     name. A job stored without one belongs to nobody and the queue gives it
     no rights; it is never stored under a name an account could hold.
@@ -221,8 +237,8 @@ async def create_job(
                (playbook_id, inventory_group_id, credential_id, template_id,
                 dry_run, status, priority, depends_on, queued_at, launched_by,
                 host_ids, ad_hoc_ips, parameters, dynamic_group_id, approval_status,
-                template_sha256)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                template_sha256, saved_job_id)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
                 playbook_id,
                 inventory_group_id,
@@ -240,6 +256,7 @@ async def create_job(
                 dynamic_group_id,
                 "pending" if approval_required else "not_required",
                 template_sha256,
+                saved_job_id,
             ),
         )
         await db.commit()

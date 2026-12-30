@@ -125,6 +125,34 @@ jobs:
             exit 1
           fi
 
+      # The VM the bundle is made for runs no web server, and nginx of the
+      # stack publishes 80 and 443 on the host. A runner image can have
+      # something listening there, and the install then fails when nginx
+      # starts ("address already in use"). Name what holds the ports, stop
+      # it, and fail here with its name when a port stays taken.
+      - name: Free the web ports (80, 443)
+        run: |
+          holders() { sudo ss -H -ltnp | awk '$4 ~ /:(80|443)$/'; }
+          echo "Listening on 80 or 443 before the install:"
+          holders
+          for unit in apache2 nginx; do
+            sudo systemctl stop "$unit" 2>/dev/null || true
+          done
+          pids="$(holders | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u)"
+          for pid in $pids; do
+            echo "Stopping $(ps -o comm= -p "$pid" 2>/dev/null || echo '?') (pid $pid)"
+            sudo kill "$pid" 2>/dev/null || true
+          done
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            [ -n "$(holders)" ] || break
+            sleep 1
+          done
+          if [ -n "$(holders)" ]; then
+            echo "::error::port 80 or 443 is still taken on this runner"
+            holders
+            exit 1
+          fi
+
       - name: Install
         run: sudo INSTALL_DIR="$INSTALL_DIR" bash "$VM_DIR/plexus-airgap-bundle/install.sh"
 
@@ -237,6 +265,9 @@ jobs:
       - name: Logs of a failed run
         if: failure()
         run: |
+          # What listens on this host: names the holder of a port the stack
+          # could not publish.
+          sudo ss -H -ltnup || true
           cd "$INSTALL_DIR" 2>/dev/null || exit 0
           sudo docker compose ps -a || true
           sudo docker compose logs --tail 200 || true

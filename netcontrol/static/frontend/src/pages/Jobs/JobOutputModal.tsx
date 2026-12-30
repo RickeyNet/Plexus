@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 
+import { useAuthStatus } from '@/api/auth';
+import { useSavedJobs } from '@/api/savedJobs';
 import { ApprovalSection } from '@/components/ApprovalSection';
 import { Badge, StatusBadge } from '@/components/Badge';
 import { BusyButton } from '@/components/BusyButton';
+import { Callout } from '@/components/Callout';
 import { CopyButton } from '@/components/CopyButton';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
@@ -21,6 +24,7 @@ import {
 } from '@/api/jobs';
 import { formatBackendTime } from '@/lib/datetime';
 import { LOG_BUFFER_CAP, useBufferedLog } from '@/lib/logBuffer';
+import { canWriteFeature } from '@/lib/tabGating';
 import { useJobSocket } from '@/lib/useJobSocket';
 
 import {
@@ -36,6 +40,7 @@ import {
   type JobStreamLine,
 } from './helpers';
 import { formatJobInputs } from './jobInputs';
+import { SavedJobFromJobModal } from './SavedJobFromJobModal';
 
 interface Props {
   jobId: number | null;
@@ -55,6 +60,8 @@ export function JobOutputModal({ jobId, onClose, onRetried }: Props) {
   const rerunMut = useRerunJobLive();
   const queueQuery = useJobQueue();
   const qc = useQueryClient();
+  const { data: auth } = useAuthStatus();
+  const savedJobsQuery = useSavedJobs(isOpen);
 
   const { lines: liveEvents, dropped: liveDropped, buffer: liveLog } = useBufferedLog<LiveEvent>();
   const [liveStatus, setLiveStatus] = useState<string | null>(null);
@@ -63,6 +70,9 @@ export function JobOutputModal({ jobId, onClose, onRetried }: Props) {
   const [wsState, setWsState] = useState<'idle' | 'connecting' | 'open' | 'closed' | 'error'>('idle');
   const [confirmRunLive, setConfirmRunLive] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
+  const [showSave, setShowSave] = useState(false);
+  // The name this job was just saved under.
+  const [savedAs, setSavedAs] = useState<string | null>(null);
   const outputRef = useRef<HTMLDivElement | null>(null);
 
   // reset on jobId change. (isOpen is derived from jobId, so depending
@@ -77,6 +87,8 @@ export function JobOutputModal({ jobId, onClose, onRetried }: Props) {
     setWsState('idle');
     setConfirmRunLive(false);
     setConfirmCancel(false);
+    setShowSave(false);
+    setSavedAs(null);
   }
 
   const job = jobQuery.data;
@@ -147,6 +159,12 @@ export function JobOutputModal({ jobId, onClose, onRetried }: Props) {
   const isFinished = isJobFinished(effectiveStatus);
   const approvalStatus = job?.approval_status && job.approval_status !== 'not_required' ? job.approval_status : null;
   const isDry = Boolean(job?.dry_run);
+  // Saving copies the job, which is for its launcher or an admin, like Retry.
+  const canSave =
+    canWriteFeature('jobs', auth) && (auth?.role === 'admin' || (!!job?.launched_by && job.launched_by === auth?.username));
+  // Named only when this user may see that saved job.
+  const fromSavedJob =
+    job?.saved_job_id != null ? (savedJobsQuery.data ?? []).find((s) => s.id === job.saved_job_id)?.name : undefined;
 
   function handleCancel() {
     if (!jobId) return;
@@ -205,6 +223,9 @@ export function JobOutputModal({ jobId, onClose, onRetried }: Props) {
                 text={() => shownEvents.map(eventLine).join('\n')}
                 disabled={shownEvents.length === 0}
               />
+              {canSave && (
+                <button type="button" className="btn btn-secondary" onClick={() => setShowSave(true)}>Save Job</button>
+              )}
               {!isFinished && (
                 <button type="button" className="btn btn-danger" onClick={handleCancel}>Cancel Job</button>
               )}
@@ -244,6 +265,14 @@ export function JobOutputModal({ jobId, onClose, onRetried }: Props) {
             )}
             {wsState === 'error' && <span style={{ color: 'var(--danger)' }}>WebSocket error</span>}
           </div>
+          {savedAs && (
+            <Callout tone="success">Saved as &apos;{savedAs}&apos;. Launch it again under Delegator &gt; Saved Jobs.</Callout>
+          )}
+          {fromSavedJob && (
+            <div className="text-muted" style={{ fontSize: '0.85rem', marginBottom: '0.5rem', overflowWrap: 'anywhere' }}>
+              From saved job: {fromSavedJob}
+            </div>
+          )}
           {formatJobInputs(job.parameters) && (
             <div className="text-muted" style={{ fontSize: '0.85rem', marginBottom: '0.5rem', overflowWrap: 'anywhere' }}>
               Inputs: {formatJobInputs(job.parameters)}
@@ -299,6 +328,9 @@ export function JobOutputModal({ jobId, onClose, onRetried }: Props) {
             )}
           </div>
         </>
+      )}
+      {showSave && job && (
+        <SavedJobFromJobModal job={job} onClose={() => setShowSave(false)} onSaved={(name) => setSavedAs(name)} />
       )}
       <Modal
         isOpen={confirmRunLive}
