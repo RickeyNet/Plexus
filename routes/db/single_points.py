@@ -2,7 +2,7 @@
 ``netcontrol.single_points``, the run and the API
 ``netcontrol.routes.single_points``).
 
-Table ``single_point_runs`` (migration 0265): one row per run of the check.
+Table ``single_point_runs`` (migration 0268): one row per run of the check.
 ``status`` is ``running``, ``done``, ``cancelled``, ``incomplete`` (the time
 limit ended it), ``interrupted`` (its server stopped) or ``failed``. Only
 one row is ``running`` at a time, on every server of one database: a unique

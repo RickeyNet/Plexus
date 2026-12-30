@@ -1,5 +1,5 @@
 """
-Migration 0265: single point of failure runs
+Migration 0268: single point of failure runs
 (``netcontrol/routes/single_points.py``, ``routes/db/single_points.py``).
 
 ``single_point_runs`` holds one row per run of the check that lists the
@@ -13,7 +13,7 @@ Running it again changes nothing.
 
 from __future__ import annotations
 
-VERSION = 265
+VERSION = 268
 DESCRIPTION = "Add single_point_runs"
 
 

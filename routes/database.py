@@ -86,7 +86,7 @@ Tables:
     port_last_links        - the last neighbors and port-channel of each port (migration 0244)
     path_tests             - scheduled traceroutes from the Plexus server, with path_test_runs (migration 0154)
     saved_paths            - path traces kept under a name and run on a schedule, with saved_path_runs (migration 0220)
-    single_point_runs      - runs of the single point of failure check, with their list (migration 0265)
+    single_point_runs      - runs of the single point of failure check, with their list (migration 0268)
     mac_watches            - the watched MAC addresses and where each was last seen, with mac_new_rules (where
                              an address never seen before raises an alert), mac_known_addresses (every address
                              ever seen, per switch or Meraki network and VLAN) and switch_port_use (when each
@@ -2087,7 +2087,7 @@ CREATE TABLE IF NOT EXISTS saved_path_runs (
 CREATE INDEX IF NOT EXISTS idx_saved_path_runs_path ON saved_path_runs (saved_path_id, id);
 CREATE INDEX IF NOT EXISTS idx_saved_path_runs_seen ON saved_path_runs (last_seen_at);
 
--- 0265: runs of the single point of failure check
+-- 0268: runs of the single point of failure check
 -- (netcontrol/routes/single_points.py, routes/db/single_points.py). One row
 -- is running at a time; result is the list as JSON once the run ends.
 CREATE TABLE IF NOT EXISTS single_point_runs (
