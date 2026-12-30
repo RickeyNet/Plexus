@@ -83,6 +83,7 @@ export function validateMapping(form: MappingForm): MappingFormErrors {
 export interface PresetForm {
   name: string;
   jobId: string;
+  saved?: boolean;
 }
 
 export type PresetFormErrors = Partial<Record<keyof PresetForm, string>>;
@@ -97,6 +98,6 @@ export function validatePreset(form: PresetForm): PresetFormErrors {
     errors.name = 'Use up to 80 letters, digits, spaces, dots, dashes or underscores.';
   else if (/ confirm$/i.test(name)) errors.name = 'The name cannot end with "confirm".';
   if (!/^\d+$/.test(form.jobId.trim()) || Number(form.jobId) < 1)
-    errors.jobId = 'Enter the number of a job to copy, from the Jobs page.';
+    errors.jobId = form.saved ? 'Choose a saved job.' : 'Enter the number of a job to copy, from the Jobs page.';
   return errors;
 }

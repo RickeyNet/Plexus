@@ -12,6 +12,7 @@ import itertools
 import json
 import re
 import time
+from importlib import import_module
 from urllib.parse import urlencode
 
 import pytest
@@ -22,6 +23,7 @@ from netcontrol.chatops.replies import Action, Reply
 from netcontrol.routes import chatops as chatops_routes, notification_channels as nc, state
 from starlette.testclient import TestClient
 
+import pg_raw
 from mcp_helpers import CsrfClient, admin_client, user_client
 
 ADMIN = "/api/admin/chatops"
@@ -451,6 +453,36 @@ async def _seed_job(launched_by: str, *, permissions: dict | None = None) -> int
     host = await db.add_host(group, "lab-sw-01", "192.0.2.50", "cisco_ios")
     playbook = await db.create_playbook("Backup configs", "backup_configs.py", permissions=permissions)
     return await db.create_job(playbook, None, None, None, True, launched_by=launched_by, host_ids=[host])
+
+
+async def test_upgrade_keeps_copied_preset_runnable(no_job_queue):
+    """Start with the old columns and a copied spec, then repeat the upgrade."""
+    from netcontrol.routes.jobs import job_clone_spec
+
+    admin = await _admin_chat()
+    source = await _seed_job("chat-admin")
+    spec = job_clone_spec(await db.get_job(source))
+    await pg_raw.execute("ALTER TABLE chatops_job_presets DROP COLUMN saved_job_id")
+    await pg_raw.execute(
+        "INSERT INTO chatops_job_presets (name, spec, source_job_id, playbook_name) VALUES ($1,$2,$3,$4)",
+        "legacy backup",
+        json.dumps(spec),
+        source,
+        "Backup configs",
+    )
+    migration = import_module("routes.migrations.0262_chatops_saved_jobs")
+    conn = await db.get_db()
+    try:
+        await migration.up(conn)
+        await migration.up(conn)
+    finally:
+        await conn.close()
+    preset = await db.get_chatops_job_preset_by_name("legacy backup")
+    assert preset["saved_job_id"] is None and preset["spec"] == spec
+    reply = await dispatcher.handle(admin, "run legacy backup", ALL)
+    queued = await db.get_job(_job_id(reply))
+    assert queued["dry_run"] and queued["saved_job_id"] is None
+    assert json.loads(queued["host_ids"]) == spec["host_ids"]
 
 
 async def test_jobs_job_and_presets(no_job_queue):

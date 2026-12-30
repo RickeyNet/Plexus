@@ -83,10 +83,11 @@ A command runs only when all of these hold:
 4. That user is not limited to selected inventory groups: such accounts are
    refused, as they are for AI access, because the query commands do not
    apply object scope.
-5. For `run`: the playbook's own run (and, for a commit preset, commit)
-   rule allows the user, an Ansible playbook needs an admin, and the
-   preset's credential must be one the user may use (see
-   [jobs.md](jobs.md)). `job <id>` shows other people's jobs only to admins.
+5. For `run`: the playbook's run rule (and for a commit preset, its commit
+   rule) allows the user. Ansible playbooks need an admin. The user needs
+   access to the credential and, for a linked preset, the saved job itself
+   (see [Job presets](#job-presets)). `job <id>` shows other people's jobs
+   only to admins.
 
 Each chat user may send 30 commands a minute; more are refused until the
 minute passes.
@@ -262,19 +263,39 @@ account, or to one that must change its password first, gives no access
 
 ## Job presets
 
-A preset is the allowlist entry for `/plexus run`. **Settings > ChatOps > Job
-presets**: give it a name and the number of a job to copy (from the Jobs
-page). Plexus copies that job's playbook, targets (hosts, inventory group,
-dynamic group or addresses), credential, template, priority and inputs, so
-later changes to the job history do not change the preset. Each preset runs
-as a **dry run** unless **Run with commit** is set; a commit preset asks for
-confirmation in chat (a **Run with commit** button, or
-`/plexus run <name> confirm`). A preset can be disabled without deleting it.
+An admin approves a job for chat in **Settings > ChatOps > Job presets**.
+Enter the name people will type after `/plexus run`, choose a **Source**,
+then select **Add preset**. Saving or sharing a job alone does not approve
+it for chat.
 
-The job is queued as the chat user (`launched_by`), so the usual job checks
-apply: the playbook's run and commit rules, admin only for Ansible, and the
-credential must be one that user may use. Launches are audited as
-`jobs` / `job.launch` with `via=chatops:<platform>`.
+| Source | What runs |
+|---|---|
+| **Job number** | Enter the number of a previous job. Plexus copies its playbook, targets, credential, template, priority and inputs. The chat user must be allowed to use that credential. Existing presets keep their copies after an upgrade, even if the original job leaves the history. |
+| **Saved job** | Pick a [saved job](jobs.md#saved-jobs) by name and owner. Chat uses its stored targets, instructions, priority and inputs, even for fields normally asked at launch. Each person runs it with their own remembered credential. |
+
+Every preset defaults to **dry run**, even if the saved job normally commits.
+With **Run with commit** selected, `/plexus run <name>` asks for confirmation.
+Press **Run with commit** or type `/plexus run <name> confirm`. Plexus checks
+the preset and the person confirming again. Confirmation does not replace
+any separate approval the playbook requires. You can disable a preset
+without deleting it.
+
+For a saved job:
+
+- Only people who can use the job see the preset in `/plexus run`. Others
+  get the same answer as for an unknown preset.
+- Before your first chat launch, choose your own credential for the job in
+  **Change > Delegator > Saved Jobs**. A dry run there with **Your credential**
+  selected remembers it. Chat never borrows the owner's credential or
+  falls back to the default.
+- Editing the saved job invalidates its chat approval. **Job presets** marks
+  changed or deleted jobs. Review a changed job and delete and recreate the
+  preset to approve the new version. A deleted job cannot run from its old preset.
+
+Plexus records the mapped user as the launcher. Saved jobs go through the
+same checks as a launch from **Saved Jobs**, including access to the targets,
+task, credential and secret variables. Launches are audited as `jobs` /
+`job.launch` with `via=chatops:<platform>`.
 
 ## Alert notifications with an Acknowledge button
 
@@ -348,4 +369,4 @@ configuration changes are `chatops` / `bot.update`, `bot.delete`,
 | "needs the ... feature" | Grant the feature to the user's access group |
 | Webex never answers | No bot access token stored, or no `messages` webhook; in a group space the bot must be mentioned |
 | No Acknowledge button on an alert | `ack` is not allowed on the bot |
-| "The preset's credential is not one your Plexus account may use" | The copied job used a credential the chat user does not own; copy a job that uses theirs or a credential they own |
+| "The preset's credential is not one your Plexus account may use" | The copied job used another person's credential. Use a saved job preset so each person can select their own credential. |

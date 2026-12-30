@@ -72,6 +72,11 @@ def _preset(row: dict | None) -> dict | None:
     except TypeError, ValueError:
         spec = {}
     item["spec"] = spec if isinstance(spec, dict) else {}
+    # The approval version survives ON DELETE SET NULL. A broken link
+    # must never fall through to launching the old-style copied spec.
+    linked = item.get("saved_job_id") is not None
+    item["saved_job_missing"] = not linked and "saved_job_version" in item["spec"]
+    item["saved_job_changed"] = linked and item["spec"].get("saved_job_version") != item["current_version"]
     item["commit"] = bool(item.pop("commit_mode", 0))
     item["enabled"] = bool(item.get("enabled"))
     return item
@@ -250,31 +255,52 @@ async def delete_chatops_user_mapping(mapping_id: int) -> dict | None:
 # ── Job presets ──────────────────────────────────────────────────────────────
 
 
-async def list_chatops_job_presets(enabled_only: bool = False) -> list[dict]:
+async def list_chatops_job_presets(
+    enabled_only: bool = False,
+    *,
+    user_id: int | None = None,
+    access_group_ids: tuple[int, ...] = (),
+    name: str | None = None,
+    preset_id: int | None = None,
+) -> list[dict]:
+    """The admin list, or the presets visible to a mapped user. A name
+    lookup applies the same sharing rule before offering confirmation."""
+    conditions = []
+    params: list = []
+    if enabled_only:
+        conditions.append("p.enabled = 1")
+    if name is not None:
+        conditions.append("lower(p.name) = ?")
+        params.append(name.strip().lower())
+    if preset_id is not None:
+        conditions.append("p.id = ?")
+        params.append(int(preset_id))
+    access, values = _dbcore.saved_job_access_condition(user_id, access_group_ids)
+    if access:
+        conditions.append(f"(p.saved_job_id IS NULL OR {access})")
+        params.extend(values)
+    where = "WHERE " + " AND ".join(conditions) if conditions else ""
     db = await _dbcore.get_db(read_only=True)
     try:
-        where = "WHERE enabled = 1" if enabled_only else ""
-        cursor = await db.execute(f"SELECT * FROM chatops_job_presets {where} ORDER BY lower(name)")  # nosec B608
+        cursor = await db.execute(
+            "SELECT p.*, s.name AS saved_job_name, s.version AS current_version "  # nosec B608 - bound filters
+            "FROM chatops_job_presets p LEFT JOIN saved_jobs s ON s.id = p.saved_job_id "
+            f"{where} ORDER BY lower(p.name)",
+            tuple(params),
+        )
         return [p for p in (_preset(r) for r in rows_to_list(await cursor.fetchall())) if p]
     finally:
         await db.close()
 
 
-async def _preset_where(where: str, value: object) -> dict | None:
-    db = await _dbcore.get_db(read_only=True)
-    try:
-        cursor = await db.execute(f"SELECT * FROM chatops_job_presets WHERE {where}", (value,))  # nosec B608
-        return _preset(row_to_dict(await cursor.fetchone()))
-    finally:
-        await db.close()
-
-
 async def get_chatops_job_preset(preset_id: int) -> dict | None:
-    return await _preset_where("id = ?", int(preset_id))
+    rows = await list_chatops_job_presets(preset_id=preset_id)
+    return rows[0] if rows else None
 
 
 async def get_chatops_job_preset_by_name(name: str) -> dict | None:
-    return await _preset_where("lower(name) = ?", (name or "").strip().lower())
+    rows = await list_chatops_job_presets(name=name)
+    return rows[0] if rows else None
 
 
 async def create_chatops_job_preset(
@@ -283,6 +309,7 @@ async def create_chatops_job_preset(
     description: str,
     spec: dict,
     source_job_id: int | None,
+    saved_job_id: int | None = None,
     playbook_name: str,
     commit: bool,
     enabled: bool,
@@ -294,14 +321,15 @@ async def create_chatops_job_preset(
     try:
         cursor = await db.execute(
             """INSERT INTO chatops_job_presets
-                   (name, description, spec, source_job_id, playbook_name, commit_mode, enabled,
+                   (name, description, spec, source_job_id, saved_job_id, playbook_name, commit_mode, enabled,
                     created_by, created_at, updated_by, updated_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING id""",
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id""",
             (
                 name,
                 description,
                 json.dumps(spec),
                 source_job_id,
+                saved_job_id,
                 playbook_name,
                 1 if commit else 0,
                 1 if enabled else 0,

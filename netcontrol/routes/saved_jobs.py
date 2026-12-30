@@ -49,6 +49,7 @@ from netcontrol.routes.jobs import (
 )
 from netcontrol.routes.playbooks import effective_input_schema
 from netcontrol.routes.shared import (
+    MappedUserRequest,
     _audit,
     _corr_id,
     _get_session,
@@ -676,9 +677,19 @@ async def _launch_credential(request: Request, row: dict, body: SavedJobLaunch) 
 async def launch_saved_job(saved_job_id: int, body: SavedJobLaunch, request: Request):
     """Launch the saved job as the caller: an ordinary job, launched by
     them, with their own credential, after every check a launch makes."""
+    return await launch_saved_job_from_request(saved_job_id, body, request)
+
+
+async def launch_saved_job_from_request(
+    saved_job_id: int, body: SavedJobLaunch, request: Request, *, chat_context: str = ""
+) -> dict:
+    """Chat uses the same checks, but needs an explicit remembered choice:
+    never silently substitute a default credential for a chat user."""
     row, caller = await _require_saved_job(request, saved_job_id)
     await _require_version(row, caller, body.version, "launch")
     _refuse_locked(row, body)
+    if isinstance(request, MappedUserRequest) and row.get("my_credential_id") is None:
+        raise _field_error("credential_id", "Choose a credential for this saved job in Plexus first.")
 
     # What is gone and was not replaced by the request stops the launch. A
     # missing or unfit input is refused per field by the launch itself.
@@ -710,7 +721,9 @@ async def launch_saved_job(saved_job_id: int, body: SavedJobLaunch, request: Req
         credential_id=await _launch_credential(request, row, body),
     )
     try:
-        result = await launch_from_request(launch, request, saved_job={"id": saved_job_id, "name": row["name"]})
+        result = await launch_from_request(
+            launch, request, saved_job={"id": saved_job_id, "name": row["name"]}, audit_context=chat_context
+        )
     except HTTPException:
         raise
     except Exception as exc:

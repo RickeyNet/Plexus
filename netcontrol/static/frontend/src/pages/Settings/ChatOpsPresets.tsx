@@ -7,6 +7,7 @@ import {
   useDeleteChatJobPreset,
   useUpdateChatJobPreset,
 } from '@/api/chatops';
+import { useSavedJobs } from '@/api/savedJobs';
 import { Badge } from '@/components/Badge';
 import { BusyButton } from '@/components/BusyButton';
 import { Callout } from '@/components/Callout';
@@ -18,6 +19,7 @@ import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 import { PresetFormErrors, validatePreset } from '@/lib/chatops';
 import { usePendingKeys } from '@/lib/usePendingKeys';
+import { savedJobTargetLabel } from '@/pages/Jobs/savedJobs';
 
 import { CheckboxField, CheckboxRow, FormRow } from './FormFields';
 import { SectionCard } from './SectionCard';
@@ -27,6 +29,10 @@ function AddPresetForm() {
   const create = useCreateChatJobPreset();
   const [name, setName] = useState('');
   const [jobId, setJobId] = useState('');
+  const [saved, setSaved] = useState(false);
+  const [selection, setSelection] = useState('');
+  const jobs = useSavedJobs(saved);
+  const selected = jobs.data?.find((job) => `${job.id}:${job.version}` === selection);
   const [description, setDescription] = useState('');
   const [commit, setCommit] = useState(false);
   const [errors, setErrors] = useState<PresetFormErrors>({});
@@ -37,15 +43,21 @@ function AddPresetForm() {
       onSubmit={(e) => {
         e.preventDefault();
         setFailure(null);
-        const found = validatePreset({ name, jobId });
+        const found = validatePreset({ name, saved, jobId: saved ? String(selected?.id ?? '') : jobId });
         setErrors(found);
-        if (Object.keys(found).length) return;
+        if (Object.keys(found).length || (saved && !selected)) return;
         create.mutate(
-          { name: name.trim(), job_id: Number(jobId), description: description.trim(), commit, enabled: true },
+          {
+            name: name.trim(), description: description.trim(), commit, enabled: true,
+            ...(saved && selected
+              ? { saved_job_id: selected.id, saved_job_version: selected.version }
+              : { job_id: Number(jobId) }),
+          },
           {
             onSuccess: () => {
               setName('');
               setJobId('');
+              setSelection('');
               setDescription('');
               setCommit(false);
             },
@@ -72,19 +84,61 @@ function AddPresetForm() {
           <FieldError id={`${fid}-name-err`}>{errors.name}</FieldError>
         </div>
         <div className="form-group">
-          <label className="form-label" htmlFor={`${fid}-job`}>Copy job #</label>
-          <input
-            id={`${fid}-job`}
-            className="form-input"
-            inputMode="numeric"
-            value={jobId}
-            aria-invalid={!!errors.jobId}
-            aria-describedby={`${fid}-job-err`}
+          <label className="form-label" htmlFor={`${fid}-source`}>Source</label>
+          <select
+            id={`${fid}-source`}
+            className="form-select"
+            value={saved ? 'saved' : 'copy'}
             onChange={(e) => {
+              setSaved(e.target.value === 'saved');
               setErrors({ ...errors, jobId: undefined });
-              setJobId(e.target.value);
+              setFailure(null);
             }}
-          />
+          >
+            <option value="copy">Job number</option>
+            <option value="saved">Saved job</option>
+          </select>
+        </div>
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${fid}-job`}>{saved ? 'Saved job' : 'Copy job #'}</label>
+          {saved ? (
+            <>
+              <select
+                id={`${fid}-job`}
+                className="form-select"
+                value={selected ? selection : ''}
+                disabled={!jobs.data?.length}
+                aria-invalid={!!errors.jobId}
+                aria-describedby={`${fid}-job-err`}
+                onChange={(e) => {
+                  setErrors({ ...errors, jobId: undefined });
+                  setSelection(e.target.value);
+                }}
+              >
+                <option value="">{jobs.isPending ? 'Loading…' : jobs.data?.length === 0 ? 'No saved jobs' : 'Choose a saved job'}</option>
+                {jobs.data?.map((job) => (
+                  <option key={job.id} value={`${job.id}:${job.version}`}>
+                    {job.name} — {job.owner_name || 'No owner'} (#{job.id})
+                  </option>
+                ))}
+              </select>
+              {jobs.isError && <QueryError what="saved jobs" query={jobs} />}
+              {selected && <div className="text-muted">{selected.playbook_name} · {savedJobTargetLabel(selected)}</div>}
+            </>
+          ) : (
+            <input
+              id={`${fid}-job`}
+              className="form-input"
+              inputMode="numeric"
+              value={jobId}
+              aria-invalid={!!errors.jobId}
+              aria-describedby={`${fid}-job-err`}
+              onChange={(e) => {
+                setErrors({ ...errors, jobId: undefined });
+                setJobId(e.target.value);
+              }}
+            />
+          )}
           <FieldError id={`${fid}-job-err`}>{errors.jobId}</FieldError>
         </div>
         <div className="form-group form-wide">
@@ -100,7 +154,7 @@ function AddPresetForm() {
       <CheckboxRow>
         <CheckboxField label="Run with commit" checked={commit} onChange={setCommit} />
       </CheckboxRow>
-      <BusyButton type="submit" className="btn btn-primary" busy={create.isPending} busyLabel="Adding…">
+      <BusyButton type="submit" className="btn btn-primary" busy={create.isPending} busyLabel="Adding…" disabled={saved && !jobs.data?.length}>
         Add preset
       </BusyButton>
     </form>
@@ -140,9 +194,9 @@ export function ChatOpsPresets() {
       title="Job presets"
       description={
         <>
-          A preset copies a job&apos;s playbook, targets, credential, template and inputs. Chat users run it with{' '}
-          <code>/plexus run &lt;name&gt;</code> when <code>run</code> is allowed on the bot and they may run the
-          playbook (and commit, for commit presets) themselves. The credential must be one the chat user may use.
+          Approve a job for <code>/plexus run &lt;name&gt;</code>. A job number copies the launch, including its
+          credential. A saved job requires access to that job and each chat user&apos;s own remembered credential.
+          If the saved job changes, review it and recreate the preset.
         </>
       }
     >
@@ -173,6 +227,9 @@ export function ChatOpsPresets() {
                   <td>
                     {p.playbook_name}
                     {p.source_job_id && <div className="text-muted">from job #{p.source_job_id}</div>}
+                    {p.saved_job_id && <div className="text-muted">Saved job: {p.saved_job_name} (#{p.saved_job_id})</div>}
+                    {p.saved_job_missing && <Badge tone="warning" size="sm">Saved job deleted</Badge>}
+                    {p.saved_job_changed && <Badge tone="warning" size="sm">Saved job changed</Badge>}
                   </td>
                   <td>{p.targets || '-'}</td>
                   <td>
