@@ -100,7 +100,7 @@ def configs(monkeypatch) -> dict[int, str]:
 
 def test_every_device_and_every_link_that_is_up_is_failed_once():
     graph = _map()["graph"]
-    graph["edges"].append({**_edge("old", 1, f"{G}9", 4, f"{G}9"), "status": "down"})
+    graph["edges"].append({**_edge("old", 1, f"{G}9", 4, f"{G}9"), "status": "failed"})
     found, untied = single_points.candidates(graph)
     assert untied == []
     assert [c.key for c in found if c.kind == single_points.DEVICE] == [1, 2, 3, 4, BRANCH]
