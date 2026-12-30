@@ -10,14 +10,19 @@ from __future__ import annotations
 
 import copy
 import json
+import re
+from dataclasses import replace
+from pathlib import Path
 
 import netcontrol.routes.metrics_engine as metrics_engine
 import netcontrol.routes.state as state
 import pytest
 import routes.database as db
+import yaml
 from netcontrol import (
     custom_oids,
     device_definitions as dd,
+    device_recognition as recognition,
     environment_health as env,
     health_checks as hc,
     remote_poller as rp,
@@ -474,6 +479,132 @@ async def test_an_administrators_entries_come_before_a_definition():
     assert "acme_mode" not in {entry.metric_name for entry in entries}
 
 
+# ── Every shipped definition, against independent MIB instances ──────────────
+
+
+WALKS = Path(__file__).with_name("device_walks")
+_SOURCE = re.compile(r"^[A-Za-z][\w-]*-MIB::[A-Za-z][\w-]* (1\.3\.6\.1(?:\.\d+)+)$", re.MULTILINE)
+# Closed vocabulary: an arbitrary string could be a real short host name,
+# even if it contains neither an address nor a domain. Review new labels here.
+_WALK_TEXT = {"FortiGate", "PS2 Status", "Fan 1", "CPU Temp"}
+
+
+def _unique(pairs: list) -> dict:
+    fields = dict(pairs)
+    assert len(fields) == len(pairs), "duplicate field or instance in walk fixture"
+    return fields
+
+
+def _walk_fixture(definition: dd.Definition, folder: Path = WALKS) -> dict:
+    path = folder / f"{definition.key}.json"
+    assert path.is_file(), f"missing invented walk: {path.name}"
+    fixture = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique)
+    assert fixture.keys() == {"walk", "identity", "expected"}
+    rows = fixture["walk"]
+    assert isinstance(rows, dict) and rows, "empty walk"
+    assert isinstance(fixture["expected"], dict) and fixture["expected"], "missing expected readings"
+    sources = set(_SOURCE.findall(definition.notes))
+    assert sources, "cite MODULE-MIB::object and its numeric OID in notes"
+    assert set(definition.match.sys_object_id) <= sources, "uncited sysObjectID prefix"
+    for oid, value in rows.items():
+        # One instance arc only. In particular, don't silently accept an
+        # address encoded as a table index, or treat arbitrary text as an OID.
+        assert custom_oids.OID_RE.fullmatch(oid) and oid.rpartition(".")[0] in sources, f"uncited walk object: {oid}"
+        if oid == recognition.SYS_OBJECT_ID_OID:
+            assert custom_oids.OID_RE.fullmatch(value) and (value in sources or value.rpartition(".")[0] in sources)
+        elif type(value) is not int:
+            if not isinstance(value, str) or not (
+                value in _WALK_TEXT or re.fullmatch(r"device-[0-9]+\.example\.com|EXAMPLE[0-9]+", value)
+            ):
+                raise ValueError(f"unapproved walk text at {oid}; use invented values only")
+    return fixture
+
+
+def _check_declared_objects(definition: dd.Definition, rows: dict, expected: dict) -> None:
+    # Omitted sections inherit fallback OIDs. Only require samples for the
+    # sections the author actually declared.
+    data = yaml.safe_load((dd.FOLDER / f"{definition.key}.yaml").read_bytes())
+    columns = {oid.rpartition(".")[0] for oid in rows}
+    for section, metric, fields in (
+        ("cpu", "cpu_percent", ("cpu_oid",)),
+        ("memory", "memory_percent", ("mem_used_oid", "mem_free_oid", "mem_total_oid")),
+        ("uptime", "uptime_seconds", ("uptime_oid",)),
+    ):
+        oids = {definition.oids[key] for key in fields if definition.oids[key]}
+        if section in data and oids:
+            assert oids <= rows.keys() | columns, f"missing {section} instances"
+            assert metric in expected, f"missing expected {metric}"
+    health_keys = {check.kind: check.result_key for check in hc.CHECKS}
+    for table in definition.health or ():
+        if "table" in table:
+            assert table["state_oid"] in columns
+            if "name_oid" in table:
+                assert table["name_oid"] in columns
+            assert all(expected.get(health_keys[kind]) for kind in table["kinds"]), "missing expected table states"
+    for entry in definition.readings:
+        assert entry.oid in (columns if entry.table else rows)
+        assert not entry.label_oid or entry.label_oid in columns
+        assert entry.metric in {row[0] for row in expected["custom_values"]}
+
+
+@pytest.mark.parametrize("key", sorted(p.stem for p in dd.FOLDER.glob("*.yaml")))
+async def test_shipped_definition_against_its_walk(key, monkeypatch):
+    # Collect from the shipping folder, never from the fixtures or just the
+    # definitions the tolerant runtime loader happened to accept.
+    loaded = dd.loaded()
+    assert not loaded.problems
+    definition = next(d for d in loaded.definitions if d.key == key)
+    fixture = _walk_fixture(definition)
+    rows = fixture["walk"]
+    _check_declared_objects(definition, rows, fixture["expected"])
+    match = recognition.recognise(rows.get(recognition.SYS_OBJECT_ID_OID, ""), rows.get("1.3.6.1.2.1.1.1.0", ""), rows)
+    assert match.definition == definition
+    # Identity sources are raw scalar instances in the definition format.
+    identity = {field: [rows[source.oid] for source in sources] for field, sources in definition.identity.items()}
+    assert identity == fixture["identity"]
+
+    _, host_id = await add_host(definition.device_type)
+    agent = Agent(rows, rows)
+    result = await poll(monkeypatch, await db.get_host(host_id), agent)
+    metrics = (
+        "cpu_percent",
+        "memory_percent",
+        "memory_used_mb",
+        "memory_total_mb",
+        "uptime_seconds",
+        "custom_metrics",
+        "custom_values",
+    )
+    actual = {name: result[name] for name in metrics if result.get(name) is not None}
+    for check in (*hc.CHECKS, *hc.STATE_ONLY_CHECKS):
+        items = (result.get(check.result_key) or {}).get(check.items_key)
+        if items:
+            actual[check.result_key] = {str(item["index"]): [item["class"], item["name"]] for item in items}
+    assert actual == fixture["expected"]
+
+
+def test_a_shipped_definition_needs_a_walk_and_sources(tmp_path):
+    definition = dd.load_folder().by_type["fortinet"]
+    with pytest.raises(AssertionError, match="missing invented walk"):
+        _walk_fixture(definition, tmp_path)
+    with pytest.raises(AssertionError, match="cite MODULE-MIB"):
+        _walk_fixture(replace(definition, notes="Source to be confirmed"))
+    with pytest.raises(AssertionError, match="uncited walk object"):
+        _walk_fixture(replace(definition, notes=definition.notes.replace("SNMPv2-MIB::sysName", "unknown")))
+
+
+@pytest.mark.parametrize(
+    "text", ["example-edge", "edge.example.com", "Fan 1 at example-edge", "192.0.2.8", "2001:db8::8"]
+)
+def test_walk_rejects_unapproved_names_and_addresses_anywhere(tmp_path, text):
+    definition = dd.load_folder().by_type["fortinet"]
+    fixture = _walk_fixture(definition)
+    fixture["walk"]["1.3.6.1.4.1.12356.101.4.3.2.1.2.4"] = text
+    (tmp_path / f"{definition.key}.json").write_text(json.dumps(fixture), encoding="utf-8")
+    with pytest.raises(ValueError, match="unapproved walk text"):
+        _walk_fixture(definition, tmp_path)
+
+
 # ── The vendors supported before ─────────────────────────────────────────────
 
 
@@ -481,6 +612,7 @@ def test_every_builtin_file_loads():
     loaded = dd.load_folder()
     assert loaded.problems == ()
     assert loaded.definitions and all(d.key and d.revision >= 1 for d in loaded.definitions)
+    assert {d.key for d in loaded.definitions} == {p.stem for p in WALKS.glob("*.json")}
     fortigate = loaded.by_type["fortinet"]
     assert fortigate.oid_map() == metrics_engine.VENDOR_OID_DEFAULTS["fortinet"]
     assert fortigate.plan is not None

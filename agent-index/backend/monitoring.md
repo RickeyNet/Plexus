@@ -144,7 +144,10 @@ server); new table: a `_retention_steps` row.
 
 See [loops.md](loops.md).
 
-## Recipes: add a metric or an alert type
+## Recipes: add a device definition, metric or alert type
+
+For built-in SNMP definitions, follow [Add a device definition](device-definitions.md)
+for the file, MIB sources, invented walk and CI checks.
 
 Steps: skill `add-monitoring-metric-or-alert`.
 
