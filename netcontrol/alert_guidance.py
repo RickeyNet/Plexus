@@ -512,8 +512,8 @@ ALERT_TYPE_ENTRIES: dict[str, dict[str, Any]] = {
     ),
     "server_agent": _entry(
         "A server agent reported a problem",
-        "A Linux server agent reported a posture problem (disk, memory, a service, a package with a known "
-        "CVE), or stopped reporting.",
+        "A Linux or Windows server agent reported a problem (a full disk or volume, a stopped service, a "
+        "package with a known CVE), or stopped reporting.",
         (
             "A resource running low or a service stopped on that server.",
             "An installed package with a known vulnerability.",

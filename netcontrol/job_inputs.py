@@ -587,6 +587,11 @@ async def _role_and_groups(user: dict | None) -> tuple[str, list[int]]:
     return str(user.get("role") or ""), await db.get_user_group_ids(int(user["id"]))
 
 
+# The name of a job kept for later (a ChatOps job preset, a saved job).
+JOB_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}$")
+JOB_NAME_RULE = "Use 1 to 80 letters, digits, spaces, dots, dashes or underscores, starting with a letter or digit."
+
+
 async def user_permissions(session: dict | None) -> tuple[str, list[int]]:
     """The caller's role and access group ids. No session is a server API
     token caller, which is admin-equivalent."""
