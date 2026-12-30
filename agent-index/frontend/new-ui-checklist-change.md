@@ -6,12 +6,13 @@ The Change pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out 
 
 ### Delegator (`/assignments`)
 
-Its other addresses (`/jobs`, `/saved-jobs`, `/approvals`, `/show-commands`, `/tasks`, `/instructions`, `/playbooks`, `/templates`) open the same page on one tab.
+Its other addresses (`/jobs`, `/saved-jobs`, `/job-schedules`, `/approvals`, `/show-commands`, `/tasks`, `/instructions`, `/playbooks`, `/templates`) open the same page on one tab.
 
 - [x] gate: sidebar entry needs any of `playbooks`, `jobs`, `templates`; a user without `jobs` is sent to the first tab they can open
 - [x] link: page help "Delegate Work to the Fleet", and a help line for each tab (Show Commands links its guide)
 - [x] tab: Assignments (needs `jobs`)
 - [ ] tab: Saved Jobs (needs `jobs`)
+- [ ] tab: Schedules (needs `jobs`): list with next run, last result and owner; New, Edit, Pause, Resume, Run Now and Delete with modify access; a schedule's page (`/job-schedules/<id>`) with its past runs
 - [x] tab: Approvals (needs the job approval right; admins always have it)
 - [x] tab: Show Commands (needs `jobs`)
 - [x] tab: Tasks (needs `playbooks`)
