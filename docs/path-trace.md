@@ -1827,6 +1827,79 @@ A device with no routing data, such as an external neighbor, is passed over
 the shortest way on the map, each such hop with one unknown item, and the
 asymmetry line then says *unknown*.
 
+### Routing state for backup paths
+
+A route table holds the routes a device uses now. What it would use if a
+link or a neighbor were lost is elsewhere on the device: the second OSPF
+path is in the link-state database, the second BGP path in the BGP table,
+the other gateway of a pair in the group's state. Plexus reads and keeps
+that too, so that the next path can be worked out from collected facts and
+never guessed. A trace does not use it yet: it is collected now so that the
+history is there when it does.
+
+It is read on the SSH session that already reads the route table, with no
+sign-in of its own: by **Sources > All other devices (SSH) > Collect**, and
+by the monitoring poll each time it takes the full route table (**Full
+route table interval**, when **Collect routes** is on). Every command is a
+read-only show command on the platform's
+[allow list](command-runner.md#what-may-be-sent); nothing is read over SNMP.
+In a poll the reads come last and stop after 20 seconds or 1,000,000
+characters, in a collection after 60 seconds: a part that was not read
+keeps what was stored before.
+
+| Kept | What it holds |
+|------|---------------|
+| OSPF | The link-state database (router, network, summary, ASBR summary, external and NSSA external entries, per process and area), the OSPF interfaces with area and cost, and the neighbors. Read only from a device that runs OSPF. |
+| BGP | The sessions (peer, AS, state, the address or interface the session is sourced from) and every path, not only the best, of the prefixes that are kept; the prefixes advertised to up to 8 established outside peers. |
+| Gateway groups | HSRP, VRRP and Arista virtual-router groups: state and virtual address and, where the platform prints them, priority, preempt and what is tracked. |
+| Port channels | Each port channel, its members and whether each member is bundled now. |
+| Spanning tree | Per instance the mode, bridge priority and root; per port the role, state, cost and whether it filters BPDUs; the ports that are inconsistent or err-disabled. |
+| Firewall pair | The two units, which is primary, whether the secondary is ready, whether the configuration is in sync, and the interfaces the pair monitors with their state. |
+
+**Which BGP prefixes are kept.** The default route, every prefix that is
+not public address space, every prefix the router originates itself (its
+own ranges), and nothing else: a full internet table is never stored. A
+table of more than 20,000 prefixes is not read at all; the sessions are
+still kept, and the capture is marked as cut short. Only the IPv4 unicast
+table of the global routing table is read, not the tables of VRFs.
+
+**What is read on which platform.** A platform with no reader for a row is
+recorded as *unknown* for it, with the reason **Not read on this
+platform**. It is never recorded as "none": an unknown part stays unknown
+to whatever uses it.
+
+| Platform | OSPF | BGP | Gateway groups | Port channels | Spanning tree | Firewall pair |
+|----------|------|-----|----------------|---------------|---------------|---------------|
+| Cisco IOS, IOS-XE | Yes | Yes | State, address, priority, preempt, tracking | Yes | Yes | Unknown |
+| Fortinet FortiOS | Yes | Yes (no advertised prefixes) | Unknown | Unknown | Unknown | Yes (`get system ha status`) |
+| Arista EOS | Unknown | Unknown | VRRP and virtual-router state and address | Yes | Unknown | Unknown |
+| Aruba AOS-CX | Unknown | Unknown | VRRP state, address, priority, preempt | Yes | Unknown | Unknown |
+| Cisco NX-OS, IOS-XR, Juniper Junos, Aruba AOS-Switch | Unknown | Unknown | State and address | Members; bundled state on NX-OS and Junos | Unknown | Unknown |
+| Cisco ASA and FTD, Palo Alto PAN-OS, OPNsense, any other type | Unknown | Unknown | Unknown | Unknown | Unknown | Unknown |
+
+An AOS-CX active gateway and the minimum number of links of a port channel
+are settings, not state: they are in the
+[configuration backup](#inventory-devices-and-configuration-backups), not
+here. The port state and role spanning tree gives each port per VLAN is
+collected as before, for every platform the map reads it from.
+
+A part is also *unknown*, with its reason, when the device refuses the
+command or prints an answer Plexus does not recognise, and when the parsed
+capture is larger than the storage limit (20,000 database entries, BGP
+paths or spanning tree ports, or 2,000,000 characters). A device that does
+not answer in time changes nothing: its last capture stays, with the time
+it was last confirmed. OSPF or BGP is recorded as not running only when the
+device prints nothing or says so itself (*BGP not active*); any other
+answer with nothing to read in it is *unknown*. For gateway groups, port
+channels and spanning tree, a device that refuses the command is recorded
+as having none: a router without switch ports refuses them.
+
+A capture is stored only when it differs from the device's last one of the
+same kind; ages, timers and counters are left out so that an unchanged
+network writes nothing. Captures are pruned with the route tables
+([DATA_RETENTION.md](../DATA_RETENTION.md)), the newest of each kind kept. A device collected
+before this was added has no capture until it is read again.
+
 ## Replies and asymmetry
 
 The replies are traced from the destination back to the source, with the

@@ -196,6 +196,8 @@ _IOS_ALLOWED = (
     "show ipv6 neighbors",
     "show ip ospf neighbor",
     "show ip ospf interface",
+    # The link-state database, read for the routing state (netcontrol/routing_state.py).
+    "show ip ospf database",
     "show ip eigrp neighbors",
     "show isis neighbors",
     "show ip bgp",
@@ -793,8 +795,13 @@ FORTINET_FORTIOS = ShowCommands(
         "get hardware nic",
         "get router info routing-table",
         "get router info ospf neighbor",
+        # The OSPF interfaces and link-state database and the BGP table, read
+        # for the routing state (netcontrol/routing_state.py).
+        "get router info ospf interface",
+        "get router info ospf database",
         "get router info bgp summary",
         "get router info bgp neighbors",
+        "get router info bgp network",
         "get router info6 routing-table",
         "get vpn ipsec tunnel summary",
         "get vpn ssl monitor",
