@@ -271,6 +271,22 @@ ALERT_TYPE_ENTRIES: dict[str, dict[str, Any]] = {
         ),
         None,
     ),
+    "single_point": _entry(
+        "A backup was lost",
+        "A device, link or circuit that had a backup is now a single point of failure: the check of the map found "
+        "that its loss alone would take down a service, cut a saved path or cut devices off.",
+        (
+            "The other link, device or circuit that carried the backup is down.",
+            "A route, a redundancy group or a standby unit that the backup path needs changed or is not ready.",
+            "A service lost the other member of a redundancy group.",
+        ),
+        (
+            "Open Topology and simulate the failure of what the alert names to see what its loss would cut off.",
+            "Look for a down link, device or circuit beside it, and for other open alerts on those devices.",
+            "If it is meant to have no backup, accept it as a known single point with the reason.",
+        ),
+        None,
+    ),
     "watched_address": _entry(
         "A watched address appeared or moved",
         "A MAC address on the watch list was seen after being away, or on another switch port than before.",

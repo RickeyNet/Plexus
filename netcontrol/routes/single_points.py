@@ -16,6 +16,17 @@ is ``netcontrol.single_points``, the rows ``routes.db.single_points``.
 - ``status``: the run in progress, the newest run, and the newest list.
 - ``cancel``: the user who started the run, or an administrator, asks it to
   stop; it keeps what it has finished.
+- ``single_points_loop``: starts a run every ``interval_hours`` of the
+  setting (``state.SINGLE_POINT_SCHEDULE_CONFIG``, auth setting
+  ``single_point_schedule``) while it is enabled, once between the servers
+  of a database. A scheduled run that died with its server is started again
+  once, not a whole interval later.
+
+A run that ends hands what it decided of every candidate to
+``single_point_watch.judge``, which alerts when a backup is lost and resolves
+the alert when it is back. Only a run that checked services and circuits is
+judged: one started by an account without them sees less and would call
+redundant what is not.
 
 A server that stops mid-run leaves its row ``running``; its claim goes
 stale after ``STALE_SECONDS`` and the next look marks it ``interrupted``.
@@ -35,12 +46,15 @@ from typing import Any
 import routes.database as db
 from fastapi import HTTPException
 
+import netcontrol.routes.state as state
 from netcontrol import failure_impact, single_points
 from netcontrol.integrations.pathtrace import failure
 from netcontrol.integrations.pathtrace.engine import Tracer
 from netcontrol.integrations.pathtrace.offline import graph_node_id
+from netcontrol.routes import single_point_watch
 from netcontrol.routes.failure_simulation import simulate_flow
 from netcontrol.routes.shared import _audit, _corr_id, _session_user, caller_features, caller_is_admin
+from netcontrol.schedule_wake import ScheduleWake, claim_gap, run_on_schedule
 from netcontrol.task_supervision import supervise_task
 from netcontrol.telemetry import configure_logging
 
@@ -48,12 +62,17 @@ __all__ = [
     "CANCELLED",
     "DONE",
     "INCOMPLETE",
+    "LOOP_NAME",
     "RUN_SECONDS",
+    "SCHEDULED_BY",
     "STALE_SECONDS",
     "cancel",
+    "scheduled_pass",
+    "single_points_loop",
     "start",
     "status",
     "survey",
+    "wake_schedule",
 ]
 
 LOGGER = configure_logging("plexus.single_points")
@@ -81,6 +100,16 @@ NO_SERVICES = "Services were not checked: the account that started the run has n
 NO_CIRCUITS = "Circuits were not checked: the account that started the run has no access to Circuits."
 HIDDEN_SERVICES = "Services are not named: your account has no access to Monitoring."
 HIDDEN_CIRCUITS = "Circuits are not listed: your account has no access to Circuits."
+# Who a scheduled run is started by, in its row and the audit log.
+SCHEDULED_BY = "schedule"
+# The claim of the scheduled start between the servers of a database (``db.claim_scheduled_run``).
+RUN_NAME = "single_points"
+# The loop's heartbeat name (System health, ``poller_health``).
+LOOP_NAME = "Single points of failure"
+# How often the loop looks whether a scheduled run is due.
+CHECK_SECONDS = 300.0
+SCHEDULE_WAKE = ScheduleWake()
+_NO_MARK: dict[str, Any] = {"lost_backup": False, "since": None, "alerted": False, "accepted": None}
 
 Beat = Callable[[int, int, str], Awaitable[bool]]
 
@@ -149,7 +178,11 @@ async def survey(
     answers false the run is cancelled, and after ``seconds`` it is
     incomplete. Either way the list holds what was finished, and every
     candidate not looked at in full is in ``not_checked`` unless what was
-    seen of it already cuts something off."""
+    seen of it already cuts something off. ``verdicts`` in the list is what
+    the run decided of every candidate (``single_points.verdicts``), for the
+    watch; the run takes it out before it stores the list.
+    ``saved_paths.untraced`` counts the saved paths whose trace as the
+    network stands could not start."""
     deadline = time.monotonic() + seconds
     ended = DONE
     done = total = 0
@@ -171,6 +204,7 @@ async def survey(
     index = single_points.PathIndex(sources, tracer.ip_owner)
     usable: dict[int, dict] = {}
     skipped: list[dict] = []
+    untraced = 0
     for path in paths:
         why = failure_impact.unsimulated(path)
         if not why and not await go_on(TRACING):
@@ -183,6 +217,7 @@ async def survey(
             except ValueError as exc:
                 # What a trace says of a flow it cannot start (an end that is in no network, ...).
                 why = str(exc)
+                untraced += 1
         if why:
             skipped.append(failure_impact.path_skipped(path, why))
             continue
@@ -203,7 +238,8 @@ async def survey(
                 for service in members.get(host, []) if isinstance(host, int) else []:
                     if service not in touched:
                         touched.append(service)
-            tallies[at].weigh(reached, plan.labels, failure_impact.service_rows(touched, reached))
+            rows = failure_impact.service_rows(touched, reached, include_unavailable=True)
+            tallies[at].weigh(reached, plan.labels, rows)
             mine = index.paths_for(found[at], removed)
             if mine:
                 tallies[at].pending = len(mine)
@@ -264,8 +300,11 @@ async def survey(
         left_out.append(
             f"{len(skipped)} saved path(s) were not checked against any failure: saved_paths.not_checked says why."
         )
+    if index.has_broken_path or untraced:
+        left_out.append("A saved path is not working or could not be traced. This run cannot confirm any backups.")
     body.update(
-        saved_paths={"total": len(paths), "checked": len(usable), "not_checked": skipped},
+        saved_paths={"total": len(paths), "checked": len(usable), "not_checked": skipped, "untraced": untraced},
+        verdicts=single_points.verdicts(tallies, paths_complete=not index.has_broken_path and not untraced),
         services_checked=len(services),
         progress={"done": done, "total": total},
         left_out=left_out,
@@ -303,13 +342,16 @@ async def _run(
         services = await db.list_services(enabled_only=True) if with_services else []
         circuits = await db.list_circuits() if with_circuits else []
         body, ended = await survey(sources, paths, services, circuits, beat=_beat_of(run_id))
+        verdicts = body.pop("verdicts")
         if not with_services:
             body["left_out"].append(NO_SERVICES)
         if not with_circuits:
             body["left_out"].append(NO_CIRCUITS)
         progress = body["progress"]
         await db.beat_single_point_run(run_id, progress["done"], progress["total"], "", datetime.now(UTC))
-        await db.finish_single_point_run(run_id, ended, datetime.now(UTC), result=body)
+        stored = await db.finish_single_point_run(run_id, ended, datetime.now(UTC), result=body)
+        if stored and with_services and with_circuits:
+            await _judge(run_id, verdicts, restores=ended == DONE and not body["saved_paths"]["untraced"])
     except asyncio.CancelledError:
         # The server is stopping: say so now rather than leave the row to go stale.
         try:
@@ -328,6 +370,26 @@ async def _run(
         LOGGER.exception("single points: run %s failed", run_id)
         await db.finish_single_point_run(
             run_id, FAILED, datetime.now(UTC), error="The check failed. The server log says why."
+        )
+
+
+async def _judge(run_id: int, verdicts: list[dict], *, restores: bool) -> None:
+    """Hand a stored run to the watch. Its list stands whatever happens
+    here: the next run judges again."""
+    try:
+        counts = await single_point_watch.judge(verdicts, restores=restores)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - the list is stored either way
+        LOGGER.warning("single points: run %s was not judged: %s", run_id, type(exc).__name__)
+        return
+    if any(counts.values()):
+        LOGGER.info(
+            "single points: run %s: alerts raised %d, resolved %d, losses held for the next run %d",
+            run_id,
+            counts["raised"],
+            counts["resolved"],
+            counts["held"],
         )
 
 
@@ -356,6 +418,7 @@ async def start(request: Any, load_sources: Callable[[], Awaitable[dict[str, Any
     if run_id is None:
         _all, running = await _runs()
         who = (running or {}).get("started_by") or "another user"
+        who = "the schedule" if who == SCHEDULED_BY else who
         raise HTTPException(
             status_code=409,
             detail=f"A check started by {who} is running. Wait for it to end, or cancel it, then start again.",
@@ -401,15 +464,25 @@ def _visible(report: dict | None, features: frozenset[str] | None) -> dict | Non
 async def status(request: Any) -> dict[str, Any]:
     """``running``: the run in progress with ``done``, ``total`` and
     ``phase`` (``None``: none). ``last``: the newest run, whatever its end.
-    ``report``: the newest list, with the run it is from."""
+    ``report``: the newest list, with the run it is from; each of its
+    ``single_points`` has ``watch`` (``single_point_watch.marks``).
+    ``schedule``: the setting of the scheduled run."""
     runs, running = await _runs()
-    report = await db.get_single_point_report()
+    report = _visible(await db.get_single_point_report(), await caller_features(request))
+    if report is not None:
+        # What the watch holds of each single point now: it may have been accepted since the run.
+        held = await single_point_watch.marks()
+        report["single_points"] = [
+            {**row, "watch": held.get((str(row["kind"]), str(row["id"])), _NO_MARK)}
+            for row in report.get("single_points") or []
+        ]
     return {
         "available": True,
         "running": _public(running),
         "last": _public(runs[0]) if runs else None,
-        "report": _visible(report, await caller_features(request)),
+        "report": report,
         "time_limit_seconds": RUN_SECONDS,
+        "schedule": dict(state.SINGLE_POINT_SCHEDULE_CONFIG),
     }
 
 
@@ -432,3 +505,56 @@ async def cancel(request: Any) -> dict[str, Any]:
         correlation_id=_corr_id(request),
     )
     return {"run": {**(_public(running) or {}), "cancel_requested": True}}
+
+
+# ── The schedule ─────────────────────────────────────────────────────────────
+
+
+def wake_schedule() -> None:
+    """Have the loop read its setting again now (after a change of it)."""
+    SCHEDULE_WAKE.wake()
+
+
+def _died(run: dict) -> bool:
+    return run["status"] == INTERRUPTED and run["started_by"] == SCHEDULED_BY
+
+
+async def scheduled_pass(load_sources: Callable[[], Awaitable[dict[str, Any]]] | None = None) -> int | None:
+    """Start the scheduled run when it is due and return its id; ``None``
+    when it is not due, a run is in progress or another server took it.
+
+    Due: ``interval_hours`` have passed since the last scheduled start of
+    any server (``db.claim_scheduled_run``). Also when the newest run is a
+    scheduled one that died with its server: it is started again once, and
+    not a second time in a row."""
+    runs, running = await _runs()
+    if running is not None:
+        return None
+    again = bool(runs) and _died(runs[0]) and not (len(runs) > 1 and _died(runs[1]))
+    interval = float(state.SINGLE_POINT_SCHEDULE_CONFIG["interval_hours"]) * 3600
+    if not again and not await db.claim_scheduled_run(RUN_NAME, claim_gap(interval, CHECK_SECONDS)):
+        return None
+    if load_sources is None:
+        from netcontrol.routes import meraki_topology
+
+        load_sources = meraki_topology._trace_sources
+    run_id = await db.start_single_point_run(SCHEDULED_BY, datetime.now(UTC), STALE_SECONDS, KEEP_RUNS)
+    if run_id is None:
+        return None
+    _launch(_run(run_id, load_sources, with_services=True, with_circuits=True))
+    await _audit("topology", "single_points.started", user=SCHEDULED_BY, detail=f"run_id={run_id} scheduled")
+    return run_id
+
+
+async def single_points_loop() -> None:
+    """Start the check once per ``interval_hours`` of the setting while it
+    is enabled (``scheduled_pass``, looked at every ``CHECK_SECONDS`` and at
+    once when the setting changes)."""
+    await run_on_schedule(
+        SCHEDULE_WAKE,
+        lambda: CHECK_SECONDS,
+        lambda: bool(state.SINGLE_POINT_SCHEDULE_CONFIG.get("enabled")),
+        lambda: scheduled_pass(),
+        name=LOOP_NAME,
+        pass_on_wake=True,
+    )

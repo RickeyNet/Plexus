@@ -222,10 +222,11 @@ export function useCircuitTypes() {
   });
 }
 
-export function useCircuits(filter: CircuitFilter) {
+export function useCircuits(filter: CircuitFilter, enabled = true) {
   return useQuery<Circuit[]>({
     queryKey: CIRCUIT_KEYS.circuits(filter),
     queryFn: async ({ signal }) => listOf<Circuit>(await detailRequest(`/circuits/circuits${queryString(filter)}`, { signal }), 'circuits'),
+    enabled,
   });
 }
 

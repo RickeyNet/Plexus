@@ -211,6 +211,8 @@ _alert_resolved_hook = None  # type: ignore[var-annotated]
 # ``flow``: a flow alert rule with no exporter host (``subject_ref`` the rule id).
 # ``saved_path``: a saved path whose trace changed (``subject_ref`` its id).
 # ``endpoint``: a MAC address (``subject_ref``) that appeared, moved or is new.
+# ``single_point``: a device, link or circuit that lost its backup
+# (``subject_ref`` ``<kind>:<ref>``; ``netcontrol.routes.single_point_watch``).
 ALERT_SUBJECT_KINDS: tuple[str, ...] = (
     "probe",
     "path_test",
@@ -221,6 +223,7 @@ ALERT_SUBJECT_KINDS: tuple[str, ...] = (
     "flow",
     "saved_path",
     "endpoint",
+    "single_point",
 )
 
 

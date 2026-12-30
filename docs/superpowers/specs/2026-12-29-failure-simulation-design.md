@@ -10,7 +10,8 @@ built: what a failure affects"), and `/api/topology/failure/single-points`
 lists the single points of failure from a background run (see "As built:
 single points of failure"). Tunnels, the other batches (saved paths and
 sweeps against chosen failure sets, resume, pinned data, the download), the
-scope rules for one flow and the screen are not built. Collected: the live
+scope rules for one flow and the rest of the screen are not built (see "As
+built: the screen"). Collected: the live
 routing state of "What more is collected" (`netcontrol/routing_state.py`,
 table `routing_state_captures`, user guide: `docs/path-trace.md` "Routing
 state for backup paths", which lists what each platform is read for). The
@@ -815,6 +816,70 @@ first batch of step 12 and does less than that step asks: see the last item.
 - **Not built of step 12:** saved paths and sweeps against failure sets a
   user chooses, a queue for a second run, resume of an interrupted run,
   pinned data, the 2,000 failure set limit and the spreadsheet download.
+
+## As built: the schedule, the alerts and acceptance
+
+`netcontrol/routes/single_point_watch.py`, `single_points_loop` in
+`netcontrol/routes/single_points.py`, table `single_point_states`; user
+guide: `docs/failure-simulation.md`. Each choice was made by the assistant
+and has not been reviewed by the owner.
+
+- **The schedule** is the auth setting `single_point_schedule` (off by
+  default, every 24 hours, 1 to 168). The loop looks every 5 minutes; one
+  server of a database starts the run per interval
+  (`db.claim_scheduled_run`), so a restart does not start one early. A
+  scheduled run that died with its server is started again once at the next
+  look, not a second time in a row.
+- **An alert is a change, not a state.** A row per element holds what the
+  last run decided. Redundant before and a single point now raises one
+  alert (`single_point`, a warning, subject kind `single_point`); redundant
+  again resolves it. A single point seen for the first time raises nothing:
+  Plexus never saw it with a backup.
+- **Acceptance** needs a reason, closes the open alert with no notice and
+  holds further ones back. It ends when the element is redundant again, so
+  a later loss alerts.
+- **Missing data.** Undecided and not checked keep the last confirmed state.
+  A service already down or unknown cannot show that its dependencies have
+  backups. A broken or untraced saved path can hide dependencies beyond the
+  break, so the watch records no new backups for that run. A backup counts
+  as back only in a run that ended by itself with all supported saved paths
+  working. An element no longer listed keeps its
+  state and alert, and is forgotten after 7 days. A run that did not check
+  services or circuits is not judged.
+- **A link that drops off the map is not told apart from one that is
+  unread.** The map keeps no "was here, now down" for a neighbor link, so a
+  loss seen in the run where elements went missing is held for one run and
+  raised when the next run shows it again. This delays a real alert by one
+  interval in that case. Telling the two apart needs the collection status
+  of each device beside the link, which the check does not read yet.
+- **No screen:** the list, the schedule and the acceptances are API only.
+
+## As built: the screen
+
+**Simulate failure** on the Topology page
+(`netcontrol/static/frontend/src/pages/Topology/FailureSimulation.tsx`,
+`failureSim.ts`; user guide: `docs/path-trace.md` "Simulating a failure on
+the map"). Each choice was made by the assistant and has not been reviewed
+by the owner. It is a part of step 14.
+
+- **It shows the impact report**, not the one-flow simulation: devices and
+  links picked on the map, a site or a circuit from a list, up to four. An
+  interface or a stack member cannot be picked on the screen yet.
+- **Three groups.** *Lost* holds *lost* and *blocked on the new path*;
+  *changed* holds *survives* and *survives in part*; *undecided* holds
+  *unknown* and every path that was not checked. A path whose own end is
+  failed is listed apart. The row keeps the result's own name and summary.
+- **On the map** a lost or undecided path is drawn where it runs now and a
+  changed one where it would run, from `map` on each affected row of the
+  report (the devices and links of the trace now and with the failure).
+  The worst result wins a shared device or link.
+- **The address is the result** (`?fail=`): a reload or a shared link runs
+  the simulation again, and nothing is stored. Changed picks do not replace
+  the result on screen until it is run again; the card says whose it is.
+- **A download** is a CSV file built in the browser.
+- **Not built of step 14:** the present path beside the new one hop by hop
+  for one flow, interface and stack member picks, the single points of
+  failure list and the per-vendor table of what is collected.
 
 ## Not in this design
 

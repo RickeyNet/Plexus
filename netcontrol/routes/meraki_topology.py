@@ -73,12 +73,12 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import partial
-from typing import Any
+from typing import Any, Literal
 
 import routes.database as db
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from netcontrol import endpoint_watch, interface_rules, port_links, xlsx
 from netcontrol.bounded_map import BoundedDict
@@ -240,10 +240,16 @@ from netcontrol.routes.opnsense_filterlog import attach_trace_evidence
 from netcontrol.routes.past_paths import forget_clouds, parse_as_of, past_tracer
 from netcontrol.routes.path_details import attach_path_details
 from netcontrol.routes.shared import _audit, _corr_id, _session_user, admin_session, supervise_task
+from netcontrol.routes.single_point_watch import (
+    REASON_MAX as SINGLE_POINT_REASON_MAX,
+    accept as accept_single_point,
+    unaccept as unaccept_single_point,
+)
 from netcontrol.routes.single_points import (
     cancel as cancel_single_points,
     start as start_single_points,
     status as single_points_status,
+    wake_schedule as wake_single_points_schedule,
 )
 from netcontrol.routes.topology_availability import metrics_lookback_seconds
 from netcontrol.routes.topology_traffic import record_collection_traffic
@@ -701,6 +707,32 @@ class MerakiOrgCreate(BaseModel):
 class SourceScheduleUpdate(BaseModel):
     enabled: bool | None = None
     interval_seconds: int | None = None
+
+
+class SinglePointScheduleUpdate(BaseModel):
+    """A change of the schedule of the single point of failure check (auth
+    setting ``single_point_schedule``). A value out of its bounds is a 422."""
+
+    enabled: bool | None = None
+    interval_hours: int | None = Field(
+        default=None, ge=state.SINGLE_POINT_SCHEDULE_MIN_HOURS, le=state.SINGLE_POINT_SCHEDULE_MAX_HOURS
+    )
+
+
+class SinglePointAccept(BaseModel):
+    """A single point of failure accepted as known: the ``kind`` and ``id``
+    of its row in the list, and why."""
+
+    kind: Literal["device", "link", "circuit"]
+    id: int | str
+    reason: str = Field(min_length=1, max_length=SINGLE_POINT_REASON_MAX)
+
+    @field_validator("reason")
+    @classmethod
+    def _given(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("a reason is required")
+        return " ".join(value.split())
 
 
 class SummarizeRequest(BaseModel):
@@ -2858,6 +2890,8 @@ async def topology_failure_impact_api(
       and the ``affected`` ones with the result of the simulation
       (``survives``, ``survives_in_part``, ``blocked``, ``lost``,
       ``unknown``, or ``ends_at_failed`` for a path whose own end is failed)
+      and, as ``map``, the devices and links it passes now (``present``) and
+      with the failure (``simulated``)
     - ``services``: those with a member that goes down, with their status by
       the service rule, their ``sla`` targets, whether time down counts
       against one (``sla_at_risk``) and whether a backup takes over
@@ -2903,7 +2937,10 @@ async def topology_single_points_api(request: Request):
       is worst first: by the services that would go down, then the saved
       paths that would be cut, then the devices that would be cut off. Each
       row has its ``pick`` for ``/api/topology/failure/impact``, which gives
-      the full detail. ``undecided`` lists what cuts nothing off for certain
+      the full detail, and ``watch``: ``lost_backup`` (it was redundant in
+      an earlier run), ``since``, whether its alert is open (``alerted``)
+      and who ``accepted`` it as known, when and why (``null``: nobody).
+      ``undecided`` lists what cuts nothing off for certain
       while a saved path or a service could not be decided, and
       ``not_checked`` what a run that was cancelled or met the time limit
       had not looked at in full: ``counts.redundant`` holds neither.
@@ -2939,6 +2976,61 @@ async def cancel_topology_single_points_api(request: Request):
     user who started it or an administrator (else 403); 409 when none runs."""
     await refuse_scoped(request)
     return await cancel_single_points(request)
+
+
+@router.put("/api/topology/failure/single-points/schedule", dependencies=[Depends(admin_session)])
+@scoped("admin")
+async def update_topology_single_points_schedule_api(body: SinglePointScheduleUpdate, request: Request):
+    """Set whether the single point of failure check runs by itself and how
+    often (``enabled``, ``interval_hours`` from 1 to 168; default off, 24).
+    Administrators only. The setting is read back in ``schedule`` of the
+    ``GET``. A scheduled run checks services and circuits, is listed as
+    started by ``schedule``, and alerts like any other run."""
+    # Saved as auth setting "single_point_schedule" and loaded at start
+    # (``_load_persisted_security_settings``); the loop wakes to apply it.
+    cfg = state._sanitize_single_point_schedule_config(
+        {**state.SINGLE_POINT_SCHEDULE_CONFIG, **body.model_dump(exclude_none=True)}
+    )
+    state.SINGLE_POINT_SCHEDULE_CONFIG = cfg
+    await db.set_auth_setting("single_point_schedule", cfg)
+    wake_single_points_schedule()
+    await _audit(
+        "topology",
+        "single_points.schedule_updated",
+        user=_session_user(request),
+        detail=f"enabled={cfg['enabled']},interval_hours={cfg['interval_hours']}",
+        correlation_id=_corr_id(request),
+    )
+    return {"ok": True, "schedule": cfg}
+
+
+@router.post("/api/topology/failure/single-points/accepted")
+@scoped("refused")
+async def accept_topology_single_point_api(body: SinglePointAccept, request: Request):
+    """Accept a single point of failure as known, with the reason: its open
+    alert is closed with no notice, and none is raised while it stays a
+    single point. The acceptance ends by itself when the check finds it has
+    a backup again. ``kind`` and ``id`` are those of its row in the list;
+    404 when the check does not hold it as a single point. Needs
+    ``topology.write``; refused (403) to a caller limited to some inventory
+    groups."""
+    await refuse_scoped(request)
+    return await accept_single_point(request, body.kind, str(body.id), body.reason)
+
+
+@router.delete("/api/topology/failure/single-points/accepted")
+@scoped("refused")
+async def unaccept_topology_single_point_api(
+    request: Request,
+    kind: Literal["device", "link", "circuit"] = Query(...),
+    ref: str = Query(..., alias="id", min_length=1, max_length=400),
+):
+    """Take the acceptance of a single point of failure back. One that had
+    lost its backup raises its alert again at the next run. 404 when it is
+    not accepted. Needs ``topology.write``; refused (403) to a caller
+    limited to some inventory groups."""
+    await refuse_scoped(request)
+    return await unaccept_single_point(request, kind, ref)
 
 
 @router.get("/api/topology/path/apps")
