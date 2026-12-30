@@ -712,7 +712,7 @@ def test_a_start_is_refused_whole_and_stores_nothing(env):
     assert _start(env, wid).status_code == 201
     # One run at a time, also for another person.
     r = _start(env, wid)
-    assert r.status_code == 409 and "one run at a time" in r.json()["detail"]
+    assert r.status_code == 409 and "one run at a time" in r.json()["error"]["message"]
     assert len(_run(db.list_workflow_runs())) == 1 and len(_jobs()) == 1
 
 
@@ -907,7 +907,7 @@ def test_an_approver_reads_a_run_they_do_not_see_only_while_its_step_waits(env):
         for verb in ("approve", "deny"):
             for rev in (0, _stored(run_id)["state_rev"]):
                 r = _answer(client, run_id, verb, state_rev=rev)
-                assert r.status_code == 404 and r.json()["detail"] == "Workflow run not found", r.text
+                assert r.status_code == 404 and r.json()["error"]["message"] == "Workflow run not found", r.text
         assert client.get(f"{RUNS}/{run_id}").status_code == 404
     assert _steps(run_id)["approve"]["decided_by"] == APPROVER and len(_jobs()) == 1
 
@@ -981,7 +981,7 @@ def test_the_person_who_started_the_run_cannot_decide_its_approval_step(env):
     # They hold the right to approve, and still may not answer their own run.
     for verb in ("approve", "deny"):
         r = _answer(boss, run_id, verb)
-        assert r.status_code == 403 and "four-eyes" in r.json()["detail"], r.text
+        assert r.status_code == 403 and "four-eyes" in r.json()["error"]["message"], r.text
     assert boss.get(f"{RUNS}/approvals").json() == []
     assert _shown(boss.get(f"{RUNS}/{run_id}").json())["can_decide"] is False
     # Someone who sees the run without the right to approve is refused too.
@@ -1013,7 +1013,7 @@ def test_only_the_steps_access_groups_and_writers_of_every_host_decide_it(env):
     open_run = _waiting(env, visibility="everyone", name="Open")
     reader = _approver(env, "we-reader", read_groups=[env["g1"]])
     r = _answer(reader, open_run)
-    assert r.status_code == 403 and "write access" in r.json()["detail"]
+    assert r.status_code == 403 and "write access" in r.json()["error"]["message"]
     # Someone whose scope holds none of its hosts gets the unknown-id answer.
     elsewhere = _approver(env, "we-elsewhere", write_groups=[env["g2"]])
     assert _answer(elsewhere, open_run).status_code == 404
@@ -1100,7 +1100,7 @@ def test_a_job_whose_task_needs_approval_still_waits_for_its_own_after_the_step(
     assert _job_row(job_id)["status"] == db.JOB_PENDING_APPROVAL
     # Four-eyes holds there as before: the starter launched the job.
     r = boss.post(f"/api/jobs/{job_id}/approve", json={"comment": ""})
-    assert r.status_code == 403 and "four-eyes" in r.json()["detail"]
+    assert r.status_code == 403 and "four-eyes" in r.json()["error"]["message"]
     assert _job_row(job_id)["status"] == db.JOB_PENDING_APPROVAL
     _pass()
     assert _states(run_id)["change"] == "queued"
