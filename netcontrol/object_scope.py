@@ -197,6 +197,7 @@ SCOPE_ENFORCED_ROUTERS: tuple[str, ...] = (
     "netcontrol.routes.jobs:router",
     "netcontrol.routes.jobs:approvals_router",
     "netcontrol.routes.saved_jobs:router",
+    "netcontrol.routes.job_schedules:router",
     "netcontrol.routes.command_runs:router",
     "netcontrol.routes.state_captures:router",
     "netcontrol.routes.alert_commands:router",

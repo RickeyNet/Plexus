@@ -12,6 +12,17 @@ Path trace (Path Mode) entries are in
 
 ## Bugs and parity gaps
 
+- Job schedules: parts of the design
+  (`docs/superpowers/specs/2026-12-29-job-schedules-design.md`) are not built.
+  A running scheduled job has no runner token or heartbeat, so
+  `reap_orphaned_running_jobs` fails it at any server's start like every job,
+  and a second server that joins fails the first one's running jobs. The
+  queue's capacity check is still per process. Pausing, editing or archiving
+  a schedule, and disabling or deleting its creator, cancel no job already
+  made (the start check in `netcontrol/job_schedule_guard.py` stops one of a
+  disabled creator). A cancelled running job frees its schedule at once, not
+  when its runner has stopped. A dynamic group is resolved when the start is
+  decided and not compared again at job start.
 - Arista EOS upgrades: Activate refuses every switch in an MLAG pair and every
   modular chassis (`upgrade_reload_blockers`), because the lines that show the
   MLAG reload delay and the supervisors are not confirmed. The pair order, the

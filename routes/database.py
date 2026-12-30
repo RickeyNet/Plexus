@@ -16,6 +16,9 @@ Tables:
     job_events        - per-host log lines for each job
     saved_jobs        - a job launch kept under a name, with saved_job_access_groups (who it is shared
                         with) and saved_job_credentials (each user's own credential for it; migration 0261)
+    job_schedules     - a saved job run once or on a calendar as its creator (migration 0265)
+    job_schedule_runs - what a schedule decided for each start that came due: a job, or why none
+                        (migration 0266), and whether its notice was settled (migration 0267)
     command_runs      - read-only show commands run on hosts, with command_run_hosts and command_run_outputs
                         (what each host answered per command; migration 0216; alert_id, the alert
                         a run was made for: migration 0217)
@@ -647,6 +650,90 @@ CREATE TABLE IF NOT EXISTS saved_job_credentials (
     PRIMARY KEY (saved_job_id, user_id)
 );
 CREATE INDEX IF NOT EXISTS idx_saved_job_credentials_credential ON saved_job_credentials (credential_id);
+
+-- Job schedules: a saved job run once or on a calendar, as the person who
+-- made the schedule (netcontrol/routes/job_schedules.py,
+-- routes/db/job_schedules.py; migration 0265). rule_json names local
+-- wall-clock minutes in time_zone (netcontrol/job_schedule_calendar.py).
+CREATE TABLE IF NOT EXISTS job_schedules (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    name              TEXT    NOT NULL,
+    -- The permanent run-as user. The name is kept for display only.
+    creator_id        INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    creator_name      TEXT    NOT NULL DEFAULT '',
+    saved_job_id      INTEGER REFERENCES saved_jobs(id) ON DELETE SET NULL,
+    saved_job_name    TEXT    NOT NULL DEFAULT '',
+    -- What the creator reviewed: the saved job's version, its task and the
+    -- digest of its instruction text (NULL: no instruction set).
+    saved_job_version INTEGER NOT NULL DEFAULT 0,
+    playbook_id       INTEGER,
+    template_sha256   TEXT,
+    -- The creator's own credential, by id. Never a password.
+    credential_id     INTEGER REFERENCES credentials(id) ON DELETE SET NULL,
+    time_zone         TEXT    NOT NULL,
+    rule_json         TEXT    NOT NULL DEFAULT '{}',
+    -- enabled, paused or archived; reason is a fixed code, '' for none
+    state             TEXT    NOT NULL DEFAULT 'enabled',
+    reason            TEXT    NOT NULL DEFAULT '',
+    revision          INTEGER NOT NULL DEFAULT 1,
+    -- UTC, ISO 8601. next_due_utc is NULL unless enabled.
+    next_due_utc      TEXT,
+    last_consumed_utc TEXT,
+    created_at        TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at        TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_by        TEXT    NOT NULL DEFAULT '',
+    -- The run (job_schedule_runs.id) whose job has not ended yet: no other
+    -- start is made while it is set. last_release_utc: when the last such
+    -- job ended (migration 0266).
+    active_run_id     INTEGER,
+    last_release_utc  TEXT,
+    -- The notification channels (a JSON list of ids) that hear when a run
+    -- fails, ends partly done or cannot start; notify_on_success: also
+    -- when it succeeds (netcontrol/job_schedule_notices.py; migration 0267).
+    notify_channel_ids TEXT   NOT NULL DEFAULT '[]',
+    notify_on_success INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_job_schedules_due
+    ON job_schedules (next_due_utc, id) WHERE state = 'enabled';
+CREATE INDEX IF NOT EXISTS idx_job_schedules_creator ON job_schedules (creator_id);
+CREATE INDEX IF NOT EXISTS idx_job_schedules_saved_job ON job_schedules (saved_job_id);
+
+-- What a schedule decided for each start that came due, one row per
+-- (schedule, start) for good: a job (outcome started), or why there is
+-- none (missed, skipped, refused; reason is a fixed code). Written by
+-- routes/db/job_schedules.py in the transaction that moves the schedule on
+-- (netcontrol/job_schedule_dispatch.py; migration 0266).
+CREATE TABLE IF NOT EXISTS job_schedule_runs (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    schedule_id     INTEGER NOT NULL REFERENCES job_schedules(id) ON DELETE CASCADE,
+    -- The start, UTC ISO 8601, and the wall-clock minute it is in the schedule's zone.
+    due_utc         TEXT    NOT NULL,
+    local_time      TEXT    NOT NULL DEFAULT '',
+    utc_offset      TEXT    NOT NULL DEFAULT '',
+    -- The schedule's revision when it was decided.
+    revision        INTEGER NOT NULL DEFAULT 0,
+    decided_at      TEXT    NOT NULL,
+    -- Earlier starts that passed unseen and were given up with this one.
+    missed_from_utc TEXT,
+    missed_to_utc   TEXT,
+    -- A job must start before this instant.
+    deadline_utc    TEXT,
+    outcome         TEXT    NOT NULL,
+    reason          TEXT    NOT NULL DEFAULT '',
+    -- NULL: no job was made, or retention removed it (job_status is kept).
+    job_id          INTEGER UNIQUE REFERENCES jobs(id) ON DELETE SET NULL,
+    job_status      TEXT    NOT NULL DEFAULT '',
+    -- When the job ended and the schedule was free again.
+    closed_at       TEXT,
+    -- When the run's notice was settled: stored in notification_outbox for
+    -- the chosen channels, or owed to none (migration 0267, which also
+    -- makes the index on the runs not settled yet: SCHEMA runs before
+    -- migrations, when an older database lacks the column).
+    notified_at     TEXT,
+    UNIQUE (schedule_id, due_utc)
+);
+CREATE INDEX IF NOT EXISTS idx_job_schedule_runs_open
+    ON job_schedule_runs (deadline_utc) WHERE closed_at IS NULL;
 
 CREATE TABLE IF NOT EXISTS command_runs (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -5285,6 +5372,7 @@ from routes.db.inventory_sites import *  # noqa: E402,F403
 from routes.db.ipam import *  # noqa: E402,F403
 from routes.db.ipam_model import *  # noqa: E402,F403
 from routes.db.ipam_reach import *  # noqa: E402,F403
+from routes.db.job_schedules import *  # noqa: E402,F403
 from routes.db.jobs import *  # noqa: E402,F403
 from routes.db.lab import *  # noqa: E402,F403
 from routes.db.mac_tracking import *  # noqa: E402,F403
