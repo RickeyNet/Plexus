@@ -242,7 +242,9 @@ link to the page that owns it:
 - **Kept, without this credential:** finished jobs keep their history and
   lose the credential (a retry then uses the default credential), and git
   sources, sync connections and inventory groups that remember it for
-  discovery keep their settings without it.
+  discovery keep their settings without it. A job schedule that runs with
+  it is kept too and is marked as having no credential: edit it and choose
+  another.
 - **Stops working until you choose another credential:** hosts read through
   the FDM API, lab devices, upgrade campaigns that are not finished, and the
   default or service credential setting.
@@ -837,6 +839,122 @@ PUT    /api/saved-jobs/{id}/credential    (your own credential for it)
 A saved job never holds a credential: everyone who launches it uses a
 credential of their own, and passes the same checks as with
 `POST /api/jobs/launch`.
+
+Schedules for a saved job (reading needs `jobs`, the rest `jobs.write`):
+
+```
+POST   /api/job-schedules/preview         (time_zone, rule; stores nothing)
+GET    /api/job-schedules/notification-channels   (the channels a schedule may name)
+GET    /api/job-schedules
+GET    /api/job-schedules/{id}
+GET    /api/job-schedules/{id}/runs       (its history: each due start and what became of it)
+POST   /api/job-schedules                 (saved_job_id and its version, credential_id, time_zone, rule)
+PUT    /api/job-schedules/{id}            (creator only; sends revision)
+POST   /api/job-schedules/{id}/pause      (creator or admin)
+POST   /api/job-schedules/{id}/resume     (creator only; sends revision)
+DELETE /api/job-schedules/{id}            (creator or admin)
+```
+
+A schedule names a saved job, one of your own credentials, an IANA time
+zone and a rule: once, hourly, daily, weekly, monthly or a five-field cron
+expression. The times are local clock times in that zone. Each schedule
+lists its next five starts with the local time, the offset and UTC. Where
+the clock moves forward, a time that does not exist that day does not run;
+where it moves back, a time that comes twice runs the first time only.
+Choose `UTC` to run every elapsed hour through both changes. A monthly
+schedule on day 31 skips the months without one. A rule that could never
+run, such as `0 9 31 2 *`, is refused with the reason, and so is a saved
+job that asks for a field at launch or runs on ad-hoc addresses.
+
+A schedule belongs to the person who made it and is not shared with the
+saved job: only they edit or resume it, and an admin may read, pause or
+delete it. See the [API reference](api-reference.md#jobs) for the fields.
+
+When a start comes due, Plexus launches the saved job as the schedule's
+creator, with the credential they chose. It is an ordinary job in the
+queue, with the same output, approval and cancel controls. Every launch
+check is made again for that start, as the creator is then.
+
+- **Once per start.** Plexus looks for due schedules every 15 seconds, by
+  the database clock. Two servers that share the database make one job for
+  a start between them. A server that is restarted starts nothing twice.
+- **Late.** A start that Plexus sees more than five minutes late is
+  **Missed** and makes no job. After an outage only the latest start is
+  considered. The older ones are listed with it as one missed range.
+- **Busy.** While the job of the last run awaits approval, is queued or
+  runs, the next start is **Skipped**. So is a start that fell before that
+  job ended. Nothing is caught up later.
+- **Approval.** A task that needs approval gets a job that waits in
+  **Approvals**, one for each start. An approval covers that job only.
+- **Start deadline.** A scheduled job must start within one hour of its
+  scheduled time. A job still waiting for approval or in the queue then is
+  cancelled with **Start deadline passed**, and cannot be approved after.
+- **Maintenance windows.** A start of a job that commits changes is
+  **Skipped** when a [maintenance window](maintenance-windows.md) blocks
+  changes to any of its inventory groups at that moment. It is checked
+  again when the job leaves the queue. A dry run is not held back.
+- **Needs your attention.** The schedule is paused, and the start gets no
+  job, when the creator's account is disabled or deleted, when they lost
+  the right to launch the job, when the saved job, its task or its
+  instruction text changed after the schedule was reviewed, or when the
+  credential was deleted. The creator reviews and resumes it. Enabling
+  the account again resumes nothing.
+
+`GET /api/job-schedules/{id}/runs` lists each start that came due, also the
+ones without a job, with the scheduled time, the outcome (`started`,
+`missed`, `skipped` or `refused`), the reason, and the job and its status
+where there is one. A one-time schedule is paused with the reason
+`once_done` after its start.
+
+#### Notices of a scheduled run
+
+A schedule can tell [notification channels](alert-notification-channels.md)
+how each run ended. Its creator names them in `notify_channel_ids` when
+creating or editing the schedule; `GET /api/job-schedules/notification-channels`
+lists the channels an admin has set up, by id, name and type. A schedule
+with no channel sends nothing.
+
+| The run | Notice |
+|---------|--------|
+| Failed | Always, as critical |
+| Partly done (some devices failed) | Always, as a warning |
+| Cancelled | Always, as a warning |
+| Did not start (missed, skipped, refused, the start deadline passed, the approval was denied, or the queue could not start the job) | Always, as a warning, with the reason |
+| Succeeded | Only with `notify_on_success`, as information |
+
+The notice names the schedule and its saved job, the scheduled time, the
+result, the devices that failed (the first 20 by name, the rest as a
+number) and a link to the Jobs page with the job's number. Set the
+[public base URL](alert-notification-channels.md#public-base-url) to get a
+full link. For a start that made no job, the link goes to the saved jobs.
+
+- **No secret.** A notice holds names, fixed wording and numbers. It never
+  holds device output, the job's log, its inputs, the credential or an
+  error text, and each name is masked like a log line.
+- **Once, and retried.** The notice is stored for each channel when the run
+  is over, in one step with the mark that it was stored. Two servers, or a
+  restart in the middle, store it once. The channel then sends it with its
+  own retries, as it does an alert. It can take up to 15 seconds after the
+  job ends.
+- **The channels as they are when the run ends.** A changed choice applies
+  to the runs that end after it. A run that was over before a channel was
+  chosen is not told later. An edit that leaves `notify_channel_ids` or
+  `notify_on_success` out keeps what the schedule had.
+- **A channel that was removed or turned off gets nothing**, and the
+  schedule lists it under `problems`. The channel's severity floor,
+  routing rules and notice templates are for alerts and do not apply. Its
+  queue size and rate limit do.
+- A webhook body has `event` `jobs.schedule.run` with `schedule_id`,
+  `schedule_name`, `saved_job_name`, `run_id`, `job_id`, `result` (`failed`,
+  `partial`, `cancelled`, `not_started`, `success`), `reason`,
+  `scheduled_for`, `failed_devices`, `failed_device_count` and `job_url`.
+  A PagerDuty, ServiceNow, Jira or Opsgenie channel opens an event or
+  ticket for each notice and does not close it.
+
+Not in this version: a job that was running when its server stopped is
+marked failed at the next start of any server, as every job is. A paused,
+edited or deleted schedule does not cancel a job it already made. Cancel
+that job yourself.
 
 Task inputs and permissions (under the `playbooks` feature):
 

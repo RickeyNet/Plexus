@@ -341,12 +341,21 @@ async def update_saved_job(
 
 async def delete_saved_job(saved_job_id: int) -> bool:
     """Delete a saved job with its sharing and remembered credentials. Jobs
-    launched from it stay and lose the link."""
+    launched from it stay and lose the link. Its schedules are archived in
+    the same transaction: they keep their row and never run again."""
     db = await _dbcore.get_db()
     try:
+        await db.execute(
+            "UPDATE job_schedules SET state = 'archived', reason = 'saved_job_deleted', next_due_utc = NULL, "
+            "revision = revision + 1, updated_at = ? WHERE saved_job_id = ? AND state <> 'archived'",
+            (_now(), int(saved_job_id)),
+        )
         cursor = await db.execute("DELETE FROM saved_jobs WHERE id = ?", (int(saved_job_id),))
         await db.commit()
         return bool(cursor.rowcount)
+    except Exception:
+        await db.rollback()
+        raise
     finally:
         await db.close()
 

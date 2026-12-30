@@ -1,0 +1,109 @@
+"""The checks a job schedule's run must pass both when it is decided and
+again when its job starts: the account it runs as, the start deadline and
+the maintenance windows.
+
+Shared by the pass that decides due starts
+(``netcontrol.job_schedule_dispatch``) and by the job queue
+(``netcontrol.routes.jobs``), which asks ``scheduled_start_refusal`` just
+before a queued job starts. Imports nothing from the jobs routes, so both
+can use it. Design: ``docs/superpowers/specs/2026-12-29-job-schedules-design.md``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from datetime import UTC, datetime, timedelta
+
+import routes.database as db
+
+import netcontrol.routes.state as state
+from netcontrol.routes.maintenance_windows import evaluate_change_gate
+
+__all__ = [
+    "START_DEADLINE",
+    "START_DEADLINE_LINE",
+    "owner_refusal",
+    "scheduled_start_refusal",
+    "window_block",
+]
+
+# A scheduled job must start within this long of its scheduled time, however
+# long an approval or the queue takes.
+START_DEADLINE = timedelta(hours=1)
+START_DEADLINE_LINE = "Start deadline passed: a scheduled job must start within one hour of its scheduled time."
+
+# Reason codes of ``owner_refusal`` and what each says in a job's log.
+_OWNER_LINES = {
+    "owner_deleted": "the account this schedule runs as no longer exists",
+    "owner_disabled": "the account this schedule runs as is disabled",
+    "owner_sign_in_unused": "the account this schedule runs as belongs to a sign-in that is not in use",
+    "owner_password_change": "the account this schedule runs as must change its password first",
+}
+
+
+def _instant(text: object) -> datetime | None:
+    if not isinstance(text, str) or not text:
+        return None
+    try:
+        value = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
+async def owner_refusal(creator_id: int | None) -> tuple[str, dict | None]:
+    """Why nothing may run as the user a schedule belongs to (a fixed reason
+    code), or ``""`` with the user's row. Read by id: an account deleted and
+    made again under the same name inherits no schedule. The rules are
+    those of ``shared.unattended_refusal`` plus a pending password change."""
+    user = await db.get_user_by_id(int(creator_id)) if creator_id is not None else None
+    if not user:
+        return "owner_deleted", None
+    if user.get("disabled"):
+        return "owner_disabled", user
+    if not state.sign_in_in_use(str(user.get("auth_provider") or ""), state.AUTH_CONFIG):
+        return "owner_sign_in_unused", user
+    if user.get("must_change_password"):
+        return "owner_password_change", user
+    return "", user
+
+
+async def window_block(group_ids: Iterable[int | None], now: datetime) -> str:
+    """Why a live change to hosts of the inventory groups ``group_ids`` is
+    blocked at ``now`` by a maintenance window, or ``""``. Each group is
+    judged on its own at the same instant (``None``, a host in no group:
+    the windows without a scope only), so a window that allows changes in
+    one group lifts no block on another. A warning blocks nothing."""
+    for group_id in sorted({g for g in group_ids}, key=lambda g: (g is None, g or 0)):
+        verdict = await evaluate_change_gate([] if group_id is None else [int(group_id)], now=now)
+        if not verdict.get("allowed"):
+            return str(verdict.get("reason") or "Blocked by a maintenance window")
+    return ""
+
+
+async def scheduled_start_refusal(job: dict, hosts: list[dict]) -> str:
+    """Why a queued job that a schedule made may not start now, or ``""``
+    (also for a job no schedule made). ``hosts``: the inventory hosts it is
+    about to run on.
+
+    It starts only before its deadline, while the schedule's creator may
+    still run unattended work and is the account the job is stored under,
+    and, for a live run, while no maintenance window blocks any of its
+    groups now. A start refused here is never put off to a later time."""
+    run = await db.get_job_schedule_run_for_job(int(job["id"]))
+    if run is None:
+        return ""
+    now = await db.database_utc_now()
+    deadline = _instant(run.get("deadline_utc"))
+    if deadline is not None and now >= deadline:
+        return f"Not started. {START_DEADLINE_LINE}"
+    code, user = await owner_refusal(run.get("creator_id"))
+    if code:
+        return f"Not started: {_OWNER_LINES[code]}."
+    if (user or {}).get("username") != job.get("launched_by"):
+        return "Not started: the account this schedule runs as is not the one this job is stored under."
+    if not job.get("dry_run"):
+        block = await window_block({h.get("group_id") for h in hosts if h.get("id") is not None}, now)
+        if block:
+            return f"Not started: {block}."
+    return ""

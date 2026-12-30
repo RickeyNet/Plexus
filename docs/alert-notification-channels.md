@@ -33,6 +33,12 @@ resolve there acknowledges or resolves the Plexus alert
 Every alert notice can also go to a SIEM sink as a syslog or HTTPS event
 ([audit-log.md](audit-log.md#alerts-to-the-siem)).
 
+A channel can also hear how the runs of a job schedule ended, when the
+schedule's creator names it: see
+[Notices of a scheduled run](jobs.md#notices-of-a-scheduled-run). Those
+notices are not alerts: the severity floor, the routing rules and the
+notice templates below do not apply to them.
+
 ### Configuration
 
 Channels are managed in the UI under **Settings → Notifications** (admin only),

@@ -7,6 +7,10 @@ retry only once its ``next_attempt_at`` has come. A claim is a lease
 (``claimed_by``, ``claimed_until``): two app processes never send the same
 row, and a row a stopped process held is sent by the next one once the
 lease ends. A row is deleted when it is sent, given up on or dropped.
+
+A notice that is not an alert's (a job schedule's run,
+``routes/db/job_schedules.py``) is stored through
+``insert_notification_outbox_rows`` in its owner's transaction.
 """
 
 from __future__ import annotations
@@ -22,12 +26,40 @@ __all__ = [
     "count_notification_outbox",
     "delete_notification_outbox",
     "drop_notification_outbox_channels",
+    "insert_notification_outbox_rows",
     "release_notification_outbox",
     "retry_notification_outbox",
 ]
 
 # A row is free when nobody holds it or its holder's lease has run out.
 _FREE = "(claimed_until IS NULL OR claimed_until < NOW())"
+
+
+async def insert_notification_outbox_rows(db, entries: Sequence[tuple[str, int, int]], payload: str) -> list[dict]:
+    """``add_notification_outbox`` on the caller's connection ``db``, inside
+    the caller's transaction: the rows are stored with whatever else that
+    transaction writes, or not at all. The caller commits."""
+    dropped: list[dict] = []
+    for channel_id, rank, _size in entries:
+        await db.execute(
+            "INSERT INTO notification_outbox (channel_id, severity_rank, payload) VALUES (?, ?, ?)",
+            (str(channel_id), int(rank), payload),
+        )
+    for channel_id, _rank, size in entries:
+        cursor = await db.execute(
+            f"""DELETE FROM notification_outbox
+               WHERE id IN (
+                   SELECT id FROM notification_outbox
+                   WHERE channel_id = ? AND {_FREE}
+                   ORDER BY severity_rank, id
+                   LIMIT GREATEST((SELECT COUNT(*) FROM notification_outbox WHERE channel_id = ?) - ?, 0)
+                   FOR UPDATE SKIP LOCKED
+               )
+               RETURNING channel_id, payload""",  # nosec B608 - _FREE is a constant
+            (str(channel_id), str(channel_id), max(1, int(size))),
+        )
+        dropped.extend(rows_to_list(await cursor.fetchall()))
+    return dropped
 
 
 async def add_notification_outbox(entries: Sequence[tuple[str, int, int]], payload: str) -> list[dict]:
@@ -38,28 +70,9 @@ async def add_notification_outbox(entries: Sequence[tuple[str, int, int]], paylo
     the dropped rows: ``channel_id``, ``payload``."""
     if not entries:
         return []
-    dropped: list[dict] = []
     db = await _dbcore.get_db()
     try:
-        for channel_id, rank, _size in entries:
-            await db.execute(
-                "INSERT INTO notification_outbox (channel_id, severity_rank, payload) VALUES (?, ?, ?)",
-                (str(channel_id), int(rank), payload),
-            )
-        for channel_id, _rank, size in entries:
-            cursor = await db.execute(
-                f"""DELETE FROM notification_outbox
-                   WHERE id IN (
-                       SELECT id FROM notification_outbox
-                       WHERE channel_id = ? AND {_FREE}
-                       ORDER BY severity_rank, id
-                       LIMIT GREATEST((SELECT COUNT(*) FROM notification_outbox WHERE channel_id = ?) - ?, 0)
-                       FOR UPDATE SKIP LOCKED
-                   )
-                   RETURNING channel_id, payload""",  # nosec B608 - _FREE is a constant
-                (str(channel_id), str(channel_id), max(1, int(size))),
-            )
-            dropped.extend(rows_to_list(await cursor.fetchall()))
+        dropped = await insert_notification_outbox_rows(db, entries, payload)
         await db.commit()
     finally:
         await db.close()
