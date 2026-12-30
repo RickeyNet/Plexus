@@ -130,7 +130,8 @@ $receive = {
                 $report.schema_version -ne 1) { throw 'Unexpected health report.' }
             $memory = $report.memory_percent
             $uptime = $report.uptime_seconds
-            if (($memory -isnot [double] -and $memory -isnot [long] -and $memory -isnot [int]) -or
+            # Windows PowerShell reads a JSON number with a fraction as a decimal.
+            if (($memory -isnot [decimal] -and $memory -isnot [double] -and $memory -isnot [long] -and $memory -isnot [int]) -or
                 -not ($memory -gt 0 -and $memory -le 100)) { throw 'Missing or invalid memory reading.' }
             if (($uptime -isnot [long] -and $uptime -isnot [int]) -or $uptime -le 0) {
                 throw 'Missing or invalid uptime reading.'
