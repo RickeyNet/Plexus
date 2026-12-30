@@ -371,7 +371,9 @@ they start.
 and the log. The status follows the job while the window is open: a queued
 job shows **Waiting to start**, and the log says whether every job slot is
 in use; once the job runs the window shows **Streaming** and the log
-streams in. An early log line
+streams in. An Ansible task streams too: each play, task and host result
+appears as Ansible reports it, not when the playbook has ended, and a job
+that fails partway or is cancelled keeps the lines it had. An early log line
 states the mode (`DRY-RUN` or `LIVE MODE`). When the job ends a `[Job Complete]` line appears,
 with the status the job ended in. For the
 stream protocol see [WebSocket usage](websocket-usage.md).

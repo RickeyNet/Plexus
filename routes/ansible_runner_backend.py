@@ -12,6 +12,7 @@ import logging
 import os
 import shutil
 import tempfile
+import threading
 import time
 
 import ansible_runner
@@ -283,6 +284,68 @@ def _write_run_files(tmpdir: str, playbook_content: str, inventory: dict) -> str
     return inventory_path
 
 
+class _EventStream:
+    """Hands each event of a running playbook from the run's thread to the
+    event loop, in the order Ansible emitted it, so a line reaches the job
+    log while the playbook still runs.
+
+    ``handler`` is ansible-runner's ``event_handler``: it runs in the run's
+    thread and only schedules a put on the loop, never waits for it. One
+    consumer task translates and delivers the events, so they keep their
+    order and the loop is not held. ``finish`` delivers what is queued, then
+    stops; an event the thread emits after that (a run still going after its
+    job was cut off) is dropped."""
+
+    _END = object()
+
+    def __init__(self, event_callback=None):
+        self._loop = asyncio.get_running_loop()
+        self._callback = event_callback
+        self._queue: asyncio.Queue = asyncio.Queue()
+        self._stopped = threading.Event()
+        self._ended = False
+        # Every event handed over, in order, and the ids of those events.
+        self.events: list[dict] = []
+        self.seen: set[str] = set()
+        self._task = asyncio.create_task(self._consume())
+
+    def handler(self, event: dict) -> bool:
+        """Called by ansible-runner in the run's thread for every event.
+        True keeps the event in the run's artifacts as well."""
+        if not self._stopped.is_set():
+            try:
+                self._loop.call_soon_threadsafe(self._queue.put_nowait, event)
+            except RuntimeError:
+                # The event loop is closed (the app is shutting down).
+                self._stopped.set()
+        return True
+
+    async def deliver(self, event: dict) -> None:
+        self.events.append(event)
+        uuid = event.get("uuid")
+        if uuid:
+            self.seen.add(uuid)
+        log_event = _translate_event(event)
+        if log_event and self._callback:
+            await self._callback(log_event)
+
+    async def _consume(self) -> None:
+        while True:
+            event = await self._queue.get()
+            if event is self._END:
+                return
+            await self.deliver(event)
+
+    async def finish(self) -> None:
+        """Deliver the events queued so far and stop. Raises what the
+        callback raised, if it did. Safe to call twice."""
+        self._stopped.set()
+        if not self._ended:
+            self._ended = True
+            self._queue.put_nowait(self._END)
+        await self._task
+
+
 async def execute_ansible_playbook(
     playbook_content: str,
     hosts: list[dict],
@@ -302,14 +365,15 @@ async def execute_ansible_playbook(
         group_name: inventory group name
         dry_run: if True, run in --check mode
         extra_vars: additional variables to pass
-        event_callback: async callable(LogEvent) for real-time streaming
+        event_callback: async callable(LogEvent), awaited for each event
+            while the playbook runs (in order, each event once)
 
     Returns:
         PlaybookResult with host counts
     """
-    # Directory sweep, file writes, the event read and the removal all touch
-    # disk, so they run in a thread: the event loop is shared with every
-    # poller and request.
+    # Directory sweep, file writes, the artifact read and the removal all
+    # touch disk, so they run in a thread: the event loop is shared with
+    # every poller and request.
     tmpdir = await asyncio.to_thread(new_run_dir)
     try:
         inventory = build_inventory(hosts, credentials, group_name)
@@ -336,25 +400,35 @@ async def execute_ansible_playbook(
 
         # A whole run holds its thread for minutes: it gets the dedicated
         # pool, so it never queues logins and short to_thread calls.
-        runner = await run_long_blocking(
-            "ansible",
-            ansible_runner.run,
-            private_data_dir=tmpdir,
-            playbook="playbook.yml",
-            inventory=inventory_path,
-            extravars=extra_vars or {},
-            cmdline=cmdline or None,
-            quiet=True,
-        )
+        # Each event is handed to the loop as Ansible emits it, so the log
+        # fills while the playbook runs.
+        stream = _EventStream(event_callback)
+        try:
+            runner = await run_long_blocking(
+                "ansible",
+                ansible_runner.run,
+                private_data_dir=tmpdir,
+                playbook="playbook.yml",
+                inventory=inventory_path,
+                extravars=extra_vars or {},
+                cmdline=cmdline or None,
+                quiet=True,
+                event_handler=stream.handler,
+            )
+        finally:
+            # Also when the run raised or the job was cut off: the lines
+            # emitted until then are delivered before anything else is said.
+            await stream.finish()
 
-        # runner.events reads one JSON file per event from the artifacts
-        # directory; a large run has thousands.
-        all_events = await asyncio.to_thread(lambda: list(runner.events))
-
-        for ev in all_events:
-            log_event = _translate_event(ev)
-            if log_event and event_callback:
-                await event_callback(log_event)
+        # The run's artifacts hold every event too. Deliver any that did not
+        # come through the stream, so none is lost and none is shown twice.
+        # runner.events reads one JSON file per event; a large run has
+        # thousands.
+        artifact_events = await asyncio.to_thread(lambda: list(runner.events))
+        for ev in artifact_events:
+            if ev.get("uuid") not in stream.seen:
+                await stream.deliver(ev)
+        all_events = stream.events
 
         # Extract summary stats
         ok, failed, skipped = _extract_stats(all_events)
