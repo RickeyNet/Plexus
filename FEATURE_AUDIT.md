@@ -329,8 +329,7 @@ Bugs found by reading the code (not run):
    newest, partly changed config.
 9. A restart leaves deployments `executing`, `verifying` or `rolling-back`;
    they cannot be run, rolled back or deleted (no startup reset found).
-10. Rollback has no claim against running twice, and is allowed in
-    `post-check` while the job still runs.
+10. Rollback is allowed in `post-check` while the job still runs.
 11. Recurring windows are worked out in UTC: they move an hour at daylight
     saving changes and can land on the wrong day near midnight.
 12. `no shutdown` in a simulation removes every line containing "shutdown".
@@ -340,8 +339,8 @@ Compliance remediation and drift revert push with their own logic, outside
 approval and windows.
 
 To do (ranked):
-- [ ] Allow rollback from `verifying`, `verified` and `verification_failed`;
-      make it platform aware (refuse non-IOS, or Junos `delete` / `rollback`)
+- [ ] Make rollback platform aware (refuse non-IOS, or Junos `delete` /
+      `rollback`)
 - [ ] Expired one-off windows stop blocking; new windows default to warn;
       recurring windows in local time
 - [ ] Send compliance remediation, drift revert and job pushes through the
