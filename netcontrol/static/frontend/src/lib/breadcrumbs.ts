@@ -49,6 +49,7 @@ const LABELS: Record<string, string> = {
   '/assignments': 'Delegator · Assignments',
   '/saved-jobs': 'Delegator · Saved Jobs',
   '/job-schedules': 'Delegator · Schedules',
+  '/job-workflows': 'Delegator · Workflows',
   '/show-commands': 'Delegator · Show Commands',
   '/diagnosis': 'Delegator · Diagnosis',
   '/tasks': 'Delegator · Tasks',

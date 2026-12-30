@@ -703,10 +703,13 @@ fixed reason codes; never input values, credential names or exception text.
   `jobs`, in both interfaces. A list (name, owner, steps, last run and its
   outcome, **Needs attention**), row actions **Start**, **Edit**, **Copy**,
   **Delete**.
-- **Editor.** A table of steps and, per step, its links ("after *step*, on
-  success"), built from the saved job picker and `JobInputsForm`. A drawing
-  of the graph beside it is read-only in the first release. Errors and
-  warnings from `validate` show on the step they name.
+- **Editor.** A drawing of the graph, laid out by the page, with the chosen
+  step's fields beside it: its saved job, its bindings and its links ("on
+  success, then *step*"). A step is a button in the drawing; a link is made
+  from the step's fields or by picking the next step in the drawing. A link
+  that would close a circle is refused in the editor. Errors and warnings
+  from `validate` show on the step they name, before the save. Under the
+  drawing the steps are listed in words, for a narrow screen.
 - **Start dialog.** The inputs, the steps in order with mode and targets, the
   credential per step where one is missing, and **Start** or **Start and
   commit**.

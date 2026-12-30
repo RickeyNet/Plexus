@@ -569,6 +569,73 @@ A start that could not run is listed like any other, so a schedule that
 stopped working shows when and why. [What happens when a start comes
 due](#api) explains each result.
 
+## Workflows
+
+A workflow runs saved jobs as steps. A link between two steps says what
+follows a success, a failure or either, so a failed change can lead to a
+rollback, and an approval step waits for a person. Open **Delegator >
+Workflows** (`/job-workflows`). You need **View** on `jobs` to read the
+workflows shared with you and **Modify** to create or copy one; only its
+owner or an admin changes or deletes it.
+
+Starting a workflow and following its run are done through the
+[API](api-reference.md) for now. The list and the editor are on this page.
+
+### The workflow list
+
+Each row shows the name, who it is shared with, the number of steps, the
+owner and when it was last started. **Needs attention** means it cannot be
+started as it is; the reason is under the name. **Edit** opens the editor,
+**View** opens it for reading when you may not change the workflow, **Copy**
+starts a new workflow of your own from it, and **Delete** removes it. Runs
+already started go on.
+
+### The workflow editor
+
+The editor shows the steps as a drawing. A step with nothing before it is at
+the top, and every link points down to the step that follows. The kind of a
+link is written on it: **on success**, **on failure** or **always**. A job
+step has a solid border, an approval step a dashed one.
+
+| To | Do this |
+|---|---|
+| Add a step | **+ Add Job Step** or **+ Add Approval Step**. The new step is selected and its fields open beside the drawing |
+| Change a step | Select it in the drawing. Give it a name; its key (the name used in the API and in runs) follows the name until you type one |
+| Say what a job step runs | Choose its **Saved job**. The step runs the saved job as it is stored: its task, devices and mode |
+| Join two steps | Select the first step. Under **What follows this step** choose **When** and **Next step**, then **Add Link**. Or choose **Pick in Drawing** and then select the next step in the drawing |
+| Change or remove a link | Under **What follows this step**, change the kind in the list or select **Remove** |
+| Join after several steps | A step with more than one step before it waits until all of them have ended. **It runs when** says whether one followed link is enough or every link must be followed |
+| Wait for a person | In an approval step set the **Time limit**, a note for the approver and, as an admin, the access groups whose members may approve |
+| Ask for a value at the start | Add a field under **Inputs asked at the start**. A secret cannot be asked for |
+| Pass a value to a step | Under **Inputs** of a job step, choose a workflow input or an output of an earlier step for an input the saved job leaves open |
+| Run on some devices only | Under **Devices**, choose the devices an earlier step finished on or failed on |
+
+A link that would lead back to a step the run has already passed is not
+added. The editor says which two steps would form the circle.
+
+A task's own outputs are offered for a step after the workflow has been
+saved with that step. Until then a later step can take the values every job
+gives: its status, its job number and its device counts.
+
+**Problems before you save.** A step that cannot be saved is marked in the
+drawing with the number of its problems, and the reasons are listed when you
+select it: a missing name or saved job at once, and after **Check Workflow**
+or **Save** also what the server finds, such as a saved job you may not
+launch. Nothing is saved while a step has a problem. A warning, such as two
+steps that can change the same devices at the same time, is shown at its step
+and asks you to confirm the save.
+
+**Keyboard.** Every step in the drawing is a button. Tab or the arrow keys
+move between the steps in order, Enter or Space selects one, and Escape ends
+**Pick in Drawing**. Every other part of the editor is an ordinary field.
+
+**Narrow screens.** The drawing scrolls sideways when it is wider than the
+screen. Under it, **Steps in order** lists every step with what follows it in
+words.
+
+If someone else saved the workflow while you edited it, your save is refused.
+**Load the new version** shows theirs and discards your changes.
+
 ## Watching a job
 
 **View Output** on a job row opens the job window. It shows a **Dry run** or
