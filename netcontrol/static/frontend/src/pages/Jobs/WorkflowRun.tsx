@@ -27,6 +27,7 @@ import { canWriteFeature } from '@/lib/tabGating';
 import { jobPath } from './schedules';
 import {
   RUN_STATE_BADGES,
+  STARTED_VIA,
   STEP_CHOICE_LABELS,
   STEP_STATE_BADGES,
   WORKFLOW_PATH,
@@ -182,7 +183,7 @@ export function WorkflowRunPage({ runId }: { runId: number }) {
           <DefinitionList
             label="Run"
             rows={[
-              ['Started by', run.started_by || 'none'],
+              ['Started by', (run.started_by || 'none') + (STARTED_VIA[run.started_via ?? ''] ?? '')],
               ['Started', formatBackendDateTime(run.started_at)],
               [live ? 'Time limit' : 'Ended', formatBackendDateTime(live ? run.deadline_utc : run.finished_at)],
               [

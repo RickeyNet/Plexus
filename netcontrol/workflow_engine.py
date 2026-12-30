@@ -580,6 +580,11 @@ async def workflow_pass() -> list[dict]:
             await workflow_notices.approval_notice_pass()
         except Exception:
             LOGGER.exception("workflows: the approval notices could not be queued; trying again next pass")
+        try:
+            await workflow_notices.run_notice_pass()
+        except Exception:
+            # The runs stay unsettled: the next pass queues their notices.
+            LOGGER.exception("workflows: the notices of ended runs could not be queued; trying again next pass")
     return advanced
 
 

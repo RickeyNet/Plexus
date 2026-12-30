@@ -705,7 +705,16 @@ CREATE TABLE IF NOT EXISTS job_schedules (
     -- fails, ends partly done or cannot start; notify_on_success: also
     -- when it succeeds (netcontrol/job_schedule_notices.py; migration 0267).
     notify_channel_ids TEXT   NOT NULL DEFAULT '[]',
-    notify_on_success INTEGER NOT NULL DEFAULT 0
+    notify_on_success INTEGER NOT NULL DEFAULT 0,
+    -- What it starts: 'saved_job' or 'workflow' (migration 0274). For a
+    -- workflow: its id (workflows.id, kept without a reference: a deleted
+    -- workflow is one the id no longer finds), its name, the version the
+    -- creator reviewed and whether a step of it committed then.
+    target_kind       TEXT    NOT NULL DEFAULT 'saved_job',
+    workflow_id       INTEGER,
+    workflow_name     TEXT    NOT NULL DEFAULT '',
+    workflow_version  INTEGER NOT NULL DEFAULT 0,
+    workflow_commits  INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_job_schedules_due
     ON job_schedules (next_due_utc, id) WHERE state = 'enabled';
@@ -744,6 +753,10 @@ CREATE TABLE IF NOT EXISTS job_schedule_runs (
     -- makes the index on the runs not settled yet: SCHEMA runs before
     -- migrations, when an older database lacks the column).
     notified_at     TEXT,
+    -- The workflow run a workflow's schedule started (workflow_runs.id, kept
+    -- without a reference; job_status then holds how the run ended).
+    -- Migration 0274.
+    workflow_run_id INTEGER,
     UNIQUE (schedule_id, due_utc)
 );
 CREATE INDEX IF NOT EXISTS idx_job_schedule_runs_open
@@ -806,7 +819,9 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
     advanced_at      TEXT,
     finished_at      TEXT,
     cancelled_by     TEXT    NOT NULL DEFAULT '',
-    notified_at      TEXT
+    notified_at      TEXT,
+    -- How it was started: '' by hand, 'schedule' or 'chat' (migration 0274).
+    started_via      TEXT    NOT NULL DEFAULT ''
 );
 -- One run at a time of a workflow that asks for it.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_runs_exclusive

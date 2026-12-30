@@ -8,6 +8,9 @@ after a job ended and while a job ran. Two servers on one database make
 one job per step. Then who may start, see and cancel a run, and approval
 steps: approve, deny, the time limit, who may decide (never the person who
 started the run), a restart while one waits and the notice that one waits.
+Last, the three ways a run starts (by hand, by a schedule, from chat), each
+refused when the person it runs as may not start it, and the notice of how
+a run ended: one about the whole run, never one per step.
 
 Each pass is called directly; the app's own loops are replaced by ones that
 do nothing, so no pass runs behind a test's back. Nothing is sent to a
@@ -23,7 +26,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 import routes.database as db
-from netcontrol import job_schedule_guard, workflow_engine as engine
+from netcontrol import job_schedule_dispatch as dispatch, job_schedule_guard, workflow_engine as engine
+from netcontrol.chatops import commands as chat_commands, dispatcher as chat
 from netcontrol.routes import jobs as jobs_module, notification_channels as nc
 from routes.crypto import encrypt
 from routes.database import rows_to_list
@@ -1761,3 +1765,364 @@ def test_ended_runs_stay_listed_until_the_job_retention_deletes_them_and_an_unfi
     _end(_job_id(unfinished, "second"), "success", hosts_ok=2)
     _pass()
     assert _stored(unfinished)["state"] == "success"
+
+
+# ── Started by hand, by a schedule and from chat; the notice of a run's end ──
+
+SCHEDULES = "/api/job-schedules"
+PRESETS = "/api/admin/chatops/presets"
+CHAT_USER = "we-chat"
+CHAT_COMMANDS = frozenset(c.name for c in chat_commands.catalogue())
+
+
+def _at(monkeypatch, text: str) -> None:
+    """Set the database clock to a fixed instant, as a schedule counts from it."""
+    instant = datetime.fromisoformat(text).replace(tzinfo=UTC)
+
+    async def _fixed():
+        return instant
+
+    monkeypatch.setattr(db, "database_utc_now", _fixed)
+
+
+def _two_steps(env, **fields) -> int:
+    """A workflow of two dry-run steps, the second after the first succeeds."""
+    return _workflow(env, [_job(env, "first"), _job(env, "second")], [_link("first", "second")], **fields)
+
+
+def _scheduled(env, monkeypatch, wid: int, client: str = "owner", **body):
+    """Schedule workflow ``wid`` every full hour in UTC, at 08:50: the answer."""
+    _at(monkeypatch, "2027-03-01T08:50:00")
+    return env[client].post(
+        SCHEDULES,
+        json={
+            "name": "Hourly rollout",
+            "workflow_id": wid,
+            "workflow_version": 1,
+            "credential_id": env["cred"],
+            "time_zone": "UTC",
+            "rule": {"kind": "hourly", "minute": 0},
+            **body,
+        },
+    )
+
+
+def _dispatch() -> list[dict]:
+    return _run(dispatch.dispatch_pass())
+
+
+def _workflow_runs() -> list[dict]:
+    return _run(_rows("SELECT * FROM workflow_runs ORDER BY id"))
+
+
+def _schedule_runs(schedule_id: int) -> list[dict]:
+    return _run(_rows("SELECT * FROM job_schedule_runs WHERE schedule_id = ? ORDER BY due_utc", (schedule_id,)))
+
+
+def test_a_run_started_by_hand_that_fails_tells_the_workflows_channels_once_about_the_whole_run(env, monkeypatch):
+    _channels(monkeypatch, HOOK, "we-other")
+    wid = _workflow(
+        env,
+        [_job(env, "first"), _job(env, "second"), _job(env, "cleanup")],
+        [_link("first", "second"), _link("first", "cleanup", "failure")],
+        notify_channel_ids=[HOOK],
+    )
+    r = _start(env, wid)
+    assert r.status_code == 201, r.text
+    run_id = int(r.json()["id"])
+    assert r.json()["started_via"] == "" and _stored(run_id)["started_by"] == OWNER
+
+    # A step fails and the run goes on to the step behind its failure: nothing is told yet.
+    _end(_job_id(run_id, "first"), "failed", hosts_failed=2)
+    _pass()
+    assert _states(run_id) == {"first": "failed", "second": "skipped", "cleanup": "queued"}
+    assert _queued() == []
+    _end(_job_id(run_id, "cleanup"), "failed", hosts_failed=1)
+    _pass()
+    assert _stored(run_id)["state"] == "failed"
+
+    # One notice for the run, although two steps failed.
+    (notice,) = _queued()
+    assert notice["event"] == "workflow_run" and notice["run_id"] == run_id and notice["workflow_name"] == "Rollout"
+    assert (notice["result"], notice["result_text"], notice["severity"]) == ("failed", "Failed", "critical")
+    assert notice["failed_step_count"] == 2 and notice["started_by"] == OWNER and notice["started_via"] == ""
+    assert notice["run_url"] == f"/job-workflows/runs/{run_id}"
+    assert notice["message"].splitlines()[0] == f"Workflow 'Rollout': run {run_id} failed."
+    # It names no step, job or device.
+    for word in ("first", "cleanup", "we-sw1", "Job "):
+        assert word not in notice["message"]
+    assert "job_id" not in notice and "failed_devices" not in notice
+    assert nc.alert_summary(notice) == f"[Plexus][CRITICAL] Workflow Rollout: run {run_id} failed"
+    # Only the channels the workflow names, and once: later passes and a second server add nothing.
+    assert _queued("we-other") == []
+    _pass()
+    _run(engine.workflow_notices.run_notice_pass())
+    assert len(_queued()) == 1 and _stored(run_id)["notified_at"]
+
+
+def test_a_run_that_succeeds_and_one_of_a_workflow_without_channels_tell_nobody(env, monkeypatch):
+    _channels(monkeypatch, HOOK)
+    won = int(_start(env, _workflow(env, [_job(env, "only")], [], notify_channel_ids=[HOOK])).json()["id"])
+    _end(_job_id(won, "only"), "success", hosts_ok=2)
+    quiet = int(_start(env, _workflow(env, [_job(env, "only")], [], name="Quiet")).json()["id"])
+    _end(_job_id(quiet, "only"), "failed", hosts_failed=2)
+    _pass()
+    assert (_stored(won)["state"], _stored(quiet)["state"]) == ("success", "failed")
+    # Both are settled, so neither is looked at again.
+    assert _queued() == [] and _stored(won)["notified_at"] and _stored(quiet)["notified_at"]
+
+
+def test_a_cancelled_run_is_told_with_who_cancelled_it(env, monkeypatch):
+    _channels(monkeypatch, HOOK)
+    r = _start(env, _two_steps(env, notify_channel_ids=[HOOK]))
+    run_id = int(r.json()["id"])
+    r = env["owner"].post(f"{RUNS}/{run_id}/cancel", json={"state_rev": _stored(run_id)["state_rev"]})
+    assert r.status_code == 200, r.text
+    _pass()
+    _pass()
+    assert _stored(run_id)["state"] == "cancelled"
+    (notice,) = _queued()
+    assert (notice["result"], notice["severity"]) == ("cancelled", "warning")
+    assert f"Cancelled by: {OWNER}" in notice["message"]
+
+
+def test_a_due_schedule_starts_one_workflow_run_as_its_creator_and_waits_for_the_whole_run(env, monkeypatch):
+    _channels(monkeypatch, HOOK)
+    wid = _two_steps(env)
+    r = _scheduled(env, monkeypatch, wid, notify_channel_ids=[HOOK])
+    assert r.status_code == 201, r.text
+    schedule = r.json()
+    schedule_id = int(schedule["id"])
+    assert (schedule["target_kind"], schedule["workflow_id"], schedule["workflow_name"]) == ("workflow", wid, "Rollout")
+    assert schedule["saved_job_id"] is None and schedule["commit"] is False and schedule["problems"] == []
+
+    _at(monkeypatch, "2027-03-01T08:59:59")
+    assert _dispatch() == [] and _workflow_runs() == []
+
+    # Three servers see the start at once: one run, and its first step is launched as the creator.
+    _at(monkeypatch, "2027-03-01T09:00:10")
+
+    async def _servers():
+        return await asyncio.gather(dispatch.dispatch_pass(), dispatch.dispatch_pass(), dispatch.dispatch_pass())
+
+    (decided,) = [d for server in _run(_servers()) for d in server]
+    assert (decided["outcome"], decided["job_id"]) == ("started", None)
+    (run,) = _workflow_runs()
+    run_id = int(run["id"])
+    assert decided["workflow_run_id"] == run_id
+    assert (run["started_via"], run["started_by"], run["started_by_id"]) == ("schedule", OWNER, env["owner_id"])
+    assert _states(run_id) == {"first": "queued", "second": "waiting"}
+    first = _job_row(_job_id(run_id, "first"))
+    assert first["launched_by"] == OWNER and first["credential_id"] == env["cred"] and first["dry_run"] == 1
+    # A restart after the commit starts nothing twice.
+    assert _dispatch() == [] and len(_workflow_runs()) == 1
+
+    # The first step's job ends, but the run has not: the next start is passed over.
+    _end(int(first["id"]), "success", hosts_ok=2)
+    _pass()
+    _at(monkeypatch, "2027-03-01T10:00:10")
+    (skipped,) = _dispatch()
+    assert (skipped["outcome"], skipped["reason"]) == ("skipped", "previous_run_active")
+    # A start that made no run is told as such, at once.
+    assert len(_workflow_runs()) == 1 and [n["result"] for n in _queued()] == ["not_started"]
+    assert "No run was started" in _queued()[0]["message"]
+
+    # The run ends failed: the schedule is free and tells its channel once, about the run.
+    _end(_job_id(run_id, "second"), "failed", hosts_failed=2)
+    _pass()
+    assert _stored(run_id)["state"] == "failed"
+    assert _dispatch() == []
+    (notice,) = [n for n in _queued() if n["result"] == "failed"]
+    assert notice["event"] == "job_schedule" and notice["schedule_id"] == schedule_id
+    assert (notice["workflow_name"], notice["workflow_run_id"], notice["job_id"]) == ("Rollout", run_id, None)
+    assert notice["failed_devices"] == [] and notice["failed_device_count"] == 0
+    assert notice["job_url"] == f"/job-workflows/runs/{run_id}"
+    assert notice["message"].splitlines()[0] == "Schedule 'Hourly rollout' of workflow 'Rollout': failed."
+    for word in ("second", "we-sw1", "Failed devices"):
+        assert word not in notice["message"]
+    # The skipped start is told as its own start; the steps' jobs add nothing.
+    assert sorted(n["result"] for n in _queued()) == ["failed", "not_started"]
+    _dispatch()
+    assert len(_queued()) == 2
+
+    r = env["owner"].get(f"{SCHEDULES}/{schedule_id}/runs")
+    assert r.status_code == 200, r.text
+    latest, earlier = r.json()
+    assert (latest["outcome"], latest["workflow_run_id"]) == ("skipped", None)
+    assert (earlier["outcome"], earlier["workflow_run_id"], earlier["job_status"]) == ("started", run_id, "failed")
+    assert earlier["job_id"] is None
+    # Someone who may not see the schedule gets the unknown-id answer.
+    assert env["mate"].get(f"{SCHEDULES}/{schedule_id}/runs").status_code == 404
+    assert env["mate"].get(f"{SCHEDULES}/{schedule_id}").status_code == 404
+
+
+def test_a_schedule_is_refused_when_its_creator_could_not_start_the_workflow_by_hand(env, monkeypatch):
+    # It asks for an input at its start: nobody is there to give it.
+    asks = _workflow(
+        env,
+        [_job(env, "first", inputs={"vlan": {"from": "input", "name": "vlan_id"}})],
+        [],
+        name="Asks",
+        inputs_schema=VLAN_INPUT,
+    )
+    r = _scheduled(env, monkeypatch, asks)
+    assert r.status_code == 422 and "workflow_id" in r.json()["detail"]["fields"], r.text
+
+    # A step commits: the schedule needs the creator's word, as a start by hand does.
+    commits = _workflow(env, [_job(env, "change", "change")], [], name="Commits")
+    r = _scheduled(env, monkeypatch, commits)
+    assert r.status_code == 422 and "confirm_commit" in r.json()["detail"]["fields"], r.text
+    r = _scheduled(env, monkeypatch, commits, confirm_commit=True)
+    assert r.status_code == 201 and r.json()["commit"] is True, r.text
+
+    # Not shared with them: unknown. Shared, but with another person's credential: refused.
+    private = _two_steps(env, name="Private")
+    assert _scheduled(env, monkeypatch, private, "mate").status_code == 404
+    shared = _two_steps(env, name="Shared", visibility="everyone")
+    assert _scheduled(env, monkeypatch, shared, "mate").status_code in (403, 404)
+    # The reviewed version must be the one stored, and a schedule starts one thing.
+    assert _scheduled(env, monkeypatch, shared, workflow_version=2).status_code == 409
+    assert _scheduled(env, monkeypatch, shared, saved_job_id=env["check"], saved_job_version=1).status_code == 422
+    assert len(env["owner"].get(SCHEDULES).json()) == 1 and _workflow_runs() == []
+
+
+def test_a_due_start_is_refused_and_the_schedule_pauses_when_its_creator_may_no_longer_start_it(env, monkeypatch):
+    r = _scheduled(env, monkeypatch, _two_steps(env))
+    assert r.status_code == 201, r.text
+    schedule_id = int(r.json()["id"])
+    # The creator loses the right to launch anything.
+    _run(db.set_user_groups(env["owner_id"], []))
+    _at(monkeypatch, "2027-03-01T09:00:10")
+    (decided,) = _dispatch()
+    assert (decided["outcome"], decided["reason"], decided["workflow_run_id"]) == ("refused", "right_lost", None)
+    assert _workflow_runs() == [] and _jobs() == []
+    stored = _run(db.get_job_schedule(schedule_id))
+    assert (stored["state"], stored["reason"], stored["next_due_utc"]) == ("paused", "right_lost", None)
+    assert [(row["outcome"], row["reason"]) for row in _schedule_runs(schedule_id)] == [("refused", "right_lost")]
+    # Nothing is retried on its own.
+    _at(monkeypatch, "2027-03-01T10:00:10")
+    assert _dispatch() == [] and _workflow_runs() == []
+
+
+def test_a_due_start_is_skipped_while_a_run_started_by_hand_has_not_ended(env, monkeypatch):
+    wid = _two_steps(env)
+    r = _scheduled(env, monkeypatch, wid)
+    assert r.status_code == 201, r.text
+    by_hand = _start(env, wid)
+    assert by_hand.status_code == 201, by_hand.text
+    _at(monkeypatch, "2027-03-01T09:00:10")
+    (decided,) = _dispatch()
+    assert (decided["outcome"], decided["reason"]) == ("skipped", "workflow_run_active")
+    assert [run["id"] for run in _workflow_runs()] == [by_hand.json()["id"]]
+    assert _run(db.get_job_schedule(int(r.json()["id"])))["state"] == "enabled"
+
+
+def test_a_workflow_changed_after_its_schedule_was_reviewed_starts_no_run(env, monkeypatch):
+    wid = _two_steps(env)
+    r = _scheduled(env, monkeypatch, wid)
+    assert r.status_code == 201, r.text
+    _run(_write("UPDATE workflows SET version = version + 1 WHERE id = ?", (wid,)))
+    shown = env["owner"].get(f"{SCHEDULES}/{r.json()['id']}").json()
+    assert shown["needs_review"] is True and [p["field"] for p in shown["problems"]] == ["workflow_version"]
+    _at(monkeypatch, "2027-03-01T09:00:10")
+    (decided,) = _dispatch()
+    assert (decided["outcome"], decided["reason"]) == ("refused", "workflow_changed")
+    assert _workflow_runs() == []
+
+
+def _chat_user(env, monkeypatch, username: str = CHAT_USER, features: tuple[str, ...] = ("chatops", *WRITE)):
+    """A Plexus user linked to a chat account, with a credential of their
+    own as the default one: ``(chat user, credential id)``."""
+    import netcontrol.routes.state as state
+
+    user_client(env["admin"], username, features=list(features))
+
+    async def _seed():
+        user = await db.get_user_by_username(username)
+        cred = await db.create_credential(f"{username}-cred", "dev", encrypt("pw"), owner_id=int(user["id"]))
+        await db.create_chatops_user_mapping(
+            platform="slack",
+            chat_user_id=f"U0{username.upper()}",
+            chat_label="",
+            user_id=int(user["id"]),
+            created_by="admin",
+        )
+        return await chat.resolve_user("slack", [f"U0{username.upper()}"]), cred
+
+    who, cred = _run(_seed())
+    monkeypatch.setitem(state.AUTH_CONFIG, "default_credential_id", cred)
+    return who, cred
+
+
+def _say(who, text: str):
+    return _run(chat.handle(who, text, CHAT_COMMANDS))
+
+
+def _preset(env, name: str, wid: int, **body):
+    return env["admin"].post(PRESETS, json={"name": name, "workflow_id": wid, "workflow_version": 1, **body})
+
+
+def test_a_chat_command_starts_an_approved_workflow_as_the_linked_user(env, monkeypatch):
+    wid = _two_steps(env, visibility="everyone")
+    r = _preset(env, "rollout", wid)
+    assert r.status_code == 201, r.text
+    preset = r.json()
+    assert (preset["workflow_id"], preset["workflow_name"], preset["targets"]) == (wid, "Rollout", "2 steps")
+    assert preset["saved_job_id"] is None and preset["workflow_changed"] is False
+    # One thing per preset, and only the version the admin reviewed.
+    assert _preset(env, "both", wid, saved_job_id=env["check"]).status_code == 422
+    assert _preset(env, "stale", wid, workflow_version=2).status_code == 409
+    assert _preset(env, "gone", 999999).status_code == 404
+
+    who, cred = _chat_user(env, monkeypatch)
+    assert _say(who, "run").items == ["rollout (dry run): workflow Rollout"]
+    reply = _say(who, "run rollout")
+    assert reply.ok and reply.public, reply.text
+    (run,) = _workflow_runs()
+    run_id = int(run["id"])
+    assert reply.title == f"Workflow run #{run_id} started: rollout"
+    assert (run["started_via"], run["started_by"]) == ("chat", CHAT_USER)
+    first = _job_row(_job_id(run_id, "first"))
+    assert first["launched_by"] == CHAT_USER and first["credential_id"] == cred and first["dry_run"] == 1
+
+    # The workflow allows one run at a time: the second ask starts nothing.
+    reply = _say(who, "run rollout")
+    assert reply.ok is False and "one run at a time" in reply.text
+    assert len(_workflow_runs()) == 1
+
+
+def test_a_chat_start_is_refused_for_someone_who_could_not_start_the_workflow_by_hand(env, monkeypatch):
+    import netcontrol.routes.state as state
+
+    shared = _two_steps(env, visibility="everyone")
+    assert _preset(env, "rollout", shared).status_code == 201
+    private = _two_steps(env, name="Private")
+    assert _preset(env, "private rollout", private).status_code == 201
+    commits = _workflow(env, [_job(env, "change", "change")], [], name="Commits", visibility="everyone")
+    assert _preset(env, "change vlan", commits).status_code == 201
+    assert _preset(env, "change vlan live", commits, commit=True).status_code == 201
+
+    who, cred = _chat_user(env, monkeypatch)
+    # A workflow that is not shared with them is not listed and reads as unknown.
+    assert "private rollout" not in " ".join(_say(who, "run").items)
+    reply = _say(who, "run private rollout")
+    assert reply.ok is False and "no approved job preset" in reply.text
+    # A workflow that commits, approved as a dry run, does not start.
+    reply = _say(who, "run change vlan")
+    assert reply.ok is False and "approved as a dry run" in reply.text
+    # Approved with commit, it asks first and starts nothing until confirmed.
+    reply = _say(who, "run change vlan live")
+    assert reply.ok and "with commit?" in reply.title and _workflow_runs() == []
+    # Without a credential of their own nothing starts, and the answer names no credential.
+    monkeypatch.setitem(state.AUTH_CONFIG, "default_credential_id", None)
+    reply = _say(who, "run rollout")
+    assert reply.ok is False and "your own credential" in reply.text and "we-owner-cred" not in reply.text
+    monkeypatch.setitem(state.AUTH_CONFIG, "default_credential_id", cred)
+    # Someone who may read jobs but not launch them is stopped at the command.
+    reader, _ = _chat_user(env, monkeypatch, "we-reader", ("chatops", "jobs"))
+    assert _say(reader, "run rollout").ok is False
+    # The workflow changed after the admin approved it: nobody starts it from chat.
+    _run(_write("UPDATE workflows SET version = version + 1 WHERE id = ?", (shared,)))
+    reply = _say(who, "run rollout")
+    assert reply.ok is False and "approve it for chat again" in reply.text
+    assert _workflow_runs() == [] and _jobs() == []

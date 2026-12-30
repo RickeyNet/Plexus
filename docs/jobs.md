@@ -472,7 +472,8 @@ does not change a job that is waiting or running.
 
 ## Schedules
 
-A schedule runs a [saved job](#saved-jobs) once or on a calendar, with
+A schedule runs a [saved job](#saved-jobs) or a
+[workflow](workflows.md#start-a-run-on-a-schedule) once or on a calendar, with
 nobody at the keyboard. It runs as the person who made it, with a
 credential of theirs. Open **Change > Delegator > Schedules**.
 
@@ -492,7 +493,10 @@ You see your own schedules. An admin sees everyone's. Each row shows:
 - **Needs attention** when Plexus paused the schedule, or when something it
   points to is gone. The row says why.
 
-The search covers the name, the saved job and the owner. The list refreshes
+A schedule of a workflow shows **Workflow** and its name in place of the
+saved job, and its **Last result** is how the whole run ended.
+
+The search covers the name, the saved job or workflow and the owner. The list refreshes
 every 30 seconds.
 
 ### Create and edit
@@ -500,10 +504,12 @@ every 30 seconds.
 **+ New Schedule** needs **Modify** on `jobs`. The dialog asks for:
 
 - **Name.**
-- **Saved job.** One you can see. A saved job that asks for a field at
-  launch, or runs on ad-hoc addresses, cannot be scheduled and is greyed
-  out: copy it to a saved job that fixes those fields, then schedule the
-  copy.
+- **Saved job or workflow.** One you can see. A saved job that asks for a
+  field at launch, or runs on ad-hoc addresses, cannot be scheduled and is
+  greyed out: copy it to a saved job that fixes those fields, then schedule
+  the copy. Workflows are listed under the saved jobs; see
+  [Start a run on a schedule](workflows.md#start-a-run-on-a-schedule) for
+  what is different for them.
 - **Credential.** One of your own. The one you last used for that saved job
   is filled in.
 - **Time zone.** An IANA name such as `America/New_York` or `UTC`. It starts
@@ -545,7 +551,8 @@ All four need **Modify** on `jobs`.
   that commits asks first. This is an ordinary launch of the saved job: it
   is not listed under the schedule's past runs, and the next start stays as
   it is. If the saved job was changed after the schedule was reviewed, the
-  launch is refused: edit the schedule to review it first.
+  launch is refused: edit the schedule to review it first. It is not
+  offered for a schedule of a workflow: start the workflow by hand.
 - **Delete.** Its owner or an admin. The schedule never runs again and
   leaves the list. Jobs it already started are untouched.
 
@@ -563,7 +570,7 @@ there.
 | **Scheduled for** | The start, as the clock of the schedule's time zone showed it |
 | **Result** | The job's status, or **Missed**, **Skipped** or **Could not start** |
 | **What happened** | The reason in words, such as **Its credential was deleted** or **Skipped: the run before it had not ended**. For a missed start after an outage, also the range of earlier starts that were given up with it |
-| **Job** | A link that opens the job in **Assignments**. **No job** when the start made none. A job you may not see, or one that retention removed, has no link |
+| **Job** | A link that opens the job in **Assignments**, or for a schedule of a workflow the page of the run. **No job** (**No run**) when the start made none. A job or run you may not see, or one that retention removed, has no link |
 
 A start that could not run is listed like any other, so a schedule that
 stopped working shows when and why. [What happens when a start comes
@@ -578,14 +585,17 @@ Workflows** (`/job-workflows`). You need **View** on `jobs` to read the
 workflows shared with you and **Modify** to create or copy one; only its
 owner or an admin changes or deletes it.
 
-A run is started through the [API](api-reference.md) for now. The list, the
-editor, the runs and the page of each run are on this page.
+A run is started by hand with **Start** on the workflow's row, by a
+schedule or from chat. The [Workflows guide](workflows.md) covers the three
+starts, what each one checks, the notices and who can do what. The list,
+the editor, the runs and the page of each run are described here.
 
 ### The workflow list
 
 Each row shows the name, who it is shared with, the number of steps, the
 owner and when it was last started. **Needs attention** means it cannot be
-started as it is; the reason is under the name. **Edit** opens the editor,
+started as it is; the reason is under the name. **Start** opens the
+[start dialog](workflows.md#start-a-run-by-hand). **Edit** opens the editor,
 **View** opens it for reading when you may not change the workflow, **Copy**
 starts a new workflow of your own from it, and **Delete** removes it. Runs
 already started go on.
@@ -1011,6 +1021,7 @@ days** or **Last 30 days**.
 | Launch a saved job you can see, create one, copy one | `jobs` Modify (`jobs.write`), and everything a normal launch of that job needs |
 | Save a job as a saved job | `jobs` Modify (`jobs.write`), and being the user who launched the job, or an admin |
 | See your own schedules and their past runs (an admin: everyone's) | `jobs` feature (View) |
+| Start a workflow by hand, on a schedule or from chat | See [Workflows: who can do what](workflows.md#who-can-do-what) |
 | Create a schedule | `jobs` Modify (`jobs.write`), a credential of your own, and everything a launch of that saved job needs |
 | Edit, resume or run a schedule now | `jobs` Modify (`jobs.write`), and being the person who made it |
 | Pause or delete a schedule | `jobs` Modify (`jobs.write`), and being the person who made it, or an admin |
@@ -1099,6 +1110,12 @@ A schedule belongs to the person who made it and is not shared with the
 saved job: only they edit or resume it, and an admin may read, pause or
 delete it. See the [API reference](api-reference.md#jobs) for the fields.
 
+A schedule can name a workflow in place of a saved job (`workflow_id` and
+`workflow_version`). A due start then makes one workflow run, and the
+schedule waits for and reports the result of the whole run. The rules
+below hold with the differences listed under
+[Start a run on a schedule](workflows.md#start-a-run-on-a-schedule).
+
 When a start comes due, Plexus launches the saved job as the schedule's
 creator, with the credential they chose. It is an ordinary job in the
 queue, with the same output, approval and cancel controls. Every launch
@@ -1178,6 +1195,10 @@ full link. For a start that made no job, the link goes to the saved jobs.
   `schedule_name`, `saved_job_name`, `run_id`, `job_id`, `result` (`failed`,
   `partial`, `cancelled`, `not_started`, `success`), `reason`,
   `scheduled_for`, `failed_devices`, `failed_device_count` and `job_url`.
+  For a schedule of a workflow it also has `workflow_name` and
+  `workflow_run_id`, the result is that of the whole run (never `partial`),
+  no device is listed and `job_url` leads to the run's page. See
+  [Workflows: notices](workflows.md#notices).
   A PagerDuty, ServiceNow, Jira or Opsgenie channel opens an event or
   ticket for each notice and does not close it.
 

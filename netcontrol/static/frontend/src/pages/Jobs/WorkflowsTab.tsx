@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useLocation } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 
 import { useAuthStatus } from '@/api/auth';
 import { useDeleteWorkflow, useWorkflows, type Workflow } from '@/api/workflows';
@@ -14,14 +14,16 @@ import { canWriteFeature } from '@/lib/tabGating';
 import { VISIBILITY_LABELS } from './savedJobs';
 import { WorkflowEditor } from './WorkflowEditor';
 import { WorkflowRunList, WorkflowRunPage } from './WorkflowRun';
-import { workflowRunIdFromPath } from './workflows';
+import { WorkflowStartModal } from './WorkflowStartModal';
+import { workflowRunIdFromPath, workflowRunPath } from './workflows';
 
 type EditorState = { mode: 'create' } | { mode: 'edit' | 'copy' | 'view'; id: number };
 
 /**
  * Delegator > Workflows: saved jobs and approvals run as steps. Everyone with
  * `jobs` reads the ones shared with them; creating and copying need Modify,
- * editing and deleting also being the owner or an admin. Under the list are
+ * editing and deleting also being the owner or an admin; Start needs Modify
+ * and a workflow the user can start as it is. Under the list are
  * the runs; `/job-workflows/runs/<id>` is the page of one run.
  */
 export function WorkflowsTab() {
@@ -46,6 +48,8 @@ function WorkflowList() {
 
   const [query, setQuery] = useState('');
   const [editor, setEditor] = useState<EditorState | null>(null);
+  const [starting, setStarting] = useState<Workflow | null>(null);
+  const navigate = useNavigate();
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -92,6 +96,7 @@ function WorkflowList() {
               workflow={workflow}
               canWrite={canWrite}
               onOpen={(mode) => setEditor({ mode, id: workflow.id })}
+              onStart={() => setStarting(workflow)}
               onDelete={() =>
                 void confirmDelete(
                   'workflow',
@@ -106,6 +111,18 @@ function WorkflowList() {
       ))}
 
       <WorkflowRunList />
+
+      {starting && (
+        <WorkflowStartModal
+          key={`${starting.id}:${starting.version}`}
+          workflow={starting}
+          onClose={() => setStarting(null)}
+          onStarted={(runId) => {
+            setStarting(null);
+            void navigate(workflowRunPath(runId));
+          }}
+        />
+      )}
 
       {editor && (
         <WorkflowEditor
@@ -123,11 +140,13 @@ function WorkflowRow({
   workflow,
   canWrite,
   onOpen,
+  onStart,
   onDelete,
 }: {
   workflow: Workflow;
   canWrite: boolean;
   onOpen: (mode: 'edit' | 'copy' | 'view') => void;
+  onStart: () => void;
   onDelete: () => void;
 }) {
   const steps = workflow.graph?.steps?.length ?? 0;
@@ -149,8 +168,11 @@ function WorkflowRow({
         {reasons && <div style={{ fontSize: '0.85rem', marginTop: '0.25rem', color: 'var(--danger)', overflowWrap: 'anywhere' }}>{reasons}</div>}
       </div>
       <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+        {canWrite && workflow.can_start && (
+          <button className="btn btn-sm btn-primary" onClick={onStart}>Start</button>
+        )}
         {mayEdit ? (
-          <button className="btn btn-sm btn-primary" onClick={() => onOpen('edit')}>Edit</button>
+          <button className="btn btn-sm btn-secondary" onClick={() => onOpen('edit')}>Edit</button>
         ) : (
           <button className="btn btn-sm btn-secondary" onClick={() => onOpen('view')}>View</button>
         )}

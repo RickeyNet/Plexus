@@ -9,8 +9,10 @@ run routes, the approval steps (approve, deny, the list of waiting steps
 waits (`netcontrol/workflow_notices.py`) exist. Not built: the rest of step 1
 (the runner token and heartbeat, a cancel that reaches the other server, the
 running-job count in the database), the Approvals tab entries of step 6,
-declared task outputs and `jobs.outputs_json` (step 7), the pages and the
-other notices. The tables are in migrations `0270` and `0271`; `0272` adds
+and the notice of a held run and of a run that succeeds. A run's end as
+`failed` or `cancelled` is told (`run_notice_pass`). Added after this design:
+a schedule and a chat preset can start a workflow, and the start dialog
+exists (user guide: `docs/workflows.md`; migration `0274`). The tables are in migrations `0270` and `0271`; `0272` adds
 `workflow_run_steps.notified_at`. This extends
 [saved jobs](2026-12-29-saved-jobs-design.md) and
 [job schedules](2026-12-29-job-schedules-design.md). The decisions below were
@@ -789,8 +791,8 @@ is enabled before step 5.
 
 ## Not in this design
 
-- A schedule, a chat command or an alert that starts a workflow. A schedule
-  still runs one saved job.
+- An alert that starts a workflow. (A schedule and a chat command that start
+  one were added later: `docs/workflows.md`.)
 - Loops, retries inside a graph, and a step that starts on the first of
   several sources.
 - A workflow as a step of another workflow.

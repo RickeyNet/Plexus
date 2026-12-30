@@ -2,7 +2,7 @@
 // The workflow editor driven like a person would: building the pre-check,
 // change, post-check and rollback example step by step, a link that would
 // close a circle, a problem the server finds shown at its step, and the
-// workflow read by someone who may not change it.
+// workflow read by someone who may not change it, and a run started by hand.
 import type { ReactNode } from 'react';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -27,6 +27,7 @@ const state = vi.hoisted(() => ({
   validate: vi.fn(),
   create: vi.fn(),
   update: vi.fn(),
+  start: vi.fn(),
   confirm: vi.fn(),
 }));
 
@@ -52,6 +53,7 @@ vi.mock('@/api/workflows', async (importOriginal) => ({
   useCreateWorkflow: () => ({ ...idle, mutateAsync: state.create }),
   useUpdateWorkflow: () => ({ ...idle, mutateAsync: state.update }),
   useDeleteWorkflow: () => idle,
+  useStartWorkflow: () => ({ ...idle, mutate: state.start }),
   // The runs under the list have their own tests (WorkflowRun.test.tsx).
   useWorkflowRuns: () => query([]),
 }));
@@ -59,6 +61,14 @@ vi.mock('@/api/savedJobs', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/savedJobs')>()),
   useSavedJobs: (enabled = true) => query(enabled ? state.savedJobs : undefined),
   useSavedJob: (id: number | null) => query(id == null ? undefined : state.details[id]),
+}));
+vi.mock('@/api/jobs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/jobs')>()),
+  useJobCredentials: () => query([{ id: 3, name: 'ops-ssh', username: 'ops' }]),
+}));
+vi.mock('@/api/inventory', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/inventory')>()),
+  useInventoryGroupsFull: () => query([]),
 }));
 vi.mock('@/api/settings', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/settings')>()),
@@ -236,6 +246,7 @@ beforeEach(() => {
   state.validate.mockReset().mockResolvedValue(VALID);
   state.create.mockReset().mockResolvedValue({ id: 5, version: 1 });
   state.update.mockReset().mockResolvedValue({ id: 5, version: 4 });
+  state.start.mockReset();
   state.confirm.mockReset().mockResolvedValue(true);
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -485,6 +496,57 @@ describe('reading a workflow', () => {
     // A step can still be opened to read it.
     await click(node('s4'));
     expect(host.querySelector('section[aria-label="Step Rollback"]')!.textContent).toContain('After Change, on failure');
+  });
+});
+
+describe('starting a workflow by hand', () => {
+  const open = async () => {
+    await act(async () => root.render(<MemoryRouter initialEntries={['/job-workflows']}><WorkflowsTab /></MemoryRouter>));
+    await click(button('Start'));
+  };
+
+  it('asks for its inputs and the commit tick, then sends the version that was shown', async () => {
+    state.list = [STORED];
+    await open();
+    expect(host.querySelector('[role="dialog"] h2')!.textContent).toBe('Start Workflow: Branch VLAN change');
+
+    // A step commits: nothing is sent until the tick says it may.
+    await submit();
+    expect(state.start).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('Tick this to let the run commit changes to devices');
+
+    await setValue(byLabel<HTMLInputElement>('vlan_id'), '120');
+    await choose(byLabel<HTMLSelectElement>('Your credential'), '3');
+    await click(host.querySelector<HTMLInputElement>('[role="dialog"] input[type="checkbox"]')!);
+    await submit();
+    expect(state.start).toHaveBeenCalledTimes(1);
+    expect(state.start.mock.calls[0][0]).toEqual({
+      id: 5,
+      body: { version: 3, inputs: { vlan_id: 120 }, commit_confirmed: true, credential_id: 3 },
+    });
+  });
+
+  it('shows why the server refused the start and keeps the dialog open', async () => {
+    state.list = [{ ...STORED, saved_jobs: {} }];
+    state.start.mockImplementation((_sent: unknown, handlers: { onError: (err: Error) => void }) =>
+      handlers.onError(
+        new CustomDataError('This workflow commits changes to devices. Confirm that this run may commit.', 422, {
+          commit_confirmed: 'Confirm Start and commit.',
+        }),
+      ),
+    );
+    await open();
+    await submit();
+    expect(host.textContent).toContain('The run was not started: This workflow commits changes to devices.');
+    // The tick the dialog could not know about is now asked for.
+    expect(host.textContent).toContain('This run may commit changes to devices');
+    expect(host.querySelector('[role="dialog"]')).not.toBeNull();
+  });
+
+  it('offers no Start to someone who may only read, or for a workflow that cannot be started as it is', async () => {
+    state.list = [{ ...STORED, can_start: false, problems: [{ step: 'change', code: 'saved_job', message: 'Step change: its saved job was deleted.' }] }];
+    await act(async () => root.render(<MemoryRouter initialEntries={['/job-workflows']}><WorkflowsTab /></MemoryRouter>));
+    expect(Array.from(host.querySelectorAll('button')).some((b) => b.textContent?.trim() === 'Start')).toBe(false);
   });
 });
 

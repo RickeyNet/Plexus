@@ -162,6 +162,8 @@ export interface WorkflowRun {
   /** Sent back with every action: the server refuses one made from an older view. */
   state_rev: number;
   started_by: string;
+  /** '' by hand, 'schedule' or 'chat'. */
+  started_via?: string;
   started_at: string | null;
   deadline_utc: string | null;
   finished_at: string | null;
@@ -290,6 +292,30 @@ export function useDeleteWorkflow() {
 }
 
 // ── Runs ───────────────────────────────────────────────────────────────────
+
+export interface WorkflowStartBody {
+  /** The version the starter was shown: a 409 says it changed since. */
+  version: number;
+  inputs?: Record<string, unknown>;
+  /** Required when a step commits changes to devices. */
+  commit_confirmed?: boolean;
+  /** For every step; left out, each step uses the one its saved job remembers for the starter. */
+  credential_id?: number;
+}
+
+/** Start a run by hand, as the signed-in user. A refusal stores nothing. */
+export function useStartWorkflow() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: number; body: WorkflowStartBody }) =>
+      detailRequest<WorkflowRunDetail>(`/workflows/${id}/start`, { method: 'POST', body }),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: KEYS.runs });
+      void qc.invalidateQueries({ queryKey: KEYS.all });
+      void qc.invalidateQueries({ queryKey: ['jobs'] });
+    },
+  });
+}
 
 /** The runs the signed-in user may see, newest first. Runs that ended stay as long as jobs do. */
 export function useWorkflowRuns() {

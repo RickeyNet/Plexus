@@ -431,6 +431,9 @@ export function followers(draft: GraphDraft, id: string): string[] {
 export const WORKFLOW_PATH = '/job-workflows';
 
 /** The page of one run. */
+/** What follows the starter's name for a run that was not started by hand. */
+export const STARTED_VIA: Record<string, string> = { schedule: ', through a schedule', chat: ', through a chat command' };
+
 export function workflowRunPath(id: number): string {
   return `${WORKFLOW_PATH}/runs/${id}`;
 }

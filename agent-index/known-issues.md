@@ -16,9 +16,11 @@ Path trace (Path Mode) entries are in
   (`docs/superpowers/specs/2026-12-30-workflows-design.md`) are not built.
   An approval step can be decided only through the API: the Approvals page
   does not list waiting steps (`GET /api/workflow-runs/approvals`), so a
-  waiting step is decided on its run's page or through the API. A run is
-  started only through the API: the start dialog is not built. The only notice a run sends is that an
-  approval step waits; a held run and a run's end send none. A step blocked
+  waiting step is decided on its run's page or through the API. A held run and a run that
+  succeeds send no notice (a failed or cancelled one does), and the editor
+  has no field for a workflow's notification channels (API only:
+  `notify_channel_ids`). A scheduled workflow takes no inputs and one
+  credential for every step; a chat start gives no inputs. A step blocked
   because a required input has no value says `input_invalid`, not
   `input_missing`. The queue gaps of the next item hold for a run's jobs too:
   a second server that starts fails the first one's running jobs, which holds

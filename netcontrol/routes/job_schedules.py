@@ -1,4 +1,5 @@
-"""Job schedules: a saved job run once or on a calendar, as its creator.
+"""Job schedules: a saved job or a workflow run once or on a calendar, as
+its creator.
 
 Endpoints (feature ``jobs``; ``GET`` needs ``jobs``, the rest ``jobs.write``):
 
@@ -7,7 +8,7 @@ Endpoints (feature ``jobs``; ``GET`` needs ``jobs``, the rest ``jobs.write``):
     GET    /api/job-schedules              the caller's schedules (an admin: everyone's), each with its last run
     GET    /api/job-schedules/{id}         one, with its next starts and its last run
     GET    /api/job-schedules/{id}/runs    its history: each due start and what became of it
-    POST   /api/job-schedules              create, for a saved job the caller may launch
+    POST   /api/job-schedules              create, for a saved job the caller may launch or a workflow they may start
     PUT    /api/job-schedules/{id}         edit (its creator only)
     POST   /api/job-schedules/{id}/pause   pause (its creator or an admin)
     POST   /api/job-schedules/{id}/resume  resume after review (its creator only)
@@ -24,6 +25,13 @@ Saving and resuming run every launch check for the creator, with the
 credential they chose (``plan_launch``), and refuse a saved job that asks
 for anything at launch or holds addresses outside the inventory: nobody is
 there to answer when a schedule runs.
+
+A workflow's schedule (``target_kind`` ``workflow``) follows the same
+rules. Saving and resuming run every check of a start by hand for the
+creator (``workflow_runs.check_start``) with their credential for every
+step, and refuse a workflow that asks for an input at its start. A due
+start makes one workflow run; the schedule waits for the whole run, and its
+history and notice say how the run ended, not how each step did.
 
 The times come from ``netcontrol.job_schedule_calendar``, counted from the
 database clock. Deleting is archiving: the row stays and never runs again.
@@ -122,8 +130,10 @@ class SchedulePreview(BaseModel):
 
 class _ScheduleFields(SchedulePreview):
     name: str = Field(default="", max_length=80)
-    # The saved job's version the creator was shown.
-    saved_job_version: int
+    # The version the creator was shown: of the saved job, or of the
+    # workflow for a workflow's schedule.
+    saved_job_version: int | None = None
+    workflow_version: int | None = None
     # One of the creator's own credentials.
     credential_id: int
     # Needed when the saved job commits changes: schedule and commit.
@@ -136,7 +146,9 @@ class _ScheduleFields(SchedulePreview):
 
 
 class ScheduleCreate(_ScheduleFields):
-    saved_job_id: int
+    # Exactly one of the two: what the schedule starts.
+    saved_job_id: int | None = None
+    workflow_id: int | None = None
 
 
 class ScheduleUpdate(_ScheduleFields):
@@ -146,7 +158,8 @@ class ScheduleUpdate(_ScheduleFields):
 
 class ScheduleResume(BaseModel):
     revision: int
-    saved_job_version: int
+    saved_job_version: int | None = None
+    workflow_version: int | None = None
     confirm_commit: bool = False
 
     model_config = ConfigDict(extra="forbid")
@@ -255,7 +268,8 @@ async def _run_as(request: Request) -> _Caller:
 async def _require_schedule(request: Request, schedule_id: int, *, creator_only: bool = False) -> tuple[dict, _Caller]:
     """The schedule and the caller. 404 when unknown, someone else's (for a
     caller who is not an admin) or, for an admin who did not make it, when
-    its saved job is out of their object scope. 403 on ``creator_only`` for
+    its saved job is out of their object scope (a workflow's schedule: when
+    the admin is limited to some inventory groups at all). 403 on ``creator_only`` for
     an admin who did not make it."""
     caller = await _caller(request)
     row = await db.get_job_schedule(schedule_id)
@@ -265,8 +279,9 @@ async def _require_schedule(request: Request, schedule_id: int, *, creator_only:
     if not mine:
         if not caller.admin:
             raise HTTPException(404, _NOT_FOUND)
-        if row.get("saved_job_id") is None:
-            # Its saved job is gone: no targets are left to check a limited caller against.
+        if row.get("target_kind") == "workflow" or row.get("saved_job_id") is None:
+            # A workflow's schedule has no targets of its own, and neither has one whose saved job is gone.
+            # Nothing is left to check a limited caller against.
             if not (await request_scope(request)).unrestricted:
                 raise HTTPException(404, _NOT_FOUND)
         else:
@@ -372,6 +387,92 @@ async def review(
     return fields, plan, row
 
 
+async def review_workflow(
+    request: Request,
+    workflow_id: int,
+    workflow_version: int | None,
+    credential_id: int | None,
+    confirm_commit: bool,
+):
+    """``review`` for a workflow: every check of a start by hand for the
+    caller (``workflow_runs.check_start``), with ``credential_id`` (their
+    own) for every step and nothing asked at the start. Raises the
+    refusal; else the reference columns of a schedule and the checked
+    start."""
+    # Imported here: workflow_runs reaches this module again through the notices.
+    from netcontrol.routes.workflow_runs import WorkflowStart, check_start
+    from netcontrol.routes.workflows import _require_workflow
+
+    # Unknown, or not shared with the caller, before anything else is said about it.
+    await _require_workflow(request, workflow_id)
+    if workflow_version is None or workflow_version < 1:
+        raise _fields_error({"workflow_version": "Send the version of the workflow you reviewed."})
+    if credential_id is None:
+        raise _fields_error({"credential_id": "Its credential was deleted. Choose one of your credentials."})
+    # The caller's own personal credential: never a service one, never another user's.
+    await require_credential_access(credential_id, session=credential_session(request))
+    try:
+        checked = await check_start(
+            request,
+            workflow_id,
+            WorkflowStart(version=workflow_version, commit_confirmed=confirm_commit, credential_id=credential_id),
+        )
+    except HTTPException as exc:
+        detail: dict = exc.detail if isinstance(exc.detail, dict) else {}
+        if exc.status_code == 422 and detail.get("commit_steps"):
+            raise _fields_error(
+                {"confirm_commit": "This workflow commits changes to devices. Confirm that the schedule may commit."}
+            ) from None
+        if exc.status_code == 422 and any(str(k).startswith("inputs") for k in detail.get("fields") or {}):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "message": "This workflow cannot be scheduled as it is.",
+                    "fields": {
+                        "workflow_id": (
+                            "This workflow asks for an input at its start, and nobody is there when a schedule "
+                            "runs. Give every input a default value, then schedule it."
+                        )
+                    },
+                },
+            ) from None
+        raise
+    fields = {
+        "target_kind": "workflow",
+        "workflow_id": int(checked.workflow["id"]),
+        "workflow_name": checked.workflow.get("name") or "",
+        "workflow_version": int(checked.workflow["version"]),
+        "workflow_commits": bool(checked.committing),
+        "credential_id": int(credential_id),
+    }
+    return fields, checked
+
+
+async def _reviewed_target(
+    request: Request,
+    caller: _Caller,
+    row: dict,
+    saved_job_version: int | None,
+    workflow_version: int | None,
+    credential_id: int | None,
+    confirm_commit: bool,
+) -> dict:
+    """The reference columns of schedule ``row`` after the review of what
+    it starts; 409 when that was deleted."""
+    if row.get("target_kind") == "workflow":
+        if row.get("workflow_deleted"):
+            raise HTTPException(409, "Its workflow was deleted. Delete this schedule and schedule another workflow.")
+        fields, _checked = await review_workflow(
+            request, int(row["workflow_id"]), workflow_version, credential_id, confirm_commit
+        )
+        return fields
+    if row.get("saved_job_id") is None:
+        raise HTTPException(409, "Its saved job was deleted. Delete this schedule and schedule another saved job.")
+    if saved_job_version is None:
+        raise _fields_error({"saved_job_version": "Send the version of the saved job you reviewed."})
+    return await _reviewed(request, caller, int(row["saved_job_id"]), saved_job_version, credential_id, confirm_commit)
+
+
 def _name(raw: str) -> str:
     name = raw.strip()
     if not job_inputs.JOB_NAME_RE.match(name):
@@ -427,6 +528,9 @@ def _describe(row: dict, caller: _Caller, now: datetime) -> dict:
             "saved_job_id",
             "saved_job_name",
             "saved_job_version",
+            "target_kind",
+            "workflow_name",
+            "workflow_version",
             "time_zone",
             "rule",
             "state",
@@ -439,7 +543,9 @@ def _describe(row: dict, caller: _Caller, now: datetime) -> dict:
             "updated_by",
         )
     }
-    item["commit"] = bool(row.get("saved_job_commit"))
+    workflow = row.get("target_kind") == "workflow"
+    item["workflow_id"] = row.get("workflow_id") if workflow and not row.get("workflow_deleted") else None
+    item["commit"] = bool(row.get("workflow_commits") if workflow else row.get("saved_job_commit"))
     chosen = [str(c) for c in row.get("notify_channel_ids") or []]
     item["notify_channel_ids"] = chosen
     item["notify_on_success"] = bool(row.get("notify_on_success"))
@@ -450,10 +556,18 @@ def _describe(row: dict, caller: _Caller, now: datetime) -> dict:
         else None
     )
     problems: list[dict] = []
-    current = row.get("saved_job_current_version")
-    item["needs_review"] = current is not None and int(current) != int(row.get("saved_job_version") or 0)
+    current = row.get("workflow_current_version" if workflow else "saved_job_current_version")
+    reviewed = row.get("workflow_version" if workflow else "saved_job_version")
+    item["needs_review"] = current is not None and int(current) != int(reviewed or 0)
     if row.get("state") != "archived":
-        if row.get("saved_job_id") is None:
+        if workflow:
+            if row.get("workflow_deleted"):
+                problems.append({"field": "workflow_id", "message": "Its workflow was deleted"})
+            elif item["needs_review"]:
+                problems.append(
+                    {"field": "workflow_version", "message": "Its workflow was changed after the schedule was reviewed"}
+                )
+        elif row.get("saved_job_id") is None:
             problems.append({"field": "saved_job_id", "message": "Its saved job was deleted"})
         elif item["needs_review"]:
             problems.append(
@@ -487,7 +601,8 @@ def _describe(row: dict, caller: _Caller, now: datetime) -> dict:
 
 def _last_run(run: dict | None) -> dict | None:
     """The latest start of a schedule as its list shows it: when it was due
-    and what became of it. Never the job's number: whether the caller may
+    and what became of it (``job_status``: of its job or, for a workflow's
+    schedule, of the whole workflow run). Never the job's number: whether the caller may
     see that job is checked where the history is read."""
     if not run:
         return None
@@ -499,7 +614,7 @@ def _last_run(run: dict | None) -> dict | None:
         "outcome": run["outcome"],
         "reason": reason,
         "message": RUN_REASONS.get(reason, ""),
-        "job_status": run.get("live_status") or run.get("job_status") or "",
+        "job_status": run.get("run_state") or run.get("live_status") or run.get("job_status") or "",
     }
 
 
@@ -550,6 +665,7 @@ async def list_job_schedules(request: Request):
     rows = await db.list_job_schedules(
         creator_id=None if caller.admin else caller.user_id,
         group_ids=None if scope.unrestricted or not caller.admin else scope.read_groups,
+        viewer_id=caller.user_id,
     )
     now = await db.database_utc_now()
     latest = await db.latest_job_schedule_runs(int(row["id"]) for row in rows)
@@ -587,6 +703,12 @@ RUN_REASONS = {
     "launch_check_failed": "The saved job no longer passes the launch checks",
     "time_zone_unavailable": "Its time zone is not available on this server",
     "rule_unreadable": "Its repeat rule can no longer be read",
+    "workflow_run_active": "Skipped: a run of its workflow had not ended, and it allows one run at a time",
+    "workflow_run_limit": "Skipped: too many workflow runs had not ended",
+    "workflow_deleted": "Its workflow was deleted",
+    "workflow_unavailable": "Its workflow is no longer shared with the account it runs as",
+    "workflow_changed": "Its workflow was changed after the schedule was reviewed",
+    "workflow_check_failed": "The workflow no longer passes the checks of a start",
 }
 
 
@@ -595,14 +717,23 @@ RUN_REASONS = {
 async def list_job_schedule_runs(schedule_id: int, request: Request, limit: int = Query(100, ge=1, le=500)):
     """The history of a schedule, latest start first: each start that came
     due, when it was decided and what became of it: a job (``job_id`` only
-    when the caller may see that job) or the reason there is none."""
+    when the caller may see that job), for a workflow's schedule a workflow
+    run (``workflow_run_id``, likewise; ``job_status`` is then how the whole
+    run ended), or the reason there is none."""
+    from netcontrol.routes.workflow_runs import _may_see
+
     await _require_schedule(request, schedule_id)
     scope = await request_scope(request)
     caller = await _caller(request)
     runs = []
+    workflows: dict[int, dict | None] = {}
     for run in await db.list_job_schedule_runs(schedule_id, limit=limit):
         job = await db.get_job(int(run["job_id"])) if run.get("job_id") is not None else None
         visible = job is not None and await job_visible(scope, job, caller.username)
+        workflow_run = (
+            await db.get_workflow_run(int(run["workflow_run_id"])) if run.get("workflow_run_id") is not None else None
+        )
+        run_visible = workflow_run is not None and await _may_see(request, workflow_run, caller, workflows)
         runs.append(
             {
                 "id": run["id"],
@@ -617,7 +748,8 @@ async def list_job_schedule_runs(schedule_id: int, request: Request, limit: int 
                 "reason": run.get("reason") or "",
                 "message": RUN_REASONS.get(run.get("reason") or "", ""),
                 "job_id": run["job_id"] if visible else None,
-                "job_status": run.get("live_status") or run.get("job_status") or "",
+                "workflow_run_id": run["workflow_run_id"] if run_visible else None,
+                "job_status": run.get("run_state") or run.get("live_status") or run.get("job_status") or "",
                 "closed_at": run.get("closed_at"),
             }
         )
@@ -627,13 +759,28 @@ async def list_job_schedule_runs(schedule_id: int, request: Request, limit: int 
 @router.post("", status_code=201)
 @scoped("saved_job")
 async def create_job_schedule(body: ScheduleCreate, request: Request):
-    """Schedule a saved job. It runs as the caller, with their credential."""
+    """Schedule a saved job or a workflow. It runs as the caller, with their credential."""
     caller = await _run_as(request)
     name = _name(body.name)
     after = await _count_from()
     zone, compiled = _timing(body.time_zone, body.rule.model_dump(), after)
-    reviewed = await _reviewed(
-        request, caller, body.saved_job_id, body.saved_job_version, body.credential_id, body.confirm_commit
+    if (body.saved_job_id is None) == (body.workflow_id is None):
+        raise _fields_error({"saved_job_id": "Choose either a saved job or a workflow."})
+    reviewed = await _reviewed_target(
+        request,
+        caller,
+        {"target_kind": "workflow", "workflow_id": body.workflow_id}
+        if body.workflow_id is not None
+        else {"saved_job_id": body.saved_job_id},
+        body.saved_job_version,
+        body.workflow_version,
+        body.credential_id,
+        body.confirm_commit,
+    )
+    target = (
+        f"workflow={reviewed['workflow_id']} version={reviewed['workflow_version']}"
+        if body.workflow_id is not None
+        else f"saved_job={reviewed['saved_job_id']} version={reviewed['saved_job_version']}"
     )
     next_due = _first_due(compiled, zone, after)
     schedule_id = await db.create_job_schedule(
@@ -654,10 +801,7 @@ async def create_job_schedule(body: ScheduleCreate, request: Request):
         "jobs",
         "job_schedule.create",
         user=caller.username,
-        detail=(
-            f"created schedule {schedule_id} '{name}' saved_job={reviewed['saved_job_id']} "
-            f"version={reviewed['saved_job_version']} revision=1 next_due={next_due}"
-        ),
+        detail=(f"created schedule {schedule_id} '{name}' {target} revision=1 next_due={next_due}"),
         correlation_id=_corr_id(request),
     )
     DISPATCH_WAKE.wake()
@@ -677,13 +821,11 @@ async def update_job_schedule(schedule_id: int, body: ScheduleUpdate, request: R
     after = await _count_from(row)
     if int(row["revision"]) != int(body.revision):
         raise _stale(row, caller, after, "save")
-    if row.get("saved_job_id") is None:
-        raise HTTPException(409, "Its saved job was deleted. Delete this schedule and schedule another saved job.")
     name = _name(body.name)
     notify = _notify_fields(body, row)
     zone, compiled = _timing(body.time_zone, body.rule.model_dump(), after)
-    reviewed = await _reviewed(
-        request, caller, int(row["saved_job_id"]), body.saved_job_version, body.credential_id, body.confirm_commit
+    reviewed = await _reviewed_target(
+        request, caller, row, body.saved_job_version, body.workflow_version, body.credential_id, body.confirm_commit
     )
     enabled = row.get("state") == "enabled"
     # Checked for a paused schedule too, so a rule that could never run is not stored.
@@ -764,14 +906,13 @@ async def resume_job_schedule(schedule_id: int, body: ScheduleResume, request: R
         raise _stale(row, caller, after, "resume")
     if row.get("state") != "paused":
         raise HTTPException(409, "This schedule is not paused")
-    if row.get("saved_job_id") is None:
-        raise HTTPException(409, "Its saved job was deleted. Delete this schedule and schedule another saved job.")
     zone, compiled = _timing(row.get("time_zone"), row.get("rule") or {}, after)
-    reviewed = await _reviewed(
+    reviewed = await _reviewed_target(
         request,
         caller,
-        int(row["saved_job_id"]),
+        row,
         body.saved_job_version,
+        body.workflow_version,
         row.get("credential_id"),
         body.confirm_commit,
     )

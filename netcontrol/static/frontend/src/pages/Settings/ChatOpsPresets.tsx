@@ -8,6 +8,7 @@ import {
   useUpdateChatJobPreset,
 } from '@/api/chatops';
 import { useSavedJobs } from '@/api/savedJobs';
+import { useWorkflows } from '@/api/workflows';
 import { Badge } from '@/components/Badge';
 import { BusyButton } from '@/components/BusyButton';
 import { Callout } from '@/components/Callout';
@@ -29,10 +30,16 @@ function AddPresetForm() {
   const create = useCreateChatJobPreset();
   const [name, setName] = useState('');
   const [jobId, setJobId] = useState('');
-  const [saved, setSaved] = useState(false);
+  const [source, setSource] = useState<'copy' | 'saved' | 'workflow'>('copy');
+  const saved = source !== 'copy';
+  const forWorkflow = source === 'workflow';
   const [selection, setSelection] = useState('');
-  const jobs = useSavedJobs(saved);
-  const selected = jobs.data?.find((job) => `${job.id}:${job.version}` === selection);
+  const savedJobs = useSavedJobs(source === 'saved');
+  const workflows = useWorkflows();
+  // One list for the picker: saved jobs, or workflows, each with the version that is approved.
+  const jobs = forWorkflow ? workflows : savedJobs;
+  const selected = jobs.data?.find((item) => `${item.id}:${item.version}` === selection);
+  const noun = forWorkflow ? 'workflow' : 'saved job';
   const [description, setDescription] = useState('');
   const [commit, setCommit] = useState(false);
   const [errors, setErrors] = useState<PresetFormErrors>({});
@@ -44,13 +51,16 @@ function AddPresetForm() {
         e.preventDefault();
         setFailure(null);
         const found = validatePreset({ name, saved, jobId: saved ? String(selected?.id ?? '') : jobId });
+        if (forWorkflow && found.jobId) found.jobId = 'Choose a workflow.';
         setErrors(found);
         if (Object.keys(found).length || (saved && !selected)) return;
         create.mutate(
           {
             name: name.trim(), description: description.trim(), commit, enabled: true,
             ...(saved && selected
-              ? { saved_job_id: selected.id, saved_job_version: selected.version }
+              ? forWorkflow
+                ? { workflow_id: selected.id, workflow_version: selected.version }
+                : { saved_job_id: selected.id, saved_job_version: selected.version }
               : { job_id: Number(jobId) }),
           },
           {
@@ -88,19 +98,21 @@ function AddPresetForm() {
           <select
             id={`${fid}-source`}
             className="form-select"
-            value={saved ? 'saved' : 'copy'}
+            value={source}
             onChange={(e) => {
-              setSaved(e.target.value === 'saved');
+              setSource(e.target.value as typeof source);
+              setSelection('');
               setErrors({ ...errors, jobId: undefined });
               setFailure(null);
             }}
           >
             <option value="copy">Job number</option>
             <option value="saved">Saved job</option>
+            <option value="workflow">Workflow</option>
           </select>
         </div>
         <div className="form-group">
-          <label className="form-label" htmlFor={`${fid}-job`}>{saved ? 'Saved job' : 'Copy job #'}</label>
+          <label className="form-label" htmlFor={`${fid}-job`}>{saved ? (forWorkflow ? 'Workflow' : 'Saved job') : 'Copy job #'}</label>
           {saved ? (
             <>
               <select
@@ -115,15 +127,20 @@ function AddPresetForm() {
                   setSelection(e.target.value);
                 }}
               >
-                <option value="">{jobs.isPending ? 'Loading…' : jobs.data?.length === 0 ? 'No saved jobs' : 'Choose a saved job'}</option>
+                <option value="">{jobs.isPending ? 'Loading…' : jobs.data?.length === 0 ? `No ${noun}s` : `Choose a ${noun}`}</option>
                 {jobs.data?.map((job) => (
                   <option key={job.id} value={`${job.id}:${job.version}`}>
                     {job.name} — {job.owner_name || 'No owner'} (#{job.id})
                   </option>
                 ))}
               </select>
-              {jobs.isError && <QueryError what="saved jobs" query={jobs} />}
-              {selected && <div className="text-muted">{selected.playbook_name} · {savedJobTargetLabel(selected)}</div>}
+              {jobs.isError && <QueryError what={`${noun}s`} query={jobs} />}
+              {selected && 'playbook_name' in selected && (
+                <div className="text-muted">{selected.playbook_name} · {savedJobTargetLabel(selected)}</div>
+              )}
+              {selected && forWorkflow && (
+                <div className="text-muted">Each step runs as the chat user, in the mode of its saved job.</div>
+              )}
             </>
           ) : (
             <input
@@ -196,7 +213,9 @@ export function ChatOpsPresets() {
         <>
           Approve a job for <code>/plexus run &lt;name&gt;</code>. A job number copies the launch, including its
           credential. A saved job requires access to that job and each chat user&apos;s own remembered credential.
-          If the saved job changes, review it and recreate the preset.
+          If the saved job changes, review it and recreate the preset. A workflow follows the saved job rules: the
+          chat user must be able to start it by hand, each step uses their own credential, and one that commits
+          needs Run with commit.
         </>
       }
     >
@@ -230,6 +249,9 @@ export function ChatOpsPresets() {
                     {p.saved_job_id && <div className="text-muted">Saved job: {p.saved_job_name} (#{p.saved_job_id})</div>}
                     {p.saved_job_missing && <Badge tone="warning" size="sm">Saved job deleted</Badge>}
                     {p.saved_job_changed && <Badge tone="warning" size="sm">Saved job changed</Badge>}
+                    {p.workflow_id != null && <div className="text-muted">Workflow: {p.workflow_name} (#{p.workflow_id})</div>}
+                    {p.workflow_missing && <Badge tone="warning" size="sm">Workflow deleted</Badge>}
+                    {p.workflow_changed && <Badge tone="warning" size="sm">Workflow changed</Badge>}
                   </td>
                   <td>{p.targets || '-'}</td>
                   <td>

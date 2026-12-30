@@ -20,6 +20,7 @@ import {
   runResult,
   scheduleIdFromPath,
   schedulePath,
+  scheduleTargetText,
   startText,
   stateBadge,
 } from './schedules';
@@ -88,7 +89,7 @@ function ScheduleList({
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
     return (listQuery.data ?? []).filter(
-      (s) => !q || [s.name, s.saved_job_name, s.creator_name].some((t) => (t ?? '').toLowerCase().includes(q)),
+      (s) => !q || [s.name, s.saved_job_name, s.workflow_name, s.creator_name].some((t) => (t ?? '').toLowerCase().includes(q)),
     );
   }, [listQuery.data, query]);
 
@@ -150,7 +151,7 @@ function ScheduleRow({ schedule, onEdit, onJob }: { schedule: JobSchedule; onEdi
           {needsAttention(schedule) && <Badge tone="danger">Needs attention</Badge>}
         </div>
         <div className="text-muted" style={{ fontSize: '0.85rem', marginTop: '0.25rem', overflowWrap: 'anywhere' }}>
-          {schedule.saved_job_name || 'Saved job deleted'} • {ruleText(schedule.rule)} ({schedule.time_zone}) • Owner: {schedule.creator_name || 'none'}
+          {scheduleTargetText(schedule)} • {ruleText(schedule.rule)} ({schedule.time_zone}) • Owner: {schedule.creator_name || 'none'}
         </div>
         <div style={{ fontSize: '0.85rem', marginTop: '0.25rem', display: 'flex', gap: '0.25rem 1rem', flexWrap: 'wrap', alignItems: 'center' }}>
           <span>Next run: {next ? startText(next) : schedule.state === 'paused' ? 'none while paused' : 'none'}</span>
