@@ -398,7 +398,9 @@ function Install-Agent {
 # exit, so a cancelled prompt or reboot never requires deleting a stale lock.
 $lockPath = Join-Path $programs 'PlexusServerAgent.install.lock'
 try {
-    $lock = [IO.FileStream]::new($lockPath, 'OpenOrCreate', 'ReadWrite', 'None', 1, 'DeleteOnClose')
+    # Typed values: PowerShell reads the text 'DeleteOnClose' as useAsync = true.
+    $lock = [IO.FileStream]::new($lockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite,
+        [IO.FileShare]::None, 1, [IO.FileOptions]::DeleteOnClose)
 } catch [IO.IOException] {
     throw 'Another Plexus server agent installer is running.'
 }
