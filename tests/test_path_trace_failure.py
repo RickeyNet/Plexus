@@ -1055,13 +1055,13 @@ def admin(monkeypatch, request):
 def test_api_refuses_a_request_with_no_pick_or_too_many(admin):
     none = admin.get(API)
     assert none.status_code == 400, none.text
-    assert none.json()["detail"] == "Pick at least one device, link or interface to fail."
+    assert none.json()["error"]["message"] == "Pick at least one device, link or interface to fail."
     many = admin.get(API + "".join(f"&link=l{n}" for n in range(3)) + "&device=1&device=2")
     assert many.status_code == 400, many.text
     assert admin.get(f"{API}&interface=GigabitEthernet0/1").status_code == 400
     unknown = admin.get(f"{API}&device=424242")
     assert unknown.status_code == 400, unknown.text
-    assert unknown.json()["detail"] == "A device picked to fail is not on the map."
+    assert unknown.json()["error"]["message"] == "A device picked to fail is not on the map."
 
 
 def test_api_is_refused_to_a_user_limited_to_some_groups(admin):

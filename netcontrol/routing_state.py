@@ -491,7 +491,7 @@ def _classful(text: str) -> str:
     address = _address(text)
     if not address:
         return ""
-    if address == "0.0.0.0":  # noqa: S104 - the default route, not a bind address
+    if address == "0.0.0.0":  # nosec B104 - the default route, not a socket bind
         return "0.0.0.0/0"
     first = int(address.split(".")[0])
     return _prefix(address, "8" if first < 128 else "16" if first < 192 else "24")
@@ -502,7 +502,7 @@ def _kept(prefix: str, next_hop: str, keep: tuple[ipaddress.IPv4Network, ...]) -
     not public address space, one this router originates (its next hop is
     0.0.0.0: an own range), and one that overlaps a network of ``keep``."""
     network = ipaddress.IPv4Network(prefix)
-    if network.prefixlen == 0 or not network.is_global or next_hop == "0.0.0.0":  # noqa: S104 - a next hop
+    if network.prefixlen == 0 or not network.is_global or next_hop == "0.0.0.0":  # nosec B104 - a next hop, not a socket bind
         return True
     return any(network.overlaps(other) for other in keep)
 

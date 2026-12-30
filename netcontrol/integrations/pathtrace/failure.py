@@ -456,7 +456,7 @@ def _shortest(
                 return "the path to an advertising border router is not collected"
             continue
         metric = entry.get("metric")
-        if metric is None or entry.get("forward") not in ("", None, "0.0.0.0"):  # noqa: S104 - OSPF forwarding address
+        if metric is None or entry.get("forward") not in ("", None, "0.0.0.0"):  # nosec B104 - an OSPF forwarding address, not a socket bind
             return "the advertised metric or forwarding address cannot be resolved"
         if "metric_type" not in entry:
             offer(("r", rid), (1, 0, metric))
@@ -1496,7 +1496,7 @@ class FailureTracer(Tracer):
             if path.get("prefix") != prefix or not path.get("valid"):
                 continue
             hop = str(path.get("next_hop") or "")
-            origin = "local" if hop == "0.0.0.0" else None  # noqa: S104 - a next hop
+            origin = "local" if hop == "0.0.0.0" else None  # nosec B104 - a next hop, not a socket bind
             if origin is None:
                 # A next hop preserved across iBGP is not the sender. Only
                 # infer the session when there is exactly one possibility.
