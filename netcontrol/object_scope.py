@@ -196,6 +196,7 @@ SCOPE_ENFORCED_ROUTERS: tuple[str, ...] = (
     # Jobs, change management and compliance.
     "netcontrol.routes.jobs:router",
     "netcontrol.routes.jobs:approvals_router",
+    "netcontrol.routes.saved_jobs:router",
     "netcontrol.routes.command_runs:router",
     "netcontrol.routes.state_captures:router",
     "netcontrol.routes.alert_commands:router",

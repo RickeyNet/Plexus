@@ -1,8 +1,24 @@
 # Saved jobs: a job kept under a name and launched again in one step
 
-Status: design only. Nothing here is built. The decisions below were made by
-the assistant from the existing job launch, retry, credential and ChatOps
-preset code. They have not been reviewed by the owner.
+Status: steps 1 to 3 are built (tables, the one launch function, the API).
+The page, the ChatOps presets and the user guide are not. The decisions below
+were made by the assistant from the existing job launch, retry, credential
+and ChatOps preset code. They have not been reviewed by the owner.
+
+Built differently from the text below:
+
+- The unique index is on `(owner_id, lower(name))` for saved jobs that have an
+  owner only. With `COALESCE(owner_id, 0)`, deleting two users who each own a
+  saved job of the same name would fail on the index when their rows lose
+  their owner. Names of saved jobs without an owner are checked when one is
+  created or edited.
+- Stored inputs are the values as a launch request sends them (a host or
+  group as its id, a secret as its name), so every launch checks them again.
+- A missing or unfit input at launch is the launch's own `422` per field, not
+  a `409`.
+- A saved job whose target group was deleted has no readable target, so a
+  user limited to some inventory groups no longer sees it; its owner needs an
+  admin, or an unrestricted account, to repair it.
 
 ## Why
 

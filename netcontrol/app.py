@@ -431,6 +431,7 @@ from netcontrol.routes.risk_analysis import (
 )
 from netcontrol.routes.route_monitoring import router as route_monitoring_router
 from netcontrol.routes.routing import router as routing_router
+from netcontrol.routes.saved_jobs import router as saved_jobs_router
 from netcontrol.routes.saved_paths import router as saved_paths_router, saved_path_loop
 from netcontrol.routes.scope_rules import router as scope_rules_router
 from netcontrol.routes.secret_variables import router as secret_variables_router
@@ -3065,6 +3066,11 @@ app.include_router(
     dependencies=[Depends(require_auth), Depends(require_feature("jobs"))],
 )
 app.include_router(jobs_ws_router)  # WebSocket - handles its own auth
+# Saved jobs: reading needs jobs; creating, editing, deleting and launching jobs.write.
+app.include_router(
+    saved_jobs_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("jobs"))],
+)
 # Command runner: reading runs needs jobs, starting one jobs.write.
 app.include_router(
     command_runs_router,

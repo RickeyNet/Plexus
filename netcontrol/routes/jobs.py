@@ -22,6 +22,7 @@ import json
 import os
 from collections import deque
 from collections.abc import Iterable
+from dataclasses import dataclass
 
 import routes.database as db
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
@@ -797,12 +798,20 @@ async def job_visible(scope: ObjectScope, job: dict, username: str | None, *, wr
     fails); a dynamic group job only for its launcher (it resolves within the
     launcher's own scope); else the job's inventory group. The SQL form of
     this rule is ``routes.db.jobs.job_scope_condition``."""
+    return await targets_visible(scope, job, write=write, dynamic=bool(username) and job.get("launched_by") == username)
+
+
+async def targets_visible(scope: ObjectScope, spec: dict, *, write: bool = False, dynamic: bool) -> bool:
+    """The target rule of ``job_visible`` for any record with a job's target
+    columns (``ad_hoc_ips``, ``host_ids``, ``dynamic_group_id``,
+    ``inventory_group_id``): a job, or a saved job. ``dynamic``: the answer
+    for a dynamic group target, which each record decides its own way."""
     if scope.unrestricted:
         return True
-    if _stored_list(job, "ad_hoc_ips"):
+    if _stored_list(spec, "ad_hoc_ips"):
         return False
     allowed = scope.can_write_group if write else scope.can_read_group
-    host_ids = _stored_list(job, "host_ids")
+    host_ids = _stored_list(spec, "host_ids")
     if host_ids:
         try:
             ids = list(dict.fromkeys(int(h) for h in host_ids))
@@ -810,9 +819,9 @@ async def job_visible(scope: ObjectScope, job: dict, username: str | None, *, wr
             return False
         hosts = await db.get_hosts_by_ids(ids)
         return len(hosts) == len(ids) and all(allowed(h.get("group_id")) for h in hosts)
-    if job.get("dynamic_group_id"):
-        return bool(username) and job.get("launched_by") == username
-    group_id = job.get("inventory_group_id")
+    if spec.get("dynamic_group_id"):
+        return dynamic
+    group_id = spec.get("inventory_group_id")
     return group_id is not None and allowed(group_id)
 
 
@@ -1713,14 +1722,36 @@ async def get_job_events(job_id: int, request: Request, limit: int = Query(defau
     return events if raw else redact_log_events(events)
 
 
-@router.post("/api/jobs/launch", status_code=201)
-@scoped("hosts")
-async def launch_job(body: JobLaunch, request: Request):
-    """
-    Launch a playbook execution as a background task.
-    Returns the job ID immediately. Connect to the WebSocket
-    at /ws/jobs/{job_id} to stream real-time output.
-    """
+@dataclass(frozen=True)
+class LaunchPlan:
+    """A launch request that passed every launch check for its caller
+    (``plan_launch``): what ``create_job`` stores."""
+
+    playbook: dict
+    dry_run: bool
+    host_count: int
+    inventory_group_id: int | None
+    host_ids: list[int] | None
+    dynamic_group_id: int | None
+    ad_hoc_ips: list[str] | None
+    # The inputs coerced against the playbook's schema, before host, group
+    # and secret inputs become what a job stores (a saved job keeps these,
+    # so every launch checks the references again).
+    inputs: dict
+    # The inputs as the job stores them (``job_inputs.resolve_references``).
+    parameters: dict
+    priority: int
+
+
+async def plan_launch(body: JobLaunch, request: Request, *, credential: bool = True) -> LaunchPlan:
+    """Every check of a job launch, for the caller of ``request``: the
+    playbook and its run and commit rules, write access to every target,
+    the credential, the inputs and every secret reference. Raises the
+    launch refusals; stores nothing.
+
+    The one place these are checked: ``POST /api/jobs/launch`` and a saved
+    job's launch both go through it. ``credential=False`` leaves the
+    credential out: saving a saved job, which holds none."""
     session = _get_session(request)
     LOGGER.debug(
         "JobLaunch request: playbook_id=%s host_ids=%s inventory_group_id=%s",
@@ -1803,20 +1834,22 @@ async def launch_job(body: JobLaunch, request: Request):
     # Get credentials - use job-specific, then app-wide default.  The default
     # credential is only usable by callers who actually own it (or are admin);
     # it does not grant regular users implicit access to another user's creds.
-    cred_id = body.credential_id or state.AUTH_CONFIG.get("default_credential_id")
-    if not cred_id:
-        raise HTTPException(
-            400, "No credential configured - set a default credential in Settings or select one when launching the job"
-        )
-    # ``session`` is the cookie's, so None for the server API token: the
-    # credential rule gets the token's session then (``credential_session``).
-    cred = await require_credential_access(cred_id, session=credential_session(request))
-    try:
-        credentials = device_login(cred)
-    except RuntimeError as exc:
-        # Unreadable under this server's key (see _start_queued_job): refuse
-        # with the reason instead of answering 500.
-        raise HTTPException(400, f"Credential check failed: {exc}") from exc
+    if credential:
+        cred_id = body.credential_id or state.AUTH_CONFIG.get("default_credential_id")
+        if not cred_id:
+            raise HTTPException(
+                400,
+                "No credential configured - set a default credential in Settings or select one when launching the job",
+            )
+        # ``session`` is the cookie's, so None for the server API token: the
+        # credential rule gets the token's session then (``credential_session``).
+        cred = await require_credential_access(cred_id, session=credential_session(request))
+        try:
+            device_login(cred)
+        except RuntimeError as exc:
+            # Unreadable under this server's key (see _start_queued_job): refuse
+            # with the reason instead of answering 500.
+            raise HTTPException(400, f"Credential check failed: {exc}") from exc
 
     # Get template commands.  This is the pre-launch validation path:
     # it only checks that secret references resolve before the job is
@@ -1829,16 +1862,13 @@ async def launch_job(body: JobLaunch, request: Request):
 
     # Validate the playbook can be executed
     pb_type = playbook.get("type", "python")
-    pb_class = None
     if pb_type == "ansible":
         if not ANSIBLE_RUNNER_AVAILABLE:
             raise HTTPException(400, "Ansible runner is not installed on the server")
         if not playbook.get("content", "").strip():
             raise HTTPException(400, "Ansible playbook has no YAML content")
-    else:
-        pb_class = get_playbook_class(playbook["filename"])
-        if not pb_class:
-            raise HTTPException(400, f"No runner registered for '{playbook['filename']}'")
+    elif not get_playbook_class(playbook["filename"]):
+        raise HTTPException(400, f"No runner registered for '{playbook['filename']}'")
 
     # Validate the typed inputs against the playbook's schema (stored on the
     # row, else declared on the Python class) at launch, so the user sees
@@ -1863,11 +1893,10 @@ async def launch_job(body: JobLaunch, request: Request):
     if template_uses_secrets:
         await _require_secret_use(template_commands, caller)
     try:
-        coerced_params = await job_inputs.resolve_references(schema, coerced_params, user=caller)
+        stored_params = await job_inputs.resolve_references(schema, coerced_params, user=caller)
     except job_inputs.JobInputError as exc:
         raise _input_error(exc)
 
-    launched_by = session["user"] if session else API_TOKEN_USER
     priority = max(0, min(4, body.priority))
     if body.depends_on and (await request_scope(request)).restricted:
         for dep_id in body.depends_on:
@@ -1878,21 +1907,45 @@ async def launch_job(body: JobLaunch, request: Request):
     selected_host_ids = None if dynamic_group_id else [h["id"] for h in hosts if h.get("id") is not None] or None
     # Store ad-hoc IPs separately so the queue processor can reconstruct them
     stored_ad_hoc = [ip.strip() for ip in body.ad_hoc_ips if ip.strip()] if body.ad_hoc_ips else None
+    return LaunchPlan(
+        playbook=playbook,
+        dry_run=dry_run,
+        host_count=len(hosts),
+        inventory_group_id=inventory_group_id,
+        host_ids=selected_host_ids,
+        dynamic_group_id=dynamic_group_id,
+        ad_hoc_ips=stored_ad_hoc,
+        inputs=coerced_params,
+        parameters=stored_params,
+        priority=priority,
+    )
+
+
+async def launch_from_request(body: JobLaunch, request: Request, *, saved_job: dict | None = None) -> dict:
+    """Check a launch for the caller of ``request`` (``plan_launch``), store
+    the job and kick the queue: ``{"job_id", "status"}``. ``saved_job``: the
+    saved job (``id``, ``name``) the request was built from, kept on the job
+    and in the audit line."""
+    plan = await plan_launch(body, request)
+    session = _get_session(request)
+    playbook, dry_run, priority = plan.playbook, plan.dry_run, plan.priority
+    launched_by = session["user"] if session else API_TOKEN_USER
     needs_approval = playbook_requires_approval(playbook)
     job_id = await db.create_job(
         body.playbook_id,
-        inventory_group_id,
+        plan.inventory_group_id,
         body.credential_id,
         body.template_id,
         dry_run,
         launched_by=launched_by,
         priority=priority,
         depends_on=body.depends_on,
-        host_ids=selected_host_ids,
-        ad_hoc_ips=stored_ad_hoc,
-        parameters=coerced_params,
-        dynamic_group_id=dynamic_group_id,
+        host_ids=plan.host_ids,
+        ad_hoc_ips=plan.ad_hoc_ips,
+        parameters=plan.parameters,
+        dynamic_group_id=plan.dynamic_group_id,
         approval_required=needs_approval,
+        saved_job_id=saved_job["id"] if saved_job else None,
     )
 
     # Trigger queue processor to potentially start this job immediately (a
@@ -1905,13 +1958,26 @@ async def launch_job(body: JobLaunch, request: Request):
         "job.launch",
         user=launched_by,
         detail=(
-            f"queued job {job_id} playbook='{playbook['name']}' hosts={len(hosts)} "
+            f"queued job {job_id} playbook='{playbook['name']}' hosts={plan.host_count} "
             f"mode={'dry-run' if dry_run else 'commit'} dry_run={dry_run} priority={priority} "
-            f"inputs={sorted(coerced_params)}" + (" approval=pending" if needs_approval else "")
+            f"inputs={sorted(plan.parameters)}"
+            + (" approval=pending" if needs_approval else "")
+            + (f" saved_job='{saved_job['name']}'" if saved_job else "")
         ),
         correlation_id=_corr_id(request),
     )
     return {"job_id": job_id, "status": launch_status(needs_approval)}
+
+
+@router.post("/api/jobs/launch", status_code=201)
+@scoped("hosts")
+async def launch_job(body: JobLaunch, request: Request):
+    """
+    Launch a playbook execution as a background task.
+    Returns the job ID immediately. Connect to the WebSocket
+    at /ws/jobs/{job_id} to stream real-time output.
+    """
+    return await launch_from_request(body, request)
 
 
 async def _cancel_job(job_id: int, user: str) -> bool:

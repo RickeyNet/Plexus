@@ -609,6 +609,23 @@ PATCH  /api/jobs/{id}/priority        (queued jobs only)
 WS     /ws/jobs/{id}
 ```
 
+Saved jobs, a job launch kept under a name (reading needs `jobs`, the rest
+`jobs.write`; there is no page for them yet):
+
+```
+GET    /api/saved-jobs
+GET    /api/saved-jobs/{id}
+POST   /api/saved-jobs                    (fields of a launch, or from_job_id)
+PUT    /api/saved-jobs/{id}               (owner or admin; sends version)
+DELETE /api/saved-jobs/{id}               (owner or admin)
+POST   /api/saved-jobs/{id}/launch        (version; commit, credential_id, and the fields it opens)
+PUT    /api/saved-jobs/{id}/credential    (your own credential for it)
+```
+
+A saved job never holds a credential: everyone who launches it uses a
+credential of their own, and passes the same checks as with
+`POST /api/jobs/launch`.
+
 Task inputs and permissions (under the `playbooks` feature):
 
 ```
