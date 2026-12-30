@@ -1,5 +1,5 @@
 """
-Migration 0261: what a device reports over SNMP about its make and kind
+Migration 0262: what a device reports over SNMP about its make and kind
 (``netcontrol.device_recognition``, docs/monitoring.md "Device definitions").
 
 Adds ``hosts.type_recognition``: the device type read from the device, how
@@ -12,7 +12,7 @@ Idempotent.
 
 from __future__ import annotations
 
-VERSION = 261
+VERSION = 262
 DESCRIPTION = "Add the device type read from a device over SNMP and its suggestion"
 
 

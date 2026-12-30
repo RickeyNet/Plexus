@@ -439,7 +439,7 @@ def test_adding_a_device_asks_nothing_of_an_unconfirmed_address_or_a_silent_devi
     assert _stored(r.json()["id"]) == {"host_type": "cisco_ios"}
 
 
-def test_migration_0261_adds_the_column_and_changes_no_type():
+def test_migration_0262_adds_the_column_and_changes_no_type():
     import importlib
 
     import pg_raw
@@ -451,7 +451,7 @@ def test_migration_0261_adds_the_column_and_changes_no_type():
         await pg_raw.execute("ALTER TABLE hosts DROP COLUMN type_recognition")
         conn = await db.get_db()
         try:
-            module = importlib.import_module("routes.migrations.0261_host_type_recognition")
+            module = importlib.import_module("routes.migrations.0262_host_type_recognition")
             await module.up(conn)
             await module.up(conn)  # idempotent
         finally:
