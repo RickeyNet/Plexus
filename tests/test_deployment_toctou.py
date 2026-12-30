@@ -154,7 +154,8 @@ def test_rollback_is_refused_while_verification_runs(rollback_api):
     r = api.post(f"/api/deployments/{dep}/rollback")
 
     assert r.status_code == 400, r.text
-    assert "Wait" in r.json()["detail"] and "Verification is still running" in r.json()["detail"]
+    message = r.json()["error"]["message"]
+    assert "Wait" in message and "Verification is still running" in message
     assert started == []
     assert _status(dep)[0] == "verifying"
 
@@ -219,7 +220,7 @@ def test_verification_starting_during_the_rollback_check_is_told_to_wait(rollbac
     r = api.post(f"/api/deployments/{dep}/rollback")
 
     assert r.status_code == 400, r.text
-    assert "Wait" in r.json()["detail"]
+    assert "Wait" in r.json()["error"]["message"]
     assert started == [] and _status(dep)[0] == "verifying"
 
 
