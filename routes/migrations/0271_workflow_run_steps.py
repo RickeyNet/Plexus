@@ -1,5 +1,5 @@
 """
-Migration 0270: the steps of a workflow run, and what a job says about the
+Migration 0271: the steps of a workflow run, and what a job says about the
 run it belongs to (``netcontrol/workflow_engine.py``, ``routes/db/workflows.py``).
 
 ``workflow_run_steps``: one row per step of a run, made with the run. It
@@ -19,7 +19,7 @@ Running it again changes nothing.
 
 from __future__ import annotations
 
-VERSION = 270
+VERSION = 271
 DESCRIPTION = "Workflow runs: one row per step, and the run, step and end reason of a job"
 
 

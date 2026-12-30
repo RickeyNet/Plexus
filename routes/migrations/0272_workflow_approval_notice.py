@@ -1,5 +1,5 @@
 """
-Migration 0271: when the notice that an approval step of a workflow run
+Migration 0272: when the notice that an approval step of a workflow run
 waits was settled (``netcontrol/workflow_notices.py``).
 
 Adds to ``workflow_run_steps``:
@@ -14,7 +14,7 @@ Running it again changes nothing.
 
 from __future__ import annotations
 
-VERSION = 271
+VERSION = 272
 DESCRIPTION = "Workflow runs: when the notice of a waiting approval step was settled"
 
 

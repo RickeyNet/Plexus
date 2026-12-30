@@ -21,8 +21,8 @@ Tables:
                         (migration 0266), and whether its notice was settled (migration 0267)
     workflows         - saved jobs run as steps with links between them, with workflow_access_groups
                         (who it is shared with), workflow_runs (a run and its own copy of the
-                        steps; migration 0269) and workflow_run_steps (how each step of a run
-                        stands; migration 0270; notified_at: migration 0271)
+                        steps; migration 0270) and workflow_run_steps (how each step of a run
+                        stands; migration 0271; notified_at: migration 0272)
     command_runs      - read-only show commands run on hosts, with command_run_hosts and command_run_outputs
                         (what each host answered per command; migration 0216; alert_id, the alert
                         a run was made for: migration 0217)
@@ -592,11 +592,11 @@ CREATE TABLE IF NOT EXISTS jobs (
     -- The saved job it was launched from (NULL: none, or deleted); migration 0261.
     saved_job_id    INTEGER REFERENCES saved_jobs(id) ON DELETE SET NULL,
     -- The workflow run and the step of it this job was made for (NULL: none);
-    -- migration 0270.
+    -- migration 0271.
     workflow_run_id INTEGER REFERENCES workflow_runs(id) ON DELETE SET NULL,
     workflow_step   TEXT,
     -- Why a failed job ended: '' (it ran and failed), not_started (refused
-    -- before it started) or interrupted (a server restart); migration 0270.
+    -- before it started) or interrupted (a server restart); migration 0271.
     end_reason      TEXT    NOT NULL DEFAULT ''
 );
 
@@ -750,7 +750,7 @@ CREATE INDEX IF NOT EXISTS idx_job_schedule_runs_open
 
 -- Workflows: saved jobs run as steps, with links that say what follows a
 -- success, a failure or either (netcontrol/routes/workflows.py,
--- routes/db/workflows.py, netcontrol/workflow_graph.py; migration 0269).
+-- routes/db/workflows.py, netcontrol/workflow_graph.py; migration 0270).
 CREATE TABLE IF NOT EXISTS workflows (
     id                 INTEGER PRIMARY KEY AUTOINCREMENT,
     name               TEXT    NOT NULL,
@@ -816,7 +816,7 @@ CREATE INDEX IF NOT EXISTS idx_workflow_runs_open
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_workflow ON workflow_runs (workflow_id);
 
 -- One row per step of a run, made with the run (routes/db/workflows.py,
--- netcontrol/workflow_engine.py; migration 0270). spec_json is the run's own
+-- netcontrol/workflow_engine.py; migration 0271). spec_json is the run's own
 -- copy of what the step launches; host_ids the hosts it resolved to at the
 -- start. job_id is unique: a step's job is stored in the transaction that
 -- creates the job, so a step never has two.
@@ -845,7 +845,7 @@ CREATE TABLE IF NOT EXISTS workflow_run_steps (
     comment       TEXT    NOT NULL DEFAULT '',
     started_at    TEXT,
     finished_at   TEXT,
-    -- When the notice that an approval step waits was settled (migration 0271).
+    -- When the notice that an approval step waits was settled (migration 0272).
     notified_at   TEXT,
     PRIMARY KEY (run_id, step_key)
 );
