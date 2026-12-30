@@ -456,7 +456,7 @@ def test_support_file_is_made_by_an_administrator_and_stored_nowhere(definition_
     assert admin.post(url, json={"host_id": 999999}).status_code == 404
     # A device type a definition already covers needs no support file.
     covered = admin.post(url, json={"host_id": known_id})
-    assert covered.status_code == 409 and "FortiGate" in covered.json()["detail"]
+    assert covered.status_code == 409 and "FortiGate" in covered.json()["error"]["message"]
     assert not agent.walks
     before = asyncio.run(db.get_host(host_id))
     response = admin.post(url, json={"host_id": host_id})
