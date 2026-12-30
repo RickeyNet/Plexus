@@ -20,8 +20,9 @@ Tables:
     job_schedule_runs - what a schedule decided for each start that came due: a job, or why none
                         (migration 0266), and whether its notice was settled (migration 0267)
     workflows         - saved jobs run as steps with links between them, with workflow_access_groups
-                        (who it is shared with) and workflow_runs (a run and its own copy of the
-                        steps; migration 0269)
+                        (who it is shared with), workflow_runs (a run and its own copy of the
+                        steps; migration 0269) and workflow_run_steps (how each step of a run
+                        stands; migration 0270)
     command_runs      - read-only show commands run on hosts, with command_run_hosts and command_run_outputs
                         (what each host answered per command; migration 0216; alert_id, the alert
                         a run was made for: migration 0217)
@@ -587,7 +588,14 @@ CREATE TABLE IF NOT EXISTS jobs (
     hosts_skipped   INTEGER DEFAULT 0,
     launched_by     TEXT    DEFAULT 'admin',
     -- The saved job it was launched from (NULL: none, or deleted); migration 0261.
-    saved_job_id    INTEGER REFERENCES saved_jobs(id) ON DELETE SET NULL
+    saved_job_id    INTEGER REFERENCES saved_jobs(id) ON DELETE SET NULL,
+    -- The workflow run and the step of it this job was made for (NULL: none);
+    -- migration 0270.
+    workflow_run_id INTEGER REFERENCES workflow_runs(id) ON DELETE SET NULL,
+    workflow_step   TEXT,
+    -- Why a failed job ended: '' (it ran and failed), not_started (refused
+    -- before it started) or interrupted (a server restart); migration 0270.
+    end_reason      TEXT    NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS job_events (
@@ -804,6 +812,39 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_runs_exclusive
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_open
     ON workflow_runs (advanced_at) WHERE state IN ('running', 'held', 'cancelling');
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_workflow ON workflow_runs (workflow_id);
+
+-- One row per step of a run, made with the run (routes/db/workflows.py,
+-- netcontrol/workflow_engine.py; migration 0270). spec_json is the run's own
+-- copy of what the step launches; host_ids the hosts it resolved to at the
+-- start. job_id is unique: a step's job is stored in the transaction that
+-- creates the job, so a step never has two.
+CREATE TABLE IF NOT EXISTS workflow_run_steps (
+    run_id        INTEGER NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE,
+    step_key      TEXT    NOT NULL,
+    kind          TEXT    NOT NULL DEFAULT 'job',
+    -- waiting, awaiting_approval, queued (its job exists and has not ended),
+    -- blocked, interrupted; success, failed, skipped, cancelled
+    state         TEXT    NOT NULL DEFAULT 'waiting',
+    reason        TEXT    NOT NULL DEFAULT '',
+    attempt       INTEGER NOT NULL DEFAULT 1,
+    spec_json     TEXT    NOT NULL DEFAULT '{}',
+    host_ids      TEXT    DEFAULT NULL,
+    credential_id INTEGER REFERENCES credentials(id) ON DELETE SET NULL,
+    job_id        INTEGER UNIQUE REFERENCES jobs(id) ON DELETE SET NULL,
+    job_status    TEXT    NOT NULL DEFAULT '',
+    hosts_ok      INTEGER NOT NULL DEFAULT 0,
+    hosts_failed  INTEGER NOT NULL DEFAULT 0,
+    hosts_skipped INTEGER NOT NULL DEFAULT 0,
+    outputs_json  TEXT    NOT NULL DEFAULT '{}',
+    deadline_utc  TEXT,
+    decided_by_id INTEGER,
+    decided_by    TEXT    NOT NULL DEFAULT '',
+    decided_at    TEXT,
+    comment       TEXT    NOT NULL DEFAULT '',
+    started_at    TEXT,
+    finished_at   TEXT,
+    PRIMARY KEY (run_id, step_key)
+);
 
 CREATE TABLE IF NOT EXISTS command_runs (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,

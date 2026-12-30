@@ -1,0 +1,468 @@
+"""Runs of a workflow: start one, read it, cancel it and choose on a held step.
+
+Endpoints (feature ``jobs``; ``GET`` needs ``jobs``, the rest ``jobs.write``):
+
+    POST /api/workflows/{id}/start                     start a run of the workflow
+    GET  /api/workflow-runs                            the runs the caller may see
+    GET  /api/workflow-runs/{id}                       one, with its steps
+    POST /api/workflow-runs/{id}/cancel                cancel it (its starter or an admin)
+    POST /api/workflow-runs/{id}/steps/{key}/resolve   choose on a held step (its starter or an admin)
+
+A start is checked whole for the caller before anything is stored: the
+version they were shown, the inputs, every step's saved job as a launch of
+theirs, a credential of their own for every step and, when a step commits,
+their confirmation. The run then keeps its own copy of everything it will
+use (``netcontrol.workflow_engine.step_spec``, the hosts each step resolves
+to now, the credential ids), stored with the run in one transaction. Nothing
+is launched in that transaction: the engine's first pass, called right
+after it, launches the first steps, and a server that stops in between
+leaves a run the next pass on any server picks up. The server API token
+starts no run: it has no user row to run the later steps as.
+
+A run is seen by its starter, by admins and by those who see its workflow,
+and only when every host stored with it is in the viewer's scope; anything
+else answers the unknown-id 404. Cancel and the hold choices send the
+``state_rev`` the page showed and answer 409 with the run as it is when it
+has moved on.
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+import routes.database as db
+from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import BaseModel, ConfigDict, Field
+
+import netcontrol.routes.state as state
+from netcontrol import job_inputs, workflow_engine, workflow_graph
+from netcontrol.device_model import MAX_ID
+from netcontrol.object_scope import request_scope, scoped
+from netcontrol.routes.jobs import plan_launch
+from netcontrol.routes.saved_jobs import (
+    SavedJobLaunch,
+    _Caller,
+    _caller,
+    _launch_credential,
+    _may_use,
+    _stored_launch,
+)
+from netcontrol.routes.shared import _audit, _corr_id, credential_session, require_credential_access
+from netcontrol.routes.workflows import (
+    _describe,
+    _inspect,
+    _Lookups,
+    _lookups,
+    _refusal,
+    _require_workflow,
+    _step_error,
+)
+from netcontrol.schedule_wake import WORKFLOW_ENGINE_WAKE
+from netcontrol.telemetry import configure_logging
+
+LOGGER = configure_logging("plexus.workflows")
+
+router = APIRouter()
+
+_RUN_NOT_FOUND = "Workflow run not found"
+_ACT_REFUSED = "Only the person who started a workflow run or an admin can do this"
+_LIMITS = {
+    "exclusive": "A run of this workflow has not ended, and it allows one run at a time.",
+    "workflow_limit": f"{db.MAX_OPEN_RUNS_PER_WORKFLOW} runs of this workflow have not ended. Wait for one to end.",
+    "total_limit": f"{db.MAX_OPEN_RUNS} workflow runs have not ended. Wait for one to end.",
+}
+# The choices on a held step, by the state the step is held in.
+_CHOICES = {"blocked": ["retry", "failed"], "interrupted": ["failed", "succeeded"]}
+
+
+class WorkflowStart(BaseModel):
+    version: int = Field(ge=1)
+    inputs: dict = Field(default_factory=dict)
+    # Required when a step commits changes to devices.
+    commit_confirmed: bool = False
+    # The credential of every job step that names none of its own.
+    credential_id: int | None = Field(default=None, ge=1, le=MAX_ID)
+    step_credentials: dict[str, int] = Field(default_factory=dict)
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class RunAction(BaseModel):
+    state_rev: int = Field(ge=0)
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class StepChoice(RunAction):
+    choice: Literal["retry", "failed", "succeeded"]
+
+
+# ── Who may see a run ────────────────────────────────────────────────────────
+
+
+def _may_act(run: dict, caller: _Caller) -> bool:
+    return caller.admin or (caller.user_id is not None and run.get("started_by_id") == caller.user_id)
+
+
+async def _may_see(request: Request, run: dict, caller: _Caller, workflows: dict[int, dict | None]) -> bool:
+    """Its starter, an admin or someone who sees its workflow, and only
+    with every stored host of the run in their read scope."""
+    if not _may_act(run, caller):
+        workflow_id = run.get("workflow_id")
+        if workflow_id is None:
+            return False
+        if workflow_id not in workflows:
+            workflows[workflow_id] = await db.get_workflow(int(workflow_id))
+        row = workflows[workflow_id]
+        if not row or not _may_use(row, caller):
+            return False
+    scope = await request_scope(request)
+    host_ids = [int(h) for h in run.get("host_ids") or []]
+    if scope.unrestricted or not host_ids:
+        return True
+    hosts = await db.get_hosts_by_ids(host_ids)
+    return len(hosts) == len(set(host_ids)) and all(scope.can_read_group(h.get("group_id")) for h in hosts)
+
+
+async def _require_run(request: Request, run_id: int, *, act: bool = False) -> tuple[dict, _Caller]:
+    """The run and the caller; 404 when unknown or not theirs to see; 403
+    on ``act`` for anyone but its starter or an admin."""
+    caller = await _caller(request)
+    run = await db.get_workflow_run(run_id) if 1 <= run_id <= MAX_ID else None
+    if not run or not await _may_see(request, run, caller, {}):
+        raise HTTPException(404, _RUN_NOT_FOUND)
+    if act and not _may_act(run, caller):
+        raise HTTPException(403, _ACT_REFUSED)
+    return run, caller
+
+
+def _describe_run(run: dict, caller: _Caller, steps: list[dict] | None = None) -> dict:
+    """A run as the API answers it; with ``steps``, each step's state, job,
+    host counts, outputs and the choices the caller has on it."""
+    actor = _may_act(run, caller)
+    item = {
+        key: run.get(key)
+        for key in (
+            "id",
+            "workflow_id",
+            "workflow_name",
+            "workflow_version",
+            "exclusive",
+            "state",
+            "reason",
+            "state_rev",
+            "started_by",
+            "started_at",
+            "deadline_utc",
+            "finished_at",
+            "cancelled_by",
+        )
+    }
+    item["can_cancel"] = actor and run.get("state") in ("running", "held")
+    if steps is None:
+        return item
+    item["inputs"] = run.get("inputs") or {}
+    item["graph"] = run.get("graph") or {}
+    rows = {row["step_key"]: row for row in steps}
+    described: list[dict] = []
+    item["steps"] = described
+    for step in (run.get("graph") or {}).get("steps") or []:
+        row = rows.get(step.get("key"))
+        if row is None:
+            continue
+        spec = row.get("spec") or {}
+        described.append(
+            {
+                "key": row["step_key"],
+                "name": step.get("name") or row["step_key"],
+                "kind": row.get("kind"),
+                "state": row.get("state"),
+                "reason": row.get("reason") or "",
+                "reason_text": workflow_engine.BLOCK_REASONS.get(str(row.get("reason") or ""), ""),
+                "attempt": row.get("attempt"),
+                "saved_job_name": spec.get("saved_job_name") or "",
+                "commit": bool(spec.get("commit")),
+                "job_id": row.get("job_id"),
+                "job_status": row.get("job_status") or "",
+                "hosts_ok": row.get("hosts_ok") or 0,
+                "hosts_failed": row.get("hosts_failed") or 0,
+                "hosts_skipped": row.get("hosts_skipped") or 0,
+                "host_count": len(row.get("host_ids") or []),
+                "outputs": row.get("outputs") or {},
+                "deadline_utc": row.get("deadline_utc"),
+                "started_at": row.get("started_at"),
+                "finished_at": row.get("finished_at"),
+                "decided_by": row.get("decided_by") or "",
+                "choices": _CHOICES.get(str(row.get("state")), []) if actor and run.get("state") == "held" else [],
+            }
+        )
+    return item
+
+
+async def _view(run_id: int, caller: _Caller) -> dict:
+    run = await db.get_workflow_run(run_id)
+    if run is None:
+        raise HTTPException(404, _RUN_NOT_FOUND)
+    return _describe_run(run, caller, await db.get_workflow_run_steps(run_id))
+
+
+async def _moved_on(run_id: int, caller: _Caller) -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail={"message": "This run has moved on. Look at it as it is now.", "run": await _view(run_id, caller)},
+    )
+
+
+async def _advance(run_id: int, passes: int = 1) -> None:
+    """Move the run on now. A failure is logged: the loop's next pass, on
+    any server, does the same from what is stored."""
+    try:
+        for _ in range(passes):
+            await workflow_engine.advance_run(run_id)
+    except Exception:
+        LOGGER.exception("workflow run %s could not be moved on at once; the next pass does it", run_id)
+    WORKFLOW_ENGINE_WAKE.wake()
+
+
+# ── Starting ─────────────────────────────────────────────────────────────────
+
+
+def _default_credential_id() -> int | None:
+    value = state.AUTH_CONFIG.get("default_credential_id")
+    return int(value) if value and isinstance(value, (int, str)) else None
+
+
+async def _step_rows(
+    request: Request, body: WorkflowStart, graph: dict, inputs: dict, lookups: _Lookups
+) -> tuple[list[dict], list[dict], list[str]]:
+    """The run's own copy of every step, for the caller as they are now:
+    ``(rows, errors, committing)``. ``rows`` are ``create_workflow_run``'s
+    ``steps``; ``errors`` name the step each is about; ``committing`` the
+    keys of the steps that commit."""
+    rows: list[dict] = []
+    errors: list[dict] = []
+    committing: list[str] = []
+    for step in graph.get("steps") or []:
+        key = step["key"]
+        if step.get("kind") != "job":
+            rows.append({"step_key": key, "kind": step.get("kind")})
+            errors.append(
+                _step_error(
+                    key,
+                    "approval_not_available",
+                    f"Step '{key}': approval steps cannot be decided yet, so a workflow with one cannot be started.",
+                )
+            )
+            continue
+        saved = await lookups.saved_job(int(step["saved_job_id"]))
+        if saved is None:
+            continue  # ``_inspect`` named it.
+        bindings = step.get("inputs") or {}
+        given = {
+            name: inputs[binding["name"]]
+            for name, binding in bindings.items()
+            if binding.get("from") == "input" and binding.get("name") in inputs
+        }
+        launch = _stored_launch(saved)
+        launch.inputs = {**(launch.inputs or {}), **given}
+        try:
+            # What an earlier step will supply is checked when this step is launched.
+            plan = await plan_launch(
+                launch, request, credential=False, deferred_inputs=frozenset(set(bindings) - set(given))
+            )
+        except HTTPException as exc:
+            if exc.status_code >= 500:
+                raise
+            code = "input_invalid" if exc.status_code == 422 else "saved_job_problem"
+            errors.append(
+                _step_error(key, code, f"Step '{key}': its saved job cannot be launched with what this start gives it.")
+            )
+            continue
+        chosen = body.step_credentials.get(key) or body.credential_id
+        try:
+            credential_id = await _launch_credential(
+                request, saved, SavedJobLaunch(version=int(saved["version"]), credential_id=chosen)
+            )
+            credential_id = credential_id if credential_id is not None else _default_credential_id()
+            if credential_id is None:
+                raise HTTPException(422, "no credential")
+            # The caller's own personal credential: never a service one, never another user's.
+            await require_credential_access(int(credential_id), session=credential_session(request))
+        except HTTPException as exc:
+            if exc.status_code >= 500:
+                raise
+            errors.append(
+                _step_error(key, "credential", f"Step '{key}': choose one of your credentials for this step.")
+            )
+            continue
+        if not plan.dry_run:
+            committing.append(key)
+        rows.append(
+            {
+                "step_key": key,
+                "kind": "job",
+                "spec": workflow_engine.step_spec(
+                    saved,
+                    dry_run=plan.dry_run,
+                    priority=plan.priority,
+                    template_sha256=await db.get_template_digest(saved.get("template_id")),
+                ),
+                # The hosts as resolved now, inside the caller's scope: a later
+                # step runs on the hosts an earlier one ran on.
+                "host_ids": list(plan.target_host_ids),
+                "credential_id": int(credential_id),
+            }
+        )
+    return rows, errors, committing
+
+
+@router.post("/api/workflows/{workflow_id}/start", status_code=201)
+@scoped("workflow")
+async def start_workflow(workflow_id: int, body: WorkflowStart, request: Request):
+    """Start a run of the workflow as the caller. Every job step will run
+    as them, with their own credential."""
+    row, caller = await _require_workflow(request, workflow_id)
+    lookups = await _lookups(request, caller)
+    if not lookups.can_start:
+        raise HTTPException(403, "The server API token cannot start a workflow run: its steps run as a user.")
+    if body.version != row["version"]:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": (
+                    f"This workflow was changed by {row.get('updated_by') or 'someone'} at {row.get('updated_at')}. "
+                    "Review it and start again."
+                ),
+                "workflow": (await _describe([row], lookups))[0],
+            },
+        )
+    names = {str(f.get("name")) for f in row.get("inputs_schema") or [] if isinstance(f, dict)}
+    graph, errors = workflow_graph.check_graph(row.get("graph") or {}, input_names=names)
+    errors += (await _inspect(graph, lookups))[0]
+    if errors:
+        raise _refusal({}, errors)
+    unknown = {str(k) for k in body.step_credentials} - {s["key"] for s in graph.get("steps") or []}
+    fields = {f"step_credentials.{key}": "This workflow has no such step." for key in sorted(unknown)}
+    try:
+        inputs = job_inputs.validate_inputs(row.get("inputs_schema") or [], body.inputs)
+    except job_inputs.JobInputError as exc:
+        inputs = {}
+        fields.update({f"inputs.{name}": message for name, message in exc.fields.items()} or {"inputs": exc.message})
+    if fields:
+        raise _refusal(fields, [])
+    steps, errors, committing = await _step_rows(request, body, graph, inputs, lookups)
+    if errors:
+        raise _refusal({}, errors)
+    if committing and not body.commit_confirmed:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "This workflow commits changes to devices. Confirm that this run may commit.",
+                "fields": {"commit_confirmed": "Confirm Start and commit."},
+                "steps": [],
+                "commit_steps": committing,
+            },
+        )
+    try:
+        run_id = await db.create_workflow_run(
+            workflow_id,
+            started_by_id=caller.user_id,
+            started_by=caller.username,
+            inputs=inputs,
+            expected_version=int(row["version"]),
+            steps=steps,
+        )
+    except db.WorkflowRunLimit as exc:
+        raise HTTPException(409, _LIMITS[exc.code]) from exc
+    if run_id is None:
+        # Edited or deleted while this start was being checked: nothing was stored.
+        await _require_workflow(request, workflow_id)
+        raise HTTPException(409, "This workflow was changed while it was being started. Review it and start again.")
+    await _audit(
+        "jobs",
+        "workflow_run.start",
+        user=caller.username,
+        detail=f"started run {run_id} of workflow {workflow_id} version {row['version']}",
+        correlation_id=_corr_id(request),
+    )
+    await _advance(run_id)
+    return await _view(run_id, caller)
+
+
+# ── Reading ──────────────────────────────────────────────────────────────────
+
+
+@router.get("/api/workflow-runs")
+@scoped("list")
+async def list_workflow_runs(
+    request: Request,
+    workflow_id: int | None = Query(default=None, ge=1, le=MAX_ID),
+    limit: int = Query(default=100, ge=1, le=500),
+):
+    """The runs the caller may see, newest first."""
+    caller = await _caller(request)
+    workflows: dict[int, dict | None] = {}
+    return [
+        _describe_run(run, caller)
+        for run in await db.list_workflow_runs(workflow_id=workflow_id, limit=limit)
+        if await _may_see(request, run, caller, workflows)
+    ]
+
+
+@router.get("/api/workflow-runs/{run_id}")
+@scoped("workflow_run")
+async def get_workflow_run(run_id: int, request: Request):
+    """One run with its steps."""
+    _run, caller = await _require_run(request, run_id)
+    return await _view(run_id, caller)
+
+
+# ── Acting on a run ──────────────────────────────────────────────────────────
+
+
+@router.post("/api/workflow-runs/{run_id}/cancel")
+@scoped("workflow_run")
+async def cancel_workflow_run(run_id: int, body: RunAction, request: Request):
+    """Cancel a run that has not ended (its starter or an admin). Steps
+    that have not started never do, and no link fires; its jobs that await
+    approval, are queued or run are cancelled."""
+    _run, caller = await _require_run(request, run_id, act=True)
+    if not await db.cancel_workflow_run(run_id, cancelled_by=caller.username, state_rev=body.state_rev):
+        raise await _moved_on(run_id, caller)
+    await _audit(
+        "jobs",
+        "workflow_run.cancel",
+        user=caller.username,
+        detail=f"cancelled run {run_id}",
+        correlation_id=_corr_id(request),
+    )
+    # One pass cancels its jobs, the next closes the run when they have ended.
+    await _advance(run_id, passes=2)
+    return await _view(run_id, caller)
+
+
+@router.post("/api/workflow-runs/{run_id}/steps/{step_key}/resolve")
+@scoped("workflow_run")
+async def resolve_workflow_step(run_id: int, step_key: str, body: StepChoice, request: Request):
+    """Choose on a held step (the run's starter or an admin): ``retry`` a
+    blocked step, or go on with it as ``failed`` or, for an interrupted
+    one, as ``succeeded``."""
+    _run, caller = await _require_run(request, run_id, act=True)
+    if not await db.resolve_workflow_step(
+        run_id,
+        step_key,
+        body.choice,
+        decided_by_id=caller.user_id,
+        decided_by=caller.username,
+        state_rev=body.state_rev,
+    ):
+        raise await _moved_on(run_id, caller)
+    await _audit(
+        "jobs",
+        "workflow_run.resolve",
+        user=caller.username,
+        detail=f"run {run_id} step {step_key} choice={body.choice}",
+        correlation_id=_corr_id(request),
+    )
+    await _advance(run_id)
+    return await _view(run_id, caller)

@@ -57,6 +57,12 @@ async def _user_access_group(username: str) -> tuple[int, int]:
 
 @pytest.fixture
 def env(monkeypatch, request):
+    async def _idle_loop():
+        await asyncio.Event().wait()
+
+    # A run stored here is not moved on behind a test's back
+    # (``test_workflow_engine.py`` covers the engine).
+    monkeypatch.setattr(app_module, "workflow_loop", _idle_loop)
     admin = admin_client(monkeypatch, request)
 
     async def _groups():

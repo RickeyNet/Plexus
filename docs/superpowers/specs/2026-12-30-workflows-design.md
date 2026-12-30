@@ -1,9 +1,15 @@
 # Workflows: saved jobs run as steps, with branches, joins and approvals
 
-Status: partly built. The checks of a graph, the `workflows`,
-`workflow_access_groups` and `workflow_runs` tables and the workflow API
-(create, read, edit, copy, delete, validate) exist; `evaluate`, the engine,
-the run routes and the pages do not. This extends
+Status: partly built. The checks of a graph and `evaluate`, the tables, the
+workflow API (create, read, edit, copy, delete, validate), the engine
+(`netcontrol/workflow_engine.py`: start, `advance_run`, the loop, the queue
+check, cancel, the hold choices, the time limit, `jobs.end_reason`) and the
+run routes exist. Not built: the rest of step 1 (the runner token and
+heartbeat, a cancel that reaches the other server, the running-job count in
+the database), the approve and deny routes of step 6 (a workflow with an
+approval step is refused at the start until then), declared task outputs and
+`jobs.outputs_json` (step 7), the pages and the notices. The tables are in
+migrations `0269` and `0270`. This extends
 [saved jobs](2026-12-29-saved-jobs-design.md) and
 [job schedules](2026-12-29-job-schedules-design.md). The decisions below were
 made by the assistant from the saved job, schedule and job queue code as it is

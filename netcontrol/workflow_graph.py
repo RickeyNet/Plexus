@@ -34,6 +34,7 @@ __all__ = [
     "ancestors",
     "check_graph",
     "encode_graph",
+    "evaluate",
     "unordered_pairs",
 ]
 
@@ -387,6 +388,56 @@ def _binding_errors(steps: list[dict], before: dict[str, set[str]], input_names:
 def encode_graph(graph: dict) -> str:
     """The exact text stored in graph_json and counted against the size limit."""
     return json.dumps(graph, separators=(",", ":"))
+
+
+# How a step ended, as links read it ("Which step runs next" in the design).
+RESULTS = ("success", "failed", "skipped")
+# The results of its source a link fires on; on any other it dies.
+_FIRES = {"success": ("success",), "failure": ("failed",), "always": ("success", "failed")}
+
+
+def evaluate(graph: dict, results: dict[str, str]) -> dict[str, list[str]]:
+    """Which steps run next and which are skipped, from how steps ended.
+
+    ``results``: step key to ``success``, ``failed`` or ``skipped`` for the
+    steps that ended; anything else (a step that waits, runs or is held)
+    counts as not ended. The answer is ``{"start": [...], "skip": [...]}``
+    in the order of ``graph["steps"]``: ``start`` names every step without a
+    result that may run now (the caller leaves out the ones it has started
+    already), ``skip`` every step that will not run in this run, skips that
+    follow from skips included.
+
+    A step is judged only when none of its incoming links is open (every
+    source has ended). It runs when a link fired (``needs`` ``any``) or all
+    of them did (``all``), and always when it has no incoming link. The
+    answer depends only on ``results``, never on which step ended first."""
+    ended = {key: value for key, value in results.items() if value in RESULTS}
+    incoming: dict[str, list[dict]] = {step["key"]: [] for step in graph.get("steps") or []}
+    for link in graph.get("links") or []:
+        if link.get("to") in incoming and link.get("from") in incoming:
+            incoming[link["to"]].append(link)
+    start: list[str] = []
+    skip: set[str] = set()
+    changed = True
+    while changed:
+        changed = False
+        start = []
+        for step in graph.get("steps") or []:
+            key = step["key"]
+            if key in ended:
+                continue
+            links = incoming[key]
+            if any(link["from"] not in ended for link in links):
+                continue
+            fired = [ended[link["from"]] in _FIRES.get(link.get("on") or "", ()) for link in links]
+            runs = not links or (all(fired) if step.get("needs") == "all" else any(fired))
+            if runs:
+                start.append(key)
+            else:
+                ended[key] = "skipped"
+                skip.add(key)
+                changed = True
+    return {"start": start, "skip": [step["key"] for step in graph.get("steps") or [] if step["key"] in skip]}
 
 
 def check_graph(raw: object, *, input_names: set[str] | frozenset[str] = frozenset()) -> tuple[dict, list[dict]]:

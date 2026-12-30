@@ -307,3 +307,93 @@ def test_steps_that_can_run_at_the_same_time():
     )
     assert errors == []
     assert wg.unordered_pairs(graph, ["a", "left", "right", "end"]) == [("left", "right")]
+
+
+# ── Which step runs next (``evaluate``) ──────────────────────────────────────
+
+
+def _fan(on: str) -> dict:
+    return _graph([_job("source"), _job("target")], [_link("source", "target", on)])
+
+
+@pytest.mark.parametrize(
+    ("ended", "on", "target"),
+    [
+        ("success", "success", "start"),
+        ("success", "failure", "skip"),
+        ("success", "always", "start"),
+        ("failed", "success", "skip"),
+        ("failed", "failure", "start"),
+        ("failed", "always", "start"),
+        # A step that never ran has no result to follow: its links die, "always" too.
+        ("skipped", "success", "skip"),
+        ("skipped", "failure", "skip"),
+        ("skipped", "always", "skip"),
+    ],
+)
+def test_a_link_fires_or_dies_with_how_its_source_ended(ended, on, target):
+    verdict = wg.evaluate(_fan(on), {"source": ended})
+    assert verdict == {"start": ["target"] if target == "start" else [], "skip": ["target"] if target == "skip" else []}
+
+
+def test_steps_without_an_incoming_link_start_together_and_nothing_else_does():
+    graph = _graph([_job("a"), _job("b"), _job("c")], [_link("a", "c"), _link("b", "c")])
+    assert wg.evaluate(graph, {}) == {"start": ["a", "b"], "skip": []}
+    # A step that waits, runs or is held has not ended: its links stay open.
+    assert wg.evaluate(graph, {"a": "queued", "b": "blocked"}) == {"start": ["a", "b"], "skip": []}
+
+
+@pytest.mark.parametrize(
+    ("needs", "left", "right", "runs"),
+    [
+        ("any", "failed", "failed", True),
+        ("any", "failed", "success", True),
+        ("any", "success", "success", False),
+        ("all", "failed", "failed", True),
+        ("all", "failed", "success", False),
+        ("all", "success", "success", False),
+    ],
+)
+def test_a_join_is_judged_only_when_every_source_has_ended(needs, left, right, runs):
+    graph = _graph(
+        [_job("left"), _job("right"), _job("join", needs=needs)],
+        [_link("left", "join", "failure"), _link("right", "join", "failure")],
+    )
+    # One source still runs: the join neither starts nor is skipped, whatever the other did.
+    assert wg.evaluate(graph, {"left": left}) == {"start": ["right"], "skip": []}
+    assert wg.evaluate(graph, {"right": right}) == {"start": ["left"], "skip": []}
+    verdict = wg.evaluate(graph, {"left": left, "right": right})
+    assert verdict == ({"start": ["join"], "skip": []} if runs else {"start": [], "skip": ["join"]})
+
+
+def test_the_answer_does_not_depend_on_which_step_ended_first():
+    graph = _graph(
+        [_job("left"), _job("right"), _job("join"), _job("after")],
+        [_link("left", "join"), _link("right", "join", "failure"), _link("join", "after", "always")],
+    )
+    results = {"left": "failed", "right": "success"}
+    forward = wg.evaluate(graph, results)
+    backward = wg.evaluate(graph, dict(reversed(list(results.items()))))
+    # Both links died, so the join is skipped, and the skip spreads through its "always" link.
+    assert forward == backward == {"start": [], "skip": ["join", "after"]}
+
+
+@pytest.mark.parametrize(
+    ("results", "start", "skip"),
+    [
+        ({}, ["pre_check"], []),
+        ({"pre_check": "success"}, ["change"], []),
+        ({"pre_check": "failed"}, [], ["change", "post_check", "rollback"]),
+        ({"pre_check": "success", "change": "success"}, ["post_check"], []),
+        # The change failed: the post-check is skipped and the rollback runs on the link from the change.
+        ({"pre_check": "success", "change": "failed"}, ["rollback"], ["post_check"]),
+        ({"pre_check": "success", "change": "success", "post_check": "success"}, [], ["rollback"]),
+        ({"pre_check": "success", "change": "success", "post_check": "failed"}, ["rollback"], []),
+        # Held at the change (a restart): nothing starts, and nothing is skipped.
+        ({"pre_check": "success", "change": "interrupted"}, ["change"], []),
+    ],
+)
+def test_the_design_example_runs_as_its_table_says(results, start, skip):
+    graph, errors = wg.check_graph(EXAMPLE, input_names={"vlan_id"})
+    assert errors == []
+    assert wg.evaluate(graph, results) == {"start": start, "skip": skip}

@@ -84,6 +84,7 @@ from netcontrol.routes.shared import (
     unattended_refusal,
     verify_ws_session,
 )
+from netcontrol.schedule_wake import WORKFLOW_ENGINE_WAKE
 from netcontrol.telemetry import configure_logging
 
 # Grace period (seconds) after a live job before re-probing SNMP on affected
@@ -303,6 +304,8 @@ async def _complete_job_stream(job_id: int, status: str) -> None:
     """Tell a job's viewers how it ended and end its stream."""
     await _broadcast_to_job_sockets(job_id, {"type": "job_complete", "job_id": job_id, "status": status})
     await _end_job_stream(job_id)
+    # A step of a workflow run may wait for this job: the engine looks now.
+    WORKFLOW_ENGINE_WAKE.wake()
 
 
 async def _fail_queued_job(job_id: int, message: str, *, only_from: tuple[str, ...] = ("queued",)) -> None:
@@ -312,9 +315,10 @@ async def _fail_queued_job(job_id: int, message: str, *, only_from: tuple[str, .
 
     Only a job still in ``only_from`` is failed: one cancelled while the
     queue was preparing it stays cancelled, and its stream ends with that
-    status."""
+    status. The job's ``end_reason`` says whether it was still queued
+    (``not_started``) or already marked running (``interrupted``)."""
     await _emit_job_event(job_id, "error", message)
-    if await db.finish_job(job_id, status="failed", only_from=only_from):
+    if await db.finish_job(job_id, status="failed", only_from=only_from, before_its_run=True):
         await _complete_job_stream(job_id, "failed")
     else:
         LOGGER.info("Queue: job %d was no longer %s when it failed; its status is kept", job_id, " or ".join(only_from))
