@@ -2858,6 +2858,8 @@ async def topology_failure_impact_api(
       and the ``affected`` ones with the result of the simulation
       (``survives``, ``survives_in_part``, ``blocked``, ``lost``,
       ``unknown``, or ``ends_at_failed`` for a path whose own end is failed)
+      and, as ``map``, the devices and links it passes now (``present``) and
+      with the failure (``simulated``)
     - ``services``: those with a member that goes down, with their status by
       the service rule, their ``sla`` targets, whether time down counts
       against one (``sla_at_risk``) and whether a backup takes over

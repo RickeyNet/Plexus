@@ -159,6 +159,8 @@ The Observe pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out
 - [x] filter: search, with the search panel
 - [x] action: MAC / ARP lookup, opens the search panel (Search type Auto, MAC, IP or VLAN; results by host and port)
 - [x] action: Path Mode toggle, opens the path bar
+- [ ] action: Simulate failure toggle, opens the failure simulation card (picks by map click, Site and Circuit lists, Simulate failure, Close)
+- [ ] layout: failure simulation result (simulation and data age notice, counts, Link to this result, Copy link, Download, Show on map); the saved paths are a table, and cards on a phone
 - [x] action: Add to inventory…, with a count badge; opens the Add to Inventory dialog
 - [ ] dialog: Add to Inventory (Show Meraki devices, Group Automatic by source and site or One group, filter, Device type per row, Stop after this batch, Added, Skipped and Errors) — not seen: only the Added list was shown; the Skipped and Errors lists were never seen non-empty (needs devices already in inventory plus one add that fails)
 - [x] action: View menu (Labels, VPN Tunnels, End Devices, Util Overlay, STP Overlay, Status Overlay)

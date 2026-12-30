@@ -442,12 +442,29 @@ def path_skipped(path: Mapping[str, Any], why: str) -> dict[str, Any]:
     }
 
 
+def _drawn(trace: Mapping[str, Any] | None) -> dict[str, list[Any]]:
+    """The devices and links of the map a trace passes, request and replies,
+    every equal-cost path included: what a screen draws for it."""
+    nodes: dict[Any, None] = {}
+    edges: dict[Any, None] = {}
+    for name in ("request", "reply"):
+        direction = (trace or {}).get(name) or {}
+        for walk in (direction, *(direction.get("paths") or [])):
+            for hop in walk.get("hops") or []:
+                if hop.get("node") is not None:
+                    nodes[hop["node"]] = None
+                if hop.get("edge") is not None:
+                    edges[hop["edge"]] = None
+    return {"nodes": list(nodes), "edges": list(edges)}
+
+
 def path_row(path: Mapping[str, Any], result: Mapping[str, Any], failed: set[Any]) -> dict[str, Any] | None:
     """The row of a saved path from its simulation (``failure.simulate``);
     ``None`` for one the failure does not affect. ``before`` is the verdict
     of the trace now, ``after`` the result. A path that starts or ends at a
     failed device (``failed``) is ``ends_at_failed``: its end is gone, so it
-    is not counted as a broken path."""
+    is not counted as a broken path. ``map`` holds the devices and links the
+    path passes now (``present``) and with the failure (``simulated``)."""
     if result.get("result") == failure.NOT_AFFECTED:
         return None
     present = result.get("present") or {}
@@ -460,6 +477,7 @@ def path_row(path: Mapping[str, Any], result: Mapping[str, Any], failed: set[Any
         "summary": result.get("summary"),
         "checked": True,
         "rules": list(result.get("rules") or []),
+        "map": {"present": _drawn(present), "simulated": _drawn(result.get("simulated"))},
     }
     if hops and (hops[0].get("node") in failed or hops[-1].get("node") in failed):
         end = hops[0] if hops[0].get("node") in failed else hops[-1]

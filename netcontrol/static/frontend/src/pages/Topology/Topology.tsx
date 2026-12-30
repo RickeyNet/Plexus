@@ -39,8 +39,10 @@ import { useDialogs } from '@/components/DialogProvider-context';
 import { FieldError } from '@/components/FieldError';
 import { LoadingState } from '@/components/LoadingState';
 import { Menu, MenuCheckboxItem, MenuItem, MenuSeparator } from '@/components/Menu';
+import { useFailureImpact } from '@/api/failure';
 import { PageHelp } from '@/components/PageHelp';
 import { QueryError } from '@/components/QueryError';
+import { downloadText } from '@/lib/csv';
 import { localInputToIso, toLocalInputValue } from '@/lib/datetime';
 import { parseBoundedInt } from '@/lib/numberInput';
 import { sourceUserError } from '@/lib/sourceUser';
@@ -50,6 +52,7 @@ import { parseDetailId, PATH_TEST_PARAM } from '@/lib/serviceMonitoringPaths';
 import { PATH_RUN_PARAM, readRunUrl, readTraceUrl, SAVED_PATH_PARAM, traceLinkUser, writeTraceUrl } from '@/lib/tracePath';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { useDetailParam, useLinkedParam, useSetParams } from '@/lib/useLinkedParam';
+import { useMediaQuery } from '@/lib/useMediaQuery';
 import { AddToInventoryModal } from './AddToInventoryModal';
 import { BulkAddToInventoryModal } from './BulkAddToInventoryModal';
 import { buildInventoryAddRows } from './inventoryAdd';
@@ -59,6 +62,8 @@ import { ExportMenu } from './ExportMenu';
 import { HostInput } from './HostInput';
 import { searchTerms } from './merakiHelpers';
 import { exportJSON, exportPNG, exportSVG } from './exporters';
+import { FailureCard } from './FailureCard';
+import { FAIL_PARAM, NARROW_QUERY, failureMarks, failureParam, hasMarks, impactCsv, impactFileName, readFailure, samePicks, shareLink, togglePick, toRequest, type FailureMarks, type FailurePick } from './failureSim';
 import {
   abbreviateInterface,
   carriedPositions,
@@ -360,6 +365,37 @@ export function Topology() {
   const closeRun = useCallback(() => {
     if (urlRun) setUrlParams({ [PATH_TEST_PARAM]: null, [PATH_RUN_PARAM]: null });
   }, [urlRun, setUrlParams]);
+  // `?fail=` names the failure set whose simulated result is on screen, so
+  // the address is the link to that result and a reload asks for it again.
+  // The picks being made may differ from it until Simulate failure is chosen:
+  // the earlier result stays, marked as such.
+  const appliedFail = useMemo(() => readFailure(searchParams), [searchParams]);
+  const appliedFailKey = failureParam(appliedFail) ?? '';
+  const [failMode, setFailMode] = useState(appliedFail.length > 0);
+  const [failPicks, setFailPicks] = useState<FailurePick[]>(appliedFail);
+  const [failNote, setFailNote] = useState('');
+  // The saved path of the result drawn alone on the map; null draws them all.
+  const [failSelected, setFailSelected] = useState<number | null>(null);
+  const [seenFail, setSeenFail] = useState(appliedFailKey);
+  if (appliedFailKey !== seenFail) {
+    setSeenFail(appliedFailKey);
+    setFailSelected(null);
+    // A link to another result was followed: its picks replace those being made.
+    if (appliedFail.length) {
+      setFailMode(true);
+      setFailPicks(appliedFail);
+      setFailNote('');
+    }
+  }
+  const failQuery = useFailureImpact(failMode ? toRequest(appliedFail) : null);
+  // The query keeps the last result while the next runs; with nothing applied there is none to show.
+  const failData = appliedFail.length ? failQuery.data : undefined;
+  const narrowScreen = useMediaQuery(NARROW_QUERY);
+  // While the picks differ from the result's, only the picks are drawn: the paths are those of the earlier picks.
+  const failMarks = useMemo(
+    () => failureMarks(samePicks(failPicks, appliedFail) ? failData : null, failPicks, failSelected),
+    [failData, failPicks, appliedFail, failSelected],
+  );
   // `?saved_path=` opens one saved path over the map.
   const savedPathDetail = useDetailParam(SAVED_PATH_PARAM, parseDetailId);
   // Search text behind the current highlight / open details pane, so the
@@ -1477,6 +1513,16 @@ export function Topology() {
   }
 
   function handleMapClick(params: MapPointerParams) {
+    if (failModeRef.current) {
+      // A click picks the device or the link under it to fail, or takes it out again.
+      if (params.nodes.length > 0) {
+        toggleFailPick({ kind: 'device', id: String(nodeMetaRef.current.get(params.nodes[0])?.raw.id ?? params.nodes[0]) });
+        return;
+      }
+      const edge = params.edges.length > 0 ? params.edges[0] : routeAt(params.pointer.canvas);
+      if (edge != null) toggleFailPick({ kind: 'link', id: String(edgeMetaRef.current.get(edge)?.raw.id ?? edge) });
+      return;
+    }
     if (pathModeRef.current) {
       if (params.nodes.length > 0) togglePathPick(nodePick(params.nodes[0]));
       return;
@@ -1906,6 +1952,12 @@ export function Topology() {
   const pathModeRef = useRef(pathMode);
   const pathPicksRef = useRef(pathPicks);
   useEffect(() => { pathModeRef.current = pathMode; }, [pathMode]);
+  const failModeRef = useRef(failMode);
+  const failPicksRef = useRef(failPicks);
+  useEffect(() => {
+    failModeRef.current = failMode;
+    failPicksRef.current = failPicks;
+  }, [failMode, failPicks]);
   useEffect(() => { pathPicksRef.current = pathPicks; }, [pathPicks]);
 
   const pathSiteList = useMemo(() => pathSites(data?.nodes ?? []), [data]);
@@ -1941,6 +1993,7 @@ export function Topology() {
     const opened = openTrace(pendingTrace, { subnets: pathSubnets.list, owners: pathSubnets.owners, nodes: data.nodes });
     setPendingTrace(null);
     setPathMode(true);
+    setFailMode(false);
     setPathPicks(opened.picks);
     setLinkedPicks(opened.picks);
     setPathLastKey(opened.lastKey);
@@ -2032,7 +2085,7 @@ export function Topology() {
   // have taken the map over by the time the run is closed: its colours stay.
   const runDrawnRef = useRef(false);
   useEffect(() => {
-    if (pathMode || !runHighlight) return;
+    if (pathMode || failMode || !runHighlight) return;
     restoreOriginalColors();
     highlightPath(runHighlight.nodeIds, runHighlight.edgeIds);
     fitNodes(runHighlight.nodeIds);
@@ -2041,7 +2094,15 @@ export function Topology() {
       if (runDrawnRef.current) restoreOriginalColors();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pathMode, runHighlight, positions, layout]);
+  }, [pathMode, failMode, runHighlight, positions, layout]);
+  // The failure simulation on the map: what is picked to fail and, once it
+  // has run, the paths of its result. Redrawn when the map is rebuilt.
+  useEffect(() => {
+    if (!failMode) return;
+    restoreOriginalColors();
+    if (hasMarks(failMarks)) highlightFailure(failMarks);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [failMode, failMarks, positions, layout]);
 
   // The search panel keeps `onHighlight` in a useEffect dep array, so the
   // callback identity must be stable across parent re-renders. Stash the
@@ -2220,6 +2281,7 @@ export function Topology() {
       return;
     }
     if (!networkRef.current || !data?.nodes.length) return;
+    if (failMode) closeFailMode();
     setPathMode(true);
     clearPathPicks();
     setPathSiteInput('');
@@ -2238,6 +2300,7 @@ export function Topology() {
       return;
     }
     if (pathMode) clearPathMode();
+    if (failMode) closeFailMode();
     closeRun();
     setSearchPanelOpen(true);
   }
@@ -2249,6 +2312,54 @@ export function Topology() {
     setPathSiteInput('');
     setPathSubnetInput('');
     restoreOriginalColors();
+  }
+
+  function toggleFailMode() {
+    if (failMode) {
+      closeFailMode();
+      return;
+    }
+    if (!networkRef.current || !data?.nodes.length) return;
+    if (pathMode) clearPathMode();
+    closeRun();
+    // The search highlight and the simulation share originalColorsRef, as Path Mode does.
+    if (searchPanelOpen) setSearchPanelOpen(false);
+    setDetailsNode(null);
+    setDetailsEdge(null);
+    restoreOriginalColors();
+    setFailMode(true);
+  }
+
+  function closeFailMode() {
+    setFailMode(false);
+    failPicksRef.current = [];
+    setFailPicks([]);
+    setFailNote('');
+    setFailSelected(null);
+    if (appliedFail.length) setUrlParams({ [FAIL_PARAM]: null });
+    restoreOriginalColors();
+  }
+
+  function toggleFailPick(pick: FailurePick) {
+    const next = togglePick(failPicksRef.current, pick);
+    failPicksRef.current = next.picks;
+    setFailPicks(next.picks);
+    setFailNote(next.note);
+  }
+
+  // Run the picks: the address takes them, and the result of that address is what is shown.
+  function simulateFailure() {
+    if (!failPicks.length) return;
+    setFailSelected(null);
+    if (samePicks(failPicks, appliedFail)) void failQuery.refetch();
+    else setUrlParams({ [FAIL_PARAM]: failureParam(failPicks) });
+  }
+
+  function downloadFailure() {
+    if (!failData) return;
+    const now = Date.now();
+    downloadText(impactFileName(now), impactCsv(failData, shareLink(window.location.href, appliedFail), now));
+    flash('Simulation result downloaded');
   }
 
   function clearPathPicks() {
@@ -2595,6 +2706,54 @@ export function Topology() {
     edgesDS.update(edgeUpdates as never);
   }
 
+  // Draw a failure simulation: what is failed in the danger colour, each
+  // affected path in the colour of its result. The rest of the map is dimmed
+  // only once a result is drawn, so every device stays easy to pick before.
+  function highlightFailure(marks: FailureMarks) {
+    const nodesDS = nodesDSRef.current;
+    const edgesDS = edgesDSRef.current;
+    if (!nodesDS || !edgesDS || !data) return;
+    const tc = themeRef.current ?? getTopoThemeColors();
+    const tone = { lost: tc.status.danger, undecided: tc.status.warning, changed: tc.status.info, was: tc.status.muted };
+    const glowOf = (color: string, size: number) => ({ enabled: true, color, size, x: 0, y: 0 });
+    const dim = marks.nodes.size + marks.edges.size + marks.cutOff.size > 0;
+    originalColorsRef.current = { nodes: [], edges: [] };
+    const nodeUpdates: unknown[] = [];
+    for (const node of nodesDS.get()) {
+      const key = String(node.id);
+      const as = marks.nodes.get(key);
+      originalColorsRef.current.nodes.push([node.id as number | string, (node as never as { color: unknown }).color]);
+      if (marks.failedNodes.has(key)) {
+        const danger = tc.status.danger;
+        nodeUpdates.push({ id: node.id, color: { background: danger, border: danger }, borderWidth: 6, shadow: glowOf(danger, 24) });
+      } else if (marks.cutOff.has(key)) {
+        nodeUpdates.push({ id: node.id, color: { background: tc.dimColor.background, border: tc.status.danger }, borderWidth: 5 });
+      } else if (as) {
+        nodeUpdates.push({ id: node.id, borderWidth: 4, shadow: glowOf(tone[as], 20) });
+      } else if (dim) {
+        nodeUpdates.push({ id: node.id, color: tc.dimColor, opacity: 0.3 });
+      }
+    }
+    nodesDS.update(nodeUpdates as never);
+    const edgeUpdates: unknown[] = [];
+    for (const edge of edgesDS.get()) {
+      const key = String(edge.id);
+      const failed = marks.failedEdges.has(key);
+      const as = marks.edges.get(key);
+      originalColorsRef.current.edges.push([edge.id as number | string, (edge as never as { color: unknown }).color]);
+      if (failed || as) {
+        const color = failed ? tc.status.danger : tone[as ?? 'was'];
+        // A path may run over a VPN tunnel that is not being drawn.
+        const routed = routedEdgesRef.current.has(edge.id as number | string);
+        if (routed) pathRoutesRef.current.add(edge.id as number | string);
+        edgeUpdates.push({ id: edge.id, color: { color, highlight: color, hover: color, opacity: 1 }, width: failed ? 6 : 4, hidden: routed });
+      } else if (dim) {
+        edgeUpdates.push({ id: edge.id, color: tc.dimEdge, opacity: 0.15 });
+      }
+    }
+    edgesDS.update(edgeUpdates as never);
+  }
+
   async function handleScanStp() {
     try {
       const r = await stpScan.mutateAsync({
@@ -2706,6 +2865,7 @@ export function Topology() {
   // Light up every match at once (and dim the rest), like the MAC/IP/VLAN finder.
   function highlightAllSearchResults() {
     if (pathMode) clearPathMode();
+    if (failMode) closeFailMode();
     if (searchPanelOpen) setSearchPanelOpen(false);
     setAppliedSearch(search);
     setHighlightCount(searchResults.length);
@@ -2791,7 +2951,7 @@ export function Topology() {
       <PageHelp
         pageKey="topology"
         title="Interactive Network Map"
-        text="Visualize your network as an interactive graph. Drag nodes to rearrange, zoom in/out, and click devices to view details. Connections are discovered from device data (CDP/LLDP/OSPF/BGP) and, for Meraki organizations, Cato accounts, Cisco FMCs, Palo Alto Panoramas, Appgate SDP collectives, OPNsense firewalls, AWS accounts, Azure subscriptions and GCP projects, from their APIs. Search finds devices by name or address and Meraki devices by anything collected for them - VLANs, subnets, routes, VPN peers, firewall rules. Sources lists everything that feeds the map and collects it again. Export HTML saves the whole map as one shareable interactive file."
+        text="Visualize your network as an interactive graph. Drag nodes to rearrange, zoom in/out, and click devices to view details. Connections are discovered from device data (CDP/LLDP/OSPF/BGP) and, for Meraki organizations, Cato accounts, Cisco FMCs, Palo Alto Panoramas, Appgate SDP collectives, OPNsense firewalls, AWS accounts, Azure subscriptions and GCP projects, from their APIs. Search finds devices by name or address and Meraki devices by anything collected for them - VLANs, subnets, routes, VPN peers, firewall rules. Sources lists everything that feeds the map and collects it again. Simulate failure shows which saved paths, services and devices the loss of devices, links, a site or a circuit would affect, from collected data and without changing anything. Export HTML saves the whole map as one shareable interactive file."
       />
 
       <div className="stack stack-sm">
@@ -2908,6 +3068,15 @@ export function Topology() {
             title="Pick devices or sites and see how they reach one another"
           >
             Path Mode
+          </button>
+          <button
+            type="button"
+            className={`btn btn-sm ${failMode ? 'btn-primary' : 'btn-secondary'}`}
+            aria-pressed={failMode}
+            onClick={toggleFailMode}
+            title="Pick devices, links, a site or a circuit and see which saved paths, services and devices their failure would affect. A simulation: nothing is changed on the network"
+          >
+            Simulate failure
           </button>
           <button
             type="button"
@@ -3070,6 +3239,32 @@ export function Topology() {
               <input type="range" min={120} max={500} value={edgeLen} onChange={(e) => setEdgeLen(parseInt(e.target.value, 10))} style={{ width: '100%' }} />
             </label>
           </div>
+        )}
+
+        {failMode && data && (
+          <FailureCard
+            nodes={data.nodes}
+            edges={data.edges}
+            picks={failPicks}
+            applied={appliedFail}
+            note={failNote}
+            result={{
+              data: failData,
+              error: failQuery.error,
+              isError: failQuery.isError,
+              isFetching: failQuery.isFetching,
+              dataUpdatedAt: failQuery.dataUpdatedAt,
+              refetch: failQuery.refetch,
+            }}
+            narrow={narrowScreen}
+            shareUrl={shareLink(window.location.href, appliedFail)}
+            selected={failSelected}
+            onToggle={toggleFailPick}
+            onSimulate={simulateFailure}
+            onSelect={setFailSelected}
+            onDownload={downloadFailure}
+            onClose={closeFailMode}
+          />
         )}
 
         {pathMode && (
@@ -3298,7 +3493,7 @@ export function Topology() {
           <SavedPathFormModal query={savingPath} onClose={() => setSavingPath(null)} onSaved={(saved) => savedPathDetail.open(saved.id)} />
         )}
 
-        {urlRun && !pathMode && data && data.nodes.length > 0 && (
+        {urlRun && !pathMode && !failMode && data && data.nodes.length > 0 && (
           <RunOnMapCard
             key={`${urlRun.testId}|${urlRun.runId ?? ''}`}
             testId={urlRun.testId}
