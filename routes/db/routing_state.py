@@ -1,7 +1,7 @@
 """Routing state captures: storage only (the commands and parsers are
 ``netcontrol.routing_state``, the reads ``netcontrol.routes.routing_state_capture``).
 
-Table ``routing_state_captures`` (migration 0261): one row per inventory
+Table ``routing_state_captures`` (migration 0264): one row per inventory
 host, kind and change of state. ``state_json`` is the parsed state,
 ``state_hash`` what two equal captures share, ``status`` ``ok`` or
 ``unknown`` with its ``reason``, ``truncated`` whether the capture met a

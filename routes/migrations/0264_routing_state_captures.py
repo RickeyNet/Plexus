@@ -1,5 +1,5 @@
 """
-Migration 0261: routing state captures (``netcontrol.routing_state``,
+Migration 0264: routing state captures (``netcontrol.routing_state``,
 ``routes.db.routing_state``, docs/path-trace.md "Routing state").
 
 ``routing_state_captures`` holds, per inventory host and kind (``ospf``,
@@ -17,7 +17,7 @@ Idempotent.
 
 from __future__ import annotations
 
-VERSION = 261
+VERSION = 264
 DESCRIPTION = "Add routing_state_captures"
 
 
