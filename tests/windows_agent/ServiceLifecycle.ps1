@@ -87,8 +87,19 @@ function Assert-Installation([string]$Version) {
 }
 
 function Assert-Removed([switch]$KeepConfig) {
-    if ((Get-Service $name -ErrorAction SilentlyContinue) -or [Diagnostics.EventLog]::SourceExists($name) -or
-        (Test-Path $program) -or (Test-Path $lockPath) -or (Test-Path "$data\token.bin")) { throw 'Incomplete removal.' }
+    # Windows completes a deletion when the last open handle closes, which can
+    # trail the uninstaller by a moment. Allow for that, then name what stays.
+    $deadline = [DateTime]::UtcNow.AddSeconds(15)
+    do {
+        $left = @(
+            if (Get-Service $name -ErrorAction SilentlyContinue) { 'service' }
+            if ([Diagnostics.EventLog]::SourceExists($name)) { 'event source' }
+            foreach ($path in $program, $lockPath, "$data\token.bin") { if (Test-Path $path) { $path } }
+        )
+        if (-not $left) { break }
+        Start-Sleep -Milliseconds 250
+    } while ([DateTime]::UtcNow -lt $deadline)
+    if ($left) { throw "Incomplete removal: $($left -join ', ')." }
     if ($KeepConfig) {
         if ((Get-ChildItem $data -Force).Name -join ',' -ne 'config.json') { throw 'Expected only config.json.' }
     } elseif (Test-Path $data) { throw 'Data directory left behind.' }

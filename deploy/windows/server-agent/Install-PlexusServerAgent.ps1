@@ -146,7 +146,18 @@ function Remove-Agent {
     $service = Get-AgentService
     if ($service) {
         Stop-AgentService $service
-        Invoke-ServiceControl @('delete', $name)
+        # 1072: a previous run already marked it for deletion.
+        & $sc delete $name
+        if ($LASTEXITCODE -notin 0, 1072) { throw "Service control failed: delete ($LASTEXITCODE)." }
+    }
+    # Windows drops a deleted service only when its last open handle closes.
+    # Wait for that, so the name is free for a reinstall on return.
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    while (Get-Service -Name $name -ErrorAction SilentlyContinue) {
+        if ([DateTime]::UtcNow -gt $deadline) {
+            throw 'Windows has not finished removing the service. Close Services and Event Viewer, then retry.'
+        }
+        Start-Sleep -Milliseconds 250
     }
     if ([IO.Directory]::Exists($data)) {
         foreach ($item in Get-ChildItem -LiteralPath $data -Force -File) {
