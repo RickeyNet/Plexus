@@ -11,6 +11,7 @@ import {
   useRetryJob,
   type Job,
 } from '@/api/jobs';
+import { useSavedJobs } from '@/api/savedJobs';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
@@ -55,6 +56,12 @@ export function JobsTab() {
   const cancelMut = useCancelJob();
   const retryMut = useRetryJob();
   const pendingJobs = usePendingKeys<number>();
+  // Names for the "from a saved job" badge: only the saved jobs this user may see.
+  const savedJobsQuery = useSavedJobs();
+  const savedJobNames = useMemo(
+    () => new Map((savedJobsQuery.data ?? []).map((s) => [s.id, s.name])),
+    [savedJobsQuery.data],
+  );
 
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<StatusFilter>('all');
@@ -157,6 +164,7 @@ export function JobsTab() {
             <JobRow
               key={j.id}
               job={j}
+              savedJobName={j.saved_job_id != null ? savedJobNames.get(j.saved_job_id) : undefined}
               isBusy={pendingJobs.isPending(j.id)}
               onView={() => setViewJobId(j.id)}
               onCancel={() => void handleCancel(j.id)}
@@ -233,12 +241,15 @@ function QueuePanel({ data }: { data: ReturnType<typeof useJobQueue>['data'] }) 
 
 function JobRow({
   job,
+  savedJobName,
   isBusy,
   onView,
   onCancel,
   onRetry,
 }: {
   job: Job;
+  /** The saved job it was launched from, when this user may see it. */
+  savedJobName?: string;
   isBusy: boolean;
   onView: () => void;
   onCancel: () => void;
@@ -257,6 +268,7 @@ function JobRow({
           {showPri && (
             <Badge tone={priorityTone(job.priority)}>{priorityLabel(job.priority)}</Badge>
           )}
+          {savedJobName && <Badge tone="info" title={`Launched from saved job '${savedJobName}'`}>Saved job: {savedJobName}</Badge>}
           {deps.length > 0 && <Badge title={`Depends on jobs: ${deps.join(', ')}`}>deps: {deps.join(', ')}</Badge>}
         </div>
         <div className="text-muted" style={{ fontSize: '0.85rem', marginTop: '0.25rem' }}>

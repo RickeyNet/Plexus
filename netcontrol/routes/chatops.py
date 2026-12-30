@@ -43,6 +43,7 @@ from netcontrol.chatops.signatures import (
     verify_webex,
     within_replay_window,
 )
+from netcontrol.job_inputs import JOB_NAME_RE, JOB_NAME_RULE
 from netcontrol.routes.shared import _audit, _corr_id, _session_user, read_bounded_body, supervise_task
 from netcontrol.telemetry import configure_logging
 
@@ -336,7 +337,7 @@ async def session_webhook(request: Request) -> JSONResponse:
 
 # ── Admin API ────────────────────────────────────────────────────────────────
 
-_PRESET_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}$")
+_PRESET_NAME_RE = JOB_NAME_RE
 _CHAT_ID_RE = re.compile(r"^\S{1,200}$")
 
 
@@ -591,7 +592,7 @@ async def chatops_create_preset(body: PresetCreate, request: Request):
     if not _PRESET_NAME_RE.match(name) or name.lower().endswith(" confirm"):
         raise HTTPException(
             status_code=422,
-            detail="Use 1 to 80 letters, digits, spaces, dots, dashes or underscores, starting with a letter or digit.",
+            detail=JOB_NAME_RULE,
         )
     job = await db.get_job(body.job_id)
     if not job:

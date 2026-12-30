@@ -14,6 +14,8 @@ Tables:
     credentials       - encrypted SSH credentials per inventory group
     jobs              - execution history
     job_events        - per-host log lines for each job
+    saved_jobs        - a job launch kept under a name, with saved_job_access_groups (who it is shared
+                        with) and saved_job_credentials (each user's own credential for it; migration 0261)
     command_runs      - read-only show commands run on hosts, with command_run_hosts and command_run_outputs
                         (what each host answered per command; migration 0216; alert_id, the alert
                         a run was made for: migration 0217)
@@ -570,7 +572,9 @@ CREATE TABLE IF NOT EXISTS jobs (
     hosts_ok        INTEGER DEFAULT 0,
     hosts_failed    INTEGER DEFAULT 0,
     hosts_skipped   INTEGER DEFAULT 0,
-    launched_by     TEXT    DEFAULT 'admin'
+    launched_by     TEXT    DEFAULT 'admin',
+    -- The saved job it was launched from (NULL: none, or deleted); migration 0261.
+    saved_job_id    INTEGER REFERENCES saved_jobs(id) ON DELETE SET NULL
 );
 
 CREATE TABLE IF NOT EXISTS job_events (
@@ -581,6 +585,61 @@ CREATE TABLE IF NOT EXISTS job_events (
     host        TEXT    DEFAULT '',
     message     TEXT    NOT NULL DEFAULT ''
 );
+
+-- Saved jobs: a job launch kept under a name (netcontrol/routes/saved_jobs.py,
+-- routes/db/saved_jobs.py; migration 0261). The name columns keep what a
+-- deleted task, instruction set or group was called. No credential: each
+-- user's own choice is in saved_job_credentials.
+CREATE TABLE IF NOT EXISTS saved_jobs (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    name                TEXT    NOT NULL,
+    description         TEXT    NOT NULL DEFAULT '',
+    owner_id            INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    owner_name          TEXT    NOT NULL DEFAULT '',
+    -- private, groups (saved_job_access_groups) or everyone
+    visibility          TEXT    NOT NULL DEFAULT 'private',
+    playbook_id         INTEGER REFERENCES playbooks(id) ON DELETE SET NULL,
+    playbook_name       TEXT    NOT NULL DEFAULT '',
+    playbook_filename   TEXT    NOT NULL DEFAULT '',
+    inventory_group_id  INTEGER REFERENCES inventory_groups(id) ON DELETE SET NULL,
+    -- Its foreign key (ON DELETE SET NULL) comes from migration 0261:
+    -- dynamic_groups is created by migration 0097, after this schema.
+    dynamic_group_id    INTEGER,
+    -- The name of the inventory or dynamic group ('' for hosts or addresses).
+    target_name         TEXT    NOT NULL DEFAULT '',
+    host_ids            TEXT    DEFAULT NULL,
+    ad_hoc_ips          TEXT    DEFAULT NULL,
+    template_id         INTEGER REFERENCES templates(id) ON DELETE SET NULL,
+    template_name       TEXT    NOT NULL DEFAULT '',
+    parameters          TEXT    NOT NULL DEFAULT '{}',
+    priority            INTEGER NOT NULL DEFAULT 2,
+    commit_mode         INTEGER NOT NULL DEFAULT 0,
+    prompt_json         TEXT    NOT NULL DEFAULT '{}',
+    version             INTEGER NOT NULL DEFAULT 1,
+    created_at          TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at          TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_by          TEXT    NOT NULL DEFAULT '',
+    last_launched_at    TEXT
+);
+-- One name per owner. A saved job without an owner (its owner was deleted,
+-- or the API token made it) is left out, so deleting a user never fails here.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_saved_jobs_owner_name
+    ON saved_jobs (owner_id, LOWER(name)) WHERE owner_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS saved_job_access_groups (
+    saved_job_id INTEGER NOT NULL REFERENCES saved_jobs(id) ON DELETE CASCADE,
+    group_id     INTEGER NOT NULL REFERENCES access_groups(id) ON DELETE CASCADE,
+    PRIMARY KEY (saved_job_id, group_id)
+);
+
+CREATE TABLE IF NOT EXISTS saved_job_credentials (
+    saved_job_id  INTEGER NOT NULL REFERENCES saved_jobs(id) ON DELETE CASCADE,
+    user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    credential_id INTEGER NOT NULL REFERENCES credentials(id) ON DELETE CASCADE,
+    updated_at    TEXT    NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (saved_job_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_saved_job_credentials_credential ON saved_job_credentials (credential_id);
 
 CREATE TABLE IF NOT EXISTS command_runs (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -5211,6 +5270,7 @@ from routes.db.route_history import *  # noqa: E402,F403
 from routes.db.routing import *  # noqa: E402,F403
 from routes.db.running_checks import *  # noqa: E402,F403
 from routes.db.saml import *  # noqa: E402,F403
+from routes.db.saved_jobs import *  # noqa: E402,F403
 from routes.db.saved_paths import *  # noqa: E402,F403
 from routes.db.secrets_providers import *  # noqa: E402,F403
 from routes.db.security_events import *  # noqa: E402,F403
