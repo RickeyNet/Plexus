@@ -1,4 +1,5 @@
-"""Monitoring device definitions: scoped usage, admin-only edits and direct SNMP preview."""
+"""Monitoring device definitions: scoped usage, admin-only edits, direct SNMP preview
+and the support file of a device no definition fits."""
 
 import asyncio
 import difflib
@@ -9,7 +10,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from netcontrol import device_definitions as dd
-from netcontrol.device_definitions import catalogue, preview
+from netcontrol.device_definitions import catalogue, preview, support_file
 from netcontrol.object_scope import group_filter, require_host, scope_exempt, scoped
 from netcontrol.routes import snmp, state
 from netcontrol.routes.shared import _audit, _corr_id, request_session
@@ -32,6 +33,10 @@ class Activation(BaseModel):
 
 
 class Preview(Draft):
+    host_id: int = Field(gt=0)
+
+
+class SupportFile(BaseModel):
     host_id: int = Field(gt=0)
 
 
@@ -187,16 +192,56 @@ async def delete_definition(key: str, updated_at: str, request: Request):
     return await _change(request, key, "deleted", updated_at=updated_at)
 
 
-@admin_router.post("/test")
-@scoped("host")
-async def preview_definition(payload: Preview, request: Request):
-    host = await require_host(request, payload.host_id)
-    definition = await _parse(payload.body)
+def _snmp_config(host: dict) -> dict:
     config = state._resolve_host_snmp_config(host)
     if not snmp.PYSMNP_AVAILABLE:
         raise HTTPException(503, "SNMP support is unavailable on this server.")
     if not config.get("enabled") or not host.get("ip_address"):
         raise HTTPException(409, "Choose a device with an address and an enabled SNMP profile.")
+    return config
+
+
+@admin_router.post("/support-file")
+@scoped("host")
+async def make_support_file(payload: SupportFile, request: Request):
+    """Read and answer only: the file is neither stored nor sent anywhere.
+    The administrator sees the whole text and saves it from the browser."""
+    host = await require_host(request, payload.host_id)
+    await dd.refresh_if_due()
+    fitting = dd.definition_for(host.get("device_type"))
+    if fitting is not None:
+        raise HTTPException(409, f"The definition {fitting.title} already covers this device type.")
+    config = _snmp_config(host)
+    try:
+        async with asyncio.timeout(120):
+            async with snmp.device_snmp_engine() as engine:
+                rows, complete = await support_file.collect(preview.readers(host["ip_address"], config, engine)[1])
+            used = await snmp._resolve_snmp_secrets(config)
+    except Exception as exc:
+        dd.LOGGER.warning("Support file read failed for host %s: %s", payload.host_id, type(exc).__name__)
+        raise HTTPException(502, "SNMP read failed. Check the device profile and connectivity.") from None
+    known = support_file.known_values(
+        host,
+        await db.get_all_hosts(thin=True),
+        (used, config, state.SNMP_DISCOVERY_CONFIG, state.SNMP_PROFILES, state.SNMP_DISCOVERY_PROFILES),
+    )
+    result = await asyncio.to_thread(support_file.build, rows, known, complete)
+    await _audit(
+        "monitoring",
+        "device_definition.support_file",
+        user=(request_session(request) or {})["user"],
+        detail=f"host_id={payload.host_id} rows={result['rows']}",
+        correlation_id=_corr_id(request),
+    )
+    return result
+
+
+@admin_router.post("/test")
+@scoped("host")
+async def preview_definition(payload: Preview, request: Request):
+    host = await require_host(request, payload.host_id)
+    definition = await _parse(payload.body)
+    config = _snmp_config(host)
     try:
         async with asyncio.timeout(45):
             return await preview.read(definition, host["ip_address"], config)

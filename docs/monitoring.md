@@ -878,6 +878,50 @@ work and checks them before it uses them. A poller too old to read a
 definition's tables keeps the tables its own version has for the device
 type; CPU, memory and the special readings are still read.
 
+#### A support file for a device no definition fits
+
+A device whose type stays `unknown` needs a definition nobody has written
+yet. To help write one, an administrator opens the device's page and chooses
+**Make support file**. The button is shown for a device of unknown type only.
+
+Plexus reads a limited part of what the device reports over SNMP, with the
+device's own SNMP profile: the system group, the entity, storage, processor
+and sensor tables, and the subtree of the device's maker (the one its
+`sysObjectID` names). It reads at most 4,000 rows. The file is at most
+256 KB and a text value at most 255 characters. If the device stops
+answering or a limit is reached, the window says that part of the walk is
+missing.
+
+Before anything is shown, private values are replaced by invented ones:
+
+| What | Replaced by |
+|---|---|
+| IPv4, IPv6 and MAC addresses, in text, as binary values, and as a table index when the address is in the inventory or also appears as a value | `192.0.2.1`, `2001:db8::1`, `00:00:5e:00:53:01` |
+| The device's name, the names of inventory devices, and anything shaped like a domain name | `device-1.example.com` |
+| Serial numbers and asset IDs of the entity table, the inventory's serial number for the device, and any long token of capital letters and digits | `EXAMPLE0001` |
+| The contact and the location, and any email address | `contact-1@example.com`, `Example location 1` |
+| The SNMP community strings and SNMPv3 user names and passwords saved in Plexus | `example-community-1` |
+
+One original always becomes the same invented value, so rows that refer to
+each other still do. Numbers, states, model names and the maker's
+`sysObjectID` stay as the device sent them, because a definition is written
+from them. A value that is not text, an address or a MAC address is replaced
+by zeros.
+
+The window shows the whole file. **Read it before you save it**: Plexus
+cannot recognise every private value. A name in a maker's own column that is
+neither in the inventory nor shaped like a domain name, or an address used
+only as a table index and unknown to the inventory, is left as it is.
+A version made of four numbers looks like an address and is replaced.
+
+**Save file** saves `plexus-support-walk.json` on your computer. **Discard**
+drops it. Plexus does not store the file and sends it nowhere. The audit log
+records that a file was made for the device, not what it holds.
+
+The file has the layout of the walks Plexus tests its own definitions with
+(`walk`, and an empty `identity` and `expected`), so whoever writes the
+definition can test it against the file.
+
 #### How a device is recognised
 
 Discovery, the SNMP test and adding a device ask the device what it is: its
@@ -4736,7 +4780,7 @@ The full list is in [API reference](api-reference.md).
 | `GET /api/admin/system-health` | [System health](#system-health-is-plexus-itself-keeping-up) (admin): `poll_loop` (`enabled`, `interval_seconds`, `behind_after_intervals`, `last_sweep_finished_at`, `seconds_since_sweep`, `behind`, `alert_id`), `sweeps` (newest 20: `finished_at`, `duration_seconds`, `manual`, `targets`, `due`, `polled`, `failed`, `backed_off`, `late`, `not_due`, `remote`, `alerts_created`), `loops` (`name`, `task`: `running`, `died`, `stopped` or `unknown`, `died_with`, `reports_passes`, `last_finished_at`, `last_duration_seconds`, `last_failed_at`, `last_error`, `passes`, `failures`), `receivers` (`syslog`, `trap`, `events`, `flow` counters) and `queues` (`kind`, `id`, `name`, `depth`, `size`, `dropped_queue_full`) |
 | `GET /api/oid-profiles?vendor=`, `GET /api/oid-profiles/{id}`; `POST /api/oid-profiles`, `PUT/DELETE /api/oid-profiles/{id}` (admin; `host_ids`, `group_ids` assign it) | [Custom OID profiles](#custom-oid-profiles) |
 | `GET /api/device-definitions`, `GET /api/device-definitions/{source}/{key}` (`builtin` or `custom`), `GET /api/device-definitions/compare/{key}` | [Device definitions](#device-definitions): list and device usage, YAML export and differences |
-| `POST /api/device-definitions` (`body` is YAML), `POST /api/device-definitions/test` (also `host_id`), `PUT/DELETE /api/device-definitions/{key}`, `POST /api/device-definitions/{key}/enabled` | Admin: create or import, preview, edit, delete, enable or disable. Send the listed `updated_at` with changes (query parameter on delete). |
+| `POST /api/device-definitions` (`body` is YAML), `POST /api/device-definitions/test` (also `host_id`), `POST /api/device-definitions/support-file` (`host_id`), `PUT/DELETE /api/device-definitions/{key}`, `POST /api/device-definitions/{key}/enabled` | Admin: create or import, preview, make a [support file](#a-support-file-for-a-device-no-definition-fits), edit, delete, enable or disable. Send the listed `updated_at` with changes (query parameter on delete). |
 | `GET /api/rest-pollers`, `GET /api/rest-pollers/{id}`; `POST /api/rest-pollers`, `PUT/DELETE /api/rest-pollers/{id}`, `POST /api/rest-pollers/{id}/test` (`{host_id}`) (admin) | [REST pollers](#rest-pollers) |
 | `GET /api/monitoring/hosts/{id}/custom-values` | The latest custom OID values of a host: `metric`, `row_label`, `label`, `num_value`, `text_value`, `read_at` |
 | `GET /api/snmp-mibs`, `GET /api/snmp-mibs/objects?q=&limit=`; `POST /api/snmp-mibs` (`{filename, content}`), `DELETE /api/snmp-mibs/{id}` (admin) | [MIBs](#mibs-and-the-snmp-walk) |

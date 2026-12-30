@@ -7,6 +7,13 @@ snapshot on startup, after writes and before discovery or OID resolution
 when the five-minute cache expires. The read-only preview uses
 `netcontrol/device_definitions/preview.py` rather than running a poll.
 
+A device of unknown type gets a support file from its page
+(`POST /api/device-definitions/support-file`,
+`netcontrol/device_definitions/support_file.py`): a limited walk, private
+values replaced, in the walk fixture layout. It is answered, never stored or
+sent. A new kind of private value gets a rule there and a row in `PRIVATE` in
+`tests/test_device_definitions.py`. A built-in walk is still written by hand.
+
 Use the [FortiGate definition](../../netcontrol/device_definitions/fortinet_fortigate.yaml)
 and its [invented walk](../../tests/device_walks/fortinet_fortigate.json) as a pair.
 

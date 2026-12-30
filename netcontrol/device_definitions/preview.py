@@ -30,20 +30,23 @@ def _identity(field: str, source: IdentitySource, raw: Any) -> str:
     return configured_device_name(text) if field == "name" else text
 
 
+def readers(address: str, config: dict, engine: Any) -> tuple[sh.Get, custom_oids.WalkTable]:
+    """A GET and a capped walk of one device on one engine."""
+
+    async def get(oids: tuple[str, ...]) -> dict:
+        answers, _ = await snmp._snmp_get_values(address, 5.0, config, oids, engine=engine)
+        return answers
+
+    async def table(oid: str, cap: int) -> tuple[dict, bool]:
+        rows, error = await snmp._snmp_walk(address, 5.0, config, oid, max_rows=cap, return_errors=True, engine=engine)
+        return rows, health_checks.walk_complete(rows, error, cap)
+
+    return get, table
+
+
 async def read(definition: Definition, address: str, config: dict) -> dict:
     async with snmp.device_snmp_engine() as engine:
-
-        async def get(oids: tuple[str, ...]) -> dict:
-            answers, _ = await snmp._snmp_get_values(address, 5.0, config, oids, engine=engine)
-            return answers
-
-        async def table(oid: str, cap: int) -> tuple[dict, bool]:
-            rows, error = await snmp._snmp_walk(
-                address, 5.0, config, oid, max_rows=cap, return_errors=True, engine=engine
-            )
-            return rows, health_checks.walk_complete(rows, error, cap)
-
-        return await readings(definition, get, table)
+        return await readings(definition, *readers(address, config, engine))
 
 
 async def readings(definition: Definition, get: sh.Get, table: custom_oids.WalkTable) -> dict:

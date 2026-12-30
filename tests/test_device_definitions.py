@@ -30,7 +30,7 @@ from netcontrol import (
     remote_poller as rp,
     snmp_health as sh,
 )
-from netcontrol.device_definitions import catalogue
+from netcontrol.device_definitions import catalogue, preview, support_file
 from netcontrol.remote_poller_protocol import clean_result
 from netcontrol.routes import snmp
 from starlette.testclient import TestClient
@@ -292,6 +292,187 @@ def test_definition_preview_reads_only_and_checks_access(definition_admin, monke
     assert admin.post(f"{API}/test", json=draft).status_code == 502
     monkeypatch.setattr(snmp, "PYSMNP_AVAILABLE", False)
     assert admin.post(f"{API}/test", json=draft).status_code == 503
+
+
+# ── The support file of a device no definition fits ──────────────────────────
+
+SYSTEM = "1.3.6.1.2.1.1"
+SERIAL_COLUMN = "1.3.6.1.2.1.47.1.1.1.1.11"
+# (what it counts as, instance, what the device answers, what the file holds)
+PRIVATE = [
+    (
+        "addresses",
+        f"{BASE}.9.1.0",
+        "peer 198.51.100.7/24 via 2001:db8:1::9 at 00:11:22:33:44:55",
+        r"peer 192\.0\.2\.\d+/24 via 2001:db8::[0-9a-f]+ at 00:00:5e:00:53:[0-9a-f]{2}",
+    ),
+    ("addresses", f"{BASE}.9.2.0", b"\x00\x11\x22\x33\x44\xfe", r"00:00:5e:00:53:[0-9a-f]{2}"),
+    ("names", f"{SYSTEM}.5.0", "edge-7.lab.example.com", r"device-\d+\.example\.com"),
+    (
+        "names",
+        f"{SYSTEM}.1.0",
+        "Acme gateway on edge-7, image from files.lab.example.com",
+        r"Acme gateway on device-\d+\.example\.com, image from device-\d+\.example\.com",
+    ),
+    ("serial numbers", f"{SERIAL_COLUMN}.1", "ACME12345678", r"EXAMPLE\d{4}"),
+    ("serial numbers", f"{BASE}.9.3.0", "chassis ZX81QQ4410", r"chassis EXAMPLE\d{4}"),
+    ("contacts and locations", f"{SYSTEM}.4.0", "Site team, +1 555 0100", r"contact-\d+@example\.com"),
+    ("contacts and locations", f"{SYSTEM}.6.0", "Rack 4, Example Hall", r"Example location \d+"),
+    ("contacts and locations", f"{BASE}.9.4.0", "mail noc@lab.example.com", r"mail contact-\d+@example\.com"),
+    (
+        "community strings",
+        f"{BASE}.9.5.0",
+        "trap to acme-secret as acme-user",
+        r"trap to example-community-\d+ as example-community-\d+",
+    ),
+]
+# No part of a private value may be left anywhere in the file.
+NEEDLES = (
+    "198.51.100.7",
+    "203.0.113.9",
+    "2001:db8:1::9",
+    "00:11:22",
+    "edge-7",
+    "lab.example.com",
+    "ACME12345678",
+    "ZX81QQ4410",
+    "555 0100",
+    "Example Hall",
+    "noc@",
+    "acme-secret",
+    "acme-user",
+)
+SUPPORT_HOST = {"hostname": "edge-7", "ip_address": "198.51.100.7", "serial_number": ""}
+SUPPORT_CONFIG = {
+    "enabled": True,
+    "community": "acme-secret",
+    "v3": {"username": "acme-user", "auth_password": "", "priv_password": ""},
+}
+# The Acme gateway of ROWS and ANSWERS with its private answers, an address
+# of another inventory host as a table index, and the same name and serial
+# number in a second place each.
+SUPPORT_DEVICE = {
+    **ROWS,
+    **ANSWERS,
+    **{oid: raw for _, oid, raw, _ in PRIVATE},
+    recognition.SYS_OBJECT_ID_OID: f"{BASE}.1.7",
+    f"{BASE}.1.9.0": "v1.2, build",
+    f"{BASE}.9.6.0": "edge-7.lab.example.com",
+    f"{BASE}.9.7.203.0.113.9": 1,
+    f"{BASE}.9.8.0": "sn ACME12345678",
+}
+
+
+def _support_known() -> support_file.Known:
+    return support_file.known_values(
+        SUPPORT_HOST, [SUPPORT_HOST, {"hostname": "core-9", "ip_address": "203.0.113.9"}], [SUPPORT_CONFIG]
+    )
+
+
+@pytest.mark.parametrize(("kind", "oid", "raw", "invented"), PRIVATE)
+def test_support_file_replaces_each_kind_of_private_value(kind, oid, raw, invented):
+    walk, replaced = support_file.sanitise({oid: raw}, _support_known())
+    assert re.fullmatch(invented, walk[oid]), walk[oid]
+    assert replaced[kind] >= 1
+
+
+def test_support_file_keeps_readings_and_what_rows_share():
+    result = support_file.build(SUPPORT_DEVICE, _support_known())
+    assert not [needle for needle in NEEDLES if needle in result["content"]]
+    assert set(result["replaced"]) == {kind for kind, *_ in PRIVATE}
+    assert not result["incomplete"] and result["file_name"].endswith(".json")
+    file = json.loads(result["content"])
+    assert file.keys() == {"walk", "identity", "expected"}
+    walk = file["walk"]
+    assert result["rows"] == len(walk) == len(SUPPORT_DEVICE)
+    # What a definition reads is as the device answered it.
+    for oid, value in {**ROWS, **ANSWERS}.items():
+        assert walk[oid] == value
+    assert walk[recognition.SYS_OBJECT_ID_OID] == f"{BASE}.1.7" and walk[f"{BASE}.1.9.0"] == "v1.2, build"
+    # One original, one invented value, wherever it stands.
+    assert walk[f"{BASE}.9.6.0"] == walk[f"{SYSTEM}.5.0"]
+    assert walk[f"{BASE}.9.8.0"] == "sn " + walk[f"{SERIAL_COLUMN}.1"]
+    # An inventory address used as a table index.
+    assert [oid for oid in walk if oid.startswith(f"{BASE}.9.7.")] == [f"{BASE}.9.7.192.0.2.2"]
+
+
+async def test_support_file_walk_and_size_are_limited():
+    many = {f"{BASE}.7.1.{n}": "x" * 300 for n in range(1, 6001)}
+    agent = Agent({**many, f"{SYSTEM}.2.0": f"{BASE}.1.7", "1.3.6.1.2.1.6.9.0": 4})
+    rows, complete = await support_file.collect(agent.walk_table)
+    # Only the listed subtrees and the maker's own, and never the whole table.
+    assert agent.walks == [SYSTEM, *(oid for oid, _ in support_file.SUBTREES), BASE] and not agent.gets
+    assert not complete and len(rows) == support_file.ENTERPRISE_ROWS + 1
+    assert "1.3.6.1.2.1.6.9.0" not in rows
+    result = support_file.build(rows, support_file.Known(), complete)
+    assert result["incomplete"] and 0 < result["rows"] < len(rows)
+    assert len(result["content"].encode()) <= support_file.MAX_BYTES
+    walk = json.loads(result["content"])["walk"]
+    assert len(walk) == result["rows"] and all(len(value) <= support_file.MAX_VALUE for value in walk.values())
+    # Short rows: the row limit applies before the size limit does.
+    result = support_file.build({f"{BASE}.7.1.{n}": n for n in range(1, 6001)}, support_file.Known())
+    assert result["incomplete"] and result["rows"] == support_file.MAX_ROWS
+    with pytest.raises(ConnectionError):
+        await support_file.collect(Agent({}).walk_table)
+
+
+async def test_support_file_is_a_test_walk_for_a_new_definition():
+    device = Agent(SUPPORT_DEVICE, SUPPORT_DEVICE)
+    rows, complete = await support_file.collect(device.walk_table)
+    walk = json.loads(support_file.build(rows, _support_known(), complete)["content"])["walk"]
+    # The definition an author writes for it reads the file as it reads the device.
+    definition = _acme()
+    assert recognition.recognise(walk[recognition.SYS_OBJECT_ID_OID], walk[f"{SYSTEM}.1.0"], walk, [definition]).definition
+    saved = Agent(walk, walk)
+    from_file = await preview.readings(definition, saved.get, saved.walk_table)
+    from_device = await preview.readings(definition, device.get, device.walk_table)
+    assert {**from_file, "reason": ""} == {**from_device, "reason": ""}
+    assert from_file["matched"] and from_file["identity"]["version"]["value"] == "1.2"
+    assert from_file["cpu_percent"] == 40 and from_file["memory"]["memory_percent"] == 25
+    assert from_file["uptime_seconds"] == 3600
+    assert from_file["tables"]["def_acme_gateway_psu"][1]["class"] == "down"
+    assert [list(value) for value in from_file["readings"][0]["values"]] == [["", 412, None]]
+
+
+def test_support_file_is_made_by_an_administrator_and_stored_nowhere(definition_admin, monkeypatch):
+    admin = definition_admin
+    gid = asyncio.run(db.create_group("support"))
+    host_id = asyncio.run(db.add_host(gid, "edge-7", "198.51.100.7", "unknown"))
+    asyncio.run(db.add_host(gid, "core-9", "203.0.113.9", "unknown"))
+    known_id = asyncio.run(db.add_host(gid, "edge-8", "198.51.100.8", "fortinet"))
+    user = user_client(admin, "support-reader", features=["monitoring"], read_groups=[gid])
+    agent = Agent(SUPPORT_DEVICE)
+
+    async def walk(address, _timeout, config, oid, max_rows=500, **kwargs):
+        assert address == "198.51.100.7" and config["enabled"]
+        return await agent.walk(oid), None
+
+    monkeypatch.setattr(snmp, "_snmp_walk", walk)
+    monkeypatch.setattr(snmp, "PYSMNP_AVAILABLE", True)
+    monkeypatch.setattr(snmp, "SnmpEngine", None)
+    monkeypatch.setattr(state, "_resolve_host_snmp_config", lambda host: SUPPORT_CONFIG)
+    url = f"{API}/support-file"
+    assert user.post(url, json={"host_id": host_id}).status_code == 403
+    assert admin.post(url, json={"host_id": 999999}).status_code == 404
+    # A device type a definition already covers needs no support file.
+    covered = admin.post(url, json={"host_id": known_id})
+    assert covered.status_code == 409 and "FortiGate" in covered.json()["detail"]
+    assert not agent.walks
+    before = asyncio.run(db.get_host(host_id))
+    response = admin.post(url, json={"host_id": host_id})
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert not [needle for needle in NEEDLES if needle in response.text]
+    walk_rows = json.loads(result["content"])["walk"]
+    assert len(walk_rows) == result["rows"] == len(SUPPORT_DEVICE) and not result["incomplete"]
+    assert walk_rows[f"{CPU}.1"] == 30 and f"{BASE}.9.7.203.0.113.9" not in walk_rows
+    assert set(result["replaced"]) == {kind for kind, *_ in PRIVATE}
+    assert not agent.gets and not asyncio.run(db.get_device_definitions())
+    assert asyncio.run(db.get_host(host_id)) == before
+    agent.rows = {}
+    assert admin.post(url, json={"host_id": host_id}).status_code == 502
+    monkeypatch.setattr(snmp, "PYSMNP_AVAILABLE", False)
+    assert admin.post(url, json={"host_id": host_id}).status_code == 503
 
 
 def test_upgrade_keeps_custom_definition_and_shows_new_builtin(definition_admin, monkeypatch):

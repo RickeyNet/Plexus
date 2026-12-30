@@ -95,3 +95,22 @@ export function useTestDefinition() {
       apiRequest<DefinitionPreview>(`${base}/test`, { method: 'POST', body }),
   });
 }
+
+/** A device's limited SNMP walk with its private values replaced; nothing is stored or sent. */
+export interface SupportFile {
+  file_name: string;
+  /** The whole file, exactly as it is saved. */
+  content: string;
+  rows: number;
+  /** The device stopped answering or a limit was reached: part of the walk is missing. */
+  incomplete: boolean;
+  /** How many different values were replaced, by what they are ("addresses", "names"...). */
+  replaced: Record<string, number>;
+}
+
+export function useMakeSupportFile() {
+  return useMutation({
+    mutationFn: (hostId: number) =>
+      apiRequest<SupportFile>(`${base}/support-file`, { method: 'POST', body: { host_id: hostId } }),
+  });
+}
