@@ -47,6 +47,7 @@ Memory and CPU at 100 to 10,000 devices, and disk per device, syslog message and
 | Path | Purpose |
 |---|---|
 | `DEPLOYMENT.md` | Operator guide: Docker install, `.env` reference, start, verify, TLS, firewall, day-to-day ops |
+| `windows/server-agent/` | Windows Server health service: signed PowerShell installer, service host built locally with .NET Framework, versioned updates and removal. See its `README.md`. |
 | `FIREWALL.md` | UFW reference ruleset and flow-packet verification |
 | `setup.sh` | Run once: creates `.env` (random `POSTGRES_PASSWORD`) and `certs/`; `--with-api-token` / `PLEXUS_ENABLE_API_TOKEN=true` also generates `APP_API_TOKEN`. Idempotent |
 | `bootstrap.sh` | Fresh Ubuntu 24.04/26.04 → running stack (install dir `PLEXUS_INSTALL_DIR`, default `/opt/plexus`), installs updater units |
@@ -183,11 +184,11 @@ mark the change as breaking in `CHANGELOG.md`.
   ChatOps `POST /api/chatops/slack/commands`, `.../slack/interactivity`, `.../teams`, `.../webex`,
   `.../matrix` (set in the chat app).
 - **Clients on other hosts:** server agents post to `POST /api/server-agent/v1/report`
-  (`deploy/systemd/plexus-server-agent@.service`); AI clients call the `/mcp` mount and its tool names; GraphQL
+  (`deploy/systemd/plexus-server-agent@.service` and `deploy/windows/server-agent/Send-PlexusReport.ps1`); AI clients call the `/mcp` mount and its tool names; GraphQL
   and API-token scripts call `/api/graphql` and `/api/...` routes, not only the SPA hooks.
 - **Other Plexus versions:** a federation sync (`netcontrol/routes/federation.py`) reads a peer's
   `/api/inventory/groups`, `/api/inventory/hosts`, `/api/monitoring/alerts`, `/api/compliance/profiles` and
-  `/api/admin/capabilities`; the peer may run an older or newer release.
+  `/api/admin/capabilities`; the peer may run another release.
 - **Values stored in deployed databases:** feature keys, setting keys, provider keys, alert and notification type
   names. A rename needs a migration and a legacy alias, as
   `routes/migrations/0070_rename_anyconnect_provider_to_fmc.py` did: `LEGACY_PROVIDERS` in
@@ -202,19 +203,18 @@ mark the change as breaking in `CHANGELOG.md`.
   send syslog, traps and flows to (`deploy/FIREWALL.md`).
 - **Help and wiki page names:** `PAGES` in `netcontrol/docs_catalog.py` names the wiki page of each `docs/` file
   (`tools/build_wiki.py`); the in-app Help and outside links open guides by that name (a page's `guide:` value), so
-  keep a published page name: page names have no alias, so a rename is a breaking change. Renaming the
+  a published page name has no alias: renaming one is a breaking change. Renaming the
   `docs/` file only means updating its `PAGES` row and the relative links to it.
 
 ## Gotchas
 
 - Docker Desktop creates a directory named `netcontrol.key` if the file is missing when the dev override mounts it;
-  the app then stops with "is a directory, not a key file".
+  the app stops with "is a directory, not a key file".
 - `templates/run.py` does not read `.env`; source runs need `scripts/dev-env.*`. `.env` uses host `postgres`,
   source runs use `127.0.0.1`.
-- A dependency added to `requirements.txt` without regenerating the locks passes tests but is missing from the image
-  (the update's new container fails to start).
-- The image removes pip and the SPA sources; nothing at runtime may shell out to pip or read `netcontrol/static/frontend/src`.
+- A dependency added to `requirements.txt` without regenerated locks passes tests but is not in the image
+  (the updated container fails to start).
+- The image has no pip and no SPA sources: nothing at runtime may run pip or read `netcontrol/static/frontend/src`.
 - Changing `deploy/**`, `Dockerfile`, compose, `.env.example`, `requirements*.txt` or `netcontrol/version.py` runs
-  the long `airgap.yml` install test.
-- The CI Postgres service and the compose `postgres` image are pinned by separate digests; keep them in step.
-- Examples in docs/code use invented values only (`plexus.example.com`, `192.0.2.0/24`).
+  the long `airgap.yml` test.
+- The CI Postgres service and the compose `postgres` image have separate digest pins; keep them in step.

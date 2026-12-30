@@ -350,6 +350,8 @@ def test_windows_agent_repeats_the_protocol_constants():
         "MaxReportBytes": str(protocol.MAX_REPORT_BYTES),
         "MaxUnits": str(protocol.MAX_UNITS),
         "MaxMounts": str(protocol.MAX_MOUNTS),
+        "MaxDisks": str(protocol.MAX_DISKS),
+        "MaxArrays": str(protocol.MAX_ARRAYS),
     }
 
 
@@ -398,6 +400,7 @@ async def test_windows_health_report_is_accepted_and_stored():
     assert health_row["uptime_seconds"] == 216000
     assert health_row["mounts"] == {"C:": 54.5, "D:\\Data": 87.5, "E:": None}
     assert health_row["services"]["Ghost"] == "missing"
+    assert health_row["storage"] == windows_health()["storage"]
     assert [v["value"] for v in await db.query_metric_samples("server_cpu_percent", [host])] == [42.5]
 
 
@@ -449,6 +452,73 @@ async def open_metrics(host):
 async def volume_history(host, volume):
     rows = await db.query_metric_samples("server_disk_percent", [host])
     return sorted(row["value"] for row in rows if json.loads(row["labels_json"]) == {"mount": volume})
+
+
+@pytest.mark.parametrize(
+    ("kind", "label"), [("physical_disks", "physical disk"), ("pools", "storage pool"), ("virtual_disks", "virtual disk")]
+)
+@pytest.mark.parametrize("state", ["healthy", "degraded", "failed", "unknown"])
+def test_windows_storage_condition_per_kind(kind, label, state):
+    report = windows_health(**WINDOWS_OK)
+    checks = report["storage"]["windows"]
+    checks["physical_disks"]["items"][0]["health"] = "healthy"
+    checks[kind]["items"][0]["health"] = state
+    health = endpoints._BODY.validate_python(report).model_dump(exclude_none=True)
+    now = datetime.now(UTC)
+    found = endpoints.conditions({"last_seen_at": now, "health": health}, now)
+    if state == "unknown":
+        assert "server_storage" not in found
+    elif state == "healthy":
+        assert found["server_storage"] == (None, None)
+    else:
+        assert found["server_storage"] == (f"1 {label}(s) {state}", 1)
+
+
+@pytest.mark.parametrize("kind", ["physical_disks", "pools", "virtual_disks"])
+def test_windows_storage_bounds(kind):
+    report = windows_health()
+    check = report["storage"]["windows"][kind]
+    limit = protocol.MAX_DISKS if kind == "physical_disks" else protocol.MAX_ARRAYS
+    check["items"] *= limit + 1
+    check["total"] = limit + 1
+    with pytest.raises(ValidationError):
+        endpoints._BODY.validate_python(report)
+    check.update(total=1, items=[{"name": "Example", "health": "ok"}])
+    with pytest.raises(ValidationError):
+        endpoints._BODY.validate_python(report)
+
+
+@pytest.mark.asyncio
+async def test_windows_storage_alert_survives_incomplete_reports_then_recovers():
+    host, token = await enrolled("win-storage", "192.0.2.38")
+    client = agent_client()
+    report = windows_health(**WINDOWS_OK)
+    checks = report["storage"]["windows"]
+    checks["pools"]["items"][0]["health"] = "degraded"
+    checks["virtual_disks"]["items"][0]["health"] = "failed"
+    # A disk with no reading doesn't hide either problem. One host alert, even on a second pass.
+    assert send(client, token, report) == 204
+    assert await open_metrics(host) == ["server_storage"]
+    row = await store.detail(host)
+    assert endpoints.conditions(row, datetime.now(UTC))["server_storage"][1] == 2
+    assert await open_metrics(host) == ["server_storage"]
+
+    incomplete = windows_health(**WINDOWS_OK)
+    incomplete["storage"].pop("windows")  # previous Windows agent
+    denied = windows_health(**WINDOWS_OK)
+    denied["storage"]["windows"]["physical_disks"] = {"status": "error"}
+    healthy = windows_health(**WINDOWS_OK)
+    healthy["storage"]["windows"]["physical_disks"]["items"][0]["health"] = "healthy"
+    cut = windows_health(**WINDOWS_OK)
+    cut["storage"]["windows"]["physical_disks"].update(total=2, items=[{"name": "Disk 0", "health": "healthy"}])
+    for partial in (windows_health(**WINDOWS_OK), denied, incomplete, cut):
+        await silent_for(host, 30)
+        assert send(client, token, partial) == 204
+        assert await open_metrics(host) == ["server_storage"]
+
+    await silent_for(host, 30)
+    assert send(client, token, healthy) == 204
+    assert await open_metrics(host) == []  # Windows sends no SMART posture report
 
 
 @pytest.mark.asyncio

@@ -521,6 +521,10 @@ jobs:
           # No test found is a failure too: a moved file must not pass silently.
           if ($result.Result -ne 'Passed' -or $result.PassedCount -eq 0) { exit 1 }
 
+      - name: Install signed service, receive HTTPS reports, restart, update and remove
+        timeout-minutes: 12
+        run: ./tests/windows_agent/ServiceLifecycle.ps1
+
   # Publishes the `edge` image that the in-app "edge" update channel pulls.
   # Runs only after every check on a push to main has passed. amd64 only to
   # keep it fast; tagged releases (release.yml) build multi-arch and run the

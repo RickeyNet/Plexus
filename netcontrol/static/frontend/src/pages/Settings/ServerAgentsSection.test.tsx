@@ -24,7 +24,7 @@ vi.mock('./OsCveFeedStatus', () => ({ OsCveFeedStatus: () => null }));
 
 afterEach(() => vi.restoreAllMocks());
 
-describe('Linux server agents', () => {
+describe('Server agents', () => {
   it('distinguishes reporting, offline and newly enrolled hosts', () => {
     vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-01-01T00:20:00Z'));
     const html = renderToStaticMarkup(<MemoryRouter><ServerAgentsSection /></MemoryRouter>);
@@ -47,6 +47,27 @@ describe('Linux server agents', () => {
     expect(html).toContain('2 of 2 disks read');
     expect(html).toMatch(/\/dev\/sda: <span[^>]*badge-danger[^>]*>Failing/);
     expect(renderToStaticMarkup(<StorageResults />)).toMatch(/Linux md arrays:<\/strong> Unknown/);
+  });
+
+  it('shows Windows storage health including unreadable disks and failed checks', () => {
+    const html = renderToStaticMarkup(<StorageResults storage={{
+      md: { status: 'unavailable' },
+      zfs: { status: 'unavailable' },
+      windows: {
+        physical_disks: { status: 'ok', total: 3, items: [
+          { name: 'Disk 0', health: 'healthy' }, { name: 'Disk 1', health: 'unknown' }, { name: 'Disk 2', health: 'failed' },
+        ] },
+        pools: { status: 'ok', total: 1, items: [{ name: 'Pool A', health: 'degraded', read_only: true }] },
+        virtual_disks: { status: 'error' },
+      },
+    }} />);
+    expect(html).toMatch(/Disk 0: <span[^>]*badge-success[^>]*>Healthy/);
+    expect(html).toMatch(/Disk 1: <span[^>]*badge-secondary[^>]*>Unknown/);
+    expect(html).toMatch(/Disk 2: <span[^>]*badge-danger[^>]*>Failed/);
+    expect(html).toMatch(/Pool A \(read-only\): <span[^>]*badge-warning[^>]*>Degraded/);
+    expect(html).toContain('Virtual disks:</strong> Unknown (collection failed)');
+    expect(html).not.toContain('SMART');
+    expect(renderToStaticMarkup(<StorageResults windows />)).toContain('Physical disks:</strong> Unknown');
   });
 
   it('labels posture that is not assessed on this distribution', () => {

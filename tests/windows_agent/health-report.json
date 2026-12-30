@@ -16,5 +16,13 @@
     "Hidden": "unknown"
   },
   "docker": {"status": "unavailable"},
-  "storage": {"md": {"status": "unavailable"}, "zfs": {"status": "unavailable"}}
+  "storage": {
+    "md": {"status": "unavailable"},
+    "zfs": {"status": "unavailable"},
+    "windows": {
+      "physical_disks": {"status": "ok", "total": 1, "items": [{"name": "Disk 0 Example", "health": "unknown"}]},
+      "pools": {"status": "ok", "total": 1, "items": [{"name": "Pool A", "health": "healthy", "read_only": false}]},
+      "virtual_disks": {"status": "ok", "total": 1, "items": [{"name": "Data", "health": "healthy"}]}
+    }
+  }
 }
