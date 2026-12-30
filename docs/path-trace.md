@@ -286,7 +286,9 @@ the map is refused with the reason. **Close** ends the simulation and takes
 it off the map; Path Mode, the search highlight and a path test run each
 replace it, as it replaces them.
 
-The same answer is served by `GET /api/topology/failure/impact`.
+The same answer is served by `GET /api/topology/failure/impact`. The single
+points of failure, their schedule and alerts, and the limits of the
+simulation are in [Failure Simulation](failure-simulation.md).
 
 ## A trace as of a past date
 

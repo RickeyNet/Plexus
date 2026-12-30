@@ -450,6 +450,7 @@ from netcontrol.routes.services import (
     service_evaluation_loop,
 )
 from netcontrol.routes.shared import caller_features
+from netcontrol.routes.single_points import LOOP_NAME as single_points_loop_name, single_points_loop
 from netcontrol.routes.snmp import (
     PYSMNP_AVAILABLE,
     _build_snmp_auth,
@@ -1507,6 +1508,8 @@ async def _load_persisted_security_settings():
     state.DHCP_SYNC_CONFIG = state._sanitize_dhcp_sync_config(dhcp_sync)
     ipam_snapshot = await db.get_auth_setting("ipam_snapshot")
     state.IPAM_SNAPSHOT_CONFIG = state._sanitize_ipam_snapshot_config(ipam_snapshot)
+    single_point_schedule = await db.get_auth_setting("single_point_schedule")
+    state.SINGLE_POINT_SCHEDULE_CONFIG = state._sanitize_single_point_schedule_config(single_point_schedule)
     discovery_crawl = await db.get_auth_setting("discovery_crawl")
     state.DISCOVERY_CRAWL_CONFIG = state._sanitize_discovery_crawl_config(discovery_crawl)
     meraki_alerts_config = await db.get_auth_setting("meraki_alerts")
@@ -2244,6 +2247,7 @@ async def lifespan(app: FastAPI):
             sync_jobs_loop,
             os_cve_feed_loop,
             capacity_alert_loop,
+            single_points_loop,
         )
     ]
     for task in background_tasks:
@@ -2268,6 +2272,7 @@ async def lifespan(app: FastAPI):
                 (mac_tracking_loop, mac_tracking_loop_name),
                 (status_poll.status_poll_loop, status_poll.LOOP_NAME),
                 (capacity_alert_loop, capacity_alert_loop_name),
+                (single_points_loop, single_points_loop_name),
             )
         },
     )

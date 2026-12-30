@@ -16,6 +16,9 @@ Pure logic, no database and no I/O.
   the others are not affected, by the proof of the design document
   ("Not affected is a claim too").
 - ``Tally`` and ``report``: one candidate's result and the whole list.
+- ``verdicts``: what the run decided of every candidate, redundant ones
+  included, for the watch that alerts when a backup is lost
+  (``netcontrol.routes.single_point_watch``).
 
 A candidate is a **single point** when its loss cuts something off: a saved
 path that works now is lost or blocked, a service goes down, or a device
@@ -52,6 +55,7 @@ __all__ = [
     "Tally",
     "candidates",
     "report",
+    "verdicts",
 ]
 
 DEVICE, LINK, CIRCUIT = failure.DEVICE, failure.LINK_PICK, failure.CIRCUIT
@@ -283,6 +287,7 @@ class PathIndex:
         self._by_edge: dict[str, set[int]] = {}
         self._learned: set[int] = set()
         self._bgp: dict[Any, list[tuple[int, int]]] = {}
+        self.has_broken_path = False
 
     def _bgp_routes(self, node: Any) -> list[tuple[int, int]]:
         if node not in self._bgp:
@@ -298,6 +303,9 @@ class PathIndex:
 
     def add(self, path_id: int, path: Mapping[str, Any], present: Mapping[str, Any]) -> None:
         """Index a saved path by ``present``, its trace as the network stands."""
+        if present.get("verdict") not in _WORKS:
+            # A stopped trace can omit every dependency beyond the break.
+            self.has_broken_path = True
         nodes: set[Any] = set()
         for side in ("request", "reply"):
             direction = present.get(side) or {}
@@ -362,16 +370,19 @@ class Tally:
 
     def _counts(self) -> tuple[int, int, int, int, int]:
         """``(services down, saved paths cut, devices cut off, saved paths
-        unknown, services unknown)``. A service that is down now and a path
-        that does not work now have nothing left to lose."""
-        down = sum(
-            1 for row in self.services if row["after"] == failure_impact.DOWN and row["before"] != failure_impact.DOWN
-        )
-        vague = sum(1 for row in self.services if row["after"] == failure_impact.UNKNOWN)
-        cut = sum(
-            1 for row in self.paths if row["after"] in (failure.LOST, failure.BLOCKED_NEW) and row["before"] in _WORKS
-        )
-        unsure = sum(1 for row in self.paths if row["after"] == failure.UNDECIDED)
+        unknown, services unknown)``. Without a working baseline we can
+        show neither a new loss nor a backup."""
+        down = vague = cut = unsure = 0
+        for row in self.services:
+            if row["before"] not in failure_impact.WORKING_SERVICE or row["after"] == failure_impact.UNKNOWN:
+                vague += 1
+            elif row["after"] == failure_impact.DOWN:
+                down += 1
+        for row in self.paths:
+            if row["before"] not in _WORKS or row["after"] == failure.UNDECIDED:
+                unsure += 1
+            elif row["after"] in (failure.LOST, failure.BLOCKED_NEW):
+                cut += 1
         return down, cut, len(self.cut_off), unsure, vague
 
     @property
@@ -387,11 +398,9 @@ class Tally:
         down, cut, devices, unsure, vague = self._counts()
         return (-down, -cut, -devices, -(unsure + vague), self.candidate.label.lower(), str(self.candidate.key))
 
-    def row(self) -> dict[str, Any]:
-        """The candidate as the list shows it. ``pick`` is the parameter of
-        ``/api/topology/failure/impact`` that fails it, for the full detail."""
+    def summary(self) -> str:
+        """What its loss alone does, in a sentence or two."""
         down, cut, devices, unsure, vague = self._counts()
-        candidate = self.candidate
 
         def count(pairs: tuple[tuple[int, str], ...]) -> str:
             return ", ".join(f"{n} {word}{'' if n == 1 else 's'}" for n, word in pairs if n)
@@ -403,7 +412,13 @@ class Tally:
             said.append(f"Not decided: {open_}.")
         if self.pending or not self.reached:
             said.append("The run ended before it was checked in full.")
-        summary = " ".join(said) or "Its loss alone cuts nothing off."
+        return " ".join(said) or "Its loss alone cuts nothing off."
+
+    def row(self) -> dict[str, Any]:
+        """The candidate as the list shows it. ``pick`` is the parameter of
+        ``/api/topology/failure/impact`` that fails it, for the full detail."""
+        down, cut, devices, unsure, vague = self._counts()
+        candidate = self.candidate
         shown = [row for row in self.paths if row["after"] != failure_impact.ENDS_AT_FAILED]
         return {
             "kind": candidate.kind,
@@ -411,7 +426,7 @@ class Tally:
             "label": candidate.label,
             "pick": {candidate.kind: candidate.key},
             "status": self.status,
-            "summary": summary,
+            "summary": self.summary(),
             "checked_in_full": self.reached and not self.pending,
             "saved_paths": {
                 "cut": cut,
@@ -459,3 +474,30 @@ def report(tallies: Iterable[Tally]) -> dict[str, Any]:
             {"kind": t.candidate.kind, "id": t.candidate.key, "label": t.candidate.label} for t in rows[NOT_CHECKED]
         ],
     }
+
+
+def verdicts(tallies: Iterable[Tally], *, paths_complete: bool = True) -> list[dict[str, Any]]:
+    """What the run decided of every candidate: its ``kind``, ``ref`` (its
+    key as text), ``label``, ``status`` (``SINGLE_POINT``, ``UNDECIDED``,
+    ``NOT_CHECKED`` or ``REDUNDANT``), ``summary`` and, for a device that is
+    an inventory host, its ``host_id``. A broken or untraced saved path
+    can leave dependencies out of the index altogether. Until it works,
+    the watch cannot infer a backup even from a tally with no path rows."""
+    found = []
+    for tally in tallies:
+        candidate = tally.candidate
+        host = candidate.key if candidate.kind == DEVICE and type(candidate.key) is int else None
+        status = tally.status
+        if status == REDUNDANT and not paths_complete:
+            status = UNDECIDED
+        found.append(
+            {
+                "kind": candidate.kind,
+                "ref": str(candidate.key),
+                "label": candidate.label,
+                "status": status,
+                "summary": tally.summary(),
+                "host_id": host,
+            }
+        )
+    return found

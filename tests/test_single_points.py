@@ -182,6 +182,17 @@ def test_a_network_that_is_not_redundant_lists_its_single_points_worst_first():
     assert body["notes"][0] == single_points.RANKED
 
 
+def test_service_with_its_only_member_already_down_cannot_prove_a_backup():
+    service = _services()[0]
+    service["status"] = service["members"][0]["state"] = "down"
+    body, ended = _survey(_map(), services=[service])
+    assert ended == runs.DONE
+    found = {v["label"]: v["status"] for v in body["verdicts"]}
+    assert found["Branch 01"] == single_points.UNDECIDED
+    assert found["R2"] == single_points.REDUNDANT  # unrelated service outage
+    assert found[BRANCH_LINK] == single_points.SINGLE_POINT  # still cuts off the branch
+
+
 # ── Saved paths ──────────────────────────────────────────────────────────────
 
 
@@ -193,7 +204,7 @@ def test_a_link_whose_loss_cuts_a_saved_path_is_a_single_point(configs):
     assert listed == "single_points"
     assert row["saved_paths"]["cut"] == 1 and row["saved_paths"]["not_checked"] == 0
     assert [(p["id"], p["before"], p["after"]) for p in row["saved_paths"]["rows"]] == [(11, "allowed", "lost")]
-    assert body["saved_paths"] == {"total": 1, "checked": 1, "not_checked": []}
+    assert body["saved_paths"] == {"total": 1, "checked": 1, "not_checked": [], "untraced": 0}
     assert sum(body["counts"][s] for s in ("single_point", "undecided", "not_checked", "redundant")) == 8
 
 
@@ -201,6 +212,22 @@ def test_a_link_with_a_backup_route_for_the_saved_path_is_redundant(configs):
     configs[1] = R1_FLOATING  # a second route over R3, in the configuration only
     body, _ended = _survey(_square(back_through=3), paths=[FLOW])
     assert _row(body, R1_R2)[0] == single_points.REDUNDANT
+
+
+@pytest.mark.parametrize("untraced", [False, True])
+def test_a_trace_that_stops_before_its_dependencies_cannot_establish_a_backup(monkeypatch, untraced):
+    def stopped(*args, **kwargs):
+        if untraced:
+            raise ValueError("No network for the source.")
+        return {"verdict": "unknown", "request": {"hops": []}, "reply": {"hops": []}}
+
+    monkeypatch.setattr(Tracer, "trace", stopped)
+    body, ended = _survey(_map(), paths=[FLOW])
+    assert ended == runs.DONE
+    assert body["saved_paths"]["untraced"] == int(untraced)
+    found = {v["label"]: v["status"] for v in body["verdicts"]}
+    assert found[R1_R2] == single_points.UNDECIDED
+    assert found[BRANCH_LINK] == single_points.SINGLE_POINT
 
 
 def test_a_saved_path_that_cannot_be_decided_is_counted_apart_never_as_redundant(configs):
@@ -375,6 +402,7 @@ def test_api_runs_the_check_in_the_background_and_shows_its_list(admin, held):
         "last": None,
         "report": None,
         "time_limit_seconds": runs.RUN_SECONDS,
+        "schedule": {"enabled": False, "interval_hours": 24},
     }
     first = admin.post(API)
     assert first.status_code == 202, first.text

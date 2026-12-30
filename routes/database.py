@@ -87,6 +87,8 @@ Tables:
     path_tests             - scheduled traceroutes from the Plexus server, with path_test_runs (migration 0154)
     saved_paths            - path traces kept under a name and run on a schedule, with saved_path_runs (migration 0220)
     single_point_runs      - runs of the single point of failure check, with their list (migration 0268)
+    single_point_states    - what that check last decided for each device, link and circuit, its open
+                             alert and who accepted it as known (migration 0269)
     mac_watches            - the watched MAC addresses and where each was last seen, with mac_new_rules (where
                              an address never seen before raises an alert), mac_known_addresses (every address
                              ever seen, per switch or Meraki network and VLAN) and switch_port_use (when each
@@ -2106,6 +2108,28 @@ CREATE TABLE IF NOT EXISTS single_point_runs (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_single_point_runs_running
     ON single_point_runs (status) WHERE status = 'running';
+
+-- 0269: what the check last decided for each device, link and circuit
+-- (netcontrol/routes/single_point_watch.py, routes/db/single_points.py):
+-- redundant or a single point, whether it lost a backup it had, whether its
+-- alert is open, and who accepted it as known, when and why.
+CREATE TABLE IF NOT EXISTS single_point_states (
+    kind            TEXT    NOT NULL,
+    ref             TEXT    NOT NULL,
+    label           TEXT    NOT NULL DEFAULT '',
+    state           TEXT    NOT NULL DEFAULT 'redundant',
+    lost            INTEGER NOT NULL DEFAULT 0,
+    suspect         INTEGER NOT NULL DEFAULT 0,
+    alerted         INTEGER NOT NULL DEFAULT 0,
+    host_id         INTEGER,
+    summary         TEXT    NOT NULL DEFAULT '',
+    changed_at      TIMESTAMPTZ,
+    absent_since    TIMESTAMPTZ,
+    accepted_reason TEXT    NOT NULL DEFAULT '',
+    accepted_by     TEXT    NOT NULL DEFAULT '',
+    accepted_at     TIMESTAMPTZ,
+    PRIMARY KEY (kind, ref)
+);
 
 -- 0221: endpoint tracking: every MAC address ever seen per place, the watch
 -- list, the new-address rules and the last use of each switch port
