@@ -48,9 +48,10 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 import routes.database as db
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
+from netcontrol import xlsx
 from netcontrol.integrations import apps as app_monitors
 from netcontrol.integrations.apc.snmp import STATUS_KIND as UPS_STATUS_KIND
 from netcontrol.integrations.pathtrace.source_user import clean_source_user
@@ -58,8 +59,8 @@ from netcontrol.integrations.provider_keys import provider_key
 from netcontrol.integrations.software.cve_enrichment import CveFeedError
 from netcontrol.integrations.software.lifecycle import (
     MAX_WARN_DAYS,
+    STATUSES as SERIES_STATUSES,
     WARN_DAYS_SETTING,
-    status_counts,
     warn_days_setting,
 )
 from netcontrol.integrations.software.meraki_advisories import (
@@ -84,7 +85,6 @@ from netcontrol.integrations.software.versions import (
     advisory_matches_search,
     classify_host,
     compare_versions,
-    find_advisory_matches,
     normalize_bug_ids,
     normalize_field_notice_id,
     normalize_severity,
@@ -118,6 +118,7 @@ from netcontrol.routes.shared import _audit, _corr_id, _session_user, admin_sess
 from netcontrol.routes.software_eol import device_statuses, router as eol_router, sync_lifecycle_advisories
 from netcontrol.routes.software_firmware import sync_firmware_advisories
 from netcontrol.routes.software_hardware import ENABLED_SETTING as EOX_ALERTS_SETTING, sync_hardware_advisories
+from netcontrol.software_export import software_workbook
 from netcontrol.telemetry import configure_logging
 
 router = APIRouter()
@@ -501,7 +502,9 @@ async def _notify(alerts: list[dict], raw_settings: dict[str, str]) -> int:
     advisories = {a["advisory_id"]: a for a in await db.list_software_advisories()}
     sent = 0
     for alert in alerts:
-        if not severity_at_least(alert["severity"], floor):
+        # Check the evaluated match as well as the current advisory below:
+        # a feed may have changed the range since the alert was evaluated.
+        if alert.get("match_confidence") == UNCONFIRMED or not severity_at_least(alert["severity"], floor):
             continue
         device = devices.get(alert["device_key"]) or {}
         advisory = advisories.get(alert["advisory_id"]) or {}
@@ -556,10 +559,7 @@ async def evaluate_software_alerts(
     the alerts up to date. ``renotify_advisories``: advisories that have
     just become known exploited, whose open alerts are notified again
     (CVE enrichment)."""
-    devices = await db.list_software_versions()
-    advisories = await db.list_software_advisories(enabled_only=True)
-    matches = find_advisory_matches(devices, advisories)
-    result = await db.sync_software_alerts(matches)
+    result = await db.sync_software_alerts(None)
     _overview_changed()
     notified = 0
     to_notify = [*result["new"], *result["reopened"], *result["escalated"]]
@@ -1075,11 +1075,7 @@ async def software_overview_api(
         cached = _overview_cache.peek(cache_key)
         if cached is not None:
             return json_response(request, cached)
-    raw = await _settings()
-    if not raw.get("last_refresh_at"):
-        # First visit: build the tracked set from what is already stored.
-        await refresh_software(notify=False)
-        raw = await _settings()
+    raw = await _initial_tracker_settings()
 
     async def build() -> JsonPayload:
         # The body as this handler (no return annotation) has always written it.
@@ -1223,6 +1219,74 @@ def _search_catalogue(
     return alerts[:_OVERVIEW_ALERT_LIMIT], entries
 
 
+def _lifecycle_filter_status(series: dict | None, hardware: str | None) -> str:
+    """The worse of the two badges, for the Versions filter only."""
+    status = series.get("status") if series else None
+    if status == "end_of_life" or hardware == "end_of_support":
+        return "end_of_life"
+    if status == "ending" or hardware == "near_end_of_support":
+        return "ending"
+    if hardware == "end_of_sale":
+        return "end_of_sale"
+    return "supported" if status == "supported" else "unknown"
+
+
+async def _initial_tracker_settings() -> dict:
+    raw = await _settings()
+    if not raw.get("last_refresh_at"):
+        # First visit: build the tracked set from what is already stored.
+        await refresh_software(notify=False)
+        raw = await _settings()
+    return raw
+
+
+async def _version_rows(platform: str, search: str, source: str) -> tuple[list[dict], list[dict] | None]:
+    if not (platform or search or source):
+        return await db.list_software_versions(), None
+    every, matching = await asyncio.gather(
+        db.list_software_versions(),
+        db.list_software_versions(platform=platform, source=source, search=search, match_advisories=True),
+    )
+    return every, matching
+
+
+async def _attach_lifecycle(devices: list[dict], tracked: list[dict]) -> None:
+    lifecycle = await device_statuses(devices, all_devices=tracked)
+    for device in devices:
+        device["lifecycle"] = lifecycle.get(device["device_key"])
+        device["lifecycle_status"] = _lifecycle_filter_status(device["lifecycle"], device.get("eox_status"))
+
+
+@router.get("/api/software/export")
+@scoped("list")
+async def export_software_api(
+    request: Request,
+    platform: str = Query(default="", max_length=40),
+    search: str = Query(default="", max_length=200),
+    source: str = Query(default="", max_length=20),
+    eol_status: str = Query(default="", max_length=40),
+) -> Response:
+    await _initial_tracker_settings()
+    scope_kwargs: dict[str, Any] = await group_filter(request)
+    (tracked, matching), alerts = await asyncio.gather(
+        _version_rows(platform, search, source),
+        db.list_software_alerts(limit=None, **scope_kwargs),
+    )
+    devices = await _readable_devices(request, tracked if matching is None else matching)
+    await _attach_lifecycle(devices, tracked)
+    if eol_status:
+        devices = [d for d in devices if d["lifecycle_status"] == eol_status]
+    now = datetime.now(UTC)
+    payload = await asyncio.to_thread(
+        software_workbook, devices, alerts, now.strftime("%Y-%m-%d %H:%M:%S"),
+        {"Search": search, "Platform": platform, "Source": source, "End-of-life status": eol_status},
+    )
+    return Response(
+        content=payload, media_type=xlsx.XLSX_MEDIA_TYPE,
+        headers={"Content-Disposition": f'attachment; filename="software-vulnerabilities-{now:%Y%m%d-%H%M}.xlsx"'},
+    )
+
+
 async def _overview_payload(request: Request, raw: dict, platform: str, search: str, source: str) -> dict:
     """The overview of the tracked software the caller of ``request`` may read.
 
@@ -1231,21 +1295,11 @@ async def _overview_payload(request: Request, raw: dict, platform: str, search: 
     field notice whose ID, CVE or Cisco bug ID it names, and narrows the
     alert and catalogue lists to what it found (``_search_catalogue``)."""
     scope_kwargs: dict[str, Any] = await group_filter(request)
-    filters = bool(platform or search or source)
     searching = bool(search.strip())
-
-    async def _versions() -> tuple[list[dict], list[dict] | None]:
-        if not filters:
-            return await db.list_software_versions(), None
-        every_row, matching = await asyncio.gather(
-            db.list_software_versions(),
-            db.list_software_versions(platform=platform, source=source, search=search, match_advisories=True),
-        )
-        return every_row, matching
 
     # The independent reads run at once, each on its own pooled connection.
     (tracked, filtered_rows), alerts_by_device, alert_summary, advisories, open_alerts, changes = await asyncio.gather(
-        _versions(),
+        _version_rows(platform, search, source),
         db.count_open_alerts_by_device(),
         db.software_alert_summary(**scope_kwargs),
         db.list_software_advisories(),
@@ -1263,7 +1317,8 @@ async def _overview_payload(request: Request, raw: dict, platform: str, search: 
         open_alerts, catalogue = _search_catalogue(search, filtered, open_alerts, advisories)
     spread = version_spread(every)
     newest = {entry["platform"]: entry["newest_version"] for entry in spread}
-    lifecycle = await device_statuses(every, all_devices=tracked)
+    await _attach_lifecycle(filtered, tracked)
+    lifecycle_counts = dict.fromkeys((*SERIES_STATUSES, "end_of_sale"), 0)
     # The newer release an application reports as available (application probes).
     updates = (
         app_monitors.update_versions(await db.list_synthetic_probes())
@@ -1273,11 +1328,12 @@ async def _overview_payload(request: Request, raw: dict, platform: str, search: 
     for device in filtered:
         if device["device_key"] in updates:
             device["update_available"] = updates[device["device_key"]]
-        device["lifecycle"] = lifecycle.get(device["device_key"])
+        lifecycle_counts[device["lifecycle_status"]] += 1
         counts = alerts_by_device.get(device["device_key"]) or {}
         device["behind_newest"] = bool(device["version"]) and device["version"] != newest.get(device["platform"])
         device["platform_label"] = PLATFORMS.get(device["platform"], PLATFORMS["other"])["label"]
         device["alert_count"] = counts.get("count", 0)
+        device["alerts_by_severity"] = counts.get("by_severity", {})
         device["unacknowledged_alerts"] = counts.get("unacknowledged", 0)
         device["worst_severity"] = counts.get("worst", "")
     sources: dict[str, int] = {}
@@ -1299,8 +1355,8 @@ async def _overview_payload(request: Request, raw: dict, platform: str, search: 
             # Of the catalogue entries above, the Cisco field notices.
             "field_notices": sum(1 for a in advisories if a["kind"] == FIELD_NOTICE),
             "sources": sources,
-            # Devices per end-of-life status of the series they run.
-            "lifecycle": status_counts(list(lifecycle.values())),
+            # The filter counts exactly the rows returned, including during a search.
+            "lifecycle": lifecycle_counts,
             "last_refresh_at": raw.get("last_refresh_at") or "",
         },
         "platforms": spread,

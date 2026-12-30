@@ -8,7 +8,7 @@ import { UncheckedPlatformNotice } from './AdvisoryCoverage';
 import { HardwareEoxBadge } from './HardwareEox';
 import { SoftwareEolChip } from './SoftwareEol';
 import { uncheckedPlatforms } from './coverage';
-import { deviceAlertsLabel, severityLabel, sourceLabel } from './helpers';
+import { deviceAlertSummary, sourceLabel } from './helpers';
 
 interface DevicesCardProps {
   devices: SoftwareDevice[];
@@ -22,6 +22,36 @@ interface DevicesCardProps {
   /** Admins get Open settings on a notice. */
   isAdmin?: boolean;
   onOpenSettings?: () => void;
+}
+
+function DeviceAlertsButton({
+  device,
+  onAdvisories,
+}: {
+  device: SoftwareDevice;
+  onAdvisories: DevicesCardProps['onAdvisories'];
+}) {
+  const { parts, label } = deviceAlertSummary(device);
+  return (
+    <button
+      type="button"
+      className="btn-link software-device-alerts"
+      aria-label={label}
+      title={label}
+      onClick={() => onAdvisories(device)}
+    >
+      {parts.length ? (
+        parts.map(({ severity, text }, index) => (
+          <span key={severity}>
+            <SeverityBadge severity={severity}>{text}</SeverityBadge>
+            {index < parts.length - 1 && ', '}
+          </span>
+        ))
+      ) : (
+        <span className="text-muted">-</span>
+      )}
+    </button>
+  );
 }
 
 /** The tracked devices: a row's name and Alerts cell open its advisories, History its versions. */
@@ -133,22 +163,7 @@ export function DevicesCard({
                   )}
                 </td>
                 <td>
-                  <button
-                    type="button"
-                    className="btn-link"
-                    style={{ textDecoration: 'none' }}
-                    aria-label={deviceAlertsLabel(d)}
-                    title={deviceAlertsLabel(d)}
-                    onClick={() => onAdvisories(d)}
-                  >
-                    {(d.alert_count ?? 0) > 0 ? (
-                      <SeverityBadge severity={d.worst_severity}>
-                        {d.alert_count} {severityLabel(d.worst_severity).toLowerCase()}
-                      </SeverityBadge>
-                    ) : (
-                      <span className="text-muted">-</span>
-                    )}
-                  </button>
+                  <DeviceAlertsButton device={d} onAdvisories={onAdvisories} />
                 </td>
                 <td style={{ textAlign: 'right' }}>
                   <button type="button" className="btn btn-secondary btn-sm" onClick={() => onHistory(d)}>

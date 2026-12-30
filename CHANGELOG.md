@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Fixed: The [Software Versions export](docs/software-versions.md#export-to-excel) now uses the page's labels for filters, lifecycle statuses and alert severities. For example, **Summary** shows **Meraki** and **Ended** instead of `meraki` and `end_of_life`.
+- Fixed: Overlapping refreshes no longer mark a confirmed [Meraki software alert](docs/software-versions.md#alerts) as **Unconfirmed** and send a duplicate notification on the next refresh.
+- Software: Anyone who can view **Software > Versions** can now use [**Export to Excel**](docs/software-versions.md#export-to-excel) to download devices and their open alerts, with a tab for each source. The workbook follows the search, platform, source and end-of-life filters.
+- Added: The [Software Versions API](docs/software-versions.md#api-reference) exports tracked devices and all their open alerts in a spreadsheet, with a summary and a tab for each device source.
+- Fixed: In **Software > Versions**, each device's **Alerts** cell shows open counts by severity, most severe first. Before, it labeled the total with the worst severity. See [Software alerts](docs/software-versions.md#alerts).
+- Fixed: **Software** shows and counts **Unconfirmed** Meraki alerts at the advisory's severity instead of **info**. The next refresh corrects open alerts and keeps acknowledgements. Notifications wait for a confirmed version match. See [Software alerts](docs/software-versions.md#alerts).
+- Fixed: The **Software > Versions** end-of-life filter now counts each device once under the worse of its software and hardware statuses. Before, a Meraki device past end of support could appear under **Unknown**. See [Software end of life](docs/software-versions.md#software-end-of-life).
 - Docs: When Plexus raises a Meraki, Cato or OPNsense down alert for a site, appliance or WAN link, it considers a **UPS on battery** alert at the same site as evidence of a **Power problem**. If any reader might lack access to the UPS, the alert says “A UPS at the site” instead of naming it. See [Likely outage cause](docs/meraki-alerts.md#likely-outage-cause).
 - Fixed: Monitoring, OPNsense: when the only other sources were AWS, Azure or GCP accounts that could not be read, a host on Plexus's own network could let a firewall raise a false down alert, such as when Plexus lost its internet link. See [Likely outage cause](docs/meraki-alerts.md#likely-outage-cause).
 - Fixed: Monitoring, OPNsense: a firewall that cannot be connected to no longer raises a down alert on the strength of another source that answered after the first failure and has failed since, such as when Plexus lost its own network. See [Likely outage cause](docs/meraki-alerts.md#likely-outage-cause).

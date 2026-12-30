@@ -50,6 +50,7 @@ from netcontrol.integrations.software.versions import (
     version_tokens,
 )
 
+import xlsx_reader
 from mcp_helpers import user_client
 
 # ── versions ─────────────────────────────────────────────────────────────────
@@ -799,7 +800,9 @@ def test_api_advisories_open_acknowledge_and_resolve_alerts(api, monkeypatch):
     assert alert["title"] == "IOS XE web UI" and alert["fixed_versions"] == ["17.12.1"] and not alert["acknowledged"]
     core = _device(overview, "core-1")
     assert core["alert_count"] == 1 and core["worst_severity"] == "critical" and core["unacknowledged_alerts"] == 1
+    assert core["alerts_by_severity"] == {"critical": 1}
     assert _device(overview, "edge-1")["alert_count"] == 0
+    assert _device(overview, "edge-1")["alerts_by_severity"] == {}
 
     # A medium advisory on classic IOS is opened but, below the floor, not notified.
     api.post(
@@ -830,6 +833,7 @@ def test_api_advisories_open_acknowledge_and_resolve_alerts(api, monkeypatch):
     assert api.get("/api/software/alerts").json()["alerts"][0]["advisory_id"] == "cisco-sa-ios-1"
     resolved = api.get("/api/software/alerts?include_resolved=true").json()["alerts"]
     assert any(a["id"] == alert["id"] and a["resolved"] for a in resolved)
+    assert _device(api.get("/api/software/overview").json(), "core-1")["alerts_by_severity"] == {}
     _set_version(9001, "17.9.4a")
     result = api.post("/api/software/refresh").json()
     assert result["alerts"]["reopened"] == 1 and len(sent) == 2
@@ -858,6 +862,31 @@ def test_api_advisories_open_acknowledge_and_resolve_alerts(api, monkeypatch):
     remaining = api.get("/api/software/alerts?include_resolved=true").json()["alerts"]
     assert {a["advisory_id"] for a in remaining} == {"cisco-sa-xe-1"}
     assert api.get("/api/software/overview").json()["summary"]["open_alerts"] == 0
+
+
+def test_overview_counts_all_open_alerts_by_device_and_severity_during_search(api, monkeypatch):
+    _seed_hosts()
+    api.get("/api/software/overview")
+    advisories = [
+        {"advisory_id": f"core-notice-{i}", "severity": severity, "affected_versions": ["17.9.*"]}
+        for i, severity in enumerate(("medium", "high", "medium", "critical"))
+    ]
+    advisories.append({"advisory_id": "edge-notice", "severity": "low", "affected_versions": ["15.2(4)E10"]})
+    result = api.post("/api/software/advisories/import", json={"advisories": advisories})
+    assert result.json()["alerts"]["open"] == 5
+    overview = api.get("/api/software/overview").json()
+    assert _device(overview, "edge-1")["alerts_by_severity"] == {"low": 1}
+    alert = next(a for a in overview["alerts"] if a["advisory_id"] == "core-notice-0")
+    assert api.post(f"/api/software/alerts/{alert['id']}/acknowledge").status_code == 200
+
+    # The overview caps the alert list, but the device button still opens all four.
+    monkeypatch.setattr(software_routes, "_OVERVIEW_ALERT_LIMIT", 1)
+    found = api.get("/api/software/overview?search=core-1").json()
+    assert len(found["alerts"]) == 1
+    core = _device(found, "core-1")
+    assert core["alerts_by_severity"] == {"critical": 1, "high": 1, "medium": 2}
+    assert core["alert_count"] == 4 and core["worst_severity"] == "critical"
+    assert core["unacknowledged_alerts"] == 3
 
 
 def test_api_import_replaces_advisories_by_id(api):
@@ -1080,7 +1109,8 @@ def test_overview_search_by_bug_id_shows_only_the_devices_of_the_caller_s_scope(
     assert "branch-sw-01" not in found.text and "host:9004" not in found.text
 
 
-def test_alerts_of_one_device_carry_the_advisory_and_keep_the_caller_s_scope(api):
+@pytest.fixture
+def alerted_fleet(api):
     _seed_hosts()
     snapshot_key = "meraki:7:Q2XX/0000:0001"  # a key holding ':' and '/'
 
@@ -1101,8 +1131,9 @@ def test_alerts_of_one_device_carry_the_advisory_and_keep_the_caller_s_scope(api
         db = await db_module.get_db()
         try:
             await db.execute(
-                "INSERT INTO software_versions (device_key, source, name, platform, version) "
-                "VALUES (?, 'meraki', 'branch-ap', 'meraki-mr', '30.5')",
+                "INSERT INTO software_versions (device_key, source, name, platform, version, eox_status, "
+                "eox_end_of_support) VALUES (?, 'meraki', 'branch-ap', 'meraki-mr', '30.5', "
+                "'end_of_support', '2024-01-01')",
                 (snapshot_key,),
             )
             await db.execute(
@@ -1159,6 +1190,76 @@ def test_alerts_of_one_device_carry_the_advisory_and_keep_the_caller_s_scope(api
             await db.close()
 
     asyncio.run(_seed_unconfirmed_exploited_alert())
+    return snapshot_key
+
+
+def test_software_export_filters_and_scope(api, alerted_fleet):
+    def sheets(client, **filters):
+        response = client.get("/api/software/export", params=filters)
+        assert response.status_code == 200, response.text
+        return xlsx_reader.sheets(response.content)
+
+    overview = api.get("/api/software/overview?source=meraki").json()
+    alert_id = overview["alerts"][0]["id"]
+    assert api.post(f"/api/software/alerts/{alert_id}/acknowledge").status_code == 200
+    book = sheets(api)
+    assert list(book) == ["Devices", "Summary", "Inventory", "Meraki"]
+    header, *rows = book["Devices"]
+    assert book["Meraki"] == [header, *(r for r in rows if r[0] == "branch-ap")]
+    assert book["Inventory"] == [header, *(r for r in rows if r[0] != "branch-ap")]
+    summary = dict(book["Summary"][1:])
+    assert summary["Devices"] == "4" and summary["Open alerts"] == "4"
+    assert summary["Devices: Meraki"] == "1" and summary["Open alerts: Critical"] == "3"
+    records = [dict(zip(header, row, strict=True)) for row in rows]
+    assert len(records) == 5 and sum(r["Acknowledged"] == "Yes" for r in records) == 1
+    assert [r["Device"] for r in records if r["Alert"] == "No open alerts"] == ["edge-1"]
+    flagged, = [r for r in records if r["Unconfirmed"] == "Yes"]
+    assert flagged["Known exploited"] == "Yes" and flagged["Hardware end of support"] == "2024-01-01"
+    for filters, metric, value, names in [
+        ({"search": "meraki-mr-sa-1"}, "Search", "meraki-mr-sa-1", ["branch-ap", "branch-ap"]),
+        ({"platform": "ios"}, "Platform", "Cisco IOS", ["edge-1"]),
+        ({"source": "meraki"}, "Source", "Meraki", ["branch-ap", "branch-ap"]),
+        ({"eol_status": "end_of_life"}, "End-of-life status", "Ended", ["branch-ap", "branch-ap"]),
+    ]:
+        filtered = sheets(api, **filters)
+        assert [r[0] for r in filtered["Devices"][1:]] == names
+        assert dict(filtered["Summary"][1:])[metric] == value
+    empty = sheets(api, platform="ios", source="meraki")
+    assert list(empty) == ["Devices", "Summary"] and empty["Devices"] == [header]
+    assert dict(empty["Summary"][1:])["Open alerts"] == "0"
+
+    reader = user_client(api, "software-export-reader", features=["software"], read_groups=[907])
+    limited = sheets(reader)
+    assert list(limited) == ["Devices", "Summary", "Inventory"]
+    assert limited["Inventory"] == limited["Devices"]
+    assert [r[0] for r in limited["Devices"][1:]] == ["core-1", "edge-1"]
+    assert dict(limited["Summary"][1:])["Open alerts"] == "1"
+
+
+def test_software_export_includes_alerts_beyond_the_overview_limit(api):
+    _seed_hosts()
+    assert api.get("/api/software/export").status_code == 200
+    ids = [(f"sample-notice-{i}",) for i in range(software_routes._OVERVIEW_ALERT_LIMIT + 1)]
+
+    async def seed_alerts():
+        db = await db_module.get_db()
+        try:
+            await db.executemany("INSERT INTO software_advisories (advisory_id) VALUES (?)", ids)
+            await db.executemany("INSERT INTO software_alerts (device_key, advisory_id) VALUES ('host:9001', ?)", ids)
+            await db.commit()
+        finally:
+            await db.close()
+
+    asyncio.run(seed_alerts())
+    book = xlsx_reader.sheets(api.get("/api/software/export?search=core-1").content)
+    header, *rows = book["Devices"]
+    assert {r[header.index("Advisory ID")] for r in rows} == {key for key, in ids}
+    assert len(rows) == len(ids) and book["Inventory"] == book["Devices"]
+    assert dict(book["Summary"][1:])["Open alerts"] == str(len(ids))
+
+
+def test_alerts_of_one_device_carry_the_advisory_and_keep_the_caller_s_scope(api, alerted_fleet):
+    snapshot_key = alerted_fleet
 
     def alerts(client, key: str, **params) -> list[dict]:
         res = client.get("/api/software/alerts", params={"device_key": key, **params})
@@ -1450,26 +1551,28 @@ def test_api_requires_the_software_feature(monkeypatch, request):
     assert "software" in app_module.FEATURE_FLAGS and "software.write" in app_module.FEATURE_FLAGS
 
 
-def test_an_open_alert_whose_severity_rises_is_listed_as_escalated(api):
-    """An unconfirmed (info) alert that becomes confirmed once Cisco adds
-    version data is open already, so only the rise lets it be notified."""
+def test_only_confirmation_escalates_an_open_software_alert(api):
+    """A rating change, even from a genuine info rating, is not confirmation."""
 
-    def _sync(severity):
-        return asyncio.run(
-            db_module.sync_software_alerts(
-                [{"device_key": "host:1", "advisory_id": "example-sa-0002", "severity": severity}]
-            )
-        )
+    def _sync(severity, confidence="confirmed"):
+        match = {
+            "device_key": "host:1",
+            "advisory_id": "example-sa-0002",
+            "severity": severity,
+            "match_confidence": confidence,
+        }
+        return asyncio.run(db_module.sync_software_alerts([match]))
 
-    first = _sync("info")
+    first = _sync("high", "unconfirmed")
     assert len(first["new"]) == 1 and first["escalated"] == []
-    assert _sync("info")["escalated"] == []
-    rose = _sync("high")
-    assert rose["new"] == [] and rose["reopened"] == []
-    assert [(a["advisory_id"], a["severity"]) for a in rose["escalated"]] == [("example-sa-0002", "high")]
+    assert _sync("high", "unconfirmed")["escalated"] == []
+    confirmed = _sync("high")
+    assert confirmed["new"] == [] and confirmed["reopened"] == []
+    assert [a["id"] for a in confirmed["escalated"]] == [first["new"][0]["id"]]
     assert _sync("high")["escalated"] == []
-    assert _sync("critical")["escalated"] == []  # a rise between real severities stays quiet
-    assert _sync("low")["escalated"] == []  # a fall is not notified
+    assert _sync("info")["escalated"] == []
+    assert _sync("high")["escalated"] == []
+    assert _sync("critical")["escalated"] == []
 
 
 def test_evaluate_notifies_an_escalated_alert(api, monkeypatch):

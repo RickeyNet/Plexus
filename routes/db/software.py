@@ -20,9 +20,11 @@ from datetime import UTC, datetime
 
 from netcontrol.integrations.software.versions import (
     ADVISORY_KINDS,
+    CONFIRMED,
     UNCONFIRMED,
     advisory_match_confidence,
     advisory_search_terms,
+    find_advisory_matches,
 )
 
 import routes.database as _dbcore
@@ -108,6 +110,7 @@ _SEVERITY_SOURCES = ("default", "enriched", "vendor", "admin")
 _SEVERITY_CASE = (
     "CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END"
 )
+_ALERT_COUNTS = "severity, COUNT(*) AS n, SUM(CASE WHEN acknowledged_at = '' THEN 1 ELSE 0 END) AS unacked"
 
 
 def _now() -> str:
@@ -545,19 +548,30 @@ async def rename_software_advisory(old_id: str, new_id: str) -> bool:
 # ── Alerts ───────────────────────────────────────────────────────────────────
 
 
-async def sync_software_alerts(matches: list[dict]) -> dict:
-    """Make ``matches`` (``device_key``, ``advisory_id``, ``severity``) the
+_ALERT_SYNC_LOCK_KEY = 0x5357414C  # SWAL
+
+
+async def sync_software_alerts(matches: list[dict] | None) -> dict:
+    """Pass ``None`` to evaluate current devices and advisories under the lock.
+    An explicit list supplies the complete match set (empty resolves all).
+
+    Make ``matches`` (device, advisory, severity and match confidence) the
     set of open alerts: a new match opens an alert, a match that was
     resolved earlier reopens it (unacknowledged again), and an open alert
-    that no longer matches is resolved. An open alert that was only information
-    (an unconfirmed advisory that Cisco later gave versions) and now has a
-    real severity is listed as ``escalated`` so it can be notified. Returns what changed."""
-    now = _now()
+    that no longer matches is resolved. Only an open match becoming confirmed
+    is listed as ``escalated`` for notification, never a severity change."""
     db = await _dbcore.get_db()
     try:
-        cursor = await db.execute(
-            "SELECT id, device_key, advisory_id, severity, resolved_at, acknowledged_at FROM software_alerts"
-        )
+        # Lock before reading either input: a waiting refresh must not replay
+        # an old wildcard over a confirmation committed by a feed sync.
+        async with db.atomic():
+            await db.execute("SELECT pg_advisory_xact_lock(?)", (_ALERT_SYNC_LOCK_KEY,))
+            if matches is None:
+                devices = await list_software_versions()
+                advisories = await list_software_advisories(enabled_only=True)
+                matches = find_advisory_matches(devices, advisories)
+        now = _now()
+        cursor = await db.execute("SELECT id, device_key, advisory_id, match_confidence, resolved_at FROM software_alerts")
         existing = {(row["device_key"], row["advisory_id"]): row for row in rows_to_list(await cursor.fetchall())}
         new: list[dict] = []
         reopened: list[dict] = []
@@ -569,29 +583,30 @@ async def sync_software_alerts(matches: list[dict]) -> dict:
                 continue
             seen.add(key)
             severity = str(match.get("severity") or "medium")
+            confidence = match.get("match_confidence") or CONFIRMED
+            alert = {"device_key": key[0], "advisory_id": key[1], "severity": severity, "match_confidence": confidence}
             row = existing.get(key)
             if row is None:
                 cursor = await db.execute(
-                    "INSERT INTO software_alerts (device_key, advisory_id, severity, first_seen, last_seen) "
-                    "VALUES (?, ?, ?, ?, ?)",
-                    (*key, severity, now, now),
+                    "INSERT INTO software_alerts (device_key, advisory_id, severity, match_confidence, first_seen, last_seen) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (*key, severity, confidence, now, now),
                 )
-                new.append({"id": cursor.lastrowid, "device_key": key[0], "advisory_id": key[1], "severity": severity})
+                new.append({"id": cursor.lastrowid, **alert})
             elif row["resolved_at"]:
                 await db.execute(
                     "UPDATE software_alerts SET resolved_at = '', acknowledged_at = '', acknowledged_by = '', "
-                    "severity = ?, last_seen = ? WHERE id = ?",
-                    (severity, now, row["id"]),
+                    "severity = ?, match_confidence = ?, last_seen = ? WHERE id = ?",
+                    (severity, confidence, now, row["id"]),
                 )
-                reopened.append({"id": row["id"], "device_key": key[0], "advisory_id": key[1], "severity": severity})
+                reopened.append({"id": row["id"], **alert})
             else:
                 await db.execute(
-                    "UPDATE software_alerts SET severity = ?, last_seen = ? WHERE id = ?", (severity, now, row["id"])
+                    "UPDATE software_alerts SET severity = ?, match_confidence = ?, last_seen = ? WHERE id = ?",
+                    (severity, confidence, now, row["id"]),
                 )
-                if row["severity"] == "info" and severity != "info":
-                    escalated.append(
-                        {"id": row["id"], "device_key": key[0], "advisory_id": key[1], "severity": severity}
-                    )
+                if row["match_confidence"] == UNCONFIRMED and confidence == CONFIRMED:
+                    escalated.append({"id": row["id"], **alert})
         resolved = 0
         for key, row in existing.items():
             if key not in seen and not row["resolved_at"]:
@@ -608,7 +623,7 @@ async def sync_software_alerts(matches: list[dict]) -> dict:
 
 async def list_software_alerts(
     include_resolved: bool = False,
-    limit: int = 500,
+    limit: int | None = 500,
     *,
     alert_id: int | None = None,
     device_key: str | None = None,
@@ -631,6 +646,10 @@ async def list_software_alerts(
         clauses.append(scope_sql.removeprefix(" AND "))
         params.extend(scope_params)
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    limit_sql = ""
+    if limit is not None:
+        limit_sql = "LIMIT ?"
+        params.append(max(1, int(limit)))
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
@@ -647,8 +666,8 @@ async def list_software_alerts(
                 LEFT JOIN software_versions v ON v.device_key = a.device_key
                 {where}
                 ORDER BY {_SEVERITY_CASE.replace("severity", "a.severity")}, a.first_seen DESC, a.id DESC
-                LIMIT ?""",
-            (*params, max(1, int(limit))),
+                {limit_sql}""",
+            tuple(params),
         )
         alerts = rows_to_list(await cursor.fetchall())
     finally:
@@ -689,22 +708,24 @@ async def acknowledge_software_alert(alert_id: int, user: str) -> bool:
 
 
 async def count_open_alerts_by_device() -> dict[str, dict]:
-    """``device_key`` -> open alert count and worst severity."""
+    """Open totals, counts by severity and worst severity for each device with open alerts."""
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
-            "SELECT device_key, severity, acknowledged_at FROM software_alerts WHERE resolved_at = '' "
-            f"ORDER BY {_SEVERITY_CASE}"
+            f"SELECT device_key, {_ALERT_COUNTS} FROM software_alerts WHERE resolved_at = '' "
+            f"GROUP BY device_key, severity ORDER BY {_SEVERITY_CASE}"
         )
         rows = rows_to_list(await cursor.fetchall())
     finally:
         await db.close()
     counts: dict[str, dict] = {}
     for row in rows:
-        entry = counts.setdefault(row["device_key"], {"count": 0, "worst": row["severity"], "unacknowledged": 0})
-        entry["count"] += 1
-        if not row["acknowledged_at"]:
-            entry["unacknowledged"] += 1
+        entry = counts.setdefault(
+            row["device_key"], {"count": 0, "worst": row["severity"], "unacknowledged": 0, "by_severity": {}}
+        )
+        entry["by_severity"][row["severity"]] = row["n"]
+        entry["count"] += row["n"]
+        entry["unacknowledged"] += row["unacked"]
     return counts
 
 
@@ -717,8 +738,7 @@ async def software_alert_summary(group_ids: Iterable[int] | None = None) -> dict
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
-            "SELECT severity, COUNT(*) AS n, SUM(CASE WHEN acknowledged_at = '' THEN 1 ELSE 0 END) AS unacked "
-            f"FROM software_alerts WHERE resolved_at = ''{scope_sql} GROUP BY severity",
+            f"SELECT {_ALERT_COUNTS} FROM software_alerts WHERE resolved_at = ''{scope_sql} GROUP BY severity",
             scope_params,
         )
         rows = rows_to_list(await cursor.fetchall())

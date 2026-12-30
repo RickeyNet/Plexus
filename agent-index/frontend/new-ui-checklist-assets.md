@@ -225,7 +225,8 @@ The Assets pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out 
 - [x] dialog: Import Advisories and Field Notices (JSON)
 - [x] action: Settings
 - [x] dialog: Software Tracker Settings (Cisco PSIRT sync, GitHub advisories, NVD and CISA KEV enrichment)
-- [x] filter: Versions search, Kind of entry (All, Security advisories, Field notices), Platform, Source and Series end of life
+- [x] filter: Versions search, Kind of entry (All, Security advisories, Field notices), Platform, Source and End of life (release series and hardware)
+- [ ] action: Export to Excel (Versions search, Platform, Source and End of life; available with read access)
 - [x] action: advisory Edit and Acknowledge; dialog Advisory
 - [x] link: device version history dialog
 - [x] action: + Add Series (end of life) and Edit; links to vendor end-of-life pages

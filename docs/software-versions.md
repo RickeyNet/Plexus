@@ -14,7 +14,7 @@ is the hardware lifecycle (end-of-life notices and support contracts; the
 `lifecycle` feature), described in [hardware-lifecycle.md](hardware-lifecycle.md).
 Each tab is shown only to users with its feature.
 
-- Permission: the `software` feature to view, `software.write` to refresh,
+- Permission: the `software` feature to view and export, `software.write` to refresh,
   acknowledge alerts and manage advisories and end-of-life entries, admin
   for the settings and the Cisco PSIRT credentials
 - API: `/api/software/*`
@@ -39,6 +39,17 @@ network firmware advisories. See [Ubuntu host monitoring](ubuntu-host-monitoring
    of a Cisco API Console application under **Settings**, then click **Sync
    Cisco PSIRT**. Plexus asks Cisco about every Cisco version it tracks and
    stores the advisories that affect them.
+
+## Export to Excel
+
+On **Software → Versions**, select **Export to Excel** beside the filters.
+The workbook includes devices that match the current search, **Platform**,
+**Source** and **End of life** choices, along with all their open alerts.
+To export every tracked device you can view, clear the search and select
+**All platforms**, **All sources** and **Any end-of-life status**.
+
+The **Devices** tab lists all matches. **Summary** shows the filters and
+counts. Each source with matching devices also has its own tab.
 
 ## Where the versions come from
 
@@ -394,7 +405,7 @@ Open alerts follow the advisory: an alert's severity is its advisory's, so
 the alert list, the device table and the summary show the enriched severity
 at the next evaluation, which a run ends with. No notification is sent for
 a severity that changes; when an advisory that was enriched before becomes
-known exploited, its open alerts are sent to the notification channels once
+known exploited, its confirmed open alerts are sent to the notification channels once
 more (subject to the severity floor; the message says *known exploited*).
 The first run re-notifies nothing, and nor does the first run after a failed
 KEV download.
@@ -454,14 +465,15 @@ against all enabled advisories:
   alert **reopened**, unacknowledged.
 
 Open alerts are listed under **Software Alerts**, most severe first,
-with the device, its version, the advisory and the fixed versions; the
-device table shows a count per device with its worst severity, and the
-**Open Alerts** summary card turns red when a critical or high alert is
+with the device, its version, the advisory and the fixed versions.
+In the device table, **Alerts** shows each device's open counts by severity,
+most severe first (for example, **1 critical, 4 high, 5 medium**).
+The **Open Alerts** summary card turns red when a critical or high alert is
 open. **Acknowledge** marks an alert as seen (it stays open until the
 device no longer matches). Deleting an advisory removes its alerts.
 
 **One device's advisories.** Click a device's name, or its **Alerts**
-count, in the device table (both are buttons, so Tab and Enter work too)
+cell, in the device table (both are buttons, so Tab and Enter work too)
 to open a dialog with everything that device has an open alert for. It
 shows the device's version and its end-of-life chip (and, for a Meraki
 device the Dashboard reports as end of sale or end of support, its
@@ -503,7 +515,7 @@ users see the reason only. The page reads this from the overview's
 [advisory coverage](#advisory-coverage); with a Plexus server from before
 that list existed, the line and the warnings are not shown.
 
-A new or reopened alert at or above the severity floor in **Settings**
+A new or reopened alert for a confirmed match at or above the severity floor in **Settings**
 (default: high) is sent to the notification channels configured under
 **Settings → Notifications**, like a monitoring alert: critical and high
 advisories arrive as *critical*, medium as *warning*, low and info as
@@ -513,7 +525,23 @@ the CVSS score as the value and a dedup key of
 version, the advisory, the first fixed versions and up to three bug IDs; a
 field notice reads "affected by field notice FN74035: ...".
 
-**Meraki and firmware alerts.** An advisory that states no affected firmware for a Meraki family is **unconfirmed**: it matches every device of that family whose version is not already at or above the fix of its own release train, its severity is **info**, the alert shows an **Unconfirmed** marker ("Affected version not stated by Cisco"), and it is never sent to a notification channel. A later sync that gets a range replaces the unconfirmed match. Firmware status findings (see Meraki firmware status) are alerts of severity info or low and follow the severity floor like any other alert, so at the default (high) they are not sent.
+**Meraki and firmware alerts.** When an advisory names a Meraki family but
+no affected firmware, the alert shows **Unconfirmed** ("Affected version
+not stated by Cisco"). It matches devices in that family unless they already
+run a fixed or later version in their release train. The device row, its
+dialog, the alert list and the counts all use the advisory's severity. For
+example, two unconfirmed high alerts show as **2 high**. The next refresh
+corrects older **info** labels without sending notifications or clearing
+acknowledgements.
+
+An unconfirmed match never goes to a notification channel, even at the
+lowest severity floor. If a later sync confirms that the device's version
+is affected, Plexus sends one notification, subject to the usual settings.
+If the version is outside the affected range, the alert closes.
+
+Firmware status findings (see Meraki firmware status) are alerts of severity
+info or low and follow the severity floor like any other alert, so at the
+default (high) they are not sent.
 
 ## Software end of life
 
@@ -585,11 +613,27 @@ exact date.
 | `end_of_life` | The date has come (on the date itself, security fixes have stopped), or the firewall reports a newer major series |
 | `unknown` | No entry covers the version and the platform has no built-in rule |
 
-Each device's status (series, status, date, days left or past, source
+Each device's series status (series, status, date, days left or past, source
 `entry` / `estimate` / `reported` and a one-line basis) is in the overview
-(`devices[].lifecycle`), with a count per status (`summary.lifecycle`). The
-device table shows it as a chip under the version ("End of life since
-2026-01-31 (estimate)", "Ends in 23 days") and has a filter for it.
+(`devices[].lifecycle`). The device table shows it under the version
+("End of life since 2026-01-31 (estimate)", "Ends in 23 days"), alongside
+a separate [hardware badge](#meraki-hardware-end-of-life) when available.
+
+The **End of life** filter on **Versions** counts each device once. The
+first matching row below wins, so a device running a supported release on
+hardware past end of support appears under **Ended**.
+
+| Filter | When |
+|---|---|
+| **Ended** | The release series has reached end of life or hardware support has ended. |
+| **Ending soon** | The series is in its warning window or hardware is near end of support. |
+| **End of sale** | The vendor no longer sells the hardware. |
+| **Supported** | The release series is supported. |
+| **Unknown** | Neither the series nor the hardware has a known status. |
+
+The overview returns this choice in `devices[].lifecycle_status` and the
+counts in `summary.lifecycle`. They reflect the devices you can see after
+applying the search, platform and source filters.
 
 ### Alerts
 
@@ -677,9 +721,9 @@ the first collection and software refresh after the update, because stored
 collections made before it do not hold the status. The status is the
 Dashboard's own, as of the last collection: Plexus does not work it out from
 the dates. These devices are also listed, with the dates, on
-[Software > Lifecycle](hardware-lifecycle.md#meraki-devices). The status is not
-part of the [software end-of-life](#software-end-of-life) status, which is
-about the release series, not the hardware.
+[Software > Lifecycle](hardware-lifecycle.md#meraki-devices). On **Versions**,
+the [end-of-life filter](#software-end-of-life) uses both the hardware
+status and the release series.
 
 **Alerts.** A device that reaches end of support can raise a software alert.
 This is off until an administrator turns on **Settings → Meraki advisories →
@@ -713,6 +757,10 @@ organization.
 
 ## API reference
 
+`GET /api/software/export` downloads a workbook with one row per device and open alert, including acknowledged alerts. A device with none has one **No open alerts** row. **Devices** lists all matching rows; **Summary** records the UTC export time, filters, alert counts by severity and device counts by source. Each source in the export also has its own tab. The export includes only devices the caller can read and has no overview alert limit.
+
+Use `search`, `platform` and `source` as for the overview. `eol_status` takes the combined software and hardware status (`supported`, `ending`, `end_of_life`, `end_of_sale` or `unknown`). Omit the filters to export all tracked devices in scope.
+
 | Method | Path | Notes |
 |---|---|---|
 | `GET` | `/api/software/overview` | `summary` (`advisories` counts the whole catalogue, `field_notices` the field notices in it), `platforms` (the spread), `platform_catalog`, `devices`, open `alerts`, `advisories`, `advisories_total` (the catalogue's size before a search), recent `changes`, `settings` (no secrets), `advisory_coverage` (what checks each platform; see [Advisory coverage](#advisory-coverage)). Query `platform` and `source` (`inventory`, `meraki`, `cato`, `fmc`, `probe`) narrow `devices` only. `search` narrows `devices` (name, model, serial, site, organization, version, or the ID, a CVE or a bug ID of an advisory the device has an open alert for), `alerts` (those of the devices found) and `advisories` (those whose ID, title, CVE or bug ID it names, and those with an alert on a device found); see [Bug IDs and search](#bug-ids-and-search). A device of an application probe whose application reports a newer release has `update_available` (that version) |
@@ -745,7 +793,8 @@ Every write is recorded in the audit log under category `software`. Tables:
 `software_alerts`, `software_settings` (migration 0067), `cve_enrichment` and
 the advisories' severity source and KEV columns (migration 0129), `software_eol_entries`
 and `software_versions.major_upgrade` (migration 0130), the advisories' `kind` and
-`bug_ids_json` (migration 0185).
+`bug_ids_json` (migration 0185), and `software_alerts.match_confidence`
+(migration 0260).
 
 ### Advisory coverage
 

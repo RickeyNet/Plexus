@@ -301,16 +301,32 @@ describe('software end of life', () => {
     expect(softwareEolChip(null)).toBe('');
   });
 
-  it('tones the chip and filters by status', () => {
+  it('tones the series chip', () => {
     expect(softwareEolTone(base)).toBe('danger');
     expect(softwareEolTone({ ...base, status: 'ending' })).toBe('warning');
     expect(softwareEolTone({ ...base, status: 'supported' })).toBe('success');
     expect(softwareEolTone(undefined)).toBe('neutral');
-    expect(matchesSoftwareEolFilter(base, '')).toBe(true);
-    expect(matchesSoftwareEolFilter(base, 'end_of_life')).toBe(true);
-    expect(matchesSoftwareEolFilter(base, 'ending')).toBe(false);
-    expect(matchesSoftwareEolFilter(null, 'unknown')).toBe(true);
-    expect(SOFTWARE_EOL_FILTERS.map((f) => f.value)).toEqual(['end_of_life', 'ending', 'supported', 'unknown']);
+  });
+
+  it('lists each device once under the server status, even when its series badge differs', () => {
+    const devices = [
+      { lifecycle_status: 'end_of_life', lifecycle: { ...base, status: 'unknown' } },
+      { lifecycle_status: 'end_of_life', lifecycle: base },
+      { lifecycle_status: 'ending', lifecycle: null },
+      { lifecycle_status: 'end_of_sale', lifecycle: { ...base, status: 'supported' } },
+      { lifecycle_status: 'supported' },
+      { lifecycle_status: 'unknown' },
+    ] as const;
+    const counts = { end_of_life: 2, ending: 1, end_of_sale: 1, supported: 1, unknown: 1 };
+    expect(SOFTWARE_EOL_FILTERS.map((f) => f.value)).toEqual(Object.keys(counts));
+    for (const { value } of SOFTWARE_EOL_FILTERS) {
+      const listed = devices.filter((d) => matchesSoftwareEolFilter(d, value));
+      expect(listed).toHaveLength(counts[value]);
+      expect(listed.every((d) => d.lifecycle_status === value)).toBe(true);
+    }
+    expect(devices.every((d) => matchesSoftwareEolFilter(d, ''))).toBe(true);
+    expect(matchesSoftwareEolFilter({ lifecycle: base }, 'end_of_life')).toBe(true);
+    expect(matchesSoftwareEolFilter({}, 'unknown')).toBe(true);
   });
 
   it('validates an entry as the server does', () => {
