@@ -7,7 +7,9 @@ LogEvent objects that get stored in the DB and streamed via WebSocket.
 """
 
 import asyncio
+import json
 import os
+import re
 import traceback
 from collections.abc import AsyncGenerator, Callable
 from dataclasses import asdict, dataclass, field
@@ -58,6 +60,104 @@ class LogEvent:
 
 
 @dataclass
+class OutputEvent(LogEvent):
+    """A named value a task hands to whatever runs after it
+    (``BasePlaybook.output``). The executor keeps the value and writes a log
+    line that names it; the value itself is not written to the log."""
+
+    name: str = ""
+    value: object = None
+
+    def to_dict(self) -> dict:
+        return {"level": self.level, "message": self.message, "host": self.host, "timestamp": self.timestamp}
+
+
+# The types a task may declare for an output, and the limits on them.
+OUTPUT_TYPES = ("string", "integer", "boolean")
+MAX_OUTPUTS = 20
+OUTPUT_STRING_MAX = 1000
+MAX_OUTPUT_BYTES = 16 * 1024
+# Names a job gives on its own; a task cannot declare them.
+RESERVED_OUTPUTS = frozenset(
+    {"status", "job_id", "hosts_ok", "hosts_failed", "hosts_skipped", "devices_ok", "devices_failed"}
+)
+_OUTPUT_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def declared_outputs(playbook_cls: type | None) -> dict[str, str]:
+    """The outputs a Python task declares (``outputs_schema``), name to
+    type. A declaration with a bad entry, a reserved or repeated name or
+    more than ``MAX_OUTPUTS`` entries is refused whole: the task then has no
+    outputs."""
+    schema = getattr(playbook_cls, "outputs_schema", None) if playbook_cls is not None else None
+    if not isinstance(schema, list) or not schema or len(schema) > MAX_OUTPUTS:
+        return {}
+    declared: dict[str, str] = {}
+    for entry in schema:
+        name = entry.get("name") if isinstance(entry, dict) else None
+        kind = entry.get("type", "string") if isinstance(entry, dict) else None
+        if (
+            not isinstance(name, str)
+            or not _OUTPUT_NAME_RE.match(name)
+            or name in RESERVED_OUTPUTS
+            or name in declared
+            or kind not in OUTPUT_TYPES
+        ):
+            return {}
+        declared[name] = str(kind)
+    return declared
+
+
+def _output_problem(kind: str, value: object) -> str:
+    """Why ``value`` cannot be an output of type ``kind``; empty when it can."""
+    if kind == "boolean":
+        return "" if isinstance(value, bool) else "is not true or false"
+    if kind == "integer":
+        return "" if isinstance(value, int) and not isinstance(value, bool) else "is not a whole number"
+    if not isinstance(value, str):
+        return "is not text"
+    if len(value) > OUTPUT_STRING_MAX:
+        return f"is longer than {OUTPUT_STRING_MAX} characters"
+    return "holds a line break or another control character" if _CONTROL_RE.search(value) else ""
+
+
+class _Outputs:
+    """The declared outputs one run emitted, each name's last value."""
+
+    def __init__(self, declared: dict[str, str]) -> None:
+        self._declared = declared
+        self.values: dict[str, object] = {}
+
+    def record(self, event: OutputEvent) -> LogEvent:
+        """Keep the value, and the log line that says what became of it."""
+        name = event.name
+        kind = self._declared.get(name)
+        if kind is None:
+            return LogEvent(level="warn", message=f"Output '{name}' is not declared by this task and was dropped.")
+        problem = _output_problem(kind, event.value)
+        if problem:
+            return LogEvent(level="warn", message=f"Output '{name}' was dropped: its value {problem}.")
+        again = name in self.values
+        # Last in the order of emission: the size limit drops the latest first.
+        self.values.pop(name, None)
+        self.values[name] = event.value
+        if again:
+            return LogEvent(level="warn", message=f"Output '{name}' was set more than once; the last value is kept.")
+        return LogEvent(level="info", message=f"Output '{name}' set.")
+
+    def fit(self) -> list[LogEvent]:
+        """Drop the values over the size kept per job, the latest first."""
+        events: list[LogEvent] = []
+        while self.values and len(json.dumps(self.values).encode("utf-8")) > MAX_OUTPUT_BYTES:
+            name, _ = self.values.popitem()
+            events.append(
+                LogEvent(level="warn", message=f"Output '{name}' was dropped: the outputs of one job are too large.")
+            )
+        return events
+
+
+@dataclass
 class HostResult:
     host: str
     status: str  # ok, failed, skipped
@@ -83,6 +183,12 @@ class PlaybookResult:
     hosts_ok: int = 0
     hosts_failed: int = 0
     hosts_skipped: int = 0
+    # The declared outputs the task emitted (``BasePlaybook.output``).
+    outputs: dict = field(default_factory=dict)
+    # The devices that finished and the ones that failed, as the run's events
+    # named them. ``None``: the run did not say which devices they were.
+    ok_hosts: list[str] | None = None
+    failed_hosts: list[str] | None = None
 
 
 def _first_line(message: str) -> str:
@@ -122,6 +228,19 @@ class HostOutcomes:
     @property
     def failed(self) -> int:
         return len(self._errors)
+
+    @property
+    def ok_hosts(self) -> list[str] | None:
+        """The devices that finished, by the name their events gave;
+        ``None`` when a device finished without a name, so the list would
+        leave one out."""
+        if self._finished_unnamed:
+            return None
+        return sorted(self._finished - self._errors.keys())
+
+    @property
+    def failed_hosts(self) -> list[str]:
+        return sorted(self._errors)
 
     def status(self) -> str:
         if not self.failed:
@@ -192,6 +311,14 @@ class BasePlaybook:
     # boolean, choice, multichoice, list, ip, cidr, host, group, secret, plus
     # min/max/regex/choices). A schema stored on the playbook row overrides it.
     parameters_schema: list[dict] = []
+
+    # The named values a run of this task hands to the steps after it in a
+    # workflow: [{"name": "new_version", "type": "string", "label": "..."}].
+    # Types: string, integer, boolean. At most 20; a name the job gives on
+    # its own (status, job_id, hosts_ok, ...) cannot be declared. A value is
+    # for the whole job, not per device: ``yield self.output(name, value)``.
+    # Never emit a secret: a value that holds one is dropped, not stored.
+    outputs_schema: list[dict] = []
 
     # Whether run() honours ``dry_run`` (previews without changing devices).
     # A playbook that cannot preview sets this to False: the run dialog then
@@ -336,6 +463,12 @@ class BasePlaybook:
     def log_sep(self) -> LogEvent:
         return LogEvent(level="sep", message="=" * 60)
 
+    def output(self, name: str, value: object) -> LogEvent:
+        """Hand the named value to the steps after this job in a workflow.
+        ``name`` must be declared in ``outputs_schema``; emitted twice, the
+        last value is kept."""
+        return OutputEvent(level="info", message="", name=name, value=value)
+
 
 # ── Executor ─────────────────────────────────────────────────────────────────
 
@@ -361,10 +494,14 @@ async def execute_playbook(
     pb.dry_run = dry_run
     pb.template_by_device_type = template_by_device_type or {}
     outcomes = HostOutcomes()
+    outputs = _Outputs(declared_outputs(playbook_cls))
     raised = False
 
     try:
         async for event in pb.run(hosts, credentials, template_commands, dry_run):
+            if isinstance(event, OutputEvent):
+                # The value is kept; the log gets a line that names it only.
+                event = outputs.record(event)
             outcomes.record(event)
             if event_callback:
                 await event_callback(event)
@@ -377,12 +514,16 @@ async def execute_playbook(
 
     # The summary goes out after the counting: its lines repeat the devices'
     # errors and must not be counted as new ones.
+    closing = outputs.fit() + outcomes.summary_events(len(hosts))
     if event_callback:
-        for event in outcomes.summary_events(len(hosts)):
+        for event in closing:
             await event_callback(event)
 
     return PlaybookResult(
         status=STATUS_FAILED if raised else outcomes.status(),
         hosts_ok=outcomes.ok,
         hosts_failed=outcomes.failed,
+        outputs=dict(outputs.values),
+        ok_hosts=outcomes.ok_hosts,
+        failed_hosts=outcomes.failed_hosts,
     )

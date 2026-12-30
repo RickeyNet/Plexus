@@ -413,6 +413,7 @@ secret type: a secret stays a reference on the saved job that uses it.
 | `job_id` | a job step | integer |
 | `hosts_ok`, `hosts_failed`, `hosts_skipped` | a job step | integer |
 | a name the task declares | a job step on a Python task | string, integer or boolean |
+| `devices_ok`, `devices_failed` | a job step whose job named its devices | list of host ids; not a value (see below) |
 
 A Python task declares its outputs next to its inputs (name, type, label) and
 emits one with a new `BasePlaybook` helper, as it emits a log line. The job
@@ -421,6 +422,29 @@ value for the whole job, not per host; a name emitted twice keeps the last
 value and writes a warning line. A value passes the output scrubber
 (`_JobOutputScrubber`) like every line, and a name that is not declared is
 dropped. Ansible tasks have only the built-in outputs in the first release.
+
+Built: `outputs_schema` and `BasePlaybook.output` (`routes/runner.py`),
+`jobs.outputs_json` written with the job's final status (`db.finish_job`),
+copied to the step when it closes. The log names an output that was set and
+never holds its value. A value that the job's scrubber would mask (it holds
+a secret variable's value or the credential's password, in any form the
+scrubber knows) is **left out whole** and a warning line says so: a masked
+value would still travel to the next job. A binding cannot fill a `secret`
+input (`binding_secret` at save), and a value that is a secret reference is
+refused by `validate_inputs` like any typed input, which blocks the step.
+
+**Device lists.** A job stores the ids of the hosts it finished on and
+failed on (`devices_ok`, `devices_failed`), read from the same events as the
+counts; a host that reported nothing is in neither, and a job that did not
+name its devices stores no list. A job step may carry
+`"devices": {"step": key, "list": "ok" | "failed"}` naming a job step before
+it. It then runs on those of **its own stored hosts** that are in the list:
+the list narrows, it never adds a host, and every launch check still runs on
+the narrowed set. With no host left the step is `skipped` (reason
+`no_devices`); a source step that was skipped counts as an empty list. When
+the source's job stored no list the step is `blocked` (`devices_unknown`)
+and never runs on all hosts instead. A list is not a value: it cannot be
+bound to a task input.
 
 **To a task input of a job step.** A step's `inputs` maps a task input name
 to `{"from": "input", "name": ...}` or `{"from": "step", "step": key,
@@ -443,6 +467,8 @@ Rules:
   scope, as in any launch.
 - Values are data. They never choose the task, the targets, the credential,
   the mode or the next step. Branching reads a step's result, not a value.
+  A device list is the one thing that reaches the targets, and only to
+  leave some of the step's own out.
 - The approver's comment is not an output. Text typed by one person does not
   become a device input of another person's job.
 
@@ -762,7 +788,6 @@ is enabled before step 5.
 - Loops, retries inside a graph, and a step that starts on the first of
   several sources.
 - A workflow as a step of another workflow.
-- A later step that runs only on the hosts an earlier step failed on.
 - A dry run of a whole workflow. Each step runs in its saved job's mode.
 - A step that changes a saved job's targets, instruction set, mode or
   priority.

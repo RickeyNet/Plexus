@@ -484,13 +484,13 @@ async def get_workflow_run_steps(run_id: int) -> list[dict]:
 
 async def get_workflow_step_jobs(run_id: int) -> dict[int, dict]:
     """The job of every step of the run that has one and whose row still
-    exists, by job id: its status, ``end_reason``, host counts and who
-    cancelled or denied it."""
+    exists, by job id: its status, ``end_reason``, host counts, what it
+    hands on (``outputs_json``) and who cancelled or denied it."""
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
             """SELECT j.id, j.status, j.end_reason, j.hosts_ok, j.hosts_failed, j.hosts_skipped,
-                      j.cancelled_by, j.approved_by, j.finished_at
+                      j.cancelled_by, j.approved_by, j.finished_at, j.outputs_json
                FROM workflow_run_steps s JOIN jobs j ON j.id = s.job_id WHERE s.run_id = ?""",
             (int(run_id),),
         )

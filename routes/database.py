@@ -597,7 +597,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     workflow_step   TEXT,
     -- Why a failed job ended: '' (it ran and failed), not_started (refused
     -- before it started) or interrupted (a server restart); migration 0271.
-    end_reason      TEXT    NOT NULL DEFAULT ''
+    end_reason      TEXT    NOT NULL DEFAULT '',
+    outputs_json    TEXT
 );
 
 CREATE TABLE IF NOT EXISTS job_events (

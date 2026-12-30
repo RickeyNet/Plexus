@@ -40,6 +40,14 @@ a link: the run is ``held`` and starts nothing until a person chooses
 (``db.resolve_workflow_step``) or cancels. A cancelled or denied job
 cancels the whole run. After a cancel or the run's deadline no link fires.
 
+A job step's stored outputs are what later steps may read: the built-in
+ones, the values its task declared (``jobs.outputs_json``, never a secret:
+``netcontrol.routes.jobs.job_outputs``) and the ids of the devices it
+finished and failed on. A value fills one task input and is checked as a
+typed input is (``plan_launch``). A device list only narrows a later step
+to the devices of its own that are in the list (``_step_hosts``); a step
+left with none is skipped, and one whose list is not known is ``blocked``.
+
 An approval step waits in ``awaiting_approval`` with a stored deadline. A
 person's answer (``db.decide_workflow_approval``, from
 ``netcontrol.routes.workflow_runs``) ends it ``success`` or ``failed``
@@ -71,7 +79,14 @@ from netcontrol.routes.shared import (
 )
 from netcontrol.schedule_wake import WORKFLOW_ENGINE_WAKE
 from netcontrol.telemetry import configure_logging, increment_metric
-from netcontrol.workflow_graph import DEFAULT_TIMEOUT_MINUTES, FORMAT, RESULTS, evaluate
+from netcontrol.workflow_graph import (
+    DEFAULT_TIMEOUT_MINUTES,
+    DEVICE_LISTS,
+    FORMAT,
+    JOB_STEP_OUTPUTS,
+    RESULTS,
+    evaluate,
+)
 
 LOGGER = configure_logging("plexus.workflows")
 
@@ -105,6 +120,11 @@ BLOCK_REASONS = {
     "input_invalid": "A value passed to this step does not fit the input it is for, or a required input has no value.",
     "instructions_changed": "The instruction set of this step was changed after the run started.",
     "maintenance_window": "A maintenance window blocks changes to this step's devices now.",
+    "devices_unknown": (
+        "This step runs only on devices an earlier step finished or failed on, "
+        "and that step's job did not say which devices those were."
+    ),
+    "no_devices": "None of this step's devices is in the list it takes from an earlier step, so it did not run.",
     "launch_check_failed": "The launch check refused this step.",
     "not_started": "The job queue refused to start this step's job. The job's log says why.",
     "server_restart": "A server restart ended this step's job. Check the devices before you choose.",
@@ -138,6 +158,34 @@ def _iso(instant: datetime) -> str:
     return instant.isoformat()
 
 
+def _job_outputs(job: dict) -> dict:
+    """What the job handed on (``jobs.outputs_json``) as step outputs: the
+    task's declared values, never under a built-in name, and the device
+    lists when the job named its devices. Empty for a job that stored none
+    (it ended before the column existed, or no runner reported its end)."""
+    raw = job.get("outputs_json")
+    try:
+        stored = json.loads(raw) if isinstance(raw, str) and raw else {}
+    except ValueError:
+        stored = {}
+    if not isinstance(stored, dict):
+        return {}
+    reserved = set(JOB_STEP_OUTPUTS) | set(DEVICE_LISTS.values())
+    values = stored.get("values")
+    if not isinstance(values, dict):
+        values = {}
+    out: dict = {
+        str(name): value
+        for name, value in values.items()
+        if name not in reserved and isinstance(value, (str, int, bool))
+    }
+    for name in DEVICE_LISTS.values():
+        ids = stored.get(name)
+        if isinstance(ids, list) and all(isinstance(i, int) and not isinstance(i, bool) for i in ids):
+            out[name] = ids
+    return out
+
+
 def _closing(graph_step: dict, job: dict | None, now: str) -> dict | None:
     """What a step that waits for ``job`` becomes now that the job has
     ended or is gone (``None``): the columns to set. ``None`` while the job
@@ -169,7 +217,7 @@ def _closing(graph_step: dict, job: dict | None, now: str) -> dict | None:
         "reason": reason,
         "job_status": status,
         **counts,
-        "outputs_json": json.dumps({"status": status, "job_id": int(job["id"]), **counts}),
+        "outputs_json": json.dumps({**_job_outputs(job), "status": status, "job_id": int(job["id"]), **counts}),
     }
     if ended:
         change["finished_at"] = str(job.get("finished_at") or now)
@@ -309,9 +357,35 @@ def _bound_values(graph_step: dict, run_inputs: dict, decision: _Decision) -> di
                 values[name] = run_inputs[binding["name"]]
         elif binding.get("from") == "step" and decision.states.get(str(binding.get("step"))) in ("success", "failed"):
             source = decision.outputs.get(str(binding.get("step"))) or {}
-            if binding.get("output") in source:
+            # A list of devices is never a value.
+            if binding.get("output") in source and binding.get("output") not in DEVICE_LISTS.values():
                 values[name] = source[binding["output"]]
     return values
+
+
+def _step_hosts(graph_step: dict, row: dict, decision: _Decision) -> tuple[str, list[int]]:
+    """The hosts a job step runs on now: ``("", ids)``, else a reason code.
+
+    Without ``devices`` these are the hosts stored for the step at the
+    start. With it, those of them the named step finished (``ok``) or failed
+    (``failed``) on: the list only narrows, it never adds a host. A step
+    that was skipped ran on no device, so its lists are empty. ``no_devices``:
+    nothing is left to run on. ``devices_unknown``: the named step's job did
+    not say which devices they were; running on every device instead would
+    reach the ones the list was meant to leave out."""
+    stored = [int(h) for h in row.get("host_ids") or []]
+    devices = graph_step.get("devices")
+    if not isinstance(devices, dict):
+        return "", stored
+    source = str(devices.get("step"))
+    if decision.states.get(source) == "skipped":
+        return "no_devices", []
+    listed = (decision.outputs.get(source) or {}).get(DEVICE_LISTS.get(str(devices.get("list")), ""))
+    if decision.states.get(source) not in ("success", "failed") or not isinstance(listed, list):
+        return "devices_unknown", []
+    wanted = {int(h) for h in listed}
+    hosts = [h for h in stored if h in wanted]
+    return ("", hosts) if hosts else ("no_devices", [])
 
 
 async def _prepare(run: dict, row: dict, values: dict, now: datetime) -> tuple[str, dict | None]:
@@ -456,8 +530,16 @@ async def advance_run(run_id: int) -> dict | None:
     graph_steps = {step["key"]: step for step in graph.get("steps") or []}
     rows = {row["step_key"]: row for row in steps}
     for key in decision.launch:
+        refusal, hosts = _step_hosts(graph_steps[key], rows[key], decision)
+        if refusal == "no_devices":
+            # Nothing to run on is not a failure and not a person's to resolve.
+            decision.change(key, "waiting", state="skipped", reason=refusal, finished_at=_iso(now))
+            continue
+        if refusal:
+            decision.change(key, "waiting", state="blocked", reason=refusal)
+            continue
         values = _bound_values(graph_steps[key], run.get("inputs") or {}, decision)
-        code, job = await _prepare(run, rows[key], values, now)
+        code, job = await _prepare(run, {**rows[key], "host_ids": hosts}, values, now)
         if job is None:
             decision.change(key, "waiting", state="blocked", reason=code)
         else:

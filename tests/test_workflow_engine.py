@@ -24,12 +24,13 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import routes.database as db
 from netcontrol import job_schedule_guard, workflow_engine as engine
-from netcontrol.routes import notification_channels as nc
+from netcontrol.routes import jobs as jobs_module, notification_channels as nc
 from routes.crypto import encrypt
 from routes.database import rows_to_list
 from routes.runner import BasePlaybook, LogEvent, register_playbook
 
 from mcp_helpers import admin_client, user_client
+from routes import runner
 
 API = "/api/workflows"
 RUNS = "/api/workflow-runs"
@@ -44,6 +45,11 @@ class _EngineEcho(BasePlaybook):
     display_name = "Workflow engine echo (test)"
     description = "test only"
     tags: list[str] = []
+
+    outputs_schema = [
+        {"name": "new_vlan", "type": "integer", "label": "New VLAN"},
+        {"name": "ticket", "type": "string", "label": "Ticket"},
+    ]
 
     async def run(self, hosts, credentials, template_commands=None, dry_run=True):
         yield LogEvent(level="info", message="ran")
@@ -1150,3 +1156,405 @@ def test_a_waiting_approval_step_tells_the_workflows_channels_once(env, monkeypa
     quiet = _waiting(env, name="Quiet")
     _pass()
     assert len(_queued()) == 1 and _steps(quiet)["approve"]["notified_at"]
+
+
+# ── Values and device lists handed from step to step ─────────────────────────
+
+CRED_PASSWORD = "InventedDevicePass42"
+VARIABLE_VALUE = "InventedVariableKey77"
+
+
+def _handed(run_id: int, key: str = "first") -> dict:
+    """What the step stored of its job's outputs."""
+    return _steps(run_id)[key]["outputs"]
+
+
+def _job_hosts(run_id: int, key: str) -> list[int]:
+    return sorted(json.loads(_job_row(_job_id(run_id, key))["host_ids"]))
+
+
+def _two_lists(env, link: str = "always") -> int:
+    """A step, and one step for each of its device lists behind it."""
+    return _started(
+        env,
+        [
+            _job(env, "first"),
+            _job(env, "on_ok", devices={"step": "first", "list": "ok"}),
+            _job(env, "on_failed", devices={"step": "first", "list": "failed"}),
+        ],
+        [_link("first", "on_ok", link), _link("first", "on_failed", link)],
+    )
+
+
+def test_a_step_gets_a_value_the_task_of_an_earlier_step_declared(env):
+    steps = [
+        _job(env, "first"),
+        _job(env, "second", inputs={"vlan": {"from": "step", "step": "first", "output": "new_vlan"}}),
+    ]
+    # A name the task does not declare is refused when the workflow is saved.
+    undeclared = [steps[0], _job(env, "second", inputs={"vlan": {"from": "step", "step": "first", "output": "nope"}})]
+    r = env["owner"].post(
+        API,
+        json={"name": "Undeclared", "graph": {"format": 1, "steps": undeclared, "links": [_link("first", "second")]}},
+    )
+    assert r.status_code == 422 and "does not give" in r.text
+
+    run_id = _started(env, steps, [_link("first", "second")])
+    _end(
+        _job_id(run_id, "first"),
+        "success",
+        hosts_ok=2,
+        outputs={"values": {"new_vlan": 300, "status": "forged", "job_id": 1}, "devices_ok": [], "devices_failed": []},
+    )
+    _pass()
+    assert json.loads(_job_row(_job_id(run_id, "second"))["parameters"]) == {"vlan": 300}
+    handed = _handed(run_id)
+    # The value is kept on the step; a task's value never replaces a built-in one.
+    assert handed["new_vlan"] == 300 and handed["status"] == "success"
+    assert handed["job_id"] == _job_id(run_id, "first")
+    view = env["owner"].get(f"{RUNS}/{run_id}").json()
+    assert next(s for s in view["steps"] if s["key"] == "first")["outputs"]["new_vlan"] == 300
+
+
+@pytest.mark.parametrize("value", ["not-a-number", 1, True, ["300"]])
+def test_a_value_of_the_wrong_type_blocks_the_step_and_launches_nothing(env, value):
+    """Checked like typed input: the VLAN input takes a whole number from 2
+    to 4094."""
+    run_id = _started(
+        env,
+        [
+            _job(env, "first"),
+            _job(env, "second", inputs={"vlan": {"from": "step", "step": "first", "output": "ticket"}}),
+        ],
+        [_link("first", "second")],
+    )
+    _end(_job_id(run_id, "first"), "success", hosts_ok=2, outputs={"values": {"ticket": value}})
+    _pass()
+    step = _steps(run_id)["second"]
+    if isinstance(value, list):
+        # Not a value at all: it is not kept, and the saved job's own value is used.
+        assert "ticket" not in _handed(run_id)
+        assert json.loads(_job_row(int(step["job_id"]))["parameters"]) == {"vlan": 10}
+        return
+    assert step["state"] == "blocked" and step["reason"] == "input_invalid" and step["job_id"] is None
+    assert _stored(run_id)["state"] == "held" and len(_jobs()) == 1
+
+
+def test_a_later_step_runs_only_on_the_devices_that_finished_or_only_on_the_ones_that_failed(env):
+    run_id = _two_lists(env)
+    _end(
+        _job_id(run_id, "first"),
+        "partial",
+        hosts_ok=1,
+        hosts_failed=1,
+        outputs={"values": {}, "devices_ok": [env["h1"]], "devices_failed": [env["h2"]]},
+    )
+    _pass()
+    assert _handed(run_id)["devices_ok"] == [env["h1"]] and _handed(run_id)["devices_failed"] == [env["h2"]]
+    assert _job_hosts(run_id, "on_ok") == [env["h1"]]
+    assert _job_hosts(run_id, "on_failed") == [env["h2"]]
+    # The step keeps the hosts it was started for: a list narrows one launch.
+    assert sorted(_steps(run_id)["on_ok"]["host_ids"]) == sorted([env["h1"], env["h2"]])
+
+
+def test_a_list_never_adds_a_device_the_step_was_not_started_for(env):
+    async def _outside():
+        return await db.add_host(env["g2"], "we-edge1", "192.0.2.90", address_confirmed=True)
+
+    outside = _run(_outside())
+    run_id = _two_lists(env)
+    _end(
+        _job_id(run_id, "first"),
+        "success",
+        hosts_ok=2,
+        outputs={"values": {}, "devices_ok": [env["h1"], outside], "devices_failed": []},
+    )
+    _pass()
+    assert _job_hosts(run_id, "on_ok") == [env["h1"]]
+
+
+def test_a_step_whose_list_is_empty_is_skipped_and_the_run_goes_on(env):
+    run_id = _started(
+        env,
+        [
+            _job(env, "first"),
+            _job(env, "on_ok", devices={"step": "first", "list": "ok"}),
+            _job(env, "on_failed", devices={"step": "first", "list": "failed"}),
+            _job(env, "after_failed"),
+        ],
+        [_link("first", "on_ok"), _link("first", "on_failed"), _link("on_failed", "after_failed", "always")],
+    )
+    _end(
+        _job_id(run_id, "first"),
+        "success",
+        hosts_ok=2,
+        outputs={"values": {}, "devices_ok": [env["h1"], env["h2"]], "devices_failed": []},
+    )
+    _pass()
+    step = _steps(run_id)["on_failed"]
+    assert step["state"] == "skipped" and step["reason"] == "no_devices" and step["job_id"] is None
+    assert _job_hosts(run_id, "on_ok") == sorted([env["h1"], env["h2"]])
+    assert _stored(run_id)["state"] == "running"
+    _end(_job_id(run_id, "on_ok"), "success", hosts_ok=2)
+    _pass()
+    # Nothing ran on no device, so nothing follows it, and nothing failed.
+    assert _states(run_id)["after_failed"] == "skipped"
+    assert _stored(run_id)["state"] == "success" and len(_jobs()) == 2
+
+
+def test_a_step_behind_a_skipped_step_has_no_devices_from_it(env):
+    run_id = _started(
+        env,
+        [
+            _job(env, "first"),
+            _job(env, "rollback"),
+            _job(env, "tidy", devices={"step": "rollback", "list": "ok"}),
+        ],
+        [_link("first", "rollback", "failure"), _link("first", "tidy", "always"), _link("rollback", "tidy", "always")],
+    )
+    _end(_job_id(run_id, "first"), "success", hosts_ok=2)
+    _pass()
+    assert _states(run_id) == {"first": "success", "rollback": "skipped", "tidy": "skipped"}
+    assert _steps(run_id)["tidy"]["reason"] == "no_devices" and len(_jobs()) == 1
+
+
+def test_a_job_that_did_not_name_its_devices_holds_the_step_that_needs_the_list(env):
+    """A job from before the lists were kept, or one whose end no runner
+    reported: never a run on every device instead."""
+    run_id = _two_lists(env)
+    _end(_job_id(run_id, "first"), "success", hosts_ok=2)
+    assert _job_row(_job_id(run_id, "first"))["outputs_json"] is None
+    _pass()
+    for key in ("on_ok", "on_failed"):
+        step = _steps(run_id)[key]
+        assert step["state"] == "blocked" and step["reason"] == "devices_unknown" and step["job_id"] is None
+    assert _stored(run_id)["state"] == "held" and len(_jobs()) == 1
+    view = env["owner"].get(f"{RUNS}/{run_id}").json()
+    assert "did not say which devices" in next(s for s in view["steps"] if s["key"] == "on_ok")["reason_text"]
+
+
+def test_after_a_restart_a_step_still_gets_the_value_and_the_list_stored_with_the_job(env):
+    """The job's end and what it hands on are one write, and the step copies
+    them once: a pass on any server, any time later, reads the same."""
+    run_id = _started(
+        env,
+        [
+            _job(env, "first"),
+            _job(
+                env,
+                "second",
+                devices={"step": "first", "list": "ok"},
+                inputs={"vlan": {"from": "step", "step": "first", "output": "new_vlan"}},
+            ),
+            _job(env, "third", devices={"step": "first", "list": "ok"}),
+        ],
+        [_link("first", "second", "always"), _link("second", "third", "always")],
+    )
+    first = _job_id(run_id, "first")
+    _end(
+        first,
+        "partial",
+        hosts_ok=1,
+        hosts_failed=1,
+        outputs={"values": {"new_vlan": 44}, "devices_ok": [env["h2"]], "devices_failed": [env["h1"]]},
+    )
+    _pass()
+    _pass()
+    # The first job is gone (retention): the step's own copy still serves.
+    _end(
+        _job_id(run_id, "second"), "success", hosts_ok=1, outputs={"values": {}, "devices_ok": [], "devices_failed": []}
+    )
+
+    async def _forget():
+        conn = await db.get_db()
+        try:
+            await conn.execute("UPDATE jobs SET outputs_json = NULL WHERE id = ?", (first,))
+            await conn.commit()
+        finally:
+            await conn.close()
+
+    _run(_forget())
+    _pass()
+    assert json.loads(_job_row(_job_id(run_id, "second"))["parameters"]) == {"vlan": 44}
+    assert _job_hosts(run_id, "second") == [env["h2"]] and _job_hosts(run_id, "third") == [env["h2"]]
+    assert len(_jobs()) == 3
+
+
+@register_playbook
+class _EngineOutputs(BasePlaybook):
+    filename = "workflow_engine_outputs_test.py"
+    display_name = "Workflow engine outputs (test)"
+    description = "test only"
+    tags: list[str] = []
+    outputs_schema = [
+        {"name": "new_vlan", "type": "integer", "label": "New VLAN"},
+        {"name": "ticket", "type": "string"},
+        {"name": "leaked", "type": "string"},
+        {"name": "saved", "type": "boolean"},
+    ]
+
+    async def run(self, hosts, credentials, template_commands=None, dry_run=True):
+        yield self.output("new_vlan", 7)
+        yield self.output("new_vlan", 300)
+        yield self.output("ticket", 12)
+        yield self.output("saved", True)
+        yield self.output("undeclared", "x")
+        yield self.output("leaked", f"enable secret {credentials['password']}")
+        yield self.log_success("Finished processing", host="we-sw1")
+        yield self.log_error("no route to host", host="we-sw2")
+
+
+def _executed(hosts: list[dict]) -> tuple[runner.PlaybookResult, list[LogEvent]]:
+    events: list[LogEvent] = []
+
+    async def _keep(event):
+        events.append(event)
+
+    result = _run(runner.execute_playbook(_EngineOutputs, hosts, {"password": CRED_PASSWORD}, [], True, _keep))
+    return result, events
+
+
+def test_a_task_hands_on_its_declared_values_and_names_the_devices_it_finished_and_failed_on():
+    hosts = [
+        {"id": 11, "hostname": "we-sw1", "ip_address": "192.0.2.71"},
+        {"id": 12, "hostname": "we-sw2", "ip_address": "192.0.2.72"},
+        {"id": 13, "hostname": "we-sw3", "ip_address": "192.0.2.73"},
+    ]
+    result, events = _executed(hosts)
+    # The last value of a name; the wrong type and the undeclared name are dropped.
+    assert {k: v for k, v in result.outputs.items() if k != "leaked"} == {"new_vlan": 300, "saved": True}
+    lines = [e.message for e in events]
+    assert any("'new_vlan' was set more than once" in line for line in lines)
+    assert any("'ticket' was dropped" in line and "not text" in line for line in lines)
+    assert any("'undeclared' is not declared" in line for line in lines)
+    # No value is written to the log, and no event of the value's own kind reaches it.
+    assert not any(CRED_PASSWORD in line or "300" in line for line in lines)
+    assert all(type(e) is LogEvent for e in events)
+    assert result.ok_hosts == ["we-sw1"] and result.failed_hosts == ["we-sw2"]
+
+    outputs, dropped = jobs_module.job_outputs(result, hosts, {CRED_PASSWORD})
+    # The device that reported nothing is in neither list.
+    assert outputs == {"values": {"new_vlan": 300, "saved": True}, "devices_ok": [11], "devices_failed": [12]}
+    assert dropped == ["leaked"]
+
+
+def test_a_task_that_declares_too_much_or_a_built_in_name_has_no_outputs():
+    def declared(schema):
+        return runner.declared_outputs(type("T", (BasePlaybook,), {"outputs_schema": schema}))
+
+    assert declared([{"name": "ticket"}, {"name": "count", "type": "integer"}]) == {
+        "ticket": "string",
+        "count": "integer",
+    }
+    assert declared([{"name": f"v{i}"} for i in range(runner.MAX_OUTPUTS)]) != {}
+    for schema in (
+        [{"name": f"v{i}"} for i in range(runner.MAX_OUTPUTS + 1)],
+        [{"name": "status"}],
+        [{"name": "devices_ok"}],
+        [{"name": "ticket"}, {"name": "ticket"}],
+        [{"name": "key", "type": "secret"}],
+        [{"name": "9lives"}],
+        ["ticket"],
+    ):
+        assert declared(schema) == {}, schema
+    assert runner.declared_outputs(None) == {}
+
+
+@pytest.mark.parametrize(
+    "leak",
+    [
+        CRED_PASSWORD,
+        f"username netops secret {CRED_PASSWORD} privilege 15",
+        CRED_PASSWORD.upper(),
+        VARIABLE_VALUE,
+    ],
+)
+def test_a_value_that_holds_a_secret_is_not_stored_shown_or_passed_on(env, leak):
+    """Left out whole, in any form the log scrubber knows: not masked and
+    kept, because a masked value would still be passed to the next job."""
+    result = runner.PlaybookResult(status="success", hosts_ok=2, outputs={"ticket": leak, "new_vlan": 300})
+    hosts = [{"id": env["h1"], "hostname": "we-sw1", "ip_address": "192.0.2.71"}]
+    outputs, dropped = jobs_module.job_outputs(result, hosts, {CRED_PASSWORD, VARIABLE_VALUE})
+    assert outputs["values"] == {"new_vlan": 300} and dropped == ["ticket"]
+    # The run did not name its devices: no list is made up.
+    assert "devices_ok" not in outputs and "devices_failed" not in outputs
+
+    run_id = _started(
+        env,
+        [
+            _job(env, "first"),
+            _job(env, "second", inputs={"note": {"from": "step", "step": "first", "output": "ticket"}}),
+        ],
+        [_link("first", "second")],
+    )
+    first = _job_id(run_id, "first")
+    _run(db.start_job(first))
+    _run(jobs_module._finish_with_outputs(first, result, hosts, {CRED_PASSWORD, VARIABLE_VALUE}))
+    _pass()
+    second = _job_row(_job_id(run_id, "second"))
+    # The saved job's own value is used; the secret reached no table and no answer.
+    assert json.loads(second["parameters"]) == {"vlan": 10}
+    stored = json.dumps([_jobs(), _run(_rows("SELECT * FROM workflow_run_steps")), _stored(run_id)], default=str)
+    view = env["owner"].get(f"{RUNS}/{run_id}").text
+    events = json.dumps(_run(_rows("SELECT * FROM job_events")), default=str)
+    for text in (stored, view, events):
+        assert leak not in text and leak.lower() not in text.lower()
+    assert "'ticket' was dropped" in events
+
+
+def test_a_secret_reference_handed_on_as_a_value_blocks_the_step(env):
+    """A value is data: it cannot make the next job read a secret variable."""
+    _run(db.create_secret_variable("we_key", encrypt(VARIABLE_VALUE)))
+    run_id = _started(
+        env,
+        [
+            _job(env, "first"),
+            _job(env, "second", inputs={"note": {"from": "step", "step": "first", "output": "ticket"}}),
+        ],
+        [_link("first", "second")],
+    )
+    _end(_job_id(run_id, "first"), "success", hosts_ok=2, outputs={"values": {"ticket": "{{secret.we_key}}"}})
+    _pass()
+    step = _steps(run_id)["second"]
+    assert step["state"] == "blocked" and step["reason"] == "input_invalid" and step["job_id"] is None
+    assert len(_jobs()) == 1
+
+
+def test_a_value_cannot_fill_a_secret_input_and_a_run_input_cannot_name_a_secret(env):
+    _run(db.update_playbook(env["echo"], input_schema=[*SCHEMA, {"name": "key", "type": "secret", "label": "Key"}]))
+    r = env["owner"].post(
+        SAVED,
+        json={
+            "name": "Keyed",
+            "playbook_id": env["echo"],
+            "inventory_group_id": env["g1"],
+            "inputs": {"vlan": 10},
+            "visibility": "everyone",
+            "prompt": {"inputs": ["vlan", "note", "key"]},
+        },
+    )
+    assert r.status_code == 201, r.text
+    env["keyed"] = int(r.json()["id"])
+    for binding in ({"from": "step", "step": "first", "output": "ticket"}, {"from": "input", "name": "which"}):
+        graph = {
+            "format": 1,
+            "steps": [_job(env, "first"), _job(env, "second", "keyed", inputs={"key": binding})],
+            "links": [_link("first", "second")],
+        }
+        r = env["owner"].post(
+            API,
+            json={"name": "Keyed rollout", "graph": graph, "inputs_schema": [{"name": "which", "type": "string"}]},
+        )
+        assert r.status_code == 422, r.text
+        assert {(e["step"], e["code"]) for e in r.json()["detail"]["steps"]} == {("second", "binding_secret")}
+
+    # A run input that is a secret reference is refused at the start, and stored nowhere.
+    wid = _workflow(
+        env,
+        [_job(env, "first", inputs={"note": {"from": "input", "name": "which"}})],
+        [],
+        inputs_schema=[{"name": "which", "type": "string"}],
+    )
+    r = _start(env, wid, inputs={"which": "{{secret.we_key}}"})
+    assert r.status_code == 422 and "inputs.which" in r.json()["detail"]["fields"]
+    assert _jobs() == [] and _run(_rows("SELECT id FROM workflow_runs")) == []

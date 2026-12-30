@@ -462,7 +462,11 @@ async def start_workflow(workflow_id: int, body: WorkflowStart, request: Request
             },
         )
     names = {str(f.get("name")) for f in row.get("inputs_schema") or [] if isinstance(f, dict)}
-    graph, errors = workflow_graph.check_graph(row.get("graph") or {}, input_names=names)
+    graph, errors = workflow_graph.check_graph(
+        row.get("graph") or {},
+        input_names=names,
+        task_outputs=await lookups.task_outputs(row.get("graph") or {}),
+    )
     errors += (await _inspect(graph, lookups))[0]
     if errors:
         raise _refusal({}, errors)
