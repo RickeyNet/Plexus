@@ -50,6 +50,7 @@ import json
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -399,6 +400,8 @@ class Definition:
     readings: tuple[custom_oids.OidEntry, ...] = ()
     notes: str = ""
     schema: int = SCHEMA
+    custom: bool = False
+    body: str = field(default="", repr=False, compare=False)
 
     @property
     def device_types(self) -> tuple[str, ...]:
@@ -726,7 +729,10 @@ def parse_definition(text: str | bytes, *, expected_key: str | None = None) -> D
     """The definition written in ``text``; ``DefinitionError`` with every
     problem found, each with its line, when it is refused.
     ``expected_key``: the key it must have (a built-in file's name)."""
-    raw = text if isinstance(text, bytes) else text.encode("utf-8", "replace")
+    try:
+        raw = text if isinstance(text, bytes) else text.encode("utf-8")
+    except UnicodeEncodeError:
+        raise DefinitionError([Problem("the text is not UTF-8")]) from None
     if len(raw) > MAX_BYTES:
         raise DefinitionError([Problem(f"a definition is at most {MAX_BYTES // 1024} KB")])
     try:
@@ -741,6 +747,9 @@ def parse_definition(text: str | bytes, *, expected_key: str | None = None) -> D
         schema = _whole(doc, data["schema"], ("schema",), 1, 1_000_000)
     except _Fault as fault:
         raise DefinitionError([fault.problem]) from None
+    except (ValueError, OverflowError, RecursionError, TypeError, IndexError):
+        # SafeLoader can also raise for e.g. an impossible timestamp.
+        raise DefinitionError([Problem("not a valid YAML document")]) from None
     if schema > SCHEMA:
         problem = doc.fault(("schema",), f"needs a newer Plexus: schema {schema}, this version reads up to {SCHEMA}")
         raise DefinitionError([problem.problem], newer_schema=True)
@@ -822,6 +831,7 @@ def parse_definition(text: str | bytes, *, expected_key: str | None = None) -> D
         readings=readings,
         notes=notes,
         schema=schema,
+        body=decoded,
     )
 
 
@@ -920,15 +930,33 @@ def load_folder(folder: Path = FOLDER) -> Loaded:
 
 
 _LOADED: Loaded | None = None
+_CENTRAL: Loaded | None = None
+
+
+@cache
+def builtins() -> Loaded:
+    """Shipped files only, independent of any database or manual install."""
+    return load_folder()
+
+
+def set_central(value: Loaded | None) -> None:
+    global _CENTRAL
+    _CENTRAL = value
+    metrics_engine.clear_oid_cache()
+
+
+async def refresh_if_due() -> None:
+    """Only the central app has a database. A remote agent uses its work."""
+    if _CENTRAL is not None and _LOADED is None:
+        from . import catalogue
+
+        await catalogue.refresh()
 
 
 def loaded() -> Loaded:
     """The definitions in use, read from the built-in folder at the first
     call of the process and kept in memory."""
-    global _LOADED
-    if _LOADED is None:
-        _LOADED = load_folder()
-    return _LOADED
+    return _LOADED or _CENTRAL or builtins()
 
 
 def install(new: Loaded | None) -> None:

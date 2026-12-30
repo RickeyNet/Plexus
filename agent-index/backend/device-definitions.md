@@ -1,5 +1,12 @@
 # Add a built-in SNMP device definition
 
+For administrator definitions, see `netcontrol/routes/device_definitions.py`
+and `netcontrol/device_definitions/catalogue.py`. Custom YAML is stored in
+`device_definitions`, never in this folder. Central refreshes the active
+snapshot on startup, after writes and before discovery or OID resolution
+when the five-minute cache expires. The read-only preview uses
+`netcontrol/device_definitions/preview.py` rather than running a poll.
+
 Use the [FortiGate definition](../../netcontrol/device_definitions/fortinet_fortigate.yaml)
 and its [invented walk](../../tests/device_walks/fortinet_fortigate.json) as a pair.
 

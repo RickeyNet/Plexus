@@ -642,6 +642,7 @@ async def get_all_hosts(
     host_ids: Iterable[int] | None = None,
     equal: dict[str, str] | None = None,
     thin: bool = False,
+    include_device_type: bool = False,
     limit: int | None = None,
     offset: int = 0,
 ) -> list[dict]:
@@ -652,6 +653,7 @@ async def get_all_hosts(
     group filter; empty: none), ``host_ids`` those ids (empty: none),
     ``equal`` hosts whose column (``device_type`` or ``status``) is the
     given text; ``thin`` reads only ``id``, ``hostname`` and ``ip_address``;
+    ``include_device_type`` adds the host type to those thin rows;
     ``limit``/``offset`` page after every condition."""
     clauses: list[str] = []
     params: list[Any] = []
@@ -665,6 +667,8 @@ async def get_all_hosts(
         clauses.append(f"{column} = ?")
         params.append(value)
     columns = "id, hostname, ip_address" if thin else "*"
+    if thin and include_device_type:
+        columns += ", device_type"
     sql = f"SELECT {columns} FROM hosts"  # nosec B608 - fixed column lists and clauses, placeholders only
     if clauses:
         sql += " WHERE " + " AND ".join(clauses)

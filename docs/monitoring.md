@@ -815,12 +815,42 @@ reads the device.
 
 ### Device definitions
 
-A **device definition** is a file shipped with Plexus that says how one
+A **device definition** is a YAML file that says how one
 kind of SNMP device is read: its CPU, memory and uptime objects, its power
 supply, fan and temperature tables, and readings special to it. The poll
 finds the definition by the host's device type. The first one covers the
 Fortinet FortiGate, and reads exactly what Plexus read from a FortiGate
 before; definitions for kinds of device Plexus did not know follow.
+
+Open **Monitoring > Configure > Device definitions**. Anyone with Monitoring
+access can export a definition and expand **Used by** to see the devices
+they can access. Only administrators can test or change definitions.
+
+1. Choose **Add definition** to edit the example, **Import YAML** to open
+   a UTF-8 file (64 KB maximum), or **Customise** to copy a built-in.
+   Keep its `key` to replace it, or choose a new key for a separate definition.
+   Use numeric OIDs. The definition is visible to other Monitoring users;
+   credentials belong in the device's SNMP profile.
+2. Select a **Test device** and click **Test**. The server reads the device
+   directly with its SNMP profile, even for a device normally on a remote
+   poller. Check the match, identity, CPU, memory, uptime, tables and special
+   readings. Counters show raw counts. Readers that need poll history are
+   listed separately. This saves no samples and changes no device or alert.
+3. **Save disabled** checks the same format and limits as a shipped file.
+   Correct any errors in the editor. **Enable** asks you to confirm the
+   number of devices with the exact type or one of its aliases. Two enabled
+   custom definitions cannot claim the same type. Custom matches take
+   precedence over built-in definitions during discovery.
+4. **Edit** keeps the key. Increase `revision` when you change the file.
+   Saving an enabled definition applies your changes to subsequent polls.
+   If another administrator saved first, copy your draft before reopening.
+   Other server processes can take up to five minutes to see changes.
+
+Upgrades keep custom definitions in the database. **Compare with built-in**
+shows your copy against the installed version. **Disable** or **Delete**
+the custom copy to restore the built-in. A file that needs a newer version
+stays available for export but is skipped. Plexus allows 200 custom
+definitions and 500 definitions in total.
 
 What a definition reads lands where the same values of other devices do:
 
@@ -2681,7 +2711,7 @@ a line that says what it shows.
 | **Availability & SLA** | **Devices** (`/monitoring/availability`), **Integrations** (`/monitoring/availability/integrations`), **SLA** (`/monitoring/availability/sla`) | When each inventory device and each site, uplink, tunnel or cloud connection the integrations report was up or down, with its outages ([Availability](#availability)); uptime, latency, jitter and loss against the SLA targets ([SLA Monitoring](sla-monitoring.md)) |
 | **Services** | **Services**, **Probes**, **Path tests** (`/monitoring/services`, `/monitoring/services/probes`, `/monitoring/services/path-tests`) | Services built from hosts, interfaces and probes, the synthetic probes and the scheduled traceroutes ([Synthetic probes and services](#synthetic-probes-and-services), [Path tests](#path-tests)) |
 | **Capacity** | none (`/monitoring/capacity`) | Each host's trend of a metric projected to a threshold, each interface's utilization trend and days to its threshold, and the DHCP pools ([Capacity](#capacity)) |
-| **Configure** | **Rules** (`/monitoring/configure`), **Suppressions**, **Not monitored**, **SLA Targets**, **OID Profiles**, **Graphs** (`/monitoring/configure/<sub>`) | The setup behind the other tabs ([Configure](#configure)): **Rules** lists the metric, syslog and trap rules and the vendor alert feeds (settings, **Poll Now**, the Cato checks' **Run Check**; [Vendor alerts](#vendor-alerts)) and the [grouping rules](#correlation-rules) by a **Kind** filter, each rule that raises alerts with its open alerts; **Graphs** holds the graph templates, host templates and graph trees |
+| **Configure** | **Rules** (`/monitoring/configure`), **Suppressions**, **Not monitored**, **SLA Targets**, **OID Profiles**, **Device definitions**, **Graphs** (`/monitoring/configure/<sub>`) | The setup behind the other tabs ([Configure](#configure)): **Rules** lists the metric, syslog and trap rules and the vendor alert feeds (settings, **Poll Now**, the Cato checks' **Run Check**; [Vendor alerts](#vendor-alerts)) and the [grouping rules](#correlation-rules) by a **Kind** filter, each rule that raises alerts with its open alerts; **Graphs** holds the graph templates, host templates and graph trees |
 
 **Events, Security and Alerts.** **Syslog & traps** lists every message and
 trap as it arrived, most of which raise nothing; **Security (IDS)** lists
@@ -2768,7 +2798,7 @@ where its content went.
 
 ### Configure
 
-**Configure** has six sub-tabs. **Rules** (`/monitoring/configure`) lists
+**Configure** has seven sub-tabs. **Rules** (`/monitoring/configure`) lists
 everything that raises an alert, one section per kind: **Metric rules**
 (the alert rules on polled values, below), **Baseline rules** (a polled
 value against what is normal for its hour, see
@@ -2787,7 +2817,7 @@ list's **Rule** or **Metric** chip clears it. A rule, suppression or SLA
 target scoped to one device names it as a link to its device page.
 **Suppressions**, **Not monitored** (the
 [rules](meraki-topology.md#not-monitored-rules) that leave what the
-integrations collect out of monitoring), **SLA Targets** and **OID Profiles**
+integrations collect out of monitoring), **SLA Targets**, **OID Profiles** and **Device definitions**
 follow; **Graphs**
 (`/monitoring/configure/graphs`) holds the graph templates, host templates
 and graph trees, one section each. The sub-tabs of the **monitoring**
@@ -4705,6 +4735,8 @@ The full list is in [API reference](api-reference.md).
 | `GET/PUT /api/admin/monitoring` | Polling settings (admin), including `source_status_interval_seconds` ([Source status reads](#source-status-reads)) |
 | `GET /api/admin/system-health` | [System health](#system-health-is-plexus-itself-keeping-up) (admin): `poll_loop` (`enabled`, `interval_seconds`, `behind_after_intervals`, `last_sweep_finished_at`, `seconds_since_sweep`, `behind`, `alert_id`), `sweeps` (newest 20: `finished_at`, `duration_seconds`, `manual`, `targets`, `due`, `polled`, `failed`, `backed_off`, `late`, `not_due`, `remote`, `alerts_created`), `loops` (`name`, `task`: `running`, `died`, `stopped` or `unknown`, `died_with`, `reports_passes`, `last_finished_at`, `last_duration_seconds`, `last_failed_at`, `last_error`, `passes`, `failures`), `receivers` (`syslog`, `trap`, `events`, `flow` counters) and `queues` (`kind`, `id`, `name`, `depth`, `size`, `dropped_queue_full`) |
 | `GET /api/oid-profiles?vendor=`, `GET /api/oid-profiles/{id}`; `POST /api/oid-profiles`, `PUT/DELETE /api/oid-profiles/{id}` (admin; `host_ids`, `group_ids` assign it) | [Custom OID profiles](#custom-oid-profiles) |
+| `GET /api/device-definitions`, `GET /api/device-definitions/{source}/{key}` (`builtin` or `custom`), `GET /api/device-definitions/compare/{key}` | [Device definitions](#device-definitions): list and device usage, YAML export and differences |
+| `POST /api/device-definitions` (`body` is YAML), `POST /api/device-definitions/test` (also `host_id`), `PUT/DELETE /api/device-definitions/{key}`, `POST /api/device-definitions/{key}/enabled` | Admin: create or import, preview, edit, delete, enable or disable. Send the listed `updated_at` with changes (query parameter on delete). |
 | `GET /api/rest-pollers`, `GET /api/rest-pollers/{id}`; `POST /api/rest-pollers`, `PUT/DELETE /api/rest-pollers/{id}`, `POST /api/rest-pollers/{id}/test` (`{host_id}`) (admin) | [REST pollers](#rest-pollers) |
 | `GET /api/monitoring/hosts/{id}/custom-values` | The latest custom OID values of a host: `metric`, `row_label`, `label`, `num_value`, `text_value`, `read_at` |
 | `GET /api/snmp-mibs`, `GET /api/snmp-mibs/objects?q=&limit=`; `POST /api/snmp-mibs` (`{filename, content}`), `DELETE /api/snmp-mibs/{id}` (admin) | [MIBs](#mibs-and-the-snmp-walk) |
