@@ -10,7 +10,7 @@ value that cannot be read is sent as unknown, never as healthy.
 
 The configuration folder (default %ProgramData%\Plexus\ServerAgent) holds
 config.json and token.bin. Both must be owned by Administrators or SYSTEM and
-readable by no other account. config.json, with invented values:
+readable only by them and the PlexusServerAgent service. config.json, with invented values:
 
     {
       "config_version": 1,
@@ -37,7 +37,7 @@ Print the report and send nothing. The token is not read.
 
 .PARAMETER Repeat
 Keep running and send one report a minute, until stopped. Without it one
-report is sent, as a scheduled task that starts the script each minute needs.
+report is sent, as the service that starts the script each minute needs.
 
 .EXAMPLE
 powershell.exe -NoProfile -NonInteractive -File Send-PlexusReport.ps1 health -Repeat
@@ -55,5 +55,6 @@ if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
     Write-Warning 'plexus-server-agent: PowerShell is not in Full Language mode here; nothing was read or sent.'
     exit 1
 }
+$ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'PlexusServerAgent.psd1') -Force
 exit (Invoke-PlexusServerAgent -Kind $Kind -ConfigDirectory $ConfigDirectory -PrintOnly:$PrintOnly -Repeat:$Repeat)

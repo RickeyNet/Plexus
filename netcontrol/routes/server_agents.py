@@ -95,10 +95,41 @@ class ZfsCheck(Check):
     pools: list[ZfsPool] | None = Field(default=None, max_length=protocol.MAX_ARRAYS)
 
 
+class WindowsStorageItem(BaseModel):
+    model_config = _STRICT
+    name: Text
+    health: Literal["healthy", "degraded", "failed", "unknown"]
+    read_only: bool | None = None
+
+
+class WindowsStorageRead(BaseModel):
+    model_config = _STRICT
+    status: Literal["ok"]
+    total: Count
+    items: list[WindowsStorageItem] = Field(max_length=protocol.MAX_ARRAYS)
+
+
+class PhysicalDiskRead(WindowsStorageRead):
+    items: list[WindowsStorageItem] = Field(max_length=protocol.MAX_DISKS)
+
+
+class WindowsStorageError(BaseModel):
+    model_config = _STRICT
+    status: Literal["error"]
+
+
+class WindowsStorage(BaseModel):
+    model_config = _STRICT
+    physical_disks: PhysicalDiskRead | WindowsStorageError
+    pools: WindowsStorageRead | WindowsStorageError
+    virtual_disks: WindowsStorageRead | WindowsStorageError
+
+
 class Storage(BaseModel):
     model_config = _STRICT
     md: MdCheck
     zfs: ZfsCheck
+    windows: WindowsStorage | None = None
 
 
 class SmartDisk(BaseModel):
@@ -329,7 +360,10 @@ def conditions(row: dict, now: datetime) -> dict[str, tuple[str | None, float | 
     if containers is not None:
         result["server_container"] = containers
     report = row.get("posture") if fresh_posture(row, now) else None
-    storage = _storage(health.get("storage"), (report or {}).get("smart"))
+    if health.get("distro") == "windows":
+        storage = _windows_storage((health.get("storage") or {}).get("windows"))
+    else:
+        storage = _storage(health.get("storage"), (report or {}).get("smart"))
     if storage is not None:
         result["server_storage"] = storage
     if report is not None:
@@ -341,6 +375,29 @@ def conditions(row: dict, now: datetime) -> dict[str, tuple[str | None, float | 
 def fresh_posture(row: dict, now: datetime) -> bool:
     posture_at = parse_time(row.get("posture_at"))
     return posture_at is not None and (now - posture_at).total_seconds() < protocol.POSTURE_STALE_SECONDS
+
+
+def _windows_storage(windows: dict | None) -> tuple[str | None, float | None] | None:
+    """All three Windows checks travel in the heartbeat, independent of Linux SMART."""
+    if not windows:  # older agents
+        return None
+    known = True
+    problems = []
+    for key, label in (("physical_disks", "physical disk"), ("pools", "storage pool"), ("virtual_disks", "virtual disk")):
+        check = windows[key]
+        if check["status"] != "ok":
+            known = False
+            continue
+        items = check["items"]
+        if len(items) != check["total"] or any(item["health"] == "unknown" for item in items):
+            known = False
+        for state in ("degraded", "failed"):
+            count = sum(item["health"] == state for item in items)
+            if count:
+                problems.append((count, f"{count} {label}(s) {state}"))
+    if problems:
+        return "; ".join(text for _, text in problems), float(sum(count for count, _ in problems))
+    return (None, None) if known else None
 
 
 def _storage(storage: dict | None, smart: dict | None) -> tuple[str | None, float | None] | None:

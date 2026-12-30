@@ -1,6 +1,6 @@
 @{
     RootModule        = 'PlexusServerAgent.psm1'
-    ModuleVersion     = '0.1.0'
+    ModuleVersion     = '0.2.0'
     GUID              = '6f0c1c1e-6a0b-4a55-9d0e-2a7f1d0c5b11'
     Author            = 'Plexus'
     Description       = 'Read-only, push-only health reporting for Windows Server. Run on the monitored server.'
@@ -44,6 +44,8 @@
             MaxReportBytes = 4194304
             MaxUnits       = 32
             MaxMounts      = 16
+            MaxDisks       = 16
+            MaxArrays      = 32
         }
     }
 }

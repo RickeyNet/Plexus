@@ -12,6 +12,7 @@ import { cveUrl } from '@/lib/cve';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { TimeSeriesChart } from '@/lib/echart';
 import { checkStatus, cveCheckStatus } from '@/lib/hostCheckStatus';
+import { statusTone } from '@/lib/severity';
 import { metricPoints as points } from '@/lib/metricPoints';
 
 /**
@@ -63,7 +64,35 @@ function mdSummary(array: MdArray) {
 
 const SMART_LABEL = { passed: 'Passed', failing: 'Failing', unknown: 'Unknown (standby, unsupported or unreadable)' } as const;
 
-export function StorageResults({ storage, smart }: { storage?: StorageReading; smart?: SmartReading }) {
+const WINDOWS_STORAGE = [
+  ['physical_disks', 'Physical disks'], ['pools', 'Storage pools'], ['virtual_disks', 'Virtual disks'],
+] as const;
+
+export function StorageResults({ storage, smart, windows = false }: { storage?: StorageReading; smart?: SmartReading; windows?: boolean }) {
+  if (windows || storage?.windows) {
+    return (
+      <div>
+        <h5>Storage health</h5>
+        {WINDOWS_STORAGE.map(([key, label]) => {
+          const check = storage?.windows?.[key];
+          if (check?.status !== 'ok') return <p key={key}><strong>{label}:</strong> Unknown{check && ' (collection failed)'}</p>;
+          return (
+            <div key={key}>
+              <p><strong>{label}:</strong> {check.total ? `${check.items.length} of ${check.total} shown` : 'None'}</p>
+              {!!check.items.length && <ul>{check.items.map((item, index) => (
+                <li key={`${item.name}-${index}`}>
+                  {item.name}{item.read_only && ' (read-only)'}:{' '}
+                  <Badge tone={item.health === 'healthy' ? 'success' : statusTone(item.health)} size="sm">
+                    {item.health[0].toUpperCase() + item.health.slice(1)}
+                  </Badge>
+                </li>
+              ))}</ul>}
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
   const arrays = storage?.md.arrays ?? [];
   const pools = storage?.zfs.pools ?? [];
   const disks = smart?.disks ?? [];

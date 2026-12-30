@@ -34,7 +34,7 @@ that step locally. The per-file test list is in `agent-index/generated/test-file
 
 Under xdist each worker uses `<name>_<worker>` and `<name>_<worker>_template` (e.g. `plexus_test_gw0`).
 **Concurrent pytest runs (parallel agents/worktrees) need distinct database names**: two runs on one name drop
-each other's databases mid-test (masses of asyncpg errors).
+each other's databases mid-test (many asyncpg errors).
 `tools/upgrade_check.py` uses `<name>_upgrade_test` and `<name>_upgrade_fresh_test` on the same server.
 
 ### Test style and reusable helpers
@@ -77,14 +77,14 @@ each other's databases mid-test (masses of asyncpg errors).
 
 ```bash
 export PLEXUS_TEST_PG_URL=postgresql://plexus:<password>@127.0.0.1:5432/plexus_test   # name must end in _test
-pytest tests/test_config_backups_api.py            # console script, as CI runs it (not python -m pytest)
+pytest tests/test_config_backups_api.py  # console script, as CI runs it (not python -m pytest)
 pytest tests/test_a.py tests/test_b.py -k name -rA
-pytest -n auto tests/test_a.py                      # xdist; only worth it for big files
+pytest -n auto tests/test_a.py  # xdist; only worth it for big files
 ```
 
 - On Windows use `.venv\Scripts\pytest.exe`. `scripts/check.ps1 -Tests tests\test_foo.py` derives
   `PLEXUS_TEST_PG_URL` from `.env`, creates `plexus_test`, runs ruff + mypy + frontend checks + those files
-  (via `python -m pytest`, same result given `pythonpath = .`).
+  (via `python -m pytest`; same result).
 - `-q` is in addopts: a run prints dots and a short result line (`2 passed in 0.5s`). Do not add `-q`:
   `-qq` drops that line, so read the exit code (`; echo "exit=$?"`) rather than grepping for "passed".
 - Wait for a long run with the shell's background mode and its completion notice. Never a `sleep` loop
@@ -92,7 +92,7 @@ pytest -n auto tests/test_a.py                      # xdist; only worth it for b
   timeout, and Git Bash has no `pgrep`.
 - `-n auto` locally needs more lock memory (CI sets `max_locks_per_transaction = 1024`, `max_connections = 300`),
   or workers cloning the template fail with "out of shared memory".
-- Run only the files covering the change; the full suite (~14 min with `-n 6`) and the coverage gate are CI's job.
+- Run only the files covering the change; the full suite (~14 min with `-n 6`) and coverage gate are CI's.
 
 ### A scratch Postgres
 
@@ -102,7 +102,7 @@ loopback and create the test DB once:
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d postgres
 docker exec plexus-postgres psql -U plexus -d postgres -c "CREATE DATABASE plexus_test"
-source scripts/dev-env.sh            # PowerShell: . .\scripts\dev-env.ps1
+source scripts/dev-env.sh  # PowerShell: . .\scripts\dev-env.ps1
 export PLEXUS_TEST_PG_URL="${APP_DATABASE_URL%/*}/plexus_test"
 ```
 
@@ -163,7 +163,7 @@ schema needs no `CREATE EXTENSION`.
 | Critical module gate | backend | `python tools/coverage_gate.py coverage.json` |
 | Index, docs and frontend source tests | **not** backend | `pytest tests/test_build_agent_index.py tests/test_agent_index_runtime.py tests/test_agent_index_hooks.py tests/test_agent_index_impact.py tests/test_check_rules.py tests/test_build_wiki.py tests/test_help_docs.py tests/test_aws_services.py` |
 | **frontend** (if frontend; Node 26; cwd `netcontrol/static/frontend`) | | `npm ci`; `npm run audit:gate` (`node scripts/audit-gate.mjs --audit-level=high`, minus `audit-allowlist.json`); `npm run lint`; `npm run typecheck`; `npm test`; `npm run build` (`tsc --noEmit && vite build && vite build -c vite.viewer.config.ts`) |
-| **windows-agent** (backend; PowerShell 5.1) | | PSScriptAnalyzer errors in `deploy/windows/server-agent`; Pester on `tests/windows_agent` |
+| **windows-agent** (backend; PowerShell 5.1) | | PSScriptAnalyzer errors in `deploy/windows/server-agent`; Pester on `tests/windows_agent`; `tests/windows_agent/ServiceLifecycle.ps1` installs a signed service and checks loopback HTTPS, restart, update and cleanup on a disposable Windows runner only |
 | **publish-edge** | push to main, nothing failed/cancelled | amd64 image, `INSTALL_CLOUD_SDKS=true`, `PLEXUS_VERSION=<_FALLBACK_VERSION>+edge.<sha12>`, tags `:edge`, `:sha-<sha12>` on GHCR |
 
 ### Gates in detail
@@ -189,10 +189,10 @@ schema needs no `CREATE EXTENSION`.
 ### Reproducing CI from a dev box
 
 - Run CI commands verbatim from the repo root (Git Bash works; `pytest.exe`, `ruff`, `mypy` from `.venv`).
-- Local mypy may show Azure SDK typing errors CI does not (CI lacks the cloud SDKs).
+- Local mypy may show Azure SDK typing errors: CI lacks the cloud SDKs.
 - No local gh auth: read run/job/step data and annotations from the unauthenticated REST API
   (`/repos/<owner>/<repo>/actions/runs/<id>/jobs`, `/check-runs/<id>/annotations`).
-- `build-test` stops at the first failing step: after a fix, the next step may fail.
+- `build-test` stops at its first failing step: a fix may expose the next.
 - A failed test is in its `test-shard` log, not `build-test`. One shard locally: `PLEXUS_TEST_SHARD=2/4 pytest`.
 - Branch rules require `build-test (3.14)`: it must fail, never be skipped, when a shard fails. A new shard
   count changes the matrix, `PLEXUS_TEST_SHARD` and the file count in the coverage step.
@@ -202,9 +202,8 @@ schema needs no `CREATE EXTENSION`.
 Start with `python tools/verify.py`: ruff on the changed Python files,
 `mypy netcontrol templates`, the pytest files that import or name the changed
 modules (skipped without `PLEXUS_TEST_PG_URL`), frontend lint, typecheck and
-`vitest related`, the wiki and rule checks, and an agent index rebuild (as
-CI does). `--list` shows the plan,
-`--full` adds `npm run build`, and `--strict` exits nonzero if any planned step is skipped.
+`vitest related`, the wiki and rule checks, and an agent index rebuild (as CI does). `--list` shows the plan,
+`--full` adds `npm run build`, and `--strict` fails if a planned step is skipped.
 A strict pass is not a full CI pass. Test selection is a heuristic: a module imported
 by many tests (`routes.database`, `conftest.py`) is left to CI, and a test that
 reaches the module only through the API can be missed; add those by name. The
@@ -222,11 +221,10 @@ table covers what it does not (bandit, coverage gates).
 
 ## Gotchas
 
-- Never point `PLEXUS_TEST_PG_URL` at a database you care about; conftest drops it. Parallel runs need different
-  database names (see above).
-- Python 3.14 is required: the code uses PEP 758 `except A, B:` (`SyntaxError` on older interpreters).
-- The CI Postgres service digest should match `docker-compose.yml`'s `postgres` image; check both when bumping
-  (Dependabot does not update workflow service images).
+- Never point `PLEXUS_TEST_PG_URL` at a database you care about; conftest drops it.
+- Python 3.14 is required: the code uses PEP 758 `except A, B:` (`SyntaxError` before it).
+- The CI Postgres service digest should match `docker-compose.yml`'s `postgres` image; bump both
+  (Dependabot skips workflow service images).
 - `templates/` is linted, type-checked and bandit-scanned but not in `--cov`.
-- Frontend tests run in Vitest's node environment and render with `react-dom/server`; no jsdom or Testing Library.
+- Frontend tests run in Vitest's node environment and render with `react-dom/server`: no jsdom, no Testing Library.
 - The tree mixes CRLF and LF; run `ruff format`/`--fix` only on files you changed, never directories.

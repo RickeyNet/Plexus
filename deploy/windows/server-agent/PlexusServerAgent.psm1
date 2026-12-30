@@ -14,7 +14,9 @@ $script:Manifest = Import-PowerShellDataFile -LiteralPath (Join-Path $PSScriptRo
 $script:Protocol = $script:Manifest.PrivateData.Protocol
 $script:SystemSid = 'S-1-5-18'
 $script:AdministratorsSid = 'S-1-5-32-544'
-$script:TaskSidPrefix = 'S-1-5-87-'  # NT TASK\<task path>: the scheduled tasks' own identities
+# sc.exe showsid PlexusServerAgent. This SID is stable across machines and
+# upgrades. Neither LOCAL SERVICE itself nor another service is a reader.
+$script:ServiceSid = 'S-1-5-80-245630484-3316466982-323354368-1818919763-2969102675'
 $script:ServiceName = '^[A-Za-z0-9_.$-]([A-Za-z0-9_.$ -]{0,198}[A-Za-z0-9_.$-])?\z'
 $script:VolumeName = '^[A-Za-z]:(\\[^\\/:*?"<>|\x00-\x1f]+)*\z'
 $script:Releases = @{ '17763' = '2019'; '20348' = '2022'; '26100' = '2025' }
@@ -52,8 +54,9 @@ function Write-PlexusFailure {
 }
 
 function Invoke-PlexusCim {
-    param([Parameter(Mandatory)][string]$ClassName, [string]$Filter, [string[]]$Property)
+    param([Parameter(Mandatory)][string]$ClassName, [string]$Filter, [string[]]$Property, [string]$Namespace)
     $arguments = @{ ClassName = $ClassName; ErrorAction = 'Stop'; OperationTimeoutSec = 20 }
+    if ($Namespace) { $arguments.Namespace = $Namespace }
     if ($Filter) { $arguments.Filter = $Filter }
     if ($Property) { $arguments.Property = $Property }
     return @(Get-CimInstance @arguments)
@@ -193,6 +196,83 @@ function Get-PlexusServiceStates {
     return $result
 }
 
+function ConvertTo-PlexusStorageHealth {
+    param($Health, $Operational)
+    # MSFT_* HealthStatus and OperationalStatus are different enumerations.
+    # A predictive failure, failed medium, hardware error or loss of redundancy
+    # can be a secondary status even when the first operational status is OK.
+    # Compare as strings so null never casts to Healthy (0).
+    $state = switch ([string]$Health) {
+        '0' { 'healthy' }
+        '1' { 'degraded' }
+        '2' { return 'failed' }
+        default { 'unknown' }
+    }
+    foreach ($code in $Operational) {
+        if ($code -in 5, 6, 7, 53252, 53272, 53284) { return 'failed' }
+        if ($code -in 3, 53251) { $state = 'degraded' }
+        # Lost communication, maintenance etc. are not proof of good health.
+        if ($code -ne 2 -and $state -eq 'healthy') { $state = 'unknown' }
+    }
+    return $state
+}
+
+function Get-PlexusStorageItem {
+    param($Row, [string]$ClassName)
+    $item = [ordered]@{ name = 'Unnamed'; health = 'unknown' }
+    try {
+        # Use the underlying CIM numbers even if the Storage module has
+        # overlaid display strings on the PowerShell properties.
+        $fields = $Row.PSObject.Properties
+        if ($Row -is [Microsoft.Management.Infrastructure.CimInstance]) {
+            $fields = $Row.psBase.CimInstanceProperties
+        }
+        $name = ''
+        if ($fields['FriendlyName']) { $name = ([string]$fields['FriendlyName'].Value).Trim() }
+        if ($ClassName -eq 'MSFT_PhysicalDisk' -and $fields['DeviceId'] -and
+            [string]$fields['DeviceId'].Value -match '^\d+$') {
+            $name = ("Disk $($fields['DeviceId'].Value) $name").Trim()
+        }
+        if ($name) { $item.name = $name.Substring(0, [math]::Min(200, $name.Length)) }
+        $health, $operational = $null, $null
+        if ($fields['HealthStatus']) { $health = $fields['HealthStatus'].Value }
+        if ($fields['OperationalStatus']) { $operational = $fields['OperationalStatus'].Value }
+        $item.health = ConvertTo-PlexusStorageHealth $health $operational
+        if ($ClassName -eq 'MSFT_StoragePool' -and $fields['IsReadOnly'] -and $fields['IsReadOnly'].Value -is [bool]) {
+            $item.read_only = $fields['IsReadOnly'].Value
+        }
+    } catch {
+        # A property unavailable on this disk must not hide the other disks.
+        Write-PlexusFailure $ClassName $_
+    }
+    return $item
+}
+
+function Get-PlexusStorageCheck {
+    param([string]$ClassName, [int]$Limit)
+    $properties = @('FriendlyName', 'HealthStatus', 'OperationalStatus')
+    $filter = ''
+    if ($ClassName -eq 'MSFT_PhysicalDisk') { $properties += 'DeviceId' }
+    if ($ClassName -eq 'MSFT_StoragePool') {
+        $filter = 'IsPrimordial = FALSE'  # exclude the system's set of unallocated disks
+        $properties += 'IsReadOnly'
+    }
+    try {
+        $rows = @(Invoke-PlexusCim -Namespace 'root\Microsoft\Windows\Storage' -ClassName $ClassName -Property $properties -Filter $filter)
+        $items = @(foreach ($row in $rows) { Get-PlexusStorageItem $row $ClassName })
+        # Don't let healthy disks crowd a failure out of the bounded report.
+        $rank = @{ failed = 0; degraded = 1; unknown = 2; healthy = 3 }
+        return [ordered]@{
+            status = 'ok'
+            total  = $rows.Count
+            items  = @($items | Sort-Object { $rank[$_.health] }, { $_.name } | Select-Object -First $Limit)
+        }
+    } catch {
+        Write-PlexusFailure $ClassName $_
+        return [ordered]@{ status = 'error' }
+    }
+}
+
 function New-PlexusHealthReport {
     param([Parameter(Mandatory)]$Settings)
     $release, $kernel, $cpu, $memory, $uptime = 'unknown', 'unknown', $null, $null, $null
@@ -219,7 +299,15 @@ function New-PlexusHealthReport {
         services       = Get-PlexusServiceStates -Services $Settings.services
         # Containers on Windows are not read: unavailable neither raises nor clears an alert.
         docker         = & $unavailable
-        storage        = [ordered]@{ md = & $unavailable; zfs = & $unavailable }
+        storage        = [ordered]@{
+            md = & $unavailable
+            zfs = & $unavailable
+            windows = [ordered]@{
+                physical_disks = Get-PlexusStorageCheck 'MSFT_PhysicalDisk' $script:Protocol.MaxDisks
+                pools          = Get-PlexusStorageCheck 'MSFT_StoragePool' $script:Protocol.MaxArrays
+                virtual_disks  = Get-PlexusStorageCheck 'MSFT_VirtualDisk' $script:Protocol.MaxArrays
+            }
+        }
     }
 }
 
@@ -230,15 +318,15 @@ function ConvertTo-PlexusJson {
 
 function Test-PlexusAclEntries {
     # True when only SYSTEM and Administrators own or can change the file, and
-    # the only other readers are scheduled task identities.
+    # only the Plexus service can also read it.
     param([Parameter(Mandatory)][string]$Owner, [object[]]$Entries = @())
     $trusted = $script:SystemSid, $script:AdministratorsSid
     if ($trusted -notcontains $Owner) { return $false }
-    $readOnly = [int][System.Security.AccessControl.FileSystemRights]'ReadAndExecute, Synchronize'
+    $readOnly = [int][System.Security.AccessControl.FileSystemRights]'Read, Synchronize'
     foreach ($entry in $Entries) {
         if (-not $entry.Allow -or $trusted -contains $entry.Sid) { continue }
         $extra = [int]$entry.Rights -band (-bnot $readOnly)
-        if (-not ([string]$entry.Sid).StartsWith($script:TaskSidPrefix) -or $extra -ne 0) { return $false }
+        if ($entry.Sid -ne $script:ServiceSid -or $extra -ne 0) { return $false }
     }
     return $true
 }
@@ -247,6 +335,11 @@ function Get-PlexusFileSecurity {
     param([Parameter(Mandatory)][string]$Path)
     $sid = [System.Security.Principal.SecurityIdentifier]
     $acl = Get-Acl -LiteralPath $Path
+    # A null DACL would look like an empty rule list but grants everyone access.
+    $raw = [System.Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
+    if ($null -eq $raw.DiscretionaryAcl -or ([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]::ReparsePoint)) {
+        throw (New-PlexusError 'unsafe file or missing access control list')
+    }
     $entries = foreach ($rule in $acl.GetAccessRules($true, $true, $sid)) {
         [pscustomobject]@{
             Sid    = $rule.IdentityReference.Value
@@ -261,12 +354,11 @@ function Assert-PlexusFileProtected {
     param([Parameter(Mandatory)][string]$Path)
     $security = Get-PlexusFileSecurity -Path $Path
     if (-not (Test-PlexusAclEntries -Owner $security.Owner -Entries $security.Entries)) {
-        throw (New-PlexusError ('{0} must be owned by Administrators or SYSTEM and readable by no other account' -f (Split-Path -Leaf $Path)))
+        throw (New-PlexusError ('{0} must be owned by Administrators or SYSTEM and readable only by them and the Plexus service' -f (Split-Path -Leaf $Path)))
     }
 }
 
 function Protect-PlexusAgentFile {
-    # Owner Administrators, no inherited entries, full control for SYSTEM and Administrators only.
     param([Parameter(Mandatory)][string]$Path)
     $security = New-Object System.Security.AccessControl.FileSecurity
     $security.SetOwner((New-Object System.Security.Principal.SecurityIdentifier $script:AdministratorsSid))
@@ -276,6 +368,8 @@ function Protect-PlexusAgentFile {
         $rule = New-Object System.Security.AccessControl.FileSystemAccessRule $account, 'FullControl', 'Allow'
         $security.AddAccessRule($rule)
     }
+    $reader = [System.Security.Principal.SecurityIdentifier]::new($script:ServiceSid)
+    $security.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($reader, 'Read', 'Allow'))
     [System.IO.File]::SetAccessControl($Path, $security)
 }
 
@@ -377,13 +471,16 @@ function Set-PlexusServerAgentToken {
         throw (New-PlexusError 'the configuration folder does not exist')
     }
     $target = Join-Path $ConfigDirectory 'token.bin'
-    $pending = $target + '.new'
+    $pending = $target + '.' + [guid]::NewGuid().ToString('N') + '.new'
     $scope = [System.Security.Cryptography.DataProtectionScope]::LocalMachine
     $bytes = [System.Security.Cryptography.ProtectedData]::Protect([System.Text.Encoding]::UTF8.GetBytes($token), $null, $scope)
     try {
-        [System.IO.File]::WriteAllBytes($pending, $bytes)
+        $stream = [IO.File]::Open($pending, 'CreateNew', 'Write', 'None')
+        $stream.Dispose()
         Protect-PlexusAgentFile -Path $pending
+        [System.IO.File]::WriteAllBytes($pending, $bytes)
         if (Test-Path -LiteralPath $target -PathType Leaf) {
+            Assert-PlexusFileProtected -Path $target
             [System.IO.File]::Replace($pending, $target, [NullString]::Value)
         } else {
             [System.IO.File]::Move($pending, $target)
@@ -461,7 +558,7 @@ function Invoke-PlexusAgentRun {
 }
 
 function Invoke-PlexusServerAgent {
-    # The entry point. Without -Repeat: one report, as a scheduled task runs it.
+    # The entry point. Without -Repeat: one report, as the service runs it.
     # With -Repeat: one report every HealthInterval seconds until stopped.
     param(
         [ValidateSet('health', 'posture')][string]$Kind = 'health',

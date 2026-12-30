@@ -10,9 +10,15 @@ export interface MdArray {
   devices?: number; working?: number; failed: number; spares: number;
   sync?: 'resync' | 'recovery' | 'reshape' | 'check' | 'delayed' | 'pending'; progress?: number;
 }
+type WindowsStorageCheck = { status: 'error' } | {
+  status: 'ok';
+  total: number;
+  items: { name: string; health: 'healthy' | 'degraded' | 'failed' | 'unknown'; read_only?: boolean }[];
+};
 export type StorageReading = {
   md: Check & { total?: number; arrays?: MdArray[] };
   zfs: Check & { total?: number; pools?: { name: string; health: string }[] };
+  windows?: Record<'physical_disks' | 'pools' | 'virtual_disks', WindowsStorageCheck>;
 };
 export type SmartReading = Check & { total?: number; disks?: { name: string; health: 'passed' | 'failing' | 'unknown' }[] };
 export interface AgentSummary {
