@@ -146,7 +146,7 @@ agent must produce exactly these:
 | `error` | The read was tried and failed: access denied, a timeout, a COM or CIM error, a value the agent does not recognise. | Unknown. It never clears an open alert. |
 | `unsupported` | Not assessed on this system. | Shown as "Not assessed", neither failure nor clean. |
 | `null` (a number) | The value could not be read. | A gap in the chart, never a zero; a `null` volume keeps the disk alert as it was. |
-| a service state other than `active`, `inactive`, `missing` | Not running, not stopped (pending, paused, unknown). | Neither raises nor clears, until step 2 adds `paused` to the stopped states. |
+| a service state other than `active`, `inactive`, `missing`, `paused` | Not running, not stopped (pending, unknown). | Neither raises nor clears. `paused` counts as stopped and raises. |
 
 Two Windows traps the code must avoid:
 

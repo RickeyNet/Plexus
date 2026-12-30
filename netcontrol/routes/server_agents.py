@@ -51,6 +51,10 @@ _METRICS = (
     *posture.POSTURE_METRICS,
 )
 _STRICT = ConfigDict(extra="forbid", strict=True)
+# A required service in one of these states is not doing its work. systemd sends
+# inactive and failed, Windows inactive and paused; a service in between
+# (starting, stopping) or unreadable is unknown and neither raises nor clears.
+_STOPPED = frozenset({"inactive", "failed", "missing", "paused"})
 
 
 class Report(BaseModel):
@@ -316,7 +320,7 @@ def conditions(row: dict, now: datetime) -> dict[str, tuple[str | None, float | 
     elif all(value is not None for value in mounts):
         result["server_disk_percent"] = (None, None)
     services = list(health["services"].values())
-    stopped = sum(value in ("inactive", "failed", "missing") for value in services)
+    stopped = sum(value in _STOPPED for value in services)
     if stopped:
         result["server_service"] = (f"{stopped} required service(s) stopped or missing", float(stopped))
     elif all(value == "active" for value in services):
@@ -419,7 +423,7 @@ async def evaluate_agents() -> None:
 
 
 async def evaluate_all() -> None:
-    """One scheduled pass: the Linux agents, then the local host report."""
+    """One scheduled pass: the enrolled agents (Linux and Windows), then the local host report."""
     try:
         await evaluate_agents()
     finally:
