@@ -505,6 +505,7 @@ from netcontrol.routes.virtualization import (
     router as virtualization_router,
 )
 from netcontrol.routes.wireless import router as wireless_router
+from netcontrol.routes.workflows import router as workflows_router
 from netcontrol.sample_history import sample_history_move_loop
 from netcontrol.schedule_wake import run_on_schedule
 from netcontrol.scoped_dashboard import (
@@ -3080,6 +3081,11 @@ app.include_router(
 # Job schedules: reading needs jobs; a preview and every change jobs.write.
 app.include_router(
     job_schedules_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("jobs"))],
+)
+# Workflows: reading needs jobs; checking, creating, editing and deleting jobs.write.
+app.include_router(
+    workflows_router,
     dependencies=[Depends(require_auth), Depends(require_feature_method("jobs"))],
 )
 # Command runner: reading runs needs jobs, starting one jobs.write.

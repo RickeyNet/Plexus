@@ -1,0 +1,309 @@
+"""The checks of a workflow's steps and links (``netcontrol/workflow_graph.py``).
+
+Pure: no database. Every refusal names the step it is about.
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+
+import pytest
+from netcontrol import workflow_graph as wg
+
+
+def _job(key: str, saved_job_id: int = 1, **extra) -> dict:
+    return {"key": key, "name": key, "kind": "job", "saved_job_id": saved_job_id, **extra}
+
+
+def _approval(key: str, **extra) -> dict:
+    return {"key": key, "kind": "approval", **extra}
+
+
+def _link(source: str, target: str, on: str = "success") -> dict:
+    return {"from": source, "to": target, "on": on}
+
+
+def _graph(steps: list[dict], links: list[dict] | None = None) -> dict:
+    return {"format": 1, "steps": steps, "links": links or []}
+
+
+def _codes(errors: list[dict]) -> set[tuple[str | None, str]]:
+    return {(e["step"], e["code"]) for e in errors}
+
+
+EXAMPLE = _graph(
+    [
+        _job("pre_check", 1, inputs={"vlan_id": {"from": "input", "name": "vlan_id"}}),
+        _job("change", 2),
+        _job(
+            "post_check",
+            3,
+            inputs={"expected": {"from": "step", "step": "pre_check", "output": "hosts_ok"}},
+        ),
+        _job("rollback", 4),
+    ],
+    [
+        _link("pre_check", "change"),
+        _link("change", "post_check"),
+        _link("post_check", "rollback", "failure"),
+        _link("change", "rollback", "failure"),
+    ],
+)
+
+
+def test_the_design_example_passes_in_canonical_form():
+    graph, errors = wg.check_graph(EXAMPLE, input_names={"vlan_id"})
+    assert errors == []
+    assert graph["format"] == 1 and [s["key"] for s in graph["steps"]] == [
+        "pre_check",
+        "change",
+        "post_check",
+        "rollback",
+    ]
+    change = graph["steps"][1]
+    assert change == {
+        "key": "change",
+        "name": "change",
+        "kind": "job",
+        "needs": "any",
+        "saved_job_id": 2,
+        "inputs": {},
+        "partial_ok": False,
+    }
+    assert graph["links"] == EXAMPLE["links"]
+    assert wg.ancestors(graph)["rollback"] == {"pre_check", "change", "post_check"}
+    assert wg.ancestors(graph)["pre_check"] == set()
+
+
+def test_an_approval_step_gets_its_defaults_and_unknown_fields_are_dropped():
+    graph, errors = wg.check_graph(_graph([_approval("ok", colour="red", access_group_ids=[3, 3, 1])]))
+    assert errors == []
+    assert graph["steps"] == [
+        {
+            "key": "ok",
+            "name": "ok",
+            "kind": "approval",
+            "needs": "any",
+            "timeout_minutes": 1440,
+            "access_group_ids": [1, 3],
+            "note": "",
+        }
+    ]
+
+
+def test_a_loop_is_refused_and_names_each_step_in_it():
+    graph = _graph(
+        [_job("first"), _job("a"), _job("b"), _job("c")],
+        [_link("first", "a"), _link("a", "b"), _link("b", "c"), _link("c", "a", "failure")],
+    )
+    _, errors = wg.check_graph(graph)
+    assert _codes(errors) == {("a", "cycle"), ("b", "cycle"), ("c", "cycle")}
+    assert all("a, b, c" in e["message"] and f"'{e['step']}'" in e["message"] for e in errors)
+
+
+def test_a_step_that_follows_itself_is_a_loop():
+    _, errors = wg.check_graph(_graph([_job("a")], [_link("a", "a", "always")]))
+    assert _codes(errors) == {("a", "cycle")}
+    assert "'a'" in errors[0]["message"]
+
+
+def test_a_step_no_path_leads_to_is_refused_by_name():
+    # ``tail`` hangs off a loop: no step that starts the run reaches it.
+    graph = _graph(
+        [_job("first"), _job("c"), _job("d"), _job("tail")],
+        [_link("c", "d"), _link("d", "c"), _link("d", "tail")],
+    )
+    _, errors = wg.check_graph(graph)
+    assert _codes(errors) == {("c", "cycle"), ("d", "cycle"), ("tail", "unreachable")}
+    unreachable = next(e for e in errors if e["code"] == "unreachable")
+    assert "'tail'" in unreachable["message"] and "can never run" in unreachable["message"]
+
+
+def test_reachability_requires_one_consistent_set_of_results():
+    # Each of x and y can succeed separately, but not together. A join
+    # that accepts either may still feed another join requiring y.
+    steps = [
+        _job("end", needs="all"),
+        _job("join"),
+        _job("x"),
+        _job("y"),
+        _approval("gate"),
+    ]
+    links = [
+        _link("gate", "x"),
+        _link("gate", "y", "failure"),
+        _link("x", "join", "always"),
+        _link("y", "join", "always"),
+        _link("join", "end"),
+        _link("y", "end"),
+    ]
+    graph, errors = wg.check_graph(_graph(steps, links))
+    assert errors == []
+    assert wg.unordered_pairs(graph, ["x", "y"]) == []
+    steps[1]["needs"] = "all"
+    assert _codes(wg.check_graph(_graph(steps, links))[1]) == {("join", "unreachable"), ("end", "unreachable")}
+
+
+def test_multiple_alternatives_cannot_satisfy_a_contradictory_join():
+    # Each pair of these three requirements can hold, but not all three.
+    graph = _graph(
+        [_job("a"), _job("b"), _job("either"), _job("end", needs="all")],
+        [
+            _link("a", "either"),
+            _link("b", "either"),
+            _link("a", "end", "failure"),
+            _link("b", "end", "failure"),
+            _link("either", "end", "always"),
+        ],
+    )
+    assert _codes(wg.check_graph(graph)[1]) == {("end", "unreachable")}
+
+
+@pytest.mark.parametrize("sources", [("F", "C"), ("C", "F"), ("F",)])
+def test_independent_joins_do_not_multiply_the_gate_search(monkeypatch, sources):
+    # Count distinct search work as it happens, so a regression stops well
+    # before trying all 2**22 combinations. Keep the real cache in place.
+    states = 0
+
+    def bounded_cache(**kwargs):
+        def decorate(search):
+            @lru_cache(**kwargs)
+            def counted(*args):
+                nonlocal states
+                states += 1
+                assert states <= 2 * wg.MAX_STEPS
+                return search(*args)
+
+            return counted
+
+        return decorate
+
+    monkeypatch.setattr(wg, "lru_cache", bounded_cache)
+    steps = [_approval("gate"), _job("S"), _job("F"), _job("C"), _job("K"), _job("end", needs="all")]
+    links = [
+        _link("gate", "S"),
+        _link("gate", "F", "failure"),
+        *(_link(source, "K", "always") for source in sources),
+        _link("S", "end", "always"),
+        _link("K", "end", "always"),
+    ]
+    for i in range(22):
+        start, join = f"R{i}", f"J{i}"
+        steps.extend([_job(start), _job(join)])
+        links.extend([_link(start, join, "always"), _link("C", join, "always"), _link(join, "end", "always")])
+
+    assert len(steps) == 50
+    _, errors = wg.check_graph(_graph(steps, links))
+    assert states > 0
+    if "C" in sources:
+        assert errors == []
+    else:
+        assert _codes(errors) == {("end", "unreachable")}
+        assert "'end'" in errors[0]["message"]
+
+
+def test_a_graph_where_no_step_can_start():
+    _, errors = wg.check_graph(_graph([_job("a"), _job("b")], [_link("a", "b"), _link("b", "a")]))
+    assert _codes(errors) == {("a", "cycle"), ("b", "cycle"), (None, "no_start")}
+
+
+def test_too_many_steps_names_the_first_one_over_the_limit():
+    steps = [_approval(f"s{i}") for i in range(wg.MAX_STEPS)]
+    assert wg.check_graph(_graph(steps))[1] == []
+    _, errors = wg.check_graph(_graph([*steps, _approval("one_more")]))
+    assert _codes(errors) == {("one_more", "too_many_steps")}
+    assert "at most 50 steps" in errors[0]["message"] and "'one_more'" in errors[0]["message"]
+
+
+def test_too_many_links_and_too_large():
+    steps = [_approval(f"s{i}") for i in range(21)]
+    links = [_link(f"s{a}", f"s{b}") for a in range(21) for b in range(a + 1, 21)]
+    assert len(links) == 210
+    assert wg.check_graph(_graph(steps, links[: wg.MAX_LINKS]))[1] == []
+    assert _codes(wg.check_graph(_graph(steps, links))[1]) == {(None, "too_many_links")}
+
+    wide = {f"input_{n}": {"from": "input", "name": "a_workflow_input_with_a_long_name"} for n in range(60)}
+    big = _graph([_job(f"s{i}", inputs=wide) for i in range(wg.MAX_STEPS)])
+    _, errors = wg.check_graph(big, input_names={"a_workflow_input_with_a_long_name"})
+    assert _codes(errors) == {(None, "too_large")}
+
+
+def test_no_steps_and_wrong_shapes():
+    assert _codes(wg.check_graph(None)[1]) == {(None, "graph")}
+    assert _codes(wg.check_graph({"steps": "x"})[1]) == {(None, "graph")}
+    assert _codes(wg.check_graph(_graph([]))[1]) == {(None, "no_steps")}
+    assert _codes(wg.check_graph({"format": 2, "steps": [_job("a")]})[1]) == {(None, "format")}
+
+
+def test_step_fields_are_checked_with_the_step_named():
+    steps = [
+        _job("a"),
+        _job("a"),
+        {"key": "9bad", "kind": "job", "saved_job_id": 1},
+        {"key": "odd", "kind": "loop"},
+        {"key": "nojob", "kind": "job"},
+        _job("flag", partial_ok="yes"),
+        _job("need", needs="first"),
+        _approval("slow", timeout_minutes=10081),
+        _approval("note", note="x" * 501),
+        _approval("who", access_group_ids=["admins"]),
+    ]
+    _, errors = wg.check_graph(_graph(steps))
+    assert _codes(errors) == {
+        ("a", "key"),
+        ("9bad", "key"),
+        ("odd", "kind"),
+        ("nojob", "saved_job_missing"),
+        ("flag", "partial_ok"),
+        ("need", "needs"),
+        ("slow", "timeout_minutes"),
+        ("note", "note"),
+        ("who", "access_group_ids"),
+    }
+
+
+def test_links_are_checked():
+    steps = [_job("a"), _job("b")]
+    _, errors = wg.check_graph(_graph(steps, [_link("a", "ghost")]))
+    assert _codes(errors) == {(None, "link")} and "'ghost'" in errors[0]["message"]
+    _, errors = wg.check_graph(_graph(steps, [_link("a", "b", "maybe")]))
+    assert _codes(errors) == {("b", "link")}
+    _, errors = wg.check_graph(_graph(steps, [_link("a", "b"), _link("a", "b", "failure")]))
+    assert _codes(errors) == {("b", "link")} and "only one link" in errors[0]["message"]
+
+
+def test_a_value_comes_from_a_workflow_input_or_an_earlier_step():
+    def check(binding, **kw):
+        graph = _graph(
+            [_job("a"), _job("b", inputs={"vlan": binding}), _job("side"), _approval("gate")],
+            [_link("a", "b"), _link("gate", "b")],
+        )
+        return wg.check_graph(graph, **kw)[1]
+
+    assert check({"from": "input", "name": "vlan_id"}, input_names={"vlan_id"}) == []
+    assert check({"from": "step", "step": "a", "output": "hosts_failed"}) == []
+    assert check({"from": "step", "step": "gate", "output": "status"}) == []
+    for binding, part in (
+        ({"from": "input", "name": "vlan_id"}, "does not have"),
+        ({"from": "step", "step": "ghost", "output": "status"}, "does not exist"),
+        ({"from": "step", "step": "side", "output": "status"}, "does not come before"),
+        ({"from": "step", "step": "b", "output": "status"}, "does not come before"),
+        ({"from": "step", "step": "a", "output": "uplink_count"}, "does not give"),
+        ({"from": "step", "step": "gate", "output": "job_id"}, "does not give"),
+        ({"from": "nowhere"}, "must come from"),
+        ("120", "must come from"),
+    ):
+        errors = check(binding)
+        assert _codes(errors) == {("b", "binding")}, binding
+        assert part in errors[0]["message"] and "'b'" in errors[0]["message"]
+
+
+def test_steps_that_can_run_at_the_same_time():
+    graph, errors = wg.check_graph(
+        _graph(
+            [_job("a"), _job("left"), _job("right"), _job("end")],
+            [_link("a", "left"), _link("a", "right"), _link("left", "end"), _link("right", "end")],
+        )
+    )
+    assert errors == []
+    assert wg.unordered_pairs(graph, ["a", "left", "right", "end"]) == [("left", "right")]

@@ -1,6 +1,9 @@
 # Workflows: saved jobs run as steps, with branches, joins and approvals
 
-Status: proposed. Nothing is built. This extends
+Status: partly built. The checks of a graph, the `workflows`,
+`workflow_access_groups` and `workflow_runs` tables and the workflow API
+(create, read, edit, copy, delete, validate) exist; `evaluate`, the engine,
+the run routes and the pages do not. This extends
 [saved jobs](2026-12-29-saved-jobs-design.md) and
 [job schedules](2026-12-29-job-schedules-design.md). The decisions below were
 made by the assistant from the saved job, schedule and job queue code as it is

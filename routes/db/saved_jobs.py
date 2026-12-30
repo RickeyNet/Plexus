@@ -110,14 +110,21 @@ def _decode(row: dict | None) -> dict | None:
 
 
 def saved_job_access_condition(
-    user_id: int | None, access_group_ids: Iterable[int], alias: str = "s"
+    user_id: int | None,
+    access_group_ids: Iterable[int],
+    alias: str = "s",
+    *,
+    link_table: str = "saved_job_access_groups",
+    link_column: str = "saved_job_id",
 ) -> tuple[str, tuple]:
     """A SQL condition (and its parameters) keeping the saved jobs user
     ``user_id`` may see and use: their own, those shared with everyone, and
     those shared with one of ``access_group_ids`` (the access groups they
     are in). A ``groups`` saved job with no rows left is its owner's alone.
     ``user_id`` ``None``: no condition (an admin or the server API token).
-    ``alias`` is a fixed identifier."""
+    ``alias`` is a fixed identifier. ``link_table`` and ``link_column``
+    (fixed identifiers too) name the sharing rows of another table that
+    follows the same rule (a workflow, ``routes.db.workflows``)."""
     if user_id is None:
         return "", ()
     a = alias
@@ -126,8 +133,8 @@ def saved_job_access_condition(
     ids = tuple(sorted({int(g) for g in access_group_ids}))
     if ids:
         parts.append(
-            f"({a}.visibility = 'groups' AND EXISTS (SELECT 1 FROM saved_job_access_groups ag "
-            f"WHERE ag.saved_job_id = {a}.id AND ag.group_id IN ({','.join('?' * len(ids))})))"
+            f"({a}.visibility = 'groups' AND EXISTS (SELECT 1 FROM {link_table} ag "
+            f"WHERE ag.{link_column} = {a}.id AND ag.group_id IN ({','.join('?' * len(ids))})))"
         )
         params.extend(ids)
     return "(" + " OR ".join(parts) + ")", tuple(params)
@@ -169,15 +176,24 @@ async def relink_saved_job_playbooks() -> int:
         await db.close()
 
 
-async def get_saved_job(saved_job_id: int, *, viewer_id: int | None = None) -> dict | None:
+async def get_saved_job(
+    saved_job_id: int, *, viewer_id: int | None = None, resolve_playbook: bool = False
+) -> dict | None:
     """One saved job with ``access_group_ids`` and, for user ``viewer_id``,
     ``my_credential_id`` / ``my_credential_name``; ``None`` when unknown.
+    ``resolve_playbook`` applies the filename fallback of
+    ``relink_saved_job_playbooks`` to this result only, without writing.
     Access is the caller's to check."""
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(f"{_SELECT} WHERE s.id = ?", (int(viewer_id or 0), int(saved_job_id)))  # nosec B608 - fixed text
         row = _decode(row_to_dict(await cursor.fetchone()))
         if row is not None:
+            if resolve_playbook and row.get("playbook_id") is None and row.get("playbook_filename"):
+                cursor = await db.execute(
+                    "SELECT MIN(id) AS id FROM playbooks WHERE filename = ?", (row["playbook_filename"],)
+                )
+                row["playbook_id"] = (row_to_dict(await cursor.fetchone()) or {}).get("id")
             await _attach_access_groups(db, [row])
         return row
     finally:

@@ -19,6 +19,9 @@ Tables:
     job_schedules     - a saved job run once or on a calendar as its creator (migration 0265)
     job_schedule_runs - what a schedule decided for each start that came due: a job, or why none
                         (migration 0266), and whether its notice was settled (migration 0267)
+    workflows         - saved jobs run as steps with links between them, with workflow_access_groups
+                        (who it is shared with) and workflow_runs (a run and its own copy of the
+                        steps; migration 0269)
     command_runs      - read-only show commands run on hosts, with command_run_hosts and command_run_outputs
                         (what each host answered per command; migration 0216; alert_id, the alert
                         a run was made for: migration 0217)
@@ -734,6 +737,73 @@ CREATE TABLE IF NOT EXISTS job_schedule_runs (
 );
 CREATE INDEX IF NOT EXISTS idx_job_schedule_runs_open
     ON job_schedule_runs (deadline_utc) WHERE closed_at IS NULL;
+
+-- Workflows: saved jobs run as steps, with links that say what follows a
+-- success, a failure or either (netcontrol/routes/workflows.py,
+-- routes/db/workflows.py, netcontrol/workflow_graph.py; migration 0269).
+CREATE TABLE IF NOT EXISTS workflows (
+    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    name               TEXT    NOT NULL,
+    description        TEXT    NOT NULL DEFAULT '',
+    owner_id           INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    owner_name         TEXT    NOT NULL DEFAULT '',
+    -- private, groups (workflow_access_groups) or everyone
+    visibility         TEXT    NOT NULL DEFAULT 'private',
+    -- {"format": 1, "steps": [...], "links": [...]}
+    graph_json         TEXT    NOT NULL DEFAULT '{}',
+    -- The inputs asked for at a start: a task input schema without secrets.
+    inputs_schema_json TEXT    NOT NULL DEFAULT '[]',
+    exclusive          INTEGER NOT NULL DEFAULT 1,
+    max_run_minutes    INTEGER NOT NULL DEFAULT 1440,
+    notify_channel_ids TEXT    NOT NULL DEFAULT '[]',
+    -- Goes up by one with every saved change.
+    version            INTEGER NOT NULL DEFAULT 1,
+    created_at         TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at         TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_by         TEXT    NOT NULL DEFAULT '',
+    last_started_at    TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_workflows_owner_name
+    ON workflows (owner_id, LOWER(name)) WHERE owner_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS workflow_access_groups (
+    workflow_id INTEGER NOT NULL REFERENCES workflows(id) ON DELETE CASCADE,
+    group_id    INTEGER NOT NULL REFERENCES access_groups(id) ON DELETE CASCADE,
+    PRIMARY KEY (workflow_id, group_id)
+);
+
+-- A run of a workflow. It keeps its own copy of the steps and links and the
+-- version it started from, so a later edit or delete of the workflow changes
+-- no run that exists (workflow_id becomes NULL, workflow_name stays).
+CREATE TABLE IF NOT EXISTS workflow_runs (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    workflow_id      INTEGER REFERENCES workflows(id) ON DELETE SET NULL,
+    workflow_name    TEXT    NOT NULL DEFAULT '',
+    workflow_version INTEGER NOT NULL DEFAULT 0,
+    exclusive        INTEGER NOT NULL DEFAULT 1,
+    graph_json       TEXT    NOT NULL DEFAULT '{}',
+    inputs_json      TEXT    NOT NULL DEFAULT '{}',
+    started_by_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    started_by       TEXT    NOT NULL DEFAULT '',
+    -- running, held, cancelling (not ended); success, failed, cancelled
+    state            TEXT    NOT NULL DEFAULT 'running',
+    reason           TEXT    NOT NULL DEFAULT '',
+    state_rev        INTEGER NOT NULL DEFAULT 0,
+    host_ids         TEXT    DEFAULT NULL,
+    started_at       TEXT    NOT NULL DEFAULT (datetime('now')),
+    deadline_utc     TEXT,
+    advanced_at      TEXT,
+    finished_at      TEXT,
+    cancelled_by     TEXT    NOT NULL DEFAULT '',
+    notified_at      TEXT
+);
+-- One run at a time of a workflow that asks for it.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_runs_exclusive
+    ON workflow_runs (workflow_id)
+    WHERE exclusive = 1 AND state IN ('running', 'held', 'cancelling');
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_open
+    ON workflow_runs (advanced_at) WHERE state IN ('running', 'held', 'cancelling');
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_workflow ON workflow_runs (workflow_id);
 
 CREATE TABLE IF NOT EXISTS command_runs (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -5433,3 +5503,4 @@ from routes.db.vendor_status import *  # noqa: E402,F403
 from routes.db.virtualization import *  # noqa: E402,F403
 from routes.db.webhooks import *  # noqa: E402,F403
 from routes.db.wireless import *  # noqa: E402,F403
+from routes.db.workflows import *  # noqa: E402,F403
