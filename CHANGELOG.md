@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Topology: `GET /api/topology/path/failure` shows how a flow and its replies would travel if up to four devices, links or interfaces failed together. It checks static, equal-cost, OSPF and BGP routes using stored data only, shows the new path or where traffic stops, and explains when the answer is unknown. The check requires access to the whole map.
 - Added: Topology: Plexus now also collects what a device would route by if a link or neighbor were lost: the OSPF database, every BGP path of the prefixes that matter, HSRP and VRRP group state, port channel members, spanning tree and firewall pair state. It is read with the route table, on the same SSH session, by the monitoring poll and by **Sources > All other devices (SSH) > Collect**. A platform it cannot be read from is recorded as unknown. Nothing on the screen uses it yet. See [Routing state for backup paths](docs/path-trace.md#routing-state-for-backup-paths).
 - Fixed: **Rollback** now works for a deployment whose verification passed or failed. Before, it was refused for both, so a successful deployment could only be rolled back in its first minute. While the verification runs, rollback asks you to wait, and two requests at once start one rollback. See [Roll back](docs/deployments.md#roll-back).
 - Fixed: The [Software Versions export](docs/software-versions.md#export-to-excel) now uses the page's labels for filters, lifecycle statuses and alert severities. For example, **Summary** shows **Meraki** and **Ended** instead of `meraki` and `end_of_life`.
