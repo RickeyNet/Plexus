@@ -1,0 +1,670 @@
+"""Device definitions read by the monitoring poll
+(netcontrol/device_definitions): each kind of reading (CPU, memory and
+uptime, readers by name, declared power, fan and temperature tables, special
+readings) on central and through a remote poller's work, a broken
+definition refused with its line and never in the way of the others, and
+unchanged results for the vendors supported before. An invented vendor
+under the reserved enterprise number 99999; invented hosts only."""
+
+from __future__ import annotations
+
+import copy
+import json
+
+import netcontrol.routes.metrics_engine as metrics_engine
+import netcontrol.routes.state as state
+import pytest
+import routes.database as db
+from netcontrol import (
+    custom_oids,
+    device_definitions as dd,
+    environment_health as env,
+    health_checks as hc,
+    remote_poller as rp,
+    snmp_health as sh,
+)
+from netcontrol.remote_poller_protocol import clean_result
+
+from snmp_health_fakes import SYS_UPTIME, Agent, add_host, evaluate, open_alerts, poll
+from test_meraki_topology import api  # noqa: F401 - the fixture is used by name
+from test_remote_pollers import _WORK, _poller_call, _setup
+
+BASE = "1.3.6.1.4.1.99999"
+CPU = f"{BASE}.1.1.1"
+MEM_USED = f"{BASE}.1.2.1"
+MEM_TOTAL = f"{BASE}.1.2.2"
+PSU_NAME = f"{BASE}.2.1.2"
+PSU_STATE = f"{BASE}.2.1.3"
+SENSOR_NAME = f"{BASE}.3.1.2"
+SENSOR_STATE = f"{BASE}.3.1.3"
+SESSIONS = f"{BASE}.4.1.0"
+MODE = f"{BASE}.4.2.0"
+TUNNEL_NAME = f"{BASE}.5.1.2"
+TUNNEL_BYTES = f"{BASE}.5.1.3"
+TCP_ESTAB = "1.3.6.1.2.1.6.9.0"  # tcpCurrEstab
+MB = 1048576
+
+ACME = f"""\
+schema: 1
+key: acme_gateway
+revision: 3
+title: Acme Gateway
+vendor: Acme
+device_type: acme_gateway
+also_device_types: [acme_gateway_ha]
+category: firewall
+
+match:
+  sys_object_id: ["{BASE}.1"]
+  sys_descr_any: [acme]
+
+identity:
+  version:
+    - oid: "{BASE}.1.9.0"
+      after: "v"
+      until: ","
+
+cpu:
+  oid: "{CPU}"
+  walk: true
+memory:
+  used: "{MEM_USED}"
+  total: "{MEM_TOTAL}"
+
+health:
+  - use: standard
+  - table: psu
+    kinds: [power]
+    state_oid: "{PSU_STATE}"
+    states: {{1: [ok, ok], 2: [failed, down], 3: [not present, absent]}}
+    name_oid: "{PSU_NAME}"
+  - table: sensors
+    kinds: [fan, temperature]
+    state_oid: "{SENSOR_STATE}"
+    states: {{1: [normal, ok], 2: [warning, down], 3: [critical, down]}}
+    name_oid: "{SENSOR_NAME}"
+    kind_by_name:
+      - {{any: [fan], kind: fan}}
+      - {{any: [temp, thermal], kind: temperature}}
+    severities: {{2: warning, 3: critical}}
+
+readings:
+  - metric_name: acme_sessions
+    label: Active sessions
+    oid: "{SESSIONS}"
+    type: gauge
+  - metric_name: acme_mode
+    label: Mode
+    oid: "{MODE}"
+    type: enum
+    enum: {{1: active, 2: standby}}
+  - metric_name: acme_tunnel_bytes
+    label: Tunnel bytes
+    oid: "{TUNNEL_BYTES}"
+    table: true
+    label_oid: "{TUNNEL_NAME}"
+    type: gauge
+    aggregate: sum
+"""
+
+# What an invented Acme gateway answers: two processors, 512 of 2048 MB
+# used, a failed and an absent power supply, a critical temperature sensor,
+# a fan in warning, a row no rule names, a fan in a state the definition
+# does not list, and two tunnels.
+ROWS = {
+    f"{SYS_UPTIME}.0": 360000,
+    f"{CPU}.1": 30,
+    f"{CPU}.2": 50,
+    f"{MEM_USED}.1": 512 * MB,
+    f"{MEM_TOTAL}.1": 2048 * MB,
+    f"{PSU_STATE}.1": 1,
+    f"{PSU_STATE}.2": 2,
+    f"{PSU_STATE}.3": 3,
+    f"{SENSOR_STATE}.1": 1,
+    f"{SENSOR_STATE}.2": 3,
+    f"{SENSOR_STATE}.3": 2,
+    f"{SENSOR_STATE}.4": 2,
+    f"{SENSOR_STATE}.5": 9,
+    f"{TUNNEL_BYTES}.1": 100,
+    f"{TUNNEL_BYTES}.2": 250,
+    f"{TUNNEL_NAME}.1": "tun-a",
+    f"{TUNNEL_NAME}.2": "tun-b",
+}
+ANSWERS = {
+    f"{PSU_NAME}.2": "PSU B",
+    f"{SENSOR_NAME}.2": "Inlet Temp",
+    f"{SENSOR_NAME}.3": "Fan Tray 1",
+    f"{SENSOR_NAME}.4": "Mystery",
+    f"{SENSOR_NAME}.5": "Fan Tray 2",
+    SESSIONS: 412,
+    MODE: 2,
+}
+CUSTOM_METRICS = {"custom_acme_sessions": 412.0, "custom_acme_mode": 2.0, "custom_acme_tunnel_bytes": 350.0}
+
+
+def _reset() -> None:
+    dd.install(None)
+    custom_oids.clear_cache()
+    custom_oids._COUNTERS.clear()
+    hc.forget_all()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_state():
+    _reset()
+    yield
+    _reset()
+
+
+def _acme() -> dd.Definition:
+    return dd.parse_definition(ACME)
+
+
+def _line(text: str, needle: str) -> int:
+    return next(n for n, line in enumerate(text.splitlines(), start=1) if needle in line)
+
+
+def _by_index(state: dict) -> dict[str, dict]:
+    return {str(item["index"]): item for item in state["items"]}
+
+
+def _assert_acme_reading(result: dict) -> None:
+    """Every kind of reading of the Acme definition, in a poll result."""
+    # CPU, memory, uptime: the definition's OID map, read by the generic rules.
+    assert result["cpu_percent"] == 40.0
+    assert result["memory_percent"] == 25.0
+    assert result["uptime_seconds"] == 3600
+    # A declared table of one kind: every present row is a power supply.
+    power = _by_index(result["power_supply_health"])
+    assert result["power_supply_health"]["source"] == "def_acme_gateway_psu"
+    assert result["power_supply_health"]["vendor"] == "Acme"
+    assert {index: item["class"] for index, item in power.items()} == {"1": sh.OK, "2": sh.DOWN}
+    assert (power["2"]["name"], power["2"]["status"]) == ("PSU B", "failed")
+    assert result["power_supply_health"]["down_count"] == 1
+    # A declared table of two kinds: the row's name tells which.
+    fans = _by_index(result["fan_health"])
+    assert {index: item["class"] for index, item in fans.items()} == {"3": sh.DOWN, "5": sh.TRANSITIONAL}
+    assert fans["3"]["name"] == "Fan Tray 1" and fans["5"]["status"] == "state 9"
+    temperature = _by_index(result["temperature_health"])
+    assert list(temperature) == ["2"]
+    assert (temperature["2"]["name"], temperature["2"]["severity"]) == ("Inlet Temp", "critical")
+    # Readers by name: the standard tables are still asked for.
+    assert "bgp_health" in result
+    # Special readings: a scalar, an enum and a table.
+    assert result["custom_metrics"] == CUSTOM_METRICS
+
+
+# ── The format ───────────────────────────────────────────────────────────────
+
+
+def test_a_definition_compiles_to_an_oid_map_a_plan_and_readings():
+    definition = _acme()
+    assert (definition.key, definition.revision, definition.vendor) == ("acme_gateway", 3, "Acme")
+    assert definition.device_types == ("acme_gateway", "acme_gateway_ha")
+    assert definition.match.sys_object_id == (f"{BASE}.1",) and definition.match.sys_descr_any == ("acme",)
+    assert definition.identity["version"][0] == dd.IdentitySource(oid=f"{BASE}.1.9.0", after="v", until=",")
+    # A section left out takes the fallback entry's value (uptime).
+    assert definition.oid_map("acme_gateway_ha") == {
+        "vendor": "Acme",
+        "device_type": "acme_gateway_ha",
+        "cpu_oid": CPU,
+        "cpu_walk": 1,
+        "mem_used_oid": MEM_USED,
+        "mem_free_oid": "",
+        "mem_total_oid": MEM_TOTAL,
+        "uptime_oid": "1.3.6.1.2.1.1.3",
+    }
+    assert definition.plan is not None
+    assert definition.plan[: len(hc.STANDARD)] == hc.STANDARD
+    psu, sensors = (chain.sources[0] for chain in definition.plan[len(hc.STANDARD) :])
+    assert isinstance(psu, sh.TableSource) and isinstance(sensors, sh.TableSource)
+    assert (psu.key, psu.kinds, psu.absent) == ("def_acme_gateway_psu", frozenset({env.KIND_POWER}), frozenset({3}))
+    assert psu.states == {1: ("ok", sh.OK), 2: ("failed", sh.DOWN)}
+    assert sensors.kinds == frozenset({env.KIND_FAN, env.KIND_TEMPERATURE})
+    assert sensors.severities == {2: "warning", 3: "critical"}
+    assert sensors.kind_of is not None
+    assert sensors.kind_of({SENSOR_NAME: "CPU THERMAL zone"}) == env.KIND_TEMPERATURE
+    assert sensors.kind_of({SENSOR_NAME: "Mystery"}) is None
+    assert [entry.metric for entry in definition.readings] == list(CUSTOM_METRICS)
+
+
+def test_a_use_item_names_one_reader_a_chain_or_a_group():
+    text = ACME.replace(
+        "  - use: standard",
+        "  - use: [vrrpv3, vrrp]\n  - use: cisco_entity_sensor\n    kinds: [optics]\n  - use: standard_routing",
+    )
+    plan = dd.parse_definition(text).plan
+    assert plan is not None
+    assert plan[0] == hc.chain_of((hc.SOURCES["vrrpv3"], hc.SOURCES["vrrp"]))
+    assert plan[1].sources == (env.CISCO_SENSOR_THRESHOLDS,) and plan[1].kinds == frozenset({env.KIND_OPTICS})
+    assert plan[2:5] == hc.STANDARD_ROUTING
+    # Every reader of every plan has a name a definition can use.
+    named = {id(source) for source in hc.SOURCES.values()}
+    for chains in (*hc.DEVICE_PLANS.values(), hc.STANDARD):
+        assert all(id(source) in named for chain in chains for source in chain.sources)
+
+
+# ── A broken definition ──────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "path", "message"),
+    [
+        (
+            "states: {1: [ok, ok], 2: [failed, down], 3: [not present, absent]}",
+            "states: {1: [ok, ok], 2: [failed, broken], 3: [not present, absent]}",
+            "health[1].states.2[1]",
+            "class must be",
+        ),
+        (f'state_oid: "{PSU_STATE}"', "state_oid: psuStatus", "health[1].state_oid", "dotted numeric OID"),
+        ("  - use: standard", "  - use: no_such_reader", "health[0].use", "not a reader"),
+        ("    type: enum", "    type: sideways", "readings[1].type", "type must be one of"),
+        ("vendor: Acme", "vendr: Acme", "vendr", "unknown key"),
+        ("  walk: true", '  walk: "yes"', "cpu.walk", "true or false"),
+        ("category: firewall", "category: toaster", "category", "must be one of"),
+        ("    kinds: [power]", "    kinds: [power, optics]", "health[1].kinds[1]", "must be one of"),
+        ("revision: 3", "revision: three", "revision", "whole number"),
+        ("  sys_descr_any: [acme]", "  sys_descr_any: [a]", "match.sys_descr_any[0]", "2 to 64 characters"),
+    ],
+)
+def test_a_broken_definition_is_refused_with_the_line_at_fault(old, new, path, message):
+    assert ACME.count(old) == 1
+    text = ACME.replace(old, new)
+    with pytest.raises(dd.DefinitionError) as caught:
+        dd.parse_definition(text)
+    assert len(caught.value.problems) == 1
+    problem = caught.value.problems[0]
+    assert (problem.line, problem.path) == (_line(text, new), path)
+    assert message in problem.message
+    assert caught.value.line == problem.line
+    assert str(caught.value).startswith(f"line {problem.line}: {path}: ")
+
+
+def test_every_problem_of_a_definition_is_listed_in_line_order():
+    text = ACME.replace("category: firewall", "category: toaster").replace("  walk: true", "  walk: 7")
+    with pytest.raises(dd.DefinitionError) as caught:
+        dd.parse_definition(text)
+    assert [(p.path, p.line) for p in caught.value.problems] == [
+        ("category", _line(text, "category: toaster")),
+        ("cpu.walk", _line(text, "walk: 7")),
+    ]
+
+
+def test_yaml_that_is_not_a_plain_document_is_refused():
+    alias = ACME.replace("vendor: Acme", "vendor: &v Acme") + "os: *v\n"
+    with pytest.raises(dd.DefinitionError) as caught:
+        dd.parse_definition(alias)
+    assert "aliases" in str(caught.value) and caught.value.line == _line(alias, "os: *v")
+
+    with pytest.raises(dd.DefinitionError) as caught:
+        dd.parse_definition(ACME + "notes: [unclosed\n")
+    assert "YAML" in str(caught.value) and caught.value.line is not None
+
+    deep = ACME + "notes: {a: {b: {c: {d: {e: {f: 1}}}}}}\n"
+    with pytest.raises(dd.DefinitionError) as caught:
+        dd.parse_definition(deep)
+    assert "nested" in str(caught.value) and caught.value.line == _line(deep, "notes:")
+
+    with pytest.raises(dd.DefinitionError, match="64 KB"):
+        dd.parse_definition(ACME + "#" * (dd.MAX_BYTES + 1))
+    with pytest.raises(dd.DefinitionError, match="empty"):
+        dd.parse_definition("# nothing here\n")
+
+
+def test_a_definition_of_a_newer_format_is_not_loaded():
+    with pytest.raises(dd.DefinitionError) as caught:
+        dd.parse_definition(ACME.replace("schema: 1", "schema: 2"))
+    assert caught.value.newer_schema and caught.value.line == 1
+    assert "needs a newer Plexus" in str(caught.value)
+
+
+def test_a_definition_is_held_to_its_file_name_and_its_limits():
+    with pytest.raises(dd.DefinitionError) as caught:
+        dd.parse_definition(ACME, expected_key="other_name")
+    assert caught.value.problems[0].path == "key"
+
+    readings = "".join(f'  - metric_name: extra_{n}\n    oid: "{BASE}.9.{n}.0"\n' for n in range(dd.MAX_READINGS - 2))
+    with pytest.raises(dd.DefinitionError, match=f"at most {dd.MAX_READINGS} readings"):
+        dd.parse_definition(ACME + readings)
+
+    twice = ACME + f'  - metric_name: acme_sessions\n    oid: "{BASE}.9.1.0"\n'
+    with pytest.raises(dd.DefinitionError) as caught:
+        dd.parse_definition(twice)
+    assert caught.value.problems[0].path == "readings[3].metric_name"
+    assert "used twice" in caught.value.problems[0].message
+
+
+def test_a_declared_table_must_be_the_only_source_of_its_kinds():
+    text = ACME.replace("  - use: standard", "  - use: fortinet_hw_sensor")
+    with pytest.raises(dd.DefinitionError) as caught:
+        dd.parse_definition(text)
+    problem = caught.value.problems[0]
+    assert problem.path == "health[1].kinds" and problem.line == _line(text, "kinds: [power]")
+    assert "power is already read by fortinet_hw_sensor" in problem.message
+
+    several = ACME.replace(
+        "    kind_by_name:\n      - {any: [fan], kind: fan}\n      - {any: [temp, thermal], kind: temperature}\n", ""
+    )
+    with pytest.raises(dd.DefinitionError, match="needs kind_by_name"):
+        dd.parse_definition(several)
+
+
+def _folder(tmp_path) -> tuple[str, int]:
+    """A folder with a good file, a broken one, one that serves a device
+    type already served, and a file that is no definition; the broken
+    file's name and the line at fault."""
+    broken = (
+        ACME.replace("key: acme_gateway", "key: acme_bad")
+        .replace("device_type: acme_gateway", "device_type: acme_bad")
+        .replace("also_device_types: [acme_gateway_ha]\n", "")
+        .replace("[failed, down]", "[failed, broken]")
+    )
+    second = (
+        ACME.replace("key: acme_gateway", "key: zeta_gateway")
+        .replace("title: Acme Gateway", "title: Zeta Gateway")
+        .replace("also_device_types: [acme_gateway_ha]\n", "")
+    )
+    (tmp_path / "acme_gateway.yaml").write_text(ACME, encoding="utf-8")
+    (tmp_path / "acme_bad.yaml").write_text(broken, encoding="utf-8")
+    (tmp_path / "zeta_gateway.yaml").write_text(second, encoding="utf-8")
+    (tmp_path / "README.md").write_text("not a definition", encoding="utf-8")
+    return "acme_bad.yaml", _line(broken, "[failed, broken]")
+
+
+def test_a_broken_file_is_left_out_and_the_others_load(tmp_path):
+    name, line = _folder(tmp_path)
+    loaded = dd.load_folder(tmp_path)
+    assert [definition.key for definition in loaded.definitions] == ["acme_gateway"]
+    assert set(loaded.by_type) == {"acme_gateway", "acme_gateway_ha"}
+    problems = {problem.name: problem for problem in loaded.problems}
+    assert set(problems) == {name, "zeta_gateway"}
+    assert problems[name].problems[0].line == line
+    assert problems[name].problems[0].path == "health[1].states.2[1]"
+    assert f"line {line}: " in str(problems[name])
+    assert "acme_gateway is already served by Acme Gateway" in str(problems["zeta_gateway"])
+    # A folder that is not there: no definition, and no error raised.
+    assert dd.load_folder(tmp_path / "missing") == dd.Loaded()
+
+
+async def test_a_broken_definition_never_stops_the_poll_of_the_others(tmp_path, monkeypatch):
+    _folder(tmp_path)
+    dd.install(dd.load_folder(tmp_path))
+    # The broken definition's device type reads what it read without one.
+    assert dd.definition_for("acme_bad") is None
+    assert hc.plan_for_device("acme_bad") == hc.STANDARD
+    _group_id, bad_id = await add_host("acme_bad", "192.0.2.93")
+    result = await poll(monkeypatch, await db.get_host(bad_id), Agent(dict(ROWS), dict(ANSWERS)))
+    assert result["uptime_seconds"] == 3600 and "power_supply_health" not in result
+    assert "custom_metrics" not in result
+    # The good definition beside it is read in full.
+    group_id = await db.create_group("definitions-good")
+    good_id = await db.add_host(group_id, "gateway-b", "192.0.2.94", "acme_gateway")
+    _assert_acme_reading(await poll(monkeypatch, await db.get_host(good_id), Agent(dict(ROWS), dict(ANSWERS))))
+
+
+# ── The central poll ─────────────────────────────────────────────────────────
+
+
+async def test_the_poll_reads_each_kind_of_reading_into_metrics_checks_and_alerts(monkeypatch):
+    dd.install(dd.build([_acme()]))
+    group_id, host_id = await add_host("acme_gateway")
+    host = {**(await db.get_host(host_id)), "group_id": group_id}
+    agent = Agent(dict(ROWS), dict(ANSWERS))
+    result = await poll(monkeypatch, host, agent)
+    _assert_acme_reading(result)
+    # A row that is OK, or that no rule names, costs no name request.
+    assert f"{SENSOR_NAME}.1" not in agent.asked() and f"{PSU_NAME}.1" not in agent.asked()
+    # The same metrics the built-in tables write...
+    samples = {row[1]: row[3] for row in hc.metric_sample_rows(result)}
+    assert (samples["power_supply_down"], samples["fan_down"], samples["temperature_alarm"]) == (1.0, 1.0, 1.0)
+    # ...and the same alerts, one per item down, at the device's severity.
+    await evaluate(host_id, group_id, result)
+    alerts = await open_alerts(host_id)
+    assert alerts[f"{host_id}:power_supply_down:2"]["severity"] == "critical"
+    assert alerts[f"{host_id}:fan_down:3"]["severity"] == "warning"
+    assert alerts[f"{host_id}:temperature_alarm:2"]["severity"] == "critical"
+    # A state the definition does not list raises nothing.
+    assert f"{host_id}:fan_down:5" not in alerts
+    # The power supply is replaced: its alert is resolved by the next poll.
+    agent.rows[f"{PSU_STATE}.2"] = 1
+    await evaluate(host_id, group_id, await poll(monkeypatch, host, agent))
+    assert f"{host_id}:power_supply_down:2" not in await open_alerts(host_id)
+
+
+async def test_an_administrators_entries_come_before_a_definition():
+    dd.install(dd.build([_acme()]))
+    await db.init_db()
+    resolved = await metrics_engine.resolve_oids_for_device("acme_gateway")
+    assert resolved == _acme().oid_map("acme_gateway")
+    # A vendor OID entry of the administrator still wins for CPU and memory.
+    await db.upsert_vendor_oid(vendor="Acme", device_type="acme_gateway", cpu_oid=f"{BASE}.8.1")
+    metrics_engine.clear_oid_cache()
+    assert (await metrics_engine.resolve_oids_for_device("acme_gateway"))["cpu_oid"] == f"{BASE}.8.1"
+
+    # No profile: the readings of the definition, for each of its device types.
+    for device_type in ("acme_gateway", "acme_gateway_ha"):
+        entries = await custom_oids.entries_for_host(device_type, "Acme")
+        assert [entry.metric for entry in entries] == list(CUSTOM_METRICS)
+    assert await custom_oids.entries_for_host("another_type", "Acme") == []
+    # A profile's entry beats the reading of the same metric name.
+    await db.create_custom_oid_profile(
+        name="own sessions",
+        device_type="acme_gateway",
+        oids_json=json.dumps([{"oid": TCP_ESTAB, "metric_name": "acme_sessions", "label": "", "type": "gauge"}]),
+    )
+    custom_oids.clear_cache()
+    entries = await custom_oids.entries_for_host("acme_gateway", "Acme")
+    assert [(entry.metric_name, entry.oid) for entry in entries] == [
+        ("acme_sessions", TCP_ESTAB),
+        ("acme_mode", MODE),
+        ("acme_tunnel_bytes", TUNNEL_BYTES),
+    ]
+    # A host at its limit reads what its profiles say and nothing more.
+    for half in range(2):
+        mappings = [
+            {"oid": f"1.3.6.1.2.1.2.2.1.10.{half * 50 + n}", "metric_name": f"filler_{half}_{n}"}
+            for n in range(1, custom_oids.MAX_ENTRIES_PER_PROFILE + 1)
+        ]
+        await db.create_custom_oid_profile(
+            name=f"filler {half}", device_type="acme_gateway", oids_json=json.dumps(mappings)
+        )
+    custom_oids.clear_cache()
+    entries = await custom_oids.entries_for_host("acme_gateway", "Acme")
+    assert len(entries) == custom_oids.MAX_OIDS_PER_HOST
+    assert "acme_mode" not in {entry.metric_name for entry in entries}
+
+
+# ── The vendors supported before ─────────────────────────────────────────────
+
+
+def test_every_builtin_file_loads():
+    loaded = dd.load_folder()
+    assert loaded.problems == ()
+    assert loaded.definitions and all(d.key and d.revision >= 1 for d in loaded.definitions)
+    fortigate = loaded.by_type["fortinet"]
+    assert fortigate.oid_map() == metrics_engine.VENDOR_OID_DEFAULTS["fortinet"]
+    assert fortigate.plan is not None
+    assert [[id(s) for s in chain.sources] for chain in fortigate.plan] == [
+        [id(s) for s in chain.sources] for chain in hc.DEVICE_PLANS["fortinet"]
+    ]
+    assert [chain.kinds for chain in fortigate.plan] == [chain.kinds for chain in hc.DEVICE_PLANS["fortinet"]]
+    assert fortigate.readings == ()
+
+
+async def test_the_builtin_definitions_change_nothing_read_before(monkeypatch):
+    """The OID map, the health plan and the custom entries of every device
+    type known before the definitions, and of every type a built-in file
+    serves, are what they were without the files."""
+
+    async def no_entry(_device_type):
+        return None
+
+    async def no_profiles():
+        return ()
+
+    monkeypatch.setattr(metrics_engine.db, "get_vendor_oid_for_host", no_entry)
+    monkeypatch.setattr(custom_oids, "_load_profiles", no_profiles)
+    device_types = sorted(
+        {
+            *hc.DEVICE_PLANS,
+            *hc.NOT_READ,
+            *(key for key in metrics_engine.VENDOR_OID_DEFAULTS if key != "_fallback"),
+            *dd.load_folder().by_type,
+            "juniper_junos",
+            "aruba_instant_on",
+            "fortinet_fortiswitch",
+            "FORTINET",
+            "",
+        }
+    )
+
+    async def read() -> dict:
+        return {
+            device_type: (
+                await metrics_engine.resolve_oids_for_device(device_type),
+                hc.plan_for_device(device_type),
+                await custom_oids.entries_for_host(device_type, "Fortinet"),
+            )
+            for device_type in device_types
+        }
+
+    dd.install(dd.Loaded())
+    before = await read()
+    dd.install(None)
+    custom_oids.clear_cache()
+    assert dd.loaded().definitions
+    after = await read()
+    for device_type in device_types:
+        assert after[device_type] == before[device_type], device_type
+
+
+async def test_a_fortigate_poll_is_what_it_was(monkeypatch):
+    fg_alarm = f"{env.FG_HW_SENSOR_ALARM}.4"
+    rows = {
+        f"{SYS_UPTIME}.0": 360000,
+        "1.3.6.1.4.1.12356.101.4.1.3.0": 21,
+        "1.3.6.1.4.1.12356.101.4.1.4.0": 44,
+        "1.3.6.1.4.1.12356.101.4.1.5.0": 4194304,
+        fg_alarm: 1,
+    }
+    answers = {f"{env.FG_HW_SENSOR_NAME}.4": "Fan 1"}
+    # Two hosts of the type, each polled for the first time: the readers
+    # that run on a cadence of their own run in both polls.
+    group_id, first_id = await add_host("fortinet")
+    second_id = await db.add_host(group_id, "device-b", "192.0.2.95", "fortinet")
+
+    def comparable(result: dict) -> dict:
+        skipped = ("host_id", "read_at", "response_time_ms")
+        return {key: value for key, value in result.items() if key not in skipped}
+
+    dd.install(dd.Loaded())
+    without = Agent(dict(rows), dict(answers))
+    before = comparable(await poll(monkeypatch, await db.get_host(first_id), without))
+    dd.install(None)
+    with_files = Agent(dict(rows), dict(answers))
+    after = comparable(await poll(monkeypatch, await db.get_host(second_id), with_files))
+    assert dd.definition_for("fortinet") is not None
+    assert after == before
+    assert sorted(with_files.walks) == sorted(without.walks)
+    assert sorted(with_files.gets) == sorted(without.gets)
+    assert after["fan_health"]["down_count"] == 1
+
+
+# ── A remote poller ──────────────────────────────────────────────────────────
+
+
+def _work(definition: dd.Definition, entries: list[custom_oids.OidEntry]) -> dict:
+    """The work central would answer for one Acme gateway and one host of
+    another type, as it arrives (through JSON)."""
+    work = copy.deepcopy(_WORK)
+    work["oid_maps"]["acme_gateway"] = {k: v for k, v in definition.oid_map("acme_gateway").items() if v}
+    work["health_tables"] = {"acme_gateway": definition.health_work()}
+    work["hosts"] = [
+        {**work["hosts"][0], "device_type": "acme_gateway", "custom_oids": [entry.as_dict() for entry in entries]},
+        work["hosts"][1],
+    ]
+    return json.loads(json.dumps(work))
+
+
+async def test_a_remote_poller_reads_a_definition_from_its_work(monkeypatch):
+    async def no_profiles():
+        return ()
+
+    monkeypatch.setattr(custom_oids, "_load_profiles", no_profiles)
+    # Central: the definition is in use, and the work carries all of it.
+    definition = _acme()
+    dd.install(dd.build([definition]))
+    work = _work(definition, await custom_oids.entries_for_host("acme_gateway", "Acme"))
+    # The poller: a version that does not have the definition.
+    dd.install(dd.Loaded())
+    _settings, hosts, _now = rp.parse_work(work)
+    host, snmp = hosts[0]
+    assert host[hc.REMOTE_PLAN_KEY] == definition.plan
+    assert [entry.metric for entry in host[custom_oids.REMOTE_ENTRIES_KEY]] == list(CUSTOM_METRICS)
+    # A host of a type without a definition is given no plan: its own code's.
+    assert hc.REMOTE_PLAN_KEY not in hosts[1][0]
+
+    result = await poll(monkeypatch, host, Agent(dict(ROWS), dict(ANSWERS)))
+    _assert_acme_reading(result)
+    # Central takes the result as it takes any poller's.
+    cleaned, _dropped = clean_result(host["id"], json.loads(json.dumps(result, default=str)))
+    assert cleaned["power_supply_health"]["down_count"] == 1
+    assert cleaned["temperature_health"]["items"][0]["severity"] == "critical"
+    assert cleaned["custom_metrics"] == CUSTOM_METRICS
+    assert (cleaned["cpu_percent"], cleaned["memory_percent"]) == (40.0, 25.0)
+
+
+def test_a_poller_checks_a_plan_before_it_reads_by_it():
+    definition = _acme()
+    work = _work(definition, [])
+    plan = work["health_tables"]["acme_gateway"]
+    # A reader this version does not have, a wrong class, a key of another
+    # shape: each plan is refused whole, and the hosts are still polled.
+    for change in (
+        {"health": [{"use": ["reader_of_a_newer_version"]}]},
+        {"health": [{**plan["health"][1], "states": {"1": ["ok", "sideways"]}}]},
+        {"health": [{**plan["health"][1], "state_oid": "not an oid"}]},
+        {"key": "Not A Key"},
+        {"health": "everything"},
+    ):
+        work["health_tables"] = {"acme_gateway": {**plan, **change}, "cisco_ios": "nonsense"}
+        _settings, hosts, _now = rp.parse_work(work)
+        assert [host["id"] for host, _snmp in hosts] == [1, 2]
+        assert all(hc.REMOTE_PLAN_KEY not in host for host, _snmp in hosts)
+    with pytest.raises(dd.DefinitionError) as caught:
+        dd.compile_remote_plan({**plan, "health": [{"use": ["reader_of_a_newer_version"]}]})
+    assert caught.value.problems[0].path == "health[0].use[0]" and caught.value.line is None
+    # An older central sends no plans at all.
+    del work["health_tables"]
+    assert all(hc.REMOTE_PLAN_KEY not in host for host, _snmp in rp.parse_work(work)[1])
+    # A type that is not read stays not read, whatever the work says.
+    assert hc.plan_for_device("apc_ups", definition.plan) == ()
+
+
+def test_a_poller_takes_every_entry_of_a_host():
+    work = copy.deepcopy(_WORK)
+    work["hosts"][0]["custom_oids"] = [
+        {"oid": f"1.3.6.1.2.1.2.2.1.10.{n}", "metric_name": f"filler_{n}", "label": "", "type": "gauge"}
+        for n in range(1, custom_oids.MAX_OIDS_PER_HOST + 1)
+    ]
+    host = rp.parse_work(work)[1][0][0]
+    assert len(host[custom_oids.REMOTE_ENTRIES_KEY]) == custom_oids.MAX_OIDS_PER_HOST
+
+
+def test_the_work_carries_the_plan_and_the_oid_map_of_a_definition(api, monkeypatch):  # noqa: F811
+    monkeypatch.setitem(state.MONITORING_CONFIG, "enabled", True)
+    definition = dd.parse_definition(
+        ACME.replace("device_type: acme_gateway", "device_type: cisco_ios").replace(
+            "also_device_types: [acme_gateway_ha]\n", ""
+        )
+    )
+    dd.install(dd.build([definition]))
+    ids = _setup(api)
+    body = _poller_call(api, ids["token"]).json()
+    assert body["protocol"] == 1
+    assert body["health_tables"] == {"cisco_ios": definition.health_work()}
+    assert body["oid_maps"]["cisco_ios"]["vendor"] == "Acme" and body["oid_maps"]["cisco_ios"]["cpu_oid"] == CPU
+    assert rp._health_plans(body["health_tables"]) == {"cisco_ios": definition.plan}
+    # Without a definition, the key is there and empty.
+    dd.install(dd.Loaded())
+    assert _poller_call(api, ids["token"]).json()["health_tables"] == {}

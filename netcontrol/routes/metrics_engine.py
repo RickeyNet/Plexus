@@ -268,7 +268,15 @@ async def _resolve_oids_uncached(device_type: str) -> dict:
     if db_entry:
         return db_entry
 
-    # 2. Built-in map: match longest substring
+    # 2. The device definition of the exact device type
+    # (netcontrol/device_definitions, which imports this module).
+    from netcontrol import device_definitions  # noqa: PLC0415
+
+    definition = device_definitions.definition_for(device_type)
+    if definition is not None:
+        return definition.oid_map((device_type or "").strip().lower())
+
+    # 3. Built-in map: match longest substring
     dt_lower = (device_type or "").lower()
     best_key = "_fallback"
     best_len = 0
@@ -286,7 +294,8 @@ async def _resolve_oids_uncached(device_type: str) -> dict:
 async def resolve_oids_for_device(device_type: str) -> dict:
     """Return the best-matching OID set for a device_type string.
 
-    Order: DB custom entries  →  built-in vendor map  →  _fallback.
+    Order: DB custom entries  →  the device definition of the exact type
+    →  built-in vendor map  →  _fallback.
     Cached per device_type for _OID_CACHE_TTL seconds (see _OID_CACHE).
     """
 
