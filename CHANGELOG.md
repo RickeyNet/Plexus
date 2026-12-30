@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added: Monitoring: a first Windows Server agent, in `deploy/windows/server-agent`. Run on the server, it reads CPU, memory, the volumes and services an administrator names, and uptime, and sends them to Plexus each minute the way the Linux agent does. A reading that fails is sent as unknown, never as healthy. It has no installer yet and sends no update, CVE, firewall or disk health report. See [Vendor monitoring coverage](docs/vendor-monitoring-coverage.md).
+- Fixed: Monitoring: server agent alerts now say **server agent** and **service** instead of **Linux agent** and **systemd service**, so they also read right for a Windows server.
 - Fixed: The [Software Versions export](docs/software-versions.md#export-to-excel) now uses the page's labels for filters, lifecycle statuses and alert severities. For example, **Summary** shows **Meraki** and **Ended** instead of `meraki` and `end_of_life`.
 - Fixed: Overlapping refreshes no longer mark a confirmed [Meraki software alert](docs/software-versions.md#alerts) as **Unconfirmed** and send a duplicate notification on the next refresh.
 - Software: Anyone who can view **Software > Versions** can now use [**Export to Excel**](docs/software-versions.md#export-to-excel) to download devices and their open alerts, with a tab for each source. The workbook follows the search, platform, source and end-of-life filters.

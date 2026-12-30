@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import routes.database as db
 from netcontrol import server_agent_protocol as protocol, server_health_agent as agent
 from netcontrol.mcp.auth import generate_token, hash_token
 from netcontrol.routes import server_agents as endpoints
+from pydantic import ValidationError
 from routes.db import server_agents as store
 from starlette.testclient import TestClient
 
@@ -330,6 +332,73 @@ def health(**overrides):
         },
         **overrides,
     }
+
+
+WINDOWS_AGENT = Path(__file__).parents[1] / "deploy" / "windows" / "server-agent"
+# The report the Windows agent's own tests (tests/windows_agent, Pester) prove it builds.
+WINDOWS_HEALTH = Path(__file__).parent / "windows_agent" / "health-report.json"
+
+
+def test_windows_agent_repeats_the_protocol_constants():
+    manifest = (WINDOWS_AGENT / "PlexusServerAgent.psd1").read_text(encoding="utf-8")
+    block = manifest.split("Protocol = @{", 1)[1]
+    values = dict(re.findall(r"^\s*(\w+)\s*=\s*'?([^'\n]+?)'?\s*$", block[: block.index("}")], re.MULTILINE))
+    assert values == {
+        "ReportPath": protocol.REPORT_PATH,
+        "TokenPrefix": protocol.TOKEN_PREFIX,
+        "HealthInterval": str(protocol.HEALTH_INTERVAL),
+        "MaxReportBytes": str(protocol.MAX_REPORT_BYTES),
+        "MaxUnits": str(protocol.MAX_UNITS),
+        "MaxMounts": str(protocol.MAX_MOUNTS),
+    }
+
+
+def test_windows_health_report_is_valid_and_unknown_readings_stay_unknown():
+    report = endpoints._BODY.validate_json(WINDOWS_HEALTH.read_bytes())
+    assert isinstance(report, endpoints.HealthReport)
+    assert (report.distro, report.release, report.uptime_seconds) == ("windows", "2022", 216000)
+    assert report.mounts["E:"] is None and report.services["Hidden"] == "unknown"
+    # A volume that could not be read is no sample, never a 0% one.
+    assert [row for row in endpoints.metric_rows(report) if "E:" in row[1]] == []
+    sent = json.loads(WINDOWS_HEALTH.read_text(encoding="utf-8"))
+    now = datetime.now(UTC)
+    row = {"enrolled_at": now - timedelta(minutes=10), "last_seen_at": now, "health": sent}
+    assert endpoints.conditions(row, now)["server_service"][1] == 2  # inactive and missing; unknown and paused are not
+    assert "server_disk_percent" not in endpoints.conditions(row, now)  # E: is unknown, so nothing clears
+    failed = {
+        **sent,
+        "cpu_percent": None,
+        "memory_percent": None,
+        "uptime_seconds": None,
+        "mounts": {"C:": None},
+        "services": {"W32Time": "unknown"},
+    }
+    assert endpoints._BODY.validate_python(failed).uptime_seconds is None
+    assert endpoints.conditions({**row, "health": failed}, now) == {"server_agent_offline": (None, None)}
+    for wrong in (-1, 1.5, "216000", 2**41):
+        with pytest.raises(ValidationError):
+            endpoints._BODY.validate_python({**sent, "uptime_seconds": wrong})
+
+
+@pytest.mark.asyncio
+async def test_windows_health_report_is_accepted_and_stored():
+    import netcontrol.app as app_module
+
+    host = await db.add_host(await db.create_group("Windows"), "files01", "192.0.2.31")
+    token, digest, _ = generate_token(protocol.TOKEN_PREFIX)
+    assert await store.enroll(host, digest)
+    client = TestClient(app_module.app, base_url="https://testserver")
+    answer = client.post(
+        protocol.REPORT_PATH,
+        content=WINDOWS_HEALTH.read_bytes(),
+        headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
+    )
+    assert (answer.status_code, answer.content) == (204, b"")
+    health_row = (await store.detail(host))["health"]
+    assert health_row["uptime_seconds"] == 216000
+    assert health_row["mounts"] == {"C:": 54.5, "D:\\Data": 87.5, "E:": None}
+    assert health_row["services"]["Ghost"] == "missing"
+    assert [v["value"] for v in await db.query_metric_samples("server_cpu_percent", [host])] == [42.5]
 
 
 def test_conditions_do_not_treat_unknown_docker_or_mounts_as_recovery():

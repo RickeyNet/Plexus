@@ -1,4 +1,4 @@
-"""Enroll Linux agents and receive one-way, host-scoped reports over HTTPS."""
+"""Enroll server agents (Linux, Windows) and receive one-way, host-scoped reports over HTTPS."""
 
 from __future__ import annotations
 
@@ -115,6 +115,8 @@ class HealthReport(Report):
     kernel: Text
     cpu_percent: Percent | None
     memory_percent: Percent | None
+    # Seconds since the server started; Windows agents send it, null when it could not be read.
+    uptime_seconds: Annotated[int, Field(ge=0, le=2**40)] | None = None
     mounts: dict[Text, Percent | None] = Field(max_length=protocol.MAX_MOUNTS)
     services: dict[Text, Text] = Field(max_length=protocol.MAX_UNITS)
     docker: DockerCheck
@@ -301,7 +303,7 @@ def conditions(row: dict, now: datetime) -> dict[str, tuple[str | None, float | 
     seen = parse_time(row["last_seen_at"])
     started = seen or parse_time(row["enrolled_at"])
     if started is not None and (now - started).total_seconds() >= protocol.OFFLINE_SECONDS:
-        return {"server_agent_offline": ("No Linux agent heartbeat for at least 5 minutes", None)}
+        return {"server_agent_offline": ("No server agent heartbeat for at least 5 minutes", None)}
     result: dict[str, tuple[str | None, float | None]] = {}
     if seen is None or not row.get("health"):
         return result
@@ -316,7 +318,7 @@ def conditions(row: dict, now: datetime) -> dict[str, tuple[str | None, float | 
     services = list(health["services"].values())
     stopped = sum(value in ("inactive", "failed", "missing") for value in services)
     if stopped:
-        result["server_service"] = (f"{stopped} required systemd service(s) stopped or missing", float(stopped))
+        result["server_service"] = (f"{stopped} required service(s) stopped or missing", float(stopped))
     elif all(value == "active" for value in services):
         result["server_service"] = (None, None)
     containers = posture.container_condition(health["docker"])
