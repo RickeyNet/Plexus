@@ -43,6 +43,7 @@ from netcontrol.chatops.signatures import (
     verify_webex,
     within_replay_window,
 )
+from netcontrol.db_errors import REFERENCE, client_error_for
 from netcontrol.job_inputs import JOB_NAME_RE, JOB_NAME_RULE
 from netcontrol.routes.shared import _audit, _corr_id, _session_user, read_bounded_body, supervise_task
 from netcontrol.telemetry import configure_logging
@@ -362,7 +363,9 @@ class MappingCreate(BaseModel):
 class PresetCreate(BaseModel):
     name: str = Field(max_length=80)
     description: str = Field(default="", max_length=300)
-    job_id: int
+    job_id: int | None = None
+    saved_job_id: int | None = None
+    saved_job_version: int | None = None
     commit: bool = False
     enabled: bool = True
 
@@ -554,8 +557,7 @@ async def chatops_delete_mapping(mapping_id: int, request: Request):
     return {"ok": True}
 
 
-def _preset_view(preset: dict) -> dict:
-    spec = preset.get("spec") or {}
+def _preset_targets(spec: dict) -> str:
     targets = []
     if spec.get("host_ids"):
         targets.append(f"{len(spec['host_ids'])} hosts")
@@ -565,13 +567,22 @@ def _preset_view(preset: dict) -> dict:
         targets.append(f"dynamic group {spec['dynamic_group_id']}")
     if spec.get("ad_hoc_ips"):
         targets.append(f"{len(spec['ad_hoc_ips'])} addresses")
+    return ", ".join(targets)
+
+
+def _preset_view(preset: dict) -> dict:
+    spec = preset.get("spec") or {}
     return {
         "id": preset["id"],
         "name": preset["name"],
         "description": preset.get("description") or "",
         "playbook_name": preset.get("playbook_name") or "",
         "source_job_id": preset.get("source_job_id"),
-        "targets": ", ".join(targets),
+        "saved_job_id": preset.get("saved_job_id"),
+        "saved_job_name": preset.get("saved_job_name"),
+        "saved_job_missing": preset["saved_job_missing"],
+        "saved_job_changed": preset["saved_job_changed"],
+        "targets": spec.get("targets") or _preset_targets(spec),
         "commit": bool(preset.get("commit")),
         "enabled": bool(preset.get("enabled")),
         "updated_at": preset.get("updated_at") or "",
@@ -594,28 +605,48 @@ async def chatops_create_preset(body: PresetCreate, request: Request):
             status_code=422,
             detail=JOB_NAME_RULE,
         )
-    job = await db.get_job(body.job_id)
-    if not job:
-        raise HTTPException(status_code=422, detail=f"There is no job #{body.job_id}.")
+    if body.saved_job_id is not None and body.job_id is None:
+        # Only an admin can create presets. Approve the version reviewed,
+        # never the owner's credential or a launchable copy of the job.
+        job = await db.get_saved_job(body.saved_job_id)
+        if not job:
+            raise HTTPException(404, "Saved job not found")
+        if body.saved_job_version is not None and job["version"] != body.saved_job_version:
+            raise HTTPException(409, "The saved job changed. Review it before approving it for chat.")
+        spec = {"saved_job_version": job["version"], "targets": _preset_targets(job)}
+        source = f"saved_job={job['id']} version={job['version']}"
+    elif body.job_id is not None and body.saved_job_id is None and body.saved_job_version is None:
+        job = await db.get_job(body.job_id)
+        if not job:
+            raise HTTPException(status_code=422, detail=f"There is no job #{body.job_id}.")
+        spec = job_clone_spec(job)
+        source = f"job={body.job_id}"
+    else:
+        raise HTTPException(422, "Choose either a job number or a saved job.")
     user = _session_user(request)
     try:
         preset_id = await db.create_chatops_job_preset(
             name=name,
             description=body.description.strip(),
-            spec=job_clone_spec(job),
-            source_job_id=int(job["id"]),
+            spec=spec,
+            source_job_id=body.job_id,
+            saved_job_id=body.saved_job_id,
             playbook_name=str(job.get("playbook_name") or ""),
             commit=body.commit,
             enabled=body.enabled,
             user=user,
         )
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from None
+    except ValueError:
+        raise HTTPException(409, f"A preset named '{name}' already exists.") from None
+    except Exception as exc:
+        if body.saved_job_id is not None and client_error_for(exc) is REFERENCE:
+            raise HTTPException(404, "Saved job not found") from exc
+        raise
     await _audit(
         "chatops",
         "preset.create",
         user=user,
-        detail=f"preset={name} job={body.job_id} commit={body.commit}",
+        detail=f"preset={name} {source} commit={body.commit}",
         correlation_id=_corr_id(request),
     )
     preset = await db.get_chatops_job_preset(preset_id)
