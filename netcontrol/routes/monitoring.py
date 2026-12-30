@@ -136,6 +136,7 @@ from netcontrol.routes.route_capture import (  # re-exported: tests and callers 
     read_full_route_tables,
     store_route_snapshot,
 )
+from netcontrol.routes.routing_state_capture import read_routing_state, store_routing_state
 from netcontrol.routes.shared import (
     _audit,
     _corr_id,
@@ -254,6 +255,12 @@ _CLI_RESULT_KEYS = ("vpn_tunnels_up", "vpn_tunnels_down", "vpn_details", "route_
 # The key _build_poll_targets puts each target host's effective poll interval
 # under (netcontrol.poll_schedule), and the key of where it comes from.
 _EFFECTIVE_INTERVAL_KEY = "poll_interval_effective"
+# A poll that read the routing state (netcontrol/routing_state.py) carries
+# the answers under this key: ``{command: (output, error type)}``.
+_ROUTING_STATE_KEY = "routing_state"
+# What those reads may take of a poll's session, and how much they may read.
+_ROUTING_STATE_BUDGET_SECONDS = 20.0
+_ROUTING_STATE_MAX_CHARS = 1_000_000
 _INTERVAL_SOURCE_KEY = "poll_interval_source"
 # A host a remote poller collects (netcontrol/remote_poller.py) carries the
 # OID map of its device type central sent under this key. Such a poll reads
@@ -914,6 +921,7 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
                     if device["secret"]:
                         net_connect.enable()
                     outputs = {}
+                    routes_read_in_full = False
 
                     # VPN health
                     if state.MONITORING_CONFIG.get("collect_vpn", True):
@@ -955,6 +963,7 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
                                 net_connect, commands, read_timeout
                             )
                             _ROUTE_POLL_STATE[host["id"]] = (now, summary_count)
+                            routes_read_in_full = True
                         else:
                             _ROUTE_POLL_STATE[host["id"]] = (last_full_ts, summary_count)
 
@@ -963,6 +972,27 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
                         outputs["dhcp_pools"] = net_connect.send_command(
                             dhcp_pools.IOS_COMMAND, read_timeout=read_timeout
                         )
+
+                    # The routing state the route table does not show
+                    # (netcontrol/routing_state.py), with the full route table
+                    # and on this session. Last and bounded: it may use what
+                    # is left of half the poll's ceiling, so it cannot cost
+                    # the poll its other reads.
+                    if routes_read_in_full:
+                        budget = min(
+                            _ROUTING_STATE_BUDGET_SECONDS,
+                            _poll_settings()[1] / 2 - (time.monotonic() - poll_start),
+                        )
+                        try:
+                            outputs["routing_state"] = read_routing_state(
+                                net_connect,
+                                str(host.get("device_type") or "cisco_ios"),
+                                read_timeout,
+                                budget_seconds=budget,
+                                max_chars=_ROUTING_STATE_MAX_CHARS,
+                            )
+                        except Exception:  # noqa: BLE001 - the poll keeps what it read
+                            LOGGER.debug("monitoring: routing state not read", exc_info=True)
 
                     return outputs
                 finally:
@@ -1025,6 +1055,10 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
                 parsed_pools = dhcp_pools.parse_ios_dhcp_pools(str(ssh_outputs["dhcp_pools"] or ""))
                 if parsed_pools is not None:
                     result[dhcp_pools.POOLS_KEY] = parsed_pools
+            if ssh_outputs.get("routing_state") is not None:
+                # Only on a full route read; stored with the poll (_ROUTING_STATE_KEY).
+                # Empty: a platform with nothing to read, stored as unknown.
+                result[_ROUTING_STATE_KEY] = ssh_outputs["routing_state"]
             _CLI_POLL_STATE[host["id"]] = (cli_now, {key: result[key] for key in _CLI_RESULT_KEYS})
             cli_answered = True
 
@@ -2134,6 +2168,7 @@ def _retention_steps(retention_days: int, sla_retention_days: int) -> list[tuple
         ("monitoring_alerts", lambda: db.delete_old_monitoring_alerts(days)),
         ("monitoring_incidents", lambda: db.delete_old_incidents(days)),
         ("route_snapshots", lambda: db.delete_old_route_snapshots(days)),
+        ("routing_state_captures", lambda: db.delete_old_routing_state_captures(days)),
         ("route_changes", lambda: db.purge_route_changes(days)),
         ("alert_suppressions", db.delete_expired_suppressions),
         ("sla_metrics", lambda: db.delete_old_sla_metrics(sla_days)),
@@ -2852,6 +2887,13 @@ async def _process_poll_result(
             host={**h, "id": res["host_id"]},
             poll_id=poll_id,
         )
+
+    # The routing state read with the full route table: a row per kind that changed.
+    if res.get(_ROUTING_STATE_KEY) is not None:
+        try:
+            await store_routing_state(res["host_id"], str(h.get("device_type") or "cisco_ios"), res[_ROUTING_STATE_KEY])
+        except Exception:  # noqa: BLE001 - the poll's own record is already stored
+            LOGGER.warning("monitoring: routing state not stored for host %s", res["host_id"], exc_info=True)
 
     # Set to off while the alerts above were raised: close them too.
     await _close_if_set_off(res["host_id"])

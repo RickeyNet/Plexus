@@ -348,6 +348,7 @@ class _Walk:
     # the first where nothing is said, and the choices met on the way.
     picks: dict[tuple, int] = field(default_factory=dict)
     choices: list[_Choice] = field(default_factory=list)
+    skipped_paths: int = 0
 
 
 @dataclass
@@ -2361,6 +2362,9 @@ class Tracer:
                     pending += [({**made, choice.key: n}, (choice.key, n)) for n in range(1, len(choice.routes))]
                     made[choice.key] = choice.taken
         skipped = len(pending)
+        if skipped:
+            for each in walks:
+                each.skipped_paths = skipped
         directions = [self._direction(each) for each in walks]
         if len(walks) == 1:
             return walks[0], walks, directions[0]
@@ -2705,8 +2709,9 @@ class Tracer:
         if chosen:
             route = chosen[0]
         else:
-            route, narrower = longest_route(block.get("routes") or [], flow.dst, vrf)
-            chosen = equal_routes(block.get("routes") or [], route, vrf) if route is not None else []
+            routes = self._routes(gid, block, flow.dst, vrf)
+            route, narrower = longest_route(routes, flow.dst, vrf)
+            chosen = equal_routes(routes, route, vrf) if route is not None else []
         if len(chosen) > 1:
             key = (gid, vrf, str(chosen[0].get("prefix")))
             taken = min(walk.picks.get(key, 0), len(chosen) - 1)
@@ -2919,6 +2924,12 @@ class Tracer:
         )
         items.append(item(ROUTE, UNKNOWN, where, text))
         return [], vrf
+
+    def _routes(self, gid: Any, block: dict, dst: Network, vrf: str) -> list[dict]:
+        """The routes the lookup for ``dst`` reads at a device: its block's.
+        The failure simulation (``failure.FailureTracer``) answers with the
+        routes the device would hold after a failure."""
+        return block.get("routes") or []
 
     def _stop(self, walk: _Walk, ctx: _Hop) -> _Arrival | None:
         walk.ended = True
