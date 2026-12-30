@@ -506,6 +506,11 @@ from netcontrol.routes.virtualization import (
     router as virtualization_router,
 )
 from netcontrol.routes.wireless import router as wireless_router
+from netcontrol.routes.workflow_runs import (
+    approvals_router as workflow_approvals_router,
+    router as workflow_runs_router,
+)
+from netcontrol.routes.workflows import router as workflows_router
 from netcontrol.sample_history import sample_history_move_loop
 from netcontrol.schedule_wake import run_on_schedule
 from netcontrol.scoped_dashboard import (
@@ -548,6 +553,7 @@ from netcontrol.telemetry import (
     snapshot_metrics,
 )
 from netcontrol.version import APP_VERSION
+from netcontrol.workflow_engine import workflow_loop
 
 LOGGER = configure_logging("plexus.app")
 APP_START_TIME = time.time()
@@ -1370,6 +1376,7 @@ async def _cleanup_expired_jobs() -> int:
         LOGGER.info("Deleted %s expired job(s) older than %s day(s)", deleted, retention_days)
         increment_metric("jobs.retention.deleted")
     await db.delete_expired_job_schedule_runs(retention_days)
+    await db.delete_expired_workflow_runs(retention_days)
     runs = await db.delete_expired_command_runs(retention_days)
     if runs:
         LOGGER.info("Deleted %s expired command run(s) older than %s day(s)", runs, retention_days)
@@ -2184,6 +2191,8 @@ async def lifespan(app: FastAPI):
         _discovery_sync_loop,
         # A start that came due while the server was down has five minutes.
         job_schedule_loop,
+        # A run a stopped server left behind goes on at once.
+        workflow_loop,
         _interface_addresses_backfill,
         _opnsense_backup_encryption_backfill,
         sample_history_move_loop,
@@ -2193,6 +2202,7 @@ async def lifespan(app: FastAPI):
         for loop in (
             _job_retention_cleanup_loop,
             job_schedule_loop,
+            workflow_loop,
             _discovery_sync_loop,
             _topology_discovery_loop,
             _stp_discovery_loop,
@@ -3086,6 +3096,21 @@ app.include_router(
 app.include_router(
     job_schedules_router,
     dependencies=[Depends(require_auth), Depends(require_feature_method("jobs"))],
+)
+# Workflows: reading needs jobs; checking, creating, editing and deleting jobs.write.
+app.include_router(
+    workflows_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("jobs"))],
+)
+# Workflow runs: reading needs jobs; starting, cancelling and a choice on a held step jobs.write.
+app.include_router(
+    workflow_runs_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("jobs"))],
+)
+# Approve / deny of an approval step need jobs.approve (checked in the handler), not jobs.write.
+app.include_router(
+    workflow_approvals_router,
+    dependencies=[Depends(require_auth), Depends(require_feature("jobs"))],
 )
 # Command runner: reading runs needs jobs, starting one jobs.write.
 app.include_router(

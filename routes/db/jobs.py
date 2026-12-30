@@ -47,6 +47,8 @@ __all__ = [
     "JOB_PENDING_APPROVAL",
     "JOB_DENIED",
     "JOB_FINISHED_STATUSES",
+    "JOB_END_INTERRUPTED",
+    "JOB_END_NOT_STARTED",
     "job_finished_condition",
     "decide_job_approval",
     "get_jobs_pending_approval",
@@ -71,6 +73,10 @@ JOB_DENIED = "denied"
 # The statuses of a job that is over: it never runs (again). Retention
 # cleanup deletes these; a credential delete clears their credential.
 JOB_FINISHED_STATUSES: tuple[str, ...] = ("success", "partial", "failed", "cancelled", JOB_DENIED)
+# ``jobs.end_reason`` of a failed job that did not run to its end: refused
+# before it started, or ended by a server restart. ``''``: it ran and failed.
+JOB_END_NOT_STARTED = "not_started"
+JOB_END_INTERRUPTED = "interrupted"
 
 
 def job_finished_condition(column: str = "status", *, finished: bool = True) -> tuple[str, tuple[str, ...]]:
@@ -283,19 +289,23 @@ async def insert_job_row(
     approval_required: bool = False,
     saved_job_id: int | None = None,
     template_sha256: str | None = None,
+    workflow_run_id: int | None = None,
+    workflow_step: str | None = None,
 ) -> int:
     """Insert a job on the caller's connection and return its id. Nothing
     is committed: the caller's transaction decides, so a job and what
-    records it (a schedule's run) are stored together or not at all.
-    ``template_sha256``: the caller's ``get_template_digest`` of the
-    template, read before its transaction. The fields are ``create_job``'s."""
+    records it (a schedule's run, a step of a workflow run) are stored
+    together or not at all. ``template_sha256``: the caller's
+    ``get_template_digest`` of the template, read before its transaction.
+    ``workflow_run_id`` and ``workflow_step``: the run and step the job is
+    made for. The other fields are ``create_job``'s."""
     cursor = await db.execute(
         """INSERT INTO jobs
            (playbook_id, inventory_group_id, credential_id, template_id,
             dry_run, status, priority, depends_on, queued_at, launched_by,
             host_ids, ad_hoc_ips, parameters, dynamic_group_id, approval_status,
-            template_sha256, saved_job_id)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            template_sha256, saved_job_id, workflow_run_id, workflow_step)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (
             playbook_id,
             inventory_group_id,
@@ -314,6 +324,8 @@ async def insert_job_row(
             "pending" if approval_required else "not_required",
             template_sha256,
             saved_job_id,
+            workflow_run_id,
+            workflow_step,
         ),
     )
     return int(cursor.lastrowid)
@@ -328,11 +340,20 @@ async def finish_job(
     hosts_skipped: int = 0,
     *,
     only_from: Iterable[str] | None = None,
+    before_its_run: bool = False,
 ) -> bool:
     """End a job in ``status``. ``only_from``: only while the job is in one
     of these statuses, so that a job cancelled meanwhile keeps its status.
-    Returns whether the job was changed."""
+    ``before_its_run``: the queue ends it and no runner reported; its
+    ``end_reason`` becomes ``not_started`` when it was still queued (nothing
+    was sent to a device), else ``interrupted`` (it was marked running, and
+    how far it got is not known). Returns whether the job was changed."""
     params: list = [status, datetime.now(UTC).isoformat(), hosts_ok, hosts_failed, hosts_skipped, job_id]
+    reason = (
+        f", end_reason = CASE WHEN status = 'queued' THEN '{JOB_END_NOT_STARTED}' ELSE '{JOB_END_INTERRUPTED}' END"
+        if before_its_run
+        else ""
+    )
     condition = ""
     if only_from is not None:
         current = tuple(only_from)
@@ -342,7 +363,7 @@ async def finish_job(
     try:
         cursor = await db.execute(
             f"""UPDATE jobs SET status=?, finished_at=?, hosts_ok=?,
-               hosts_failed=?, hosts_skipped=? WHERE id=?{condition}""",  # nosec B608 - placeholders only
+               hosts_failed=?, hosts_skipped=?{reason} WHERE id=?{condition}""",  # nosec B608 - placeholders and constants only
             tuple(params),
         )
         await db.commit()
@@ -406,7 +427,8 @@ async def get_job_failed_hosts(job_id: int, limit: int = 20) -> list[str]:
 
 
 async def delete_expired_jobs(retention_days: int) -> int:
-    """Delete completed jobs older than retention_days and return deleted row count."""
+    """Delete completed jobs older than retention_days and return deleted row count.
+    A job that a step of an unfinished workflow run points at is kept."""
     db = await _dbcore.get_db()
     try:
         safe_days = max(1, int(retention_days))
@@ -417,6 +439,9 @@ async def delete_expired_jobs(retention_days: int) -> int:
             WHERE {finished_sql}
               AND COALESCE(finished_at, started_at, queued_at) IS NOT NULL
               AND COALESCE(finished_at, started_at, queued_at)::timestamp <= (NOW() - (?::int * INTERVAL '1 day'))
+              AND NOT EXISTS (
+                  SELECT 1 FROM workflow_run_steps s JOIN workflow_runs r ON r.id = s.run_id
+                  WHERE s.job_id = jobs.id AND r.state IN ('running', 'held', 'cancelling'))
             """,  # nosec B608 - fixed condition, values bound
             (*finished_params, safe_days),
         )
@@ -634,6 +659,8 @@ async def reap_orphaned_running_jobs() -> list[int]:
     which can permanently wedge the queue after a restart. Called once at
     startup. Re-queuing is deliberately avoided: an interrupted config/
     firmware push must not silently re-execute - the operator re-runs it.
+    ``end_reason`` says ``interrupted``, so a workflow run holds at that step
+    instead of following its failure link.
 
     Returns the affected job ids so the caller can emit job events.
     """
@@ -643,8 +670,8 @@ async def reap_orphaned_running_jobs() -> list[int]:
         ids = [row[0] for row in await cursor.fetchall()]
         if ids:
             await db.execute(
-                "UPDATE jobs SET status = 'failed', finished_at = ? WHERE status = 'running'",
-                (datetime.now(UTC).isoformat(),),
+                "UPDATE jobs SET status = 'failed', finished_at = ?, end_reason = ? WHERE status = 'running'",
+                (datetime.now(UTC).isoformat(), JOB_END_INTERRUPTED),
             )
             await db.commit()
         return ids

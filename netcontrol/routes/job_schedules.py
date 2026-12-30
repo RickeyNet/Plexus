@@ -62,14 +62,13 @@ from netcontrol.object_scope import request_scope, scope_exempt, scoped
 from netcontrol.organization import OrganizationValueError, clean_time_zone
 from netcontrol.routes.jobs import LaunchPlan, job_visible, plan_launch
 from netcontrol.routes.saved_jobs import (
-    SavedJobTargets,
     _Caller,
     _caller,
     _host_ids,
-    _launch_request,
     _problems,
     _require_saved_job,
     _require_version,
+    _stored_launch,
 )
 from netcontrol.routes.shared import (
     _audit,
@@ -361,22 +360,7 @@ async def review(
     # The caller's own personal credential: never a service one, never another user's.
     await require_credential_access(credential_id, session=credential_session(request))
 
-    plan = await plan_launch(
-        _launch_request(
-            int(row["playbook_id"]),
-            SavedJobTargets(
-                inventory_group_id=row.get("inventory_group_id"),
-                host_ids=host_ids or None,
-                dynamic_group_id=row.get("dynamic_group_id"),
-            ),
-            template_id=row.get("template_id"),
-            priority=int(row.get("priority") or 0),
-            inputs=row.get("parameters") or {},
-            commit=bool(row.get("commit")),
-            credential_id=credential_id,
-        ),
-        request,
-    )
+    plan = await plan_launch(_stored_launch(row, credential_id=credential_id), request)
     fields = {
         "saved_job_id": int(row["id"]),
         "saved_job_name": row.get("name") or "",

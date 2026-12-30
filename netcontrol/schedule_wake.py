@@ -44,6 +44,12 @@ class ScheduleWake:
                 pass
 
 
+# The wait of the workflow engine's loop (``netcontrol.workflow_engine``).
+# Here, and not in that module, because the job queue wakes it when a job
+# ends and the engine imports the job queue.
+WORKFLOW_ENGINE_WAKE = ScheduleWake()
+
+
 def claim_gap(interval_seconds: float, margin_seconds: float = 60.0) -> int:
     """The ``min_gap_seconds`` of ``db.claim_scheduled_run`` for a loop
     whose passes come every ``interval_seconds``: the interval less

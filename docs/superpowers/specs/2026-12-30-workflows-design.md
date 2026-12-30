@@ -1,6 +1,17 @@
 # Workflows: saved jobs run as steps, with branches, joins and approvals
 
-Status: proposed. Nothing is built. This extends
+Status: partly built. The checks of a graph and `evaluate`, the tables, the
+workflow API (create, read, edit, copy, delete, validate), the engine
+(`netcontrol/workflow_engine.py`: start, `advance_run`, the loop, the queue
+check, cancel, the hold choices, the time limit, `jobs.end_reason`), the
+run routes, the approval steps (approve, deny, the list of waiting steps
+`GET /api/workflow-runs/approvals`) and the notice that an approval step
+waits (`netcontrol/workflow_notices.py`) exist. Not built: the rest of step 1
+(the runner token and heartbeat, a cancel that reaches the other server, the
+running-job count in the database), the Approvals tab entries of step 6,
+declared task outputs and `jobs.outputs_json` (step 7), the pages and the
+other notices. The tables are in migrations `0270` and `0271`; `0272` adds
+`workflow_run_steps.notified_at`. This extends
 [saved jobs](2026-12-29-saved-jobs-design.md) and
 [job schedules](2026-12-29-job-schedules-design.md). The decisions below were
 made by the assistant from the saved job, schedule and job queue code as it is
@@ -504,7 +515,9 @@ nothing.
 ### Approval steps
 
 - Approve and deny need `jobs.approve`, and membership of one of the step's
-  access groups when it names any.
+  access groups when it names any. As built, an admin is held to the groups
+  too, and the audit detail carries the run and the step key, not the
+  comment, which is stored on the step.
 - The approver is not the starter of the run, compared by user id.
 - The approver has write access to every stored host of every job step of
   the run, the rule an approver of a job is held to.

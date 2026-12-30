@@ -84,6 +84,7 @@ from netcontrol.routes.shared import (
     unattended_refusal,
     verify_ws_session,
 )
+from netcontrol.schedule_wake import WORKFLOW_ENGINE_WAKE
 from netcontrol.telemetry import configure_logging
 
 # Grace period (seconds) after a live job before re-probing SNMP on affected
@@ -303,6 +304,8 @@ async def _complete_job_stream(job_id: int, status: str) -> None:
     """Tell a job's viewers how it ended and end its stream."""
     await _broadcast_to_job_sockets(job_id, {"type": "job_complete", "job_id": job_id, "status": status})
     await _end_job_stream(job_id)
+    # A step of a workflow run may wait for this job: the engine looks now.
+    WORKFLOW_ENGINE_WAKE.wake()
 
 
 async def _fail_queued_job(job_id: int, message: str, *, only_from: tuple[str, ...] = ("queued",)) -> None:
@@ -312,9 +315,10 @@ async def _fail_queued_job(job_id: int, message: str, *, only_from: tuple[str, .
 
     Only a job still in ``only_from`` is failed: one cancelled while the
     queue was preparing it stays cancelled, and its stream ends with that
-    status."""
+    status. The job's ``end_reason`` says whether it was still queued
+    (``not_started``) or already marked running (``interrupted``)."""
     await _emit_job_event(job_id, "error", message)
-    if await db.finish_job(job_id, status="failed", only_from=only_from):
+    if await db.finish_job(job_id, status="failed", only_from=only_from, before_its_run=True):
         await _complete_job_stream(job_id, "failed")
     else:
         LOGGER.info("Queue: job %d was no longer %s when it failed; its status is kept", job_id, " or ".join(only_from))
@@ -1785,7 +1789,9 @@ class LaunchPlan:
     target_group_ids: tuple[int | None, ...] = ()
 
 
-async def plan_launch(body: JobLaunch, request: Request, *, credential: bool = True) -> LaunchPlan:
+async def plan_launch(
+    body: JobLaunch, request: Request, *, credential: bool = True, deferred_inputs: frozenset[str] = frozenset()
+) -> LaunchPlan:
     """Every check of a job launch, for the caller of ``request``: the
     playbook and its run and commit rules, write access to every target,
     the credential, the inputs and every secret reference. Raises the
@@ -1793,7 +1799,9 @@ async def plan_launch(body: JobLaunch, request: Request, *, credential: bool = T
 
     The one place these are checked: ``POST /api/jobs/launch`` and a saved
     job's launch both go through it. ``credential=False`` leaves the
-    credential out: saving a saved job, which holds none."""
+    credential out: saving a saved job or checking a workflow. Only in this
+    preview may a workflow supply missing inputs later through bindings;
+    stored values and defaults still have to pass every launch check."""
     session = _get_session(request)
     LOGGER.debug(
         "JobLaunch request: playbook_id=%s host_ids=%s inventory_group_id=%s",
@@ -1917,6 +1925,8 @@ async def plan_launch(body: JobLaunch, request: Request, *, credential: bool = T
     # every error at once instead of mid-run in the job log. Host, group and
     # secret inputs must exist; secrets are stored as references only.
     schema, _source = effective_input_schema(playbook)
+    if not credential and deferred_inputs:
+        schema = [{**field, "required": False} if field.get("name") in deferred_inputs else field for field in schema]
     raw_inputs = body.inputs if body.inputs is not None else (body.parameters or {})
     coerced_params = _coerce_parameters(schema, raw_inputs)
     await _require_input_scope(request, schema, coerced_params)
