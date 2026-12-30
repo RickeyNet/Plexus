@@ -113,6 +113,7 @@ describe('Monitoring routes', () => {
       '/monitoring/configure/suppressions',
       '/monitoring/configure/sla-targets',
       '/monitoring/configure/oid-profiles',
+      '/monitoring/configure/device-definitions',
       '/monitoring/configure/graphs',
     ]) {
       expect(routeOf(path)).toBe(TABS_ROUTE);

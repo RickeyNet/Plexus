@@ -3,13 +3,13 @@
 // The old paths of the sub-tabs folded into the five: MOVED_MONITORING_PATHS
 // (monitoringTabs.ts).
 
-export type ConfigureSubTab = 'rules' | 'suppressions' | 'not-monitored' | 'sla-targets' | 'oid-profiles' | 'graphs';
+export type ConfigureSubTab = 'rules' | 'suppressions' | 'not-monitored' | 'sla-targets' | 'oid-profiles' | 'device-definitions' | 'graphs';
 
 /** Where Monitoring > Configure is: Rules (its first sub-tab) here, the others at `<base>/<key>`. */
 export const CONFIGURE_BASE = '/monitoring/configure';
 
 // Everything that configures what Monitoring collects and alerts on. The
-// first five are served by monitoring-gated endpoints; Graphs (the graph
+// first six are served by monitoring-gated endpoints; Graphs (the graph
 // templates, host templates and graph trees, formerly the standalone Graphs
 // page at /graph-templates) by the graph-templates router.
 export const CONFIGURE_TABS: { key: ConfigureSubTab; label: string; feature: string }[] = [
@@ -18,6 +18,7 @@ export const CONFIGURE_TABS: { key: ConfigureSubTab; label: string; feature: str
   { key: 'not-monitored', label: 'Not monitored', feature: 'monitoring' },
   { key: 'sla-targets', label: 'SLA Targets', feature: 'monitoring' },
   { key: 'oid-profiles', label: 'OID Profiles', feature: 'monitoring' },
+  { key: 'device-definitions', label: 'Device definitions', feature: 'monitoring' },
   { key: 'graphs', label: 'Graphs', feature: 'graph-templates' },
 ];
 

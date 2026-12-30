@@ -9,6 +9,7 @@ portable SQLite-style SQL dialect (``?`` placeholders, ``datetime('now')``,
 Tables:
     inventory_groups  - device groups (name, description)
     hosts             - individual devices linked to a group
+    device_definitions - administrator SNMP definitions, separate from shipped files
     playbooks         - registered automation scripts
     templates         - reusable config snippets
     credentials       - encrypted SSH credentials per inventory group
@@ -2960,6 +2961,22 @@ CREATE TABLE IF NOT EXISTS host_health_transitions (
 CREATE INDEX IF NOT EXISTS idx_host_health_host ON host_health_transitions (host_id, id);
 CREATE INDEX IF NOT EXISTS idx_host_health_at ON host_health_transitions (transition_at);
 
+CREATE TABLE IF NOT EXISTS device_definitions (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    def_key           TEXT NOT NULL UNIQUE,
+    title             TEXT NOT NULL,
+    device_type       TEXT NOT NULL,
+    schema            INTEGER NOT NULL,
+    revision          INTEGER NOT NULL,
+    body              TEXT NOT NULL,
+    enabled           INTEGER NOT NULL DEFAULT 0,
+    based_on_revision INTEGER,
+    created_by        TEXT NOT NULL,
+    created_at        TEXT NOT NULL,
+    updated_by        TEXT NOT NULL,
+    updated_at        TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS custom_oid_profiles (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     name            TEXT    NOT NULL,
@@ -5483,6 +5500,7 @@ from routes.db.critical_interfaces import *  # noqa: E402,F403
 from routes.db.custom_fields import *  # noqa: E402,F403
 from routes.db.dcim import *  # noqa: E402,F403
 from routes.db.dcim_cables import *  # noqa: E402,F403
+from routes.db.device_definitions import *  # noqa: E402,F403
 from routes.db.device_model import *  # noqa: E402,F403
 from routes.db.dhcp_pools import *  # noqa: E402,F403
 from routes.db.diagnosis import *  # noqa: E402,F403
