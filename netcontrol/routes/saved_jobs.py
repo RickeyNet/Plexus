@@ -208,12 +208,10 @@ def _host_ids(row: dict) -> list[int]:
     return list(dict.fromkeys(out))
 
 
-def _problems(row: dict, playbook: dict | None, known_hosts: set[int]) -> list[dict]:
-    """What stops the saved job from being launched as stored: ``field``
-    (``playbook_id``, ``template_id``, ``targets`` or an input name) and a
-    ``message``. Nothing here is stored; an edit clears it."""
+def _missing_references(row: dict, known_hosts: set[int], *, task_missing: bool) -> list[dict]:
+    """Deleted objects, distinct from task inputs even when the names coincide."""
     problems: list[dict] = []
-    if playbook is None:
+    if task_missing:
         problems.append({"field": "playbook_id", "message": f"Its task '{row.get('playbook_name') or ''}' was deleted"})
     if row.get("template_id") is None and row.get("template_name"):
         problems.append(
@@ -230,6 +228,14 @@ def _problems(row: dict, playbook: dict | None, known_hosts: set[int]) -> list[d
         and row.get("target_name")
     ):
         problems.append({"field": "targets", "message": f"Its target group '{row['target_name']}' was deleted"})
+    return problems
+
+
+def _problems(row: dict, playbook: dict | None, known_hosts: set[int]) -> list[dict]:
+    """What stops the saved job from being launched as stored: ``field``
+    (``playbook_id``, ``template_id``, ``targets`` or an input name) and a
+    ``message``. Nothing here is stored; an edit clears it."""
+    problems = _missing_references(row, known_hosts, task_missing=playbook is None)
     if playbook is not None:
         try:
             schema = job_inputs.normalize_schema(effective_input_schema(playbook)[0])
@@ -335,6 +341,24 @@ def _launch_request(
         priority=priority,
         inputs=inputs,
         commit=commit,
+    )
+
+
+def _stored_launch(row: dict, *, credential_id: int | None = None) -> JobLaunch:
+    """A schedule or workflow's request, with no launch-time overrides."""
+    return _launch_request(
+        int(row["playbook_id"]),
+        SavedJobTargets(
+            inventory_group_id=row.get("inventory_group_id"),
+            host_ids=_host_ids(row) or None,
+            dynamic_group_id=row.get("dynamic_group_id"),
+            ad_hoc_ips=row.get("ad_hoc_ips"),
+        ),
+        template_id=row.get("template_id"),
+        priority=int(row.get("priority") or 0),
+        inputs=row.get("parameters") or {},
+        commit=bool(row.get("commit")),
+        credential_id=credential_id,
     )
 
 

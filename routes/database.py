@@ -16,6 +16,13 @@ Tables:
     job_events        - per-host log lines for each job
     saved_jobs        - a job launch kept under a name, with saved_job_access_groups (who it is shared
                         with) and saved_job_credentials (each user's own credential for it; migration 0261)
+    job_schedules     - a saved job run once or on a calendar as its creator (migration 0265)
+    job_schedule_runs - what a schedule decided for each start that came due: a job, or why none
+                        (migration 0266), and whether its notice was settled (migration 0267)
+    workflows         - saved jobs run as steps with links between them, with workflow_access_groups
+                        (who it is shared with), workflow_runs (a run and its own copy of the
+                        steps; migration 0270) and workflow_run_steps (how each step of a run
+                        stands; migration 0271; notified_at: migration 0272)
     command_runs      - read-only show commands run on hosts, with command_run_hosts and command_run_outputs
                         (what each host answered per command; migration 0216; alert_id, the alert
                         a run was made for: migration 0217)
@@ -83,6 +90,9 @@ Tables:
     port_last_links        - the last neighbors and port-channel of each port (migration 0244)
     path_tests             - scheduled traceroutes from the Plexus server, with path_test_runs (migration 0154)
     saved_paths            - path traces kept under a name and run on a schedule, with saved_path_runs (migration 0220)
+    single_point_runs      - runs of the single point of failure check, with their list (migration 0268)
+    single_point_states    - what that check last decided for each device, link and circuit, its open
+                             alert and who accepted it as known (migration 0269)
     mac_watches            - the watched MAC addresses and where each was last seen, with mac_new_rules (where
                              an address never seen before raises an alert), mac_known_addresses (every address
                              ever seen, per switch or Meraki network and VLAN) and switch_port_use (when each
@@ -580,7 +590,14 @@ CREATE TABLE IF NOT EXISTS jobs (
     hosts_skipped   INTEGER DEFAULT 0,
     launched_by     TEXT    DEFAULT 'admin',
     -- The saved job it was launched from (NULL: none, or deleted); migration 0261.
-    saved_job_id    INTEGER REFERENCES saved_jobs(id) ON DELETE SET NULL
+    saved_job_id    INTEGER REFERENCES saved_jobs(id) ON DELETE SET NULL,
+    -- The workflow run and the step of it this job was made for (NULL: none);
+    -- migration 0271.
+    workflow_run_id INTEGER REFERENCES workflow_runs(id) ON DELETE SET NULL,
+    workflow_step   TEXT,
+    -- Why a failed job ended: '' (it ran and failed), not_started (refused
+    -- before it started) or interrupted (a server restart); migration 0271.
+    end_reason      TEXT    NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS job_events (
@@ -646,6 +663,192 @@ CREATE TABLE IF NOT EXISTS saved_job_credentials (
     PRIMARY KEY (saved_job_id, user_id)
 );
 CREATE INDEX IF NOT EXISTS idx_saved_job_credentials_credential ON saved_job_credentials (credential_id);
+
+-- Job schedules: a saved job run once or on a calendar, as the person who
+-- made the schedule (netcontrol/routes/job_schedules.py,
+-- routes/db/job_schedules.py; migration 0265). rule_json names local
+-- wall-clock minutes in time_zone (netcontrol/job_schedule_calendar.py).
+CREATE TABLE IF NOT EXISTS job_schedules (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    name              TEXT    NOT NULL,
+    -- The permanent run-as user. The name is kept for display only.
+    creator_id        INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    creator_name      TEXT    NOT NULL DEFAULT '',
+    saved_job_id      INTEGER REFERENCES saved_jobs(id) ON DELETE SET NULL,
+    saved_job_name    TEXT    NOT NULL DEFAULT '',
+    -- What the creator reviewed: the saved job's version, its task and the
+    -- digest of its instruction text (NULL: no instruction set).
+    saved_job_version INTEGER NOT NULL DEFAULT 0,
+    playbook_id       INTEGER,
+    template_sha256   TEXT,
+    -- The creator's own credential, by id. Never a password.
+    credential_id     INTEGER REFERENCES credentials(id) ON DELETE SET NULL,
+    time_zone         TEXT    NOT NULL,
+    rule_json         TEXT    NOT NULL DEFAULT '{}',
+    -- enabled, paused or archived; reason is a fixed code, '' for none
+    state             TEXT    NOT NULL DEFAULT 'enabled',
+    reason            TEXT    NOT NULL DEFAULT '',
+    revision          INTEGER NOT NULL DEFAULT 1,
+    -- UTC, ISO 8601. next_due_utc is NULL unless enabled.
+    next_due_utc      TEXT,
+    last_consumed_utc TEXT,
+    created_at        TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at        TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_by        TEXT    NOT NULL DEFAULT '',
+    -- The run (job_schedule_runs.id) whose job has not ended yet: no other
+    -- start is made while it is set. last_release_utc: when the last such
+    -- job ended (migration 0266).
+    active_run_id     INTEGER,
+    last_release_utc  TEXT,
+    -- The notification channels (a JSON list of ids) that hear when a run
+    -- fails, ends partly done or cannot start; notify_on_success: also
+    -- when it succeeds (netcontrol/job_schedule_notices.py; migration 0267).
+    notify_channel_ids TEXT   NOT NULL DEFAULT '[]',
+    notify_on_success INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_job_schedules_due
+    ON job_schedules (next_due_utc, id) WHERE state = 'enabled';
+CREATE INDEX IF NOT EXISTS idx_job_schedules_creator ON job_schedules (creator_id);
+CREATE INDEX IF NOT EXISTS idx_job_schedules_saved_job ON job_schedules (saved_job_id);
+
+-- What a schedule decided for each start that came due, one row per
+-- (schedule, start) for good: a job (outcome started), or why there is
+-- none (missed, skipped, refused; reason is a fixed code). Written by
+-- routes/db/job_schedules.py in the transaction that moves the schedule on
+-- (netcontrol/job_schedule_dispatch.py; migration 0266).
+CREATE TABLE IF NOT EXISTS job_schedule_runs (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    schedule_id     INTEGER NOT NULL REFERENCES job_schedules(id) ON DELETE CASCADE,
+    -- The start, UTC ISO 8601, and the wall-clock minute it is in the schedule's zone.
+    due_utc         TEXT    NOT NULL,
+    local_time      TEXT    NOT NULL DEFAULT '',
+    utc_offset      TEXT    NOT NULL DEFAULT '',
+    -- The schedule's revision when it was decided.
+    revision        INTEGER NOT NULL DEFAULT 0,
+    decided_at      TEXT    NOT NULL,
+    -- Earlier starts that passed unseen and were given up with this one.
+    missed_from_utc TEXT,
+    missed_to_utc   TEXT,
+    -- A job must start before this instant.
+    deadline_utc    TEXT,
+    outcome         TEXT    NOT NULL,
+    reason          TEXT    NOT NULL DEFAULT '',
+    -- NULL: no job was made, or retention removed it (job_status is kept).
+    job_id          INTEGER UNIQUE REFERENCES jobs(id) ON DELETE SET NULL,
+    job_status      TEXT    NOT NULL DEFAULT '',
+    -- When the job ended and the schedule was free again.
+    closed_at       TEXT,
+    -- When the run's notice was settled: stored in notification_outbox for
+    -- the chosen channels, or owed to none (migration 0267, which also
+    -- makes the index on the runs not settled yet: SCHEMA runs before
+    -- migrations, when an older database lacks the column).
+    notified_at     TEXT,
+    UNIQUE (schedule_id, due_utc)
+);
+CREATE INDEX IF NOT EXISTS idx_job_schedule_runs_open
+    ON job_schedule_runs (deadline_utc) WHERE closed_at IS NULL;
+
+-- Workflows: saved jobs run as steps, with links that say what follows a
+-- success, a failure or either (netcontrol/routes/workflows.py,
+-- routes/db/workflows.py, netcontrol/workflow_graph.py; migration 0270).
+CREATE TABLE IF NOT EXISTS workflows (
+    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    name               TEXT    NOT NULL,
+    description        TEXT    NOT NULL DEFAULT '',
+    owner_id           INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    owner_name         TEXT    NOT NULL DEFAULT '',
+    -- private, groups (workflow_access_groups) or everyone
+    visibility         TEXT    NOT NULL DEFAULT 'private',
+    -- {"format": 1, "steps": [...], "links": [...]}
+    graph_json         TEXT    NOT NULL DEFAULT '{}',
+    -- The inputs asked for at a start: a task input schema without secrets.
+    inputs_schema_json TEXT    NOT NULL DEFAULT '[]',
+    exclusive          INTEGER NOT NULL DEFAULT 1,
+    max_run_minutes    INTEGER NOT NULL DEFAULT 1440,
+    notify_channel_ids TEXT    NOT NULL DEFAULT '[]',
+    -- Goes up by one with every saved change.
+    version            INTEGER NOT NULL DEFAULT 1,
+    created_at         TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at         TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_by         TEXT    NOT NULL DEFAULT '',
+    last_started_at    TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_workflows_owner_name
+    ON workflows (owner_id, LOWER(name)) WHERE owner_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS workflow_access_groups (
+    workflow_id INTEGER NOT NULL REFERENCES workflows(id) ON DELETE CASCADE,
+    group_id    INTEGER NOT NULL REFERENCES access_groups(id) ON DELETE CASCADE,
+    PRIMARY KEY (workflow_id, group_id)
+);
+
+-- A run of a workflow. It keeps its own copy of the steps and links and the
+-- version it started from, so a later edit or delete of the workflow changes
+-- no run that exists (workflow_id becomes NULL, workflow_name stays).
+CREATE TABLE IF NOT EXISTS workflow_runs (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    workflow_id      INTEGER REFERENCES workflows(id) ON DELETE SET NULL,
+    workflow_name    TEXT    NOT NULL DEFAULT '',
+    workflow_version INTEGER NOT NULL DEFAULT 0,
+    exclusive        INTEGER NOT NULL DEFAULT 1,
+    graph_json       TEXT    NOT NULL DEFAULT '{}',
+    inputs_json      TEXT    NOT NULL DEFAULT '{}',
+    started_by_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    started_by       TEXT    NOT NULL DEFAULT '',
+    -- running, held, cancelling (not ended); success, failed, cancelled
+    state            TEXT    NOT NULL DEFAULT 'running',
+    reason           TEXT    NOT NULL DEFAULT '',
+    state_rev        INTEGER NOT NULL DEFAULT 0,
+    host_ids         TEXT    DEFAULT NULL,
+    started_at       TEXT    NOT NULL DEFAULT (datetime('now')),
+    deadline_utc     TEXT,
+    advanced_at      TEXT,
+    finished_at      TEXT,
+    cancelled_by     TEXT    NOT NULL DEFAULT '',
+    notified_at      TEXT
+);
+-- One run at a time of a workflow that asks for it.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_runs_exclusive
+    ON workflow_runs (workflow_id)
+    WHERE exclusive = 1 AND state IN ('running', 'held', 'cancelling');
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_open
+    ON workflow_runs (advanced_at) WHERE state IN ('running', 'held', 'cancelling');
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_workflow ON workflow_runs (workflow_id);
+
+-- One row per step of a run, made with the run (routes/db/workflows.py,
+-- netcontrol/workflow_engine.py; migration 0271). spec_json is the run's own
+-- copy of what the step launches; host_ids the hosts it resolved to at the
+-- start. job_id is unique: a step's job is stored in the transaction that
+-- creates the job, so a step never has two.
+CREATE TABLE IF NOT EXISTS workflow_run_steps (
+    run_id        INTEGER NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE,
+    step_key      TEXT    NOT NULL,
+    kind          TEXT    NOT NULL DEFAULT 'job',
+    -- waiting, awaiting_approval, queued (its job exists and has not ended),
+    -- blocked, interrupted; success, failed, skipped, cancelled
+    state         TEXT    NOT NULL DEFAULT 'waiting',
+    reason        TEXT    NOT NULL DEFAULT '',
+    attempt       INTEGER NOT NULL DEFAULT 1,
+    spec_json     TEXT    NOT NULL DEFAULT '{}',
+    host_ids      TEXT    DEFAULT NULL,
+    credential_id INTEGER REFERENCES credentials(id) ON DELETE SET NULL,
+    job_id        INTEGER UNIQUE REFERENCES jobs(id) ON DELETE SET NULL,
+    job_status    TEXT    NOT NULL DEFAULT '',
+    hosts_ok      INTEGER NOT NULL DEFAULT 0,
+    hosts_failed  INTEGER NOT NULL DEFAULT 0,
+    hosts_skipped INTEGER NOT NULL DEFAULT 0,
+    outputs_json  TEXT    NOT NULL DEFAULT '{}',
+    deadline_utc  TEXT,
+    decided_by_id INTEGER,
+    decided_by    TEXT    NOT NULL DEFAULT '',
+    decided_at    TEXT,
+    comment       TEXT    NOT NULL DEFAULT '',
+    started_at    TEXT,
+    finished_at   TEXT,
+    -- When the notice that an approval step waits was settled (migration 0272).
+    notified_at   TEXT,
+    PRIMARY KEY (run_id, step_key)
+);
 
 CREATE TABLE IF NOT EXISTS command_runs (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1998,6 +2201,48 @@ CREATE TABLE IF NOT EXISTS saved_path_runs (
 );
 CREATE INDEX IF NOT EXISTS idx_saved_path_runs_path ON saved_path_runs (saved_path_id, id);
 CREATE INDEX IF NOT EXISTS idx_saved_path_runs_seen ON saved_path_runs (last_seen_at);
+
+-- 0268: runs of the single point of failure check
+-- (netcontrol/routes/single_points.py, routes/db/single_points.py). One row
+-- is running at a time; result is the list as JSON once the run ends.
+CREATE TABLE IF NOT EXISTS single_point_runs (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    status           TEXT    NOT NULL DEFAULT 'running',
+    started_by       TEXT    NOT NULL DEFAULT '',
+    started_at       TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    finished_at      TIMESTAMPTZ,
+    claimed_at       TIMESTAMPTZ,
+    cancel_requested INTEGER NOT NULL DEFAULT 0,
+    done             INTEGER NOT NULL DEFAULT 0,
+    total            INTEGER NOT NULL DEFAULT 0,
+    phase            TEXT    NOT NULL DEFAULT '',
+    error            TEXT    NOT NULL DEFAULT '',
+    result           TEXT    NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_single_point_runs_running
+    ON single_point_runs (status) WHERE status = 'running';
+
+-- 0269: what the check last decided for each device, link and circuit
+-- (netcontrol/routes/single_point_watch.py, routes/db/single_points.py):
+-- redundant or a single point, whether it lost a backup it had, whether its
+-- alert is open, and who accepted it as known, when and why.
+CREATE TABLE IF NOT EXISTS single_point_states (
+    kind            TEXT    NOT NULL,
+    ref             TEXT    NOT NULL,
+    label           TEXT    NOT NULL DEFAULT '',
+    state           TEXT    NOT NULL DEFAULT 'redundant',
+    lost            INTEGER NOT NULL DEFAULT 0,
+    suspect         INTEGER NOT NULL DEFAULT 0,
+    alerted         INTEGER NOT NULL DEFAULT 0,
+    host_id         INTEGER,
+    summary         TEXT    NOT NULL DEFAULT '',
+    changed_at      TIMESTAMPTZ,
+    absent_since    TIMESTAMPTZ,
+    accepted_reason TEXT    NOT NULL DEFAULT '',
+    accepted_by     TEXT    NOT NULL DEFAULT '',
+    accepted_at     TIMESTAMPTZ,
+    PRIMARY KEY (kind, ref)
+);
 
 -- 0221: endpoint tracking: every MAC address ever seen per place, the watch
 -- list, the new-address rules and the last use of each switch port
@@ -5264,6 +5509,7 @@ from routes.db.inventory_sites import *  # noqa: E402,F403
 from routes.db.ipam import *  # noqa: E402,F403
 from routes.db.ipam_model import *  # noqa: E402,F403
 from routes.db.ipam_reach import *  # noqa: E402,F403
+from routes.db.job_schedules import *  # noqa: E402,F403
 from routes.db.jobs import *  # noqa: E402,F403
 from routes.db.lab import *  # noqa: E402,F403
 from routes.db.mac_tracking import *  # noqa: E402,F403
@@ -5302,6 +5548,7 @@ from routes.db.secrets_providers import *  # noqa: E402,F403
 from routes.db.security_events import *  # noqa: E402,F403
 from routes.db.services import *  # noqa: E402,F403
 from routes.db.session_locks import *  # noqa: E402,F403
+from routes.db.single_points import *  # noqa: E402,F403
 from routes.db.site_wan_links import *  # noqa: E402,F403
 from routes.db.software import *  # noqa: E402,F403
 from routes.db.software_eol import *  # noqa: E402,F403
@@ -5323,3 +5570,4 @@ from routes.db.vendor_status import *  # noqa: E402,F403
 from routes.db.virtualization import *  # noqa: E402,F403
 from routes.db.webhooks import *  # noqa: E402,F403
 from routes.db.wireless import *  # noqa: E402,F403
+from routes.db.workflows import *  # noqa: E402,F403

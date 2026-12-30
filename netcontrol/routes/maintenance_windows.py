@@ -152,9 +152,10 @@ def _validate_schedule(start_at: str, end_at: str, recurrence: str, weekday_mask
 # ── Gate predicate ────────────────────────────────────────────────────────────
 
 
-async def evaluate_change_gate(group_ids: list[int]) -> dict:
+async def evaluate_change_gate(group_ids: list[int], *, now: datetime | None = None) -> dict:
     """Look at all enabled windows that cover the given group ids and
-    return a verdict::
+    return a verdict for the instant ``now`` (default: the present; a
+    caller that asks about several groups passes one instant to all)::
 
         {
             "allowed": bool,
@@ -181,7 +182,7 @@ async def evaluate_change_gate(group_ids: list[int]) -> dict:
     if not windows:
         return {"allowed": True, "reason": "", "policy": "", "window": None, "warning": ""}
 
-    now = datetime.now(UTC)
+    now = now or datetime.now(UTC)
     active_allow = []
     active_block = []
     inactive_block = []

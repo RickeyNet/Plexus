@@ -33,6 +33,10 @@ what feeds and surrounds that merge:
     (``/api/topology/path``, ``netcontrol.integrations.pathtrace``)
   - The reachability sweep: one destination traced from every source
     network the filters keep, as JSON or CSV (``/api/topology/reachability``)
+  - The failure simulation of one flow (``/api/topology/path/failure``), what
+    a failure affects (``/api/topology/failure/impact``) and the single
+    points of failure as a background run
+    (``/api/topology/failure/single-points``, ``netcontrol.routes.single_points``)
   - The list of everything that feeds the map (``/api/topology/sources``):
     neighbor discovery, the inventory route/configuration collection
     (``netcontrol.routes.inventory_collection``), organizations and accounts,
@@ -69,12 +73,12 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import partial
-from typing import Any
+from typing import Any, Literal
 
 import routes.database as db
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from netcontrol import endpoint_watch, interface_rules, port_links, xlsx
 from netcontrol.bounded_map import BoundedDict
@@ -231,11 +235,22 @@ from netcontrol.object_scope import (
 from netcontrol.routes import background_jobs, opnsense_reach, state
 from netcontrol.routes.cloud_collectors import skipped_note
 from netcontrol.routes.cloud_visibility import discovery_progress
-from netcontrol.routes.failure_simulation import parse_picks, simulate_flow
+from netcontrol.routes.failure_simulation import impact as failure_impact_report, resolve_picks, simulate_flow
 from netcontrol.routes.opnsense_filterlog import attach_trace_evidence
 from netcontrol.routes.past_paths import forget_clouds, parse_as_of, past_tracer
 from netcontrol.routes.path_details import attach_path_details
 from netcontrol.routes.shared import _audit, _corr_id, _session_user, admin_session, supervise_task
+from netcontrol.routes.single_point_watch import (
+    REASON_MAX as SINGLE_POINT_REASON_MAX,
+    accept as accept_single_point,
+    unaccept as unaccept_single_point,
+)
+from netcontrol.routes.single_points import (
+    cancel as cancel_single_points,
+    start as start_single_points,
+    status as single_points_status,
+    wake_schedule as wake_single_points_schedule,
+)
 from netcontrol.routes.topology_availability import metrics_lookback_seconds
 from netcontrol.routes.topology_traffic import record_collection_traffic
 from netcontrol.secret_fields import compared_tls_verify, refuse_secret_reuse, url_origin
@@ -692,6 +707,32 @@ class MerakiOrgCreate(BaseModel):
 class SourceScheduleUpdate(BaseModel):
     enabled: bool | None = None
     interval_seconds: int | None = None
+
+
+class SinglePointScheduleUpdate(BaseModel):
+    """A change of the schedule of the single point of failure check (auth
+    setting ``single_point_schedule``). A value out of its bounds is a 422."""
+
+    enabled: bool | None = None
+    interval_hours: int | None = Field(
+        default=None, ge=state.SINGLE_POINT_SCHEDULE_MIN_HOURS, le=state.SINGLE_POINT_SCHEDULE_MAX_HOURS
+    )
+
+
+class SinglePointAccept(BaseModel):
+    """A single point of failure accepted as known: the ``kind`` and ``id``
+    of its row in the list, and why."""
+
+    kind: Literal["device", "link", "circuit"]
+    id: int | str
+    reason: str = Field(min_length=1, max_length=SINGLE_POINT_REASON_MAX)
+
+    @field_validator("reason")
+    @classmethod
+    def _given(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("a reason is required")
+        return " ".join(value.split())
 
 
 class SummarizeRequest(BaseModel):
@@ -2768,11 +2809,19 @@ async def topology_path_failure_api(
     device: list[str] = Query(default=[]),
     link: list[str] = Query(default=[]),
     interface: list[str] = Query(default=[]),
+    member: list[str] = Query(default=[]),
+    site: list[int] = Query(default=[]),
+    circuit: list[int] = Query(default=[]),
 ):
-    """Trace a flow as if devices, links or interfaces were down
-    (``pathtrace.failure``): ``device`` (graph node ids), ``link`` (link ids
-    of the map) and ``interface`` (``<node id>|<interface name>``), up to
-    four in all, failed together. The flow is given as for
+    """Trace a flow as if devices, links, interfaces or stack members were
+    down (``pathtrace.failure``): ``device`` (graph node ids), ``link`` (link
+    ids of the map), ``interface`` (``<node id>|<interface name>``) and
+    ``member`` (``<node id>|<stack member number>``: the ports of that
+    member, not the whole stack), up to four in all, failed together. A
+    ``site`` (its id) is every device placed at it and the interface of each
+    circuit termination there; a ``circuit`` (its id) is the interface each
+    of its terminations names. Each counts as one of the four, and one tied
+    to nothing on the map answers 400. The flow is given as for
     ``/api/topology/path`` (addresses or networks; no application, user or
     past date).
 
@@ -2783,7 +2832,11 @@ async def topology_path_failure_api(
     the trace now (``present``) and the trace after the failure
     (``simulated``; ``null`` when the flow is not affected). ``outcomes``
     lists the alternatives if tracking or the far end of a link could
-    change the answer. ``oldest_capture`` dates the oldest route,
+    change the answer. Takeovers inside a site are followed from the stored
+    routing state: a port channel that keeps a member, a VLAN that spanning
+    tree still joins, an HSRP or VRRP address that moves to a member that is
+    healthy now, a stack that keeps a member and a firewall pair whose
+    standby is ready and in sync. ``oldest_capture`` dates the oldest route,
     configuration or routing state used when a date is available.
 
     It reads what is stored: route tables, configuration backups and routing
@@ -2798,10 +2851,11 @@ async def topology_path_failure_api(
     if any(address is None or address.version != 4 for address in ends):
         raise HTTPException(status_code=400, detail="Give an IPv4 address or network for each end of the flow.")
     try:
-        picks = parse_picks(device, link, interface)
+        sources = await _trace_sources()
+        picks = await resolve_picks(request, sources, device, link, interface, member, site, circuit)
         return await simulate_flow(
-            await _trace_sources(),
-            picks,
+            sources,
+            picks.failures,
             source,
             destination,
             source_node=_graph_node_id(source_node),
@@ -2811,6 +2865,172 @@ async def topology_path_failure_api(
         )
     except PickError as exc:
         raise HTTPException(status_code=400, detail=exc.args[0]) from exc
+
+
+@router.get("/api/topology/failure/impact")
+@scoped("list")
+async def topology_failure_impact_api(
+    request: Request,
+    device: list[str] = Query(default=[]),
+    link: list[str] = Query(default=[]),
+    interface: list[str] = Query(default=[]),
+    member: list[str] = Query(default=[]),
+    site: list[int] = Query(default=[]),
+    circuit: list[int] = Query(default=[]),
+):
+    """What a simulated failure affects. The picks are those of
+    ``/api/topology/path/failure`` (``device``, ``link``, ``interface``,
+    ``member``, ``site``, ``circuit``; up to four, failed together).
+
+    Answers ``failed`` (a site or a circuit once, with its ``parts``) and
+    four lists, each row with its state now (``before``) and with the
+    failure (``after``):
+
+    - ``saved_paths``: how many were ``checked`` and are ``not_affected``,
+      and the ``affected`` ones with the result of the simulation
+      (``survives``, ``survives_in_part``, ``blocked``, ``lost``,
+      ``unknown``, or ``ends_at_failed`` for a path whose own end is failed)
+      and, as ``map``, the devices and links it passes now (``present``) and
+      with the failure (``simulated``)
+    - ``services``: those with a member that goes down, with their status by
+      the service rule, their ``sla`` targets, whether time down counts
+      against one (``sla_at_risk``) and whether a backup takes over
+      (``summary``)
+    - ``sites``: those with a device that goes down or is cut off
+    - ``devices``: those that are ``down`` (failed) or ``unreachable`` (no
+      link of the map joins them to the rest any longer)
+
+    ``left_out`` says what is not listed. A caller limited to some inventory
+    groups is answered over the map it sees: no saved paths
+    (``saved_paths.available`` false), only devices, sites and services it
+    may read, ``unknown`` where a device loses every link it can see, and a
+    site or circuit only when it may read all of it (else 404). Services
+    need the ``monitoring`` feature, a circuit pick ``circuits``.
+
+    It reads what is stored; nothing is sent to a device and nothing is
+    saved. A pick that is not on the map, none, or more than four answer
+    400."""
+    scope = await request_scope(request)
+    try:
+        sources = await _trace_sources(scope)
+        picks = await resolve_picks(request, sources, device, link, interface, member, site, circuit)
+        return await failure_impact_report(request, sources, picks)
+    except PickError as exc:
+        raise HTTPException(status_code=400, detail=exc.args[0]) from exc
+
+
+@router.get("/api/topology/failure/single-points")
+@scoped("list")
+async def topology_single_points_api(request: Request):
+    """The single points of failure: each device, link and circuit of the
+    map whose loss alone cuts off a saved path, a service or devices
+    (``netcontrol.single_points``). The check runs in the background
+    (``POST`` starts it); this answers where it stands and the newest list.
+
+    - ``running``: the run in progress with ``done``, ``total`` and
+      ``phase``, who started it and whether it was asked to stop; ``null``
+      when none runs
+    - ``last``: the newest run, whatever its end (``done``, ``cancelled``,
+      ``incomplete`` at the time limit, ``interrupted`` by a server stop,
+      ``failed``)
+    - ``report``: the newest list, with the run it is from. ``single_points``
+      is worst first: by the services that would go down, then the saved
+      paths that would be cut, then the devices that would be cut off. Each
+      row has its ``pick`` for ``/api/topology/failure/impact``, which gives
+      the full detail, and ``watch``: ``lost_backup`` (it was redundant in
+      an earlier run), ``since``, whether its alert is open (``alerted``)
+      and who ``accepted`` it as known, when and why (``null``: nobody).
+      ``undecided`` lists what cuts nothing off for certain
+      while a saved path or a service could not be decided, and
+      ``not_checked`` what a run that was cancelled or met the time limit
+      had not looked at in full: ``counts.redundant`` holds neither.
+      ``left_out`` says what else was not checked
+
+    A caller limited to some inventory groups has none (``available``
+    false): the check reads the whole map. Service names need the
+    ``monitoring`` feature and circuits ``circuits``."""
+    if (await request_scope(request)).restricted:
+        return {"available": False, "running": None, "last": None, "report": None}
+    return await single_points_status(request)
+
+
+@router.post("/api/topology/failure/single-points", status_code=202)
+@scoped("refused")
+async def start_topology_single_points_api(request: Request):
+    """Start the single point of failure check in the background and answer
+    its ``run``. It fails every device, every link that is up and every
+    circuit tied to a device of the map, one at a time, over what is stored:
+    nothing is sent to a device. One run at a time: 409 while one is in
+    progress. It ends by itself at the time limit, with what it had not
+    reached listed as not checked. Needs ``topology.write``; refused (403)
+    to a caller limited to some inventory groups."""
+    await refuse_scoped(request)
+    return await start_single_points(request, _trace_sources)
+
+
+@router.post("/api/topology/failure/single-points/cancel")
+@scoped("refused")
+async def cancel_topology_single_points_api(request: Request):
+    """Ask the check in progress to stop: it does within a few seconds and
+    keeps what it has finished, with the rest listed as not checked. For the
+    user who started it or an administrator (else 403); 409 when none runs."""
+    await refuse_scoped(request)
+    return await cancel_single_points(request)
+
+
+@router.put("/api/topology/failure/single-points/schedule", dependencies=[Depends(admin_session)])
+@scoped("admin")
+async def update_topology_single_points_schedule_api(body: SinglePointScheduleUpdate, request: Request):
+    """Set whether the single point of failure check runs by itself and how
+    often (``enabled``, ``interval_hours`` from 1 to 168; default off, 24).
+    Administrators only. The setting is read back in ``schedule`` of the
+    ``GET``. A scheduled run checks services and circuits, is listed as
+    started by ``schedule``, and alerts like any other run."""
+    # Saved as auth setting "single_point_schedule" and loaded at start
+    # (``_load_persisted_security_settings``); the loop wakes to apply it.
+    cfg = state._sanitize_single_point_schedule_config(
+        {**state.SINGLE_POINT_SCHEDULE_CONFIG, **body.model_dump(exclude_none=True)}
+    )
+    state.SINGLE_POINT_SCHEDULE_CONFIG = cfg
+    await db.set_auth_setting("single_point_schedule", cfg)
+    wake_single_points_schedule()
+    await _audit(
+        "topology",
+        "single_points.schedule_updated",
+        user=_session_user(request),
+        detail=f"enabled={cfg['enabled']},interval_hours={cfg['interval_hours']}",
+        correlation_id=_corr_id(request),
+    )
+    return {"ok": True, "schedule": cfg}
+
+
+@router.post("/api/topology/failure/single-points/accepted")
+@scoped("refused")
+async def accept_topology_single_point_api(body: SinglePointAccept, request: Request):
+    """Accept a single point of failure as known, with the reason: its open
+    alert is closed with no notice, and none is raised while it stays a
+    single point. The acceptance ends by itself when the check finds it has
+    a backup again. ``kind`` and ``id`` are those of its row in the list;
+    404 when the check does not hold it as a single point. Needs
+    ``topology.write``; refused (403) to a caller limited to some inventory
+    groups."""
+    await refuse_scoped(request)
+    return await accept_single_point(request, body.kind, str(body.id), body.reason)
+
+
+@router.delete("/api/topology/failure/single-points/accepted")
+@scoped("refused")
+async def unaccept_topology_single_point_api(
+    request: Request,
+    kind: Literal["device", "link", "circuit"] = Query(...),
+    ref: str = Query(..., alias="id", min_length=1, max_length=400),
+):
+    """Take the acceptance of a single point of failure back. One that had
+    lost its backup raises its alert again at the next run. 404 when it is
+    not accepted. Needs ``topology.write``; refused (403) to a caller
+    limited to some inventory groups."""
+    await refuse_scoped(request)
+    return await unaccept_single_point(request, kind, ref)
 
 
 @router.get("/api/topology/path/apps")
