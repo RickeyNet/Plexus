@@ -1005,7 +1005,7 @@ def test_each_channel_type_sends_the_notice_in_its_own_words():
     assert templated is not None and nc.templated_notice(templated, notice) == notice
 
 
-def test_migration_0266_settles_the_runs_that_were_already_over(env, monkeypatch):
+def test_migration_0267_settles_the_runs_that_were_already_over(env, monkeypatch):
     import importlib
 
     _channels(monkeypatch, HOOK)
@@ -1018,7 +1018,7 @@ def test_migration_0266_settles_the_runs_that_were_already_over(env, monkeypatch
     async def _migrate():
         conn = await db.get_db()
         try:
-            migration = importlib.import_module("routes.migrations.0266_job_schedule_notices")
+            migration = importlib.import_module("routes.migrations.0267_job_schedule_notices")
             await migration.up(conn)
             await migration.up(conn)
         finally:

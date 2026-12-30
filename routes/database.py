@@ -16,9 +16,9 @@ Tables:
     job_events        - per-host log lines for each job
     saved_jobs        - a job launch kept under a name, with saved_job_access_groups (who it is shared
                         with) and saved_job_credentials (each user's own credential for it; migration 0261)
-    job_schedules     - a saved job run once or on a calendar as its creator (migration 0264)
+    job_schedules     - a saved job run once or on a calendar as its creator (migration 0265)
     job_schedule_runs - what a schedule decided for each start that came due: a job, or why none
-                        (migration 0265), and whether its notice was settled (migration 0266)
+                        (migration 0266), and whether its notice was settled (migration 0267)
     command_runs      - read-only show commands run on hosts, with command_run_hosts and command_run_outputs
                         (what each host answered per command; migration 0216; alert_id, the alert
                         a run was made for: migration 0217)
@@ -652,7 +652,7 @@ CREATE INDEX IF NOT EXISTS idx_saved_job_credentials_credential ON saved_job_cre
 
 -- Job schedules: a saved job run once or on a calendar, as the person who
 -- made the schedule (netcontrol/routes/job_schedules.py,
--- routes/db/job_schedules.py; migration 0264). rule_json names local
+-- routes/db/job_schedules.py; migration 0265). rule_json names local
 -- wall-clock minutes in time_zone (netcontrol/job_schedule_calendar.py).
 CREATE TABLE IF NOT EXISTS job_schedules (
     id                INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -683,12 +683,12 @@ CREATE TABLE IF NOT EXISTS job_schedules (
     updated_by        TEXT    NOT NULL DEFAULT '',
     -- The run (job_schedule_runs.id) whose job has not ended yet: no other
     -- start is made while it is set. last_release_utc: when the last such
-    -- job ended (migration 0265).
+    -- job ended (migration 0266).
     active_run_id     INTEGER,
     last_release_utc  TEXT,
     -- The notification channels (a JSON list of ids) that hear when a run
     -- fails, ends partly done or cannot start; notify_on_success: also
-    -- when it succeeds (netcontrol/job_schedule_notices.py; migration 0266).
+    -- when it succeeds (netcontrol/job_schedule_notices.py; migration 0267).
     notify_channel_ids TEXT   NOT NULL DEFAULT '[]',
     notify_on_success INTEGER NOT NULL DEFAULT 0
 );
@@ -701,7 +701,7 @@ CREATE INDEX IF NOT EXISTS idx_job_schedules_saved_job ON job_schedules (saved_j
 -- (schedule, start) for good: a job (outcome started), or why there is
 -- none (missed, skipped, refused; reason is a fixed code). Written by
 -- routes/db/job_schedules.py in the transaction that moves the schedule on
--- (netcontrol/job_schedule_dispatch.py; migration 0265).
+-- (netcontrol/job_schedule_dispatch.py; migration 0266).
 CREATE TABLE IF NOT EXISTS job_schedule_runs (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     schedule_id     INTEGER NOT NULL REFERENCES job_schedules(id) ON DELETE CASCADE,
@@ -725,7 +725,7 @@ CREATE TABLE IF NOT EXISTS job_schedule_runs (
     -- When the job ended and the schedule was free again.
     closed_at       TEXT,
     -- When the run's notice was settled: stored in notification_outbox for
-    -- the chosen channels, or owed to none (migration 0266, which also
+    -- the chosen channels, or owed to none (migration 0267, which also
     -- makes the index on the runs not settled yet: SCHEMA runs before
     -- migrations, when an older database lacks the column).
     notified_at     TEXT,

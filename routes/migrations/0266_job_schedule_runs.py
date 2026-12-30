@@ -1,5 +1,5 @@
 """
-Migration 0265: what a job schedule decided for each start that came due.
+Migration 0266: what a job schedule decided for each start that came due.
 
 ``job_schedule_runs``: one row per schedule and start, for good: the job
 that was made, or why there is none (missed, skipped, refused). The unique
@@ -15,7 +15,7 @@ Existing schedules get no rows. Running it again changes nothing.
 
 from __future__ import annotations
 
-VERSION = 265
+VERSION = 266
 DESCRIPTION = "Job schedule runs: the job each due start made, or why none was made"
 
 

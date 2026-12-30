@@ -169,7 +169,7 @@ Steps: skill `add-monitoring-metric-or-alert`.
 
 - Window `silence_alerts` suppresses while open; `exclude_from_sla` spans: `host_state_history`.
 - Notices wait in `notification_outbox`; a drop or give-up is a `monitoring_alert_notifications` row (`attempts` 0: dropped).
-- Not every notice is an alert's: a job schedule's run (`event: job_schedule`, `is_job_schedule`) is queued by `queue_chosen` for channels chosen by id, with no floor, routing or templates (`netcontrol/job_schedule_notices.py`).
+- A job schedule's run notice is no alert's: `jobs-and-playbooks.md`.
 - Notice routing `target_channel_ids`; rate limit, digest `_claim_pass`; syslog/trap scope `Rule.covers`.
 - A NEW alert joins its incident before its notice (`root_host_id` when known); an opening one sends `event: incident`.
 - A source resolve sends a recovery notice; other closes (mute, rule removed) pass `notify=False`. A hostless alert takes a `subject_kind`.

@@ -1,5 +1,5 @@
 """
-Migration 0266: a job schedule can tell notification channels how a run ended.
+Migration 0267: a job schedule can tell notification channels how a run ended.
 
 ``job_schedules.notify_channel_ids``: the notification channels (a JSON
 list of ids) its creator chose to hear when a run fails, ends partly done
@@ -17,7 +17,7 @@ it again changes nothing for a run that has a notice or is still open.
 
 from __future__ import annotations
 
-VERSION = 266
+VERSION = 267
 DESCRIPTION = "Job schedules: the notification channels that hear how a run ended"
 
 

@@ -1,5 +1,5 @@
 """
-Migration 0264: job schedules, a saved job run once or on a calendar.
+Migration 0265: job schedules, a saved job run once or on a calendar.
 
 ``job_schedules``: the saved job, the person it runs as (``creator_id``),
 their own credential (by id), the time zone and rule, what the creator
@@ -11,7 +11,7 @@ Existing saved jobs get no schedule. Running it again changes nothing.
 
 from __future__ import annotations
 
-VERSION = 264
+VERSION = 265
 DESCRIPTION = "Job schedules: a saved job run once or on a calendar, as the person who made the schedule"
 
 
