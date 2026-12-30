@@ -18,6 +18,12 @@ annotated-types==0.8.0 \
     # via
     #   -c lock-constraints.txt
     #   pydantic
+ansible-core==2.22.1 ; sys_platform != 'win32' \
+    --hash=sha256:12faa3d9d61e4334bc8b38be6bb896196feafd240778c119f31e901329a79b59 \
+    --hash=sha256:6e6d1a811f23e811b3279ffc18d856a885647402f60d342276885ba9d5e70475
+    # via
+    #   -c lock-constraints.txt
+    #   -r requirements.txt
 ansible-runner==2.4.3 \
     --hash=sha256:5f3025529bb968fdc3b627457dd8d418dbf9d53bc73735d50e69c28544d53031 \
     --hash=sha256:cdac6daa151a50084ffda710e769db23fa975fc0507796191d7708831b286e37
@@ -604,6 +610,7 @@ cryptography==51.0.1 \
     # via
     #   -c lock-constraints.txt
     #   -r requirements.txt
+    #   ansible-core
     #   azure-identity
     #   azure-storage-blob
     #   google-auth
@@ -1027,6 +1034,7 @@ jinja2==3.1.6 \
     # via
     #   -c lock-constraints.txt
     #   -r requirements.txt
+    #   ansible-core
 jmespath==1.1.0 \
     --hash=sha256:472c87d80f36026ae83c6ddd0f1d05d4e510134ed462851fd5f754c8c3cbb88d \
     --hash=sha256:a5663118de4908c91729bea0acadca56526eb2698e83de10cd116ae0f4e97c64
@@ -1556,6 +1564,7 @@ packaging==26.4 \
     --hash=sha256:c4b671c41ddb9bf26e543c37723610d28fb6bf7affc4da17cf048d419d2c062a
     # via
     #   -c lock-constraints.txt
+    #   ansible-core
     #   ansible-runner
     #   strawberry-graphql
 paramiko==5.1.0 \
@@ -1981,6 +1990,7 @@ pyyaml==6.0.5 \
     # via
     #   -c lock-constraints.txt
     #   -r requirements.txt
+    #   ansible-core
     #   ansible-runner
     #   netmiko
     #   uvicorn
@@ -2000,6 +2010,12 @@ requests==2.34.2 \
     #   azure-core
     #   google-api-core
     #   msal
+resolvelib==1.2.1 ; sys_platform != 'win32' \
+    --hash=sha256:7d08a2022f6e16ce405d60b68c390f054efcfd0477d4b9bd019cc941c28fad1c \
+    --hash=sha256:fb06b66c8da04172d9e72a21d7d06186d8919e32ae5ab5cdf5b9d920be805ac2
+    # via
+    #   -c lock-constraints.txt
+    #   ansible-core
 rich==15.0.0 \
     --hash=sha256:33bd4ef74232fb73fe9279a257718407f169c09b78a87ad3d296f548e27de0bb \
     --hash=sha256:edd07a4824c6b40189fb7ac9bc4c52536e9780fbbfbddf6f1e2502c31b068c36

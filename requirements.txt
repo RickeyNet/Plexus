@@ -55,6 +55,10 @@ pyasn1>=0.6.5
 # Plexus process does not need to be elevated.
 icmplib>=3.0.4,<4
 ansible-runner>=2.4.3,<2.5
+# ansible-runner only drives Ansible: the ansible-playbook program itself comes
+# from ansible-core, and without it every Ansible task fails at launch.
+# Ansible does not run on a Windows control node, so it is skipped there.
+ansible-core>=2.22.1,<2.23; sys_platform != "win32"
 # Floor pydantic so resolvers can't pick 2.9.x (paired with pydantic-core
 # 2.23.4 which uses a PyO3 that doesn't support Python 3.14). 2.11+ ships
 # pydantic-core ≥2.33 with current PyO3.
