@@ -3,6 +3,7 @@
 Endpoints (feature ``jobs``; ``GET`` needs ``jobs``, the rest ``jobs.write``):
 
     POST   /api/job-schedules/preview      the next starts of a rule; stores nothing
+    GET    /api/job-schedules/notification-channels   the channels a schedule may name
     GET    /api/job-schedules              the caller's schedules (an admin: everyone's)
     GET    /api/job-schedules/{id}         one, with its next starts
     GET    /api/job-schedules/{id}/runs    its history: each due start and what became of it
@@ -29,6 +30,13 @@ database clock. Deleting is archiving: the row stays and never runs again.
 This module stores and shows schedules; the due starts are decided, and
 their jobs made, by ``netcontrol.job_schedule_dispatch``, which a saved
 change wakes.
+
+A schedule may name notification channels (``notify_channel_ids``) that
+hear when a run fails, ends partly done, is cancelled or cannot start, and
+with ``notify_on_success`` when it succeeds
+(``netcontrol.job_schedule_notices``). Only its creator chooses them, from
+the configured channels, of which a caller is given the id, name and type
+and never a destination or a secret.
 """
 
 from __future__ import annotations
@@ -40,6 +48,7 @@ import routes.database as db
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+import netcontrol.routes.state as state
 from netcontrol import job_inputs
 from netcontrol.job_schedule_calendar import (
     CRON_MAX_LENGTH,
@@ -83,6 +92,8 @@ _ARCHIVED = "This schedule was deleted and cannot be changed"
 _INVALID = "The schedule is not valid."
 # How many starts a preview shows (a one-time schedule has one).
 PREVIEW_RUNS = 5
+# How many notification channels a schedule may name.
+MAX_NOTIFY_CHANNELS = 20
 
 
 # ── Request bodies ───────────────────────────────────────────────────────────
@@ -118,6 +129,11 @@ class _ScheduleFields(SchedulePreview):
     credential_id: int
     # Needed when the saved job commits changes: schedule and commit.
     confirm_commit: bool = False
+    # The notification channels that hear when a run fails, ends partly
+    # done, is cancelled or cannot start; with notify_on_success also when
+    # it succeeds. Left out of an edit: kept as they are.
+    notify_channel_ids: list[str] | None = Field(default=None, max_length=MAX_NOTIFY_CHANNELS)
+    notify_on_success: bool | None = None
 
 
 class ScheduleCreate(_ScheduleFields):
@@ -379,6 +395,37 @@ def _name(raw: str) -> str:
     return name
 
 
+# ── Notification channels ────────────────────────────────────────────────────
+
+
+def _channels() -> list[dict]:
+    """The configured notification channels as a schedule's creator may see
+    them: id, name, type and whether it is on. Never where one sends to."""
+    return [
+        {"id": str(c.id), "name": str(c.name), "type": str(c.type), "enabled": bool(c.enabled)}
+        for c in state.NOTIFICATION_CHANNELS
+    ]
+
+
+def _notify_fields(body: _ScheduleFields, row: dict | None = None) -> dict:
+    """The notice columns a create or an edit stores. A field the request
+    leaves out keeps what ``row`` (the schedule edited) has; a new schedule
+    names no channel. 422 when a channel named now is not a configured one
+    (a channel the schedule already had and that was removed since may
+    stay: it gets nothing)."""
+    kept = [str(c) for c in (row or {}).get("notify_channel_ids") or []]
+    fields: dict = {}
+    if body.notify_channel_ids is not None or row is None:
+        ids = list(dict.fromkeys(str(c).strip() for c in body.notify_channel_ids or [] if str(c).strip()))
+        known = {c["id"] for c in _channels()}
+        if any(c not in known and c not in kept for c in ids):
+            raise _fields_error({"notify_channel_ids": "Choose notification channels from the list"})
+        fields["notify_channel_ids"] = ids
+    if body.notify_on_success is not None or row is None:
+        fields["notify_on_success"] = bool(body.notify_on_success)
+    return fields
+
+
 # ── What the API answers ─────────────────────────────────────────────────────
 
 
@@ -409,6 +456,9 @@ def _describe(row: dict, caller: _Caller, now: datetime) -> dict:
         )
     }
     item["commit"] = bool(row.get("saved_job_commit"))
+    chosen = [str(c) for c in row.get("notify_channel_ids") or []]
+    item["notify_channel_ids"] = chosen
+    item["notify_on_success"] = bool(row.get("notify_on_success"))
     item["can_edit"] = mine and row.get("state") != "archived"
     item["credential"] = (
         {"id": row["credential_id"], "name": row.get("credential_name") or ""}
@@ -427,6 +477,14 @@ def _describe(row: dict, caller: _Caller, now: datetime) -> dict:
             )
         if row.get("credential_id") is None:
             problems.append({"field": "credential_id", "message": "Its credential was deleted"})
+        usable = {c["id"] for c in _channels() if c["enabled"]}
+        if any(c not in usable for c in chosen):
+            problems.append(
+                {
+                    "field": "notify_channel_ids",
+                    "message": "A notification channel it names was removed or turned off and gets no notice",
+                }
+            )
     item["next_runs"], item["skipped"] = [], []
     if row.get("state") == "enabled":
         consumed = _instant(row.get("last_consumed_utc"))
@@ -471,6 +529,14 @@ async def preview_job_schedule(body: SchedulePreview, request: Request):
     now = await db.database_utc_now()
     zone, compiled = _timing(body.time_zone, body.rule.model_dump(), now)
     return {"time_zone": zone.key, "rule": compiled.rule, **_runs(compiled, zone, now)}
+
+
+@router.get("/notification-channels")
+@scope_exempt("lists the notification channels by id, name and type; reads no host or inventory group data")
+async def list_job_schedule_notification_channels(request: Request):
+    """The notification channels a schedule may name, by name: id, name,
+    type and whether it is on. No destination, address or secret."""
+    return sorted(_channels(), key=lambda c: (c["name"].lower(), c["id"]))
 
 
 @router.get("")
@@ -569,6 +635,7 @@ async def create_job_schedule(body: ScheduleCreate, request: Request):
     schedule_id = await db.create_job_schedule(
         {
             **reviewed,
+            **_notify_fields(body),
             "name": name,
             "time_zone": zone.key,
             "rule_json": compiled.rule,
@@ -609,6 +676,7 @@ async def update_job_schedule(schedule_id: int, body: ScheduleUpdate, request: R
     if row.get("saved_job_id") is None:
         raise HTTPException(409, "Its saved job was deleted. Delete this schedule and schedule another saved job.")
     name = _name(body.name)
+    notify = _notify_fields(body, row)
     zone, compiled = _timing(body.time_zone, body.rule.model_dump(), after)
     reviewed = await _reviewed(
         request, caller, int(row["saved_job_id"]), body.saved_job_version, body.credential_id, body.confirm_commit
@@ -620,6 +688,7 @@ async def update_job_schedule(schedule_id: int, body: ScheduleUpdate, request: R
         schedule_id,
         {
             **reviewed,
+            **notify,
             "name": name,
             "time_zone": zone.key,
             "rule_json": compiled.rule,

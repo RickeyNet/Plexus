@@ -39,6 +39,11 @@ While it awaits approval, is queued or runs, the schedule makes no other.
 It must start within ``job_schedule_guard.START_DEADLINE`` of its scheduled
 time: each pass cancels the ones that did not, and frees the schedules
 whose job has ended.
+
+Each pass ends by telling the notification channels a schedule names how
+its runs ended (``netcontrol.job_schedule_notices.notify_pass``): the runs
+closed in this pass and any an earlier pass, or a server that stopped,
+left unsettled.
 """
 
 from __future__ import annotations
@@ -50,7 +55,7 @@ from datetime import UTC, datetime, timedelta
 import routes.database as db
 from fastapi import HTTPException
 
-from netcontrol import job_schedule_guard
+from netcontrol import job_schedule_guard, job_schedule_notices
 from netcontrol.job_schedule_calendar import (
     Occurrence,
     ScheduleRuleError,
@@ -253,7 +258,8 @@ async def _dispatch_one(schedule_id: int) -> dict | None:
 async def dispatch_pass() -> list[dict]:
     """One pass: cancel the scheduled jobs that did not start in time, free
     the schedules whose job has ended, decide every due start (at most
-    ``BATCH``) and kick the job queue while a scheduled job is queued. Returns the decisions stored. A
+    ``BATCH``), kick the job queue while a scheduled job is queued and queue
+    the notices of the runs that are over. Returns the decisions stored. A
     schedule that fails is logged and left for the next pass; the others
     are still decided."""
     await jobs.cancel_late_scheduled_jobs()
@@ -275,6 +281,11 @@ async def dispatch_pass() -> list[dict]:
     # here.
     if await db.has_queued_scheduled_job():
         await jobs.kick_job_queue()
+    try:
+        await job_schedule_notices.notify_pass()
+    except Exception:
+        # The runs stay unsettled: the next pass queues their notices.
+        LOGGER.exception("job schedules: the notices could not be queued; trying again next pass")
     return decided
 
 

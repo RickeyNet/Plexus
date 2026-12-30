@@ -15,18 +15,25 @@ one transaction on the schedule's locked row (``decide_job_schedule_run``):
 the run, its job and the schedule's next start are stored together, so two
 servers on one database, or one server restarted in the middle, make one
 job for a start. ``active_run_id`` holds the run whose job has not ended.
+
+A run that is over owes a notice to the notification channels its schedule
+names (``notify_channel_ids``, ``notify_on_success``;
+``netcontrol/job_schedule_notices.py``). ``notified_at`` is set in the
+transaction that stores the notice in the notification outbox
+(``settle_job_schedule_run_notice``), so it is stored once.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 
 import routes.database as _dbcore
 from routes.database import row_to_dict, rows_to_list
 from routes.db import jobs as _jobs
 from routes.db.jobs import JOB_FINISHED_STATUSES, target_scope_condition
+from routes.db.notification_outbox import insert_notification_outbox_rows
 
 __all__ = [
     "JOB_SCHEDULE_RUN_OUTCOMES",
@@ -41,8 +48,10 @@ __all__ = [
     "has_queued_scheduled_job",
     "list_due_job_schedule_ids",
     "list_job_schedule_runs",
+    "list_job_schedule_runs_to_notify",
     "list_job_schedules",
     "release_finished_job_schedule_runs",
+    "settle_job_schedule_run_notice",
     "update_job_schedule",
 ]
 
@@ -69,6 +78,8 @@ _COLUMNS = (
     "state",
     "reason",
     "next_due_utc",
+    "notify_channel_ids",
+    "notify_on_success",
 )
 
 # A schedule with its credential's name and what its saved job is now.
@@ -88,7 +99,20 @@ def _now() -> str:
 def _value(column: str, value):
     if column == "rule_json":
         return json.dumps(value or {}, sort_keys=True)
+    if column == "notify_channel_ids":
+        return json.dumps([str(c) for c in value or []])
+    if column == "notify_on_success":
+        return 1 if value else 0
     return value
+
+
+def _channel_ids(stored: object) -> list[str]:
+    """The stored ``notify_channel_ids`` as a list of ids."""
+    try:
+        ids = json.loads(stored) if isinstance(stored, str) else stored
+    except ValueError:
+        return []
+    return [str(c) for c in ids] if isinstance(ids, list) else []
 
 
 def _decode(row: dict | None) -> dict | None:
@@ -100,6 +124,8 @@ def _decode(row: dict | None) -> dict | None:
         rule = {}
     row["rule"] = rule if isinstance(rule, dict) else {}
     row["saved_job_commit"] = bool(row.pop("saved_job_commit_mode", 0))
+    row["notify_channel_ids"] = _channel_ids(row.get("notify_channel_ids"))
+    row["notify_on_success"] = bool(row.get("notify_on_success"))
     return row
 
 
@@ -555,6 +581,66 @@ async def list_job_schedule_runs(schedule_id: int, limit: int = 100) -> list[dic
             (int(schedule_id), max(1, min(500, int(limit)))),
         )
         return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def list_job_schedule_runs_to_notify(limit: int = 50) -> list[dict]:
+    """The runs that are over and whose notice is not settled, oldest
+    first, at most ``limit``: each with its schedule's ``schedule_name``,
+    ``saved_job_name``, ``time_zone``, ``notify_channel_ids`` (a list) and
+    ``notify_on_success``, and its job's ``live_status`` (``None``: no job,
+    or retention removed it), ``job_started_at`` and ``hosts_failed``."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            """SELECT r.*, js.name AS schedule_name, js.saved_job_name, js.time_zone,
+                      js.notify_channel_ids, js.notify_on_success,
+                      j.status AS live_status, j.started_at AS job_started_at, j.hosts_failed
+               FROM job_schedule_runs r
+               JOIN job_schedules js ON js.id = r.schedule_id
+               LEFT JOIN jobs j ON j.id = r.job_id
+               WHERE r.notified_at IS NULL AND r.closed_at IS NOT NULL
+               ORDER BY r.id LIMIT ?""",
+            (max(1, int(limit)),),
+        )
+        runs = rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+    for run in runs:
+        run["notify_channel_ids"] = _channel_ids(run.get("notify_channel_ids"))
+        run["notify_on_success"] = bool(run.get("notify_on_success"))
+    return runs
+
+
+async def settle_job_schedule_run_notice(
+    run_id: int, entries: Sequence[tuple[str, int, int]] = (), payload: str = ""
+) -> list[dict] | None:
+    """Settle the notice of run ``run_id`` in one transaction: mark the run
+    (``notified_at``) and store ``payload`` in the notification outbox for
+    each ``(channel_id, severity_rank, queue_size)`` of ``entries`` (none:
+    the run owes no notice). Either both are stored or neither, so a server
+    that stops in between leaves the run for the next pass. ``None``, and
+    nothing stored, when the run was settled before (another server had it,
+    or an earlier pass); else the outbox rows a full channel dropped
+    (``add_notification_outbox``)."""
+    db = await _dbcore.get_db()
+    try:
+        async with db.atomic():
+            # The second of two servers waits here for the first one's
+            # commit, then matches no row.
+            cursor = await db.execute(
+                "UPDATE job_schedule_runs SET notified_at = ? WHERE id = ? AND notified_at IS NULL",
+                (_now(), int(run_id)),
+            )
+            dropped: list[dict] | None = None
+            if cursor.rowcount:
+                dropped = await insert_notification_outbox_rows(db, entries, payload) if entries else []
+        await db.commit()
+        return dropped
+    except Exception:
+        await db.rollback()
+        raise
     finally:
         await db.close()
 

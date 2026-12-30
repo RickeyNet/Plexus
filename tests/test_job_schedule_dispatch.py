@@ -3,7 +3,12 @@
 on one database and across a restart, a missed start, an overlap, a run
 that cannot start (disabled creator, lost right, deleted credential,
 blocking maintenance window) kept in the history with its reason, and a job
-that waits for approval.
+that waits for approval. Then the notice of how a run ended
+(``netcontrol.job_schedule_notices``): one in the notification outbox per
+chosen channel for a run that failed, ended partly done, was cancelled or
+never started, for a success only when asked, once with two servers and
+across a restart, and with no secret in it. No channel sender runs: the
+tests read the stored outbox.
 
 The database clock is set to a fixed instant and each pass is called
 directly; the app's own loop is replaced by one that does nothing, so no
@@ -14,11 +19,14 @@ is not kicked, and a job is moved through its statuses in the database.
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import UTC, datetime
 
 import pytest
 import routes.database as db
-from netcontrol import job_schedule_dispatch as dispatch
+from netcontrol import job_schedule_dispatch as dispatch, job_schedule_notices as notices
+from netcontrol.routes import notification_channels as nc
+from netcontrol.routes.job_schedules import RUN_REASONS
 from routes.crypto import encrypt
 from routes.database import rows_to_list
 from routes.runner import BasePlaybook, LogEvent, register_playbook
@@ -129,9 +137,17 @@ def env(monkeypatch, request):
     return ctx
 
 
-def _schedule(env, monkeypatch, *, created_at: str = "2027-03-01T08:50:00", playbook: str = "echo", **saved) -> int:
+def _schedule(
+    env,
+    monkeypatch,
+    *,
+    created_at: str = "2027-03-01T08:50:00",
+    playbook: str = "echo",
+    notify: dict | None = None,
+    **saved,
+) -> int:
     """An hourly schedule in UTC, made by the owner at ``created_at``: its
-    first start is the next full hour."""
+    first start is the next full hour. ``notify``: its notice fields."""
     _clock(monkeypatch, created_at)
     body = {"name": "Hourly check", "playbook_id": env[playbook], "inventory_group_id": env["group"]}
     body.update(saved)
@@ -147,6 +163,7 @@ def _schedule(env, monkeypatch, *, created_at: str = "2027-03-01T08:50:00", play
             "time_zone": "UTC",
             "rule": HOURLY,
             "confirm_commit": bool(saved.get("commit")),
+            **(notify or {}),
         },
     )
     assert r.status_code == 201, r.text
@@ -569,3 +586,445 @@ def test_a_one_time_schedule_runs_once_and_has_no_next_start(env, monkeypatch):
     assert stored["state"] == "paused" and stored["reason"] == "once_done" and stored["next_due_utc"] is None
     _clock(monkeypatch, "2027-03-02T09:15:30")
     assert _pass() == [] and len(_jobs()) == 1
+
+
+# ── Notices of how a run ended ───────────────────────────────────────────────
+
+HOOK = "jsn-hook"
+TO_HOOK = {"notify_channel_ids": [HOOK]}
+# A value that must never reach a notice.
+SECRET = "invented-test-value"
+
+
+def _channels(monkeypatch, *ids: str, **fields) -> None:
+    """Configure webhook channels with these ids. No sender runs for them:
+    what is queued stays in the outbox for the test to read."""
+    import netcontrol.routes.state as state
+
+    configs = [
+        nc.sanitize_channel(
+            {"id": cid, "name": f"NOC {cid}", "type": "webhook", "webhook_url": "https://example.com/h", **fields}
+        )
+        for cid in ids
+    ]
+    assert all(configs)
+    monkeypatch.setattr(state, "NOTIFICATION_CHANNELS", configs)
+
+
+def _queued(channel_id: str = HOOK) -> list[dict]:
+    """The notices waiting in the outbox for a channel, oldest first."""
+    rows = _run(_rows("SELECT payload FROM notification_outbox WHERE channel_id = ? ORDER BY id", (channel_id,)))
+    return [json.loads(row["payload"]) for row in rows]
+
+
+def _end(job_id: int, status: str, *, started: bool = True, failed: tuple[str, ...] = (), **counts) -> None:
+    """End a job in ``status``; ``failed``: the devices an error names."""
+
+    async def _go():
+        if started:
+            assert await db.start_job(job_id)
+        for host in failed:
+            await db.add_job_event(job_id, "error", f"FAILED: login - bad password {SECRET}", host)
+        assert await db.finish_job(job_id, status, **counts)
+
+    _run(_go())
+
+
+def _started(env, monkeypatch, **schedule) -> tuple[int, int]:
+    """A schedule whose 09:00 start made a job: ``(schedule_id, job_id)``."""
+    schedule_id = _schedule(env, monkeypatch, **schedule)
+    _clock(monkeypatch, "2027-03-01T09:00:10")
+    (first,) = _pass()
+    assert first["outcome"] == "started"
+    return schedule_id, int(first["job_id"])
+
+
+def test_a_failed_run_tells_the_chosen_channel_once_with_the_devices_and_a_link(env, monkeypatch):
+    async def _base():
+        return "https://plexus.example.com"
+
+    monkeypatch.setattr(notices, "load_base_url", _base)
+    _channels(monkeypatch, HOOK, "jsn-other")
+    schedule_id, job_id = _started(env, monkeypatch, notify=TO_HOOK)
+    # The job has not ended: nothing to tell yet.
+    assert _queued() == []
+
+    _end(job_id, "failed", failed=("jd-sw1",), hosts_failed=1)
+    _clock(monkeypatch, "2027-03-01T09:01:00")
+    _pass()
+    (notice,) = _queued()
+    assert (notice["event"], notice["result"], notice["severity"]) == ("job_schedule", "failed", "critical")
+    assert notice["schedule_id"] == schedule_id and notice["schedule_name"] == "Every hour"
+    assert notice["saved_job_name"] == "Hourly check"
+    assert notice["failed_devices"] == ["jd-sw1"] and notice["failed_device_count"] == 1
+    assert notice["job_id"] == job_id
+    assert notice["job_url"] == f"https://plexus.example.com/jobs?job={job_id}"
+    message = notice["message"]
+    assert "Schedule 'Every hour'" in message and "failed" in message
+    assert "Failed devices (1): jd-sw1" in message and notice["job_url"] in message
+    assert "2027-03-01 09:00 (UTC, UTC+00:00)" in message
+    # Only the chosen channel hears of it.
+    assert _queued("jsn-other") == []
+
+    # Later passes find the run settled.
+    _pass()
+    _pass()
+    assert len(_queued()) == 1
+    assert _runs(schedule_id)[0]["notified_at"] is not None
+
+
+def test_a_run_that_ends_partly_done_names_the_failed_devices_and_counts_the_rest(env, monkeypatch):
+    _channels(monkeypatch, HOOK)
+    _schedule_id, job_id = _started(env, monkeypatch, notify=TO_HOOK)
+    _end(job_id, "partial", failed=("jd-sw1",), hosts_ok=1, hosts_failed=3)
+    _clock(monkeypatch, "2027-03-01T09:01:00")
+    _pass()
+    (notice,) = _queued()
+    assert (notice["result"], notice["result_text"], notice["severity"]) == ("partial", "Partly done", "warning")
+    assert notice["failed_devices"] == ["jd-sw1"] and notice["failed_device_count"] == 3
+    assert "Failed devices (3): jd-sw1 and 2 more" in notice["message"]
+    # With no public base URL the link is the path in the app.
+    assert notice["job_url"] == f"/jobs?job={job_id}"
+
+
+@pytest.mark.parametrize("on_success", [False, True])
+def test_a_success_is_told_only_when_the_creator_asked(env, monkeypatch, on_success):
+    _channels(monkeypatch, HOOK)
+    schedule_id, job_id = _started(env, monkeypatch, notify={**TO_HOOK, "notify_on_success": on_success})
+    _end(job_id, "success", hosts_ok=1)
+    _clock(monkeypatch, "2027-03-01T09:01:00")
+    _pass()
+    queued = _queued()
+    if on_success:
+        (notice,) = queued
+        assert (notice["result"], notice["severity"]) == ("success", "info")
+        assert notice["failed_devices"] == [] and "Failed devices" not in notice["message"]
+    else:
+        assert queued == []
+    # Settled either way: nothing is told about it later.
+    assert _runs(schedule_id)[0]["notified_at"] is not None
+    _pass()
+    assert len(_queued()) == len(queued)
+
+
+def test_a_cancelled_run_is_told(env, monkeypatch):
+    _channels(monkeypatch, HOOK)
+    _schedule_id, job_id = _started(env, monkeypatch, notify=TO_HOOK)
+
+    async def _cancel():
+        assert await db.start_job(job_id)
+        assert await db.cancel_job(job_id, "jd-owner")
+
+    _run(_cancel())
+    _clock(monkeypatch, "2027-03-01T09:01:00")
+    _pass()
+    (notice,) = _queued()
+    assert (notice["result"], notice["reason"], notice["severity"]) == ("cancelled", "", "warning")
+
+
+def test_a_start_that_made_no_job_is_told_with_the_reason(env, monkeypatch):
+    _channels(monkeypatch, HOOK)
+    schedule_id = _schedule(env, monkeypatch, notify=TO_HOOK)
+    _run(db.update_user_admin(env["owner_id"], disabled=True))
+    _clock(monkeypatch, "2027-03-01T09:00:10")
+    (decided,) = _pass()
+    assert (decided["outcome"], decided["job_id"]) == ("refused", None)
+    # Decided and told in the same pass.
+    (notice,) = _queued()
+    assert (notice["result"], notice["result_text"]) == ("not_started", "Did not start")
+    assert notice["reason"] == RUN_REASONS["owner_disabled"] and notice["job_id"] is None
+    assert notice["job_path"] == "/saved-jobs" and notice["failed_devices"] == []
+    assert f"Reason: {RUN_REASONS['owner_disabled']}" in notice["message"]
+    assert "No job was made" in notice["message"]
+    _pass()
+    assert len(_queued()) == 1 and _runs(schedule_id)[0]["notified_at"] is not None
+
+
+def test_a_start_seen_too_late_is_told_as_not_started(env, monkeypatch):
+    _channels(monkeypatch, HOOK)
+    _schedule(env, monkeypatch, notify=TO_HOOK)
+    _clock(monkeypatch, "2027-03-01T09:10:00")
+    (decided,) = _pass()
+    assert decided["outcome"] == "missed" and _jobs() == []
+    (notice,) = _queued()
+    assert (notice["result"], notice["reason"]) == ("not_started", RUN_REASONS["seen_too_late"])
+
+
+def test_a_job_that_never_started_is_told_as_not_started(env, monkeypatch):
+    """Its job was made but did not run: the start deadline passed while it
+    was queued, and the start after it was skipped behind it."""
+    _channels(monkeypatch, HOOK)
+    _started(env, monkeypatch, notify=TO_HOOK)
+    _clock(monkeypatch, "2027-03-01T10:00:10")
+    (second,) = _pass()
+    assert (second["outcome"], second["reason"]) == ("skipped", "previous_run_active")
+    first, later = _queued()
+    assert (first["result"], first["reason"]) == ("not_started", RUN_REASONS["start_deadline_passed"])
+    assert first["job_id"] is not None and first["failed_devices"] == []
+    assert (later["result"], later["reason"]) == ("not_started", RUN_REASONS["previous_run_active"])
+    assert later["job_id"] is None
+
+
+def test_a_job_the_queue_refused_to_start_is_told_as_not_started(env, monkeypatch):
+    _channels(monkeypatch, HOOK)
+    _schedule_id, job_id = _started(env, monkeypatch, notify=TO_HOOK)
+    # As the queue fails a job before it starts: failed, never running.
+    _end(job_id, "failed", started=False)
+    _clock(monkeypatch, "2027-03-01T09:01:00")
+    _pass()
+    (notice,) = _queued()
+    assert notice["result"] == "not_started" and "did not start" in notice["reason"]
+    assert notice["job_id"] == job_id
+
+
+def test_a_notice_holds_no_secret(env, monkeypatch):
+    _channels(monkeypatch, HOOK)
+    _schedule_id, job_id = _started(env, monkeypatch, notify=TO_HOOK)
+    # The log holds a secret in an error's text, and one device is named like a config line.
+    _end(job_id, "failed", failed=("jd-sw1", f"password {SECRET}"), hosts_failed=2)
+    _clock(monkeypatch, "2027-03-01T09:01:00")
+    _pass()
+    (stored,) = _run(_rows("SELECT payload FROM notification_outbox WHERE channel_id = ?", (HOOK,)))
+    assert SECRET not in stored["payload"] and "bad password" not in stored["payload"]
+    notice = json.loads(stored["payload"])
+    assert "jd-sw1" in notice["failed_devices"] and len(notice["failed_devices"]) == 2
+    # Names, fixed wording and numbers only: no log, input or credential.
+    assert set(notice) == {
+        "event",
+        "alert_id",
+        "host_id",
+        "hostname",
+        "severity",
+        "metric",
+        "alert_type",
+        "message",
+        "value",
+        "threshold",
+        "rule_id",
+        "dedup_key",
+        "timestamp",
+        "schedule_id",
+        "schedule_name",
+        "saved_job_name",
+        "run_id",
+        "job_id",
+        "result",
+        "result_text",
+        "reason",
+        "scheduled_for",
+        "due_utc",
+        "failed_devices",
+        "failed_device_count",
+        "job_path",
+        "job_url",
+    }
+    # What each channel type sends is made of the same notice.
+    for sent in (nc.format_webhook(notice), nc.format_teams(notice), nc.notice_lines(notice), nc.alert_facts(notice)):
+        assert SECRET not in json.dumps(sent)
+
+
+def test_a_secret_in_a_name_is_masked():
+    run = {
+        "id": 4,
+        "schedule_id": 2,
+        "schedule_name": f"Nightly token={SECRET}",
+        "saved_job_name": f"Backup password {SECRET}",
+        "outcome": "started",
+        "live_status": "failed",
+        "job_started_at": "2027-03-01T09:00:11+00:00",
+        "job_id": 9,
+        "hosts_failed": 1,
+        "local_time": "2027-03-01T09:00",
+        "utc_offset": "+00:00",
+        "time_zone": "UTC",
+    }
+    notice = notices.build_notice(run, [f"secret {SECRET}\nsecond line"], "https://plexus.example.com")
+    assert notice is not None and SECRET not in json.dumps(notice)
+    assert notice["schedule_name"].startswith("Nightly") and len(notice["failed_devices"]) == 1
+
+
+def test_two_servers_queue_one_notice(env, monkeypatch):
+    _channels(monkeypatch, HOOK)
+    _schedule_id, job_id = _started(env, monkeypatch, notify=TO_HOOK)
+    _end(job_id, "failed", failed=("jd-sw1",), hosts_failed=1)
+
+    async def _both():
+        assert await db.release_finished_job_schedule_runs() == 1
+        return await asyncio.gather(notices.notify_pass(), notices.notify_pass(), notices.notify_pass())
+
+    assert sum(_run(_both())) == 1
+    assert len(_queued()) == 1
+
+
+def test_a_server_that_stops_before_the_notice_is_stored_leaves_it_for_the_next_pass(env, monkeypatch):
+    import routes.db.job_schedules as schedules_db
+
+    _channels(monkeypatch, HOOK)
+    schedule_id, job_id = _started(env, monkeypatch, notify=TO_HOOK)
+    _end(job_id, "failed", failed=("jd-sw1",), hosts_failed=1)
+    store = schedules_db.insert_notification_outbox_rows
+    stopped = []
+
+    async def _stop_once(conn, entries, payload):
+        if not stopped:
+            stopped.append(True)
+            raise RuntimeError("the server stopped")
+        return await store(conn, entries, payload)
+
+    monkeypatch.setattr(schedules_db, "insert_notification_outbox_rows", _stop_once)
+    _clock(monkeypatch, "2027-03-01T09:01:00")
+    _pass()
+    # Neither the mark nor the outbox row was stored.
+    assert stopped and _queued() == []
+    assert _runs(schedule_id)[0]["notified_at"] is None
+
+    # The restart: the next pass stores it, once.
+    _pass()
+    _pass()
+    assert len(_queued()) == 1
+
+
+def test_a_channel_chosen_later_hears_only_of_the_runs_that_end_after(env, monkeypatch):
+    _channels(monkeypatch, HOOK)
+    schedule_id, job_id = _started(env, monkeypatch)
+    _end(job_id, "failed", failed=("jd-sw1",), hosts_failed=1)
+    _clock(monkeypatch, "2027-03-01T09:01:00")
+    _pass()
+    assert _queued() == [] and _runs(schedule_id)[0]["notified_at"] is not None
+
+    shown = env["owner"].get(f"{API}/{schedule_id}").json()
+    assert shown["notify_channel_ids"] == [] and shown["notify_on_success"] is False
+    body = {
+        "name": shown["name"],
+        "saved_job_version": shown["saved_job_version"],
+        "credential_id": env["owner_cred"],
+        "time_zone": "UTC",
+        "rule": HOURLY,
+        "revision": shown["revision"],
+    }
+    r = env["owner"].put(f"{API}/{schedule_id}", json={**body, **TO_HOOK, "notify_on_success": True})
+    assert r.status_code == 200, r.text
+    assert r.json()["notify_channel_ids"] == [HOOK] and r.json()["notify_on_success"] is True
+    # The run that was over before the choice stays untold.
+    _pass()
+    assert _queued() == []
+
+    # An edit that leaves the choice out keeps it.
+    r = env["owner"].put(f"{API}/{schedule_id}", json={**body, "revision": r.json()["revision"]})
+    assert r.status_code == 200, r.text
+    assert r.json()["notify_channel_ids"] == [HOOK] and r.json()["notify_on_success"] is True
+
+    _clock(monkeypatch, "2027-03-01T10:00:10")
+    (second,) = _pass()
+    _end(int(second["job_id"]), "failed", failed=("jd-sw1",), hosts_failed=1)
+    _clock(monkeypatch, "2027-03-01T10:01:00")
+    _pass()
+    (notice,) = _queued()
+    assert notice["job_id"] == second["job_id"] and notice["result"] == "failed"
+
+
+def test_a_channel_that_was_removed_or_turned_off_gets_nothing(env, monkeypatch):
+    _channels(monkeypatch, HOOK, "jsn-gone")
+    schedule_id, job_id = _started(env, monkeypatch, notify={"notify_channel_ids": [HOOK, "jsn-gone"]})
+    # One is turned off and the other removed before the run ends.
+    _channels(monkeypatch, HOOK, enabled=False)
+    _end(job_id, "failed", failed=("jd-sw1",), hosts_failed=1)
+    _clock(monkeypatch, "2027-03-01T09:01:00")
+    _pass()
+    assert _queued() == [] and _queued("jsn-gone") == []
+    assert _runs(schedule_id)[0]["notified_at"] is not None
+    shown = env["owner"].get(f"{API}/{schedule_id}").json()
+    assert "notify_channel_ids" in [p["field"] for p in shown["problems"]]
+
+
+def test_only_a_configured_channel_can_be_chosen_and_the_list_shows_no_destination(env, monkeypatch):
+    _channels(monkeypatch, HOOK)
+    r = env["owner"].get(f"{API}/notification-channels")
+    assert r.status_code == 200, r.text
+    assert r.json() == [{"id": HOOK, "name": f"NOC {HOOK}", "type": "webhook", "enabled": True}]
+    assert "example.com" not in r.text
+
+    _clock(monkeypatch, "2027-03-01T08:50:00")
+    r = env["owner"].post(
+        SAVED, json={"name": "Hourly check", "playbook_id": env["echo"], "inventory_group_id": env["group"]}
+    )
+    assert r.status_code == 201, r.text
+    r = env["owner"].post(
+        API,
+        json={
+            "name": "Every hour",
+            "saved_job_id": int(r.json()["id"]),
+            "saved_job_version": 1,
+            "credential_id": env["owner_cred"],
+            "time_zone": "UTC",
+            "rule": HOURLY,
+            "notify_channel_ids": ["jsn-unknown"],
+        },
+    )
+    assert r.status_code == 422, r.text
+    assert "notify_channel_ids" in r.json()["detail"]["fields"]
+
+
+def test_each_channel_type_sends_the_notice_in_its_own_words():
+    notice = notices.build_notice(
+        {
+            "id": 4,
+            "schedule_id": 2,
+            "schedule_name": "Every hour",
+            "saved_job_name": "Hourly check",
+            "outcome": "started",
+            "live_status": "partial",
+            "job_started_at": "2027-03-01T09:00:11+00:00",
+            "job_id": 9,
+            "hosts_failed": 1,
+            "local_time": "2027-03-01T09:00",
+            "utc_offset": "+00:00",
+            "time_zone": "UTC",
+        },
+        ["sw1"],
+        "https://plexus.example.com",
+    )
+    assert notice is not None and nc.is_job_schedule(notice)
+    assert nc.alert_summary(notice) == "[Plexus][WARNING] Schedule Every hour: Partly done"
+    hook = nc.format_webhook(notice)
+    assert hook["event"] == "jobs.schedule.run" and hook["failed_devices"] == ["sw1"]
+    assert hook["job_url"] == "https://plexus.example.com/jobs?job=9"
+    assert nc.notice_lines(notice) == [notice["message"]]
+    assert ("Result", "Partly done") in nc.alert_facts(notice)
+    # A channel's alert templates do not reword it.
+    templated = nc.sanitize_channel(
+        {
+            "id": "t",
+            "name": "T",
+            "type": "webhook",
+            "webhook_url": "https://example.com/h",
+            "title_template": "{hostname}: {metric}",
+            "body_template": "{message}",
+        }
+    )
+    assert templated is not None and nc.templated_notice(templated, notice) == notice
+
+
+def test_migration_0266_settles_the_runs_that_were_already_over(env, monkeypatch):
+    import importlib
+
+    _channels(monkeypatch, HOOK)
+    schedule_id, _job_id = _started(env, monkeypatch, notify=TO_HOOK)
+    _clock(monkeypatch, "2027-03-01T10:00:10")
+    _pass()  # the first run ends at its deadline, the second is skipped
+    _run(_write("UPDATE job_schedule_runs SET notified_at = NULL"))
+    _run(_write("DELETE FROM notification_outbox"))
+
+    async def _migrate():
+        conn = await db.get_db()
+        try:
+            migration = importlib.import_module("routes.migrations.0266_job_schedule_notices")
+            await migration.up(conn)
+            await migration.up(conn)
+        finally:
+            await conn.close()
+
+    _run(_migrate())
+    assert all(run["notified_at"] is not None for run in _runs(schedule_id))
+    _pass()
+    assert _queued() == []

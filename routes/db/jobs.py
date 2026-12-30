@@ -39,6 +39,7 @@ __all__ = [
     "add_job_event",
     "add_job_events",
     "get_job_events",
+    "get_job_failed_hosts",
     "delete_expired_jobs",
     "start_job",
     "cancel_job",
@@ -383,6 +384,23 @@ async def get_job_events(job_id: int, limit: int = 10000) -> list[dict]:
             (job_id, safe_limit),
         )
         return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def get_job_failed_hosts(job_id: int, limit: int = 20) -> list[str]:
+    """The devices of a job that failed, by name, at most ``limit``: the
+    hosts an ``error`` event names, which is how a run counts a failed
+    device (``routes.runner.HostOutcomes``). Names only: the text of an
+    event is device output and is not returned."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            "SELECT DISTINCT host FROM job_events WHERE job_id = ? AND level = 'error' AND host <> '' "
+            "ORDER BY host LIMIT ?",
+            (int(job_id), max(1, int(limit))),
+        )
+        return [str(row["host"]) for row in rows_to_list(await cursor.fetchall())]
     finally:
         await db.close()
 

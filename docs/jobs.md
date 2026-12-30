@@ -844,6 +844,7 @@ Schedules for a saved job (reading needs `jobs`, the rest `jobs.write`):
 
 ```
 POST   /api/job-schedules/preview         (time_zone, rule; stores nothing)
+GET    /api/job-schedules/notification-channels   (the channels a schedule may name)
 GET    /api/job-schedules
 GET    /api/job-schedules/{id}
 GET    /api/job-schedules/{id}/runs       (its history: each due start and what became of it)
@@ -904,6 +905,51 @@ ones without a job, with the scheduled time, the outcome (`started`,
 `missed`, `skipped` or `refused`), the reason, and the job and its status
 where there is one. A one-time schedule is paused with the reason
 `once_done` after its start.
+
+#### Notices of a scheduled run
+
+A schedule can tell [notification channels](alert-notification-channels.md)
+how each run ended. Its creator names them in `notify_channel_ids` when
+creating or editing the schedule; `GET /api/job-schedules/notification-channels`
+lists the channels an admin has set up, by id, name and type. A schedule
+with no channel sends nothing.
+
+| The run | Notice |
+|---------|--------|
+| Failed | Always, as critical |
+| Partly done (some devices failed) | Always, as a warning |
+| Cancelled | Always, as a warning |
+| Did not start (missed, skipped, refused, the start deadline passed, the approval was denied, or the queue could not start the job) | Always, as a warning, with the reason |
+| Succeeded | Only with `notify_on_success`, as information |
+
+The notice names the schedule and its saved job, the scheduled time, the
+result, the devices that failed (the first 20 by name, the rest as a
+number) and a link to the Jobs page with the job's number. Set the
+[public base URL](alert-notification-channels.md#public-base-url) to get a
+full link. For a start that made no job, the link goes to the saved jobs.
+
+- **No secret.** A notice holds names, fixed wording and numbers. It never
+  holds device output, the job's log, its inputs, the credential or an
+  error text, and each name is masked like a log line.
+- **Once, and retried.** The notice is stored for each channel when the run
+  is over, in one step with the mark that it was stored. Two servers, or a
+  restart in the middle, store it once. The channel then sends it with its
+  own retries, as it does an alert. It can take up to 15 seconds after the
+  job ends.
+- **The channels as they are when the run ends.** A changed choice applies
+  to the runs that end after it. A run that was over before a channel was
+  chosen is not told later. An edit that leaves `notify_channel_ids` or
+  `notify_on_success` out keeps what the schedule had.
+- **A channel that was removed or turned off gets nothing**, and the
+  schedule lists it under `problems`. The channel's severity floor,
+  routing rules and notice templates are for alerts and do not apply. Its
+  queue size and rate limit do.
+- A webhook body has `event` `jobs.schedule.run` with `schedule_id`,
+  `schedule_name`, `saved_job_name`, `run_id`, `job_id`, `result` (`failed`,
+  `partial`, `cancelled`, `not_started`, `success`), `reason`,
+  `scheduled_for`, `failed_devices`, `failed_device_count` and `job_url`.
+  A PagerDuty, ServiceNow, Jira or Opsgenie channel opens an event or
+  ticket for each notice and does not close it.
 
 Not in this version: a job that was running when its server stopped is
 marked failed at the next start of any server, as every job is. A paused,

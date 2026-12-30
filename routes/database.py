@@ -18,7 +18,7 @@ Tables:
                         with) and saved_job_credentials (each user's own credential for it; migration 0261)
     job_schedules     - a saved job run once or on a calendar as its creator (migration 0264)
     job_schedule_runs - what a schedule decided for each start that came due: a job, or why none
-                        (migration 0265)
+                        (migration 0265), and whether its notice was settled (migration 0266)
     command_runs      - read-only show commands run on hosts, with command_run_hosts and command_run_outputs
                         (what each host answered per command; migration 0216; alert_id, the alert
                         a run was made for: migration 0217)
@@ -682,7 +682,12 @@ CREATE TABLE IF NOT EXISTS job_schedules (
     -- start is made while it is set. last_release_utc: when the last such
     -- job ended (migration 0265).
     active_run_id     INTEGER,
-    last_release_utc  TEXT
+    last_release_utc  TEXT,
+    -- The notification channels (a JSON list of ids) that hear when a run
+    -- fails, ends partly done or cannot start; notify_on_success: also
+    -- when it succeeds (netcontrol/job_schedule_notices.py; migration 0266).
+    notify_channel_ids TEXT   NOT NULL DEFAULT '[]',
+    notify_on_success INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_job_schedules_due
     ON job_schedules (next_due_utc, id) WHERE state = 'enabled';
@@ -716,6 +721,11 @@ CREATE TABLE IF NOT EXISTS job_schedule_runs (
     job_status      TEXT    NOT NULL DEFAULT '',
     -- When the job ended and the schedule was free again.
     closed_at       TEXT,
+    -- When the run's notice was settled: stored in notification_outbox for
+    -- the chosen channels, or owed to none (migration 0266, which also
+    -- makes the index on the runs not settled yet: SCHEMA runs before
+    -- migrations, when an older database lacks the column).
+    notified_at     TEXT,
     UNIQUE (schedule_id, due_utc)
 );
 CREATE INDEX IF NOT EXISTS idx_job_schedule_runs_open
