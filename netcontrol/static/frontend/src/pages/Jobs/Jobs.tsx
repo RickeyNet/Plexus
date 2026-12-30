@@ -16,17 +16,19 @@ import { JobsTab } from './JobsTab';
 // are their own chunks, fetched when first opened.
 const ApprovalsTab = lazyNamed(() => import('./ApprovalsTab'), 'ApprovalsTab');
 const CommandsTab = lazyNamed(() => import('./CommandsTab'), 'CommandsTab');
+const SavedJobsTab = lazyNamed(() => import('./SavedJobsTab'), 'SavedJobsTab');
 const RunbooksTab = lazyNamed(() => import('./RunbooksTab'), 'RunbooksTab');
 const PlaybooksTab = lazyNamed(() => import('./PlaybooksTab'), 'PlaybooksTab');
 const TemplatesTab = lazyNamed(() => import('./TemplatesTab'), 'TemplatesTab');
 
 // Device credentials and secret variables live in Settings > Authentication.
-type Tab = 'assignments' | 'approvals' | 'commands' | 'diagnosis' | 'tasks' | 'instructions';
+type Tab = 'assignments' | 'saved' | 'approvals' | 'commands' | 'diagnosis' | 'tasks' | 'instructions';
 
 // Each tab gates on the backend feature its API requires, so a user granted
 // only some Delegator features never lands on a tab whose data they can't load.
 const TABS: { key: Tab; label: string; path: string; feature: string }[] = [
   { key: 'assignments', label: 'Assignments', path: '/assignments', feature: 'jobs' },
+  { key: 'saved', label: 'Saved Jobs', path: '/saved-jobs', feature: 'jobs' },
   // Jobs awaiting approval: only for holders of jobs.approve (and admins).
   { key: 'approvals', label: 'Approvals', path: '/approvals', feature: 'jobs.approve' },
   { key: 'commands', label: 'Show Commands', path: '/show-commands', feature: 'jobs' },
@@ -41,6 +43,11 @@ const TAB_HELP: Record<Tab, { title: string; text: string; guide?: string }> = {
   assignments: {
     title: 'Run & Track Jobs',
     text: 'Launch tasks against selected devices and watch progress live. Each row is one execution - open it to see streaming logs, per-host status, and the final outcome.',
+  },
+  saved: {
+    title: 'Launch a Job Again in One Step',
+    text: 'A saved job keeps a whole launch under a name: the task, the targets, the instructions, the inputs, the priority and the mode. Launch it again in one step, or share it with others. It holds no credential: whoever launches it uses one of their own.',
+    guide: 'Running-Jobs#saved-jobs',
   },
   approvals: {
     title: 'Approve Held Jobs',
@@ -135,6 +142,7 @@ export function Jobs() {
 
       <Suspense fallback={<PageLoader />}>
         {tab === 'assignments' && <JobsTab />}
+        {tab === 'saved' && <SavedJobsTab />}
         {tab === 'approvals' && <ApprovalsTab />}
         {tab === 'commands' && <CommandsTab />}
         {tab === 'diagnosis' && <RunbooksTab />}

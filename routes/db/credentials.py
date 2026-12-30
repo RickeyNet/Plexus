@@ -425,6 +425,15 @@ def _usage_sources() -> tuple[tuple[str, str, str, str, str, tuple], ...]:
         ),
         ("finished_jobs", "Finished jobs", "cleared", f"jobs WHERE credential_id = ? AND {done_sql}", "", done_params),
         ("git_sources", "Git sources", "cleared", "git_sources WHERE credential_id = ?", "id, name", ()),
+        # Counted only: a saved job never names whose credential it remembers.
+        (
+            "saved_jobs",
+            "Saved jobs that remember it for you",
+            "cleared",
+            "saved_job_credentials WHERE credential_id = ?",
+            "",
+            (),
+        ),
         ("sync_connections", "Sync connections", "cleared", "sync_connections WHERE credential_id = ?", "id, name", ()),
         (
             "inventory_groups",
