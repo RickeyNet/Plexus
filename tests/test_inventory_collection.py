@@ -247,6 +247,46 @@ def _run(api, body: dict | None = None) -> dict:
     return job
 
 
+def test_a_platform_whose_routing_state_cannot_be_read_is_stored_as_unknown(api, monkeypatch):
+    """Collect asks such a device for nothing more, and still records every
+    kind of routing state (``netcontrol/routing_state.py``) as unknown."""
+    from netcontrol import routing_state
+
+    host_id = _host(api, _group(api, "edge"), "edge-fw1", "192.0.2.7", device_type="paloalto_panos")
+    fake = _FakeSsh({"show routing route": _TABLE})
+    _fake_session(monkeypatch, fake)
+    host = {"id": host_id, "hostname": "edge-fw1", "ip_address": "192.0.2.7", "device_type": "paloalto_panos"}
+    outcome = collection._capture_host(host, {})
+    # An empty read, not a missing one: the platform has nothing to read.
+    assert outcome["routing_state"] == {} and outcome["routes"] == (_TABLE.strip(), 2)
+
+    async def _store() -> dict:
+        await collection._store_host(host, outcome, asyncio.Lock())
+        return await db_module.get_latest_routing_state(host_id)
+
+    stored = _on_app_loop(api, _store)
+    assert set(stored) == set(routing_state.KINDS)
+    assert {(row["status"], row["reason"]) for row in stored.values()} == {("unknown", routing_state.NOT_ON_PLATFORM)}
+    # A second collection finds the same and writes no second row.
+    again = _on_app_loop(api, _store)
+    assert {kind: row["id"] for kind, row in again.items()} == {kind: row["id"] for kind, row in stored.items()}
+
+    # A device that is read is stored too, by the same step.
+    switch_id = _host(api, _group(api, "dist"), "dist-sw1", "192.0.2.8")
+    switch = {"id": switch_id, "hostname": "dist-sw1", "ip_address": "192.0.2.8", "device_type": "cisco_xe"}
+    standby = "Vlan20 - Group 20\n  State is Active\n  Virtual IP address is 192.0.2.1\n"
+    _fake_session(monkeypatch, _FakeSsh({"show ip route": _TABLE, "show standby": standby}))
+    read = collection._capture_host(switch, {})
+    assert read["routing_state"]["show standby"] == (standby, "")
+
+    async def _store_switch() -> dict:
+        await collection._store_host(switch, read, asyncio.Lock())
+        return await db_module.get_latest_routing_state(switch_id)
+
+    kept = _on_app_loop(api, _store_switch)
+    assert kept["gateway"]["status"] == "ok" and '"virtual_ip":"192.0.2.1"' in kept["gateway"]["state_json"]
+
+
 def test_source_entry_before_any_run(api, monkeypatch):
     source = _source(api)
     assert source["type"] == "inventory" and source["id"] is None

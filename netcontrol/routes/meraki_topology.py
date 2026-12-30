@@ -206,6 +206,7 @@ from netcontrol.integrations.pathtrace import (
     sweep as reach_sweep,
 )
 from netcontrol.integrations.pathtrace.engine import PROTOCOLS as PATH_PROTOCOLS, Tracer
+from netcontrol.integrations.pathtrace.failure import PickError
 from netcontrol.integrations.pathtrace.inventory import forwarding_for_host, subnets_for_host
 from netcontrol.integrations.pathtrace.model import INVENTORY_ORG_REF, net
 from netcontrol.integrations.pathtrace.offline import (
@@ -230,6 +231,7 @@ from netcontrol.object_scope import (
 from netcontrol.routes import background_jobs, opnsense_reach, state
 from netcontrol.routes.cloud_collectors import skipped_note
 from netcontrol.routes.cloud_visibility import discovery_progress
+from netcontrol.routes.failure_simulation import parse_picks, simulate_flow
 from netcontrol.routes.opnsense_filterlog import attach_trace_evidence
 from netcontrol.routes.past_paths import forget_clouds, parse_as_of, past_tracer
 from netcontrol.routes.path_details import attach_path_details
@@ -2383,7 +2385,11 @@ def _parse_host_forwarding(jobs: list[tuple[int, dict, dict[str, Any]]]) -> dict
             config_backup=inputs["backup"],
             alias_tables=inputs["alias_tables"],
         )
-        built[host_id] = {"block": block, "subnets": subnets_for_host(node, block)}
+        built[host_id] = {
+            "block": block,
+            "subnets": subnets_for_host(node, block),
+            "capture": str(inputs["capture"].get("captured_at") or "") if inputs["capture"] else None,
+        }
     return built
 
 
@@ -2494,6 +2500,9 @@ async def _trace_sources(scope: ObjectScope | None = None) -> dict[str, Any]:
             org_ref: entry["reachability"] for org_ref, entry in entries if entry.get("reachability") is not None
         },
         "host_forwarding": {host_id: entry["block"] for host_id, entry in hosts.items()},
+        "route_captures": {
+            host_id: entry["capture"] for host_id, entry in hosts.items() if entry.get("capture") is not None
+        },
         "subnets": subnets,
         "placements": await _placements(graph, snapshots),
     }
@@ -2744,6 +2753,64 @@ async def topology_path_api(
     # passes (server-side only: never part of an offline export).
     result = await attach_path_details(result, tracer, request)
     return await attach_trace_evidence(result, source, address, protocol, port)
+
+
+@router.get("/api/topology/path/failure")
+@scoped("refused")
+async def topology_path_failure_api(
+    request: Request,
+    source: str = Query(min_length=1, max_length=253),
+    destination: str = Query(min_length=1, max_length=253),
+    source_node: str | None = Query(default=None, max_length=300),
+    destination_node: str | None = Query(default=None, max_length=300),
+    protocol: str = Query(default="", max_length=8),
+    port: int | None = Query(default=None, ge=0, le=65535),
+    device: list[str] = Query(default=[]),
+    link: list[str] = Query(default=[]),
+    interface: list[str] = Query(default=[]),
+):
+    """Trace a flow as if devices, links or interfaces were down
+    (``pathtrace.failure``): ``device`` (graph node ids), ``link`` (link ids
+    of the map) and ``interface`` (``<node id>|<interface name>``), up to
+    four in all, failed together. The flow is given as for
+    ``/api/topology/path`` (addresses or networks; no application, user or
+    past date).
+
+    Answers ``result``: ``not_affected``, ``survives``, ``survives_in_part``,
+    ``blocked`` (another path is shown and a rule on it blocks the flow),
+    ``lost`` or ``unknown``, with ``label``, ``summary``, the result of the
+    ``request`` and of the ``reply``, the ``rules`` the new path rests on,
+    the trace now (``present``) and the trace after the failure
+    (``simulated``; ``null`` when the flow is not affected). ``outcomes``
+    lists the alternatives if tracking or the far end of a link could
+    change the answer. ``oldest_capture`` dates the oldest route,
+    configuration or routing state used when a date is available.
+
+    It reads what is stored: route tables, configuration backups and routing
+    state captures. Nothing is sent to a device and nothing is saved. A pick
+    that is not on the map, none, or more than four answer 400. Refused
+    (403) to a caller limited to some inventory groups: the simulation reads
+    the whole map."""
+    if protocol.strip().lower() not in ("", "any", "all", *PATH_PROTOCOLS):
+        raise HTTPException(status_code=400, detail=f"protocol must be one of {', '.join(PATH_PROTOCOLS)}")
+    await refuse_scoped(request)
+    ends = (net(source), net(destination))
+    if any(address is None or address.version != 4 for address in ends):
+        raise HTTPException(status_code=400, detail="Give an IPv4 address or network for each end of the flow.")
+    try:
+        picks = parse_picks(device, link, interface)
+        return await simulate_flow(
+            await _trace_sources(),
+            picks,
+            source,
+            destination,
+            source_node=_graph_node_id(source_node),
+            destination_node=_graph_node_id(destination_node),
+            protocol=protocol,
+            port=port,
+        )
+    except PickError as exc:
+        raise HTTPException(status_code=400, detail=exc.args[0]) from exc
 
 
 @router.get("/api/topology/path/apps")

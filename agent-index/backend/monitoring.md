@@ -32,6 +32,7 @@ Vendor collection: [integrations.md](integrations.md). [Routes and gates](../gen
 | Source allowlist, rates; telemetry | `netcontrol/listener_sources.py`, `telemetry_receiver.py` |
 | Flows | `netcontrol/routes/flow_collector.py` (NetFlow v5/v9, IPFIX, sFlow, flow alerts), `netcontrol/flow_asn.py`, `routes/db/flows.py` |
 | Baselines | `netcontrol/routes/baseline_alerting.py`, `routes/db/baselines.py` |
+| Routing state (what a backup path is worked out from) | `netcontrol/routing_state.py` (pure: commands per platform, parsers, `unknown` records), `netcontrol/routes/routing_state_capture.py` (read on the poll's or the collection's session, store on change), `routes/db/routing_state.py` (`routing_state_captures`); design: `docs/superpowers/specs/2026-12-29-failure-simulation-design.md`; tests: `tests/test_routing_state.py` |
 | Running state checks | `netcontrol/running_checks.py` (pure), `netcontrol/routes/running_checks.py` (API, loop, runs; parsers: `device_state.py`) |
 | Notifications | `netcontrol/routes/notification_channels.py` (`on_alert_created`), outbox `routes/db/notification_outbox.py`, in `netcontrol/`: `chatops/notify.py`, `public_url.py` (links), `escalation_policies.py`, `alert_tickets.py` (ServiceNow, Jira, Opsgenie; inbound ack: `alert_inbound.py`) |
 | Event webhooks / SIEM | `netcontrol/routes/webhooks.py` (object changes), `netcontrol/routes/siem_forwarder.py` (audit events; alerts: `enqueue_alert`) |
