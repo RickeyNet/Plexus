@@ -13,6 +13,7 @@ deployments, approvals, maintenance windows): [config-management.md](config-mana
 |---|---|
 | `netcontrol/routes/jobs.py` | Launch/cancel/retry/rerun/priority/approve routes, the queue (`_process_job_queue`), job start (`_start_queued_job`), runners (`_run_job`, `_run_ansible_job`), event writer, output scrubber, WebSocket `/ws/jobs/{job_id}` |
 | `netcontrol/routes/saved_jobs.py`, `routes/db/saved_jobs.py` | Saved jobs (`/api/saved-jobs`, feature `jobs`): a launch kept under a name, who it is shared with, each user's own credential for it; its launch calls `launch_from_request` |
+| `netcontrol/routes/job_schedules.py`, `routes/db/job_schedules.py`, `netcontrol/job_schedule_calendar.py` | Job schedules (`/api/job-schedules`, feature `jobs`): a saved job run once or on a calendar as its creator. The calendar module is pure (rule validation, next starts in an IANA zone, clock changes) and is the one place times are worked out. Stores and shows schedules only: no dispatch loop yet (design: `docs/superpowers/specs/2026-12-29-job-schedules-design.md`) |
 | `routes/db/jobs.py` | `create_job`, `start_job`, `finish_job`, `cancel_job`, `add_job_event(s)`, `get_queued_jobs`, `reap_orphaned_running_jobs`, `delete_expired_jobs`, scope conditions |
 | `routes/runner.py` | `BasePlaybook`, `LogEvent`, `@register_playbook`, `execute_playbook`, `HostOutcomes`, `STATUS_*` |
 | `templates/playbooks/` | Built-in Python playbooks; `__init__.py` imports every non-`_` module; `_common.py` device-session plumbing |

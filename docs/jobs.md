@@ -242,7 +242,9 @@ link to the page that owns it:
 - **Kept, without this credential:** finished jobs keep their history and
   lose the credential (a retry then uses the default credential), and git
   sources, sync connections and inventory groups that remember it for
-  discovery keep their settings without it.
+  discovery keep their settings without it. A job schedule that runs with
+  it is kept too and is marked as having no credential: edit it and choose
+  another.
 - **Stops working until you choose another credential:** hosts read through
   the FDM API, lab devices, upgrade campaigns that are not finished, and the
   default or service credential setting.
@@ -837,6 +839,36 @@ PUT    /api/saved-jobs/{id}/credential    (your own credential for it)
 A saved job never holds a credential: everyone who launches it uses a
 credential of their own, and passes the same checks as with
 `POST /api/jobs/launch`.
+
+Schedules for a saved job (reading needs `jobs`, the rest `jobs.write`):
+
+```
+POST   /api/job-schedules/preview         (time_zone, rule; stores nothing)
+GET    /api/job-schedules
+GET    /api/job-schedules/{id}
+POST   /api/job-schedules                 (saved_job_id and its version, credential_id, time_zone, rule)
+PUT    /api/job-schedules/{id}            (creator only; sends revision)
+POST   /api/job-schedules/{id}/pause      (creator or admin)
+POST   /api/job-schedules/{id}/resume     (creator only; sends revision)
+DELETE /api/job-schedules/{id}            (creator or admin)
+```
+
+A schedule names a saved job, one of your own credentials, an IANA time
+zone and a rule: once, hourly, daily, weekly, monthly or a five-field cron
+expression. The times are local clock times in that zone. Each schedule
+lists its next five starts with the local time, the offset and UTC. Where
+the clock moves forward, a time that does not exist that day does not run;
+where it moves back, a time that comes twice runs the first time only.
+Choose `UTC` to run every elapsed hour through both changes. A monthly
+schedule on day 31 skips the months without one. A rule that could never
+run, such as `0 9 31 2 *`, is refused with the reason, and so is a saved
+job that asks for a field at launch or runs on ad-hoc addresses.
+
+A schedule belongs to the person who made it and is not shared with the
+saved job: only they edit or resume it, and an admin may read, pause or
+delete it. In this version a schedule is stored and shows when it is due.
+Plexus does not start jobs from schedules yet. See the
+[API reference](api-reference.md#jobs) for the fields.
 
 Task inputs and permissions (under the `playbooks` feature):
 

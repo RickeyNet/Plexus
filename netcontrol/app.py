@@ -307,6 +307,7 @@ from netcontrol.routes.ipam import SYNC_WAKE as ipam_sync_wake, router as ipam_r
 from netcontrol.routes.ipam_adapters import IpamAdapterError, collect_ipam_snapshot
 from netcontrol.routes.ipam_model import admin_router as ipam_model_admin_router, router as ipam_model_router
 from netcontrol.routes.ipam_reconciliation import run_reconciliation
+from netcontrol.routes.job_schedules import router as job_schedules_router
 from netcontrol.routes.jobs import (
     _MAX_CONCURRENT_JOBS as _jobs_MAX_CONCURRENT_JOBS,
     _job_semaphore as _jobs_job_semaphore,
@@ -3069,6 +3070,11 @@ app.include_router(jobs_ws_router)  # WebSocket - handles its own auth
 # Saved jobs: reading needs jobs; creating, editing, deleting and launching jobs.write.
 app.include_router(
     saved_jobs_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("jobs"))],
+)
+# Job schedules: reading needs jobs; a preview and every change jobs.write.
+app.include_router(
+    job_schedules_router,
     dependencies=[Depends(require_auth), Depends(require_feature_method("jobs"))],
 )
 # Command runner: reading runs needs jobs, starting one jobs.write.

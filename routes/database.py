@@ -16,6 +16,7 @@ Tables:
     job_events        - per-host log lines for each job
     saved_jobs        - a job launch kept under a name, with saved_job_access_groups (who it is shared
                         with) and saved_job_credentials (each user's own credential for it; migration 0261)
+    job_schedules     - a saved job run once or on a calendar as its creator (migration 0264)
     command_runs      - read-only show commands run on hosts, with command_run_hosts and command_run_outputs
                         (what each host answered per command; migration 0216; alert_id, the alert
                         a run was made for: migration 0217)
@@ -643,6 +644,43 @@ CREATE TABLE IF NOT EXISTS saved_job_credentials (
     PRIMARY KEY (saved_job_id, user_id)
 );
 CREATE INDEX IF NOT EXISTS idx_saved_job_credentials_credential ON saved_job_credentials (credential_id);
+
+-- Job schedules: a saved job run once or on a calendar, as the person who
+-- made the schedule (netcontrol/routes/job_schedules.py,
+-- routes/db/job_schedules.py; migration 0264). rule_json names local
+-- wall-clock minutes in time_zone (netcontrol/job_schedule_calendar.py).
+CREATE TABLE IF NOT EXISTS job_schedules (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    name              TEXT    NOT NULL,
+    -- The permanent run-as user. The name is kept for display only.
+    creator_id        INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    creator_name      TEXT    NOT NULL DEFAULT '',
+    saved_job_id      INTEGER REFERENCES saved_jobs(id) ON DELETE SET NULL,
+    saved_job_name    TEXT    NOT NULL DEFAULT '',
+    -- What the creator reviewed: the saved job's version, its task and the
+    -- digest of its instruction text (NULL: no instruction set).
+    saved_job_version INTEGER NOT NULL DEFAULT 0,
+    playbook_id       INTEGER,
+    template_sha256   TEXT,
+    -- The creator's own credential, by id. Never a password.
+    credential_id     INTEGER REFERENCES credentials(id) ON DELETE SET NULL,
+    time_zone         TEXT    NOT NULL,
+    rule_json         TEXT    NOT NULL DEFAULT '{}',
+    -- enabled, paused or archived; reason is a fixed code, '' for none
+    state             TEXT    NOT NULL DEFAULT 'enabled',
+    reason            TEXT    NOT NULL DEFAULT '',
+    revision          INTEGER NOT NULL DEFAULT 1,
+    -- UTC, ISO 8601. next_due_utc is NULL unless enabled.
+    next_due_utc      TEXT,
+    last_consumed_utc TEXT,
+    created_at        TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at        TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_by        TEXT    NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_job_schedules_due
+    ON job_schedules (next_due_utc, id) WHERE state = 'enabled';
+CREATE INDEX IF NOT EXISTS idx_job_schedules_creator ON job_schedules (creator_id);
+CREATE INDEX IF NOT EXISTS idx_job_schedules_saved_job ON job_schedules (saved_job_id);
 
 CREATE TABLE IF NOT EXISTS command_runs (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -5242,6 +5280,7 @@ from routes.db.inventory_sites import *  # noqa: E402,F403
 from routes.db.ipam import *  # noqa: E402,F403
 from routes.db.ipam_model import *  # noqa: E402,F403
 from routes.db.ipam_reach import *  # noqa: E402,F403
+from routes.db.job_schedules import *  # noqa: E402,F403
 from routes.db.jobs import *  # noqa: E402,F403
 from routes.db.lab import *  # noqa: E402,F403
 from routes.db.mac_tracking import *  # noqa: E402,F403

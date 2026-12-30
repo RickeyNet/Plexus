@@ -1,0 +1,661 @@
+"""Job schedules: a saved job run once or on a calendar, as its creator.
+
+Endpoints (feature ``jobs``; ``GET`` needs ``jobs``, the rest ``jobs.write``):
+
+    POST   /api/job-schedules/preview      the next starts of a rule; stores nothing
+    GET    /api/job-schedules              the caller's schedules (an admin: everyone's)
+    GET    /api/job-schedules/{id}         one, with its next starts
+    POST   /api/job-schedules              create, for a saved job the caller may launch
+    PUT    /api/job-schedules/{id}         edit (its creator only)
+    POST   /api/job-schedules/{id}/pause   pause (its creator or an admin)
+    POST   /api/job-schedules/{id}/resume  resume after review (its creator only)
+    DELETE /api/job-schedules/{id}         archive (its creator or an admin)
+
+A schedule belongs to the signed-in person who made it and runs as them:
+the server API token cannot make one. Sharing a saved job shares none of
+its schedules. Anyone but the creator or an admin gets the unknown-id 404,
+and so does an admin limited to inventory groups the saved job's targets
+are outside of. Only the creator edits or resumes; an admin may read, pause
+and archive. The credential is shown to the creator alone.
+
+Saving and resuming run every launch check for the creator, with the
+credential they chose (``plan_launch``), and refuse a saved job that asks
+for anything at launch or holds addresses outside the inventory: nobody is
+there to answer when a schedule runs.
+
+The times come from ``netcontrol.job_schedule_calendar``, counted from the
+database clock. Deleting is archiving: the row stays and never runs again.
+This module stores and shows schedules; it starts no job.
+"""
+
+from __future__ import annotations
+
+import zoneinfo
+from datetime import UTC, datetime
+
+import routes.database as db
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field
+
+from netcontrol import job_inputs
+from netcontrol.job_schedule_calendar import (
+    CRON_MAX_LENGTH,
+    CompiledRule,
+    ScheduleRuleError,
+    compile_rule,
+    next_occurrences,
+    once_refusal,
+)
+from netcontrol.object_scope import request_scope, scope_exempt, scoped
+from netcontrol.organization import OrganizationValueError, clean_time_zone
+from netcontrol.routes.jobs import plan_launch
+from netcontrol.routes.saved_jobs import (
+    SavedJobTargets,
+    _Caller,
+    _caller,
+    _host_ids,
+    _launch_request,
+    _problems,
+    _require_saved_job,
+    _require_version,
+)
+from netcontrol.routes.shared import (
+    _audit,
+    _corr_id,
+    credential_session,
+    require_credential_access,
+    unattended_refusal,
+)
+
+router = APIRouter(prefix="/api/job-schedules")
+
+_NOT_FOUND = "Schedule not found"
+_CREATOR_ONLY = "Only the person who made a schedule can change or resume it"
+_ARCHIVED = "This schedule was deleted and cannot be changed"
+_INVALID = "The schedule is not valid."
+# How many starts a preview shows (a one-time schedule has one).
+PREVIEW_RUNS = 5
+
+
+# ── Request bodies ───────────────────────────────────────────────────────────
+
+
+class ScheduleRule(BaseModel):
+    """A rule of ``netcontrol.job_schedule_calendar``: ``kind`` and the keys
+    that kind takes. The calendar module checks the values."""
+
+    kind: str = Field(max_length=20)
+    date: str | None = Field(default=None, max_length=10)
+    time: str | None = Field(default=None, max_length=5)
+    minute: int | None = None
+    weekdays: list[int] | None = Field(default=None, max_length=7)
+    day: int | None = None
+    expression: str | None = Field(default=None, max_length=CRON_MAX_LENGTH)
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class SchedulePreview(BaseModel):
+    time_zone: str = Field(max_length=64)
+    rule: ScheduleRule
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class _ScheduleFields(SchedulePreview):
+    name: str = Field(default="", max_length=80)
+    # The saved job's version the creator was shown.
+    saved_job_version: int
+    # One of the creator's own credentials.
+    credential_id: int
+    # Needed when the saved job commits changes: schedule and commit.
+    confirm_commit: bool = False
+
+
+class ScheduleCreate(_ScheduleFields):
+    saved_job_id: int
+
+
+class ScheduleUpdate(_ScheduleFields):
+    # The revision the edit was made from.
+    revision: int
+
+
+class ScheduleResume(BaseModel):
+    revision: int
+    saved_job_version: int
+    confirm_commit: bool = False
+
+    model_config = ConfigDict(extra="forbid")
+
+
+# ── Errors ───────────────────────────────────────────────────────────────────
+
+
+def _fields_error(fields: dict[str, str]) -> HTTPException:
+    """422 with one message per field (the wire contract of the job inputs)."""
+    return HTTPException(status_code=422, detail={"message": _INVALID, "fields": fields})
+
+
+# ── Time ─────────────────────────────────────────────────────────────────────
+
+
+def _zone(name: str | None) -> zoneinfo.ZoneInfo:
+    """The IANA zone ``name``; 422 naming ``time_zone`` otherwise. Never the
+    server's own zone and never a silent UTC."""
+    try:
+        clean = clean_time_zone(name)
+    except OrganizationValueError as exc:
+        raise _fields_error({"time_zone": exc.message}) from None
+    if not clean:
+        raise _fields_error({"time_zone": "Choose a time zone, such as America/New_York or UTC."})
+    try:
+        return zoneinfo.ZoneInfo(clean)
+    except zoneinfo.ZoneInfoNotFoundError, ValueError, OSError:
+        raise _fields_error({"time_zone": f"The time zone '{clean}' is not available on this server."}) from None
+
+
+def _timing(time_zone: str | None, rule: dict, after: datetime) -> tuple[zoneinfo.ZoneInfo, CompiledRule]:
+    """The zone and the checked rule; 422 with a message per field for a bad
+    zone or rule, a rule that could never run, or a one-time rule that is
+    not in the future or names a time the clock skips."""
+    zone = _zone(time_zone)
+    try:
+        compiled = compile_rule(rule)
+    except ScheduleRuleError as exc:
+        raise _fields_error(exc.fields) from None
+    refusal = once_refusal(compiled, zone, after)
+    if refusal:
+        raise _fields_error(refusal)
+    return zone, compiled
+
+
+def _runs(compiled: CompiledRule, zone: zoneinfo.ZoneInfo, after: datetime) -> dict:
+    """``next_runs`` (local time, offset and UTC of each) and ``skipped``
+    (local times before the last of them that the clock jumps over)."""
+    skipped: list[dict] = []
+    count = 1 if compiled.once is not None else PREVIEW_RUNS
+    runs = next_occurrences(compiled, zone, after, count, skipped=skipped)
+    return {"next_runs": [run.as_dict() for run in runs], "skipped": skipped}
+
+
+def _first_due(compiled: CompiledRule, zone: zoneinfo.ZoneInfo, after: datetime) -> str:
+    """The first start strictly after ``after``, as stored; 422 when there is none."""
+    runs = next_occurrences(compiled, zone, after, 1)
+    if not runs:
+        raise _fields_error({"kind": "This schedule would never run."})
+    return runs[0].utc.isoformat()
+
+
+def _instant(text: object) -> datetime | None:
+    """A stored UTC instant, or None."""
+    if not isinstance(text, str) or not text:
+        return None
+    try:
+        value = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
+async def _count_from(row: dict | None = None) -> datetime:
+    """The instant a schedule's next start must come after: the database
+    clock, or the last start already used up when that is later, so a clock
+    set back never runs a start twice."""
+    now = await db.database_utc_now()
+    consumed = _instant((row or {}).get("last_consumed_utc"))
+    return max(now, consumed) if consumed is not None else now
+
+
+# ── Who is asking ────────────────────────────────────────────────────────────
+
+
+def _is_creator(row: dict, caller: _Caller) -> bool:
+    return caller.user_id is not None and row.get("creator_id") == caller.user_id
+
+
+async def _run_as(request: Request) -> _Caller:
+    """The signed-in caller a schedule would run as; 403 for the server API
+    token and for an account that may run nothing unattended."""
+    caller = await _caller(request)
+    if caller.user_id is None:
+        raise HTTPException(403, "A schedule runs as the person who made it. Sign in as a user to schedule a job.")
+    user = await db.get_user_by_id(caller.user_id)
+    refusal = unattended_refusal(user)
+    if refusal:
+        raise HTTPException(403, f"A schedule runs without you signed in, and your account {refusal}.")
+    if (user or {}).get("must_change_password"):
+        raise HTTPException(403, "Change your password before you schedule a job.")
+    return caller
+
+
+async def _require_schedule(request: Request, schedule_id: int, *, creator_only: bool = False) -> tuple[dict, _Caller]:
+    """The schedule and the caller. 404 when unknown, someone else's (for a
+    caller who is not an admin) or, for an admin who did not make it, when
+    its saved job is out of their object scope. 403 on ``creator_only`` for
+    an admin who did not make it."""
+    caller = await _caller(request)
+    row = await db.get_job_schedule(schedule_id)
+    if not row:
+        raise HTTPException(404, _NOT_FOUND)
+    mine = _is_creator(row, caller)
+    if not mine:
+        if not caller.admin:
+            raise HTTPException(404, _NOT_FOUND)
+        if row.get("saved_job_id") is None:
+            # Its saved job is gone: no targets are left to check a limited caller against.
+            if not (await request_scope(request)).unrestricted:
+                raise HTTPException(404, _NOT_FOUND)
+        else:
+            try:
+                await _require_saved_job(request, int(row["saved_job_id"]))
+            except HTTPException as exc:
+                if exc.status_code != 404:
+                    raise
+                raise HTTPException(404, _NOT_FOUND) from None
+        if creator_only:
+            raise HTTPException(403, _CREATOR_ONLY)
+    return row, caller
+
+
+# ── What the creator reviewed ────────────────────────────────────────────────
+
+_COPY_HINT = "Copy it to a saved job of your own that fixes this, then schedule the copy."
+
+
+async def _reviewed(
+    request: Request,
+    caller: _Caller,
+    saved_job_id: int,
+    saved_job_version: int,
+    credential_id: int | None,
+    confirm_commit: bool,
+) -> dict:
+    """The reference columns of a schedule, after every check that the
+    caller could launch the saved job as it is stored, unattended, with
+    ``credential_id``: it is shared with them and in their scope, it is the
+    version they were shown, it asks for nothing at launch, every target is
+    an inventory host or group, nothing it needs was deleted, the credential
+    is their own, and the launch checks pass (task run and commit rules,
+    write access to every target, inputs, secrets)."""
+    row, _ = await _require_saved_job(request, saved_job_id)
+    await _require_version(row, caller, saved_job_version, "schedule it")
+
+    prompt = row.get("prompt") or {}
+    refused: dict[str, str] = {}
+    asks = "This saved job asks for {what} at launch, and nobody is there when a schedule runs. " + _COPY_HINT
+    if prompt.get("targets"):
+        refused["targets"] = asks.format(what="its targets")
+    if prompt.get("template"):
+        refused["template_id"] = asks.format(what="its instruction set")
+    if prompt.get("priority"):
+        refused["priority"] = asks.format(what="its priority")
+    for name in prompt.get("inputs") or []:
+        refused[str(name)] = asks.format(what="this input")
+    if row.get("ad_hoc_ips"):
+        refused["targets"] = (
+            "This saved job runs on addresses outside the inventory. A schedule needs inventory hosts or a group. "
+            + _COPY_HINT
+        )
+    playbook = await db.get_playbook(row["playbook_id"]) if row.get("playbook_id") is not None else None
+    host_ids = _host_ids(row)
+    known_hosts = {int(h["id"]) for h in await db.get_hosts_by_ids(host_ids)} if host_ids else set()
+    for problem in _problems(row, playbook, known_hosts):
+        refused.setdefault(problem["field"], problem["message"])
+    if refused:
+        raise HTTPException(
+            status_code=422,
+            detail={"message": "This saved job cannot be scheduled as it is.", "fields": refused},
+        )
+    if playbook is None:
+        raise _fields_error({"playbook_id": "Its task was deleted"})
+
+    if row.get("commit") and not confirm_commit:
+        raise _fields_error(
+            {"confirm_commit": "This saved job commits changes to devices. Confirm that the schedule may commit."}
+        )
+    if credential_id is None:
+        raise _fields_error({"credential_id": "Its credential was deleted. Choose one of your credentials."})
+    # The caller's own personal credential: never a service one, never another user's.
+    await require_credential_access(credential_id, session=credential_session(request))
+
+    await plan_launch(
+        _launch_request(
+            int(row["playbook_id"]),
+            SavedJobTargets(
+                inventory_group_id=row.get("inventory_group_id"),
+                host_ids=host_ids or None,
+                dynamic_group_id=row.get("dynamic_group_id"),
+            ),
+            template_id=row.get("template_id"),
+            priority=int(row.get("priority") or 0),
+            inputs=row.get("parameters") or {},
+            commit=bool(row.get("commit")),
+            credential_id=credential_id,
+        ),
+        request,
+    )
+    return {
+        "saved_job_id": int(row["id"]),
+        "saved_job_name": row.get("name") or "",
+        "saved_job_version": int(row["version"]),
+        "playbook_id": int(row["playbook_id"]),
+        "template_sha256": await db.get_template_digest(row.get("template_id")),
+        "credential_id": int(credential_id),
+    }
+
+
+def _name(raw: str) -> str:
+    name = raw.strip()
+    if not job_inputs.JOB_NAME_RE.match(name):
+        raise _fields_error({"name": job_inputs.JOB_NAME_RULE})
+    return name
+
+
+# ── What the API answers ─────────────────────────────────────────────────────
+
+
+def _describe(row: dict, caller: _Caller, now: datetime) -> dict:
+    """A schedule as the API answers it. ``next_runs`` only while it is
+    enabled; ``credential`` only for its creator; ``problems`` says what
+    needs the creator's attention."""
+    mine = _is_creator(row, caller)
+    item = {
+        key: row.get(key)
+        for key in (
+            "id",
+            "name",
+            "creator_name",
+            "saved_job_id",
+            "saved_job_name",
+            "saved_job_version",
+            "time_zone",
+            "rule",
+            "state",
+            "reason",
+            "revision",
+            "next_due_utc",
+            "last_consumed_utc",
+            "created_at",
+            "updated_at",
+            "updated_by",
+        )
+    }
+    item["commit"] = bool(row.get("saved_job_commit"))
+    item["can_edit"] = mine and row.get("state") != "archived"
+    item["credential"] = (
+        {"id": row["credential_id"], "name": row.get("credential_name") or ""}
+        if mine and row.get("credential_id") is not None
+        else None
+    )
+    problems: list[dict] = []
+    current = row.get("saved_job_current_version")
+    item["needs_review"] = current is not None and int(current) != int(row.get("saved_job_version") or 0)
+    if row.get("state") != "archived":
+        if row.get("saved_job_id") is None:
+            problems.append({"field": "saved_job_id", "message": "Its saved job was deleted"})
+        elif item["needs_review"]:
+            problems.append(
+                {"field": "saved_job_version", "message": "Its saved job was changed after the schedule was reviewed"}
+            )
+        if row.get("credential_id") is None:
+            problems.append({"field": "credential_id", "message": "Its credential was deleted"})
+    item["next_runs"], item["skipped"] = [], []
+    if row.get("state") == "enabled":
+        consumed = _instant(row.get("last_consumed_utc"))
+        after = max(now, consumed) if consumed is not None else now
+        try:
+            item.update(_runs(compile_rule(row.get("rule")), zoneinfo.ZoneInfo(str(row.get("time_zone") or "")), after))
+        except ScheduleRuleError:
+            problems.append({"field": "kind", "message": "Its repeat rule can no longer be read"})
+        except zoneinfo.ZoneInfoNotFoundError, ValueError, OSError:
+            problems.append(
+                {"field": "time_zone", "message": f"The time zone '{row.get('time_zone')}' is not available"}
+            )
+    item["problems"] = problems
+    return item
+
+
+def _stale(row: dict, caller: _Caller, now: datetime, action: str) -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail={
+            "message": (
+                f"This schedule was changed by {row.get('updated_by') or 'someone'} at {row.get('updated_at')}. "
+                f"Review it and {action} again."
+            ),
+            "schedule": _describe(row, caller, now),
+        },
+    )
+
+
+async def _current(request: Request, schedule_id: int) -> tuple[dict, _Caller]:
+    """The schedule as it is now, for the answer after a change."""
+    return await _require_schedule(request, schedule_id)
+
+
+# ── Routes ───────────────────────────────────────────────────────────────────
+
+
+@router.post("/preview")
+@scope_exempt("works out dates from the request alone; reads and changes no host or inventory group data")
+async def preview_job_schedule(body: SchedulePreview, request: Request):
+    """The next starts of a rule in a time zone. Writes nothing."""
+    now = await db.database_utc_now()
+    zone, compiled = _timing(body.time_zone, body.rule.model_dump(), now)
+    return {"time_zone": zone.key, "rule": compiled.rule, **_runs(compiled, zone, now)}
+
+
+@router.get("")
+@scoped("list")
+async def list_job_schedules(request: Request):
+    """The caller's own schedules; for an admin, everyone's within scope."""
+    caller = await _caller(request)
+    scope = await request_scope(request)
+    rows = await db.list_job_schedules(
+        creator_id=None if caller.admin else caller.user_id,
+        group_ids=None if scope.unrestricted or not caller.admin else scope.read_groups,
+    )
+    now = await db.database_utc_now()
+    return [_describe(row, caller, now) for row in rows]
+
+
+@router.get("/{schedule_id}")
+@scoped("job_schedule")
+async def get_job_schedule(schedule_id: int, request: Request):
+    """One schedule with its next starts."""
+    row, caller = await _require_schedule(request, schedule_id)
+    return _describe(row, caller, await db.database_utc_now())
+
+
+@router.post("", status_code=201)
+@scoped("saved_job")
+async def create_job_schedule(body: ScheduleCreate, request: Request):
+    """Schedule a saved job. It runs as the caller, with their credential."""
+    caller = await _run_as(request)
+    name = _name(body.name)
+    after = await _count_from()
+    zone, compiled = _timing(body.time_zone, body.rule.model_dump(), after)
+    reviewed = await _reviewed(
+        request, caller, body.saved_job_id, body.saved_job_version, body.credential_id, body.confirm_commit
+    )
+    next_due = _first_due(compiled, zone, after)
+    schedule_id = await db.create_job_schedule(
+        {
+            **reviewed,
+            "name": name,
+            "time_zone": zone.key,
+            "rule_json": compiled.rule,
+            "state": "enabled",
+            "reason": "",
+            "next_due_utc": next_due,
+        },
+        creator_id=int(caller.user_id or 0),
+        creator_name=caller.username,
+    )
+    await _audit(
+        "jobs",
+        "job_schedule.create",
+        user=caller.username,
+        detail=(
+            f"created schedule {schedule_id} '{name}' saved_job={reviewed['saved_job_id']} "
+            f"version={reviewed['saved_job_version']} revision=1 next_due={next_due}"
+        ),
+        correlation_id=_corr_id(request),
+    )
+    row, caller = await _current(request, schedule_id)
+    return _describe(row, caller, after)
+
+
+@router.put("/{schedule_id}")
+@scoped("job_schedule")
+async def update_job_schedule(schedule_id: int, body: ScheduleUpdate, request: Request):
+    """Edit a schedule (its creator). A paused schedule stays paused. The
+    saved job, the creator and the starts already used up are kept."""
+    row, caller = await _require_schedule(request, schedule_id, creator_only=True)
+    await _run_as(request)
+    if row.get("state") == "archived":
+        raise HTTPException(409, _ARCHIVED)
+    after = await _count_from(row)
+    if int(row["revision"]) != int(body.revision):
+        raise _stale(row, caller, after, "save")
+    if row.get("saved_job_id") is None:
+        raise HTTPException(409, "Its saved job was deleted. Delete this schedule and schedule another saved job.")
+    name = _name(body.name)
+    zone, compiled = _timing(body.time_zone, body.rule.model_dump(), after)
+    reviewed = await _reviewed(
+        request, caller, int(row["saved_job_id"]), body.saved_job_version, body.credential_id, body.confirm_commit
+    )
+    enabled = row.get("state") == "enabled"
+    # Checked for a paused schedule too, so a rule that could never run is not stored.
+    next_due = _first_due(compiled, zone, after)
+    saved = await db.update_job_schedule(
+        schedule_id,
+        {
+            **reviewed,
+            "name": name,
+            "time_zone": zone.key,
+            "rule_json": compiled.rule,
+            "next_due_utc": next_due if enabled else None,
+        },
+        updated_by=caller.username,
+        expected_revision=body.revision,
+        from_states=(str(row["state"]),),
+    )
+    if not saved:
+        # Changed, paused or deleted by someone else since it was read above.
+        row, caller = await _require_schedule(request, schedule_id, creator_only=True)
+        raise _stale(row, caller, after, "save")
+    await _audit(
+        "jobs",
+        "job_schedule.update",
+        user=caller.username,
+        detail=(
+            f"updated schedule {schedule_id} '{name}' revision={body.revision + 1} "
+            f"next_due={next_due if enabled else 'none'}"
+        ),
+        correlation_id=_corr_id(request),
+    )
+    row, caller = await _current(request, schedule_id)
+    return _describe(row, caller, after)
+
+
+@router.post("/{schedule_id}/pause")
+@scoped("job_schedule")
+async def pause_job_schedule(schedule_id: int, request: Request):
+    """Pause a schedule (its creator or an admin). It has no next start
+    until its creator resumes it; the time it is paused is not made up."""
+    row, caller = await _require_schedule(request, schedule_id)
+    if row.get("state") == "archived":
+        raise HTTPException(409, _ARCHIVED)
+    if row.get("state") == "enabled":
+        reason = "paused_by_creator" if _is_creator(row, caller) else "paused_by_admin"
+        paused = await db.update_job_schedule(
+            schedule_id,
+            {"state": "paused", "reason": reason, "next_due_utc": None},
+            updated_by=caller.username,
+            from_states=("enabled",),
+        )
+        if paused:
+            await _audit(
+                "jobs",
+                "job_schedule.pause",
+                user=caller.username,
+                detail=f"paused schedule {schedule_id} '{row['name']}' reason={reason}",
+                correlation_id=_corr_id(request),
+            )
+        row, caller = await _current(request, schedule_id)
+    return _describe(row, caller, await db.database_utc_now())
+
+
+@router.post("/{schedule_id}/resume")
+@scoped("job_schedule")
+async def resume_job_schedule(schedule_id: int, body: ScheduleResume, request: Request):
+    """Resume a paused schedule (its creator), after the same checks as
+    saving it. Its next start is the first one after now: nothing missed
+    while it was paused runs."""
+    row, caller = await _require_schedule(request, schedule_id, creator_only=True)
+    await _run_as(request)
+    if row.get("state") == "archived":
+        raise HTTPException(409, _ARCHIVED)
+    after = await _count_from(row)
+    if int(row["revision"]) != int(body.revision):
+        raise _stale(row, caller, after, "resume")
+    if row.get("state") != "paused":
+        raise HTTPException(409, "This schedule is not paused")
+    if row.get("saved_job_id") is None:
+        raise HTTPException(409, "Its saved job was deleted. Delete this schedule and schedule another saved job.")
+    zone, compiled = _timing(row.get("time_zone"), row.get("rule") or {}, after)
+    reviewed = await _reviewed(
+        request,
+        caller,
+        int(row["saved_job_id"]),
+        body.saved_job_version,
+        row.get("credential_id"),
+        body.confirm_commit,
+    )
+    next_due = _first_due(compiled, zone, after)
+    resumed = await db.update_job_schedule(
+        schedule_id,
+        {**reviewed, "state": "enabled", "reason": "", "next_due_utc": next_due},
+        updated_by=caller.username,
+        expected_revision=body.revision,
+        from_states=("paused",),
+    )
+    if not resumed:
+        row, caller = await _require_schedule(request, schedule_id, creator_only=True)
+        raise _stale(row, caller, after, "resume")
+    await _audit(
+        "jobs",
+        "job_schedule.resume",
+        user=caller.username,
+        detail=f"resumed schedule {schedule_id} '{row['name']}' revision={body.revision + 1} next_due={next_due}",
+        correlation_id=_corr_id(request),
+    )
+    row, caller = await _current(request, schedule_id)
+    return _describe(row, caller, after)
+
+
+@router.delete("/{schedule_id}")
+@scoped("job_schedule")
+async def delete_job_schedule(schedule_id: int, request: Request):
+    """Delete a schedule (its creator or an admin): it is archived, never
+    runs again and leaves the list. Jobs it already started are untouched."""
+    row, caller = await _require_schedule(request, schedule_id)
+    if row.get("state") != "archived":
+        reason = "deleted_by_creator" if _is_creator(row, caller) else "deleted_by_admin"
+        archived = await db.update_job_schedule(
+            schedule_id,
+            {"state": "archived", "reason": reason, "next_due_utc": None},
+            updated_by=caller.username,
+            from_states=("enabled", "paused"),
+        )
+        if archived:
+            await _audit(
+                "jobs",
+                "job_schedule.delete",
+                user=caller.username,
+                detail=f"deleted schedule {schedule_id} '{row['name']}' reason={reason}",
+                correlation_id=_corr_id(request),
+            )
+    return {"ok": True}
