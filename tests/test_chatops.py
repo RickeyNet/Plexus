@@ -470,7 +470,7 @@ async def test_upgrade_keeps_copied_preset_runnable(no_job_queue):
         source,
         "Backup configs",
     )
-    migration = import_module("routes.migrations.0262_chatops_saved_jobs")
+    migration = import_module("routes.migrations.0263_chatops_saved_jobs")
     conn = await db.get_db()
     try:
         await migration.up(conn)

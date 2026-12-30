@@ -1,6 +1,6 @@
 """Let a ChatOps preset link to a saved job. Existing copied specs stay intact."""
 
-VERSION = 262
+VERSION = 263
 DESCRIPTION = "ChatOps job presets can point to saved jobs"
 
 
