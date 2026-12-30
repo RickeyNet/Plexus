@@ -39,6 +39,14 @@ restart ended, or whose job row is gone, is ``interrupted``. Neither fires
 a link: the run is ``held`` and starts nothing until a person chooses
 (``db.resolve_workflow_step``) or cancels. A cancelled or denied job
 cancels the whole run. After a cancel or the run's deadline no link fires.
+
+An approval step waits in ``awaiting_approval`` with a stored deadline. A
+person's answer (``db.decide_workflow_approval``, from
+``netcontrol.routes.workflow_runs``) ends it ``success`` or ``failed``
+under the run's lock; a pass ends one nobody answered as ``failed``
+(``timed_out``). Either ``failed`` fires its ``failure`` links: a "no" is
+part of the graph, unlike a denied job. Each pass also queues the notice
+that a step waits (``netcontrol.workflow_notices``).
 """
 
 from __future__ import annotations
@@ -51,7 +59,7 @@ from datetime import datetime, timedelta
 import routes.database as db
 from fastapi import HTTPException
 
-from netcontrol import job_schedule_guard
+from netcontrol import job_schedule_guard, workflow_notices
 from netcontrol.job_schedule_guard import _instant
 from netcontrol.routes import jobs
 from netcontrol.routes.shared import (
@@ -485,6 +493,11 @@ async def workflow_pass() -> list[dict]:
     # with a server, or that was approved on another, is found here.
     if not jobs.queue_is_draining() and await db.has_queued_scheduled_job():
         await jobs.kick_job_queue()
+    if not jobs.queue_is_draining():
+        try:
+            await workflow_notices.approval_notice_pass()
+        except Exception:
+            LOGGER.exception("workflows: the approval notices could not be queued; trying again next pass")
     return advanced
 
 

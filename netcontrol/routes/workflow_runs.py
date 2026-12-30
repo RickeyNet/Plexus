@@ -1,4 +1,5 @@
-"""Runs of a workflow: start one, read it, cancel it and choose on a held step.
+"""Runs of a workflow: start one, read it, cancel it, choose on a held step
+and approve or deny an approval step.
 
 Endpoints (feature ``jobs``; ``GET`` needs ``jobs``, the rest ``jobs.write``):
 
@@ -7,6 +8,13 @@ Endpoints (feature ``jobs``; ``GET`` needs ``jobs``, the rest ``jobs.write``):
     GET  /api/workflow-runs/{id}                       one, with its steps
     POST /api/workflow-runs/{id}/cancel                cancel it (its starter or an admin)
     POST /api/workflow-runs/{id}/steps/{key}/resolve   choose on a held step (its starter or an admin)
+    GET  /api/workflow-runs/approvals                  the approval steps the caller may decide
+
+``approvals_router`` (feature ``jobs`` to reach it, ``jobs.approve`` checked
+in the handler, as for a job's approval):
+
+    POST /api/workflow-runs/{id}/steps/{key}/approve   approve an approval step that waits
+    POST /api/workflow-runs/{id}/steps/{key}/deny      deny it
 
 A start is checked whole for the caller before anything is stored: the
 version they were shown, the inputs, every step's saved job as a launch of
@@ -24,10 +32,20 @@ and only when every host stored with it is in the viewer's scope; anything
 else answers the unknown-id 404. Cancel and the hold choices send the
 ``state_rev`` the page showed and answer 409 with the run as it is when it
 has moved on.
+
+An approval step is decided by a second person (``_approval_refusal``): a
+signed-in user with ``jobs.approve`` who did not start the run, is in one
+of the step's access groups when it names any, and may write to every host
+stored with the run. Admins are held to all of it, and the server API token
+decides nothing. Someone who may decide a waiting step may read its run.
+The answer is stored with who gave it, when and their comment
+(``db.decide_workflow_approval``); one that arrives after the step's
+deadline, a cancel or another answer gets the 409.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Literal
 
 import routes.database as db
@@ -36,9 +54,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import netcontrol.routes.state as state
 from netcontrol import job_inputs, workflow_engine, workflow_graph
+from netcontrol.approvals import APPROVAL_COMMENT_MAX
 from netcontrol.device_model import MAX_ID
-from netcontrol.object_scope import request_scope, scoped
-from netcontrol.routes.jobs import plan_launch
+from netcontrol.object_scope import ObjectScope, request_scope, scoped
+from netcontrol.routes.jobs import JOB_APPROVE_FEATURE, plan_launch
 from netcontrol.routes.saved_jobs import (
     SavedJobLaunch,
     _Caller,
@@ -47,7 +66,14 @@ from netcontrol.routes.saved_jobs import (
     _may_use,
     _stored_launch,
 )
-from netcontrol.routes.shared import _audit, _corr_id, credential_session, require_credential_access
+from netcontrol.routes.shared import (
+    _audit,
+    _corr_id,
+    caller_features,
+    credential_session,
+    request_session,
+    require_credential_access,
+)
 from netcontrol.routes.workflows import (
     _describe,
     _inspect,
@@ -63,6 +89,9 @@ from netcontrol.telemetry import configure_logging
 LOGGER = configure_logging("plexus.workflows")
 
 router = APIRouter()
+# Approve and deny: gated by jobs.approve in the handler, which a person may
+# hold without jobs.write.
+approvals_router = APIRouter()
 
 _RUN_NOT_FOUND = "Workflow run not found"
 _ACT_REFUSED = "Only the person who started a workflow run or an admin can do this"
@@ -97,6 +126,12 @@ class StepChoice(RunAction):
     choice: Literal["retry", "failed", "succeeded"]
 
 
+class StepDecision(RunAction):
+    """Approve or deny an approval step, with an optional comment."""
+
+    comment: str = Field(default="", max_length=APPROVAL_COMMENT_MAX)
+
+
 # ── Who may see a run ────────────────────────────────────────────────────────
 
 
@@ -124,21 +159,108 @@ async def _may_see(request: Request, run: dict, caller: _Caller, workflows: dict
     return len(hosts) == len(set(host_ids)) and all(scope.can_read_group(h.get("group_id")) for h in hosts)
 
 
+# ── Who may decide an approval step ──────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class _Approver:
+    """The caller as someone asked to decide: read once per request."""
+
+    caller: _Caller
+    token: bool
+    feature: bool
+    scope: ObjectScope
+
+
+async def _approver(request: Request, caller: _Caller) -> _Approver:
+    features = await caller_features(request)
+    return _Approver(
+        caller=caller,
+        token=caller.user_id is None or (request_session(request) or {}).get("auth_mode") == "token",
+        feature=features is None or JOB_APPROVE_FEATURE in features,
+        scope=await request_scope(request),
+    )
+
+
+async def _run_hosts(approver: _Approver, runs: list[dict]) -> dict[int, dict]:
+    """The stored hosts of ``runs`` that still exist, by id, in one query.
+    Empty for a caller whose scope is not limited: nothing is compared."""
+    if approver.scope.unrestricted:
+        return {}
+    host_ids = sorted({int(h) for run in runs for h in run.get("host_ids") or []})
+    return {int(h["id"]): h for h in await db.get_hosts_by_ids(host_ids)} if host_ids else {}
+
+
+def _approval_refusal(approver: _Approver, run: dict, graph_step: dict, hosts: dict[int, dict]) -> str:
+    """Why this caller may not decide the approval step ``graph_step`` of
+    ``run``; ``""`` when they may. ``hosts``: ``_run_hosts`` of the run."""
+    caller = approver.caller
+    if approver.token:
+        return "The server API token cannot decide an approval step: it takes a second person."
+    if not approver.feature:
+        return f"Access denied for feature '{JOB_APPROVE_FEATURE}'"
+    # Four-eyes, admins included: by user id, and by name as a job's approval is.
+    same_name = caller.username.strip().casefold() == str(run.get("started_by") or "").strip().casefold()
+    if run.get("started_by_id") == caller.user_id or same_name:
+        return "Approver must be different from the person who started the run (four-eyes)"
+    groups = {int(g) for g in graph_step.get("access_group_ids") or []}
+    if groups and not groups & caller.access_groups:
+        return "This step can be decided only by members of the access groups it names."
+    if not approver.scope.unrestricted:
+        # The rule an approver of a job is held to: every target writable.
+        for host_id in {int(h) for h in run.get("host_ids") or []}:
+            host = hosts.get(host_id)
+            if host is None or not approver.scope.can_write_group(host.get("group_id")):
+                return "You need write access to every device this run was started for."
+    return ""
+
+
+def _approval_step(run: dict, step_key: str) -> dict | None:
+    """The approval step ``step_key`` of the run's own copy of the graph."""
+    for step in (run.get("graph") or {}).get("steps") or []:
+        if step.get("key") == step_key:
+            return step if step.get("kind") == "approval" else None
+    return None
+
+
+async def _decidable(request: Request, run: dict, caller: _Caller, steps: list[dict] | None = None) -> set[str]:
+    """The keys of the run's approval steps that wait and that the caller
+    may decide now."""
+    if run.get("state") not in ("running", "held"):
+        return set()
+    rows = steps if steps is not None else await db.get_workflow_run_steps(int(run["id"]))
+    waiting = [row["step_key"] for row in rows if row.get("state") == "awaiting_approval"]
+    if not waiting:
+        return set()
+    approver = await _approver(request, caller)
+    hosts = await _run_hosts(approver, [run])
+    keys: set[str] = set()
+    for key in waiting:
+        graph_step = _approval_step(run, key)
+        if graph_step is not None and not _approval_refusal(approver, run, graph_step, hosts):
+            keys.add(key)
+    return keys
+
+
 async def _require_run(request: Request, run_id: int, *, act: bool = False) -> tuple[dict, _Caller]:
     """The run and the caller; 404 when unknown or not theirs to see; 403
-    on ``act`` for anyone but its starter or an admin."""
+    on ``act`` for anyone but its starter or an admin. Someone who may
+    decide an approval step of the run that waits may read it."""
     caller = await _caller(request)
     run = await db.get_workflow_run(run_id) if 1 <= run_id <= MAX_ID else None
-    if not run or not await _may_see(request, run, caller, {}):
+    if not run or not (await _may_see(request, run, caller, {}) or await _decidable(request, run, caller)):
         raise HTTPException(404, _RUN_NOT_FOUND)
     if act and not _may_act(run, caller):
         raise HTTPException(403, _ACT_REFUSED)
     return run, caller
 
 
-def _describe_run(run: dict, caller: _Caller, steps: list[dict] | None = None) -> dict:
+def _describe_run(
+    run: dict, caller: _Caller, steps: list[dict] | None = None, decidable: set[str] | frozenset[str] = frozenset()
+) -> dict:
     """A run as the API answers it; with ``steps``, each step's state, job,
-    host counts, outputs and the choices the caller has on it."""
+    host counts, outputs and the choices the caller has on it.
+    ``decidable``: the approval steps the caller may approve or deny now."""
     actor = _may_act(run, caller)
     item = {
         key: run.get(key)
@@ -193,23 +315,31 @@ def _describe_run(run: dict, caller: _Caller, steps: list[dict] | None = None) -
                 "started_at": row.get("started_at"),
                 "finished_at": row.get("finished_at"),
                 "decided_by": row.get("decided_by") or "",
+                "decided_at": row.get("decided_at"),
+                "comment": row.get("comment") or "",
+                "note": step.get("note") or "",
+                "can_decide": row["step_key"] in decidable,
                 "choices": _CHOICES.get(str(row.get("state")), []) if actor and run.get("state") == "held" else [],
             }
         )
     return item
 
 
-async def _view(run_id: int, caller: _Caller) -> dict:
+async def _view(request: Request, run_id: int, caller: _Caller) -> dict:
     run = await db.get_workflow_run(run_id)
     if run is None:
         raise HTTPException(404, _RUN_NOT_FOUND)
-    return _describe_run(run, caller, await db.get_workflow_run_steps(run_id))
+    steps = await db.get_workflow_run_steps(run_id)
+    return _describe_run(run, caller, steps, await _decidable(request, run, caller, steps))
 
 
-async def _moved_on(run_id: int, caller: _Caller) -> HTTPException:
+async def _moved_on(request: Request, run_id: int, caller: _Caller) -> HTTPException:
     return HTTPException(
         status_code=409,
-        detail={"message": "This run has moved on. Look at it as it is now.", "run": await _view(run_id, caller)},
+        detail={
+            "message": "This run has moved on. Look at it as it is now.",
+            "run": await _view(request, run_id, caller),
+        },
     )
 
 
@@ -245,14 +375,9 @@ async def _step_rows(
     for step in graph.get("steps") or []:
         key = step["key"]
         if step.get("kind") != "job":
+            # An approval step launches nothing: its time limit, access
+            # groups and note are in the run's copy of the graph.
             rows.append({"step_key": key, "kind": step.get("kind")})
-            errors.append(
-                _step_error(
-                    key,
-                    "approval_not_available",
-                    f"Step '{key}': approval steps cannot be decided yet, so a workflow with one cannot be started.",
-                )
-            )
             continue
         saved = await lookups.saved_job(int(step["saved_job_id"]))
         if saved is None:
@@ -386,7 +511,7 @@ async def start_workflow(workflow_id: int, body: WorkflowStart, request: Request
         correlation_id=_corr_id(request),
     )
     await _advance(run_id)
-    return await _view(run_id, caller)
+    return await _view(request, run_id, caller)
 
 
 # ── Reading ──────────────────────────────────────────────────────────────────
@@ -409,12 +534,57 @@ async def list_workflow_runs(
     ]
 
 
+@router.get("/api/workflow-runs/approvals")
+@scoped("list")
+async def list_workflow_approvals(request: Request, limit: int = Query(default=200, ge=1, le=500)):
+    """The approval steps that wait and that the caller may decide, nearest
+    deadline first: not of a run they started, within the step's access
+    groups and with every host of the run writable."""
+    caller = await _caller(request)
+    approver = await _approver(request, caller)
+    if approver.token:
+        raise HTTPException(403, "The server API token cannot decide an approval step: it takes a second person.")
+    if not approver.feature:
+        raise HTTPException(403, f"Access denied for feature '{JOB_APPROVE_FEATURE}'")
+    waiting = await db.list_waiting_workflow_approvals(limit)
+    hosts = await _run_hosts(approver, waiting)
+    items: list[dict] = []
+    for row in waiting:
+        graph = row.get("graph") or {}
+        names = {step.get("key"): step.get("name") or step.get("key") for step in graph.get("steps") or []}
+        graph_step = _approval_step(row, row["step_key"])
+        if graph_step is None or _approval_refusal(approver, row, graph_step, hosts):
+            continue
+        items.append(
+            {
+                "run_id": row["run_id"],
+                "state_rev": row["state_rev"],
+                "workflow_id": row.get("workflow_id"),
+                "workflow_name": row.get("workflow_name") or "",
+                "started_by": row.get("started_by") or "",
+                "step": row["step_key"],
+                "step_name": graph_step.get("name") or row["step_key"],
+                "note": graph_step.get("note") or "",
+                "waiting_since": row.get("started_at"),
+                "deadline_utc": row.get("deadline_utc"),
+                "host_count": len(row.get("host_ids") or []),
+                # What each answer leads to: the steps behind this one.
+                "follows": [
+                    {"step": link["to"], "name": names.get(link["to"]) or link["to"], "on": link.get("on")}
+                    for link in graph.get("links") or []
+                    if link.get("from") == row["step_key"]
+                ],
+            }
+        )
+    return items
+
+
 @router.get("/api/workflow-runs/{run_id}")
 @scoped("workflow_run")
 async def get_workflow_run(run_id: int, request: Request):
     """One run with its steps."""
     _run, caller = await _require_run(request, run_id)
-    return await _view(run_id, caller)
+    return await _view(request, run_id, caller)
 
 
 # ── Acting on a run ──────────────────────────────────────────────────────────
@@ -428,7 +598,7 @@ async def cancel_workflow_run(run_id: int, body: RunAction, request: Request):
     approval, are queued or run are cancelled."""
     _run, caller = await _require_run(request, run_id, act=True)
     if not await db.cancel_workflow_run(run_id, cancelled_by=caller.username, state_rev=body.state_rev):
-        raise await _moved_on(run_id, caller)
+        raise await _moved_on(request, run_id, caller)
     await _audit(
         "jobs",
         "workflow_run.cancel",
@@ -438,7 +608,7 @@ async def cancel_workflow_run(run_id: int, body: RunAction, request: Request):
     )
     # One pass cancels its jobs, the next closes the run when they have ended.
     await _advance(run_id, passes=2)
-    return await _view(run_id, caller)
+    return await _view(request, run_id, caller)
 
 
 @router.post("/api/workflow-runs/{run_id}/steps/{step_key}/resolve")
@@ -456,7 +626,7 @@ async def resolve_workflow_step(run_id: int, step_key: str, body: StepChoice, re
         decided_by=caller.username,
         state_rev=body.state_rev,
     ):
-        raise await _moved_on(run_id, caller)
+        raise await _moved_on(request, run_id, caller)
     await _audit(
         "jobs",
         "workflow_run.resolve",
@@ -465,4 +635,78 @@ async def resolve_workflow_step(run_id: int, step_key: str, body: StepChoice, re
         correlation_id=_corr_id(request),
     )
     await _advance(run_id)
-    return await _view(run_id, caller)
+    return await _view(request, run_id, caller)
+
+
+# ── Approval steps ───────────────────────────────────────────────────────────
+
+
+async def _decide_step(run_id: int, step_key: str, body: StepDecision, request: Request, *, approve: bool) -> dict:
+    """Approve or deny an approval step that waits. 404 for a run or a step
+    the caller can neither see nor decide, 403 with the reason for one they
+    see and may not decide, 409 with the run as it is when the step no
+    longer waits, its deadline passed or the run left ``state_rev``.
+
+    Someone who does not see the run reads it only through a step of it
+    that waits and that they may decide. So for them a step that does not
+    wait (decided, timed out, cancelled, not reached yet, or of a run that
+    ended) is the unknown-id 404, never a 409 that carries the run."""
+    caller = await _caller(request)
+    run = await db.get_workflow_run(run_id) if 1 <= run_id <= MAX_ID else None
+    if not run:
+        raise HTTPException(404, _RUN_NOT_FOUND)
+    graph_step = _approval_step(run, step_key)
+    refusal = ""
+    if graph_step is not None:
+        approver = await _approver(request, caller)
+        refusal = _approval_refusal(approver, run, graph_step, await _run_hosts(approver, [run]))
+    may_see = await _may_see(request, run, caller, {})
+    if (graph_step is None or refusal) and not may_see:
+        raise HTTPException(404, _RUN_NOT_FOUND)
+    if not may_see and step_key not in await _decidable(request, run, caller):
+        raise HTTPException(404, _RUN_NOT_FOUND)
+    if graph_step is None:
+        raise HTTPException(404, "This run has no such approval step")
+    if refusal:
+        raise HTTPException(403, refusal)
+    if not await db.decide_workflow_approval(
+        run_id,
+        step_key,
+        approve=approve,
+        decided_by_id=caller.user_id,
+        decided_by=caller.username,
+        comment=body.comment.strip(),
+        state_rev=body.state_rev,
+    ):
+        # A deadline that passed is the engine's to close, now.
+        await _advance(run_id)
+        if not may_see:
+            # Their only way to read the run was a step that waits: look again.
+            current = await db.get_workflow_run(run_id)
+            if current is None or not await _decidable(request, current, caller):
+                raise HTTPException(404, _RUN_NOT_FOUND)
+        raise await _moved_on(request, run_id, caller)
+    await _audit(
+        "jobs",
+        "workflow_run.approve" if approve else "workflow_run.deny",
+        user=caller.username,
+        detail=f"run {run_id} step {step_key}",
+        correlation_id=_corr_id(request),
+    )
+    await _advance(run_id)
+    return await _view(request, run_id, caller)
+
+
+@approvals_router.post("/api/workflow-runs/{run_id}/steps/{step_key}/approve")
+@scoped("workflow_run")
+async def approve_workflow_step(run_id: int, step_key: str, body: StepDecision, request: Request):
+    """Approve an approval step that waits: its ``success`` links fire."""
+    return await _decide_step(run_id, step_key, body, request, approve=True)
+
+
+@approvals_router.post("/api/workflow-runs/{run_id}/steps/{step_key}/deny")
+@scoped("workflow_run")
+async def deny_workflow_step(run_id: int, step_key: str, body: StepDecision, request: Request):
+    """Deny an approval step that waits: it ends ``failed`` and its
+    ``failure`` links fire."""
+    return await _decide_step(run_id, step_key, body, request, approve=False)

@@ -505,7 +505,10 @@ from netcontrol.routes.virtualization import (
     router as virtualization_router,
 )
 from netcontrol.routes.wireless import router as wireless_router
-from netcontrol.routes.workflow_runs import router as workflow_runs_router
+from netcontrol.routes.workflow_runs import (
+    approvals_router as workflow_approvals_router,
+    router as workflow_runs_router,
+)
 from netcontrol.routes.workflows import router as workflows_router
 from netcontrol.sample_history import sample_history_move_loop
 from netcontrol.schedule_wake import run_on_schedule
@@ -3098,6 +3101,11 @@ app.include_router(
 app.include_router(
     workflow_runs_router,
     dependencies=[Depends(require_auth), Depends(require_feature_method("jobs"))],
+)
+# Approve / deny of an approval step need jobs.approve (checked in the handler), not jobs.write.
+app.include_router(
+    workflow_approvals_router,
+    dependencies=[Depends(require_auth), Depends(require_feature("jobs"))],
 )
 # Command runner: reading runs needs jobs, starting one jobs.write.
 app.include_router(

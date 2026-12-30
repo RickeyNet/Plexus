@@ -25,6 +25,7 @@ from datetime import UTC, datetime, timedelta
 import routes.database as _dbcore
 import routes.db.jobs as _jobs
 from routes.database import _is_unique_violation, row_to_dict, rows_to_list
+from routes.db.notification_outbox import insert_notification_outbox_rows
 from routes.db.saved_jobs import saved_job_access_condition
 
 __all__ = [
@@ -38,6 +39,7 @@ __all__ = [
     "count_ownerless_workflows_named",
     "create_workflow",
     "create_workflow_run",
+    "decide_workflow_approval",
     "delete_expired_workflow_runs",
     "delete_workflow",
     "get_workflow",
@@ -46,9 +48,11 @@ __all__ = [
     "get_workflow_run_steps",
     "get_workflow_step_jobs",
     "list_open_workflow_run_ids",
+    "list_waiting_workflow_approvals",
     "list_workflow_runs",
     "list_workflows",
     "resolve_workflow_step",
+    "settle_workflow_approval_notice",
     "update_workflow",
 ]
 
@@ -729,6 +733,150 @@ async def resolve_workflow_step(
     except _Stale:
         await db.rollback()
         return False
+    except Exception:
+        await db.rollback()
+        raise
+    finally:
+        await db.close()
+
+
+async def decide_workflow_approval(
+    run_id: int,
+    step_key: str,
+    *,
+    approve: bool,
+    decided_by_id: int | None,
+    decided_by: str,
+    comment: str = "",
+    state_rev: int | None = None,
+) -> bool:
+    """A person's answer on an approval step that waits, under the run's
+    row lock: the step ends ``success`` (reason ``approved``) or ``failed``
+    (reason ``denied``) and keeps who decided, when and their comment, and
+    ``state_rev`` goes up. The engine's next pass fires its links. False,
+    and nothing changed, when the run has ended or is being cancelled, left
+    ``state_rev``, the step no longer waits, or its deadline has passed by
+    the database clock: a late answer never revives a step that timed out,
+    also when no pass has closed it yet."""
+    answer = "approved" if approve else "denied"
+    db = await _dbcore.get_db()
+    try:
+        async with db.atomic():
+            if await _lock_run(db, int(run_id), state_rev, ("running", "held")) is None:
+                return False
+            cursor = await db.execute(
+                "SELECT deadline_utc FROM workflow_run_steps "
+                "WHERE run_id = ? AND step_key = ? AND kind = 'approval' AND state = 'awaiting_approval'",
+                (int(run_id), step_key),
+            )
+            step = row_to_dict(await cursor.fetchone())
+            if step is None:
+                return False
+            now = await _dbcore.database_utc_now()
+            try:
+                deadline = datetime.fromisoformat(str(step["deadline_utc"])) if step.get("deadline_utc") else None
+            except ValueError:
+                deadline = None
+            if deadline is not None and deadline.tzinfo is None:
+                deadline = deadline.replace(tzinfo=UTC)
+            if deadline is not None and now >= deadline:
+                return False
+            cursor = await db.execute(
+                "UPDATE workflow_run_steps SET state = ?, reason = ?, outputs_json = ?, decided_by_id = ?, "
+                "decided_by = ?, decided_at = ?, comment = ?, finished_at = ? "
+                "WHERE run_id = ? AND step_key = ? AND state = 'awaiting_approval'",
+                (
+                    "success" if approve else "failed",
+                    answer,
+                    json.dumps({"status": answer}),
+                    decided_by_id,
+                    decided_by,
+                    now.isoformat(),
+                    comment,
+                    now.isoformat(),
+                    int(run_id),
+                    step_key,
+                ),
+            )
+            if cursor.rowcount != 1:
+                raise _Stale
+            await db.execute(
+                "UPDATE workflow_runs SET advanced_at = ?, state_rev = state_rev + 1 WHERE id = ?",
+                (now.isoformat(), int(run_id)),
+            )
+        await db.commit()
+        return True
+    except _Stale:
+        await db.rollback()
+        return False
+    except Exception:
+        await db.rollback()
+        raise
+    finally:
+        await db.close()
+
+
+async def list_waiting_workflow_approvals(limit: int = 200, *, to_notify: bool = False) -> list[dict]:
+    """The approval steps that wait for an answer in runs that go on,
+    nearest deadline first, at most ``limit``: ``run_id``, ``step_key``,
+    ``deadline_utc``, ``started_at`` and, of the run, ``workflow_id``,
+    ``workflow_name``, ``graph``, ``host_ids``, ``started_by_id``,
+    ``started_by`` and ``state_rev``; ``notify_channel_ids`` of the
+    workflow as it is now (none when it was deleted). ``to_notify``: only
+    the steps whose notice is not settled yet. Who may decide a step is the
+    caller's to check."""
+    condition = "AND s.notified_at IS NULL" if to_notify else ""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT s.run_id, s.step_key, s.deadline_utc, s.started_at,
+                       r.workflow_id, r.workflow_name, r.graph_json, r.host_ids, r.started_by_id,
+                       r.started_by, r.state_rev, w.notify_channel_ids
+                FROM workflow_run_steps s
+                JOIN workflow_runs r ON r.id = s.run_id
+                LEFT JOIN workflows w ON w.id = r.workflow_id
+                WHERE s.kind = 'approval' AND s.state = 'awaiting_approval'
+                  AND r.state IN ('running', 'held') {condition}
+                ORDER BY s.deadline_utc NULLS LAST, s.run_id, s.step_key LIMIT ?""",  # nosec B608 - fixed condition
+            (max(1, int(limit)),),
+        )
+        rows = rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+    for row in rows:
+        row["graph"] = _json(row.pop("graph_json", None), dict)
+        row["host_ids"] = _json(row.get("host_ids"), list)
+        row["notify_channel_ids"] = _json(row.get("notify_channel_ids"), list)
+    return rows
+
+
+async def settle_workflow_approval_notice(
+    run_id: int, step_key: str, entries: Iterable[tuple[str, int, int]] = (), payload: str = ""
+) -> list[dict] | None:
+    """Settle the notice that an approval step waits, in one transaction:
+    mark the step (``notified_at``) and store ``payload`` in the
+    notification outbox for each ``(channel_id, severity_rank,
+    queue_size)`` of ``entries`` (none: the step owes no notice). Either
+    both are stored or neither, so a server that stops in between leaves
+    the step for the next pass. ``None``, and nothing stored, when the step
+    was settled before (another server had it, or an earlier pass) or no
+    longer waits; else the outbox rows a full channel dropped."""
+    entries = list(entries)
+    db = await _dbcore.get_db()
+    try:
+        async with db.atomic():
+            # The second of two servers waits here for the first one's
+            # commit, then matches no row.
+            cursor = await db.execute(
+                "UPDATE workflow_run_steps SET notified_at = ? "
+                "WHERE run_id = ? AND step_key = ? AND state = 'awaiting_approval' AND notified_at IS NULL",
+                (datetime.now(UTC).isoformat(), int(run_id), step_key),
+            )
+            dropped: list[dict] | None = None
+            if cursor.rowcount:
+                dropped = await insert_notification_outbox_rows(db, entries, payload) if entries else []
+        await db.commit()
+        return dropped
     except Exception:
         await db.rollback()
         raise

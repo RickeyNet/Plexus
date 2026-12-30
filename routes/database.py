@@ -22,7 +22,7 @@ Tables:
     workflows         - saved jobs run as steps with links between them, with workflow_access_groups
                         (who it is shared with), workflow_runs (a run and its own copy of the
                         steps; migration 0269) and workflow_run_steps (how each step of a run
-                        stands; migration 0270)
+                        stands; migration 0270; notified_at: migration 0271)
     command_runs      - read-only show commands run on hosts, with command_run_hosts and command_run_outputs
                         (what each host answered per command; migration 0216; alert_id, the alert
                         a run was made for: migration 0217)
@@ -843,6 +843,8 @@ CREATE TABLE IF NOT EXISTS workflow_run_steps (
     comment       TEXT    NOT NULL DEFAULT '',
     started_at    TEXT,
     finished_at   TEXT,
+    -- When the notice that an approval step waits was settled (migration 0271).
+    notified_at   TEXT,
     PRIMARY KEY (run_id, step_key)
 );
 

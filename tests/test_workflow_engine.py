@@ -5,7 +5,9 @@ Each branch (success, failure, always), parallel steps and the step that
 joins them, a job that reached only some hosts, cancelling, the time limit
 and a restart at each point: before the first launch, before a commit,
 after a job ended and while a job ran. Two servers on one database make
-one job per step. Then who may start, see and cancel a run.
+one job per step. Then who may start, see and cancel a run, and approval
+steps: approve, deny, the time limit, who may decide (never the person who
+started the run), a restart while one waits and the notice that one waits.
 
 Each pass is called directly; the app's own loops are replaced by ones that
 do nothing, so no pass runs behind a test's back. Nothing is sent to a
@@ -22,6 +24,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import routes.database as db
 from netcontrol import job_schedule_guard, workflow_engine as engine
+from netcontrol.routes import notification_channels as nc
 from routes.crypto import encrypt
 from routes.database import rows_to_list
 from routes.runner import BasePlaybook, LogEvent, register_playbook
@@ -713,18 +716,6 @@ def test_a_start_is_refused_whole_and_stores_nothing(env):
     assert len(_run(db.list_workflow_runs())) == 1 and len(_jobs()) == 1
 
 
-def test_a_workflow_with_an_approval_step_cannot_be_started_yet(env):
-    wid = _workflow(
-        env,
-        [_job(env, "check"), {"key": "approve", "name": "Approve", "kind": "approval"}],
-        [_link("check", "approve")],
-    )
-    r = _start(env, wid)
-    assert r.status_code == 422
-    assert [(e["step"], e["code"]) for e in r.json()["detail"]["steps"]] == [("approve", "approval_not_available")]
-    assert _jobs() == [] and _run(db.list_workflow_runs()) == []
-
-
 def test_an_approval_step_waits_and_fails_at_its_deadline(env, monkeypatch):
     """The engine's side of an approval step, on a run stored without the
     start route: it waits, and its failure link fires when nobody answers."""
@@ -797,3 +788,365 @@ def test_a_job_no_run_made_ends_as_before_and_is_not_held_to_a_run(env):
     job = _job_row(_run(_plain()))
     assert job["workflow_run_id"] is None and job["end_reason"] == ""
     assert _run(job_schedule_guard.scheduled_start_refusal(job, [])) == ""
+
+
+# ── Approval steps ───────────────────────────────────────────────────────────
+
+APPROVE = ["jobs", "jobs.approve"]
+APPROVER = "we-approver"
+BOSS = "we-boss"
+NOTE = "Read the pre-check before you answer"
+HOOK = "we-hook"
+
+
+def _approval(key: str = "approve", **extra) -> dict:
+    return {"key": key, "name": "Approve change", "kind": "approval", "timeout_minutes": 30, "note": NOTE, **extra}
+
+
+def _user_id(username: str) -> int:
+    return int(_run(db.get_user_by_username(username))["id"])
+
+
+def _approver(env, username: str = APPROVER, **scope):
+    """A second person who may approve: ``jobs.approve`` and no ``jobs.write``."""
+    if username not in env:
+        env[username] = user_client(env["admin"], username, features=APPROVE, **scope)
+    return env[username]
+
+
+def _access_group(env, username: str) -> int:
+    """The access group ``user_client`` made for ``username``."""
+    groups = env["admin"].get("/api/admin/access-groups").json()
+    return next(int(g["id"]) for g in groups if g["name"] == f"{username} access")
+
+
+def _boss(env):
+    """Someone who may start and approve, with a credential of their own."""
+    if "boss" not in env:
+        env["boss"] = user_client(env["admin"], BOSS, features=[*WRITE, "jobs.approve"])
+        env["boss_cred"] = _run(db.create_credential("we-boss-cred", "dev", encrypt("pw"), owner_id=_user_id(BOSS)))
+    return env["boss"]
+
+
+def _waiting(env, client: str = "owner", step: dict | None = None, **fields) -> int:
+    """A run whose first step is an approval that waits, with a step behind
+    its yes (``change``) and one behind its no (``on_no``): the run's id."""
+    wid = _workflow(
+        env,
+        [step or _approval(), _job(env, "change"), _job(env, "on_no")],
+        [_link("approve", "change"), _link("approve", "on_no", "failure")],
+        **fields,
+    )
+    body = {"credential_id": env["boss_cred"]} if client == "boss" else {}
+    r = _start(env, wid, client, **body)
+    assert r.status_code == 201, r.text
+    run_id = int(r.json()["id"])
+    # It waits from the start: nothing behind it is launched.
+    assert _states(run_id) == {"approve": "awaiting_approval", "change": "waiting", "on_no": "waiting"}
+    assert all(job["workflow_run_id"] != run_id for job in _jobs())
+    return run_id
+
+
+def _answer(client, run_id: int, verb: str = "approve", key: str = "approve", **body):
+    """Approve or deny from the view of the run as it is now."""
+    body.setdefault("state_rev", _stored(run_id)["state_rev"])
+    return client.post(f"{RUNS}/{run_id}/steps/{key}/{verb}", json=body)
+
+
+def _shown(view: dict, key: str = "approve") -> dict:
+    return next(step for step in view["steps"] if step["key"] == key)
+
+
+def test_an_approved_step_lets_the_run_go_on_and_keeps_who_decided(env):
+    run_id = _waiting(env)
+    approver = _approver(env)
+
+    # What the approver is asked: the run, the note, the deadline and what follows each answer.
+    (item,) = approver.get(f"{RUNS}/approvals").json()
+    assert item["run_id"] == run_id and item["step"] == "approve" and item["step_name"] == "Approve change"
+    assert item["note"] == NOTE and item["started_by"] == OWNER and item["deadline_utc"] and item["host_count"] == 2
+    assert [(f["step"], f["on"]) for f in item["follows"]] == [("change", "success"), ("on_no", "failure")]
+    # The workflow is not shared with them; the step they are asked about lets them read its run.
+    seen = approver.get(f"{RUNS}/{run_id}")
+    assert seen.status_code == 200 and _shown(seen.json())["can_decide"] is True
+    own = env["owner"].get(f"{RUNS}/{run_id}").json()
+    assert _shown(own)["can_decide"] is False and _shown(own)["note"] == NOTE
+
+    r = _answer(approver, run_id, comment="  the pre-check is clean ")
+    assert r.status_code == 200, r.text
+    step = _shown(r.json())
+    assert step["state"] == "success" and step["decided_by"] == APPROVER and step["decided_at"]
+    assert step["comment"] == "the pre-check is clean" and step["outputs"] == {"status": "approved"}
+    assert step["can_decide"] is False
+    assert _states(run_id) == {"approve": "success", "change": "queued", "on_no": "skipped"}
+    stored = _steps(run_id)["approve"]
+    assert stored["decided_by_id"] == _user_id(APPROVER) and stored["reason"] == "approved"
+    assert _job_row(_job_id(run_id, "change"))["launched_by"] == OWNER
+
+    # It is decided once: a second answer changes nothing. The owner, who sees the run, is shown it as it is.
+    assert approver.get(f"{RUNS}/approvals").json() == []
+    r = env["admin"].post(f"{RUNS}/{run_id}/steps/approve/deny", json={"state_rev": 0})
+    assert r.status_code == 409 and _shown(r.json()["detail"]["run"])["state"] == "success"
+    assert _steps(run_id)["approve"]["reason"] == "approved" and len(_jobs()) == 1
+
+
+def test_an_approver_reads_a_run_they_do_not_see_only_while_its_step_waits(env):
+    """The workflow is private: an approver's only way to its run is a step
+    that waits. A refused answer never hands them the run."""
+    run_id = _waiting(env)
+    approver = _approver(env)
+    other = _approver(env, "we-second-approver")
+
+    # While it waits, a stale view gets the run as it is.
+    r = _answer(other, run_id, state_rev=999)
+    assert r.status_code == 409 and _shown(r.json()["detail"]["run"])["state"] == "awaiting_approval"
+    assert _answer(approver, run_id).status_code == 200
+
+    # Decided: for everyone who does not see the workflow the run is unknown again, whatever they send.
+    for client in (other, approver):
+        for verb in ("approve", "deny"):
+            for rev in (0, _stored(run_id)["state_rev"]):
+                r = _answer(client, run_id, verb, state_rev=rev)
+                assert r.status_code == 404 and r.json()["detail"] == "Workflow run not found", r.text
+        assert client.get(f"{RUNS}/{run_id}").status_code == 404
+    assert _steps(run_id)["approve"]["decided_by"] == APPROVER and len(_jobs()) == 1
+
+    # The same for a run that was cancelled, and for one that ended.
+    cancelled = _waiting(env, name="Stopped")
+    rev = _stored(cancelled)["state_rev"]
+    assert env["owner"].post(f"{RUNS}/{cancelled}/cancel", json={"state_rev": rev}).status_code == 200
+    assert _stored(cancelled)["state"] == "cancelled"
+    for rev in (0, rev, _stored(cancelled)["state_rev"]):
+        assert _answer(other, cancelled, state_rev=rev).status_code == 404
+    assert _steps(cancelled)["approve"]["decided_by"] == ""
+
+    # And for a step the links have not reached yet.
+    wid = _workflow(
+        env, [_job(env, "first"), _approval(), _job(env, "change")], [_link("first", "approve")], name="Later"
+    )
+    r = _start(env, wid)
+    assert r.status_code == 201, r.text
+    later = int(r.json()["id"])
+    assert _states(later)["approve"] == "waiting"
+    assert _answer(other, later).status_code == 404
+    assert _states(later)["approve"] == "waiting"
+
+
+def test_a_denied_step_fires_its_failure_link_and_does_not_cancel_the_run(env):
+    run_id = _waiting(env)
+    r = _answer(_approver(env), run_id, "deny", comment="not during the freeze")
+    assert r.status_code == 200, r.text
+    step = _shown(r.json())
+    assert step["state"] == "failed" and step["reason"] == "denied" and step["outputs"] == {"status": "denied"}
+    assert step["decided_by"] == APPROVER and step["comment"] == "not during the freeze"
+    # The "no" is a branch of the graph: its step runs, the step behind the "yes" never does.
+    assert _states(run_id) == {"approve": "failed", "change": "skipped", "on_no": "queued"}
+    assert _stored(run_id)["state"] == "running"
+    assert [job["workflow_step"] for job in _jobs()] == ["on_no"]
+
+    _end(_job_id(run_id, "on_no"), "success", hosts_ok=2)
+    _pass()
+    run = _stored(run_id)
+    assert run["state"] == "failed" and run["cancelled_by"] in (None, "")
+
+
+def test_a_step_nobody_answers_times_out_onto_its_failure_link_and_a_late_answer_is_refused(env, monkeypatch):
+    run_id = _waiting(env)
+    approver = _approver(env)
+    rev = _stored(run_id)["state_rev"]
+
+    # Past the step's time limit, before any pass has looked: the answer comes too late.
+    # The step is closed then and there; the approver, who does not see the workflow, no longer reads the run.
+    _clock(monkeypatch, minutes=31)
+    r = _answer(approver, run_id, state_rev=rev)
+    assert r.status_code == 404, r.text
+    step = _shown(env["owner"].get(f"{RUNS}/{run_id}").json())
+    assert step["state"] == "failed" and step["reason"] == "timed_out" and step["decided_by"] == ""
+    assert step["outputs"] == {"status": "timed_out"}
+    assert _states(run_id) == {"approve": "failed", "change": "skipped", "on_no": "queued"}
+    _pass()
+    assert _answer(approver, run_id).status_code == 404
+    # Someone who sees the run is told it has moved on.
+    r = env["admin"].post(f"{RUNS}/{run_id}/steps/approve/approve", json={"state_rev": _stored(run_id)["state_rev"]})
+    assert r.status_code == 409 and _shown(r.json()["detail"]["run"])["reason"] == "timed_out"
+    assert _steps(run_id)["approve"]["reason"] == "timed_out"
+    assert [job["workflow_step"] for job in _jobs()] == ["on_no"]
+    assert approver.get(f"{RUNS}/approvals").json() == []
+
+
+def test_the_person_who_started_the_run_cannot_decide_its_approval_step(env):
+    boss = _boss(env)
+    run_id = _waiting(env, "boss", visibility="everyone")
+
+    # They hold the right to approve, and still may not answer their own run.
+    for verb in ("approve", "deny"):
+        r = _answer(boss, run_id, verb)
+        assert r.status_code == 403 and "four-eyes" in r.json()["detail"], r.text
+    assert boss.get(f"{RUNS}/approvals").json() == []
+    assert _shown(boss.get(f"{RUNS}/{run_id}").json())["can_decide"] is False
+    # Someone who sees the run without the right to approve is refused too.
+    assert _answer(env["mate"], run_id).status_code == 403
+    assert env["mate"].get(f"{RUNS}/approvals").status_code == 403
+    step = _steps(run_id)["approve"]
+    assert step["state"] == "awaiting_approval" and step["decided_by"] == "" and _jobs() == []
+    assert _stored(run_id)["state"] == "running"
+
+    # A second person decides it; the job behind it still runs as the starter.
+    assert _answer(_approver(env), run_id).status_code == 200
+    assert _job_row(_job_id(run_id, "change"))["launched_by"] == BOSS
+
+
+def test_only_the_steps_access_groups_and_writers_of_every_host_decide_it(env):
+    approver = _approver(env)
+    run_id = _waiting(
+        env, step=_approval(access_group_ids=[_access_group(env, APPROVER)]), visibility="everyone", name="Guarded"
+    )
+
+    # Not in a group the step names: the right to approve is not enough, for an admin too.
+    outsider = _approver(env, "we-outsider")
+    assert _answer(outsider, run_id).status_code == 403 and outsider.get(f"{RUNS}/approvals").json() == []
+    assert _answer(env["admin"], run_id).status_code == 403
+    assert _steps(run_id)["approve"]["state"] == "awaiting_approval"
+    assert [item["run_id"] for item in approver.get(f"{RUNS}/approvals").json()] == [run_id]
+
+    # A step that names no group: every host of the run must be writable by the approver.
+    open_run = _waiting(env, visibility="everyone", name="Open")
+    reader = _approver(env, "we-reader", read_groups=[env["g1"]])
+    r = _answer(reader, open_run)
+    assert r.status_code == 403 and "write access" in r.json()["detail"]
+    # Someone whose scope holds none of its hosts gets the unknown-id answer.
+    elsewhere = _approver(env, "we-elsewhere", write_groups=[env["g2"]])
+    assert _answer(elsewhere, open_run).status_code == 404
+    assert reader.get(f"{RUNS}/approvals").json() == [] and elsewhere.get(f"{RUNS}/approvals").json() == []
+    assert _steps(open_run)["approve"]["state"] == "awaiting_approval"
+    writer = _approver(env, "we-writer", write_groups=[env["g1"]])
+    assert _answer(writer, open_run).status_code == 200
+    assert _steps(open_run)["approve"]["decided_by"] == "we-writer"
+
+    assert _answer(approver, run_id).status_code == 200
+    assert _steps(run_id)["approve"]["decided_by"] == APPROVER
+    # Not an approval step, or no step at all.
+    assert _answer(approver, run_id, key="change").status_code == 404
+    assert _answer(approver, run_id, key="nope").status_code == 404
+
+
+def test_a_restart_while_an_approval_step_waits_keeps_it_waiting_with_its_deadline(env, monkeypatch):
+    from netcontrol.routes import jobs as jobs_module
+
+    run_id = _waiting(env)
+    before = _steps(run_id)["approve"]
+    rev = _stored(run_id)["state_rev"]
+
+    # What a server does when it starts, then its passes: nothing in memory held the wait.
+    _run(jobs_module.reap_and_resume_jobs())
+    _pass()
+    _pass()
+    after = _steps(run_id)["approve"]
+    assert after["state"] == "awaiting_approval" and after["deadline_utc"] == before["deadline_utc"]
+    assert _stored(run_id)["state"] == "running" and _stored(run_id)["state_rev"] == rev and _jobs() == []
+    # The view a person held before the restart still answers.
+    r = _answer(_approver(env), run_id, state_rev=rev)
+    assert r.status_code == 200, r.text
+    assert _states(run_id) == {"approve": "success", "change": "queued", "on_no": "skipped"}
+
+    # A deadline that passed while the server was down ends the step at the first pass.
+    late = _waiting(env, name="Late")
+    _clock(monkeypatch, minutes=31)
+    _run(jobs_module.reap_and_resume_jobs())
+    _pass()
+    step = _steps(late)["approve"]
+    assert step["state"] == "failed" and step["reason"] == "timed_out"
+    assert _states(late)["on_no"] == "queued" and _states(late)["change"] == "skipped"
+
+
+def test_a_cancel_and_an_answer_that_meet_keep_one_of_them(env):
+    run_id = _waiting(env)
+    approver = _approver(env)
+    rev = _stored(run_id)["state_rev"]
+    assert env["owner"].post(f"{RUNS}/{run_id}/cancel", json={"state_rev": rev}).status_code == 200
+    # The approver's page still showed the wait. They do not see the workflow, so the run is unknown now.
+    r = _answer(approver, run_id, state_rev=rev)
+    assert r.status_code == 404
+    step = _steps(run_id)["approve"]
+    assert step["state"] == "cancelled" and step["decided_by"] == ""
+    assert _stored(run_id)["state"] == "cancelled" and _jobs() == []
+
+    # The other way round: the answer was first, and the cancel came from an old view.
+    other = _waiting(env, name="Other")
+    rev = _stored(other)["state_rev"]
+    assert _answer(approver, other, state_rev=rev).status_code == 200
+    r = env["owner"].post(f"{RUNS}/{other}/cancel", json={"state_rev": rev})
+    assert r.status_code == 409 and _shown(r.json()["detail"]["run"])["decided_by"] == APPROVER
+    assert _stored(other)["state"] == "running" and _states(other)["change"] == "queued"
+
+
+def test_a_job_whose_task_needs_approval_still_waits_for_its_own_after_the_step(env):
+    async def _require_approval():
+        conn = await db.get_db()
+        try:
+            await conn.execute("UPDATE playbooks SET approval_required = 1 WHERE id = ?", (env["echo"],))
+            await conn.commit()
+        finally:
+            await conn.close()
+
+    _run(_require_approval())
+    boss = _boss(env)
+    run_id = _waiting(env, "boss", visibility="everyone")
+    approver = _approver(env)
+    assert _answer(approver, run_id).status_code == 200
+
+    # The approval step did not stand in for the task's own approval.
+    job_id = _job_id(run_id, "change")
+    assert _job_row(job_id)["status"] == db.JOB_PENDING_APPROVAL
+    # Four-eyes holds there as before: the starter launched the job.
+    r = boss.post(f"/api/jobs/{job_id}/approve", json={"comment": ""})
+    assert r.status_code == 403 and "four-eyes" in r.json()["detail"]
+    assert _job_row(job_id)["status"] == db.JOB_PENDING_APPROVAL
+    _pass()
+    assert _states(run_id)["change"] == "queued"
+    r = approver.post(f"/api/jobs/{job_id}/approve", json={"comment": ""})
+    assert r.status_code == 200, r.text
+    assert _job_row(job_id)["status"] == "queued" and _job_row(job_id)["approved_by"] == APPROVER
+
+
+def _channels(monkeypatch, *ids: str) -> None:
+    """Configure webhook channels with these ids. No sender runs for them:
+    what is queued stays in the outbox for the test to read."""
+    import netcontrol.routes.state as state
+
+    configs = [
+        nc.sanitize_channel(
+            {"id": cid, "name": f"NOC {cid}", "type": "webhook", "webhook_url": "https://example.com/h"}
+        )
+        for cid in ids
+    ]
+    assert all(configs)
+    monkeypatch.setattr(state, "NOTIFICATION_CHANNELS", configs)
+
+
+def _queued(channel_id: str = HOOK) -> list[dict]:
+    rows = _run(_rows("SELECT payload FROM notification_outbox WHERE channel_id = ? ORDER BY id", (channel_id,)))
+    return [json.loads(row["payload"]) for row in rows]
+
+
+def test_a_waiting_approval_step_tells_the_workflows_channels_once(env, monkeypatch):
+    _channels(monkeypatch, HOOK, "we-other")
+    run_id = _waiting(env, notify_channel_ids=[HOOK])
+    _pass()
+    (notice,) = _queued()
+    assert notice["event"] == "workflow_approval" and notice["run_id"] == run_id
+    assert notice["workflow_name"] == "Rollout" and notice["step_key"] == "approve"
+    assert notice["step_name"] == "Approve change" and notice["note"] == NOTE and notice["started_by"] == OWNER
+    assert notice["deadline_utc"] == _steps(run_id)["approve"]["deadline_utc"]
+    assert notice["approvals_url"] == "/approvals" and "waits for approval" in notice["message"]
+    assert nc.alert_summary(notice) == "[Plexus][WARNING] Workflow Rollout: Approve change waits for approval"
+    # Only the channels the workflow names, and once: later passes and a second server add nothing.
+    assert _queued("we-other") == []
+    _pass()
+    _run(engine.workflow_notices.approval_notice_pass())
+    assert len(_queued()) == 1
+
+    # A workflow that names no channel owes none, and its step is not looked at again.
+    quiet = _waiting(env, name="Quiet")
+    _pass()
+    assert len(_queued()) == 1 and _steps(quiet)["approve"]["notified_at"]
