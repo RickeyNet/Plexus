@@ -12,6 +12,7 @@ import { resolveTab, visibleTabs } from '@/lib/tabGating';
 import { tabFromRoutePath } from './helpers';
 import { JobsTab } from './JobsTab';
 import { SCHEDULE_PATH, scheduleIdFromPath } from './schedules';
+import { workflowRunIdFromPath } from './workflows';
 
 // Assignments, the tab the sidebar opens, ships with the page; the others
 // are their own chunks, fetched when first opened.
@@ -104,6 +105,8 @@ const TAB_BY_PATH: ReadonlyMap<string, Tab> = new Map([
 function tabFromPath(pathname: string): Tab {
   // The page of one schedule (/job-schedules/<id>) is part of the Schedules tab.
   if (scheduleIdFromPath(pathname) != null) return 'schedules';
+  // So is the page of one workflow run (/job-workflows/runs/<id>) of the Workflows tab.
+  if (workflowRunIdFromPath(pathname) != null) return 'workflows';
   return tabFromRoutePath(pathname, TAB_BY_PATH, 'assignments');
 }
 

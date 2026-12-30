@@ -134,11 +134,103 @@ export interface WorkflowUpdateBody extends WorkflowFields {
   version: number;
 }
 
+export type WorkflowRunState = 'running' | 'held' | 'cancelling' | 'success' | 'failed' | 'cancelled';
+export type WorkflowStepState =
+  | 'waiting'
+  | 'awaiting_approval'
+  | 'queued'
+  | 'blocked'
+  | 'interrupted'
+  | 'success'
+  | 'failed'
+  | 'skipped'
+  | 'cancelled';
+/** What the starter or an admin may choose on a held step. */
+export type WorkflowStepChoice = 'retry' | 'failed' | 'succeeded';
+
+/** A run as the list answers it. */
+export interface WorkflowRun {
+  id: number;
+  /** Null once the workflow was deleted; the run keeps its name. */
+  workflow_id: number | null;
+  workflow_name: string;
+  workflow_version: number;
+  exclusive: boolean;
+  state: WorkflowRunState;
+  /** `cancelled`, `job_cancelled`, `time_limit` or empty. */
+  reason: string;
+  /** Sent back with every action: the server refuses one made from an older view. */
+  state_rev: number;
+  started_by: string;
+  started_at: string | null;
+  deadline_utc: string | null;
+  finished_at: string | null;
+  cancelled_by: string;
+  can_cancel: boolean;
+}
+
+export interface WorkflowRunStep {
+  key: string;
+  name: string;
+  kind: 'job' | 'approval';
+  state: WorkflowStepState;
+  reason: string;
+  /** Why a held step is held, in words. */
+  reason_text: string;
+  attempt: number;
+  saved_job_name: string;
+  commit: boolean;
+  job_id: number | null;
+  job_status: string;
+  hosts_ok: number;
+  hosts_failed: number;
+  hosts_skipped: number;
+  host_count: number;
+  outputs: Record<string, unknown>;
+  deadline_utc: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  decided_by: string;
+  decided_at: string | null;
+  comment: string;
+  note: string;
+  /** The viewer may approve or deny this step now. */
+  can_decide: boolean;
+  choices: WorkflowStepChoice[];
+  /** The viewer may run the failed run again from this step. */
+  can_rerun: boolean;
+}
+
+/** One run with its steps, in the order of the run's own copy of the workflow. */
+export interface WorkflowRunDetail extends WorkflowRun {
+  inputs: Record<string, unknown>;
+  graph: Partial<WorkflowGraph>;
+  steps: WorkflowRunStep[];
+}
+
+export type WorkflowRunAction =
+  | { kind: 'cancel' }
+  | { kind: 'resolve'; step: string; choice: WorkflowStepChoice }
+  | { kind: 'approve' | 'deny'; step: string; comment: string }
+  | { kind: 'rerun'; step: string };
+
+/** True while a run can still change: its page reloads until this is false. */
+export function runHasNotEnded(run: Pick<WorkflowRun, 'state'> | undefined): boolean {
+  return run != null && (run.state === 'running' || run.state === 'held' || run.state === 'cancelling');
+}
+
+/** How often the page of a run that has not ended asks for it again. */
+export const RUN_REFETCH_MS = 3000;
+/** How often the list of runs is read again while one of them has not ended. */
+export const RUN_LIST_REFETCH_MS = 10000;
+
 // ── Hooks ──────────────────────────────────────────────────────────────────
 
 const KEYS = {
   all: ['workflows'] as const,
   detail: (id: number | null) => ['workflows', id] as const,
+  runs: ['workflow-runs'] as const,
+  run: (id: number | null) => ['workflow-runs', id] as const,
 };
 
 /** The workflows the signed-in user may see. */
@@ -194,5 +286,66 @@ export function useDeleteWorkflow() {
   return useMutation({
     mutationFn: (id: number) => detailRequest<unknown>(`/workflows/${id}`, { method: 'DELETE' }),
     onSuccess: () => qc.invalidateQueries({ queryKey: KEYS.all }),
+  });
+}
+
+// ── Runs ───────────────────────────────────────────────────────────────────
+
+/** The runs the signed-in user may see, newest first. Runs that ended stay as long as jobs do. */
+export function useWorkflowRuns() {
+  return useQuery<WorkflowRun[]>({
+    queryKey: KEYS.runs,
+    queryFn: ({ signal }) => detailRequest<WorkflowRun[]>('/workflow-runs', { signal }),
+    refetchInterval: (query) => ((query.state.data ?? []).some(runHasNotEnded) ? RUN_LIST_REFETCH_MS : false),
+  });
+}
+
+/**
+ * One run with its steps, read again every few seconds until it has ended.
+ * A run that could not be read is not asked for again on its own.
+ */
+export function useWorkflowRun(id: number | null) {
+  return useQuery<WorkflowRunDetail>({
+    queryKey: KEYS.run(id),
+    queryFn: ({ signal }) => detailRequest<WorkflowRunDetail>(`/workflow-runs/${id}`, { signal }),
+    enabled: id != null,
+    staleTime: 0,
+    refetchInterval: (query) => (runHasNotEnded(query.state.data) ? RUN_REFETCH_MS : false),
+  });
+}
+
+function runActionRequest(runId: number, stateRev: number, action: WorkflowRunAction): { path: string; body: Record<string, unknown> } {
+  const base = `/workflow-runs/${runId}`;
+  const step = 'step' in action ? `${base}/steps/${encodeURIComponent(action.step)}` : base;
+  switch (action.kind) {
+    case 'cancel':
+      return { path: `${base}/cancel`, body: { state_rev: stateRev } };
+    case 'resolve':
+      return { path: `${step}/resolve`, body: { state_rev: stateRev, choice: action.choice } };
+    case 'rerun':
+      return { path: `${step}/rerun`, body: { state_rev: stateRev } };
+    default:
+      return { path: `${step}/${action.kind}`, body: { state_rev: stateRev, comment: action.comment } };
+  }
+}
+
+/**
+ * Cancel a run, choose on a held step, approve or deny an approval step, or
+ * run a failed run again from a failed step. Each sends the `state_rev` the
+ * page showed; a 409 means the run moved on, and the run is read again
+ * either way.
+ */
+export function useWorkflowRunAction(runId: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ stateRev, action }: { stateRev: number; action: WorkflowRunAction }) => {
+      const { path, body } = runActionRequest(runId, stateRev, action);
+      return detailRequest<WorkflowRunDetail>(path, { method: 'POST', body });
+    },
+    onSuccess: (run) => qc.setQueryData(KEYS.run(runId), run),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: KEYS.runs });
+      void qc.invalidateQueries({ queryKey: ['jobs'] });
+    },
   });
 }

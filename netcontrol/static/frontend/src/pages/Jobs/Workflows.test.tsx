@@ -6,6 +6,7 @@
 import type { ReactNode } from 'react';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CustomDataError } from '@/api/customData';
@@ -51,6 +52,8 @@ vi.mock('@/api/workflows', async (importOriginal) => ({
   useCreateWorkflow: () => ({ ...idle, mutateAsync: state.create }),
   useUpdateWorkflow: () => ({ ...idle, mutateAsync: state.update }),
   useDeleteWorkflow: () => idle,
+  // The runs under the list have their own tests (WorkflowRun.test.tsx).
+  useWorkflowRuns: () => query([]),
 }));
 vi.mock('@/api/savedJobs', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/savedJobs')>()),
@@ -461,7 +464,7 @@ describe('reading a workflow', () => {
     state.auth = READER;
     state.list = [{ ...STORED, can_edit: false, access_group_ids: undefined }];
     state.workflow = state.list[0];
-    await act(async () => root.render(<WorkflowsTab />));
+    await act(async () => root.render(<MemoryRouter initialEntries={['/job-workflows']}><WorkflowsTab /></MemoryRouter>));
     expect(host.textContent).toContain('Branch VLAN change');
     expect(host.textContent).toContain('4 steps');
     expect(Array.from(host.querySelectorAll('button')).map((b) => b.textContent?.trim())).toEqual(['View']);

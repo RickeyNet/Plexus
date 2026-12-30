@@ -689,12 +689,13 @@ New router `netcontrol/routes/workflows.py`, mounted with `require_auth` and
 | `POST /api/workflow-runs/{id}/cancel` | starter or admin | Cancel. |
 | `POST /api/workflow-runs/{id}/steps/{key}/approve`, `.../deny` | approver | `{comment}`. |
 | `POST /api/workflow-runs/{id}/steps/{key}/resolve` | starter or admin | `{choice}` on a held step: one of `retry`, `failed`, `succeeded`. |
+| `POST /api/workflow-runs/{id}/steps/{key}/rerun` | starter or admin | On a `failed` step of a run that ended `failed` on its own: that step and every step behind it wait again, the others keep their results, and the same run goes on as its starter from its stored copy, with a new deadline and under the limits of a start. As built; not for a run a cancel or the time limit ended. |
 
 Every action on a run sends the `state_rev` the page showed and gets `409`
 when the run has moved on. Audit, category `jobs`: `workflow.create`,
 `workflow.update`, `workflow.delete`, `workflow_run.start`,
 `workflow_run.cancel`, `workflow_run.approve`, `workflow_run.deny`,
-`workflow_run.resolve`, `workflow_run.end`. Details carry ids, step keys and
+`workflow_run.resolve`, `workflow_run.rerun`, `workflow_run.end`. Details carry ids, step keys and
 fixed reason codes; never input values, credential names or exception text.
 
 ## Pages
@@ -715,7 +716,9 @@ fixed reason codes; never input values, credential names or exception text.
   commit**.
 - **Run page.** The steps with their state, the job of each (a link), the
   values passed, deadlines, and the buttons the viewer may use. It reloads
-  on a short interval while the run has not ended.
+  on a short interval while the run has not ended. As built at
+  `/job-workflows/runs/<id>`, with the runs listed under the workflows and
+  **Run Again from This Step** on a failed step of a failed run.
 - **Approvals tab** and the **job window** as described above.
 
 ## Notices

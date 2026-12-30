@@ -51,6 +51,7 @@ __all__ = [
     "list_waiting_workflow_approvals",
     "list_workflow_runs",
     "list_workflows",
+    "rerun_workflow_run_from_step",
     "resolve_workflow_step",
     "settle_workflow_approval_notice",
     "update_workflow",
@@ -879,6 +880,113 @@ async def settle_workflow_approval_notice(
         return dropped
     except Exception:
         await db.rollback()
+        raise
+    finally:
+        await db.close()
+
+
+def _run_minutes(started_at: object, deadline_utc: object) -> int:
+    """The time limit a run was started with, in minutes: what lies between
+    its start and its deadline. A day when either cannot be read."""
+    try:
+        span = datetime.fromisoformat(str(deadline_utc)) - datetime.fromisoformat(str(started_at))
+    except TypeError, ValueError:
+        return 1440
+    return max(1, int(span.total_seconds() // 60))
+
+
+def _steps_behind(graph: dict, step_key: str) -> set[str]:
+    """``step_key`` and every step a link leads to from it, directly or not."""
+    after: dict[str, list[str]] = {}
+    for link in graph.get("links") or []:
+        after.setdefault(str(link.get("from")), []).append(str(link.get("to")))
+    found = {step_key}
+    todo = [step_key]
+    while todo:
+        for key in after.get(todo.pop(), []):
+            if key not in found:
+                found.add(key)
+                todo.append(key)
+    return found
+
+
+async def rerun_workflow_run_from_step(run_id: int, step_key: str, *, state_rev: int | None = None) -> bool:
+    """Run a run that ended ``failed`` on its own again from its ``failed``
+    step ``step_key``, under the run's row lock. That step and every step
+    behind it go back to ``waiting`` with no job, result, outputs or
+    decision; ``attempt`` goes up on those that had started. Every other
+    step keeps its result, job and outputs, and the jobs of the steps that
+    run again stay in the job list. The run is ``running`` again with a new
+    deadline, as long after now as its first one was after its start, so
+    the engine's next pass launches the step from the run's stored copy.
+
+    False, and nothing changed, when the run is not ``failed``, was ended
+    by its time limit, left ``state_rev``, or the step is not ``failed``.
+    Raises ``WorkflowRunLimit`` as a start does: the run counts as one
+    that has not ended again."""
+    db = await _dbcore.get_db()
+    try:
+        async with db.atomic():
+            cursor = await db.execute("SELECT workflow_id FROM workflow_runs WHERE id = ?", (int(run_id),))
+            found = row_to_dict(await cursor.fetchone())
+            if found is None:
+                return False
+            workflow_id = found.get("workflow_id")
+            if workflow_id is not None:
+                # As a start does, so the two count the unfinished runs one after the other.
+                await db.execute("SELECT id FROM workflows WHERE id = ? FOR UPDATE", (int(workflow_id),))
+            if await _lock_run(db, int(run_id), state_rev, ("failed",)) is None:
+                return False
+            cursor = await db.execute(
+                "SELECT reason, graph_json, started_at, deadline_utc FROM workflow_runs WHERE id = ?", (int(run_id),)
+            )
+            run = row_to_dict(await cursor.fetchone()) or {}
+            if run.get("reason"):
+                return False
+            cursor = await db.execute(
+                f"SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN workflow_id = ? THEN 1 ELSE 0 END), 0) AS mine "  # nosec B608 - constant
+                f"FROM workflow_runs WHERE state IN {_OPEN_SQL}",
+                (workflow_id,),
+            )
+            counts = row_to_dict(await cursor.fetchone()) or {}
+            if workflow_id is not None and int(counts.get("mine") or 0) >= MAX_OPEN_RUNS_PER_WORKFLOW:
+                raise WorkflowRunLimit("workflow_limit")
+            if int(counts.get("total") or 0) >= MAX_OPEN_RUNS:
+                raise WorkflowRunLimit("total_limit")
+            cursor = await db.execute(
+                "SELECT 1 FROM workflow_run_steps WHERE run_id = ? AND step_key = ? AND state = 'failed'",
+                (int(run_id), step_key),
+            )
+            if await cursor.fetchone() is None:
+                return False
+            keys = sorted(_steps_behind(_json(run.get("graph_json"), dict), step_key))
+            marks = ",".join("?" * len(keys))
+            await db.execute(
+                f"""UPDATE workflow_run_steps
+                    SET attempt = attempt + CASE WHEN step_key = ? OR started_at IS NOT NULL THEN 1 ELSE 0 END,
+                        state = 'waiting', reason = '', job_id = NULL, job_status = '',
+                        hosts_ok = 0, hosts_failed = 0, hosts_skipped = 0, outputs_json = '{{}}',
+                        deadline_utc = NULL, decided_by_id = NULL, decided_by = '', decided_at = NULL,
+                        comment = '', started_at = NULL, finished_at = NULL, notified_at = NULL
+                    WHERE run_id = ? AND step_key IN ({marks})""",  # nosec B608 - placeholders only
+                (step_key, int(run_id), *keys),
+            )
+            now = await _dbcore.database_utc_now()
+            deadline = now + timedelta(minutes=_run_minutes(run.get("started_at"), run.get("deadline_utc")))
+            await db.execute(
+                "UPDATE workflow_runs SET state = 'running', reason = '', finished_at = NULL, notified_at = NULL, "
+                "deadline_utc = ?, advanced_at = ?, state_rev = state_rev + 1 WHERE id = ?",
+                (deadline.isoformat(), now.isoformat(), int(run_id)),
+            )
+        await db.commit()
+        return True
+    except WorkflowRunLimit:
+        await db.rollback()
+        raise
+    except Exception as exc:
+        await db.rollback()
+        if _is_unique_violation(exc):
+            raise WorkflowRunLimit("exclusive") from exc
         raise
     finally:
         await db.close()

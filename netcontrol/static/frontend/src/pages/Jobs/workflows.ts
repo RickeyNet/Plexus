@@ -7,8 +7,14 @@ import type {
   WorkflowGraph,
   WorkflowLinkOn,
   WorkflowNeeds,
+  WorkflowRun,
+  WorkflowRunState,
+  WorkflowRunStep,
   WorkflowStep,
+  WorkflowStepChoice,
+  WorkflowStepState,
 } from '@/api/workflows';
+import type { Tone } from '@/lib/severity';
 
 export const MAX_STEPS = 50;
 export const MAX_LINKS = 200;
@@ -418,4 +424,97 @@ export function drawGraph(draft: GraphDraft): Drawing {
 /** What follows a step, as words: "on success: Change". */
 export function followers(draft: GraphDraft, id: string): string[] {
   return draft.links.filter((l) => l.from === id).map((l) => `${LINK_ON_LABELS[l.on]}: ${label(draft, l.to)}`);
+}
+
+// ── Runs ───────────────────────────────────────────────────────────────────
+
+export const WORKFLOW_PATH = '/job-workflows';
+
+/** The page of one run. */
+export function workflowRunPath(id: number): string {
+  return `${WORKFLOW_PATH}/runs/${id}`;
+}
+
+/** The run a path names (`/job-workflows/runs/12`), else null. */
+export function workflowRunIdFromPath(pathname: string): number | null {
+  const match = /^\/job-workflows\/runs\/(\d+)\/?$/i.exec(pathname);
+  return match ? Number(match[1]) : null;
+}
+
+export const RUN_STATE_BADGES: Record<WorkflowRunState, { label: string; tone: Tone }> = {
+  running: { label: 'Running', tone: 'info' },
+  held: { label: 'Held', tone: 'warning' },
+  cancelling: { label: 'Cancelling', tone: 'warning' },
+  success: { label: 'Succeeded', tone: 'success' },
+  failed: { label: 'Failed', tone: 'danger' },
+  cancelled: { label: 'Cancelled', tone: 'neutral' },
+};
+
+/** A step's state in a person's words: it waits, runs, passed, failed or was skipped. */
+export const STEP_STATE_BADGES: Record<WorkflowStepState, { label: string; tone: Tone }> = {
+  waiting: { label: 'Waiting', tone: 'neutral' },
+  awaiting_approval: { label: 'Waiting for approval', tone: 'warning' },
+  queued: { label: 'Running', tone: 'info' },
+  blocked: { label: 'Held', tone: 'warning' },
+  interrupted: { label: 'Held', tone: 'warning' },
+  success: { label: 'Passed', tone: 'success' },
+  failed: { label: 'Failed', tone: 'danger' },
+  skipped: { label: 'Skipped', tone: 'neutral' },
+  cancelled: { label: 'Cancelled', tone: 'neutral' },
+};
+
+export const STEP_CHOICE_LABELS: Record<WorkflowStepChoice, string> = {
+  retry: 'Try Again',
+  failed: 'Continue as Failed',
+  succeeded: 'Continue as Succeeded',
+};
+
+/** Why a run ended the way it did, when it did not just reach its last step. */
+export function runReasonText(run: Pick<WorkflowRun, 'reason' | 'cancelled_by'>): string {
+  const who = run.cancelled_by ? ` by ${run.cancelled_by}` : '';
+  switch (run.reason) {
+    case 'time_limit':
+      return 'Its time limit passed. Steps that had not started were cancelled.';
+    case 'cancelled':
+      return `Cancelled${who}. Steps that had not started never do.`;
+    case 'job_cancelled':
+      return `One of its jobs was cancelled or denied${who}, which cancels the whole run.`;
+    default:
+      return '';
+  }
+}
+
+/** Why a step is in its state, beyond the state itself; empty when there is nothing to add. */
+export function stepReasonText(step: Pick<WorkflowRunStep, 'state' | 'reason' | 'reason_text' | 'decided_by'>): string {
+  if (step.reason_text) return step.reason_text;
+  switch (step.reason) {
+    case 'partial':
+      return step.state === 'success'
+        ? 'The job reached only some devices, which this step allows.'
+        : 'The job reached only some devices.';
+    case 'timed_out':
+      return 'Nobody answered before its time limit.';
+    case 'resolved':
+      return `${step.decided_by || 'Someone'} chose to go on with this step as ${step.state === 'success' ? 'succeeded' : 'failed'}.`;
+    case 'time_limit':
+      return "The run's time limit passed before this step started.";
+    case 'cancelled':
+    case 'job_cancelled':
+      return 'The run was cancelled before this step started.';
+    case 'job_denied':
+      return 'Its job was denied.';
+    default:
+      return '';
+  }
+}
+
+// What a job step always hands on; shown as the step's state and counts, not as values.
+const BUILT_IN_OUTPUT_NAMES = new Set(['status', 'job_id', 'hosts_ok', 'hosts_failed', 'hosts_skipped', 'devices_ok', 'devices_failed']);
+
+/** The values a step's task handed to later steps, as text, by name. */
+export function stepValues(outputs: Record<string, unknown> | null | undefined): [string, string][] {
+  return Object.entries(outputs ?? {})
+    .filter(([name, value]) => !BUILT_IN_OUTPUT_NAMES.has(name) && ['string', 'number', 'boolean'].includes(typeof value))
+    .map(([name, value]): [string, string] => [name, typeof value === 'boolean' ? (value ? 'yes' : 'no') : String(value)])
+    .sort(([a], [b]) => a.localeCompare(b));
 }

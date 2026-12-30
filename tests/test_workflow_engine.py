@@ -1558,3 +1558,206 @@ def test_a_value_cannot_fill_a_secret_input_and_a_run_input_cannot_name_a_secret
     r = _start(env, wid, inputs={"which": "{{secret.we_key}}"})
     assert r.status_code == 422 and "inputs.which" in r.json()["detail"]["fields"]
     assert _jobs() == [] and _run(_rows("SELECT id FROM workflow_runs")) == []
+
+
+# ── A failed run again from a failed step, past runs and retention ───────────
+
+
+async def _write(sql: str, params: tuple = ()) -> None:
+    conn = await db.get_db()
+    try:
+        await conn.execute(sql, params)
+        await conn.commit()
+    finally:
+        await conn.close()
+
+
+def _failed_change(env, **fields) -> int:
+    """A check, a change, then a verify after its success or a rollback
+    after its failure. The change failed and the rollback ran: the run
+    ended ``failed``."""
+    run_id = _started(
+        env,
+        [_job(env, "check"), _job(env, "change"), _job(env, "verify"), _job(env, "rollback")],
+        [_link("check", "change"), _link("change", "verify"), _link("change", "rollback", "failure")],
+        **fields,
+    )
+    _end(_job_id(run_id, "check"), "success", hosts_ok=2)
+    _pass()
+    _end(_job_id(run_id, "change"), "failed", hosts_failed=2)
+    _pass()
+    _end(_job_id(run_id, "rollback"), "success", hosts_ok=2)
+    _pass()
+    assert _stored(run_id)["state"] == "failed"
+    assert _states(run_id) == {"check": "success", "change": "failed", "verify": "skipped", "rollback": "success"}
+    return run_id
+
+
+def _offered(client, run_id: int) -> dict[str, bool]:
+    r = client.get(f"{RUNS}/{run_id}")
+    assert r.status_code == 200, r.text
+    return {step["key"]: step["can_rerun"] for step in r.json()["steps"]}
+
+
+def test_a_failed_run_runs_again_from_its_failed_step_and_keeps_the_earlier_results(env):
+    run_id = _failed_change(env)
+    before = _steps(run_id)
+    ended = _stored(run_id)
+    # Offered on the step that failed, and on no other.
+    assert _offered(env["owner"], run_id) == {"check": False, "change": True, "verify": False, "rollback": False}
+
+    r = env["owner"].post(f"{RUNS}/{run_id}/steps/change/rerun", json={"state_rev": ended["state_rev"]})
+    assert r.status_code == 200, r.text
+    assert r.json()["state"] == "running"
+    run = _stored(run_id)
+    assert run["state"] == "running" and run["finished_at"] is None
+    assert run["state_rev"] > ended["state_rev"] and run["deadline_utc"] > ended["deadline_utc"]
+    after = _steps(run_id)
+    # The step before it keeps its result and its job: it is not run again.
+    assert after["check"]["state"] == "success" and after["check"]["job_id"] == before["check"]["job_id"]
+    assert after["check"]["attempt"] == 1 and after["check"]["outputs"] == before["check"]["outputs"]
+    # The failed step has a new job; its earlier one stays in the job list.
+    assert after["change"]["state"] == "queued" and after["change"]["attempt"] == 2
+    assert after["change"]["job_id"] not in (None, before["change"]["job_id"])
+    assert _job_row(int(before["change"]["job_id"]))["status"] == "failed" and len(_jobs()) == 4
+    # The steps behind it wait for its new result, the rollback that ran too.
+    assert after["verify"]["state"] == "waiting" and after["rollback"]["state"] == "waiting"
+    assert after["rollback"]["job_id"] is None and after["rollback"]["attempt"] == 2 and after["verify"]["attempt"] == 1
+    assert _offered(env["owner"], run_id) == {"check": False, "change": False, "verify": False, "rollback": False}
+
+    _end(_job_id(run_id, "change"), "success", hosts_ok=2)
+    _pass()
+    assert _states(run_id) == {"check": "success", "change": "success", "verify": "queued", "rollback": "skipped"}
+    _end(_job_id(run_id, "verify"), "success", hosts_ok=2)
+    _pass()
+    run = _stored(run_id)
+    assert run["state"] == "success" and run["finished_at"] is not None and len(_jobs()) == 5
+
+
+def test_a_run_that_fails_again_can_be_run_again_once_more(env):
+    run_id = _failed_change(env)
+    r = env["owner"].post(f"{RUNS}/{run_id}/steps/change/rerun", json={"state_rev": _stored(run_id)["state_rev"]})
+    assert r.status_code == 200, r.text
+    _end(_job_id(run_id, "change"), "failed", hosts_failed=2)
+    _pass()
+    assert _states(run_id)["rollback"] == "queued"
+    _end(_job_id(run_id, "rollback"), "success", hosts_ok=2)
+    _pass()
+    assert _stored(run_id)["state"] == "failed"
+    assert _offered(env["owner"], run_id)["change"] is True
+    r = env["owner"].post(f"{RUNS}/{run_id}/steps/change/rerun", json={"state_rev": _stored(run_id)["state_rev"]})
+    assert r.status_code == 200, r.text
+    assert _steps(run_id)["change"]["attempt"] == 3 and _stored(run_id)["state"] == "running"
+
+
+def test_only_the_starter_or_an_admin_runs_a_failed_run_again(env):
+    run_id = _failed_change(env, visibility="everyone")
+    rev = _stored(run_id)["state_rev"]
+    url = f"{RUNS}/{run_id}/steps/change/rerun"
+    nobody = {"check": False, "change": False, "verify": False, "rollback": False}
+
+    # Someone with View only reads the run and is offered nothing.
+    viewer = user_client(env["admin"], "we-viewer", features=["jobs"])
+    assert _offered(viewer, run_id) == nobody
+    assert viewer.get(f"{RUNS}/{run_id}").json()["can_cancel"] is False
+    assert viewer.post(url, json={"state_rev": rev}).status_code == 403
+    assert viewer.post(f"{RUNS}/{run_id}/cancel", json={"state_rev": rev}).status_code == 403
+    # Someone with Modify who did not start it sees it and cannot run it again.
+    assert _offered(env["mate"], run_id) == nobody
+    assert env["mate"].post(url, json={"state_rev": rev}).status_code == 403
+    # Someone whose scope holds none of its hosts gets the unknown-id answer.
+    assert env["edge_only"].post(url, json={"state_rev": rev}).status_code == 404
+    assert _stored(run_id)["state"] == "failed" and _stored(run_id)["state_rev"] == rev and len(_jobs()) == 3
+
+    # An old view of the run, and a step that did not fail, change nothing.
+    assert env["owner"].post(url, json={"state_rev": rev - 1}).status_code == 409
+    for key in ("check", "verify", "rollback", "no_such_step"):
+        assert env["owner"].post(f"{RUNS}/{run_id}/steps/{key}/rerun", json={"state_rev": rev}).status_code == 409
+    assert _stored(run_id)["state"] == "failed" and len(_jobs()) == 3
+
+    # An admin runs another person's run again; the step still runs as its starter.
+    r = env["admin"].post(url, json={"state_rev": rev})
+    assert r.status_code == 200, r.text
+    assert _job_row(_job_id(run_id, "change"))["launched_by"] == OWNER
+    # A second request from the view of the ended run is refused: it runs already.
+    assert env["owner"].post(url, json={"state_rev": rev}).status_code == 409
+    assert len(_jobs()) == 4
+
+
+def test_a_run_its_time_limit_ended_is_not_offered_again(env, monkeypatch):
+    run_id = _branches(env)
+    _end(_job_id(run_id, "first"), "failed", hosts_failed=2)
+    _pass()
+    _clock(monkeypatch, days=2)
+    _pass()
+    _pass()
+    run = _stored(run_id)
+    assert run["state"] == "failed" and run["reason"] == "time_limit" and _states(run_id)["first"] == "failed"
+    # Steps never got their turn: there is no result to go on from.
+    assert not any(_offered(env["owner"], run_id).values())
+    r = env["owner"].post(f"{RUNS}/{run_id}/steps/first/rerun", json={"state_rev": run["state_rev"]})
+    assert r.status_code == 409
+    assert _stored(run_id)["state"] == "failed" and len(_jobs()) == 3
+
+
+def test_a_failed_run_is_not_run_again_while_another_run_of_its_workflow_has_not_ended(env):
+    run_id = _failed_change(env)
+    rev = _stored(run_id)["state_rev"]
+    # The workflow allows one run at a time, and a new one was started.
+    r = _start(env, int(_stored(run_id)["workflow_id"]))
+    assert r.status_code == 201, r.text
+    other = int(r.json()["id"])
+    r = env["owner"].post(f"{RUNS}/{run_id}/steps/change/rerun", json={"state_rev": rev})
+    assert r.status_code == 409
+    assert _stored(run_id)["state"] == "failed" and _states(run_id)["change"] == "failed"
+    assert _stored(other)["state"] == "running" and len(_jobs()) == 4
+
+
+def test_ended_runs_stay_listed_until_the_job_retention_deletes_them_and_an_unfinished_run_stays(env, monkeypatch):
+    import netcontrol.app as app_module
+
+    old = _failed_change(env, name="Old")
+    recent = _failed_change(env, name="Recent")
+    unfinished = _started(env, [_job(env, "first"), _job(env, "second")], [_link("first", "second")], name="Open")
+    first_job = _job_id(unfinished, "first")
+    _end(first_job, "success", hosts_ok=2)
+    _pass()
+    assert _states(unfinished) == {"first": "success", "second": "queued"}
+    old_jobs = [int(row["id"]) for row in _run(_rows("SELECT id FROM jobs WHERE workflow_run_id = ?", (old,)))]
+    assert len(old_jobs) == 3
+
+    # Past runs are listed, newest first, with how each ended.
+    listed = env["owner"].get(RUNS).json()
+    assert [(run["id"], run["state"]) for run in listed] == [
+        (unfinished, "running"),
+        (recent, "failed"),
+        (old, "failed"),
+    ]
+
+    # Forty days pass for the first run and for the run that has not ended.
+    long_ago = (datetime.now(UTC) - timedelta(days=40)).isoformat()
+    _run(_write("UPDATE workflow_runs SET started_at = ?, finished_at = ? WHERE id = ?", (long_ago, long_ago, old)))
+    _run(_write("UPDATE workflow_runs SET started_at = ? WHERE id = ?", (long_ago, unfinished)))
+    _run(
+        _write(
+            "UPDATE jobs SET queued_at = ?, started_at = ?, finished_at = ? WHERE workflow_run_id = ? OR id = ?",
+            (long_ago, long_ago, long_ago, old, first_job),
+        )
+    )
+    monkeypatch.setattr(app_module, "_effective_job_retention_days", lambda: 30)
+    _run(app_module._cleanup_expired_jobs())
+
+    # The old run went with its steps and its jobs, as old jobs do.
+    assert [run["id"] for run in env["owner"].get(RUNS).json()] == [unfinished, recent]
+    assert env["owner"].get(f"{RUNS}/{old}").status_code == 404
+    assert _run(_rows("SELECT step_key FROM workflow_run_steps WHERE run_id = ?", (old,))) == []
+    assert _run(_rows("SELECT id FROM jobs WHERE id IN (?, ?, ?)", tuple(old_jobs))) == []
+    # A run that ended within the period stays with its steps and jobs.
+    assert env["owner"].get(f"{RUNS}/{recent}").status_code == 200
+    assert len(_run(_rows("SELECT id FROM jobs WHERE workflow_run_id = ?", (recent,)))) == 3
+    # A run that has not ended is never deleted, however old, nor is the job a step of it points at.
+    assert _stored(unfinished)["state"] == "running"
+    assert _steps(unfinished)["first"]["job_id"] == first_job and _job_row(first_job)["status"] == "success"
+    _end(_job_id(unfinished, "second"), "success", hosts_ok=2)
+    _pass()
+    assert _stored(unfinished)["state"] == "success"

@@ -578,8 +578,8 @@ Workflows** (`/job-workflows`). You need **View** on `jobs` to read the
 workflows shared with you and **Modify** to create or copy one; only its
 owner or an admin changes or deletes it.
 
-Starting a workflow and following its run are done through the
-[API](api-reference.md) for now. The list and the editor are on this page.
+A run is started through the [API](api-reference.md) for now. The list, the
+editor, the runs and the page of each run are on this page.
 
 ### The workflow list
 
@@ -635,6 +635,63 @@ words.
 
 If someone else saved the workflow while you edited it, your save is refused.
 **Load the new version** shows theirs and discards your changes.
+
+### Runs
+
+Under the workflows, **Runs** lists the runs you may see, newest first: the
+workflow, how the run ended or that it has not ended, who started it and
+when. You see a run you started, and a run of a workflow that is shared with
+you when every device of the run is in your scope; an admin sees all.
+**Run *n*** opens the page of that run.
+
+A run that ended stays in the list as long as jobs are kept (the job
+retention period, 30 days unless an admin changed it), then it is deleted
+with its steps. A run that has not ended is never deleted.
+
+### The page of a run
+
+The page (`/job-workflows/runs/<id>`) shows the steps in the order of the
+workflow as it was when the run started. It reads the run again every few
+seconds until the run has ended, so you do not reload it. A line at the top
+says how many steps have ended and which run, wait for approval or are held.
+
+| A step shows | Meaning |
+|---|---|
+| **Waiting** | Its turn has not come |
+| **Running** | Its job waits in the queue or runs |
+| **Waiting for approval** | An approval step waits for a person, until the time shown |
+| **Passed** | Its job succeeded, or the step was approved |
+| **Failed** | Its job failed, or the step was denied or nobody answered in time |
+| **Skipped** | The link that leads to it did not fire, or none of its devices was left |
+| **Held** | The step could not start or a server restart ended its job; the reason is under its name |
+| **Cancelled** | The run was cancelled or its time limit passed before the step started |
+
+**Job #*n* output** on a step opens that job's window with its log. A step
+also shows its saved job, how many devices finished, failed and were skipped,
+the values it passed on, and for an approval step who decided and their
+comment.
+
+The buttons are the ones you may use:
+
+| To do this | Who | Do this |
+|---|---|---|
+| Stop the run | The person who started it, or an admin, with **Modify** on `jobs` | **Cancel Run**. Its jobs that wait or run are cancelled and no later step starts, a rollback included |
+| Go on from a held step | The same | **Try Again**, **Continue as Failed** or **Continue as Succeeded** on the step |
+| Answer an approval step | Someone with `jobs.approve` who did not start the run, is in one of the step's access groups when it names any, and may change every device of the run | Type a comment if you want one, then **Approve Step** or **Deny Step** |
+| Run a failed run again | The person who started it, or an admin, with **Modify** on `jobs` | **Run Again from This Step** on a failed step |
+
+**Run Again from This Step** is offered on each failed step of a run that
+ended as failed. That step and every step after it run again, as the person
+who started the run, with the same inputs, devices and credential. The steps
+before it keep their results and are not run again. The jobs that already
+ran stay in the job list, and the step shows **Attempt 2**. It is the same
+run: its page and its number stay. It is not offered for a run that was
+cancelled or that its time limit ended. It is refused while another run of
+the workflow has not ended and the workflow allows one run at a time.
+
+If someone else acted on the run first, your action is refused with the
+reason and the page shows the run as it is now. Someone who only has
+**View** sees the steps and the links to the jobs, and no button.
 
 ## Watching a job
 

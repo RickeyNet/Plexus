@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useLocation } from 'react-router';
 
 import { useAuthStatus } from '@/api/auth';
 import { useDeleteWorkflow, useWorkflows, type Workflow } from '@/api/workflows';
@@ -12,15 +13,31 @@ import { canWriteFeature } from '@/lib/tabGating';
 
 import { VISIBILITY_LABELS } from './savedJobs';
 import { WorkflowEditor } from './WorkflowEditor';
+import { WorkflowRunList, WorkflowRunPage } from './WorkflowRun';
+import { workflowRunIdFromPath } from './workflows';
 
 type EditorState = { mode: 'create' } | { mode: 'edit' | 'copy' | 'view'; id: number };
 
 /**
  * Delegator > Workflows: saved jobs and approvals run as steps. Everyone with
  * `jobs` reads the ones shared with them; creating and copying need Modify,
- * editing and deleting also being the owner or an admin.
+ * editing and deleting also being the owner or an admin. Under the list are
+ * the runs; `/job-workflows/runs/<id>` is the page of one run.
  */
 export function WorkflowsTab() {
+  const { pathname } = useLocation();
+  const runId = workflowRunIdFromPath(pathname);
+  if (runId != null) {
+    return (
+      <div className="stack">
+        <WorkflowRunPage key={runId} runId={runId} />
+      </div>
+    );
+  }
+  return <WorkflowList />;
+}
+
+function WorkflowList() {
   const { data: auth } = useAuthStatus();
   const canWrite = canWriteFeature('jobs', auth);
   const listQuery = useWorkflows();
@@ -87,6 +104,8 @@ export function WorkflowsTab() {
           ))}
         </div>
       ))}
+
+      <WorkflowRunList />
 
       {editor && (
         <WorkflowEditor

@@ -8,6 +8,7 @@ Endpoints (feature ``jobs``; ``GET`` needs ``jobs``, the rest ``jobs.write``):
     GET  /api/workflow-runs/{id}                       one, with its steps
     POST /api/workflow-runs/{id}/cancel                cancel it (its starter or an admin)
     POST /api/workflow-runs/{id}/steps/{key}/resolve   choose on a held step (its starter or an admin)
+    POST /api/workflow-runs/{id}/steps/{key}/rerun     run a failed run again from a failed step (the same)
     GET  /api/workflow-runs/approvals                  the approval steps the caller may decide
 
 ``approvals_router`` (feature ``jobs`` to reach it, ``jobs.approve`` checked
@@ -32,6 +33,12 @@ and only when every host stored with it is in the viewer's scope; anything
 else answers the unknown-id 404. Cancel and the hold choices send the
 ``state_rev`` the page showed and answer 409 with the run as it is when it
 has moved on.
+
+A run that ended ``failed`` on its own can be run again from one of its
+failed steps (``db.rerun_workflow_run_from_step``): that step and the steps
+behind it wait again, the others keep their results, and the same run goes
+on as its starter with the copy it has stored. It is not offered for a run
+its time limit or a cancel ended, where steps never got their turn.
 
 An approval step is decided by a second person (``_approval_refusal``): a
 signed-in user with ``jobs.approve`` who did not start the run, is in one
@@ -255,13 +262,25 @@ async def _require_run(request: Request, run_id: int, *, act: bool = False) -> t
     return run, caller
 
 
+def _may_rerun(run: dict) -> bool:
+    """A run that ended ``failed`` on its own, in a format this server
+    knows: one that can be run again from a failed step."""
+    return (
+        run.get("state") == "failed"
+        and not run.get("reason")
+        and (run.get("graph") or {}).get("format") == workflow_graph.FORMAT
+    )
+
+
 def _describe_run(
     run: dict, caller: _Caller, steps: list[dict] | None = None, decidable: set[str] | frozenset[str] = frozenset()
 ) -> dict:
     """A run as the API answers it; with ``steps``, each step's state, job,
-    host counts, outputs and the choices the caller has on it.
+    host counts, outputs, the choices the caller has on it and whether
+    they may run the run again from it.
     ``decidable``: the approval steps the caller may approve or deny now."""
     actor = _may_act(run, caller)
+    rerun = actor and _may_rerun(run)
     item = {
         key: run.get(key)
         for key in (
@@ -320,6 +339,7 @@ def _describe_run(
                 "note": step.get("note") or "",
                 "can_decide": row["step_key"] in decidable,
                 "choices": _CHOICES.get(str(row.get("state")), []) if actor and run.get("state") == "held" else [],
+                "can_rerun": rerun and row.get("state") == "failed",
             }
         )
     return item
@@ -636,6 +656,32 @@ async def resolve_workflow_step(run_id: int, step_key: str, body: StepChoice, re
         "workflow_run.resolve",
         user=caller.username,
         detail=f"run {run_id} step {step_key} choice={body.choice}",
+        correlation_id=_corr_id(request),
+    )
+    await _advance(run_id)
+    return await _view(request, run_id, caller)
+
+
+@router.post("/api/workflow-runs/{run_id}/steps/{step_key}/rerun")
+@scoped("workflow_run")
+async def rerun_workflow_step(run_id: int, step_key: str, body: RunAction, request: Request):
+    """Run a run that ended ``failed`` again from one of its failed steps
+    (the run's starter or an admin). That step and the steps behind it
+    wait again; every other step keeps its result."""
+    run, caller = await _require_run(request, run_id, act=True)
+    if (run.get("graph") or {}).get("format") != workflow_graph.FORMAT:
+        raise HTTPException(409, "This run was started by a newer Plexus and cannot be run again here.")
+    try:
+        moved = await db.rerun_workflow_run_from_step(run_id, step_key, state_rev=body.state_rev)
+    except db.WorkflowRunLimit as exc:
+        raise HTTPException(409, _LIMITS[exc.code]) from exc
+    if not moved:
+        raise await _moved_on(request, run_id, caller)
+    await _audit(
+        "jobs",
+        "workflow_run.rerun",
+        user=caller.username,
+        detail=f"run {run_id} again from step {step_key}",
         correlation_id=_corr_id(request),
     )
     await _advance(run_id)
