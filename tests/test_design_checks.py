@@ -1,0 +1,633 @@
+"""Design checks through the API: what each kind accepts, the devices a
+selection covers before and after it is saved, changing, copying, switching
+off and deleting a check, exceptions with a reason and an end date, and who
+may do what. Every name and address is invented."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+
+import pytest
+import routes.database as db
+from netcontrol import design_checks as dc, object_scope
+
+from mcp_helpers import CsrfClient, admin_client, user_client
+from pg_raw import execute as pg_execute, fetchval as pg_fetchval
+
+API = "/api/monitoring/design-checks"
+ALL = {"all": True}
+
+
+# ── What each kind accepts ───────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("kind", "sent", "stored"),
+    [
+        ("link_speed_duplex", {}, {"one_end": False}),
+        ("link_vlans", {"require_defined": True}, {"one_end": False, "require_defined": True}),
+        ("link_subnet", {"one_end": True}, {"one_end": True}),
+        ("link_ospf", {"same_cost": True}, {"one_end": False, "same_cost": True}),
+        ("link_port_channel", None, {"one_end": False}),
+        ("gateway_group", {"at_least_two": True}, {"at_least_two": True}),
+        ("bgp_session", {}, {}),
+        (
+            "same_value",
+            {"value": "software_version", "split_by": "site"},
+            {"split_by": "site", "value": "software_version"},
+        ),
+        (
+            "same_value",
+            {"value": "config", "pattern": r" ^ntp server (\S+) "},
+            {"split_by": "", "value": "config", "pattern": r"^ntp server (\S+)"},
+        ),
+        ("root_in_set", {"vlans": [20, 10, 10]}, {"split_by": "", "vlans": [10, 20]}),
+        ("root_in_set", {}, {"split_by": "", "vlans": []}),
+        ("linked_to", {}, {"min_links": 2}),
+        ("linked_to", {"min_links": 3}, {"min_links": 3}),
+    ],
+)
+def test_the_settings_of_each_kind(kind, sent, stored):
+    assert dc.clean_params(kind, sent) == stored
+    # What was stored is accepted again as it is.
+    assert dc.clean_params(kind, stored) == stored
+
+
+@pytest.mark.parametrize(
+    ("kind", "sent", "says"),
+    [
+        ("link_duplex", {}, "Unknown kind"),
+        ("link_mtu", {}, "not collected"),
+        ("link_speed_duplex", {"one_end": "yes"}, "true or false"),
+        ("link_speed_duplex", {"same_cost": True}, "not a setting"),
+        ("link_vlans", {"native_vlan": 1}, "not a setting"),
+        ("link_subnet", {"prefix": "192.0.2.0/30"}, "not a setting"),
+        ("link_ospf", {"cost": 10}, "not a setting"),
+        ("link_port_channel", {"members": 2}, "not a setting"),
+        ("gateway_group", {"active": "dist-01"}, "not a setting"),
+        ("gateway_group", {"at_least_two": 2}, "true or false"),
+        ("bgp_session", {"remote_as": 64512}, "not a setting"),
+        ("bgp_session", [], "object of settings"),
+        ("same_value", {}, "Choose what"),
+        ("same_value", {"value": "hostname"}, "Choose what"),
+        ("same_value", {"value": "model", "split_by": "rack"}, "Split by"),
+        ("same_value", {"value": "model", "pattern": "x(y)"}, "Only a value taken"),
+        ("same_value", {"value": "config"}, "one capture group"),
+        ("same_value", {"value": "config", "pattern": "^ntp server"}, "one capture group"),
+        ("same_value", {"value": "config", "pattern": r"^(ntp) server (\S+)"}, "one capture group"),
+        ("same_value", {"value": "config", "pattern": r"^ntp server (?=x)(\S+)"}, "Not a supported"),
+        ("same_value", {"value": "config", "pattern": "(" + "a" * 600 + ")"}, "At most"),
+        # No expected value for one device: that is another feature's question.
+        ("same_value", {"value": "software_version", "expected": "17.9.4"}, "not a setting"),
+        ("root_in_set", {"vlans": [0]}, "1 to 4094"),
+        ("root_in_set", {"vlans": [4095]}, "1 to 4094"),
+        ("root_in_set", {"vlans": "10,20"}, "list"),
+        ("root_in_set", {"root": "dist-01"}, "not a setting"),
+        ("linked_to", {"min_links": 0}, "1 to 16"),
+        ("linked_to", {"min_links": 17}, "1 to 16"),
+        ("linked_to", {"min_links": True}, "1 to 16"),
+        ("linked_to", {"min_links": "2"}, "1 to 16"),
+    ],
+)
+def test_what_each_kind_refuses(kind, sent, says):
+    with pytest.raises(ValueError, match=says):
+        dc.clean_params(kind, sent)
+
+
+def test_every_kind_is_covered_by_the_two_tables_above():
+    assert set(dc.KINDS) == set(dc.LINK_KINDS) | set(dc.SHARED_KINDS) | set(dc.SET_KINDS) and len(dc.KINDS) == 11
+    assert set(dc.SECOND_SELECTION) == {"linked_to", "root_in_set"}
+    for kind in dc.KINDS:
+        if kind in dc.NOT_COLLECTED:
+            continue
+        assert dc.clean_params(kind, {"value": "model"} if kind == "same_value" else {}) is not None
+
+
+def test_the_forms_of_a_selection():
+    assert dc.selection_form(ALL) == dc.ALL
+    assert dc.selection_form({"dynamic_group_id": 4}) == dc.DYNAMIC_GROUP
+    assert dc.selection_form({"groups": [1], "tag_ids": [2]}) == dc.FILTER
+    for bad in ({}, None, [], {"all": False}, {"all": True, "groups": [1]}, {"dynamic_group_id": 0}):
+        with pytest.raises(ValueError):
+            dc.selection_form(bad)
+    with pytest.raises(ValueError):
+        dc.selection_form({"dynamic_group_id": 4, "platforms": ["cisco_xe"]})
+    one = {"search": {"mode": "regex", "value": r"^core-01\.example\.com$"}}
+    assert dc.names_one_device(one)
+    assert not dc.names_one_device({"search": {"mode": "regex", "value": "^core-0.$"}})
+    assert not dc.names_one_device({"search": {"mode": "contains", "value": "core-01"}})
+    assert not dc.names_one_device({"groups": [1]})
+
+
+# ── The API ──────────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def admin(monkeypatch, request) -> CsrfClient:
+    return admin_client(monkeypatch, request)
+
+
+def _tree(admin: CsrfClient) -> dict[str, int]:
+    """Two inventory groups: ``a`` with two switches, ``b`` with a firewall."""
+    t: dict[str, int] = {}
+    for key, name in (("a", "dc-site-a"), ("b", "dc-site-b")):
+        made = admin.post("/api/inventory", json={"name": name})
+        assert made.status_code == 201, made.text
+        t[key] = int(made.json()["id"])
+    for key, group, name, address, device_type in (
+        ("a1", "a", "dist-01.example.com", "192.0.2.11", "cisco_xe"),
+        ("a2", "a", "dist-02.example.com", "192.0.2.12", "cisco_xe"),
+        ("b1", "b", "edge-fw1.example.com", "198.51.100.11", "fortinet"),
+    ):
+        body = {"hostname": name, "ip_address": address, "device_type": device_type}
+        made = admin.post(f"/api/inventory/{t[group]}/hosts", json=body)
+        assert made.status_code == 201, made.text
+        t[key] = int(made.json()["id"])
+    return t
+
+
+def _body(**fields) -> dict:
+    return {"name": "Same speed on both ends", "kind": "link_speed_duplex", "selection": ALL, **fields}
+
+
+def _make(admin: CsrfClient, **fields) -> dict:
+    made = admin.post(API, json=_body(**fields))
+    assert made.status_code == 201, made.text
+    return made.json()
+
+
+def _ids(listing: dict) -> set[int]:
+    return {int(host["id"]) for host in listing["hosts"]}
+
+
+def _ahead(days: float) -> str:
+    return (datetime.now(UTC) + timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _grant(admin: CsrfClient, check_id: int, **fields) -> dict:
+    body = {"subject_key": "link:1:2", "difference_key": "speed", "reason": "Old optic", "ends_at": _ahead(30)}
+    made = admin.post(f"{API}/{check_id}/exceptions", json={**body, **fields})
+    assert made.status_code == 201, made.text
+    return made.json()
+
+
+async def _result(check_id: int, subject: str, host_ids: list[int], result: str = "fail") -> None:
+    """A stored result, as a run of the check would leave it."""
+    await pg_execute(
+        """INSERT INTO design_check_results
+               (check_id, subject_key, subject_kind, host_ids_json, result, checked_at, status_since)
+           VALUES ($1, $2, 'link', $3, $4, now(), now())""",
+        check_id,
+        subject,
+        str(host_ids),
+        result,
+    )
+
+
+async def _results(check_id: int) -> int:
+    return int(await pg_fetchval("SELECT COUNT(*) FROM design_check_results WHERE check_id = $1", check_id))
+
+
+def test_create_read_change_copy_switch_off_and_delete(admin):
+    t = _tree(admin)
+    made = _make(admin, name="  Same   speed ", selection={"groups": [t["a"]]}, severity="critical")
+    path = f"{API}/{made['id']}"
+    assert made["name"] == "Same speed" and made["params"] == {"one_end": False} and made["revision"] == 1
+    assert made["enabled"] and made["interval_minutes"] == 60 and made["max_age_hours"] == 48
+    assert made["device_count"] == 2 and made["second_device_count"] is None and made["warnings"] == []
+    assert made["alert_metric"] == f"design_check_{made['id']}" and made["created_by"] == "admin"
+    assert admin.get(path).json()["selection"]["groups"] == [t["a"]]
+    assert [c["id"] for c in admin.get(API).json()] == [made["id"]]
+
+    # Name, severity and schedule keep the results; every change counts the revision.
+    asyncio.run(_result(made["id"], "link:1:2", [t["a1"], t["a2"]]))
+    renamed = admin.put(path, json={"revision": 1, "name": "Speed", "severity": "info", "interval_minutes": 0})
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["name"] == "Speed" and renamed.json()["revision"] == 2
+    assert renamed.json()["kind"] == "link_speed_duplex" and asyncio.run(_results(made["id"])) == 1
+
+    # A copy is a check of its own, switched off, with no results or exceptions.
+    _grant(admin, made["id"])
+    copy = admin.post(f"{path}/copy")
+    assert copy.status_code == 201, copy.text
+    copied = copy.json()
+    assert copied["id"] != made["id"] and copied["name"] == "Copy of Speed" and not copied["enabled"]
+    for same in ("kind", "params", "selection", "severity", "interval_minutes", "max_age_hours"):
+        assert copied[same] == renamed.json()[same]
+    assert copied["revision"] == 1 and admin.get(f"{API}/{copied['id']}/exceptions").json() == []
+    named = admin.post(f"{path}/copy", json={"name": "Speed, site B"})
+    assert named.status_code == 201 and named.json()["name"] == "Speed, site B"
+    assert admin.post(f"{API}/987654/copy").status_code == 404
+
+    # Switched off: the results go, the check and its exception stay.
+    off = admin.put(path, json={"revision": 2, "enabled": False})
+    assert off.status_code == 200 and not off.json()["enabled"] and off.json()["exceptions_ended"] == 0
+    assert asyncio.run(_results(made["id"])) == 0
+    assert [e["holds"] for e in admin.get(f"{path}/exceptions").json()] == [True]
+
+    assert admin.delete(path).json() == {"ok": True, "alerts_resolved": 0}
+    assert admin.get(path).status_code == 404 and admin.delete(path).status_code == 404
+    assert admin.put(path, json={"revision": 3, "name": "x"}).status_code == 404
+    assert admin.get(f"{path}/exceptions").status_code == 404
+    assert asyncio.run(pg_fetchval("SELECT COUNT(*) FROM design_check_exceptions")) == 0
+    assert {c["id"] for c in admin.get(API).json()} == {copied["id"], named.json()["id"]}
+
+
+def test_the_devices_a_check_covers_are_shown_before_and_after_saving(admin):
+    t = _tree(admin)
+    # Before: the preview resolves the selection and stores nothing.
+    seen = admin.post(f"{API}/preview", json={"kind": "link_vlans", "selection": {"groups": [t["a"]]}})
+    assert seen.status_code == 200, seen.text
+    preview = seen.json()
+    assert preview["devices"]["count"] == 2 and _ids(preview["devices"]) == {t["a1"], t["a2"]}
+    assert preview["params"] == {"one_end": False, "require_defined": False} and preview["warnings"] == []
+    assert preview["second_devices"] is None
+    assert {"hostname", "ip_address", "group_name"} <= set(preview["devices"]["hosts"][0])
+    assert admin.get(API).json() == []
+
+    for selection, covered in (
+        (ALL, {t["a1"], t["a2"], t["b1"]}),
+        ({"platforms": ["fortinet"]}, {t["b1"]}),
+        ({"groups": [t["a"], t["b"]], "platforms": ["cisco_xe"]}, {t["a1"], t["a2"]}),
+    ):
+        seen = admin.post(f"{API}/preview", json={"kind": "bgp_session", "selection": selection}).json()
+        assert _ids(seen["devices"]) == covered, selection
+    # One device has nothing to be compared with: a warning, not a refusal.
+    lone = {"kind": "gateway_group", "selection": {"platforms": ["fortinet"]}}
+    assert "fewer than two" in admin.post(f"{API}/preview", json=lone).json()["warnings"][0]
+    saved = _make(admin, **lone)
+    assert saved["device_count"] == 1 and "fewer than two" in saved["warnings"][0]
+
+    # Two selections: the devices checked and the devices they must link to.
+    uplinks = {"kind": "linked_to", "params": {"min_links": 2}, "selection": {"groups": [t["b"]]}}
+    assert "second_selection" in admin.post(f"{API}/preview", json=uplinks).text
+    uplinks["second_selection"] = {"groups": [t["a"]]}
+    seen = admin.post(f"{API}/preview", json=uplinks).json()
+    assert _ids(seen["devices"]) == {t["b1"]} and _ids(seen["second_devices"]) == {t["a1"], t["a2"]}
+    assert seen["warnings"] == []
+    check = _make(admin, name="Two uplinks", **uplinks)
+    assert check["device_count"] == 1 and check["second_device_count"] == 2
+    devices = admin.get(f"{API}/{check['id']}/devices").json()
+    assert _ids(devices["devices"]) == {t["b1"]} and _ids(devices["second_devices"]) == {t["a1"], t["a2"]}
+
+    # After: the selection is resolved at every read, so it follows the inventory.
+    body = {"hostname": "edge-fw2.example.com", "ip_address": "198.51.100.12", "device_type": "fortinet"}
+    added = int(admin.post(f"/api/inventory/{t['b']}/hosts", json=body).json()["id"])
+    assert _ids(admin.get(f"{API}/{check['id']}/devices").json()["devices"]) == {t["b1"], added}
+    assert admin.get(f"{API}/{check['id']}").json()["device_count"] == 2
+
+    # Another selection is a change like any other, applied at the next run.
+    asyncio.run(_result(check["id"], "device:1", [t["b1"]]))
+    moved = admin.put(f"{API}/{check['id']}", json={"revision": 1, "selection": {"platforms": ["cisco_xe"]}})
+    assert moved.status_code == 200 and moved.json()["device_count"] == 2
+    assert asyncio.run(_results(check["id"])) == 1
+    assert asyncio.run(pg_fetchval("SELECT last_run_at FROM design_checks WHERE id = $1", check["id"])) is None
+
+
+def test_a_saved_dynamic_group_is_followed_and_a_deleted_one_covers_nothing(admin):
+    t = _tree(admin)
+    group = admin.post("/api/dynamic-groups", json={"name": "dc-firewalls", "filter": {"platforms": ["fortinet"]}})
+    assert group.status_code == 201, group.text
+    group_id = group.json()["id"]
+    check = _make(admin, kind="bgp_session", selection={"dynamic_group_id": group_id})
+    path = f"{API}/{check['id']}"
+    assert check["device_count"] == 1 and not check["selection_deleted"]
+    # Editing the group changes what the check covers.
+    assert admin.put(f"/api/dynamic-groups/{group_id}", json={"filter": {"platforms": ["cisco_xe"]}}).status_code == 200
+    assert _ids(admin.get(f"{path}/devices").json()["devices"]) == {t["a1"], t["a2"]}
+
+    # Deleting it never widens the check: no device, and it says so.
+    assert admin.delete(f"/api/dynamic-groups/{group_id}").status_code == 200
+    gone = admin.get(path).json()
+    assert gone["selection_deleted"] and gone["device_count"] == 0
+    devices = admin.get(f"{path}/devices").json()
+    assert devices["selection_deleted"] and devices["devices"]["hosts"] == []
+    # It can still be renamed or switched off, and a new selection repairs it.
+    off = admin.put(path, json={"revision": 1, "enabled": False, "name": "Peers"})
+    assert off.status_code == 200 and off.json()["selection_deleted"]
+    assert admin.post(f"{path}/copy").status_code == 400
+    again = admin.put(path, json={"revision": 2, "selection": ALL})
+    assert again.status_code == 200 and not again.json()["selection_deleted"] and again.json()["device_count"] == 3
+
+    # The same for an inventory group named in the criteria.
+    empty = int(admin.post("/api/inventory", json={"name": "dc-empty"}).json()["id"])
+    by_group = _make(admin, name="By group", selection={"groups": [empty]})
+    assert by_group["device_count"] == 0 and "fewer than two" in by_group["warnings"][0]
+    assert admin.delete(f"/api/inventory/{empty}").status_code == 200
+    assert admin.get(f"{API}/{by_group['id']}").json()["selection_deleted"]
+    assert admin.post(API, json=_body(selection={"dynamic_group_id": group_id})).status_code == 400
+
+
+def test_what_is_refused(admin):
+    t = _tree(admin)
+    for fields, says in (
+        ({"kind": "link_mtu"}, "not collected"),
+        ({"kind": "link_everything"}, "Unknown kind"),
+        ({"params": {"expected": "full"}}, "not a setting"),
+        ({"kind": "same_value", "params": {"value": "config", "pattern": "^ntp server"}}, "one capture group"),
+        ({"kind": "linked_to"}, "second_selection"),
+        ({"second_selection": ALL}, "one selection"),
+        ({"selection": {}}, "Choose the devices"),
+        ({"selection": {"all": False}}, "all set to true"),
+        ({"selection": {"include_subgroups": True}}, "selection"),
+        ({"selection": {"groups": [987654]}}, "Unknown inventory group"),
+        ({"selection": {"tag_ids": [987654]}}, "Unknown tag"),
+        ({"selection": {"hosts": [t["a1"]]}}, "Unknown criterion"),
+        ({"selection": {"dynamic_group_id": 987654}}, "No such dynamic group"),
+        ({"selection": {"dynamic_group_id": 1, "groups": [t["a"]]}}, "nothing else"),
+        ({"kind": "root_in_set", "second_selection": {"groups": [987654]}}, "second_selection"),
+        ({"interval_minutes": 5}, "At least 15"),
+        ({"name": "   "}, "name"),
+    ):
+        answer = admin.post(API, json=_body(**fields))
+        assert answer.status_code == 400 and says in answer.text, (fields, answer.text)
+    for fields in ({"severity": "loud"}, {"max_age_hours": 0}, {"max_age_hours": 721}, {"surprise": 1}, {"name": ""}):
+        assert admin.post(API, json=_body(**fields)).status_code == 422, fields
+    # A configuration value on one named device grades that device alone.
+    servers = {"kind": "same_value", "params": {"value": "config", "pattern": r"^ntp server (\S+)"}}
+    one = {"search": {"mode": "regex", "value": r"^dist-01\.example\.com$"}}
+    lone = admin.post(API, json=_body(**servers, selection=one))
+    assert lone.status_code == 400 and "single named device" in lone.text
+    assert admin.post(API, json=_body(**servers, selection={"groups": [t["a"]]})).status_code == 201
+    assert admin.post(API, json=_body(kind="same_value", params={"value": "model"}, selection=one)).status_code == 201
+    assert len(admin.get(API).json()) == 2
+
+    check = _make(admin)
+    path = f"{API}/{check['id']}"
+    for body, says in (
+        ({"name": "No revision"}, "revision"),
+        ({"revision": "1", "name": "x"}, "revision"),
+        ({"revision": 1, "surprise": 1}, "surprise"),
+        ({"revision": 1, "kind": "link_mtu"}, "not collected"),
+        ({"revision": 1, "selection": {"groups": [987654]}}, "Unknown inventory group"),
+        ({"revision": 1, "end_exceptions": "yes"}, "end_exceptions"),
+    ):
+        answer = admin.put(path, json=body)
+        assert answer.status_code == 400 and says in answer.text, (body, answer.text)
+    assert admin.get(path).json()["revision"] == 1
+
+
+def test_two_users_changing_one_check(admin):
+    _tree(admin)
+    check = _make(admin)
+    path = f"{API}/{check['id']}"
+    assert admin.put(path, json={"revision": 1, "severity": "critical"}).status_code == 200
+    # The second change was made from the check as it was: it sees the first.
+    late = admin.put(path, json={"revision": 1, "name": "Mine"})
+    assert late.status_code == 409
+    present = late.json()["detail"]["check"]
+    assert present["severity"] == "critical" and present["revision"] == 2 and present["name"] == check["name"]
+    assert admin.put(path, json={"revision": 2, "name": "Mine"}).json()["severity"] == "critical"
+    # The store decides too, should two changes pass the look together.
+    fields = {**asyncio.run(db.get_design_check(check["id"])), "name": "Lost"}
+    stale = asyncio.run(
+        db.update_design_check(check["id"], fields, revision=2, reset="", user="admin", now=datetime.now(UTC))
+    )
+    assert stale is None and admin.get(path).json()["name"] == "Mine"
+
+
+def test_changing_what_is_compared_ends_the_exceptions_once_confirmed(admin):
+    t = _tree(admin)
+    check = _make(admin)
+    path = f"{API}/{check['id']}"
+    asyncio.run(_result(check["id"], "link:1:2", [t["a1"], t["a2"]]))
+    _grant(admin, check["id"])
+    _grant(admin, check["id"], subject_key="link:2:3")
+    # The selection, the name and the schedule keep them.
+    kept = admin.put(path, json={"revision": 1, "selection": {"groups": [t["a"]]}, "interval_minutes": 30})
+    assert kept.status_code == 200 and kept.json()["exceptions_ended"] == 0
+
+    asked = admin.put(path, json={"revision": 2, "params": {"one_end": True}})
+    assert asked.status_code == 409
+    assert asked.json()["detail"]["exceptions"] == 2 and "This ends 2 exceptions" in asked.json()["detail"]["message"]
+    still = admin.get(path).json()
+    assert still["params"] == {"one_end": False} and still["revision"] == 2
+    assert asyncio.run(_results(check["id"])) == 1
+    assert all(e["holds"] for e in admin.get(f"{path}/exceptions").json())
+
+    done = admin.put(path, json={"revision": 2, "params": {"one_end": True}, "end_exceptions": True})
+    assert done.status_code == 200, done.text
+    assert done.json()["exceptions_ended"] == 2 and done.json()["params"] == {"one_end": True}
+    assert asyncio.run(_results(check["id"])) == 0
+    ended = admin.get(f"{path}/exceptions").json()
+    assert len(ended) == 2 and not any(e["holds"] for e in ended) and {e["ended_by"] for e in ended} == {"admin"}
+    # With none left, another kind needs no confirmation.
+    other = admin.put(path, json={"revision": 3, "kind": "link_subnet", "params": {}})
+    assert other.status_code == 200 and other.json()["exceptions_ended"] == 0
+
+
+def test_an_exception_needs_a_reason_and_an_end_date(admin):
+    _tree(admin)
+    check = _make(admin)
+    path = f"{API}/{check['id']}/exceptions"
+    whole = {"subject_key": "link:1:2", "difference_key": "speed", "reason": "Old optic", "ends_at": _ahead(30)}
+    for missing in ("reason", "ends_at", "subject_key", "difference_key"):
+        assert admin.post(path, json={k: v for k, v in whole.items() if k != missing}).status_code == 422, missing
+    for fields, says in (
+        ({"reason": "   "}, "Say why"),
+        ({"ends_at": _ahead(-1)}, "must be ahead"),
+        ({"ends_at": _ahead(366)}, "At most 365 days"),
+        ({"subject_key": "  "}, "Name the subject"),
+    ):
+        answer = admin.post(path, json={**whole, **fields})
+        assert answer.status_code == 400 and says in answer.text, (fields, answer.text)
+    assert admin.post(path, json={**whole, "ends_at": None}).status_code == 422
+    assert admin.get(path).json() == []
+    assert admin.post(f"{API}/987654/exceptions", json=whole).status_code == 404
+
+    granted = _grant(admin, check["id"], reason="  Old   optic ")
+    assert granted["reason"] == "Old optic" and granted["granted_by"] == "admin" and granted["holds"]
+    assert granted["ended_at"] is None and not granted["ends_soon"]
+    assert _grant(admin, check["id"], difference_key="duplex", ends_at=_ahead(365))["holds"]
+    assert _grant(admin, check["id"], subject_key="link:2:3", ends_at=_ahead(13))["ends_soon"]
+    # The same subject and difference again: refused, showing the one that holds.
+    twice = admin.post(path, json={**whole, "reason": "Again"})
+    assert twice.status_code == 409 and twice.json()["detail"]["exception"]["id"] == granted["id"]
+    assert len(admin.get(path).json()) == 3
+
+    # The reason and the end date may change; the subject and difference may not.
+    one = f"{path}/{granted['id']}"
+    changed = admin.put(one, json={"reason": "Optic on order", "ends_at": _ahead(60)})
+    assert changed.status_code == 200 and changed.json()["reason"] == "Optic on order"
+    assert changed.json()["ends_at"] > granted["ends_at"] and changed.json()["subject_key"] == "link:1:2"
+    assert admin.put(one, json={"reason": "Later"}).json()["ends_at"] == changed.json()["ends_at"]
+    assert admin.put(one, json={"subject_key": "link:9:9"}).status_code == 422
+    assert admin.put(one, json={"difference_key": "duplex"}).status_code == 422
+    assert admin.put(one, json={}).status_code == 400
+    assert admin.put(one, json={"ends_at": _ahead(400)}).status_code == 400
+    assert admin.put(one, json={"reason": " "}).status_code == 400
+    assert admin.put(f"{path}/987654", json={"reason": "x"}).status_code == 404
+    other = _make(admin, name="Other")
+    assert admin.put(f"{API}/{other['id']}/exceptions/{granted['id']}", json={"reason": "x"}).status_code == 404
+
+    # Every grant and change is in the audit log, with the old and new values.
+    events = [(e["action"], e["detail"]) for e in asyncio.run(db.get_audit_events(50, "monitoring"))]
+    grants = [detail for action, detail in events if action == "design_check.exception_granted"]
+    assert len(grants) == 3 and any("reason='Old optic'" in detail and "ends_at=" in detail for detail in grants)
+    changes = [detail for action, detail in events if action == "design_check.exception_changed"]
+    assert len(changes) == 2 and any("'Old optic' -> 'Optic on order'" in detail for detail in changes)
+
+
+def test_an_exception_that_ends(admin):
+    _tree(admin)
+    check = _make(admin)
+    path = f"{API}/{check['id']}/exceptions"
+    early = _grant(admin, check["id"])
+    runs_out = _grant(admin, check["id"], subject_key="link:2:3")
+
+    # Ended early by its holder: kept as the record, and it holds no more.
+    ended = admin.delete(f"{path}/{early['id']}")
+    assert ended.status_code == 200, ended.text
+    assert not ended.json()["holds"] and ended.json()["ended_by"] == "admin" and ended.json()["ended_at"]
+    assert admin.delete(f"{path}/{early['id']}").status_code == 409
+    assert admin.put(f"{path}/{early['id']}", json={"reason": "Back"}).status_code == 409
+    log = [(e["action"], e["detail"]) for e in asyncio.run(db.get_audit_events(50, "monitoring"))]
+    assert [d for a, d in log if a == "design_check.exception_ended" and "subject='link:1:2'" in d]
+
+    # The end date passes: it holds no more, with nobody having ended it.
+    asyncio.run(
+        pg_execute(
+            "UPDATE design_check_exceptions SET ends_at = now() - interval '1 minute' WHERE id = $1", runs_out["id"]
+        )
+    )
+    listed = {e["id"]: e for e in admin.get(path).json()}
+    over = listed[runs_out["id"]]
+    assert (
+        not over["holds"] and not over["ends_soon"] and over["ended_at"] == over["ends_at"] and over["ended_by"] == ""
+    )
+    assert admin.put(f"{path}/{runs_out['id']}", json={"ends_at": _ahead(30)}).status_code == 409
+    assert admin.delete(f"{path}/{runs_out['id']}").status_code == 409
+    now = datetime.now(UTC)
+    assert asyncio.run(db.count_holding_design_check_exceptions(check["id"], now)) == 0
+    assert asyncio.run(db.holding_design_check_exception(check["id"], "link:2:3", "speed", now)) is None
+    # So a change of what is compared has nothing to confirm.
+    assert admin.put(f"{API}/{check['id']}", json={"revision": 1, "params": {"one_end": True}}).status_code == 200
+
+    # Both failures can be accepted again, each as a new exception.
+    again = _grant(admin, check["id"], subject_key="link:2:3", reason="Still waiting")
+    assert again["id"] != runs_out["id"] and again["holds"]
+    assert _grant(admin, check["id"])["id"] != early["id"]
+    listed = admin.get(path).json()
+    assert [e["holds"] for e in listed] == [True, True, False, False]
+    # Ended ones are kept for a year, then dropped.
+    year = timedelta(days=365)
+    assert asyncio.run(db.prune_design_check_exceptions(now - year)) == 0
+    assert asyncio.run(db.prune_design_check_exceptions(now + timedelta(minutes=5))) == 2
+    assert [e["holds"] for e in admin.get(path).json()] == [True, True]
+
+
+def test_an_exception_on_a_check_deleted_meanwhile_is_not_stored(admin):
+    _tree(admin)
+    check = _make(admin)
+    assert admin.delete(f"{API}/{check['id']}").status_code == 200
+    now = datetime.now(UTC)
+    stored = asyncio.run(
+        db.create_design_check_exception(
+            check["id"],
+            subject_key="link:1:2",
+            difference_key="speed",
+            reason="Old optic",
+            ends_at=now + timedelta(days=1),
+            user="admin",
+            now=now,
+        )
+    )
+    assert stored is None and asyncio.run(pg_fetchval("SELECT COUNT(*) FROM design_check_exceptions")) == 0
+
+
+def test_who_may_read_and_change(admin):
+    t = _tree(admin)
+    check = _make(admin)
+    path = f"{API}/{check['id']}"
+    exception = _grant(admin, check["id"])
+    read, write = ["monitoring"], ["monitoring", "monitoring.write"]
+
+    assert user_client(admin, "dc-none", features=["inventory"]).get(API).status_code == 403
+    # Read only: everything can be read, nothing changed.
+    reader = user_client(admin, "dc-reader", features=read)
+    assert reader.get(API).json()[0]["device_count"] == 3
+    assert reader.get(path).status_code == 200 and reader.get(f"{path}/devices").json()["devices"]["count"] == 3
+    assert [e["id"] for e in reader.get(f"{path}/exceptions").json()] == [exception["id"]]
+    whole = {"subject_key": "link:2:3", "difference_key": "speed", "reason": "No", "ends_at": _ahead(5)}
+    for refused in (
+        reader.post(API, json=_body()),
+        reader.post(f"{API}/preview", json={"kind": "bgp_session", "selection": ALL}),
+        reader.put(path, json={"revision": 1, "name": "Taken"}),
+        reader.post(f"{path}/copy"),
+        reader.delete(path),
+        reader.post(f"{path}/exceptions", json=whole),
+        reader.put(f"{path}/exceptions/{exception['id']}", json={"reason": "Taken"}),
+        reader.delete(f"{path}/exceptions/{exception['id']}"),
+    ):
+        assert refused.status_code == 403
+    # Modify on monitoring is enough: a design check sends nothing to a device.
+    writer = user_client(admin, "dc-writer", features=write)
+    assert writer.post(API, json=_body(name="Theirs")).status_code == 201
+    assert writer.post(f"{API}/preview", json={"kind": "bgp_session", "selection": ALL}).status_code == 200
+    assert writer.put(f"{path}/exceptions/{exception['id']}", json={"reason": "Checked"}).status_code == 200
+    assert admin.get(path).json()["name"] == check["name"] and len(admin.get(API).json()) == 2
+    assert t["a1"] in _ids(admin.get(f"{path}/devices").json()["devices"])
+
+
+def test_a_user_limited_to_some_groups(admin):
+    t = _tree(admin)
+    check = _make(admin)
+    path = f"{API}/{check['id']}"
+    uplinks = _make(
+        admin, name="Uplinks", kind="linked_to", selection={"groups": [t["b"]]}, second_selection={"groups": [t["a"]]}
+    )
+    # Three subjects: one all theirs, one with a hidden device, one never run.
+    asyncio.run(_result(check["id"], "link:mine", [t["a1"], t["a2"]]))
+    asyncio.run(_result(check["id"], "link:mixed", [t["a1"], t["b1"]]))
+    mine = _grant(admin, check["id"], subject_key="link:mine")
+    _grant(admin, check["id"], subject_key="link:mixed")
+    _grant(admin, check["id"], subject_key="link:unseen")
+    before = asyncio.run(db.get_design_check(check["id"]))
+
+    limited = user_client(admin, "dc-limited", features=["monitoring", "monitoring.write"], write_groups=[t["a"]])
+    # They see the checks, and of the devices only those they may read.
+    listed = {c["id"]: c for c in limited.get(API).json()}
+    assert set(listed) == {check["id"], uplinks["id"]}
+    assert listed[check["id"]]["device_count"] == 2
+    assert listed[uplinks["id"]]["device_count"] == 0 and listed[uplinks["id"]]["second_device_count"] == 2
+    assert not listed[uplinks["id"]]["selection_deleted"]
+    devices = limited.get(f"{path}/devices").json()["devices"]
+    assert devices["count"] == 2 and _ids(devices) == {t["a1"], t["a2"]}
+    assert "edge-fw1" not in limited.get(f"{path}/devices").text + limited.get(API).text
+    assert limited.get(f"{API}/{uplinks['id']}/devices").json()["devices"]["hosts"] == []
+    # An exception only when every device of its subject is theirs.
+    assert [e["id"] for e in limited.get(f"{path}/exceptions").json()] == [mine["id"]]
+    assert len(admin.get(f"{path}/exceptions").json()) == 3
+
+    # A check covers devices by a filter, so none of it is theirs to change,
+    # not even one whose devices are all in their groups.
+    theirs = {"groups": [t["a"]]}
+    whole = {"subject_key": "link:mine", "difference_key": "duplex", "reason": "No", "ends_at": _ahead(5)}
+    for refused in (
+        limited.post(API, json=_body(selection=theirs)),
+        limited.post(f"{API}/preview", json={"kind": "bgp_session", "selection": theirs}),
+        limited.put(path, json={"revision": 1, "name": "Taken"}),
+        limited.put(path, json={"revision": 1, "enabled": False}),
+        limited.post(f"{path}/copy"),
+        limited.delete(path),
+        limited.post(f"{path}/exceptions", json=whole),
+        limited.put(f"{path}/exceptions/{mine['id']}", json={"reason": "Taken"}),
+        limited.delete(f"{path}/exceptions/{mine['id']}"),
+    ):
+        assert refused.status_code == 403, refused.text
+    assert asyncio.run(db.get_design_check(check["id"])) == before
+    assert len(admin.get(API).json()) == 2 and asyncio.run(_results(check["id"])) == 2
+    assert [e["reason"] for e in admin.get(f"{path}/exceptions").json() if e["id"] == mine["id"]] == ["Old optic"]
+
+    # Read only on their groups: the same view.
+    viewer = user_client(admin, "dc-viewer", features=["monitoring"], read_groups=[t["b"]])
+    assert viewer.get(path).json()["device_count"] == 1
+    assert viewer.get(f"{path}/exceptions").json() == []
+    # A device that left the inventory hides its subject from them, never shows it.
+    assert admin.delete(f"/api/hosts/{t['a2']}").status_code == 200
+    assert limited.get(f"{path}/exceptions").json() == []
+
+
+def test_router_is_scope_enforced():
+    assert "netcontrol.routes.design_checks:router" in object_scope.SCOPE_ENFORCED_ROUTERS

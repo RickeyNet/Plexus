@@ -1,0 +1,636 @@
+"""Design checks: the API of the checks that compare several devices, and of
+their exceptions (``/api/monitoring/design-checks``;
+docs/superpowers/specs/2026-12-30-design-checks-design.md).
+
+What a check may ask is ``netcontrol.design_checks``; storage is
+``routes.db.design_checks``. This module holds no evaluation: it saves,
+reads, changes, copies, switches off and deletes checks, shows the devices a
+selection covers before and after it is saved, and grants, changes and ends
+exceptions.
+
+Gated where the router is mounted: ``monitoring``, changes
+``monitoring.write``. A design check sends nothing to a device, so it needs
+no ``jobs`` right.
+
+Object scope: a check covers devices by a filter, as a dynamic group does,
+so a caller limited to some inventory groups may read the checks but not
+add, change, copy or delete one, nor preview a selection, nor grant, change
+or end an exception (``refuse_scoped``). Such a caller sees and counts only
+the devices they may read, and an exception only when every device of its
+subject is one of those.
+
+A selection is ``{"all": true}``, the criteria of a dynamic group, or
+``{"dynamic_group_id": n}``; it is checked by ``validate_filter`` and
+resolved by ``resolve_hosts`` and ``resolve_group``, with no second way of
+matching devices. A selection that names something since deleted matches no
+device (``selection_deleted``), so a deletion never widens a check.
+
+Two users on one check: every change sends the ``revision`` it was made
+from, and one made from an older revision answers 409 with the check as it
+is now. A change of the kind or its settings ends the check's exceptions,
+and is refused with 409 and their number until it is sent again with
+``end_exceptions``.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import routes.database as db
+from fastapi import APIRouter, Body, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from netcontrol import design_checks as dc
+from netcontrol.dynamic_groups import (
+    DynamicGroupFilterError,
+    member_rows,
+    resolve_group,
+    resolve_hosts,
+    validate_filter,
+)
+from netcontrol.object_scope import UNRESTRICTED, ObjectScope, group_filter, refuse_scoped, request_scope, scoped
+from netcontrol.routes.shared import _audit, _corr_id, _session_user
+from netcontrol.service_status import iso_z, parse_utc
+
+router = APIRouter(prefix="/api/monitoring/design-checks")
+
+NOT_FOUND = "Design check not found"
+EXCEPTION_NOT_FOUND = "Exception not found"
+MAX_CHECKS = 200
+DEVICES_MAX = 5000
+MIN_INTERVAL_MINUTES, MAX_INTERVAL_MINUTES = 15, 10_080
+EXCEPTION_MAX_DAYS = 365
+EXCEPTION_KEPT_DAYS = 365
+ENDS_SOON_DAYS = 14
+
+NOTHING_TO_COMPARE = "Nothing to compare: the selection holds fewer than two devices now"
+NO_DEVICE = "No device is covered now: {what} match none"
+
+
+class DesignCheckBody(BaseModel):
+    """``selection``: the devices compared. ``second_selection``: only for a
+    kind that has one (``netcontrol.design_checks.SECOND_SELECTION``).
+    ``interval_minutes`` 0: only by hand."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=100)
+    description: str = Field(default="", max_length=500)
+    enabled: bool = True
+    kind: str = Field(max_length=30)
+    params: dict[str, Any] = Field(default_factory=dict)
+    selection: dict[str, Any]
+    second_selection: dict[str, Any] | None = None
+    max_age_hours: int = Field(default=48, ge=1, le=720)
+    severity: str = Field(default="warning", pattern=r"^(info|warning|critical)$")
+    interval_minutes: int = Field(default=60, ge=0, le=MAX_INTERVAL_MINUTES)
+
+
+class PreviewBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: str = Field(max_length=30)
+    params: dict[str, Any] = Field(default_factory=dict)
+    selection: dict[str, Any]
+    second_selection: dict[str, Any] | None = None
+
+
+class CopyBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, max_length=100)
+
+
+class ExceptionBody(BaseModel):
+    """The failure accepted: the subject, the difference, why and until when."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    subject_key: str = Field(min_length=1, max_length=300)
+    difference_key: str = Field(min_length=1, max_length=500)
+    reason: str = Field(min_length=1, max_length=500)
+    ends_at: datetime
+
+
+class ExceptionChange(BaseModel):
+    """Only the reason and the end date may change; another subject or
+    difference is a new exception."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str | None = Field(default=None, max_length=500)
+    ends_at: datetime | None = None
+
+
+# ── Selections ───────────────────────────────────────────────────────────────
+
+
+async def _clean_selection(raw: object, field: str) -> dict[str, Any]:
+    """A selection from a request, checked; 400 with what is wrong."""
+    try:
+        form = dc.selection_form(raw)
+        assert isinstance(raw, dict)  # nosec B101 - selection_form raised otherwise
+        if form == dc.ALL:
+            return {"all": True}
+        if form == dc.DYNAMIC_GROUP:
+            if await db.get_dynamic_group(int(raw["dynamic_group_id"])) is None:
+                raise ValueError("No such dynamic group")
+            return {"dynamic_group_id": int(raw["dynamic_group_id"])}
+        return await validate_filter(raw, UNRESTRICTED)
+    except DynamicGroupFilterError as exc:
+        problems = "; ".join(f"{key}: {text}" for key, text in sorted(exc.fields.items()))
+        raise HTTPException(400, f"{field}: {problems or exc.message}") from exc
+    except ValueError as exc:
+        # Written for the user by netcontrol.design_checks.
+        raise HTTPException(400, f"{field}: {exc}") from exc
+
+
+async def resolve_selection(
+    selection: dict[str, Any], scope: ObjectScope, *, hosts: list[dict] | None = None
+) -> list[dict] | None:
+    """The devices a stored selection covers now among those ``scope`` may
+    read; None when it names a dynamic group, inventory group, tag, role or
+    site that no longer exists (it then covers nothing). ``hosts``: the host
+    rows to match, for a caller resolving many selections."""
+    try:
+        form = dc.selection_form(selection)
+    except ValueError:
+        return None
+    if form == dc.ALL:
+        return scope.filter_hosts(hosts if hosts is not None else await db.get_all_hosts())
+    if form == dc.DYNAMIC_GROUP:
+        if hosts is None:
+            return await resolve_group(int(selection["dynamic_group_id"]), scope)
+        group = await db.get_dynamic_group(int(selection["dynamic_group_id"]))
+        return None if group is None else await resolve_hosts(group["filter"], scope, hosts=hosts)
+    try:
+        await validate_filter(selection, UNRESTRICTED)
+    except DynamicGroupFilterError:
+        return None
+    return await resolve_hosts(selection, scope, hosts=hosts)
+
+
+async def _covered(check: dict, scope: ObjectScope, hosts: list[dict] | None = None) -> dict[str, Any]:
+    """The devices of a check's selections as ``scope`` may see them."""
+    first = await resolve_selection(check["selection"], scope, hosts=hosts)
+    second_raw = check.get("second_selection")
+    second = await resolve_selection(second_raw, scope, hosts=hosts) if second_raw else None
+    deleted = first is None or (bool(second_raw) and second is None)
+    return {"first": first or [], "second": second if second_raw else None, "deleted": deleted}
+
+
+async def _device_list(hosts: list[dict]) -> dict[str, Any]:
+    return {"count": len(hosts), "hosts": await member_rows(hosts[:DEVICES_MAX]), "truncated": len(hosts) > DEVICES_MAX}
+
+
+def _warnings(kind: str, covered: dict[str, Any]) -> list[str]:
+    """What the selection as it resolves now cannot give. A warning, never a
+    refusal: the devices may come later."""
+    first, second = covered["first"], covered["second"]
+    warnings = []
+    if kind == "linked_to":
+        if not first:
+            warnings.append(NO_DEVICE.format(what="the devices checked"))
+        if not second:
+            warnings.append(NO_DEVICE.format(what=dc.SECOND_SELECTION[kind]))
+    elif len(first) < 2:
+        warnings.append(NOTHING_TO_COMPARE)
+    if kind == "root_in_set" and not second:
+        warnings.append(NO_DEVICE.format(what=dc.SECOND_SELECTION[kind]))
+    return warnings
+
+
+# ── Checks ───────────────────────────────────────────────────────────────────
+
+
+def _payload(check: dict, covered: dict[str, Any]) -> dict[str, Any]:
+    times = ("last_run_at", "created_at", "updated_at")
+    shown = {key: iso_z(value) if key in times else value for key, value in check.items()}
+    second = covered["second"]
+    return {
+        **shown,
+        "alert_metric": dc.alert_metric(check["id"]),
+        "selection_deleted": covered["deleted"],
+        "device_count": len(covered["first"]),
+        "second_device_count": None if second is None else len(second),
+    }
+
+
+async def _shown(check: dict, request: Request) -> dict[str, Any]:
+    return _payload(check, await _covered(check, await request_scope(request)))
+
+
+async def _stored(check_id: int, request: Request) -> dict[str, Any]:
+    check = await db.get_design_check(check_id)
+    if check is None:
+        raise HTTPException(404, NOT_FOUND)
+    return await _shown(check, request)
+
+
+async def _found(check_id: int) -> dict:
+    check = await db.get_design_check(int(check_id))
+    if check is None:
+        raise HTTPException(404, NOT_FOUND)
+    return check
+
+
+async def _checked_question(values: dict[str, Any]) -> dict[str, Any]:
+    """The kind, settings and selections from a request, checked; 400 with
+    what is wrong."""
+    kind = values["kind"]
+    try:
+        params = dc.clean_params(kind, values["params"])
+    except ValueError as exc:
+        # Written for the user by netcontrol.design_checks.
+        raise HTTPException(400, str(exc)) from exc
+    selection = await _clean_selection(values["selection"], "selection")
+    second = values.get("second_selection")
+    if kind in dc.SECOND_SELECTION:
+        if second is None:
+            raise HTTPException(400, f"second_selection: Choose {dc.SECOND_SELECTION[kind]}")
+        second = await _clean_selection(second, "second_selection")
+    elif second is not None:
+        raise HTTPException(400, "second_selection: This kind has one selection of devices")
+    try:
+        dc.refuse_lone_device(kind, params, selection)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"kind": kind, "params": params, "selection": selection, "second_selection": second}
+
+
+_QUESTION = ("kind", "params", "selection", "second_selection")
+
+
+async def _checked(values: dict[str, Any], stored: dict[str, Any] | None = None) -> dict[str, Any]:
+    """A check's fields from a request, checked; 400 with what is wrong.
+    ``stored``: the check as saved; what it compares and on which devices is
+    checked again only when it differs, so a check whose selection was
+    deleted can still be renamed or switched off."""
+    try:
+        fields = DesignCheckBody.model_validate(values).model_dump()
+    except ValidationError as exc:
+        first = exc.errors()[0]
+        raise HTTPException(400, f"{'.'.join(str(p) for p in first['loc'])}: {first['msg']}") from exc
+    fields["name"] = " ".join(fields["name"].split())
+    if not fields["name"]:
+        raise HTTPException(400, "name: Type a name")
+    fields["description"] = fields["description"].strip()
+    if 0 < fields["interval_minutes"] < MIN_INTERVAL_MINUTES:
+        raise HTTPException(
+            400, f"interval_minutes: At least {MIN_INTERVAL_MINUTES} minutes, or 0 to run the check only by hand"
+        )
+    if stored is None or any(fields[name] != stored[name] for name in _QUESTION):
+        fields.update(await _checked_question(fields))
+    return fields
+
+
+async def _all_hosts(checks: list[dict]) -> list[dict] | None:
+    return await db.get_all_hosts() if checks else None
+
+
+@router.get("")
+@scoped("list")
+async def list_checks(request: Request) -> list[dict]:
+    """Every check, each with how many devices it covers now among those the
+    caller may read."""
+    checks = await db.list_design_checks()
+    scope = await request_scope(request)
+    # One read of the host table for every check, not one per check.
+    hosts = await _all_hosts(checks)
+    return [_payload(check, await _covered(check, scope, hosts)) for check in checks]
+
+
+@router.post("/preview")
+@scoped("refused")
+async def preview_check(body: PreviewBody, request: Request) -> dict:
+    """The devices a check not yet saved would cover now, with what is wrong
+    with its kind, settings or selection. Stores nothing."""
+    await refuse_scoped(request)
+    question = await _checked_question(body.model_dump())
+    covered = await _covered(question, UNRESTRICTED)
+    second = covered["second"]
+    return {
+        **question,
+        "devices": await _device_list(covered["first"]),
+        "second_devices": None if second is None else await _device_list(second),
+        "warnings": _warnings(question["kind"], covered),
+    }
+
+
+@router.post("", status_code=201)
+@scoped("refused")
+async def create_check(body: DesignCheckBody, request: Request) -> dict:
+    await refuse_scoped(request)
+    fields = await _checked(body.model_dump())
+    if await db.count_design_checks() >= MAX_CHECKS:
+        raise HTTPException(400, f"At most {MAX_CHECKS} design checks")
+    user = _session_user(request)
+    check_id = await db.create_design_check(fields, user)
+    await _audit(
+        "monitoring",
+        "design_check.created",
+        user=user,
+        detail=f"id={check_id} name='{fields['name']}' kind={fields['kind']}",
+        correlation_id=_corr_id(request),
+    )
+    stored = await _stored(check_id, request)
+    return {**stored, "warnings": _warnings(fields["kind"], await _covered(fields, UNRESTRICTED))}
+
+
+@router.get("/{check_id}")
+@scoped("list")
+async def get_check(check_id: int, request: Request) -> dict:
+    return await _shown(await _found(check_id), request)
+
+
+@router.get("/{check_id}/devices")
+@scoped("list")
+async def list_check_devices(check_id: int, request: Request) -> dict:
+    """The devices the check covers now, among those the caller may read."""
+    check = await _found(check_id)
+    covered = await _covered(check, await request_scope(request))
+    second = covered["second"]
+    return {
+        "id": check["id"],
+        "selection_deleted": covered["deleted"],
+        "devices": await _device_list(covered["first"]),
+        "second_devices": None if second is None else await _device_list(second),
+    }
+
+
+async def _conflict(check_id: int, request: Request) -> HTTPException:
+    """409 with the check as it is now; 404 when it is gone."""
+    present = await _stored(check_id, request)
+    return HTTPException(
+        409,
+        {
+            "message": "Someone else changed this check. Look at it as it is now, then make your change again",
+            "check": present,
+        },
+    )
+
+
+@router.put("/{check_id}")
+@scoped("refused")
+async def update_check(check_id: int, request: Request, body: dict[str, Any] = Body(...)) -> dict:
+    """Change the fields sent, from the ``revision`` sent. A change of the
+    kind or its settings drops the results, resolves the alerts and ends the
+    exceptions (``end_exceptions`` confirms that); switching the check on or
+    off drops the results and resolves the alerts; another selection is
+    applied at the next run; name, severity and schedule keep everything."""
+    await refuse_scoped(request)
+    current = await _found(check_id)
+    sent = dict(body)
+    revision, confirmed = sent.pop("revision", None), sent.pop("end_exceptions", False)
+    if isinstance(revision, bool) or not isinstance(revision, int):
+        raise HTTPException(400, "revision: Send the revision of the check the change was made from")
+    if not isinstance(confirmed, bool):
+        raise HTTPException(400, "end_exceptions: Must be true or false")
+    if revision != current["revision"]:
+        raise await _conflict(check_id, request)
+    stored = {name: current[name] for name in DesignCheckBody.model_fields}
+    fields = await _checked({**stored, **sent}, stored)
+
+    def changed(*names: str) -> bool:
+        return any(fields[name] != stored[name] for name in names)
+
+    now, user = datetime.now(UTC), _session_user(request)
+    if changed("kind", "params"):
+        reset = "question"
+        holding = await db.count_holding_design_check_exceptions(check_id, now)
+        if holding and not confirmed:
+            raise HTTPException(
+                409,
+                {
+                    "message": f"This ends {holding} exception{'' if holding == 1 else 's'}",
+                    "exceptions": holding,
+                    "confirm_with": "end_exceptions",
+                },
+            )
+    elif changed("enabled"):
+        reset = "results"
+    elif changed("selection", "second_selection", "max_age_hours"):
+        reset = "due"
+    else:
+        reset = ""
+    outcome = await db.update_design_check(check_id, fields, revision=revision, reset=reset, user=user, now=now)
+    if outcome is None:
+        raise await _conflict(check_id, request)
+    resolved = 0
+    if reset in ("question", "results"):
+        reason = "auto-resolved (check changed)" if reset == "question" else "auto-resolved (check switched)"
+        resolved = await db.resolve_alerts_of_metric(dc.ALERT_TYPE, dc.alert_metric(check_id), reason)
+    await _audit(
+        "monitoring",
+        "design_check.updated",
+        user=user,
+        detail=(
+            f"id={check_id} name='{fields['name']}' enabled={fields['enabled']} kind={fields['kind']} "
+            f"exceptions_ended={outcome['exceptions_ended']}"
+        ),
+        correlation_id=_corr_id(request),
+    )
+    present = await _stored(check_id, request)
+    return {**present, "exceptions_ended": outcome["exceptions_ended"], "alerts_resolved": resolved}
+
+
+@router.post("/{check_id}/copy", status_code=201)
+@scoped("refused")
+async def copy_check(check_id: int, request: Request, body: CopyBody | None = None) -> dict:
+    """A new check with the same kind, settings, selection, severity and
+    schedule, switched off until someone has looked at it. Results and
+    exceptions are not copied: they belong to the check they were made on."""
+    await refuse_scoped(request)
+    source = await _found(check_id)
+    name = body.name if body is not None and body.name is not None else f"Copy of {source['name']}"
+    fields = await _checked(
+        {**{n: source[n] for n in DesignCheckBody.model_fields}, "name": name[:100], "enabled": False}
+    )
+    if await db.count_design_checks() >= MAX_CHECKS:
+        raise HTTPException(400, f"At most {MAX_CHECKS} design checks")
+    user = _session_user(request)
+    new_id = await db.create_design_check(fields, user)
+    await _audit(
+        "monitoring",
+        "design_check.copied",
+        user=user,
+        detail=f"id={new_id} name='{fields['name']}' from={check_id}",
+        correlation_id=_corr_id(request),
+    )
+    return await _stored(new_id, request)
+
+
+@router.delete("/{check_id}")
+@scoped("refused")
+async def delete_check(check_id: int, request: Request) -> dict:
+    await refuse_scoped(request)
+    current = await _found(check_id)
+    if not await db.delete_design_check(check_id):
+        raise HTTPException(404, NOT_FOUND)
+    resolved = await db.resolve_alerts_of_metric(
+        dc.ALERT_TYPE, dc.alert_metric(check_id), "auto-resolved (check deleted)"
+    )
+    await _audit(
+        "monitoring",
+        "design_check.deleted",
+        user=_session_user(request),
+        detail=f"id={check_id} name='{current['name']}'",
+        correlation_id=_corr_id(request),
+    )
+    return {"ok": True, "alerts_resolved": resolved}
+
+
+# ── Exceptions ───────────────────────────────────────────────────────────────
+
+
+def _exception_payload(row: dict, now: datetime) -> dict[str, Any]:
+    ends_at = parse_utc(row["ends_at"])
+    holds = row.get("ended_at") is None and ends_at is not None and ends_at > now
+    return {
+        **{key: row[key] for key in ("id", "check_id", "subject_key", "difference_key", "reason", "granted_by")},
+        "ends_at": iso_z(row["ends_at"]),
+        "granted_at": iso_z(row["granted_at"]),
+        # One that ran out ended at its end date, by nobody.
+        "ended_at": iso_z(row.get("ended_at")) or (None if holds else iso_z(row["ends_at"])),
+        "ended_by": row.get("ended_by") or "",
+        "holds": holds,
+        "ends_soon": bool(holds and ends_at is not None and ends_at - now <= timedelta(days=ENDS_SOON_DAYS)),
+    }
+
+
+def _end_date(ends_at: datetime, now: datetime) -> datetime:
+    """An end date from a request (no zone: UTC), checked; 400 otherwise."""
+    moment = ends_at.replace(tzinfo=UTC) if ends_at.tzinfo is None else ends_at.astimezone(UTC)
+    if moment <= now:
+        raise HTTPException(400, "ends_at: The end date must be ahead")
+    if moment > now + timedelta(days=EXCEPTION_MAX_DAYS):
+        raise HTTPException(
+            400, f"ends_at: At most {EXCEPTION_MAX_DAYS} days ahead; there is no exception without an end"
+        )
+    return moment
+
+
+def _reason(raw: str) -> str:
+    reason = " ".join(raw.split())
+    if not reason:
+        raise HTTPException(400, "reason: Say why this failure is accepted")
+    return reason
+
+
+@router.get("/{check_id}/exceptions")
+@scoped("list")
+async def list_exceptions(check_id: int, request: Request) -> list[dict]:
+    """The check's exceptions, those that hold first. A caller limited to
+    some inventory groups gets those whose subject has no hidden device."""
+    await _found(check_id)
+    rows = await db.list_design_check_exceptions(check_id, group_ids=(await group_filter(request)).get("group_ids"))
+    now = datetime.now(UTC)
+    return [_exception_payload(row, now) for row in rows]
+
+
+@router.post("/{check_id}/exceptions", status_code=201)
+@scoped("refused")
+async def grant_exception(check_id: int, body: ExceptionBody, request: Request) -> dict:
+    """Accept one failure of one subject until a date. 409, with the
+    exception that holds, when this subject and difference has one; 404 when
+    the check was deleted meanwhile."""
+    await refuse_scoped(request)
+    await _found(check_id)
+    now, user = datetime.now(UTC), _session_user(request)
+    subject, difference = body.subject_key.strip(), body.difference_key.strip()
+    if not subject or not difference:
+        raise HTTPException(400, "subject_key and difference_key: Name the subject and the difference accepted")
+    reason, ends_at = _reason(body.reason), _end_date(body.ends_at, now)
+    row = await db.create_design_check_exception(
+        check_id, subject_key=subject, difference_key=difference, reason=reason, ends_at=ends_at, user=user, now=now
+    )
+    if row is None:
+        holding = await db.holding_design_check_exception(check_id, subject, difference, now)
+        if holding is None:
+            # Deleted between the look and the grant.
+            await _found(check_id)
+            raise HTTPException(409, "This exception could not be granted now; try again")
+        raise HTTPException(
+            409,
+            {
+                "message": "This difference on this subject already has an exception",
+                "exception": _exception_payload(holding, now),
+            },
+        )
+    await db.prune_design_check_exceptions(now - timedelta(days=EXCEPTION_KEPT_DAYS))
+    await _audit(
+        "monitoring",
+        "design_check.exception_granted",
+        user=user,
+        detail=(
+            f"check={check_id} id={row['id']} subject='{subject}' difference='{difference}' "
+            f"reason='{reason}' ends_at={iso_z(ends_at)}"
+        ),
+        correlation_id=_corr_id(request),
+    )
+    return _exception_payload(row, now)
+
+
+async def _held(check_id: int, exception_id: int, now: datetime) -> dict:
+    """The exception, which must hold; 404 for none, 409 for one that ended."""
+    await _found(check_id)
+    row = await db.get_design_check_exception(check_id, exception_id)
+    if row is None:
+        raise HTTPException(404, EXCEPTION_NOT_FOUND)
+    if not _exception_payload(row, now)["holds"]:
+        raise HTTPException(409, "This exception has ended. Grant a new one")
+    return row
+
+
+@router.put("/{check_id}/exceptions/{exception_id}")
+@scoped("refused")
+async def change_exception(check_id: int, exception_id: int, body: ExceptionChange, request: Request) -> dict:
+    """Change the reason, the end date or both of an exception that holds."""
+    await refuse_scoped(request)
+    now = datetime.now(UTC)
+    old = await _held(check_id, exception_id, now)
+    if body.reason is None and body.ends_at is None:
+        raise HTTPException(400, "Send a reason, an end date or both")
+    old_ends = parse_utc(old["ends_at"])
+    assert old_ends is not None  # nosec B101 - the column is NOT NULL
+    reason = _reason(body.reason) if body.reason is not None else old["reason"]
+    ends_at = _end_date(body.ends_at, now) if body.ends_at is not None else old_ends
+    row = await db.update_design_check_exception(check_id, exception_id, reason=reason, ends_at=ends_at, now=now)
+    if row is None:
+        raise HTTPException(409, "This exception has ended. Grant a new one")
+    await _audit(
+        "monitoring",
+        "design_check.exception_changed",
+        user=_session_user(request),
+        detail=(
+            f"check={check_id} id={exception_id} reason='{old['reason']}' -> '{reason}' "
+            f"ends_at={iso_z(old_ends)} -> {iso_z(ends_at)}"
+        ),
+        correlation_id=_corr_id(request),
+    )
+    return _exception_payload(row, now)
+
+
+@router.delete("/{check_id}/exceptions/{exception_id}")
+@scoped("refused")
+async def end_exception(check_id: int, exception_id: int, request: Request) -> dict:
+    """End an exception early. It is kept, ended, as the record of who
+    accepted what."""
+    await refuse_scoped(request)
+    now, user = datetime.now(UTC), _session_user(request)
+    old = await _held(check_id, exception_id, now)
+    row = await db.end_design_check_exception(check_id, exception_id, user=user, now=now)
+    if row is None:
+        raise HTTPException(409, "This exception has ended. Grant a new one")
+    await _audit(
+        "monitoring",
+        "design_check.exception_ended",
+        user=user,
+        detail=(
+            f"check={check_id} id={exception_id} subject='{old['subject_key']}' "
+            f"difference='{old['difference_key']}' ends_at={iso_z(old['ends_at'])} -> ended {iso_z(now)}"
+        ),
+        correlation_id=_corr_id(request),
+    )
+    return _exception_payload(row, now)

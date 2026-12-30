@@ -1,0 +1,191 @@
+"""Design checks: what a check that compares several devices may ask
+(docs/superpowers/specs/2026-12-30-design-checks-design.md).
+
+Pure: the kinds, the settings of each kind, the forms a selection of devices
+takes, and the names of a check's alerts. The API and storage are
+``netcontrol/routes/design_checks.py`` and ``routes/db/design_checks.py``.
+It imports nothing from compliance or intended configuration.
+
+A design check never holds an expected value for one device: every setting
+here says how devices are compared with each other.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from routes.user_regex import compile_user_regex
+
+ALERT_TYPE = "design_check"
+
+LINK_KINDS: tuple[str, ...] = (
+    "link_speed_duplex",
+    "link_vlans",
+    "link_subnet",
+    "link_ospf",
+    "link_port_channel",
+    "link_mtu",
+)
+SHARED_KINDS: tuple[str, ...] = ("gateway_group", "bgp_session")
+SET_KINDS: tuple[str, ...] = ("same_value", "root_in_set", "linked_to")
+KINDS: tuple[str, ...] = (*LINK_KINDS, *SHARED_KINDS, *SET_KINDS)
+
+# Kinds whose data no collection stores yet: they cannot be chosen.
+NOT_COLLECTED: dict[str, str] = {"link_mtu": "The MTU of an interface is not collected yet"}
+
+# Kinds with a second selection, and what it holds.
+SECOND_SELECTION: dict[str, str] = {
+    "linked_to": "the devices to be linked to",
+    "root_in_set": "the devices whose spanning tree is read",
+}
+
+# What a ``same_value`` check can compare.
+VALUES: tuple[str, ...] = ("software_version", "model", "vlans", "stp_mode", "ospf_areas", "config")
+SPLIT_BY: tuple[str, ...] = ("", "site", "platform", "model", "role")
+SPLIT_KINDS: tuple[str, ...] = ("same_value", "root_in_set")
+
+PATTERN_MAX = 500
+VLANS_MAX = 200
+MIN_LINKS_MAX = 16
+
+# The yes-or-no settings of each kind, all off unless sent.
+_OPTIONS: dict[str, tuple[str, ...]] = {
+    "link_speed_duplex": ("one_end",),
+    "link_vlans": ("one_end", "require_defined"),
+    "link_subnet": ("one_end",),
+    "link_ospf": ("one_end", "same_cost"),
+    "link_port_channel": ("one_end",),
+    "gateway_group": ("at_least_two",),
+    "bgp_session": (),
+    "same_value": (),
+    "root_in_set": (),
+    "linked_to": (),
+}
+# The other settings of each kind.
+_SETTINGS: dict[str, tuple[str, ...]] = {
+    "same_value": ("value", "pattern", "split_by"),
+    "root_in_set": ("vlans", "split_by"),
+    "linked_to": ("min_links",),
+}
+
+
+def alert_metric(check_id: int) -> str:
+    return f"design_check_{int(check_id)}"
+
+
+def _whole_number(raw: object, name: str, low: int, high: int) -> int:
+    if isinstance(raw, bool) or not isinstance(raw, int) or not low <= raw <= high:
+        raise ValueError(f"{name}: a whole number from {low} to {high}")
+    return raw
+
+
+def _config_pattern(raw: object) -> str:
+    """The pattern of a value taken from the configuration: RE2, with the
+    one capture group whose text is compared between devices."""
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError("pattern: Type a regular expression with one capture group")
+    pattern = raw.strip()
+    if len(pattern) > PATTERN_MAX:
+        raise ValueError(f"pattern: At most {PATTERN_MAX} characters")
+    try:
+        compiled = compile_user_regex(pattern, ignore_case=False, multiline=True)
+    except ValueError as exc:
+        raise ValueError(f"pattern: Not a supported regular expression: {exc}") from exc
+    if getattr(compiled, "groups", None) != 1:
+        raise ValueError("pattern: Exactly one capture group is needed: its text is what the devices are compared on")
+    return pattern
+
+
+def clean_params(kind: str, raw: object) -> dict[str, Any]:
+    """The settings of a check of ``kind``, checked and complete. Raises
+    ``ValueError`` with what is wrong, written for the user."""
+    if kind not in KINDS:
+        raise ValueError("kind: Unknown kind of design check")
+    if kind in NOT_COLLECTED:
+        raise ValueError(f"kind: {NOT_COLLECTED[kind]}, so this kind cannot be chosen")
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        raise ValueError("params: Must be an object of settings")
+    options, settings = _OPTIONS[kind], _SETTINGS.get(kind, ())
+    unknown = sorted(str(key) for key in raw if key not in options and key not in settings)
+    if unknown:
+        raise ValueError(f"params: {unknown[0]} is not a setting of this kind")
+    params: dict[str, Any] = {}
+    for name in options:
+        value = raw.get(name, False)
+        if not isinstance(value, bool):
+            raise ValueError(f"{name}: Must be true or false")
+        params[name] = value
+    if kind in SPLIT_KINDS:
+        split = raw.get("split_by") or ""
+        if split not in SPLIT_BY:
+            raise ValueError("split_by: Split by nothing, site, platform, model or role")
+        params["split_by"] = split
+    if kind == "same_value":
+        value = raw.get("value")
+        if value not in VALUES:
+            raise ValueError("value: Choose what the devices are compared on: " + ", ".join(VALUES))
+        params["value"] = value
+        if value == "config":
+            params["pattern"] = _config_pattern(raw.get("pattern"))
+        elif raw.get("pattern") not in (None, ""):
+            raise ValueError("pattern: Only a value taken from the configuration has a pattern")
+    elif kind == "root_in_set":
+        vlans = raw.get("vlans", [])
+        if not isinstance(vlans, list) or len(vlans) > VLANS_MAX:
+            raise ValueError(f"vlans: A list of at most {VLANS_MAX} VLAN numbers; empty for every VLAN")
+        params["vlans"] = sorted({_whole_number(vlan, "vlans", 1, 4094) for vlan in vlans})
+    elif kind == "linked_to":
+        params["min_links"] = _whole_number(raw.get("min_links", 2), "min_links", 1, MIN_LINKS_MAX)
+    return params
+
+
+# ── Selections ───────────────────────────────────────────────────────────────
+
+ALL = "all"
+DYNAMIC_GROUP = "dynamic_group"
+FILTER = "filter"
+
+
+def selection_form(raw: object) -> str:
+    """Which of the forms a selection takes: ``ALL`` (``{"all": true}``),
+    ``DYNAMIC_GROUP`` (``{"dynamic_group_id": n}``) or ``FILTER`` (the
+    criteria of a dynamic group, checked by its own validator). Raises
+    ``ValueError`` for one that mixes them or is empty."""
+    if not isinstance(raw, dict) or not raw:
+        raise ValueError("Choose the devices: every device, a saved dynamic group, or criteria")
+    if "all" in raw:
+        if raw != {"all": True}:
+            raise ValueError("Every device is chosen with all set to true and nothing else")
+        return ALL
+    if "dynamic_group_id" in raw:
+        group_id = raw["dynamic_group_id"]
+        if len(raw) != 1 or isinstance(group_id, bool) or not isinstance(group_id, int) or group_id <= 0:
+            raise ValueError("A saved dynamic group is chosen by its id and nothing else")
+        return DYNAMIC_GROUP
+    return FILTER
+
+
+def names_one_device(selection: dict[str, Any]) -> bool:
+    """Whether the selection can only ever hold one device: a search for
+    one whole name (``^name$``) with no alternative in it."""
+    search = selection.get("search")
+    if not isinstance(search, dict) or search.get("mode") != "regex":
+        return False
+    pattern = str(search.get("value") or "")
+    if not (pattern.startswith("^") and pattern.endswith("$")):
+        return False
+    literal = re.sub(r"\\[.\-]", "", pattern[1:-1])
+    return bool(literal) and re.fullmatch(r"[A-Za-z0-9_\-]+", literal) is not None
+
+
+def refuse_lone_device(kind: str, params: dict[str, Any], selection: dict[str, Any]) -> None:
+    """Raise ``ValueError`` for a configuration value compared on a single
+    named device: that grades one device, which is compliance's question."""
+    if kind == "same_value" and params.get("value") == "config" and names_one_device(selection):
+        raise ValueError(
+            "selection: A value taken from the configuration is compared between devices; "
+            "a single named device has nothing to be compared with. Use a compliance rule for one device"
+        )

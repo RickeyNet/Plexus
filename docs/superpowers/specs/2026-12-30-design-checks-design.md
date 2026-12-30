@@ -1,8 +1,48 @@
 # Design checks: how several devices should fit together
 
-Status: proposed. Nothing is built. The decisions below were made by the
-assistant from the code as it stands and have not been reviewed by the
-owner. "Today" marks what the code does now; everything else is proposed.
+Status: proposed, partly built. Built: the three tables, the settings of
+every kind, selections, and the API that creates, reads, changes, copies,
+switches off and deletes checks, shows the devices a selection covers, and
+grants, changes and ends exceptions (see "Built so far"). Not built: any
+evaluation, so no check has a result or raises an alert yet. The decisions
+below were made by the assistant from the code as it stands and have not
+been reviewed by the owner. "Today" marks what the code does now;
+everything else is proposed.
+
+## Built so far
+
+`netcontrol/design_checks.py`, `netcontrol/routes/design_checks.py`,
+`routes/db/design_checks.py`, migration 0270. Where the build settles
+something this document left open:
+
+- **Routes.** As under "Where it lives", without `.../results` and
+  `.../run`, and with `GET .../{id}`, `GET .../{id}/devices` (the devices
+  covered now) and `POST .../{id}/copy` (a copy, switched off, without
+  results or exceptions). An exception is changed and ended at
+  `.../{id}/exceptions/{exception id}`.
+- **Fields.** `selection` and, for `linked_to` and `root_in_set`,
+  `second_selection` (the devices to be linked to; the devices whose
+  spanning tree is read). **One end is enough** is `one_end` in `params`.
+  **Oldest reading accepted** is `max_age_hours`; the schedule is
+  `interval_minutes`.
+- **The preview** shows the devices of each selection and warns when there
+  is nothing to compare. Subjects and readings are counted once a kind is
+  evaluated.
+- **`revision`** counts every change of a check, not only a change of what
+  is checked, so that the second of two users always gets the 409.
+- **A change of the kind or its settings** on a check with exceptions that
+  hold answers 409 with their number, and is made when sent again with
+  `end_exceptions`. The answer says how many were ended.
+- **Switching a check off or on** drops its results and resolves its
+  alerts; its exceptions stay.
+- **A changed selection** makes the check due at once; the run drops the
+  subjects no longer covered.
+- **A limited user sees an exception** only when a stored result of its
+  subject names devices that are all theirs to read.
+- **`link_mtu`** is refused until the MTU is collected. The other ten kinds
+  can be saved, though none is evaluated yet.
+- **A single named device** is a selection whose only way to match is a
+  search for one whole name (`^name$`).
 
 ## Why
 
