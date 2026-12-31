@@ -430,7 +430,7 @@ def test_api_collect_now_stores_the_inventory(api, monkeypatch):  # noqa: F811
     data = snapshot.json()
     assert data["provider"] == "vsphere" and data["org"]["name"] == "Lab vCenter"
     assert data["org"]["id"] == sample.VCENTER_INSTANCE_UUID and data["org"]["url"] == sample.VCENTER_URL
-    # Stored as read; nothing of it is drawn or tracked yet.
+    # Stored as read; nothing of it is drawn.
     assert data["nodes"] == [] and data["edges"] == [] and data["sites"] == []
     inventory = data["inventory"]
     assert inventory["complete"] is True and all(inventory["complete_lists"].values())

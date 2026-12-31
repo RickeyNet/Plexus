@@ -1,8 +1,8 @@
 """Availability tracking of the entities that integrations collect.
 
 ``record_snapshot_states`` is called after every stored collection (a Meraki,
-Cato, FMC, Panorama, Appgate or OPNsense snapshot, an AWS, Azure or GCP
-discovery; see
+Cato, FMC, Panorama, Appgate, OPNsense or VMware vSphere snapshot, an AWS,
+Azure or GCP discovery; see
 ``netcontrol.routes.meraki_topology``). It extracts the state of every
 tracked entity (``netcontrol.integrations.availability``), records the
 changes (``routes.db.topology_availability``) and raises an alert when an
@@ -98,6 +98,7 @@ PROVIDER_LABELS = {
     "panorama": "Panorama",
     "appgate": "Appgate SDP",
     "opnsense": "OPNsense",
+    "vsphere": "VMware vSphere",
     "aws": "AWS",
     "azure": "Azure",
     "gcp": "GCP",

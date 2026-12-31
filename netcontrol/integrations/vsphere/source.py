@@ -9,9 +9,10 @@ vCenter answers so that another server behind the same address is refused
 before it is sent the password. An ESXi host gives no such ID and has none.
 
 A collection stores the inventory as it was read (``snapshot["inventory"]``,
-the collector's result) with its counts. It puts nothing on the map and
-feeds no availability, SLA or software tracking yet: the snapshot has no
-nodes, sites or edges.
+the collector's result) with its counts. It puts nothing on the map (the
+snapshot has no nodes, sites or edges) and feeds no software tracking yet.
+Availability tracking reads the hosts, clusters, datastores and virtual
+machines from the stored inventory (``vsphere.availability``).
 """
 
 from __future__ import annotations
@@ -173,7 +174,7 @@ def source_detail(summary: dict[str, Any]) -> str:
 def build_snapshot(raw: dict, _inventory: object = None) -> dict[str, Any]:
     """What a collection stores: the inventory as read, its counts and the
     parts that could not be read as collection warnings. No nodes, sites or
-    edges: nothing of it is drawn or tracked yet (see the module docstring)."""
+    edges: nothing of it is drawn (see the module docstring)."""
     found = raw.get("source")
     source: dict[str, Any] = found if isinstance(found, dict) else {}
     name = str(raw.get("name") or source.get("name") or "vSphere")

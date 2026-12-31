@@ -123,8 +123,11 @@ datastores and virtual switches. It never changes anything on the server.
 Each collection stores what it read with the source, and its clusters,
 hosts and virtual machines appear on this page (see
 [What a collection puts on this page](#what-a-collection-puts-on-this-page)).
-**It is not drawn on the map and not tracked for availability, SLA or
-software versions yet** (gap).
+Its hosts, clusters, datastores and virtual machines are tracked for
+availability and SLA (see
+[Availability of a vSphere source](#availability-of-a-vsphere-source)).
+**It is not drawn on the map and not tracked for software versions yet**
+(gap).
 
 ### Where it is and what you need
 
@@ -234,6 +237,53 @@ How the sync treats what is there:
 
 Not stored (gap): the host a machine runs on, its datastores, its resource
 pool and whether an adapter is connected.
+
+### Availability of a vSphere source
+
+Every collection records the state of each host, cluster, datastore and
+virtual machine it read. They appear under **Monitoring > Availability & SLA > Integrations**
+with the entities of the other sources (hosts and virtual machines as
+devices, clusters and datastores as services), with their state changes,
+outage history and uptime, and an SLA target can be set on them. A change
+to **down** or **degraded** raises an alert, once, and a return to **up**
+resolves it. When the host is also an inventory host (matched as described
+under **Hosts are linked, never added**), the alert is raised on that host.
+
+| What vSphere reports | State |
+|---|---|
+| Host connected and powered on | Up; degraded while its overall status is yellow or red |
+| Host not responding, or powered off | Down |
+| Host in maintenance mode, in standby, or disconnected from vCenter | Unknown |
+| Virtual machine powered on and connected | Up; degraded while its overall status is yellow or red |
+| Virtual machine powered on whose files cannot be reached or whose configuration is invalid | Down |
+| Virtual machine powered off or suspended | Unknown |
+| Virtual machine powered on that vCenter has lost (its host is disconnected, or it is orphaned) | Unknown |
+| Datastore accessible | Up; degraded while its overall status is yellow or red |
+| Datastore not accessible while a host that mounts it is in service or down | Down |
+| Datastore not accessible and mounted only by hosts in maintenance mode, in standby or disconnected | Unknown |
+| Cluster with a host in service | Up; degraded while its overall status is yellow or red |
+| Cluster with no host in service and at least one host down | Down |
+| Cluster whose hosts are all in maintenance mode, in standby or disconnected | Unknown |
+
+**Unknown is not an outage.** Time in the unknown state counts neither for
+nor against uptime, raises no alert and closes none. So a machine someone
+switched off and a host in maintenance mode (also while it restarts) cost
+no uptime and breach no SLA target; an entity that was unknown for the
+whole SLA window shows **No data**.
+
+**A vCenter that cannot be reached makes nothing look down.** A collection
+that fails stores nothing and changes no state: the source shows the
+failure. When only a part of the inventory could not be read, what that
+part would have reported turns unknown until the next complete read, and
+nothing is removed. A host, datastore or machine is removed from tracking
+only when a complete collection no longer reports it.
+
+Gaps: a standalone host's compute resource is not tracked apart from its
+host; virtual switches, physical adapters and virtual adapters are not
+tracked; a datastore in maintenance mode is not told apart (the collection
+does not read it); vSphere reports no latency, jitter or loss, so those
+SLA metrics show **No data**; and the state is read at each collection
+only (hourly by default), not in between.
 
 ### API
 

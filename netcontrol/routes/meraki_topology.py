@@ -228,12 +228,14 @@ from netcontrol.integrations.pathtrace.source_user import MAX_SOURCE_USER_CHARS,
 from netcontrol.integrations.provider_keys import LEGACY_PROVIDERS, provider_key
 from netcontrol.integrations.remote_users import apply_user_directory, find_users
 from netcontrol.integrations.vsphere import source as vsphere_source
+from netcontrol.integrations.vsphere.availability import INVENTORY_HOST_KEY as VSPHERE_INVENTORY_HOST_KEY
 from netcontrol.integrations.vsphere.client import (
     VsphereApiError,
     VsphereClient,
     validate_base_url as validate_vsphere_base_url,
 )
 from netcontrol.integrations.vsphere.collector import check_access as check_vsphere_access, collect_vsphere
+from netcontrol.integrations.vsphere.records import match_inventory_host as match_vsphere_inventory_host
 from netcontrol.integrations.vsphere.sample import (
     SAMPLE_USERNAME as SAMPLE_VSPHERE_USERNAME,
     VCENTER_URL as SAMPLE_VSPHERE_URL,
@@ -1789,6 +1791,29 @@ async def _virtualization_changed(org: dict, snapshot: dict) -> None:
         LOGGER.warning("vsphere: virtual machine sync failed for source %s", org.get("id"), exc_info=True)
 
 
+async def _note_vsphere_inventory_hosts(snapshot: dict) -> None:
+    """Before a vSphere collection is stored: note on each collected host
+    the inventory host it is (``records.match_inventory_host``: exactly one
+    by name or address), so that its availability alerts are raised on that
+    host (``vsphere.availability.INVENTORY_HOST_KEY``). Best-effort; never
+    raises."""
+    inventory = snapshot.get(vsphere_source.INVENTORY_KEY)
+    collected = inventory.get("hosts") if isinstance(inventory, dict) else None
+    if not isinstance(collected, list) or not collected:
+        return
+    try:
+        inventory_hosts = await db.get_all_hosts(thin=True)
+        for host in collected:
+            if not isinstance(host, dict):
+                continue
+            host.pop(VSPHERE_INVENTORY_HOST_KEY, None)
+            host_id = match_vsphere_inventory_host(host.get("name"), inventory_hosts)
+            if host_id is not None:
+                host[VSPHERE_INVENTORY_HOST_KEY] = host_id
+    except Exception:  # noqa: BLE001 - the collection is stored without the matches
+        LOGGER.warning("vsphere: hosts not matched to the inventory", exc_info=True)
+
+
 async def _virtualization_source_deleted() -> None:
     """A vSphere source was deleted: its virtual machines are kept and set
     offline. Best-effort; never raises."""
@@ -1810,6 +1835,8 @@ async def _store_snapshot(org: dict, snapshot: dict, *, user: str, started: floa
     # earlier collections saw are carried forward (``remote_users``).
     previous = await latest_snapshot_of(org["id"])
     apply_user_directory(snapshot, previous[1] if previous else None, now=datetime.now(UTC))
+    if _provider_of(org) == PROVIDER_VSPHERE:
+        await _note_vsphere_inventory_hosts(snapshot)
     # Tunnel traffic rates since the last reading of each tunnel's counters.
     await record_collection_traffic(_provider_of(org), org["id"], snapshot)
     snapshot_id = await db.create_meraki_snapshot(org["id"], snapshot, built_by=user, duration_seconds=duration)

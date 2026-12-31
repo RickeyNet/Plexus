@@ -14,10 +14,12 @@ ever changed on the server:
   ``source``     - the reader as a source under Sources: its settings, the
                    messages of a failed test, and the snapshot a collection
                    stores (the inventory as read; nothing is drawn)
+  ``availability`` - the state of each host, cluster, datastore and virtual
+                   machine for the shared availability and SLA tracking
 
 A source is added, tested, collected and removed through
 ``netcontrol.routes.meraki_topology`` (provider ``vsphere``). Using what a
-collection stored (bindings, observations, placement history),
-availability and SLA and software tracking are separate work described in
+collection stored (bindings, observations, placement history) and
+software tracking are separate work described in
 ``docs/superpowers/specs/2026-12-29-vsphere-hyper-v-collection-design.md``.
 """
