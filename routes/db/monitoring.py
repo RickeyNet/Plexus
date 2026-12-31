@@ -113,6 +113,7 @@ __all__ = [
     "list_open_monitoring_alerts_by_metric",
     "set_alert_causes",
     "create_route_snapshot",
+    "confirm_route_snapshot",
     "get_route_snapshots",
     "get_latest_route_snapshot",
     "get_latest_route_snapshots_for_hosts",
@@ -2696,6 +2697,18 @@ async def create_route_snapshot(
         )
         await db.commit()
         return cursor.lastrowid
+    finally:
+        await db.close()
+
+
+async def confirm_route_snapshot(snapshot_id: int) -> None:
+    """Record that a read just found the host's table as this snapshot
+    holds it: a snapshot is stored only when the table changed, so this is
+    how old an unchanged table is known to be."""
+    db = await _dbcore.get_db()
+    try:
+        await db.execute("UPDATE route_snapshots SET checked_at = datetime('now') WHERE id = ?", (int(snapshot_id),))
+        await db.commit()
     finally:
         await db.close()
 

@@ -4,9 +4,10 @@ Status: proposed, partly built. Built: the three tables, the settings of
 every kind, selections, and the API that creates, reads, changes, copies,
 switches off and deletes checks, shows the devices a selection covers, and
 grants, changes and ends exceptions; and running by hand the kinds that
-compare the two ends of a link, with their results (see "Built so far").
+compare the two ends of a link and the kinds that say what routing should
+look like, with their results (see "Built so far" and "Routing").
 Not built: the schedule, alerts, the confirmation round, and the evaluation
-of `link_subnet` and of the kinds that are not about a link. The decisions
+of `link_subnet`, `gateway_group` and the kinds about a set of devices. The decisions
 below were made by the assistant from the code as it stands and have not
 been reviewed by the owner. "Today" marks what the code does now;
 everything else is proposed.
@@ -15,8 +16,9 @@ everything else is proposed.
 
 `netcontrol/design_checks.py`, `netcontrol/design_links.py` (pure: the
 links, the readings and the comparison of two link ends),
+`netcontrol/design_routing.py` (pure: the routing kinds, see "Routing"),
 `netcontrol/routes/design_checks.py`, `routes/db/design_checks.py`,
-migrations 0273 and 0274. Where the build settles something this document
+migrations 0273, 0274 and 0280. Where the build settles something this document
 left open:
 
 - **Link ends are compared by a run by hand.** `POST .../{id}/run`
@@ -24,8 +26,8 @@ left open:
   `link_native_vlan`, `link_port_channel` and `link_ospf` on the stored
   data and replaces the check's results in one transaction; `GET
   .../{id}/results` reads them. Every result holds both ends: device, port,
-  value, when it was read and, for an end not read, why. Any other kind
-  answers 409 to a run.
+  value, when it was read and, for an end not read, why. The routing kinds
+  run the same way ("Routing"). Any other kind answers 409 to a run.
 - **`link_native_vlan`** is a twelfth kind, apart from `link_vlans`, so
   that a platform whose native VLAN is not read still has its allowed
   VLANs compared. It compares two trunks; a link with an access port on
@@ -187,6 +189,55 @@ differ. Which devices are named as differing is decided by the majority:
 the value held by more than half of **all** devices of the set, read or
 not. With no such value the result names no device: "4 read 17.9.4, 4 read
 17.6.5".
+
+### Routing
+
+What routing should look like, judged by `netcontrol/design_routing.py` on
+the `ospf` and `bgp` routing state captures (read on Cisco IOS and IOS-XE
+and Fortinet FortiOS; every other platform is *not read* with the reason),
+the stored route table (`route_snapshots`, every platform whose table the
+path trace parses) and `interface_addresses`. A neighbor, a BGP peer or a
+next hop is an address: it is tied to a device through the interface
+addresses, the addresses the captures themselves name (an OSPF interface,
+the local end of a BGP session) and the address a device is managed at; an
+OSPF neighbor also through its router ID.
+
+| Kind | Passes when | Example | Subject |
+|---|---|---|---|
+| `routing_neighbors` | Every device of the selection holds a neighbor of `protocol` (`ospf`: FULL or 2WAY; `bgp`: Established) with every device of the second selection, or with at least `min_neighbors` of them (0, the default: every one) | Selection: role Edge; second selection: role Core. `edge-01` lists `core-02` in state INIT: **fail**, "edge-01 holds no OSPF neighbor with core-02 (core-02 is held in state INIT)" | The device |
+| `unique_router_id` | No two devices of the selection use the same router ID of `protocol` | `edge-01` and `fw-01` both print 192.0.2.1: **fail**, "edge-01 and fw-01 both use OSPF router ID 192.0.2.1" | The selection |
+| `bgp_session` | As under "Devices that share something": each lists the other, both Established, and the AS each expects is the other's own | "edge-01 expects AS 64999, fw-01 is AS 64500" | The pair of devices |
+| `ospf_area` | The OSPF interfaces that two or more chosen devices have in one network are in one area (`0` and `0.0.0.0` are one area) | "On 198.51.100.0/24, edge-01 Gi0/0/0 is in area 0.0.0.0, fw-01 port1 is in area 0.0.0.1" | The network |
+| `route_path` | Every device of the selection has a route to exactly `network` (a prefix, or `default`) in its global table whose next hops all belong to devices of the second selection, the preferred path; with `backup_via` (a selection, kept in `params`), its BGP table also holds a valid path through a next hop not in use that belongs to a device of that selection | "edge-01 reaches 203.0.113.0/24 through core-02 (198.51.100.4), which is not a device of the preferred path"; "edge-01 holds no second path to 203.0.113.0/24" | The device |
+| `default_route` | Every device of the selection has an IPv4 default route in its global table; with `learned` (`static`, `ospf` or `bgp`), learned that way | "fw-01 has no default route"; "edge-01 learns its default route from Static route, not from BGP" | The device |
+
+Where the build settles something:
+
+- **A reading that is missing never passes**, as for links. A failure is
+  decided from part of the readings only when it is certain: two devices
+  already read the same router ID whatever a third reads; a session one
+  end holds in Idle fails whatever the other end says. A neighbor or next
+  hop that can be tied to no device decides nothing while the addresses of
+  a device it could be were never collected.
+- **A device that could not be read has a result of its own** for
+  `bgp_session` and `ospf_area` (*not read*, with the reason), since its
+  sessions and networks are not known: no subject is silently absent.
+- **A device that does not run the protocol** fails `routing_neighbors`
+  ("does not run OSPF") and is left out of `unique_router_id`.
+- **The backup path is read from the BGP table only.** A network the BGP
+  table does not hold (learned from OSPF or a static route, or a public
+  prefix the capture does not keep) is *not read* for its backup; the
+  second OSPF path is not worked out here.
+- **The age of a route table** is the last read that found it unchanged:
+  `route_snapshots.checked_at` (migration 0280), set by every read whose
+  text equals the stored one, since a row is written only on a change. A
+  row never confirmed is as old as its `captured_at`. A table past the
+  capture limit that does not hold the route is *not read*.
+- **A device of the preferred path** in the selection is not judged on
+  reaching itself. A device in both selections of `routing_neighbors` is
+  not its own neighbor.
+- **Not judged:** VRFs other than the global table, IPv6 sessions, the age
+  of the interface addresses, and OSPF timers or authentication.
 
 ## Choosing devices
 
