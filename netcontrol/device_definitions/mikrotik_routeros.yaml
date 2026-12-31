@@ -1,0 +1,129 @@
+# MikroTik routers running RouterOS: what the monitoring poll reads from
+# one. Format: netcontrol/device_definitions/__init__.py. Every number is
+# taken from the MIKROTIK-MIB file MikroTik publishes with RouterOS, or from
+# a standard MIB its manual says the agent answers; the notes list each
+# object and say what MikroTik does not document.
+
+schema: 1
+key: mikrotik_routeros
+revision: 1
+title: MikroTik RouterOS
+vendor: MikroTik
+device_type: mikrotik_routeros
+os: routeros
+category: router
+
+match:
+  # MikroTik's enterprise number, and an answer to the RouterOS software
+  # version object (mtxrLicVersion): MikroTik does not document the
+  # sysObjectID value itself.
+  sys_object_id: ["1.3.6.1.4.1.14988"]
+  answers: ["1.3.6.1.4.1.14988.1.1.4.4.0"]
+
+identity:
+  name:
+    - oid: "1.3.6.1.2.1.1.5.0"                 # sysName
+  model:
+    - oid: "1.3.6.1.4.1.14988.1.1.7.9.0"       # mtxrBoardName
+  serial:
+    - oid: "1.3.6.1.4.1.14988.1.1.7.3.0"       # mtxrSerialNumber
+  version:
+    - oid: "1.3.6.1.4.1.14988.1.1.4.4.0"       # mtxrLicVersion, "software version"
+
+cpu:
+  oid: "1.3.6.1.2.1.25.3.3.1.2"                # hrProcessorLoad, a row per core
+  walk: true
+memory:
+  used: "1.3.6.1.2.1.25.2.3.1.6"               # hrStorageUsed of the hrStorageRam row
+  free: ""
+  total: "1.3.6.1.2.1.25.2.3.1.5"              # hrStorageSize
+uptime:
+  oid: "1.3.6.1.2.1.1.3"                       # sysUpTime
+
+health:
+  # A single object, not a table: its one instance (.0) is the one row.
+  - table: power_supplies
+    kinds: [power]
+    state_oid: "1.3.6.1.4.1.14988.1.1.3.15"    # mtxrHlPowerSupplyState, "PSU state ok"
+    states:
+      0: ["false", down]
+      1: ["true", ok]
+  - use: standard                # BGP, OSPF, IS-IS, VRRP, PoE, LACP
+
+readings:
+  - metric_name: routeros_backup_psu_ok
+    label: Backup power supply state OK (1 yes, 0 no)
+    oid: "1.3.6.1.4.1.14988.1.1.3.16.0"        # mtxrHlBackupPowerSupplyState
+    type: gauge
+  - metric_name: routeros_temperature
+    label: Temperature
+    oid: "1.3.6.1.4.1.14988.1.1.3.10.0"        # mtxrHlTemperature, one decimal place
+    type: gauge
+    transform: "x / 10"
+  - metric_name: routeros_cpu_temperature
+    label: Processor temperature
+    oid: "1.3.6.1.4.1.14988.1.1.3.11.0"        # mtxrHlProcessorTemperature, one decimal place
+    type: gauge
+    transform: "x / 10"
+  - metric_name: routeros_fan1_rpm
+    label: Fan 1 speed (RPM)
+    oid: "1.3.6.1.4.1.14988.1.1.3.17.0"        # mtxrHlFanSpeed1
+    type: gauge
+  - metric_name: routeros_fan2_rpm
+    label: Fan 2 speed (RPM)
+    oid: "1.3.6.1.4.1.14988.1.1.3.18.0"        # mtxrHlFanSpeed2
+    type: gauge
+
+notes: |
+  Sources (object OIDs before the instance or row index). MIKROTIK-MIB
+  (MikroTik, 2024-05-09) is the file MikroTik publishes with RouterOS
+  (download.mikrotik.com, RouterOS 7.16). The RouterOS manual (SNMP) lists
+  HOST-RESOURCES-MIB and IF-MIB among the standard MIBs the agent answers.
+  SNMPv2-MIB::sysObjectID 1.3.6.1.2.1.1.2
+  SNMPv2-MIB::sysUpTime 1.3.6.1.2.1.1.3
+  SNMPv2-MIB::sysName 1.3.6.1.2.1.1.5
+  HOST-RESOURCES-MIB::hrStorageType 1.3.6.1.2.1.25.2.3.1.2
+  HOST-RESOURCES-MIB::hrStorageAllocationUnits 1.3.6.1.2.1.25.2.3.1.4
+  HOST-RESOURCES-MIB::hrStorageSize 1.3.6.1.2.1.25.2.3.1.5
+  HOST-RESOURCES-MIB::hrStorageUsed 1.3.6.1.2.1.25.2.3.1.6
+  HOST-RESOURCES-MIB::hrProcessorLoad 1.3.6.1.2.1.25.3.3.1.2
+  MIKROTIK-MIB::mikrotik 1.3.6.1.4.1.14988
+  MIKROTIK-MIB::mikrotikExperimentalModule 1.3.6.1.4.1.14988.1
+  MIKROTIK-MIB::mtxrHlTemperature 1.3.6.1.4.1.14988.1.1.3.10
+  MIKROTIK-MIB::mtxrHlProcessorTemperature 1.3.6.1.4.1.14988.1.1.3.11
+  MIKROTIK-MIB::mtxrHlPowerSupplyState 1.3.6.1.4.1.14988.1.1.3.15
+  MIKROTIK-MIB::mtxrHlBackupPowerSupplyState 1.3.6.1.4.1.14988.1.1.3.16
+  MIKROTIK-MIB::mtxrHlFanSpeed1 1.3.6.1.4.1.14988.1.1.3.17
+  MIKROTIK-MIB::mtxrHlFanSpeed2 1.3.6.1.4.1.14988.1.1.3.18
+  MIKROTIK-MIB::mtxrLicVersion 1.3.6.1.4.1.14988.1.1.4.4
+  MIKROTIK-MIB::mtxrSerialNumber 1.3.6.1.4.1.14988.1.1.7.3
+  MIKROTIK-MIB::mtxrBoardName 1.3.6.1.4.1.14988.1.1.7.9
+
+  CPU and memory. The MikroTik module holds no CPU or memory object: the
+  standard HOST-RESOURCES-MIB objects are read, which the manual says the
+  agent answers.
+  The two power supply objects are BoolValue (false 0, true 1) and mean
+  "PSU state ok" and "backup PSU state ok". The first is the power supply
+  check's one item ("Power supply 0", after its instance); a device may
+  have one item of a kind from one object only, so the backup supply is a
+  reading, and an alert rule on the reading can raise an alert for it.
+
+  Gaps, stated and not guessed:
+  Recognition. Neither the MIB nor the manual says what sysObjectID or
+  sysDescr a router reports. A device whose sysObjectID lies under
+  MikroTik's enterprise number and which answers mtxrLicVersion is taken
+  as RouterOS; a MikroTik device that answers neither is not matched.
+  Which objects a board answers. The manual does not say which boards
+  answer which health objects. A board without the sensor shows nothing.
+  Temperature. The MIB gives one decimal place (DISPLAY-HINT "d-1") and no
+  unit for the Temperature type; its mtxrGaugeUnit names celsius as the
+  only temperature unit. A reading only: there is no state or threshold.
+  Fans. A speed with no state: a reading, and no alert of itself.
+  mtxrGaugeTable (1.3.6.1.4.1.14988.1.1.3.100, a name, a value and a unit
+  per row) is not read: one column holds values of six units, and the MIB
+  does not say what a value of the unit "status" means. Whether a board
+  answers it, the objects above, or both is not documented. The voltages,
+  current and power (mtxrHlVoltage and others) are not read.
+  Model. The form of mtxrBoardName is not given. SwOS devices are not
+  matched: no MikroTik module describes them.
+  Not run against a device.
