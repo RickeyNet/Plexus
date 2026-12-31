@@ -16,6 +16,14 @@ once to check all of it (``records.read_records``), then in batches into
 one transaction that replaces the feed's rows. Any failure keeps the
 stored rows and records a short message of this module's own. The
 directory is removed afterwards.
+
+A feed made of monthly documents (``Feed.documents``, the Windows feed) is
+downloaded one document at a time, each appended to the parser's one input
+file after a line with its length, oldest first. Every document must
+arrive: a month left out would hide its vulnerabilities, so one failed
+download fails the sync and keeps the stored feed. Only the current
+month's document may be missing, and only up to the day Microsoft
+releases it by.
 """
 
 from __future__ import annotations
@@ -33,7 +41,7 @@ from routes.db import os_cves as store
 
 from netcontrol.integrations.os_cves import sandbox
 from netcontrol.integrations.os_cves.assessment import MAX_FEED_AGE
-from netcontrol.integrations.os_cves.feeds import FEEDS, MIB, Feed
+from netcontrol.integrations.os_cves.feeds import FEEDS, MIB, WINDOWS_RELEASED_BY_DAY, Feed, document_ids
 from netcontrol.integrations.os_cves.records import RecordError, Summary, read_records
 from netcontrol.routes.net_guard import OutboundRequestError
 from netcontrol.routes.outbound_http import DownloadError, ResponseTooLargeError, download_to_file
@@ -49,6 +57,8 @@ INITIAL_DELAY_SECONDS = 90
 DOWNLOAD_SECONDS = 900.0
 BATCH_ROWS = 5000
 INPUT_NAME = "feed.download"
+PART_NAME = "document.download"
+COPY_BYTES = 1024 * 1024
 _lock = asyncio.Lock()
 # Injectable for tests (httpx.MockTransport).
 TRANSPORT: Any = None
@@ -157,6 +167,66 @@ async def _store(workdir: Path, feed: Feed, index: int, fetched_at: str) -> str:
     return "ok"
 
 
+async def _store_checked(workdir: Path, feed: Feed, index: int, fetched_at: str) -> str:
+    """``_store``, with every failure as the feed's outcome text."""
+    try:
+        return await _store(workdir, feed, index, fetched_at)
+    except (sandbox.ParserError, RecordError) as exc:
+        return str(exc)[:200]  # messages of those modules' own
+    except Exception as exc:  # noqa: BLE001 - the stored feed stays as it was
+        LOGGER.warning("os_cves: storing %s failed: %s", feed.key, type(exc).__name__)
+        return f"storing the feed failed ({type(exc).__name__})"
+
+
+def _append(part: Path, target: Path) -> None:
+    """Add the document ``part`` to the parser input ``target`` after a
+    line with its length, and remove it. The bytes are copied, never read."""
+    with open(part, "rb") as source, open(target, "ab") as output:
+        output.write(f"{part.stat().st_size}\n".encode("ascii"))
+        shutil.copyfileobj(source, output, COPY_BYTES)
+    part.unlink()
+
+
+def _not_released_yet(exc: BaseException, name: str, names: list[str], now: datetime) -> bool:
+    """The current month's document, not found, up to its release day."""
+    return (
+        isinstance(exc, DownloadError)
+        and "HTTP 404," in str(exc)
+        and name == names[-1]
+        and len(names) > 1
+        and now.day <= WINDOWS_RELEASED_BY_DAY
+    )
+
+
+async def _sync_documents(feed: Feed, now: datetime) -> dict[str, str]:
+    workdir = Path(await asyncio.to_thread(tempfile.mkdtemp, prefix="plexus-os-cve-"))
+    try:
+        fetched_at = datetime.now(UTC).isoformat()
+        names = document_ids(now, feed.documents)
+        part = workdir / PART_NAME
+        for name in names:
+            try:
+                await download_to_file(
+                    feed.url + name,
+                    str(part),
+                    max_bytes=feed.max_bytes,
+                    total_timeout_s=DOWNLOAD_SECONDS,
+                    transport=TRANSPORT,
+                )
+            except Exception as exc:  # noqa: BLE001 - every failure becomes a feed status
+                if not _not_released_yet(exc, name, names, now):
+                    return {feed.key: download_error(exc, feed)}
+                await asyncio.to_thread(part.unlink, True)
+                continue
+            try:
+                await asyncio.to_thread(_append, part, workdir / INPUT_NAME)
+            except OSError as exc:
+                return {feed.key: download_error(exc, feed)}
+        return {feed.key: await _store_checked(workdir, feed, 0, fetched_at)}
+    finally:
+        await asyncio.to_thread(shutil.rmtree, workdir, True)
+
+
 async def _sync_url(url: str, group: list[Feed]) -> dict[str, str]:
     results: dict[str, str] = {}
     workdir = Path(await asyncio.to_thread(tempfile.mkdtemp, prefix="plexus-os-cve-"))
@@ -175,13 +245,7 @@ async def _sync_url(url: str, group: list[Feed]) -> dict[str, str]:
                 results[feed.key] = download_error(exc, feed)
             return results
         for index, feed in enumerate(group):
-            try:
-                results[feed.key] = await _store(workdir, feed, index, fetched_at)
-            except (sandbox.ParserError, RecordError) as exc:
-                results[feed.key] = str(exc)[:200]  # messages of those modules' own
-            except Exception as exc:  # noqa: BLE001 - the stored feed stays as it was
-                LOGGER.warning("os_cves: storing %s failed: %s", feed.key, type(exc).__name__)
-                results[feed.key] = f"storing the feed failed ({type(exc).__name__})"
+            results[feed.key] = await _store_checked(workdir, feed, index, fetched_at)
         return results
     finally:
         await asyncio.to_thread(shutil.rmtree, workdir, True)
@@ -197,13 +261,20 @@ async def sync(force: bool = False, now: datetime | None = None) -> dict[str, An
             return {"status": "disabled", "feeds": {}}
         now = now or datetime.now(UTC)
         groups: dict[str, list[Feed]] = {}
+        monthly: list[Feed] = []
         for row in await store.list_feeds():
             feed = FEEDS.get(row["feed"])
-            if feed is not None and due(row, now, force):
+            if feed is None or not due(row, now, force):
+                continue
+            if feed.documents:
+                monthly.append(feed)
+            else:
                 groups.setdefault(feed.url, []).append(feed)
         results: dict[str, str] = {}
         for url, group in groups.items():
             results.update(await _sync_url(url, group))
+        for feed in monthly:
+            results.update(await _sync_documents(feed, now))
         for key, outcome in results.items():
             if outcome != "ok":
                 await store.record_failure(key, outcome)

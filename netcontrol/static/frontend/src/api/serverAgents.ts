@@ -21,6 +21,19 @@ export type StorageReading = {
   windows?: Record<'physical_disks' | 'pools' | 'virtual_disks', WindowsStorageCheck>;
 };
 export type SmartReading = Check & { total?: number; disks?: { name: string; health: 'passed' | 'failing' | 'unknown' }[] };
+/** One Windows Firewall profile; a value the agent could not read is absent. */
+export type FirewallProfile = {
+  name: 'domain' | 'private' | 'public'; enabled?: boolean; inbound?: 'block' | 'allow'; connected?: boolean;
+};
+export type FirewallReading = Check & {
+  backend?: string; active?: boolean; incoming?: string; default_zone?: string;
+  active_zones?: string[]; input_policies?: string[]; profiles?: FirewallProfile[];
+};
+/** Microsoft Defender on a Windows server; a value the agent could not read is absent. */
+export type DefenderReading = Check & {
+  mode?: 'active' | 'passive' | 'off'; antivirus_enabled?: boolean; realtime_enabled?: boolean;
+  signature_age_days?: number;
+};
 export interface AgentSummary {
   host_id: number;
   hostname: string;
@@ -35,15 +48,13 @@ export interface AgentDetail extends AgentSummary {
     storage?: StorageReading;
   };
   posture: null | {
-    source?: 'canonical' | 'dnf' | 'arch' | 'debian'; release?: string; codename?: string; kernel?: string;
+    source?: 'canonical' | 'dnf' | 'arch' | 'debian' | 'windows'; release?: string; codename?: string; kernel?: string;
     updates: UpdateCheck;
     /** Plexus's assessment of `packages`, or the check a DNF host or an earlier agent sent. */
     cves?: AdvisoryReading;
     packages?: PackagesCheck;
-    firewall: Check & {
-      backend?: string; active?: boolean; incoming?: string; default_zone?: string;
-      active_zones?: string[]; input_policies?: string[];
-    };
+    firewall: FirewallReading;
+    defender?: DefenderReading;
     unattended?: Check & { configured?: boolean };
     image_cves?: Check & { total?: number; images?: Record<string, AdvisoryReading> };
     smart?: SmartReading;

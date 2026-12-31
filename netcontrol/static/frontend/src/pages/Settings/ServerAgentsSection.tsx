@@ -21,7 +21,7 @@ import { checkStatus } from '@/lib/hostCheckStatus';
 import { metricPoints as points } from '@/lib/metricPoints';
 
 import { FormRow } from './FormFields';
-import { CveResults, DockerResults, PackageInventory, PostureHistory, StorageResults } from './HostMonitorReadings';
+import { CveResults, DockerResults, PackageInventory, PostureHistory, StorageResults, WindowsPosture } from './HostMonitorReadings';
 import { OsCveFeedStatus } from './OsCveFeedStatus';
 import { SectionCard } from './SectionCard';
 
@@ -82,12 +82,12 @@ function Details({ hostId, now, onClose }: { hostId: number; now: number; onClos
                   ))}</ul> : <p>No monitored filesystems.</p>}
                 </div>
                 <div>
-                  <h5>Required systemd services</h5>
+                  <h5>{health.distro === 'windows' ? 'Required services' : 'Required systemd services'}</h5>
                   {Object.entries(health.services).length ? <ul>{Object.entries(health.services).map(([name, status]) => (
                     <li key={name}>{name}: {status}</li>
                   ))}</ul> : <p>No required services configured.</p>}
                 </div>
-                <DockerResults docker={health.docker} />
+                {health.distro !== 'windows' && <DockerResults docker={health.docker} />}
                 <StorageResults storage={health.storage} smart={posture?.smart} windows={health.distro === 'windows'} />
               </>
             )}
@@ -98,7 +98,8 @@ function Details({ hostId, now, onClose }: { hostId: number; now: number; onClos
               <p>Last read {formatBackendDateTime(data.posture_at)}</p>
               {lastPosture && now - lastPosture.getTime() > 7_200_000 && <Callout tone="warning">Security posture report is stale.</Callout>}
               {!posture && <p>No security posture report yet.</p>}
-              {posture && (
+              {posture?.source === 'windows' && <WindowsPosture updates={posture.updates} firewall={posture.firewall} defender={posture.defender} cves={posture.cves} packages={posture.packages} />}
+              {posture && posture.source !== 'windows' && (
                 <>
                   <p><strong>Firewall:</strong> {posture.firewall.status !== 'ok' ? checkStatus(posture.firewall) : [
                     posture.firewall.backend,
@@ -196,7 +197,7 @@ export function ServerAgentsSection() {
   return (
     <SectionCard
       title="Linux server agents"
-      description={<>Enroll inventory servers for health, patch and Docker monitoring. <GuideLink guide="Linux-Server-Monitoring">Agent setup guide</GuideLink></>}
+      description={<>Enroll Linux and Windows inventory servers for health, patch, firewall and Docker monitoring. <GuideLink guide="Linux-Server-Monitoring">Agent setup guide</GuideLink></>}
       actions={!enrolling && <button className="btn btn-sm btn-secondary" type="button" onClick={() => setEnrolling(true)}>Enroll a server</button>}
     >
       <div className="stack stack-sm">

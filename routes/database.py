@@ -2666,7 +2666,9 @@ CREATE TABLE IF NOT EXISTS server_agents (
     health_json   TEXT,
     posture_json  TEXT,
     -- 0175: the package inventory of the latest posture report, apart from it.
-    packages_json TEXT
+    packages_json TEXT,
+    -- 0276: where each Windows log was read to, so a repeated report stores nothing twice.
+    events_json   TEXT
 );
 
 -- 0174: vendor security feeds of the server-side Linux package CVE check

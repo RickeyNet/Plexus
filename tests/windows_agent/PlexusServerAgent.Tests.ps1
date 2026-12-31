@@ -10,6 +10,7 @@ BeforeAll {
     $repo = Resolve-Path (Join-Path $PSScriptRoot '..\..')
     Import-Module (Join-Path $repo 'deploy\windows\server-agent\PlexusServerAgent.psd1') -Force
     $FixturePath = Join-Path $PSScriptRoot 'health-report.json'
+    $PostureFixturePath = Join-Path $PSScriptRoot 'posture-report.json'
     $Settings = [pscustomobject]@{
         server   = 'https://plexus.example.net'
         services = @('W32Time', 'Dnscache', 'Spooler', 'Ghost', 'Hidden')
@@ -57,6 +58,31 @@ Describe 'Windows server agent' {
             MSFT_VirtualDisk = @([pscustomobject]@{ FriendlyName = 'Data'; HealthStatus = 0; OperationalStatus = @(2) })
         }
         $global:PlexusTestStatus = 204
+        $global:PlexusTestNow = [datetime]::new(2026, 1, 3, 12, 0, 0, [DateTimeKind]::Utc)
+        $global:PlexusTestSearched = [datetime]::new(2026, 1, 3, 11, 0, 0, [DateTimeKind]::Utc)
+        $global:PlexusTestUpdates = @(
+            [pscustomobject]@{ Title = '2026-01 Cumulative Update for Windows Server (KB5099001)'; Articles = @('5099001') }
+            [pscustomobject]@{ Title = 'Example Driver Update'; Articles = @() }
+        )
+        $global:PlexusTestRestart = $true
+        $global:PlexusTestFirewall = @(
+            [pscustomobject]@{ Name = 'Domain'; Enabled = 'True'; DefaultInboundAction = 'Block' }
+            [pscustomobject]@{ Name = 'Private'; Enabled = 1; DefaultInboundAction = 4 }
+            [pscustomobject]@{ Name = 'Public'; Enabled = 'False'; DefaultInboundAction = 'Allow' }
+        )
+        $global:PlexusTestNetworks = @([pscustomobject]@{ NetworkCategory = [uint32]2 })
+        $global:PlexusTestDefender = @([pscustomobject]@{
+            AMRunningMode = 'Normal'; AntivirusEnabled = $true; RealTimeProtectionEnabled = $true
+            AntivirusSignatureAge = [uint32]1
+        })
+        $global:PlexusTestAbsent = $false
+        $global:PlexusTestRevision = [int]2227
+        $global:PlexusTestHotfixes = @(
+            [pscustomobject]@{ HotFixID = 'KB5099002' }
+            [pscustomobject]@{ HotFixID = 'kb5099000 ' }
+            [pscustomobject]@{ HotFixID = 'KB5099002' }
+            [pscustomobject]@{ HotFixID = 'File 1' }
+        )
 
         Mock -ModuleName PlexusServerAgent Write-PlexusLog {}
         Mock -ModuleName PlexusServerAgent Start-Sleep {}
@@ -75,8 +101,33 @@ Describe 'Windows server agent' {
                 'MSFT_PhysicalDisk' { $global:PlexusTestStorage.MSFT_PhysicalDisk }
                 'MSFT_StoragePool' { $global:PlexusTestStorage.MSFT_StoragePool }
                 'MSFT_VirtualDisk' { $global:PlexusTestStorage.MSFT_VirtualDisk }
+                'MSFT_NetConnectionProfile' { $global:PlexusTestNetworks }
+                'MSFT_MpComputerStatus' { $global:PlexusTestDefender }
+                'Win32_QuickFixEngineering' { $global:PlexusTestHotfixes }
             }
         }
+        Mock -ModuleName PlexusServerAgent Get-PlexusUpdateRevision {
+            if ($global:PlexusTestFail -contains 'Revision') { throw (New-Object System.Security.SecurityException 'secret detail') }
+            $global:PlexusTestRevision
+        }
+        Mock -ModuleName PlexusServerAgent Get-PlexusNow { $global:PlexusTestNow }
+        Mock -ModuleName PlexusServerAgent Get-PlexusPendingUpdates {
+            if ($global:PlexusTestFail -contains 'Updates') { throw (New-Object System.UnauthorizedAccessException 'secret detail') }
+            $global:PlexusTestUpdates
+        }
+        Mock -ModuleName PlexusServerAgent Get-PlexusLastUpdateSearch {
+            if ($global:PlexusTestFail -contains 'LastSearch') { throw (New-Object System.UnauthorizedAccessException 'secret detail') }
+            $global:PlexusTestSearched
+        }
+        Mock -ModuleName PlexusServerAgent Get-PlexusRestartRequired {
+            if ($global:PlexusTestFail -contains 'Restart') { throw (New-Object System.UnauthorizedAccessException 'secret detail') }
+            $global:PlexusTestRestart
+        }
+        Mock -ModuleName PlexusServerAgent Get-PlexusFirewallProfileRows {
+            if ($global:PlexusTestFail -contains 'Firewall') { throw (New-Object System.UnauthorizedAccessException 'secret detail') }
+            $global:PlexusTestFirewall
+        }
+        Mock -ModuleName PlexusServerAgent Test-PlexusCimAbsent { $global:PlexusTestAbsent }
         Mock -ModuleName PlexusServerAgent Get-PlexusServiceKeyNames {
             if ($global:PlexusTestFail -contains 'Registry') {
                 throw (New-Object System.Security.SecurityException 'secret detail')
@@ -354,6 +405,269 @@ Describe 'Windows server agent' {
         }
     }
 
+    Context 'Security posture' {
+        It 'is the report the Plexus server accepts (tests/test_server_agents.py posts the same file)' {
+            $expected = (Get-Content -LiteralPath $PostureFixturePath -Raw).Trim()
+            ConvertTo-PlexusJson (New-PlexusPostureReport -Settings $Settings) | Should -BeExactly $expected
+        }
+
+        It 'counts the pending updates and names each by its article number' {
+            $check = Get-PlexusUpdateCheck -Settings $Settings
+            $check.status | Should -BeExactly 'ok'
+            $check.total | Should -Be 2
+            $check.packages[0].name | Should -BeExactly 'KB5099001'
+            $check.packages[1].name | Should -BeExactly 'Example Driver Update'
+            $check.indexes_refreshed_at | Should -BeExactly '2026-01-03T11:00:00Z'
+            Should -Invoke -ModuleName PlexusServerAgent Get-PlexusPendingUpdates -Times 1 -Exactly -ParameterFilter { -not $Online }
+        }
+
+        It 'keeps no update and one update as lists, and the real count past the limit' {
+            $global:PlexusTestUpdates = @()
+            (ConvertTo-PlexusJson (Get-PlexusUpdateCheck -Settings $Settings)) | Should -BeLike '*"total":0,"packages":`[`],*'
+            $global:PlexusTestUpdates = @([pscustomobject]@{ Title = 'Only Update'; Articles = @() })
+            (ConvertTo-PlexusJson (Get-PlexusUpdateCheck -Settings $Settings)) | Should -BeLike '*"total":1,"packages":`[{*'
+            $global:PlexusTestUpdates = @(1..205 | ForEach-Object { [pscustomobject]@{ Title = "Update $_"; Articles = @() } })
+            $check = Get-PlexusUpdateCheck -Settings $Settings
+            $check.total | Should -Be 205
+            $check.packages.Count | Should -Be 200
+        }
+
+        It 'reads a needed restart as <Value>' -ForEach @(
+            @{ Value = $true }
+            @{ Value = $false }
+        ) {
+            $global:PlexusTestRestart = $Value
+            (Get-PlexusUpdateCheck -Settings $Settings).reboot_required | Should -Be $Value
+        }
+
+        It 'leaves the restart unknown, never false, when it cannot be read' {
+            $global:PlexusTestFail = @('Restart')
+            $check = Get-PlexusUpdateCheck -Settings $Settings
+            $check.status | Should -BeExactly 'ok'
+            $check.Contains('reboot_required') | Should -Be $false
+            $check.total | Should -Be 2
+        }
+
+        It 'sends no count from a search that is <Why>' -ForEach @(
+            @{ Why = 'eight days old'; Searched = [datetime]::new(2025, 12, 26, 11, 0, 0, [DateTimeKind]::Utc); Sent = $true }
+            @{ Why = 'dated in the future'; Searched = [datetime]::new(2026, 2, 1, 0, 0, 0, [DateTimeKind]::Utc); Sent = $false }
+            @{ Why = 'not known to have ever succeeded'; Searched = $null; Sent = $false }
+        ) {
+            $global:PlexusTestSearched = $Searched
+            $global:PlexusTestUpdates = @()  # an empty list from old data must not read as "none pending"
+            $check = Get-PlexusUpdateCheck -Settings $Settings
+            $check.status | Should -BeExactly 'ok'
+            $check.Contains('total') | Should -Be $false
+            $check.Contains('packages') | Should -Be $false
+            $check.Contains('indexes_refreshed_at') | Should -Be $Sent
+            $check.reboot_required | Should -Be $true
+        }
+
+        It 'sends no count when the time of the last search cannot be read' {
+            $global:PlexusTestFail = @('LastSearch')
+            (Get-PlexusUpdateCheck -Settings $Settings).Contains('total') | Should -Be $false
+        }
+
+        It 'asks the update source only when the configuration says online, and dates that search now' {
+            $online = [pscustomobject]@{ update_search = 'online' }
+            $check = Get-PlexusUpdateCheck -Settings $online
+            $check.total | Should -Be 2
+            $check.indexes_refreshed_at | Should -BeExactly '2026-01-03T12:00:00Z'
+            Should -Invoke -ModuleName PlexusServerAgent Get-PlexusPendingUpdates -Times 1 -Exactly -ParameterFilter { $Online }
+        }
+
+        It 'reports a failed update search as failed, not as nothing pending' {
+            $global:PlexusTestFail = @('Updates')
+            $check = Get-PlexusUpdateCheck -Settings $Settings
+            $check.status | Should -BeExactly 'error'
+            $check.Count | Should -Be 1
+        }
+
+        It 'reports a disabled Windows Update service as unavailable' {
+            $global:PlexusTestServices = @([pscustomobject]@{ Name = 'wuauserv'; StartMode = 'Disabled' })
+            (Get-PlexusUpdateCheck -Settings $Settings).status | Should -BeExactly 'unavailable'
+            Should -Invoke -ModuleName PlexusServerAgent Get-PlexusPendingUpdates -Times 0 -Exactly
+        }
+
+        It 'still searches when the state of the update service cannot be read' {
+            $global:PlexusTestFail = @('Win32_Service')
+            (Get-PlexusUpdateCheck -Settings $Settings).total | Should -Be 2
+        }
+
+        It 'turns the firewall value <Value> into <Sent>' -ForEach @(
+            @{ Kind = 'enabled'; Value = 'True'; Sent = $true }
+            @{ Kind = 'enabled'; Value = 1; Sent = $true }
+            @{ Kind = 'enabled'; Value = $true; Sent = $true }
+            @{ Kind = 'enabled'; Value = 'False'; Sent = $false }
+            @{ Kind = 'enabled'; Value = 0; Sent = $false }
+            @{ Kind = 'enabled'; Value = 'NotConfigured'; Sent = $null }
+            @{ Kind = 'enabled'; Value = 2; Sent = $null }
+            @{ Kind = 'enabled'; Value = $null; Sent = $null }
+            @{ Kind = 'inbound'; Value = 'Block'; Sent = 'block' }
+            @{ Kind = 'inbound'; Value = 4; Sent = 'block' }
+            @{ Kind = 'inbound'; Value = 'Allow'; Sent = 'allow' }
+            @{ Kind = 'inbound'; Value = 2; Sent = 'allow' }
+            @{ Kind = 'inbound'; Value = 'NotConfigured'; Sent = $null }
+            @{ Kind = 'inbound'; Value = 0; Sent = $null }
+            @{ Kind = 'inbound'; Value = $null; Sent = $null }
+        ) {
+            ConvertTo-PlexusFirewallValue $Value $Kind | Should -Be $Sent
+        }
+
+        It 'reports the state and default inbound action of each profile and the profiles in use' {
+            $check = Get-PlexusFirewallCheck
+            $check.status | Should -BeExactly 'ok'
+            $check.backend | Should -BeExactly 'windows'
+            ($check.profiles | ForEach-Object { $_.name }) -join ',' | Should -BeExactly 'domain,private,public'
+            ($check.profiles | ForEach-Object { $_.enabled }) -join ',' | Should -BeExactly 'True,True,False'
+            ($check.profiles | ForEach-Object { $_.inbound }) -join ',' | Should -BeExactly 'block,block,allow'
+            ($check.profiles | ForEach-Object { $_.connected }) -join ',' | Should -BeExactly 'True,False,False'
+        }
+
+        It 'sends a profile value it does not recognise, and a profile that is not listed, as unknown' {
+            $global:PlexusTestFirewall = @(
+                [pscustomobject]@{ Name = 'Domain'; Enabled = 'NotConfigured'; DefaultInboundAction = 'NotConfigured' }
+                [pscustomobject]@{ Name = 'Private'; Enabled = 'True' }
+            )
+            $check = Get-PlexusFirewallCheck
+            $check.status | Should -BeExactly 'ok'
+            $check.profiles.Count | Should -Be 3
+            foreach ($item in $check.profiles) { $item.inbound | Should -Be $null }
+            $check.profiles[0].enabled | Should -Be $null
+            $check.profiles[1].enabled | Should -Be $true
+            $check.profiles[2].enabled | Should -Be $null
+            (ConvertTo-PlexusJson $check) | Should -BeLike '*"name":"public","enabled":null,"inbound":null,*'
+        }
+
+        It 'leaves the profiles in use unknown when the networks cannot be read' {
+            $global:PlexusTestFail = @('MSFT_NetConnectionProfile')
+            $check = Get-PlexusFirewallCheck
+            $check.status | Should -BeExactly 'ok'
+            foreach ($item in $check.profiles) { $item.connected | Should -Be $null }
+            $check.profiles[2].enabled | Should -Be $false
+        }
+
+        It 'marks no profile as in use when no network is connected' {
+            $global:PlexusTestNetworks = @()
+            foreach ($item in (Get-PlexusFirewallCheck).profiles) { $item.connected | Should -Be $false }
+        }
+
+        It 'reports a firewall that <Why> as failed' -ForEach @(
+            @{ Why = 'cannot be read'; Fail = @('Firewall'); Rows = $null }
+            @{ Why = 'lists no profile'; Fail = @(); Rows = @() }
+        ) {
+            $global:PlexusTestFail = $Fail
+            if ($null -ne $Rows) { $global:PlexusTestFirewall = $Rows }
+            $check = Get-PlexusFirewallCheck
+            $check.status | Should -BeExactly 'error'
+            $check.Count | Should -Be 1
+        }
+
+        It 'reads Microsoft Defender running as <Running> as <Mode>' -ForEach @(
+            @{ Running = 'Normal'; Mode = 'active' }
+            @{ Running = 'Passive Mode'; Mode = 'passive' }
+            @{ Running = 'SxS Passive Mode'; Mode = 'passive' }
+            @{ Running = 'EDR Block Mode'; Mode = 'passive' }
+            @{ Running = 'Not running'; Mode = 'off' }
+            @{ Running = 'Something New'; Mode = $null }
+        ) {
+            $global:PlexusTestDefender = @([pscustomobject]@{
+                AMRunningMode = $Running; AntivirusEnabled = $false; RealTimeProtectionEnabled = $false
+                AntivirusSignatureAge = [uint32]12
+            })
+            $check = Get-PlexusDefenderCheck
+            $check.status | Should -BeExactly 'ok'
+            $check.mode | Should -Be $Mode
+            $check.antivirus_enabled | Should -Be $false
+            $check.realtime_enabled | Should -Be $false
+            $check.signature_age_days | Should -Be 12
+        }
+
+        It 'sends Microsoft Defender values it cannot read as unknown, never as on or current' {
+            $global:PlexusTestDefender = @([pscustomobject]@{ AMRunningMode = 'Normal'; AntivirusSignatureAge = [uint32]4294967295 })
+            $check = Get-PlexusDefenderCheck
+            $check.status | Should -BeExactly 'ok'
+            $check.mode | Should -BeExactly 'active'
+            $check.antivirus_enabled | Should -Be $null
+            $check.realtime_enabled | Should -Be $null
+            $check.signature_age_days | Should -Be $null
+            (ConvertTo-PlexusJson $check) | Should -BeLike '*"antivirus_enabled":null,"realtime_enabled":null,"signature_age_days":null*'
+        }
+
+        It 'tells Microsoft Defender not installed from not readable' {
+            $global:PlexusTestFail = @('MSFT_MpComputerStatus')
+            (Get-PlexusDefenderCheck).status | Should -BeExactly 'error'
+            $global:PlexusTestAbsent = $true
+            (Get-PlexusDefenderCheck).status | Should -BeExactly 'unavailable'
+            $global:PlexusTestFail = @()
+            $global:PlexusTestDefender = @()
+            (Get-PlexusDefenderCheck).status | Should -BeExactly 'error'
+        }
+
+        It 'sends the exact build and each installed update once, by its number' {
+            $report = New-PlexusPostureReport -Settings $Settings
+            $report.kernel | Should -BeExactly '10.0.20348.2227'
+            $report.packages.status | Should -BeExactly 'ok'
+            $report.packages.manager | Should -BeExactly 'windows'
+            $report.packages.total | Should -Be 2
+            (ConvertTo-PlexusJson $report.packages) | Should -BeLike '*"rows":`[`["KB5099000"`],`["KB5099002"`]`]*'
+        }
+
+        It 'keeps no installed update and one as lists, and the real count past the limit' {
+            $global:PlexusTestHotfixes = @()
+            (ConvertTo-PlexusJson (Get-PlexusInstalledUpdates)) | Should -BeLike '*"total":0,"rows":`[`]*'
+            $global:PlexusTestHotfixes = @([pscustomobject]@{ HotFixID = 'KB5099000' })
+            (ConvertTo-PlexusJson (Get-PlexusInstalledUpdates)) | Should -BeLike '*"total":1,"rows":`[`["KB5099000"`]`]*'
+            $global:PlexusTestHotfixes = @(1..1005 | ForEach-Object { [pscustomobject]@{ HotFixID = 'KB' + (5100000 + $_) } })
+            $check = Get-PlexusInstalledUpdates
+            $check.total | Should -Be 1005
+            $check.rows.Count | Should -Be 1000
+        }
+
+        It 'sends the build without a revision, never a guessed one, when the revision is <Why>' -ForEach @(
+            @{ Why = 'unreadable'; Fail = @('Revision'); Revision = [int]2227 }
+            @{ Why = 'missing'; Fail = @(); Revision = $null }
+            @{ Why = 'not a number'; Fail = @(); Revision = 'x' }
+        ) {
+            $global:PlexusTestFail = $Fail
+            $global:PlexusTestRevision = $Revision
+            $report = New-PlexusPostureReport -Settings $Settings
+            $report.kernel | Should -BeExactly '10.0.20348'
+            $report.packages.status | Should -BeExactly 'ok'
+        }
+
+        It 'reports installed updates it cannot read as failed, not as none installed' {
+            $global:PlexusTestFail = @('Win32_QuickFixEngineering')
+            $check = Get-PlexusInstalledUpdates
+            $check.status | Should -BeExactly 'error'
+            $check.Count | Should -Be 1
+        }
+
+        It 'sends nothing as clean when every read fails' {
+            $global:PlexusTestFail = @(
+                'Win32_OperatingSystem', 'Win32_Service', 'Updates', 'LastSearch', 'Restart', 'Firewall',
+                'MSFT_NetConnectionProfile', 'MSFT_MpComputerStatus', 'Win32_QuickFixEngineering', 'Revision'
+            )
+            $report = New-PlexusPostureReport -Settings $Settings
+            $report.kind | Should -BeExactly 'posture'
+            $report.Contains('release') | Should -Be $false
+            $report.Contains('kernel') | Should -Be $false
+            foreach ($name in 'updates', 'packages', 'firewall', 'defender') {
+                $report[$name].status | Should -BeExactly 'error'
+                $report[$name].Count | Should -Be 1
+            }
+        }
+
+        It 'logs the kind of error and never its text or an update title' {
+            $global:PlexusTestFail = @('Updates', 'Firewall', 'MSFT_MpComputerStatus')
+            $null = New-PlexusPostureReport -Settings $Settings
+            Should -Invoke -ModuleName PlexusServerAgent Write-PlexusLog -Times 3 -Exactly
+            Should -Invoke -ModuleName PlexusServerAgent Write-PlexusLog -Times 0 -Exactly -ParameterFilter {
+                $Message -like '*secret detail*' -or $Message -like '*Cumulative*'
+            }
+        }
+    }
+
     Context 'Configuration' {
         BeforeEach {
             $ConfigPath = Join-Path $TestDrive 'config.json'
@@ -368,6 +682,7 @@ Describe 'Windows server agent' {
             $config.server | Should -BeExactly 'https://plexus.example.net'
             $config.services | Should -Be @('W32Time', 'Dnscache')
             $config.volumes | Should -Be @('C:', 'D:\Data')
+            $config.update_search | Should -BeExactly 'offline'
             Should -Invoke -ModuleName PlexusServerAgent Write-PlexusLog -Times 1 -Exactly
         }
 
@@ -376,6 +691,12 @@ Describe 'Windows server agent' {
             $config = Read-PlexusAgentConfig -Path $ConfigPath -SkipAclCheck
             $config.volumes | Should -Be @('C:')
             @($config.services).Count | Should -Be 0
+            $config.update_search | Should -BeExactly 'offline'  # a configuration written before the setting existed
+        }
+
+        It 'searches the update source only when the configuration asks for it' {
+            Set-Content -LiteralPath $ConfigPath -Value '{"config_version": 1, "server": "https://plexus.example.net", "update_search": "online"}'
+            (Read-PlexusAgentConfig -Path $ConfigPath -SkipAclCheck).update_search | Should -BeExactly 'online'
         }
 
         It 'refuses <Why>' -ForEach @(
@@ -413,6 +734,306 @@ Describe 'Windows server agent' {
                 [pscustomobject]@{ Owner = 'S-1-5-21-1-2-3-1001'; Entries = @() }
             }
             { Read-PlexusAgentConfig -Path $ConfigPath } | Should -Throw -ExpectedMessage '*owned by Administrators or SYSTEM*'
+        }
+    }
+
+    Context 'Windows log events' {
+        BeforeAll {
+            function New-TestEvent {
+                param([long]$Record, [int]$Id = 7031, [string]$Log = 'System', $Level = 2, [long]$Keywords = 0x80000000000000)
+                [pscustomobject]@{
+                    Log = $Log; RecordId = $Record; Id = $Id; Level = $Level; Keywords = $Keywords
+                    ProviderName = 'Service Control Manager'
+                    TimeCreated = [datetime]::new(2026, 1, 3, 11, 0, 0, [DateTimeKind]::Utc).AddSeconds($Record)
+                    Message = "The Example service terminated unexpectedly.`r`n`tIt has done this $Record time(s)."
+                }
+            }
+            function Get-TestState { Get-Content -Raw -LiteralPath $StatePath | ConvertFrom-Json }
+            function Set-TestConfig {
+                # The agent's configuration with these events chosen ('' for none).
+                param([string]$Events)
+                $chosen = ''
+                if ($Events) { $chosen = ', "events": ' + $Events }
+                Set-Content -LiteralPath (Join-Path $Agent 'config.json') -Value (
+                    '{"config_version": 1, "server": "https://plexus.example.net", "services": ["W32Time"], "volumes": ["C:"]' + $chosen + '}')
+            }
+            function Get-TestSent { @($global:PlexusTestBodies | ForEach-Object { ConvertFrom-Json $_ }) }
+        }
+
+        BeforeEach {
+            $Agent = Join-Path $TestDrive ('agent-' + [guid]::NewGuid().ToString('N'))
+            $null = New-Item -ItemType Directory -Path (Join-Path $Agent 'state')
+            $StatePath = Get-PlexusEventStatePath $Agent
+            $Chosen = @([pscustomobject]@{ log = 'System'; ids = [int[]]@(41, 7031) })
+            $global:PlexusTestEvents = @()
+            $global:PlexusTestEventReads = @()
+            $global:PlexusTestBodies = @()
+            Set-TestConfig '[{"log": "System", "ids": [41, 7031]}]'
+            Mock -ModuleName PlexusServerAgent Get-PlexusEventNewest {
+                if ($global:PlexusTestFail -contains "Log:$Log") { throw (New-Object System.UnauthorizedAccessException 'secret detail') }
+                $newest = [long]0
+                foreach ($row in $global:PlexusTestEvents) { if ($row.Log -eq $Log -and $row.RecordId -gt $newest) { $newest = $row.RecordId } }
+                $newest
+            }
+            Mock -ModuleName PlexusServerAgent Get-PlexusEventRows {
+                $global:PlexusTestEventReads += '{0}:{1}-{2}' -f $Log, $After, $Through
+                @($global:PlexusTestEvents | Where-Object {
+                    $_.Log -eq $Log -and $Ids -contains $_.Id -and $_.RecordId -gt $After -and $_.RecordId -le $Through
+                } | Sort-Object RecordId | Select-Object -First $Limit)
+            }
+            Mock -ModuleName PlexusServerAgent Assert-PlexusFileProtected {}
+            Mock -ModuleName PlexusServerAgent Read-PlexusAgentToken { 'plx_srv_' + ('a' * 43) }
+            Mock -ModuleName PlexusServerAgent Invoke-PlexusHttpPost {
+                $global:PlexusTestBodies += [System.Text.Encoding]::UTF8.GetString($Body)
+                $global:PlexusTestStatus
+            }
+        }
+
+        It 'reads and sends no event until the configuration names some' {
+            Set-TestConfig ''
+            @((Read-PlexusAgentConfig -Path (Join-Path $Agent 'config.json')).events).Count | Should -Be 0
+            $global:PlexusTestEvents = @((New-TestEvent 1), (New-TestEvent 2))
+            Invoke-PlexusServerAgent -Kind health -ConfigDirectory $Agent | Should -Be 0
+            $global:PlexusTestBodies[0] | Should -Not -Match '"events"'
+            Should -Invoke -ModuleName PlexusServerAgent Get-PlexusEventNewest -Times 0 -Exactly
+            Should -Invoke -ModuleName PlexusServerAgent Get-PlexusEventRows -Times 0 -Exactly
+            Test-Path -LiteralPath $StatePath | Should -BeFalse
+        }
+
+        It 'reads the chosen events of each log from the configuration' {
+            $ConfigPath = Join-Path $TestDrive 'config.json'
+            Set-Content -LiteralPath $ConfigPath -Value @'
+{"config_version": 1, "server": "https://plexus.example.net",
+ "events": [{"log": "system", "ids": [7031, 41, 7031]}, {"log": "Security", "ids": [4625]}]}
+'@
+            $events = @((Read-PlexusAgentConfig -Path $ConfigPath -SkipAclCheck).events)
+            $events.Count | Should -Be 2
+            $events[0].log | Should -BeExactly 'System'
+            $events[0].ids | Should -Be @(41, 7031)
+            $events[1].log | Should -BeExactly 'Security'
+            $events[1].ids | Should -Be @(4625)
+            Should -Invoke -ModuleName PlexusServerAgent Write-PlexusLog -Times 0 -Exactly
+        }
+
+        It 'refuses <Why>' -ForEach @(
+            @{ Why = 'events that are not a list'; Events = '{"log": "System", "ids": [1]}' }
+            @{ Why = 'a log that cannot be chosen'; Events = '[{"log": "Setup", "ids": [1]}]' }
+            @{ Why = 'a log named twice'; Events = '[{"log": "System", "ids": [1]}, {"log": "SYSTEM", "ids": [2]}]' }
+            @{ Why = 'a log with no event number'; Events = '[{"log": "System", "ids": []}]' }
+            @{ Why = 'a log without its numbers'; Events = '[{"log": "System"}]' }
+            @{ Why = 'an event number that is text'; Events = '[{"log": "System", "ids": ["7031"]}]' }
+            @{ Why = 'an event number out of range'; Events = '[{"log": "System", "ids": [65536]}]' }
+            @{ Why = 'a query in place of a number'; Events = '[{"log": "System", "ids": ["1 or EventID=2"]}]' }
+            @{ Why = 'more numbers than one query takes'; Events = '[{"log": "System", "ids": [' + ((1..21) -join ',') + ']}]' }
+        ) {
+            $ConfigPath = Join-Path $TestDrive 'config.json'
+            Set-Content -LiteralPath $ConfigPath -Value ('{"config_version": 1, "server": "https://plexus.example.net", "events": ' + $Events + '}')
+            { Read-PlexusAgentConfig -Path $ConfigPath -SkipAclCheck } | Should -Throw
+        }
+
+        It 'starts a newly chosen log at its newest event and sends nothing older' {
+            $global:PlexusTestEvents = @((New-TestEvent 7), (New-TestEvent 8))
+            Invoke-PlexusServerAgent -Kind health -ConfigDirectory $Agent | Should -Be 0
+            $log = @((Get-TestSent)[0].events.logs)[0]
+            $log.status | Should -BeExactly 'ok'
+            $log.last | Should -Be 8
+            $log.dropped | Should -Be 0
+            @($log.items).Count | Should -Be 0
+            (Get-TestState).System.sent | Should -Be 8
+            Should -Invoke -ModuleName PlexusServerAgent Get-PlexusEventRows -Times 0 -Exactly
+        }
+
+        It 'sends a chosen event once, oldest first, and no event that was not chosen' {
+            Write-PlexusEventState -Path $StatePath -State @{ System = @{ sent = [long]8 } }
+            $global:PlexusTestEvents = @(
+                (New-TestEvent 8), (New-TestEvent 10), (New-TestEvent 9 -Id 41 -Level 1), (New-TestEvent 11 -Id 7036),
+                (New-TestEvent 3 -Log 'Application')
+            )
+            Invoke-PlexusServerAgent -Kind health -ConfigDirectory $Agent | Should -Be 0
+            $sent = (Get-TestSent)[0]
+            $sent.kind | Should -BeExactly 'health'
+            @($sent.events.logs).Count | Should -Be 1
+            $log = @($sent.events.logs)[0]
+            $log.log | Should -BeExactly 'System'
+            $log.last | Should -Be 11
+            $log.dropped | Should -Be 0
+            $items = @($log.items)
+            $items.record | Should -Be @(9, 10)
+            $items.id | Should -Be @(41, 7031)
+            $items.level | Should -Be @('critical', 'error')
+            $items[1].provider | Should -BeExactly 'Service Control Manager'
+            $items[1].time | Should -BeExactly '2026-01-03T11:00:10.000000Z'
+            $items[1].message | Should -BeExactly 'The Example service terminated unexpectedly. It has done this 10 time(s).'
+            (Get-TestState).System.sent | Should -Be 11
+            # Nothing new the next minute: nothing is sent again.
+            Invoke-PlexusServerAgent -Kind health -ConfigDirectory $Agent | Should -Be 0
+            @(@((Get-TestSent)[1].events.logs)[0].items).Count | Should -Be 0
+        }
+
+        It 'tells the level of <Level> with keywords <Keywords> as <Expected>' -ForEach @(
+            @{ Level = 1; Keywords = 0x80000000000000; Expected = 'critical' }
+            @{ Level = 2; Keywords = 0x80000000000000; Expected = 'error' }
+            @{ Level = 3; Keywords = 0; Expected = 'warning' }
+            @{ Level = 4; Keywords = 0; Expected = 'information' }
+            @{ Level = 5; Keywords = 0; Expected = 'verbose' }
+            @{ Level = 0; Keywords = 0x8020000000000000; Expected = 'audit_success' }
+            @{ Level = 0; Keywords = 0x8010000000000000; Expected = 'audit_failure' }
+            @{ Level = $null; Keywords = $null; Expected = 'information' }
+        ) {
+            ConvertTo-PlexusEventLevel $Level $Keywords | Should -BeExactly $Expected
+        }
+
+        It 'cuts a long text and sends an event without text or provider as such' {
+            $row = New-TestEvent 1
+            $row.Message = 'x' * 5000
+            (ConvertTo-PlexusEvent $row).message.Length | Should -Be 1000
+            $row.Message = $null
+            $row.ProviderName = $null
+            $bare = ConvertTo-PlexusEvent $row
+            $bare.message | Should -BeExactly ''
+            $bare.provider | Should -BeExactly 'unknown'
+        }
+
+        It 'sends at most the limit of one log and says how many it left out' {
+            $limit = (Get-PlexusProtocol).MaxEvents
+            Write-PlexusEventState -Path $StatePath -State @{ System = @{ sent = [long]0 } }
+            $global:PlexusTestEvents = @(1..($limit + 30) | ForEach-Object { New-TestEvent $_ })
+            Invoke-PlexusServerAgent -Kind health -ConfigDirectory $Agent | Should -Be 0
+            $log = @((Get-TestSent)[0].events.logs)[0]
+            @($log.items).Count | Should -Be $limit
+            @($log.items)[0].record | Should -Be 1
+            @($log.items)[-1].record | Should -Be $limit
+            $log.dropped | Should -Be 30
+            $log.last | Should -Be ($limit + 30)
+            # The events left out are not sent later.
+            (Get-TestState).System.sent | Should -Be ($limit + 30)
+            $global:PlexusTestEvents += New-TestEvent ($limit + 31)
+            Invoke-PlexusServerAgent -Kind health -ConfigDirectory $Agent | Should -Be 0
+            $next = @((Get-TestSent)[1].events.logs)[0]
+            @($next.items).record | Should -Be @($limit + 31)
+            $next.dropped | Should -Be 0
+        }
+
+        It 'reads a burst past what one run counts in more than one run' {
+            $limit = (Get-PlexusProtocol).MaxEvents
+            Write-PlexusEventState -Path $StatePath -State @{ System = @{ sent = [long]0 } }
+            $global:PlexusTestEvents = @(1..($limit + 1500) | ForEach-Object { New-TestEvent $_ })
+            Invoke-PlexusServerAgent -Kind health -ConfigDirectory $Agent | Should -Be 0
+            $log = @((Get-TestSent)[0].events.logs)[0]
+            $log.dropped | Should -Be 1000
+            $log.last | Should -Be ($limit + 1000)
+            Invoke-PlexusServerAgent -Kind health -ConfigDirectory $Agent | Should -Be 0
+            $next = @((Get-TestSent)[1].events.logs)[0]
+            @($next.items)[0].record | Should -Be ($limit + 1001)
+            $next.dropped | Should -Be 400
+            $next.last | Should -Be ($limit + 1500)
+        }
+
+        It 'sends the same events again after a restart and loses none that came meanwhile' {
+            Write-PlexusEventState -Path $StatePath -State @{ System = @{ sent = [long]8 } }
+            $global:PlexusTestEvents = @((New-TestEvent 9), (New-TestEvent 10))
+            # The report is sent and the run ends before Plexus answers: the place is not moved.
+            $global:PlexusTestStatus = 500
+            Invoke-PlexusServerAgent -Kind health -ConfigDirectory $Agent | Should -Be 1
+            $state = Get-TestState
+            $state.System.sent | Should -Be 8
+            $state.System.through | Should -Be 10
+            # More events arrive while the agent is down. The next run sends the same report again.
+            $global:PlexusTestEvents += (New-TestEvent 11), (New-TestEvent 12)
+            $global:PlexusTestStatus = 204
+            Invoke-PlexusServerAgent -Kind health -ConfigDirectory $Agent | Should -Be 0
+            $global:PlexusTestBodies[1].Substring($global:PlexusTestBodies[1].IndexOf('"events"')) |
+                Should -BeExactly $global:PlexusTestBodies[0].Substring($global:PlexusTestBodies[0].IndexOf('"events"'))
+            @(@((Get-TestSent)[1].events.logs)[0].items).record | Should -Be @(9, 10)
+            (Get-TestState).System.sent | Should -Be 10
+            (Get-TestState).System.PSObject.Properties['through'] | Should -BeNullOrEmpty
+            # The run after it sends what came meanwhile, once.
+            Invoke-PlexusServerAgent -Kind health -ConfigDirectory $Agent | Should -Be 0
+            @(@((Get-TestSent)[2].events.logs)[0].items).record | Should -Be @(11, 12)
+            Invoke-PlexusServerAgent -Kind health -ConfigDirectory $Agent | Should -Be 0
+            @(@((Get-TestSent)[3].events.logs)[0].items).Count | Should -Be 0
+            $global:PlexusTestEventReads | Should -Be @('System:8-10', 'System:8-10', 'System:10-12', 'System:12-12')
+        }
+
+        It 'sends the same events again when Plexus accepted the report and the place could not be kept' {
+            Write-PlexusEventState -Path $StatePath -State @{ System = @{ sent = [long]8 } }
+            $global:PlexusTestEvents = @(New-TestEvent 9)
+            Mock -ModuleName PlexusServerAgent Complete-PlexusEventState {}
+            Invoke-PlexusServerAgent -Kind health -ConfigDirectory $Agent | Should -Be 0
+            $global:PlexusTestEvents += New-TestEvent 10
+            Invoke-PlexusServerAgent -Kind health -ConfigDirectory $Agent | Should -Be 0
+            # Plexus stores no event of the second report: it reads to the same record as the first.
+            @(@((Get-TestSent)[1].events.logs)[0].items).record | Should -Be @(9)
+            @((Get-TestSent)[1].events.logs)[0].last | Should -Be 9
+        }
+
+        It 'reads a cleared log from its start' {
+            Write-PlexusEventState -Path $StatePath -State @{ System = @{ sent = [long]5000 } }
+            $global:PlexusTestEvents = @((New-TestEvent 1), (New-TestEvent 2))
+            Invoke-PlexusServerAgent -Kind health -ConfigDirectory $Agent | Should -Be 0
+            $log = @((Get-TestSent)[0].events.logs)[0]
+            @($log.items).record | Should -Be @(1, 2)
+            $log.last | Should -Be 2
+            (Get-TestState).System.sent | Should -Be 2
+        }
+
+        It 'reports a log it cannot read as not read and keeps its place' {
+            Set-TestConfig '[{"log": "System", "ids": [7031]}, {"log": "Security", "ids": [4625]}]'
+            Write-PlexusEventState -Path $StatePath -State @{ System = @{ sent = [long]8 }; Security = @{ sent = [long]3 } }
+            $global:PlexusTestEvents = @((New-TestEvent 9), (New-TestEvent 4 -Id 4625 -Log 'Security' -Level 0 -Keywords 0x8010000000000000))
+            $global:PlexusTestFail = @('Log:Security')
+            Invoke-PlexusServerAgent -Kind health -ConfigDirectory $Agent | Should -Be 0
+            $logs = @((Get-TestSent)[0].events.logs)
+            $logs[0].status | Should -BeExactly 'ok'
+            @($logs[0].items).record | Should -Be @(9)
+            $logs[1].log | Should -BeExactly 'Security'
+            $logs[1].status | Should -BeExactly 'error'
+            $logs[1].PSObject.Properties['items'] | Should -BeNullOrEmpty
+            (Get-TestState).Security.sent | Should -Be 3
+            Should -Invoke -ModuleName PlexusServerAgent Write-PlexusLog -Times 1 -Exactly -ParameterFilter {
+                $Message -notmatch 'secret detail'
+            }
+            # Readable again: the event logged meanwhile is sent.
+            $global:PlexusTestFail = @()
+            Invoke-PlexusServerAgent -Kind health -ConfigDirectory $Agent | Should -Be 0
+            $again = @((Get-TestSent)[1].events.logs)[1]
+            @($again.items).record | Should -Be @(4)
+            @($again.items)[0].level | Should -BeExactly 'audit_failure'
+        }
+
+        It 'reads no event where it cannot keep its place, and still sends the health report' {
+            Remove-Item -LiteralPath (Join-Path $Agent 'state') -Recurse -Force
+            $global:PlexusTestEvents = @(New-TestEvent 9)
+            Invoke-PlexusServerAgent -Kind health -ConfigDirectory $Agent | Should -Be 0
+            $sent = (Get-TestSent)[0]
+            $sent.cpu_percent | Should -Be 42.5
+            @($sent.events.logs)[0].status | Should -BeExactly 'error'
+            Should -Invoke -ModuleName PlexusServerAgent Get-PlexusEventNewest -Times 0 -Exactly
+        }
+
+        It 'starts again at the newest event when the kept place cannot be read' {
+            Set-Content -LiteralPath $StatePath -Value 'not json'
+            $global:PlexusTestEvents = @(New-TestEvent 9)
+            Invoke-PlexusServerAgent -Kind health -ConfigDirectory $Agent | Should -Be 0
+            @(@((Get-TestSent)[0].events.logs)[0].items).Count | Should -Be 0
+            (Get-TestState).System.sent | Should -Be 9
+        }
+
+        It 'prints the events and keeps no place when asked to print only' {
+            Write-PlexusEventState -Path $StatePath -State @{ System = @{ sent = [long]8 } }
+            $global:PlexusTestEvents = @(New-TestEvent 9)
+            $read = Get-PlexusEventReport -Chosen $Chosen -ConfigDirectory $Agent -PrintOnly
+            @($read.check.logs[0].items).Count | Should -Be 1
+            (Get-TestState).System.sent | Should -Be 8
+            (Get-TestState).System.PSObject.Properties['through'] | Should -BeNullOrEmpty
+        }
+
+        It 'sends no event with a posture report' {
+            Write-PlexusEventState -Path $StatePath -State @{ System = @{ sent = [long]8 } }
+            $global:PlexusTestEvents = @(New-TestEvent 9)
+            Invoke-PlexusServerAgent -Kind posture -ConfigDirectory $Agent | Should -Be 0
+            $global:PlexusTestBodies[0] | Should -Not -Match '"events"'
+            (Get-TestState).System.sent | Should -Be 8
         }
     }
 
@@ -574,10 +1195,25 @@ Describe 'Windows server agent' {
             }
         }
 
-        It 'does not send a posture report yet' {
+        It 'sends one posture report when asked for one' {
             $code = Invoke-PlexusServerAgent -Kind posture -ConfigDirectory $TestDrive
-            $code | Should -Be 2
-            Should -Invoke -ModuleName PlexusServerAgent Invoke-PlexusHttpPost -Times 0 -Exactly
+            $code | Should -Be 0
+            Should -Invoke -ModuleName PlexusServerAgent Invoke-PlexusHttpPost -Times 1 -Exactly -ParameterFilter {
+                [System.Text.Encoding]::UTF8.GetString($Body) -like '{"schema_version":1,"kind":"posture",*"defender":{*'
+            }
+        }
+
+        It 'ends with 1 when Plexus refuses a posture report, as it does one sent too soon' {
+            $global:PlexusTestStatus = 429
+            Invoke-PlexusServerAgent -Kind posture -ConfigDirectory $TestDrive | Should -Be 1
+        }
+
+        It 'sends a posture report every 30 minutes when asked to keep running' {
+            $code = Invoke-PlexusServerAgent -Kind posture -ConfigDirectory $TestDrive -Repeat -MaxRuns 2
+            $code | Should -Be 0
+            Should -Invoke -ModuleName PlexusServerAgent Start-Sleep -Times 1 -Exactly -ParameterFilter {
+                $Seconds -ge 1790 -and $Seconds -le 1800
+            }
         }
     }
 }

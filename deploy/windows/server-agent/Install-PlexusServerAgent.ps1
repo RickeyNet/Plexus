@@ -2,7 +2,7 @@
 #Requires -RunAsAdministrator
 <#
 .SYNOPSIS
-Install or update the Plexus Windows Server health reporting service.
+Install or update the Plexus Windows Server health and security posture reporting service.
 .DESCRIPTION
 Run from a signed package in elevated 64-bit Windows PowerShell. Supply the
 expected signing certificate thumbprint independently. -TrustPublisher adds
@@ -40,6 +40,8 @@ $code = Join-Path $programs 'Plexus\ServerAgent'
 $data = Join-Path $common 'Plexus\ServerAgent'
 $config = Join-Path $data 'config.json'
 $token = Join-Path $data 'token.bin'
+$state = Join-Path $data 'state'
+$stateFiles = 'events.json', 'events.json.new'
 $stage = Join-Path $code '.staging'
 $sc = Join-Path ([Environment]::SystemDirectory) 'sc.exe'
 $compiler = Join-Path ([Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()) 'csc.exe'
@@ -90,6 +92,35 @@ function Initialize-Folder([string]$Path, [switch]$Parent) {
     $null = [IO.Directory]::CreateDirectory($Path, $acl)
     Assert-SafePath $Path
     if (-not $Parent) { [IO.Directory]::SetAccessControl($Path, $acl) }
+}
+
+function Initialize-StateFolder {
+    # The one folder the service may write to. It holds where each Windows log
+    # was read to (record numbers in events.json), no setting and no program.
+    $acl = [Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetOwner($admins)
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($account in $admins, $system, $reader) {
+        $rights = if ($account -eq $reader) { 'Modify' } else { 'FullControl' }
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+            $account, $rights, 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
+    }
+    $null = [IO.Directory]::CreateDirectory($state, $acl)
+    if ([IO.File]::GetAttributes($state) -band [IO.FileAttributes]::ReparsePoint) {
+        throw "Refusing a link at $state."
+    }
+    [IO.Directory]::SetAccessControl($state, $acl)
+}
+
+function Remove-StateFolder {
+    if (-not [IO.Directory]::Exists($state)) { return }
+    foreach ($item in Get-ChildItem -LiteralPath $state -Force) {
+        if ($item.PSIsContainer -or $item.Name -notin $stateFiles) {
+            throw "Unexpected file in $state. Check it before removing the service."
+        }
+        [IO.File]::Delete($item.FullName)
+    }
+    [IO.Directory]::Delete($state)
 }
 
 function Set-ProgramOwner([string]$Path) {
@@ -166,6 +197,8 @@ function Remove-Agent {
                 [IO.File]::Delete($item.FullName)
             }
         }
+        # A reinstall reads each chosen log from its newest event on.
+        Remove-StateFolder
         if ($KeepConfig -and [IO.File]::Exists($config)) {
             Assert-SafePath $config
             $acl = Get-Acl -LiteralPath $config
@@ -200,10 +233,14 @@ function Remove-Agent {
     Write-Host 'Removed the service. Revoke the server token in Plexus.'
 }
 
-function New-ServiceHost([int]$Interval) {
+function New-ServiceHost([int]$Interval, [int]$PostureInterval) {
     # Compile only this signed source, with the .NET Framework on the server.
     # SCM needs a ServiceBase entry point; each report still runs in a fresh
     # PowerShell process with the service token, no profile and a hard deadline.
+    # Health and security posture run on their own threads, so a slow update
+    # search never delays the heartbeat. A refused or failed posture report
+    # (one sent too soon after a restart, for example) is tried again after
+    # five minutes.
     $source = @'
 using System;
 using System.Diagnostics;
@@ -213,26 +250,30 @@ using System.Threading;
 
 sealed class Agent : ServiceBase {
     readonly ManualResetEvent stop = new ManualResetEvent(false);
-    Thread worker;
+    Thread[] workers;
     public static void Main() { Run(new Agent()); }
     Agent() { ServiceName = "PlexusServerAgent"; AutoLog = false; CanShutdown = true; }
     protected override void OnStart(string[] args) {
         stop.Reset();
-        worker = new Thread(ReportLoop);
-        worker.Start();
+        workers = new Thread[] {
+            new Thread(() => ReportLoop("health", "Health", INTERVAL * 1000L, INTERVAL * 1000L, 120000, 204, 1)),
+            new Thread(() => ReportLoop("posture", "Security posture", POSTURE * 1000L, 300000, 900000, 205, 2))
+        };
+        foreach (Thread worker in workers) worker.Start();
     }
     protected override void OnShutdown() { OnStop(); }
-    protected override void OnStop() { stop.Set(); worker.Join(); }
+    protected override void OnStop() { stop.Set(); foreach (Thread worker in workers) worker.Join(); }
 
-    void ReportLoop() {
+    void ReportLoop(string kind, string label, long interval, long retry, long deadline, int acceptedId, int failedId) {
         string folder = AppDomain.CurrentDomain.BaseDirectory;
         var command = new ProcessStartInfo {
             FileName = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
             Arguments = "-NoProfile -NonInteractive -ExecutionPolicy AllSigned -File \"" +
-                        Path.Combine(folder, "Send-PlexusReport.ps1") + "\" health",
+                        Path.Combine(folder, "Send-PlexusReport.ps1") + "\" " + kind,
             WorkingDirectory = folder, UseShellExecute = false, CreateNoWindow = true
         };
         bool? previous = null;
+        long wait;
         var clock = new Stopwatch();
         do {
             clock.Restart();
@@ -240,7 +281,7 @@ sealed class Agent : ServiceBase {
             try {
                 using (var child = Process.Start(command)) {
                     while (!child.WaitForExit(250)) {
-                        if (stop.WaitOne(0) || clock.ElapsedMilliseconds >= 120000) {
+                        if (stop.WaitOne(0) || clock.ElapsedMilliseconds >= deadline) {
                             child.Kill();
                             child.WaitForExit();
                             break;
@@ -253,18 +294,19 @@ sealed class Agent : ServiceBase {
             if (stop.WaitOne(0)) return;
             if (previous != accepted) {
                 try {
-                    EventLog.WriteEntry(accepted ? "Health report accepted (HTTP 204)." : "Health report failed.",
-                        accepted ? EventLogEntryType.Information : EventLogEntryType.Warning, accepted ? 204 : 1);
+                    EventLog.WriteEntry(label + (accepted ? " report accepted (HTTP 204)." : " report failed."),
+                        accepted ? EventLogEntryType.Information : EventLogEntryType.Warning, accepted ? acceptedId : failedId);
                 } catch (Exception) { /* Logging must not stop reporting. */ }
                 previous = accepted;
             }
-        } while (!stop.WaitOne((int)Math.Max(1000, INTERVAL * 1000 - clock.ElapsedMilliseconds)));
+            wait = (accepted ? interval : retry) - clock.ElapsedMilliseconds;
+        } while (!stop.WaitOne((int)Math.Max(1000, wait)));
     }
 }
 '@
     $cs = Join-Path $stage 'host.cs'
     $exe = Join-Path $stage 'PlexusServerAgent.exe'
-    [IO.File]::WriteAllText($cs, $source.Replace('INTERVAL', [string]$Interval))
+    [IO.File]::WriteAllText($cs, $source.Replace('INTERVAL', [string]$Interval).Replace('POSTURE', [string]$PostureInterval))
     & $compiler /nologo /noconfig /target:winexe /reference:System.dll /reference:System.ServiceProcess.dll "/out:$exe" $cs
     if ($LASTEXITCODE) { throw 'Could not build the Windows service host.' }
     [IO.File]::Delete($cs)
@@ -285,6 +327,7 @@ function Install-Agent {
         Initialize-Folder (Split-Path $path) -Parent
         Initialize-Folder $path
     }
+    Initialize-StateFolder
     Remove-Version $stage
     Initialize-Folder $stage
     foreach ($file in $files) {
@@ -309,7 +352,7 @@ function Install-Agent {
     if ($version -notmatch "^$versionPattern`$") { throw 'Invalid agent version.' }
     $release = Join-Path $code $version
     Import-Module $manifest -Force
-    New-ServiceHost (Get-PlexusProtocol).HealthInterval
+    New-ServiceHost (Get-PlexusProtocol).HealthInterval (Get-PlexusProtocol).PostureInterval
 
     if (-not [IO.File]::Exists($config)) {
         if ([IO.File]::Exists($token)) { throw 'Restore config.json before reusing an existing token.' }
