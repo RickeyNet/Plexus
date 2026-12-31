@@ -58,7 +58,8 @@ import yaml
 
 from netcontrol import custom_oids, environment_health as env, health_checks, snmp_health as sh, yaml_safe
 from netcontrol.device_categories import DEVICE_CATEGORIES
-from netcontrol.routes import metrics_engine
+from netcontrol.routes import metrics_engine, snmp
+from netcontrol.routes.host_identity import configured_device_name
 from netcontrol.telemetry import configure_logging, redact_value
 
 LOGGER = configure_logging("plexus.device_definitions")
@@ -348,6 +349,25 @@ class IdentitySource:
     word: int = 0
     strip: str = ""
     prefer: bool = False
+
+    def read(self, field: str, raw: Any) -> str:
+        """Decode the same bounded, usable identity in preview and discovery."""
+        text = sh.text(raw)
+        if self.after:
+            text = text.partition(self.after)[2]
+        if self.until:
+            text, found, _ = text.partition(self.until)
+            if not found:
+                return ""
+        if self.word:
+            words = text.split()
+            text = words[self.word - 1] if self.word <= len(words) else ""
+        text = text.strip(self.strip or None).strip()
+        if not text or len(text) > MAX_TEXT:
+            return ""
+        if field == "serial":
+            return snmp.real_serial(text)
+        return configured_device_name(text) if field == "name" else text
 
 
 @dataclass(frozen=True)

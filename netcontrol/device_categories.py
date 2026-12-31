@@ -28,6 +28,9 @@ DEVICE_TYPE_CATEGORIES: dict[str, str] = {
     "synology_dsm": "server",
     # A Cato Socket is drawn as a security gateway.
     "cato_socket": "firewall",
+    "checkpoint_gaia": "firewall",
+    "sonicwall_sonicos": "firewall",
+    "watchguard_firebox": "firewall",
 }
 
 

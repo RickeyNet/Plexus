@@ -1,0 +1,50 @@
+{
+  "walk": {
+    "1.3.6.1.2.1.1.2.0": "1.3.6.1.4.1.8741.1",
+    "1.3.6.1.2.1.1.3.0": 8640000,
+    "1.3.6.1.2.1.1.5.0": "device-1.example.com",
+    "1.3.6.1.2.1.2.2.1.7.7": 1,
+    "1.3.6.1.2.1.2.2.1.8.7": 2,
+    "1.3.6.1.4.1.8741.1.3.1.2.0": 301,
+    "1.3.6.1.4.1.8741.1.3.1.3.0": 17,
+    "1.3.6.1.4.1.8741.1.3.1.4.0": 65,
+    "1.3.6.1.4.1.8741.1.3.2.1.1.1.1.4": 4,
+    "1.3.6.1.4.1.8741.1.3.2.1.1.1.1.9": 9,
+    "1.3.6.1.4.1.8741.1.3.2.1.1.1.14.4": "EXAMPLE0007",
+    "1.3.6.1.4.1.8741.1.3.2.1.1.1.14.9": "EXAMPLE0007",
+    "1.3.6.1.4.1.8741.1.3.3.3.1.1.3.1": "Fan 1",
+    "1.3.6.1.4.1.8741.1.3.3.3.1.1.3.2": "CPU Temp",
+    "1.3.6.1.4.1.8741.1.3.3.3.1.1.4.1": 4200,
+    "1.3.6.1.4.1.8741.1.3.3.3.1.1.4.2": 45,
+    "1.3.6.1.4.1.8741.1.3.3.3.1.1.5.1": "RPM",
+    "1.3.6.1.4.1.8741.1.3.3.3.1.1.5.2": "C",
+    "1.3.6.1.4.1.8741.2.1.1.1.0": "EXAMPLE-FW",
+    "1.3.6.1.4.1.8741.2.1.1.2.0": "EXAMPLE0002",
+    "1.3.6.1.4.1.8741.2.1.1.3.0": "SonicOS 7.1.2-0123"
+  },
+  "identity": {
+    "name": ["device-1.example.com"],
+    "model": ["EXAMPLE-FW"],
+    "serial": ["EXAMPLE0002"],
+    "version": ["SonicOS 7.1.2-0123"]
+  },
+  "expected": {
+    "interfaces": {"7": "down"},
+    "uptime_seconds": 86400,
+    "cpu_percent": 17,
+    "memory_percent": 65,
+    "custom_metrics": {
+      "custom_sonicos_connections": 301,
+      "custom_sonicos_ipsec_sas": 2
+    },
+    "custom_values": [
+      ["custom_sonicos_connections", "", 301, null],
+      ["custom_sonicos_ipsec_sas", "EXAMPLE0007 (4)", 1, null],
+      ["custom_sonicos_ipsec_sas", "EXAMPLE0007 (9)", 1, null],
+      ["custom_sonicos_sensor_value", "Fan 1", null, "4200"],
+      ["custom_sonicos_sensor_value", "CPU Temp", null, "45"],
+      ["custom_sonicos_sensor_unit", "Fan 1", null, "RPM"],
+      ["custom_sonicos_sensor_unit", "CPU Temp", null, "C"]
+    ]
+  }
+}

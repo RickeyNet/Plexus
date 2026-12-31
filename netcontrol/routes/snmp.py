@@ -777,17 +777,19 @@ async def _snmp_identity(
         ent_serial = real_serial(_snmp_str(values.get(f"{SYNOLOGY_SERIAL_OID}.0", ""))) or ent_serial
         sw_version = _snmp_str(values.get(f"{SYNOLOGY_VERSION_OID}.0", "")) or sw_version
     sys_object_id = device_recognition.object_id(values.get(device_recognition.SYS_OBJECT_ID_OID, ""))
-    recognition = device_recognition.discovery_entry(
-        detected_type,
-        vendor,
-        await _recognise_device(_get, auth_data, ip_address, sys_object_id, sys_descr),
-    )
+    match = await _recognise_device(_get, auth_data, ip_address, sys_object_id, sys_descr)
+    recognition = device_recognition.discovery_entry(detected_type, vendor, match)
     if detected_type == "unknown" and device_recognition.set_by_definition(recognition):
         # A kind the built-in rules do not name, and a definition that fits
         # for certain: the definition names the make, kind and OS.
         chosen = recognition["choices"][0]
         vendor, detected_type = chosen["vendor"].lower() or vendor, chosen["device_type"]
         os_name = chosen["os"] or os_name
+        identity = await _definition_identity(_get, auth_data, ip_address, match, values)
+        sys_name = identity.get("name", sys_name)
+        hw_model = identity.get("model", hw_model)
+        ent_serial = identity.get("serial", ent_serial)
+        sw_version = identity.get("version", sw_version)
     category = _infer_device_category(hw_model, sys_descr, detected_type)
     if not category and device_recognition.set_by_definition(recognition):
         category = recognition["choices"][0]["category"]
@@ -844,6 +846,36 @@ async def _recognise_device(
         if not error_indication and not error_status:
             answered = [str(name) for name, value in var_binds if _snmp_str(value)]
     return device_recognition.recognise(sys_object_id, sys_descr, answered)
+
+
+async def _definition_identity(
+    get: Callable[..., Awaitable[tuple[Any, Any, Any]]],
+    auth: Any,
+    ip_address: str,
+    match: device_recognition.Recognition,
+    values: dict[str, str],
+) -> dict[str, str]:
+    """Only a certain built-in may override inventory identity, including
+    the serial used to merge hosts. Reuse the system GET where possible."""
+    definition = match.definition
+    if definition is None or definition.custom or match.outcome != device_recognition.CERTAIN:
+        return {}
+    preferred = [
+        (field, source) for field, group in definition.identity.items() for source in group if source.prefer
+    ]
+    missing = tuple(dict.fromkeys(s.oid for _, s in preferred if s.oid not in values))
+    if missing:
+        try:
+            indication, status, bindings = await get(auth, missing)
+            if not indication and not status:
+                values.update({str(key): str(value) for key, value in bindings if str(key) in missing})
+        except Exception as exc:
+            LOGGER.warning("SNMP identity read failed for %s: %s", ip_address, type(exc).__name__)
+    identity: dict[str, str] = {}
+    for field, source in preferred:
+        if field not in identity and (value := source.read(field, values.get(source.oid))):
+            identity[field] = value
+    return identity
 
 
 async def _apc_ups_identity(

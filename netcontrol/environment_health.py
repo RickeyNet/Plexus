@@ -756,6 +756,18 @@ ARISTA_FAN = TableSource(
     model=_entity_model,
 )
 
+# CHECKPOINT-MIB powerSupplyStatus is text, not an integer state. Check
+# Point's SNMP Best Practices (sk98552) lists Up and Down. Other text must
+# neither raise nor clear an alarm (the table's unknown state).
+CHECKPOINT_POWER = TableSource(
+    key="checkpoint_power",
+    vendor="Check Point",
+    state_oid="1.3.6.1.4.1.2620.1.6.7.9.1.1.2",
+    kinds=frozenset({KIND_POWER}),
+    state_of=lambda raw: {"up": 1, "down": 2}.get(sh.text(raw).lower(), 0),
+    states={0: ("unknown", TRANSITIONAL), 1: ("up", OK), 2: ("down", DOWN)},
+)
+
 # ── Fortinet: FORTINET-FORTIGATE-MIB fgHwSensorTable ────────────────────────
 
 FG_HW_SENSOR_NAME = "1.3.6.1.4.1.12356.101.4.3.2.1.2"

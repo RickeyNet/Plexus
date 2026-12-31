@@ -75,6 +75,9 @@ PLATFORMS: dict[str, dict[str, Any]] = {
     "routeros": {"label": "MikroTik RouterOS", "psirt": None},
     "vyos": {"label": "VyOS", "psirt": None},
     "edgeos": {"label": "Ubiquiti EdgeOS (EdgeRouter)", "psirt": None},
+    "gaia": {"label": "Check Point Gaia", "psirt": None},
+    "sonicos": {"label": "SonicWall SonicOS", "psirt": None},
+    "fireware": {"label": "WatchGuard Fireware", "psirt": None},
     # An APC Smart-UPS host is two tracked devices: its Network Management
     # Card (the host's own version, the card's AOS firmware) and the UPS
     # behind it (``UPS_FIRMWARE_PLATFORM``, from the poll's PowerNet-MIB read).
@@ -127,6 +130,9 @@ DEVICE_TYPE_PLATFORMS = {
     "mikrotik_routeros": "routeros",
     "vyos": "vyos",
     "ubiquiti_edgerouter": "edgeos",
+    "checkpoint_gaia": "gaia",
+    "sonicwall_sonicos": "sonicos",
+    "watchguard_firebox": "fireware",
     "apc_ups": "apc-nmc",
     "synology_dsm": "dsm",
 }

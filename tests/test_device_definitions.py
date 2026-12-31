@@ -31,6 +31,7 @@ from netcontrol import (
     snmp_health as sh,
 )
 from netcontrol.device_definitions import catalogue, preview, support_file
+from netcontrol.integrations.software.versions import classify_host
 from netcontrol.remote_poller_protocol import clean_result
 from netcontrol.routes import snmp
 from starlette.testclient import TestClient
@@ -39,6 +40,7 @@ from mcp_helpers import CsrfClient, admin_client, create_user, user_client
 from snmp_health_fakes import SYS_UPTIME, Agent, add_host, evaluate, open_alerts, poll
 from test_meraki_topology import api  # noqa: F401 - the fixture is used by name
 from test_remote_pollers import _WORK, _poller_call, _setup
+from test_synology_nas import _V2C, _fake_snmp_agent
 
 BASE = "1.3.6.1.4.1.99999"
 CPU = f"{BASE}.1.1.1"
@@ -369,7 +371,15 @@ def _support_known() -> support_file.Known:
     )
 
 
-@pytest.mark.parametrize(("kind", "oid", "raw", "invented"), PRIVATE)
+# These enterprise objects cannot appear in the Acme agent's subtree.
+FIREWALL_PRIVATE = [
+    ("serial numbers", "1.3.6.1.4.1.2620.1.6.16.3.0", "EX-123", r"EXAMPLE\d{4}"),
+    ("serial numbers", "1.3.6.1.4.1.8741.2.1.1.2.0", "EX-456", r"EXAMPLE\d{4}"),
+    ("names", "1.3.6.1.4.1.8741.1.3.2.1.1.1.14.7", "example-vpn", r"device-\d+\.example\.com"),
+]
+
+
+@pytest.mark.parametrize(("kind", "oid", "raw", "invented"), PRIVATE + FIREWALL_PRIVATE)
 def test_support_file_replaces_each_kind_of_private_value(kind, oid, raw, invented):
     walk, replaced = support_file.sanitise({oid: raw}, _support_known())
     assert re.fullmatch(invented, walk[oid]), walk[oid]
@@ -839,7 +849,7 @@ async def test_an_administrators_entries_come_before_a_definition():
 
 
 WALKS = Path(__file__).with_name("device_walks")
-_SOURCE = re.compile(r"^[A-Za-z][\w-]*-MIB::[A-Za-z][\w-]* (1\.3\.6\.1(?:\.\d+)+)$", re.MULTILINE)
+_SOURCE = re.compile(r"^[A-Za-z][\w-]*-(?:MIB|SMI)::[A-Za-z][\w-]* (1\.3\.6\.1(?:\.\d+)+)$", re.MULTILINE)
 # Closed vocabulary: an arbitrary string could be a real short host name,
 # even if it contains neither an address nor a domain. Review new labels here.
 _WALK_TEXT = {
@@ -882,10 +892,25 @@ _WALK_TEXT = {
     "EXAMPLE-4",
     "EdgeOS EXAMPLE-4 by example",
     "2.0.9",
+    # Firewall inventory, synthetic hardware readings and cluster roles.
+    "EXAMPLE-GW",
+    "R81.20",
+    "4294967296",
+    "1610612736",
+    "81",
+    "Up",
+    "Down",
+    "standby",
+    "Voltage 1",
+    "EXAMPLE-FW",
+    "SonicOS 7.1.2-0123",
+    "RPM",
+    "C",
+    "Firebox M290",
+    "sysA: 12.10.2 sysB: 12.8.0",
 }
 # The cited columns whose rows have an index of two whole numbers: Huawei's
-# fan and power tables, by slot and number in the slot. Reviewed one by
-# one: no other column may have more than one instance arc.
+# fan and power tables, by slot and number in the slot.
 _TWO_PART_INDEX = {
     "1.3.6.1.4.1.2011.5.25.31.1.1.10.1.7",  # hwEntityFanState { hwEntityFanSlot, hwEntityFanSn }
     "1.3.6.1.4.1.2011.5.25.31.1.1.18.1.6",  # hwEntityPwrState { hwEntityPwrSlot, hwEntityPwrSn }
@@ -893,8 +918,12 @@ _TWO_PART_INDEX = {
 
 
 def _column(oid: str) -> str:
-    """The object an instance of the walk belongs to: all but its last arc,
-    or its last two under a column of ``_TWO_PART_INDEX``."""
+    """The object an instance of the walk belongs to."""
+    # Check Point sk185047: only these two invented peer IPv4 indexes
+    # with the documented trailing .0 are permitted, on this column alone.
+    tunnel = "1.3.6.1.4.1.2620.500.9002.1.3"
+    if oid in (f"{tunnel}.192.0.2.1.0", f"{tunnel}.192.0.2.2.0"):
+        return tunnel
     column = oid.rpartition(".")[0]
     outer = column.rpartition(".")[0]
     return outer if outer in _TWO_PART_INDEX else column
@@ -918,9 +947,7 @@ def _walk_fixture(definition: dd.Definition, folder: Path = WALKS) -> dict:
     assert sources, "cite MODULE-MIB::object and its numeric OID in notes"
     assert set(definition.match.sys_object_id) <= sources, "uncited sysObjectID prefix"
     for oid, value in rows.items():
-        # One instance arc only (two under ``_TWO_PART_INDEX``). In particular,
-        # don't silently accept an address encoded as a table index, or treat
-        # arbitrary text as an OID.
+        # One instance arc only, except for the reviewed indexes in _column.
         assert custom_oids.OID_RE.fullmatch(oid) and _column(oid) in sources, f"uncited walk object: {oid}"
         if oid == recognition.SYS_OBJECT_ID_OID:
             assert custom_oids.OID_RE.fullmatch(value) and (value in sources or value.rpartition(".")[0] in sources)
@@ -988,11 +1015,81 @@ async def test_shipped_definition_against_its_walk(key, monkeypatch):
         "custom_values",
     )
     actual = {name: result[name] for name in metrics if result.get(name) is not None}
+    if result.get("if_details"):
+        actual["interfaces"] = {str(row["if_index"]): row["status"] for row in result["if_details"]}
     for check in (*hc.CHECKS, *hc.STATE_ONLY_CHECKS):
         items = (result.get(check.result_key) or {}).get(check.items_key)
         if items:
             actual[check.result_key] = {str(item["index"]): [item["class"], item["name"]] for item in items}
     assert actual == fixture["expected"]
+
+
+@pytest.mark.parametrize(
+    ("key", "model", "serial", "version", "tracked"),
+    [
+        ("checkpoint_gaia", "EXAMPLE-GW", "EXAMPLE0001", "R81.20", ("gaia", "81.20")),
+        ("sonicwall_sonicos", "EXAMPLE-FW", "EXAMPLE0002", "SonicOS 7.1.2-0123", ("sonicos", "7.1.2.0123")),
+        ("watchguard_firebox", "Firebox M290", "", "12.10.2", ("fireware", "12.10.2")),
+    ],
+)
+async def test_firewall_walk_discovery_and_software(monkeypatch, key, model, serial, version, tracked):
+    rows = _walk_fixture(dd.loaded().by_type[key])["walk"]
+    _fake_snmp_agent(monkeypatch, rows)
+    device = await snmp._snmp_get("192.0.2.10", 1.0, _V2C)
+    assert device is not None
+    assert (device["device_type"], device["device_category"]) == (key, "firewall")
+    assert device["sys_name"] == "device-1.example.com"
+    assert (device["model"], device["serial_number"], device["software_version"]) == (model, serial, version)
+    assert classify_host(device["device_type"], device["model"], device["software_version"]) == tracked
+
+
+async def test_firewall_walk_missing_and_unknown_values(monkeypatch):
+    definition = dd.loaded().by_type["checkpoint_gaia"]
+    rows = _walk_fixture(definition)["walk"]
+    rows["1.3.6.1.4.1.2620.1.6.16.3.0"] = "N/A"
+    rows["1.3.6.1.4.1.2620.1.6.7.9.1.1.2.2"] = "unknown"
+    del rows["1.3.6.1.4.1.2620.1.6.7.4.3.0"]
+    del rows["1.3.6.1.4.1.2620.1.5.6.0"]
+    _fake_snmp_agent(monkeypatch, rows)
+    device = await snmp._snmp_get("192.0.2.11", 1.0, _V2C)
+    assert device is not None and device["serial_number"] == ""
+    agent = Agent(rows, rows)
+    view = await preview.readings(definition, agent.get, agent.walk_table)
+    assert view["memory"] is None
+    assert view["tables"]["checkpoint_power"][1]["class"] == sh.TRANSITIONAL
+    assert not next(r["values"] for r in view["readings"] if r["metric"] == "custom_gaia_ha_state")
+    del rows["1.3.6.1.4.1.2620.1.1.25.3.0"]
+    assert recognition.recognise(rows[recognition.SYS_OBJECT_ID_OID], "", rows).definition is None
+
+
+@pytest.mark.parametrize("suffix", [".0", ""])
+def test_firewall_walk_hides_tunnel_index_without_address_column(suffix):
+    tunnel = "1.3.6.1.4.1.2620.500.9002.1.3"
+    walk, replaced = support_file.sanitise({f"{tunnel}.198.51.100.41{suffix}": 131})
+    assert walk == {f"{tunnel}.192.0.2.1{suffix}": 131}
+    assert replaced == {"addresses": 1}
+
+
+async def test_firewall_walk_partial_tables_and_missing_sensors():
+    definition = dd.loaded().by_type["sonicwall_sonicos"]
+    rows = _walk_fixture(definition)["walk"]
+    rows = {oid: value for oid, value in rows.items() if not oid.startswith("1.3.6.1.4.1.8741.1.3.3.")}
+    agent = Agent(rows, rows, cut={"1.3.6.1.4.1.8741.1.3.2.1.1.1.1"})
+    view = await preview.readings(definition, agent.get, agent.walk_table)
+    assert [r["metric"] for r in view["readings"] if r["values"]] == ["custom_sonicos_connections"]
+    del rows["1.3.6.1.4.1.8741.1.3.1.4.0"]
+    assert recognition.recognise(rows[recognition.SYS_OBJECT_ID_OID], "", rows).definition is None
+
+
+async def test_firewall_walk_invalid_cpu_and_missing_available_memory():
+    definition = dd.loaded().by_type["watchguard_firebox"]
+    rows = _walk_fixture(definition)["walk"]
+    rows["1.3.6.1.4.1.3097.6.3.77.0"] = 10001
+    del rows["1.3.6.1.4.1.2021.4.27.0"]
+    agent = Agent(rows, rows)
+    view = await preview.readings(definition, agent.get, agent.walk_table)
+    assert view["cpu_percent"] is None and view["memory"] is None
+    assert view["identity"]["version"]["value"] == "12.10.2"
 
 
 def test_a_shipped_definition_needs_a_walk_and_sources(tmp_path):
@@ -1038,6 +1135,9 @@ def test_every_builtin_file_loads():
 # The kinds of device Plexus did not read before their definition: a file of
 # these says what is read, so nothing is there to compare it with.
 NEW_KINDS = {
+    "checkpoint_gaia",
+    "sonicwall_sonicos",
+    "watchguard_firebox",
     "dell_os10",
     "extreme_exos",
     "hp_comware",

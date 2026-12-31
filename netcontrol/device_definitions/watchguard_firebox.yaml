@@ -1,0 +1,131 @@
+schema: 1
+key: watchguard_firebox
+revision: 1
+title: WatchGuard Firebox
+vendor: WatchGuard
+device_type: watchguard_firebox
+os: fireware
+category: firewall
+
+match:
+  sys_object_id: ["1.3.6.1.4.1.3097.1.4", "1.3.6.1.4.1.3097.1.5"]
+
+identity:
+  name:
+    - oid: "1.3.6.1.2.1.1.5.0"
+  model:
+    - oid: "1.3.6.1.2.1.1.1.0"
+      prefer: true
+  version:
+    - oid: "1.3.6.1.4.1.3097.6.3.1.0"
+      after: sysA
+      until: sysB
+      strip: ":,;= "
+      prefer: true
+    - oid: "1.3.6.1.4.1.3097.6.3.1.0"
+      prefer: true
+
+cpu:
+  oid: "1.3.6.1.4.1.3097.6.3.77.0"
+memory:
+  free: "1.3.6.1.4.1.2021.4.27.0"
+  total: "1.3.6.1.4.1.2021.4.5.0"
+uptime:
+  oid: "1.3.6.1.2.1.1.3"
+health:
+  - use: standard
+
+readings:
+  - metric_name: fireware_connections
+    label: Active connections
+    oid: "1.3.6.1.4.1.3097.6.3.80.0"
+    type: gauge
+  - metric_name: fireware_ipsec_tunnels
+    label: Current IPsec tunnels
+    oid: "1.3.6.1.4.1.3097.6.5.1.1.0"
+    type: gauge
+  - metric_name: fireware_cluster
+    label: FireCluster
+    oid: "1.3.6.1.4.1.3097.6.6.1.0"
+    type: enum
+    enum: {0: disabled, 1: enabled}
+  - metric_name: fireware_first_role
+    label: First member role
+    oid: "1.3.6.1.4.1.3097.6.6.3.0"
+    type: enum
+    enum: {0: disabled, 1: worker, 2: backup, 3: master, 4: idle, 5: standby}
+  - metric_name: fireware_first_system
+    label: First member system health
+    oid: "1.3.6.1.4.1.3097.6.6.4.0"
+    type: gauge
+  - metric_name: fireware_first_hardware
+    label: First member hardware health
+    oid: "1.3.6.1.4.1.3097.6.6.5.0"
+    type: gauge
+  - metric_name: fireware_first_ports
+    label: First member monitored port health
+    oid: "1.3.6.1.4.1.3097.6.6.6.0"
+    type: gauge
+  - metric_name: fireware_second_role
+    label: Second member role
+    oid: "1.3.6.1.4.1.3097.6.6.9.0"
+    type: enum
+    enum: {0: disabled, 1: worker, 2: backup, 3: master, 4: idle, 5: standby}
+  - metric_name: fireware_second_system
+    label: Second member system health
+    oid: "1.3.6.1.4.1.3097.6.6.10.0"
+    type: gauge
+  - metric_name: fireware_second_hardware
+    label: Second member hardware health
+    oid: "1.3.6.1.4.1.3097.6.6.11.0"
+    type: gauge
+  - metric_name: fireware_second_ports
+    label: Second member monitored port health
+    oid: "1.3.6.1.4.1.3097.6.6.12.0"
+    type: gauge
+  - metric_name: fireware_tunnel_seconds
+    label: Current IPsec tunnel age (seconds)
+    oid: "1.3.6.1.4.1.3097.6.5.1.2.1.17"
+    table: true
+    type: gauge
+
+notes: |
+  WatchGuard Fireware Help, Enterprise MIB File Details; WatchGuard Enterprise
+  MIB files (KB 000028049), Third-Party SNMP MIBs (KB 000013102) and
+  Firebox Integration Overview (device model, name and version).
+  https://www.watchguard.com/help/docs/help-center/en-US/Content/en-US/Fireware/basicadmin/snmp_mibs_details_c.html
+  https://techsearch.watchguard.com/KB?type=Article&SFDCID=kA16S000000bzGoSAI&lang=en_US
+  https://techsearch.watchguard.com/KB/WGKnowledgeBase?lang=en_US&SFDCID=kA22A000000HQ0PSAW&type=KBArticle
+  https://www.watchguard.com/help/docs/help-center/en-US/Content/Integration-Guides/General/PRTG.html
+  SNMPv2-MIB::sysDescr 1.3.6.1.2.1.1.1
+  SNMPv2-MIB::sysObjectID 1.3.6.1.2.1.1.2
+  SNMPv2-MIB::sysUpTime 1.3.6.1.2.1.1.3
+  SNMPv2-MIB::sysName 1.3.6.1.2.1.1.5
+  IF-MIB::ifAdminStatus 1.3.6.1.2.1.2.2.1.7
+  IF-MIB::ifOperStatus 1.3.6.1.2.1.2.2.1.8
+  WATCHGUARD-PRODUCTS-MIB::fbXSeries 1.3.6.1.4.1.3097.1.4
+  WATCHGUARD-PRODUCTS-MIB::xtmSeries 1.3.6.1.4.1.3097.1.5
+  WATCHGUARD-PRODUCTS-MIB::M290 1.3.6.1.4.1.3097.1.5.93
+  WATCHGUARD-SYSTEM-STATISTICS-MIB::wgSoftwareVersion 1.3.6.1.4.1.3097.6.3.1
+  WATCHGUARD-SYSTEM-STATISTICS-MIB::wgSystemCpuUtil1 1.3.6.1.4.1.3097.6.3.77
+  WATCHGUARD-SYSTEM-STATISTICS-MIB::wgSystemCurrActiveConns 1.3.6.1.4.1.3097.6.3.80
+  UCD-SNMP-MIB::memTotalReal 1.3.6.1.4.1.2021.4.5
+  UCD-SNMP-MIB::memSysAvail 1.3.6.1.4.1.2021.4.27
+  WATCHGUARD-IPSEC-TUNNEL-MIB::wgIpsecTunnelNum 1.3.6.1.4.1.3097.6.5.1.1
+  WATCHGUARD-IPSEC-TUNNEL-MIB::wgIpsecTunnelAccSecs 1.3.6.1.4.1.3097.6.5.1.2.1.17
+  WATCHGUARD-CLUSTER-STATUS-MIB::wgClusterEnabled 1.3.6.1.4.1.3097.6.6.1
+  WATCHGUARD-CLUSTER-STATUS-MIB::wgFirstMemberRole 1.3.6.1.4.1.3097.6.6.3
+  WATCHGUARD-CLUSTER-STATUS-MIB::wgFirstMemberSystemHealth 1.3.6.1.4.1.3097.6.6.4
+  WATCHGUARD-CLUSTER-STATUS-MIB::wgFirstMemberHardwareHealth 1.3.6.1.4.1.3097.6.6.5
+  WATCHGUARD-CLUSTER-STATUS-MIB::wgFirstMemberMonitorPortHealth 1.3.6.1.4.1.3097.6.6.6
+  WATCHGUARD-CLUSTER-STATUS-MIB::wgSecondMemberRole 1.3.6.1.4.1.3097.6.6.9
+  WATCHGUARD-CLUSTER-STATUS-MIB::wgSecondMemberSystemHealth 1.3.6.1.4.1.3097.6.6.10
+  WATCHGUARD-CLUSTER-STATUS-MIB::wgSecondMemberHardwareHealth 1.3.6.1.4.1.3097.6.6.11
+  WATCHGUARD-CLUSTER-STATUS-MIB::wgSecondMemberMonitorPortHealth 1.3.6.1.4.1.3097.6.6.12
+
+  CPU is the one-minute value in hundredths of a percent. Both RAM sizes
+  are KB. Without MemAvailable there is no memory estimate. sysA is running,
+  sysB recovery; keep the original version string if the labels are absent.
+  Gaps: no standalone serial number or fan, PSU or temperature objects in
+  these MIBs. Cluster IDs are not documented as serials. Member health
+  scores have no MIB thresholds. The table lists current tunnels only.

@@ -23,6 +23,10 @@ frontend `src/lib/deviceTypes.ts`. `ubiquiti_edgeswitch.yaml` is matched by an
 object it answers (no documented sysObjectID); `huawei_vrp.yaml` needs row
 rules in `netcontrol/cpu_memory.py` (a row per physical entity);
 `mikrotik_routeros.yaml` reads a single object as a one-row table.
+`checkpoint_gaia.yaml` uses `prefer: true` for appliance identity. Only a
+certain built-in that sets the type can prefer those sources in discovery;
+preview tries every declared source in order. Keep serials and other private
+objects covered by `support_file.py`.
 
 1. Add `netcontrol/device_definitions/<key>.yaml`. Use schema 1, a unique key
    matching the filename, revision 1 (increase on edits), title, vendor, device
@@ -45,12 +49,14 @@ rules in `netcontrol/cpu_memory.py` (a row per physical entity);
      A table indexed by two numbers needs its column in `_TWO_PART_INDEX`.
      Use names like device-1.example.com and serials like EXAMPLE0001. Add
      fixed model or sensor literals to `_WALK_TEXT` after review. Address
-     strings and multi-part indexes are rejected.
+      strings and unreviewed multi-part indexes are rejected. `_column`
+      permits two fixed documentation addresses for Check Point `tunnelState`.
    - `identity`: each field's raw answers in source order, or `{}`.
    - `expected`: calculate the first poll's readings independently. Include
      all returned CPU, memory and uptime values in poll units, nonempty health
      checks by index as `[class, name]`, and any `custom_metrics` and
-     `custom_values`. For example 372345 hundredths of a second gives 3723
+      `custom_values`. Include `interfaces` by index for IF-MIB status rows.
+      For example 372345 hundredths of a second gives 3723
      whole seconds. A peer needing confirmation can still be transitional.
 4. CI's backend shards collect `tests/test_device_definitions.py` on either
    file change. `test_shipped_definition_against_its_walk` discovers YAML

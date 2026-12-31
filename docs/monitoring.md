@@ -855,6 +855,30 @@ description and an answer to Ubiquiti's model object. Each file's notes name the
 number and what the vendor does not document; the
 [coverage page](vendor-monitoring-coverage.md) lists the gaps.
 
+Three firewall definitions read the device name, CPU, memory, interfaces,
+uptime and current connections. On a certain match, discovery also reads
+the model and software version, and the serial when available. The built-in
+definitions use the following objects and show extra values under **Readings**:
+
+- **Check Point Gaia** (`checkpoint_gaia`): allow the Check Point product
+  ID and the firewall connection count (`fwNumConn`) in the SNMP view.
+  Look for cluster role and health, VPN state by peer, temperature, voltage
+  status and RAID states. Power, fan and temperature faults can raise alerts.
+- **SonicWall SonicOS** (`sonicwall_sonicos`): allow the SonicWall ID and
+  `sonicCurrentRAMUtil`. The IPsec count is for phase 2 associations, so
+  one policy can appear more than once. Read each hardware sensor value
+  with its unit. The cited MIBs give no pollable HA role.
+- **WatchGuard Firebox** (`watchguard_firebox`): discovery recognises the
+  Firebox X and XTM product families. Fireware reports current IPsec tunnel
+  count and age, and FireCluster roles and health scores. Memory needs both
+  `memTotalReal` and `memSysAvail`. The enterprise MIBs do not identify a
+  standalone serial number.
+
+These firewalls use the usual host availability and SLA checks. VPN and
+cluster readings have no separate SLA. Table readings show up to 200 rows;
+an absent peer is not evidence of a failed tunnel. The definitions include
+invented walks for review and have not been verified on live appliances.
+
 Open **Monitoring > Configure > Device definitions**. Anyone with Monitoring
 access can export a definition and expand **Used by** to see the devices
 they can access. Only administrators can test or change definitions.
@@ -1144,6 +1168,9 @@ alert without a syslog message or a trap:
 | Ubiquiti EdgeSwitch (`ubiquiti_edgeswitch`) | `ubntPsuOperStatus` (UBNT-EdgeMAX-MIB) | Not read (the slowest fan's speed is a reading) | Not read (the hottest thermometer is a reading) |
 | MikroTik RouterOS (`mikrotik_routeros`) | `mtxrHlPowerSupplyState` (MIKROTIK-MIB), one item; the backup supply's state is a reading | Not read (the two fan speeds are readings) | Not read (the two temperatures are readings) |
 | VyOS (`vyos`) | Not read (VyOS documents no object) | Not read | Not read |
+| Check Point Gaia (`checkpoint_gaia`) | `powerSupplyStatus` | `fanSpeedSensorStatus` | `tempertureSensorStatus` (CHECKPOINT-MIB spelling) |
+| SonicWall SonicOS (`sonicwall_sonicos`) | No separate state | Sensor readings where reported | Sensor readings where reported |
+| WatchGuard Firebox (`watchguard_firebox`) | FireCluster member hardware score only | No separate state | No separate state |
 | Ubiquiti EdgeRouter (`ubiquiti_edgerouter`) | `ubntPsuOperStatus` (UBNT-EdgeMAX-MIB) | Not read (the slowest fan's speed is a reading) | Not read (the hottest thermometer is a reading) |
 
 Any other platform is not asked. One alert per supply, fan or fan tray, or

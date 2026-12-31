@@ -29,7 +29,7 @@ OID override and a remote poller's OID map are read the same way:
   - used and total of an unknown OID pair: bytes, the first row both answer.
   - free and total with no used OID: used is total less free, the first row
     both answer; bytes, except the pairs their MIB gives in Kbytes
-    (``KBYTE_TOTALS``: ExtremeXOS, written as text, and Ubiquiti EdgeSwitch).
+    (``KBYTE_TOTALS``: ExtremeXOS, Ubiquiti EdgeSwitch and UCD-SNMP-MIB).
   - ``hwEntityMemUsage`` (Huawei): a percent, of the first entity that
     reads above 0; its ``hwEntityMemSizeMega`` (MB), when it is the total
     OID, gives the sizes.
@@ -73,8 +73,12 @@ EXTREME_MEM_TOTAL = "1.3.6.1.4.1.1916.1.32.2.2.1.2"
 # EdgeSwitch-SWITCHING-MIB agentSwitchCpuProcessMemAvailable: "The total
 # memory available in KBytes"; agentSwitchCpuProcessMemFree is in KBytes too.
 EDGESWITCH_MEM_AVAILABLE = "1.3.6.1.4.1.4413.1.1.1.1.4.2"
+# Fireware: WATCHGUARD-SYSTEM-STATISTICS-MIB wgSystemCpuUtil1 is in
+# hundredths of one percent; UCD-SNMP-MIB memTotalReal and memSysAvail in KB.
+WG_CPU_UTIL_1 = "1.3.6.1.4.1.3097.6.3.77"
+UCD_MEM_TOTAL_REAL = "1.3.6.1.4.1.2021.4.5"
 # The total OIDs whose pair (total, free) is in Kbytes, not bytes.
-KBYTE_TOTALS = frozenset({EXTREME_MEM_TOTAL, EDGESWITCH_MEM_AVAILABLE})
+KBYTE_TOTALS = frozenset({EXTREME_MEM_TOTAL, EDGESWITCH_MEM_AVAILABLE, UCD_MEM_TOTAL_REAL})
 
 # HUAWEI-ENTITY-EXTENT-MIB hwEntityStateTable, a row per physical entity
 # (entPhysicalIndex): percents, and "the size of the entity SDRAM" in M bytes.
@@ -148,6 +152,11 @@ def read_cpu(
     """The CPU percent (mean of the processor rows) and each processor
     row's percent, or (None, {}) when no processor row was read."""
     rows = _rows(cpu_walk, cpu_oid)
+    if _same(cpu_oid, WG_CPU_UTIL_1):
+        hundredths = _int(rows.get("0"))
+        if hundredths is None or not 0 <= hundredths <= 10000:
+            return None, {}
+        return hundredths / 100, {"0": hundredths / 100}
     if _same(cpu_oid, JNX_OPERATING_CPU):
         keep = set(_juniper_processors(_rows(extra.get(JNX_OPERATING_DESCR), JNX_OPERATING_DESCR)))
         rows = {idx: value for idx, value in rows.items() if idx in keep}
