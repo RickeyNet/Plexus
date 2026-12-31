@@ -53,7 +53,7 @@ step, what the results mean, who may do what, and its API.
 
 **Configuration and change**
 
-- [Running Jobs](Running-Jobs) and [Writing Playbooks](Writing-Playbooks).
+- [Running Jobs](Running-Jobs), [Workflows](Workflows) and [Writing Playbooks](Writing-Playbooks).
 - [Config Backups and Drift](Config-Backups-and-Drift) and
   [Intended Configuration](Intended-Configuration).
 - [Compliance](Compliance): rules, scans and findings.

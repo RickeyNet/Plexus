@@ -366,6 +366,9 @@ class PresetCreate(BaseModel):
     job_id: int | None = None
     saved_job_id: int | None = None
     saved_job_version: int | None = None
+    # A workflow and the version the admin reviewed, in place of a job.
+    workflow_id: int | None = None
+    workflow_version: int | None = None
     commit: bool = False
     enabled: bool = True
 
@@ -582,6 +585,10 @@ def _preset_view(preset: dict) -> dict:
         "saved_job_name": preset.get("saved_job_name"),
         "saved_job_missing": preset["saved_job_missing"],
         "saved_job_changed": preset["saved_job_changed"],
+        "workflow_id": preset.get("workflow_id") if preset.get("workflow") else None,
+        "workflow_name": preset.get("workflow_name"),
+        "workflow_missing": bool(preset.get("workflow_missing")),
+        "workflow_changed": bool(preset.get("workflow_changed")),
         "targets": spec.get("targets") or _preset_targets(spec),
         "commit": bool(preset.get("commit")),
         "enabled": bool(preset.get("enabled")),
@@ -605,7 +612,25 @@ async def chatops_create_preset(body: PresetCreate, request: Request):
             status_code=422,
             detail=JOB_NAME_RULE,
         )
-    if body.saved_job_id is not None and body.job_id is None:
+    workflow_id = None
+    job: dict | None = None
+    if body.workflow_id is not None:
+        if body.job_id is not None or body.saved_job_id is not None or body.saved_job_version is not None:
+            raise HTTPException(422, "Choose one of a job number, a saved job or a workflow.")
+        # Approve the version reviewed. A run from chat is checked as the
+        # person who asks for it and uses their own credentials.
+        workflow = await db.get_workflow(body.workflow_id)
+        if not workflow:
+            raise HTTPException(404, "Workflow not found")
+        if body.workflow_version is not None and workflow["version"] != body.workflow_version:
+            raise HTTPException(409, "The workflow changed. Review it before approving it for chat.")
+        steps = len((workflow.get("graph") or {}).get("steps") or [])
+        spec = {"workflow_version": workflow["version"], "targets": f"{steps} step{'' if steps == 1 else 's'}"}
+        source = f"workflow={workflow['id']} version={workflow['version']}"
+        workflow_id = int(workflow["id"])
+    elif body.workflow_version is not None:
+        raise HTTPException(422, "Choose one of a job number, a saved job or a workflow.")
+    elif body.saved_job_id is not None and body.job_id is None:
         # Only an admin can create presets. Approve the version reviewed,
         # never the owner's credential or a launchable copy of the job.
         job = await db.get_saved_job(body.saved_job_id)
@@ -631,7 +656,8 @@ async def chatops_create_preset(body: PresetCreate, request: Request):
             spec=spec,
             source_job_id=body.job_id,
             saved_job_id=body.saved_job_id,
-            playbook_name=str(job.get("playbook_name") or ""),
+            workflow_id=workflow_id,
+            playbook_name=str((job or {}).get("playbook_name") or ""),
             commit=body.commit,
             enabled=body.enabled,
             user=user,

@@ -12,12 +12,18 @@ A graph is ``{"format": 1, "steps": [...], "links": [...]}``. A step has a
 ``key``, a ``name``, a ``kind`` (``job`` or ``approval``) and ``needs``
 (``any`` or ``all``). A link is ``{"from": key, "to": key, "on": "success" |
 "failure" | "always"}``.
+
+A job step may read values (``inputs``: a task input from a workflow input
+or from an output of an earlier step) and may run only on the devices an
+earlier job step finished or failed on (``devices``:
+``{"step": key, "list": "ok" | "failed"}``). The lists only narrow the
+step's own devices; they are not values and fill no task input.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Mapping
 from functools import lru_cache
 from typing import TypeGuard
 
@@ -25,6 +31,7 @@ from netcontrol.device_model import MAX_ID
 from netcontrol.job_inputs import FIELD_NAME_RE
 
 __all__ = [
+    "DEVICE_LISTS",
     "FORMAT",
     "JOB_STEP_OUTPUTS",
     "MAX_GRAPH_BYTES",
@@ -52,10 +59,13 @@ KINDS = ("job", "approval")
 NEEDS = ("any", "all")
 LINK_ON = ("success", "failure", "always")
 
-# What a later step may read from an earlier one. A task's own declared
-# outputs are not built yet.
+# What a later step may read from an earlier one as a value. A job step also
+# gives the outputs its task declares (``check_graph``'s ``task_outputs``).
 JOB_STEP_OUTPUTS = ("status", "job_id", "hosts_ok", "hosts_failed", "hosts_skipped")
 STEP_OUTPUTS = {"job": JOB_STEP_OUTPUTS, "approval": ("status",)}
+# The device lists of a job step, by the name a step's ``devices`` uses, and
+# the key each has in the step's stored outputs. Never a value.
+DEVICE_LISTS = {"ok": "devices_ok", "failed": "devices_failed"}
 
 
 def _error(step: str | None, code: str, message: str) -> dict:
@@ -146,6 +156,22 @@ def _step(raw: object, index: int, seen: set[str], errors: list[dict]) -> dict |
             errors.append(_error(key, "partial_ok", f"Step '{key}': partial_ok must be true or false."))
             partial_ok = False
         step["partial_ok"] = partial_ok
+        devices = raw.get("devices")
+        if devices is not None:
+            if (
+                isinstance(devices, dict)
+                and isinstance(devices.get("step"), str)
+                and devices.get("list") in DEVICE_LISTS
+            ):
+                step["devices"] = {"step": devices["step"], "list": devices["list"]}
+            else:
+                errors.append(
+                    _error(
+                        key,
+                        "devices",
+                        f"Step '{key}': its devices must name an earlier step and the list ok or failed.",
+                    )
+                )
         return step
 
     timeout = raw.get("timeout_minutes", DEFAULT_TIMEOUT_MINUTES)
@@ -346,10 +372,31 @@ def _shape_errors(order: list[str], links: list[dict], errors: list[dict]) -> bo
     return not looped and not any(e["code"] == "cycle" for e in errors)
 
 
-def _binding_errors(steps: list[dict], before: dict[str, set[str]], input_names: set[str], errors: list[dict]) -> None:
+def _binding_errors(
+    steps: list[dict],
+    before: dict[str, set[str]],
+    input_names: set[str],
+    task_outputs: Mapping[str, Collection[str]],
+    errors: list[dict],
+) -> None:
     kinds = {step["key"]: step["kind"] for step in steps}
     for step in steps:
         key = step["key"]
+        devices = step.get("devices")
+        if devices is not None:
+            source = devices["step"]
+            if kinds.get(source) != "job":
+                errors.append(
+                    _error(key, "devices", f"Step '{key}': its devices come from '{source}', which is not a job step.")
+                )
+            elif source not in before.get(key, set()):
+                errors.append(
+                    _error(
+                        key,
+                        "devices",
+                        f"Step '{key}': its devices come from step '{source}', which does not come before it.",
+                    )
+                )
         for name, binding in (step.get("inputs") or {}).items():
             if binding["from"] == "input":
                 if binding["name"] not in input_names:
@@ -375,7 +422,18 @@ def _binding_errors(steps: list[dict], before: dict[str, set[str]], input_names:
                         f"Step '{key}': '{name}' reads step '{source}', which does not come before it.",
                     )
                 )
-            elif binding["output"] not in STEP_OUTPUTS.get(kinds[source], ()):
+            elif binding["output"] in DEVICE_LISTS.values():
+                errors.append(
+                    _error(
+                        key,
+                        "binding",
+                        f"Step '{key}': '{name}' reads a list of devices. A list of devices can only choose "
+                        "the devices a step runs on.",
+                    )
+                )
+            elif binding["output"] not in STEP_OUTPUTS.get(kinds[source], ()) and binding["output"] not in (
+                task_outputs.get(source) or ()
+            ):
                 errors.append(
                     _error(
                         key,
@@ -440,10 +498,17 @@ def evaluate(graph: dict, results: dict[str, str]) -> dict[str, list[str]]:
     return {"start": start, "skip": [step["key"] for step in graph.get("steps") or [] if step["key"] in skip]}
 
 
-def check_graph(raw: object, *, input_names: set[str] | frozenset[str] = frozenset()) -> tuple[dict, list[dict]]:
+def check_graph(
+    raw: object,
+    *,
+    input_names: set[str] | frozenset[str] = frozenset(),
+    task_outputs: Mapping[str, Collection[str]] | None = None,
+) -> tuple[dict, list[dict]]:
     """``raw`` in canonical form and what is wrong with it (an empty list: it
     may be saved). ``input_names``: the names of the workflow's own inputs,
-    which a step's value may come from. With errors the answered graph holds
+    which a step's value may come from. ``task_outputs``: by step key, the
+    outputs the task of that job step declares, which a later step may read
+    beside the built-in ones. With errors the answered graph holds
     what could be read; do not store it."""
     errors: list[dict] = []
     empty: dict = {"format": FORMAT, "steps": [], "links": []}
@@ -491,7 +556,7 @@ def check_graph(raw: object, *, input_names: set[str] | frozenset[str] = frozens
                     errors.append(
                         _error(key, "unreachable", f"Step '{key}' can never run: its link conditions conflict.")
                     )
-        _binding_errors(steps, before, set(input_names), errors)
+        _binding_errors(steps, before, set(input_names), task_outputs or {}, errors)
     if len(encode_graph(graph).encode("utf-8")) > MAX_GRAPH_BYTES:
         errors.append(_error(None, "too_large", f"The steps and links are larger than {MAX_GRAPH_BYTES // 1024} KB."))
     return graph, errors

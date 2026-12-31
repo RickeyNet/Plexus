@@ -9,8 +9,10 @@ run routes, the approval steps (approve, deny, the list of waiting steps
 waits (`netcontrol/workflow_notices.py`) exist. Not built: the rest of step 1
 (the runner token and heartbeat, a cancel that reaches the other server, the
 running-job count in the database), the Approvals tab entries of step 6,
-declared task outputs and `jobs.outputs_json` (step 7), the pages and the
-other notices. The tables are in migrations `0270` and `0271`; `0272` adds
+and the notice of a held run and of a run that succeeds. A run's end as
+`failed` or `cancelled` is told (`run_notice_pass`). Added after this design:
+a schedule and a chat preset can start a workflow, and the start dialog
+exists (user guide: `docs/workflows.md`; migration `0281`). The tables are in migrations `0270` and `0271`; `0272` adds
 `workflow_run_steps.notified_at`. This extends
 [saved jobs](2026-12-29-saved-jobs-design.md) and
 [job schedules](2026-12-29-job-schedules-design.md). The decisions below were
@@ -413,6 +415,7 @@ secret type: a secret stays a reference on the saved job that uses it.
 | `job_id` | a job step | integer |
 | `hosts_ok`, `hosts_failed`, `hosts_skipped` | a job step | integer |
 | a name the task declares | a job step on a Python task | string, integer or boolean |
+| `devices_ok`, `devices_failed` | a job step whose job named its devices | list of host ids; not a value (see below) |
 
 A Python task declares its outputs next to its inputs (name, type, label) and
 emits one with a new `BasePlaybook` helper, as it emits a log line. The job
@@ -421,6 +424,29 @@ value for the whole job, not per host; a name emitted twice keeps the last
 value and writes a warning line. A value passes the output scrubber
 (`_JobOutputScrubber`) like every line, and a name that is not declared is
 dropped. Ansible tasks have only the built-in outputs in the first release.
+
+Built: `outputs_schema` and `BasePlaybook.output` (`routes/runner.py`),
+`jobs.outputs_json` written with the job's final status (`db.finish_job`),
+copied to the step when it closes. The log names an output that was set and
+never holds its value. A value that the job's scrubber would mask (it holds
+a secret variable's value or the credential's password, in any form the
+scrubber knows) is **left out whole** and a warning line says so: a masked
+value would still travel to the next job. A binding cannot fill a `secret`
+input (`binding_secret` at save), and a value that is a secret reference is
+refused by `validate_inputs` like any typed input, which blocks the step.
+
+**Device lists.** A job stores the ids of the hosts it finished on and
+failed on (`devices_ok`, `devices_failed`), read from the same events as the
+counts; a host that reported nothing is in neither, and a job that did not
+name its devices stores no list. A job step may carry
+`"devices": {"step": key, "list": "ok" | "failed"}` naming a job step before
+it. It then runs on those of **its own stored hosts** that are in the list:
+the list narrows, it never adds a host, and every launch check still runs on
+the narrowed set. With no host left the step is `skipped` (reason
+`no_devices`); a source step that was skipped counts as an empty list. When
+the source's job stored no list the step is `blocked` (`devices_unknown`)
+and never runs on all hosts instead. A list is not a value: it cannot be
+bound to a task input.
 
 **To a task input of a job step.** A step's `inputs` maps a task input name
 to `{"from": "input", "name": ...}` or `{"from": "step", "step": key,
@@ -443,6 +469,8 @@ Rules:
   scope, as in any launch.
 - Values are data. They never choose the task, the targets, the credential,
   the mode or the next step. Branching reads a step's result, not a value.
+  A device list is the one thing that reaches the targets, and only to
+  leave some of the step's own out.
 - The approver's comment is not an output. Text typed by one person does not
   become a device input of another person's job.
 
@@ -663,12 +691,13 @@ New router `netcontrol/routes/workflows.py`, mounted with `require_auth` and
 | `POST /api/workflow-runs/{id}/cancel` | starter or admin | Cancel. |
 | `POST /api/workflow-runs/{id}/steps/{key}/approve`, `.../deny` | approver | `{comment}`. |
 | `POST /api/workflow-runs/{id}/steps/{key}/resolve` | starter or admin | `{choice}` on a held step: one of `retry`, `failed`, `succeeded`. |
+| `POST /api/workflow-runs/{id}/steps/{key}/rerun` | starter or admin | On a `failed` step of a run that ended `failed` on its own: that step and every step behind it wait again, the others keep their results, and the same run goes on as its starter from its stored copy, with a new deadline and under the limits of a start. As built; not for a run a cancel or the time limit ended. |
 
 Every action on a run sends the `state_rev` the page showed and gets `409`
 when the run has moved on. Audit, category `jobs`: `workflow.create`,
 `workflow.update`, `workflow.delete`, `workflow_run.start`,
 `workflow_run.cancel`, `workflow_run.approve`, `workflow_run.deny`,
-`workflow_run.resolve`, `workflow_run.end`. Details carry ids, step keys and
+`workflow_run.resolve`, `workflow_run.rerun`, `workflow_run.end`. Details carry ids, step keys and
 fixed reason codes; never input values, credential names or exception text.
 
 ## Pages
@@ -677,16 +706,21 @@ fixed reason codes; never input values, credential names or exception text.
   `jobs`, in both interfaces. A list (name, owner, steps, last run and its
   outcome, **Needs attention**), row actions **Start**, **Edit**, **Copy**,
   **Delete**.
-- **Editor.** A table of steps and, per step, its links ("after *step*, on
-  success"), built from the saved job picker and `JobInputsForm`. A drawing
-  of the graph beside it is read-only in the first release. Errors and
-  warnings from `validate` show on the step they name.
+- **Editor.** A drawing of the graph, laid out by the page, with the chosen
+  step's fields beside it: its saved job, its bindings and its links ("on
+  success, then *step*"). A step is a button in the drawing; a link is made
+  from the step's fields or by picking the next step in the drawing. A link
+  that would close a circle is refused in the editor. Errors and warnings
+  from `validate` show on the step they name, before the save. Under the
+  drawing the steps are listed in words, for a narrow screen.
 - **Start dialog.** The inputs, the steps in order with mode and targets, the
   credential per step where one is missing, and **Start** or **Start and
   commit**.
 - **Run page.** The steps with their state, the job of each (a link), the
   values passed, deadlines, and the buttons the viewer may use. It reloads
-  on a short interval while the run has not ended.
+  on a short interval while the run has not ended. As built at
+  `/job-workflows/runs/<id>`, with the runs listed under the workflows and
+  **Run Again from This Step** on a failed step of a failed run.
 - **Approvals tab** and the **job window** as described above.
 
 ## Notices
@@ -757,12 +791,11 @@ is enabled before step 5.
 
 ## Not in this design
 
-- A schedule, a chat command or an alert that starts a workflow. A schedule
-  still runs one saved job.
+- An alert that starts a workflow. (A schedule and a chat command that start
+  one were added later: `docs/workflows.md`.)
 - Loops, retries inside a graph, and a step that starts on the first of
   several sources.
 - A workflow as a step of another workflow.
-- A later step that runs only on the hosts an earlier step failed on.
 - A dry run of a whole workflow. Each step runs in its saved job's mode.
 - A step that changes a saved job's targets, instruction set, mode or
   priority.

@@ -272,6 +272,7 @@ it for chat.
 |---|---|
 | **Job number** | Enter the number of a previous job. Plexus copies its playbook, targets, credential, template, priority and inputs. The chat user must be allowed to use that credential. Existing presets keep their copies after an upgrade, even if the original job leaves the history. |
 | **Saved job** | Pick a [saved job](jobs.md#saved-jobs) by name and owner. Chat uses its stored targets, instructions, priority and inputs, even for fields normally asked at launch. Each person runs it with their own remembered credential. |
+| **Workflow** | Pick a [workflow](workflows.md). Chat starts one run of it as the person who typed the command, with every check of a start by hand. Its inputs take their defaults. |
 
 Every preset defaults to **dry run**, even if the saved job normally commits.
 With **Run with commit** selected, `/plexus run <name>` asks for confirmation.
@@ -291,6 +292,28 @@ For a saved job:
 - Editing the saved job invalidates its chat approval. **Job presets** marks
   changed or deleted jobs. Review a changed job and delete and recreate the
   preset to approve the new version. A deleted job cannot run from its old preset.
+
+For a workflow:
+
+- Only people the workflow is shared with see the preset in `/plexus run`.
+  Others get the same answer as for an unknown preset.
+- Each step runs its saved job as the chat user, with the credential that
+  saved job remembers for them. A step without one uses the default
+  credential only when it is the chat user's own; otherwise the start is
+  refused.
+- A workflow with a step that commits starts only from a preset with
+  **Run with commit**, after the confirmation in chat. From a dry-run
+  preset it is refused.
+- A workflow with a required input that has no default cannot be started
+  from chat.
+- Editing the workflow invalidates its chat approval. **Job presets** marks
+  it **Workflow changed**; delete and recreate the preset to approve the
+  new version.
+- The answer gives the run's number. The run is the chat user's: follow,
+  cancel or continue it under **Change > Delegator > Workflows**. The start
+  is audited as `jobs` / `workflow_run.start` with `via=chatops:<platform>`.
+
+See [Start a run from chat](workflows.md#start-a-run-from-chat).
 
 Plexus records the mapped user as the launcher. Saved jobs go through the
 same checks as a launch from **Saved Jobs**, including access to the targets,

@@ -18,8 +18,10 @@ import {
   ruleText,
   runResult,
   startText,
+  startsWorkflow,
   stateBadge,
 } from './schedules';
+import { workflowRunPath } from './workflows';
 
 interface Props {
   scheduleId: number;
@@ -61,7 +63,9 @@ export function ScheduleDetail({ scheduleId, onEdit, onJob }: Props) {
           <DefinitionList
             label="Schedule"
             rows={[
-              ['Saved job', schedule.saved_job_name || 'Deleted'],
+              startsWorkflow(schedule)
+                ? ['Workflow', schedule.workflow_id == null ? 'Deleted' : schedule.workflow_name || 'Deleted']
+                : ['Saved job', schedule.saved_job_name || 'Deleted'],
               ['Owner', schedule.creator_name || 'none'],
               ['Repeats', `${ruleText(schedule.rule)} (${schedule.time_zone})`],
               ...(pauseReasonText(schedule) ? [['Paused', pauseReasonText(schedule)] as [string, string]] : []),
@@ -111,7 +115,7 @@ export function ScheduleDetail({ scheduleId, onEdit, onJob }: Props) {
                 </tr>
               </thead>
               <tbody>
-                {(runsQ.data ?? []).map((run) => <RunRow key={run.id} run={run} />)}
+                {(runsQ.data ?? []).map((run) => <RunRow key={run.id} run={run} workflow={schedule != null && startsWorkflow(schedule)} />)}
               </tbody>
             </DataTable>
           )}
@@ -121,7 +125,7 @@ export function ScheduleDetail({ scheduleId, onEdit, onJob }: Props) {
   );
 }
 
-function RunRow({ run }: { run: JobScheduleRun }) {
+function RunRow({ run, workflow }: { run: JobScheduleRun; workflow: boolean }) {
   const result = runResult(run);
   const missedMore = run.missed_from_utc && run.missed_to_utc;
   return (
@@ -129,7 +133,7 @@ function RunRow({ run }: { run: JobScheduleRun }) {
       <td>{run.local ? startText(run) : formatBackendDateTime(run.due_utc)}</td>
       <td><Badge size="sm" tone={result.tone}>{result.label}</Badge></td>
       <td style={{ overflowWrap: 'anywhere' }}>
-        {run.message || (run.outcome === 'started' ? 'A job was started' : run.reason || '-')}
+        {run.message || (run.outcome === 'started' ? (workflow ? 'A workflow run was started' : 'A job was started') : run.reason || '-')}
         {missedMore && (
           <div className="text-muted">
             Earlier starts from {formatBackendDateTime(run.missed_from_utc)} to {formatBackendDateTime(run.missed_to_utc)} were missed with it.
@@ -137,10 +141,12 @@ function RunRow({ run }: { run: JobScheduleRun }) {
         )}
       </td>
       <td>
-        {run.job_id != null ? (
+        {run.workflow_run_id != null ? (
+          <Link to={workflowRunPath(run.workflow_run_id)}>Workflow run #{run.workflow_run_id}</Link>
+        ) : run.job_id != null ? (
           <Link to={jobPath(run.job_id)}>Job #{run.job_id}</Link>
         ) : (
-          <span className="text-muted">{run.outcome === 'started' ? 'Not shown to you, or removed' : 'No job'}</span>
+          <span className="text-muted">{run.outcome === 'started' ? 'Not shown to you, or removed' : workflow ? 'No run' : 'No job'}</span>
         )}
       </td>
     </tr>

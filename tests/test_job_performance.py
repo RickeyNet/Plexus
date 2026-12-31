@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 import asyncio
-from types import SimpleNamespace
 
 import pytest
 import routes.database as db_module
 from netcontrol.routes import jobs
-from routes.runner import BasePlaybook, LogEvent
+from routes.runner import BasePlaybook, LogEvent, PlaybookResult
 
 
 @pytest.mark.asyncio
@@ -128,7 +127,7 @@ async def test_run_job_flushes_events_before_marking_complete(monkeypatch):
                 host="sw1",
             )
         )
-        return SimpleNamespace(status="success", hosts_ok=1, hosts_failed=0, hosts_skipped=0)
+        return PlaybookResult(status="success", hosts_ok=1, hosts_failed=0, hosts_skipped=0)
 
     monkeypatch.setattr(jobs.db, "add_job_events", add_job_events)
     monkeypatch.setattr(jobs.db, "finish_job", finish_job)
@@ -154,7 +153,7 @@ async def test_run_job_records_cancellation_after_writer_already_closed(monkeypa
     timeline = []
 
     async def execute_playbook(*args, **kwargs):
-        return SimpleNamespace(status="success", hosts_ok=0, hosts_failed=0, hosts_skipped=0)
+        return PlaybookResult(status="success", hosts_ok=0, hosts_failed=0, hosts_skipped=0)
 
     async def finish_job(job_id, **kwargs):
         raise asyncio.CancelledError
@@ -403,7 +402,7 @@ async def test_run_job_stores_and_announces_the_final_status(monkeypatch, status
     seen: dict = {"frames": [], "reprobe": False}
 
     async def execute_playbook(*args, **kwargs):
-        return SimpleNamespace(status=status, hosts_ok=2, hosts_failed=1, hosts_skipped=0)
+        return PlaybookResult(status=status, hosts_ok=2, hosts_failed=1, hosts_skipped=0)
 
     async def finish_job(job_id, **kwargs):
         seen["finish"] = kwargs
@@ -422,6 +421,12 @@ async def test_run_job_stores_and_announces_the_final_status(monkeypatch, status
     await jobs._run_job(31, object, [{"hostname": "sw1"}], {}, [], False)
     await asyncio.sleep(0)
 
-    assert seen["finish"] == {"status": status, "hosts_ok": 2, "hosts_failed": 1, "hosts_skipped": 0}
+    assert seen["finish"] == {
+        "status": status,
+        "hosts_ok": 2,
+        "hosts_failed": 1,
+        "hosts_skipped": 0,
+        "outputs": {"values": {}},
+    }
     assert seen["frames"][-1] == {"type": "job_complete", "job_id": 31, "status": status}
     assert seen["reprobe"] is reprobed

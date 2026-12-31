@@ -27,7 +27,14 @@ from dataclasses import dataclass
 import routes.database as db
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, ConfigDict
-from routes.runner import STATUS_PARTIAL, STATUS_SUCCESS, LogEvent, execute_playbook, get_playbook_class
+from routes.runner import (
+    STATUS_PARTIAL,
+    STATUS_SUCCESS,
+    LogEvent,
+    PlaybookResult,
+    execute_playbook,
+    get_playbook_class,
+)
 from routes.secret_resolver import (
     SecretResolutionError,
     SecretScrubber,
@@ -473,6 +480,70 @@ class _JobOutputScrubber:
         else:
             event_writer.enqueue(event)
         await _broadcast_to_job_sockets(self.job_id, event.to_dict())
+
+
+def _device_ids(names: list[str] | None, hosts: list[dict]) -> set[int] | None:
+    """The inventory ids of the hosts a run named: by hostname, by address,
+    or by the ``hostname_address`` key an Ansible inventory gives a repeated
+    hostname. ``None`` when the run did not name its devices."""
+    if names is None:
+        return None
+    by_name: dict[str, set[int]] = {}
+    for host in hosts:
+        if host.get("id") is None:
+            continue
+        hostname, address = str(host.get("hostname") or ""), str(host.get("ip_address") or "")
+        for name in (hostname, address, f"{hostname}_{address}"):
+            if name:
+                by_name.setdefault(name, set()).add(int(host["id"]))
+    return {host_id for name in names for host_id in by_name.get(name, ())}
+
+
+def job_outputs(result: PlaybookResult, hosts: list[dict], secret_values: set[str] | None) -> tuple[dict, list[str]]:
+    """What a finished job hands to a workflow (``jobs.outputs_json``) and
+    the names of the values left out.
+
+    ``values``: the task's declared outputs. One that holds a secret of this
+    job (a secret variable, the credential's password or enable secret), in
+    any form the log scrubber knows, is left out whole: a secret is not
+    stored, shown or passed on, masked or not. ``devices_ok`` and
+    ``devices_failed``: the ids of the devices that finished and that
+    failed, present only when the run named its devices. A name both
+    lists would hold (two hosts share it) counts as failed."""
+    scrubber = SecretScrubber(secret_values) if secret_values else None
+    values: dict = {}
+    dropped: list[str] = []
+    for name, value in (result.outputs or {}).items():
+        text = value if isinstance(value, str) else json.dumps(value)
+        if scrubber is not None and scrubber.scrub(text) != text:
+            dropped.append(str(name))
+            continue
+        values[str(name)] = value
+    outputs: dict = {"values": values}
+    ok, failed = _device_ids(result.ok_hosts, hosts), _device_ids(result.failed_hosts, hosts)
+    if ok is not None and failed is not None:
+        outputs["devices_ok"] = sorted(ok - failed)
+        outputs["devices_failed"] = sorted(failed)
+    return outputs, dropped
+
+
+async def _finish_with_outputs(
+    job_id: int, result: PlaybookResult, hosts: list[dict], secret_values: set[str] | None
+) -> None:
+    """Store how a job ended together with what it hands to a workflow."""
+    outputs, dropped = job_outputs(result, hosts, secret_values)
+    for name in dropped:
+        await db.add_job_event(
+            job_id, "warning", f"Output '{name}' was dropped: its value holds a secret, which is never passed on."
+        )
+    await db.finish_job(
+        job_id,
+        status=result.status,
+        hosts_ok=result.hosts_ok,
+        hosts_failed=result.hosts_failed,
+        hosts_skipped=result.hosts_skipped,
+        outputs=outputs,
+    )
 
 
 # ── Pydantic Models ──────────────────────────────────────────────────────────
@@ -1506,13 +1577,7 @@ async def _run_ansible_job(
         )
         await output.flush(event_writer)
         await event_writer.close()
-        await db.finish_job(
-            job_id,
-            status=result.status,
-            hosts_ok=result.hosts_ok,
-            hosts_failed=result.hosts_failed,
-            hosts_skipped=result.hosts_skipped,
-        )
+        await _finish_with_outputs(job_id, result, hosts, secret_redact_values)
         final_status = result.status
         job_succeeded = result.status == "success"
     except asyncio.CancelledError:
@@ -1594,13 +1659,7 @@ async def _run_job(
         await event_writer.close()
         # The device results (counts, status) are the runner's: it reads
         # them from the same events this job stored.
-        await db.finish_job(
-            job_id,
-            status=result.status,
-            hosts_ok=result.hosts_ok,
-            hosts_failed=result.hosts_failed,
-            hosts_skipped=result.hosts_skipped,
-        )
+        await _finish_with_outputs(job_id, result, hosts, secret_redact_values)
         final_status = result.status
         # A partial job changed the devices that finished.
         devices_changed = result.status in (STATUS_SUCCESS, STATUS_PARTIAL)

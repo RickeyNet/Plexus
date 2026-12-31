@@ -51,6 +51,9 @@ const LABELS: Record<string, string> = {
   '/assignments': 'Delegator · Assignments',
   '/saved-jobs': 'Delegator · Saved Jobs',
   '/job-schedules': 'Delegator · Schedules',
+  '/job-workflows': 'Delegator · Workflows',
+  // The page of one run (/job-workflows/runs/<id>) falls back to this.
+  '/job-workflows/runs': 'Delegator · Workflows',
   '/show-commands': 'Delegator · Show Commands',
   '/diagnosis': 'Delegator · Diagnosis',
   '/tasks': 'Delegator · Tasks',

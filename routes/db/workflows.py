@@ -32,6 +32,7 @@ __all__ = [
     "MAX_OPEN_RUNS",
     "MAX_OPEN_RUNS_PER_WORKFLOW",
     "WORKFLOW_RUN_OPEN_STATES",
+    "WORKFLOW_RUN_STARTED_VIA",
     "WORKFLOW_STEP_HELD_STATES",
     "WorkflowRunLimit",
     "apply_workflow_run_plan",
@@ -47,12 +48,16 @@ __all__ = [
     "get_workflow_run_for_job",
     "get_workflow_run_steps",
     "get_workflow_step_jobs",
+    "insert_workflow_run",
     "list_open_workflow_run_ids",
     "list_waiting_workflow_approvals",
     "list_workflow_runs",
+    "list_workflow_runs_to_notify",
     "list_workflows",
+    "rerun_workflow_run_from_step",
     "resolve_workflow_step",
     "settle_workflow_approval_notice",
+    "settle_workflow_run_notice",
     "update_workflow",
 ]
 
@@ -64,6 +69,11 @@ WORKFLOW_STEP_HELD_STATES = ("blocked", "interrupted")
 MAX_OPEN_RUNS_PER_WORKFLOW = 5
 MAX_OPEN_RUNS = 50
 _OPEN_SQL = "('running', 'held', 'cancelling')"
+# How a run was started, beside ``""`` (a person, by hand).
+WORKFLOW_RUN_STARTED_VIA = ("schedule", "chat")
+# A run that ended longer ago than this owes no notice any more: a server
+# that was down for days does not send old news.
+_NOTICE_MAX_AGE = timedelta(hours=24)
 
 
 class WorkflowRunLimit(ValueError):
@@ -310,6 +320,101 @@ async def delete_workflow(workflow_id: int, *, expected_version: int) -> bool:
         await db.close()
 
 
+async def insert_workflow_run(
+    db,
+    workflow_id: int,
+    *,
+    started_by_id: int | None,
+    started_by: str,
+    inputs: dict | None = None,
+    expected_version: int | None = None,
+    steps: list[dict] | None = None,
+    started_via: str = "",
+) -> int | None:
+    """``create_workflow_run`` on the caller's connection and inside its
+    transaction (a schedule stores the run with its own decision,
+    ``routes.db.job_schedules``). Commits and rolls back nothing. A limit
+    is found, and ``WorkflowRunLimit`` raised, before anything is written,
+    so the caller's transaction can go on."""
+    now = await _dbcore.database_utc_now()
+    # Locked, so two starts of one workflow count its runs one after the other.
+    cursor = await db.execute(
+        "SELECT version, max_run_minutes, graph_json, exclusive FROM workflows WHERE id = ? FOR UPDATE",
+        (int(workflow_id),),
+    )
+    found = row_to_dict(await cursor.fetchone())
+    if not found or (expected_version is not None and int(found["version"]) != int(expected_version)):
+        return None
+    cursor = await db.execute(
+        f"SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN workflow_id = ? THEN 1 ELSE 0 END), 0) AS mine, "  # nosec B608 - constant
+        f"COALESCE(SUM(CASE WHEN workflow_id = ? AND exclusive = 1 THEN 1 ELSE 0 END), 0) AS held "
+        f"FROM workflow_runs WHERE state IN {_OPEN_SQL}",
+        (int(workflow_id), int(workflow_id)),
+    )
+    counts = row_to_dict(await cursor.fetchone()) or {}
+    mine = int(counts.get("mine") or 0)
+    # What the unique index would refuse, said before the insert: a refused
+    # statement would end the caller's transaction.
+    if found.get("exclusive") and int(counts.get("held") or 0):
+        raise WorkflowRunLimit("exclusive")
+    if mine >= MAX_OPEN_RUNS_PER_WORKFLOW:
+        raise WorkflowRunLimit("workflow_limit")
+    if int(counts.get("total") or 0) >= MAX_OPEN_RUNS:
+        raise WorkflowRunLimit("total_limit")
+    if steps is None:
+        try:
+            graph = json.loads(found.get("graph_json") or "{}")
+        except TypeError, ValueError:
+            graph = {}
+        steps = [
+            {"step_key": step["key"], "kind": step.get("kind") or "job"}
+            for step in (graph.get("steps") if isinstance(graph, dict) else None) or []
+        ]
+    run_hosts = sorted({int(h) for step in steps for h in step.get("host_ids") or []})
+    deadline = now + timedelta(minutes=int(found["max_run_minutes"] or 1440))
+    # The version read above is part of the condition: an edit that lands
+    # between the two statements leaves no row to copy.
+    cursor = await db.execute(
+        """INSERT INTO workflow_runs
+               (workflow_id, workflow_name, workflow_version, exclusive, graph_json, inputs_json,
+                host_ids, started_by_id, started_by, started_via, state, started_at, deadline_utc, advanced_at)
+           SELECT w.id, w.name, w.version, w.exclusive, w.graph_json, ?, ?, ?, ?, ?, 'running', ?, ?, ?
+           FROM workflows w WHERE w.id = ? AND w.version = ?
+           RETURNING id""",
+        (
+            json.dumps(inputs or {}),
+            json.dumps(run_hosts) if run_hosts else None,
+            started_by_id,
+            started_by,
+            started_via if started_via in WORKFLOW_RUN_STARTED_VIA else "",
+            now.isoformat(),
+            deadline.isoformat(),
+            now.isoformat(),
+            int(workflow_id),
+            int(found["version"]),
+        ),
+    )
+    if cursor.lastrowid is None:
+        return None
+    run_id = int(cursor.lastrowid)
+    for step in steps:
+        hosts = [int(h) for h in step.get("host_ids") or []]
+        await db.execute(
+            """INSERT INTO workflow_run_steps (run_id, step_key, kind, spec_json, host_ids, credential_id)
+               VALUES (?,?,?,?,?,?)""",
+            (
+                run_id,
+                str(step["step_key"]),
+                str(step.get("kind") or "job"),
+                json.dumps(step.get("spec") or {}),
+                json.dumps(hosts) if hosts else None,
+                step.get("credential_id"),
+            ),
+        )
+    await db.execute("UPDATE workflows SET last_started_at = ? WHERE id = ?", (now.isoformat(), int(workflow_id)))
+    return run_id
+
+
 async def create_workflow_run(
     workflow_id: int,
     *,
@@ -318,6 +423,7 @@ async def create_workflow_run(
     inputs: dict | None = None,
     expected_version: int | None = None,
     steps: list[dict] | None = None,
+    started_via: str = "",
 ) -> int | None:
     """Store a run of the workflow as it is now: one statement copies its
     name, version, steps and links, so the run never reads them from the
@@ -326,7 +432,8 @@ async def create_workflow_run(
     all ``waiting``: ``steps`` gives each its ``step_key``, ``kind``,
     ``spec`` (the run's own copy of what it launches), ``host_ids`` and
     ``credential_id``; without ``steps`` the rows hold the keys and kinds
-    only. Nothing is launched here.
+    only. Nothing is launched here. ``started_via``: ``""`` (a person, by
+    hand), ``schedule`` or ``chat``.
 
     ``None`` when the workflow is gone or (with ``expected_version``) has
     another version. Raises ``WorkflowRunLimit`` (a ``ValueError``) when
@@ -335,81 +442,23 @@ async def create_workflow_run(
     ``MAX_OPEN_RUNS`` runs of all workflows have not ended."""
     db = await _dbcore.get_db()
     try:
-        now = await _dbcore.database_utc_now()
-        # Locked, so two starts of one workflow count its runs one after the other.
-        cursor = await db.execute(
-            "SELECT version, max_run_minutes, graph_json FROM workflows WHERE id = ? FOR UPDATE", (int(workflow_id),)
+        run_id = await insert_workflow_run(
+            db,
+            workflow_id,
+            started_by_id=started_by_id,
+            started_by=started_by,
+            inputs=inputs,
+            expected_version=expected_version,
+            steps=steps,
+            started_via=started_via,
         )
-        found = row_to_dict(await cursor.fetchone())
-        if not found or (expected_version is not None and int(found["version"]) != int(expected_version)):
+        if run_id is None:
             await db.rollback()
             return None
-        cursor = await db.execute(
-            f"SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN workflow_id = ? THEN 1 ELSE 0 END), 0) AS mine "  # nosec B608 - constant
-            f"FROM workflow_runs WHERE state IN {_OPEN_SQL}",
-            (int(workflow_id),),
-        )
-        counts = row_to_dict(await cursor.fetchone()) or {}
-        if int(counts.get("mine") or 0) >= MAX_OPEN_RUNS_PER_WORKFLOW:
-            await db.rollback()
-            raise WorkflowRunLimit("workflow_limit")
-        if int(counts.get("total") or 0) >= MAX_OPEN_RUNS:
-            await db.rollback()
-            raise WorkflowRunLimit("total_limit")
-        if steps is None:
-            try:
-                graph = json.loads(found.get("graph_json") or "{}")
-            except TypeError, ValueError:
-                graph = {}
-            steps = [
-                {"step_key": step["key"], "kind": step.get("kind") or "job"}
-                for step in (graph.get("steps") if isinstance(graph, dict) else None) or []
-            ]
-        run_hosts = sorted({int(h) for step in steps for h in step.get("host_ids") or []})
-        deadline = now + timedelta(minutes=int(found["max_run_minutes"] or 1440))
-        # The version read above is part of the condition: an edit that lands
-        # between the two statements leaves no row to copy.
-        cursor = await db.execute(
-            """INSERT INTO workflow_runs
-                   (workflow_id, workflow_name, workflow_version, exclusive, graph_json, inputs_json,
-                    host_ids, started_by_id, started_by, state, started_at, deadline_utc, advanced_at)
-               SELECT w.id, w.name, w.version, w.exclusive, w.graph_json, ?, ?, ?, ?, 'running', ?, ?, ?
-               FROM workflows w WHERE w.id = ? AND w.version = ?
-               RETURNING id""",
-            (
-                json.dumps(inputs or {}),
-                json.dumps(run_hosts) if run_hosts else None,
-                started_by_id,
-                started_by,
-                now.isoformat(),
-                deadline.isoformat(),
-                now.isoformat(),
-                int(workflow_id),
-                int(found["version"]),
-            ),
-        )
-        if cursor.lastrowid is None:
-            await db.rollback()
-            return None
-        run_id = int(cursor.lastrowid)
-        for step in steps:
-            hosts = [int(h) for h in step.get("host_ids") or []]
-            await db.execute(
-                """INSERT INTO workflow_run_steps (run_id, step_key, kind, spec_json, host_ids, credential_id)
-                   VALUES (?,?,?,?,?,?)""",
-                (
-                    run_id,
-                    str(step["step_key"]),
-                    str(step.get("kind") or "job"),
-                    json.dumps(step.get("spec") or {}),
-                    json.dumps(hosts) if hosts else None,
-                    step.get("credential_id"),
-                ),
-            )
-        await db.execute("UPDATE workflows SET last_started_at = ? WHERE id = ?", (now.isoformat(), int(workflow_id)))
         await db.commit()
         return run_id
     except WorkflowRunLimit:
+        await db.rollback()
         raise
     except Exception as exc:
         await db.rollback()
@@ -484,13 +533,13 @@ async def get_workflow_run_steps(run_id: int) -> list[dict]:
 
 async def get_workflow_step_jobs(run_id: int) -> dict[int, dict]:
     """The job of every step of the run that has one and whose row still
-    exists, by job id: its status, ``end_reason``, host counts and who
-    cancelled or denied it."""
+    exists, by job id: its status, ``end_reason``, host counts, what it
+    hands on (``outputs_json``) and who cancelled or denied it."""
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
             """SELECT j.id, j.status, j.end_reason, j.hosts_ok, j.hosts_failed, j.hosts_skipped,
-                      j.cancelled_by, j.approved_by, j.finished_at
+                      j.cancelled_by, j.approved_by, j.finished_at, j.outputs_json
                FROM workflow_run_steps s JOIN jobs j ON j.id = s.job_id WHERE s.run_id = ?""",
             (int(run_id),),
         )
@@ -879,6 +928,185 @@ async def settle_workflow_approval_notice(
         return dropped
     except Exception:
         await db.rollback()
+        raise
+    finally:
+        await db.close()
+
+
+async def list_workflow_runs_to_notify(limit: int = 50) -> list[dict]:
+    """The runs that ended and whose notice is not settled, oldest first,
+    at most ``limit``: each as ``get_workflow_run`` answers it, with
+    ``notify_channel_ids`` of its workflow as it is now (none when it was
+    deleted), ``failed_steps`` (how many of its steps ended ``failed``) and
+    ``stale`` (it ended too long ago to be news: settle it without a
+    notice)."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT r.*, w.notify_channel_ids,
+                       (SELECT COUNT(*) FROM workflow_run_steps s
+                         WHERE s.run_id = r.id AND s.state = 'failed') AS failed_steps
+                FROM workflow_runs r LEFT JOIN workflows w ON w.id = r.workflow_id
+                WHERE r.notified_at IS NULL AND r.state NOT IN {_OPEN_SQL}
+                ORDER BY r.id LIMIT ?""",  # nosec B608 - constant
+            (max(1, int(limit)),),
+        )
+        rows = rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+    now = await _dbcore.database_utc_now()
+    runs: list[dict] = []
+    for row in rows:
+        channels = _json(row.pop("notify_channel_ids", None), list)
+        run = _decode_run(row)
+        if run is None:
+            continue
+        run["notify_channel_ids"] = [str(c) for c in channels]
+        try:
+            ended = datetime.fromisoformat(str(run.get("finished_at") or ""))
+        except ValueError:
+            ended = None
+        if ended is not None and ended.tzinfo is None:
+            ended = ended.replace(tzinfo=UTC)
+        run["stale"] = ended is None or now - ended > _NOTICE_MAX_AGE
+        runs.append(run)
+    return runs
+
+
+async def settle_workflow_run_notice(
+    run_id: int, entries: Iterable[tuple[str, int, int]] = (), payload: str = ""
+) -> list[dict] | None:
+    """Settle the notice of how run ``run_id`` ended, in one transaction:
+    mark the run (``notified_at``) and store ``payload`` in the
+    notification outbox for each ``(channel_id, severity_rank,
+    queue_size)`` of ``entries`` (none: the run owes no notice). Either
+    both are stored or neither. ``None``, and nothing stored, when the run
+    was settled before (another server had it, or an earlier pass) or has
+    not ended (it was run again from a step meanwhile); else the outbox
+    rows a full channel dropped."""
+    entries = list(entries)
+    db = await _dbcore.get_db()
+    try:
+        async with db.atomic():
+            cursor = await db.execute(
+                f"UPDATE workflow_runs SET notified_at = ? "  # nosec B608 - constant
+                f"WHERE id = ? AND notified_at IS NULL AND state NOT IN {_OPEN_SQL}",
+                (datetime.now(UTC).isoformat(), int(run_id)),
+            )
+            dropped: list[dict] | None = None
+            if cursor.rowcount:
+                dropped = await insert_notification_outbox_rows(db, entries, payload) if entries else []
+        await db.commit()
+        return dropped
+    except Exception:
+        await db.rollback()
+        raise
+    finally:
+        await db.close()
+
+
+def _run_minutes(started_at: object, deadline_utc: object) -> int:
+    """The time limit a run was started with, in minutes: what lies between
+    its start and its deadline. A day when either cannot be read."""
+    try:
+        span = datetime.fromisoformat(str(deadline_utc)) - datetime.fromisoformat(str(started_at))
+    except TypeError, ValueError:
+        return 1440
+    return max(1, int(span.total_seconds() // 60))
+
+
+def _steps_behind(graph: dict, step_key: str) -> set[str]:
+    """``step_key`` and every step a link leads to from it, directly or not."""
+    after: dict[str, list[str]] = {}
+    for link in graph.get("links") or []:
+        after.setdefault(str(link.get("from")), []).append(str(link.get("to")))
+    found = {step_key}
+    todo = [step_key]
+    while todo:
+        for key in after.get(todo.pop(), []):
+            if key not in found:
+                found.add(key)
+                todo.append(key)
+    return found
+
+
+async def rerun_workflow_run_from_step(run_id: int, step_key: str, *, state_rev: int | None = None) -> bool:
+    """Run a run that ended ``failed`` on its own again from its ``failed``
+    step ``step_key``, under the run's row lock. That step and every step
+    behind it go back to ``waiting`` with no job, result, outputs or
+    decision; ``attempt`` goes up on those that had started. Every other
+    step keeps its result, job and outputs, and the jobs of the steps that
+    run again stay in the job list. The run is ``running`` again with a new
+    deadline, as long after now as its first one was after its start, so
+    the engine's next pass launches the step from the run's stored copy.
+
+    False, and nothing changed, when the run is not ``failed``, was ended
+    by its time limit, left ``state_rev``, or the step is not ``failed``.
+    Raises ``WorkflowRunLimit`` as a start does: the run counts as one
+    that has not ended again."""
+    db = await _dbcore.get_db()
+    try:
+        async with db.atomic():
+            cursor = await db.execute("SELECT workflow_id FROM workflow_runs WHERE id = ?", (int(run_id),))
+            found = row_to_dict(await cursor.fetchone())
+            if found is None:
+                return False
+            workflow_id = found.get("workflow_id")
+            if workflow_id is not None:
+                # As a start does, so the two count the unfinished runs one after the other.
+                await db.execute("SELECT id FROM workflows WHERE id = ? FOR UPDATE", (int(workflow_id),))
+            if await _lock_run(db, int(run_id), state_rev, ("failed",)) is None:
+                return False
+            cursor = await db.execute(
+                "SELECT reason, graph_json, started_at, deadline_utc FROM workflow_runs WHERE id = ?", (int(run_id),)
+            )
+            run = row_to_dict(await cursor.fetchone()) or {}
+            if run.get("reason"):
+                return False
+            cursor = await db.execute(
+                f"SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN workflow_id = ? THEN 1 ELSE 0 END), 0) AS mine "  # nosec B608 - constant
+                f"FROM workflow_runs WHERE state IN {_OPEN_SQL}",
+                (workflow_id,),
+            )
+            counts = row_to_dict(await cursor.fetchone()) or {}
+            if workflow_id is not None and int(counts.get("mine") or 0) >= MAX_OPEN_RUNS_PER_WORKFLOW:
+                raise WorkflowRunLimit("workflow_limit")
+            if int(counts.get("total") or 0) >= MAX_OPEN_RUNS:
+                raise WorkflowRunLimit("total_limit")
+            cursor = await db.execute(
+                "SELECT 1 FROM workflow_run_steps WHERE run_id = ? AND step_key = ? AND state = 'failed'",
+                (int(run_id), step_key),
+            )
+            if await cursor.fetchone() is None:
+                return False
+            keys = sorted(_steps_behind(_json(run.get("graph_json"), dict), step_key))
+            marks = ",".join("?" * len(keys))
+            await db.execute(
+                f"""UPDATE workflow_run_steps
+                    SET attempt = attempt + CASE WHEN step_key = ? OR started_at IS NOT NULL THEN 1 ELSE 0 END,
+                        state = 'waiting', reason = '', job_id = NULL, job_status = '',
+                        hosts_ok = 0, hosts_failed = 0, hosts_skipped = 0, outputs_json = '{{}}',
+                        deadline_utc = NULL, decided_by_id = NULL, decided_by = '', decided_at = NULL,
+                        comment = '', started_at = NULL, finished_at = NULL, notified_at = NULL
+                    WHERE run_id = ? AND step_key IN ({marks})""",  # nosec B608 - placeholders only
+                (step_key, int(run_id), *keys),
+            )
+            now = await _dbcore.database_utc_now()
+            deadline = now + timedelta(minutes=_run_minutes(run.get("started_at"), run.get("deadline_utc")))
+            await db.execute(
+                "UPDATE workflow_runs SET state = 'running', reason = '', finished_at = NULL, notified_at = NULL, "
+                "deadline_utc = ?, advanced_at = ?, state_rev = state_rev + 1 WHERE id = ?",
+                (deadline.isoformat(), now.isoformat(), int(run_id)),
+            )
+        await db.commit()
+        return True
+    except WorkflowRunLimit:
+        await db.rollback()
+        raise
+    except Exception as exc:
+        await db.rollback()
+        if _is_unique_violation(exc):
+            raise WorkflowRunLimit("exclusive") from exc
         raise
     finally:
         await db.close()

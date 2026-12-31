@@ -341,14 +341,26 @@ async def finish_job(
     *,
     only_from: Iterable[str] | None = None,
     before_its_run: bool = False,
+    outputs: dict | None = None,
 ) -> bool:
-    """End a job in ``status``. ``only_from``: only while the job is in one
+    """End a job in ``status``. ``outputs``: what the job hands to a
+    workflow (``jobs.outputs_json``: the task's declared values and the
+    devices that finished and failed), stored with the status in one
+    statement so nobody reads one without the other. ``only_from``: only while the job is in one
     of these statuses, so that a job cancelled meanwhile keeps its status.
     ``before_its_run``: the queue ends it and no runner reported; its
     ``end_reason`` becomes ``not_started`` when it was still queued (nothing
     was sent to a device), else ``interrupted`` (it was marked running, and
     how far it got is not known). Returns whether the job was changed."""
-    params: list = [status, datetime.now(UTC).isoformat(), hosts_ok, hosts_failed, hosts_skipped, job_id]
+    params: list = [
+        status,
+        datetime.now(UTC).isoformat(),
+        hosts_ok,
+        hosts_failed,
+        hosts_skipped,
+        json.dumps(outputs) if outputs is not None else None,
+        job_id,
+    ]
     reason = (
         f", end_reason = CASE WHEN status = 'queued' THEN '{JOB_END_NOT_STARTED}' ELSE '{JOB_END_INTERRUPTED}' END"
         if before_its_run
@@ -363,7 +375,7 @@ async def finish_job(
     try:
         cursor = await db.execute(
             f"""UPDATE jobs SET status=?, finished_at=?, hosts_ok=?,
-               hosts_failed=?, hosts_skipped=?{reason} WHERE id=?{condition}""",  # nosec B608 - placeholders and constants only
+               hosts_failed=?, hosts_skipped=?, outputs_json=?{reason} WHERE id=?{condition}""",  # nosec B608 - placeholders and constants only
             tuple(params),
         )
         await db.commit()

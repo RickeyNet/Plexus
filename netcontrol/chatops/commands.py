@@ -3,7 +3,8 @@
 Each command names the feature keys its caller needs (beyond ``chatops``)
 and whether it changes anything (``write``). Write commands are off on a
 bot until an admin adds them to its allowed commands, and ``run`` launches
-only the job presets an admin approved.
+only the job presets, and starts only the workflow presets, an admin
+approved.
 
 The read commands reuse the MCP query tools (``netcontrol.mcp.tools``):
 the same host resolution, the same queries, the same secret masking. The
@@ -590,6 +591,15 @@ async def _job(inv: Invocation, args: list[str]) -> Reply:
     )
 
 
+def _preset_about(preset: dict) -> str:
+    """What the list says a preset is: its description, else its task or workflow."""
+    if preset.get("description"):
+        return str(preset["description"])
+    if preset.get("workflow"):
+        return f"workflow {preset.get('workflow_name') or ''}".strip()
+    return str(preset.get("playbook_name") or "")
+
+
 async def _run(inv: Invocation, args: list[str]) -> Reply:
     user = inv.user
     if not user.user:
@@ -602,16 +612,17 @@ async def _run(inv: Invocation, args: list[str]) -> Reply:
         enabled_only=True, user_id=viewer, access_group_ids=groups, name=name if args else None
     )
     if not args:
-        presets = [p for p in presets if not p["saved_job_missing"] and not p["saved_job_changed"]]
+        presets = [
+            p
+            for p in presets
+            if not (p["saved_job_missing"] or p["saved_job_changed"] or p["workflow_missing"] or p["workflow_changed"])
+        ]
         return Reply(
             title="Job presets",
             text=""
             if presets
             else "No job presets are approved for chat. An admin adds them under Settings > ChatOps.",
-            items=[
-                f"{p['name']} ({'commit' if p['commit'] else 'dry run'}): {p.get('description') or p.get('playbook_name')}"
-                for p in presets
-            ],
+            items=[f"{p['name']} ({'commit' if p['commit'] else 'dry run'}): {_preset_about(p)}" for p in presets],
             note="/plexus run <preset> launches one.",
         )
     unknown = f"There is no approved job preset named '{name}'. /plexus run lists them."
@@ -622,6 +633,10 @@ async def _run(inv: Invocation, args: list[str]) -> Reply:
         raise CommandError("The preset's saved job no longer exists.")
     if preset["saved_job_changed"]:
         raise CommandError("The saved job changed. Ask an admin to approve it for chat again.")
+    if preset["workflow_missing"]:
+        raise CommandError("The preset's workflow no longer exists.")
+    if preset["workflow_changed"]:
+        raise CommandError("The workflow changed. Ask an admin to approve it for chat again.")
     commit = bool(preset["commit"])
     if commit and not confirmed:
         return Reply(
@@ -629,6 +644,17 @@ async def _run(inv: Invocation, args: list[str]) -> Reply:
             text="This preset changes device configuration.",
             actions=[Action("Run with commit", f"run {preset['name']} confirm", danger=True)],
             note=f"Or type /plexus run {preset['name']} confirm",
+        )
+    if preset["workflow"]:
+        # Before the job branches: a workflow's preset holds no job to launch.
+        run = await _start_workflow(MappedUserRequest(user.user), user.platform, preset, unknown)
+        return Reply(
+            title=f"Workflow run #{run['id']} started: {preset['name']}",
+            text=(
+                f"Started by {inv.user.username}. Every step runs as them, in the mode of its saved job. "
+                "Follow it under Change > Delegator > Workflows."
+            ),
+            public=True,
         )
     status = "queued"
     if preset["saved_job_id"] is not None:
@@ -671,6 +697,51 @@ async def _launch_saved(request: MappedUserRequest, platform: str, preset: dict,
         if exc.status_code == 403:
             raise CommandError("Your Plexus account is not allowed to run this saved job in this mode.") from None
         raise CommandError("This saved job cannot be launched. Review it under Saved Jobs in Plexus.") from None
+
+
+async def _start_workflow(request: MappedUserRequest, platform: str, preset: dict, unknown: str) -> dict:
+    """Start the preset's workflow as the linked Plexus user, with every
+    check of a start by hand. Nothing is asked in chat: the inputs take
+    their defaults and each step uses the credential the user remembered
+    for its saved job."""
+    from fastapi import HTTPException
+
+    from netcontrol.routes.workflow_runs import WorkflowStart, start_workflow_from_request
+
+    try:
+        return await start_workflow_from_request(
+            int(preset["workflow_id"]),
+            WorkflowStart(version=int(preset["spec"]["workflow_version"]), commit_confirmed=bool(preset["commit"])),
+            request,
+            via="chat",
+            context=f"preset='{preset['name']}' via=chatops:{platform}",
+        )
+    except HTTPException as exc:
+        # Never forward inputs, credential errors or the workflow itself
+        # (a stale answer includes it whole) into chat.
+        detail: dict = exc.detail if isinstance(exc.detail, dict) else {}
+        if exc.status_code == 404:
+            raise CommandError(unknown) from None
+        if exc.status_code == 403:
+            raise CommandError("Your Plexus account is not allowed to start this workflow.") from None
+        if exc.status_code == 409 and isinstance(exc.detail, str):
+            # A fixed sentence: a run that has not ended is in the way.
+            raise CommandError(exc.detail) from None
+        if exc.status_code == 409:
+            raise CommandError("The workflow changed. Ask an admin to approve it for chat again.") from None
+        if detail.get("commit_steps"):
+            raise CommandError(
+                "This workflow commits changes to devices, and the preset is approved as a dry run. "
+                "Ask an admin to approve it with commit."
+            ) from None
+        if any(step.get("code") == "credential" for step in detail.get("steps") or [] if isinstance(step, dict)):
+            raise CommandError(
+                "Launch each saved job of this workflow once from Change > Delegator > Saved Jobs "
+                "and choose your own credential before starting it in chat."
+            ) from None
+        if exc.status_code >= 500:
+            raise
+        raise CommandError("This workflow cannot be started. Review it under Workflows in Plexus.") from None
 
 
 async def _launch(user: ChatUser, preset: dict, spec: dict, commit: bool) -> int:
@@ -795,7 +866,7 @@ register(
     Command(
         "run",
         "run [preset] [confirm]",
-        "Launches a job preset an admin approved for chat; without a name lists them.",
+        "Launches a job or workflow preset an admin approved for chat; without a name lists them.",
         _run,
         features=("jobs", "jobs.write"),
         write=True,

@@ -13,6 +13,7 @@ import {
 } from '@/api/jobSchedules';
 import { useJobCredentials } from '@/api/jobs';
 import { useSavedJobs } from '@/api/savedJobs';
+import { useWorkflows } from '@/api/workflows';
 import { Callout } from '@/components/Callout';
 import { FieldError } from '@/components/FieldError';
 import { Modal } from '@/components/Modal';
@@ -30,6 +31,7 @@ import {
   ruleStateOf,
   scheduleRefusal,
   startText,
+  startsWorkflow,
   type RuleState,
 } from './schedules';
 
@@ -65,7 +67,7 @@ function browserTimeZone(): string {
 }
 
 /**
- * Create or edit a schedule: the saved job it runs, one of the user's own
+ * Create or edit a schedule: the saved job or the workflow it runs, one of the user's own
  * credentials, the time zone and when it repeats, and who hears how a run
  * ended. The server makes every launch check again on save, so what it
  * refuses is shown under the field it names. Mount it only while open.
@@ -74,6 +76,7 @@ export function ScheduleFormModal({ schedule, onClose }: Props) {
   const formId = useId();
   const editing = schedule != null;
   const savedJobsQ = useSavedJobs();
+  const workflowsQ = useWorkflows();
   const credentialsQ = useJobCredentials();
   const channelsQ = useScheduleChannels();
   const createMut = useCreateJobSchedule();
@@ -82,12 +85,15 @@ export function ScheduleFormModal({ schedule, onClose }: Props) {
   const saving = createMut.isPending || updateMut.isPending;
 
   const [name, setName] = useState(schedule?.name ?? '');
+  // What it starts: a saved job's id, or `w:` and a workflow's id.
   const [savedJobId, setSavedJobId] = useState(schedule?.saved_job_id != null ? String(schedule.saved_job_id) : '');
   // null: not chosen here yet, so the schedule's own or the saved job's remembered one is offered.
   const [credentialChoice, setCredentialChoice] = useState<string | null>(null);
   const [timeZone, setTimeZone] = useState(schedule?.time_zone ?? browserTimeZone());
   const [rule, setRule] = useState<RuleState>(() => ruleStateOf(schedule?.rule));
   const [confirmCommit, setConfirmCommit] = useState(false);
+  // Set when the server says it commits and this dialog could not tell (a step the user cannot see).
+  const [mustConfirm, setMustConfirm] = useState(false);
   const [channelIds, setChannelIds] = useState<Set<string>>(() => new Set(schedule?.notify_channel_ids ?? []));
   const [notifyOnSuccess, setNotifyOnSuccess] = useState(schedule?.notify_on_success ?? false);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -96,7 +102,12 @@ export function ScheduleFormModal({ schedule, onClose }: Props) {
 
   const savedJobs = savedJobsQ.data ?? [];
   const savedJob = savedJobs.find((j) => String(j.id) === savedJobId);
-  const commits = savedJob?.commit ?? schedule?.commit ?? false;
+  const workflows = workflowsQ.data ?? [];
+  const forWorkflow = schedule ? startsWorkflow(schedule) : savedJobId.startsWith('w:');
+  const workflow = workflows.find((w) => (schedule ? w.id === schedule.workflow_id : `w:${w.id}` === savedJobId));
+  // A workflow commits when a step's saved job does; a step the user cannot see is left to the server.
+  const workflowCommits = workflow ? Object.values(workflow.saved_jobs ?? {}).some((j) => j?.commit) : undefined;
+  const commits = mustConfirm || ((forWorkflow ? workflowCommits : savedJob?.commit) ?? schedule?.commit ?? false);
   const remembered = schedule?.credential?.id ?? savedJob?.my_credential?.id;
   const credentialId = credentialChoice ?? (remembered != null ? String(remembered) : '');
   const channels = channelsQ.data ?? [];
@@ -120,6 +131,7 @@ export function ScheduleFormModal({ schedule, onClose }: Props) {
   function refused(err: unknown) {
     if (err instanceof CustomDataError && Object.keys(err.fields).length > 0) {
       const entries = Object.entries(err.fields);
+      if ('confirm_commit' in err.fields) setMustConfirm(true);
       setErrors(Object.fromEntries(entries.filter(([k]) => SHOWN.has(k))));
       // Anything else is a field of the saved job, which this dialog cannot change.
       const other = entries.filter(([k]) => !SHOWN.has(k)).map(([, m]) => m);
@@ -146,7 +158,7 @@ export function ScheduleFormModal({ schedule, onClose }: Props) {
     const found: Record<string, string> = ruleErrors(rule);
     const nameErr = savedJobNameError(name);
     if (nameErr) found.name = nameErr;
-    if (!editing && !savedJob) found.saved_job_id = 'Choose a saved job';
+    if (!editing && !savedJob && !workflow) found.saved_job_id = 'Choose a saved job or a workflow';
     if (!credentialId) found.credential_id = 'Choose one of your credentials';
     if (!timeZone.trim()) found.time_zone = 'Choose a time zone, such as America/New_York or UTC';
     if (commits && !confirmCommit) found.confirm_commit = 'Tick this to let the schedule commit changes to devices';
@@ -155,8 +167,10 @@ export function ScheduleFormModal({ schedule, onClose }: Props) {
 
     const body: ScheduleFieldsBody = {
       name: name.trim(),
-      // The saved job as it is now: saving reviews it.
-      saved_job_version: savedJob?.version ?? schedule?.saved_job_version ?? 0,
+      // The saved job or workflow as it is now: saving reviews it.
+      ...(forWorkflow
+        ? { workflow_version: workflow?.version ?? schedule?.workflow_version ?? 0 }
+        : { saved_job_version: savedJob?.version ?? schedule?.saved_job_version ?? 0 }),
       credential_id: Number(credentialId),
       time_zone: timeZone.trim(),
       rule: rulePayload(rule),
@@ -166,6 +180,7 @@ export function ScheduleFormModal({ schedule, onClose }: Props) {
     };
     const done = { onSuccess: onClose, onError: refused };
     if (schedule) updateMut.mutate({ id: schedule.id, body: { ...body, revision: schedule.revision } }, done);
+    else if (workflow) createMut.mutate({ ...body, workflow_id: workflow.id }, done);
     else createMut.mutate({ ...body, saved_job_id: Number(savedJobId) }, done);
   }
 
@@ -191,7 +206,9 @@ export function ScheduleFormModal({ schedule, onClose }: Props) {
         {saveError && <Callout tone="danger">{saveError}</Callout>}
         {editing && schedule.needs_review && (
           <Callout tone="warning">
-            Its saved job was changed after this schedule was reviewed. Saving reviews the saved job as it is now.
+            {forWorkflow
+              ? 'Its workflow was changed after this schedule was reviewed. Saving reviews the workflow as it is now.'
+              : 'Its saved job was changed after this schedule was reviewed. Saving reviews the saved job as it is now.'}
           </Callout>
         )}
 
@@ -209,9 +226,16 @@ export function ScheduleFormModal({ schedule, onClose }: Props) {
         </div>
 
         <div className="form-group">
-          <label className="form-label" htmlFor={`${formId}-saved-job`}>Saved job</label>
+          <label className="form-label" htmlFor={`${formId}-saved-job`}>
+            {editing ? (forWorkflow ? 'Workflow' : 'Saved job') : 'Saved job or workflow'}
+          </label>
           {editing ? (
-            <input id={`${formId}-saved-job`} className="form-input" value={schedule.saved_job_name} readOnly />
+            <input
+              id={`${formId}-saved-job`}
+              className="form-input"
+              value={forWorkflow ? schedule.workflow_name ?? '' : schedule.saved_job_name}
+              readOnly
+            />
           ) : (
             <select
               id={`${formId}-saved-job`}
@@ -221,11 +245,12 @@ export function ScheduleFormModal({ schedule, onClose }: Props) {
                 setSavedJobId(e.target.value);
                 setCredentialChoice(null);
                 setConfirmCommit(false);
+                setMustConfirm(false);
                 clear('saved_job_id', 'confirm_commit');
               }}
               aria-invalid={!!errors.saved_job_id}
             >
-              <option value="">Choose a saved job</option>
+              <option value="">Choose a saved job or a workflow</option>
               {savedJobs
                 .slice()
                 .sort((a, b) => a.name.localeCompare(b.name))
@@ -237,12 +262,30 @@ export function ScheduleFormModal({ schedule, onClose }: Props) {
                     </option>
                   );
                 })}
+              {workflows.length > 0 && (
+                <optgroup label="Workflows">
+                  {workflows
+                    .slice()
+                    .sort((a, b) => a.name.localeCompare(b.name))
+                    .map((w) => (
+                      <option
+                        key={w.id}
+                        value={`w:${w.id}`}
+                        disabled={!w.can_start}
+                        title={w.can_start ? undefined : 'You cannot start this workflow as it is'}
+                      >
+                        {w.name}{w.can_start ? '' : ' - cannot be scheduled'}
+                      </option>
+                    ))}
+                </optgroup>
+              )}
             </select>
           )}
           <FieldError>{errors.saved_job_id}</FieldError>
           <small className="text-muted">
             The schedule runs it as you, also when you are not signed in. A saved job that asks for a field at launch or
-            runs on ad-hoc addresses cannot be scheduled: copy it to one that fixes them.
+            runs on ad-hoc addresses cannot be scheduled: copy it to one that fixes them. A workflow runs every step
+            with the credential chosen here and cannot ask for an input at its start.
           </small>
         </div>
 

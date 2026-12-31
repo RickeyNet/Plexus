@@ -224,10 +224,10 @@ def _translate_event(event: dict) -> LogEvent | None:
     return None
 
 
-def _extract_stats(events: list[dict]) -> tuple[int, int, int]:
+def _host_results(events: list[dict]) -> tuple[set[str], set[str], set[str]]:
     """
-    Extract host counts from ansible-runner events.
-    Returns (ok, failed, skipped); unreachable hosts count as failed.
+    The inventory names of the hosts that ended ok, failed and skipped, from
+    ansible-runner events; unreachable hosts count as failed.
     """
     hosts_ok = set()
     hosts_failed = set()
@@ -250,8 +250,17 @@ def _extract_stats(events: list[dict]) -> tuple[int, int, int]:
 
     # Hosts that failed or were unreachable should not be counted as ok
     pure_ok = hosts_ok - hosts_failed - hosts_unreachable
-    total_failed = len(hosts_failed | hosts_unreachable)
-    return len(pure_ok), total_failed, len(hosts_skipped - pure_ok - hosts_failed - hosts_unreachable)
+    failed = hosts_failed | hosts_unreachable
+    return pure_ok, failed, hosts_skipped - pure_ok - failed
+
+
+def _extract_stats(events: list[dict]) -> tuple[int, int, int]:
+    """
+    Extract host counts from ansible-runner events.
+    Returns (ok, failed, skipped); unreachable hosts count as failed.
+    """
+    ok, failed, skipped = _host_results(events)
+    return len(ok), len(failed), len(skipped)
 
 
 # ── Main executor ────────────────────────────────────────────────────────────
@@ -431,6 +440,7 @@ async def execute_ansible_playbook(
         all_events = stream.events
 
         # Extract summary stats
+        ok_names, failed_names, _ = _host_results(all_events)
         ok, failed, skipped = _extract_stats(all_events)
 
         # Emit summary
@@ -455,6 +465,8 @@ async def execute_ansible_playbook(
             hosts_ok=ok,
             hosts_failed=failed,
             hosts_skipped=skipped,
+            ok_hosts=sorted(ok_names),
+            failed_hosts=sorted(failed_names),
         )
 
     except Exception as e:
