@@ -21,7 +21,8 @@ and `hp_comware.yaml` beside it: add its type to `NEW_KINDS` in the test file, a
 platform in `netcontrol/integrations/software/versions.py`, and a label in the
 frontend `src/lib/deviceTypes.ts`. `ubiquiti_edgeswitch.yaml` is matched by an
 object it answers (no documented sysObjectID); `huawei_vrp.yaml` needs row
-rules in `netcontrol/cpu_memory.py` (a row per physical entity).
+rules in `netcontrol/cpu_memory.py` (a row per physical entity);
+`mikrotik_routeros.yaml` reads a single object as a one-row table.
 
 1. Add `netcontrol/device_definitions/<key>.yaml`. Use schema 1, a unique key
    matching the filename, revision 1 (increase on edits), title, vendor, device

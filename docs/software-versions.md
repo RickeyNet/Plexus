@@ -850,7 +850,7 @@ After an update, a Meraki source that synced before reads `ok` with an empty
   read yet.
 - Cisco PSIRT and GitHub (the monitored applications) are the only
   advisory feeds. Advisories for Meraki, Cato, Juniper, Arista, Fortinet,
-  Palo Alto, Aruba, Netgear, Dell, Extreme, HPE Comware, Ruckus, Huawei, Ubiquiti and APC devices have to be entered or
+  Palo Alto, Aruba, Netgear, Dell, Extreme, HPE Comware, Ruckus, Huawei, Ubiquiti, MikroTik, VyOS and APC devices have to be entered or
   imported; the version specification grammar is meant to make that quick.
 - Cisco field notices are not synced: Cisco publishes no public field
   notice feed, its field notice API is part of the CX Cloud API (it needs a

@@ -844,7 +844,14 @@ alarm). Three more cover Ruckus ICX switches on FastIron
 Ubiquiti EdgeSwitch (`ubiquiti_edgeswitch`). An EdgeSwitch is recognised
 by its description and an object it answers, because Ubiquiti documents no
 number for it, and its CPU is read only where it answers the standard
-`hrProcessorLoad`. Each file's notes name the vendor MIB object behind every
+`hrProcessorLoad`. Three more cover routers: MikroTik RouterOS
+(`mikrotik_routeros`), VyOS (`vyos`) and the Ubiquiti EdgeRouter on EdgeOS
+(`ubiquiti_edgerouter`). Their CPU and memory are the standard
+`hrProcessorLoad` and `hrStorage` objects, because none of the three
+makers has objects of its own for them. A RouterOS router is recognised
+by MikroTik's number and an answer to its version object, a VyOS router
+by the number VyOS documents, an EdgeRouter by "EdgeOS" in its
+description and an answer to Ubiquiti's model object. Each file's notes name the vendor MIB object behind every
 number and what the vendor does not document; the
 [coverage page](vendor-monitoring-coverage.md) lists the gaps.
 
@@ -1135,6 +1142,9 @@ alert without a syslog message or a trap:
 | Ruckus ICX (`ruckus_fastiron`) | `snChasPwrSupplyOperStatus` (FOUNDRY-SN-AGENT-MIB) | `snChasFanOperStatus` | Not read (the chassis temperature is a reading) |
 | Huawei S series (`huawei_vrp`) | `hwEntityPwrState` (HUAWEI-ENTITY-EXTENT-MIB) | `hwEntityFanState` | Not read |
 | Ubiquiti EdgeSwitch (`ubiquiti_edgeswitch`) | `ubntPsuOperStatus` (UBNT-EdgeMAX-MIB) | Not read (the slowest fan's speed is a reading) | Not read (the hottest thermometer is a reading) |
+| MikroTik RouterOS (`mikrotik_routeros`) | `mtxrHlPowerSupplyState` (MIKROTIK-MIB), one item; the backup supply's state is a reading | Not read (the two fan speeds are readings) | Not read (the two temperatures are readings) |
+| VyOS (`vyos`) | Not read (VyOS documents no object) | Not read | Not read |
+| Ubiquiti EdgeRouter (`ubiquiti_edgerouter`) | `ubntPsuOperStatus` (UBNT-EdgeMAX-MIB) | Not read (the slowest fan's speed is a reading) | Not read (the hottest thermometer is a reading) |
 
 Any other platform is not asked. One alert per supply, fan or fan tray, or
 sensor: `power_supply_down` (critical, as the power supply syslog rule),

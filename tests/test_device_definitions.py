@@ -874,6 +874,14 @@ _WALK_TEXT = {
     "EXAMPLE-24",
     "EdgeSwitch EXAMPLE-24 by example",
     "1.9.3",
+    # MikroTik, VyOS and Ubiquiti EdgeRouter: an invented board name or model,
+    # the description forms and a version each.
+    "EXAMPLE-16G",
+    "7.16.1",
+    "VyOS 1.4.0",
+    "EXAMPLE-4",
+    "EdgeOS EXAMPLE-4 by example",
+    "2.0.9",
 }
 # The cited columns whose rows have an index of two whole numbers: Huawei's
 # fan and power tables, by slot and number in the slot. Reviewed one by
@@ -1029,7 +1037,17 @@ def test_every_builtin_file_loads():
 
 # The kinds of device Plexus did not read before their definition: a file of
 # these says what is read, so nothing is there to compare it with.
-NEW_KINDS = {"dell_os10", "extreme_exos", "hp_comware", "ruckus_fastiron", "huawei_vrp", "ubiquiti_edgeswitch"}
+NEW_KINDS = {
+    "dell_os10",
+    "extreme_exos",
+    "hp_comware",
+    "ruckus_fastiron",
+    "huawei_vrp",
+    "ubiquiti_edgeswitch",
+    "mikrotik_routeros",
+    "vyos",
+    "ubiquiti_edgerouter",
+}
 
 
 async def test_the_builtin_definitions_change_nothing_read_before(monkeypatch):

@@ -1,0 +1,107 @@
+# Ubiquiti EdgeRouter (EdgeOS): what the monitoring poll reads from one.
+# Format: netcontrol/device_definitions/__init__.py. Every number is taken
+# from the MIB modules Ubiquiti publishes for the EdgeMAX line (UBNT-MIB,
+# UBNT-EdgeMAX-MIB), or from a standard MIB; the notes list each object and
+# say what Ubiquiti does not document.
+
+schema: 1
+key: ubiquiti_edgerouter
+revision: 1
+title: Ubiquiti EdgeRouter (EdgeOS)
+vendor: Ubiquiti
+device_type: ubiquiti_edgerouter
+os: edgeos
+category: router
+
+match:
+  # Ubiquiti documents no sysObjectID for its routers. A device whose
+  # description says EdgeOS, does not say EdgeSwitch, and answers the
+  # EdgeMAX model object (ubntModel) is one.
+  sys_descr_any: [edgeos]
+  sys_descr_none: [edgeswitch]
+  answers: ["1.3.6.1.4.1.41112.1.5.1.1.0"]
+
+identity:
+  name:
+    - oid: "1.3.6.1.2.1.1.5.0"                 # sysName
+  model:
+    - oid: "1.3.6.1.4.1.41112.1.5.1.1.0"       # ubntModel
+  serial:
+    - oid: "1.3.6.1.4.1.41112.1.5.1.2.0"       # ubntSerialNumber
+  version:
+    - oid: "1.3.6.1.4.1.41112.1.5.1.3.0"       # ubntVersion, "Firmware version."
+
+cpu:
+  oid: "1.3.6.1.2.1.25.3.3.1.2"                # hrProcessorLoad, a row per core
+  walk: true
+memory:
+  used: "1.3.6.1.2.1.25.2.3.1.6"               # hrStorageUsed of the hrStorageRam row
+  free: ""
+  total: "1.3.6.1.2.1.25.2.3.1.5"              # hrStorageSize
+uptime:
+  oid: "1.3.6.1.2.1.1.3"                       # sysUpTime
+
+health:
+  - table: power_supplies
+    kinds: [power]
+    state_oid: "1.3.6.1.4.1.41112.1.5.3.2.1.4"   # ubntPsuOperStatus
+    states:
+      0: [down, down]
+      1: [up, ok]
+  - use: standard                # BGP, OSPF, IS-IS, VRRP, PoE, LACP
+
+readings:
+  - metric_name: edgeos_temperature
+    label: Hottest thermometer (degrees C)
+    oid: "1.3.6.1.4.1.41112.1.5.4.2.1.3"         # ubntThermTemperature, thousandths of a degree
+    table: true
+    type: gauge
+    aggregate: max
+    transform: "x / 1000"
+  - metric_name: edgeos_fan_rpm
+    label: Slowest fan (RPM)
+    oid: "1.3.6.1.4.1.41112.1.5.5.2.1.3"         # ubntFanRpm
+    table: true
+    type: gauge
+    aggregate: min
+
+notes: |
+  Sources (object OIDs before the instance or row index). UBNT-MIB and
+  UBNT-EdgeMAX-MIB (Ubiquiti Networks, Inc., 2018-01-03) are Ubiquiti's
+  own, from the EdgeMAX-MIB archive on its download server (dl.ui.com).
+  SNMPv2-MIB::sysDescr 1.3.6.1.2.1.1.1
+  SNMPv2-MIB::sysUpTime 1.3.6.1.2.1.1.3
+  SNMPv2-MIB::sysName 1.3.6.1.2.1.1.5
+  HOST-RESOURCES-MIB::hrStorageType 1.3.6.1.2.1.25.2.3.1.2
+  HOST-RESOURCES-MIB::hrStorageAllocationUnits 1.3.6.1.2.1.25.2.3.1.4
+  HOST-RESOURCES-MIB::hrStorageSize 1.3.6.1.2.1.25.2.3.1.5
+  HOST-RESOURCES-MIB::hrStorageUsed 1.3.6.1.2.1.25.2.3.1.6
+  HOST-RESOURCES-MIB::hrProcessorLoad 1.3.6.1.2.1.25.3.3.1.2
+  UBNT-EdgeMAX-MIB::ubntModel 1.3.6.1.4.1.41112.1.5.1.1
+  UBNT-EdgeMAX-MIB::ubntSerialNumber 1.3.6.1.4.1.41112.1.5.1.2
+  UBNT-EdgeMAX-MIB::ubntVersion 1.3.6.1.4.1.41112.1.5.1.3
+  UBNT-EdgeMAX-MIB::ubntPsuOperStatus 1.3.6.1.4.1.41112.1.5.3.2.1.4
+  UBNT-EdgeMAX-MIB::ubntThermTemperature 1.3.6.1.4.1.41112.1.5.4.2.1.3
+  UBNT-EdgeMAX-MIB::ubntFanRpm 1.3.6.1.4.1.41112.1.5.5.2.1.3
+
+  Gaps, stated and not guessed:
+  Recognition. Ubiquiti documents no sysObjectID for a router, and the
+  form of sysDescr is in no MIB. A router whose description does not say
+  "EdgeOS" is not recognised; its type can be set by hand.
+  CPU and memory. The Ubiquiti modules hold no CPU or memory object for
+  the EdgeMAX line, so the standard HOST-RESOURCES-MIB objects are read,
+  as for any device type without objects of its own. Whether EdgeOS
+  answers them is not documented; a router that does not shows neither.
+  Which routers answer UBNT-EdgeMAX-MIB. The module covers the whole
+  EdgeMAX line and does not say which models or software versions answer
+  it. A router that does not is not recognised, and one that answers only
+  part shows no power supply, temperature or fan.
+  Fans. The MIB gives a speed (ubntFanRpm) and no state: the slowest fan
+  is a reading, and no alert is raised of itself.
+  Temperature. A value with no state or threshold: a reading. The
+  thermometer type (ubntThermType: board, cpu, power) is not read.
+  Power supplies. ubntPsuOperStatus is down or up; the MIB does not say
+  what an empty bay gives, and ubntPsuStatus (on, off, standby) is not
+  read. The table has no name column. The power outputs
+  (ubntPowerOutTable) are not read.
+  Not run against a device.

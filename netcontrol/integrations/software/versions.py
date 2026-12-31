@@ -72,6 +72,9 @@ PLATFORMS: dict[str, dict[str, Any]] = {
     "fastiron": {"label": "Ruckus FastIron (ICX)", "psirt": None},
     "vrp": {"label": "Huawei VRP (S series)", "psirt": None},
     "edgeswitch": {"label": "Ubiquiti EdgeSwitch", "psirt": None},
+    "routeros": {"label": "MikroTik RouterOS", "psirt": None},
+    "vyos": {"label": "VyOS", "psirt": None},
+    "edgeos": {"label": "Ubiquiti EdgeOS (EdgeRouter)", "psirt": None},
     # An APC Smart-UPS host is two tracked devices: its Network Management
     # Card (the host's own version, the card's AOS firmware) and the UPS
     # behind it (``UPS_FIRMWARE_PLATFORM``, from the poll's PowerNet-MIB read).
@@ -121,6 +124,9 @@ DEVICE_TYPE_PLATFORMS = {
     "ruckus_fastiron": "fastiron",
     "huawei_vrp": "vrp",
     "ubiquiti_edgeswitch": "edgeswitch",
+    "mikrotik_routeros": "routeros",
+    "vyos": "vyos",
+    "ubiquiti_edgerouter": "edgeos",
     "apc_ups": "apc-nmc",
     "synology_dsm": "dsm",
 }
