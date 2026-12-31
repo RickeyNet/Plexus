@@ -112,6 +112,32 @@ export function SourceFormModal({ provider, existing, defaultOptions, onClose }:
       );
     }
 
+    if (field.type === 'textarea') {
+      return (
+        <div className="form-group" key={field.name}>
+          <label className="form-label" htmlFor={id}>
+            {field.label}
+          </label>
+          <textarea
+            id={id}
+            className="form-input"
+            rows={4}
+            value={typeof value === 'string' ? value : ''}
+            onChange={(e) => setValue(field.name, e.target.value)}
+            placeholder={field.placeholder}
+            spellCheck={false}
+            autoComplete="off"
+            style={{ fontFamily: 'var(--font-mono, monospace)', fontSize: '0.85em', resize: 'vertical' }}
+          />
+          {field.help && (
+            <div className="text-muted" style={HELP_STYLE}>
+              {field.help}
+            </div>
+          )}
+        </div>
+      );
+    }
+
     const isRequired = field.required === true || (field.required === 'create' && !isEdit);
     const isSecret = field.type === 'password';
     const placeholder = isSecret

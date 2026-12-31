@@ -40,7 +40,7 @@ _NOT_A_VALUE = (
     r"supplied|empty|blank|policy|length|must|has|have|had|set|auth|authentication|login|prompt|failed|"
     r"failure|mismatch|too|cannot|update|updated|variables?|manager|operator|peer|field|fields|value|hash|"
     r"stored|rotation|accepted|rejected|ok|error|check|does|did|should|will|ref|reference|id|count|key|keys|"
-    r"store|vault|provider|engine|name|names|type|file|path|level|encryption|encrypted|\*\*\*)"
+    r"store|vault|provider|engine|name|names|type|file|path|level|encryption|encrypted|again|\*\*\*)"
 )
 # Device configuration style: "password x", "enable secret 5 x".
 _SENSITIVE_WORD_PATTERN = re.compile(

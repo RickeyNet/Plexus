@@ -12,6 +12,7 @@ describe('addSourceOptions', () => {
       'Palo Alto Panorama',
       'Appgate SDP',
       'OPNsense firewall',
+      'VMware vCenter or ESXi host',
       'AWS Account',
       'Azure Subscription',
       'GCP Project',

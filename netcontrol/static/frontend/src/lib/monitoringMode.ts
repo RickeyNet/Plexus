@@ -67,6 +67,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   panorama: 'Panorama',
   appgate: 'Appgate',
   opnsense: 'OPNsense',
+  vsphere: 'VMware vSphere',
   aws: 'AWS',
   azure: 'Azure',
   gcp: 'GCP',

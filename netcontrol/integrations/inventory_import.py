@@ -75,6 +75,12 @@ PROVIDER_NOTES: dict[str, str] = {
         "SSH, once the firewall is an inventory host; status, gateways, tunnels and version come from the "
         "OPNsense collection."
     ),
+    # No device prefix above: nothing of a vSphere collection is a map node yet.
+    "vsphere": (
+        "The clusters and virtual machines of a vSphere source appear under Virtualization. Its hosts are not "
+        "imported into the inventory yet. Add an ESXi host under Inventory to monitor it; the next collection "
+        "links it to its cluster."
+    ),
 }
 
 # platform -> the inventory device type of a platform Plexus polls over SNMP

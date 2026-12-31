@@ -20,6 +20,10 @@ what feeds and surrounds that merge:
     collected the same way (``provider`` "opnsense"); a collection also stores
     the firewall's config.xml as a configuration backup and its security
     audit as software advisories (``netcontrol.routes.opnsense_collection``)
+  - VMware vCenters and single ESXi hosts, stored and collected the same way
+    (``provider`` "vsphere"): the password is the write-only secret, the
+    certificate is always checked, and a collection stores the inventory as
+    read without drawing it (``netcontrol.integrations.vsphere.source``)
   - AWS, Azure and GCP: the accounts Cloud Visibility discovers are turned
     into one more snapshot per cloud (``provider`` "aws" / "azure" / "gcp")
     whenever their discovery changes
@@ -223,6 +227,20 @@ from netcontrol.integrations.pathtrace.offline import (
 from netcontrol.integrations.pathtrace.source_user import MAX_SOURCE_USER_CHARS, clean_source_user
 from netcontrol.integrations.provider_keys import LEGACY_PROVIDERS, provider_key
 from netcontrol.integrations.remote_users import apply_user_directory, find_users
+from netcontrol.integrations.vsphere import source as vsphere_source
+from netcontrol.integrations.vsphere.availability import INVENTORY_HOST_KEY as VSPHERE_INVENTORY_HOST_KEY
+from netcontrol.integrations.vsphere.client import (
+    VsphereApiError,
+    VsphereClient,
+    validate_base_url as validate_vsphere_base_url,
+)
+from netcontrol.integrations.vsphere.collector import check_access as check_vsphere_access, collect_vsphere
+from netcontrol.integrations.vsphere.records import match_inventory_host as match_vsphere_inventory_host
+from netcontrol.integrations.vsphere.sample import (
+    SAMPLE_USERNAME as SAMPLE_VSPHERE_USERNAME,
+    VCENTER_URL as SAMPLE_VSPHERE_URL,
+    build_sample_raw as build_vsphere_sample_raw,
+)
 from netcontrol.ipam_model import IPAM_SUBNET_KINDS
 from netcontrol.object_scope import (
     ObjectScope,
@@ -273,6 +291,7 @@ SAMPLE_FMC_LEGACY_NAME = "Sample AnyConnect FMC (demo data)"
 SAMPLE_PANORAMA_NAME = "Sample Palo Alto Panorama (demo data)"
 SAMPLE_APPGATE_NAME = "Sample Appgate SDP (demo data)"
 SAMPLE_OPNSENSE_NAME = "Sample OPNsense firewall (demo data)"
+SAMPLE_VSPHERE_NAME = "Sample VMware vCenter (demo data)"
 SAMPLE_AWS_NAME = "Sample AWS Account (demo data)"
 SAMPLE_AZURE_NAME = "Sample Azure Subscription (demo data)"
 SAMPLE_GCP_NAME = "Sample GCP Project (demo data)"
@@ -299,8 +318,18 @@ PROVIDER_PANORAMA = "panorama"
 PROVIDER_APPGATE = "appgate"
 # An OPNsense firewall: its interfaces, gateways, tunnels and firmware.
 PROVIDER_OPNSENSE = "opnsense"
-PROVIDERS = (PROVIDER_MERAKI, PROVIDER_CATO, PROVIDER_FMC, PROVIDER_PANORAMA, PROVIDER_APPGATE, PROVIDER_OPNSENSE)
-PROVIDERS_TEXT = "meraki, cato, fmc, panorama, appgate or opnsense"
+# A VMware vCenter or one ESXi host: its inventory, read and stored, not drawn.
+PROVIDER_VSPHERE = vsphere_source.PROVIDER
+PROVIDERS = (
+    PROVIDER_MERAKI,
+    PROVIDER_CATO,
+    PROVIDER_FMC,
+    PROVIDER_PANORAMA,
+    PROVIDER_APPGATE,
+    PROVIDER_OPNSENSE,
+    PROVIDER_VSPHERE,
+)
+PROVIDERS_TEXT = "meraki, cato, fmc, panorama, appgate, opnsense or vsphere"
 SAMPLE_ORG_NAMES = (
     SAMPLE_ORG_NAME,
     SAMPLE_CATO_NAME,
@@ -309,6 +338,7 @@ SAMPLE_ORG_NAMES = (
     SAMPLE_PANORAMA_NAME,
     SAMPLE_APPGATE_NAME,
     SAMPLE_OPNSENSE_NAME,
+    SAMPLE_VSPHERE_NAME,
 )
 # Not organization providers: AWS, Azure and GCP accounts are Cloud Visibility accounts.
 PROVIDER_AWS = "aws"
@@ -690,7 +720,8 @@ class MerakiOrgCreate(BaseModel):
     # "meraki" (organization), "cato" (account), "fmc" (FMC; the legacy
     # "anyconnect" is accepted and stored as "fmc"), "panorama" (Palo Alto
     # Panorama), "appgate" (Appgate SDP collective) or "opnsense" (OPNsense
-    # firewall; its api_key is "<API key>:<API secret>"). Fixed once created.
+    # firewall; its api_key is "<API key>:<API secret>") or "vsphere" (a
+    # vCenter or one ESXi host; its api_key is the password). Fixed once created.
     provider: str = Field(default=PROVIDER_MERAKI, max_length=20)
     org_id: str = Field(default="", max_length=64)
     base_url: str = Field(default="", max_length=200)
@@ -774,6 +805,17 @@ def _provider_of(org: dict) -> str:
 
 
 def _clean_base_url(raw: str | None, provider: str = PROVIDER_MERAKI) -> str:
+    if provider == PROVIDER_VSPHERE:
+        try:
+            return validate_vsphere_base_url(raw or "")
+        except ValueError:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "vSphere address must be an https URL of the vCenter or ESXi host only "
+                    "(for example https://vcenter.example.com)"
+                ),
+            ) from None
     if provider == PROVIDER_OPNSENSE:
         try:
             return validate_opnsense_base_url(raw or "")
@@ -851,7 +893,24 @@ def _options_for(provider: str, raw: object) -> dict[str, Any]:
         return sanitize_appgate_options(raw)
     if provider == PROVIDER_OPNSENSE:
         return sanitize_opnsense_options(raw)
+    if provider == PROVIDER_VSPHERE:
+        return vsphere_source.sanitize_options(raw)
     return sanitize_options(raw)
+
+
+VSPHERE_INSTANCE_ID_INVALID = (
+    "vCenter instance ID: leave it empty (Plexus fills it in when the vCenter first answers) "
+    "or give the instance UUID of the vCenter"
+)
+
+
+def _vsphere_instance_id(raw: str) -> str:
+    """The ``org_id`` of a vSphere entry: empty, or the instance ID the
+    entry is pinned to. Anything else is a 400."""
+    text = raw.strip().lower()
+    if text and not vsphere_source.pinned_instance_uuid(text):
+        raise HTTPException(status_code=400, detail=VSPHERE_INSTANCE_ID_INVALID)
+    return text
 
 
 def _check_secret(provider: str, secret: str) -> None:
@@ -870,7 +929,15 @@ CATO_USER_RANGE_INVALID = "Default remote user range: enter IPv4 networks such a
 def _check_options(provider: str, options: Any) -> None:
     """Refuse an option the provider cannot use: a Cato default remote user
     range whose text names no IPv4 network (``sanitize_options`` would
-    store it empty, which means Cato's default range)."""
+    store it empty, which means Cato's default range), or a vSphere CA
+    certificate that is not one (it would be stored empty, which means the
+    system trust store)."""
+    if provider == PROVIDER_VSPHERE:
+        try:
+            vsphere_source.check_options(options)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+        return
     if provider != PROVIDER_CATO or not isinstance(options, dict):
         return
     text = str(options.get("default_user_range") or "").strip()
@@ -880,12 +947,17 @@ def _check_options(provider: str, options: Any) -> None:
 
 def _source_destination(provider: str, base_url: Any, options: Any) -> dict[str, Any]:
     """Where a source's stored key is sent: the address (scheme, host, port)
-    and whether the certificate is verified."""
+    and whether the certificate is verified; for vSphere also the CA
+    certificate that decides which server is trusted with it."""
     default = {PROVIDER_MERAKI: DEFAULT_BASE_URL, PROVIDER_CATO: CATO_BASE_URL}.get(provider, "")
-    return {
+    cleaned = _options_for(provider, options)
+    destination = {
         "address": url_origin(base_url or default),
-        "verify_tls": bool(_options_for(provider, options).get("verify_tls", True)),
+        "verify_tls": bool(cleaned.get("verify_tls", True)),
     }
+    if provider == PROVIDER_VSPHERE:
+        destination["CA certificate"] = str(cleaned.get("ca_pem") or "")
+    return destination
 
 
 def _refuse_key_reuse(current: dict, provider: str, updates: dict[str, Any]) -> None:
@@ -897,13 +969,15 @@ def _refuse_key_reuse(current: dict, provider: str, updates: dict[str, Any]) -> 
         provider, updates.get("base_url", current.get("base_url")), updates.get("options", current.get("options"))
     )
     new["verify_tls"] = compared_tls_verify(old["verify_tls"], new["verify_tls"])
+    # What the person typed as the entry's secret.
+    secret = "password" if provider == PROVIDER_VSPHERE else "API key"
     try:
         refuse_secret_reuse(
             old,
             new,
-            ("address", "verify_tls"),
-            stored=["API key"] if current.get("has_api_key") else [],
-            resent=["API key"] if "api_key" in updates else [],
+            ("address", "verify_tls", "CA certificate"),
+            stored=[secret] if current.get("has_api_key") else [],
+            resent=[secret] if "api_key" in updates else [],
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
@@ -1136,6 +1210,12 @@ def _opnsense_error_message(exc: OpnsenseApiError) -> str:
     return f"OPNsense API error (HTTP {exc.status_code}){detail}"
 
 
+def _vsphere_error_message(exc: VsphereApiError) -> str:
+    # A refused password, an untrusted certificate and a missing right each
+    # read differently (``vsphere.source.error_message``).
+    return vsphere_source.error_message(exc)
+
+
 def _api_error_message(exc: MerakiApiError) -> str:
     if exc.status_code == 401:
         return "Meraki rejected the API key (HTTP 401)"
@@ -1162,6 +1242,7 @@ async def list_meraki_orgs_api(request: Request):
         "panorama_default_options": dict(PANORAMA_DEFAULT_OPTIONS),
         "appgate_default_options": dict(APPGATE_DEFAULT_OPTIONS),
         "opnsense_default_options": dict(OPNSENSE_DEFAULT_OPTIONS),
+        "vsphere_default_options": dict(vsphere_source.DEFAULT_OPTIONS),
     }
 
 
@@ -1178,6 +1259,8 @@ async def create_meraki_org_api(body: MerakiOrgCreate, request: Request):
     if provider == PROVIDER_OPNSENSE:
         # One firewall: there is no organization to pick.
         org_id = org_id or "local"
+    if provider == PROVIDER_VSPHERE:
+        org_id = _vsphere_instance_id(org_id)
     org = await db.create_meraki_org(
         body.name.strip(),
         provider=provider,
@@ -1264,6 +1347,14 @@ async def update_meraki_org_api(org_ref: int, body: MerakiOrgUpdate, request: Re
         _check_options(provider, body.options)
         updates["options"] = _options_for(provider, body.options)
     _refuse_key_reuse(current, provider, updates)
+    if provider == PROVIDER_VSPHERE:
+        if "org_id" in updates:
+            updates["org_id"] = _vsphere_instance_id(updates["org_id"])
+        moved = "base_url" in updates and url_origin(updates["base_url"]) != url_origin(current.get("base_url"))
+        if moved and updates.get("org_id", current.get("org_id")) == current.get("org_id"):
+            # Another address is another server: the entry is pinned again
+            # by the vCenter that answers there first.
+            updates["org_id"] = ""
     if body.auto_collect is not None:
         updates["auto_collect"] = body.auto_collect
     if body.collect_interval_seconds is not None:
@@ -1293,6 +1384,8 @@ async def delete_meraki_org_api(org_ref: int, request: Request):
         raise HTTPException(status_code=409, detail="A topology build is running for this organization")
     await db.delete_meraki_org(org_ref)
     await db.delete_source_status_read(_provider_of(org), org_ref)
+    if _provider_of(org) == PROVIDER_VSPHERE:
+        await _virtualization_source_deleted()
     payload_cache.forget(org_ref)
     _topology_changed()
     await _audit(
@@ -1309,7 +1402,8 @@ async def delete_meraki_org_api(org_ref: int, request: Request):
 @scoped("admin")
 async def validate_meraki_org_api(org_ref: int):
     """Check the stored credentials of a source: the organizations a Meraki
-    key can see, or a sign-in to a Cato, FMC, Panorama, Appgate or OPNsense entry."""
+    key can see, or a sign-in to a Cato, FMC, Panorama, Appgate, OPNsense or
+    vSphere entry."""
     org = await _get_org_or_404(org_ref)
     api_key = await db.get_meraki_org_api_key(org_ref)
     if not api_key:
@@ -1325,6 +1419,8 @@ async def validate_meraki_org_api(org_ref: int):
         return await _validate_appgate(org, api_key)
     if _provider_of(org) == PROVIDER_OPNSENSE:
         return await _validate_opnsense(org, api_key)
+    if _provider_of(org) == PROVIDER_VSPHERE:
+        return await _validate_vsphere(org, api_key)
     try:
         async with MerakiClient(api_key, base_url=org["base_url"] or DEFAULT_BASE_URL, max_retries=1) as client:
             visible = await client.get_all("organizations")
@@ -1528,7 +1624,90 @@ async def _validate_opnsense(org: dict, secret: str) -> dict:
     }
 
 
+VSPHERE_NO_USERNAME = "Set the vSphere user name on this entry"
+
+
+def _vsphere_client(org: dict, password: str, options: dict, **kwargs: Any) -> VsphereClient:
+    """A vSphere client for an entry. Its write-only secret is the password;
+    its ``org_id`` is the vCenter instance it is pinned to, once known."""
+    if not options.get("username"):
+        raise ValueError(VSPHERE_NO_USERNAME)
+    return VsphereClient(
+        org.get("base_url") or "",
+        username=options["username"],
+        password=password,
+        ca_pem=str(options.get("ca_pem") or ""),
+        expected_instance_uuid=vsphere_source.pinned_instance_uuid(org.get("org_id")),
+        **kwargs,
+    )
+
+
+async def _pin_vsphere(org: dict, about: dict[str, str]) -> None:
+    """Remember which vCenter answered, the first time one does: from then
+    on another server behind the same address is refused before it is sent
+    the password. An ESXi host gives no instance ID and is never pinned."""
+    answered = vsphere_source.pinned_instance_uuid(about.get("instanceUuid"))
+    if not answered or vsphere_source.pinned_instance_uuid(org.get("org_id")):
+        return
+    # Read again: the entry may have been edited or deleted since the test
+    # or collection began, and an ID read at the old address must not pin
+    # the new one.
+    stored = await db.get_meraki_org(org["id"])
+    if (
+        stored
+        and url_origin(stored.get("base_url")) == url_origin(org.get("base_url"))
+        and not vsphere_source.pinned_instance_uuid(stored.get("org_id"))
+    ):
+        await db.update_meraki_org(org["id"], org_id=answered)
+
+
+async def _validate_vsphere(org: dict, password: str) -> dict:
+    """Sign in, then read the names of the hosts and virtual machines: a
+    sign-in alone does not show that the account may read the inventory."""
+    options = vsphere_source.sanitize_options(org.get("options"))
+    try:
+        async with _vsphere_client(org, password, options, max_retries=1) as client:
+            about = await client.connect()
+            seen = await check_vsphere_access(client)
+    except VsphereApiError as exc:
+        return {
+            "ok": False,
+            "message": _vsphere_error_message(exc),
+            "organizations": [],
+            # "password", "certificate", "permission" or "": the dialog heads each differently.
+            "reason": vsphere_source.failure_reason(exc),
+        }
+    except ValueError as exc:
+        return {"ok": False, "message": str(exc), "organizations": []}
+    await _pin_vsphere(org, about)
+    if not seen.get("hosts") and not seen.get("virtual_machines"):
+        return {
+            "ok": False,
+            "message": vsphere_source.nothing_visible_message(),
+            "organizations": [],
+            "reason": vsphere_source.REASON_PERMISSION,
+        }
+    return {
+        "ok": True,
+        "message": vsphere_source.access_message(about, seen),
+        "organizations": [{"id": str(about.get("instanceUuid") or ""), "name": org["name"]}],
+    }
+
+
 # ── Builds ───────────────────────────────────────────────────────────────────
+
+
+async def _collect_vsphere(org: dict, password: str, options: dict, progress) -> dict:
+    async with _vsphere_client(org, password, options) as client:
+        progress({"phase": "signing in"})
+        about = await client.connect()
+        await _pin_vsphere(org, about)
+        progress({"phase": "reading the inventory"})
+        raw = await collect_vsphere(client)
+    # The snapshot is named after the entry.
+    raw["name"] = org["name"]
+    raw["url"] = str(org.get("base_url") or "")
+    return raw
 
 
 async def _collect_opnsense(org: dict, secret: str, options: dict, progress) -> dict:
@@ -1597,6 +1776,55 @@ async def _resolve_org_id(client: MerakiClient, org: dict) -> str:
     return resolved
 
 
+async def _virtualization_changed(org: dict, snapshot: dict) -> None:
+    """A vSphere collection was stored: mirror its clusters, hosts and
+    virtual machines as virtualization records (docs/virtualization.md).
+    Best-effort; never raises."""
+    inventory = snapshot.get(vsphere_source.INVENTORY_KEY)
+    if not isinstance(inventory, dict):
+        return
+    try:
+        from netcontrol.routes.virtualization import sync_vsphere_virtual_machines
+
+        await sync_vsphere_virtual_machines(org, inventory)
+    except Exception:  # noqa: BLE001 - the collection is already stored
+        LOGGER.warning("vsphere: virtual machine sync failed for source %s", org.get("id"), exc_info=True)
+
+
+async def _note_vsphere_inventory_hosts(snapshot: dict) -> None:
+    """Before a vSphere collection is stored: note on each collected host
+    the inventory host it is (``records.match_inventory_host``: exactly one
+    by name or address), so that its availability alerts are raised on that
+    host (``vsphere.availability.INVENTORY_HOST_KEY``). Best-effort; never
+    raises."""
+    inventory = snapshot.get(vsphere_source.INVENTORY_KEY)
+    collected = inventory.get("hosts") if isinstance(inventory, dict) else None
+    if not isinstance(collected, list) or not collected:
+        return
+    try:
+        inventory_hosts = await db.get_all_hosts(thin=True)
+        for host in collected:
+            if not isinstance(host, dict):
+                continue
+            host.pop(VSPHERE_INVENTORY_HOST_KEY, None)
+            host_id = match_vsphere_inventory_host(host.get("name"), inventory_hosts)
+            if host_id is not None:
+                host[VSPHERE_INVENTORY_HOST_KEY] = host_id
+    except Exception:  # noqa: BLE001 - the collection is stored without the matches
+        LOGGER.warning("vsphere: hosts not matched to the inventory", exc_info=True)
+
+
+async def _virtualization_source_deleted() -> None:
+    """A vSphere source was deleted: its virtual machines are kept and set
+    offline. Best-effort; never raises."""
+    try:
+        from netcontrol.routes.virtualization import retire_deleted_source_machines
+
+        await retire_deleted_source_machines()
+    except Exception:  # noqa: BLE001 - the source is already deleted
+        LOGGER.warning("vsphere: could not set the machines of a deleted source offline", exc_info=True)
+
+
 async def _store_snapshot(org: dict, snapshot: dict, *, user: str, started: float) -> dict:
     duration = round(time.monotonic() - started, 1)
     # What each port connects to is remembered on its own, not in the snapshot.
@@ -1607,6 +1835,8 @@ async def _store_snapshot(org: dict, snapshot: dict, *, user: str, started: floa
     # earlier collections saw are carried forward (``remote_users``).
     previous = await latest_snapshot_of(org["id"])
     apply_user_directory(snapshot, previous[1] if previous else None, now=datetime.now(UTC))
+    if _provider_of(org) == PROVIDER_VSPHERE:
+        await _note_vsphere_inventory_hosts(snapshot)
     # Tunnel traffic rates since the last reading of each tunnel's counters.
     await record_collection_traffic(_provider_of(org), org["id"], snapshot)
     snapshot_id = await db.create_meraki_snapshot(org["id"], snapshot, built_by=user, duration_seconds=duration)
@@ -1623,6 +1853,8 @@ async def _store_snapshot(org: dict, snapshot: dict, *, user: str, started: floa
     await _availability_changed(_provider_of(org), org["id"], snapshot, f"snapshot:{snapshot_id}")
     if _provider_of(org) == PROVIDER_MERAKI:
         _floor_plans_changed(org)
+    if _provider_of(org) == PROVIDER_VSPHERE:
+        await _virtualization_changed(org, snapshot)
     return {
         "snapshot_id": snapshot_id,
         "summary": snapshot.get("summary") or {},
@@ -1650,6 +1882,7 @@ _SNAPSHOT_BUILDERS = {
     PROVIDER_PANORAMA: build_panorama_snapshot,
     PROVIDER_APPGATE: build_appgate_snapshot,
     PROVIDER_OPNSENSE: build_opnsense_snapshot,
+    PROVIDER_VSPHERE: vsphere_source.build_snapshot,
     # A capture stored under the legacy key builds the same way.
     "anyconnect": build_fmc_snapshot,
 }
@@ -1696,6 +1929,8 @@ async def _run_build(job_id: str, org: dict, user: str) -> None:
             raw = await _collect_appgate(org, api_key, options, progress)
         elif provider == PROVIDER_OPNSENSE:
             raw = await _collect_opnsense(org, api_key, options, progress)
+        elif provider == PROVIDER_VSPHERE:
+            raw = await _collect_vsphere(org, api_key, options, progress)
         else:
             async with MerakiClient(
                 api_key,
@@ -1721,11 +1956,13 @@ async def _run_build(job_id: str, org: dict, user: str) -> None:
                 )
 
         progress({"phase": "building map"})
-        inventory = await load_inventory_index() if options["inventory_enrich"] else None
+        # A vSphere source has no such option: nothing of it is drawn.
+        inventory_enrich = bool(options.get("inventory_enrich"))
+        inventory = await load_inventory_index() if inventory_enrich else None
         # Layout of a large organization is CPU-bound; keep it off the event loop.
         builder = _SNAPSHOT_BUILDERS.get(provider, build_snapshot)
         snapshot = await asyncio.to_thread(builder, raw, inventory)
-        if options["inventory_enrich"]:
+        if inventory_enrich:
             await enrich_snapshot(snapshot, ssh=bool(options.get("ssh_enrich")), progress=progress)
         if provider == PROVIDER_OPNSENSE:
             # config.xml becomes a config backup (never part of the snapshot)
@@ -1782,6 +2019,10 @@ async def _run_build(job_id: str, org: dict, user: str) -> None:
         LOGGER.warning("opnsense: build failed for %s: %s", org["name"], redact_value(f"{exc} {exc.detail}"))
         # While the build is still held, so no other collection runs meanwhile.
         await opnsense_reach.failed(org_ref, unreachable=exc.unreachable)
+    except VsphereApiError as exc:
+        error = _vsphere_error_message(exc)
+        # The message and detail never hold the password or the session.
+        LOGGER.warning("vsphere: build failed for %s: %s", org["name"], redact_value(f"{exc} {exc.detail}"))
     except ValueError as exc:
         error = str(exc)
     except Exception as exc:  # noqa: BLE001 - job must always reach a terminal state
@@ -1931,6 +2172,30 @@ async def _build_opnsense_sample(user: str) -> dict:
     return {"ok": True, "org_ref": org["id"], **result}
 
 
+async def _build_vsphere_sample(user: str) -> dict:
+    started = time.monotonic()
+    org = await db.get_meraki_org_by_name(SAMPLE_VSPHERE_NAME)
+    if not org:
+        org = await db.create_meraki_org(
+            SAMPLE_VSPHERE_NAME,
+            provider=PROVIDER_VSPHERE,
+            org_id="",
+            base_url=SAMPLE_VSPHERE_URL,
+            options=vsphere_source.sanitize_options({"username": SAMPLE_VSPHERE_USERNAME}),
+            created_by=user,
+        )
+    if not org:
+        raise HTTPException(status_code=500, detail="Could not create the sample vCenter")
+    if _provider_of(org) != PROVIDER_VSPHERE or org.get("has_api_key"):
+        # A real source that happens to carry the demo name keeps its data.
+        raise HTTPException(status_code=409, detail="A source with the sample vCenter's name already exists")
+    raw = build_vsphere_sample_raw()
+    raw["name"] = org["name"]
+    raw["url"] = str(org.get("base_url") or "")
+    result = await _store_snapshot(org, vsphere_source.build_snapshot(raw), user=user, started=started)
+    return {"ok": True, "org_ref": org["id"], **result}
+
+
 async def _build_cloud_sample(cloud: _Cloud, user: str) -> dict:
     """Discover the demo account of an AWS, Azure or GCP cloud. It is a Cloud
     Visibility account like any other (and is deleted there); only its data
@@ -1985,6 +2250,7 @@ async def build_sample_topology_api(request: Request, provider: str = Query(defa
     its FTDs, ``provider=panorama`` the demo Palo Alto Panorama and its
     firewalls, ``provider=appgate`` the demo Appgate SDP collective,
     ``provider=opnsense`` the demo OPNsense firewall,
+    ``provider=vsphere`` the demo VMware vCenter,
     ``provider=aws`` / ``provider=azure`` / ``provider=gcp`` the demo AWS
     account in Cloud Visibility."""
     await refuse_scoped(request)
@@ -2000,6 +2266,8 @@ async def build_sample_topology_api(request: Request, provider: str = Query(defa
         return await _build_appgate_sample(user)
     if provider == PROVIDER_OPNSENSE:
         return await _build_opnsense_sample(user)
+    if provider == PROVIDER_VSPHERE:
+        return await _build_vsphere_sample(user)
     if provider in _CLOUD_BY_PROVIDER:
         return await _build_cloud_sample(_CLOUD_BY_PROVIDER[provider], user)
     started = time.monotonic()
@@ -2174,9 +2442,11 @@ def _org_source(org: dict, newest: dict | None) -> dict[str, Any]:
         last_collected_at=org.get("last_build_at"),
         message=str(org.get("last_build_message") or ""),
         detail=(
-            f"{_count_text(summary.get('sites'), 'site')}, {_count_text(summary.get('devices'), 'device')}"
-            if newest
-            else ""
+            ""
+            if not newest
+            else vsphere_source.source_detail(summary)
+            if provider == PROVIDER_VSPHERE
+            else f"{_count_text(summary.get('sites'), 'site')}, {_count_text(summary.get('devices'), 'device')}"
         ),
         warning_count=int((newest or {}).get("warning_count") or 0),
         # The snapshot on the map, whose warnings the dialog can list.
@@ -2223,7 +2493,7 @@ async def list_topology_sources_api(request: Request = None):  # type: ignore[as
     """Everything that feeds the topology map, with its last collection:
     neighbor discovery of the inventory, the SSH collection of its route tables
     and configurations, Meraki organizations, Cato accounts, Cisco FMCs, Palo
-    Alto Panoramas, Appgate SDP collectives, OPNsense firewalls and the AWS, Azure and GCP accounts
+    Alto Panoramas, Appgate SDP collectives, OPNsense firewalls, VMware vCenters and ESXi hosts and the AWS, Azure and GCP accounts
     of Cloud Visibility. Credentials are never included. A scoped caller gets
     the two inventory sources, counted over its inventory groups."""
     # Imported here: inventory_collection imports this module.

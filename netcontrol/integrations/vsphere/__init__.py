@@ -11,9 +11,15 @@ ever changed on the server:
   ``collector``  - one pass over the inventory, part by part and page by
                    page; a part that fails is reported and the rest is kept
   ``sample``     - an invented vCenter and ESXi host for tests and previews
+  ``source``     - the reader as a source under Sources: its settings, the
+                   messages of a failed test, and the snapshot a collection
+                   stores (the inventory as read; nothing is drawn)
+  ``availability`` - the state of each host, cluster, datastore and virtual
+                   machine for the shared availability and SLA tracking
 
-This package is the reader only. Storing what it returns (bindings,
-observations, placement history), availability and SLA, software tracking
-and the source setup screens are separate work described in
+A source is added, tested, collected and removed through
+``netcontrol.routes.meraki_topology`` (provider ``vsphere``). Using what a
+collection stored (bindings, observations, placement history) and
+software tracking are separate work described in
 ``docs/superpowers/specs/2026-12-29-vsphere-hyper-v-collection-design.md``.
 """

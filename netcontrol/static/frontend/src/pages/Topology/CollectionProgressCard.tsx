@@ -28,7 +28,9 @@ function progressNote(type: TopologySourceType): string {
               ? "An Appgate collective takes one query per connected user for the access details; large user counts take a while."
               : type === "opnsense"
                 ? "An OPNsense firewall takes a few requests per kind of data; it usually finishes in seconds."
-                : "Large organizations take several minutes: Meraki limits the API to 10 requests per second.";
+                : type === "vsphere"
+                  ? "A vCenter is read a hundred objects at a time, a few requests a second, so a large inventory takes a few minutes."
+                  : "Large organizations take several minutes: Meraki limits the API to 10 requests per second.";
   return `${cost} You can close this dialog; the map updates when collection finishes.`;
 }
 

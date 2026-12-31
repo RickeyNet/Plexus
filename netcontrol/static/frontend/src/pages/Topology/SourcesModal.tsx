@@ -58,6 +58,7 @@ import { addSourceOptions, CLOUD_ACCOUNTS_PATH } from "./addSourceOptions";
 import {
   collectionProgressCards,
   describeInventoryResult,
+  deleteSourceMessage,
   describeNextCollection,
   sourceTypeLabel,
 } from "./merakiHelpers";
@@ -69,7 +70,7 @@ import { defaultOptionsFor } from "./sourceForm";
 const ORG_SOURCE_TYPES = new Set<string>(ORG_PROVIDERS);
 
 /** Organization sources that sign in with a user and password rather than an API key. */
-const LOGIN_SOURCE_TYPES = new Set<string>(["fmc", "panorama", "appgate"]);
+const LOGIN_SOURCE_TYPES = new Set<string>(["fmc", "panorama", "appgate", "vsphere"]);
 
 function isOrgSource(source: TopologySource): boolean {
   return ORG_SOURCE_TYPES.has(source.type);
@@ -391,7 +392,8 @@ export function SourcesModal({
         Everything on the map comes from one of these sources. Meraki
         organizations, Cato accounts, Cisco FMCs, Palo Alto Panoramas, Appgate
         SDP collectives, OPNsense firewalls, AWS accounts, Azure subscriptions and GCP projects are
-        read from their APIs. All other devices, the ones in the inventory, are
+        read from their APIs. A VMware vCenter or ESXi host is read and listed
+        here too; its hosts and virtual machines are not drawn on the map yet. All other devices, the ones in the inventory, are
         scanned over SNMP for their CDP and LLDP neighbors, and read over SSH
         for their route tables and running configurations (which the path trace
         uses), VLANs, ports, neighbors and MAC tables. Collect again whenever
@@ -614,7 +616,7 @@ export function SourcesModal({
 
       <h4 style={{ margin: "1.25rem 0 0.5rem" }}>
         Collection history (Meraki, Cato, Cisco FMC, Palo Alto Panorama,
-        Appgate SDP and OPNsense)
+        Appgate SDP, OPNsense and VMware vSphere)
       </h4>
       {snapshots.error && !snapshots.data ? (
         <QueryError what="collection history" query={snapshots} />
@@ -700,8 +702,10 @@ function collectTitle(source: TopologySource, isAdmin: boolean): string {
       : `${providerLabel(source.type)} discovery needs an administrator`;
   }
   if (source.can_collect)
-    return `Collect from ${providerLabel(source.type)} and update the map`;
-  if (source.type === "fmc" || source.type === "appgate")
+    return source.type === "vsphere"
+      ? "Read the inventory of this vCenter or ESXi host"
+      : `Collect from ${providerLabel(source.type)} and update the map`;
+  if (source.type === "fmc" || source.type === "appgate" || source.type === "vsphere")
     return "No password stored";
   if (source.type === "opnsense") return "No API key and secret stored";
   return source.type === "panorama"
@@ -757,7 +761,7 @@ function SourceRow({
     if (
       !(await confirm({
         title: "Delete map source",
-        message: `Delete "${source.name}"?\n\nIts devices leave the topology map, and its stored API key and collection history are deleted.`,
+        message: deleteSourceMessage(source),
         confirmLabel: "Delete",
       }))
     ) {

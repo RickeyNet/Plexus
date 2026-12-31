@@ -115,7 +115,14 @@ def test_an_unknown_provider_gives_a_reason():
 
 
 def test_every_organization_provider_has_a_note():
-    assert set(PROVIDER_NOTES) == {"meraki", "cato", "fmc", "panorama", "appgate", "opnsense"}
+    assert set(PROVIDER_NOTES) == {"meraki", "cato", "fmc", "panorama", "appgate", "opnsense", "vsphere"}
+
+
+def test_a_vsphere_source_has_nothing_to_import_and_says_why():
+    # Its collection has no map nodes: the inventory is stored, not drawn.
+    found = importable_devices({"provider": "vsphere", "nodes": [], "sites": []}, "vsphere")
+    assert found["devices"] == [] and "vsphere" in found["reason"]
+    assert "not imported into the inventory yet" in PROVIDER_NOTES["vsphere"]
 
 
 def test_only_devices_with_a_usable_address_are_candidates():

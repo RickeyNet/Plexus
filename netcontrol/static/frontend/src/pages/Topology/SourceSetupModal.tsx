@@ -23,7 +23,7 @@ import { CollectionProgressCard } from "./CollectionProgressCard";
 import { errorText } from "./helpers";
 import { ImportDevicesStep } from "./ImportDevicesStep";
 import { describeNextCollection } from "./merakiHelpers";
-import { SETUP_STEPS, type SetupStep, stepState } from "./sourceSetup";
+import { checkFailureTitle, collectedText, SETUP_STEPS, type SetupStep, stepState } from "./sourceSetup";
 
 const STATE_LABEL = { done: "done", current: "now", todo: "next" } as const;
 const STATE_TONE = { done: "success", current: "primary", todo: "neutral" } as const;
@@ -234,7 +234,7 @@ export function SourceSetupModal({ org, onEdit, onClose }: SourceSetupModalProps
           {(checkError || (check && !check.ok)) && (
             <Callout
               tone="danger"
-              title="The credentials did not work"
+              title={checkFailureTitle(check)}
               action={
                 <div style={{ display: "flex", gap: "0.4rem" }}>
                   <button type="button" className="btn btn-sm btn-primary" onClick={onEdit}>
@@ -304,7 +304,7 @@ export function SourceSetupModal({ org, onEdit, onClose }: SourceSetupModalProps
           <Callout tone="success">
             First collection done
             {summary
-              ? `: ${summary.sites ?? 0} sites, ${summary.devices ?? 0} devices`
+              ? `: ${collectedText(org.provider, summary)}`
               : followed?.detail
                 ? `: ${followed.detail}`
                 : ""}
