@@ -9,8 +9,9 @@ vCenter answers so that another server behind the same address is refused
 before it is sent the password. An ESXi host gives no such ID and has none.
 
 A collection stores the inventory as it was read (``snapshot["inventory"]``,
-the collector's result) with its counts. It puts nothing on the map (the
-snapshot has no nodes, sites or edges) and feeds no software tracking yet.
+the collector's result) with its counts. The snapshot has no nodes, sites or
+edges: its hosts are put on the map from the stored inventory
+(``netcontrol.integrations.virtual_hosts``).
 Availability tracking reads the hosts, clusters, datastores and virtual
 machines from the stored inventory (``vsphere.availability``).
 """
@@ -195,7 +196,7 @@ def source_detail(summary: dict[str, Any]) -> str:
 def build_snapshot(raw: dict, _inventory: object = None) -> dict[str, Any]:
     """What a collection stores: the inventory as read, its counts and the
     parts that could not be read as collection warnings. No nodes, sites or
-    edges: nothing of it is drawn (see the module docstring)."""
+    edges: the hosts are drawn from the inventory (see the module docstring)."""
     found = raw.get("source")
     source: dict[str, Any] = found if isinstance(found, dict) else {}
     name = str(raw.get("name") or source.get("name") or "vSphere")
@@ -239,7 +240,7 @@ def build_snapshot(raw: dict, _inventory: object = None) -> dict[str, Any]:
         "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "org": {"id": str(source.get("instance_uuid") or ""), "name": name, "url": str(raw.get("url") or "")},
         "summary": {
-            # Nothing of the inventory is a map site or device yet.
+            # The snapshot itself holds no map site or device.
             "sites": 0,
             "devices": 0,
             "kind": str(source.get("kind") or ""),

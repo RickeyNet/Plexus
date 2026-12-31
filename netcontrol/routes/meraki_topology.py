@@ -272,6 +272,10 @@ from netcontrol.routes.single_points import (
 )
 from netcontrol.routes.topology_availability import metrics_lookback_seconds
 from netcontrol.routes.topology_traffic import record_collection_traffic
+from netcontrol.routes.virtual_topology import (
+    attach_machines as attach_virtual_machines,
+    resolve_ends as resolve_virtual_ends,
+)
 from netcontrol.secret_fields import compared_tls_verify, refuse_secret_reuse, url_origin
 from netcontrol.telemetry import configure_logging, redact_value
 
@@ -3053,6 +3057,15 @@ async def topology_path_api(
     ``routes.path_details`` adds the switch port of each end (``access``)
     and the interface state of each hop (``interfaces``).
 
+    ``source`` or ``destination`` may also be the name of a virtual machine
+    of a vSphere source or a Hyper-V server: the trace runs from or to the
+    address its guest reports (HTTP 400 when it reports none, or when several
+    machines carry the name). An end that is a virtual machine, by name or by
+    address, carries ``virtual_machine``: its name, state, addresses, the
+    host it runs on (``host``, and ``host_node``: that host's map node) and
+    ``text``, the same in a sentence. Not for a scoped caller or an ``as_of``
+    trace.
+
     ``as_of`` (ISO 8601, in the past) traces with the route tables,
     configuration backups and collections kept from then
     (``routes.past_paths``); the result carries it, and no ``access``,
@@ -3071,7 +3084,11 @@ async def topology_path_api(
     scope = await request_scope(request)
     past = await past_tracer(moment, scope) if moment is not None else None
     make_tracer = past.make_tracer if past is not None else await _path_tracer(scope)
+    machines: dict[str, dict[str, Any]] = {}
     try:
+        if past is None and scope.unrestricted:
+            # An end may be a virtual machine, by name or by its address.
+            source, destination, machines = await resolve_virtual_ends(source, destination)
         # Building the indexes and walking a large map is CPU-bound.
         tracer = await asyncio.to_thread(make_tracer)
         result, address = await trace_flow(
@@ -3094,7 +3111,7 @@ async def topology_path_api(
     # The access port of each end and the state of each hop's interfaces,
     # then the live pass / block evidence of the OPNsense firewalls it
     # passes (server-side only: never part of an offline export).
-    result = await attach_path_details(result, tracer, request)
+    result = await attach_path_details(attach_virtual_machines(result, machines), tracer, request)
     return await attach_trace_evidence(result, source, address, protocol, port)
 
 

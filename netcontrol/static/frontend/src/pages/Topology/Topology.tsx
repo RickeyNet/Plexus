@@ -128,6 +128,7 @@ import { legKey, mergeHighlights, pathTraceQuery, reverseTraceQuery, uncheckedTr
 import { NodeDetails } from './NodeDetails';
 import { SourcesModal } from './SourcesModal';
 import { UserNameOptions } from './UserNameOptions';
+import { virtualMachineAddress } from './virtualHosts';
 import { StpEventsModal } from './StpEventsModal';
 import {
   TopologySearchPanel,
@@ -2448,9 +2449,12 @@ export function Topology() {
   // address or network is resolved to the subnet that contains it. An entry
   // of the list is finished as it stands; one that several subnets spell out
   // alike is chosen among in "is at". Returns whether a subnet was added.
-  function handlePathSubnetInput(value: string, entered = false): boolean {
+  function handlePathSubnetInput(typedValue: string, entered = false): boolean {
     pathEntryRef.current += 1;
     setPathNextEnd('');
+    // The name of a virtual machine stands for the address its guest reports.
+    const machineAddress = entered ? virtualMachineAddress(typedValue, [...nodeMetaRef.current.values()].map(({ raw }) => raw)) : null;
+    const value = machineAddress ?? typedValue;
     const listed = subnetsLabelled(value, pathSubnets.list);
     const typed = entered || listed.length > 1;
     const inSubnets = entered ? findSubnets(value, pathSubnets.list) : listed;

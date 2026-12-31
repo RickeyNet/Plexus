@@ -130,7 +130,8 @@ Its ESXi hosts and, for a vCenter, the vCenter itself are on **Software
 Versions** with their version and build, their end of general support and
 the advisories you enter for them (see
 [VMware ESXi and vCenter Server](software-versions.md#vmware-esxi-and-vcenter-server)).
-**It is not drawn on the map** (gap).
+Its hosts are on the map with the switch ports they use (see
+[Hosts on the topology map](#hosts-on-the-topology-map)).
 
 ### Where it is and what you need
 
@@ -585,6 +586,59 @@ administrator of the server grants; see
 [the agent's guide](../deploy/windows/server-agent/README.md#hyper-v).
 Until then the readings say **The agent could not read Hyper-V on this
 server**, and no record is changed.
+
+## Hosts on the topology map
+
+The hosts of every vSphere source and every Hyper-V server that reports are
+on the **Topology** map, in the view of all groups. A host that is an
+inventory device is that device's node. Any other host gets a node of its
+own, shown as a server that is not in the inventory; it takes the place of
+the unknown neighbor a switch saw under the host's name or under the MAC
+address of one of its adapters. A vSphere host is matched to an inventory
+device by its name or address, as under
+[What a collection puts on this page](#what-a-collection-puts-on-this-page).
+
+Click a host. Its panel has a **Virtualization** section with:
+
+- **Networks**: the virtual switches on the host. A standard vSphere switch
+  lists the physical adapters it goes out on (`vmnic0`); a distributed
+  switch and a Hyper-V switch list none, because Plexus does not read them.
+- **Virtual machines**: each machine on the host with its state and the
+  addresses its guest reports. A Hyper-V machine is listed on the server
+  that holds it.
+
+A list the source could not read says so; it is never shown as empty.
+
+### Links to switch ports
+
+A link between a host and a switch port comes from what the two report.
+The host reports its name, the MAC addresses of its physical adapters
+(vSphere) and those of its virtual machines. The switch reports its CDP or
+LLDP neighbors and its MAC address table. Click a link to see which it is:
+
+| Mark | Evidence |
+|---|---|
+| **Certain** | A CDP or LLDP neighbor table names the host on the port, by its name or by the MAC address of one of its adapters. The host's adapter is named when the host reports one by that name or address. |
+| **Not certain** | Only the switch's MAC address table places the host on the port: the switch learned there the address of one of the host's adapters, or of virtual machines the host runs. The line is dotted and says which it was. |
+
+A link that is not certain fits a cable between the two, and also a switch
+in between that Plexus does not read. Plexus draws none for a port that
+shows the addresses of more than one host or that already has a link to
+another device: that port is an uplink. An address two hosts report places
+neither.
+
+What is not shown: which network a virtual machine is on, port groups and
+their VLANs, and the physical adapters of a Hyper-V server. Plexus does not
+ask a vSphere host which switch it hears on its adapters, so only the
+switch's neighbor table makes a link certain. The exported HTML map shows a
+host that is not in the inventory as a discovered neighbor, without its
+machines. A link appears
+after the switch has been read: turn on CDP or LLDP on the host's virtual
+switch for a certain one, and MAC tracking for the others. A user limited to
+some inventory groups sees no source data on the map, so none of this.
+
+A [path trace](path-trace.md#picking-the-ends) can start or end at a virtual
+machine and names the host it runs on.
 
 ## API
 
