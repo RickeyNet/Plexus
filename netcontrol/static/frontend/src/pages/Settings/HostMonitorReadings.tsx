@@ -11,7 +11,7 @@ import { QueryError } from '@/components/QueryError';
 import { cveUrl } from '@/lib/cve';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { TimeSeriesChart } from '@/lib/echart';
-import { checkStatus, cveCheckStatus } from '@/lib/hostCheckStatus';
+import { checkStatus, cveCheckStatus, windowsCveStatus } from '@/lib/hostCheckStatus';
 import { statusTone } from '@/lib/severity';
 import { metricPoints as points } from '@/lib/metricPoints';
 
@@ -125,8 +125,10 @@ function Reading({ value, good, yes, no }: { value?: boolean; good: boolean; yes
   return <Badge tone={value === good ? 'success' : 'danger'} size="sm">{value ? yes : no}</Badge>;
 }
 
-/** The Windows agent's posture readings: firewall profiles, Microsoft Defender, updates and restart. */
-export function WindowsPosture({ updates, firewall, defender }: { updates: UpdateCheck; firewall: FirewallReading; defender?: DefenderReading }) {
+/** The Windows agent's posture readings: known vulnerabilities, firewall profiles, Microsoft Defender, updates and restart. */
+export function WindowsPosture({ updates, firewall, defender, cves, packages }: {
+  updates: UpdateCheck; firewall: FirewallReading; defender?: DefenderReading; cves?: CveCheck; packages?: PackagesCheck;
+}) {
   const profiles = firewall.profiles ?? [];
   const named = profiles.filter((profile) => profile.connected != null);
   // Plexus judges the profiles a connected network uses; all three when none is known to be in use.
@@ -182,7 +184,21 @@ export function WindowsPosture({ updates, firewall, defender }: { updates: Updat
           ))}
         </ul></details>
       )}
-      <p>Package and container CVEs are not assessed on Windows Server.</p>
+      <div>
+        <p><strong>Known vulnerabilities of this Windows build:</strong>{' '}
+          {/* An agent that sends no installed updates is an earlier one: nothing was judged. */}
+          {!packages && 'Not assessed: this server\'s reporting service does not send its exact build and installed updates yet. Update it.'}
+          {packages && packages.status !== 'ok' && 'Not assessed: the installed updates could not be read on the server'}
+          {packages?.status === 'ok' && cves?.status !== 'ok' && windowsCveStatus(cves)}
+        </p>
+        {packages?.status === 'ok' && cves?.status === 'ok' && (
+          <>
+            <CveResults check={cves} assessed />
+            <p>Each finding names the update that fixes it and the build that has the fix. Judged from the build and the {packages.total ?? 'reported'} installed updates against Microsoft&apos;s security update data.</p>
+          </>
+        )}
+      </div>
+      <p>Other installed software and containers are not assessed on Windows Server.</p>
     </>
   );
 }

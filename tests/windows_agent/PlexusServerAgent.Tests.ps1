@@ -76,6 +76,13 @@ Describe 'Windows server agent' {
             AntivirusSignatureAge = [uint32]1
         })
         $global:PlexusTestAbsent = $false
+        $global:PlexusTestRevision = [int]2227
+        $global:PlexusTestHotfixes = @(
+            [pscustomobject]@{ HotFixID = 'KB5099002' }
+            [pscustomobject]@{ HotFixID = 'kb5099000 ' }
+            [pscustomobject]@{ HotFixID = 'KB5099002' }
+            [pscustomobject]@{ HotFixID = 'File 1' }
+        )
 
         Mock -ModuleName PlexusServerAgent Write-PlexusLog {}
         Mock -ModuleName PlexusServerAgent Start-Sleep {}
@@ -96,7 +103,12 @@ Describe 'Windows server agent' {
                 'MSFT_VirtualDisk' { $global:PlexusTestStorage.MSFT_VirtualDisk }
                 'MSFT_NetConnectionProfile' { $global:PlexusTestNetworks }
                 'MSFT_MpComputerStatus' { $global:PlexusTestDefender }
+                'Win32_QuickFixEngineering' { $global:PlexusTestHotfixes }
             }
+        }
+        Mock -ModuleName PlexusServerAgent Get-PlexusUpdateRevision {
+            if ($global:PlexusTestFail -contains 'Revision') { throw (New-Object System.Security.SecurityException 'secret detail') }
+            $global:PlexusTestRevision
         }
         Mock -ModuleName PlexusServerAgent Get-PlexusNow { $global:PlexusTestNow }
         Mock -ModuleName PlexusServerAgent Get-PlexusPendingUpdates {
@@ -592,15 +604,55 @@ Describe 'Windows server agent' {
             (Get-PlexusDefenderCheck).status | Should -BeExactly 'error'
         }
 
+        It 'sends the exact build and each installed update once, by its number' {
+            $report = New-PlexusPostureReport -Settings $Settings
+            $report.kernel | Should -BeExactly '10.0.20348.2227'
+            $report.packages.status | Should -BeExactly 'ok'
+            $report.packages.manager | Should -BeExactly 'windows'
+            $report.packages.total | Should -Be 2
+            (ConvertTo-PlexusJson $report.packages) | Should -BeLike '*"rows":`[`["KB5099000"`],`["KB5099002"`]`]*'
+        }
+
+        It 'keeps no installed update and one as lists, and the real count past the limit' {
+            $global:PlexusTestHotfixes = @()
+            (ConvertTo-PlexusJson (Get-PlexusInstalledUpdates)) | Should -BeLike '*"total":0,"rows":`[`]*'
+            $global:PlexusTestHotfixes = @([pscustomobject]@{ HotFixID = 'KB5099000' })
+            (ConvertTo-PlexusJson (Get-PlexusInstalledUpdates)) | Should -BeLike '*"total":1,"rows":`[`["KB5099000"`]`]*'
+            $global:PlexusTestHotfixes = @(1..1005 | ForEach-Object { [pscustomobject]@{ HotFixID = 'KB' + (5100000 + $_) } })
+            $check = Get-PlexusInstalledUpdates
+            $check.total | Should -Be 1005
+            $check.rows.Count | Should -Be 1000
+        }
+
+        It 'sends the build without a revision, never a guessed one, when the revision is <Why>' -ForEach @(
+            @{ Why = 'unreadable'; Fail = @('Revision'); Revision = [int]2227 }
+            @{ Why = 'missing'; Fail = @(); Revision = $null }
+            @{ Why = 'not a number'; Fail = @(); Revision = 'x' }
+        ) {
+            $global:PlexusTestFail = $Fail
+            $global:PlexusTestRevision = $Revision
+            $report = New-PlexusPostureReport -Settings $Settings
+            $report.kernel | Should -BeExactly '10.0.20348'
+            $report.packages.status | Should -BeExactly 'ok'
+        }
+
+        It 'reports installed updates it cannot read as failed, not as none installed' {
+            $global:PlexusTestFail = @('Win32_QuickFixEngineering')
+            $check = Get-PlexusInstalledUpdates
+            $check.status | Should -BeExactly 'error'
+            $check.Count | Should -Be 1
+        }
+
         It 'sends nothing as clean when every read fails' {
             $global:PlexusTestFail = @(
                 'Win32_OperatingSystem', 'Win32_Service', 'Updates', 'LastSearch', 'Restart', 'Firewall',
-                'MSFT_NetConnectionProfile', 'MSFT_MpComputerStatus'
+                'MSFT_NetConnectionProfile', 'MSFT_MpComputerStatus', 'Win32_QuickFixEngineering', 'Revision'
             )
             $report = New-PlexusPostureReport -Settings $Settings
             $report.kind | Should -BeExactly 'posture'
             $report.Contains('release') | Should -Be $false
-            foreach ($name in 'updates', 'firewall', 'defender') {
+            $report.Contains('kernel') | Should -Be $false
+            foreach ($name in 'updates', 'packages', 'firewall', 'defender') {
                 $report[$name].status | Should -BeExactly 'error'
                 $report[$name].Count | Should -Be 1
             }

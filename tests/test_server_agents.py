@@ -1229,7 +1229,15 @@ def history(report):
 def test_windows_posture_report_is_valid_and_each_reading_is_kept():
     report = endpoints._BODY.validate_json(WINDOWS_POSTURE.read_bytes())
     assert isinstance(report, endpoints.PostureReport)
-    assert (report.distro, report.source, report.release, report.kernel) == ("windows", "windows", "2022", "10.0.20348")
+    assert (report.distro, report.source, report.release) == ("windows", "windows", "2022")
+    # The exact build and the installed updates: what Plexus judges for known vulnerabilities.
+    assert report.kernel == "10.0.20348.2227"
+    assert report.packages.model_dump() == {
+        "status": "ok",
+        "manager": "windows",
+        "total": 2,
+        "rows": [["KB5099000"], ["KB5099002"]],
+    }
     assert (report.updates.status, report.updates.total, report.updates.reboot_required) == ("ok", 2, True)
     assert [update.name for update in report.updates.packages] == ["KB5099001", "Example Driver Update"]
     assert report.updates.indexes_refreshed_at == datetime(2026, 1, 3, 11, tzinfo=UTC)
@@ -1425,6 +1433,10 @@ def test_windows_defender_state_raises_clears_or_stays_unknown(check, expected, 
         {"defender": {**DEFENDER_OK, "engine": "1.1"}},
         {"defender": {}},
         {"updates": {"status": "ok", "total": -1}},
+        # Installed updates are one number a row, with their count.
+        {"packages": {"status": "ok", "manager": "windows", "total": 1, "rows": [["KB5099000", "2026-01-01"]]}},
+        {"packages": {"status": "ok", "manager": "windows", "rows": [["KB5099000"]]}},
+        {"packages": {"status": "ok", "manager": "dpkg", "total": 1, "rows": [["KB5099000"]]}},
         {"updates": {"status": "ok", "total": 1, "packages": [{"name": "KB5099001", "candidate": "Example Update"}] * 201}},
     ],
 )
@@ -1465,7 +1477,7 @@ async def test_windows_posture_alerts_history_and_a_stale_or_failed_report():
     assert await open_metrics(host) == ["server_defender", "server_firewall"]  # one alert each, not one a pass
     assert await open_alerts(host) == [("server_defender", "warning"), ("server_firewall", "warning")]
     row = await store.detail(host)
-    # The readings are shown as sent; Windows package CVEs are not assessed, which is not "none found".
+    # The readings are shown as sent; with Microsoft's data not downloaded the build is not assessed, which is not "none found".
     assert row["posture"]["firewall"]["profiles"][2] == {
         "name": "public",
         "enabled": False,

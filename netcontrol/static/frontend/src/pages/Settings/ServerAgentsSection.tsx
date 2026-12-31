@@ -98,7 +98,7 @@ function Details({ hostId, now, onClose }: { hostId: number; now: number; onClos
               <p>Last read {formatBackendDateTime(data.posture_at)}</p>
               {lastPosture && now - lastPosture.getTime() > 7_200_000 && <Callout tone="warning">Security posture report is stale.</Callout>}
               {!posture && <p>No security posture report yet.</p>}
-              {posture?.source === 'windows' && <WindowsPosture updates={posture.updates} firewall={posture.firewall} defender={posture.defender} />}
+              {posture?.source === 'windows' && <WindowsPosture updates={posture.updates} firewall={posture.firewall} defender={posture.defender} cves={posture.cves} packages={posture.packages} />}
               {posture && posture.source !== 'windows' && (
                 <>
                   <p><strong>Firewall:</strong> {posture.firewall.status !== 'ok' ? checkStatus(posture.firewall) : [

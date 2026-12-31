@@ -22,6 +22,7 @@ $script:VolumeName = '^[A-Za-z]:(\\[^\\/:*?"<>|\x00-\x1f]+)*\z'
 $script:Releases = @{ '17763' = '2019'; '20348' = '2022'; '26100' = '2025' }
 $script:MaxUpdates = 200  # update names in one report; the count stays the real one
 $script:UpdateSearchDays = 7  # an offline search older than this gives no count
+$script:MaxInstalledUpdates = 1000  # installed update numbers in one report; the count stays the real one
 
 class PlexusAgentError : System.Exception {
     # The agent's own refusals. Their text is safe to log; other errors are logged by type only.
@@ -514,8 +515,40 @@ function Get-PlexusDefenderCheck {
     return $check
 }
 
+function Get-PlexusUpdateRevision {
+    # The update revision of the running build: the last number winver shows
+    # (20348.2227), which every cumulative update raises.
+    # Win32_OperatingSystem.Version does not carry it.
+    $key = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+    return (Get-ItemProperty -LiteralPath $key -Name 'UBR' -ErrorAction Stop).UBR
+}
+
+function Get-PlexusInstalledUpdateIds {
+    # The updates Windows lists as installed, each by its article number (KB5099000).
+    return @(Invoke-PlexusCim -ClassName 'Win32_QuickFixEngineering' -Property 'HotFixID' |
+            ForEach-Object { [string](Get-PlexusField $_ 'HotFixID') })
+}
+
+function Get-PlexusInstalledUpdates {
+    # What Plexus judges for known vulnerabilities, with the exact build. A
+    # server with no update installed sends an empty list. error: the list could
+    # not be read, so Plexus does not judge the server.
+    try {
+        $ids = @(Get-PlexusInstalledUpdateIds)
+    } catch {
+        Write-PlexusFailure 'installed updates' $_
+        return [ordered]@{ status = 'error' }
+    }
+    $names = @($ids | ForEach-Object { ([string]$_).Trim().ToUpperInvariant() } |
+            Where-Object { $_ -cmatch '^KB[0-9]{4,9}\z' } | Sort-Object -Unique)
+    $rows = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($name in ($names | Select-Object -First $script:MaxInstalledUpdates)) { $rows.Add([string[]]@($name)) }
+    return [ordered]@{ status = 'ok'; manager = 'windows'; total = [int]$names.Count; rows = $rows.ToArray() }
+}
+
 function New-PlexusPostureReport {
-    # Pending updates, a needed restart, the firewall profiles and Microsoft Defender.
+    # The exact build and the installed updates, pending updates, a needed
+    # restart, the firewall profiles and Microsoft Defender.
     param($Settings)
     $report = [ordered]@{ schema_version = 1; kind = 'posture'; distro = 'windows'; source = 'windows' }
     try {
@@ -523,12 +556,22 @@ function New-PlexusPostureReport {
         try { $report.release = Get-PlexusRelease $os } catch { Write-PlexusFailure 'release' $_ }
         try {
             $version = [string]$os.Version
-            if ($version) { $report.kernel = $version.Substring(0, [math]::Min(200, $version.Length)) }
+            if ($version) {
+                # Without the revision Plexus cannot judge the build, and says so.
+                try {
+                    $revision = [string](Get-PlexusUpdateRevision)
+                    if ($version -cmatch '^[0-9]+\.[0-9]+\.[0-9]+\z' -and $revision -cmatch '^[0-9]{1,6}\z') {
+                        $version = $version + '.' + $revision
+                    }
+                } catch { Write-PlexusFailure 'update revision' $_ }
+                $report.kernel = $version.Substring(0, [math]::Min(200, $version.Length))
+            }
         } catch { Write-PlexusFailure 'version' $_ }
     } catch {
         Write-PlexusFailure 'operating system' $_
     }
     $report.updates = Get-PlexusUpdateCheck -Settings $Settings
+    $report.packages = Get-PlexusInstalledUpdates
     $report.firewall = Get-PlexusFirewallCheck
     $report.defender = Get-PlexusDefenderCheck
     return $report

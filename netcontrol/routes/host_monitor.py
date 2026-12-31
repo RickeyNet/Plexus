@@ -99,22 +99,24 @@ class PackagesCheck(Check):
     """The installed packages a collector reports (``netcontrol.integrations.os_cves``).
 
     dpkg rows are ``[name, version, source, source version]``, pacman rows
-    ``[name, version]``. ``total`` is the number installed; more than the
-    rows means the collector cut the list. The rows are never sent to the
-    browser (``public``).
+    ``[name, version]``. A Windows server reports its installed updates
+    instead, one ``[KB number]`` a row (none is a list too), and Plexus
+    judges them with the server's exact build. ``total`` is the number
+    installed; more than the rows means the collector cut the list. The
+    rows are never sent to the browser (``public``).
     """
 
     model_config = ConfigDict(extra="forbid", strict=True)
-    manager: Literal["dpkg", "pacman"] | None = None
+    manager: Literal["dpkg", "pacman", "windows"] | None = None
     total: Tally | None = None
-    rows: list[Annotated[list[PackageField], Field(min_length=2, max_length=4)]] | None = Field(
+    rows: list[Annotated[list[PackageField], Field(min_length=1, max_length=4)]] | None = Field(
         default=None, max_length=protocol.MAX_PACKAGES
     )
 
     @model_validator(mode="after")
     def _rows_match_manager(self) -> PackagesCheck:
         if self.rows is not None:
-            width = {"dpkg": 4, "pacman": 2}.get(self.manager or "")
+            width = {"dpkg": 4, "pacman": 2, "windows": 1}.get(self.manager or "")
             if width is None or self.total is None or self.total < len(self.rows):
                 raise ValueError("an inventory needs its manager and total")
             if any(len(row) != width for row in self.rows):

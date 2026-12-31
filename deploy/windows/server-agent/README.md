@@ -65,12 +65,13 @@ problems first. Only a complete healthy report clears the alert.
 ## Security posture
 
 Every 30 minutes, and when the service starts, it sends a second report with
-four readings. Open the server's **Readings > Security posture** in
+five readings. Open the server's **Readings > Security posture** in
 **Settings > Monitoring**. The service reads only; it installs no update and
 changes no firewall or Microsoft Defender setting.
 
 | Reading | Read from | Shown | Alert |
 |---|---|---|---|
+| Known vulnerabilities | The exact build of Windows (the version with its update revision, as `winver` shows it, read from `UBR` under `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion`) and the numbers of the installed updates (`Win32_QuickFixEngineering`). The service downloads nothing: Plexus compares them with Microsoft's security update data, which it downloads itself. | The CVEs the build is missing the fix for, each with the update that fixes it, or **Not assessed**. See [Windows Server](../../../docs/os-cve-feeds.md#windows-server). | `server_cves_critical` and `server_cves_high`, as for Linux servers. |
 | Pending updates | The Windows Update Agent's own search for software updates that are offered and not installed. By default it reads what the server already knows and contacts nothing. | The count, up to 200 names (the KB number and title) and the time of the last search. | None. History metric `server_updates_pending`. |
 | Restart needed | Windows Update's own flag. | **Yes**, **No** or **Unknown**. It covers updates only: a restart pending for another reason is not seen, so **No** is not proof that none is pending. | None. History metric `server_reboot_required`. |
 | Windows Firewall | The policy in force (Group Policy and local settings together) for the Domain, Private and Public profiles, and which profiles a connected network uses. | Each profile: **On** or **Off**, default inbound **Block** or **Allow**, and whether it is in use. | `server_firewall` (warning) when a profile in use is off or allows incoming traffic by default. All three profiles are judged when no network is connected or the networks could not be read. History metric `server_firewall_active`. |
@@ -87,6 +88,9 @@ alert:
   the last 7 days. Otherwise it shows **Unknown** with the time of the last
   search, and the chart has a gap. An empty list from an old search is not
   proof that nothing is pending.
+- Vulnerabilities show **Not assessed**, never none, when the update revision
+  or the installed updates could not be read, when Microsoft's data does not
+  cover the build, and when Plexus has no data newer than three days.
 - A posture report older than two hours is marked stale. It raises nothing and
   resolves nothing until a new one arrives, and adds nothing to the history.
 - With the Windows Update service disabled the update readings show **Not
@@ -102,7 +106,8 @@ first install) lets the search ask the update source the server is already
 configured for. On a server managed by an update server the list holds only
 what that server offers.
 
-Gaps: package and container CVEs are not assessed on Windows Server, firewall
+Gaps: only Windows itself is assessed for CVEs, not other installed software
+or containers; firewall
 rules are not audited, and automatic update settings are not read. Nothing
 here has been checked on a production server yet: which of these readings the
 restricted service account may make on Windows Server 2019, 2022 and 2025

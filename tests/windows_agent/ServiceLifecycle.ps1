@@ -140,12 +140,15 @@ $receive = {
             if ($report.kind -eq 'posture') {
                 # The security posture report of the same service. Every reading says
                 # whether it was read; a firewall that was read names its three profiles.
-                $states = foreach ($check in 'updates', 'firewall', 'defender') {
+                $states = foreach ($check in 'updates', 'packages', 'firewall', 'defender') {
                     $status = $report.$check.status
                     if ($status -notin 'ok', 'unavailable', 'error') { throw "Unexpected $check reading." }
                     "$check $status"
                 }
                 if ($report.distro -ne 'windows' -or $report.source -ne 'windows' -or $report.schema_version -ne 1 -or
+                    ($report.packages.status -eq 'ok' -and
+                     ($report.packages.manager -cne 'windows' -or $report.packages.total -lt @($report.packages.rows).Count -or
+                      @($report.packages.rows | Where-Object { $_ -cnotmatch '^KB[0-9]{4,9}\z' }).Count)) -or
                     ($report.firewall.status -eq 'ok' -and
                      (($report.firewall.profiles | ForEach-Object { $_.name }) -join ',') -cne 'domain,private,public')) {
                     throw 'Unexpected posture report.'

@@ -115,6 +115,35 @@ describe('Server agents', () => {
     expect(renderToStaticMarkup(<WindowsPosture {...other} />)).toContain('the Windows Update service is disabled');
   });
 
+  it('shows the known vulnerabilities of a Windows build, and a build that is not judged as not assessed', () => {
+    const other = { updates: { status: 'unavailable' }, firewall: { status: 'error' } } as const;
+    const packages = { status: 'ok', manager: 'windows', total: 3 } as const;
+    const vulnerable = renderToStaticMarkup(<WindowsPosture {...other} packages={packages} cves={{
+      status: 'ok', total: 1, counts: { critical: 1 }, incomplete: 1, feed_fetched_at: '2026-01-03T11:00:00Z',
+      findings: [{ id: 'CVE-2099-3007', severity: 'critical', package: 'KB5200004', installed: '10.0.30000.250', fixed: '10.0.30000.400' }],
+    }} />);
+    expect(vulnerable).toContain('1 findings (1 critical)');
+    expect(vulnerable).toContain('critical · KB5200004 10.0.30000.250 → 10.0.30000.400');
+    expect(vulnerable).toContain('1 advisory checks could not be evaluated');
+    expect(vulnerable).toContain('the 3 installed updates');
+    const patched = renderToStaticMarkup(<WindowsPosture {...other} packages={packages} cves={{ status: 'ok', total: 0, counts: {} }} />);
+    expect(patched).toContain('0 findings');
+    // Every other state says "not assessed": none of them may read as "no vulnerabilities".
+    for (const [status, text] of [
+      ['error', 'does not cover this build'], ['unavailable', 'still downloading'], ['disabled', 'downloads are turned off'],
+    ] as const) {
+      const html = renderToStaticMarkup(<WindowsPosture {...other} packages={packages} cves={{ status }} />);
+      expect(html).toContain('Not assessed');
+      expect(html).toContain(text);
+      expect(html).not.toContain('findings');
+    }
+    const unread = renderToStaticMarkup(<WindowsPosture {...other} packages={{ status: 'error' }} cves={{ status: 'error' }} />);
+    expect(unread).toContain('Not assessed: the installed updates could not be read');
+    const earlier = renderToStaticMarkup(<WindowsPosture {...other} cves={{ status: 'unavailable' }} />);
+    expect(earlier).toContain('does not send its exact build and installed updates yet');
+    expect(earlier).not.toContain('findings');
+  });
+
   it('labels posture that is not assessed on this distribution', () => {
     expect(checkStatus({ status: 'unsupported' })).toBe('Not assessed on this distribution');
   });
