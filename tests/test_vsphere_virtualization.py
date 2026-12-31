@@ -696,7 +696,7 @@ async def test_a_host_link_is_written_once_and_a_persons_change_to_it_stays():
 
 def test_api_a_stored_collection_runs_the_sync_and_a_deleted_source_keeps_its_machines(api):  # noqa: F811
     built = api.post("/api/sources/sample?provider=vsphere")
-    assert built.status_code == 200, built.text
+    assert built.status_code == 201, built.text
     org_ref = built.json()["org_ref"]
     listed = api.get(f"{API}/virtual-machines?origin=discovered").json()["virtual_machines"]
     assert {vm["name"] for vm in listed} == {"web-01", "db-01", "batch-01", "lab-01"}

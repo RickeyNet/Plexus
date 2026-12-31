@@ -48,12 +48,32 @@ CA_PEM_INVALID = (
     "(-----BEGIN CERTIFICATE----- ... -----END CERTIFICATE-----), and no private key"
 )
 
-_PEM_BLOCK = re.compile(r"-----BEGIN ([A-Z0-9 ]+)-----.*?-----END \1-----", re.DOTALL)
+_PEM_ANY_BEGIN = "-----BEGIN"
+_PEM_CERT_BEGIN = "-----BEGIN CERTIFICATE-----"
+_PEM_CERT_END = "-----END CERTIFICATE-----"
 _UUID = re.compile(r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
 
 READ_ONLY_ROLE_HINT = (
     "Give the account the Read-only role at the top of the inventory and let it apply to everything below"
 )
+
+
+def _certificate_blocks(text: str) -> list[str]:
+    """The certificate blocks of ``text`` in order, or none when it holds a
+    PEM block of another kind (a private key) or one that never ends. One
+    pass with plain searches: the text is what a person pasted, and a
+    pattern that looks ahead for each block's end is slow on crafted text."""
+    blocks: list[str] = []
+    pos = 0
+    while (start := text.find(_PEM_ANY_BEGIN, pos)) >= 0:
+        if not text.startswith(_PEM_CERT_BEGIN, start):
+            return []
+        end = text.find(_PEM_CERT_END, start + len(_PEM_CERT_BEGIN))
+        if end < 0:
+            return []
+        pos = end + len(_PEM_CERT_END)
+        blocks.append(text[start:pos])
+    return blocks
 
 
 def clean_ca_pem(raw: object) -> str:
@@ -65,12 +85,13 @@ def clean_ca_pem(raw: object) -> str:
         return ""
     if len(text) > MAX_CA_PEM_CHARS:
         raise ValueError(CA_PEM_INVALID)
-    blocks = list(_PEM_BLOCK.finditer(text))
-    if not blocks or "-----BEGIN" in _PEM_BLOCK.sub("", text) or any(b.group(1) != "CERTIFICATE" for b in blocks):
+    blocks = _certificate_blocks(text)
+    if not blocks:
         raise ValueError(CA_PEM_INVALID)
-    bundle = "\n".join("\n".join(line.strip() for line in b.group(0).splitlines() if line.strip()) for b in blocks)
+    bundle = "\n".join("\n".join(line.strip() for line in b.splitlines() if line.strip()) for b in blocks)
     try:
-        ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_verify_locations(cadata=bundle)
+        # With ``cadata`` nothing but the bundle is loaded: it only has to parse.
+        ssl.create_default_context(cadata=bundle)
     except (ssl.SSLError, ValueError):
         raise ValueError(CA_PEM_INVALID) from None
     return bundle + "\n"

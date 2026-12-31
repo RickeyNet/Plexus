@@ -209,9 +209,9 @@ def test_api_adding_keeps_the_password_write_only(api):  # noqa: F811
         assert refused.status_code == 400 and "vSphere address must be an https URL" in refused.text
     key, _cert = make_key_and_cert("ca.example.com")
     refused = api.post("/api/sources", json=_body(name="Bad", options={"username": "u", "ca_pem": key}))
-    assert refused.status_code == 400 and refused.json()["detail"] == source.CA_PEM_INVALID
+    assert refused.status_code == 400 and refused.json()["error"]["message"] == source.CA_PEM_INVALID
     refused = api.post("/api/sources", json=_body(name="Bad", org_id="local"))
-    assert refused.status_code == 400 and refused.json()["detail"] == topology.VSPHERE_INSTANCE_ID_INVALID
+    assert refused.status_code == 400 and refused.json()["error"]["message"] == topology.VSPHERE_INSTANCE_ID_INVALID
     unknown = api.post("/api/sources", json={"name": "X", "provider": "hypervisor"})
     assert unknown.status_code == 400
     assert "Provider must be meraki, cato, fmc, panorama, appgate, opnsense or vsphere" in unknown.text
@@ -400,7 +400,7 @@ def test_api_editing_keeps_the_password_unless_the_destination_changes(api, monk
     other = "00000000-1111-2222-3333-444444444444"
     assert api.put(f"/api/sources/{org['id']}", json={"org_id": other.upper()}).json()["org"]["org_id"] == other
     bad = api.put(f"/api/sources/{org['id']}", json={"org_id": "the new one"})
-    assert bad.status_code == 400 and bad.json()["detail"] == topology.VSPHERE_INSTANCE_ID_INVALID
+    assert bad.status_code == 400 and bad.json()["error"]["message"] == topology.VSPHERE_INSTANCE_ID_INVALID
     assert api.put(f"/api/sources/{org['id']}", json={"org_id": ""}).json()["org"]["org_id"] == ""
 
     key, _cert = make_key_and_cert("ca.example.com")
@@ -408,7 +408,7 @@ def test_api_editing_keeps_the_password_unless_the_destination_changes(api, monk
         f"/api/sources/{org['id']}",
         json={"options": {"username": "u", "ca_pem": key}, "api_key": sample.SAMPLE_PASSWORD},
     )
-    assert bad.status_code == 400 and bad.json()["detail"] == source.CA_PEM_INVALID
+    assert bad.status_code == 400 and bad.json()["error"]["message"] == source.CA_PEM_INVALID
 
 
 # ── Collecting ───────────────────────────────────────────────────────────────
