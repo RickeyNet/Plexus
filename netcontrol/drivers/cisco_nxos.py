@@ -318,6 +318,9 @@ class CiscoNXOSDriver(CiscoShowInventory, CiscoStyleTables, Driver):
         # NX-OS spells it ``interface`` (singular), as its templates do.
         return "show interface status"
 
+    def interface_detail_show_command(self) -> str:
+        return "show interface"
+
     def interface_switchport_show_command(self) -> str:
         return "show interface switchport"
 

@@ -1190,3 +1190,96 @@ def test_inventory_source_carries_the_progress_of_its_running_job(api, monkeypat
     source = _source(api)
     assert source["collecting"] is True
     assert source["progress"] == {"phase": "collecting", "hosts_done": 2, "hosts_total": 5}
+
+
+# ── The MTU and the native VLAN of a port ────────────────────────────────────
+
+# Parsed rows, as ntc-templates returns them.
+_READ_STATUS = [
+    {"port": "Gi1/0/1", "name": "uplink", "status": "connected", "vlan_id": "trunk", "duplex": "a-full", "speed": "a-1000"},
+    {"port": "Gi1/0/3", "name": "", "status": "connected", "vlan_id": "10", "duplex": "a-full", "speed": "a-1000"},
+    {"port": "Gi1/0/4", "name": "", "status": "notconnect", "vlan_id": "1", "duplex": "auto", "speed": "auto"},
+]
+_READ_SWITCHPORT = [
+    {"interface": "Gi1/0/1", "mode": "trunk", "admin_mode": "trunk", "native_vlan": "99", "trunking_vlans": ["10", "20"]},
+    {"interface": "Gi1/0/3", "mode": "static access", "admin_mode": "static access", "access_vlan": "10", "native_vlan": "1"},
+]
+_READ_DETAIL = [
+    {"interface": "GigabitEthernet1/0/1", "mtu": "9198"},
+    {"interface": "GigabitEthernet1/0/3", "mtu": "1500"},
+    {"interface": "Vlan10", "mtu": "1500"},
+]
+
+
+def _read_with(monkeypatch, answers: dict) -> list[str]:
+    sent: list[str] = []
+
+    def _read(_conn, command, _driver=None):
+        sent.append(command)
+        return answers.get(command)
+
+    monkeypatch.setattr(collection, "_read_parsed", _read)
+    return sent
+
+
+def test_ports_carry_their_mtu_and_a_trunk_its_native_vlan(monkeypatch):
+    driver = get_driver("cisco_xe")
+    answers = {
+        "show interfaces status": _READ_STATUS,
+        "show interfaces switchport": _READ_SWITCHPORT,
+        "show interfaces": _READ_DETAIL,
+    }
+    sent = _read_with(monkeypatch, answers)
+    ports = {p["name"]: p for p in collection._read_interfaces(object(), driver)}
+    assert sent == ["show interfaces status", "show interfaces switchport", "show interfaces"]
+    trunk = ports["Gi1/0/1"]
+    assert (trunk["trunk_vlans"], trunk["native_vlan"], trunk["mtu"]) == ("10,20", 99, 9198)
+    # An access port has no native VLAN, though the switchport table prints one.
+    assert (ports["Gi1/0/3"]["access_vlan"], ports["Gi1/0/3"]["native_vlan"], ports["Gi1/0/3"]["mtu"]) == (10, 0, 1500)
+    # A port the interface table did not list: its MTU was not read.
+    assert (ports["Gi1/0/4"]["native_vlan"], ports["Gi1/0/4"]["mtu"]) == (0, 0)
+
+    # The interface table was rejected: the ports are still read, without an MTU.
+    _read_with(monkeypatch, {**answers, "show interfaces": None})
+    ports = {p["name"]: p for p in collection._read_interfaces(object(), driver)}
+    assert [(p["mtu"], p["native_vlan"]) for p in ports.values()] == [(0, 99), (0, 0), (0, 0)]
+    # A value that is no MTU or no VLAN is no reading.
+    odd = [{"interface": "Gi1/0/1", "mtu": "0", "native_vlan": "4095"}]
+    assert driver.parse_port_readings([], [], odd) == {"gigabitethernet1/0/1": {"mtu": 0, "native_vlan": 0}}
+
+    # A rejected status table sends nothing more.
+    sent = _read_with(monkeypatch, {})
+    assert collection._read_interfaces(object(), driver) is None and sent == ["show interfaces status"]
+
+
+def test_aoscx_ports_carry_the_mtu_and_native_vlan_of_their_own_table(monkeypatch):
+    row = {
+        "interface": "1/1/1",
+        "link_status": "up",
+        "link_admin": "up",
+        "mtu": "9198",
+        "vlan_mode": "native-untagged",
+        "vlan_native": "30",
+        "vlan_trunk": ["10", "20"],
+    }
+    sent = _read_with(monkeypatch, {"show interface": [row]})
+    [port] = collection._read_interfaces(object(), get_driver("aruba_aoscx"))
+    # One command: the table has the VLANs and the MTU.
+    assert sent == ["show interface"]
+    assert (port["trunk_vlans"], port["native_vlan"], port["mtu"]) == ("10,20", 30, 9198)
+
+
+def test_replace_interface_inventory_stores_the_mtu_and_native_vlan(api):
+    host_id = _host(api, _group(api, "dist"), "dist-sw1", "192.0.2.21")
+    trunk = {**_ports("Te1/0/1")[0], "access_vlan": 0, "trunk_vlans": "10,20", "mtu": 9198, "native_vlan": 99}
+
+    def _stored() -> dict[str, tuple[int, int]]:
+        rows = _on_app_loop(api, db_module.get_interface_inventory_for_host, host_id)
+        return {r["name"]: (r["mtu"], r["native_vlan"]) for r in rows}
+
+    # A row without the two values (an older reader) stores them as not read.
+    _on_app_loop(api, db_module.replace_interface_inventory_by_name, host_id, [trunk, *_ports("Gi1/0/2")])
+    assert _stored() == {"Te1/0/1": (9198, 99), "Gi1/0/2": (0, 0)}
+    # Read again with another MTU: the row is updated in place.
+    _on_app_loop(api, db_module.replace_interface_inventory_by_name, host_id, [{**trunk, "mtu": 1500}])
+    assert _stored() == {"Te1/0/1": (1500, 99)}

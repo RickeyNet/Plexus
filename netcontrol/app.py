@@ -75,6 +75,7 @@ from netcontrol.plugins import registry as plugin_registry
 from netcontrol.remote_poller_protocol import PATHS as REMOTE_POLLER_PATHS
 from netcontrol.routes import (
     alert_commands,
+    design_checks,
     device_definitions as definition_routes,
     diagnosis,
     global_search,
@@ -3685,6 +3686,12 @@ app.include_router(
 # jobs.write (checked in the handlers).
 app.include_router(
     running_checks.router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
+)
+# Design checks, which compare several devices on stored data: read with
+# monitoring, changed with monitoring.write; they send nothing to a device.
+app.include_router(
+    design_checks.router,
     dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
 )
 # Graph Export (PNG/SVG/embed URLs)
