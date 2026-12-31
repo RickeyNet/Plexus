@@ -7,6 +7,7 @@ import {
   useClusters,
   useDeleteCluster,
   useRemoveClusterHost,
+  useVirtualizationHealth,
 } from '@/api/virtualization';
 import { CardHeader, CatalogueBody, Dash, RowActions } from '@/components/CatalogueParts';
 import { ChangelogPanel } from '@/components/ChangelogPanel';
@@ -22,7 +23,8 @@ import { DETAIL_STACK_STYLE } from '@/lib/wideDetail';
 import { DetailSection, OriginBadge, SplitLayout } from '@/pages/Ipam/NetworkObjectParts';
 
 import { AddClusterHostModal, ClusterModal, VmModal } from './VirtualizationModals';
-import { useCanWriteVirtualization, useConfirmDelete } from './virtualizationHooks';
+import { HealthAlerts, HealthLine, HealthLinks, HealthLoad, HealthState, HealthSummary } from './HealthParts';
+import { useCanWriteVirtualization, useConfirmDelete, useIsPhone } from './virtualizationHooks';
 import { VmStatusBadge } from './VirtualizationParts';
 import { DeviceLink } from '@/components/DeviceLink';
 
@@ -32,6 +34,8 @@ const RIGHT = { textAlign: 'right' } as const;
 export function ClustersTab() {
   const canWrite = useCanWriteVirtualization();
   const q = useClusters();
+  const health = useVirtualizationHealth().data?.clusters ?? {};
+  const phone = useIsPhone();
   const remove = useDeleteCluster();
   const confirmDelete = useConfirmDelete();
   const deleting = usePendingKeys<number>();
@@ -90,12 +94,15 @@ export function ClustersTab() {
           <thead>
             <tr>
               <th>Name</th>
-              <th>Type</th>
-              <th>Group</th>
-              <th>Site</th>
+              {!phone && <th>State</th>}
+              {!phone && <th>Load</th>}
+              {!phone && <th>Alerts</th>}
+              {!phone && <th>Type</th>}
+              {!phone && <th>Group</th>}
+              {!phone && <th>Site</th>}
               <th style={RIGHT}>Hosts</th>
               <th style={RIGHT}>VMs</th>
-              <th>Origin</th>
+              {!phone && <th>Origin</th>}
               {canWrite && <th style={RIGHT}>Actions</th>}
             </tr>
           </thead>
@@ -110,15 +117,33 @@ export function ClustersTab() {
                   title="Show the cluster's details"
                   {...clickableProps(() => select(c.id), { role: null })}
                 >
-                  <td style={{ fontWeight: 600 }}>{c.name}</td>
-                  <td>{c.cluster_type_name}</td>
-                  <td>{c.cluster_group_name ?? <Dash />}</td>
-                  <td>{c.site_name ?? <Dash />}</td>
+                  <td style={{ fontWeight: 600 }}>
+                    {c.name}
+                    {phone && <HealthLine health={health[c.id]} />}
+                  </td>
+                  {!phone && (
+                    <>
+                      <td>
+                        <HealthState health={health[c.id]} />
+                      </td>
+                      <td>
+                        <HealthLoad health={health[c.id]} />
+                      </td>
+                      <td>
+                        <HealthAlerts health={health[c.id]} />
+                      </td>
+                      <td>{c.cluster_type_name}</td>
+                      <td>{c.cluster_group_name ?? <Dash />}</td>
+                      <td>{c.site_name ?? <Dash />}</td>
+                    </>
+                  )}
                   <td style={RIGHT}>{c.host_count.toLocaleString()}</td>
                   <td style={RIGHT}>{c.vm_count.toLocaleString()}</td>
-                  <td>
-                    <OriginBadge origin={c.origin} />
-                  </td>
+                  {!phone && (
+                    <td>
+                      <OriginBadge origin={c.origin} />
+                    </td>
+                  )}
                   {canWrite && (
                     <td style={RIGHT} onClick={(e) => e.stopPropagation()}>
                       <RowActions
@@ -150,6 +175,7 @@ export function ClustersTab() {
 
 function ClusterDetailPanel({ id }: { id: number | null }) {
   const q = useCluster(id);
+  const health = useVirtualizationHealth().data;
   const canWrite = useCanWriteVirtualization();
   const removeHost = useRemoveClusterHost(id ?? 0);
   const confirmDelete = useConfirmDelete();
@@ -177,6 +203,7 @@ function ClusterDetailPanel({ id }: { id: number | null }) {
   }
   if (q.isPending) return <LoadingState text="Loading cluster…" />;
   const c = q.data;
+  const hostHealth = (hostId: number) => health?.hosts.find((h) => h.host_id === hostId);
   return (
     <div style={DETAIL_STACK_STYLE}>
       <div>
@@ -187,12 +214,16 @@ function ClusterDetailPanel({ id }: { id: number | null }) {
         </div>
         {c.comments && <p style={{ margin: '0.4rem 0 0', whiteSpace: 'pre-wrap' }}>{c.comments}</p>}
       </div>
+      <HealthSummary health={health?.clusters[c.id]} />
       <DetailSection title="Hypervisor hosts" count={c.hosts.length} empty="No hosts in this cluster.">
         <DataTable compact aria-label={`Hosts of ${c.name}`} maxHeight={240}>
           <thead>
             <tr>
               <th>Host</th>
               <th>Address</th>
+              <th>State</th>
+              <th>Load</th>
+              <th>Open</th>
               {canWrite && <th style={RIGHT}>Actions</th>}
             </tr>
           </thead>
@@ -203,6 +234,15 @@ function ClusterDetailPanel({ id }: { id: number | null }) {
                   <DeviceLink hostId={h.id} name={h.hostname} />
                 </td>
                 <td style={{ fontFamily: 'var(--font-mono)' }}>{h.ip_address}</td>
+                <td>
+                  <HealthState health={hostHealth(h.id)} />
+                </td>
+                <td>
+                  <HealthLoad health={hostHealth(h.id)} />
+                </td>
+                <td>
+                  <HealthLinks health={hostHealth(h.id)} hostId={h.id} hostName={h.hostname} />
+                </td>
                 {canWrite && (
                   <td style={RIGHT}>
                     <DeleteButton
@@ -227,6 +267,7 @@ function ClusterDetailPanel({ id }: { id: number | null }) {
             <tr>
               <th>Name</th>
               <th>Status</th>
+              <th>State</th>
               <th>Primary IP</th>
             </tr>
           </thead>
@@ -236,6 +277,9 @@ function ClusterDetailPanel({ id }: { id: number | null }) {
                 <td>{vm.name}</td>
                 <td>
                   <VmStatusBadge status={vm.status} />
+                </td>
+                <td>
+                  <HealthState health={health?.virtual_machines[vm.id]} />
                 </td>
                 <td style={{ fontFamily: 'var(--font-mono)' }}>{vm.primary_ip4 || vm.primary_ip6 || <Dash />}</td>
               </tr>

@@ -1,0 +1,137 @@
+# Ruckus ICX switches running FastIron: what the monitoring poll reads from
+# one. Format: netcontrol/device_definitions/__init__.py. Every number is
+# taken from the MIB modules Ruckus ships with FastIron (they keep the names
+# of Foundry Networks, whose enterprise number the switches use), or from a
+# standard MIB; the notes list each object and say what is not documented.
+
+schema: 1
+key: ruckus_fastiron
+revision: 1
+title: Ruckus ICX (FastIron)
+vendor: Ruckus
+device_type: ruckus_fastiron
+os: fastiron
+category: switch
+
+match:
+  # FOUNDRY-SN-ROOT-MIB registration: "sysObjectID values". The stacking
+  # family (48) and each ICX family (56 to 69).
+  sys_object_id:
+    - "1.3.6.1.4.1.1991.1.3.48"
+    - "1.3.6.1.4.1.1991.1.3.56"
+    - "1.3.6.1.4.1.1991.1.3.57"
+    - "1.3.6.1.4.1.1991.1.3.58"
+    - "1.3.6.1.4.1.1991.1.3.59"
+    - "1.3.6.1.4.1.1991.1.3.60"
+    - "1.3.6.1.4.1.1991.1.3.61"
+    - "1.3.6.1.4.1.1991.1.3.62"
+    - "1.3.6.1.4.1.1991.1.3.63"
+    - "1.3.6.1.4.1.1991.1.3.64"
+    - "1.3.6.1.4.1.1991.1.3.65"
+    - "1.3.6.1.4.1.1991.1.3.66"
+    - "1.3.6.1.4.1.1991.1.3.67"
+    - "1.3.6.1.4.1.1991.1.3.68"
+    - "1.3.6.1.4.1.1991.1.3.69"
+
+identity:
+  name:
+    - oid: "1.3.6.1.2.1.1.5.0"                 # sysName
+  model:
+    - oid: "1.3.6.1.4.1.1991.1.1.1.1.1.0"      # snChasType
+    - oid: "1.3.6.1.2.1.47.1.1.1.1.13.1"       # entPhysicalModelName.1
+  serial:
+    - oid: "1.3.6.1.4.1.1991.1.1.1.1.2.0"      # snChasSerNum
+    - oid: "1.3.6.1.2.1.47.1.1.1.1.11.1"       # entPhysicalSerialNum.1
+  version:
+    - oid: "1.3.6.1.4.1.1991.1.1.2.1.11.0"     # snAgImgVer, the running software
+
+cpu:
+  oid: "1.3.6.1.4.1.1991.1.1.2.1.52.0"         # snAgGblCpuUtil1MinAvg
+  walk: false
+memory:
+  used: "1.3.6.1.4.1.1991.1.1.2.12.4.1.0"      # snAgSystemDRAMUtil, a percent
+  free: ""
+  total: ""
+uptime:
+  oid: "1.3.6.1.2.1.1.3"                       # sysUpTime
+
+health:
+  - table: power_supplies
+    kinds: [power]
+    state_oid: "1.3.6.1.4.1.1991.1.1.1.2.1.1.3"   # snChasPwrSupplyOperStatus
+    name_oid: "1.3.6.1.4.1.1991.1.1.1.2.1.1.2"    # snChasPwrSupplyDescription
+    states:
+      1: [other, transitional]
+      2: [normal, ok]
+      3: [failure, down]
+  - table: fans
+    kinds: [fan]
+    state_oid: "1.3.6.1.4.1.1991.1.1.1.3.1.1.3"   # snChasFanOperStatus
+    name_oid: "1.3.6.1.4.1.1991.1.1.1.3.1.1.2"    # snChasFanDescription
+    states:
+      1: [other, transitional]
+      2: [normal, ok]
+      3: [failure, down]
+  - use: standard                # BGP, OSPF, IS-IS, VRRP, PoE, LACP
+
+readings:
+  - metric_name: fastiron_temperature
+    label: Chassis temperature (degrees C)
+    oid: "1.3.6.1.4.1.1991.1.1.1.1.18.0"       # snChasActualTemperature, units of 0.5 degrees
+    type: gauge
+    transform: "x / 2"
+
+notes: |
+  Sources (object OIDs before the instance or row index). The Foundry
+  modules are Ruckus's own, shipped with FastIron: FOUNDRY-SN-ROOT-MIB and
+  FOUNDRY-SN-AGENT-MIB (Ruckus Wireless, Inc., 2017-08-07).
+  SNMPv2-MIB::sysObjectID 1.3.6.1.2.1.1.2
+  SNMPv2-MIB::sysUpTime 1.3.6.1.2.1.1.3
+  SNMPv2-MIB::sysName 1.3.6.1.2.1.1.5
+  ENTITY-MIB::entPhysicalSerialNum 1.3.6.1.2.1.47.1.1.1.1.11
+  ENTITY-MIB::entPhysicalModelName 1.3.6.1.2.1.47.1.1.1.1.13
+  FOUNDRY-SN-ROOT-MIB::snFastIronStackFamily 1.3.6.1.4.1.1991.1.3.48
+  FOUNDRY-SN-ROOT-MIB::snICX6610Family 1.3.6.1.4.1.1991.1.3.56
+  FOUNDRY-SN-ROOT-MIB::snICX6430Family 1.3.6.1.4.1.1991.1.3.57
+  FOUNDRY-SN-ROOT-MIB::snICX6450Family 1.3.6.1.4.1.1991.1.3.58
+  FOUNDRY-SN-ROOT-MIB::snICX6650Family 1.3.6.1.4.1.1991.1.3.59
+  FOUNDRY-SN-ROOT-MIB::snICX7750Family 1.3.6.1.4.1.1991.1.3.60
+  FOUNDRY-SN-ROOT-MIB::snICX7450Family 1.3.6.1.4.1.1991.1.3.61
+  FOUNDRY-SN-ROOT-MIB::snICX7250Family 1.3.6.1.4.1.1991.1.3.62
+  FOUNDRY-SN-ROOT-MIB::snFastIronSPXFamily 1.3.6.1.4.1.1991.1.3.63
+  FOUNDRY-SN-ROOT-MIB::snICX7150Family 1.3.6.1.4.1.1991.1.3.64
+  FOUNDRY-SN-ROOT-MIB::snICX7650Family 1.3.6.1.4.1.1991.1.3.65
+  FOUNDRY-SN-ROOT-MIB::snICX7850Family 1.3.6.1.4.1.1991.1.3.66
+  FOUNDRY-SN-ROOT-MIB::snICX7550Family 1.3.6.1.4.1.1991.1.3.67
+  FOUNDRY-SN-ROOT-MIB::snICX8200Family 1.3.6.1.4.1.1991.1.3.68
+  FOUNDRY-SN-ROOT-MIB::snICX8100Family 1.3.6.1.4.1.1991.1.3.69
+  FOUNDRY-SN-AGENT-MIB::snChasType 1.3.6.1.4.1.1991.1.1.1.1.1
+  FOUNDRY-SN-AGENT-MIB::snChasSerNum 1.3.6.1.4.1.1991.1.1.1.1.2
+  FOUNDRY-SN-AGENT-MIB::snChasActualTemperature 1.3.6.1.4.1.1991.1.1.1.1.18
+  FOUNDRY-SN-AGENT-MIB::snChasPwrSupplyDescription 1.3.6.1.4.1.1991.1.1.1.2.1.1.2
+  FOUNDRY-SN-AGENT-MIB::snChasPwrSupplyOperStatus 1.3.6.1.4.1.1991.1.1.1.2.1.1.3
+  FOUNDRY-SN-AGENT-MIB::snChasFanDescription 1.3.6.1.4.1.1991.1.1.1.3.1.1.2
+  FOUNDRY-SN-AGENT-MIB::snChasFanOperStatus 1.3.6.1.4.1.1991.1.1.1.3.1.1.3
+  FOUNDRY-SN-AGENT-MIB::snAgImgVer 1.3.6.1.4.1.1991.1.1.2.1.11
+  FOUNDRY-SN-AGENT-MIB::snAgGblCpuUtil1MinAvg 1.3.6.1.4.1.1991.1.1.2.1.52
+  FOUNDRY-SN-AGENT-MIB::snAgSystemDRAMUtil 1.3.6.1.4.1.1991.1.1.2.12.4.1
+
+  Memory is the percent alone: snAgSystemDRAMTotal and snAgSystemDRAMFree
+  (bytes) are Integer32 and cannot hold 2 GB or more, so no size is shown.
+  The stacking family (48) also holds the older FGS, FLS and FCX stacks,
+  which run FastIron too.
+
+  Gaps, stated and not guessed:
+  CPU. The MIB calls snAgGblCpuUtil1MinAvg "1 minute CPU utilization" and
+  gives no unit; it is read as a percent, and a value over 100 is dropped.
+  snAgentCpuUtilPercent states its unit but has a row per slot, CPU and
+  interval, which the poll's mean cannot use: not read.
+  Stacks. The two status tables are indexed by item alone; the per-unit
+  tables (snChasPwrSupply2OperStatus, snChasFan2OperStatus) are not read,
+  and which unit's items the first tables hold is not in the MIB.
+  Temperature. A reading only: snChasWarningTemperature and
+  snChasShutdownTemperature are thresholds with no alarm state. Per-sensor
+  temperatures (snAgentTemp2Value) are not read.
+  "other" is not explained by the MIB: it neither raises nor clears.
+  Model. The form of snChasType is not given.
+  Not run against a device.

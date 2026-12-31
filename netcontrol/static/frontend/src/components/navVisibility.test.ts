@@ -109,23 +109,24 @@ describe('Monitoring Configure tab gate', () => {
   it('shows Configure with only the monitoring sub-tabs to a monitoring-only user', () => {
     const c = ctx({ access: ['monitoring'] });
     expect(isNavItemVisible(configure, c)).toBe(true);
-    expect(shownSubTabs(c)).toEqual(['rules', 'suppressions', 'not-monitored', 'sla-targets', 'oid-profiles']);
+    expect(shownSubTabs(c)).toEqual(['rules', 'suppressions', 'not-monitored', 'sla-targets', 'oid-profiles', 'device-definitions']);
   });
 
-  it('shows all six sub-tabs to a user with both features, in the target order', () => {
+  it('shows all seven sub-tabs to a user with both features, in the target order', () => {
     const c = ctx({ access: ['monitoring', 'graph-templates'] });
-    expect(shownSubTabs(c)).toEqual(['rules', 'suppressions', 'not-monitored', 'sla-targets', 'oid-profiles', 'graphs']);
-    expect(CONFIGURE_TABS.map((t) => t.label)).toEqual(['Rules', 'Suppressions', 'Not monitored', 'SLA Targets', 'OID Profiles', 'Graphs']);
+    expect(shownSubTabs(c)).toEqual(['rules', 'suppressions', 'not-monitored', 'sla-targets', 'oid-profiles', 'device-definitions', 'graphs']);
+    expect(CONFIGURE_TABS.map((t) => t.label)).toEqual(['Rules', 'Suppressions', 'Not monitored', 'SLA Targets', 'OID Profiles', 'Device definitions', 'Graphs']);
   });
 
   it('hides a sub-tab whose feature an admin hid globally, even from an admin', () => {
-    expect(shownSubTabs(ctx({ isAdmin: true }))).toEqual(['rules', 'suppressions', 'not-monitored', 'sla-targets', 'oid-profiles', 'graphs']);
+    expect(shownSubTabs(ctx({ isAdmin: true }))).toEqual(['rules', 'suppressions', 'not-monitored', 'sla-targets', 'oid-profiles', 'device-definitions', 'graphs']);
     expect(shownSubTabs(ctx({ isAdmin: true, hidden: ['graph-templates'] }))).toEqual([
       'rules',
       'suppressions',
       'not-monitored',
       'sla-targets',
       'oid-profiles',
+      'device-definitions',
     ]);
     expect(shownSubTabs(ctx({ isAdmin: true, hidden: ['monitoring'] }))).toEqual(['graphs']);
   });

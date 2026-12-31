@@ -1,7 +1,9 @@
-"""Server-side Linux package CVE check (netcontrol/integrations/os_cves,
-docs/os-cve-feeds.md): version ordering, the parser child run for real on
-small invented feeds and on hostile input, the check of its output, the
-guarded download, storing, matching and the admin routes."""
+"""Server-side Linux package and Windows Server CVE check
+(netcontrol/integrations/os_cves, docs/os-cve-feeds.md): version ordering,
+the parser child run for real on small invented feeds and on hostile input,
+the check of its output, the guarded download, storing, matching (a
+vulnerable, a patched and an unknown Windows build among them) and the
+admin routes."""
 
 from __future__ import annotations
 
@@ -259,7 +261,7 @@ def _write(tmp_path: Path, data: bytes, name: str = sync.INPUT_NAME) -> Path:
 async def _parse(tmp_path: Path, fmt: str, data: bytes, argument: str = "") -> list[tuple]:
     _write(tmp_path, data)
     output = await sandbox.run_parser(tmp_path, fmt, sync.INPUT_NAME, argument)
-    family = {"ubuntu-oval": "ubuntu", "debian-tracker": "debian", "arch-json": "arch"}[fmt]
+    family = {"ubuntu-oval": "ubuntu", "debian-tracker": "debian", "arch-json": "arch", "msrc-cvrf": "windows"}[fmt]
     return list(records.read_records(str(output), family))
 
 
@@ -945,6 +947,440 @@ async def test_want_writes_at_most_hourly_and_never_raises(served, monkeypatch):
     monkeypatch.setattr(store, "note_wanted", failing)
     await os_cves.want("debian", "12", "bookworm")  # logged, not raised
     assert "debian:bookworm" not in os_cves._wanted_written
+
+
+# ── Windows Server: Microsoft's security update documents ────────────────────
+
+# Invented documents in the layout of Microsoft's monthly CVRF files: the
+# product tree, then one Vulnerability per CVE with the affected products,
+# a severity per product and the remediations (the update number, its kind
+# and the build that has the fix). "Windows Server 2099" is build family
+# 10.0.30000, "Windows Server 2077" is 10.0.31000.
+_CVRF_HEAD = """<cvrf:cvrfdoc
+  xmlns:vuln="http://www.icasi.org/CVRF/schema/vuln/1.1"
+  xmlns:prod="http://www.icasi.org/CVRF/schema/prod/1.1"
+  xmlns:cvrf="http://www.icasi.org/CVRF/schema/cvrf/1.1">
+  <cvrf:DocumentTitle>{name} Security Updates</cvrf:DocumentTitle>
+  <cvrf:DocumentType>Security Update</cvrf:DocumentType>
+  <cvrf:DocumentTracking>
+    <cvrf:Identification><cvrf:ID>{name}</cvrf:ID><cvrf:Alias>{name}</cvrf:Alias></cvrf:Identification>
+    <cvrf:Status>Final</cvrf:Status>
+  </cvrf:DocumentTracking>
+  <prod:ProductTree>
+    <prod:Branch Type="Vendor" Name="Example">
+      <prod:Branch Type="Product Family" Name="Windows">
+        <prod:FullProductName ProductID="901">Windows Server 2099</prod:FullProductName>
+        <prod:FullProductName ProductID="902">Windows Server 2099 (Server Core installation)</prod:FullProductName>
+        <prod:FullProductName ProductID="903">Windows Server 2077</prod:FullProductName>
+      </prod:Branch>
+      <prod:Branch Type="Product Family" Name="Office">
+        <prod:FullProductName ProductID="950">Example Office Suite</prod:FullProductName>
+      </prod:Branch>
+    </prod:Branch>
+    <prod:FullProductName ProductID="901">Windows Server 2099</prod:FullProductName>
+    <prod:FullProductName ProductID="902">Windows Server 2099 (Server Core installation)</prod:FullProductName>
+    <prod:FullProductName ProductID="903">Windows Server 2077</prod:FullProductName>
+    <prod:FullProductName ProductID="950">Example Office Suite</prod:FullProductName>
+  </prod:ProductTree>
+"""
+BOTH = ("901", "902")
+
+
+def _ids(products) -> str:
+    return "".join(f"<vuln:ProductID>{product}</vuln:ProductID>" for product in products)
+
+
+def _fix(update: str, build: str, products=BOTH, kind: str = "Security Update") -> str:
+    """A vendor fix as Microsoft lists it, with its release notes entry."""
+    return f"""
+      <vuln:Remediation Type="Vendor Fix">
+        <vuln:Description>{update}</vuln:Description>
+        <vuln:URL>https://updates.example.com/search?q=KB{update}</vuln:URL>
+        <vuln:Supercedence>5200000</vuln:Supercedence>
+        {_ids(products)}
+        <vuln:AffectedFiles />
+        <vuln:RestartRequired>Yes</vuln:RestartRequired>
+        <vuln:SubType>{kind}</vuln:SubType>
+        <vuln:FixedBuild>{build}</vuln:FixedBuild>
+      </vuln:Remediation>
+      <vuln:Remediation Type="Release Notes">
+        <vuln:URL>https://support.example.com/help/{update}</vuln:URL>
+        {_ids(products)}
+        <vuln:AffectedFiles />
+        <vuln:SubType>{update}</vuln:SubType>
+      </vuln:Remediation>
+      <vuln:Remediation Type="Known Issue">
+        <vuln:Description>{update}</vuln:Description>
+        {_ids(products)}
+        <vuln:AffectedFiles />
+      </vuln:Remediation>"""
+
+
+def _vulnerability(cve: str, severities: dict, fixes: str, products=BOTH) -> str:
+    threats = "".join(
+        f"""
+      <vuln:Threat Type="Impact"><vuln:Description>Elevation of Privilege</vuln:Description>{_ids(ids)}</vuln:Threat>
+      <vuln:Threat Type="Severity"><vuln:Description>{level}</vuln:Description>{_ids(ids)}</vuln:Threat>"""
+        for level, ids in severities.items()
+    )
+    return f"""
+  <vuln:Vulnerability Ordinal="1">
+    <vuln:Title>Example Component Elevation of Privilege Vulnerability</vuln:Title>
+    <vuln:Notes><vuln:Note Title="Description" Type="Description" Ordinal="0">&lt;p&gt;An invented flaw.&lt;/p&gt;</vuln:Note></vuln:Notes>
+    <vuln:CVE>{cve}</vuln:CVE>
+    <vuln:ProductStatuses><vuln:Status Type="Known Affected">{_ids(products)}</vuln:Status></vuln:ProductStatuses>
+    <vuln:Threats>{threats}
+    </vuln:Threats>
+    <vuln:Remediations>{fixes}
+    </vuln:Remediations>
+  </vuln:Vulnerability>"""
+
+
+def _document(name: str, *vulnerabilities: str) -> bytes:
+    return (_CVRF_HEAD.format(name=name) + "".join(vulnerabilities) + "\n</cvrf:cvrfdoc>\n").encode()
+
+
+_MITIGATION = """
+      <vuln:Remediation Type="Mitigation">
+        <vuln:Description>Turn the example service off.</vuln:Description>
+        <vuln:ProductID>903</vuln:ProductID>
+      </vuln:Remediation>"""
+WINDOWS_NOW = datetime(2026, 12, 20, tzinfo=UTC)
+MICROSOFT_DOCUMENTS = {
+    "2026-Sep": _document(
+        "2026-Sep",
+        _vulnerability("CVE-2099-3001", {"Important": BOTH}, _fix("5200001", "10.0.30000.100")),
+        # Another product: its builds are not Windows builds and it is not read.
+        _vulnerability("CVE-2099-3090", {"Critical": ("950",)}, _fix("5200090", "16.0.1.1", ("950",)), ("950",)),
+    ),
+    "2026-Oct": _document(
+        "2026-Oct",
+        # A cumulative update and, beside it, a hotpatch with a lower build of its own.
+        _vulnerability(
+            "CVE-2099-3002",
+            {"Critical": BOTH},
+            _fix("5200002", "10.0.30000.200") + _fix("5200012", "10.0.30000.180", kind="Security Hotpatch Update"),
+        ),
+        # A servicing stack update: its build is not the server's, only the update number tells.
+        _vulnerability(
+            "CVE-2099-3003",
+            {"Moderate": ("901",), "Low": ("902",)},
+            _fix("5200020", "10.0.30000.150", kind="Servicing Stack Update"),
+        ),
+    ),
+    "2026-Nov": _document(
+        "2026-Nov",
+        _vulnerability("CVE-2099-3004", {"Important": BOTH}, _fix("5200003", "10.0.30000.300")),
+        # Released again with a later fix: the later document is the one that counts.
+        _vulnerability("CVE-2099-3001", {"Important": BOTH}, _fix("5200003", "10.0.30000.300")),
+        _vulnerability("CVE-2099-3006", {"Important": ("903",)}, _fix("5200030", "10.0.31000.50", ("903",)), ("903",)),
+        _vulnerability("CVE-2099-3005", {"Low": ("903",)}, _MITIGATION, ("903",)),  # no fix published
+    ),
+    "2026-Dec": _document(
+        "2026-Dec",
+        _vulnerability("CVE-2099-3007", {"Critical": BOTH}, _fix("5200004", "10.0.30000.400")),
+    ),
+}
+
+
+def _framed(*documents: bytes) -> bytes:
+    """Documents as the sync hands them to the parser: each after its length."""
+    return b"".join(f"{len(document)}\n".encode() + document for document in documents)
+
+
+def _installed(*updates: str) -> dict:
+    return {"status": "ok", "manager": "windows", "total": len(updates), "rows": [[update] for update in updates]}
+
+
+async def _windows(build: str, *updates: str, packages: dict | None = None) -> dict:
+    return await os_cves.assess(
+        distro="windows", release="2099", codename="", kernel=build, packages=packages or _installed(*updates)
+    )
+
+
+@pytest.fixture
+def microsoft(monkeypatch):
+    """The sample documents, served by name; ``fail`` names answer 503, a
+    name taken out of ``documents`` answers 404."""
+    state: dict = {"documents": dict(MICROSOFT_DOCUMENTS), "fail": set(), "requests": []}
+
+    def handler(request):
+        url = str(request.url)
+        name = url.removeprefix(feeds.WINDOWS_FEED_URL)
+        state["requests"].append(name)
+        if name in state["fail"]:
+            return httpx.Response(503, content=b"<html>remote error text</html>")
+        if not url.startswith(feeds.WINDOWS_FEED_URL) or name not in state["documents"]:
+            return httpx.Response(404, content=b"remote error text")
+        return httpx.Response(200, stream=httpx.ByteStream(state["documents"][name]))
+
+    monkeypatch.setattr(sync, "TRANSPORT", _transport(handler))
+    monkeypatch.setattr(os_cves, "_wanted_written", type(os_cves._wanted_written)(64))
+    assessment._CACHE.clear()
+    return state
+
+
+async def _windows_synced() -> dict:
+    await os_cves.want("windows", "2099", "")
+    return await sync.sync(now=WINDOWS_NOW)
+
+
+@pytest.mark.asyncio
+async def test_microsoft_documents_are_read_into_build_tests(tmp_path):
+    rows = await _parse(tmp_path, "msrc-cvrf", _framed(*MICROSOFT_DOCUMENTS.values()))
+    tests = {r[1]: r[2:] for r in rows if r[0] == "T"}
+    assert set(tests.values()) == {
+        # The oldest cumulative update of each family in the documents.
+        ("win_floor", "10.0.30000", "10.0.30000.100", ""),
+        ("win_floor", "10.0.31000", "10.0.31000.50", ""),
+        ("win_lt", "10.0.30000", "10.0.30000.300", "5200003"),
+        ("win_alt", "10.0.30000", "10.0.30000.180", "5200012"),
+        ("win_lt", "10.0.30000", "10.0.30000.200", "5200002"),
+        ("win_kb", "10.0.30000", "", "5200020"),
+        ("win_any", "10.0.31000", "", ""),
+        ("win_lt", "10.0.31000", "10.0.31000.50", "5200030"),
+        ("win_lt", "10.0.30000", "10.0.30000.400", "5200004"),
+    }
+    definitions = {r[2]: (r[3], r[5]) for r in rows if r[0] == "D"}
+    assert definitions == {
+        "CVE-2099-3001": ("high", "KB5200003"),  # the later document's fix; the other product's CVE is absent
+        "CVE-2099-3002": ("critical", "KB5200002"),
+        "CVE-2099-3003": ("medium", "KB5200020"),  # the higher of the two installation types
+        "CVE-2099-3004": ("high", "KB5200003"),
+        "CVE-2099-3005": ("low", "windows"),
+        "CVE-2099-3006": ("high", "KB5200030"),
+        "CVE-2099-3007": ("critical", "KB5200004"),
+    }
+    # The hotpatch and the cumulative update are one clause: both must be missing.
+    clauses: dict[int, set] = {}
+    for record in rows:
+        if record[0] == "C":
+            clauses.setdefault(record[1], set()).add(tests[record[2]][0])
+    assert {"win_alt", "win_lt"} in clauses.values()
+
+
+def test_the_microsoft_parser_gives_the_same_output_in_process(tmp_path, monkeypatch):
+    path = _write(tmp_path, _framed(*MICROSOFT_DOCUMENTS.values()))
+    out = io.StringIO()
+    assert feed_parser.main(["msrc-cvrf", str(path)], out) == 0
+    (tmp_path / "out.tsv").write_bytes(out.getvalue().encode())
+    summary = records.Summary()
+    assert list(records.read_records(str(tmp_path / "out.tsv"), "windows", summary))
+    assert (summary.definitions, summary.tests, summary.rejected) == (7, 9, 0)
+    monkeypatch.setattr(feed_parser, "MAX_CVRF_DOCUMENTS", 3)
+    assert feed_parser.main(["msrc-cvrf", str(path)], io.StringIO()) == 2
+    monkeypatch.setattr(feed_parser, "MAX_XML_BYTES", 1000)
+    assert feed_parser.main(["msrc-cvrf", str(path)], io.StringIO()) == 2
+
+
+_ONE_DOCUMENT = MICROSOFT_DOCUMENTS["2026-Sep"]
+HOSTILE_MICROSOFT = [
+    b"",  # no document
+    b"a length\n<x/>",
+    _framed(_ONE_DOCUMENT)[:-40],  # cut short
+    str(len(_ONE_DOCUMENT) + 9).encode() + b"\n" + _ONE_DOCUMENT,  # shorter than its length says
+    _framed(b'<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "b">]>' + _ONE_DOCUMENT),
+    _framed(b"<oval_definitions/>"),  # not a security update document
+    # A document that names no Windows Server product is not one to judge a server by.
+    _framed(_ONE_DOCUMENT.replace(b"Windows Server", b"Example Server")),
+    _framed(_ONE_DOCUMENT, b"<cvrf:cvrfdoc"),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("data", HOSTILE_MICROSOFT)
+async def test_hostile_microsoft_documents_are_rejected_by_the_child(tmp_path, data):
+    _write(tmp_path, data)
+    with pytest.raises(sandbox.ParserError, match="rejected the feed"):
+        await sandbox.run_parser(tmp_path, "msrc-cvrf", sync.INPUT_NAME)
+
+
+def test_bad_windows_fields_are_made_undecided(tmp_path):
+    text = (
+        "T\t2\twin_lt\t10.0.30000\t10.0.30000.300\t5200003\n"
+        "T\t3\twin_lt\t10.0.30000\t10.0.31000.5\t5200003\n"  # a build of another family
+        "T\t4\twin_alt\t10.0.30000\tnot-a-build\t\n"
+        "T\t5\twin_kb\t10.0.30000\t\tKB;rm\n"
+        "T\t6\twin_any\t6.3.9600\t\t\n"
+        "T\t7\twin_floor\t10.0.30000\t10.0.30000.100\t\n"
+        "T\t8\twin_floor\t10.0.30000\t100\t\n"
+        "C\t1\t2\nS\t1\t1\nD\tCVE-2099-3001\thigh\t1\tKB5200003\nE\t1\t7\n"
+    )
+    rows, summary = _records(tmp_path, text, "windows")
+    assert [r for r in rows if r[0] == "T"] == [
+        ("T", 2, "win_lt", "10.0.30000", "10.0.30000.300", "5200003"),
+        ("T", 3, "win_kb", "10.0.30000", "", ""),
+        ("T", 4, "win_kb", "10.0.30000", "", ""),
+        ("T", 5, "win_kb", "10.0.30000", "", ""),
+        ("T", 6, "unknown", "", "", ""),
+        ("T", 7, "win_floor", "10.0.30000", "10.0.30000.100", ""),
+        ("T", 8, "win_kb", "10.0.30000", "", ""),
+    ]
+    assert summary.rejected == 5
+
+
+def test_the_windows_feed_is_made_of_the_newest_monthly_documents():
+    feed = feeds.feed_for("Windows", "2022", "")
+    assert feed is feeds.feed_for("windows", "26100", "") is feeds.FEEDS["windows"]
+    assert (feed.manager, feed.format, feed.documents) == ("windows", "msrc-cvrf", 4)
+    assert feeds.document_ids(datetime(2026, 2, 3, tzinfo=UTC), 4) == ["2025-Nov", "2025-Dec", "2026-Jan", "2026-Feb"]
+    assert feeds.document_ids(WINDOWS_NOW, 1) == ["2026-Dec"]
+
+
+@pytest.mark.asyncio
+async def test_a_windows_server_is_judged_by_its_build_and_installed_updates(microsoft):
+    assert await _windows("10.0.30000.250") == {"status": "unavailable"}  # not downloaded yet
+    assert await _windows_synced() == {"status": "completed", "feeds": {"windows": "ok"}}
+    assert microsoft["requests"] == ["2026-Sep", "2026-Oct", "2026-Nov", "2026-Dec"]
+
+    # Vulnerable: below the builds that fix three CVEs, above the one that fixes CVE-2099-3002.
+    vulnerable = await _windows("10.0.30000.250")
+    assert vulnerable["status"] == "ok" and vulnerable["feed_fetched_at"].endswith("Z")
+    assert {f["id"]: f for f in vulnerable["findings"]} == {
+        "CVE-2099-3007": {
+            "id": "CVE-2099-3007",
+            "severity": "critical",
+            "package": "KB5200004",
+            "installed": "10.0.30000.250",
+            "fixed": "10.0.30000.400",
+        },
+        "CVE-2099-3001": {
+            "id": "CVE-2099-3001",
+            "severity": "high",
+            "package": "KB5200003",
+            "installed": "10.0.30000.250",
+            "fixed": "10.0.30000.300",
+        },
+        "CVE-2099-3004": {
+            "id": "CVE-2099-3004",
+            "severity": "high",
+            "package": "KB5200003",
+            "installed": "10.0.30000.250",
+            "fixed": "10.0.30000.300",
+        },
+    }
+    assert (vulnerable["total"], vulnerable["counts"]) == (3, {"critical": 1, "high": 2})
+    # The servicing stack fix is known only by its update, which is not in the list.
+    assert vulnerable["incomplete"] == 1
+
+    # Patched: the newest build, and the servicing stack update installed. A clean result.
+    patched = await _windows("10.0.30000.400", "KB5200004", "KB5200020")
+    assert (patched["status"], patched["total"], patched["findings"], patched["incomplete"]) == ("ok", 0, [], 0)
+    # A build newer than any in the data (an update Microsoft lists no CVE for) has every fix too.
+    assert (await _windows("10.0.30000.455", "KB5200020"))["total"] == 0
+    # Without the servicing stack update in the list that one CVE stays undecided, not clean.
+    assert (await _windows("10.0.30000.400"))["incomplete"] == 1
+
+    # The hotpatch line: its build is below the cumulative update's, the installed hotpatch decides.
+    hotpatched = await _windows("10.0.30000.190", "KB5200012", "KB5200020")
+    assert "CVE-2099-3002" not in {f["id"] for f in hotpatched["findings"]} and hotpatched["incomplete"] == 0
+    unproven = await _windows("10.0.30000.190", "KB5200020")
+    assert "CVE-2099-3002" not in {f["id"] for f in unproven["findings"]} and unproven["incomplete"] == 1
+    below_both = await _windows("10.0.30000.170", "KB5200020")
+    assert "CVE-2099-3002" in {f["id"] for f in below_both["findings"]} and below_both["incomplete"] == 0
+
+    # Older than the oldest stored month: what is known is reported, and the result says it is not all.
+    old = await _windows("10.0.30000.50", "KB5200020")
+    assert (old["total"], old["incomplete"]) == (4, 1)
+
+    # The other release: a CVE with no fix is a finding at any build.
+    other = await _windows("10.0.31000.60")
+    assert other["findings"] == [
+        {"id": "CVE-2099-3005", "severity": "low", "package": "windows", "installed": "10.0.31000.60", "fixed": None}
+    ]
+    # An update row that is not an update number is counted, never dropped silently.
+    odd = {"status": "ok", "manager": "windows", "total": 2, "rows": [["KB5200020"], ["Update-7"]]}
+    assert (await _windows("10.0.30000.400", packages=odd))["incomplete"] == 1
+
+
+@pytest.mark.asyncio
+async def test_a_windows_build_that_cannot_be_judged_is_not_assessed(microsoft):
+    await _windows_synced()
+    not_assessed = {"status": "error"}
+    # A build family Microsoft's documents do not hold: unknown, never clean.
+    assert await _windows("10.0.39999.1") == not_assessed
+    assert await _windows("6.3.9600.21000") == not_assessed
+    # No update revision (an agent that could not read it), or no build at all.
+    assert await _windows("10.0.30000") == not_assessed
+    assert await _windows("") == not_assessed
+    # The list of installed updates cut, of another kind, or not read.
+    assert await _windows("10.0.30000.400", packages={**_installed("KB5200020"), "total": 3}) == not_assessed
+    assert await _windows("10.0.30000.400", packages={**_installed("KB5200020"), "manager": "dpkg"}) == not_assessed
+    assert await _windows("10.0.30000.400", packages={"status": "error"}) == {"status": "unavailable"}
+    assert await os_cves.assess(
+        distro="windows", release="2099", codename="", kernel="10.0.30000.400", packages=None
+    ) == {"status": "unavailable"}
+    # No installed update at all is a list too, and is judged by the build.
+    assert (await _windows("10.0.30000.400", packages=_installed()))["status"] == "ok"
+    # Data older than the bound is never a clean result.
+    later = datetime.now(UTC) + assessment.MAX_FEED_AGE + timedelta(minutes=1)
+    stale = await assessment.assess_feed(feeds.FEEDS["windows"], "10.0.30000.400", _installed("KB5200020"), now=later)
+    assert stale == not_assessed
+    await sync.set_enabled(False)
+    assert await _windows("10.0.30000.400", "KB5200020") == {"status": "disabled"}
+    assert await sync.sync(now=WINDOWS_NOW) == {"status": "disabled", "feeds": {}}
+
+
+@pytest.mark.asyncio
+async def test_a_windows_report_is_assessed_through_the_report_models(microsoft):
+    from netcontrol.routes import host_monitor
+
+    await _windows_synced()
+    reported = host_monitor.PackagesCheck.model_validate(_installed("KB5200020"))
+    assert host_monitor.PackagesCheck.model_validate(_installed()).rows == []
+    with pytest.raises(ValueError):
+        host_monitor.PackagesCheck.model_validate({**_installed(), "total": 1, "rows": [["KB5200020", "x"]]})
+    kept = reported.model_dump(mode="json", exclude_none=True)
+
+    async def rows():
+        return kept
+
+    for subject, build, expected in (
+        ("seam-windows-vulnerable", "10.0.30000.250", ("ok", 1.0, 2.0)),
+        ("seam-windows-patched", "10.0.30000.400", ("ok", None, None)),
+    ):
+        facts = {"distro": "windows", "release": "2099", "kernel": build}
+        host_monitor.forget_assessment(subject)
+        check = await host_monitor.cve_check(subject, "report-1", facts, reported.public(), rows)
+        conditions = host_monitor.cve_conditions(check)
+        assert (check["status"], conditions["server_cves_critical"][1], conditions["server_cves_high"][1]) == expected
+        host_monitor.forget_assessment(subject)
+    # Not assessed: no condition at all, so an open alert is neither raised nor cleared.
+    unknown = await host_monitor.cve_check(
+        "seam-windows-unknown", "report-1", {"distro": "windows", "kernel": "10.0.39999.1"}, reported.public(), rows
+    )
+    assert unknown == {"status": "error"} and host_monitor.cve_conditions(unknown) == {}
+    host_monitor.forget_assessment("seam-windows-unknown")
+
+
+@pytest.mark.asyncio
+async def test_every_monthly_document_must_arrive(microsoft):
+    await _windows_synced()
+    before = await store.get_feed("windows")
+    first = await _windows("10.0.30000.250")
+    # One month that cannot be downloaded fails the sync: without it its CVEs would be missing.
+    microsoft["fail"].add("2026-Oct")
+    result = await sync.sync(force=True, now=WINDOWS_NOW)
+    assert result == {"status": "failed", "feeds": {"windows": "The answer was HTTP 503, not 200"}}
+    microsoft["fail"].clear()
+    row = await store.get_feed("windows")
+    assert (row["state"], row["version"], row["fetched_at"]) == ("error", before["version"], before["fetched_at"])
+    assert await _windows("10.0.30000.250") == first
+    # A month Microsoft should have released is not skipped either.
+    del microsoft["documents"]["2026-Dec"]
+    assert (await sync.sync(force=True, now=WINDOWS_NOW))["feeds"]["windows"] == "The answer was HTTP 404, not 200"
+    assert (await sync.sync(force=True, now=WINDOWS_NOW.replace(day=14, month=11)))["feeds"]["windows"].startswith(
+        "The answer was HTTP 404"
+    )  # an earlier month is missing (2026-Aug), whatever the day
+    # Before its release day the current month may be missing: the earlier months are the data.
+    assert (await sync.sync(force=True, now=WINDOWS_NOW.replace(day=14)))["feeds"]["windows"] == "ok"
+    row = await store.get_feed("windows")
+    assert (row["state"], row["version"], row["definitions"]) == ("ok", before["version"] + 1, 6)
+    assert (await _windows("10.0.30000.300", "KB5200020"))["total"] == 0
+    # A document the parser rejects keeps the stored feed.
+    microsoft["documents"]["2026-Nov"] = b"<oval_definitions/>"
+    assert "rejected the feed" in (await sync.sync(force=True, now=WINDOWS_NOW.replace(day=14)))["feeds"]["windows"]
+    assert (await store.get_feed("windows"))["version"] == before["version"] + 1
 
 
 # ── Admin routes ─────────────────────────────────────────────────────────────

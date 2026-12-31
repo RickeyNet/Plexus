@@ -35,6 +35,8 @@ ENTRY_TOPICS: dict[str, tuple[str, ...]] = {
     "type:sla_breach": ("system", "interfaces", "log"),
     "type:baseline_deviation": ("interface", "interfaces", "cpu", "log"),
     "type:running_check": ("gateway", *_ROUTES),
+    # What differs is a port, its channel or a neighbour of the devices named.
+    "type:design_check": ("interfaces", "neighbors", "port_channel", "ospf", "log"),
     "type:flow": ("interface", "interfaces", "sessions"),
     "type:anomaly": ("spanning_tree", "log"),
     "type:churn": _ROUTES,

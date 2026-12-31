@@ -19,8 +19,8 @@ export interface SoftwareEolStatus {
   date: string | null;
   /** Days to that date; negative once passed. */
   days: number | null;
-  /** `entry` (administrator), `estimate` (OPNsense release cadence), `reported` (the device reports a newer major release). */
-  source: 'entry' | 'estimate' | 'reported' | '';
+  /** `entry` (administrator), `estimate` (OPNsense release cadence), `reported` (the device reports a newer major release), `published` (the vendor's published end of general support of an ESXi or vCenter release, or of extended support of a Windows Server release). */
+  source: 'entry' | 'estimate' | 'reported' | 'published' | '';
   estimate: boolean;
   /** One line saying how the status is known. */
   basis: string;

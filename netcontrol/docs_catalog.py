@@ -136,6 +136,7 @@ PAGES: list[tuple[str, list[tuple[str, str]]]] = [
             ("Software-Versions-and-Vulnerabilities", "docs/software-versions.md"),
             ("Ubuntu-Host-Monitoring", "docs/ubuntu-host-monitoring.md"),
             ("Linux-Server-Monitoring", "docs/linux-server-monitoring.md"),
+            ("Windows-Server-Monitoring", "docs/windows-server-monitoring.md"),
             ("Linux-Package-CVE-Feeds", "docs/os-cve-feeds.md"),
             ("Hardware-Lifecycle", "docs/hardware-lifecycle.md"),
             ("Hardware-Inventory", "docs/hardware-inventory.md"),

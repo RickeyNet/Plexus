@@ -1,19 +1,28 @@
-"""Linux agent enrollment, single-snapshot storage, and atomic metric ingestion.
+"""Server agent enrollment, single-snapshot storage, and atomic metric ingestion.
 
 The package inventory of a posture report is kept in ``packages_json``; the
 posture keeps only its status, manager and total, so that nothing but the
-CVE assessment (``packages``) loads the rows."""
+CVE assessment (``packages``) loads the rows.
+
+The Windows log events of a health report go to ``trap_syslog_events`` in the
+transaction that accepts the report, with where each log was read to
+(``events_json``), so a report is taken whole or not at all."""
 
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
 import routes.database as core
 from routes.db.path_tests import utc_text
 
-_SUMMARY = """SELECT a.host_id, h.hostname, h.group_id, a.enrolled_at, a.last_seen_at, a.posture_at
+# Project only the platform fields, not a page of full snapshots. The first
+# posture report can arrive before the first heartbeat.
+_SUMMARY = """SELECT a.host_id, h.hostname, h.group_id, a.enrolled_at, a.last_seen_at, a.posture_at,
+                     COALESCE(a.health_json, a.posture_json)::json ->> 'distro' AS distro,
+                     COALESCE(a.health_json, a.posture_json)::json ->> 'release' AS release
               FROM server_agents a JOIN hosts h ON h.id = a.host_id"""
 
 
@@ -109,12 +118,27 @@ async def evaluation_rows(after: int) -> list[dict]:
         return [_row(row, wire=False) for row in await cursor.fetchall()]
 
 
-async def ingest(digest: str, report: dict[str, Any], samples: list[tuple[str, str, float]]) -> bool:
+EventTaker = Callable[[int, dict[str, Any]], tuple[dict[str, Any], list[tuple[str, str]]]]
+
+
+async def ingest(
+    digest: str,
+    report: dict[str, Any],
+    samples: list[tuple[str, str, float]],
+    events: EventTaker | None = None,
+    transport: str = "agent",
+) -> bool:
     """Accept at most one health report per 20s and posture report per 15 mins.
 
     The UPDATE rechecks the digest under the write lock, so an in-flight
     report cannot survive revocation or rotation. The same transaction stores
     the metrics; reports cannot replace another host's row or inject timestamps.
+
+    ``events`` (a health report with Windows log events) is called with the
+    host and the stored ``events_json`` while the agent's row is locked, and
+    returns the value to store and the new events as ``(severity, message)``:
+    they are stored as syslog events of the host, arrived over ``transport``,
+    in this transaction. Two reports of one agent cannot both take an event.
     """
     health = report["kind"] == "health"
     column, stamp, interval = ("health_json", "last_seen_at", 20) if health else ("posture_json", "posture_at", 900)
@@ -130,7 +154,8 @@ async def ingest(digest: str, report: dict[str, Any], samples: list[tuple[str, s
         cursor = await db.execute(
             f"""UPDATE server_agents SET {column} = ?, {stamp} = NOW(){extra}
                WHERE token_hash = ? AND ({stamp} IS NULL OR
-                 {stamp} <= NOW() - make_interval(secs => CAST(? AS DOUBLE PRECISION))) RETURNING host_id""",
+                 {stamp} <= NOW() - make_interval(secs => CAST(? AS DOUBLE PRECISION)))
+               RETURNING host_id, events_json""",
             (_text(report), *values, digest, interval),
         )
         row = await cursor.fetchone()
@@ -141,6 +166,18 @@ async def ingest(digest: str, report: dict[str, Any], samples: list[tuple[str, s
                 "INSERT INTO metric_samples (host_id, metric_name, labels_json, value) VALUES (?, ?, ?, ?)",
                 [(row["host_id"], name, labels, value) for name, labels, value in samples],
             )
+        if events is not None:
+            cursor, found = events(row["host_id"], json.loads(row["events_json"]) if row["events_json"] else {})
+            await db.execute(
+                "UPDATE server_agents SET events_json = ? WHERE host_id = ?", (_text(cursor), row["host_id"])
+            )
+            if found:
+                await db.executemany(
+                    """INSERT INTO trap_syslog_events
+                       (source_ip, host_id, event_type, severity, message, raw_data, transport)
+                       SELECT ip_address, id, 'syslog', ?, ?, ?, ? FROM hosts WHERE id = ?""",
+                    [(severity, text, text, transport, row["host_id"]) for severity, text in found],
+                )
         await db.commit()
         return True
 

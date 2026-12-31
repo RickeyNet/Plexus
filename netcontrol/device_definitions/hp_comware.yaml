@@ -1,0 +1,109 @@
+# HPE switches running Comware: what the monitoring poll reads from one.
+# Format: netcontrol/device_definitions/__init__.py. Every number is taken
+# from the HH3C MIB modules HPE ships with Comware (written by H3C), or from
+# a standard MIB; the notes list each object and say what is not documented.
+
+schema: 1
+key: hp_comware
+revision: 1
+title: HPE Comware
+vendor: HPE
+device_type: hp_comware
+os: comware
+category: switch
+
+match:
+  # HH3C-PRODUCT-ID-MIB hpSwitch: the sysObjectID of an HPE-branded Comware
+  # switch lies under hpNetworking.1.
+  sys_object_id: ["1.3.6.1.4.1.25506.11.1"]
+
+identity:
+  name:
+    - oid: "1.3.6.1.2.1.1.5.0"                 # sysName
+  model:
+    - oid: "1.3.6.1.2.1.47.1.1.1.1.13.1"       # entPhysicalModelName.1
+  serial:
+    - oid: "1.3.6.1.2.1.47.1.1.1.1.11.1"       # entPhysicalSerialNum.1
+  version:
+    # sysDescr holds "... Software Version 7.1.070, Release 3506P02 ...".
+    - oid: "1.3.6.1.2.1.1.1.0"
+      after: "Software Version "
+      until: ","
+
+cpu:
+  oid: "1.3.6.1.4.1.25506.8.35.18.1.3.0"       # hh3cLswSysCpuRatio, a percent
+  walk: false
+memory:
+  used: "1.3.6.1.4.1.25506.8.35.18.1.16.0"     # hh3cLswSysMemoryRatio, a percent
+  free: ""
+  total: ""
+uptime:
+  oid: "1.3.6.1.2.1.1.3"                       # sysUpTime
+
+health:
+  - table: power_supplies
+    kinds: [power]
+    state_oid: "1.3.6.1.4.1.25506.8.35.9.1.2.1.2"   # hh3cDevMPowerStatus
+    states:
+      1: [active, ok]
+      2: [deactive, down]
+      3: [not installed, absent]
+      4: [unsupported, absent]
+  - table: fans
+    kinds: [fan]
+    state_oid: "1.3.6.1.4.1.25506.8.35.9.1.1.1.2"   # hh3cDevMFanStatus
+    states:
+      1: [active, ok]
+      2: [deactive, down]
+      3: [not installed, absent]
+      4: [unsupported, absent]
+  - use: standard                # BGP, OSPF, IS-IS, VRRP, PoE, LACP
+
+notes: |
+  Sources (object OIDs before the instance or row index). The HH3C modules
+  are H3C's, shipped by HPE with Comware: HH3C-OID-MIB, HH3C-PRODUCT-ID-MIB,
+  HH3C-LswDEVM-MIB (2011-11-26) and HH3C-LSW-DEV-ADM-MIB (2009-03-19).
+  H3C's MIB reference gives hh3cLswSysCpuRatio with the number below (and
+  hh3cLswSysMemory, two objects before the ratio), and HPE's support article "How to Use SNMP to Query
+  the Fan/Power Supply Status" names the two status objects for Comware
+  switches.
+  SNMPv2-MIB::sysDescr 1.3.6.1.2.1.1.1
+  SNMPv2-MIB::sysObjectID 1.3.6.1.2.1.1.2
+  SNMPv2-MIB::sysUpTime 1.3.6.1.2.1.1.3
+  SNMPv2-MIB::sysName 1.3.6.1.2.1.1.5
+  ENTITY-MIB::entPhysicalSerialNum 1.3.6.1.2.1.47.1.1.1.1.11
+  ENTITY-MIB::entPhysicalModelName 1.3.6.1.2.1.47.1.1.1.1.13
+  HH3C-PRODUCT-ID-MIB::hpSwitch 1.3.6.1.4.1.25506.11.1
+  HH3C-LswDEVM-MIB::hh3cDevMFanStatus 1.3.6.1.4.1.25506.8.35.9.1.1.1.2
+  HH3C-LswDEVM-MIB::hh3cDevMPowerStatus 1.3.6.1.4.1.25506.8.35.9.1.2.1.2
+  HH3C-LSW-DEV-ADM-MIB::hh3cLswSysCpuRatio 1.3.6.1.4.1.25506.8.35.18.1.3
+  HH3C-LSW-DEV-ADM-MIB::hh3cLswSysMemoryRatio 1.3.6.1.4.1.25506.8.35.18.1.16
+
+  CPU and memory are the system's (on an IRF fabric or a chassis, the
+  master's). Memory is the percent in use alone: the sizes
+  (hh3cLswSysMemory .14, hh3cLswSysMemoryUsed .15, bytes) stay at
+  4,294,967,295 above that size by the MIB's own text, so they are not
+  read and no memory size is shown.
+
+  Gaps, stated and not guessed:
+  Temperature. hh3cLswSysTemperature (1.3.6.1.4.1.25506.8.35.18.1.17) and
+  hh3cEntityExtTemperature (HH3C-ENTITY-EXT-MIB) give a value whose unit
+  the MIB does not state, and no alarm state of their own: not read.
+  hh3cEntityExtErrorStatus has a sensorError state, but its table holds a
+  row for every physical entity, ports included, and the MIB does not say
+  which rows are sensors: not read.
+  Per-product support. HPE's MIB Companion for each switch says which
+  objects that model answers; it could not be retrieved. A switch that
+  does not answer one of these objects shows nothing for it.
+  Names. The two tables have no name column: items are named by their
+  number.
+  Version. hh3cLswSysVersion (1.3.6.1.4.1.25506.8.35.18.1.4) is
+  "information of the system version" in a form the MIB does not give.
+  The version is cut from sysDescr in the form Comware prints, which no
+  MIB specifies; another form gives no version.
+  Model and serial. Which entPhysicalIndex is the chassis is not stated;
+  row 1 is read, as discovery reads it for every device.
+  H3C-branded devices (sysObjectID under 1.3.6.1.4.1.25506.1) and HPE
+  Comware routers, wireless and security products (hpNetworking.2 to .4)
+  are not matched.
+  Not run against a device.

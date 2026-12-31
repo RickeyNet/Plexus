@@ -23,6 +23,7 @@ const ORG_DESCRIPTIONS: Record<CloudProvider, string> = {
   panorama: 'A Palo Alto Networks Panorama and the firewalls it manages',
   appgate: 'An Appgate SDP collective: its Controllers, Gateways, sites, entitlements and connected users',
   opnsense: 'An OPNsense firewall: its interfaces, gateways, VPN tunnels, routes and firmware audit',
+  vsphere: 'A VMware vCenter or one ESXi host: its clusters, hosts, virtual machines, datastores and virtual switches',
 };
 
 const CLOUD_DESCRIPTIONS: Record<CloudAccountProvider, string> = {

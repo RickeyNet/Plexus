@@ -32,9 +32,14 @@ added (`netcontrol/device_recognition.py`, `hosts.type_recognition`,
   stands until then. A type a person accepted is not changed back by a
   later discovery.
 
-Not built yet: identity at discovery, an administrator's own definitions
-(and so the "own before built-in" order), the pages, and the notices on the
-device and poller pages.
+Also built: administrator definitions, custom-first resolution and
+**Monitoring > Configure > Device definitions**. Preview shows raw counters
+and skips readers that depend on poll state. Changes including activation
+carry the editor's `updated_at`. Imports use the same numeric OIDs as
+built-in definitions.
+
+Not built yet: identity at discovery and the notices on the device and
+poller pages.
 
 ## Scope
 

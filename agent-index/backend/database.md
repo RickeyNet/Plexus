@@ -28,7 +28,7 @@ Do not read `routes/database.py` whole: grep `^def \|^async def \|^class ` or re
 - Callers do `import routes.database as db` and call `await db.get_host(...)`.
 - The bottom of `routes/database.py` does `from routes.db.<domain> import *` for each domain module; each module's `__all__` decides what lands on the facade.
 - Domain modules import the core back: `import routes.database as _dbcore` and `from routes.database import rows_to_list, row_to_dict, _LOGGER, _is_unique_violation` (circular import is fine because the star imports sit at the end of `database.py`). They open connections with `_dbcore.get_db()`.
-- **Not** star re-exported (import them explicitly): `latest_rows`, `like`, `scalars`, `change_events`, `object_scope`, `os_cves`, `server_agents`, `snmp_engine`, `sync`.
+- **Not** star re-exported (import them explicitly): `latest_rows`, `like`, `scalars`, `change_events`, `object_scope`, `os_cves`, `hyperv`, `server_agents`, `snmp_engine`, `sync`.
 - Find where `db.foo` lives: `grep -rn "def foo" routes/db/`.
 
 ## Dialect (translated per statement by `_plan_statement`, LRU-cached)

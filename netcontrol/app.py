@@ -75,6 +75,8 @@ from netcontrol.plugins import registry as plugin_registry
 from netcontrol.remote_poller_protocol import PATHS as REMOTE_POLLER_PATHS
 from netcontrol.routes import (
     alert_commands,
+    design_checks,
+    device_definitions as definition_routes,
     diagnosis,
     global_search,
     notification_channels,
@@ -2082,6 +2084,7 @@ async def lifespan(app: FastAPI):
     db.ensure_supported_db_engine()
     LOGGER.info("Starting Plexus API")
     await db.init_db()
+    await definition_routes.catalogue.refresh(force=True)
     await _ensure_default_admin()
     # Migrate users from auth.json if it exists
     await _migrate_auth_json_users()
@@ -2452,6 +2455,7 @@ async def lifespan(app: FastAPI):
             await close_all_caches()
         except Exception as exc:
             LOGGER.warning("client caches: shutdown failed: %s", type(exc).__name__)
+        definition_routes.catalogue.stop()
         executors.shutdown_pools()
         # Release DB connections last, after every consumer above has stopped.
         try:
@@ -3621,6 +3625,10 @@ app.include_router(
     dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
 )
 app.include_router(oid_profiles_admin_router, dependencies=[Depends(require_admin)])
+app.include_router(
+    definition_routes.router, dependencies=[Depends(require_auth), Depends(require_feature("monitoring"))]
+)
+app.include_router(definition_routes.admin_router, dependencies=[Depends(require_admin)])
 # REST pollers (netcontrol/rest_pollers.py): read with monitoring, the secret
 # masked; creating, changing, deleting and testing one is admin-only (the
 # poll sends the stored secret to its URL).
@@ -3678,6 +3686,12 @@ app.include_router(
 # jobs.write (checked in the handlers).
 app.include_router(
     running_checks.router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
+)
+# Design checks, which compare several devices on stored data: read with
+# monitoring, changed with monitoring.write; they send nothing to a device.
+app.include_router(
+    design_checks.router,
     dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
 )
 # Graph Export (PNG/SVG/embed URLs)

@@ -254,6 +254,21 @@ needs **monitoring**), `POST` (create), `PUT /{id}` and `DELETE /{id}`
 **monitoring.write** and are audit logged. A user limited to selected
 inventory groups can read the rules but not change them.
 
+### Windows log events
+
+A Windows server with the Plexus service can send chosen events of its
+System, Application and Security logs (see
+`deploy/windows/server-agent/README.md`; off until an administrator of the
+server names them). They are stored as events of that server (`transport`
+`agent`) and go through the rules like a received message, also while
+**Act on UDP messages** is off: they arrive over HTTPS with the server's own
+token. Each
+reads `WinEvent-<log>[<event number>]: <provider>: <text> (logged <time>)`, so
+a custom rule matches it with **contains** `WinEvent-System[7031]` or with a
+pattern over the text. No built-in rule matches them. When the service left
+events out of a report, one more event says how many
+(`WinEvent-System: 37 chosen event(s) were not sent: ...`).
+
 ### Scope and channels
 
 Every syslog rule, built-in or custom, applies to every device unless it
@@ -490,7 +505,8 @@ over UDP (see [Transports](#transports)).
 The syslog receiver has three listeners, each turned on and given its
 port under Settings > Syslog & Traps. They can run at the same time, so
 devices can move one by one. Every stored message records how it arrived
-(`transport`: `udp`, `tcp` or `tls`), shown in Monitoring > Events.
+(`transport`: `udp`, `tcp` or `tls`; `agent` for a
+[Windows log event](#windows-log-events)), shown in Monitoring > Events.
 
 | Listener | Default port | What it protects against |
 |---|---|---|

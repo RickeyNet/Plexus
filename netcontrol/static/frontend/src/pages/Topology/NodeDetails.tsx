@@ -49,6 +49,8 @@ import {
   searchTerms,
   sectionsMatch,
 } from './merakiHelpers';
+import { linkCertaintyLabel } from './virtualHosts';
+import { VirtualizationSection } from './VirtualizationSection';
 
 interface Props {
   node: TopologyNode;
@@ -562,6 +564,7 @@ function OverviewTab(props: {
               const peer = nodeById.get(peerId);
               const peerLabel = peer?.label ?? String(peerId);
               const proto = edgeProtocolLabel(edge, node, peer);
+              const certainty = linkCertaintyLabel(edge)?.toLowerCase();
               const util = edge.utilization;
               const stpKey = stpPortKey(edge.from_host_id ?? edge.from, edge.source_interface);
               const stp = stpStateByPort.get(stpKey);
@@ -579,6 +582,7 @@ function OverviewTab(props: {
                   <div className="text-muted" style={{ fontSize: '0.72rem' }}>
                     {abbreviateInterface(edge.source_interface) || '-'} ↔{' '}
                     {abbreviateInterface(edge.target_interface) || '-'} · {proto}
+                    {certainty ? ` · ${certainty}` : ''}
                   </div>
                   {util && (
                     <div
@@ -620,6 +624,8 @@ function OverviewTab(props: {
           </div>
         </>
       )}
+
+      {node.virtualization && <VirtualizationSection virtualization={node.virtualization} />}
 
       {canAddToInventory(node) && (
         <button

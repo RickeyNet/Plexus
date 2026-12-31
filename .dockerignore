@@ -91,6 +91,12 @@ Thumbs.db
 # Deploy scripts (not needed inside container; entrypoint is copied at build time)
 deploy/*
 !deploy/docker-entrypoint.sh
+# Source package downloaded from Settings > Monitoring > Server agents.
+!deploy/windows/server-agent/Install-PlexusServerAgent.ps1
+!deploy/windows/server-agent/Uninstall-PlexusServerAgent.ps1
+!deploy/windows/server-agent/Send-PlexusReport.ps1
+!deploy/windows/server-agent/PlexusServerAgent.psd1
+!deploy/windows/server-agent/PlexusServerAgent.psm1
 # The deploy guides shown under Help.
 !deploy/DEPLOYMENT.md
 !deploy/FIREWALL.md

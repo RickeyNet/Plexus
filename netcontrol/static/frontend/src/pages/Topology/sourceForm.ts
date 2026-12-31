@@ -9,6 +9,7 @@ import type {
   OpnsenseBuildOptions,
   OrgBuildOptions,
   PanoramaBuildOptions,
+  VsphereBuildOptions,
 } from '@/api/meraki';
 
 import {
@@ -20,6 +21,7 @@ import {
   FALLBACK_OPNSENSE_OPTIONS,
   FALLBACK_OPTIONS,
   FALLBACK_PANORAMA_OPTIONS,
+  FALLBACK_VSPHERE_OPTIONS,
 } from './merakiHelpers';
 
 /**
@@ -200,6 +202,24 @@ export const opnsenseForm = {
   },
 };
 
+export const vsphereForm = {
+  fromRecord: (existing: MerakiOrg | null, defaults: OrgBuildOptions) => recordValues(existing, defaults),
+  toPayload: (values: SourceFormValues) =>
+    recordPayload(values, 'vsphere', {
+      username: text(values, 'username').trim(),
+      ca_pem: text(values, 'ca_pem').trim(),
+    }),
+  /** Why the CA certificate cannot be saved, or null. The server checks that it parses. */
+  validate(values: SourceFormValues): string | null {
+    const pem = text(values, 'ca_pem').trim();
+    if (!pem) return null;
+    if (/PRIVATE KEY/.test(pem)) return 'CA certificate: paste the certificate only, never a private key.';
+    return /-----BEGIN CERTIFICATE-----[\s\S]+-----END CERTIFICATE-----/.test(pem)
+      ? null
+      : 'CA certificate: paste it in PEM form, from -----BEGIN CERTIFICATE----- to -----END CERTIFICATE-----.';
+  },
+};
+
 /** True when every required field has a non-blank value. */
 export function isSourceFormReady(fields: readonly RequiredRule[], values: SourceFormValues, isEdit: boolean): boolean {
   return fields.every((f) => {
@@ -240,6 +260,7 @@ export interface SourceDefaults {
   panorama_default_options?: PanoramaBuildOptions;
   appgate_default_options?: AppgateBuildOptions;
   opnsense_default_options?: OpnsenseBuildOptions;
+  vsphere_default_options?: VsphereBuildOptions;
 }
 
 /** The server's default build options for a provider, or the built-in fallback until they load. */
@@ -257,5 +278,7 @@ export function defaultOptionsFor(provider: CloudProvider, data: SourceDefaults 
       return data?.appgate_default_options ?? FALLBACK_APPGATE_OPTIONS;
     case 'opnsense':
       return data?.opnsense_default_options ?? FALLBACK_OPNSENSE_OPTIONS;
+    case 'vsphere':
+      return data?.vsphere_default_options ?? FALLBACK_VSPHERE_OPTIONS;
   }
 }

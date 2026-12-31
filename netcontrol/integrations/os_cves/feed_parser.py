@@ -23,6 +23,9 @@ Formats (docs/os-cve-feeds.md):
   that needs it undecided (counted ``incomplete``), never not-vulnerable.
 - ``debian-tracker``: the Debian Security Tracker JSON, for one release.
 - ``arch-json``: the Arch Linux Security Tracker advisory groups.
+- ``msrc-cvrf``: Microsoft's monthly security update documents (CVRF 1.1
+  XML), several in one file, oldest first, each after a line that gives
+  its length in bytes. Only the Windows Server products are read.
 
 Records, one per line, fields separated by a tab:
 
@@ -36,6 +39,13 @@ Records, one per line, fields separated by a tab:
   ``version`` with a flavour of ``extra``, on machine class ``name`` when
   one is given), ``kernel_lt`` (the running
   kernel's version is below ``version``), ``true`` and ``unknown``.
+  Windows (``name`` is the build family, ``10.0.20348``): ``win_lt`` (the
+  server's build is below ``version``, and update ``extra`` is not
+  installed), ``win_alt`` (the same for a fix that has a later alternative:
+  a build at or above ``version`` is undecided without the update),
+  ``win_kb`` (undecided unless update ``extra`` is installed), ``win_any``
+  (no fix) and ``win_floor`` (in no clause: the oldest build of the family
+  the documents judge completely).
 - ``C clause test``: clause ``clause`` is the AND of its tests.
 - ``S set clause``: set ``set`` is the OR of its clauses.
 - ``D cve severity set package``: a vulnerability, present when its set is.
@@ -529,6 +539,193 @@ def arch_json(path: str, out) -> None:
     writer.end()
 
 
+# ── Microsoft security update documents (CVRF) ──────────────────────────────
+
+_CVRF = "{http://www.icasi.org/CVRF/schema/cvrf/1.1}"
+_PROD = "{http://www.icasi.org/CVRF/schema/prod/1.1}"
+_VULN = "{http://www.icasi.org/CVRF/schema/vuln/1.1}"
+MAX_CVRF_DOCUMENTS = 24
+_WINDOWS_SERVER = "Windows Server "
+_WINDOWS_BUILD = re.compile(r"(10\.0\.[0-9]{1,6})\.([0-9]{1,6})")
+_WINDOWS_UPDATE = re.compile(r"[0-9]{4,9}")
+# The fixes that raise the build of the server itself. A fix of any other
+# kind (a servicing stack update has a build of its own) is known only by
+# its update number.
+_CUMULATIVE = "Security Update"
+_BUILD_FIXES = (_CUMULATIVE, "Security Hotpatch Update")
+_MSRC_SEVERITY = {"critical": "critical", "important": "high", "moderate": "medium", "low": "low"}
+_SEVERITY_ORDER = ("unknown", "low", "medium", "high", "critical")
+
+
+class _Slice:
+    """The next ``length`` bytes of ``raw`` as a file of their own."""
+
+    def __init__(self, raw, length: int) -> None:
+        self._raw = raw
+        self.left = length
+
+    def read(self, size: int = -1) -> bytes:
+        if size is None or size < 0:
+            size = 1024 * 1024
+        chunk = self._raw.read(min(size, self.left))
+        self.left -= len(chunk)
+        return chunk
+
+
+def _product_ids(element) -> set[str]:
+    return {(child.text or "").strip() for child in element.iterfind(_VULN + "ProductID")}
+
+
+def _cvrf_vulnerability(
+    element,
+) -> tuple[str, set[str], list[tuple[str, set[str]]], list[tuple[str, str, str, set[str]]]]:
+    """One vulnerability: its CVE, the affected product ids, the severity
+    per product and the vendor fixes ``(kind, update, build, products)``."""
+    affected: set[str] = set()
+    for status in element.iterfind(f"{_VULN}ProductStatuses/{_VULN}Status"):
+        if status.get("Type") == "Known Affected":
+            affected |= _product_ids(status)
+    severities = [
+        ((threat.findtext(_VULN + "Description") or "").strip().lower(), _product_ids(threat))
+        for threat in element.iterfind(f"{_VULN}Threats/{_VULN}Threat")
+        if threat.get("Type") == "Severity"
+    ]
+    fixes = []
+    for remediation in element.iterfind(f"{_VULN}Remediations/{_VULN}Remediation"):
+        if remediation.get("Type") != "Vendor Fix":
+            continue
+        products = _product_ids(remediation)
+        affected |= products
+        fixes.append(
+            (
+                (remediation.findtext(_VULN + "SubType") or "").strip(),
+                (remediation.findtext(_VULN + "Description") or "").strip(),
+                (remediation.findtext(_VULN + "FixedBuild") or "").strip(),
+                products,
+            )
+        )
+    return (element.findtext(_VULN + "CVE") or "").strip(), affected, severities, fixes
+
+
+def _read_cvrf(source) -> tuple[set[str], list[tuple]]:
+    """The Windows Server product ids and the vulnerabilities of one
+    document, in one streaming pass that drops each part once it is read."""
+    from defusedxml.ElementTree import iterparse  # stdlib-only sandbox: defusedxml is the one extra
+
+    servers: set[str] = set()
+    vulnerabilities: list[tuple] = []
+    stack: list = []
+    for event, element in iterparse(source, events=("start", "end"), forbid_dtd=True):
+        if event == "start":
+            if not stack and element.tag != _CVRF + "cvrfdoc":
+                raise FeedError("not a security update document")
+            stack.append(element)
+            continue
+        if element.tag == _PROD + "FullProductName":
+            if (element.text or "").strip().startswith(_WINDOWS_SERVER) and element.get("ProductID"):
+                servers.add(element.get("ProductID"))
+        elif element.tag == _VULN + "Vulnerability" and len(stack) == 2:
+            vulnerabilities.append(_cvrf_vulnerability(element))
+        if len(stack) == 2:
+            stack[0].remove(element)
+        stack.pop()
+    if not servers or not vulnerabilities:
+        # Every month has Windows Server fixes; a document without them is not one to judge by.
+        raise FeedError("the document names no Windows Server product")
+    return servers, vulnerabilities
+
+
+def _cvrf_documents(path: str) -> list[tuple[set[str], list[tuple]]]:
+    documents: list[tuple[set[str], list[tuple]]] = []
+    total = 0
+    with open(path, "rb") as stream:
+        while True:
+            header = stream.readline(32)
+            if not header:
+                break
+            if not header.endswith(b"\n") or not header[:-1].isdigit():
+                raise FeedError("invalid document length")
+            length = int(header)
+            total += length
+            if total > MAX_XML_BYTES or len(documents) >= MAX_CVRF_DOCUMENTS:
+                raise FeedError("feed exceeds the size limit")
+            part = _Slice(stream, length)
+            documents.append(_read_cvrf(part))
+            if part.left:
+                raise FeedError("a document ended early")
+    if not documents:
+        raise FeedError("no security update document")
+    return documents
+
+
+def msrc_cvrf(path: str, out) -> None:
+    documents = _cvrf_documents(path)
+    # The build family (one per release) of each product, from its fixes.
+    families: dict[str, set[str]] = {}
+    for servers, vulnerabilities in documents:
+        for _cve, _affected, _severities, fixes in vulnerabilities:
+            for kind, _update, build, products in fixes:
+                match = _WINDOWS_BUILD.fullmatch(build) if kind in _BUILD_FIXES else None
+                if match:
+                    for product in products & servers:
+                        families.setdefault(product, set()).add(match[1])
+
+    def of(products: set[str], servers: set[str]) -> set[str]:
+        return {family for product in products & servers for family in families.get(product, ())}
+
+    entries: dict[tuple[str, str], tuple[str, list[tuple[str, str, str, str]], str]] = {}
+    floors: dict[str, str] = {}
+    for servers, vulnerabilities in documents:  # oldest first: a later document replaces an earlier entry
+        newest: dict[str, tuple[int, str]] = {}
+        for cve, affected, severities, fixes in vulnerabilities:
+            builds: dict[str, set[tuple[int, str, str]]] = {}
+            loose: dict[str, set[str]] = {}
+            fixed: set[str] = set()
+            for kind, update, build, products in fixes:
+                products = products & servers
+                if not products:
+                    continue
+                fixed |= products
+                update = update if _WINDOWS_UPDATE.fullmatch(update) else ""
+                match = _WINDOWS_BUILD.fullmatch(build) if kind in _BUILD_FIXES else None
+                if match is None:
+                    for family in of(products, servers):
+                        loose.setdefault(family, set()).add(update)
+                    continue
+                revision = int(match[2])
+                builds.setdefault(match[1], set()).add((revision, build, update))
+                if kind == _CUMULATIVE and revision > newest.get(match[1], (-1, ""))[0]:
+                    newest[match[1]] = (revision, build)
+            unfixed = of(affected - fixed, servers)
+            rating: dict[str, str] = {}
+            for text, products in severities:
+                level = _MSRC_SEVERITY.get(text, "unknown")
+                for family in of(products, servers):
+                    if _SEVERITY_ORDER.index(level) > _SEVERITY_ORDER.index(rating.get(family, "unknown")):
+                        rating[family] = level
+            for family in builds.keys() | loose.keys() | unfixed:
+                ranked = sorted(builds.get(family, ()))
+                rows = [
+                    ("win_lt" if index == len(ranked) - 1 else "win_alt", family, build, update)
+                    for index, (_revision, build, update) in enumerate(ranked)
+                ]
+                rows += [("win_kb", family, "", update) for update in sorted(loose.get(family, ()))]
+                if not rows:
+                    rows = [("win_any", family, "", "")]  # affected, and no fix is published
+                update = ranked[-1][2] if ranked else next((u for u in sorted(loose.get(family, ())) if u), "")
+                entries[(cve, family)] = (rating.get(family, "unknown"), rows, f"KB{update}" if update else "windows")
+        for family, (_revision, build) in newest.items():
+            # The cumulative update of the oldest month that has the family:
+            # a server at or above it has every earlier fix.
+            floors.setdefault(family, build)
+    writer = Writer(out)
+    for family in sorted(floors):
+        writer.test([("win_floor", family, floors[family], "")])
+    for (cve, _family), (level, rows, package) in sorted(entries.items()):
+        writer.definition(cve, level, [tuple(writer.test([row]) for row in rows)], package)
+    writer.end()
+
+
 # ── Landlock confinement (Linux) ────────────────────────────────────────────
 # Constants and layouts from the kernel's include/uapi/linux/landlock.h and
 # Documentation/userspace-api/landlock.rst. The three system calls have the
@@ -755,6 +952,8 @@ def main(argv: list[str], out: TextIO) -> int:
             debian_tracker(argv[1], argv[2], out)
         elif len(argv) == 2 and argv[0] == "arch-json":
             arch_json(argv[1], out)
+        elif len(argv) == 2 and argv[0] == "msrc-cvrf":
+            msrc_cvrf(argv[1], out)
         else:
             return 64
         out.flush()

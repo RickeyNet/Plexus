@@ -67,6 +67,7 @@ __all__ = [
     "upsert_vlan_definition",
     "delete_vlan_definitions_except",
     "get_vlan_definitions_for_host",
+    "get_vlan_ids_for_hosts",
     "insert_topology_change",
     "get_topology_changes",
     "get_topology_changes_count",
@@ -600,7 +601,8 @@ async def replace_interface_inventory_by_name(host_id: int, rows: list[dict]) ->
     next free negative ifIndex below the host's lowest (-1 first). Rows with
     a negative ifIndex whose name this read did not list are deleted; rows
     with an SNMP ifIndex are never deleted here. Each row carries ``name``
-    and the ``_INTERFACE_INVENTORY_FIELDS``. Returns the number of ports written.
+    and the ``_INTERFACE_INVENTORY_FIELDS``, and may carry ``mtu`` and
+    ``native_vlan`` (0 or absent: not read). Returns the number of ports written.
     """
     db = await _dbcore.get_db()
     try:
@@ -618,22 +620,24 @@ async def replace_interface_inventory_by_name(host_id: int, rows: list[dict]) ->
                 continue
             seen.add(name)
             values = tuple(row[field] for field in _INTERFACE_INVENTORY_FIELDS)
+            extra = (int(row.get("mtu") or 0), int(row.get("native_vlan") or 0))
             if name in existing:
                 await db.execute(
                     """UPDATE interface_inventory SET
                            description = ?, admin_state = ?, oper_state = ?, speed_mbps = ?,
-                           duplex = ?, access_vlan = ?, trunk_vlans = ?, collected_at = datetime('now')
+                           duplex = ?, access_vlan = ?, trunk_vlans = ?, mtu = ?, native_vlan = ?,
+                           collected_at = datetime('now')
                        WHERE host_id = ? AND if_index = ?""",
-                    (*values, host_id, existing[name]),
+                    (*values, *extra, host_id, existing[name]),
                 )
                 continue
             lowest -= 1
             await db.execute(
                 """INSERT INTO interface_inventory
                    (host_id, if_index, name, description, admin_state, oper_state,
-                    speed_mbps, duplex, last_change, access_vlan, trunk_vlans, collected_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, datetime('now'))""",
-                (host_id, lowest, name, *values),
+                    speed_mbps, duplex, last_change, access_vlan, trunk_vlans, mtu, native_vlan, collected_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, datetime('now'))""",
+                (host_id, lowest, name, *values, *extra),
             )
         stale = [index for index, name in current if index < 0 and (name not in seen or existing[name] != index)]
         if stale:
@@ -741,6 +745,27 @@ async def delete_vlan_definitions_except(host_id: int, vlan_ids: list[int]) -> i
             cursor = await db.execute("DELETE FROM vlan_definitions WHERE host_id = ?", (host_id,))
         await db.commit()
         return cursor.rowcount
+    finally:
+        await db.close()
+
+
+async def get_vlan_ids_for_hosts(host_ids: list[int]) -> dict[int, set[int]]:
+    """``host_id -> the VLAN ids defined on it`` for the hosts that have any
+    stored: a host whose VLAN table was never read has no entry."""
+    wanted = sorted({int(h) for h in host_ids})
+    if not wanted:
+        return {}
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        placeholders = ",".join("?" * len(wanted))
+        cursor = await db.execute(
+            f"SELECT host_id, vlan_id FROM vlan_definitions WHERE host_id IN ({placeholders})",  # nosec B608 - placeholders only
+            tuple(wanted),
+        )
+        found: dict[int, set[int]] = {}
+        for row in rows_to_list(await cursor.fetchall()):
+            found.setdefault(int(row["host_id"]), set()).add(int(row["vlan_id"]))
+        return found
     finally:
         await db.close()
 

@@ -4,22 +4,27 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import io
 import json
 import re
+import zipfile
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import routes.database as db
 from fastapi import APIRouter, HTTPException, Query, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
-from routes.db import server_agents as store
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator, model_validator
+from routes.db import hyperv as hyperv_store, server_agents as store
 
-from netcontrol import server_agent_protocol as protocol
+from netcontrol import server_agent_events, server_agent_protocol as protocol, syslog_rules
 from netcontrol.integrations import os_cves
+from netcontrol.integrations.hyperv import records as hyperv_records
+from netcontrol.integrations.hyperv.report import VirtualizationReport
 from netcontrol.integrations.traffic import parse_time
 from netcontrol.mcp.auth import extract_bearer, generate_token, hash_token
 from netcontrol.object_scope import scope_exempt, scoped
-from netcontrol.routes import host_monitor as posture
+from netcontrol.routes import host_monitor as posture, hyperv_monitoring, hyperv_virtualization
 from netcontrol.routes.host_monitor import (
     Check,
     CveCheck,
@@ -95,10 +100,41 @@ class ZfsCheck(Check):
     pools: list[ZfsPool] | None = Field(default=None, max_length=protocol.MAX_ARRAYS)
 
 
+class WindowsStorageItem(BaseModel):
+    model_config = _STRICT
+    name: Text
+    health: Literal["healthy", "degraded", "failed", "unknown"]
+    read_only: bool | None = None
+
+
+class WindowsStorageRead(BaseModel):
+    model_config = _STRICT
+    status: Literal["ok"]
+    total: Count
+    items: list[WindowsStorageItem] = Field(max_length=protocol.MAX_ARRAYS)
+
+
+class PhysicalDiskRead(WindowsStorageRead):
+    items: list[WindowsStorageItem] = Field(max_length=protocol.MAX_DISKS)
+
+
+class WindowsStorageError(BaseModel):
+    model_config = _STRICT
+    status: Literal["error"]
+
+
+class WindowsStorage(BaseModel):
+    model_config = _STRICT
+    physical_disks: PhysicalDiskRead | WindowsStorageError
+    pools: WindowsStorageRead | WindowsStorageError
+    virtual_disks: WindowsStorageRead | WindowsStorageError
+
+
 class Storage(BaseModel):
     model_config = _STRICT
     md: MdCheck
     zfs: ZfsCheck
+    windows: WindowsStorage | None = None
 
 
 class SmartDisk(BaseModel):
@@ -113,6 +149,69 @@ class SmartCheck(Check):
     disks: list[SmartDisk] | None = Field(default=None, max_length=protocol.MAX_DISKS)
 
 
+EventLog = Literal["System", "Application", "Security"]  # protocol.EVENT_LOGS
+Record = Annotated[int, Field(ge=0, le=2**63 - 1)]
+
+
+class WindowsEvent(BaseModel):
+    """One event of a Windows log, as the agent read it."""
+
+    model_config = _STRICT
+    record: Record  # its number in the log; a cleared log starts again
+    id: Annotated[int, Field(ge=0, le=65535)]
+    level: Literal["critical", "error", "warning", "information", "verbose", "audit_success", "audit_failure"]
+    provider: Text
+    time: Annotated[str, Field(pattern=r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$")]
+    message: Annotated[str, Field(max_length=protocol.MAX_EVENT_MESSAGE)]
+
+    @field_validator("time")
+    @classmethod
+    def _is_a_time(cls, value: str) -> str:
+        server_agent_events.event_time(value)
+        return value
+
+
+class EventLogRead(BaseModel):
+    """The chosen events of one log since the agent's last accepted report."""
+
+    model_config = _STRICT
+    log: EventLog
+    status: Literal["ok"]
+    last: Record  # the record the agent read to; the next report starts after it
+    dropped: Annotated[int, Field(ge=0, le=2**31 - 1)]  # chosen events past the limit, not sent
+    items: list[WindowsEvent] = Field(max_length=protocol.MAX_EVENTS)
+
+    @model_validator(mode="after")
+    def _oldest_first_within_the_read(self) -> EventLogRead:
+        records = [item.record for item in self.items]
+        if records != sorted(set(records)) or (records and records[-1] > self.last):
+            raise ValueError("events are sent oldest first, once each, up to the record read to")
+        if self.dropped and len(records) < protocol.MAX_EVENTS:
+            raise ValueError("events are left out only past the limit")
+        return self
+
+
+class EventLogError(BaseModel):
+    model_config = _STRICT
+    log: EventLog
+    status: Literal["error"]  # the agent could not read the log; nothing was sent
+
+
+class EventsCheck(BaseModel):
+    """Windows log events; an agent sends them only when its configuration names some."""
+
+    model_config = _STRICT
+    logs: list[Annotated[EventLogRead | EventLogError, Field(discriminator="status")]] = Field(
+        max_length=len(protocol.EVENT_LOGS)
+    )
+
+    @model_validator(mode="after")
+    def _each_log_once(self) -> EventsCheck:
+        if len({section.log for section in self.logs}) != len(self.logs):
+            raise ValueError("a report names each log once")
+        return self
+
+
 class HealthReport(Report):
     kind: Literal["health"]
     release: Text
@@ -125,15 +224,58 @@ class HealthReport(Report):
     services: dict[Text, Text] = Field(max_length=protocol.MAX_UNITS)
     docker: DockerCheck
     storage: Storage | None = None  # agents before storage readings omit it
+    events: EventsCheck | None = None  # Windows agents told to send log events
+
+    @model_validator(mode="after")
+    def _only_windows_sends_events(self) -> HealthReport:
+        if self.events is not None and self.distro != "windows":
+            raise ValueError("only a Windows report has log events")
+        return self
+
+
+class FirewallProfile(BaseModel):
+    """One Windows Firewall profile. None is a value the agent could not read."""
+
+    model_config = _STRICT
+    name: Literal["domain", "private", "public"]
+    enabled: bool | None = None
+    inbound: Literal["block", "allow"] | None = None
+    connected: bool | None = None  # a connected network uses this profile
 
 
 class Firewall(Check):
-    backend: Literal["ufw", "firewalld", "nftables"] | None = None
+    backend: Literal["ufw", "firewalld", "nftables", "windows"] | None = None
     active: bool | None = None
     incoming: Literal["deny", "reject", "allow"] | None = None
     default_zone: Text | None = None
     active_zones: list[Text] | None = Field(default=None, max_length=32)
     input_policies: list[Text] | None = Field(default=None, max_length=8)
+    profiles: list[FirewallProfile] | None = Field(default=None, max_length=3)
+
+    @model_validator(mode="after")
+    def _windows_sends_its_profiles(self) -> Firewall:
+        # Plexus judges a Windows firewall from its three profiles alone, so a
+        # completed read without them, or with a verdict of its own, is refused.
+        windows = self.backend == "windows"
+        if self.profiles is not None and not windows:
+            raise ValueError("only a Windows report has firewall profiles")
+        if windows and self.status == "ok":
+            if {profile.name for profile in self.profiles or []} != {"domain", "private", "public"}:
+                raise ValueError("a Windows firewall read names its three profiles once each")
+            if self.active is not None or self.incoming is not None:
+                raise ValueError("a Windows firewall read is judged from its profiles")
+        return self
+
+
+class DefenderCheck(Check):
+    """Microsoft Defender on a Windows server. None is a value the agent could not read."""
+
+    model_config = _STRICT
+    # off: the antivirus service is not running; passive: another product is the active antivirus.
+    mode: Literal["active", "passive", "off"] | None = None
+    antivirus_enabled: bool | None = None
+    realtime_enabled: bool | None = None
+    signature_age_days: Annotated[int, Field(ge=0, le=100_000)] | None = None
 
 
 class ServerCves(CveCheck):
@@ -152,7 +294,7 @@ OsField = Annotated[str, Field(max_length=200)]
 
 class PostureReport(Report):
     kind: Literal["posture"]
-    source: Literal["canonical", "dnf", "arch", "debian"] | None = None
+    source: Literal["canonical", "dnf", "arch", "debian", "windows"] | None = None
     # os-release VERSION_ID and VERSION_CODENAME and the running kernel; earlier agents omit them.
     release: OsField | None = None
     codename: OsField | None = None
@@ -165,9 +307,10 @@ class PostureReport(Report):
     unattended: UnattendedCheck | None = None
     image_cves: ImagesCheck | None = None
     smart: SmartCheck | None = None
+    defender: DefenderCheck | None = None  # Windows agents only
 
 
-_BODY = TypeAdapter(Annotated[HealthReport | PostureReport, Field(discriminator="kind")])
+_BODY = TypeAdapter(Annotated[HealthReport | PostureReport | VirtualizationReport, Field(discriminator="kind")])
 
 
 def metric_rows(report: HealthReport) -> list[tuple[str, str, float]]:
@@ -203,17 +346,72 @@ async def receive_report(request: Request) -> Response:
         report = _BODY.validate_json(raw)
     except ValidationError:
         raise HTTPException(422, "Invalid server agent report") from None
+    if isinstance(report, VirtualizationReport):
+        # Its own store and its own pace: it is no check-in and replaces no health or posture report.
+        await _receive_virtualization(digest, report)
+        return Response(status_code=204)
     samples = metric_rows(report) if isinstance(report, HealthReport) else []
-    if not await store.ingest(digest, report.model_dump(mode="json", exclude_none=True), samples):
+    body = report.model_dump(mode="json", exclude_none=True)
+    taken: list[tuple[int, str]] = []
+    taker: store.EventTaker | None = None
+    if isinstance(report, HealthReport) and report.events is not None:
+        logs = body["events"]["logs"]
+        # The stored report keeps the counts; the events themselves go to Monitoring > Events.
+        body["events"] = server_agent_events.summary(body["events"])
+
+        def take(host_id: int, cursor: dict[str, Any]) -> tuple[dict[str, Any], list[tuple[str, str]]]:
+            after, rows = server_agent_events.take(cursor, logs)
+            taken.extend((host_id, text) for _severity, text in rows)
+            return after, rows
+
+        taker = take
+
+    if not await store.ingest(digest, body, samples, taker, protocol.EVENT_TRANSPORT):
         if not await store.authenticated(digest):
             raise _denied()
         raise HTTPException(429, "Reports arrived too quickly")
+    if taken:
+        # Stored already: a rule failure costs an alert, never the events or the check-in.
+        try:
+            await syslog_rules.process_syslog_batch(taken)
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("Windows event rules failed for %d event(s) (%s)", len(taken), type(exc).__name__)
     if isinstance(report, PostureReport) and report.packages is not None:
         try:
             await os_cves.want(report.distro, report.release or "", report.codename or "")
         except Exception as exc:  # noqa: BLE001 - the report is stored; the feed is fetched on the next read
             LOGGER.warning("Package feed request failed (%s)", type(exc).__name__)
     return Response(status_code=204)
+
+
+async def _receive_virtualization(digest: str, report: VirtualizationReport) -> None:
+    """Store what a Hyper-V server reports of itself. The records follow in
+    the next pass of ``server_agent_loop`` (``hyperv_monitoring.run_pass``), so a large
+    report never keeps the agent waiting and one stored before a restart is
+    still used after it."""
+    body = report.model_dump(mode="json", exclude_none=True)
+    uids, complete = hyperv_records.sighted(body["hyperv"])
+    host_id = await hyperv_store.ingest(digest, body, uids, complete, protocol.VIRTUALIZATION_MIN_SECONDS)
+    if host_id is None:
+        if not await store.authenticated(digest):
+            raise _denied()
+        raise HTTPException(429, "Reports arrived too quickly")
+
+
+async def agent_virtualization(host_id: int) -> dict[str, Any] | None:
+    """What the host's latest virtualization report says, for its detail:
+    when it came, whether the Hyper-V role is there and was read, the count
+    of machines, the virtual switches, the virtual disks, the failover
+    cluster and what the sync did with it. ``None``: the agent sent none."""
+    row = await hyperv_store.summary(host_id)
+    if row is None:
+        return None
+    return {
+        "received_at": row["received_at"],
+        "synced_at": row["synced_at"],
+        **hyperv_records.detail(row["report"].get("hyperv") or {}),
+        "sync": row["sync"],
+    }
 
 
 @admin_router.get("")
@@ -224,6 +422,33 @@ async def list_agents(response: Response, after: int = Query(0, ge=0)) -> dict:
     return {"agents": rows[:100], "next": rows[99]["host_id"] if len(rows) > 100 else None}
 
 
+@admin_router.get("/windows/installer.zip", response_class=Response)
+@scoped("admin")
+def windows_installer() -> Response:
+    """Ship only the matching release's scripts, never local settings or credentials."""
+    directory = Path(__file__).resolve().parents[2] / "deploy" / "windows" / "server-agent"
+    files = (
+        "Install-PlexusServerAgent.ps1",
+        "Uninstall-PlexusServerAgent.ps1",
+        "Send-PlexusReport.ps1",
+        "PlexusServerAgent.psd1",
+        "PlexusServerAgent.psm1",
+    )
+    package = io.BytesIO()
+    try:
+        with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED) as archive:
+            for name in files:
+                archive.writestr(name, (directory / name).read_bytes())
+    except OSError:
+        LOGGER.exception("Cannot read the Windows server installer")
+        raise HTTPException(503, "Windows installer unavailable in this installation") from None
+    return Response(
+        package.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="PlexusServerAgent.zip"', "Cache-Control": "no-store"},
+    )
+
+
 @admin_router.get("/{host_id}")
 @scoped("admin")
 async def agent_detail(host_id: int, response: Response) -> dict:
@@ -232,6 +457,7 @@ async def agent_detail(host_id: int, response: Response) -> dict:
         raise HTTPException(404, "Server agent not enrolled")
     if row.get("posture"):
         row["posture"]["cves"] = await agent_cves(host_id, row["posture_at"], row["posture"])
+    row["virtualization"] = await agent_virtualization(host_id)
     response.headers["Cache-Control"] = "no-store"
     return row
 
@@ -298,6 +524,13 @@ async def revoke_agent(host_id: int, request: Request) -> Response:
         for metric in _METRICS:
             await db.resolve_monitoring_alerts(_alert_key(host_id, metric))
         posture.forget_assessment(f"agent:{host_id}")
+    try:
+        # Its Hyper-V report went with the enrollment: the machines it held are kept, offline.
+        await hyperv_virtualization.retire_unreported_machines()
+    except Exception as exc:  # noqa: BLE001 - the agent is revoked; the next sync retires them
+        LOGGER.warning("Hyper-V machines of host %s were not retired (%s)", host_id, type(exc).__name__)
+    # Its server and the machines no server holds now are no longer followed; their alerts close.
+    await hyperv_monitoring.forget_removed()
     await _audit_action(request, host_id, "revoked")
     return Response(status_code=204)
 
@@ -329,18 +562,44 @@ def conditions(row: dict, now: datetime) -> dict[str, tuple[str | None, float | 
     if containers is not None:
         result["server_container"] = containers
     report = row.get("posture") if fresh_posture(row, now) else None
-    storage = _storage(health.get("storage"), (report or {}).get("smart"))
+    if health.get("distro") == "windows":
+        storage = _windows_storage((health.get("storage") or {}).get("windows"))
+    else:
+        storage = _storage(health.get("storage"), (report or {}).get("smart"))
     if storage is not None:
         result["server_storage"] = storage
     if report is not None:
         # The package CVE check is the server's assessment (evaluate_agents puts it in the row).
-        result.update(posture.posture_conditions(row.get("cves"), report.get("firewall")))
+        result.update(posture.posture_conditions(row.get("cves"), report.get("firewall"), report.get("defender")))
     return result
 
 
 def fresh_posture(row: dict, now: datetime) -> bool:
     posture_at = parse_time(row.get("posture_at"))
     return posture_at is not None and (now - posture_at).total_seconds() < protocol.POSTURE_STALE_SECONDS
+
+
+def _windows_storage(windows: dict | None) -> tuple[str | None, float | None] | None:
+    """All three Windows checks travel in the heartbeat, independent of Linux SMART."""
+    if not windows:  # older agents
+        return None
+    known = True
+    problems = []
+    for key, label in (("physical_disks", "physical disk"), ("pools", "storage pool"), ("virtual_disks", "virtual disk")):
+        check = windows[key]
+        if check["status"] != "ok":
+            known = False
+            continue
+        items = check["items"]
+        if len(items) != check["total"] or any(item["health"] == "unknown" for item in items):
+            known = False
+        for state in ("degraded", "failed"):
+            count = sum(item["health"] == state for item in items)
+            if count:
+                problems.append((count, f"{count} {label}(s) {state}"))
+    if problems:
+        return "; ".join(text for _, text in problems), float(sum(count for count, _ in problems))
+    return (None, None) if known else None
 
 
 def _storage(storage: dict | None, smart: dict | None) -> tuple[str | None, float | None] | None:
@@ -403,6 +662,7 @@ async def _evaluate_agent(row: dict, opened: set[str]) -> None:
             updates=report.get("updates"),
             firewall=report.get("firewall"),
             docker=(row.get("health") or {}).get("docker"),
+            defender=report.get("defender"),
         )
         await store.record_posture_history(host, str(row["posture_at"]), samples)
 
@@ -437,3 +697,8 @@ async def server_agent_loop() -> None:
             await evaluate_all()
         except Exception as exc:
             LOGGER.warning("Server agent evaluation failed (%s)", type(exc).__name__)
+        try:
+            # The sync of the reports that wait, then availability, values and alerts.
+            await hyperv_monitoring.run_pass()
+        except Exception as exc:
+            LOGGER.warning("Hyper-V sync failed (%s)", type(exc).__name__)

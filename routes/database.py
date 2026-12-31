@@ -9,6 +9,7 @@ portable SQLite-style SQL dialect (``?`` placeholders, ``datetime('now')``,
 Tables:
     inventory_groups  - device groups (name, description)
     hosts             - individual devices linked to a group
+    device_definitions - administrator SNMP definitions, separate from shipped files
     playbooks         - registered automation scripts
     templates         - reusable config snippets
     credentials       - encrypted SSH credentials per inventory group
@@ -93,6 +94,9 @@ Tables:
     single_point_runs      - runs of the single point of failure check, with their list (migration 0268)
     single_point_states    - what that check last decided for each device, link and circuit, its open
                              alert and who accepted it as known (migration 0269)
+    design_checks          - checks that compare several devices, with design_check_results (the newest
+                             result per subject) and design_check_exceptions (a failure accepted
+                             until a date; migration 0273)
     mac_watches            - the watched MAC addresses and where each was last seen, with mac_new_rules (where
                              an address never seen before raises an alert), mac_known_addresses (every address
                              ever seen, per switch or Meraki network and VLAN) and switch_port_use (when each
@@ -2260,6 +2264,67 @@ CREATE TABLE IF NOT EXISTS single_point_states (
     PRIMARY KEY (kind, ref)
 );
 
+-- 0273: design checks compare several devices with each other
+-- (netcontrol/routes/design_checks.py, routes/db/design_checks.py).
+-- selection_json holds the selection and, for a kind with two, the second.
+CREATE TABLE IF NOT EXISTS design_checks (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    name            TEXT    NOT NULL,
+    description     TEXT    NOT NULL DEFAULT '',
+    enabled         INTEGER NOT NULL DEFAULT 1,
+    kind            TEXT    NOT NULL,
+    params_json     TEXT    NOT NULL DEFAULT '{}',
+    selection_json  TEXT    NOT NULL DEFAULT '{}',
+    -- The oldest reading accepted, in hours.
+    max_age_hours   INTEGER NOT NULL DEFAULT 48,
+    severity        TEXT    NOT NULL DEFAULT 'warning',
+    -- 0: only by hand.
+    interval_minutes INTEGER NOT NULL DEFAULT 60,
+    -- Counts the changes of the check: a change is made from the revision
+    -- it was read at, and a run that started before one stores nothing.
+    revision        INTEGER NOT NULL DEFAULT 1,
+    last_run_at     TIMESTAMPTZ,
+    created_by      TEXT    NOT NULL DEFAULT '',
+    updated_by      TEXT    NOT NULL DEFAULT '',
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT (datetime('now'))
+);
+
+-- The newest result of each check per subject (a link, a pair, a set of
+-- devices); host_ids_json lists the devices the subject involves.
+CREATE TABLE IF NOT EXISTS design_check_results (
+    check_id        INTEGER NOT NULL REFERENCES design_checks(id) ON DELETE CASCADE,
+    subject_key     TEXT    NOT NULL,
+    subject_kind    TEXT    NOT NULL DEFAULT '',
+    host_ids_json   TEXT    NOT NULL DEFAULT '[]',
+    result          TEXT    NOT NULL,
+    values_json     TEXT    NOT NULL DEFAULT '{}',
+    summary         TEXT    NOT NULL DEFAULT '',
+    to_confirm      INTEGER NOT NULL DEFAULT 0,
+    checked_at      TIMESTAMPTZ NOT NULL,
+    status_since    TIMESTAMPTZ NOT NULL,
+    absent_since    TIMESTAMPTZ,
+    PRIMARY KEY (check_id, subject_key)
+);
+
+-- A failure accepted until ends_at. ended_at is set when it is ended early
+-- or found to have run out; one open exception per subject and difference.
+CREATE TABLE IF NOT EXISTS design_check_exceptions (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    check_id        INTEGER NOT NULL REFERENCES design_checks(id) ON DELETE CASCADE,
+    subject_key     TEXT    NOT NULL,
+    difference_key  TEXT    NOT NULL,
+    reason          TEXT    NOT NULL,
+    ends_at         TIMESTAMPTZ NOT NULL,
+    granted_by      TEXT    NOT NULL DEFAULT '',
+    granted_at      TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    ended_at        TIMESTAMPTZ,
+    ended_by        TEXT    NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_design_check_exceptions_open
+    ON design_check_exceptions (check_id, subject_key, difference_key) WHERE ended_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_design_check_exceptions_check ON design_check_exceptions (check_id, ends_at);
+
 -- 0221: endpoint tracking: every MAC address ever seen per place, the watch
 -- list, the new-address rules and the last use of each switch port
 -- (netcontrol/routes/endpoint_tracking.py, routes/db/endpoint_tracking.py,
@@ -2681,7 +2746,9 @@ CREATE TABLE IF NOT EXISTS server_agents (
     health_json   TEXT,
     posture_json  TEXT,
     -- 0175: the package inventory of the latest posture report, apart from it.
-    packages_json TEXT
+    packages_json TEXT,
+    -- 0276: where each Windows log was read to, so a repeated report stores nothing twice.
+    events_json   TEXT
 );
 
 -- 0174: vendor security feeds of the server-side Linux package CVE check
@@ -2975,6 +3042,22 @@ CREATE TABLE IF NOT EXISTS host_health_transitions (
 );
 CREATE INDEX IF NOT EXISTS idx_host_health_host ON host_health_transitions (host_id, id);
 CREATE INDEX IF NOT EXISTS idx_host_health_at ON host_health_transitions (transition_at);
+
+CREATE TABLE IF NOT EXISTS device_definitions (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    def_key           TEXT NOT NULL UNIQUE,
+    title             TEXT NOT NULL,
+    device_type       TEXT NOT NULL,
+    schema            INTEGER NOT NULL,
+    revision          INTEGER NOT NULL,
+    body              TEXT NOT NULL,
+    enabled           INTEGER NOT NULL DEFAULT 0,
+    based_on_revision INTEGER,
+    created_by        TEXT NOT NULL,
+    created_at        TEXT NOT NULL,
+    updated_by        TEXT NOT NULL,
+    updated_at        TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS custom_oid_profiles (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -5499,6 +5582,8 @@ from routes.db.critical_interfaces import *  # noqa: E402,F403
 from routes.db.custom_fields import *  # noqa: E402,F403
 from routes.db.dcim import *  # noqa: E402,F403
 from routes.db.dcim_cables import *  # noqa: E402,F403
+from routes.db.design_checks import *  # noqa: E402,F403
+from routes.db.device_definitions import *  # noqa: E402,F403
 from routes.db.device_model import *  # noqa: E402,F403
 from routes.db.dhcp_pools import *  # noqa: E402,F403
 from routes.db.diagnosis import *  # noqa: E402,F403

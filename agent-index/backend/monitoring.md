@@ -5,7 +5,7 @@ rules/suppressions, SLA, SNMP traps, syslog rules, the flow
 collector, notification channels/webhooks/SIEM, remote pollers or retention.
 SLA: [SLA workflows](#inventory-and-topology-sla-workflows).
 Vendor collection: [integrations.md](integrations.md). [Routes and gates](../generated/api-routes/README.md),
-[tables](../generated/db-tables.md) (missing? `python tools/build_agent_index.py`).
+[tables](../generated/db-tables.md).
 
 ## Key files
 
@@ -19,8 +19,8 @@ Vendor collection: [integrations.md](integrations.md). [Routes and gates](../gen
 | Per-domain health modules | `module_health`, `environment_health`, `poe_health`, `routing_health`, `ha_health`, `layer2_health`, `ipsec_health`, `qos_health`, `wireless_health`, `dhcp_pools`, `route_monitor`, `interface_rules`, `device_restart`, `custom_oids`, `measured_values` (all `netcontrol/*.py`) |
 | Vendor poll extras | `integrations/apc/snmp.py`, `integrations/synology/snmp.py`, `integrations/opnsense/health.py` (via `_VENDOR_ALERTS`, `_VENDOR_STATES`) |
 | CPU / memory from OID walks | `netcontrol/cpu_memory.py`; `tests/test_cpu_memory_reads.py` (per vendor family) |
-| Device definitions: a device type's OID map, health plan (`use` readers, declared tables) and readings as YAML data; the work's `health_tables` | `netcontrol/device_definitions/` (`parse_definition`, `definition_for`, `compile_remote_plan`, the built-in `<key>.yaml` files); hooks in `metrics_engine.resolve_oids_for_device`, `health_checks.plan_for_device` (`SOURCES`, `GROUPS`), `custom_oids.entries_for_host`; `tests/test_device_definitions.py` |
-| Recognising a device's make and kind from its SNMP object ID and description (certain, uncertain, conflict, unknown), the device type suggestion a host keeps and a person's answer to it | `netcontrol/device_recognition.py` (`recognise`, `discovery_entry`, `for_host`, `answered`); `snmp._snmp_identity` (`_recognise_device`), `inventory._build_discovery_plan`, `_store_recognition`, `_recognise_added_host`, `answer_type_suggestion`; `hosts.type_recognition` (migration 0262); frontend `lib/deviceRecognition.ts`, `pages/Inventory/TypeSuggestion.tsx`; `tests/test_device_recognition.py` |
+| Device definitions (YAML): a type's OID map, health plan (`use` readers, declared tables), readings; the work's `health_tables` | `netcontrol/device_definitions/` (`parse_definition`, `definition_for`, `compile_remote_plan`, built-in `<key>.yaml`); hooks in `metrics_engine.resolve_oids_for_device`, `health_checks.plan_for_device` (`SOURCES`, `GROUPS`), `custom_oids.entries_for_host`; `tests/test_device_definitions.py` |
+| Make and kind from SNMP object ID and description (certain, uncertain, conflict, unknown); a host's type suggestion and the answer to it | `netcontrol/device_recognition.py` (`recognise`, `discovery_entry`, `for_host`, `answered`); `snmp._snmp_identity` (`_recognise_device`), `inventory._build_discovery_plan`, `_store_recognition`, `_recognise_added_host`, `answer_type_suggestion`; `hosts.type_recognition` (migration 0262); frontend `lib/deviceRecognition.ts`, `pages/Inventory/TypeSuggestion.tsx`; `tests/test_device_recognition.py` |
 | Custom pollers: OID profiles, MIBs, walk, REST | `netcontrol/custom_oids.py`, `safe_expr.py`, `snmp_mibs.py`, `rest_pollers.py`; routes `reporting.py`, `rest_pollers.py` |
 | Status poll; interface choices and walks | `netcontrol/status_poll.py`, `interface_choices.py` |
 | Interface history tiers, day partitions, capacity trend (`interface_utilization_trends`) | `netcontrol/interface_history.py`, `routes/db/interface_history.py` |
@@ -32,7 +32,7 @@ Vendor collection: [integrations.md](integrations.md). [Routes and gates](../gen
 | Source allowlist, rates; telemetry | `netcontrol/listener_sources.py`, `telemetry_receiver.py` |
 | Flows | `netcontrol/routes/flow_collector.py` (NetFlow v5/v9, IPFIX, sFlow, flow alerts), `netcontrol/flow_asn.py`, `routes/db/flows.py` |
 | Baselines | `netcontrol/routes/baseline_alerting.py`, `routes/db/baselines.py` |
-| Routing state (what a backup path is worked out from) | `netcontrol/routing_state.py` (pure: commands per platform, parsers, `unknown` records), `netcontrol/routes/routing_state_capture.py` (read on the poll's or the collection's session, store on change), `routes/db/routing_state.py` (`routing_state_captures`); design: `docs/superpowers/specs/2026-12-29-failure-simulation-design.md`; tests: `tests/test_routing_state.py` |
+| Routing state (for backup paths) | `netcontrol/routing_state.py` (pure: commands, parsers, `unknown` records), `netcontrol/routes/routing_state_capture.py` (read in a poll or collection, store on change), `routes/db/routing_state.py` (`routing_state_captures`); design: `docs/superpowers/specs/2026-12-29-failure-simulation-design.md`; tests: `tests/test_routing_state.py` |
 | Running state checks | `netcontrol/running_checks.py` (pure), `netcontrol/routes/running_checks.py` (API, loop, runs; parsers: `device_state.py`) |
 | Notifications | `netcontrol/routes/notification_channels.py` (`on_alert_created`), outbox `routes/db/notification_outbox.py`, in `netcontrol/`: `chatops/notify.py`, `public_url.py` (links), `escalation_policies.py`, `alert_tickets.py` (ServiceNow, Jira, Opsgenie; inbound ack: `alert_inbound.py`) |
 | Event webhooks / SIEM | `netcontrol/routes/webhooks.py` (object changes), `netcontrol/routes/siem_forwarder.py` (audit events; alerts: `enqueue_alert`) |
@@ -145,7 +145,10 @@ server); new table: a `_retention_steps` row.
 
 See [loops.md](loops.md).
 
-## Recipes: add a metric or an alert type
+## Recipes: add a device definition, metric or alert type
+
+Built-in SNMP definitions: [Add a device definition](device-definitions.md)
+(file, MIB sources, invented walk, CI checks).
 
 Steps: skill `add-monitoring-metric-or-alert`.
 

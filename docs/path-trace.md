@@ -52,6 +52,14 @@ picks is a leg of the path.
   other: when two VPCs, VNets or GCP networks hold the address, **is at**
   lists both with their account and network name, even when only one has a
   collected machine with that address.
+- **A virtual machine can be an end.** Type the name of a virtual machine
+  of a vSphere source or a Hyper-V server and press Enter: the trace runs
+  from or to the first IPv4 address its guest reports (else its first
+  address), in the subnet that holds it. The name must be whole; capitals
+  do not matter. A name two machines carry, and a machine whose guest
+  reports no address (it is off, or its tools do not run), are not taken:
+  type the address instead. The machine must be on a host shown on the
+  [map](virtualization.md#hosts-on-the-topology-map).
 - **Inventory devices are in the list.** The VLAN interfaces (SVIs, named
   `VLAN <id> <description>`), connected networks and static routes of every
   inventory device on the map are listed with the device's inventory group
@@ -840,7 +848,7 @@ object is taken as up, and the hop says so. Only IPv4 route-maps are read.
 
 ### Switch ports and interface state
 
-Two things Plexus has measured are shown with a trace. They come from its
+Three things Plexus has collected are shown with a trace. They come from its
 stored data, never change the verdict, and are not part of a
 [reachability sweep](#reachability-sweep) or the HTML export.
 
@@ -854,6 +862,15 @@ address alone*. When no port is known the line says what is: no entry for the
 address, a MAC address not learned on an access port, or a cloud resource
 that holds it. This needs the MAC tracking feature; a user limited to some
 inventory groups sees the switches of those groups only.
+
+**Virtual machines.** An end whose address a virtual machine reports is
+named: *Virtual machine web-01 on host esx-01.example.com (VMware vSphere)*.
+It is found by the address, so it shows whether the machine was typed by
+name or by address. An address two machines report names neither. The host
+is the one the machine was on at the last collection or report. A user
+limited to some inventory groups and a trace as of a past date get no such
+line. The API takes the name as `source` or `destination` too, and answers
+HTTP 400 for a name several machines carry or a machine with no address.
 
 **Interface state.** Each hop through an inventory device lists the
 interfaces the flow comes in and goes out on: the one the route names, and
@@ -1709,7 +1726,7 @@ comes from any of:
   | Table | Commands | Stored as |
   |---|---|---|
   | VLANs | `show vlan brief` (IOS, IOS-XE, NX-OS, EOS), `show vlans` (Junos, AOS-Switch), `show vlan` (AOS-CX) | the node's VLANs; when the command is rejected or not parsed, the `vlan N` / `name X` blocks of the configuration just read |
-  | Ports | `show interfaces status` and `show interfaces switchport` (IOS, IOS-XE), `show interface status` and `show interface switchport` (NX-OS), `show interfaces status` (EOS), `show interface` (AOS-CX), `show interfaces brief` and `show interfaces status` (AOS-Switch) | the node's interfaces: state, speed, duplex, description, access VLAN, a trunk's allowed VLANs (`1-4094` when it allows all) |
+  | Ports | `show interfaces status` and `show interfaces switchport` (IOS, IOS-XE), `show interface status` and `show interface switchport` (NX-OS), `show interfaces status` (EOS), `show interface` (AOS-CX), `show interfaces brief` and `show interfaces status` (AOS-Switch); for the MTU also `show interfaces` (IOS, IOS-XE, EOS) and `show interface` (NX-OS) | the node's interfaces: state, speed, duplex, description, access VLAN, the MTU (IOS, IOS-XE, NX-OS, EOS, AOS-CX) and a trunk's native VLAN (IOS, IOS-XE, NX-OS, AOS-CX), each left unread on another platform, a trunk's allowed VLANs (`1-4094` when it allows all) |
   | Neighbors | `show cdp neighbors detail` and `show lldp neighbors detail` (IOS, IOS-XE, NX-OS, IOS-XR), `show lldp neighbors detail` (EOS), `show lldp neighbors` (Junos), `show lldp neighbor-info detail` (AOS-CX), `show cdp neighbors detail` and `show lldp info remote-device` (AOS-Switch) | the map's links, with the neighbor's capabilities; an LLDP entry for a neighbor CDP also reports on that port is one link. A neighbor that is a Meraki (or other integration's) device on the map becomes a link to that device. A neighbor whose capabilities make it an end device (a phone, or a station such as a server or a camera), or an LLDP neighbor that advertises nothing but its name (a workstation's host agent), stays off the map until **View → End Devices** is ticked; a name several neighbors print (a phone model) is one node per address, not one shared node |
   | MAC addresses | `show mac address-table` (IOS, IOS-XE, NX-OS, EOS), `show mac-address-table` (AOS-CX), `show mac-address` (AOS-Switch) | the MAC address table |
 

@@ -87,7 +87,9 @@ The Assets pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out 
 
 - [x] gate: needs `virtualization`; write actions need modify access
 - [x] tab: Virtual machines (default)
+- [x] tab: Hosts (state, load, alerts; History, Device and Map links)
 - [x] tab: Clusters
+- [x] tab: Datastores (state, space used, alerts; History link)
 - [x] tab: Cluster types
 - [x] tab: Cluster groups
 - [x] action: Add virtual machine

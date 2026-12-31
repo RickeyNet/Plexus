@@ -12,6 +12,7 @@ import {
   useSyncCloudVms,
   useVirtualMachine,
   useVirtualMachines,
+  useVirtualizationHealth,
 } from '@/api/virtualization';
 import { Badge } from '@/components/Badge';
 import { BusyButton } from '@/components/BusyButton';
@@ -31,7 +32,8 @@ import { DETAIL_STACK_STYLE } from '@/lib/wideDetail';
 import { DetailSection, OriginBadge, SplitLayout } from '@/pages/Ipam/NetworkObjectParts';
 
 import { VmInterfaceModal, VmModal } from './VirtualizationModals';
-import { useCanWriteVirtualization, useConfirmDelete } from './virtualizationHooks';
+import { HealthAlerts, HealthLine, HealthLoad, HealthState, HealthSummary } from './HealthParts';
+import { useCanWriteVirtualization, useConfirmDelete, useIsPhone } from './virtualizationHooks';
 import { VmStatusBadge } from './VirtualizationParts';
 
 const RIGHT = { textAlign: 'right' } as const;
@@ -46,6 +48,8 @@ export function VirtualMachinesTab() {
   const [clusterId, setClusterId] = useState<number | null>(null);
   const filter: VmFilter = { search: search.trim() || undefined, status: status || undefined, cluster_id: clusterId ?? undefined };
   const q = useVirtualMachines(filter);
+  const health = useVirtualizationHealth().data?.virtual_machines ?? {};
+  const phone = useIsPhone();
   const clusters = useClusters();
   const remove = useDeleteVirtualMachine();
   const sync = useSyncCloudVms();
@@ -135,7 +139,7 @@ export function VirtualMachinesTab() {
             <EmptyState
               compact
               message="No virtual machines yet."
-              description="Add one by hand, or let the cloud sync mirror the AWS, Azure and GCP instances Cloud Visibility discovers."
+              description="Add one by hand, or let a sync mirror the AWS, Azure and GCP instances Cloud Visibility discovers and the machines of a VMware vSphere source."
               action={addButton || undefined}
             />
           )
@@ -146,11 +150,14 @@ export function VirtualMachinesTab() {
             <tr>
               <th>Name</th>
               <th>Status</th>
+              {!phone && <th>State</th>}
+              {!phone && <th>Load</th>}
+              {!phone && <th>Alerts</th>}
               <th>Cluster</th>
-              <th>Primary IP</th>
-              <th style={RIGHT}>vCPUs</th>
-              <th style={RIGHT}>Memory</th>
-              <th>Origin</th>
+              {!phone && <th>Primary IP</th>}
+              {!phone && <th style={RIGHT}>vCPUs</th>}
+              {!phone && <th style={RIGHT}>Memory</th>}
+              {!phone && <th>Origin</th>}
               {canWrite && <th style={RIGHT}>Actions</th>}
             </tr>
           </thead>
@@ -165,17 +172,37 @@ export function VirtualMachinesTab() {
                   title="Show the virtual machine's details"
                   {...clickableProps(() => setSelectedId(vm.id), { role: null })}
                 >
-                  <td style={{ fontWeight: 600 }}>{vm.name}</td>
+                  <td style={{ fontWeight: 600 }}>
+                    {vm.name}
+                    {phone && <HealthLine health={health[vm.id]} />}
+                  </td>
                   <td>
                     <VmStatusBadge status={vm.status} />
                   </td>
+                  {!phone && (
+                    <>
+                      <td>
+                        <HealthState health={health[vm.id]} />
+                      </td>
+                      <td>
+                        <HealthLoad health={health[vm.id]} />
+                      </td>
+                      <td>
+                        <HealthAlerts health={health[vm.id]} />
+                      </td>
+                    </>
+                  )}
                   <td>{vm.cluster_name}</td>
-                  <td style={MONO}>{vm.primary_ip4 || vm.primary_ip6 || <Dash />}</td>
-                  <td style={RIGHT}>{vm.vcpus ?? <Dash />}</td>
-                  <td style={RIGHT}>{vm.memory_mb === null ? <Dash /> : formatMemory(vm.memory_mb)}</td>
-                  <td>
-                    <OriginBadge origin={vm.origin} />
-                  </td>
+                  {!phone && (
+                    <>
+                      <td style={MONO}>{vm.primary_ip4 || vm.primary_ip6 || <Dash />}</td>
+                      <td style={RIGHT}>{vm.vcpus ?? <Dash />}</td>
+                      <td style={RIGHT}>{vm.memory_mb === null ? <Dash /> : formatMemory(vm.memory_mb)}</td>
+                      <td>
+                        <OriginBadge origin={vm.origin} />
+                      </td>
+                    </>
+                  )}
                   {canWrite && (
                     <td style={RIGHT} onClick={(e) => e.stopPropagation()}>
                       <RowActions
@@ -183,7 +210,7 @@ export function VirtualMachinesTab() {
                         onEdit={() => setEditing(vm)}
                         onDelete={() =>
                           void deleting.run(vm.id, async () => {
-                            const note = vm.origin === 'discovered' ? 'The cloud sync adds it again while the instance exists.' : '';
+                            const note = vm.origin === 'discovered' ? 'The sync adds it again while its source still reports it.' : '';
                             if (await confirmDelete('virtual machine', vm.name, () => remove.mutateAsync(vm.id), note)) {
                               if (selectedId === vm.id) setSelectedId(null);
                             }
@@ -217,6 +244,7 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 
 export function VmDetailPanel({ id }: { id: number | null }) {
   const q = useVirtualMachine(id);
+  const health = useVirtualizationHealth().data?.virtual_machines;
   const canWrite = useCanWriteVirtualization();
   const [editing, setEditing] = useState<VmInterface | 'new' | null>(null);
   const removeInterface = useDeleteVmInterface(id ?? 0);
@@ -287,6 +315,7 @@ export function VmDetailPanel({ id }: { id: number | null }) {
         {vm.description && <Row label="Description">{vm.description}</Row>}
         {vm.comments && <Row label="Comments">{vm.comments}</Row>}
       </dl>
+      <HealthSummary health={health?.[vm.id]} />
       <DetailSection title="Interfaces" count={vm.interfaces.length} empty="No interfaces recorded.">
         <DataTable compact aria-label={`Interfaces of ${vm.name}`} maxHeight={320}>
           <thead>

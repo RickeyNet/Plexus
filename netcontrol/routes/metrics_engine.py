@@ -299,6 +299,10 @@ async def resolve_oids_for_device(device_type: str) -> dict:
     Cached per device_type for _OID_CACHE_TTL seconds (see _OID_CACHE).
     """
 
+    from netcontrol import device_definitions
+
+    await device_definitions.refresh_if_due()
+
     async def build() -> dict:
         return dict(await _resolve_oids_uncached(device_type))
 
