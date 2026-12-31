@@ -377,6 +377,13 @@ FIREWALL_PRIVATE = [
     ("serial numbers", "1.3.6.1.4.1.2620.1.6.16.3.0", "EX-123", r"EXAMPLE\d{4}"),
     ("serial numbers", "1.3.6.1.4.1.8741.2.1.1.2.0", "EX-456", r"EXAMPLE\d{4}"),
     ("names", "1.3.6.1.4.1.8741.1.3.2.1.1.1.14.7", "example-vpn", r"device-\d+\.example\.com"),
+    # A Supermicro BMC answers its users' passwords (ATEN-IPMI-MIB userTable).
+    ("community strings", "1.3.6.1.4.1.21317.1.9.1.3.2", "example-pass", r"example-community-\d+"),
+    ("serial numbers", "1.3.6.1.4.1.21317.1.16.3.6.0", "EX-789", r"EXAMPLE\d{4}"),
+    # Its asset tag, and a mail server and an alert receiver named by one word.
+    ("serial numbers", "1.3.6.1.4.1.21317.1.16.3.7.0", "example-tag", r"EXAMPLE\d{4}"),
+    ("names", "1.3.6.1.4.1.21317.1.22.2.0", "examplemail", r"device-\d+\.example\.com"),
+    ("contacts and locations", "1.3.6.1.4.1.21317.1.11.1.3.1", "example-receiver", r"contact-\d+@example\.com"),
 ]
 
 
@@ -933,6 +940,12 @@ _WALK_TEXT = {
     "Raritan PX EXAMPLE-PX",
     "EXAMPLE-PX",
     "4.4.0.5",
+    # A server's management controller: an invented product and board name,
+    # a sensor reading as text and a volume name.
+    "EXAMPLE-SRV",
+    "EXAMPLE-BRD",
+    "4200",
+    "Volume 1",
 }
 # A maker whose published text names no sysObjectID is matched by its
 # registered enterprise number, cited from the IANA registry in this form.
@@ -1171,6 +1184,49 @@ async def test_firewall_walk_discovery_and_software(monkeypatch, key, model, ser
     assert classify_host(device["device_type"], device["model"], device["software_version"]) == tracked
 
 
+async def test_server_controller_walk_discovery_and_software(monkeypatch):
+    rows = _walk_fixture(dd.loaded().by_type["supermicro_bmc"])["walk"]
+    _fake_snmp_agent(monkeypatch, rows)
+    device = await snmp._snmp_get("192.0.2.13", 1.0, _V2C)
+    assert device is not None
+    assert (device["device_type"], device["device_category"]) == ("supermicro_bmc", "server")
+    assert device["sys_name"] == "device-1.example.com"
+    # The version is the MIB's three numbers (major, minor, build), joined.
+    assert (device["model"], device["serial_number"], device["software_version"]) == (
+        "EXAMPLE-SRV",
+        "EXAMPLE0001",
+        "1.73.6",
+    )
+    assert classify_host(device["device_type"], device["model"], device["software_version"]) == (
+        "supermicro-bmc",
+        "1.73.6",
+    )
+    # Two of the three numbers are no version, and a placeholder no serial.
+    del rows["1.3.6.1.4.1.21317.1.5.7.0"]
+    rows["1.3.6.1.4.1.21317.1.16.3.6.0"] = "N/A"
+    device = await snmp._snmp_get("192.0.2.13", 1.0, _V2C)
+    assert device is not None
+    assert (device["serial_number"], device["software_version"]) == ("EXAMPLE0002", "")
+    definition = dd.loaded().by_type["supermicro_bmc"]
+    agent = Agent(rows, rows)
+    view = await preview.readings(definition, agent.get, agent.walk_table)
+    assert view["identity"]["version"] is None
+    assert view["identity"]["serial"] == {"value": "EXAMPLE0002", "oid": "1.3.6.1.4.1.21317.1.16.2.4.0"}
+
+
+def test_a_joined_identity_source_is_limited_and_needs_every_part():
+    source = dd.IdentitySource(oid=f"{BASE}.1.0", join=(f"{BASE}.2.0", f"{BASE}.3.0"), after="v")
+    assert source.oids == (f"{BASE}.1.0", f"{BASE}.2.0", f"{BASE}.3.0")
+    assert source.read_from("version", {f"{BASE}.1.0": "v2", f"{BASE}.2.0": 0, f"{BASE}.3.0": " 14 "}) == "2.0.14"
+    assert source.read_from("version", {f"{BASE}.1.0": "v2", f"{BASE}.3.0": 14}) == ""
+    until = '      until: ","\n'
+    three, four = (", ".join(f'"{BASE}.8.{n}.0"' for n in range(count)) for count in (3, 4))
+    version = dd.parse_definition(ACME.replace(until, f"{until}      join: [{three}]\n")).identity["version"][0]
+    assert version.join == tuple(f"{BASE}.8.{n}.0" for n in range(3))
+    with pytest.raises(dd.DefinitionError, match="holds at most 3 OIDs"):
+        dd.parse_definition(ACME.replace(until, f"{until}      join: [{four}]\n"))
+
+
 async def test_firewall_walk_missing_and_unknown_values(monkeypatch):
     definition = dd.loaded().by_type["checkpoint_gaia"]
     rows = _walk_fixture(definition)["walk"]
@@ -1267,6 +1323,7 @@ NEW_KINDS = {
     "vertiv_ups",
     "servertech_pdu",
     "raritan_pdu",
+    "supermicro_bmc",
     "checkpoint_gaia",
     "sonicwall_sonicos",
     "watchguard_firebox",

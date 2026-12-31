@@ -906,6 +906,21 @@ A power strip also stores `ups_input_power_w`, `ups_outlet_power_max_w`
 `outlet`). None of the four reports CPU or memory. They are shown in the
 UPS category, and have been checked against invented walks, not live units.
 
+One definition covers a server's management controller, the **Supermicro
+server BMC** (`supermicro_bmc`), from the MIB Supermicro publishes for it.
+Discovery sets the type of a device that answers the BMC's firmware version
+object, and reads the product name, the serial number and the firmware
+version. The poll reads the interfaces and each power supply's state: a
+failed supply raises the power supply alert. Under **Readings** it shows
+whether the server is powered on, every sensor of the board (temperatures,
+fans, voltages) as the text the BMC gives, the state of each RAID disk and
+volume, the highest predicted failure count of the disks and the slowest
+power supply fan. The MIB gives the sensors no unit and no state, so fans
+and temperatures raise no alert of their own; it has no CPU or memory use
+and no overall health. The definition is checked against an invented walk,
+not a live server. Dell iDRAC, HPE iLO and Lenovo XClarity Controller have
+no definition yet (see the [coverage page](vendor-monitoring-coverage.md)).
+
 Open **Monitoring > Configure > Device definitions**. Anyone with Monitoring
 access can export a definition and expand **Used by** to see the devices
 they can access. Only administrators can test or change definitions.

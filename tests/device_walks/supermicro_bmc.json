@@ -1,0 +1,62 @@
+{
+  "walk": {
+    "1.3.6.1.2.1.1.3.0": 8640000,
+    "1.3.6.1.2.1.1.5.0": "device-1.example.com",
+    "1.3.6.1.2.1.2.2.1.7.2": 1,
+    "1.3.6.1.2.1.2.2.1.8.2": 1,
+    "1.3.6.1.4.1.21317.1.3.1.2.1": "81",
+    "1.3.6.1.4.1.21317.1.3.1.2.2": "4200",
+    "1.3.6.1.4.1.21317.1.3.1.13.1": "CPU Temp",
+    "1.3.6.1.4.1.21317.1.3.1.13.2": "Fan 1",
+    "1.3.6.1.4.1.21317.1.4.0": 1,
+    "1.3.6.1.4.1.21317.1.5.1.0": 1,
+    "1.3.6.1.4.1.21317.1.5.2.0": 73,
+    "1.3.6.1.4.1.21317.1.5.6.0": "device-1.example.com",
+    "1.3.6.1.4.1.21317.1.5.7.0": 6,
+    "1.3.6.1.4.1.21317.1.6.1.0": "EXAMPLE0003",
+    "1.3.6.1.4.1.21317.1.7.2.1.12.1": 24,
+    "1.3.6.1.4.1.21317.1.7.2.1.12.2": 17,
+    "1.3.6.1.4.1.21317.1.7.2.1.14.1": 0,
+    "1.3.6.1.4.1.21317.1.7.2.1.14.2": 3,
+    "1.3.6.1.4.1.21317.1.7.3.1.11.1": 2,
+    "1.3.6.1.4.1.21317.1.7.3.1.12.1": "Volume 1",
+    "1.3.6.1.4.1.21317.1.14.2.1.2.1": 1,
+    "1.3.6.1.4.1.21317.1.14.2.1.2.2": 0,
+    "1.3.6.1.4.1.21317.1.14.2.1.11.1": 5200,
+    "1.3.6.1.4.1.21317.1.14.2.1.11.2": 4800,
+    "1.3.6.1.4.1.21317.1.16.2.3.0": "EXAMPLE-BRD",
+    "1.3.6.1.4.1.21317.1.16.2.4.0": "EXAMPLE0002",
+    "1.3.6.1.4.1.21317.1.16.3.3.0": "EXAMPLE-SRV",
+    "1.3.6.1.4.1.21317.1.16.3.6.0": "EXAMPLE0001"
+  },
+  "identity": {
+    "name": ["device-1.example.com", "device-1.example.com"],
+    "model": ["EXAMPLE-SRV", "EXAMPLE-BRD"],
+    "serial": ["EXAMPLE0001", "EXAMPLE0002", "EXAMPLE0003"],
+    "version": [1]
+  },
+  "expected": {
+    "interfaces": {"2": "up"},
+    "uptime_seconds": 86400,
+    "power_supply_health": {"1": ["ok", "Power supply 1"], "2": ["down", "Power supply 2"]},
+    "custom_metrics": {
+      "custom_bmc_power_status": 1,
+      "custom_bmc_disk_state": 24,
+      "custom_bmc_disk_predicted_failures": 3,
+      "custom_bmc_volume_state": 2,
+      "custom_bmc_psu_fan_rpm": 4800
+    },
+    "custom_values": [
+      ["custom_bmc_power_status", "", 1, "on"],
+      ["custom_bmc_sensor", "CPU Temp", null, "81"],
+      ["custom_bmc_sensor", "Fan 1", null, "4200"],
+      ["custom_bmc_disk_state", "1", 24, "online"],
+      ["custom_bmc_disk_state", "2", 17, "configured bad, data invalid"],
+      ["custom_bmc_disk_predicted_failures", "1", 0, null],
+      ["custom_bmc_disk_predicted_failures", "2", 3, null],
+      ["custom_bmc_volume_state", "Volume 1", 2, "degraded"],
+      ["custom_bmc_psu_fan_rpm", "1", 5200, null],
+      ["custom_bmc_psu_fan_rpm", "2", 4800, null]
+    ]
+  }
+}

@@ -80,6 +80,7 @@ MAX_WORDS = 20
 MIN_WORD, MAX_WORD = 2, 64
 MAX_ANSWERS = 2
 MAX_IDENTITY_SOURCES = 20
+MAX_JOINED = 3
 MAX_HEALTH_ITEMS = 30
 MAX_DECLARED_TABLES = 6
 MAX_STATES = 64
@@ -115,7 +116,7 @@ _TOP_KEYS = (
 )
 _MATCH_KEYS = ("sys_object_id", "sys_descr_any", "sys_descr_all", "sys_descr_none", "answers")
 IDENTITY_FIELDS = ("name", "model", "serial", "version")
-_IDENTITY_SOURCE_KEYS = ("oid", "after", "until", "word", "strip", "prefer")
+_IDENTITY_SOURCE_KEYS = ("oid", "join", "after", "until", "word", "strip", "prefer")
 _USE_KEYS = ("use", "kinds")
 _TABLE_KEYS = ("table", "kinds", "state_oid", "states", "name_oid", "kind_by_name", "severities")
 _READING_KEYS = ("oid", "metric_name", "label", "type", "table", "label_oid", "aggregate", "transform", "enum")
@@ -349,6 +350,22 @@ class IdentitySource:
     word: int = 0
     strip: str = ""
     prefer: bool = False
+    # More scalar instances whose text follows ``oid``'s, a dot between
+    # each: a version its MIB gives as separate numbers.
+    join: tuple[str, ...] = ()
+
+    @property
+    def oids(self) -> tuple[str, ...]:
+        """Every object the source asks for."""
+        return (self.oid, *self.join)
+
+    def read_from(self, field: str, values: Mapping[str, Any]) -> str:
+        """The identity from a device's answers by OID. A joined source
+        needs every part: one missing gives "", never part of a value."""
+        if not self.join:
+            return self.read(field, values.get(self.oid))
+        parts = [sh.text(values.get(oid)).strip() for oid in self.oids]
+        return self.read(field, ".".join(parts)) if all(parts) else ""
 
     def read(self, field: str, raw: Any) -> str:
         """Decode the same bounded, usable identity in preview and discovery."""
@@ -483,9 +500,12 @@ def _identity(doc: _Doc, raw: Any, path: _Path) -> dict[str, tuple[IdentitySourc
         for position, item in enumerate(_list(doc, data[name], here, MAX_IDENTITY_SOURCES, "sources")):
             at = (*here, _Index(position))
             source = _mapping(doc, item, at, _IDENTITY_SOURCE_KEYS, ("oid",))
+            joined = _list(doc, source.get("join") or [], (*at, "join"), MAX_JOINED, "OIDs")
+            total += len(joined)
             sources.append(
                 IdentitySource(
                     oid=_oid(doc, source["oid"], (*at, "oid")),
+                    join=tuple(_oid(doc, one, (*at, "join", _Index(n))) for n, one in enumerate(joined)),
                     after=_text(doc, source["after"], (*at, "after")) if "after" in source else "",
                     until=_text(doc, source["until"], (*at, "until")) if "until" in source else "",
                     word=_whole(doc, source["word"], (*at, "word"), 1, 50) if "word" in source else 0,
@@ -495,7 +515,7 @@ def _identity(doc: _Doc, raw: Any, path: _Path) -> dict[str, tuple[IdentitySourc
             )
         total += len(sources)
         if total > MAX_IDENTITY_SOURCES:
-            raise doc.fault(here, f"a definition holds at most {MAX_IDENTITY_SOURCES} identity sources in all")
+            raise doc.fault(here, f"a definition holds at most {MAX_IDENTITY_SOURCES} identity objects in all")
         out[name] = tuple(sources)
     return out
 

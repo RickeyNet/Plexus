@@ -59,6 +59,7 @@ counts. Each source with matching devices also has its own tab.
 | Inventory (APC UPS) | every `apc_ups` host the monitoring poll has read | the UPS firmware (`upsAdvIdentFirmwareRevision`, `UPS 09.3 (ID18)` is shown as `9.3`), as a device of its own named `<host> (UPS)` | APC Smart-UPS firmware (`apc-ups`); see [apc-ups.md](apc-ups.md) |
 | Inventory (SNMP firewalls) | `checkpoint_gaia`, `sonicwall_sonicos`, `watchguard_firebox` hosts with a stored version | Discovery reads `svnVersion`, `snwlSysFirmwareVersion` or `wgSoftwareVersion` respectively. For Fireware, sysA is the running version and sysB is recovery. | Check Point Gaia (`gaia`), SonicWall SonicOS (`sonicos`), WatchGuard Fireware (`fireware`). See [Device definitions](monitoring.md#device-definitions). |
 | Inventory (UPSs and power strips) | `eaton_ups`, `vertiv_ups`, `raritan_pdu`, `servertech_pdu` hosts with a stored version | The card's version (`upsIdentAgentSoftwareVersion`) for a UPS, `boardFirmwareVersion` of the main controller or `st4SystemFirmwareVersion` for a power strip, at discovery and at every poll. A UPS's own firmware is shown on its page, not tracked. | Eaton UPS network card (`eaton-ups-card`), Vertiv Liebert UPS card (`liebert-ups-card`), Raritan PX (`raritan-px`), Server Technology PRO (`servertech-pro`). See [Device definitions](monitoring.md#device-definitions). |
+| Inventory (server management controllers) | `supermicro_bmc` hosts with a stored version | Discovery joins the BMC's three firmware numbers (`bmcMajorVesion`, `bmcMinorVesion`, `bmcBuildVesion`) with dots: 1, 73 and 6 are `1.73.6`. No version is stored when one of the three is missing. | Supermicro BMC firmware (`supermicro-bmc`). See [Device definitions](monitoring.md#device-definitions). |
 | Meraki | every device of the latest collection | the device's firmware (`wired-18-107-2` is shown as `18.107.2`) | by product: Meraki MX, MS, MR, MG, MV, MT |
 | Cato | every Socket of the latest collection | the Socket version | Cato Socket |
 | Cisco FMC | every managed device and the FMC of the latest collection | the FTD software version; the FMC version | Cisco Secure Firewall Threat Defense, Management Center |
@@ -854,7 +855,7 @@ After an update, a Meraki source that synced before reads `ok` with an empty
   advisory feeds. Advisories for Meraki, Cato, Juniper, Arista, Fortinet,
   Palo Alto, Aruba, Netgear, Dell, Extreme, HPE Comware, Ruckus, Huawei, Ubiquiti,
   MikroTik, VyOS, Check Point, SonicWall, WatchGuard, Eaton, Vertiv, Raritan,
-  Server Technology and APC devices have to be entered or
+  Server Technology, Supermicro and APC devices have to be entered or
   imported; the version specification grammar is meant to make that quick.
 - Cisco field notices are not synced: Cisco publishes no public field
   notice feed, its field notice API is part of the CX Cloud API (it needs a

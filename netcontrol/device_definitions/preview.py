@@ -42,12 +42,12 @@ async def readings(definition: Definition, get: sh.Get, table: custom_oids.WalkT
         oid, description, [key for key, value in answers.items() if snmp._snmp_str(value)], [definition]
     )
     identity: dict[str, dict[str, str] | None] = {}
-    sources = [s.oid for group in definition.identity.values() for s in group]
+    sources = [oid for group in definition.identity.values() for s in group for oid in s.oids]
     values = await sh.get_all(get, list(dict.fromkeys(sources))) or {}
     for field, group in definition.identity.items():
         identity[field] = None
         for source in group:
-            value = source.read(field, values.get(source.oid))
+            value = source.read_from(field, values)
             if value:
                 identity[field] = {"value": value, "oid": source.oid}
                 break

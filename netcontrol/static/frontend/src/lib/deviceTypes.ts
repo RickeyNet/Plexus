@@ -47,6 +47,7 @@ export const DEVICE_TYPES: readonly { value: string; label: string }[] = [
   { value: 'vertiv_ups', label: 'Vertiv Liebert UPS (SNMP only)' },
   { value: 'raritan_pdu', label: 'Raritan PX power strip (SNMP only)' },
   { value: 'servertech_pdu', label: 'Server Technology PRO power strip (SNMP only)' },
+  { value: 'supermicro_bmc', label: 'Supermicro server BMC (SNMP only)' },
   { value: 'synology_dsm', label: 'Synology NAS (DSM, SNMP only)' },
   { value: 'cato_socket', label: 'Cato Socket (SNMP only)' },
   // Read over its OPNsense source's API (backup, health) and SNMP; no SSH.

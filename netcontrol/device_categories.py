@@ -36,6 +36,8 @@ DEVICE_TYPE_CATEGORIES: dict[str, str] = {
     "vertiv_ups": "ups",
     "raritan_pdu": "ups",
     "servertech_pdu": "ups",
+    # A server's management controller is drawn and filtered as a server.
+    "supermicro_bmc": "server",
 }
 
 

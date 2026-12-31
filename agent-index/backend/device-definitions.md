@@ -35,6 +35,13 @@ object. Columns indexed by two or three numbers go in `_INDEX_ARCS`.
 certain built-in that sets the type can prefer those sources in discovery;
 preview tries every declared source in order. Keep serials and other private
 objects covered by `support_file.py`.
+`supermicro_bmc.yaml` (a server's management controller) is matched by one
+`answers` object alone, because its MIB names no sysObjectID. Such an object
+also goes in `_IDENTITY_OIDS` of `netcontrol/routes/snmp.py`, so no device
+gets a second request to find out that it is not one. Its version is three
+numbers in the MIB: an identity source's `join` lists up to three more
+instances whose text follows the first, a dot between each; a missing part
+gives no value. The walk's `identity` holds the first instance's answer.
 
 1. Add `netcontrol/device_definitions/<key>.yaml`. Use schema 1, a unique key
    matching the filename, revision 1 (increase on edits), title, vendor, device
@@ -58,7 +65,7 @@ objects covered by `support_file.py`.
      Use names like device-1.example.com and serials like EXAMPLE0001. Add
      fixed model or sensor literals to `_WALK_TEXT` after review. Address
       strings and unreviewed multi-part indexes are rejected. `_column`
-      permits two fixed documentation addresses for Check Point `tunnelState`.
+      permits two fixed documentation addresses for Check Point's tunnelState column.
    - `identity`: each field's raw answers in source order, or `{}`.
    - `expected`: calculate the first poll's readings independently. Include
      all returned CPU, memory and uptime values in poll units, nonempty health

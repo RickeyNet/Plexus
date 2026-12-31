@@ -83,6 +83,8 @@ PLATFORMS: dict[str, dict[str, Any]] = {
     "liebert-ups-card": {"label": "Vertiv Liebert UPS card", "psirt": None},
     "raritan-px": {"label": "Raritan PX power strip", "psirt": None},
     "servertech-pro": {"label": "Server Technology PRO power strip", "psirt": None},
+    # A server's management controller: the controller's own firmware.
+    "supermicro-bmc": {"label": "Supermicro BMC firmware", "psirt": None},
     # An APC Smart-UPS host is two tracked devices: its Network Management
     # Card (the host's own version, the card's AOS firmware) and the UPS
     # behind it (``UPS_FIRMWARE_PLATFORM``, from the poll's PowerNet-MIB read).
@@ -142,6 +144,7 @@ DEVICE_TYPE_PLATFORMS = {
     "vertiv_ups": "liebert-ups-card",
     "raritan_pdu": "raritan-px",
     "servertech_pdu": "servertech-pro",
+    "supermicro_bmc": "supermicro-bmc",
     "apc_ups": "apc-nmc",
     "synology_dsm": "dsm",
 }

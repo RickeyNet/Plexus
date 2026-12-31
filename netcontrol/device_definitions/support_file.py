@@ -53,6 +53,31 @@ _FIELDS = {
     "1.3.6.1.4.1.2620.1.6.16.3": "serial",  # svnApplianceSerialNumber
     "1.3.6.1.4.1.8741.2.1.1.2": "serial",  # snwlSysSerialNumber
     "1.3.6.1.4.1.8741.1.3.2.1.1.1.14": "name",  # sonicSAStatUserName (VPN policy)
+    # ATEN-IPMI-MIB (Supermicro BMC): its user table answers the user names
+    # and the passwords; they are replaced as a community string is.
+    "1.3.6.1.4.1.21317.1.9.1.2": "community",  # username
+    "1.3.6.1.4.1.21317.1.9.1.3": "community",  # password
+    "1.3.6.1.4.1.21317.1.22.4": "community",  # smtpUsername
+    "1.3.6.1.4.1.21317.1.5.6": "name",  # hostName
+    "1.3.6.1.4.1.21317.1.21.6": "name",  # hostname
+    "1.3.6.1.4.1.21317.1.6.1": "serial",  # serialNumber (motherboard)
+    "1.3.6.1.4.1.21317.1.6.3.1.6": "serial",  # dimmSerialNo
+    "1.3.6.1.4.1.21317.1.7.1.1.3": "serial",  # serial (RAID controller)
+    "1.3.6.1.4.1.21317.1.7.2.1.10": "serial",  # sn (disk)
+    "1.3.6.1.4.1.21317.1.14.2.1.13": "serial",  # psuSerialNumber
+    "1.3.6.1.4.1.21317.1.16.1.3": "serial",  # chassisSerialNumber
+    "1.3.6.1.4.1.21317.1.16.2.4": "serial",  # boardSerialNumber
+    "1.3.6.1.4.1.21317.1.16.3.6": "serial",  # productSerialNumber
+    "1.3.6.1.4.1.21317.1.19.2.1.10": "serial",  # serialNum (NVMe drive)
+    "1.3.6.1.4.1.21317.1.16.3.7": "serial",  # productAssetTag
+    "1.3.6.1.4.1.21317.1.21.4": "serial",  # ipv6DUID (holds a hardware address)
+    # A server may be named by one word, which no pattern below finds.
+    "1.3.6.1.4.1.21317.1.20.1.8": "name",  # nicFqdn
+    "1.3.6.1.4.1.21317.1.17.3": "name",  # primaryNTPServer
+    "1.3.6.1.4.1.21317.1.17.4": "name",  # secondaryNTPServer
+    "1.3.6.1.4.1.21317.1.22.2": "name",  # smtpServer
+    "1.3.6.1.4.1.21317.1.22.5": "contact",  # smtpSenderEmail
+    "1.3.6.1.4.1.21317.1.11.1.3": "contact",  # destinationAddress (alert receiver)
 }
 # What each kind of invented value is counted as for the administrator.
 _LABELS = {
