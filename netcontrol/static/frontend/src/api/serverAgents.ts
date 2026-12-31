@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { apiRequest } from './client';
+import { ApiError, apiRequest } from './client';
 import type { Check, Container, CveCheck, PackagesCheck, UpdateCheck } from './hostMonitor';
 
 export type DockerReading = Check & { total?: number; containers?: Container[] };
@@ -40,15 +40,19 @@ export interface AgentSummary {
   enrolled_at: string;
   last_seen_at: string | null;
   posture_at: string | null;
+  distro?: string | null;
+  release?: string | null;
 }
 export interface AgentDetail extends AgentSummary {
   health: null | {
-    distro: string; release: string; kernel: string; cpu_percent?: number; memory_percent?: number;
+    distro: string; release: string; kernel: string; cpu_percent?: number | null; memory_percent?: number | null;
+    uptime_seconds?: number | null;
+    events?: { logs: { log: string; status: 'ok' | 'error'; sent?: number; dropped?: number }[] };
     mounts: Record<string, number | null>; services: Record<string, string>; docker: DockerReading;
     storage?: StorageReading;
   };
   posture: null | {
-    source?: 'canonical' | 'dnf' | 'arch' | 'debian' | 'windows'; release?: string; codename?: string; kernel?: string;
+    distro?: string; source?: 'canonical' | 'dnf' | 'arch' | 'debian' | 'windows'; release?: string; codename?: string; kernel?: string;
     updates: UpdateCheck;
     /** Plexus's assessment of `packages`, or the check a DNF host or an earlier agent sent. */
     cves?: AdvisoryReading;
@@ -64,6 +68,14 @@ export type AgentCredential = { host_id: number; token: string };
 const KEY = ['admin', 'server-agents'] as const;
 const PATH = '/admin/server-agents';
 
+export async function windowsInstaller(): Promise<Blob> {
+  const response = await fetch(`/api${PATH}/windows/installer.zip`);
+  if (!response.ok || !response.headers.get('content-type')?.startsWith('application/zip')) {
+    throw new Error('Windows installer unavailable');
+  }
+  return response.blob();
+}
+
 export function useServerAgents(after: number) {
   return useQuery<{ agents: AgentSummary[]; next: number | null }>({
     queryKey: [...KEY, 'page', after],
@@ -73,10 +85,19 @@ export function useServerAgents(after: number) {
 }
 
 export function useServerAgent(hostId: number) {
-  return useQuery<AgentDetail>({
+  return useQuery<AgentDetail | null>({
     queryKey: [...KEY, 'host', hostId],
-    queryFn: ({ signal }) => apiRequest(`${PATH}/${hostId}`, { signal }),
-    refetchInterval: 30_000,
+    queryFn: async ({ signal }) => {
+      try {
+        return await apiRequest<AgentDetail>(`${PATH}/${hostId}`, { signal });
+      } catch (error) {
+        // Revocation deletes the enrollment. Replace any cached report, including on an open device page.
+        if (error instanceof ApiError && error.status === 404) return null;
+        throw error;
+      }
+    },
+    refetchInterval: (query) => query.state.data === null ? false : 30_000,
+    gcTime: 0,
   });
 }
 
@@ -90,7 +111,14 @@ export function useChangeServerAgent() {
       }
       return apiRequest<AgentCredential>(`${PATH}/${hostId}${action === 'rotate' ? '/token' : ''}`, { method: 'POST' });
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: KEY }),
+    onSuccess: async (_, { hostId, action }) => {
+      if (action === 'revoke') {
+        const queryKey = [...KEY, 'host', hostId];
+        await qc.cancelQueries({ queryKey });
+        qc.setQueryData(queryKey, null);
+      }
+      await qc.invalidateQueries({ queryKey: KEY });
+    },
     gcTime: 0,
   });
 }

@@ -47,8 +47,8 @@ Related guides: [SLA monitoring](sla-monitoring.md),
   keeps it off when it has inventory hosts and its monitoring settings were
   never saved (migration 0153). Tick **Enabled** to start polling there.
 
-Windows Server agents also report physical disks, storage pools and virtual
-disks each minute. In **Settings > Monitoring**, open the server's **Readings**
+[Windows Server agents](windows-server-monitoring.md) also report physical disks, storage pools and virtual
+disks each minute. In **Settings > Monitoring > Server agents**, open the server's **Readings**
 and look under **Storage health**. A degraded or failing item opens one storage
 alert for the server. An unreadable disk shows **Unknown**. Missing, incomplete
 or unknown readings cannot clear an alert; a complete healthy report clears it.

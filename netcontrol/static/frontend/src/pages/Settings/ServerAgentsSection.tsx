@@ -1,6 +1,8 @@
 import { useEffect, useId, useState } from 'react';
+import { Link } from 'react-router';
 
 import { useMetricsQuery } from '@/api/dashboard';
+import { formatUptime } from '@/pages/DeviceDetail/format';
 import { useDeviceName } from '@/pages/DeviceDetail/useDeviceName';
 import { useHostOptions } from '@/api/inventory';
 import { type AgentCredential, type AgentSummary, useChangeServerAgent, useServerAgent, useServerAgents } from '@/api/serverAgents';
@@ -16,6 +18,7 @@ import { LoadingState } from '@/components/LoadingState';
 import { Modal } from '@/components/Modal';
 import { QueryError } from '@/components/QueryError';
 import { formatBackendDateTime, parseBackendDate } from '@/lib/datetime';
+import { devicePath } from '@/lib/devicePath';
 import { TimeSeriesChart } from '@/lib/echart';
 import { checkStatus } from '@/lib/hostCheckStatus';
 import { metricPoints as points } from '@/lib/metricPoints';
@@ -24,6 +27,7 @@ import { FormRow } from './FormFields';
 import { CveResults, DockerResults, PackageInventory, PostureHistory, StorageResults, WindowsPosture } from './HostMonitorReadings';
 import { OsCveFeedStatus } from './OsCveFeedStatus';
 import { SectionCard } from './SectionCard';
+import { WindowsInstaller } from './WindowsInstaller';
 
 function MetricHistory({ hostId }: { hostId: number }) {
   const deviceName = useDeviceName(hostId);
@@ -57,38 +61,60 @@ function percentage(value?: number | null) {
   return value == null ? 'Unknown' : `${value}%`;
 }
 
-function Details({ hostId, now, onClose }: { hostId: number; now: number; onClose: () => void }) {
+function platform(distro?: string | null, release?: string | null) {
+  if (!distro) return 'Not reported';
+  return [distro === 'windows' ? 'Windows Server' : distro, release].filter(Boolean).join(' ');
+}
+
+/** The device overview and the Settings dialog share the same live snapshot. */
+export function ServerAgentReadings({ hostId, onClose }: { hostId: number; onClose?: () => void }) {
   const query = useServerAgent(hostId);
-  const data = query.data;
+  const now = useAgentClock();
+  const data = query.isError ? undefined : query.data;
   const health = data?.health;
   const posture = data?.posture;
+  const windows = (health?.distro ?? posture?.distro ?? posture?.source) === 'windows';
   const lastPosture = parseBackendDate(data?.posture_at);
-  return (
-    <Modal isOpen onClose={onClose} title={data?.hostname || `Server ${hostId}`} size="large">
+  const status = data && agentStatus(data, now);
+  if (!onClose && !data && !query.isError) return null;
+  const content = (
       <div className="stack">
         {query.isError && <QueryError what="server agent readings" query={query} />}
-        {!data && !query.isError && <LoadingState />}
+        {query.isPending && <LoadingState />}
+        {data === null && <p>This server is no longer enrolled.</p>}
         {data && (
           <>
-            <p><strong>Agent:</strong> {agentStatus(data, now)} · Last heartbeat {formatBackendDateTime(data.last_seen_at)}</p>
+            <p><strong>Agent:</strong> {status} · Last heartbeat {formatBackendDateTime(data.last_seen_at)}</p>
+            {status === 'Offline' && <Callout tone="warning">No heartbeat for at least 5 minutes. Any readings below are from earlier reports.</Callout>}
+            {!health && <p>No health report yet.</p>}
+            {windows && <p>{platform('windows', health?.release ?? posture?.release)} · Version {health?.kernel ?? 'Unknown'}</p>}
             {health && (
               <>
-                <p>{health.distro} {health.release} · Kernel {health.kernel}</p>
+                {!windows && <p>{health.distro} {health.release} · Kernel {health.kernel}</p>}
                 <p><strong>CPU:</strong> {percentage(health.cpu_percent)} · <strong>Memory:</strong> {percentage(health.memory_percent)}</p>
+                {windows && <p><strong>Uptime:</strong> {health.uptime_seconds == null ? 'Unknown' : health.uptime_seconds === 0 ? '0m' : formatUptime(health.uptime_seconds)}</p>}
                 <div>
-                  <h5>Filesystems</h5>
+                  <h5>{windows ? 'Volumes' : 'Filesystems'}</h5>
                   {Object.entries(health.mounts).length ? <ul>{Object.entries(health.mounts).map(([name, use]) => (
-                    <li key={name}>{name}: {percentage(use)}</li>
-                  ))}</ul> : <p>No monitored filesystems.</p>}
+                    <li key={name}>{name}{name.endsWith(':') ? ' ' : ': '}{percentage(use)}</li>
+                  ))}</ul> : <p>No monitored {windows ? 'volumes' : 'filesystems'}.</p>}
                 </div>
                 <div>
-                  <h5>{health.distro === 'windows' ? 'Required services' : 'Required systemd services'}</h5>
+                  <h5>{windows ? 'Required services' : 'Required systemd services'}</h5>
                   {Object.entries(health.services).length ? <ul>{Object.entries(health.services).map(([name, status]) => (
                     <li key={name}>{name}: {status}</li>
                   ))}</ul> : <p>No required services configured.</p>}
                 </div>
-                {health.distro !== 'windows' && <DockerResults docker={health.docker} />}
-                <StorageResults storage={health.storage} smart={posture?.smart} windows={health.distro === 'windows'} />
+                {!windows && <DockerResults docker={health.docker} />}
+                <StorageResults storage={health.storage} smart={posture?.smart} windows={windows} />
+                {windows && health.events && (
+                  <div>
+                    <h5>Windows log events</h5>
+                    <ul>{health.events.logs.map((log) => (
+                      <li key={log.log}>{log.log}: {log.status === 'ok' ? `${log.sent} sent, ${log.dropped ?? 0} omitted` : 'Not read'}</li>
+                    ))}</ul>
+                  </div>
+                )}
               </>
             )}
             <MetricHistory hostId={hostId} />
@@ -96,10 +122,15 @@ function Details({ hostId, now, onClose }: { hostId: number; now: number; onClos
             <section>
               <h5>Security posture</h5>
               <p>Last read {formatBackendDateTime(data.posture_at)}</p>
-              {lastPosture && now - lastPosture.getTime() > 7_200_000 && <Callout tone="warning">Security posture report is stale.</Callout>}
+              {lastPosture && now - lastPosture.getTime() >= 7_200_000 && <Callout tone="warning">Security posture report is stale.</Callout>}
               {!posture && <p>No security posture report yet.</p>}
-              {posture?.source === 'windows' && <WindowsPosture updates={posture.updates} firewall={posture.firewall} defender={posture.defender} cves={posture.cves} packages={posture.packages} />}
-              {posture && posture.source !== 'windows' && (
+              {posture && windows && (
+                <>
+                  {posture.kernel && <p>Windows build: {posture.kernel}</p>}
+                  <WindowsPosture updates={posture.updates} firewall={posture.firewall} defender={posture.defender} cves={posture.cves} packages={posture.packages} />
+                </>
+              )}
+              {posture && !windows && (
                 <>
                   <p><strong>Firewall:</strong> {posture.firewall.status !== 'ok' ? checkStatus(posture.firewall) : [
                     posture.firewall.backend,
@@ -147,7 +178,16 @@ function Details({ hostId, now, onClose }: { hostId: number; now: number; onClos
           </>
         )}
       </div>
+  );
+  return onClose ? (
+    <Modal isOpen onClose={onClose} title={data?.hostname || `Server ${hostId}`} size="large">
+      {content}
     </Modal>
+  ) : (
+    <section className="card-inset stack">
+      <h3>Server agent readings{data?.hostname && ` · ${data.hostname}`}</h3>
+      {content}
+    </section>
   );
 }
 
@@ -158,6 +198,15 @@ function agentStatus(row: AgentSummary, now: number) {
   return row.last_seen_at ? 'Reporting' : 'Awaiting first report';
 }
 
+function useAgentClock() {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+  return now;
+}
+
 export function ServerAgentsSection() {
   const [after, setAfter] = useState(0);
   const query = useServerAgents(after);
@@ -165,30 +214,30 @@ export function ServerAgentsSection() {
   const [enrolling, setEnrolling] = useState(false);
   const hosts = useHostOptions(enrolling);
   const [detail, setDetail] = useState<number>();
-  const [credential, setCredential] = useState<AgentCredential>();
+  const [windows, setWindows] = useState(false);
+  const [credential, setCredential] = useState<AgentCredential & { rotate: boolean; windows: boolean }>();
   const [error, setError] = useState<Error>();
   const change = useChangeServerAgent();
   const fid = useId();
   const { confirm } = useDialogs();
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(id);
-  }, []);
+  const now = useAgentClock();
 
-  async function mutate(hostId: number, action: 'enroll' | 'rotate' | 'revoke') {
+  async function mutate(hostId: number, action: 'enroll' | 'rotate' | 'revoke', isWindows = false) {
     if (action !== 'enroll' && !await confirm({
       title: action === 'rotate' ? 'Rotate agent token?' : 'Revoke agent?',
-      message: 'The current credential stops working immediately.',
+      message: action === 'rotate'
+        ? 'The current credential stops working immediately. Update the server with the new token.'
+        : 'The current credential stops working immediately. This removes the enrollment and its latest readings.',
       confirmLabel: action === 'rotate' ? 'Rotate' : 'Revoke', confirmVariant: 'danger',
     })) return;
     setError(undefined);
     try {
       const result = await change.mutateAsync({ hostId, action });
       change.reset();
-      if (result) setCredential(result);
+      if (result) setCredential({ ...result, rotate: action === 'rotate', windows: isWindows });
       setEnrolling(false);
       setHost('');
+      setWindows(false);
     } catch (cause) {
       setError(cause instanceof Error ? cause : new Error('Agent change failed'));
     }
@@ -196,9 +245,9 @@ export function ServerAgentsSection() {
 
   return (
     <SectionCard
-      title="Linux server agents"
-      description={<>Enroll Linux and Windows inventory servers for health, patch, firewall and Docker monitoring. <GuideLink guide="Linux-Server-Monitoring">Agent setup guide</GuideLink></>}
-      actions={!enrolling && <button className="btn btn-sm btn-secondary" type="button" onClick={() => setEnrolling(true)}>Enroll a server</button>}
+      title="Server agents"
+      description={<>Monitor health, updates and security on inventory servers. <GuideLink guide="Linux-Server-Monitoring">Linux setup</GuideLink> · <GuideLink guide="Windows-Server-Monitoring">Windows Server setup</GuideLink></>}
+      actions={!enrolling && <button className="btn btn-sm btn-secondary" type="button" disabled={change.isPending} onClick={() => setEnrolling(true)}>Enroll a server</button>}
     >
       <div className="stack stack-sm">
         {query.isError && <QueryError what="server agents" query={query} />}
@@ -210,34 +259,43 @@ export function ServerAgentsSection() {
             <FormRow>
               <div className="form-group">
                 <label className="form-label" htmlFor={`${fid}-host`}>Inventory host</label>
-                <select id={`${fid}-host`} className="form-select" value={host} onChange={(event) => setHost(event.target.value)} disabled={!hosts.data}>
+                <select id={`${fid}-host`} className="form-select" value={host} onChange={(event) => setHost(event.target.value)} disabled={!hosts.data || change.isPending}>
                   <option value="">Choose a host</option>
                   {hosts.data?.map((option) => <option key={option.id} value={option.id}>{option.label} ({option.group_name})</option>)}
                 </select>
               </div>
+              <div className="form-group">
+                <label className="form-label" htmlFor={`${fid}-os`}>Operating system</label>
+                <select id={`${fid}-os`} className="form-select" value={windows ? 'windows' : 'linux'} disabled={change.isPending} onChange={(event) => setWindows(event.target.value === 'windows')}>
+                  <option value="linux">Linux</option>
+                  <option value="windows">Windows Server</option>
+                </select>
+              </div>
             </FormRow>
+            {windows && <WindowsInstaller />}
             <div className="toolbar">
-              <BusyButton busy={change.isPending} disabled={!host || change.isPending} className="btn btn-primary" onClick={() => void mutate(Number(host), 'enroll')}>Enroll</BusyButton>
-              <button type="button" className="btn btn-secondary" onClick={() => setEnrolling(false)}>Cancel</button>
+              <BusyButton busy={change.isPending} disabled={!host || change.isPending} className="btn btn-primary" onClick={() => void mutate(Number(host), 'enroll', windows)}>Enroll</BusyButton>
+              <button type="button" className="btn btn-secondary" disabled={change.isPending} onClick={() => { setEnrolling(false); setHost(''); setWindows(false); setError(undefined); }}>Cancel</button>
             </div>
           </div>
         )}
         {query.data && !query.data.agents.length && <EmptyState compact message="No server agents on this page." />}
         {!!query.data?.agents.length && (
-          <DataTable compact aria-label="Linux server agents">
-            <thead><tr><th>Host</th><th>Agent</th><th>Last heartbeat</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
+          <DataTable compact aria-label="Server agents">
+            <thead><tr><th>Host</th><th>Operating system</th><th>Agent</th><th>Last heartbeat</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
             <tbody>{query.data.agents.map((row) => {
               const status = agentStatus(row, now);
               return (
                 <tr key={row.host_id}>
-                  <td>{row.hostname || `Host ${row.host_id}`}</td>
+                  <td><Link to={devicePath(row.host_id)}>{row.hostname || `Host ${row.host_id}`}</Link></td>
+                  <td>{platform(row.distro, row.release)}</td>
                   <td><Badge tone={status === 'Offline' ? 'danger' : status === 'Reporting' ? 'success' : 'neutral'}>{status}</Badge></td>
                   <td>{formatBackendDateTime(row.last_seen_at)}</td>
                   <td>
                     <div className="table-actions">
                       <button type="button" className="btn btn-sm btn-secondary" onClick={() => setDetail(row.host_id)}>Readings</button>
-                      <button type="button" className="btn btn-sm btn-secondary" disabled={change.isPending} onClick={() => void mutate(row.host_id, 'rotate')}>Rotate token</button>
-                      <button type="button" className="btn btn-sm btn-danger" disabled={change.isPending} onClick={() => void mutate(row.host_id, 'revoke')}>Revoke</button>
+                      <button type="button" className="btn btn-sm btn-secondary" disabled={enrolling || change.isPending} onClick={() => void mutate(row.host_id, 'rotate', row.distro === 'windows')}>Rotate token</button>
+                      <button type="button" className="btn btn-sm btn-danger" disabled={enrolling || change.isPending} onClick={() => void mutate(row.host_id, 'revoke')}>Revoke</button>
                     </div>
                   </td>
                 </tr>
@@ -253,14 +311,20 @@ export function ServerAgentsSection() {
           </div>
         )}
       </div>
-      {detail !== undefined && <Details hostId={detail} now={now} onClose={() => setDetail(undefined)} />}
+      {detail !== undefined && <ServerAgentReadings hostId={detail} onClose={() => setDetail(undefined)} />}
       {credential && (
         <Modal isOpen onClose={() => setCredential(undefined)} title="Copy the server agent token" dismissible={false}
           footer={<button type="button" className="btn btn-primary" onClick={() => setCredential(undefined)}>Close</button>}>
           <div className="stack">
-            <Callout tone="warning">This token is shown once. Store it in the root-only config on host {credential.host_id}.</Callout>
+            <Callout tone="warning">This token is shown once for host {credential.host_id}. If lost, rotate it.</Callout>
             <input aria-label="Server agent token" className="form-input" readOnly value={credential.token} />
             <CopyButton text={credential.token} label="Copy token" />
+            {credential.windows ? <WindowsInstaller rotate={credential.rotate} /> : (
+              <>
+                <p>On Linux, store it in the root-only agent configuration.</p>
+                {credential.rotate && <details><summary>Using Windows Server?</summary><WindowsInstaller rotate /></details>}
+              </>
+            )}
           </div>
         </Modal>
       )}
