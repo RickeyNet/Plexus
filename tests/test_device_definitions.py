@@ -8,23 +8,34 @@ under the reserved enterprise number 99999; invented hosts only."""
 
 from __future__ import annotations
 
+import asyncio
 import copy
+import importlib
 import json
+import re
+from dataclasses import replace
+from pathlib import Path
 
 import netcontrol.routes.metrics_engine as metrics_engine
 import netcontrol.routes.state as state
 import pytest
 import routes.database as db
+import yaml
 from netcontrol import (
     custom_oids,
     device_definitions as dd,
+    device_recognition as recognition,
     environment_health as env,
     health_checks as hc,
     remote_poller as rp,
     snmp_health as sh,
 )
+from netcontrol.device_definitions import catalogue, preview, support_file
 from netcontrol.remote_poller_protocol import clean_result
+from netcontrol.routes import snmp
+from starlette.testclient import TestClient
 
+from mcp_helpers import CsrfClient, admin_client, create_user, user_client
 from snmp_health_fakes import SYS_UPTIME, Agent, add_host, evaluate, open_alerts, poll
 from test_meraki_topology import api  # noqa: F401 - the fixture is used by name
 from test_remote_pollers import _WORK, _poller_call, _setup
@@ -158,6 +169,356 @@ def _fresh_state():
 
 def _acme() -> dd.Definition:
     return dd.parse_definition(ACME)
+
+
+API = "/api/device-definitions"
+
+
+@pytest.fixture
+def definition_admin(monkeypatch, request):
+    return admin_client(monkeypatch, request)
+
+
+def _saved(client, key="acme_gateway"):
+    return next(r for r in client.get(API).json()["definitions"] if r["key"] == key and r["source"] == "custom")
+
+
+def _toggle(client, row):
+    return client.post(
+        f"{API}/{row['key']}/enabled", json={"enabled": not row["enabled"], "updated_at": row["updated_at"]}
+    )
+
+
+def test_definition_create_activate_edit_usage_export_and_import(definition_admin):
+    admin = definition_admin
+    group = asyncio.run(db.create_group("gateways"))
+    host = asyncio.run(db.add_host(group, "gateway-a", "192.0.2.43", "acme_gateway_ha"))
+    assert admin.post(API, json={"body": ACME}).status_code == 201
+    saved = _saved(admin)
+    assert not saved["enabled"] and not saved["active_types"]
+    assert dd.definition_for("acme_gateway") is None
+    assert _toggle(admin, saved).status_code == 200
+    enabled = _saved(admin)
+    assert enabled["active_types"] == ["acme_gateway", "acme_gateway_ha"]
+    assert [h["id"] for h in admin.get(API).json()["hosts"] if h["device_type"] in enabled["active_types"]] == [host]
+    assert asyncio.run(metrics_engine.resolve_oids_for_device("acme_gateway_ha"))["cpu_oid"] == CPU
+    changed = ACME.replace("revision: 3", "revision: 4").replace(CPU, f"{BASE}.1.6")
+    url = f"{API}/acme_gateway"
+    create_user(admin, "editor", role="admin")
+    browser = TestClient(admin.raw.app)
+    assert browser.get(API).status_code == 401
+    login = browser.post("/api/auth/login", json={"username": "editor", "password": "password123"})
+    other = CsrfClient(browser, login.json()["csrf_token"])
+    assert other.put(url, json={"body": changed, "updated_at": _saved(other)["updated_at"]}).status_code == 200
+    assert asyncio.run(metrics_engine.resolve_oids_for_device("acme_gateway_ha"))["cpu_oid"] == f"{BASE}.1.6"
+    # A second open editor cannot silently replace the first one's change.
+    stale = admin.put(url, json={"body": ACME, "updated_at": enabled["updated_at"]})
+    assert stale.status_code == 409 and "editor" in stale.json()["error"]["message"]
+    exported = admin.get(f"{API}/custom/acme_gateway")
+    assert exported.text == changed and "acme_gateway.yaml" in exported.headers["content-disposition"]
+    assert admin.post(API, json={"body": ACME}).status_code == 409
+    assert _toggle(admin, _saved(admin)).status_code == 200
+    assert dd.definition_for("acme_gateway") is None
+    assert admin.delete(url, params={"updated_at": _saved(admin)["updated_at"]}).status_code == 200
+    assert admin.get(f"{API}/custom/acme_gateway").status_code == 404
+    assert admin.post(API, json={"body": exported.text}).status_code == 201
+    assert _saved(admin)["revision"] == 4 and not _saved(admin)["enabled"]
+
+
+def test_definition_import_uses_shipped_validation_and_prevents_alias_collision(definition_admin):
+    admin = definition_admin
+    for bad in (ACME.replace("schema: 1", "schema: 9"), ACME.replace(CPU, "bad"), ACME + "vendor: Duplicate\n"):
+        with pytest.raises(dd.DefinitionError) as refused:
+            dd.parse_definition(bad)
+        response = admin.post(API, json={"body": bad})
+        assert response.status_code == 422 and str(refused.value.problems[0]) in response.json()["error"]["message"]
+    assert not asyncio.run(db.get_device_definitions())
+    assert admin.post(API, json={"body": ACME}).status_code == 201
+    assert _toggle(admin, _saved(admin)).status_code == 200
+    other = ACME.replace("key: acme_gateway", "key: second").replace("device_type: acme_gateway", "device_type: new")
+    assert admin.post(API, json={"body": other}).status_code == 201
+    second = _saved(admin, "second")
+    assert "Acme Gateway" in second["same_match"]
+    assert _toggle(admin, second).status_code == 409
+    assert dd.definition_for("acme_gateway_ha").key == "acme_gateway"
+
+
+def test_definition_preview_reads_only_and_checks_access(definition_admin, monkeypatch):
+    admin = definition_admin
+    gid = asyncio.run(db.create_group("preview"))
+    host_id = asyncio.run(db.add_host(gid, "preview-a", "192.0.2.44", "unknown"))
+    outside = asyncio.run(db.create_group("other"))
+    user = user_client(admin, "reader", features=["monitoring"], read_groups=[outside])
+    assert user.get(API).json()["hosts"] == []
+    assert user.post(API, json={"body": ACME}).status_code == 403
+    agent = Agent(
+        ROWS,
+        {
+            **ANSWERS,
+            "1.3.6.1.2.1.1.1.0": "Acme",
+            recognition.SYS_OBJECT_ID_OID: f"{BASE}.1.7",
+            f"{BASE}.1.9.0": "v1.2, build",
+        },
+    )
+
+    async def get(address, _timeout, config, oids, **kwargs):
+        assert address == "192.0.2.44" and config["enabled"]
+        return await agent.get(oids), None
+
+    async def walk(address, _timeout, config, oid, **kwargs):
+        return await agent.walk(oid), None
+
+    monkeypatch.setattr(snmp, "_snmp_get_values", get)
+    monkeypatch.setattr(snmp, "_snmp_walk", walk)
+    monkeypatch.setattr(snmp, "PYSMNP_AVAILABLE", True)
+    monkeypatch.setattr(snmp, "SnmpEngine", None)
+    monkeypatch.setattr(state, "_resolve_host_snmp_config", lambda host: {"enabled": True})
+    draft = {"host_id": host_id, "body": ACME.replace("type: gauge", "type: counter", 1)}
+    assert user.post(f"{API}/test", json=draft).status_code == 403
+    assert admin.post(f"{API}/test", json={**draft, "host_id": 999999}).status_code == 404
+    assert not agent.gets
+    before = asyncio.run(db.get_host(host_id))
+    response = admin.post(f"{API}/test", json=draft)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["matched"] and result["identity"]["version"]["value"] == "1.2"
+    assert result["cpu_percent"] == 40 and result["memory"]["memory_percent"] == 25
+    assert result["tables"]["def_acme_gateway_psu"][1]["class"] == "down"
+    assert result["readings"][0]["values"] == [["", 412, None]]
+    assert not custom_oids._COUNTERS
+    assert not asyncio.run(db.get_device_definitions()) and dd.definition_for("acme_gateway") is None
+    assert asyncio.run(db.get_host(host_id)) == before
+    agent.silent_gets = True
+    assert admin.post(f"{API}/test", json=draft).status_code == 502
+    monkeypatch.setattr(snmp, "PYSMNP_AVAILABLE", False)
+    assert admin.post(f"{API}/test", json=draft).status_code == 503
+
+
+# ── The support file of a device no definition fits ──────────────────────────
+
+SYSTEM = "1.3.6.1.2.1.1"
+SERIAL_COLUMN = "1.3.6.1.2.1.47.1.1.1.1.11"
+# (what it counts as, instance, what the device answers, what the file holds)
+PRIVATE = [
+    (
+        "addresses",
+        f"{BASE}.9.1.0",
+        "peer 198.51.100.7/24 via 2001:db8:1::9 at 00:11:22:33:44:55",
+        r"peer 192\.0\.2\.\d+/24 via 2001:db8::[0-9a-f]+ at 00:00:5e:00:53:[0-9a-f]{2}",
+    ),
+    ("addresses", f"{BASE}.9.2.0", b"\x00\x11\x22\x33\x44\xfe", r"00:00:5e:00:53:[0-9a-f]{2}"),
+    ("names", f"{SYSTEM}.5.0", "edge-7.lab.example.com", r"device-\d+\.example\.com"),
+    (
+        "names",
+        f"{SYSTEM}.1.0",
+        "Acme gateway on edge-7, image from files.lab.example.com",
+        r"Acme gateway on device-\d+\.example\.com, image from device-\d+\.example\.com",
+    ),
+    ("serial numbers", f"{SERIAL_COLUMN}.1", "ACME12345678", r"EXAMPLE\d{4}"),
+    ("serial numbers", f"{BASE}.9.3.0", "chassis ZX81QQ4410", r"chassis EXAMPLE\d{4}"),
+    ("contacts and locations", f"{SYSTEM}.4.0", "Site team, +1 555 0100", r"contact-\d+@example\.com"),
+    ("contacts and locations", f"{SYSTEM}.6.0", "Rack 4, Example Hall", r"Example location \d+"),
+    ("contacts and locations", f"{BASE}.9.4.0", "mail noc@lab.example.com", r"mail contact-\d+@example\.com"),
+    (
+        "community strings",
+        f"{BASE}.9.5.0",
+        "trap to acme-secret as acme-user",
+        r"trap to example-community-\d+ as example-community-\d+",
+    ),
+]
+# No part of a private value may be left anywhere in the file.
+NEEDLES = (
+    "198.51.100.7",
+    "203.0.113.9",
+    "2001:db8:1::9",
+    "00:11:22",
+    "edge-7",
+    "lab.example.com",
+    "ACME12345678",
+    "ZX81QQ4410",
+    "555 0100",
+    "Example Hall",
+    "noc@",
+    "acme-secret",
+    "acme-user",
+)
+SUPPORT_HOST = {"hostname": "edge-7", "ip_address": "198.51.100.7", "serial_number": ""}
+SUPPORT_CONFIG = {
+    "enabled": True,
+    "community": "acme-secret",
+    "v3": {"username": "acme-user", "auth_password": "", "priv_password": ""},
+}
+# The Acme gateway of ROWS and ANSWERS with its private answers, an address
+# of another inventory host as a table index, and the same name and serial
+# number in a second place each.
+SUPPORT_DEVICE = {
+    **ROWS,
+    **ANSWERS,
+    **{oid: raw for _, oid, raw, _ in PRIVATE},
+    recognition.SYS_OBJECT_ID_OID: f"{BASE}.1.7",
+    f"{BASE}.1.9.0": "v1.2, build",
+    f"{BASE}.9.6.0": "edge-7.lab.example.com",
+    f"{BASE}.9.7.203.0.113.9": 1,
+    f"{BASE}.9.8.0": "sn ACME12345678",
+}
+
+
+def _support_known() -> support_file.Known:
+    return support_file.known_values(
+        SUPPORT_HOST, [SUPPORT_HOST, {"hostname": "core-9", "ip_address": "203.0.113.9"}], [SUPPORT_CONFIG]
+    )
+
+
+@pytest.mark.parametrize(("kind", "oid", "raw", "invented"), PRIVATE)
+def test_support_file_replaces_each_kind_of_private_value(kind, oid, raw, invented):
+    walk, replaced = support_file.sanitise({oid: raw}, _support_known())
+    assert re.fullmatch(invented, walk[oid]), walk[oid]
+    assert replaced[kind] >= 1
+
+
+def test_support_file_keeps_readings_and_what_rows_share():
+    result = support_file.build(SUPPORT_DEVICE, _support_known())
+    assert not [needle for needle in NEEDLES if needle in result["content"]]
+    assert set(result["replaced"]) == {kind for kind, *_ in PRIVATE}
+    assert not result["incomplete"] and result["file_name"].endswith(".json")
+    file = json.loads(result["content"])
+    assert file.keys() == {"walk", "identity", "expected"}
+    walk = file["walk"]
+    assert result["rows"] == len(walk) == len(SUPPORT_DEVICE)
+    # What a definition reads is as the device answered it.
+    for oid, value in {**ROWS, **ANSWERS}.items():
+        assert walk[oid] == value
+    assert walk[recognition.SYS_OBJECT_ID_OID] == f"{BASE}.1.7" and walk[f"{BASE}.1.9.0"] == "v1.2, build"
+    # One original, one invented value, wherever it stands.
+    assert walk[f"{BASE}.9.6.0"] == walk[f"{SYSTEM}.5.0"]
+    assert walk[f"{BASE}.9.8.0"] == "sn " + walk[f"{SERIAL_COLUMN}.1"]
+    # An inventory address used as a table index.
+    assert [oid for oid in walk if oid.startswith(f"{BASE}.9.7.")] == [f"{BASE}.9.7.192.0.2.2"]
+
+
+async def test_support_file_walk_and_size_are_limited():
+    many = {f"{BASE}.7.1.{n}": "x" * 300 for n in range(1, 6001)}
+    agent = Agent({**many, f"{SYSTEM}.2.0": f"{BASE}.1.7", "1.3.6.1.2.1.6.9.0": 4})
+    rows, complete = await support_file.collect(agent.walk_table)
+    # Only the listed subtrees and the maker's own, and never the whole table.
+    assert agent.walks == [SYSTEM, *(oid for oid, _ in support_file.SUBTREES), BASE] and not agent.gets
+    assert not complete and len(rows) == support_file.ENTERPRISE_ROWS + 1
+    assert "1.3.6.1.2.1.6.9.0" not in rows
+    result = support_file.build(rows, support_file.Known(), complete)
+    assert result["incomplete"] and 0 < result["rows"] < len(rows)
+    assert len(result["content"].encode()) <= support_file.MAX_BYTES
+    walk = json.loads(result["content"])["walk"]
+    assert len(walk) == result["rows"] and all(len(value) <= support_file.MAX_VALUE for value in walk.values())
+    # Short rows: the row limit applies before the size limit does.
+    result = support_file.build({f"{BASE}.7.1.{n}": n for n in range(1, 6001)}, support_file.Known())
+    assert result["incomplete"] and result["rows"] == support_file.MAX_ROWS
+    with pytest.raises(ConnectionError):
+        await support_file.collect(Agent({}).walk_table)
+
+
+async def test_support_file_is_a_test_walk_for_a_new_definition():
+    device = Agent(SUPPORT_DEVICE, SUPPORT_DEVICE)
+    rows, complete = await support_file.collect(device.walk_table)
+    walk = json.loads(support_file.build(rows, _support_known(), complete)["content"])["walk"]
+    # The definition an author writes for it reads the file as it reads the device.
+    definition = _acme()
+    assert recognition.recognise(walk[recognition.SYS_OBJECT_ID_OID], walk[f"{SYSTEM}.1.0"], walk, [definition]).definition
+    saved = Agent(walk, walk)
+    from_file = await preview.readings(definition, saved.get, saved.walk_table)
+    from_device = await preview.readings(definition, device.get, device.walk_table)
+    assert {**from_file, "reason": ""} == {**from_device, "reason": ""}
+    assert from_file["matched"] and from_file["identity"]["version"]["value"] == "1.2"
+    assert from_file["cpu_percent"] == 40 and from_file["memory"]["memory_percent"] == 25
+    assert from_file["uptime_seconds"] == 3600
+    assert from_file["tables"]["def_acme_gateway_psu"][1]["class"] == "down"
+    assert [list(value) for value in from_file["readings"][0]["values"]] == [["", 412, None]]
+
+
+def test_support_file_is_made_by_an_administrator_and_stored_nowhere(definition_admin, monkeypatch):
+    admin = definition_admin
+    gid = asyncio.run(db.create_group("support"))
+    host_id = asyncio.run(db.add_host(gid, "edge-7", "198.51.100.7", "unknown"))
+    asyncio.run(db.add_host(gid, "core-9", "203.0.113.9", "unknown"))
+    known_id = asyncio.run(db.add_host(gid, "edge-8", "198.51.100.8", "fortinet"))
+    user = user_client(admin, "support-reader", features=["monitoring"], read_groups=[gid])
+    agent = Agent(SUPPORT_DEVICE)
+
+    async def walk(address, _timeout, config, oid, max_rows=500, **kwargs):
+        assert address == "198.51.100.7" and config["enabled"]
+        return await agent.walk(oid), None
+
+    monkeypatch.setattr(snmp, "_snmp_walk", walk)
+    monkeypatch.setattr(snmp, "PYSMNP_AVAILABLE", True)
+    monkeypatch.setattr(snmp, "SnmpEngine", None)
+    monkeypatch.setattr(state, "_resolve_host_snmp_config", lambda host: SUPPORT_CONFIG)
+    url = f"{API}/support-file"
+    assert user.post(url, json={"host_id": host_id}).status_code == 403
+    assert admin.post(url, json={"host_id": 999999}).status_code == 404
+    # A device type a definition already covers needs no support file.
+    covered = admin.post(url, json={"host_id": known_id})
+    assert covered.status_code == 409 and "FortiGate" in covered.json()["error"]["message"]
+    assert not agent.walks
+    before = asyncio.run(db.get_host(host_id))
+    response = admin.post(url, json={"host_id": host_id})
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert not [needle for needle in NEEDLES if needle in response.text]
+    walk_rows = json.loads(result["content"])["walk"]
+    assert len(walk_rows) == result["rows"] == len(SUPPORT_DEVICE) and not result["incomplete"]
+    assert walk_rows[f"{CPU}.1"] == 30 and f"{BASE}.9.7.203.0.113.9" not in walk_rows
+    assert set(result["replaced"]) == {kind for kind, *_ in PRIVATE}
+    assert not agent.gets and not asyncio.run(db.get_device_definitions())
+    assert asyncio.run(db.get_host(host_id)) == before
+    agent.rows = {}
+    assert admin.post(url, json={"host_id": host_id}).status_code == 502
+    monkeypatch.setattr(snmp, "PYSMNP_AVAILABLE", False)
+    assert admin.post(url, json={"host_id": host_id}).status_code == 503
+
+
+def test_upgrade_keeps_custom_definition_and_shows_new_builtin(definition_admin, monkeypatch):
+    admin = definition_admin
+    key = "fortinet_fortigate"
+    original = admin.get(f"{API}/builtin/{key}").text
+    custom = original.replace("title: Fortinet FortiGate", "title: Our firewall")
+    assert admin.post(API, json={"body": custom}).status_code == 201
+    assert _toggle(admin, _saved(admin, key)).status_code == 200
+    saved = _saved(admin, key)
+    release = original.replace("revision: 1", "revision: 2")
+    monkeypatch.setattr(dd, "builtins", lambda: dd.build([dd.parse_definition(release)]))
+
+    async def upgrade():
+        catalogue.stop()
+        conn = await db.get_db()
+        try:
+            await importlib.import_module("routes.migrations.0275_device_definitions").up(conn)
+        finally:
+            await conn.close()
+        await catalogue.refresh(force=True)
+
+    asyncio.run(upgrade())
+    after = _saved(admin, key)
+    assert after["updated_at"] == saved["updated_at"] and after["based_on_revision"] == 1
+    assert after["builtin_revision"] == 2 and dd.definition_for("fortinet").title == "Our firewall"
+    assert admin.get(f"{API}/custom/{key}").text == custom
+    assert "+revision: 2" in admin.get(f"{API}/compare/{key}").json()["diff"]
+    assert _toggle(admin, after).status_code == 200
+    assert dd.definition_for("fortinet").revision == 2
+
+
+def test_unreadable_saved_schema_after_downgrade_is_exportable_and_falls_back(definition_admin):
+    import pg_raw
+
+    admin = definition_admin
+    key = "fortinet_fortigate"
+    builtin = admin.get(f"{API}/builtin/{key}").text
+    assert admin.post(API, json={"body": builtin}).status_code == 201
+    assert _toggle(admin, _saved(admin, key)).status_code == 200
+    future = builtin.replace("schema: 1", "schema: 99")
+    asyncio.run(pg_raw.execute("UPDATE device_definitions SET body=$1, schema=99 WHERE def_key=$2", future, key))
+    asyncio.run(catalogue.refresh(force=True))
+    assert "newer Plexus" in _saved(admin, key)["problem"]
+    assert not dd.definition_for("fortinet").custom
+    assert admin.get(f"{API}/custom/{key}").text == future
 
 
 def _line(text: str, needle: str) -> int:
@@ -474,6 +835,132 @@ async def test_an_administrators_entries_come_before_a_definition():
     assert "acme_mode" not in {entry.metric_name for entry in entries}
 
 
+# ── Every shipped definition, against independent MIB instances ──────────────
+
+
+WALKS = Path(__file__).with_name("device_walks")
+_SOURCE = re.compile(r"^[A-Za-z][\w-]*-MIB::[A-Za-z][\w-]* (1\.3\.6\.1(?:\.\d+)+)$", re.MULTILINE)
+# Closed vocabulary: an arbitrary string could be a real short host name,
+# even if it contains neither an address nor a domain. Review new labels here.
+_WALK_TEXT = {"FortiGate", "PS2 Status", "Fan 1", "CPU Temp"}
+
+
+def _unique(pairs: list) -> dict:
+    fields = dict(pairs)
+    assert len(fields) == len(pairs), "duplicate field or instance in walk fixture"
+    return fields
+
+
+def _walk_fixture(definition: dd.Definition, folder: Path = WALKS) -> dict:
+    path = folder / f"{definition.key}.json"
+    assert path.is_file(), f"missing invented walk: {path.name}"
+    fixture = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique)
+    assert fixture.keys() == {"walk", "identity", "expected"}
+    rows = fixture["walk"]
+    assert isinstance(rows, dict) and rows, "empty walk"
+    assert isinstance(fixture["expected"], dict) and fixture["expected"], "missing expected readings"
+    sources = set(_SOURCE.findall(definition.notes))
+    assert sources, "cite MODULE-MIB::object and its numeric OID in notes"
+    assert set(definition.match.sys_object_id) <= sources, "uncited sysObjectID prefix"
+    for oid, value in rows.items():
+        # One instance arc only. In particular, don't silently accept an
+        # address encoded as a table index, or treat arbitrary text as an OID.
+        assert custom_oids.OID_RE.fullmatch(oid) and oid.rpartition(".")[0] in sources, f"uncited walk object: {oid}"
+        if oid == recognition.SYS_OBJECT_ID_OID:
+            assert custom_oids.OID_RE.fullmatch(value) and (value in sources or value.rpartition(".")[0] in sources)
+        elif type(value) is not int:
+            if not isinstance(value, str) or not (
+                value in _WALK_TEXT or re.fullmatch(r"device-[0-9]+\.example\.com|EXAMPLE[0-9]+", value)
+            ):
+                raise ValueError(f"unapproved walk text at {oid}; use invented values only")
+    return fixture
+
+
+def _check_declared_objects(definition: dd.Definition, rows: dict, expected: dict) -> None:
+    # Omitted sections inherit fallback OIDs. Only require samples for the
+    # sections the author actually declared.
+    data = yaml.safe_load((dd.FOLDER / f"{definition.key}.yaml").read_bytes())
+    columns = {oid.rpartition(".")[0] for oid in rows}
+    for section, metric, fields in (
+        ("cpu", "cpu_percent", ("cpu_oid",)),
+        ("memory", "memory_percent", ("mem_used_oid", "mem_free_oid", "mem_total_oid")),
+        ("uptime", "uptime_seconds", ("uptime_oid",)),
+    ):
+        oids = {definition.oids[key] for key in fields if definition.oids[key]}
+        if section in data and oids:
+            assert oids <= rows.keys() | columns, f"missing {section} instances"
+            assert metric in expected, f"missing expected {metric}"
+    health_keys = {check.kind: check.result_key for check in hc.CHECKS}
+    for table in definition.health or ():
+        if "table" in table:
+            assert table["state_oid"] in columns
+            if "name_oid" in table:
+                assert table["name_oid"] in columns
+            assert all(expected.get(health_keys[kind]) for kind in table["kinds"]), "missing expected table states"
+    for entry in definition.readings:
+        assert entry.oid in (columns if entry.table else rows)
+        assert not entry.label_oid or entry.label_oid in columns
+        assert entry.metric in {row[0] for row in expected["custom_values"]}
+
+
+@pytest.mark.parametrize("key", sorted(p.stem for p in dd.FOLDER.glob("*.yaml")))
+async def test_shipped_definition_against_its_walk(key, monkeypatch):
+    # Collect from the shipping folder, never from the fixtures or just the
+    # definitions the tolerant runtime loader happened to accept.
+    loaded = dd.loaded()
+    assert not loaded.problems
+    definition = next(d for d in loaded.definitions if d.key == key)
+    fixture = _walk_fixture(definition)
+    rows = fixture["walk"]
+    _check_declared_objects(definition, rows, fixture["expected"])
+    match = recognition.recognise(rows.get(recognition.SYS_OBJECT_ID_OID, ""), rows.get("1.3.6.1.2.1.1.1.0", ""), rows)
+    assert match.definition == definition
+    # Identity sources are raw scalar instances in the definition format.
+    identity = {field: [rows[source.oid] for source in sources] for field, sources in definition.identity.items()}
+    assert identity == fixture["identity"]
+
+    _, host_id = await add_host(definition.device_type)
+    agent = Agent(rows, rows)
+    result = await poll(monkeypatch, await db.get_host(host_id), agent)
+    metrics = (
+        "cpu_percent",
+        "memory_percent",
+        "memory_used_mb",
+        "memory_total_mb",
+        "uptime_seconds",
+        "custom_metrics",
+        "custom_values",
+    )
+    actual = {name: result[name] for name in metrics if result.get(name) is not None}
+    for check in (*hc.CHECKS, *hc.STATE_ONLY_CHECKS):
+        items = (result.get(check.result_key) or {}).get(check.items_key)
+        if items:
+            actual[check.result_key] = {str(item["index"]): [item["class"], item["name"]] for item in items}
+    assert actual == fixture["expected"]
+
+
+def test_a_shipped_definition_needs_a_walk_and_sources(tmp_path):
+    definition = dd.load_folder().by_type["fortinet"]
+    with pytest.raises(AssertionError, match="missing invented walk"):
+        _walk_fixture(definition, tmp_path)
+    with pytest.raises(AssertionError, match="cite MODULE-MIB"):
+        _walk_fixture(replace(definition, notes="Source to be confirmed"))
+    with pytest.raises(AssertionError, match="uncited walk object"):
+        _walk_fixture(replace(definition, notes=definition.notes.replace("SNMPv2-MIB::sysName", "unknown")))
+
+
+@pytest.mark.parametrize(
+    "text", ["example-edge", "edge.example.com", "Fan 1 at example-edge", "192.0.2.8", "2001:db8::8"]
+)
+def test_walk_rejects_unapproved_names_and_addresses_anywhere(tmp_path, text):
+    definition = dd.load_folder().by_type["fortinet"]
+    fixture = _walk_fixture(definition)
+    fixture["walk"]["1.3.6.1.4.1.12356.101.4.3.2.1.2.4"] = text
+    (tmp_path / f"{definition.key}.json").write_text(json.dumps(fixture), encoding="utf-8")
+    with pytest.raises(ValueError, match="unapproved walk text"):
+        _walk_fixture(definition, tmp_path)
+
+
 # ── The vendors supported before ─────────────────────────────────────────────
 
 
@@ -481,6 +968,7 @@ def test_every_builtin_file_loads():
     loaded = dd.load_folder()
     assert loaded.problems == ()
     assert loaded.definitions and all(d.key and d.revision >= 1 for d in loaded.definitions)
+    assert {d.key for d in loaded.definitions} == {p.stem for p in WALKS.glob("*.json")}
     fortigate = loaded.by_type["fortinet"]
     assert fortigate.oid_map() == metrics_engine.VENDOR_OID_DEFAULTS["fortinet"]
     assert fortigate.plan is not None

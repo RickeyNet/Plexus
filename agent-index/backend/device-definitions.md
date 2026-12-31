@@ -1,0 +1,52 @@
+# Add a built-in SNMP device definition
+
+For administrator definitions, see `netcontrol/routes/device_definitions.py`
+and `netcontrol/device_definitions/catalogue.py`. Custom YAML is stored in
+`device_definitions`, never in this folder. Central refreshes the active
+snapshot on startup, after writes and before discovery or OID resolution
+when the five-minute cache expires. The read-only preview uses
+`netcontrol/device_definitions/preview.py` rather than running a poll.
+
+A device of unknown type gets a support file from its page
+(`POST /api/device-definitions/support-file`,
+`netcontrol/device_definitions/support_file.py`): a limited walk, private
+values replaced, in the walk fixture layout. It is answered, never stored or
+sent. A new kind of private value gets a rule there and a row in `PRIVATE` in
+`tests/test_device_definitions.py`. A built-in walk is still written by hand.
+
+Use the [FortiGate definition](../../netcontrol/device_definitions/fortinet_fortigate.yaml)
+and its [invented walk](../../tests/device_walks/fortinet_fortigate.json) as a pair.
+
+1. Add `netcontrol/device_definitions/<key>.yaml`. Use schema 1, a unique key
+   matching the filename, revision 1 (increase on edits), title, vendor, device
+   type and a specific match. Prefer the vendor's sysObjectID prefix. Check
+   `parse_definition` for the fields and limits. Reuse a health reader by
+   `use` where possible. Keep existing types' OID maps and plans equivalent.
+2. Look up each number, unit, index and state in the published MIB. In a
+   literal `notes: |` block give one source per line, for example
+   `SNMPv2-MIB::sysUpTime 1.3.6.1.2.1.1.3`. Use the module, object and
+   numeric **base** (no instance). Include the match prefix and objects
+   exercised through named readers. CI checks citation coverage; review the
+   numbers against the MIB itself.
+3. Add `tests/device_walks/<key>.json` by hand from that layout. Never copy
+   a capture or derive the walk or expectations from Plexus constants.
+   - `walk`: full instance OID to raw answer, for both GET and walk. Use
+     `.0` for scalars and the same integer index across a row's columns.
+     Include discovery answers, identity instances, uptime (to enable health
+     polling), CPU, memory, health states and special readings as applicable.
+     Only integers, cited sysObjectIDs and reviewed synthetic text are allowed.
+     Use names like device-1.example.com and serials like EXAMPLE0001. Add
+     fixed model or sensor literals to `_WALK_TEXT` after review. Address
+     strings and multi-part indexes are rejected.
+   - `identity`: each field's raw answers in source order, or `{}`.
+   - `expected`: calculate the first poll's readings independently. Include
+     all returned CPU, memory and uptime values in poll units, nonempty health
+     checks by index as `[class, name]`, and any `custom_metrics` and
+     `custom_values`. For example 372345 hundredths of a second gives 3723
+     whole seconds. A peer needing confirmation can still be transitional.
+4. CI's backend shards collect `tests/test_device_definitions.py` on either
+   file change. `test_shipped_definition_against_its_walk` discovers YAML
+   files, checks recognition against the whole set, and polls a fake agent.
+   A refused file, missing or orphan walk, uncited object, unapproved text
+   or different result fails the suite. Update the vendor guide and
+   [coverage matrix](../../docs/vendor-monitoring-coverage.md) for new coverage.

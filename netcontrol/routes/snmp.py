@@ -827,6 +827,9 @@ async def _recognise_device(
     ``get`` (``_snmp_get``'s GET), sent only to a device the rest of that
     definition fits. Best-effort: a failed GET counts as no answer."""
     try:
+        from netcontrol import device_definitions
+
+        await device_definitions.refresh_if_due()
         asked = device_recognition.answer_oids(device_recognition.shortlist(sys_object_id, sys_descr))
     except Exception as exc:  # the definitions must never fail a discovery
         LOGGER.error("device recognition failed for %s: %s", ip_address, type(exc).__name__)

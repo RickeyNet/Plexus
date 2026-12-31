@@ -88,10 +88,11 @@ class Candidate:
     word: str = ""  # the longest sys_descr_any word that fits
 
     @property
-    def rank(self) -> tuple[int, int, int, int]:
+    def rank(self) -> tuple[int, int, int, int, int]:
         """The better fit has the higher rank; equal ranks are a conflict."""
         match = self.definition.match
         return (
+            int(self.definition.custom),
             len(self.prefix.split(".")) if self.prefix else 0,
             len(match.sys_descr_all),
             len(match.answers),

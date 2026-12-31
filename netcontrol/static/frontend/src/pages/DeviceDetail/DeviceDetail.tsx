@@ -70,6 +70,7 @@ import { IpsecPeersSection } from './IpsecPeersSection';
 import { NeighborsSection } from './NeighborsSection';
 import { MeasuredValuesSection } from './MeasuredValuesSection';
 import { PollNowButton } from './PollNowButton';
+import { SupportFileButton } from './SupportFileButton';
 
 // Overview, the tab a device opens on, ships with the page; the larger tabs
 // are their own chunks, fetched when first opened.
@@ -246,6 +247,7 @@ function DevicePage() {
         </div>
         <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
           <PollNowButton hostId={hostId} />
+          <SupportFileButton hostId={hostId} deviceType={health.data?.device_type} />
           {canUseFeature('monitoring', auth.data) && (
             <Link to={deviceCompareLink(hostId)} className="btn btn-sm btn-secondary" title="Draw this device's CPU, memory and response time on the Compare metrics page">
               Compare metrics
