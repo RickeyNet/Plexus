@@ -6,7 +6,8 @@ What runs what:
   Plexus knows - inventory hosts (what SNMP or SSH stored on the host), the
   UPS behind an APC card (firmware from the monitoring poll), the devices
   of the latest topology collection of every Meraki, Cato, Cisco FMC,
-  Panorama, Appgate and OPNsense source (``snapshot_devices``), and the
+  Panorama, Appgate and OPNsense source, the ESXi hosts and the vCenter of
+  every vSphere source (``snapshot_devices``), and the
   applications of application probes (``netcontrol.integrations.apps``) -
   stores them as the tracked set, records version changes, then matches
   every device against the advisories and opens, reopens or resolves

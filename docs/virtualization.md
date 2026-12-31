@@ -126,8 +126,11 @@ hosts and virtual machines appear on this page (see
 Its hosts, clusters, datastores and virtual machines are tracked for
 availability and SLA (see
 [Availability of a vSphere source](#availability-of-a-vsphere-source)).
-**It is not drawn on the map and not tracked for software versions yet**
-(gap).
+Its ESXi hosts and, for a vCenter, the vCenter itself are on **Software
+Versions** with their version and build, their end of general support and
+the advisories you enter for them (see
+[VMware ESXi and vCenter Server](software-versions.md#vmware-esxi-and-vcenter-server)).
+**It is not drawn on the map** (gap).
 
 ### Where it is and what you need
 

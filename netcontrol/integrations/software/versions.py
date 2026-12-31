@@ -90,6 +90,11 @@ PLATFORMS: dict[str, dict[str, Any]] = {
     "jellyfin": {"label": "Jellyfin Server", "psirt": None},
     # A Synology NAS: DSM's version from SYNOLOGY-SYSTEM-MIB, as ``dsm_version``.
     "dsm": {"label": "Synology DSM", "psirt": None},
+    # A vSphere source (``snapshot["inventory"]``): every ESXi host it read
+    # and, for a vCenter, the vCenter itself, as ``<version>-<build>``
+    # (:func:`vsphere_version`).
+    "esxi": {"label": "VMware ESXi", "psirt": None},
+    "vcenter": {"label": "VMware vCenter Server", "psirt": None},
     "other": {"label": "Other", "psirt": None},
 }
 
@@ -171,6 +176,7 @@ _TEXT_PLATFORMS = (
     ("rackstation", "dsm"),
     ("dsm 6.", "dsm"),
     ("dsm 7.", "dsm"),
+    ("vmware esxi", "esxi"),
 )
 
 # An IOS XE release is 16.x or later with three dotted parts; classic IOS
@@ -248,6 +254,29 @@ def dsm_version(raw: Any) -> str:
     version, build, update, suffix = match.groups()
     update = update or suffix
     return f"{version}-{build}" + (f"-{update}" if update else "")
+
+
+# A vSphere release: the version and, where it is given, the build, written
+# as the server's own full name writes it ("VMware ESXi 8.0.3
+# build-24022510") or as the tracker stores it ("8.0.3-24022510").
+_VSPHERE_VERSION = re.compile(r"(\d+(?:\.\d+){1,3})(?:[ ,]{0,3}build[ -]?(\d+)|-(\d+))?", re.IGNORECASE)
+
+
+def vsphere_version(raw: Any, build: Any = "") -> str:
+    """An ESXi or vCenter version as ``<version>-<build>``: the build is what
+    tells two patch levels of one update apart, and it is what the vendor's
+    advisories name as fixed. ``("8.0.3", "24022510")`` and ``"VMware ESXi
+    8.0.3 build-24022510"`` -> ``"8.0.3-24022510"``; a version with no build
+    stays as it is (``"8.0.3"``). ``""`` for text with no dotted version. A
+    ``build`` given apart wins over one in the text; one that is not a
+    number is left out."""
+    match = _VSPHERE_VERSION.search(str(raw or ""))
+    if not match:
+        return ""
+    version, named, suffix = match.groups()
+    given = str(build if build is not None else "").strip()
+    number = given if given.isdigit() else (named or suffix or "")
+    return f"{version}-{number}" if number else version
 
 
 def compare_versions(a: Any, b: Any) -> int:
@@ -367,6 +396,9 @@ def classify_host(device_type: Any, model: Any, raw_version: Any) -> tuple[str, 
     if platform == "dsm":
         # Build and update number kept apart from the version (``dsm_version``).
         version = dsm_version(raw_version) or version
+    if platform == "esxi":
+        # The same form as a host read through a vSphere source.
+        version = vsphere_version(raw_version) or version
     if not platform and version:
         platform = "other"
     return platform, version
@@ -386,6 +418,91 @@ def _version_row(node: dict, keys: tuple[str, ...] = VERSION_ROW_KEYS) -> str:
 _VERSIONED_PROVIDERS = ("meraki", "cato", "fmc", "panorama", "appgate", "opnsense")
 # Management servers whose own node (kind "cloud") reports a version.
 _MANAGER_PLATFORMS = ("fmc", "panorama")
+
+
+# The provider key of a vSphere source (``vsphere.source.PROVIDER``) and the
+# node id of a vCenter's own tracked device.
+VSPHERE_PROVIDER = "vsphere"
+VSPHERE_SERVER_NODE = "server"
+# ``inventory.source.kind`` of a vCenter, and the key of a collected host
+# that holds the inventory host it is (``vsphere.availability``).
+_VSPHERE_VCENTER = "vcenter"
+_VSPHERE_INVENTORY_HOST = "inventory_host_id"
+
+
+def _dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _rows(value: Any) -> list[dict[str, Any]]:
+    return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
+
+
+def _vsphere_device(node_id: str, name: str, platform: str, version: str, raw: str, **more: Any) -> dict[str, Any]:
+    return {
+        "node_id": node_id,
+        "name": name or node_id,
+        "kind": "host" if platform == "esxi" else "cloud",
+        "model": PLATFORMS[platform]["label"],
+        "serial": "",
+        "site": "",
+        "platform": platform,
+        "version": version,
+        "raw_version": raw,
+        "major_upgrade": "",
+        "host_id": None,
+    } | more
+
+
+def _vsphere_raw(product: dict[str, Any]) -> str:
+    """What the server said, as its full name writes it: ``8.0.3 build-24022510``."""
+    version, build = (str(product.get(key) or "").strip() for key in ("version", "build"))
+    return f"{version} build-{build}" if version and build else version
+
+
+def vsphere_devices(snapshot: dict) -> list[dict[str, Any]]:
+    """The devices of a vSphere snapshot that report a software version, in
+    the shape of :func:`snapshot_devices`: every ESXi host whose product
+    version came back (platform ``esxi``, node id the server's own reference
+    of the host, the one its availability is tracked under) and, for a
+    vCenter, the vCenter itself (platform ``vcenter``, node id ``server``).
+
+    A host whose version was not read is left out, never given another
+    host's; the one host of an ESXi source takes what the server says about
+    itself, which is that host. Virtual machines are not tracked: the guest
+    name vSphere holds is not a patch level."""
+    inventory = _dict(snapshot.get("inventory"))
+    source = _dict(inventory.get("source"))
+    is_vcenter = str(source.get("kind") or "") == _VSPHERE_VCENTER
+    about = vsphere_version(source.get("version"), source.get("build"))
+    about_raw = _vsphere_raw(source)
+    datacenters = {str(d.get("ref") or ""): str(d.get("name") or "") for d in _rows(inventory.get("datacenters"))}
+    hosts = [h for h in _rows(inventory.get("hosts")) if str(h.get("ref") or "").strip()]
+    devices: list[dict[str, Any]] = []
+    if is_vcenter and about:
+        name = str(_dict(snapshot.get("org")).get("name") or source.get("name") or "vCenter")
+        devices.append(_vsphere_device(VSPHERE_SERVER_NODE, name, "vcenter", about, about_raw))
+    for host in hosts:
+        product = _dict(host.get("product"))
+        version = vsphere_version(product.get("version"), product.get("build"))
+        raw = _vsphere_raw(product)
+        if not version and not is_vcenter and len(hosts) == 1:
+            version, raw = about, about_raw
+        if not version:
+            continue
+        linked = host.get(_VSPHERE_INVENTORY_HOST)
+        devices.append(
+            _vsphere_device(
+                str(host["ref"]).strip(),
+                str(host.get("name") or "").strip(),
+                "esxi",
+                version,
+                raw,
+                site=datacenters.get(str(host.get("datacenter") or ""), ""),
+                host_id=linked if isinstance(linked, int) and not isinstance(linked, bool) and linked > 0 else None,
+            )
+        )
+    return devices
 
 
 def snapshot_platform(provider: str, node: dict) -> str:
@@ -427,9 +544,13 @@ def snapshot_devices(snapshot: dict, provider: str) -> list[dict[str, Any]]:
     are read from the detail sections the snapshot already holds, so
     snapshots collected before the tracker existed are covered. Nodes
     without a version (a Cato IPsec site, a PoP, a users node) are skipped.
-    AWS snapshots carry no software versions.
+    AWS snapshots carry no software versions. A vSphere snapshot has no
+    nodes: its ESXi hosts and the vCenter are read from the inventory it
+    stores (:func:`vsphere_devices`).
     """
     provider = provider_key(provider)
+    if provider == VSPHERE_PROVIDER:
+        return vsphere_devices(snapshot)
     if provider not in _VERSIONED_PROVIDERS:
         return []
     site_names = {s.get("id"): s.get("name") or s.get("id") or "" for s in snapshot.get("sites") or []}

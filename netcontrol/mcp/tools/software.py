@@ -155,7 +155,7 @@ register(
             "Cato, cloud accounts, firewall managers): platform, version, the previous version and when "
             "it changed, how many open advisories affect it and the end-of-life status of its release series "
             "(lifecycle: supported, ending, end_of_life or unknown, with the date and whether it is an "
-            "administrator entry, an estimate or reported by the device). 'vendor' matches part of the platform "
+            "administrator entry, an estimate, the vendor's published date or reported by the device). 'vendor' matches part of the platform "
             "or source, 'version' part of the version, 'host' part of the name, model, serial or site. "
             "changed_since lists only devices whose version changed after that time."
         ),

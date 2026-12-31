@@ -26,6 +26,8 @@ export function sourceLabel(source: string | null | undefined): string {
       return 'Appgate SDP';
     case 'opnsense':
       return 'OPNsense';
+    case 'vsphere':
+      return 'VMware vSphere';
     case 'manual':
       return 'Manual';
     case 'import':
