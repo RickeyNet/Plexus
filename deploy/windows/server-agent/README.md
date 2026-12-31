@@ -62,6 +62,61 @@ group shows **Unknown (collection failed)** and the others still report.
 The report lists up to 16 physical disks, 32 pools and 32 virtual disks, with
 problems first. Only a complete healthy report clears the alert.
 
+## Windows log events
+
+The service reads no Windows log until an administrator of the server names
+events in `config.json`. Each entry names one of the **System**,
+**Application** and **Security** logs and 1 to 20 event numbers:
+
+```json
+"events": [
+  {"log": "System", "ids": [41, 6008, 7031, 7034]},
+  {"log": "Security", "ids": [4625, 4740]}
+]
+```
+
+Edit the file as an administrator and restart the service. Plexus cannot
+change this setting. Remove `events` to turn the reading off.
+
+Once a minute, with the health report, the service sends the named events
+logged since its last accepted report: the event number, level, provider,
+time and up to 1000 characters of its text. A log named for the first time
+starts at its newest event; nothing older is sent. The Security log is
+readable only after you add the service account
+`NT SERVICE\PlexusServerAgent` to the local group **Event Log Readers** and
+restart the service.
+
+In Plexus the events are listed under **Monitoring > Events** with the
+server's other events, as `WinEvent-<log>[<event number>]: <provider>: <text>`.
+To be alerted, add a custom rule under **Monitoring > Configure > Rules**
+(Kind **Syslog rules**) that matches that text, for example **contains**
+`WinEvent-System[7031]`. See [Syslog rules](../../../docs/syslog-rules.md#windows-log-events).
+
+Limits:
+
+- At most 100 events of one log go into one report, oldest first. The rest of
+  what that run read are not sent later. Plexus adds one event that says how
+  many were left out (`... chosen event(s) were not sent`), and a rule can
+  alert on it. During a burst the service counts up to 1000 such events a
+  minute; a longer burst is read over the following minutes.
+- The service keeps where it read each log to in
+  `%ProgramData%\Plexus\ServerAgent\state\events.json`, the one folder it
+  may write to, and moves on only after Plexus accepted the report. After a
+  restart, or a report that got no answer, it sends the same events again and
+  Plexus stores each once. Events logged while the service was stopped are
+  sent when it runs again.
+- Not covered: events that Windows overwrote before the service read them; a
+  log that was cleared and then grew past the old place within one minute;
+  the events between an unreadable or deleted `events.json` and the next run
+  (reading starts again at the newest event). Removing the service deletes
+  the folder.
+- A log the service cannot read is reported as not read and the others still
+  report; its place is kept. If the `state` folder is missing (a service
+  installed before this release), no event is read: run this release's
+  installer.
+- Not yet checked on a production server: the reading under the restricted
+  service account, and the Event Log Readers step for the Security log.
+
 ## Security posture
 
 Every 30 minutes, and when the service starts, it sends a second report with
@@ -130,7 +185,8 @@ when `config.json` exists.
 
 `%ProgramData%\Plexus\ServerAgent` holds `config.json` and the machine-encrypted
 `token.bin`. Only the specific service identity has read access besides
-SYSTEM and Administrators. Do not grant access to the shared Local Service
+SYSTEM and Administrators. The service may write only to the `state` folder
+below it, which holds where each Windows log was read to. Do not grant access to the shared Local Service
 account. After rotating the token in Plexus, from the matching signed folder:
 
 ```powershell

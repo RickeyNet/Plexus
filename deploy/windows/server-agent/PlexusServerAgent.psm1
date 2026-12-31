@@ -23,6 +23,10 @@ $script:Releases = @{ '17763' = '2019'; '20348' = '2022'; '26100' = '2025' }
 $script:MaxUpdates = 200  # update names in one report; the count stays the real one
 $script:UpdateSearchDays = 7  # an offline search older than this gives no count
 $script:MaxInstalledUpdates = 1000  # installed update numbers in one report; the count stays the real one
+$script:EventLogs = 'System', 'Application', 'Security'  # the logs whose events may be chosen
+$script:MaxEventIds = 20  # event numbers of one log: a query of the event log takes about that many conditions
+$script:MaxEventScan = 1000  # chosen events past MaxEvents one run reads only to count them as dropped
+$script:MaxEventText = 1000  # characters of an event's text in a report
 
 class PlexusAgentError : System.Exception {
     # The agent's own refusals. Their text is safe to log; other errors are logged by type only.
@@ -577,9 +581,256 @@ function New-PlexusPostureReport {
     return $report
 }
 
+function Get-PlexusEventChoice {
+    # The events an administrator chose, per log. Without "events" none is read or sent.
+    param([Parameter(Mandatory)]$Config)
+    $setting = $Config.PSObject.Properties['events']
+    if ($null -eq $setting) { return , @() }
+    $entries = $setting.Value
+    if ($entries -isnot [array] -or $entries.Count -gt $script:EventLogs.Count) {
+        throw (New-PlexusError 'config.json: "events" must be a list with one entry for a log')
+    }
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]'
+    $chosen = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($entry in $entries) {
+        $log = Get-PlexusField $entry 'log'
+        $name = $null
+        if ($log -is [string]) { $name = $script:EventLogs | Where-Object { $_ -eq $log } }
+        if ($null -eq $name -or -not $seen.Add([string]$name)) {
+            throw (New-PlexusError 'config.json: "events" names each of System, Application and Security at most once, and no other log')
+        }
+        $ids = Get-PlexusField $entry 'ids'
+        if ($ids -isnot [array] -or $ids.Count -lt 1 -or $ids.Count -gt $script:MaxEventIds) {
+            throw (New-PlexusError ('config.json: "ids" must be a list of 1 to {0} event numbers' -f $script:MaxEventIds))
+        }
+        $numbers = New-Object 'System.Collections.Generic.SortedSet[int]'
+        foreach ($id in $ids) {
+            if (($id -isnot [int] -and $id -isnot [long]) -or $id -lt 0 -or $id -gt 65535) {
+                throw (New-PlexusError 'config.json: "ids" holds a value that is not an event number')
+            }
+            $null = $numbers.Add([int]$id)
+        }
+        $chosen.Add([pscustomobject]@{ log = [string]$name; ids = [int[]]@($numbers) })
+    }
+    return , $chosen.ToArray()
+}
+
+function Get-PlexusEventNewest {
+    # The record number of the newest event of a log; 0 when the log is empty.
+    param([Parameter(Mandatory)][string]$Log)
+    $newest = @()
+    try {
+        $newest = @(Get-WinEvent -LogName $Log -MaxEvents 1 -ErrorAction Stop)
+    } catch {
+        if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*') { throw }
+    }
+    if (-not $newest.Count) { return [long]0 }
+    return [long]$newest[0].RecordId
+}
+
+function Get-PlexusEventRows {
+    # The chosen events of a log after one record and up to another, oldest first.
+    param(
+        [Parameter(Mandatory)][string]$Log, [Parameter(Mandatory)][int[]]$Ids,
+        [Parameter(Mandatory)][long]$After, [Parameter(Mandatory)][long]$Through, [Parameter(Mandatory)][int]$Limit
+    )
+    if ($Through -le $After) { return @() }
+    $wanted = ($Ids | ForEach-Object { 'EventID={0}' -f $_ }) -join ' or '
+    $filter = '*[System[({0}) and EventRecordID > {1} and EventRecordID <= {2}]]' -f $wanted, $After, $Through
+    try {
+        return @(Get-WinEvent -LogName $Log -FilterXPath $filter -Oldest -MaxEvents $Limit -ErrorAction Stop)
+    } catch {
+        if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*') { throw }
+        return @()
+    }
+}
+
+function ConvertTo-PlexusEventLevel {
+    # The Security log marks its events with a keyword, not a level.
+    param($Level, $Keywords)
+    $bits = [long]0
+    if ($null -ne $Keywords) { $bits = [long]$Keywords }
+    if ($bits -band 0x10000000000000) { return 'audit_failure' }
+    if ($bits -band 0x20000000000000) { return 'audit_success' }
+    $number = 0
+    if ($null -ne $Level) { $number = [int]$Level }
+    switch ($number) {
+        1 { return 'critical' }
+        2 { return 'error' }
+        3 { return 'warning' }
+        5 { return 'verbose' }
+    }
+    return 'information'
+}
+
+function ConvertTo-PlexusEventText {
+    # One line, cut to what a report may carry.
+    param($Value, [Parameter(Mandatory)][int]$Limit)
+    $text = (([string]$Value) -replace '[\x00-\x1f\x7f]+', ' ').Trim()
+    if ($text.Length -gt $Limit) { $text = $text.Substring(0, $Limit).TrimEnd() }
+    return $text
+}
+
+function ConvertTo-PlexusEvent {
+    param([Parameter(Mandatory)]$Row)
+    $provider = ConvertTo-PlexusEventText (Get-PlexusField $Row 'ProviderName') 200
+    if (-not $provider) { $provider = 'unknown' }
+    $time = ([datetime](Get-PlexusField $Row 'TimeCreated')).ToUniversalTime()
+    return [ordered]@{
+        record   = [long](Get-PlexusField $Row 'RecordId')
+        id       = [int](Get-PlexusField $Row 'Id')
+        level    = ConvertTo-PlexusEventLevel (Get-PlexusField $Row 'Level') (Get-PlexusField $Row 'Keywords')
+        provider = $provider
+        time     = $time.ToString('yyyy-MM-ddTHH:mm:ss.ffffff', [System.Globalization.CultureInfo]::InvariantCulture) + 'Z'
+        # No text when the provider's message file is missing: the event number still tells what happened.
+        message  = ConvertTo-PlexusEventText (Get-PlexusField $Row 'Message') $script:MaxEventText
+    }
+}
+
+function Get-PlexusEventStatePath {
+    param([Parameter(Mandatory)][string]$ConfigDirectory)
+    return Join-Path (Join-Path $ConfigDirectory 'state') 'events.json'
+}
+
+function Read-PlexusEventState {
+    # Per log: sent, the record the last accepted report read to, and through,
+    # the record a report read to that Plexus has not answered yet. No file:
+    # no log was read before.
+    param([Parameter(Mandatory)][string]$Path)
+    $state = @{}
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $state }
+    try {
+        $stored = ConvertFrom-Json -InputObject ([System.IO.File]::ReadAllText($Path))
+        foreach ($log in $script:EventLogs) {
+            $entry = Get-PlexusField $stored $log
+            $sent = Get-PlexusField $entry 'sent'
+            if (($sent -isnot [int] -and $sent -isnot [long]) -or $sent -lt 0) { continue }
+            $mark = @{ sent = [long]$sent }
+            $through = Get-PlexusField $entry 'through'
+            if (($through -is [int] -or $through -is [long]) -and $through -ge $sent) { $mark.through = [long]$through }
+            $state[$log] = $mark
+        }
+    } catch {
+        # An unreadable file is no bookmark: reading starts again at the newest event.
+        Write-PlexusFailure 'event bookmark' $_
+        return @{}
+    }
+    return $state
+}
+
+function Write-PlexusEventState {
+    # Written whole under another name, then swapped in: a stop partway leaves the bookmarks as they were.
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][hashtable]$State)
+    $pending = $Path + '.new'
+    [System.IO.File]::WriteAllText($pending, (ConvertTo-Json -InputObject $State -Depth 3 -Compress))
+    if (Test-Path -LiteralPath $Path -PathType Leaf) {
+        [System.IO.File]::Replace($pending, $Path, [NullString]::Value)
+    } else {
+        [System.IO.File]::Move($pending, $Path)
+    }
+}
+
+function Get-PlexusEventCheck {
+    # The chosen events of each log since its bookmark, oldest first, and the
+    # bookmarks to keep until Plexus answers. At most MaxEvents of a log are
+    # sent; the rest of what this run read is counted as dropped and not sent
+    # later. A log chosen for the first time starts at its newest event. A log
+    # that could not be read is an error and keeps its bookmark.
+    param([Parameter(Mandatory)][object[]]$Chosen, [Parameter(Mandatory)][hashtable]$State)
+    $limit = [int]$script:Protocol.MaxEvents
+    $read = $limit + $script:MaxEventScan
+    $logs = New-Object 'System.Collections.Generic.List[object]'
+    $pending = @{}
+    foreach ($choice in $Chosen) {
+        $log = [string]$choice.log
+        $mark = $State[$log]
+        try {
+            $newest = Get-PlexusEventNewest -Log $log
+            if ($null -eq $mark) {
+                $pending[$log] = @{ sent = $newest }
+                $logs.Add([ordered]@{ log = $log; status = 'ok'; last = $newest; dropped = 0; items = @() })
+                continue
+            }
+            $after = [long]$mark.sent
+            $through = $newest
+            # A report Plexus did not answer is built again from the same records, so
+            # Plexus can tell it from a new one and nothing in it is counted twice.
+            if ($mark.ContainsKey('through')) { $through = [long]$mark.through }
+            if ($newest -lt $after -or $newest -lt $through) {
+                # The log was cleared and numbers its records again.
+                $after = [long]0
+                $through = $newest
+            }
+            $rows = @(Get-PlexusEventRows -Log $log -Ids $choice.ids -After $after -Through $through -Limit $read)
+            $last = $through
+            # More than one run reads: the next run goes on after the last record read.
+            if ($rows.Count -ge $read) { $last = [long](Get-PlexusField $rows[-1] 'RecordId') }
+            $items = New-Object 'System.Collections.Generic.List[object]'
+            foreach ($row in $rows) {
+                if ($items.Count -ge $limit) { break }
+                $items.Add((ConvertTo-PlexusEvent $row))
+            }
+            $pending[$log] = @{ sent = $after; through = $last }
+            $logs.Add([ordered]@{
+                log = $log; status = 'ok'; last = $last
+                dropped = [math]::Max(0, $rows.Count - $limit); items = $items.ToArray()
+            })
+        } catch {
+            Write-PlexusFailure ($log + ' event log') $_
+            if ($null -ne $mark) { $pending[$log] = $mark }
+            $logs.Add([ordered]@{ log = $log; status = 'error' })
+        }
+    }
+    return @{ check = [ordered]@{ logs = $logs.ToArray() }; pending = $pending }
+}
+
+function Get-PlexusEventReport {
+    # The events part of a health report. The bookmarks are kept before the
+    # report is sent: where that is not possible nothing is read, so no event
+    # can be sent and then sent again as new.
+    param([Parameter(Mandatory)][object[]]$Chosen, [Parameter(Mandatory)][string]$ConfigDirectory, [switch]$PrintOnly)
+    $path = Get-PlexusEventStatePath $ConfigDirectory
+    try {
+        if (-not (Test-Path -LiteralPath (Split-Path $path) -PathType Container)) {
+            throw (New-PlexusError 'the state folder is missing; install this version of the agent again')
+        }
+        $read = Get-PlexusEventCheck -Chosen $Chosen -State (Read-PlexusEventState -Path $path)
+        if (-not $PrintOnly) { Write-PlexusEventState -Path $path -State $read.pending }
+        return $read
+    } catch {
+        if ($_.Exception -is [PlexusAgentError]) {
+            Write-PlexusLog ('events were not read: ' + $_.Exception.Message)
+        } else {
+            Write-PlexusFailure 'event bookmark' $_
+        }
+        $logs = New-Object 'System.Collections.Generic.List[object]'
+        foreach ($choice in $Chosen) { $logs.Add([ordered]@{ log = [string]$choice.log; status = 'error' }) }
+        return @{ check = [ordered]@{ logs = $logs.ToArray() }; pending = $null }
+    }
+}
+
+function Complete-PlexusEventState {
+    # Plexus accepted the report: each log's bookmark moves to the record the report read to.
+    param([Parameter(Mandatory)][string]$ConfigDirectory, $Pending)
+    if ($null -eq $Pending) { return }
+    $state = @{}
+    foreach ($log in @($Pending.Keys)) {
+        $mark = $Pending[$log]
+        $sent = [long]$mark.sent
+        if ($mark.ContainsKey('through')) { $sent = [long]$mark.through }
+        $state[$log] = @{ sent = $sent }
+    }
+    try {
+        Write-PlexusEventState -Path (Get-PlexusEventStatePath $ConfigDirectory) -State $state
+    } catch {
+        # The next run sends the same events again and Plexus stores none of them twice.
+        Write-PlexusFailure 'event bookmark' $_
+    }
+}
+
 function ConvertTo-PlexusJson {
     param([Parameter(Mandatory)]$Report)
-    return ConvertTo-Json -InputObject $Report -Depth 8 -Compress
+    return ConvertTo-Json -InputObject $Report -Depth 10 -Compress
 }
 
 function Test-PlexusAclEntries {
@@ -667,7 +918,7 @@ function Read-PlexusAgentConfig {
     if ($config -isnot [System.Management.Automation.PSCustomObject]) {
         throw (New-PlexusError 'config.json is not a JSON object')
     }
-    $known = 'config_version', 'server', 'services', 'volumes', 'update_search'
+    $known = 'config_version', 'server', 'services', 'volumes', 'update_search', 'events'
     $version = $config.PSObject.Properties['config_version']
     if ($null -eq $version -or ($version.Value -isnot [int] -and $version.Value -isnot [long]) -or $version.Value -lt 1) {
         throw (New-PlexusError 'config.json: "config_version" must be a whole number')
@@ -699,6 +950,7 @@ function Read-PlexusAgentConfig {
         services      = Get-PlexusNameList $config 'services' @() $script:Protocol.MaxUnits $script:ServiceName
         volumes       = Get-PlexusNameList $config 'volumes' @('C:') $script:Protocol.MaxMounts $script:VolumeName
         update_search = $mode
+        events        = Get-PlexusEventChoice $config
     }
 }
 
@@ -812,10 +1064,17 @@ function Invoke-PlexusAgentRun {
     )
     try {
         $settings = Read-PlexusAgentConfig -Path (Join-Path $ConfigDirectory 'config.json') -SkipAclCheck:$PrintOnly
+        $events = $null
         if ($Kind -eq 'posture') {
             $report = New-PlexusPostureReport -Settings $settings
         } else {
             $report = New-PlexusHealthReport -Settings $settings
+            # Events ride in the health report, and only when the configuration names some.
+            $chosen = Get-PlexusField $settings 'events'
+            if ($null -ne $chosen -and @($chosen).Count) {
+                $events = Get-PlexusEventReport -Chosen @($chosen) -ConfigDirectory $ConfigDirectory -PrintOnly:$PrintOnly
+                $report['events'] = $events.check
+            }
         }
         if ($PrintOnly) {
             [Console]::Out.WriteLine((ConvertTo-PlexusJson $report))
@@ -823,6 +1082,7 @@ function Invoke-PlexusAgentRun {
         }
         $token = Read-PlexusAgentToken -Path (Join-Path $ConfigDirectory 'token.bin')
         Send-PlexusAgentReport -Server $settings.server -Token $token -Report $report
+        if ($null -ne $events) { Complete-PlexusEventState -ConfigDirectory $ConfigDirectory -Pending $events.pending }
         return 0
     } catch {
         if ($_.Exception -is [PlexusAgentError]) {

@@ -23,8 +23,13 @@ An agent for Windows Server with the same reach as the Linux server agent
 
 Out of scope: Windows client editions, Nano Server, failover clusters and
 Storage Spaces Direct as a cluster, role health (Active Directory, IIS, SQL
-Server, Hyper-V guests), event log collection, installing updates, a self-update
-of the agent.
+Server, Hyper-V guests), installing updates, a self-update of the agent.
+
+Added after this design: the agent can send chosen events of the System,
+Application and Security logs, off until its configuration names them. For
+that alone it keeps state between runs (where each log was read to, in a
+`state` folder the service may write). See "Windows log events" in
+`deploy/windows/server-agent/README.md`.
 
 ## Windows Server versions
 

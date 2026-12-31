@@ -11,10 +11,10 @@ from typing import Annotated, Any, Literal
 
 import routes.database as db
 from fastapi import APIRouter, HTTPException, Query, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator, model_validator
 from routes.db import server_agents as store
 
-from netcontrol import server_agent_protocol as protocol
+from netcontrol import server_agent_events, server_agent_protocol as protocol, syslog_rules
 from netcontrol.integrations import os_cves
 from netcontrol.integrations.traffic import parse_time
 from netcontrol.mcp.auth import extract_bearer, generate_token, hash_token
@@ -144,6 +144,69 @@ class SmartCheck(Check):
     disks: list[SmartDisk] | None = Field(default=None, max_length=protocol.MAX_DISKS)
 
 
+EventLog = Literal["System", "Application", "Security"]  # protocol.EVENT_LOGS
+Record = Annotated[int, Field(ge=0, le=2**63 - 1)]
+
+
+class WindowsEvent(BaseModel):
+    """One event of a Windows log, as the agent read it."""
+
+    model_config = _STRICT
+    record: Record  # its number in the log; a cleared log starts again
+    id: Annotated[int, Field(ge=0, le=65535)]
+    level: Literal["critical", "error", "warning", "information", "verbose", "audit_success", "audit_failure"]
+    provider: Text
+    time: Annotated[str, Field(pattern=r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$")]
+    message: Annotated[str, Field(max_length=protocol.MAX_EVENT_MESSAGE)]
+
+    @field_validator("time")
+    @classmethod
+    def _is_a_time(cls, value: str) -> str:
+        server_agent_events.event_time(value)
+        return value
+
+
+class EventLogRead(BaseModel):
+    """The chosen events of one log since the agent's last accepted report."""
+
+    model_config = _STRICT
+    log: EventLog
+    status: Literal["ok"]
+    last: Record  # the record the agent read to; the next report starts after it
+    dropped: Annotated[int, Field(ge=0, le=2**31 - 1)]  # chosen events past the limit, not sent
+    items: list[WindowsEvent] = Field(max_length=protocol.MAX_EVENTS)
+
+    @model_validator(mode="after")
+    def _oldest_first_within_the_read(self) -> EventLogRead:
+        records = [item.record for item in self.items]
+        if records != sorted(set(records)) or (records and records[-1] > self.last):
+            raise ValueError("events are sent oldest first, once each, up to the record read to")
+        if self.dropped and len(records) < protocol.MAX_EVENTS:
+            raise ValueError("events are left out only past the limit")
+        return self
+
+
+class EventLogError(BaseModel):
+    model_config = _STRICT
+    log: EventLog
+    status: Literal["error"]  # the agent could not read the log; nothing was sent
+
+
+class EventsCheck(BaseModel):
+    """Windows log events; an agent sends them only when its configuration names some."""
+
+    model_config = _STRICT
+    logs: list[Annotated[EventLogRead | EventLogError, Field(discriminator="status")]] = Field(
+        max_length=len(protocol.EVENT_LOGS)
+    )
+
+    @model_validator(mode="after")
+    def _each_log_once(self) -> EventsCheck:
+        if len({section.log for section in self.logs}) != len(self.logs):
+            raise ValueError("a report names each log once")
+        return self
+
+
 class HealthReport(Report):
     kind: Literal["health"]
     release: Text
@@ -156,6 +219,13 @@ class HealthReport(Report):
     services: dict[Text, Text] = Field(max_length=protocol.MAX_UNITS)
     docker: DockerCheck
     storage: Storage | None = None  # agents before storage readings omit it
+    events: EventsCheck | None = None  # Windows agents told to send log events
+
+    @model_validator(mode="after")
+    def _only_windows_sends_events(self) -> HealthReport:
+        if self.events is not None and self.distro != "windows":
+            raise ValueError("only a Windows report has log events")
+        return self
 
 
 class FirewallProfile(BaseModel):
@@ -272,10 +342,31 @@ async def receive_report(request: Request) -> Response:
     except ValidationError:
         raise HTTPException(422, "Invalid server agent report") from None
     samples = metric_rows(report) if isinstance(report, HealthReport) else []
-    if not await store.ingest(digest, report.model_dump(mode="json", exclude_none=True), samples):
+    body = report.model_dump(mode="json", exclude_none=True)
+    taken: list[tuple[int, str]] = []
+    taker: store.EventTaker | None = None
+    if isinstance(report, HealthReport) and report.events is not None:
+        logs = body["events"]["logs"]
+        # The stored report keeps the counts; the events themselves go to Monitoring > Events.
+        body["events"] = server_agent_events.summary(body["events"])
+
+        def take(host_id: int, cursor: dict[str, Any]) -> tuple[dict[str, Any], list[tuple[str, str]]]:
+            after, rows = server_agent_events.take(cursor, logs)
+            taken.extend((host_id, text) for _severity, text in rows)
+            return after, rows
+
+        taker = take
+
+    if not await store.ingest(digest, body, samples, taker, protocol.EVENT_TRANSPORT):
         if not await store.authenticated(digest):
             raise _denied()
         raise HTTPException(429, "Reports arrived too quickly")
+    if taken:
+        # Stored already: a rule failure costs an alert, never the events or the check-in.
+        try:
+            await syslog_rules.process_syslog_batch(taken)
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("Windows event rules failed for %d event(s) (%s)", len(taken), type(exc).__name__)
     if isinstance(report, PostureReport) and report.packages is not None:
         try:
             await os_cves.want(report.distro, report.release or "", report.codename or "")

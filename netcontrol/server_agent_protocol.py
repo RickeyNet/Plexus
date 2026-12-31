@@ -19,3 +19,11 @@ MAX_PACKAGES = 10_000  # inventory rows per report; the reported total stays the
 # Every value of an inventory row: a dpkg or pacman package name or version
 # (Debian Policy names and versions, Arch pkgname and epoch:pkgver-pkgrel).
 PACKAGE_FIELD = r"^[A-Za-z0-9][A-Za-z0-9_+.@:~-]{0,127}$"
+# Windows log events a Windows agent was told to send (off until its own
+# configuration names them): the logs it may read, the events of one log in one
+# health report (the rest of that run are counted as dropped), the length of an
+# event's text, and how the stored event says where it came from.
+EVENT_LOGS = ("System", "Application", "Security")
+MAX_EVENTS = 100
+MAX_EVENT_MESSAGE = 1000
+EVENT_TRANSPORT = "agent"

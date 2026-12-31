@@ -40,6 +40,8 @@ $code = Join-Path $programs 'Plexus\ServerAgent'
 $data = Join-Path $common 'Plexus\ServerAgent'
 $config = Join-Path $data 'config.json'
 $token = Join-Path $data 'token.bin'
+$state = Join-Path $data 'state'
+$stateFiles = 'events.json', 'events.json.new'
 $stage = Join-Path $code '.staging'
 $sc = Join-Path ([Environment]::SystemDirectory) 'sc.exe'
 $compiler = Join-Path ([Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()) 'csc.exe'
@@ -90,6 +92,35 @@ function Initialize-Folder([string]$Path, [switch]$Parent) {
     $null = [IO.Directory]::CreateDirectory($Path, $acl)
     Assert-SafePath $Path
     if (-not $Parent) { [IO.Directory]::SetAccessControl($Path, $acl) }
+}
+
+function Initialize-StateFolder {
+    # The one folder the service may write to. It holds where each Windows log
+    # was read to (record numbers in events.json), no setting and no program.
+    $acl = [Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetOwner($admins)
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($account in $admins, $system, $reader) {
+        $rights = if ($account -eq $reader) { 'Modify' } else { 'FullControl' }
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+            $account, $rights, 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
+    }
+    $null = [IO.Directory]::CreateDirectory($state, $acl)
+    if ([IO.File]::GetAttributes($state) -band [IO.FileAttributes]::ReparsePoint) {
+        throw "Refusing a link at $state."
+    }
+    [IO.Directory]::SetAccessControl($state, $acl)
+}
+
+function Remove-StateFolder {
+    if (-not [IO.Directory]::Exists($state)) { return }
+    foreach ($item in Get-ChildItem -LiteralPath $state -Force) {
+        if ($item.PSIsContainer -or $item.Name -notin $stateFiles) {
+            throw "Unexpected file in $state. Check it before removing the service."
+        }
+        [IO.File]::Delete($item.FullName)
+    }
+    [IO.Directory]::Delete($state)
 }
 
 function Set-ProgramOwner([string]$Path) {
@@ -166,6 +197,8 @@ function Remove-Agent {
                 [IO.File]::Delete($item.FullName)
             }
         }
+        # A reinstall reads each chosen log from its newest event on.
+        Remove-StateFolder
         if ($KeepConfig -and [IO.File]::Exists($config)) {
             Assert-SafePath $config
             $acl = Get-Acl -LiteralPath $config
@@ -294,6 +327,7 @@ function Install-Agent {
         Initialize-Folder (Split-Path $path) -Parent
         Initialize-Folder $path
     }
+    Initialize-StateFolder
     Remove-Version $stage
     Initialize-Folder $stage
     foreach ($file in $files) {

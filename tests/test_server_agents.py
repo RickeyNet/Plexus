@@ -352,6 +352,7 @@ def test_windows_agent_repeats_the_protocol_constants():
         "MaxMounts": str(protocol.MAX_MOUNTS),
         "MaxDisks": str(protocol.MAX_DISKS),
         "MaxArrays": str(protocol.MAX_ARRAYS),
+        "MaxEvents": str(protocol.MAX_EVENTS),
         "PostureInterval": str(protocol.POSTURE_INTERVAL),
     }
     # Two reports fit in the time after which the server calls a posture report stale.
@@ -1523,3 +1524,249 @@ async def test_windows_posture_alerts_history_and_a_stale_or_failed_report():
     assert await open_metrics(host) == ["server_defender", "server_firewall"]
     await silent_for(host, 6 * 60)
     assert await open_metrics(host) == ["server_agent_offline", "server_defender", "server_firewall"]
+
+
+# Windows log events: off until the agent's configuration names some, then sent in the health report.
+
+
+def windows_event(record, event_id=7031, **changes):
+    return {
+        "record": record,
+        "id": event_id,
+        "level": "error",
+        "provider": "Service Control Manager",
+        "time": f"2026-01-03T11:{record % 60:02d}:00.000000Z",
+        "message": f"The Example service terminated unexpectedly (occurrence {record}).",
+        **changes,
+    }
+
+
+def event_log(*records, log="System", last=None, dropped=0, items=None):
+    items = [windows_event(record) for record in records] if items is None else items
+    return {"log": log, "status": "ok", "last": last or max(records, default=0), "dropped": dropped, "items": items}
+
+
+def with_events(*logs):
+    return windows_health(**WINDOWS_OK, events={"logs": list(logs)})
+
+
+async def stored_events(host):
+    """The host's rows of Monitoring > Events, oldest first."""
+    rows = await db.get_trap_syslog_events(host_id=host, limit=1000)
+    return [(row["event_type"], row["transport"], row["severity"], row["message"]) for row in reversed(rows)]
+
+
+async def cursor(host):
+    async with store.connection(read_only=True) as conn:
+        found = await conn.execute("SELECT events_json FROM server_agents WHERE host_id = ?", (host,))
+        value = (await found.fetchone())["events_json"]
+    return json.loads(value) if value else None
+
+
+@pytest.mark.asyncio
+async def test_windows_events_are_off_until_chosen():
+    host, token = await enrolled("win-events-off", "192.0.2.61")
+    # The report of an agent whose configuration names no event has no events part.
+    assert "events" not in windows_health()
+    assert send(agent_client(), token, windows_health(**WINDOWS_OK)) == 204
+    assert await stored_events(host) == []
+    assert await cursor(host) is None
+    assert "events" not in (await store.detail(host))["health"]
+    # A Linux report cannot carry them.
+    with pytest.raises(ValidationError):
+        endpoints._BODY.validate_python(health(events={"logs": []}))
+
+
+@pytest.mark.asyncio
+async def test_a_chosen_windows_event_is_shown_with_the_other_events():
+    host, token = await enrolled("win-events", "192.0.2.62")
+    security = event_log(
+        log="Security",
+        items=[
+            windows_event(
+                9, 4625, level="audit_failure", provider="Microsoft-Windows-Security-Auditing", message="Logon\r\n\tfailed."
+            )
+        ],
+        last=9,
+    )
+    report = with_events(event_log(41, 42), security, {"log": "Application", "status": "error"})
+    assert send(agent_client(), token, report) == 204
+    assert await stored_events(host) == [
+        (
+            "syslog",
+            protocol.EVENT_TRANSPORT,
+            "warning",
+            "WinEvent-System[7031]: Service Control Manager: The Example service terminated unexpectedly "
+            "(occurrence 41). (logged 2026-01-03T11:41:00.000000Z)",
+        ),
+        (
+            "syslog",
+            protocol.EVENT_TRANSPORT,
+            "warning",
+            "WinEvent-System[7031]: Service Control Manager: The Example service terminated unexpectedly "
+            "(occurrence 42). (logged 2026-01-03T11:42:00.000000Z)",
+        ),
+        (
+            "syslog",
+            protocol.EVENT_TRANSPORT,
+            "warning",
+            "WinEvent-Security[4625]: Microsoft-Windows-Security-Auditing: Logon failed. "
+            "(logged 2026-01-03T11:09:00.000000Z)",
+        ),
+    ]
+    # The event list finds them by the host and by their text; the event's source is the host's address.
+    (found,) = await db.get_trap_syslog_events(host_id=host, search="WinEvent-Security[4625]")
+    assert found["source_ip"] == "192.0.2.62"
+    # The agent's stored report keeps the counts, not the events; the log that was not read says so.
+    assert (await store.detail(host))["health"]["events"] == {
+        "logs": [
+            {"log": "System", "status": "ok", "last": 42, "dropped": 0, "sent": 2},
+            {"log": "Security", "status": "ok", "last": 9, "dropped": 0, "sent": 1},
+            {"log": "Application", "status": "error"},
+        ]
+    }
+    assert sorted(await cursor(host)) == ["Security", "System"]  # a log that was not read keeps no place
+
+
+@pytest.mark.parametrize(
+    "logs",
+    [
+        [event_log(*range(1, protocol.MAX_EVENTS + 2))],  # more events of a log than a report may carry
+        [event_log(1, dropped=3)],  # events left out below the limit
+        [event_log(2, 1)],  # not oldest first
+        [event_log(1, 1)],  # one event twice
+        [event_log(5, last=4)],  # an event past the record read to
+        [event_log(1), event_log(2)],  # a log twice
+        [event_log(1, log="Setup")],  # a log that cannot be chosen
+        [event_log(items=[windows_event(1, message="x" * (protocol.MAX_EVENT_MESSAGE + 1))], last=1)],
+        [event_log(items=[windows_event(1, time="2026-13-03T11:00:00.000000Z")], last=1)],
+        [event_log(items=[windows_event(1, time="yesterday")], last=1)],
+        [event_log(items=[windows_event(1, level="fatal")], last=1)],
+        [event_log(items=[windows_event(1, 70000)], last=1)],
+        [{"log": "System", "status": "error", "items": []}],
+    ],
+)
+def test_a_windows_event_report_past_its_limits_is_refused(logs):
+    with pytest.raises(ValidationError):
+        endpoints._BODY.validate_python(with_events(*logs))
+
+
+@pytest.mark.asyncio
+async def test_windows_events_past_the_limit_are_counted_and_said():
+    host, token = await enrolled("win-events-limit", "192.0.2.63")
+    full = event_log(*range(1, protocol.MAX_EVENTS + 1), last=protocol.MAX_EVENTS + 37, dropped=37)
+    assert endpoints._BODY.validate_python(with_events(full)).events.logs[0].dropped == 37
+    assert send(agent_client(), token, with_events(full)) == 204
+    rows = await stored_events(host)
+    assert len(rows) == protocol.MAX_EVENTS + 1
+    assert rows[-1] == (
+        "syslog",
+        protocol.EVENT_TRANSPORT,
+        "warning",
+        f"WinEvent-System: 37 chosen event(s) were not sent: the agent sends at most {protocol.MAX_EVENTS} "
+        "of one log in a report",
+    )
+    assert (await store.detail(host))["health"]["events"]["logs"][0] == {
+        "log": "System",
+        "status": "ok",
+        "last": protocol.MAX_EVENTS + 37,
+        "dropped": 37,
+        "sent": protocol.MAX_EVENTS,
+    }
+    # The dropped events are not sent later: the next report starts after the record this one read to.
+    assert (await cursor(host))["System"]["record"] == protocol.MAX_EVENTS + 37
+
+
+@pytest.mark.asyncio
+async def test_a_repeated_windows_event_report_stores_nothing_twice_and_loses_nothing():
+    host, token = await enrolled("win-events-repeat", "192.0.2.64")
+    client = agent_client()
+    first = with_events(event_log(*range(1, protocol.MAX_EVENTS + 1), last=protocol.MAX_EVENTS + 5, dropped=5))
+    assert send(client, token, first) == 204
+    count = len(await stored_events(host))
+    assert count == protocol.MAX_EVENTS + 1
+    # Sent too soon, the report is refused whole: no event is stored and no place is moved.
+    newer = with_events(event_log(200, 201, last=201))
+    assert send(client, token, newer) == 429
+    assert len(await stored_events(host)) == count and (await cursor(host))["System"]["record"] == 105
+    # The agent restarted before it kept its place and sends the same report again:
+    # accepted as a check-in, no event and no count of dropped events a second time.
+    await silent_for(host, 30)
+    assert send(client, token, first) == 204
+    assert len(await stored_events(host)) == count
+    # A report that overlaps the stored ones adds only what is new.
+    await silent_for(host, 30)
+    assert send(client, token, with_events(event_log(100, 200, 201, last=201))) == 204
+    rows = await stored_events(host)
+    assert len(rows) == count + 2
+    assert ["(occurrence 200)" in rows[-2][3], "(occurrence 201)" in rows[-1][3]] == [True, True]
+    # A log that could not be read this time keeps its place, and the next read goes on from it.
+    await silent_for(host, 30)
+    assert send(client, token, with_events({"log": "System", "status": "error"})) == 204
+    assert (await cursor(host))["System"]["record"] == 201
+    await silent_for(host, 30)
+    assert send(client, token, with_events(event_log(201, 202, last=202))) == 204
+    assert len(await stored_events(host)) == count + 3
+    # A cleared log numbers its records again: its events are new by their time, once.
+    cleared = with_events(
+        event_log(
+            items=[
+                windows_event(1, time="2026-01-03T10:00:00.000000Z"),  # older than what is stored: seen before
+                windows_event(2, time="2026-01-04T08:00:00.000000Z"),
+            ],
+            last=2,
+        )
+    )
+    for _ in range(2):
+        await silent_for(host, 30)
+        assert send(client, token, cleared) == 204
+        assert len(await stored_events(host)) == count + 4
+    assert (await cursor(host))["System"]["record"] == 2
+    # Another agent's events are its own: the same record numbers on a second host are stored.
+    other, other_token = await enrolled("win-events-other", "192.0.2.65")
+    assert send(client, other_token, with_events(event_log(1, 2))) == 204
+    assert len(await stored_events(other)) == 2 and len(await stored_events(host)) == count + 4
+
+
+@pytest.mark.asyncio
+async def test_a_windows_event_raises_an_alert_through_an_event_rule(monkeypatch):
+    import netcontrol.routes.state as state
+    from netcontrol import syslog_rules
+
+    syslog_rules.reset_state()
+    monkeypatch.setitem(state.MONITORING_CONFIG, "enabled", True)
+    monkeypatch.setattr(state, "EVENT_RECEIVER_CONFIG", {"syslog_alerts": True})
+    await db.create_syslog_alert_rule(
+        syslog_rules.clean_custom_rule(
+            {
+                "name": "Service stopped unexpectedly",
+                "match_type": "contains",
+                "pattern": "WinEvent-System[7031]",
+                "severity": "critical",
+            }
+        )
+    )
+    syslog_rules.invalidate_rules_cache()
+    try:
+        host, token = await enrolled("win-events-alert", "192.0.2.66")
+        client = agent_client()
+        # An event the rule does not name raises nothing.
+        assert send(client, token, with_events(event_log(items=[windows_event(1, 7036)], last=1))) == 204
+        assert await db.list_open_monitoring_alert_keys(host, alert_type="syslog") == []
+        await silent_for(host, 30)
+        assert send(client, token, with_events(event_log(2))) == 204
+        (key,) = await db.list_open_monitoring_alert_keys(host, alert_type="syslog")
+        assert key.startswith("syslog:custom_")
+        # The same report again is no second event, so the alert is not counted again.
+        (alert,) = [row for row in await db.get_monitoring_alerts(host_id=host) if row["dedup_key"] == key]
+        await silent_for(host, 30)
+        assert send(client, token, with_events(event_log(2))) == 204
+        (again,) = [row for row in await db.get_monitoring_alerts(host_id=host) if row["dedup_key"] == key]
+        assert (again["id"], again["occurrence_count"]) == (alert["id"], alert["occurrence_count"])
+        assert alert["severity"] == "critical" and "Service stopped unexpectedly" in alert["message"]
+        # The stored events of an agent are replayed after a restart of Plexus, with UDP actions off too.
+        monkeypatch.setitem(state.EVENT_RECEIVER_CONFIG, "syslog_udp_actions", False)
+        assert protocol.EVENT_TRANSPORT in syslog_rules._restore_transports()
+    finally:
+        syslog_rules.reset_state()
+        syslog_rules.invalidate_rules_cache()
