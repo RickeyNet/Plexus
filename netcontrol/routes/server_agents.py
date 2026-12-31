@@ -24,7 +24,7 @@ from netcontrol.integrations.hyperv.report import VirtualizationReport
 from netcontrol.integrations.traffic import parse_time
 from netcontrol.mcp.auth import extract_bearer, generate_token, hash_token
 from netcontrol.object_scope import scope_exempt, scoped
-from netcontrol.routes import host_monitor as posture, hyperv_virtualization
+from netcontrol.routes import host_monitor as posture, hyperv_monitoring, hyperv_virtualization
 from netcontrol.routes.host_monitor import (
     Check,
     CveCheck,
@@ -386,7 +386,7 @@ async def receive_report(request: Request) -> Response:
 
 async def _receive_virtualization(digest: str, report: VirtualizationReport) -> None:
     """Store what a Hyper-V server reports of itself. The records follow in
-    the next pass of ``server_agent_loop`` (``sync_pending``), so a large
+    the next pass of ``server_agent_loop`` (``hyperv_monitoring.run_pass``), so a large
     report never keeps the agent waiting and one stored before a restart is
     still used after it."""
     body = report.model_dump(mode="json", exclude_none=True)
@@ -529,6 +529,8 @@ async def revoke_agent(host_id: int, request: Request) -> Response:
         await hyperv_virtualization.retire_unreported_machines()
     except Exception as exc:  # noqa: BLE001 - the agent is revoked; the next sync retires them
         LOGGER.warning("Hyper-V machines of host %s were not retired (%s)", host_id, type(exc).__name__)
+    # Its server and the machines no server holds now are no longer followed; their alerts close.
+    await hyperv_monitoring.forget_removed()
     await _audit_action(request, host_id, "revoked")
     return Response(status_code=204)
 
@@ -696,6 +698,7 @@ async def server_agent_loop() -> None:
         except Exception as exc:
             LOGGER.warning("Server agent evaluation failed (%s)", type(exc).__name__)
         try:
-            await hyperv_virtualization.sync_pending()
+            # The sync of the reports that wait, then availability, values and alerts.
+            await hyperv_monitoring.run_pass()
         except Exception as exc:
             LOGGER.warning("Hyper-V sync failed (%s)", type(exc).__name__)

@@ -1,7 +1,8 @@
 """The sync that mirrors what the Windows agents of Hyper-V servers report as
 virtualization records: clusters, member hosts and virtual machines. No
 routes here; ``netcontrol.routes.server_agents`` stores a report and its
-loop calls ``sync_pending``.
+loop calls ``sync_pending`` through ``netcontrol.routes.hyperv_monitoring``,
+which then records availability and measured values from the same reports.
 
 The rules are those of the vSphere sync (``netcontrol.routes.virtualization``,
 whose helpers this uses; the pure mapping is

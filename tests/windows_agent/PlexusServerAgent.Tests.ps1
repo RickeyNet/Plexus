@@ -364,9 +364,20 @@ Describe 'Windows server agent' {
             # checkpoint and a machine that is switched off.
             $global:PlexusTestHyperV = @{
                 Msvm_ComputerSystem = @(
-                    [pscustomobject]@{ Name = 'HV-NODE-01'; ElementName = 'HV-NODE-01'; EnabledState = [uint16]2; OperationalStatus = @([uint16]2) }
-                    [pscustomobject]@{ Name = $files; ElementName = 'files-01'; EnabledState = [uint16]3; OperationalStatus = @([uint16]2) }
-                    [pscustomobject]@{ Name = $web; ElementName = 'web-01'; EnabledState = [uint16]2; OperationalStatus = @([uint16]2) }
+                    [pscustomobject]@{ Name = 'HV-NODE-01'; ElementName = 'HV-NODE-01'; EnabledState = [uint16]2; HealthState = [uint16]5; OperationalStatus = @([uint16]2) }
+                    [pscustomobject]@{ Name = $files; ElementName = 'files-01'; EnabledState = [uint16]3; HealthState = [uint16]5; OperationalStatus = @([uint16]2) }
+                    [pscustomobject]@{ Name = $web; ElementName = 'web-01'; EnabledState = [uint16]2; HealthState = [uint16]5; OperationalStatus = @([uint16]2) }
+                )
+                # What the running machine uses: four virtual processors (a mean
+                # load of 25%) and 8192 blocks of 1 MiB of assigned memory.
+                Msvm_Processor = @(
+                    [pscustomobject]@{ SystemName = $web; LoadPercentage = [uint16]10 }
+                    [pscustomobject]@{ SystemName = $web; LoadPercentage = [uint16]20 }
+                    [pscustomobject]@{ SystemName = $web; LoadPercentage = [uint16]30 }
+                    [pscustomobject]@{ SystemName = $web; LoadPercentage = [uint16]40 }
+                )
+                Msvm_Memory = @(
+                    [pscustomobject]@{ SystemName = $web; BlockSize = [uint64]1048576; NumberOfBlocks = [uint64]8192 }
                 )
                 Msvm_VirtualSystemSettingData = @(
                     [pscustomobject]@{ InstanceID = 'set-web'; VirtualSystemIdentifier = $web; VirtualSystemType = 'Microsoft:Hyper-V:System:Realized' }
@@ -466,6 +477,52 @@ Describe 'Windows server agent' {
         ) {
             $global:PlexusTestHyperV.Msvm_ComputerSystem[2].EnabledState = $Code
             (Get-PlexusHyperV).machines.rows[0].state | Should -BeExactly $State
+        }
+
+        It 'tells a machine whose health is <Why> as <Health>' -ForEach @(
+            @{ Why = 'good'; Code = 5; Health = 'ok' }
+            @{ Why = 'degraded'; Code = 10; Health = 'degraded' }
+            @{ Why = 'a major failure'; Code = 20; Health = 'failed' }
+            @{ Why = 'a critical failure'; Code = 25; Health = 'failed' }
+            @{ Why = 'not given'; Code = $null; Health = 'unknown' }
+            @{ Why = 'a value the provider does not document'; Code = 99; Health = 'unknown' }
+        ) {
+            $global:PlexusTestHyperV.Msvm_ComputerSystem[2].HealthState = $Code
+            (Get-PlexusHyperV).machines.rows[0].health | Should -BeExactly $Health
+        }
+
+        It 'sends what a running machine uses, and nothing for one that does not run' {
+            $rows = (Get-PlexusHyperV).machines.rows
+            $rows[0].cpu_percent | Should -Be 25
+            $rows[0].memory_assigned_mb | Should -Be 8192
+            $rows[1].cpu_percent | Should -BeNullOrEmpty
+            $rows[1].memory_assigned_mb | Should -BeNullOrEmpty
+            # Hyper-V still lists the devices of a machine that was switched off a moment ago.
+            $global:PlexusTestHyperV.Msvm_ComputerSystem[2].EnabledState = [uint16]3
+            $rows = (Get-PlexusHyperV).machines.rows
+            $rows[0].cpu_percent | Should -BeNullOrEmpty
+            $rows[0].memory_assigned_mb | Should -BeNullOrEmpty
+        }
+
+        It 'sends a use it cannot read as unknown, never as zero, and still lists the machines' {
+            # A processor without a load, and two memory devices whose sizes are not known to add up.
+            $global:PlexusTestHyperV.Msvm_Processor[1].LoadPercentage = $null
+            $global:PlexusTestHyperV.Msvm_Memory += [pscustomobject]@{
+                SystemName = $global:PlexusTestHyperV.Msvm_Memory[0].SystemName; BlockSize = [uint64]1048576; NumberOfBlocks = [uint64]1024
+            }
+            $rows = (Get-PlexusHyperV).machines.rows
+            $rows[0].cpu_percent | Should -BeNullOrEmpty
+            $rows[0].memory_assigned_mb | Should -BeNullOrEmpty
+            $rows[0].state | Should -BeExactly 'running'
+        }
+
+        It 'keeps the machines and their health when the use cannot be read at all' {
+            $global:PlexusTestFail = @('Msvm_Processor', 'Msvm_Memory')
+            $hyperv = Get-PlexusHyperV
+            $hyperv.machines.status | Should -BeExactly 'ok'
+            $hyperv.machines.rows[0].health | Should -BeExactly 'ok'
+            $hyperv.machines.rows[0].cpu_percent | Should -BeNullOrEmpty
+            $hyperv.machines.rows[0].memory_assigned_mb | Should -BeNullOrEmpty
         }
 
         It 'marks a machine that is being moved and names no destination' {

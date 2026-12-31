@@ -77,6 +77,7 @@ from netcontrol.executors import run_long_blocking
 from netcontrol.integrations.apc import snmp as apc_snmp
 from netcontrol.integrations.availability import ENTITY_TYPES as TOPOLOGY_ENTITY_TYPES
 from netcontrol.integrations.cato import snmp as cato_snmp
+from netcontrol.integrations.hyperv import metrics as hyperv_metrics
 from netcontrol.integrations.opnsense import health as opnsense_health
 from netcontrol.integrations.synology import snmp as synology_snmp
 from netcontrol.integrations.vsphere import metrics as vsphere_metrics
@@ -1220,8 +1221,9 @@ def _is_rule_metric(metric: str) -> bool:
         )
         or interface_rules.is_interface_metric(metric)
         or custom_oids.is_custom_metric(metric)
-        # Read by a vSphere collection, not a poll (``entity_values``).
+        # Read by a vSphere collection or a Hyper-V server's report, not a poll (``entity_values``).
         or vsphere_metrics.is_metric(metric)
+        or hyperv_metrics.is_metric(metric)
     )
 
 
@@ -1953,9 +1955,10 @@ async def _evaluate_alerts_for_poll(
         applicable.add(rule_id)
         if rule["metric"] in interface_rules.CAPACITY_METRICS:
             continue  # judged once a day (netcontrol/capacity_alerts.py), its alerts stay
-        if vsphere_metrics.is_metric(rule["metric"]):
-            # Judged at each vSphere collection (netcontrol/routes/entity_values.py):
-            # no poll reads it, so a no-data rule must not fire here.
+        if vsphere_metrics.is_metric(rule["metric"]) or hyperv_metrics.is_metric(rule["metric"]):
+            # Judged at each vSphere collection and each pass over the Hyper-V reports
+            # (netcontrol/routes/entity_values.py): no poll reads it, so a no-data rule
+            # must not fire here.
             continue
         if interface_rules.is_interface_metric(rule["metric"]):
             if not alert_rule_conditions.schedule_active(rule, read_at):
@@ -6538,7 +6541,7 @@ async def undo_alert_bulk_change_endpoint(change_id: int, request: Request):
 
 
 # Topology source types and tracked entity types (query parameter patterns).
-_TOPOLOGY_PROVIDER_RE = r"^(meraki|cato|fmc|panorama|appgate|opnsense|vsphere|aws|azure|gcp)$"
+_TOPOLOGY_PROVIDER_RE = r"^(meraki|cato|fmc|panorama|appgate|opnsense|vsphere|hyperv|aws|azure|gcp)$"
 _TOPOLOGY_ENTITY_RE = rf"^({'|'.join(TOPOLOGY_ENTITY_TYPES)})$"
 
 
@@ -7103,7 +7106,8 @@ async def topology_availability_metrics_api(
     row per day from the daily rollups (which outlive the raw retention),
     and the window means. ``values``: what a source measures of the entity
     by metric name (a vSphere host's, virtual machine's or datastore's CPU,
-    memory, storage, disk latency and traffic), one entry per metric with
+    memory, storage, disk latency and traffic; a Hyper-V server's or virtual
+    machine's CPU and memory), one entry per metric with
     its ``label`` and ``unit``, its raw ``samples`` (a ``value`` of null:
     the collection at that time did not read it, a gap) and its ``daily``
     rollups."""
@@ -7114,7 +7118,7 @@ async def topology_availability_metrics_api(
     stored = await db.get_topology_entity_value_history(provider, org_ref, entity_type, entity_id, days, limit=limit)
     history["values"] = [
         {"metric": metric, "label": described.label, "unit": described.unit, **stored[metric]}
-        for metric, described in vsphere_metrics.METRICS.items()
+        for metric, described in (vsphere_metrics.METRICS | hyperv_metrics.METRICS).items()
         if metric in stored
     ]
     return history

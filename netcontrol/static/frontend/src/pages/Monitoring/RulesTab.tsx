@@ -43,6 +43,7 @@ import {
 } from './interfaceRules';
 import { RuleAlertCount } from './RuleAlertCount';
 import { useCustomMetricOptions } from './useCustomMetricOptions';
+import { HYPERV_METRIC_OPTIONS } from './hypervMetrics';
 import { VSPHERE_METRIC_OPTIONS } from './vsphereMetrics';
 import {
   ORDERED_OPERATORS,
@@ -102,6 +103,7 @@ const METRIC_OPTIONS: { value: string; label: string }[] = [
   { value: 'dhcp_pool_max_utilization', label: 'DHCP Pool Utilization % (fullest pool, Cisco IOS)' },
   { value: 'uptime', label: 'Uptime (seconds)' },
   ...VSPHERE_METRIC_OPTIONS,
+  ...HYPERV_METRIC_OPTIONS,
   { value: 'ups_battery_capacity_pct', label: 'UPS battery capacity %' },
   { value: 'ups_runtime_minutes', label: 'UPS runtime left (minutes)' },
   { value: 'ups_output_load_pct', label: 'UPS output load %' },

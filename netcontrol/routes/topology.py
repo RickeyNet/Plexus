@@ -1811,6 +1811,14 @@ async def _build_topology(group_id: int | None, links_scope: LinkScope | None = 
                 await _merge_meraki(nodes_by_id, edges, _host_node, _dup_host_map, _ext_to_host, _ip_to_host)
             except Exception as exc:
                 LOGGER.warning("topology: Meraki merge skipped: %s", redact_value(str(exc)), exc_info=True)
+            # Virtualization hosts, with the machines and networks on them
+            # and their links to switch ports. Best-effort in the same way.
+            try:
+                from netcontrol.routes.virtual_topology import merge_into_graph
+
+                await merge_into_graph(nodes_by_id, edges, _host_node, _dup_host_map)
+            except Exception as exc:
+                LOGGER.warning("topology: virtualization hosts skipped: %s", redact_value(str(exc)), exc_info=True)
 
         return {
             "nodes": list(nodes_by_id.values()),

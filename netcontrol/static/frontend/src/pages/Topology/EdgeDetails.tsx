@@ -9,6 +9,7 @@ import { DeviceLink } from '@/components/DeviceLink';
 import { devicePath } from '@/lib/devicePath';
 
 import { MAP_PANEL_MAX_WIDTH, abbreviateInterface, edgeProtocolLabel, edgeStatusTone, formatBps } from './helpers';
+import { linkCertaintyLabel } from './virtualHosts';
 
 interface Props {
   edge: TopologyEdge;
@@ -33,6 +34,7 @@ export function EdgeDetails({ edge, fromNode, toNode, onClose }: Props) {
   const toPort = pickPort(toQ.data?.interfaces, edge.target_interface);
 
   const protoLabel = edgeProtocolLabel(edge, fromNode, toNode);
+  const certainty = linkCertaintyLabel(edge);
   const util = edge.utilization;
 
   return (
@@ -102,6 +104,14 @@ export function EdgeDetails({ edge, fromNode, toNode, onClose }: Props) {
           </span>
         )}
       </div>
+
+      {certainty && (
+        <div style={{ fontSize: '0.75rem', marginBottom: '0.7rem' }}>
+          <span className={`badge badge-${edge.certainty === 'uncertain' ? 'warning' : 'success'}`}>{certainty}</span>{' '}
+          {edge.certainty_reason}
+          {edge.host_adapter ? ` Host adapter: ${edge.host_adapter}.` : ''}
+        </div>
+      )}
 
       {util && (
         <div

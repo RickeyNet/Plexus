@@ -3,16 +3,19 @@ on them and the alert rules that use them.
 
 Run once for each stored collection of a VMware vSphere source, after its
 availability was recorded (``record_vsphere_values``, called by
-``netcontrol.routes.meraki_topology``). The values and the built-in alert
-levels come from ``netcontrol.integrations.vsphere.metrics``; this module
-stores and judges them:
+``netcontrol.routes.meraki_topology``), and once for each pass over the
+reports of the Microsoft Hyper-V servers (``record_hyperv_values``, called
+by ``netcontrol.routes.hyperv_monitoring``). The values and the built-in
+alert levels come from ``netcontrol.integrations.vsphere.metrics`` and
+``netcontrol.integrations.hyperv.metrics`` (one module per source type,
+with the same names); this module stores and judges them:
 
 - **History.** Every metric of every host, virtual machine and datastore is
   stored for the collection (``db.record_topology_entity_values``), a value
   that was not read as a gap. Raw rows and daily rollups age out with the
   monitoring and the SLA retention.
-- **Built-in alerts** (a datastore filling up, a host short of CPU or of
-  memory, a machine with an old snapshot): raised on the entity (on its
+- **Built-in alerts** (a datastore filling up, a host or Hyper-V server
+  short of CPU or of memory, a machine with an old snapshot): raised on the entity (on its
   inventory host when it is one), raised to critical past the critical
   level, and resolved with a recovery notice by the first collection that
   reads the value back under its level.
@@ -37,12 +40,14 @@ An alert suppression of the metric holds an alert back as for any other.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
 import routes.database as db
 
 from netcontrol import alert_rule_conditions
+from netcontrol.integrations.hyperv import metrics as hyperv_metrics
 from netcontrol.integrations.traffic import store_time
 from netcontrol.integrations.vsphere import metrics as vsphere_metrics
 from netcontrol.integrations.vsphere.source import INVENTORY_KEY
@@ -52,6 +57,9 @@ from netcontrol.telemetry import configure_logging
 LOGGER = configure_logging("plexus.entity_values")
 
 PROVIDER = vsphere_metrics.PROVIDER
+# The values of each source type that has some: its metrics, how its rows
+# are built and the built-in alerts on them.
+VALUE_SOURCES = {vsphere_metrics.PROVIDER: vsphere_metrics, hyperv_metrics.PROVIDER: hyperv_metrics}
 RULE_GONE_BY = db.RULE_REMOVED_RESOLVED_BY
 ENTITY_GONE_BY = "auto-resolved"
 SOURCE_GONE_BY = "auto-resolved (source deleted)"
@@ -61,9 +69,9 @@ SOURCE_GONE_BY = "auto-resolved (source deleted)"
 _RULE_STATES: dict[tuple[str, int], alert_rule_conditions.HoldState] = {}
 
 
-def _entity(org_ref: int, row: dict[str, Any]) -> dict[str, Any]:
+def _entity(provider: str, org_ref: int, row: dict[str, Any]) -> dict[str, Any]:
     return {
-        "provider": PROVIDER,
+        "provider": provider,
         "org_ref": int(org_ref),
         "entity_type": row["entity_type"],
         "entity_id": row["entity_id"],
@@ -168,7 +176,13 @@ async def _judge_rule(
 
 
 async def _close_stale_rule_alerts(
-    org_ref: int, open_keys: set[str], keep: set[str], tracked: set[str], seen: set[str], covered: set[str]
+    provider: str,
+    org_ref: int,
+    open_keys: set[str],
+    keep: set[str],
+    tracked: set[str],
+    seen: set[str],
+    covered: set[str],
 ) -> int:
     """Close, with no recovery notice, the open rule alerts of this source
     that no rule stands behind any more: the rule was deleted, disabled,
@@ -178,7 +192,7 @@ async def _close_stale_rule_alerts(
     those this collection read; ``covered``: those a mute or a not monitored
     rule covers. An entity the tracker still has but this collection lacks
     keeps its alerts."""
-    prefix = f"topo:{PROVIDER}:{int(org_ref)}:"
+    prefix = f"topo:{provider}:{int(org_ref)}:"
     closed = 0
     for key in sorted(open_keys):
         entity_key, marker, _rule = key.rpartition(":rule:")
@@ -196,11 +210,11 @@ async def _close_stale_rule_alerts(
     return closed
 
 
-async def close_source_alerts(org_ref: int) -> int:
+async def close_source_alerts(org_ref: int, provider: str = PROVIDER) -> int:
     """After a source was deleted: close, with no recovery notice, its open
     built-in and rule alerts on measured values, and forget its rule
     states. Returns how many alerts were closed."""
-    prefix = f"topo:{PROVIDER}:{int(org_ref)}:"
+    prefix = f"topo:{provider}:{int(org_ref)}:"
     for state_key in [k for k in _RULE_STATES if k[0].startswith(prefix)]:
         del _RULE_STATES[state_key]
     closed = 0
@@ -214,37 +228,60 @@ async def record_vsphere_values(org_ref: int, snapshot: dict | None, *, now: str
     """Store the values of one stored vSphere collection and raise and
     resolve the alerts on them. Returns ``stored`` (raw rows), ``raised``
     and ``resolved`` (alerts). Never raises."""
+    inventory = (snapshot or {}).get(INVENTORY_KEY)
+    if not isinstance(inventory, dict):
+        return {"stored": 0, "raised": 0, "resolved": 0}
+    return await _record(
+        PROVIDER, org_ref, lambda read_at: vsphere_metrics.entity_values(inventory, read_at), vsphere_metrics, now
+    )
+
+
+async def record_hyperv_values(org_ref: int, inventory: dict | None, *, now: str | None = None) -> dict[str, int]:
+    """Store the values of one pass over the reports of the Hyper-V servers
+    (``hyperv.availability.build_inventory``) and raise and resolve the
+    alerts on them; as ``record_vsphere_values``. Never raises."""
+    if not isinstance(inventory, dict):
+        return {"stored": 0, "raised": 0, "resolved": 0}
+    return await _record(
+        hyperv_metrics.PROVIDER, org_ref, lambda _read_at: hyperv_metrics.entity_values(inventory), hyperv_metrics, now
+    )
+
+
+async def _record(
+    provider: str,
+    org_ref: int,
+    build: Callable[[datetime], list[dict[str, Any]]],
+    metrics: Any,
+    now: str | None,
+) -> dict[str, int]:
     counts = {"stored": 0, "raised": 0, "resolved": 0}
     try:
-        inventory = (snapshot or {}).get(INVENTORY_KEY)
-        if not isinstance(inventory, dict):
-            return counts
         at = str(now or store_time(datetime.now(UTC)))[:19].replace("T", " ")
         read_at = datetime.strptime(at, "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
-        rows = vsphere_metrics.entity_values(inventory, read_at)
-        counts["stored"] = await db.record_topology_entity_values(PROVIDER, int(org_ref), rows, now=at)
+        rows = build(read_at)
+        counts["stored"] = await db.record_topology_entity_values(provider, int(org_ref), rows, now=at)
     except Exception as exc:  # noqa: BLE001 - the collection is already stored
-        LOGGER.warning("entity values: %s source %s not stored: %s", PROVIDER, org_ref, type(exc).__name__)
+        LOGGER.warning("entity values: %s source %s not stored: %s", provider, org_ref, type(exc).__name__)
         return counts
     try:
-        await _judge(int(org_ref), rows, read_at, counts)
+        await _judge(provider, int(org_ref), rows, read_at, counts, metrics)
     except Exception as exc:  # noqa: BLE001 - the next collection judges again
-        LOGGER.warning("entity values: %s source %s alerts not judged: %s", PROVIDER, org_ref, type(exc).__name__)
+        LOGGER.warning("entity values: %s source %s alerts not judged: %s", provider, org_ref, type(exc).__name__)
     return counts
 
 
-async def _judge(org_ref: int, rows: list[dict[str, Any]], read_at: datetime, counts: dict[str, int]) -> None:
-    states = {tracking.dedup_key(row): row for row in await db.list_topology_entity_states(PROVIDER, org_ref)}
-    index = await tracking._mute_index(PROVIDER, org_ref)
-    rules = [
-        rule for rule in await db.get_alert_rules(enabled_only=True) if vsphere_metrics.is_metric(rule.get("metric"))
-    ]
+async def _judge(
+    provider: str, org_ref: int, rows: list[dict[str, Any]], read_at: datetime, counts: dict[str, int], metrics: Any
+) -> None:
+    states = {tracking.dedup_key(row): row for row in await db.list_topology_entity_states(provider, org_ref)}
+    index = await tracking._mute_index(provider, org_ref)
+    rules = [rule for rule in await db.get_alert_rules(enabled_only=True) if metrics.is_metric(rule.get("metric"))]
     open_keys = set(await db.list_open_monitoring_alert_keys(None, include_held=True))
     keep: set[str] = set()
     seen: set[str] = set()
     muted: set[str] = set()
     for row in rows:
-        entity = _entity(org_ref, row)
+        entity = _entity(provider, org_ref, row)
         entity_key = tracking.dedup_key(entity)
         tracked = states.get(entity_key)
         if tracked is None:
@@ -254,12 +291,12 @@ async def _judge(org_ref: int, rows: list[dict[str, Any]], read_at: datetime, co
         if covered:
             muted.add(entity_key)
         host = await db.get_host(int(row["host_id"])) if row.get("host_id") else None
-        for name in vsphere_metrics.cleared_alerts(row):
+        for name in metrics.cleared_alerts(row):
             key = vsphere_metrics.alert_dedup_key(entity_key, name)
             if key in open_keys:
                 counts["resolved"] += await db.resolve_monitoring_alerts(key)
                 open_keys.discard(key)
-        for check in vsphere_metrics.alert_checks(row):
+        for check in metrics.alert_checks(row):
             if covered or await tracking.alert_suppressed(host, check["metric"]):
                 continue
             try:
@@ -281,9 +318,9 @@ async def _judge(org_ref: int, rows: list[dict[str, Any]], read_at: datetime, co
                     "entity values: rule %s on %s failed: %s", rule.get("id"), entity_key, type(exc).__name__
                 )
     # The states of rules that no longer apply to what this collection read.
-    prefix = f"topo:{PROVIDER}:{org_ref}:"
+    prefix = f"topo:{provider}:{org_ref}:"
     for state_key in [k for k in _RULE_STATES if k[0] in seen and vsphere_metrics.rule_dedup_key(*k) not in keep]:
         del _RULE_STATES[state_key]
     for state_key in [k for k in _RULE_STATES if k[0].startswith(prefix) and k[0] not in states]:
         del _RULE_STATES[state_key]
-    counts["resolved"] += await _close_stale_rule_alerts(org_ref, open_keys, keep, set(states), seen, muted)
+    counts["resolved"] += await _close_stale_rule_alerts(provider, org_ref, open_keys, keep, set(states), seen, muted)

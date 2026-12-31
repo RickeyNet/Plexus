@@ -663,12 +663,28 @@ export interface PathEnd {
   site: string;
   /** Where it is plugged in; absent for a network, an internet address, or without the MAC tracking feature. */
   access?: PathAccess;
+  /** The virtual machine the end is and the host it runs on; absent for any other end. */
+  virtual_machine?: PathVirtualMachine;
   /**
    * The ports the collected service at the destination takes ("tcp/5439"), as
    * the Traffic box takes them; only when any traffic was asked about and at
    * least one is known.
    */
   service_ports?: string[];
+}
+
+/** A virtual machine at an end of a trace, with its host; `text` says it in a sentence. */
+export interface PathVirtualMachine {
+  name: string;
+  state: string;
+  host: string;
+  /** The host's map node: an inventory host id, or the host's own node id. */
+  host_node: number | string;
+  /** 'vsphere' or 'hyperv'. */
+  provider: string;
+  source: string;
+  addresses: string[];
+  text: string;
 }
 
 /** The switch and port an address was last seen on; `text` says it, or why it is not known. */

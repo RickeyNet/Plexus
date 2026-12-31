@@ -7,7 +7,9 @@ What runs what:
   UPS behind an APC card (firmware from the monitoring poll), the devices
   of the latest topology collection of every Meraki, Cato, Cisco FMC,
   Panorama, Appgate and OPNsense source, the ESXi hosts and the vCenter of
-  every vSphere source (``snapshot_devices``), and the
+  every vSphere source (``snapshot_devices``), the version of Windows of
+  every Hyper-V server that reports through its agent
+  (``hyperv_monitoring.tracked_devices``), and the
   applications of application probes (``netcontrol.integrations.apps``) -
   stores them as the tracked set, records version changes, then matches
   every device against the advisories and opens, reopens or resolves
@@ -109,6 +111,7 @@ from netcontrol.object_scope import (
 from netcontrol.payload_cache import JsonPayload, PayloadCache, encoded_json, json_response
 from netcontrol.routes import (
     background_jobs,
+    hyperv_monitoring,
     notification_channels,
     software_connectivity,
     software_cve,
@@ -441,6 +444,11 @@ async def collect_software_entries() -> list[dict[str, Any]]:
                     "eox_end_of_support": str(eox.get("end_of_support") or ""),
                 }
             )
+    # A Hyper-V server: the version of Windows its agent reports. Like a
+    # collected device it stands for its inventory host, which is listed once.
+    for device in await hyperv_monitoring.tracked_devices():
+        claimed_hosts.add(int(device["host_id"]))
+        entries.append(device)
     for host in await db.list_hosts_for_software():
         if host["id"] in claimed_hosts:
             continue

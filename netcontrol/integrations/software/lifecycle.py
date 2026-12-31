@@ -73,6 +73,8 @@ __all__ = [
     "STATUSES",
     "VSPHERE_GENERAL_SUPPORT",
     "VSPHERE_PLATFORMS",
+    "WINDOWS_SERVER",
+    "WINDOWS_SERVER_SUPPORT",
     "WARN_DAYS_SETTING",
     "evaluate",
     "fleet_statuses",
@@ -117,6 +119,20 @@ VSPHERE_GENERAL_SUPPORT = {
     "8.0": "2027-10-11",
 }
 VSPHERE_LIFECYCLE_URL = "https://support.broadcom.com/group/ecx/productlifecycle"
+# Windows Server (a Hyper-V server's own system): build -> (release, the end
+# of extended support the vendor published for it, after which it gets no
+# security update). Source: the vendor's "Windows Server release
+# information" table of long-term servicing releases. Add a release only
+# with its published date; a build left out reads as unknown.
+WINDOWS_SERVER = "windows-server"
+WINDOWS_SERVER_SUPPORT = {
+    "10.0.14393": ("2016", "2027-01-12"),
+    "10.0.17763": ("2019", "2029-01-09"),
+    "10.0.20348": ("2022", "2031-10-14"),
+    "10.0.26100": ("2025", "2034-11-14"),
+}
+WINDOWS_SERVER_LIFECYCLE_URL = "https://learn.microsoft.com/windows/release-health/windows-server-release-info"
+_WINDOWS_SERIES = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?!\d)")
 _VSPHERE_SERIES = re.compile(r"^(\d+)\.(\d+)(?!\d)")
 _ID_UNSAFE = re.compile(r"[^A-Za-z0-9._\-]+")
 # What the title of an end-of-life advisory says (an ending one says
@@ -149,11 +165,17 @@ def _vsphere_series(version: Any) -> str:
     return f"{int(match.group(1))}.{int(match.group(2))}" if match else ""
 
 
+def _windows_series(version: Any) -> str:
+    match = _WINDOWS_SERIES.match(str(version or "").strip())
+    return ".".join(str(int(part)) for part in match.groups()) if match else ""
+
+
 def series_of(platform: str, version: Any, entries: list[dict] | None = None) -> str:
     """The release series of ``version`` on ``platform`` (``""`` when there
     is none): OPNsense by its own rule, every other platform by the longest
     enabled entry of the platform the version belongs to. ESXi and vCenter
-    take such an entry when one matches, else the release (``8.0``)."""
+    take such an entry when one matches, else the release (``8.0``);
+    Windows Server likewise, else its build (``10.0.20348``)."""
     if platform == OPNSENSE:
         return _opnsense_series(version)
     best = ""
@@ -168,6 +190,8 @@ def series_of(platform: str, version: Any, entries: list[dict] | None = None) ->
             best = series
     if not best and platform in VSPHERE_PLATFORMS:
         return _vsphere_series(version)
+    if not best and platform == WINDOWS_SERVER:
+        return _windows_series(version)
     return best
 
 
@@ -310,6 +334,15 @@ def evaluate(
             url=VSPHERE_LIFECYCLE_URL,
             basis=f"The vendor's published end of general support for {label} {series} is {published}: "
             "no new security patches after it.",
+        )
+    elif platform == WINDOWS_SERVER and series in WINDOWS_SERVER_SUPPORT:
+        release, published = WINDOWS_SERVER_SUPPORT[series]
+        result.update(
+            date=published,
+            source="published",
+            url=WINDOWS_SERVER_LIFECYCLE_URL,
+            basis=f"The vendor's published end of extended support for {label} {release} ({series}) is "
+            f"{published}: no security updates after it.",
         )
     else:
         result["basis"] = f"No end-of-life entry for {label} {series}."

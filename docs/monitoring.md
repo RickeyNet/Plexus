@@ -4078,6 +4078,33 @@ has held is not kept over a restart of Plexus, which counts again while an
 open alert stays open; **Test** replays host polls and reads none of these
 values; and a rule on these metrics has no baseline.
 
+#### Hyper-V rule metrics
+
+A rule on one of these metrics is not checked at a poll either. It is
+checked each time a
+[Microsoft Hyper-V server](virtualization.md#usage-history-and-alerts-of-hyper-v-servers)
+reports (every 5 minutes), once for that server and each machine it holds
+that has the value, with one alert per rule and entity (dedup key
+`topo:hyperv:1:device:<entity id>:rule:<rule id>`; the entity id is
+`host:<inventory host id>` or `vm:<the machine's Hyper-V identity>`):
+
+| Metric | Value | Unit |
+|---|---|---|
+| `hyperv_cpu_pct` | CPU a server uses (Windows itself), or the mean load of a virtual machine's virtual processors | % |
+| `hyperv_memory_pct` | Memory a server uses, of its memory | % |
+| `hyperv_memory_assigned_mb` | Memory assigned to a running virtual machine, or to all running machines of a server | MB |
+| `hyperv_running_machines` | How many virtual machines of a server run | count |
+
+The rules of the vSphere metrics above hold: a value that was not read (a
+machine that does not run, a server whose report is old) neither fires nor
+resolves a **Value** rule; a rule with no scope takes in every Hyper-V
+server and virtual machine, a rule with a host, group, site, tag or device
+type only the servers in that scope (a server is always an inventory host;
+a virtual machine is none); a muted or not monitored entity raises nothing;
+and the alert closes without a recovery notice when the rule, the machine or
+the server's agent is gone. The same limits apply, with a report every 5
+minutes in place of a collection.
+
 ### Suppressions (Configure > Suppressions)
 
 Click **+ New Suppression** and fill in **Name**, **Starts At**, **Ends At**

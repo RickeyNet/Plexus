@@ -51,8 +51,10 @@ from typing import Any
 import routes.database as db
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
+from routes.db import hyperv as hyperv_store
 
 from netcontrol.custom_fields import CustomFieldError
+from netcontrol.integrations import virtualization_health
 from netcontrol.integrations.vsphere import records as vsphere_records
 from netcontrol.object_scope import (
     filter_rows,
@@ -701,6 +703,50 @@ async def host_clusters(host_id: int, request: Request) -> dict:
     if (await request_scope(request)).restricted:
         await require_host(request, host_id)
     return {"host_id": host_id, "clusters": await _readable(request, "cluster", await db.get_host_clusters(host_id))}
+
+
+def _in_health_scope(row: dict, host_ids: frozenset[int]) -> bool:
+    """Whether a scoped caller may be shown the tracked entity ``row``: a
+    cluster or a virtual machine (kept only with a record they may read), or
+    a host that is an inventory device of theirs. Never a datastore."""
+    kind = (row.get("meta") or {}).get("kind")
+    if kind in (virtualization_health.KIND_CLUSTER, virtualization_health.KIND_VM):
+        return True
+    if kind != virtualization_health.KIND_HOST:
+        return False
+    return row.get("host_id") is not None and int(row["host_id"]) in host_ids
+
+
+@router.get(f"{PREFIX}/health")
+@scoped("list")
+async def virtualization_health_api(request: Request) -> dict:
+    """The state, load and open alerts of what the vSphere sources and the
+    Hyper-V servers report (``netcontrol.integrations.virtualization_health``):
+    ``clusters`` and ``virtual_machines`` by record id, ``hosts`` and
+    ``datastores`` as lists. A record nothing reports is in none of them.
+    A caller limited to some inventory groups gets the clusters and virtual
+    machines they may read, the hosts that are inventory devices of theirs
+    and no datastore."""
+    providers = virtualization_health.PROVIDERS
+    states = [row for provider in providers for row in await db.list_topology_entity_states(provider)]
+    host_ids = await readable_host_ids(request)
+    if host_ids is not None:
+        states = [row for row in states if _in_health_scope(row, host_ids)]
+    clusters = await _readable(request, "cluster", await db.list_clusters())
+    machines = await _readable(
+        request, "virtual_machine", await db.list_virtual_machines(**await _vm_scope_filters(request))
+    )
+    bound = await hyperv_store.record_bindings()
+    return virtualization_health.build_health(
+        states,
+        await db.latest_topology_entity_values(providers),
+        await db.list_unresolved_entity_alerts(providers),
+        clusters=clusters,
+        machines=machines,
+        cluster_members=await _member_hosts(),
+        hyperv_clusters=bound["clusters"],
+        hyperv_machines=bound["machines"],
+    )
 
 
 # ── Virtual machines ─────────────────────────────────────────────────────────

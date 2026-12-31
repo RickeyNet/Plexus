@@ -74,6 +74,7 @@ __all__ = [
     "record_topology_entity_values",
     "get_topology_entity_value_history",
     "list_topology_entities_with_values",
+    "latest_topology_entity_values",
     "record_topology_sla_target_statuses",
     "get_topology_sla_compliance",
     "get_topology_sla_compliance_history",
@@ -1729,6 +1730,51 @@ async def list_topology_entities_with_values(
     finally:
         await db.close()
     return {_key(r) for r in rows}
+
+
+async def latest_topology_entity_values(
+    providers: Sequence[str],
+    days: int = 7,
+    *,
+    now: str | None = None,
+) -> dict[tuple[str, int, str, str], dict[str, Any]]:
+    """The newest stored values of every tracked entity of ``providers``, by
+    entity key: ``{"sampled_at", "values": {metric: number or None}}``, the
+    rows of the entity's last collection within ``days``. ``None`` is a
+    metric that collection did not read. An entity with no collection in the
+    window is left out."""
+    wanted = list(dict.fromkeys(str(p) for p in providers))
+    if not wanted:
+        return {}
+    window_start, _ = _window(days, now)
+    marks = ", ".join("?" for _ in wanted)
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            # nosec B608 - the placeholders of the provider list only; every value is bound
+            f"""SELECT v.provider, v.org_ref, v.entity_type, v.entity_id, v.metric, v.sampled_at, v.value
+                FROM topology_entity_state s
+                JOIN topology_entity_values v
+                  ON v.provider = s.provider AND v.org_ref = s.org_ref
+                 AND v.entity_type = s.entity_type AND v.entity_id = s.entity_id
+                 AND v.sampled_at = (
+                     SELECT MAX(x.sampled_at) FROM topology_entity_values x
+                     WHERE x.provider = s.provider AND x.org_ref = s.org_ref
+                       AND x.entity_type = s.entity_type AND x.entity_id = s.entity_id
+                       AND x.sampled_at >= ?)
+                WHERE s.provider IN ({marks})
+                ORDER BY v.id""",
+            (window_start, *wanted),
+        )
+        rows = rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+    out: dict[tuple[str, int, str, str], dict[str, Any]] = {}
+    for row in rows:
+        entry = out.setdefault(_key(row), {"sampled_at": str(row["sampled_at"]), "values": {}})
+        value = row["value"]
+        entry["values"][str(row["metric"])] = None if value is None else float(value)
+    return out
 
 
 # ── SLA targets of topology entities ─────────────────────────────────────────
