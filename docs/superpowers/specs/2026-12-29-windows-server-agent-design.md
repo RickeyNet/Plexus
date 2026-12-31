@@ -23,8 +23,13 @@ An agent for Windows Server with the same reach as the Linux server agent
 
 Out of scope: Windows client editions, Nano Server, failover clusters and
 Storage Spaces Direct as a cluster, role health (Active Directory, IIS, SQL
-Server, Hyper-V guests), event log collection, installing updates, a self-update
-of the agent.
+Server, Hyper-V guests), installing updates, a self-update of the agent.
+
+Added after this design: the agent can send chosen events of the System,
+Application and Security logs, off until its configuration names them. For
+that alone it keeps state between runs (where each log was read to, in a
+`state` folder the service may write). See "Windows log events" in
+`deploy/windows/server-agent/README.md`.
 
 ## Windows Server versions
 
@@ -396,6 +401,14 @@ Linux agents of this and earlier releases are unaffected.
 | `cve_conditions` text | "package CVE(s)" also covers a pending security update |
 | The agent list and Readings page | show Windows and its version; hide md, ZFS, packages and Docker rows that do not apply instead of showing them as failed; the section title "Linux server agents" becomes "Server agents" |
 | Docs | a new `docs/windows-server-monitoring.md` and its entry in `netcontrol/docs_catalog.py`; `docs/api-reference.md`; `docs/vendor-monitoring-coverage.md`; `CHANGELOG.md` |
+
+As built, the posture report differs from the table in three ways. The agent
+sends the three firewall `profiles` (name, `enabled`, `inbound`, `connected`)
+and no `active` or `incoming` of its own: Plexus judges the profiles in use,
+so a value the agent could not read cannot clear an alert. Microsoft Defender
+is a reading the table did not have (`defender`: `mode`, `antivirus_enabled`,
+`realtime_enabled`, `signature_age_days`, alert `server_defender`). CVEs from
+pending security updates and the automatic update setting are not sent yet.
 
 Enrolment, rotation, revocation, the token format, the rate limit, the five
 minute heartbeat and the metric names stay as they are. `mounts` keys and

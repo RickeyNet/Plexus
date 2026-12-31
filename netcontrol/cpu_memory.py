@@ -10,6 +10,9 @@ OID override and a remote poller's OID map are read the same way:
   except on Juniper: ``jnxOperatingCPU`` has a row for every component of the
   chassis (midplane, power supplies, FPCs ...), most of them 0, and only the
   rows whose ``jnxOperatingDescr`` names a Routing Engine are processors.
+  Huawei's ``hwEntityCpuUsage`` has a row for every physical entity too
+  (ports, fans, optics ...), and its MIB names no column that tells the
+  boards with a processor: the rows that read above 0 are taken as them.
 * **Memory**:
 
   - ``hrStorageUsed`` / ``hrStorageSize`` (Arista, Palo Alto, the generic
@@ -24,6 +27,12 @@ OID override and a remote poller's OID map are read the same way:
     ASA or FTD, HP / Aruba switch memory): the first pool row, the processor
     pool (management module), used + free its size.
   - used and total of an unknown OID pair: bytes, the first row both answer.
+  - free and total with no used OID: used is total less free, the first row
+    both answer; bytes, except the pairs their MIB gives in Kbytes
+    (``KBYTE_TOTALS``: ExtremeXOS, written as text, and Ubiquiti EdgeSwitch).
+  - ``hwEntityMemUsage`` (Huawei): a percent, of the first entity that
+    reads above 0; its ``hwEntityMemSizeMega`` (MB), when it is the total
+    OID, gives the sizes.
   - used alone of an unknown OID: a percent.
 
 * A scalar OID given with its ``.0`` instance (Fortinet's) is walked from its
@@ -57,6 +66,21 @@ _JNX_PROCESSOR_WORDS = ("routing engine",)
 
 FG_SYS_MEM_USAGE = "1.3.6.1.4.1.12356.101.4.1.4"  # percent
 FG_SYS_MEM_CAPACITY = "1.3.6.1.4.1.12356.101.4.1.5"  # KB
+
+# EXTREME-SOFTWARE-MONITOR-MIB extremeMemoryMonitorSystemTotal: "Total amount
+# of DRAM in Kbytes"; extremeMemoryMonitorSystemFree is in Kbytes too.
+EXTREME_MEM_TOTAL = "1.3.6.1.4.1.1916.1.32.2.2.1.2"
+# EdgeSwitch-SWITCHING-MIB agentSwitchCpuProcessMemAvailable: "The total
+# memory available in KBytes"; agentSwitchCpuProcessMemFree is in KBytes too.
+EDGESWITCH_MEM_AVAILABLE = "1.3.6.1.4.1.4413.1.1.1.1.4.2"
+# The total OIDs whose pair (total, free) is in Kbytes, not bytes.
+KBYTE_TOTALS = frozenset({EXTREME_MEM_TOTAL, EDGESWITCH_MEM_AVAILABLE})
+
+# HUAWEI-ENTITY-EXTENT-MIB hwEntityStateTable, a row per physical entity
+# (entPhysicalIndex): percents, and "the size of the entity SDRAM" in M bytes.
+HW_ENTITY_CPU_USAGE = "1.3.6.1.4.1.2011.5.25.31.1.1.1.1.5"
+HW_ENTITY_MEM_USAGE = "1.3.6.1.4.1.2011.5.25.31.1.1.1.1.7"
+HW_ENTITY_MEM_SIZE_MEGA = "1.3.6.1.4.1.2011.5.25.31.1.1.1.1.19"
 
 _MB = 1048576
 
@@ -127,6 +151,8 @@ def read_cpu(
     if _same(cpu_oid, JNX_OPERATING_CPU):
         keep = set(_juniper_processors(_rows(extra.get(JNX_OPERATING_DESCR), JNX_OPERATING_DESCR)))
         rows = {idx: value for idx, value in rows.items() if idx in keep}
+    elif _same(cpu_oid, HW_ENTITY_CPU_USAGE):
+        rows = {idx: value for idx, value in rows.items() if (_int(value) or 0) > 0}
     per_cpu: dict[str, float] = {}
     for idx, value in rows.items():
         number = _int(value)
@@ -173,6 +199,17 @@ def read_memory(
     used_oid = str(oid_map.get("mem_used_oid") or "")
     free_oid = str(oid_map.get("mem_free_oid") or "")
     total_oid = str(oid_map.get("mem_total_oid") or "")
+    if not used_oid and free_oid and total_oid:
+        free, total = _rows(free_walk, free_oid), _rows(total_walk, total_oid)
+        idx = _first_common(total, free)
+        if idx is None:
+            return None
+        free_units, total_units = _int(free[idx]), _int(total[idx])
+        if free_units is None or total_units is None:
+            return None
+        scale = 1024 if walk_oid(total_oid) in KBYTE_TOTALS else 1
+        return _sizes((total_units - free_units) * scale, total_units * scale)
+
     used = _rows(used_walk, used_oid)
     if not used:
         return None
@@ -200,6 +237,13 @@ def read_memory(
             return None
         total_mb = _int(_rows(extra.get(JNX_OPERATING_MEMORY), JNX_OPERATING_MEMORY).get(engine))
         return _percent_of(_int(used[engine]), float(total_mb) if total_mb else None)
+
+    if _same(used_oid, HW_ENTITY_MEM_USAGE):
+        entity = next((idx for idx, value in used.items() if (_int(value) or 0) > 0), None)
+        if entity is None:
+            return None
+        size_mb = _int(_rows(total_walk, total_oid).get(entity)) if _same(total_oid, HW_ENTITY_MEM_SIZE_MEGA) else None
+        return _percent_of(_int(used[entity]), float(size_mb) if size_mb else None)
 
     if _same(used_oid, FG_SYS_MEM_USAGE):
         capacity = (

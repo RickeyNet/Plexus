@@ -71,6 +71,7 @@ vi.mock('./HealthLineCard', () => ({ HealthLineCard: () => null }));
 vi.mock('./HostDependencies', () => ({ HostDependencies: () => null }));
 vi.mock('./PollHistory', () => ({ PollHistory: () => null }));
 vi.mock('./PollNowButton', () => ({ PollNowButton: () => null }));
+vi.mock('./SupportFileButton', () => ({ SupportFileButton: () => null }));
 vi.mock('./CustomValuesCard', () => ({ CustomValuesCard: () => null }));
 vi.mock('./GraphTemplatesSection', () => ({ GraphTemplatesSection: () => null }));
 

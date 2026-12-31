@@ -178,3 +178,21 @@ def pacman_compare(a: str, b: str) -> int:
         if result == 0 and release_a is not None and release_b is not None:
             result = _rpmvercmp(release_a, release_b)
     return result
+
+
+# Windows: an exact build is the family (``10.0.20348``, one per release)
+# and the update revision, which every cumulative update raises.
+WINDOWS_FAMILY = re.compile(r"10\.0\.[0-9]{1,6}")
+WINDOWS_BUILD = re.compile(r"(10\.0\.[0-9]{1,6})\.([0-9]{1,6})")
+# A Microsoft update article number, without its ``KB``.
+WINDOWS_UPDATE = re.compile(r"[0-9]{4,9}")
+
+
+def windows_build(build: str) -> tuple[str, int]:
+    """The family and the update revision of an exact Windows build
+    (``10.0.20348.2227``). Raises ``ValueError`` for anything else, such as
+    a build without its revision."""
+    match = WINDOWS_BUILD.fullmatch(build)
+    if match is None:
+        raise ValueError("not an exact Windows build")
+    return match[1], int(match[2])

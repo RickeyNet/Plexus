@@ -1,0 +1,36 @@
+{
+  "walk": {
+    "1.3.6.1.2.1.1.1.0": "HPE Comware Platform Software, Software Version 7.1.070, Release 0000 EXAMPLE-24G",
+    "1.3.6.1.2.1.1.2.0": "1.3.6.1.4.1.25506.11.1.212",
+    "1.3.6.1.2.1.1.3.0": 60480000,
+    "1.3.6.1.2.1.1.5.0": "device-1.example.com",
+    "1.3.6.1.2.1.47.1.1.1.1.11.1": "EXAMPLE0001",
+    "1.3.6.1.2.1.47.1.1.1.1.13.1": "EXAMPLE-24G",
+    "1.3.6.1.4.1.25506.8.35.9.1.1.1.2.1": 1,
+    "1.3.6.1.4.1.25506.8.35.9.1.1.1.2.2": 2,
+    "1.3.6.1.4.1.25506.8.35.9.1.1.1.2.3": 3,
+    "1.3.6.1.4.1.25506.8.35.9.1.2.1.2.1": 1,
+    "1.3.6.1.4.1.25506.8.35.9.1.2.1.2.2": 2,
+    "1.3.6.1.4.1.25506.8.35.18.1.3.0": 9,
+    "1.3.6.1.4.1.25506.8.35.18.1.16.0": 63
+  },
+  "identity": {
+    "name": ["device-1.example.com"],
+    "model": ["EXAMPLE-24G"],
+    "serial": ["EXAMPLE0001"],
+    "version": ["HPE Comware Platform Software, Software Version 7.1.070, Release 0000 EXAMPLE-24G"]
+  },
+  "expected": {
+    "uptime_seconds": 604800,
+    "cpu_percent": 9,
+    "memory_percent": 63,
+    "power_supply_health": {
+      "1": ["ok", "Power supply 1"],
+      "2": ["down", "Power supply 2"]
+    },
+    "fan_health": {
+      "1": ["ok", "Fan 1"],
+      "2": ["down", "Fan 2"]
+    }
+  }
+}

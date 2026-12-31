@@ -13,10 +13,10 @@ stored as written:
 - a definition whose id is not a CVE id is dropped (the trackers also
   list ``TEMP-`` and advisory ids, which the old collectors skipped too);
 - a test whose version cannot be compared becomes undecided for that
-  package (``dpkg_unknown``, ``src_unknown``, ``pacman_unknown``), and one
-  whose package name is unusable becomes undecided everywhere
-  (``unknown``), so a bad field can only make a result ``incomplete``,
-  never hide a finding.
+  package (``dpkg_unknown``, ``src_unknown``, ``pacman_unknown``; for a
+  Windows build, ``win_kb`` naming no update), and one whose package name
+  is unusable becomes undecided everywhere (``unknown``), so a bad field
+  can only make a result ``incomplete``, never hide a finding.
 
 Both are counted as ``rejected`` in the feed's status.
 """
@@ -27,7 +27,13 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 
-from netcontrol.integrations.os_cves.versions import DPKG_VERSION, PACMAN_VERSION
+from netcontrol.integrations.os_cves.versions import (
+    DPKG_VERSION,
+    PACMAN_VERSION,
+    WINDOWS_BUILD,
+    WINDOWS_FAMILY,
+    WINDOWS_UPDATE,
+)
 from netcontrol.ubuntu_host_monitor import CVE_ID, severity
 
 MAX_OUTPUT_BYTES = 256 * 1024 * 1024
@@ -59,10 +65,16 @@ KINDS = frozenset(
         "pacman_unknown",
         "uname",
         "kernel_lt",
+        "win_lt",
+        "win_alt",
+        "win_kb",
+        "win_any",
+        "win_floor",
         "true",
         "unknown",
     }
 )
+WINDOWS_KINDS = frozenset({"win_lt", "win_alt", "win_kb", "win_any", "win_floor"})
 _UNDECIDED = {"dpkg_lt": "dpkg_unknown", "src_lt": "src_unknown", "pacman_range": "pacman_unknown"}
 
 
@@ -92,6 +104,8 @@ def _test_row(kind: str, name: str, version: str, extra: str) -> tuple[tuple[str
         else:
             ok = bool(not name and DPKG_VERSION.fullmatch(version) and not extra)
         return ((kind, name, version, extra), False) if ok else (("unknown", "", "", ""), True)
+    if kind in WINDOWS_KINDS:
+        return _windows_row(kind, name, version, extra)
     if not PACKAGE_NAME.fullmatch(name):
         return ("unknown", "", "", ""), True
     if kind in ("dpkg_any", "src_any", "dpkg_unknown", "src_unknown", "pacman_unknown"):
@@ -101,6 +115,24 @@ def _test_row(kind: str, name: str, version: str, extra: str) -> tuple[tuple[str
     else:  # pacman_range
         ok = bool(PACMAN_VERSION.fullmatch(version) and (not extra or PACMAN_VERSION.fullmatch(extra)))
     return ((kind, name, version, extra), False) if ok else ((_UNDECIDED[kind], name, "", ""), True)
+
+
+def _windows_row(kind: str, family: str, build: str, update: str) -> tuple[tuple[str, str, str, str], bool]:
+    """A Windows test: ``name`` is the build family, ``version`` an exact
+    build of that family, ``extra`` an update number."""
+    if not WINDOWS_FAMILY.fullmatch(family):
+        return ("unknown", "", "", ""), True
+    if kind == "win_any":
+        return (kind, family, "", ""), bool(build or update)
+    known_update = not update or bool(WINDOWS_UPDATE.fullmatch(update))
+    if kind == "win_kb":
+        return (kind, family, "", update if known_update else ""), bool(build) or not known_update
+    match = WINDOWS_BUILD.fullmatch(build)
+    if match is None or match[1] != family or not known_update or (kind == "win_floor" and update):
+        # Undecided on every server of this family; a floor that is lost
+        # leaves the family unknown, which is never a clean result.
+        return ("win_kb", family, "", ""), True
+    return (kind, family, build, update), False
 
 
 def _number(text: str) -> int:
@@ -189,6 +221,7 @@ def read_records(path: str, family: str, summary: Summary | None = None) -> Iter
                 if not CVE_ID.fullmatch(cve) or len(cve) > 32:
                     summary.rejected += 1
                     continue
+                # The other parsers write the feed's own label, or (Windows) a level of ours.
                 rating = severity(DEBIAN_URGENCY.get(label, "unknown")) if family == "debian" else severity(label)
                 summary.definitions += 1
                 yield ("D", summary.definitions, cve, rating, number, package)

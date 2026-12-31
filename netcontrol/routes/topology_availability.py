@@ -1,9 +1,10 @@
 """Availability tracking of the entities that integrations collect.
 
 ``record_snapshot_states`` is called after every stored collection (a Meraki,
-Cato, FMC, Panorama, Appgate or OPNsense snapshot, an AWS, Azure or GCP
-discovery; see
-``netcontrol.routes.meraki_topology``). It extracts the state of every
+Cato, FMC, Panorama, Appgate, OPNsense or VMware vSphere snapshot, an AWS,
+Azure or GCP discovery; see
+``netcontrol.routes.meraki_topology``) and for the reports of the Microsoft
+Hyper-V servers (``netcontrol.routes.hyperv_monitoring``). It extracts the state of every
 tracked entity (``netcontrol.integrations.availability``), records the
 changes (``routes.db.topology_availability``) and raises an alert when an
 entity turns ``degraded`` or ``down``:
@@ -73,10 +74,12 @@ from netcontrol.integrations.availability import (
     extract_entity_states,
     with_tracked_unplugged,
 )
+from netcontrol.integrations.hyperv import metrics as hyperv_metrics
 from netcontrol.integrations.link_metrics import SAMPLE_KEYS, lookback_since, new_samples
 from netcontrol.integrations.meraki.alerts import DEVICE_DOWN
 from netcontrol.integrations.meraki.incident_match import summary_text
 from netcontrol.integrations.traffic import store_time
+from netcontrol.integrations.vsphere import metrics as vsphere_metrics
 from netcontrol.outage_cause import keep_earlier
 from netcontrol.public_url import absolute_url, load_base_url
 from netcontrol.routes import (
@@ -98,6 +101,8 @@ PROVIDER_LABELS = {
     "panorama": "Panorama",
     "appgate": "Appgate SDP",
     "opnsense": "OPNsense",
+    "vsphere": "VMware vSphere",
+    "hyperv": "Microsoft Hyper-V",
     "aws": "AWS",
     "azure": "Azure",
     "gcp": "GCP",
@@ -151,12 +156,17 @@ def expiry_dedup_key(t: dict, tier: str) -> str:
 def alert_keys(row: dict) -> list[str]:
     """Every dedup key an entity's open alerts may have: its state alert's
     and, for a role-tracked entity, its failover alerts', for a
-    certificate its expiry alerts'."""
+    certificate its expiry alerts', for a vSphere or Hyper-V entity the
+    built-in alerts on its measured values."""
     keys = [dedup_key(row), flapping_dedup_key(row)]
     if "role" in (row.get("meta") or {}):
         keys += [failover_dedup_key(row, role) for role in FAILOVER_ROLES]
     if row.get("entity_type") == "certificate":
         keys += [expiry_dedup_key(row, tier) for tier in CERTIFICATE_TIER_SEVERITY]
+    # The built-in alerts on its measured values (``entity_values``).
+    for metrics in (vsphere_metrics, hyperv_metrics):
+        if row.get("provider") == metrics.PROVIDER:
+            keys += [vsphere_metrics.alert_dedup_key(dedup_key(row), name) for name in metrics.ALERT_NAMES]
     return keys
 
 

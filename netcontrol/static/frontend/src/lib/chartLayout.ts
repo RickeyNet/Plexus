@@ -73,6 +73,22 @@ export function chartTime(time: string): number | string {
   return parseBackendDate(time)?.getTime() ?? time;
 }
 
+/**
+ * The points of one line as ECharts takes them. Without `gaps` the points
+ * are passed on in their own order. With `gaps` (times at which nothing was
+ * read) each one is a point with no value, placed in time order among the
+ * values, so the line breaks there instead of bridging it.
+ */
+export function linePoints(
+  data: readonly { time: string; value: number }[],
+  gaps?: readonly string[],
+): [number | string, number | null][] {
+  const points: [number | string, number | null][] = data.map((p) => [chartTime(p.time), p.value]);
+  if (!gaps?.length) return points;
+  for (const time of gaps) points.push([chartTime(time), null]);
+  return points.sort((a, b) => Number(a[0]) - Number(b[0]));
+}
+
 /** Rough printed width (px) of a 9px mark label. */
 function markLabelWidth(text: string): number {
   return text.length * 5.5 + 6;

@@ -200,6 +200,59 @@ export interface TenantChoice {
   name: string;
 }
 
+/** What a source read of an entity at its last collection; null where it did not read the value, absent where it never gives it. */
+export interface HealthLoad {
+  cpu_pct?: number | null;
+  cpu_mhz?: number | null;
+  memory_pct?: number | null;
+  memory_mb?: number | null;
+  storage_pct?: number | null;
+  storage_bytes?: number | null;
+  capacity_bytes?: number | null;
+  free_bytes?: number | null;
+  running_machines?: number | null;
+}
+
+/** The state, load and open alerts of a host, cluster, datastore or virtual machine a vSphere source or a Hyper-V server reports. */
+export interface VirtualizationHealth {
+  /** `provider:org_ref:entity_type:entity_id`: the key its history page opens by. */
+  entity: string;
+  /** `vsphere` or `hyperv`. */
+  provider: string;
+  /** The source's name. */
+  source: string;
+  kind: 'host' | 'cluster' | 'datastore' | 'virtual_machine' | string;
+  name: string;
+  state: 'up' | 'degraded' | 'down' | 'unknown' | string;
+  /** The source's own words for the state. */
+  raw_status: string;
+  state_since: string | null;
+  last_seen: string | null;
+  /** The inventory device a host is, else null. */
+  host_id: number | null;
+  /** The cluster and host names the source gives ('' for none). */
+  cluster: string;
+  host: string;
+  /** The cluster record of a host, else null. */
+  cluster_id: number | null;
+  /** When the load was read ('' for never). */
+  sampled_at: string;
+  load: HealthLoad;
+  /** Its alerts that are not resolved, and the worst severity among them ('' for none). */
+  alerts: number;
+  alert_severity: string;
+  /** On a cluster record that stands for one stand-alone host: that host's name. */
+  via_host?: string;
+}
+
+/** `clusters` and `virtual_machines` by record id: a record nothing reports (typed by hand) is in neither. */
+export interface VirtualizationHealthMap {
+  clusters: Record<string, VirtualizationHealth>;
+  virtual_machines: Record<string, VirtualizationHealth>;
+  hosts: VirtualizationHealth[];
+  datastores: VirtualizationHealth[];
+}
+
 // ── Query keys ─────────────────────────────────────────────────────────────
 
 export const VIRTUALIZATION_QUERY_ROOT = ['virtualization'] as const;
@@ -213,6 +266,7 @@ export const VIRTUALIZATION_KEYS = {
   vm: (id: number) => [...ROOT, 'vm', id] as const,
   hostClusters: (hostId: number) => [...ROOT, 'host-clusters', hostId] as const,
   tenants: [...ROOT, 'tenants'] as const,
+  health: [...ROOT, 'health'] as const,
 };
 
 const BASE = '/virtualization';
@@ -284,6 +338,15 @@ export function useTenantChoices() {
   return useQuery<TenantChoice[]>({
     queryKey: VIRTUALIZATION_KEYS.tenants,
     queryFn: async ({ signal }) => listOf<TenantChoice>(await detailRequest(`${BASE}/tenants`, { signal }), 'tenants'),
+  });
+}
+
+/** The state, load and open alerts of what the vSphere sources and Hyper-V servers report, refreshed every minute. */
+export function useVirtualizationHealth() {
+  return useQuery<VirtualizationHealthMap>({
+    queryKey: VIRTUALIZATION_KEYS.health,
+    queryFn: ({ signal }) => detailRequest<VirtualizationHealthMap>(`${BASE}/health`, { signal }),
+    refetchInterval: 60_000,
   });
 }
 

@@ -192,6 +192,7 @@ SCOPE_ENFORCED_ROUTERS: tuple[str, ...] = (
     "netcontrol.routes.design_checks:router",
     "netcontrol.routes.interface_errors:router",
     "netcontrol.routes.reporting:oid_profiles_router",
+    "netcontrol.routes.device_definitions:router",
     "netcontrol.routes.rest_pollers:router",
     "netcontrol.routes.dashboards:router",
     # Jobs, change management and compliance.

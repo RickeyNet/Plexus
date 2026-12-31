@@ -20,7 +20,7 @@ export type UpdateCheck = Check & {
   indexes_refreshed_at?: string;
 };
 /** The installed packages a collector reported; the API gives the count, never the list. */
-export type PackagesCheck = Check & { manager?: 'dpkg' | 'pacman'; total?: number };
+export type PackagesCheck = Check & { manager?: 'dpkg' | 'pacman' | 'windows'; total?: number };
 export type Container = {
   id: string; name: string; image: string; image_id: string; state: string; health?: string; restarts: number;
 };

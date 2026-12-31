@@ -2675,13 +2675,15 @@ def _received(value: object) -> datetime | None:
 
 def _restore_transports() -> tuple[str, ...] | None:
     """The transports whose stored messages a restore replays: all (None),
-    or only TCP and TLS while ``syslog_udp_actions`` is off (UDP syslog is
-    then stored and never acted on)."""
+    or only TCP, TLS and the Windows log events a server agent sent while
+    ``syslog_udp_actions`` is off (UDP syslog is then stored and never
+    acted on)."""
     if receiver_flag("syslog_udp_actions"):
         return None
+    from netcontrol.server_agent_protocol import EVENT_TRANSPORT
     from netcontrol.syslog_stream import TRANSPORTS
 
-    return TRANSPORTS
+    return (*TRANSPORTS, EVENT_TRANSPORT)
 
 
 def threshold_rules(rules: Iterable[Rule]) -> list[Rule]:

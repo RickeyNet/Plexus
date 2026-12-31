@@ -1,0 +1,114 @@
+# Ubiquiti EdgeSwitch: what the monitoring poll reads from one. Format:
+# netcontrol/device_definitions/__init__.py. Every number is taken from the
+# MIB modules Ubiquiti publishes (UBNT-MIB, UBNT-EdgeMAX-MIB) and ships with
+# the EdgeSwitch software (EdgeSwitch-SWITCHING-MIB), or from a standard
+# MIB; the notes list each object and say what Ubiquiti does not document.
+
+schema: 1
+key: ubiquiti_edgeswitch
+revision: 1
+title: Ubiquiti EdgeSwitch
+vendor: Ubiquiti
+device_type: ubiquiti_edgeswitch
+os: edgeswitch
+category: switch
+
+match:
+  # Ubiquiti documents no sysObjectID for its switches. A device whose
+  # description says EdgeSwitch and which answers the switch's own
+  # inventory object (agentInventoryMachineModel) is one.
+  sys_descr_any: [edgeswitch]
+  answers: ["1.3.6.1.4.1.4413.1.1.1.1.1.3.0"]
+
+identity:
+  name:
+    - oid: "1.3.6.1.2.1.1.5.0"                 # sysName
+  model:
+    - oid: "1.3.6.1.4.1.4413.1.1.1.1.1.3.0"    # agentInventoryMachineModel
+    - oid: "1.3.6.1.4.1.41112.1.5.1.1.0"       # ubntModel
+  serial:
+    - oid: "1.3.6.1.4.1.4413.1.1.1.1.1.4.0"    # agentInventorySerialNumber
+    - oid: "1.3.6.1.4.1.41112.1.5.1.2.0"       # ubntSerialNumber
+  version:
+    - oid: "1.3.6.1.4.1.4413.1.1.1.1.1.13.0"   # agentInventorySoftwareVersion
+    - oid: "1.3.6.1.4.1.41112.1.5.1.3.0"       # ubntVersion
+
+# No cpu section: Ubiquiti's CPU object is text (see the notes), so the
+# standard hrProcessorLoad is asked, as for a type without objects of its own.
+memory:
+  used: ""
+  free: "1.3.6.1.4.1.4413.1.1.1.1.4.1.0"       # agentSwitchCpuProcessMemFree, KBytes
+  total: "1.3.6.1.4.1.4413.1.1.1.1.4.2.0"      # agentSwitchCpuProcessMemAvailable, KBytes
+uptime:
+  oid: "1.3.6.1.2.1.1.3"                       # sysUpTime
+
+health:
+  - table: power_supplies
+    kinds: [power]
+    state_oid: "1.3.6.1.4.1.41112.1.5.3.2.1.4"   # ubntPsuOperStatus
+    states:
+      0: [down, down]
+      1: [up, ok]
+  - use: standard                # BGP, OSPF, IS-IS, VRRP, PoE, LACP
+
+readings:
+  - metric_name: edgeswitch_temperature
+    label: Hottest thermometer (degrees C)
+    oid: "1.3.6.1.4.1.41112.1.5.4.2.1.3"         # ubntThermTemperature, thousandths of a degree
+    table: true
+    type: gauge
+    aggregate: max
+    transform: "x / 1000"
+  - metric_name: edgeswitch_fan_rpm
+    label: Slowest fan (RPM)
+    oid: "1.3.6.1.4.1.41112.1.5.5.2.1.3"         # ubntFanRpm
+    table: true
+    type: gauge
+    aggregate: min
+
+notes: |
+  Sources (object OIDs before the instance or row index). UBNT-MIB
+  (Ubiquiti, Inc., 2021-09-21) and UBNT-EdgeMAX-MIB (Ubiquiti Networks,
+  Inc., 2018-01-03) are Ubiquiti's own. EdgeSwitch-SWITCHING-MIB
+  (2014-04-09, "Ubiquiti Switching MIB") is the module shipped for the
+  EdgeSwitch software; its numbers lie under the enterprise number of
+  Broadcom, who wrote the software's base.
+  SNMPv2-MIB::sysDescr 1.3.6.1.2.1.1.1
+  SNMPv2-MIB::sysUpTime 1.3.6.1.2.1.1.3
+  SNMPv2-MIB::sysName 1.3.6.1.2.1.1.5
+  EdgeSwitch-SWITCHING-MIB::agentInventoryMachineModel 1.3.6.1.4.1.4413.1.1.1.1.1.3
+  EdgeSwitch-SWITCHING-MIB::agentInventorySerialNumber 1.3.6.1.4.1.4413.1.1.1.1.1.4
+  EdgeSwitch-SWITCHING-MIB::agentInventorySoftwareVersion 1.3.6.1.4.1.4413.1.1.1.1.1.13
+  EdgeSwitch-SWITCHING-MIB::agentSwitchCpuProcessMemFree 1.3.6.1.4.1.4413.1.1.1.1.4.1
+  EdgeSwitch-SWITCHING-MIB::agentSwitchCpuProcessMemAvailable 1.3.6.1.4.1.4413.1.1.1.1.4.2
+  UBNT-EdgeMAX-MIB::ubntModel 1.3.6.1.4.1.41112.1.5.1.1
+  UBNT-EdgeMAX-MIB::ubntSerialNumber 1.3.6.1.4.1.41112.1.5.1.2
+  UBNT-EdgeMAX-MIB::ubntVersion 1.3.6.1.4.1.41112.1.5.1.3
+  UBNT-EdgeMAX-MIB::ubntPsuOperStatus 1.3.6.1.4.1.41112.1.5.3.2.1.4
+  UBNT-EdgeMAX-MIB::ubntThermTemperature 1.3.6.1.4.1.41112.1.5.4.2.1.3
+  UBNT-EdgeMAX-MIB::ubntFanRpm 1.3.6.1.4.1.41112.1.5.5.2.1.3
+
+  Memory is agentSwitchCpuProcessMemAvailable ("the total memory
+  available") less agentSwitchCpuProcessMemFree, both in KBytes.
+
+  Gaps, stated and not guessed:
+  Recognition. Ubiquiti documents no sysObjectID for a switch, and the form
+  of sysDescr is in no MIB. A switch whose description does not say
+  "EdgeSwitch" is not recognised; its type can be set by hand.
+  CPU. agentSwitchCpuProcessTotalUtilization
+  (1.3.6.1.4.1.4413.1.1.1.1.4.9) is one line of text for 5, 60 and 300
+  seconds in a form the MIB does not give: not read. The standard
+  hrProcessorLoad is asked; whether an EdgeSwitch answers it is not
+  documented, and one that does not shows no CPU.
+  Which switches answer UBNT-EdgeMAX-MIB. The module covers the whole
+  EdgeMAX line and does not say which models or software versions answer
+  it. A switch that does not shows no power supply, temperature or fan.
+  Fans. The MIB gives a speed (ubntFanRpm) and no state: the slowest fan
+  is a reading, and no alert is raised of itself.
+  Temperature. A value with no state or threshold: a reading.
+  Power supplies. ubntPsuOperStatus is down or up; the MIB does not say
+  what an empty bay gives, and ubntPsuStatus (on, off, standby) is not
+  read. The table has no name column.
+  UniFi switches. Ubiquiti's UBNT-UniFi-MIB describes access points only;
+  no Ubiquiti module describes a UniFi switch, so none is matched.
+  Not run against a device.

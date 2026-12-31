@@ -8,7 +8,7 @@ monitoring, drift, topology, and compliance engines work unchanged.
 
 One subpackage per vendor or cloud (``meraki``, ``cato``, ``cisco_fdm``,
 ``fmc``, ``panorama``, ``appgate``, ``opnsense``, ``aws``, ``azure``,
-``gcp``; ``apc`` and ``synology`` read SNMP; ``apps`` checks applications
+``gcp``, ``vsphere``; ``apc`` and ``synology`` read SNMP; ``apps`` checks applications
 over their HTTP APIs), plus shared parts: software and CVE tracking (``software``, ``os_cves``), path trace
 (``pathtrace``) and cross-vendor modules such as ``availability`` and
 ``http_common``.

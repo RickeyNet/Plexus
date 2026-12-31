@@ -60,6 +60,8 @@ counts. Each source with matching devices also has its own tab.
 | Meraki | every device of the latest collection | the device's firmware (`wired-18-107-2` is shown as `18.107.2`) | by product: Meraki MX, MS, MR, MG, MV, MT |
 | Cato | every Socket of the latest collection | the Socket version | Cato Socket |
 | Cisco FMC | every managed device and the FMC of the latest collection | the FTD software version; the FMC version | Cisco Secure Firewall Threat Defense, Management Center |
+| VMware vSphere | every ESXi host of the latest collection whose version was read, and the vCenter itself (not the virtual machines) | the host's product version and build, the vCenter's own version and build: `8.0.3` build `24022510` is tracked as `8.0.3-24022510`, ordered by version, then build | VMware ESXi (`esxi`), VMware vCenter Server (`vcenter`); see [VMware ESXi and vCenter Server](#vmware-esxi-and-vcenter-server) |
+| Microsoft Hyper-V | every Hyper-V server whose Windows agent names its version (not the virtual machines) | the version of Windows with its update revision from the agent's posture report (`10.0.20348.2227`), else the base version of its health report (`10.0.20348`) | Windows Server (`windows-server`); see [Windows Server on a Hyper-V server](#windows-server-on-a-hyper-v-server) |
 | Application probe (Home Assistant) | every `app` probe of Home Assistant whose last check read a version | Core: `/api/config` `version` (tracked device `probe:<id>`); on Home Assistant OS / Supervised installs also the OS and the Supervisor from their update entities (`probe:<id>:os`, `probe:<id>:supervisor`, named `<probe> (Home Assistant OS)` ...). Calendar versions (`2026.11.3`) order as numbers, `2026.03.1` equals `2026.3.1` | Home Assistant Core (`home-assistant`), Home Assistant OS (`home-assistant-os`), Home Assistant Supervisor (`home-assistant-supervisor`); see [app-monitoring.md](app-monitoring.md) |
 | Application probe (Jellyfin) | every `app` probe of Jellyfin whose last check read a version | `/System/Info/Public` `Version` (`probe:<id>`) | Jellyfin Server (`jellyfin`) |
 
@@ -556,6 +558,9 @@ support of a device model) is the **Lifecycle** tab
 - **OPNsense** names the series in the version: the year and month of the
   major release (`25.1.4_1` is series `25.1`, business edition `24.10.2` is
   `24.10`; the firewall reports it as `product_series`).
+- **VMware ESXi and vCenter Server** take the release, the first two
+  numbers of the version (`8.0.3-24022510` is series `8.0`), unless an
+  entry matches the version.
 - **Every other platform** has the series an administrator's entry names.
   An entry covers the versions it is a prefix of on a version component
   boundary: `17.9` covers `17.9.4a` and `17.9.5`, not `17.90.1`. When two
@@ -569,7 +574,8 @@ release date, URL and notes, and an enabled switch. **+ Add Series**, **Edit**
 and **Delete** need `software.write`; every user with the `software` feature
 sees the list. Entries can also be imported over the API (create or replace
 by platform and series, source `import`). An entry is how every platform
-gets a status; for OPNsense it overrides the built-in estimate.
+gets a status; for OPNsense it overrides the built-in estimate, and for
+VMware ESXi and vCenter Server the built-in published date.
 
 ### The OPNsense estimate
 
@@ -604,6 +610,89 @@ series. Its date stays the estimate (it may still be ahead); the basis says
 entry for platform `opnsense` and the series wins over both, with its
 exact date.
 
+### VMware ESXi and vCenter Server
+
+A vSphere source ([virtualization.md](virtualization.md#vmware-vsphere-sources))
+puts every ESXi host whose version it read on this page and, when the source
+is a vCenter, the vCenter itself. Virtual machines are not listed: vSphere
+holds the name of a guest system, not its patch level. A host that is also
+an inventory host is listed once, under the source.
+
+The version is the release and the build, `8.0.3-24022510`. The build is
+what tells two patch levels of one update apart, and it is what the vendor's
+security advisories name as fixed. Versions order by the release first and
+the build next.
+
+End of life needs no entry for the releases below: Plexus uses the end of
+general support the vendor published, the day a release stops receiving new
+security patches (source `published`; the same date for ESXi and vCenter).
+
+| Release | End of general support |
+|---|---|
+| 6.5 | 2022-10-15 |
+| 6.7 | 2022-10-15 |
+| 7.0 | 2025-10-02 |
+| 8.0 | 2027-10-11 |
+
+Any other release, 9.0 included, is `unknown` until you add an entry for
+platform `esxi` or `vcenter` and the series (`9.0`): no published date for
+it was confirmed when the list was written, and Plexus does not guess one.
+The list is part of Plexus and changes only with an update, so an entry is
+also how you record a date the vendor moved; an entry wins over the list.
+
+Security advisories for the two platforms are entered by hand or imported:
+nothing is synced (see [Limits](#limits)). To cover every build of a release
+below the fixed one, write the fixed build of each update the advisory
+names, for example platform `esxi` with `8.0.3.*,<8.0.3-24585383` and
+`8.0.2.*,<8.0.2-23825572` as two specifications. A plain `<8.0.3-24585383`
+also matches 7.0 and every 8.0 Update 2 build.
+
+An ESXi host that is only an inventory host, with no vSphere source, is
+platform `esxi` when its stored software version or model holds
+"VMware ESXi" (`VMware ESXi 8.0.3 build-24022510` is tracked as
+`8.0.3-24022510`). Discovery does not store that text by itself: enter it
+on the host, or add the host or its vCenter as a vSphere source.
+
+### Windows Server on a Hyper-V server
+
+A Windows server with the Hyper-V role that reports through its agent
+([virtualization.md](virtualization.md#microsoft-hyper-v-servers)) is listed
+on this page with the version of Windows it runs, source **Microsoft
+Hyper-V**. Hyper-V is part of Windows and has no version of its own. The
+server is an inventory host and is listed once, under this source. Virtual
+machines are not listed: what runs in a guest is not read.
+
+The version is the one Windows gives: `10.0.20348.2227`. The third number
+is the build, which tells the release (20348 is Windows Server 2022); the
+last is the update revision, which rises with each cumulative update. It
+comes from the agent's security posture report (every 30 minutes). Until
+that report has arrived, or when it names another build than the newer
+health report (the server was upgraded since), the version is the base
+version without the revision (`10.0.20348`), which says nothing about the
+patch level. A server whose agent names no version is not listed.
+
+End of life needs no entry for the releases below: Plexus uses the end of
+extended support the vendor published, the day a release stops receiving
+security updates (source `published`).
+
+| Release | Build | End of extended support |
+|---|---|---|
+| Windows Server 2016 | `10.0.14393` | 2027-01-12 |
+| Windows Server 2019 | `10.0.17763` | 2029-01-09 |
+| Windows Server 2022 | `10.0.20348` | 2031-10-14 |
+| Windows Server 2025 | `10.0.26100` | 2034-11-14 |
+
+Any other build is `unknown` until you add an entry for platform
+`windows-server` and the series (the build, `10.0.25398`). An entry wins
+over the list, which is how you record a date the vendor moved or a paid
+Extended Security Updates term.
+
+Security advisories for this platform are entered by hand or imported:
+nothing is synced (see [Limits](#limits)). What the server is missing is
+shown where the agent reports it: its pending updates and the known
+vulnerabilities of its build raise alerts on the host
+([Windows Server monitoring](windows-server-monitoring.md)).
+
 ### Statuses
 
 | Status | When |
@@ -614,7 +703,7 @@ exact date.
 | `unknown` | No entry covers the version and the platform has no built-in rule |
 
 Each device's series status (series, status, date, days left or past, source
-`entry` / `estimate` / `reported` and a one-line basis) is in the overview
+`entry` / `estimate` / `reported` / `published` and a one-line basis) is in the overview
 (`devices[].lifecycle`). The device table shows it under the version
 ("End of life since 2026-01-31 (estimate)", "Ends in 23 days"), alongside
 a separate [hardware badge](#meraki-hardware-end-of-life) when available.
@@ -844,13 +933,22 @@ After an update, a Meraki source that synced before reads `ok` with an empty
 
 - Plexus does not know which versions a vendor has released; "behind" is
   relative to your own fleet. End of life is known for OPNsense (estimated
-  from the release cadence, confirmed by the firewall) and for the series an
-  administrator enters; there is no end-of-life feed for the other vendors. Meraki firmware
+  from the release cadence, confirmed by the firewall), for VMware ESXi and
+  vCenter Server 6.5 to 8.0 and Windows Server 2016 to 2025 on a Hyper-V
+  server (lists of published dates built into Plexus, not feeds) and for
+  the series an
+  administrator enters; there is no end-of-life feed for the other vendors.
+- VMware security advisories (VMSA) are not synced. Broadcom publishes them
+  on its support portal with no documented feed of affected and fixed
+  builds: the portal's list is reported to give the advisory, its severity
+  and its CVE ids, while the builds are in a table on each advisory's page.
+  Plexus was not able to check that list when this was written, and reads
+  none of it. Enter or import the advisories you care about. Meraki firmware
   availability (the Dashboard's per-network upgrade information) is not
   read yet.
 - Cisco PSIRT and GitHub (the monitored applications) are the only
   advisory feeds. Advisories for Meraki, Cato, Juniper, Arista, Fortinet,
-  Palo Alto, Aruba, Netgear and APC devices have to be entered or
+  Palo Alto, Aruba, Netgear, Dell, Extreme, HPE Comware, Ruckus, Huawei, Ubiquiti, MikroTik, VyOS and APC devices and for Windows Server on a Hyper-V server have to be entered or
   imported; the version specification grammar is meant to make that quick.
 - Cisco field notices are not synced: Cisco publishes no public field
   notice feed, its field notice API is part of the CX Cloud API (it needs a

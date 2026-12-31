@@ -19,6 +19,7 @@ const NotMonitoredTab = lazyNamed(() => import('./NotMonitoredTab'), 'NotMonitor
 const KindRules = lazyNamed(() => import('./KindRules'), 'KindRules');
 const SlaTargetsTab = lazyNamed(() => import('./SlaTargetsTab'), 'SlaTargetsTab');
 const OidProfilesTab = lazyNamed(() => import('./OidProfilesTab'), 'OidProfilesTab');
+const DeviceDefinitionsTab = lazyNamed(() => import('./DeviceDefinitionsTab'), 'DeviceDefinitionsTab');
 const GraphsTab = lazyNamed(() => import('./GraphsTab'), 'GraphsTab');
 
 const TAB_KEYS = CONFIGURE_TABS.map((t) => t.key);
@@ -48,6 +49,7 @@ export function ConfigureTab() {
         )}
         {tab === 'sla-targets' && <SlaTargetsTab />}
         {tab === 'oid-profiles' && <OidProfilesTab />}
+        {tab === 'device-definitions' && <DeviceDefinitionsTab />}
         {tab === 'graphs' && <GraphsTab />}
       </Suspense>
     </div>

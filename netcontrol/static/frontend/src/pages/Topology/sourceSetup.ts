@@ -1,6 +1,6 @@
 /**
  * Pure helpers for the steps that follow adding a map source (Meraki, Cato,
- * FMC, Panorama, Appgate, OPNsense): check its credentials, run its first collection,
+ * FMC, Panorama, Appgate, OPNsense, vSphere): check its credentials, run its first collection,
  * then optionally import the devices it found into the inventory with an
  * SNMP profile and a backup policy. The component (SourceSetupModal) only
  * renders what these return.
@@ -26,6 +26,18 @@ export function stepState(step: SetupStep, current: SetupStep): 'done' | 'curren
   const now = SETUP_STEPS.findIndex((s) => s.key === current);
   if (at < now) return 'done';
   return at === now ? 'current' : 'todo';
+}
+
+/**
+ * The heading over a failed check of a source. A vSphere test says which of
+ * three things failed (`reason`), and each needs another fix: the password on
+ * the source, the certificate, or the account's role on the server.
+ */
+export function checkFailureTitle(check: { reason?: string } | null | undefined): string {
+  if (check?.reason === 'password') return 'The user name or password was refused';
+  if (check?.reason === 'certificate') return 'The server certificate is not trusted';
+  if (check?.reason === 'permission') return 'The account cannot read the inventory';
+  return 'The credentials did not work';
 }
 
 /** The keys preselected for import: every device not in the inventory yet, up to `max`. */
@@ -129,6 +141,24 @@ export function buildImportRequest(
 
 function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? '' : 's'}`;
+}
+
+/** The counts a first collection reports, as the step after it words them. */
+export interface CollectedCounts {
+  sites?: number;
+  devices?: number;
+  hosts?: number;
+  virtual_machines?: number;
+}
+
+/**
+ * What the first collection of a source found, in a few words. A vSphere
+ * source has hosts and virtual machines; nothing of it is a map site or device.
+ */
+export function collectedText(provider: string, summary: CollectedCounts): string {
+  if (provider === 'vsphere')
+    return `${plural(summary.hosts ?? 0, 'host')}, ${plural(summary.virtual_machines ?? 0, 'virtual machine')}`;
+  return `${summary.sites ?? 0} sites, ${summary.devices ?? 0} devices`;
 }
 
 /** What the import did, one sentence per line, for the result panel. */
