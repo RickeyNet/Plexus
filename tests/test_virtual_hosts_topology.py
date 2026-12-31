@@ -133,7 +133,8 @@ def test_a_link_a_neighbor_table_names_is_certain():
     (edge,) = edges
     assert (edge["from"], edge["to"], edge["source_interface"]) == (SWITCH, HOST_A, "Gi1/0/1")
     assert edge["certainty"] == "certain" and edge["host_adapter"] == "vmnic0"
-    assert "LLDP" in edge["certainty_reason"] and "esx-prod-01.example.com" in edge["certainty_reason"]
+    # Counted, not tested with ``in``: a host name looked for inside a text reads as a URL check.
+    assert "LLDP" in edge["certainty_reason"] and edge["certainty_reason"].count("esx-prod-01.example.com") == 1
 
 
 def test_a_neighbor_named_by_an_adapter_address_is_the_host():
