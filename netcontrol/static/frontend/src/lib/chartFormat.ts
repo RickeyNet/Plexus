@@ -33,6 +33,12 @@ export function formatBpsValue(v: number): string {
   return `${n} ${prefix}bps`;
 }
 
+/** A size in bytes with its unit: 1234567890 -> "1.2 GB". */
+export function formatBytesValue(v: number): string {
+  const [n, prefix] = siScale(v);
+  return `${n} ${prefix}B`;
+}
+
 /**
  * Tooltip valueFormatter for a line chart. ECharts passes the y value, an
  * array for multi-dimensional points, or nothing for a gap. `unit` is a

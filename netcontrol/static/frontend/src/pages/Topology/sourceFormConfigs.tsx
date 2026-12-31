@@ -15,6 +15,7 @@ import {
   OPTION_TOGGLES,
   PANORAMA_OPTION_TOGGLES,
   PANORAMA_URL_PLACEHOLDER,
+  VSPHERE_URL_PLACEHOLDER,
 } from './merakiHelpers';
 import {
   appgateForm,
@@ -27,11 +28,13 @@ import {
   panoramaForm,
   type RequiredRule,
   type SourceFormValues,
+  vsphereForm,
 } from './sourceForm';
 
 export interface SourceField extends RequiredRule {
   label: string;
-  type?: 'text' | 'password' | 'number' | 'checkbox' | 'url';
+  /** `textarea`: several lines of text that is no secret (a certificate in PEM form). */
+  type?: 'text' | 'password' | 'number' | 'checkbox' | 'url' | 'textarea';
   placeholder?: string;
   /** Muted line under the input; for a checkbox, the line under its label. */
   help?: ReactNode;
@@ -438,6 +441,72 @@ const OPNSENSE: SourceFormConfig = {
   ],
 };
 
+const VSPHERE: SourceFormConfig = {
+  noun: 'VMware vCenter or ESXi host',
+  addLabel: 'Add vSphere source',
+  idPrefix: 'vsphere',
+  ...vsphereForm,
+  blocks: [
+    {
+      kind: 'note',
+      content:
+        'A VMware vCenter, or one ESXi host on its own. Plexus signs in with a read-only account and reads the data centers, clusters, hosts, virtual machines, datastores and virtual switches. It never changes anything on the server.',
+    },
+    { kind: 'fields', fields: [{ ...NAME_FIELD, placeholder: 'Acme vCenter' }] },
+    {
+      kind: 'fields',
+      fields: [
+        {
+          name: 'base_url',
+          label: 'vCenter or ESXi address',
+          type: 'url',
+          required: true,
+          placeholder: VSPHERE_URL_PLACEHOLDER,
+          help: 'https only, the host (and port) without a path. Saving another address needs the password again.',
+        },
+      ],
+    },
+    {
+      kind: 'fields',
+      columns: 2,
+      fields: [
+        {
+          name: 'username',
+          label: 'Username',
+          required: true,
+          placeholder: 'plexus-reader@vsphere.local',
+          autoComplete: 'off',
+        },
+        { name: 'secret', label: 'Password', type: 'password', required: 'create' },
+      ],
+    },
+    {
+      kind: 'note',
+      content:
+        'Use a dedicated account with the Read-only role at the top of the inventory, applied to everything below. Plexus stores the password encrypted; it is never shown again.',
+    },
+    {
+      kind: 'fields',
+      fields: [
+        {
+          name: 'ca_pem',
+          label: 'CA certificate (optional)',
+          type: 'textarea',
+          placeholder: '-----BEGIN CERTIFICATE-----',
+          help: 'Only when the server certificate is signed by your own CA: paste that CA certificate in PEM form. Plexus always checks the certificate; the check cannot be turned off. Saving another certificate needs the password again.',
+        },
+        {
+          name: 'org_id',
+          label: 'vCenter instance ID',
+          placeholder: 'Filled in when the vCenter first answers',
+          autoComplete: 'off',
+          help: 'Once set, Plexus refuses any other server that answers at this address. Clear it after you replace the vCenter. It stays empty for an ESXi host.',
+        },
+      ],
+    },
+  ],
+};
+
 /** Scheduled collection, the same for every provider. */
 const SCHEDULE_BLOCKS: SourceFormBlock[] = [
   { kind: 'heading', text: 'Scheduled collection' },
@@ -496,6 +565,7 @@ export const SOURCE_FORM_CONFIGS: Record<CloudProvider, SourceFormConfig> = {
   panorama: withSchedule(PANORAMA),
   appgate: withSchedule(APPGATE),
   opnsense: withSchedule(OPNSENSE),
+  vsphere: withSchedule(VSPHERE),
 };
 
 /** Every field of a form, for the required-field check. */

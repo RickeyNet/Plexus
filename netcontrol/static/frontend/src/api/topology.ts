@@ -59,9 +59,35 @@ export interface TopologyNode {
    * `meraki.provider` is another integration (then `also_providers` has 'aws').
    */
   instance?: TopologyInstanceRef | null;
+  /** Present on a virtualization host (vSphere, Hyper-V): the machines and networks on it. */
+  virtualization?: TopologyVirtualization | null;
   /** Layout hint: Meraki sites arrive pre-arranged instead of using physics. */
   x?: number;
   y?: number;
+}
+
+/** A virtual machine on a host: its state and the addresses its guest reports. */
+export interface TopologyVirtualMachine {
+  name: string;
+  /** running, off, suspended, paused, saved, other or unknown. */
+  state: string;
+  addresses: string[];
+}
+
+/** What a virtualization host's node holds. A list is null when the source could not read it. */
+export interface TopologyVirtualization {
+  key: string;
+  /** 'vsphere' or 'hyperv'. */
+  provider: string;
+  provider_name: string;
+  /** The vSphere source, or the name of the Hyper-V product. */
+  source: string;
+  host: string;
+  /** The host's physical adapters (vSphere only). */
+  adapters: { name: string; mac: string }[] | null;
+  /** Its virtual switches, each with the adapters it goes out on. */
+  networks: { name: string; kind: string; uplinks: string[] }[] | null;
+  machines: TopologyVirtualMachine[] | null;
 }
 
 export interface TopologyMerakiRef {
@@ -118,6 +144,17 @@ export interface TopologyEdge {
   provider?: string;
   /** Meraki link state: VPN reachability or WAN uplink status. */
   status?: string | null;
+  /**
+   * How certain a link between a virtualization host and a switch port is:
+   * 'certain' when a CDP or LLDP neighbor table names the host on the port,
+   * 'uncertain' when only the switch's MAC address table places it there.
+   * Absent on any other link.
+   */
+  certainty?: 'certain' | 'uncertain';
+  /** The evidence behind `certainty`, in a sentence. */
+  certainty_reason?: string;
+  /** The host's adapter on the link, when the evidence names one. */
+  host_adapter?: string;
 }
 
 export interface TopologyData {

@@ -4,22 +4,27 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import io
 import json
 import re
+import zipfile
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import routes.database as db
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator, model_validator
-from routes.db import server_agents as store
+from routes.db import hyperv as hyperv_store, server_agents as store
 
 from netcontrol import server_agent_events, server_agent_protocol as protocol, syslog_rules
 from netcontrol.integrations import os_cves
+from netcontrol.integrations.hyperv import records as hyperv_records
+from netcontrol.integrations.hyperv.report import VirtualizationReport
 from netcontrol.integrations.traffic import parse_time
 from netcontrol.mcp.auth import extract_bearer, generate_token, hash_token
 from netcontrol.object_scope import scope_exempt, scoped
-from netcontrol.routes import host_monitor as posture
+from netcontrol.routes import host_monitor as posture, hyperv_monitoring, hyperv_virtualization
 from netcontrol.routes.host_monitor import (
     Check,
     CveCheck,
@@ -305,7 +310,7 @@ class PostureReport(Report):
     defender: DefenderCheck | None = None  # Windows agents only
 
 
-_BODY = TypeAdapter(Annotated[HealthReport | PostureReport, Field(discriminator="kind")])
+_BODY = TypeAdapter(Annotated[HealthReport | PostureReport | VirtualizationReport, Field(discriminator="kind")])
 
 
 def metric_rows(report: HealthReport) -> list[tuple[str, str, float]]:
@@ -341,6 +346,10 @@ async def receive_report(request: Request) -> Response:
         report = _BODY.validate_json(raw)
     except ValidationError:
         raise HTTPException(422, "Invalid server agent report") from None
+    if isinstance(report, VirtualizationReport):
+        # Its own store and its own pace: it is no check-in and replaces no health or posture report.
+        await _receive_virtualization(digest, report)
+        return Response(status_code=204)
     samples = metric_rows(report) if isinstance(report, HealthReport) else []
     body = report.model_dump(mode="json", exclude_none=True)
     taken: list[tuple[int, str]] = []
@@ -375,12 +384,69 @@ async def receive_report(request: Request) -> Response:
     return Response(status_code=204)
 
 
+async def _receive_virtualization(digest: str, report: VirtualizationReport) -> None:
+    """Store what a Hyper-V server reports of itself. The records follow in
+    the next pass of ``server_agent_loop`` (``hyperv_monitoring.run_pass``), so a large
+    report never keeps the agent waiting and one stored before a restart is
+    still used after it."""
+    body = report.model_dump(mode="json", exclude_none=True)
+    uids, complete = hyperv_records.sighted(body["hyperv"])
+    host_id = await hyperv_store.ingest(digest, body, uids, complete, protocol.VIRTUALIZATION_MIN_SECONDS)
+    if host_id is None:
+        if not await store.authenticated(digest):
+            raise _denied()
+        raise HTTPException(429, "Reports arrived too quickly")
+
+
+async def agent_virtualization(host_id: int) -> dict[str, Any] | None:
+    """What the host's latest virtualization report says, for its detail:
+    when it came, whether the Hyper-V role is there and was read, the count
+    of machines, the virtual switches, the virtual disks, the failover
+    cluster and what the sync did with it. ``None``: the agent sent none."""
+    row = await hyperv_store.summary(host_id)
+    if row is None:
+        return None
+    return {
+        "received_at": row["received_at"],
+        "synced_at": row["synced_at"],
+        **hyperv_records.detail(row["report"].get("hyperv") or {}),
+        "sync": row["sync"],
+    }
+
+
 @admin_router.get("")
 @scoped("admin")
 async def list_agents(response: Response, after: int = Query(0, ge=0)) -> dict:
     response.headers["Cache-Control"] = "no-store"
     rows = await store.summary(101, after)
     return {"agents": rows[:100], "next": rows[99]["host_id"] if len(rows) > 100 else None}
+
+
+@admin_router.get("/windows/installer.zip", response_class=Response)
+@scoped("admin")
+def windows_installer() -> Response:
+    """Ship only the matching release's scripts, never local settings or credentials."""
+    directory = Path(__file__).resolve().parents[2] / "deploy" / "windows" / "server-agent"
+    files = (
+        "Install-PlexusServerAgent.ps1",
+        "Uninstall-PlexusServerAgent.ps1",
+        "Send-PlexusReport.ps1",
+        "PlexusServerAgent.psd1",
+        "PlexusServerAgent.psm1",
+    )
+    package = io.BytesIO()
+    try:
+        with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED) as archive:
+            for name in files:
+                archive.writestr(name, (directory / name).read_bytes())
+    except OSError:
+        LOGGER.exception("Cannot read the Windows server installer")
+        raise HTTPException(503, "Windows installer unavailable in this installation") from None
+    return Response(
+        package.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="PlexusServerAgent.zip"', "Cache-Control": "no-store"},
+    )
 
 
 @admin_router.get("/{host_id}")
@@ -391,6 +457,7 @@ async def agent_detail(host_id: int, response: Response) -> dict:
         raise HTTPException(404, "Server agent not enrolled")
     if row.get("posture"):
         row["posture"]["cves"] = await agent_cves(host_id, row["posture_at"], row["posture"])
+    row["virtualization"] = await agent_virtualization(host_id)
     response.headers["Cache-Control"] = "no-store"
     return row
 
@@ -457,6 +524,13 @@ async def revoke_agent(host_id: int, request: Request) -> Response:
         for metric in _METRICS:
             await db.resolve_monitoring_alerts(_alert_key(host_id, metric))
         posture.forget_assessment(f"agent:{host_id}")
+    try:
+        # Its Hyper-V report went with the enrollment: the machines it held are kept, offline.
+        await hyperv_virtualization.retire_unreported_machines()
+    except Exception as exc:  # noqa: BLE001 - the agent is revoked; the next sync retires them
+        LOGGER.warning("Hyper-V machines of host %s were not retired (%s)", host_id, type(exc).__name__)
+    # Its server and the machines no server holds now are no longer followed; their alerts close.
+    await hyperv_monitoring.forget_removed()
     await _audit_action(request, host_id, "revoked")
     return Response(status_code=204)
 
@@ -623,3 +697,8 @@ async def server_agent_loop() -> None:
             await evaluate_all()
         except Exception as exc:
             LOGGER.warning("Server agent evaluation failed (%s)", type(exc).__name__)
+        try:
+            # The sync of the reports that wait, then availability, values and alerts.
+            await hyperv_monitoring.run_pass()
+        except Exception as exc:
+            LOGGER.warning("Hyper-V sync failed (%s)", type(exc).__name__)

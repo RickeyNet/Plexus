@@ -1,6 +1,7 @@
 """Virtualization persistence: cluster types, cluster groups, clusters and
 their member hosts, virtual machines, VM interfaces and their addresses
-(migration 0100).
+(migration 0100), and what binds a cluster, a machine or a membership to the
+hypervisor source that found it (migration 0277).
 
 Star re-exported by routes/database.py so the ``routes.database`` facade
 keeps its full public surface.
@@ -61,12 +62,16 @@ __all__ = [
     "list_cluster_hosts",
     "list_cluster_types",
     "list_clusters",
+    "list_source_clusters",
+    "list_source_host_links",
+    "list_source_virtual_machines",
     "list_virtual_machines",
     "list_vm_interfaces",
     "list_vm_interfaces_by_vm_ids",
     "missing_references",
     "remove_cluster_host",
     "replace_vm_interface_addresses",
+    "set_source_host_link",
     "update_cluster",
     "update_cluster_group",
     "update_cluster_type",
@@ -99,6 +104,8 @@ _COLUMNS: dict[str, frozenset[str]] = {
             "comments",
             "origin",
             "cloud_key",
+            "source_id",
+            "source_uid",
         }
     ),
     "virtual_machines": frozenset(
@@ -117,6 +124,8 @@ _COLUMNS: dict[str, frozenset[str]] = {
             "cloud_resource_id",
             "cloud_account_id",
             "cloud_resource_uid",
+            "source_id",
+            "source_uid",
             "origin",
             "description",
             "comments",
@@ -394,6 +403,14 @@ async def find_cluster_by_cloud_key(cloud_key: str) -> dict | None:
     return await _fetch_one(f"{_CLUSTER_SELECT} WHERE c.cloud_key = ?", (cloud_key,))  # nosec B608
 
 
+async def list_source_clusters(source_id: int) -> list[dict]:
+    """The clusters a hypervisor source found (``source_uid`` set), rows of
+    ``clusters``."""
+    return await _fetch_all(
+        "SELECT * FROM clusters WHERE source_id = ? AND source_uid <> '' ORDER BY id", (int(source_id),)
+    )
+
+
 @tracks_changes("cluster", "create")
 async def create_cluster(values: dict[str, Any], user: str = "") -> dict:
     new_id = await _insert("clusters", values, user)
@@ -455,6 +472,32 @@ async def remove_cluster_host(cluster_id: int, host_id: int) -> bool:
         )
         await db.commit()
         return bool(cursor.rowcount)
+    finally:
+        await db.close()
+
+
+async def list_source_host_links(source_id: int) -> list[dict]:
+    """Where the sync last placed each host a source reports: ``host_uid``,
+    ``cluster_id``, ``host_id``."""
+    return await _fetch_all(
+        "SELECT host_uid, cluster_id, host_id FROM cluster_host_sources WHERE source_id = ? ORDER BY host_uid",
+        (int(source_id),),
+    )
+
+
+async def set_source_host_link(source_id: int, host_uid: str, cluster_id: int, host_id: int) -> None:
+    """Remember that the sync placed the source's host ``host_uid`` as the
+    inventory host ``host_id`` in ``cluster_id``."""
+    db = await _dbcore.get_db()
+    try:
+        await db.execute(
+            """INSERT INTO cluster_host_sources (source_id, host_uid, cluster_id, host_id, updated_at)
+               VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT (source_id, host_uid) DO UPDATE SET
+                   cluster_id = excluded.cluster_id, host_id = excluded.host_id, updated_at = excluded.updated_at""",
+            (int(source_id), host_uid, int(cluster_id), int(host_id), _now()),
+        )
+        await db.commit()
     finally:
         await db.close()
 
@@ -568,6 +611,18 @@ async def list_cloud_virtual_machines(account_id: int | None) -> list[dict]:
     return await _fetch_all(
         "SELECT * FROM virtual_machines WHERE cloud_account_id = ? AND cloud_resource_uid <> '' ORDER BY id",
         (int(account_id),),
+    )
+
+
+async def list_source_virtual_machines(source_id: int | None) -> list[dict]:
+    """The VMs a hypervisor source found (``None``: VMs whose source was
+    deleted), rows of ``virtual_machines``."""
+    if source_id is None:
+        return await _fetch_all(
+            "SELECT * FROM virtual_machines WHERE source_id IS NULL AND source_uid <> '' ORDER BY id"
+        )
+    return await _fetch_all(
+        "SELECT * FROM virtual_machines WHERE source_id = ? AND source_uid <> '' ORDER BY id", (int(source_id),)
     )
 
 

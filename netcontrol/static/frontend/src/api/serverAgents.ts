@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { apiRequest } from './client';
+import { ApiError, apiRequest } from './client';
 import type { Check, Container, CveCheck, PackagesCheck, UpdateCheck } from './hostMonitor';
 
 export type DockerReading = Check & { total?: number; containers?: Container[] };
@@ -34,21 +34,43 @@ export type DefenderReading = Check & {
   mode?: 'active' | 'passive' | 'off'; antivirus_enabled?: boolean; realtime_enabled?: boolean;
   signature_age_days?: number;
 };
+/**
+ * The latest Hyper-V report of a Windows server: `absent` without the role,
+ * `failed` when the agent could not read it. A count that was not read is null.
+ */
+export interface HyperVReading {
+  received_at: string | null;
+  synced_at: string | null;
+  status: 'ok' | 'absent' | 'failed';
+  machines: { status?: 'ok' | 'partial' | 'failed' | null; total: number | null; running: number | null; complete: boolean };
+  storage: { virtual_disks: number | null; provisioned_bytes: number | null };
+  switches?: null | { status: 'ok' | 'failed'; rows?: { id: string; name?: string; health: 'ok' | 'degraded' | 'failed' | 'unknown' }[] };
+  cluster?: null | {
+    status: 'ok' | 'absent' | 'failed'; name?: string;
+    nodes?: { name: string; state: 'up' | 'down' | 'paused' | 'joining' | 'unknown' }[];
+  };
+  /** What the last sync did with the report: counts by outcome. */
+  sync?: null | Partial<Record<'created' | 'updated' | 'unchanged' | 'moved' | 'held' | 'offline' | 'skipped' | 'failed' | 'unconfirmed_cluster', number>>;
+}
 export interface AgentSummary {
   host_id: number;
   hostname: string;
   enrolled_at: string;
   last_seen_at: string | null;
   posture_at: string | null;
+  distro?: string | null;
+  release?: string | null;
 }
 export interface AgentDetail extends AgentSummary {
   health: null | {
-    distro: string; release: string; kernel: string; cpu_percent?: number; memory_percent?: number;
+    distro: string; release: string; kernel: string; cpu_percent?: number | null; memory_percent?: number | null;
+    uptime_seconds?: number | null;
+    events?: { logs: { log: string; status: 'ok' | 'error'; sent?: number; dropped?: number }[] };
     mounts: Record<string, number | null>; services: Record<string, string>; docker: DockerReading;
     storage?: StorageReading;
   };
   posture: null | {
-    source?: 'canonical' | 'dnf' | 'arch' | 'debian' | 'windows'; release?: string; codename?: string; kernel?: string;
+    distro?: string; source?: 'canonical' | 'dnf' | 'arch' | 'debian' | 'windows'; release?: string; codename?: string; kernel?: string;
     updates: UpdateCheck;
     /** Plexus's assessment of `packages`, or the check a DNF host or an earlier agent sent. */
     cves?: AdvisoryReading;
@@ -59,10 +81,20 @@ export interface AgentDetail extends AgentSummary {
     image_cves?: Check & { total?: number; images?: Record<string, AdvisoryReading> };
     smart?: SmartReading;
   };
+  /** Absent or null: the agent sent no Hyper-V report (a Linux server, an earlier agent). */
+  virtualization?: HyperVReading | null;
 }
 export type AgentCredential = { host_id: number; token: string };
 const KEY = ['admin', 'server-agents'] as const;
 const PATH = '/admin/server-agents';
+
+export async function windowsInstaller(): Promise<Blob> {
+  const response = await fetch(`/api${PATH}/windows/installer.zip`);
+  if (!response.ok || !response.headers.get('content-type')?.startsWith('application/zip')) {
+    throw new Error('Windows installer unavailable');
+  }
+  return response.blob();
+}
 
 export function useServerAgents(after: number) {
   return useQuery<{ agents: AgentSummary[]; next: number | null }>({
@@ -73,10 +105,19 @@ export function useServerAgents(after: number) {
 }
 
 export function useServerAgent(hostId: number) {
-  return useQuery<AgentDetail>({
+  return useQuery<AgentDetail | null>({
     queryKey: [...KEY, 'host', hostId],
-    queryFn: ({ signal }) => apiRequest(`${PATH}/${hostId}`, { signal }),
-    refetchInterval: 30_000,
+    queryFn: async ({ signal }) => {
+      try {
+        return await apiRequest<AgentDetail>(`${PATH}/${hostId}`, { signal });
+      } catch (error) {
+        // Revocation deletes the enrollment. Replace any cached report, including on an open device page.
+        if (error instanceof ApiError && error.status === 404) return null;
+        throw error;
+      }
+    },
+    refetchInterval: (query) => query.state.data === null ? false : 30_000,
+    gcTime: 0,
   });
 }
 
@@ -90,7 +131,14 @@ export function useChangeServerAgent() {
       }
       return apiRequest<AgentCredential>(`${PATH}/${hostId}${action === 'rotate' ? '/token' : ''}`, { method: 'POST' });
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: KEY }),
+    onSuccess: async (_, { hostId, action }) => {
+      if (action === 'revoke') {
+        const queryKey = [...KEY, 'host', hostId];
+        await qc.cancelQueries({ queryKey });
+        qc.setQueryData(queryKey, null);
+      }
+      await qc.invalidateQueries({ queryKey: KEY });
+    },
     gcTime: 0,
   });
 }

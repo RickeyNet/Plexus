@@ -233,14 +233,15 @@ function Remove-Agent {
     Write-Host 'Removed the service. Revoke the server token in Plexus.'
 }
 
-function New-ServiceHost([int]$Interval, [int]$PostureInterval) {
+function New-ServiceHost([int]$Interval, [int]$PostureInterval, [int]$VirtualizationInterval) {
     # Compile only this signed source, with the .NET Framework on the server.
     # SCM needs a ServiceBase entry point; each report still runs in a fresh
     # PowerShell process with the service token, no profile and a hard deadline.
     # Health and security posture run on their own threads, so a slow update
     # search never delays the heartbeat. A refused or failed posture report
     # (one sent too soon after a restart, for example) is tried again after
-    # five minutes.
+    # five minutes. The Hyper-V inventory has its own thread too: reading a
+    # server with many virtual machines never delays the heartbeat either.
     $source = @'
 using System;
 using System.Diagnostics;
@@ -257,7 +258,8 @@ sealed class Agent : ServiceBase {
         stop.Reset();
         workers = new Thread[] {
             new Thread(() => ReportLoop("health", "Health", INTERVAL * 1000L, INTERVAL * 1000L, 120000, 204, 1)),
-            new Thread(() => ReportLoop("posture", "Security posture", POSTURE * 1000L, 300000, 900000, 205, 2))
+            new Thread(() => ReportLoop("posture", "Security posture", POSTURE * 1000L, 300000, 900000, 205, 2)),
+            new Thread(() => ReportLoop("virtualization", "Virtualization", HYPERV * 1000L, 300000, 240000, 206, 3))
         };
         foreach (Thread worker in workers) worker.Start();
     }
@@ -306,7 +308,7 @@ sealed class Agent : ServiceBase {
 '@
     $cs = Join-Path $stage 'host.cs'
     $exe = Join-Path $stage 'PlexusServerAgent.exe'
-    [IO.File]::WriteAllText($cs, $source.Replace('INTERVAL', [string]$Interval).Replace('POSTURE', [string]$PostureInterval))
+    [IO.File]::WriteAllText($cs, $source.Replace('INTERVAL', [string]$Interval).Replace('POSTURE', [string]$PostureInterval).Replace('HYPERV', [string]$VirtualizationInterval))
     & $compiler /nologo /noconfig /target:winexe /reference:System.dll /reference:System.ServiceProcess.dll "/out:$exe" $cs
     if ($LASTEXITCODE) { throw 'Could not build the Windows service host.' }
     [IO.File]::Delete($cs)
@@ -352,7 +354,7 @@ function Install-Agent {
     if ($version -notmatch "^$versionPattern`$") { throw 'Invalid agent version.' }
     $release = Join-Path $code $version
     Import-Module $manifest -Force
-    New-ServiceHost (Get-PlexusProtocol).HealthInterval (Get-PlexusProtocol).PostureInterval
+    New-ServiceHost (Get-PlexusProtocol).HealthInterval (Get-PlexusProtocol).PostureInterval (Get-PlexusProtocol).VirtualizationInterval
 
     if (-not [IO.File]::Exists($config)) {
         if ([IO.File]::Exists($token)) { throw 'Restore config.json before reusing an existing token.' }

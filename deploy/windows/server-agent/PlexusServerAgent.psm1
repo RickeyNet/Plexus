@@ -1,5 +1,5 @@
 #Requires -Version 5.1
-# Read-only, push-only health and security posture reporting for Windows Server. Run on the monitored
+# Read-only, push-only health, security posture and Hyper-V reporting for Windows Server. Run on the monitored
 # server. Design: docs/superpowers/specs/2026-12-29-windows-server-agent-design.md.
 #
 # The rule every reader keeps: a value that could not be read is sent as null
@@ -27,6 +27,9 @@ $script:EventLogs = 'System', 'Application', 'Security'  # the logs whose events
 $script:MaxEventIds = 20  # event numbers of one log: a query of the event log takes about that many conditions
 $script:MaxEventScan = 1000  # chosen events past MaxEvents one run reads only to count them as dropped
 $script:MaxEventText = 1000  # characters of an event's text in a report
+$script:HyperVNamespace = 'root\virtualization\v2'  # the Hyper-V provider; read only, on this server only
+$script:ClusterNamespace = 'root\MSCluster'  # the failover cluster provider, where the server has one
+$script:VmGuid = '^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\z'  # the Name of a virtual machine
 
 class PlexusAgentError : System.Exception {
     # The agent's own refusals. Their text is safe to log; other errors are logged by type only.
@@ -833,6 +836,394 @@ function Complete-PlexusEventState {
     }
 }
 
+function Get-PlexusCimKey {
+    # The InstanceID a CIM reference names. Joins use it whole: it is never split or parsed.
+    param($Reference)
+    $value = Get-PlexusField $Reference 'InstanceID'
+    if ($value -isnot [string] -or -not $value) { return $null }
+    return $value
+}
+
+function Get-PlexusCimParents {
+    # Part InstanceID -> group InstanceID of one association class of the
+    # Hyper-V provider. A part two groups claim maps to null: it joins nothing.
+    param([Parameter(Mandatory)][string]$ClassName)
+    $parents = @{}
+    foreach ($row in (Invoke-PlexusCim -Namespace $script:HyperVNamespace -ClassName $ClassName)) {
+        $group = Get-PlexusCimKey (Get-PlexusField $row 'GroupComponent')
+        $part = Get-PlexusCimKey (Get-PlexusField $row 'PartComponent')
+        if ($null -eq $group -or $null -eq $part) { continue }
+        if (-not $parents.ContainsKey($part)) { $parents[$part] = $group }
+        elseif ($parents[$part] -ne $group) { $parents[$part] = $null }
+    }
+    return $parents
+}
+
+function Group-PlexusCimParts {
+    # Group InstanceID -> the rows of one class that are its parts. "orphans"
+    # counts the rows that join no group.
+    param($Rows, [hashtable]$Parents)
+    $groups = @{}
+    $orphans = 0
+    foreach ($row in $Rows) {
+        $key = Get-PlexusCimKey $row
+        $group = $null
+        if ($null -ne $key -and $Parents.ContainsKey($key)) { $group = $Parents[$key] }
+        if ($null -eq $group) { $orphans++; continue }
+        if (-not $groups.ContainsKey($group)) { $groups[$group] = New-Object 'System.Collections.Generic.List[object]' }
+        $groups[$group].Add($row)
+    }
+    return [pscustomobject]@{ groups = $groups; orphans = $orphans }
+}
+
+function ConvertTo-PlexusWhole {
+    # A whole number from 0 to the limit as a long, or null.
+    param($Value, [decimal]$Limit = 4611686018427387904)
+    if ($null -eq $Value -or $Value -is [bool] -or $Value -is [string]) { return $null }
+    try { $number = [decimal]$Value } catch { return $null }
+    if ($number -lt 0 -or $number -gt $Limit -or $number -ne [math]::Truncate($number)) { return $null }
+    return [long]$number
+}
+
+function ConvertTo-PlexusLabel {
+    param($Value)
+    $text = ([string]$Value).Trim()
+    return $text.Substring(0, [math]::Min(200, $text.Length))
+}
+
+function ConvertTo-PlexusHealth {
+    # A HealthState of the Hyper-V provider: 5 is healthy, 10 and 15 degraded,
+    # 20 to 30 a failure. Anything else, a missing value too, is unknown.
+    param($HealthState)
+    switch ([string]$HealthState) {
+        '5' { return 'ok' }
+        '10' { return 'degraded' }
+        '15' { return 'degraded' }
+        '20' { return 'failed' }
+        '25' { return 'failed' }
+        '30' { return 'failed' }
+    }
+    return 'unknown'
+}
+
+function Get-PlexusVmUsage {
+    # What the machines use right now, by machine GUID: "cpu" (the mean load of
+    # the machine's virtual processors, a whole percentage) and "memory" (the
+    # megabytes Hyper-V has assigned to it). A machine has no value when a
+    # processor gives no load, or when it has several memory devices or one
+    # without a size: their sizes are not known to add up. A read that fails
+    # costs the values, never the list of machines.
+    $usage = @{ cpu = @{}; memory = @{} }
+    $ns = $script:HyperVNamespace
+    try {
+        $loads = @{}
+        foreach ($row in (Invoke-PlexusCim -Namespace $ns -ClassName 'Msvm_Processor' -Property 'SystemName', 'LoadPercentage')) {
+            $guid = [string](Get-PlexusField $row 'SystemName')
+            if (-not $guid) { continue }
+            if (-not $loads.ContainsKey($guid)) { $loads[$guid] = New-Object 'System.Collections.Generic.List[object]' }
+            $loads[$guid].Add((ConvertTo-PlexusWhole (Get-PlexusField $row 'LoadPercentage') 100))
+        }
+        foreach ($guid in @($loads.Keys)) {
+            $sum, $known = [decimal]0, $true
+            foreach ($load in $loads[$guid]) {
+                if ($null -eq $load) { $known = $false; break }
+                $sum += [decimal]$load
+            }
+            if ($known) { $usage.cpu[$guid] = [int][math]::Floor($sum / $loads[$guid].Count + [decimal]0.5) }
+        }
+    } catch {
+        Write-PlexusFailure 'virtual processor load' $_
+        $usage.cpu = @{}
+    }
+    try {
+        $devices = @{}
+        foreach ($row in (Invoke-PlexusCim -Namespace $ns -ClassName 'Msvm_Memory' -Property 'SystemName', 'BlockSize', 'NumberOfBlocks')) {
+            $guid = [string](Get-PlexusField $row 'SystemName')
+            if (-not $guid) { continue }
+            if ($devices.ContainsKey($guid)) { $devices[$guid] = $null; continue }
+            $block = ConvertTo-PlexusWhole (Get-PlexusField $row 'BlockSize')
+            $blocks = ConvertTo-PlexusWhole (Get-PlexusField $row 'NumberOfBlocks')
+            $devices[$guid] = $null
+            if ($null -ne $block -and $block -gt 0 -and $null -ne $blocks) {
+                $devices[$guid] = ConvertTo-PlexusWhole ([math]::Floor([decimal]$block * [decimal]$blocks / 1048576))
+            }
+        }
+        foreach ($guid in @($devices.Keys)) {
+            if ($null -ne $devices[$guid]) { $usage.memory[$guid] = $devices[$guid] }
+        }
+    } catch {
+        Write-PlexusFailure 'assigned memory' $_
+        $usage.memory = @{}
+    }
+    return $usage
+}
+
+function ConvertTo-PlexusVmState {
+    # Msvm_ComputerSystem.EnabledState. A machine between two states is "other", never running or off.
+    param($EnabledState)
+    switch ([string]$EnabledState) {
+        '2' { return 'running' }
+        '3' { return 'off' }
+        '6' { return 'saved' }
+        '32769' { return 'saved' }
+        '9' { return 'paused' }
+        '32768' { return 'paused' }
+    }
+    return 'other'
+}
+
+function Get-PlexusVmDisks {
+    # The virtual hard disks of one machine: how many, and their capacity in
+    # bytes. The capacity is null when one disk gives no size or no fixed block size.
+    param($Rows)
+    $count, $bytes, $known = 0, [decimal]0, $true
+    foreach ($row in $Rows) {
+        if ([string](Get-PlexusField $row 'ResourceType') -ne '31' -or
+            [string](Get-PlexusField $row 'ResourceSubType') -ne 'Microsoft:Hyper-V:Virtual Hard Disk') { continue }
+        $count++
+        $quantity = ConvertTo-PlexusWhole (Get-PlexusField $row 'VirtualQuantity')
+        $block = ConvertTo-PlexusWhole (Get-PlexusField $row 'VirtualResourceBlockSize')
+        # A block size of 0 or 1 says the size is unknown or does not apply.
+        if ($null -eq $quantity -or $quantity -le 0 -or $null -eq $block -or $block -le 1) { $known = $false; continue }
+        $bytes += [decimal]$quantity * [decimal]$block
+    }
+    $total = $null
+    if ($known) { $total = ConvertTo-PlexusWhole $bytes }
+    return [pscustomobject]@{ total = $count; bytes = $total }
+}
+
+function Get-PlexusVmAddressList {
+    # The guest's list as bounded texts, or null when it is not a list of them.
+    param($Values)
+    if ($null -eq $Values) { return $null }
+    $items = @($Values)
+    if ($items.Count -gt $script:Protocol.MaxVmAddresses) { return $null }
+    foreach ($item in $items) {
+        if ($item -isnot [string] -or $item.Length -gt 64) { return $null }
+    }
+    return , [string[]]$items
+}
+
+function Get-PlexusVmAdapters {
+    # The network adapters of one machine, each with what its guest reports.
+    param($Ports, [hashtable]$Guests)
+    $adapters = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($port in $Ports) {
+        $id = Get-PlexusCimKey $port
+        if ($null -eq $id -or $id.Length -gt 200) { return $null }
+        $adapter = [ordered]@{ id = $id; name = ConvertTo-PlexusLabel (Get-PlexusField $port 'ElementName'); mac = '' }
+        $mac = [string](Get-PlexusField $port 'Address')
+        if ($mac -match '^[0-9A-Fa-f]{12}\z') { $adapter.mac = $mac }
+        if ($Guests.ContainsKey($id) -and $Guests[$id].Count -eq 1) {
+            $addresses = Get-PlexusVmAddressList (Get-PlexusField $Guests[$id][0] 'IPAddresses')
+            $subnets = Get-PlexusVmAddressList (Get-PlexusField $Guests[$id][0] 'Subnets')
+            if ($null -ne $addresses -and $null -ne $subnets) {
+                $adapter.ip_addresses = $addresses
+                $adapter.subnets = $subnets
+            }
+        }
+        $adapters.Add($adapter)
+    }
+    if ($adapters.Count -gt $script:Protocol.MaxVmAdapters) { return $null }
+    return , $adapters.ToArray()
+}
+
+function Get-PlexusHyperVMachines {
+    # The virtual machines of this server from the rows of Msvm_ComputerSystem
+    # that are machines. Every class is read once, whole, and joined here by
+    # the references of the provider's own associations.
+    param($Systems)
+    $ns = $script:HyperVNamespace
+    $current = @{}  # machine GUID -> the InstanceID of its current settings; null when two claim to be
+    foreach ($row in (Invoke-PlexusCim -Namespace $ns -ClassName 'Msvm_VirtualSystemSettingData')) {
+        # Only the settings the machine runs with: a checkpoint or a planned copy is not another machine.
+        if ([string](Get-PlexusField $row 'VirtualSystemType') -ne 'Microsoft:Hyper-V:System:Realized') { continue }
+        $guid = [string](Get-PlexusField $row 'VirtualSystemIdentifier')
+        $id = Get-PlexusCimKey $row
+        if (-not $guid -or $null -eq $id) { continue }
+        if ($current.ContainsKey($guid)) { $current[$guid] = $null } else { $current[$guid] = $id }
+    }
+    $parts = Get-PlexusCimParents 'Msvm_VirtualSystemSettingDataComponent'
+    $processors = Group-PlexusCimParts (Invoke-PlexusCim -Namespace $ns -ClassName 'Msvm_ProcessorSettingData') $parts
+    $memories = Group-PlexusCimParts (Invoke-PlexusCim -Namespace $ns -ClassName 'Msvm_MemorySettingData') $parts
+    $storage = Group-PlexusCimParts (Invoke-PlexusCim -Namespace $ns -ClassName 'Msvm_StorageAllocationSettingData') $parts
+    $ports = Group-PlexusCimParts @(
+        Invoke-PlexusCim -Namespace $ns -ClassName 'Msvm_SyntheticEthernetPortSettingData'
+        Invoke-PlexusCim -Namespace $ns -ClassName 'Msvm_EmulatedEthernetPortSettingData'
+    ) $parts
+    $guests = (Group-PlexusCimParts (Invoke-PlexusCim -Namespace $ns -ClassName 'Msvm_GuestNetworkAdapterConfiguration') (
+            Get-PlexusCimParents 'Msvm_SettingDataComponent')).groups
+    $usage = Get-PlexusVmUsage
+
+    $rows = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($system in ($Systems | Sort-Object { [string]$_.Name })) {
+        $guid = [string]$system.Name
+        $machine = [ordered]@{
+            id             = $guid
+            name           = ConvertTo-PlexusLabel (Get-PlexusField $system 'ElementName')
+            state          = ConvertTo-PlexusVmState (Get-PlexusField $system 'EnabledState')
+            # What Hyper-V itself says of the machine's health, whatever its state.
+            health         = ConvertTo-PlexusHealth (Get-PlexusField $system 'HealthState')
+            # A hint only: it names no destination.
+            migrating      = [bool](@(Get-PlexusField $system 'OperationalStatus') -contains 32774)
+            vcpus          = $null
+            memory_mb      = $null
+            dynamic_memory = $null
+            # What it uses right now; a machine that does not run uses nothing that is read.
+            cpu_percent    = $null
+            memory_assigned_mb = $null
+            disks          = $null
+            disk_bytes     = $null
+            adapters       = $null
+        }
+        if ($machine.state -eq 'running') {
+            if ($usage.cpu.ContainsKey($guid)) { $machine.cpu_percent = $usage.cpu[$guid] }
+            if ($usage.memory.ContainsKey($guid)) { $machine.memory_assigned_mb = $usage.memory[$guid] }
+        }
+        $settings = $null
+        if ($current.ContainsKey($guid)) { $settings = $current[$guid] }
+        if ($null -ne $settings) {
+            if ($processors.groups.ContainsKey($settings) -and $processors.groups[$settings].Count -eq 1) {
+                $machine.vcpus = ConvertTo-PlexusWhole (Get-PlexusField $processors.groups[$settings][0] 'VirtualQuantity') 65536
+            }
+            if ($memories.groups.ContainsKey($settings) -and $memories.groups[$settings].Count -eq 1) {
+                $memory = $memories.groups[$settings][0]
+                # Megabytes only when the provider says so, in either of the two unit fields.
+                $units = @((Get-PlexusField $memory 'VirtualQuantityUnits'), (Get-PlexusField $memory 'AllocationUnits')) |
+                    ForEach-Object { ([string]$_) -replace '\s', '' }
+                if ($units -contains 'byte*2^20') {
+                    $machine.memory_mb = ConvertTo-PlexusWhole (Get-PlexusField $memory 'VirtualQuantity')
+                    $dynamic = Get-PlexusField $memory 'DynamicMemoryEnabled'
+                    if ($dynamic -is [bool]) { $machine.dynamic_memory = $dynamic }
+                }
+            }
+            # A disk that joins no machine could be this one's: then no machine's capacity is known.
+            $disks = Get-PlexusVmDisks $(if ($storage.groups.ContainsKey($settings)) { $storage.groups[$settings] } else { @() })
+            $machine.disks = [int][math]::Min(1024, $disks.total)
+            if ($storage.orphans -eq 0) { $machine.disk_bytes = $disks.bytes }
+            if ($ports.orphans -eq 0) {
+                $machine.adapters = Get-PlexusVmAdapters $(if ($ports.groups.ContainsKey($settings)) { $ports.groups[$settings] } else { @() }) $guests
+            }
+        }
+        $rows.Add($machine)
+    }
+    return , $rows.ToArray()
+}
+
+function Get-PlexusHypervisorPartitions {
+    # How many partitions the hypervisor runs, this server's own included; null when it cannot be read.
+    try {
+        $rows = @(Invoke-PlexusCim -ClassName 'Win32_PerfRawData_HvStats_HyperVHypervisor' -Property 'Partitions')
+        if ($rows.Count -ne 1) { return $null }
+        return ConvertTo-PlexusWhole (Get-PlexusField $rows[0] 'Partitions')
+    } catch {
+        Write-PlexusFailure 'hypervisor partitions' $_
+        return $null
+    }
+}
+
+function Get-PlexusHyperVSwitches {
+    try {
+        $rows = @(Invoke-PlexusCim -Namespace $script:HyperVNamespace -ClassName 'Msvm_VirtualEthernetSwitch' -Property 'Name', 'ElementName', 'HealthState')
+        $items = foreach ($row in ($rows | Sort-Object { [string]$_.Name } | Select-Object -First $script:Protocol.MaxVirtualSwitches)) {
+            $id = ConvertTo-PlexusLabel (Get-PlexusField $row 'Name')
+            if (-not $id) { continue }
+            $health = ConvertTo-PlexusHealth (Get-PlexusField $row 'HealthState')
+            [ordered]@{ id = $id; name = ConvertTo-PlexusLabel (Get-PlexusField $row 'ElementName'); health = $health }
+        }
+        return [ordered]@{ status = 'ok'; rows = @($items) }
+    } catch {
+        Write-PlexusFailure 'virtual switches' $_
+        return [ordered]@{ status = 'failed' }
+    }
+}
+
+function Get-PlexusFailoverCluster {
+    # The failover cluster this server is a node of, with its nodes. absent
+    # only when the server has no failover cluster provider at all.
+    try {
+        $clusters = @(Invoke-PlexusCim -Namespace $script:ClusterNamespace -ClassName 'MSCluster_Cluster' -Property 'Name')
+    } catch {
+        if (Test-PlexusCimAbsent $_) { return [ordered]@{ status = 'absent' } }
+        Write-PlexusFailure 'failover cluster' $_
+        return [ordered]@{ status = 'failed' }
+    }
+    try {
+        $name = ''
+        if ($clusters.Count -eq 1) { $name = ConvertTo-PlexusLabel (Get-PlexusField $clusters[0] 'Name') }
+        if (-not $name) { throw (New-PlexusError 'the failover cluster has no name') }
+        $nodes = @(Invoke-PlexusCim -Namespace $script:ClusterNamespace -ClassName 'MSCluster_Node' -Property 'Name', 'State')
+        if ($nodes.Count -gt $script:Protocol.MaxClusterNodes) { throw (New-PlexusError 'the failover cluster has too many nodes') }
+        $items = foreach ($node in ($nodes | Sort-Object { [string]$_.Name })) {
+            $label = ConvertTo-PlexusLabel (Get-PlexusField $node 'Name')
+            if (-not $label) { continue }
+            $state = switch ([string](Get-PlexusField $node 'State')) {
+                '0' { 'up' }
+                '1' { 'down' }
+                '2' { 'paused' }
+                '3' { 'joining' }
+                default { 'unknown' }
+            }
+            [ordered]@{ name = $label; state = $state }
+        }
+        return [ordered]@{ status = 'ok'; name = $name; nodes = @($items) }
+    } catch {
+        Write-PlexusFailure 'failover cluster' $_
+        return [ordered]@{ status = 'failed' }
+    }
+}
+
+function Get-PlexusHyperV {
+    # What this server runs as a Hyper-V server. absent: it has no Hyper-V
+    # provider (no role). failed: the provider is there and did not answer, or
+    # did not show this server itself, so nothing it lists can be trusted.
+    try {
+        $systems = @(Invoke-PlexusCim -Namespace $script:HyperVNamespace -ClassName 'Msvm_ComputerSystem' -Property 'Name', 'ElementName', 'EnabledState', 'HealthState', 'OperationalStatus')
+    } catch {
+        if (Test-PlexusCimAbsent $_) { return [ordered]@{ status = 'absent' } }
+        Write-PlexusFailure 'Hyper-V' $_
+        return [ordered]@{ status = 'failed' }
+    }
+    # A machine's Name is its GUID; the one other row is this server.
+    $guests = @($systems | Where-Object { [string]$_.Name -match $script:VmGuid })
+    if ($guests.Count -eq $systems.Count) {
+        Write-PlexusLog 'Hyper-V read failed (the provider did not show this server)'
+        return [ordered]@{ status = 'failed' }
+    }
+    $machines = [ordered]@{ status = 'failed' }
+    try {
+        $status = 'ok'
+        if (-not $guests.Count) {
+            # No machine shown: true only when the hypervisor runs none either.
+            # An account that may not see the machines is shown an empty list too.
+            $partitions = Get-PlexusHypervisorPartitions
+            if ($null -eq $partitions -or $partitions -gt 1) { throw (New-PlexusError 'no machine is shown and that cannot be confirmed') }
+        }
+        if ($guests.Count -gt $script:Protocol.MaxVirtualMachines) {
+            $guests = @($guests | Sort-Object { [string]$_.Name } | Select-Object -First $script:Protocol.MaxVirtualMachines)
+            $status = 'partial'  # the rows are true; a machine past the limit is not gone
+        }
+        $rows = @()
+        if ($guests.Count) { $rows = Get-PlexusHyperVMachines -Systems $guests }
+        $machines = [ordered]@{ status = $status; rows = @($rows) }
+    } catch {
+        if ($_.Exception -is [PlexusAgentError]) { Write-PlexusLog ('virtual machines read failed: ' + $_.Exception.Message) }
+        else { Write-PlexusFailure 'virtual machines' $_ }
+    }
+    return [ordered]@{
+        status   = 'ok'
+        machines = $machines
+        switches = Get-PlexusHyperVSwitches
+        cluster  = Get-PlexusFailoverCluster
+    }
+}
+
+function New-PlexusVirtualizationReport {
+    # The virtual machines, virtual switches, virtual disks and failover
+    # cluster of this server. A server without the Hyper-V role says so.
+    return [ordered]@{ schema_version = 1; kind = 'virtualization'; distro = 'windows'; hyperv = Get-PlexusHyperV }
+}
+
 function ConvertTo-PlexusJson {
     param([Parameter(Mandatory)]$Report)
     return ConvertTo-Json -InputObject $Report -Depth 10 -Compress
@@ -1065,13 +1456,15 @@ function Invoke-PlexusAgentRun {
     param(
         [Parameter(Mandatory)][string]$ConfigDirectory,
         [switch]$PrintOnly,
-        [ValidateSet('health', 'posture')][string]$Kind = 'health'
+        [ValidateSet('health', 'posture', 'virtualization')][string]$Kind = 'health'
     )
     try {
         $settings = Read-PlexusAgentConfig -Path (Join-Path $ConfigDirectory 'config.json') -SkipAclCheck:$PrintOnly
         $events = $null
         if ($Kind -eq 'posture') {
             $report = New-PlexusPostureReport -Settings $settings
+        } elseif ($Kind -eq 'virtualization') {
+            $report = New-PlexusVirtualizationReport
         } else {
             $report = New-PlexusHealthReport -Settings $settings
             # Events ride in the health report, and only when the configuration names some.
@@ -1102,9 +1495,9 @@ function Invoke-PlexusAgentRun {
 function Invoke-PlexusServerAgent {
     # The entry point. Without -Repeat: one report, as the service runs it.
     # With -Repeat: one report every HealthInterval seconds (posture:
-    # PostureInterval) until stopped.
+    # PostureInterval, virtualization: VirtualizationInterval) until stopped.
     param(
-        [ValidateSet('health', 'posture')][string]$Kind = 'health',
+        [ValidateSet('health', 'posture', 'virtualization')][string]$Kind = 'health',
         [string]$ConfigDirectory = (Join-Path $env:ProgramData 'Plexus\ServerAgent'),
         [switch]$PrintOnly,
         [switch]$Repeat,
@@ -1112,6 +1505,7 @@ function Invoke-PlexusServerAgent {
     )
     $interval = $script:Protocol.HealthInterval
     if ($Kind -eq 'posture') { $interval = $script:Protocol.PostureInterval }
+    if ($Kind -eq 'virtualization') { $interval = $script:Protocol.VirtualizationInterval }
     $runs = 0
     while ($true) {
         $started = [DateTime]::UtcNow

@@ -7,7 +7,7 @@ import { chartTooltipFormatter, formatBpsTick, formatBpsValue } from './chartFor
 import { chartStats, formatStat } from './chartStats';
 import { setCursorGroup } from './chartSync';
 import { ZOOM_TOOLBOX, keepZoom, outerRange, zoomComponent, zoomRangeFrom, type ZoomRange } from './chartZoom';
-import { chartTime, hasLegend, markAlign, markLabels, legendRight, resetZoomRoom, lineChartTop, showsSymbols } from './chartLayout';
+import { chartTime, hasLegend, linePoints, markAlign, markLabels, legendRight, resetZoomRoom, lineChartTop, showsSymbols } from './chartLayout';
 import { maxOf, minOf } from './extent';
 import { EVENT_CATEGORY_COLORS, SERIES_COLORS, resolveThemeVars, useThemeName } from './themeColors';
 import { useEChart } from './useEChart';
@@ -21,6 +21,8 @@ export interface TimeSeries {
   name: string;
   data: TimeSeriesPoint[];
   color?: string;
+  /** Times at which nothing was read: the line breaks there instead of bridging them. */
+  gaps?: string[];
   /** Dashed line, for projected or estimated values. */
   dashed?: boolean;
   /** Overrides the chart's `area` for this series. */
@@ -342,13 +344,14 @@ export function TimeSeriesChart({
           type: 'line',
           yAxisIndex: s.axis === 'second' && hasSecond ? 1 : 0,
           tooltip: s.axis === 'second' && secondFormatter ? { valueFormatter: secondFormatter } : undefined,
-          showSymbol: showsSymbols(s.data),
+          // A value between two gaps has no line to either side: its symbol shows it.
+          showSymbol: showsSymbols(s.data) || Boolean(s.gaps?.length),
           smooth: false,
           sampling: 'lttb',
           itemStyle: s.color ? { color: s.color } : undefined,
           lineStyle: { width: 1.5, type: s.dashed ? ('dashed' as const) : ('solid' as const) },
           areaStyle: (s.area ?? area) ? { opacity: 0.2 } : undefined,
-          data: s.data.map((p) => [chartTime(p.time), p.value]),
+          data: linePoints(s.data, s.gaps),
           markLine:
             i === 0 && markLineData.length
               ? { silent: true, symbol: 'none', data: markLineData }

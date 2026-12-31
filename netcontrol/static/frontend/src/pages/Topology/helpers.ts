@@ -246,6 +246,7 @@ export function providerLabel(provider?: string | null): string {
   if (provider === 'panorama') return 'Palo Alto Panorama';
   if (provider === 'appgate') return 'Appgate SDP';
   if (provider === 'opnsense') return 'OPNsense';
+  if (provider === 'vsphere') return 'VMware vSphere';
   return provider === 'cato' ? 'Cato' : 'Meraki';
 }
 
@@ -327,6 +328,7 @@ export function providerSourceName(provider?: string | null): string {
   if (provider === 'panorama') return 'Panorama API';
   if (provider === 'appgate') return 'Appgate SDP API';
   if (provider === 'opnsense') return 'OPNsense API';
+  if (provider === 'vsphere') return 'VMware vSphere API';
   return provider === 'cato' ? 'Cato API' : 'Meraki Dashboard';
 }
 
@@ -356,6 +358,7 @@ export function providerScopeName(provider?: string | null): string {
   if (provider === 'panorama') return 'Panorama';
   if (provider === 'appgate') return 'Appgate collective';
   if (provider === 'opnsense') return 'OPNsense firewall';
+  if (provider === 'vsphere') return 'vCenter or ESXi host';
   return provider === 'cato' ? 'Cato account' : 'Meraki organization';
 }
 

@@ -47,8 +47,8 @@ Related guides: [SLA monitoring](sla-monitoring.md),
   keeps it off when it has inventory hosts and its monitoring settings were
   never saved (migration 0153). Tick **Enabled** to start polling there.
 
-Windows Server agents also report physical disks, storage pools and virtual
-disks each minute. In **Settings > Monitoring**, open the server's **Readings**
+[Windows Server agents](windows-server-monitoring.md) also report physical disks, storage pools and virtual
+disks each minute. In **Settings > Monitoring > Server agents**, open the server's **Readings**
 and look under **Storage health**. A degraded or failing item opens one storage
 alert for the server. An unreadable disk shows **Unknown**. Missing, incomplete
 or unknown readings cannot clear an alert; a complete healthy report clears it.
@@ -4128,6 +4128,76 @@ device and rule. **Polls in a row** and the active schedule do not apply.
   [closes them at once](#monitoring-mode-per-group-and-host)). The check
   looks hourly whether the day's history is ready, so it runs some time
   after midnight UTC; after a restart it is made then if it was not yet.
+
+#### vSphere rule metrics
+
+A rule on one of these metrics is not checked at a
+poll. It is checked at each collection of a
+[VMware vSphere source](virtualization.md#usage-history-and-alerts-of-a-vsphere-source),
+once for every host, virtual machine and datastore that has the value, with
+one alert per rule and entity (dedup key
+`topo:vsphere:<source id>:<entity type>:<entity id>:rule:<rule id>`):
+
+| Metric | Value | Unit |
+|---|---|---|
+| `vsphere_cpu_pct` | CPU a host uses, of all its cores | % |
+| `vsphere_cpu_mhz` | CPU a host or virtual machine uses | MHz |
+| `vsphere_memory_pct` | Memory a host uses, of its memory | % |
+| `vsphere_memory_mb` | Memory a host uses, or a virtual machine is given by its host | MB |
+| `vsphere_guest_memory_mb` | Memory the guest of a virtual machine is using | MB |
+| `vsphere_storage_used_pct` | Space used on a datastore, or on the datastores a host mounts | % |
+| `vsphere_storage_used_bytes` | Space used on a datastore, on a host's datastores, or by a virtual machine's files | bytes |
+| `vsphere_storage_free_bytes` | Free space of a datastore | bytes |
+| `vsphere_storage_capacity_bytes` | Capacity of a datastore | bytes |
+| `vsphere_disk_latency_ms` | Highest disk latency of a host or virtual machine | ms |
+| `vsphere_net_in_bps`, `vsphere_net_out_bps` | Network traffic in and out of a host or virtual machine | bits per second |
+| `vsphere_snapshot_age_days` | Age of a virtual machine's oldest snapshot (0 with none) | days |
+
+- A value the collection did not read changes nothing: a **Value** or
+  **Change per minute** rule neither fires nor resolves. A **No value
+  read** rule fires on it, only for the kinds of entity that have the
+  metric.
+- A rule with no scope takes in every vSphere host, virtual machine and
+  datastore. A rule with a host, group, site, tag or device type takes in
+  only the vSphere hosts that are also inventory hosts in that scope; its
+  alert is then raised on that host.
+- A muted or not monitored entity raises nothing. When the rule is deleted,
+  disabled or moved to another metric or scope, or the entity or its source
+  is gone, the alert is closed without a recovery notice.
+
+Limits: the values change only at a collection (hourly by default), so a
+duration is counted from the first collection that saw the value and is
+met at a later one; how long a rule
+has held is not kept over a restart of Plexus, which counts again while an
+open alert stays open; **Test** replays host polls and reads none of these
+values; and a rule on these metrics has no baseline.
+
+#### Hyper-V rule metrics
+
+A rule on one of these metrics is not checked at a poll either. It is
+checked each time a
+[Microsoft Hyper-V server](virtualization.md#usage-history-and-alerts-of-hyper-v-servers)
+reports (every 5 minutes), once for that server and each machine it holds
+that has the value, with one alert per rule and entity (dedup key
+`topo:hyperv:1:device:<entity id>:rule:<rule id>`; the entity id is
+`host:<inventory host id>` or `vm:<the machine's Hyper-V identity>`):
+
+| Metric | Value | Unit |
+|---|---|---|
+| `hyperv_cpu_pct` | CPU a server uses (Windows itself), or the mean load of a virtual machine's virtual processors | % |
+| `hyperv_memory_pct` | Memory a server uses, of its memory | % |
+| `hyperv_memory_assigned_mb` | Memory assigned to a running virtual machine, or to all running machines of a server | MB |
+| `hyperv_running_machines` | How many virtual machines of a server run | count |
+
+The rules of the vSphere metrics above hold: a value that was not read (a
+machine that does not run, a server whose report is old) neither fires nor
+resolves a **Value** rule; a rule with no scope takes in every Hyper-V
+server and virtual machine, a rule with a host, group, site, tag or device
+type only the servers in that scope (a server is always an inventory host;
+a virtual machine is none); a muted or not monitored entity raises nothing;
+and the alert closes without a recovery notice when the rule, the machine or
+the server's agent is gone. The same limits apply, with a report every 5
+minutes in place of a collection.
 
 ### Suppressions (Configure > Suppressions)
 

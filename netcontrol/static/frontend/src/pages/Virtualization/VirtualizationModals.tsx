@@ -443,7 +443,7 @@ export function VmModal({
         <SaveFailure what="virtual machine" message={failure} />
         {vm?.origin === 'discovered' && (
           <div className="form-help" style={{ marginBottom: '0.75rem' }}>
-            Saving makes this VM manual: the cloud sync keeps your values and no longer updates it.
+            Saving makes this VM manual: the sync keeps your values and no longer updates it.
           </div>
         )}
         <NameInput id={id} label="Name" field={name} max={VM_NAME_MAX} help="Unique within its cluster, ignoring case." />

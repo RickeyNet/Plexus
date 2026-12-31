@@ -11,6 +11,7 @@ import {
   type OpnsenseBuildOptions,
   type PanoramaBuildOptions,
   type TopologySource,
+  type VsphereBuildOptions,
 } from "@/api/meraki";
 import { formatBackendDateTime, parseBackendDate } from "@/lib/datetime";
 
@@ -309,6 +310,14 @@ export const APPGATE_OPTION_TOGGLES: {
 
 export const OPNSENSE_URL_PLACEHOLDER = "https://fw1.example.com";
 
+export const VSPHERE_URL_PLACEHOLDER = "https://vcenter.example.com";
+
+// Used until the server reports its own defaults (`vsphere_default_options`).
+export const FALLBACK_VSPHERE_OPTIONS: VsphereBuildOptions = {
+  username: "",
+  ca_pem: "",
+};
+
 // Used until the server reports its own defaults (`opnsense_default_options`).
 export const FALLBACK_OPNSENSE_OPTIONS: OpnsenseBuildOptions = {
   verify_tls: true,
@@ -488,6 +497,16 @@ export function describeNextCollection(
     : formatBackendDateTime(iso);
 }
 
+/**
+ * What the Sources dialog asks before it deletes a source. A vSphere source
+ * has nothing on the map, and deleting it changes nothing on the server.
+ */
+export function deleteSourceMessage(source: { name: string; type: string }): string {
+  if (source.type === "vsphere")
+    return `Delete "${source.name}"?\n\nIts stored password and collection history are deleted. Nothing changes on the vCenter or ESXi host.`;
+  return `Delete "${source.name}"?\n\nIts devices leave the topology map, and its stored API key and collection history are deleted.`;
+}
+
 /** What kind of map source a row of the Sources dialog is. */
 export function sourceTypeLabel(type: string): string {
   if (type === "neighbors") return "Neighbor discovery";
@@ -499,6 +518,7 @@ export function sourceTypeLabel(type: string): string {
   if (type === "panorama") return "Palo Alto Panorama";
   if (type === "appgate") return "Appgate";
   if (type === "opnsense") return "OPNsense";
+  if (type === "vsphere") return "VMware vSphere";
   return type === "cato" ? "Cato" : "Meraki";
 }
 
@@ -563,6 +583,8 @@ const PHASE_LABELS: Record<string, string> = {
   "opnsense clients": "Reading ARP, NDP and DHCP leases",
   "opnsense firmware": "Reading the firmware version and security audit",
   "opnsense config": "Reading config.xml",
+  "signing in": "Signing in",
+  "reading the inventory": "Reading the inventory",
   "building map": "Building the map",
   saving: "Saving snapshot",
   "aws login": "Signing in to AWS",

@@ -1,7 +1,7 @@
 """Virtualization API: cluster types, cluster groups, clusters (with their
 member hypervisor hosts), virtual machines and VM interfaces, under
-``/api/virtualization``; and the sync that mirrors discovered cloud compute
-instances as virtual machines.
+``/api/virtualization``; and the syncs that mirror discovered cloud compute
+instances and the inventory of a vSphere source as virtual machines.
 
 Two routers, each registered in ``app.py``:
 
@@ -23,6 +23,19 @@ person edited (origin ``manual``) keeps every value; only its link to the
 resource row is refreshed. A discovered VM whose instance is gone is set to
 ``offline``, never deleted. See ``docs/virtualization.md``.
 
+vSphere sync (``sync_vsphere_virtual_machines``): runs after every stored
+collection of a vCenter or ESXi source (``netcontrol.routes.meraki_topology``).
+The same rules, with records bound to the source (``source_id`` and
+``source_uid``, never the cloud columns): a cluster per compute resource,
+seeded once; the hosts that are inventory hosts linked as members, each
+placement written once (``cluster_host_sources``); a ``discovered`` VM per
+instance UUID. What the collection did not read is left as it is, and a
+machine counts as gone only after a complete read of the machines.
+
+Hyper-V sync: ``netcontrol.routes.hyperv_virtualization`` mirrors what the
+Windows agents of Hyper-V servers report, under the same rules and with the
+helpers of the two syncs here (records bound by ``routes.db.hyperv``).
+
 Object scope: cluster types and groups are shared (read by every scoped
 caller, changed by unrestricted callers only, their cluster counts scoped);
 a scoped caller reads and changes the clusters of their tenants or sites or
@@ -38,8 +51,11 @@ from typing import Any
 import routes.database as db
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
+from routes.db import hyperv as hyperv_store
 
 from netcontrol.custom_fields import CustomFieldError
+from netcontrol.integrations import virtualization_health
+from netcontrol.integrations.vsphere import records as vsphere_records
 from netcontrol.object_scope import (
     filter_rows,
     readable_host_ids,
@@ -92,6 +108,7 @@ admin_router = APIRouter()
 
 PREFIX = "/api/virtualization"
 SYNC_USER = "cloud-sync"
+VSPHERE_SYNC_USER = "vsphere-sync"
 # Longest text a body accepts before trimming; the real limits are checked
 # after trimming.
 _RAW = 200
@@ -688,6 +705,50 @@ async def host_clusters(host_id: int, request: Request) -> dict:
     return {"host_id": host_id, "clusters": await _readable(request, "cluster", await db.get_host_clusters(host_id))}
 
 
+def _in_health_scope(row: dict, host_ids: frozenset[int]) -> bool:
+    """Whether a scoped caller may be shown the tracked entity ``row``: a
+    cluster or a virtual machine (kept only with a record they may read), or
+    a host that is an inventory device of theirs. Never a datastore."""
+    kind = (row.get("meta") or {}).get("kind")
+    if kind in (virtualization_health.KIND_CLUSTER, virtualization_health.KIND_VM):
+        return True
+    if kind != virtualization_health.KIND_HOST:
+        return False
+    return row.get("host_id") is not None and int(row["host_id"]) in host_ids
+
+
+@router.get(f"{PREFIX}/health")
+@scoped("list")
+async def virtualization_health_api(request: Request) -> dict:
+    """The state, load and open alerts of what the vSphere sources and the
+    Hyper-V servers report (``netcontrol.integrations.virtualization_health``):
+    ``clusters`` and ``virtual_machines`` by record id, ``hosts`` and
+    ``datastores`` as lists. A record nothing reports is in none of them.
+    A caller limited to some inventory groups gets the clusters and virtual
+    machines they may read, the hosts that are inventory devices of theirs
+    and no datastore."""
+    providers = virtualization_health.PROVIDERS
+    states = [row for provider in providers for row in await db.list_topology_entity_states(provider)]
+    host_ids = await readable_host_ids(request)
+    if host_ids is not None:
+        states = [row for row in states if _in_health_scope(row, host_ids)]
+    clusters = await _readable(request, "cluster", await db.list_clusters())
+    machines = await _readable(
+        request, "virtual_machine", await db.list_virtual_machines(**await _vm_scope_filters(request))
+    )
+    bound = await hyperv_store.record_bindings()
+    return virtualization_health.build_health(
+        states,
+        await db.latest_topology_entity_values(providers),
+        await db.list_unresolved_entity_alerts(providers),
+        clusters=clusters,
+        machines=machines,
+        cluster_members=await _member_hosts(),
+        hyperv_clusters=bound["clusters"],
+        hyperv_machines=bound["machines"],
+    )
+
+
 # ── Virtual machines ─────────────────────────────────────────────────────────
 
 
@@ -889,21 +950,25 @@ async def delete_vm_interface(vm_id: int, interface_id: int, request: Request) -
 _SYNCED_FIELDS = ("name", "cluster_id", "status", "platform", "primary_ip4", "primary_ip6", "description")
 
 
-async def _cloud_cluster_type(provider: str) -> int:
-    name = CLOUD_CLUSTER_TYPES[provider]
+async def _sync_cluster_type(name: str, description: str, user: str) -> int:
+    """The id of the cluster type ``name``, created when there is none."""
     found = await db.find_cluster_type_by_name(name)
     if found is not None:
         return int(found["id"])
     try:
-        row = await db.create_cluster_type(
-            name=name, description=f"{CLOUD_PROVIDER_LABELS[provider]} compute instances (cloud sync).", user=SYNC_USER
-        )
+        row = await db.create_cluster_type(name=name, description=description, user=user)
     except db.VirtualizationNameTaken:
         found = await db.find_cluster_type_by_name(name)
         if found is None:
             raise
         return int(found["id"])
     return int(row["id"])
+
+
+async def _cloud_cluster_type(provider: str) -> int:
+    return await _sync_cluster_type(
+        CLOUD_CLUSTER_TYPES[provider], f"{CLOUD_PROVIDER_LABELS[provider]} compute instances (cloud sync).", SYNC_USER
+    )
 
 
 async def _cloud_cluster(provider: str, account: dict, region: str, cache: dict[str, int]) -> int:
@@ -940,27 +1005,36 @@ async def _free_name(cluster_id: int, name: str, uid: str, vm_id: int | None) ->
     return None
 
 
-async def _sync_interfaces(vm_id: int, wanted: list[dict]) -> None:
+async def _sync_interfaces(vm_id: int, wanted: list[dict], user: str = SYNC_USER) -> bool:
     """Make a discovered VM's interfaces the discovered ones (by name),
-    changing only what differs."""
+    changing only what differs; whether anything changed. An interface
+    whose ``addresses`` is ``None`` (not observed) keeps the stored ones,
+    and so does a value it does not name."""
     current = {str(i["name"]).lower(): i for i in await db.list_vm_interfaces(vm_id)}
     keep: set[str] = set()
+    touched = False
     for interface in wanted:
         key = interface["name"].lower()
         keep.add(key)
-        values = {k: interface[k] for k in ("name", "mac_address", "description")}
+        values = {k: interface[k] for k in ("name", "mac_address", "description") if k in interface}
+        addresses = interface["addresses"]
         existing = current.get(key)
         if existing is None:
-            await db.create_vm_interface(vm_id, values, interface["addresses"], user=SYNC_USER)
+            await db.create_vm_interface(vm_id, values, addresses or [], user=user)
+            touched = True
             continue
         changed = {k: v for k, v in values.items() if existing.get(k) != v}
+        moved = addresses is not None and sorted(existing["addresses"]) != sorted(addresses)
         if changed:
-            await db.update_vm_interface(int(existing["id"]), changed, interface["addresses"], user=SYNC_USER)
-        elif existing["addresses"] != interface["addresses"]:
-            await db.replace_vm_interface_addresses(int(existing["id"]), interface["addresses"])
+            await db.update_vm_interface(int(existing["id"]), changed, addresses, user=user)
+        elif moved:
+            await db.replace_vm_interface_addresses(int(existing["id"]), addresses)
+        touched = touched or bool(changed) or moved
     for key, existing in current.items():
         if key not in keep:
             await db.delete_vm_interface(int(existing["id"]))
+            touched = True
+    return touched
 
 
 async def _sync_account(account: dict, summary: dict[str, int], cache: dict[str, int]) -> None:
@@ -1017,9 +1091,9 @@ async def _sync_account(account: dict, summary: dict[str, int], cache: dict[str,
             await _mark_vanished(vm, summary)
 
 
-async def _mark_vanished(vm: dict, summary: dict[str, int]) -> None:
+async def _mark_vanished(vm: dict, summary: dict[str, int], user: str = SYNC_USER) -> None:
     if vm.get("origin") == "discovered" and vm.get("status") != "offline":
-        await db.update_virtual_machine(int(vm["id"]), {"status": "offline"}, SYNC_USER)
+        await db.update_virtual_machine(int(vm["id"]), {"status": "offline"}, user)
         summary["offline"] += 1
 
 
@@ -1062,3 +1136,200 @@ async def sync_cloud(request: Request, body: CloudSyncRequest | None = None) -> 
     summary = await sync_cloud_virtual_machines(account_id)
     await _audit_write(request, "sync_cloud", " ".join(f"{k}={v}" for k, v in summary.items()))
     return {"ok": summary["failed"] == 0, **summary}
+
+
+# ── vSphere sync ─────────────────────────────────────────────────────────────
+
+_VSPHERE_COUNTS = (
+    "clusters_created",
+    "hosts_linked",
+    "hosts_unlinked",
+    "created",
+    "updated",
+    "unchanged",
+    "kept_manual",
+    "offline",
+    "skipped",
+    "failed",
+)
+# How much of a source's name tells its cluster from a same-named one.
+_SOURCE_LABEL_MAX = 40
+
+
+async def _vsphere_clusters(source: dict, inventory: dict, summary: dict[str, int]) -> dict[str, int]:
+    """The cluster id of each compute resource of the source, by its
+    reference. A new one is created with the resource's name; a cluster
+    that exists is never written again, so a person's changes to it stay."""
+    source_id = int(source["id"])
+    known = {str(c["source_uid"]): int(c["id"]) for c in await db.list_source_clusters(source_id)}
+    label = str(source.get("name") or source_id).strip()[:_SOURCE_LABEL_MAX]
+    type_id: int | None = None
+    for cluster in inventory.get("clusters") or []:
+        ref = str(cluster.get("ref") or "")
+        if not ref or ref in known:
+            continue
+        if type_id is None:
+            type_id = await _sync_cluster_type(
+                vsphere_records.CLUSTER_TYPE, vsphere_records.CLUSTER_TYPE_DESCRIPTION, VSPHERE_SYNC_USER
+            )
+        name = vsphere_records.cluster_name(cluster)
+        kind = "Standalone host" if cluster.get("standalone") else "Cluster"
+        values = {
+            "cluster_type_id": type_id,
+            "origin": "discovered",
+            "source_id": source_id,
+            "source_uid": ref,
+            "description": f"{kind} of the vSphere source {label}."[:DESCRIPTION_MAX],
+        }
+        # Another cluster has the name already: tell them apart by the source, then by the reference.
+        candidates = (
+            name,
+            vsphere_records.suffixed(name, label),
+            vsphere_records.suffixed(name, f"{label} {vsphere_records.ref_tail(ref)}"),
+        )
+        for candidate in candidates:
+            try:
+                row = await db.create_cluster({**values, "name": candidate}, user=VSPHERE_SYNC_USER)
+            except db.VirtualizationNameTaken:
+                continue
+            known[ref] = int(row["id"])
+            summary["clusters_created"] += 1
+            break
+        else:
+            LOGGER.warning("virtualization: no free name for vSphere cluster %s of source %s", ref, source_id)
+            summary["skipped"] += 1
+    return known
+
+
+async def _sync_made_link(cluster_id: int, host_id: int) -> bool:
+    """Whether the membership is there and the vSphere sync added it."""
+    return any(
+        int(h["id"]) == host_id and h.get("added_by") == VSPHERE_SYNC_USER
+        for h in await db.list_cluster_hosts(cluster_id)
+    )
+
+
+async def _vsphere_hosts(source_id: int, inventory: dict, clusters: dict[str, int], summary: dict[str, int]) -> None:
+    """Link the hosts of the source that are inventory hosts to their
+    cluster. A placement is written once, when it is first seen or when the
+    host moved: a membership a person removed since is not put back, one a
+    person added is not taken away, and a host the source no longer reports
+    keeps its membership."""
+    observed = [h for h in inventory.get("hosts") or [] if h.get("ref") and h.get("cluster") in clusters]
+    if not observed:
+        return
+    inventory_hosts = await db.get_all_hosts(thin=True)
+    placed = {
+        str(r["host_uid"]): (int(r["cluster_id"]), int(r["host_id"]))
+        for r in await db.list_source_host_links(source_id)
+    }
+    for host in observed:
+        host_id = vsphere_records.match_inventory_host(host.get("name"), inventory_hosts)
+        if host_id is None:
+            continue
+        ref = str(host["ref"])
+        target = (clusters[host["cluster"]], host_id)
+        previous = placed.get(ref)
+        if previous == target:
+            continue
+        if previous is not None and await _sync_made_link(*previous):
+            await db.remove_cluster_host(*previous)
+            summary["hosts_unlinked"] += 1
+        if await db.add_cluster_host(*target, user=VSPHERE_SYNC_USER):
+            summary["hosts_linked"] += 1
+        await db.set_source_host_link(source_id, ref, *target)
+
+
+async def _sync_vsphere_vm(
+    source_id: int, uid: str, observed: dict, vm: dict | None, clusters: dict[str, int], summary: dict[str, int]
+) -> None:
+    spec = vsphere_records.vm_record(observed)
+    # No cluster read for it (a part failed, or host and pool disagree): it stays where it is.
+    cluster_id = clusters.get(str(observed.get("cluster") or "")) or (int(vm["cluster_id"]) if vm else None)
+    status = spec["status"] or (str(vm["status"]) if vm else None)
+    if cluster_id is None or status is None:
+        # Nothing to place it in or no state to give it yet: the next collection may tell.
+        summary["skipped"] += 1
+        return
+    name = await _free_name(
+        cluster_id, spec["name"], uid[: vsphere_records.SUFFIX_CHARS], int(vm["id"]) if vm else None
+    )
+    if name is None:
+        LOGGER.warning("virtualization: no free name for vSphere machine %s in cluster %s", uid, cluster_id)
+        summary["skipped"] += 1
+        return
+    values: dict[str, Any] = {"name": name, "cluster_id": cluster_id, "status": status, **spec["values"]}
+    outcome = "created"
+    if vm is None:
+        vm = await db.create_virtual_machine(
+            {**values, "origin": "discovered", "source_id": source_id, "source_uid": uid}, user=VSPHERE_SYNC_USER
+        )
+    else:
+        differing = {k: v for k, v in values.items() if vm.get(k) != v}
+        outcome = "updated" if differing else "unchanged"
+        if differing:
+            await db.update_virtual_machine(int(vm["id"]), differing, VSPHERE_SYNC_USER)
+    if spec["interfaces"] is not None:
+        if await _sync_interfaces(int(vm["id"]), spec["interfaces"], VSPHERE_SYNC_USER) and outcome == "unchanged":
+            outcome = "updated"
+    summary[outcome] += 1
+
+
+async def _vsphere_machines(source_id: int, inventory: dict, clusters: dict[str, int], summary: dict[str, int]) -> None:
+    observed = [vm for vm in inventory.get("virtual_machines") or [] if isinstance(vm, dict)]
+    existing = {str(v["source_uid"]): v for v in await db.list_source_virtual_machines(source_id)}
+    duplicates = vsphere_records.duplicate_uids(observed)
+    seen: set[str] = set()
+    # In the order of their identity, so two machines with one name get the same names on every run.
+    for machine in sorted(observed, key=vsphere_records.vm_uid):
+        uid = vsphere_records.vm_uid(machine)
+        if not uid or uid in duplicates:
+            # No identity, or one that two machines carry: neither can be told apart.
+            # It was seen all the same, so a record with this identity is not gone.
+            seen.add(uid)
+            summary["skipped"] += 1
+            continue
+        seen.add(uid)
+        vm = existing.get(uid)
+        if vm is not None and vm.get("origin") == "manual":
+            # A person owns the values.
+            summary["kept_manual"] += 1
+            continue
+        try:
+            await _sync_vsphere_vm(source_id, uid, machine, vm, clusters, summary)
+        except Exception:
+            summary["failed"] += 1
+            LOGGER.warning("virtualization: vSphere sync of machine %s failed", uid, exc_info=True)
+    # Gone only when every machine was read: a part that failed says nothing.
+    if (inventory.get("complete_lists") or {}).get("virtual_machines") is True:
+        for uid, vm in existing.items():
+            if uid not in seen:
+                await _mark_vanished(vm, summary, VSPHERE_SYNC_USER)
+
+
+async def retire_deleted_source_machines() -> int:
+    """Set the discovered machines of a deleted hypervisor source offline
+    (they are kept, like the machines of a deleted cloud account). Returns
+    how many changed."""
+    summary = {"offline": 0}
+    for vm in await db.list_source_virtual_machines(None):
+        await _mark_vanished(vm, summary, VSPHERE_SYNC_USER)
+    return summary["offline"]
+
+
+async def sync_vsphere_virtual_machines(source: dict, inventory: dict) -> dict[str, int]:
+    """Mirror what a collection of the vSphere source ``source`` (its
+    ``id`` and ``name``) read (``inventory``: the collector's result) as
+    clusters, member hosts and virtual machines; see the module docstring.
+    A machine that fails is logged and skipped. Returns counts:
+    ``clusters_created``, ``hosts_linked``, ``hosts_unlinked``, ``created``,
+    ``updated``, ``unchanged``, ``kept_manual``, ``offline``, ``skipped``,
+    ``failed``."""
+    summary = dict.fromkeys(_VSPHERE_COUNTS, 0)
+    source_id = int(source["id"])
+    clusters = await _vsphere_clusters(source, inventory, summary)
+    await _vsphere_hosts(source_id, inventory, clusters, summary)
+    await _vsphere_machines(source_id, inventory, clusters, summary)
+    summary["offline"] += await retire_deleted_source_machines()
+    LOGGER.info("virtualization: vSphere sync of source %s %s", source_id, summary)
+    return summary

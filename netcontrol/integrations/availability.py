@@ -1,7 +1,8 @@
 """Availability states of the entities in a topology snapshot.
 
 Every integration (Meraki, Cato, Cisco FMC, Palo Alto Panorama, Appgate SDP,
-OPNsense, AWS, Azure, GCP) builds the same snapshot format (see
+OPNsense, AWS, Azure, GCP; VMware vSphere draws nothing, see the end) builds
+the same snapshot format (see
 ``netcontrol.integrations.meraki.normalize``): nodes carry a ``status`` from
 the shared node vocabulary (``online`` / ``alerting`` / ``dormant`` /
 ``offline`` / ``unknown``) and edges that stand for a live connection carry a
@@ -36,6 +37,16 @@ backbone nodes of Cato, FMC, Panorama and Appgate (drawn ``online`` whenever
 the collection worked), structural edges with no status (LAN, stack, managed
 by), edges to users, and Meraki networks (their status is only the worst of
 their devices', which are tracked one by one).
+
+The Microsoft Hyper-V servers have no snapshot of a collection: the
+inventory put together from their agents' reports
+(``netcontrol.routes.hyperv_monitoring``) is read by
+``netcontrol.integrations.hyperv.availability`` (``hyperv_entity_states``).
+
+A VMware vSphere snapshot has no nodes or edges: its hosts and virtual
+machines (``device``) and its clusters and datastores (``service``) are read
+from the inventory it stores, with the state rules of
+``netcontrol.integrations.vsphere.availability`` (``vsphere_entity_states``).
 """
 
 from __future__ import annotations
@@ -47,8 +58,14 @@ from typing import Any
 from netcontrol.integrations.aws.normalize import _LINK_LABELS as _AWS_LINK_LABELS
 from netcontrol.integrations.azure.normalize import _LINK_LABELS as _AZURE_LINK_LABELS
 from netcontrol.integrations.gcp.normalize import _LINK_LABELS as _GCP_LINK_LABELS
+from netcontrol.integrations.hyperv.availability import (
+    INVENTORY_KEY as _HYPERV_INVENTORY_KEY,
+    PROVIDER as HYPERV_PROVIDER,
+    entity_records as hyperv_entity_records,
+)
 from netcontrol.integrations.link_metrics import edge_samples
 from netcontrol.integrations.meraki.normalize import _STATUS_RANK, _UPLINK_STATUS
+from netcontrol.integrations.vsphere.availability import entity_records as vsphere_entity_records
 
 STATES = ("up", "degraded", "down", "unknown")
 ENTITY_TYPES = (
@@ -64,6 +81,9 @@ ENTITY_TYPES = (
     "certificate",
 )
 CLOUD_PROVIDERS = ("aws", "azure", "gcp")
+VSPHERE_PROVIDER = "vsphere"
+# The snapshot key that holds a vSphere collection (``vsphere.source.INVENTORY_KEY``).
+_VSPHERE_INVENTORY_KEY = "inventory"
 # Sites carry a status of their own (not one derived from their devices).
 _SITE_PROVIDERS = ("cato", "appgate")
 
@@ -360,8 +380,21 @@ def clean_entity_types(provider: str, snapshot: dict | None) -> frozenset[str]:
       what the device said, not a failed call: it does not count. Nor does one marked ``measurement`` (a refused Cato
       ``accountMetrics`` query): it leaves links without a measurement and
       feeds no entity.
+    - VMware vSphere: as above, and nothing unless the collection read
+      every part (``summary["complete"]``): a part that was not read
+      reports no machine, which is not a machine that is gone.
+    - Microsoft Hyper-V: every type, always. Its inventory is put together
+      from what is stored, and it keeps everything a stored report or a
+      bound machine still stands for (a server that stopped reporting, a
+      machine its server did not list): only a server whose agent is no
+      longer enrolled or has no role any more, and a machine the sync has
+      counted gone, are absent from it.
     """
     if not snapshot:
+        return frozenset()
+    if _text(provider).lower() == HYPERV_PROVIDER:
+        return frozenset(ENTITY_TYPES) if isinstance(snapshot.get(_HYPERV_INVENTORY_KEY), dict) else frozenset()
+    if _text(provider).lower() == VSPHERE_PROVIDER and not (snapshot.get("summary") or {}).get("complete"):
         return frozenset()
     if any(isinstance(s, dict) and s.get("not_collected") for s in snapshot.get("sites") or []):
         return frozenset()
@@ -475,6 +508,52 @@ def certificate_entity_states(
     return found
 
 
+def vsphere_entity_states(provider: str, org_ref: int, snapshot: dict) -> list[EntityState]:
+    """The hosts, clusters, datastores and virtual machines of a vSphere
+    snapshot's stored inventory (``vsphere.availability.entity_records``):
+    a machine that is switched off or a host in maintenance mode is
+    ``unknown``, never ``down``."""
+    return [
+        EntityState(
+            provider=provider,
+            org_ref=org_ref,
+            entity_type=record["entity_type"],
+            entity_id=record["entity_id"],
+            name=record["name"],
+            state=record["state"] if record["state"] in STATES else "unknown",
+            raw_status=record["raw_status"],
+            site=record["site"],
+            model=record["model"],
+            host_id=record["host_id"],
+            meta=record["meta"],
+        )
+        for record in vsphere_entity_records(snapshot.get(_VSPHERE_INVENTORY_KEY))
+    ]
+
+
+def hyperv_entity_states(provider: str, org_ref: int, snapshot: dict) -> list[EntityState]:
+    """The servers, failover clusters and virtual machines of the Hyper-V
+    inventory (``hyperv.availability.entity_records``): a machine that is
+    off, saved or paused and a server that stopped reporting are
+    ``unknown``, never ``down``."""
+    return [
+        EntityState(
+            provider=provider,
+            org_ref=org_ref,
+            entity_type=record["entity_type"],
+            entity_id=record["entity_id"],
+            name=record["name"],
+            state=record["state"] if record["state"] in STATES else "unknown",
+            raw_status=record["raw_status"],
+            site=record["site"],
+            model=record["model"],
+            host_id=record["host_id"],
+            meta=record["meta"],
+        )
+        for record in hyperv_entity_records(snapshot.get(_HYPERV_INVENTORY_KEY))
+    ]
+
+
 def extract_entity_states(provider: str, org_ref: int, snapshot: dict | None) -> list[EntityState]:
     """The tracked entities of one snapshot with their availability state."""
     snapshot = snapshot or {}
@@ -586,6 +665,14 @@ def extract_entity_states(provider: str, org_ref: int, snapshot: dict | None) ->
 
     for entity in certificate_entity_states(provider, org_ref, snapshot, nodes, site_name):
         add(entity)
+
+    if provider == VSPHERE_PROVIDER:
+        for entity in vsphere_entity_states(provider, org_ref, snapshot):
+            add(entity)
+
+    if provider == HYPERV_PROVIDER:
+        for entity in hyperv_entity_states(provider, org_ref, snapshot):
+            add(entity)
 
     for service in snapshot.get("services") or []:
         if not isinstance(service, dict) or not _text(service.get("id")):

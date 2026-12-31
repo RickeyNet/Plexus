@@ -211,6 +211,16 @@ function AccessPort({ title, end }: { title: string; end: PathEnd | undefined })
   );
 }
 
+/** The virtual machine one end of the flow is, and the host it runs on. */
+function VirtualMachineEnd({ title, end }: { title: string; end: PathEnd | undefined }) {
+  if (!end?.virtual_machine) return null;
+  return (
+    <div>
+      <strong>{title}</strong>: {end.address} · {end.virtual_machine.text}
+    </div>
+  );
+}
+
 /** The most ports of a service offered as buttons. */
 const MAX_PORT_OFFERS = 6;
 
@@ -292,6 +302,8 @@ export function TraceResult({ result, query }: { result: PathTraceResult; query:
           <strong>Internet application</strong>: {destinationAppText(result.destination_app)}.
         </div>
       )}
+      <VirtualMachineEnd title="Source" end={result.source} />
+      <VirtualMachineEnd title="Destination" end={result.destination} />
       <AccessPort title="Source switch port" end={result.source} />
       <AccessPort title="Destination switch port" end={result.destination} />
       {ports && (

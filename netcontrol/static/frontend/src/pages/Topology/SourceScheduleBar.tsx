@@ -123,7 +123,7 @@ export function SourceScheduleBar() {
         style={{ fontSize: "0.85em", marginTop: "0.4rem" }}
       >
         Collects every Meraki, Cato, Cisco FMC, Palo Alto Panorama, Appgate
-        SDP and OPNsense source that has an API key or password, one at a time, once its
+        SDP, OPNsense and VMware vSphere source that has an API key or password, one at a time, once its
         interval has passed since its last collection (Collect Now restarts the
         clock). {minMinutes} to {maxMinutes} minutes; a source can turn this off
         or set its own interval in its Edit form. AWS, Azure and GCP discovery

@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "kind": "virtualization",
+  "distro": "windows",
+  "hyperv": {
+    "status": "ok",
+    "machines": {
+      "status": "ok",
+      "rows": [
+        {
+          "id": "11111111-AAAA-4BBB-8CCC-000000000001",
+          "name": "web-01",
+          "state": "running",
+          "health": "ok",
+          "migrating": false,
+          "vcpus": 4,
+          "memory_mb": 8192,
+          "dynamic_memory": false,
+          "cpu_percent": 25,
+          "memory_assigned_mb": 8192,
+          "disks": 1,
+          "disk_bytes": 85899345920,
+          "adapters": [
+            {
+              "id": "nic-web-1",
+              "name": "Network Adapter",
+              "mac": "00155D000101",
+              "ip_addresses": ["192.0.2.121", "2001:db8:20::121"],
+              "subnets": ["255.255.255.0", "/64"]
+            }
+          ]
+        },
+        {
+          "id": "11111111-AAAA-4BBB-8CCC-000000000003",
+          "name": "files-01",
+          "state": "off",
+          "health": "ok",
+          "migrating": false,
+          "vcpus": 2,
+          "memory_mb": 4096,
+          "dynamic_memory": true,
+          "cpu_percent": null,
+          "memory_assigned_mb": null,
+          "disks": 1,
+          "disk_bytes": null,
+          "adapters": [
+            {
+              "id": "nic-files-1",
+              "name": "Network Adapter",
+              "mac": ""
+            }
+          ]
+        }
+      ]
+    },
+    "switches": {
+      "status": "ok",
+      "rows": [
+        {
+          "id": "33333333-AAAA-4BBB-8CCC-000000000001",
+          "name": "External",
+          "health": "ok"
+        }
+      ]
+    },
+    "cluster": {
+      "status": "ok",
+      "name": "hv-prod",
+      "nodes": [
+        {
+          "name": "HV-NODE-01",
+          "state": "up"
+        },
+        {
+          "name": "HV-NODE-02",
+          "state": "down"
+        }
+      ]
+    }
+  }
+}

@@ -1,6 +1,6 @@
 @{
     RootModule        = 'PlexusServerAgent.psm1'
-    ModuleVersion     = '0.5.0'
+    ModuleVersion     = '0.7.0'
     GUID              = '6f0c1c1e-6a0b-4a55-9d0e-2a7f1d0c5b11'
     Author            = 'Plexus'
     Description       = 'Read-only, push-only health and security posture reporting for Windows Server. Run on the monitored server.'
@@ -23,6 +23,7 @@
         'Get-PlexusFileSecurity'
         'Get-PlexusFirewallCheck'
         'Get-PlexusFirewallProfileRows'
+        'Get-PlexusHyperV'
         'Get-PlexusInstalledUpdateIds'
         'Get-PlexusInstalledUpdates'
         'Get-PlexusLastUpdateSearch'
@@ -44,6 +45,7 @@
         'Invoke-PlexusServerAgent'
         'New-PlexusHealthReport'
         'New-PlexusPostureReport'
+        'New-PlexusVirtualizationReport'
         'Protect-PlexusAgentFile'
         'Read-PlexusAgentConfig'
         'Read-PlexusAgentToken'
@@ -73,6 +75,12 @@
             MaxDisks       = 16
             MaxArrays      = 32
             MaxEvents      = 100
+            VirtualizationInterval = 300
+            MaxVirtualMachines = 2048
+            MaxVmAdapters  = 12
+            MaxVmAddresses = 16
+            MaxVirtualSwitches = 64
+            MaxClusterNodes = 64
         }
     }
 }

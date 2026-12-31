@@ -641,6 +641,11 @@ accepts 60.
 
 ### Monitoring
 
+Use **Server agents** to enroll inventory servers, download the Windows
+installer, view readings, rotate tokens or revoke access. See
+[Windows Server monitoring](windows-server-monitoring.md) and
+[Linux server monitoring](linux-server-monitoring.md).
+
 **Enabled** (off by default), **Collect routes**, **Collect VPN**,
 **Escalation enabled**, **Interval (s)** (default 300; 60 to 86400),
 **Retention (days)** of raw poll results (default 30; 1 to 365), **Syslog
