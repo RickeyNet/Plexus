@@ -133,7 +133,13 @@ and an override:
   `fgSysMemCapacity`; on Cisco and HP / Aruba switches the first pool or
   module (the processor pool), used plus free its size; on ExtremeXOS
   the total less the free of `extremeMemoryMonitorSystemTable`; on HPE
-  Comware the percent `hh3cLswSysMemoryRatio` alone, with no size. A device that
+  Comware the percent `hh3cLswSysMemoryRatio` alone, with no size; on Ruckus
+  ICX the percent `snAgSystemDRAMUtil` alone; on a Huawei S series switch
+  `hwEntityMemUsage` of the first entity that reads above 0, sized by its
+  `hwEntityMemSizeMega` (CPU is the mean of the `hwEntityCpuUsage` rows
+  above 0: the table has a row for every physical entity); on a Ubiquiti
+  EdgeSwitch `agentSwitchCpuProcessMemAvailable` less
+  `agentSwitchCpuProcessMemFree` (KBytes). A device that
   answers no RAM or Routing Engine row shows no memory rather than another
   row's value.
 - An OID given with its `.0` instance (a scalar, as Fortinet's are) is
@@ -833,7 +839,12 @@ SmartFabric OS10 (`dell_os10`), Extreme Networks ExtremeXOS
 (`extreme_exos`) and HPE Comware (`hp_comware`). Discovery recognises each
 by the number its maker gave it, and the poll reads its CPU, memory,
 power supplies and fans (and, on ExtremeXOS, the over-temperature
-alarm). Each file's notes name the vendor MIB object behind every
+alarm). Three more cover Ruckus ICX switches on FastIron
+(`ruckus_fastiron`), Huawei S series switches (`huawei_vrp`) and the
+Ubiquiti EdgeSwitch (`ubiquiti_edgeswitch`). An EdgeSwitch is recognised
+by its description and an object it answers, because Ubiquiti documents no
+number for it, and its CPU is read only where it answers the standard
+`hrProcessorLoad`. Each file's notes name the vendor MIB object behind every
 number and what the vendor does not document; the
 [coverage page](vendor-monitoring-coverage.md) lists the gaps.
 
@@ -1121,6 +1132,9 @@ alert without a syslog message or a trap:
 | Dell SmartFabric OS10 (`dell_os10`) | `os10PowerSupplyOperStatus` (DELLEMC-OS10-CHASSIS-MIB) | `os10FanOperStatus` | Not read (the chassis temperature is a reading) |
 | ExtremeXOS (`extreme_exos`) | `extremePowerSupplyStatus` (EXTREME-SYSTEM-MIB) | `extremeFanOperational` | `extremeOverTemperatureAlarm` |
 | HPE Comware (`hp_comware`) | `hh3cDevMPowerStatus` (HH3C-LswDEVM-MIB) | `hh3cDevMFanStatus` | Not read |
+| Ruckus ICX (`ruckus_fastiron`) | `snChasPwrSupplyOperStatus` (FOUNDRY-SN-AGENT-MIB) | `snChasFanOperStatus` | Not read (the chassis temperature is a reading) |
+| Huawei S series (`huawei_vrp`) | `hwEntityPwrState` (HUAWEI-ENTITY-EXTENT-MIB) | `hwEntityFanState` | Not read |
+| Ubiquiti EdgeSwitch (`ubiquiti_edgeswitch`) | `ubntPsuOperStatus` (UBNT-EdgeMAX-MIB) | Not read (the slowest fan's speed is a reading) | Not read (the hottest thermometer is a reading) |
 
 Any other platform is not asked. One alert per supply, fan or fan tray, or
 sensor: `power_supply_down` (critical, as the power supply syslog rule),

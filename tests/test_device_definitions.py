@@ -860,7 +860,36 @@ _WALK_TEXT = {
     # extremeMemoryMonitorSystemTotal / Free: Kbytes as text (a DisplayString).
     "1048576",
     "262144",
+    # Ruckus ICX: an invented model, item descriptions and a FastIron version.
+    "EXAMPLE-48P",
+    "AC supply 1",
+    "AC supply 2",
+    "Rear fan 1",
+    "Rear fan 2",
+    "Rear fan 3",
+    "09.0.10",
+    # Huawei and Ubiquiti: an invented model, description and version each.
+    "EXAMPLE-28",
+    "Huawei Versatile Routing Platform Software VRP (R) software, Version 5.170 (EXAMPLE-28 V200R019C10) by example",
+    "EXAMPLE-24",
+    "EdgeSwitch EXAMPLE-24 by example",
+    "1.9.3",
 }
+# The cited columns whose rows have an index of two whole numbers: Huawei's
+# fan and power tables, by slot and number in the slot. Reviewed one by
+# one: no other column may have more than one instance arc.
+_TWO_PART_INDEX = {
+    "1.3.6.1.4.1.2011.5.25.31.1.1.10.1.7",  # hwEntityFanState { hwEntityFanSlot, hwEntityFanSn }
+    "1.3.6.1.4.1.2011.5.25.31.1.1.18.1.6",  # hwEntityPwrState { hwEntityPwrSlot, hwEntityPwrSn }
+}
+
+
+def _column(oid: str) -> str:
+    """The object an instance of the walk belongs to: all but its last arc,
+    or its last two under a column of ``_TWO_PART_INDEX``."""
+    column = oid.rpartition(".")[0]
+    outer = column.rpartition(".")[0]
+    return outer if outer in _TWO_PART_INDEX else column
 
 
 def _unique(pairs: list) -> dict:
@@ -881,9 +910,10 @@ def _walk_fixture(definition: dd.Definition, folder: Path = WALKS) -> dict:
     assert sources, "cite MODULE-MIB::object and its numeric OID in notes"
     assert set(definition.match.sys_object_id) <= sources, "uncited sysObjectID prefix"
     for oid, value in rows.items():
-        # One instance arc only. In particular, don't silently accept an
-        # address encoded as a table index, or treat arbitrary text as an OID.
-        assert custom_oids.OID_RE.fullmatch(oid) and oid.rpartition(".")[0] in sources, f"uncited walk object: {oid}"
+        # One instance arc only (two under ``_TWO_PART_INDEX``). In particular,
+        # don't silently accept an address encoded as a table index, or treat
+        # arbitrary text as an OID.
+        assert custom_oids.OID_RE.fullmatch(oid) and _column(oid) in sources, f"uncited walk object: {oid}"
         if oid == recognition.SYS_OBJECT_ID_OID:
             assert custom_oids.OID_RE.fullmatch(value) and (value in sources or value.rpartition(".")[0] in sources)
         elif type(value) is not int:
@@ -898,7 +928,7 @@ def _check_declared_objects(definition: dd.Definition, rows: dict, expected: dic
     # Omitted sections inherit fallback OIDs. Only require samples for the
     # sections the author actually declared.
     data = yaml.safe_load((dd.FOLDER / f"{definition.key}.yaml").read_bytes())
-    columns = {oid.rpartition(".")[0] for oid in rows}
+    columns = {_column(oid) for oid in rows}
     for section, metric, fields in (
         ("cpu", "cpu_percent", ("cpu_oid",)),
         ("memory", "memory_percent", ("mem_used_oid", "mem_free_oid", "mem_total_oid")),
@@ -999,7 +1029,7 @@ def test_every_builtin_file_loads():
 
 # The kinds of device Plexus did not read before their definition: a file of
 # these says what is read, so nothing is there to compare it with.
-NEW_KINDS = {"dell_os10", "extreme_exos", "hp_comware"}
+NEW_KINDS = {"dell_os10", "extreme_exos", "hp_comware", "ruckus_fastiron", "huawei_vrp", "ubiquiti_edgeswitch"}
 
 
 async def test_the_builtin_definitions_change_nothing_read_before(monkeypatch):

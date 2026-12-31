@@ -69,6 +69,9 @@ PLATFORMS: dict[str, dict[str, Any]] = {
     "os10": {"label": "Dell SmartFabric OS10", "psirt": None},
     "exos": {"label": "ExtremeXOS", "psirt": None},
     "comware": {"label": "HPE Comware", "psirt": None},
+    "fastiron": {"label": "Ruckus FastIron (ICX)", "psirt": None},
+    "vrp": {"label": "Huawei VRP (S series)", "psirt": None},
+    "edgeswitch": {"label": "Ubiquiti EdgeSwitch", "psirt": None},
     # An APC Smart-UPS host is two tracked devices: its Network Management
     # Card (the host's own version, the card's AOS firmware) and the UPS
     # behind it (``UPS_FIRMWARE_PLATFORM``, from the poll's PowerNet-MIB read).
@@ -115,6 +118,9 @@ DEVICE_TYPE_PLATFORMS = {
     "dell_os10": "os10",
     "extreme_exos": "exos",
     "hp_comware": "comware",
+    "ruckus_fastiron": "fastiron",
+    "huawei_vrp": "vrp",
+    "ubiquiti_edgeswitch": "edgeswitch",
     "apc_ups": "apc-nmc",
     "synology_dsm": "dsm",
 }
