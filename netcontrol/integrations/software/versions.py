@@ -78,6 +78,11 @@ PLATFORMS: dict[str, dict[str, Any]] = {
     "gaia": {"label": "Check Point Gaia", "psirt": None},
     "sonicos": {"label": "SonicWall SonicOS", "psirt": None},
     "fireware": {"label": "WatchGuard Fireware", "psirt": None},
+    # UPS cards and rack power strips read over SNMP (netcontrol/power_units.py).
+    "eaton-ups-card": {"label": "Eaton UPS network card", "psirt": None},
+    "liebert-ups-card": {"label": "Vertiv Liebert UPS card", "psirt": None},
+    "raritan-px": {"label": "Raritan PX power strip", "psirt": None},
+    "servertech-pro": {"label": "Server Technology PRO power strip", "psirt": None},
     # An APC Smart-UPS host is two tracked devices: its Network Management
     # Card (the host's own version, the card's AOS firmware) and the UPS
     # behind it (``UPS_FIRMWARE_PLATFORM``, from the poll's PowerNet-MIB read).
@@ -133,6 +138,10 @@ DEVICE_TYPE_PLATFORMS = {
     "checkpoint_gaia": "gaia",
     "sonicwall_sonicos": "sonicos",
     "watchguard_firebox": "fireware",
+    "eaton_ups": "eaton-ups-card",
+    "vertiv_ups": "liebert-ups-card",
+    "raritan_pdu": "raritan-px",
+    "servertech_pdu": "servertech-pro",
     "apc_ups": "apc-nmc",
     "synology_dsm": "dsm",
 }

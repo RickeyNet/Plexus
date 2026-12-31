@@ -108,6 +108,8 @@ const METRIC_OPTIONS: { value: string; label: string }[] = [
   { value: 'ups_output_voltage_v', label: 'UPS output voltage (V)' },
   { value: 'ups_battery_temperature_c', label: 'UPS battery temperature (°C)' },
   { value: 'ups_probe_temperature_c', label: 'UPS probe temperature (°C)' },
+  { value: 'ups_input_power_w', label: 'UPS / power strip input power (W)' },
+  { value: 'ups_outlet_power_max_w', label: 'Power strip outlet power (W, highest outlet)' },
   { value: 'fw_disk_used_pct', label: 'Firewall disk used % (fullest file system)' },
   { value: 'fw_temperature_c', label: 'Firewall temperature (°C, hottest sensor)' },
   { value: 'fw_pf_states', label: 'Firewall state table entries' },

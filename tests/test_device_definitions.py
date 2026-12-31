@@ -27,6 +27,7 @@ from netcontrol import (
     device_recognition as recognition,
     environment_health as env,
     health_checks as hc,
+    power_units,
     remote_poller as rp,
     snmp_health as sh,
 )
@@ -908,12 +909,81 @@ _WALK_TEXT = {
     "C",
     "Firebox M290",
     "sysA: 12.10.2 sysB: 12.8.0",
+    # UPS cards and power strips: invented descriptions, models, versions and
+    # item names, and the UPS-MIB well-known alarms an alarm row points at
+    # (upsAlarmBatteryBad, upsAlarmOnBattery, upsAlarmFanFailure).
+    "Eaton UPS network card",
+    "EXAMPLE-UPS",
+    "1.40",
+    "2.1.5",
+    "Liebert UPS communications card",
+    "EXAMPLE-GXT",
+    "U2.06",
+    "8.3.1.0",
+    "1.3.6.1.2.1.33.1.6.3.1",
+    "1.3.6.1.2.1.33.1.6.3.2",
+    "1.3.6.1.2.1.33.1.6.3.16",
+    "Sentry Switched PDU",
+    "EXAMPLE-PDU",
+    "8.2.1",
+    "Cord B",
+    "Outlet A1",
+    "Outlet A2",
+    "Rack inlet temperature",
+    "Raritan PX EXAMPLE-PX",
+    "EXAMPLE-PX",
+    "4.4.0.5",
 }
+# A maker whose published text names no sysObjectID is matched by its
+# registered enterprise number, cited from the IANA registry in this form.
+_ENTERPRISE = re.compile(r"^IANA enterprise number (\d+), [A-Za-z][\w .&-]*: 1\.3\.6\.1\.4\.1\.(\d+)$", re.MULTILINE)
 # The cited columns whose rows have an index of two whole numbers: Huawei's
 # fan and power tables, by slot and number in the slot.
 _TWO_PART_INDEX = {
     "1.3.6.1.4.1.2011.5.25.31.1.1.10.1.7",  # hwEntityFanState { hwEntityFanSlot, hwEntityFanSn }
     "1.3.6.1.4.1.2011.5.25.31.1.1.18.1.6",  # hwEntityPwrState { hwEntityPwrSlot, hwEntityPwrSn }
+}
+
+
+_SENTRY4 = "1.3.6.1.4.1.1718.4.1"
+_PDU2 = "1.3.6.1.4.1.13742.6"
+# The cited power strip columns and the number of index parts their MIB
+# gives them (Sentry4-MIB: unit, then cord, sensor or fan, then phase or
+# outlet; PDU2-MIB: pduId, then board type and index, an outlet, or an inlet
+# or outlet and its sensor type).
+_INDEX_ARCS = {
+    **dict.fromkeys(
+        (
+            f"{_SENTRY4}.3.2.1.3",  # st4InputCordName
+            f"{_SENTRY4}.3.3.1.1",  # st4InputCordState
+            f"{_SENTRY4}.3.3.1.2",  # st4InputCordStatus
+            f"{_SENTRY4}.3.3.1.3",  # st4InputCordActivePower
+            f"{_SENTRY4}.3.3.1.7",  # st4InputCordPowerUtilized
+            f"{_SENTRY4}.3.3.1.11",  # st4InputCordFrequency
+            f"{_SENTRY4}.9.2.1.3",  # st4TempSensorName
+            f"{_SENTRY4}.9.3.1.2",  # st4TempSensorStatus
+            f"{_SENTRY4}.14.2.1.3",  # st4FanSensorName
+            f"{_SENTRY4}.14.3.1.2",  # st4FanSensorStatus
+            f"{_PDU2}.3.5.3.1.3",  # outletName
+        ),
+        2,
+    ),
+    **dict.fromkeys(
+        (
+            f"{_SENTRY4}.5.3.1.3",  # st4PhaseVoltage
+            f"{_SENTRY4}.8.2.1.3",  # st4OutletName
+            f"{_SENTRY4}.8.3.1.1",  # st4OutletState
+            f"{_SENTRY4}.8.3.1.7",  # st4OutletActivePower
+            f"{_PDU2}.3.2.3.1.6",  # boardFirmwareVersion
+            f"{_PDU2}.3.3.4.1.7",  # inletSensorDecimalDigits
+            f"{_PDU2}.3.5.4.1.7",  # outletSensorDecimalDigits
+            f"{_PDU2}.5.2.3.1.3",  # measurementsInletSensorState
+            f"{_PDU2}.5.2.3.1.4",  # measurementsInletSensorValue
+            f"{_PDU2}.5.4.3.1.3",  # measurementsOutletSensorState
+            f"{_PDU2}.5.4.3.1.4",  # measurementsOutletSensorValue
+        ),
+        3,
+    ),
 }
 
 
@@ -926,7 +996,10 @@ def _column(oid: str) -> str:
         return tunnel
     column = oid.rpartition(".")[0]
     outer = column.rpartition(".")[0]
-    return outer if outer in _TWO_PART_INDEX else column
+    if outer in _TWO_PART_INDEX or _INDEX_ARCS.get(outer) == 2:
+        return outer
+    outermost = outer.rpartition(".")[0]
+    return outermost if _INDEX_ARCS.get(outermost) == 3 else column
 
 
 def _unique(pairs: list) -> dict:
@@ -945,6 +1018,8 @@ def _walk_fixture(definition: dd.Definition, folder: Path = WALKS) -> dict:
     assert isinstance(fixture["expected"], dict) and fixture["expected"], "missing expected readings"
     sources = set(_SOURCE.findall(definition.notes))
     assert sources, "cite MODULE-MIB::object and its numeric OID in notes"
+    # An enterprise prefix is a source only when both numbers of its line agree.
+    sources |= {f"1.3.6.1.4.1.{number}" for number, arc in _ENTERPRISE.findall(definition.notes) if number == arc}
     assert set(definition.match.sys_object_id) <= sources, "uncited sysObjectID prefix"
     for oid, value in rows.items():
         # One instance arc only, except for the reviewed indexes in _column.
@@ -1021,7 +1096,60 @@ async def test_shipped_definition_against_its_walk(key, monkeypatch):
         items = (result.get(check.result_key) or {}).get(check.items_key)
         if items:
             actual[check.result_key] = {str(item["index"]): [item["class"], item["name"]] for item in items}
+    if result.get("ups"):
+        # A UPS or power strip: its whole power state (netcontrol/power_units.py).
+        actual["ups"] = result["ups"]
     assert actual == fixture["expected"]
+
+
+@pytest.mark.parametrize(
+    ("key", "model", "serial", "version", "tracked"),
+    [
+        ("eaton_ups", "EXAMPLE-UPS", "", "2.1.5", ("eaton-ups-card", "2.1.5")),
+        ("vertiv_ups", "EXAMPLE-GXT", "", "8.3.1.0", ("liebert-ups-card", "8.3.1.0")),
+        ("servertech_pdu", "EXAMPLE-PDU", "EXAMPLE0001", "8.2.1", ("servertech-pro", "8.2.1")),
+        ("raritan_pdu", "EXAMPLE-PX", "EXAMPLE0002", "4.4.0.5", ("raritan-px", "4.4.0.5")),
+    ],
+)
+async def test_power_unit_walk_discovery_and_software(monkeypatch, key, model, serial, version, tracked):
+    rows = _walk_fixture(dd.loaded().by_type[key])["walk"]
+    _fake_snmp_agent(monkeypatch, rows)
+    device = await snmp._snmp_get("192.0.2.12", 1.0, _V2C)
+    assert device is not None
+    assert (device["device_type"], device["device_category"]) == (key, "ups")
+    assert (device["model"], device["serial_number"], device["software_version"]) == (model, serial, version)
+    assert classify_host(device["device_type"], device["model"], device["software_version"]) == tracked
+
+
+def test_power_unit_states_raise_the_ups_alerts():
+    """The expected state of each walk, through the checks an APC UPS has."""
+
+    def raised(key: str) -> dict[str, dict]:
+        state = _walk_fixture(dd.loaded().by_type[key])["expected"]["ups"]
+        checks = power_units.alert_checks(state)
+        assert set(power_units.cleared_alerts(state, checks)) >= set(power_units.ALERT_METRICS) - {
+            check["metric"] for check in checks
+        }
+        return {check["metric"]: check for check in checks}
+
+    eaton = raised("eaton_ups")
+    assert set(eaton) == {"ups_on_battery", "ups_battery", "ups_fault"}
+    assert eaton["ups_on_battery"]["severity"] == "critical"  # on battery and the battery is low
+    assert eaton["ups_fault"]["message"] == "UPS reports: fan failure"
+    vertiv = raised("vertiv_ups")
+    assert set(vertiv) == {"ups_battery"} and "needs replacing" in vertiv["ups_battery"]["message"]
+    assert raised("servertech_pdu") == {}
+    raritan = raised("raritan_pdu")
+    assert set(raritan) == {"ups_overload"} and raritan["ups_overload"]["message"].startswith("PDU overloaded")
+    off = {**_walk_fixture(dd.loaded().by_type["servertech_pdu"])["expected"]["ups"], "output_status": 7}
+    assert [check["message"] for check in power_units.alert_checks(off)] == ["PDU output off: Off"]
+    # An APC state has no reader: what it raised and cleared before, no more.
+    apc_state = {"output_status": 2, "battery_status": 2}
+    assert power_units.alert_checks(apc_state) == []
+    assert "ups_fault" not in power_units.cleared_alerts(apc_state, [])
+    samples = power_units.metric_samples(7, _walk_fixture(dd.loaded().by_type["raritan_pdu"])["expected"]["ups"])
+    assert (7, "ups_outlet_power_w", '{"outlet": "Outlet A2"}', 130.5) in samples
+    assert (7, "ups_outlet_power_max_w", "{}", 425.0) in samples and (7, "ups_input_power_w", "{}", 1850.0) in samples
 
 
 @pytest.mark.parametrize(
@@ -1135,6 +1263,10 @@ def test_every_builtin_file_loads():
 # The kinds of device Plexus did not read before their definition: a file of
 # these says what is read, so nothing is there to compare it with.
 NEW_KINDS = {
+    "eaton_ups",
+    "vertiv_ups",
+    "servertech_pdu",
+    "raritan_pdu",
     "checkpoint_gaia",
     "sonicwall_sonicos",
     "watchguard_firebox",

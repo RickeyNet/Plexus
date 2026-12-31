@@ -3,6 +3,16 @@
  * registered under, with the label the host dialogs show. Shared by the
  * Inventory host dialog and the Topology page's "Add to inventory".
  */
+/** The device types whose page shows the power state card and charts: an APC
+ *  UPS, and the UPSs and power strips read into the same state. */
+export const POWER_UNIT_TYPES: readonly string[] = [
+  'apc_ups',
+  'eaton_ups',
+  'vertiv_ups',
+  'raritan_pdu',
+  'servertech_pdu',
+];
+
 export const DEVICE_TYPES: readonly { value: string; label: string }[] = [
   { value: 'cisco_ios', label: 'Cisco IOS' },
   { value: 'cisco_xe', label: 'Cisco IOS-XE' },
@@ -33,6 +43,10 @@ export const DEVICE_TYPES: readonly { value: string; label: string }[] = [
   { value: 'sonicwall_sonicos', label: 'SonicWall SonicOS (monitored over SNMP)' },
   { value: 'watchguard_firebox', label: 'WatchGuard Firebox / Fireware (monitored over SNMP)' },
   { value: 'apc_ups', label: 'APC Smart-UPS (NMC, SNMP only)' },
+  { value: 'eaton_ups', label: 'Eaton UPS (network card, SNMP only)' },
+  { value: 'vertiv_ups', label: 'Vertiv Liebert UPS (SNMP only)' },
+  { value: 'raritan_pdu', label: 'Raritan PX power strip (SNMP only)' },
+  { value: 'servertech_pdu', label: 'Server Technology PRO power strip (SNMP only)' },
   { value: 'synology_dsm', label: 'Synology NAS (DSM, SNMP only)' },
   { value: 'cato_socket', label: 'Cato Socket (SNMP only)' },
   // Read over its OPNsense source's API (backup, health) and SNMP; no SSH.

@@ -1,0 +1,167 @@
+# Server Technology PRO power strip (Sentry4-MIB): what the monitoring poll
+# reads from one. Format: netcontrol/device_definitions/__init__.py. Every
+# number is from the Sentry4-MIB file Server Technology publishes. The power
+# state (input cords, load, voltage, power per outlet) is read by
+# netcontrol/power_units.py into the checks and alerts an APC UPS has; the
+# status of the cords, temperature sensors and fans by the tables below.
+
+schema: 1
+key: servertech_pdu
+revision: 1
+title: Server Technology PRO power strip
+vendor: Server Technology
+device_type: servertech_pdu
+os: servertech-pro
+category: ups
+
+match:
+  # The MIB names no sysObjectID: a number under Server Technology's
+  # enterprise that answers the Sentry4 firmware version is one.
+  sys_object_id: ["1.3.6.1.4.1.1718"]
+  answers: ["1.3.6.1.4.1.1718.4.1.1.1.3.0"]      # st4SystemFirmwareVersion
+
+identity:
+  name:
+    - oid: "1.3.6.1.2.1.1.5.0"                   # sysName
+  model:
+    - oid: "1.3.6.1.4.1.1718.4.1.2.2.1.5.1"      # st4UnitModel, unit 1
+      prefer: true
+  serial:
+    - oid: "1.3.6.1.4.1.1718.4.1.2.2.1.4.1"      # st4UnitProductSN, unit 1
+      prefer: true
+  version:
+    - oid: "1.3.6.1.4.1.1718.4.1.1.1.3.0"        # st4SystemFirmwareVersion
+      prefer: true
+
+# The MIB has no processor or memory object: none is asked.
+cpu:
+  oid: ""
+memory:
+  used: ""
+  free: ""
+  total: ""
+uptime:
+  oid: "1.3.6.1.2.1.1.3"                         # sysUpTime
+
+# DeviceStatus, the same values for the three tables.
+health:
+  - table: cords
+    kinds: [power]
+    name_oid: "1.3.6.1.4.1.1718.4.1.3.2.1.3"     # st4InputCordName
+    state_oid: "1.3.6.1.4.1.1718.4.1.3.3.1.2"    # st4InputCordStatus
+    states:
+      0: [normal, ok]
+      1: [disabled, admin_down]
+      2: [purged, absent]
+      5: [reading, transitional]
+      6: [settling, transitional]
+      7: [never connected, absent]
+      8: [lost, down]
+      9: [read error, down]
+      10: [unreachable, down]
+      11: [power detection error, down]
+      12: [breaker tripped, down]
+      13: [fuse blown, down]
+      14: [low alarm, down]
+      15: [low warning, transitional]
+      16: [high warning, transitional]
+      17: [high alarm, down]
+      18: [alarm, down]
+      19: [under limit, down]
+      20: [over limit, down]
+      21: [memory failure, down]
+      22: [profile error, down]
+      23: [conflict, down]
+  - table: temperature
+    kinds: [temperature]
+    name_oid: "1.3.6.1.4.1.1718.4.1.9.2.1.3"     # st4TempSensorName
+    state_oid: "1.3.6.1.4.1.1718.4.1.9.3.1.2"    # st4TempSensorStatus
+    states:
+      0: [normal, ok]
+      1: [disabled, admin_down]
+      2: [purged, absent]
+      5: [reading, transitional]
+      6: [settling, transitional]
+      7: [never connected, absent]
+      8: [lost, down]
+      9: [read error, down]
+      10: [unreachable, down]
+      11: [power detection error, down]
+      12: [breaker tripped, down]
+      13: [fuse blown, down]
+      14: [low alarm, down]
+      15: [low warning, transitional]
+      16: [high warning, transitional]
+      17: [high alarm, down]
+      18: [alarm, down]
+      19: [under limit, down]
+      20: [over limit, down]
+      21: [memory failure, down]
+      22: [profile error, down]
+      23: [conflict, down]
+  - table: fans
+    kinds: [fan]
+    name_oid: "1.3.6.1.4.1.1718.4.1.14.2.1.3"    # st4FanSensorName
+    state_oid: "1.3.6.1.4.1.1718.4.1.14.3.1.2"   # st4FanSensorStatus
+    states:
+      0: [normal, ok]
+      1: [disabled, admin_down]
+      2: [purged, absent]
+      5: [reading, transitional]
+      6: [settling, transitional]
+      7: [never connected, absent]
+      8: [lost, down]
+      9: [read error, down]
+      10: [unreachable, down]
+      11: [power detection error, down]
+      12: [breaker tripped, down]
+      13: [fuse blown, down]
+      14: [low alarm, down]
+      15: [low warning, transitional]
+      16: [high warning, transitional]
+      17: [high alarm, down]
+      18: [alarm, down]
+      19: [under limit, down]
+      20: [over limit, down]
+      21: [memory failure, down]
+      22: [profile error, down]
+      23: [conflict, down]
+
+notes: |
+  Server Technology MIB and OID tree downloads (Sentry4.mib, last updated
+  19 August 2024): https://www.servertech.com/support/sentry-mib-oid-tree-downloads
+  SNMPv2-MIB::sysDescr 1.3.6.1.2.1.1.1
+  SNMPv2-MIB::sysObjectID 1.3.6.1.2.1.1.2
+  SNMPv2-MIB::sysUpTime 1.3.6.1.2.1.1.3
+  SNMPv2-MIB::sysName 1.3.6.1.2.1.1.5
+  IF-MIB::ifAdminStatus 1.3.6.1.2.1.2.2.1.7
+  IF-MIB::ifOperStatus 1.3.6.1.2.1.2.2.1.8
+  Sentry4-MIB::serverTech 1.3.6.1.4.1.1718
+  Sentry4-MIB::st4SystemFirmwareVersion 1.3.6.1.4.1.1718.4.1.1.1.3
+  Sentry4-MIB::st4UnitProductSN 1.3.6.1.4.1.1718.4.1.2.2.1.4
+  Sentry4-MIB::st4UnitModel 1.3.6.1.4.1.1718.4.1.2.2.1.5
+  Sentry4-MIB::st4InputCordName 1.3.6.1.4.1.1718.4.1.3.2.1.3
+  Sentry4-MIB::st4InputCordState 1.3.6.1.4.1.1718.4.1.3.3.1.1
+  Sentry4-MIB::st4InputCordStatus 1.3.6.1.4.1.1718.4.1.3.3.1.2
+  Sentry4-MIB::st4InputCordActivePower 1.3.6.1.4.1.1718.4.1.3.3.1.3
+  Sentry4-MIB::st4InputCordPowerUtilized 1.3.6.1.4.1.1718.4.1.3.3.1.7
+  Sentry4-MIB::st4InputCordFrequency 1.3.6.1.4.1.1718.4.1.3.3.1.11
+  Sentry4-MIB::st4PhaseVoltage 1.3.6.1.4.1.1718.4.1.5.3.1.3
+  Sentry4-MIB::st4OutletName 1.3.6.1.4.1.1718.4.1.8.2.1.3
+  Sentry4-MIB::st4OutletState 1.3.6.1.4.1.1718.4.1.8.3.1.1
+  Sentry4-MIB::st4OutletActivePower 1.3.6.1.4.1.1718.4.1.8.3.1.7
+  Sentry4-MIB::st4TempSensorName 1.3.6.1.4.1.1718.4.1.9.2.1.3
+  Sentry4-MIB::st4TempSensorStatus 1.3.6.1.4.1.1718.4.1.9.3.1.2
+  Sentry4-MIB::st4FanSensorName 1.3.6.1.4.1.1718.4.1.14.2.1.3
+  Sentry4-MIB::st4FanSensorStatus 1.3.6.1.4.1.1718.4.1.14.3.1.2
+
+  Indexes: unit; unit and cord, sensor or fan; unit, cord and phase or
+  outlet. Units: Watts, tenth percent of the cord's power capacity, tenth
+  Hertz, tenth Volts. DeviceState is unknown(0), on(1), off(2): the strip
+  reads as on while any cord is on, off when every cord is off. Load is
+  the most used cord; input power the sum of the cords; voltage the first
+  phase. A value below zero (the ranges start at -1) is taken as no
+  reading: the MIB gives the range, not the meaning.
+  Gaps: no battery, runtime or processor and memory objects. Units that
+  answer only the older Sentry3-MIB are not recognised. Warning states
+  raise no alert. The identity is unit 1's (the master of a linked pair).

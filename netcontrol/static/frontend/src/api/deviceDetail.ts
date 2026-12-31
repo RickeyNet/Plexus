@@ -197,6 +197,15 @@ export interface UpsStatus {
   probe_temperature_c?: number | null;
   nmc_model?: string;
   nmc_firmware?: string;
+  /** Set for a unit of another maker (an APC state has none of these):
+   *  `ups` or `pdu`, the input power, the unit's own overload and hardware
+   *  alarms, and a power strip's outlets. */
+  unit?: 'ups' | 'pdu';
+  input_power_w?: number | null;
+  overloaded?: boolean;
+  faults?: string[];
+  outlets?: { name: string; power_w: number | null; state: string }[];
+  outlet_power_max_w?: number | null;
   nmc_application?: string;
   nmc_application_firmware?: string;
   nmc_serial?: string;

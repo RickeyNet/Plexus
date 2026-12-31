@@ -31,6 +31,11 @@ DEVICE_TYPE_CATEGORIES: dict[str, str] = {
     "checkpoint_gaia": "firewall",
     "sonicwall_sonicos": "firewall",
     "watchguard_firebox": "firewall",
+    # Rack power strips share the power category (no category of their own).
+    "eaton_ups": "ups",
+    "vertiv_ups": "ups",
+    "raritan_pdu": "ups",
+    "servertech_pdu": "ups",
 }
 
 

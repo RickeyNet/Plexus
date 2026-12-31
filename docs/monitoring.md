@@ -879,6 +879,33 @@ cluster readings have no separate SLA. Table readings show up to 200 rows;
 an absent peer is not evidence of a failed tunnel. The definitions include
 invented walks for review and have not been verified on live appliances.
 
+Four definitions cover UPSs and rack power strips of other makers than APC.
+Their power state lands where an APC UPS's does: the status card on the
+device page, the `ups_*` charts and rule metrics, and the UPS alerts (on
+battery, battery, output, overload, battery temperature). The alarms a unit
+reports itself raise one more alert, **UPS fault** (`ups_fault`), which
+names them and clears when the unit stops reporting them.
+
+- **Eaton UPS** (`eaton_ups`) and **Vertiv Liebert UPS** (`vertiv_ups`):
+  read through the standard UPS-MIB (RFC 1628). On a Liebert card, enable
+  **RFC-1628 MIB** in its SNMP settings. A depleted battery reads as low,
+  bypass as an unprotected output, and the UPS's battery-bad alarm as
+  "needs replacing". The serial number is not read.
+- **Raritan PX power strip** (`raritan_pdu`): inlet voltage, frequency and
+  power, and each outlet's power and on / off state. The strip has no load
+  percentage: the overload alert follows the inlet current's upper critical
+  threshold set on the strip.
+- **Server Technology PRO power strip** (`servertech_pdu`): input cords,
+  load (the most used cord), voltage, frequency, and each outlet's power and
+  state. The output alert fires when every input cord is off. Cord,
+  temperature sensor and fan status raise the power supply, temperature and
+  fan alerts. Strips that answer only the older Sentry3 MIB are not read.
+
+A power strip also stores `ups_input_power_w`, `ups_outlet_power_max_w`
+(both usable in alert rules) and `ups_outlet_power_w` per outlet (label
+`outlet`). None of the four reports CPU or memory. They are shown in the
+UPS category, and have been checked against invented walks, not live units.
+
 Open **Monitoring > Configure > Device definitions**. Anyone with Monitoring
 access can export a definition and expand **Used by** to see the devices
 they can access. Only administrators can test or change definitions.
@@ -1171,6 +1198,8 @@ alert without a syslog message or a trap:
 | Check Point Gaia (`checkpoint_gaia`) | `powerSupplyStatus` | `fanSpeedSensorStatus` | `tempertureSensorStatus` (CHECKPOINT-MIB spelling) |
 | SonicWall SonicOS (`sonicwall_sonicos`) | No separate state | Sensor readings where reported | Sensor readings where reported |
 | WatchGuard Firebox (`watchguard_firebox`) | FireCluster member hardware score only | No separate state | No separate state |
+| Server Technology PRO power strip (`servertech_pdu`) | `st4InputCordStatus` per input cord (Sentry4-MIB) | `st4FanSensorStatus` | `st4TempSensorStatus` |
+| Eaton UPS, Vertiv Liebert UPS, Raritan PX power strip | Not read (the unit's own alarms are the UPS fault alert) | Not read | Not read |
 | Ubiquiti EdgeRouter (`ubiquiti_edgerouter`) | `ubntPsuOperStatus` (UBNT-EdgeMAX-MIB) | Not read (the slowest fan's speed is a reading) | Not read (the hottest thermometer is a reading) |
 
 Any other platform is not asked. One alert per supply, fan or fan tray, or

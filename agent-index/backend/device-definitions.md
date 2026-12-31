@@ -23,6 +23,14 @@ frontend `src/lib/deviceTypes.ts`. `ubiquiti_edgeswitch.yaml` is matched by an
 object it answers (no documented sysObjectID); `huawei_vrp.yaml` needs row
 rules in `netcontrol/cpu_memory.py` (a row per physical entity);
 `mikrotik_routeros.yaml` reads a single object as a one-row table.
+`eaton_ups.yaml`, `vertiv_ups.yaml`, `raritan_pdu.yaml` and
+`servertech_pdu.yaml` give the type and identity of a UPS or power strip;
+its power state is read by `netcontrol/power_units.py` (one reader per MIB,
+keyed by device type) into the APC UPS state, metrics and alerts, and the
+walk's `expected` holds it whole under `ups`. A maker that documents no
+sysObjectID is matched by its enterprise prefix, cited as
+`IANA enterprise number <n>, <name>: 1.3.6.1.4.1.<n>`, plus an `answers`
+object. Columns indexed by two or three numbers go in `_INDEX_ARCS`.
 `checkpoint_gaia.yaml` uses `prefer: true` for appliance identity. Only a
 certain built-in that sets the type can prefer those sources in discovery;
 preview tries every declared source in order. Keep serials and other private
