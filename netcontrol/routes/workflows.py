@@ -33,6 +33,7 @@ from typing import Literal
 import routes.database as db
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
+from routes.runner import declared_outputs, get_playbook_class
 
 from netcontrol import job_inputs, workflow_graph
 from netcontrol.device_model import MAX_ID
@@ -142,6 +143,23 @@ class _Lookups:
             self._saved_jobs[saved_job_id] = row
         return self._saved_jobs[saved_job_id]
 
+    async def task_outputs(self, graph: object) -> dict[str, dict[str, str]]:
+        """By step key, the outputs (name to type) the task of each job
+        step declares, for the saved jobs the caller may use. Read from the
+        graph as it was sent: ``check_graph`` needs it before it answers."""
+        out: dict[str, dict[str, str]] = {}
+        steps = graph.get("steps") if isinstance(graph, dict) else None
+        for step in steps if isinstance(steps, list) else []:
+            if not isinstance(step, dict) or not isinstance(step.get("key"), str):
+                continue
+            saved_job_id = step.get("saved_job_id")
+            if isinstance(saved_job_id, bool) or not isinstance(saved_job_id, int) or not 1 <= saved_job_id <= MAX_ID:
+                continue
+            row = await self.saved_job(saved_job_id)
+            if row is not None:
+                out[step["key"]] = declared_outputs(get_playbook_class(str(row.get("playbook_filename") or "")))
+        return out
+
     async def plan(self, row: dict, bound: frozenset[str]) -> LaunchPlan | None:
         key = (int(row["id"]), bound)
         if key not in self._plans:
@@ -236,8 +254,20 @@ async def _inspect(graph: dict, lookups: _Lookups) -> tuple[list[dict], dict[str
             # A static group is stored without host ids. Reuse the launch
             # check's membership for conflicts with explicit host lists.
             usable[key] = {**row, "host_ids": plan.target_host_ids}
-        declared = {field["name"] for field in effective_input_schema(plan.playbook)[0]}
+        types = {field["name"]: field["type"] for field in effective_input_schema(plan.playbook)[0]}
+        declared = set(types)
         open_inputs = set((row.get("prompt") or {}).get("inputs") or []) & declared
+        for name in sorted(bound & open_inputs):
+            if types[name] == "secret":
+                # A value would choose which secret the job reads.
+                errors.append(
+                    _step_error(
+                        key,
+                        "binding_secret",
+                        f"Step '{key}': '{name}' is a secret. A secret is not passed between steps; "
+                        "keep it on the saved job.",
+                    )
+                )
         for name in sorted(bound - open_inputs):
             errors.append(
                 _step_error(
@@ -297,7 +327,11 @@ async def _check(body: WorkflowCheck, lookups: _Lookups) -> dict:
     ``graph`` and ``inputs_schema`` in canonical form, ``fields`` (errors of
     the inputs), ``errors`` (per step) and ``warnings``."""
     schema, fields = _input_schema(body.inputs_schema)
-    graph, errors = workflow_graph.check_graph(body.graph, input_names={field["name"] for field in schema})
+    graph, errors = workflow_graph.check_graph(
+        body.graph,
+        input_names={field["name"] for field in schema},
+        task_outputs=await lookups.task_outputs(body.graph),
+    )
     found, usable = await _inspect(graph, lookups)
     errors += found
     warnings = _warnings(graph, usable) if not errors else []
@@ -370,8 +404,11 @@ async def _describe(rows: list[dict], lookups: _Lookups) -> list[dict]:
         graph = row.get("graph") or {}
         # A stored graph passed its checks; read it again so a row this
         # version cannot read is reported, not served as it is.
+        outputs = await lookups.task_outputs(graph)
         graph, shape = workflow_graph.check_graph(
-            graph, input_names={str(f.get("name")) for f in row.get("inputs_schema") or [] if isinstance(f, dict)}
+            graph,
+            input_names={str(f.get("name")) for f in row.get("inputs_schema") or [] if isinstance(f, dict)},
+            task_outputs=outputs,
         )
         problems, usable = await _inspect(graph, lookups)
         problems = shape + problems
@@ -408,6 +445,8 @@ async def _describe(rows: list[dict], lookups: _Lookups) -> list[dict]:
                     "target_name": usable[step["key"]].get("target_name") or "",
                     "commit": bool(usable[step["key"]].get("commit")),
                     "version": usable[step["key"]].get("version"),
+                    # The values its task hands to later steps, name to type.
+                    "outputs": outputs.get(step["key"]) or {},
                     # The caller's own remembered credential, never another user's.
                     "my_credential": (
                         {

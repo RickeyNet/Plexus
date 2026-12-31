@@ -22,6 +22,11 @@ closed the runs whose job ended:
   hear of) is settled with none: a channel chosen later hears nothing about
   runs that were over before.
 
+A workflow's schedule gets the same single notice, about the whole
+workflow run: how the run ended and a link to it. It never names a step,
+a step's job or a device, and the jobs of the steps make no notice of
+their own here.
+
 The channels are read when the run ends, so a change of the choice applies
 to the runs that end after it.
 
@@ -70,6 +75,12 @@ _SEVERITY = {
     "cancelled": "warning",
     "success": "info",
 }
+_RUN_REASONS = {
+    "time_limit": "The run passed its time limit",
+}
+# Where a workflow run is read (the frontend route of ``WorkflowRun.tsx``).
+RUN_PATH = "/job-workflows/runs/{run_id}"
+WORKFLOWS_PATH = "/job-workflows"
 _JOB_REASONS = {
     "not_started": "The job did not start; its log says why",
     "denied": "Its approval was denied",
@@ -95,6 +106,13 @@ def run_result(run: dict) -> tuple[str, str]:
         return "not_started", reason
     if run.get("reason") == "start_deadline_passed":
         return "not_started", reason
+    if run.get("target_kind") == "workflow":
+        # The result of the whole run; a step that failed while the run went
+        # on to succeed is not a failure of the schedule.
+        state = str(run.get("run_state") or run.get("job_status") or "")
+        if state in ("success", "failed", "cancelled"):
+            return state, _RUN_REASONS.get(str(run.get("run_reason") or ""), "")
+        return "", ""
     live = run.get("live_status")
     status = str(live or run.get("job_status") or "")
     # The job's own row says whether it ever ran; without it, take its status as it is.
@@ -113,7 +131,10 @@ def run_result(run: dict) -> tuple[str, str]:
 def build_notice(run: dict, failed_devices: list[str], base_url: str = "") -> dict | None:
     """The notice of run ``run`` (a row of
     ``db.list_job_schedule_runs_to_notify``), in the shape a notification
-    channel sends (an alert's keys, ``event`` ``job_schedule``).
+    channel sends (an alert's keys, ``event`` ``job_schedule``). For a
+    workflow's schedule it carries ``workflow_name`` and
+    ``workflow_run_id``, no ``job_id`` and no device, and ``job_path`` /
+    ``job_url`` lead to the workflow run.
     ``failed_devices``: the names of the devices that failed
     (``db.get_job_failed_hosts``). ``base_url``: the public base URL of the
     job link (``public_url``). ``None`` when the run's result is not known."""
@@ -121,11 +142,18 @@ def build_notice(run: dict, failed_devices: list[str], base_url: str = "") -> di
     if not result:
         return None
     schedule = _name(run.get("schedule_name")) or f"schedule {run.get('schedule_id')}"
-    saved_job = _name(run.get("saved_job_name"))
+    workflow = _name(run.get("workflow_name")) if run.get("target_kind") == "workflow" else ""
+    is_workflow = run.get("target_kind") == "workflow"
+    saved_job = "" if is_workflow else _name(run.get("saved_job_name"))
     text = RESULT_TEXT[result]
     job_id = run.get("job_id") if run.get("live_status") is not None else None
-    # The Jobs page, with the job's number; with no job, the saved jobs.
-    path = f"/jobs?job={int(job_id)}" if job_id is not None else "/saved-jobs"
+    workflow_run_id = run.get("workflow_run_id") if is_workflow and run.get("run_state") is not None else None
+    # The Jobs page, with the job's number; with no job, the saved jobs. For
+    # a workflow, the page of the run; with no run, the workflows.
+    if is_workflow:
+        path = RUN_PATH.format(run_id=int(workflow_run_id)) if workflow_run_id is not None else WORKFLOWS_PATH
+    else:
+        path = f"/jobs?job={int(job_id)}" if job_id is not None else "/saved-jobs"
     url = absolute_url(base_url, path)
 
     devices: list[str] = []
@@ -138,7 +166,8 @@ def build_notice(run: dict, failed_devices: list[str], base_url: str = "") -> di
     zone = _name(run.get("time_zone"))
     scheduled_for = f"{when} ({zone}, UTC{run.get('utc_offset') or ''})" if when else str(run.get("due_utc") or "")
 
-    lines = [f"Schedule '{schedule}'" + (f" of saved job '{saved_job}'" if saved_job else "") + f": {text.lower()}."]
+    what = f" of workflow '{workflow}'" if workflow else (f" of saved job '{saved_job}'" if saved_job else "")
+    lines = [f"Schedule '{schedule}'{what}: {text.lower()}."]
     lines.append(f"Scheduled for: {scheduled_for}")
     if reason:
         lines.append(f"Reason: {reason}")
@@ -146,7 +175,14 @@ def build_notice(run: dict, failed_devices: list[str], base_url: str = "") -> di
         more = device_count - len(devices)
         named = ", ".join(devices) + (f" and {more} more" if more > 0 and devices else "")
         lines.append(f"Failed devices ({device_count}): {named}" if named else f"Failed devices: {device_count}")
-    lines.append(f"Job {int(job_id)}: {url}" if job_id is not None else f"No job was made. Saved jobs: {url}")
+    if is_workflow:
+        lines.append(
+            f"Workflow run {int(workflow_run_id)}: {url}"
+            if workflow_run_id is not None
+            else f"No run was started. Workflows: {url}"
+        )
+    else:
+        lines.append(f"Job {int(job_id)}: {url}" if job_id is not None else f"No job was made. Saved jobs: {url}")
 
     return {
         "event": EVENT,
@@ -165,6 +201,8 @@ def build_notice(run: dict, failed_devices: list[str], base_url: str = "") -> di
         "schedule_id": run.get("schedule_id"),
         "schedule_name": schedule,
         "saved_job_name": saved_job,
+        "workflow_name": workflow,
+        "workflow_run_id": workflow_run_id,
         "run_id": run.get("id"),
         "job_id": job_id,
         "result": result,

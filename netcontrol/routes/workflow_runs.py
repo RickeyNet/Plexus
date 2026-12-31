@@ -8,6 +8,7 @@ Endpoints (feature ``jobs``; ``GET`` needs ``jobs``, the rest ``jobs.write``):
     GET  /api/workflow-runs/{id}                       one, with its steps
     POST /api/workflow-runs/{id}/cancel                cancel it (its starter or an admin)
     POST /api/workflow-runs/{id}/steps/{key}/resolve   choose on a held step (its starter or an admin)
+    POST /api/workflow-runs/{id}/steps/{key}/rerun     run a failed run again from a failed step (the same)
     GET  /api/workflow-runs/approvals                  the approval steps the caller may decide
 
 ``approvals_router`` (feature ``jobs`` to reach it, ``jobs.approve`` checked
@@ -32,6 +33,18 @@ and only when every host stored with it is in the viewer's scope; anything
 else answers the unknown-id 404. Cancel and the hold choices send the
 ``state_rev`` the page showed and answer 409 with the run as it is when it
 has moved on.
+
+A run is also started by a schedule (``netcontrol.job_schedule_dispatch``,
+as the schedule's creator) and from chat (``netcontrol.chatops.commands``,
+as the Plexus user the chat account is linked to). Both go through
+``check_start``, the checks of a start by hand, and the run says which
+(``started_via``).
+
+A run that ended ``failed`` on its own can be run again from one of its
+failed steps (``db.rerun_workflow_run_from_step``): that step and the steps
+behind it wait again, the others keep their results, and the same run goes
+on as its starter with the copy it has stored. It is not offered for a run
+its time limit or a cancel ended, where steps never got their turn.
 
 An approval step is decided by a second person (``_approval_refusal``): a
 signed-in user with ``jobs.approve`` who did not start the run, is in one
@@ -255,13 +268,25 @@ async def _require_run(request: Request, run_id: int, *, act: bool = False) -> t
     return run, caller
 
 
+def _may_rerun(run: dict) -> bool:
+    """A run that ended ``failed`` on its own, in a format this server
+    knows: one that can be run again from a failed step."""
+    return (
+        run.get("state") == "failed"
+        and not run.get("reason")
+        and (run.get("graph") or {}).get("format") == workflow_graph.FORMAT
+    )
+
+
 def _describe_run(
     run: dict, caller: _Caller, steps: list[dict] | None = None, decidable: set[str] | frozenset[str] = frozenset()
 ) -> dict:
     """A run as the API answers it; with ``steps``, each step's state, job,
-    host counts, outputs and the choices the caller has on it.
+    host counts, outputs, the choices the caller has on it and whether
+    they may run the run again from it.
     ``decidable``: the approval steps the caller may approve or deny now."""
     actor = _may_act(run, caller)
+    rerun = actor and _may_rerun(run)
     item = {
         key: run.get(key)
         for key in (
@@ -274,6 +299,7 @@ def _describe_run(
             "reason",
             "state_rev",
             "started_by",
+            "started_via",
             "started_at",
             "deadline_utc",
             "finished_at",
@@ -320,6 +346,7 @@ def _describe_run(
                 "note": step.get("note") or "",
                 "can_decide": row["step_key"] in decidable,
                 "choices": _CHOICES.get(str(row.get("state")), []) if actor and run.get("state") == "held" else [],
+                "can_rerun": rerun and row.get("state") == "failed",
             }
         )
     return item
@@ -436,16 +463,37 @@ async def _step_rows(
                 # step runs on the hosts an earlier one ran on.
                 "host_ids": list(plan.target_host_ids),
                 "credential_id": int(credential_id),
+                # Not stored: the groups a schedule compares with the
+                # maintenance windows before it starts a run that commits.
+                "window_group_ids": [] if plan.dry_run else list(plan.target_group_ids),
             }
         )
     return rows, errors, committing
 
 
-@router.post("/api/workflows/{workflow_id}/start", status_code=201)
-@scoped("workflow")
-async def start_workflow(workflow_id: int, body: WorkflowStart, request: Request):
-    """Start a run of the workflow as the caller. Every job step will run
-    as them, with their own credential."""
+@dataclass(frozen=True)
+class CheckedStart:
+    """A start that passed every check for its caller: what ``db.create_workflow_run`` stores."""
+
+    workflow: dict
+    caller: _Caller
+    inputs: dict
+    steps: list[dict]
+    # The keys of the steps that commit.
+    committing: list[str]
+
+
+async def check_start(request: Request, workflow_id: int, body: WorkflowStart) -> CheckedStart:
+    """Every check of a start for the caller as they are now, storing
+    nothing: the workflow is shared with them, it is the version they were
+    shown, the inputs are valid, every step's saved job passes as a launch
+    of theirs with a credential of their own, and a workflow that commits
+    is confirmed. Raises the refusal.
+
+    A start by hand asks it for the signed-in caller. A schedule asks it
+    when it is saved and resumed, and again at each due start for its
+    creator as they are then; a chat command asks it for the Plexus user
+    the chat account is linked to (``MappedUserRequest``)."""
     row, caller = await _require_workflow(request, workflow_id)
     lookups = await _lookups(request, caller)
     if not lookups.can_start:
@@ -462,7 +510,11 @@ async def start_workflow(workflow_id: int, body: WorkflowStart, request: Request
             },
         )
     names = {str(f.get("name")) for f in row.get("inputs_schema") or [] if isinstance(f, dict)}
-    graph, errors = workflow_graph.check_graph(row.get("graph") or {}, input_names=names)
+    graph, errors = workflow_graph.check_graph(
+        row.get("graph") or {},
+        input_names=names,
+        task_outputs=await lookups.task_outputs(row.get("graph") or {}),
+    )
     errors += (await _inspect(graph, lookups))[0]
     if errors:
         raise _refusal({}, errors)
@@ -488,14 +540,27 @@ async def start_workflow(workflow_id: int, body: WorkflowStart, request: Request
                 "commit_steps": committing,
             },
         )
+    return CheckedStart(row, caller, inputs, steps, committing)
+
+
+async def start_workflow_from_request(
+    workflow_id: int, body: WorkflowStart, request: Request, *, via: str = "", context: str = ""
+) -> dict:
+    """Start a run of the workflow as the request's caller and answer it as
+    the API does. ``via``: ``""`` for a start by hand, ``chat`` for one a
+    chat command made. ``context`` is added to the audit line (the chat
+    preset and platform); it holds no input value."""
+    checked = await check_start(request, workflow_id, body)
+    row, caller = checked.workflow, checked.caller
     try:
         run_id = await db.create_workflow_run(
             workflow_id,
             started_by_id=caller.user_id,
             started_by=caller.username,
-            inputs=inputs,
+            inputs=checked.inputs,
             expected_version=int(row["version"]),
-            steps=steps,
+            steps=checked.steps,
+            started_via=via,
         )
     except db.WorkflowRunLimit as exc:
         raise HTTPException(409, _LIMITS[exc.code]) from exc
@@ -507,11 +572,20 @@ async def start_workflow(workflow_id: int, body: WorkflowStart, request: Request
         "jobs",
         "workflow_run.start",
         user=caller.username,
-        detail=f"started run {run_id} of workflow {workflow_id} version {row['version']}",
+        detail=f"started run {run_id} of workflow {workflow_id} version {row['version']}"
+        + (f" {context}" if context else ""),
         correlation_id=_corr_id(request),
     )
     await _advance(run_id)
     return await _view(request, run_id, caller)
+
+
+@router.post("/api/workflows/{workflow_id}/start", status_code=201)
+@scoped("workflow")
+async def start_workflow(workflow_id: int, body: WorkflowStart, request: Request):
+    """Start a run of the workflow as the caller. Every job step will run
+    as them, with their own credential."""
+    return await start_workflow_from_request(workflow_id, body, request)
 
 
 # ── Reading ──────────────────────────────────────────────────────────────────
@@ -632,6 +706,32 @@ async def resolve_workflow_step(run_id: int, step_key: str, body: StepChoice, re
         "workflow_run.resolve",
         user=caller.username,
         detail=f"run {run_id} step {step_key} choice={body.choice}",
+        correlation_id=_corr_id(request),
+    )
+    await _advance(run_id)
+    return await _view(request, run_id, caller)
+
+
+@router.post("/api/workflow-runs/{run_id}/steps/{step_key}/rerun")
+@scoped("workflow_run")
+async def rerun_workflow_step(run_id: int, step_key: str, body: RunAction, request: Request):
+    """Run a run that ended ``failed`` again from one of its failed steps
+    (the run's starter or an admin). That step and the steps behind it
+    wait again; every other step keeps its result."""
+    run, caller = await _require_run(request, run_id, act=True)
+    if (run.get("graph") or {}).get("format") != workflow_graph.FORMAT:
+        raise HTTPException(409, "This run was started by a newer Plexus and cannot be run again here.")
+    try:
+        moved = await db.rerun_workflow_run_from_step(run_id, step_key, state_rev=body.state_rev)
+    except db.WorkflowRunLimit as exc:
+        raise HTTPException(409, _LIMITS[exc.code]) from exc
+    if not moved:
+        raise await _moved_on(request, run_id, caller)
+    await _audit(
+        "jobs",
+        "workflow_run.rerun",
+        user=caller.username,
+        detail=f"run {run_id} again from step {step_key}",
         correlation_id=_corr_id(request),
     )
     await _advance(run_id)

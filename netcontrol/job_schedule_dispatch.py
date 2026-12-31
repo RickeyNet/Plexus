@@ -1,4 +1,5 @@
-"""The pass that starts the saved job of every job schedule that is due.
+"""The pass that starts the saved job, or the workflow, of every job
+schedule that is due.
 
 Design: ``docs/superpowers/specs/2026-12-29-job-schedules-design.md``
 ("Due, late and busy", "One decision across two servers").
@@ -40,6 +41,15 @@ It must start within ``job_schedule_guard.START_DEADLINE`` of its scheduled
 time: each pass cancels the ones that did not, and frees the schedules
 whose job has ended.
 
+A workflow's schedule is decided the same way (``_prepare_workflow``): the
+start is checked as the creator is now with every check of a start by hand
+(``workflow_runs.check_start``), and the workflow run is stored in the
+schedule's transaction (``db.insert_workflow_run``), so one due start makes
+one run. No job is made here: the workflow engine launches the steps, each
+as the creator. The schedule makes no other start until the whole run has
+ended, and a start is skipped while another run of the workflow (started by
+hand or from chat) is in the way.
+
 Each pass ends by telling the notification channels a schedule names how
 its runs ended (``netcontrol.job_schedule_notices.notify_pass``): the runs
 closed in this pass and any an earlier pass, or a server that stopped,
@@ -55,7 +65,7 @@ from datetime import UTC, datetime, timedelta
 import routes.database as db
 from fastapi import HTTPException
 
-from netcontrol import job_schedule_guard, job_schedule_notices
+from netcontrol import job_schedule_guard, job_schedule_notices, workflow_engine
 from netcontrol.job_schedule_calendar import (
     Occurrence,
     ScheduleRuleError,
@@ -72,6 +82,7 @@ from netcontrol.routes.shared import (
     credential_session,
     require_credential_access,
 )
+from netcontrol.schedule_wake import WORKFLOW_ENGINE_WAKE
 from netcontrol.telemetry import configure_logging, increment_metric
 
 LOGGER = configure_logging("plexus.job_schedules")
@@ -105,6 +116,8 @@ async def _prepare(row: dict, now: datetime) -> tuple[str, str, dict | None]:
     features = await caller_features(request)
     if features is not None and _WRITE_FEATURE not in features:
         return "refused", "right_lost", None
+    if row.get("target_kind") == "workflow":
+        return await _prepare_workflow(row, request, now)
     if row.get("saved_job_id") is None:
         return "refused", "saved_job_deleted", None
     if row.get("credential_id") is None:
@@ -161,6 +174,50 @@ async def _prepare(row: dict, now: datetime) -> tuple[str, str, dict | None]:
     return "launch", "", job
 
 
+async def _prepare_workflow(row: dict, request: MappedUserRequest, now: datetime) -> tuple[str, str, dict | None]:
+    """``_prepare`` for a workflow's schedule, with the creator as
+    ``request``: ``launch`` with the keywords of ``db.insert_workflow_run``
+    under ``workflow_run``."""
+    if row.get("workflow_deleted") or row.get("workflow_id") is None:
+        return "refused", "workflow_deleted", None
+    if row.get("credential_id") is None:
+        return "refused", "credential_deleted", None
+    try:
+        await require_credential_access(int(row["credential_id"]), session=credential_session(request))
+    except HTTPException:
+        return "refused", "credential_unavailable", None
+    try:
+        _fields, checked = await job_schedules.review_workflow(
+            request,
+            int(row["workflow_id"]),
+            int(row.get("workflow_version") or 0),
+            int(row["credential_id"]),
+            # What the creator confirmed when they reviewed it; a step that
+            # commits only since then is refused below.
+            bool(row.get("workflow_commits")),
+        )
+    except HTTPException as exc:
+        if exc.status_code >= 500:
+            raise
+        if exc.status_code == 404:
+            return "refused", "workflow_unavailable", None
+        if exc.status_code == 409:
+            return "refused", "workflow_changed", None
+        if exc.status_code == 403:
+            return "refused", "right_lost", None
+        return "refused", "workflow_check_failed", None
+    for step in checked.steps:
+        if step.get("window_group_ids") and await job_schedule_guard.window_block(step["window_group_ids"], now):
+            return "skipped", "maintenance_window", None
+    run = {
+        "started_by_id": int(row["creator_id"]),
+        "started_by": checked.caller.username,
+        "inputs": checked.inputs,
+        "steps": checked.steps,
+    }
+    return "launch", "", {"workflow_run": run}
+
+
 async def _decision(row: dict, now: datetime) -> dict | None:
     """What to store for the due schedule ``row`` at ``now`` (the keys of
     ``db.decide_job_schedule_run``); ``None`` when it is not due."""
@@ -172,6 +229,7 @@ async def _decision(row: dict, now: datetime) -> dict | None:
         "cursor": row["next_due_utc"],
         "saved_job_id": row.get("saved_job_id"),
         "credential_id": row.get("credential_id"),
+        "workflow_id": row.get("workflow_id"),
         "due_utc": _iso(cursor),
         "next_due_utc": None,
     }
@@ -206,6 +264,8 @@ async def _decision(row: dict, now: datetime) -> dict | None:
     if now - candidate.utc > LATE_AFTER:
         return {**decision, "outcome": "missed", "reason": "seen_too_late"}
     outcome, reason, job = await _prepare(row, now)
+    if job is not None and "workflow_run" in job:
+        return {**decision, "outcome": outcome, "reason": reason, "workflow_run": job["workflow_run"]}
     return {**decision, "outcome": outcome, "reason": reason, "job": job}
 
 
@@ -238,6 +298,28 @@ async def _dispatch_one(schedule_id: int) -> dict | None:
             LOGGER.warning(
                 "job schedule %s: job %s was made but not announced: %s", schedule_id, job_id, type(exc).__name__
             )
+    run_id = result.get("workflow_run_id")
+    if run_id is not None:
+        await _audit(
+            "jobs",
+            "workflow_run.start",
+            user=str(row.get("creator_name") or ""),
+            detail=(
+                f"started run {run_id} of workflow {row.get('workflow_id')} version {row.get('workflow_version')} "
+                f"via=schedule:{schedule_id}"
+            ),
+        )
+        try:
+            # The first steps now; a failure leaves them to the engine's next pass.
+            await workflow_engine.advance_run(int(run_id))
+        except Exception as exc:
+            LOGGER.warning(
+                "job schedule %s: workflow run %s was made but not moved on: %s",
+                schedule_id,
+                run_id,
+                type(exc).__name__,
+            )
+        WORKFLOW_ENGINE_WAKE.wake()
     if result.get("outcome"):
         increment_metric(f"jobs.schedule.{result['outcome']}")
         await _audit(
@@ -249,6 +331,7 @@ async def _dispatch_one(schedule_id: int) -> dict | None:
                 f"due={decision.get('due_utc')} decision={result['outcome']}"
                 + (f" reason={result['reason']}" if result.get("reason") else "")
                 + (f" job={job_id}" if job_id is not None else "")
+                + (f" workflow_run={run_id}" if run_id is not None else "")
                 + (f" paused={result['paused']}" if result.get("paused") else "")
             ),
         )

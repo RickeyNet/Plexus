@@ -79,6 +79,11 @@ export interface ChatJobPreset {
   saved_job_name: string | null;
   saved_job_missing: boolean;
   saved_job_changed: boolean;
+  /** Set for a preset that starts a workflow. */
+  workflow_id?: number | null;
+  workflow_name?: string | null;
+  workflow_missing?: boolean;
+  workflow_changed?: boolean;
   targets: string;
   commit: boolean;
   enabled: boolean;
@@ -91,7 +96,11 @@ export type ChatJobPresetCreate = {
   description: string;
   commit: boolean;
   enabled: boolean;
-} & ({ job_id: number } | { saved_job_id: number; saved_job_version: number });
+} & (
+  | { job_id: number }
+  | { saved_job_id: number; saved_job_version: number }
+  | { workflow_id: number; workflow_version: number }
+);
 
 export type ChatOutcome = 'ok' | 'denied' | 'unmapped' | 'error' | 'unknown' | 'rate_limited';
 

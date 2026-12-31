@@ -472,7 +472,8 @@ does not change a job that is waiting or running.
 
 ## Schedules
 
-A schedule runs a [saved job](#saved-jobs) once or on a calendar, with
+A schedule runs a [saved job](#saved-jobs) or a
+[workflow](workflows.md#start-a-run-on-a-schedule) once or on a calendar, with
 nobody at the keyboard. It runs as the person who made it, with a
 credential of theirs. Open **Change > Delegator > Schedules**.
 
@@ -492,7 +493,10 @@ You see your own schedules. An admin sees everyone's. Each row shows:
 - **Needs attention** when Plexus paused the schedule, or when something it
   points to is gone. The row says why.
 
-The search covers the name, the saved job and the owner. The list refreshes
+A schedule of a workflow shows **Workflow** and its name in place of the
+saved job, and its **Last result** is how the whole run ended.
+
+The search covers the name, the saved job or workflow and the owner. The list refreshes
 every 30 seconds.
 
 ### Create and edit
@@ -500,10 +504,12 @@ every 30 seconds.
 **+ New Schedule** needs **Modify** on `jobs`. The dialog asks for:
 
 - **Name.**
-- **Saved job.** One you can see. A saved job that asks for a field at
-  launch, or runs on ad-hoc addresses, cannot be scheduled and is greyed
-  out: copy it to a saved job that fixes those fields, then schedule the
-  copy.
+- **Saved job or workflow.** One you can see. A saved job that asks for a
+  field at launch, or runs on ad-hoc addresses, cannot be scheduled and is
+  greyed out: copy it to a saved job that fixes those fields, then schedule
+  the copy. Workflows are listed under the saved jobs; see
+  [Start a run on a schedule](workflows.md#start-a-run-on-a-schedule) for
+  what is different for them.
 - **Credential.** One of your own. The one you last used for that saved job
   is filled in.
 - **Time zone.** An IANA name such as `America/New_York` or `UTC`. It starts
@@ -545,7 +551,8 @@ All four need **Modify** on `jobs`.
   that commits asks first. This is an ordinary launch of the saved job: it
   is not listed under the schedule's past runs, and the next start stays as
   it is. If the saved job was changed after the schedule was reviewed, the
-  launch is refused: edit the schedule to review it first.
+  launch is refused: edit the schedule to review it first. It is not
+  offered for a schedule of a workflow: start the workflow by hand.
 - **Delete.** Its owner or an admin. The schedule never runs again and
   leaves the list. Jobs it already started are untouched.
 
@@ -563,11 +570,138 @@ there.
 | **Scheduled for** | The start, as the clock of the schedule's time zone showed it |
 | **Result** | The job's status, or **Missed**, **Skipped** or **Could not start** |
 | **What happened** | The reason in words, such as **Its credential was deleted** or **Skipped: the run before it had not ended**. For a missed start after an outage, also the range of earlier starts that were given up with it |
-| **Job** | A link that opens the job in **Assignments**. **No job** when the start made none. A job you may not see, or one that retention removed, has no link |
+| **Job** | A link that opens the job in **Assignments**, or for a schedule of a workflow the page of the run. **No job** (**No run**) when the start made none. A job or run you may not see, or one that retention removed, has no link |
 
 A start that could not run is listed like any other, so a schedule that
 stopped working shows when and why. [What happens when a start comes
 due](#api) explains each result.
+
+## Workflows
+
+A workflow runs saved jobs as steps. A link between two steps says what
+follows a success, a failure or either, so a failed change can lead to a
+rollback, and an approval step waits for a person. Open **Delegator >
+Workflows** (`/job-workflows`). You need **View** on `jobs` to read the
+workflows shared with you and **Modify** to create or copy one; only its
+owner or an admin changes or deletes it.
+
+A run is started by hand with **Start** on the workflow's row, by a
+schedule or from chat. The [Workflows guide](workflows.md) covers the three
+starts, what each one checks, the notices and who can do what. The list,
+the editor, the runs and the page of each run are described here.
+
+### The workflow list
+
+Each row shows the name, who it is shared with, the number of steps, the
+owner and when it was last started. **Needs attention** means it cannot be
+started as it is; the reason is under the name. **Start** opens the
+[start dialog](workflows.md#start-a-run-by-hand). **Edit** opens the editor,
+**View** opens it for reading when you may not change the workflow, **Copy**
+starts a new workflow of your own from it, and **Delete** removes it. Runs
+already started go on.
+
+### The workflow editor
+
+The editor shows the steps as a drawing. A step with nothing before it is at
+the top, and every link points down to the step that follows. The kind of a
+link is written on it: **on success**, **on failure** or **always**. A job
+step has a solid border, an approval step a dashed one.
+
+| To | Do this |
+|---|---|
+| Add a step | **+ Add Job Step** or **+ Add Approval Step**. The new step is selected and its fields open beside the drawing |
+| Change a step | Select it in the drawing. Give it a name; its key (the name used in the API and in runs) follows the name until you type one |
+| Say what a job step runs | Choose its **Saved job**. The step runs the saved job as it is stored: its task, devices and mode |
+| Join two steps | Select the first step. Under **What follows this step** choose **When** and **Next step**, then **Add Link**. Or choose **Pick in Drawing** and then select the next step in the drawing |
+| Change or remove a link | Under **What follows this step**, change the kind in the list or select **Remove** |
+| Join after several steps | A step with more than one step before it waits until all of them have ended. **It runs when** says whether one followed link is enough or every link must be followed |
+| Wait for a person | In an approval step set the **Time limit**, a note for the approver and, as an admin, the access groups whose members may approve |
+| Ask for a value at the start | Add a field under **Inputs asked at the start**. A secret cannot be asked for |
+| Pass a value to a step | Under **Inputs** of a job step, choose a workflow input or an output of an earlier step for an input the saved job leaves open |
+| Run on some devices only | Under **Devices**, choose the devices an earlier step finished on or failed on |
+
+A link that would lead back to a step the run has already passed is not
+added. The editor says which two steps would form the circle.
+
+A task's own outputs are offered for a step after the workflow has been
+saved with that step. Until then a later step can take the values every job
+gives: its status, its job number and its device counts.
+
+**Problems before you save.** A step that cannot be saved is marked in the
+drawing with the number of its problems, and the reasons are listed when you
+select it: a missing name or saved job at once, and after **Check Workflow**
+or **Save** also what the server finds, such as a saved job you may not
+launch. Nothing is saved while a step has a problem. A warning, such as two
+steps that can change the same devices at the same time, is shown at its step
+and asks you to confirm the save.
+
+**Keyboard.** Every step in the drawing is a button. Tab or the arrow keys
+move between the steps in order, Enter or Space selects one, and Escape ends
+**Pick in Drawing**. Every other part of the editor is an ordinary field.
+
+**Narrow screens.** The drawing scrolls sideways when it is wider than the
+screen. Under it, **Steps in order** lists every step with what follows it in
+words.
+
+If someone else saved the workflow while you edited it, your save is refused.
+**Load the new version** shows theirs and discards your changes.
+
+### Runs
+
+Under the workflows, **Runs** lists the runs you may see, newest first: the
+workflow, how the run ended or that it has not ended, who started it and
+when. You see a run you started, and a run of a workflow that is shared with
+you when every device of the run is in your scope; an admin sees all.
+**Run *n*** opens the page of that run.
+
+A run that ended stays in the list as long as jobs are kept (the job
+retention period, 30 days unless an admin changed it), then it is deleted
+with its steps. A run that has not ended is never deleted.
+
+### The page of a run
+
+The page (`/job-workflows/runs/<id>`) shows the steps in the order of the
+workflow as it was when the run started. It reads the run again every few
+seconds until the run has ended, so you do not reload it. A line at the top
+says how many steps have ended and which run, wait for approval or are held.
+
+| A step shows | Meaning |
+|---|---|
+| **Waiting** | Its turn has not come |
+| **Running** | Its job waits in the queue or runs |
+| **Waiting for approval** | An approval step waits for a person, until the time shown |
+| **Passed** | Its job succeeded, or the step was approved |
+| **Failed** | Its job failed, or the step was denied or nobody answered in time |
+| **Skipped** | The link that leads to it did not fire, or none of its devices was left |
+| **Held** | The step could not start or a server restart ended its job; the reason is under its name |
+| **Cancelled** | The run was cancelled or its time limit passed before the step started |
+
+**Job #*n* output** on a step opens that job's window with its log. A step
+also shows its saved job, how many devices finished, failed and were skipped,
+the values it passed on, and for an approval step who decided and their
+comment.
+
+The buttons are the ones you may use:
+
+| To do this | Who | Do this |
+|---|---|---|
+| Stop the run | The person who started it, or an admin, with **Modify** on `jobs` | **Cancel Run**. Its jobs that wait or run are cancelled and no later step starts, a rollback included |
+| Go on from a held step | The same | **Try Again**, **Continue as Failed** or **Continue as Succeeded** on the step |
+| Answer an approval step | Someone with `jobs.approve` who did not start the run, is in one of the step's access groups when it names any, and may change every device of the run | Type a comment if you want one, then **Approve Step** or **Deny Step** |
+| Run a failed run again | The person who started it, or an admin, with **Modify** on `jobs` | **Run Again from This Step** on a failed step |
+
+**Run Again from This Step** is offered on each failed step of a run that
+ended as failed. That step and every step after it run again, as the person
+who started the run, with the same inputs, devices and credential. The steps
+before it keep their results and are not run again. The jobs that already
+ran stay in the job list, and the step shows **Attempt 2**. It is the same
+run: its page and its number stay. It is not offered for a run that was
+cancelled or that its time limit ended. It is refused while another run of
+the workflow has not ended and the workflow allows one run at a time.
+
+If someone else acted on the run first, your action is refused with the
+reason and the page shows the run as it is now. Someone who only has
+**View** sees the steps and the links to the jobs, and no button.
 
 ## Watching a job
 
@@ -887,6 +1021,7 @@ days** or **Last 30 days**.
 | Launch a saved job you can see, create one, copy one | `jobs` Modify (`jobs.write`), and everything a normal launch of that job needs |
 | Save a job as a saved job | `jobs` Modify (`jobs.write`), and being the user who launched the job, or an admin |
 | See your own schedules and their past runs (an admin: everyone's) | `jobs` feature (View) |
+| Start a workflow by hand, on a schedule or from chat | See [Workflows: who can do what](workflows.md#who-can-do-what) |
 | Create a schedule | `jobs` Modify (`jobs.write`), a credential of your own, and everything a launch of that saved job needs |
 | Edit, resume or run a schedule now | `jobs` Modify (`jobs.write`), and being the person who made it |
 | Pause or delete a schedule | `jobs` Modify (`jobs.write`), and being the person who made it, or an admin |
@@ -975,6 +1110,12 @@ A schedule belongs to the person who made it and is not shared with the
 saved job: only they edit or resume it, and an admin may read, pause or
 delete it. See the [API reference](api-reference.md#jobs) for the fields.
 
+A schedule can name a workflow in place of a saved job (`workflow_id` and
+`workflow_version`). A due start then makes one workflow run, and the
+schedule waits for and reports the result of the whole run. The rules
+below hold with the differences listed under
+[Start a run on a schedule](workflows.md#start-a-run-on-a-schedule).
+
 When a start comes due, Plexus launches the saved job as the schedule's
 creator, with the credential they chose. It is an ordinary job in the
 queue, with the same output, approval and cancel controls. Every launch
@@ -1054,6 +1195,10 @@ full link. For a start that made no job, the link goes to the saved jobs.
   `schedule_name`, `saved_job_name`, `run_id`, `job_id`, `result` (`failed`,
   `partial`, `cancelled`, `not_started`, `success`), `reason`,
   `scheduled_for`, `failed_devices`, `failed_device_count` and `job_url`.
+  For a schedule of a workflow it also has `workflow_name` and
+  `workflow_run_id`, the result is that of the whole run (never `partial`),
+  no device is listed and `job_url` leads to the run's page. See
+  [Workflows: notices](workflows.md#notices).
   A PagerDuty, ServiceNow, Jira or Opsgenie channel opens an event or
   ticket for each notice and does not close it.
 

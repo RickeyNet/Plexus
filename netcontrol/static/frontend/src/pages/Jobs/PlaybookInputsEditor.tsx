@@ -23,10 +23,13 @@ interface SchemaEditorProps {
   errors: Record<string, string>;
   /** Where the loaded schema came from; `code` means the task's class declares it. */
   source?: 'stored' | 'code' | 'none';
+  /** The group's name and the line under it, for inputs that are not a task's. */
+  title?: string;
+  help?: string;
 }
 
 /** Edits the typed inputs the run dialog asks for: one block per field. */
-export function InputSchemaEditor({ rows, onChange, errors, source }: SchemaEditorProps) {
+export function InputSchemaEditor({ rows, onChange, errors, source, title = 'Run inputs', help }: SchemaEditorProps) {
   const fid = useId();
 
   function update(i: number, patch: Partial<SchemaRow>) {
@@ -41,11 +44,11 @@ export function InputSchemaEditor({ rows, onChange, errors, source }: SchemaEdit
 
   return (
     <div className="form-group" role="group" aria-labelledby={`${fid}-title`}>
-      <span className="form-label" id={`${fid}-title`}>Run inputs</span>
+      <span className="form-label" id={`${fid}-title`}>{title}</span>
       <div className="form-help">
-        {source === 'code'
+        {help ?? (source === 'code'
           ? 'These inputs are declared in the task code. Changing them here saves a copy that overrides the code; remove every field to go back to the code version.'
-          : 'Fields the run dialog asks for. Their values reach the task as inputs (Python: self.inputs; Ansible: extra vars).'}
+          : 'Fields the run dialog asks for. Their values reach the task as inputs (Python: self.inputs; Ansible: extra vars).')}
       </div>
       {rows.map((row, i) => {
         const err = (attr: string) => errors[`${i}.${attr}`];

@@ -639,6 +639,8 @@ def _notice_state(alert: dict) -> str:
         return str(alert.get("result_text") or "Run ended")
     if is_workflow_approval(alert):
         return "Waits for approval"
+    if is_workflow_run(alert):
+        return str(alert.get("result_text") or "Run ended")
     return "Raised"
 
 
@@ -675,6 +677,7 @@ def templated_notice(cfg: ChannelConfig, alert: dict) -> dict:
         or is_down_summary(alert)
         or is_job_schedule(alert)
         or is_workflow_approval(alert)
+        or is_workflow_run(alert)
         or not (cfg.title_template or cfg.body_template)
     ):
         return alert
@@ -886,6 +889,28 @@ def is_workflow_approval(alert: dict) -> bool:
     return alert.get("event") == "workflow_approval"
 
 
+def is_workflow_run(alert: dict) -> bool:
+    """Whether the notice says how a workflow run ended
+    (``netcontrol.workflow_notices.build_run_notice``), not an alert: it
+    carries ``workflow_id``, ``workflow_name``, ``run_id``, ``result``
+    (``failed`` or ``cancelled``) with ``result_text``, ``reason``,
+    ``started_by``, ``started_via``, ``failed_step_count`` and
+    ``run_path`` / ``run_url``."""
+    return alert.get("event") == "workflow_run"
+
+
+_WORKFLOW_RUN_FIELDS = (
+    "workflow_id",
+    "workflow_name",
+    "run_id",
+    "result",
+    "reason",
+    "started_by",
+    "started_via",
+    "failed_step_count",
+    "run_url",
+)
+
 _WORKFLOW_APPROVAL_FIELDS = (
     "workflow_id",
     "workflow_name",
@@ -906,6 +931,8 @@ def _notice_fields(alert: dict) -> dict:
         return {k: alert.get(k) for k in _JOB_SCHEDULE_FIELDS}
     if is_workflow_approval(alert):
         return {k: alert.get(k) for k in _WORKFLOW_APPROVAL_FIELDS}
+    if is_workflow_run(alert):
+        return {k: alert.get(k) for k in _WORKFLOW_RUN_FIELDS}
     return {}
 
 
@@ -913,6 +940,8 @@ _JOB_SCHEDULE_FIELDS = (
     "schedule_id",
     "schedule_name",
     "saved_job_name",
+    "workflow_name",
+    "workflow_run_id",
     "run_id",
     "job_id",
     "result",
@@ -954,6 +983,9 @@ def alert_summary(alert: dict) -> str:
     if is_workflow_approval(alert):
         sev = _severity_label(alert.get("severity", "warning")).upper()
         return f"[Plexus][{sev}] Workflow {alert.get('workflow_name')}: {alert.get('step_name')} waits for approval"
+    if is_workflow_run(alert):
+        sev = _severity_label(alert.get("severity", "warning")).upper()
+        return f"[Plexus][{sev}] Workflow {alert.get('workflow_name')}: run {alert.get('run_id')} {str(alert.get('result_text') or '').lower()}"
     host = alert.get("hostname") or f"host {alert.get('host_id', '?')}"
     sev = "RESOLVED" if is_recovery(alert) else _severity_label(alert.get("severity", "warning")).upper()
     metric = alert.get("metric", "alert")
@@ -1077,6 +1109,8 @@ def format_webhook(alert: dict) -> dict:
             if is_job_schedule(alert)
             else "jobs.workflow.approval"
             if is_workflow_approval(alert)
+            else "jobs.workflow.run"
+            if is_workflow_run(alert)
             else "monitoring.alert"
         ),
         "alert_id": alert.get("alert_id"),
@@ -1145,9 +1179,13 @@ def alert_facts(alert: dict) -> list[tuple[str, str]]:
         facts = [
             ("Schedule", str(alert.get("schedule_name") or "")),
             ("Result", str(alert.get("result_text") or "")),
-            ("Saved job", str(alert.get("saved_job_name") or "")),
+            ("Workflow", str(alert.get("workflow_name") or ""))
+            if alert.get("workflow_name")
+            else ("Saved job", str(alert.get("saved_job_name") or "")),
             ("Scheduled for", str(alert.get("scheduled_for") or "")),
         ]
+        if alert.get("workflow_run_id") is not None:
+            facts.append(("Workflow run", str(alert.get("workflow_run_id"))))
         if alert.get("failed_device_count"):
             facts.append(("Failed devices", str(alert.get("failed_device_count"))))
         if alert.get("job_id") is not None:
@@ -1159,6 +1197,13 @@ def alert_facts(alert: dict) -> list[tuple[str, str]]:
             ("Step", str(alert.get("step_name") or "")),
             ("Started by", str(alert.get("started_by") or "")),
             ("Answer by", str(alert.get("deadline_utc") or "")),
+        ]
+    if is_workflow_run(alert):
+        return [
+            ("Workflow", str(alert.get("workflow_name") or "")),
+            ("Result", str(alert.get("result_text") or "")),
+            ("Run", str(alert.get("run_id") or "")),
+            ("Started by", str(alert.get("started_by") or "")),
         ]
     host = alert.get("hostname") or f"host {alert.get('host_id', '?')}"
     facts = [("Host", str(host)), ("Severity", sev.upper()), ("Metric", str(alert.get("metric", "")))]
@@ -1203,7 +1248,7 @@ def format_teams(alert: dict) -> dict:
                 "activityTitle": "Plexus job schedule"
                 if is_job_schedule(alert)
                 else "Plexus workflow"
-                if is_workflow_approval(alert)
+                if is_workflow_approval(alert) or is_workflow_run(alert)
                 else "Plexus Network Monitoring Alert",
                 "facts": facts,
                 # Markdown: a blank line keeps each line of the evidence apart.
@@ -1247,7 +1292,13 @@ def build_email(
 def notice_lines(alert: dict) -> list[str]:
     """The text of a notice, line by line: the email body (without its
     signature), a ticket's description."""
-    if is_digest(alert) or is_down_summary(alert) or is_job_schedule(alert) or is_workflow_approval(alert):
+    if (
+        is_digest(alert)
+        or is_down_summary(alert)
+        or is_job_schedule(alert)
+        or is_workflow_approval(alert)
+        or is_workflow_run(alert)
+    ):
         return [str(alert.get("message", ""))]
     sev = _severity_label(alert.get("severity", "warning")).upper()
     host = alert.get("hostname") or f"host {alert.get('host_id', '?')}"

@@ -8,6 +8,9 @@ after a job ended and while a job ran. Two servers on one database make
 one job per step. Then who may start, see and cancel a run, and approval
 steps: approve, deny, the time limit, who may decide (never the person who
 started the run), a restart while one waits and the notice that one waits.
+Last, the three ways a run starts (by hand, by a schedule, from chat), each
+refused when the person it runs as may not start it, and the notice of how
+a run ended: one about the whole run, never one per step.
 
 Each pass is called directly; the app's own loops are replaced by ones that
 do nothing, so no pass runs behind a test's back. Nothing is sent to a
@@ -23,13 +26,15 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 import routes.database as db
-from netcontrol import job_schedule_guard, workflow_engine as engine
-from netcontrol.routes import notification_channels as nc
+from netcontrol import job_schedule_dispatch as dispatch, job_schedule_guard, workflow_engine as engine
+from netcontrol.chatops import commands as chat_commands, dispatcher as chat
+from netcontrol.routes import jobs as jobs_module, notification_channels as nc
 from routes.crypto import encrypt
 from routes.database import rows_to_list
 from routes.runner import BasePlaybook, LogEvent, register_playbook
 
 from mcp_helpers import admin_client, user_client
+from routes import runner
 
 API = "/api/workflows"
 RUNS = "/api/workflow-runs"
@@ -44,6 +49,11 @@ class _EngineEcho(BasePlaybook):
     display_name = "Workflow engine echo (test)"
     description = "test only"
     tags: list[str] = []
+
+    outputs_schema = [
+        {"name": "new_vlan", "type": "integer", "label": "New VLAN"},
+        {"name": "ticket", "type": "string", "label": "Ticket"},
+    ]
 
     async def run(self, hosts, credentials, template_commands=None, dry_run=True):
         yield LogEvent(level="info", message="ran")
@@ -1150,3 +1160,969 @@ def test_a_waiting_approval_step_tells_the_workflows_channels_once(env, monkeypa
     quiet = _waiting(env, name="Quiet")
     _pass()
     assert len(_queued()) == 1 and _steps(quiet)["approve"]["notified_at"]
+
+
+# ── Values and device lists handed from step to step ─────────────────────────
+
+CRED_PASSWORD = "InventedDevicePass42"
+VARIABLE_VALUE = "InventedVariableKey77"
+
+
+def _handed(run_id: int, key: str = "first") -> dict:
+    """What the step stored of its job's outputs."""
+    return _steps(run_id)[key]["outputs"]
+
+
+def _job_hosts(run_id: int, key: str) -> list[int]:
+    return sorted(json.loads(_job_row(_job_id(run_id, key))["host_ids"]))
+
+
+def _two_lists(env, link: str = "always") -> int:
+    """A step, and one step for each of its device lists behind it."""
+    return _started(
+        env,
+        [
+            _job(env, "first"),
+            _job(env, "on_ok", devices={"step": "first", "list": "ok"}),
+            _job(env, "on_failed", devices={"step": "first", "list": "failed"}),
+        ],
+        [_link("first", "on_ok", link), _link("first", "on_failed", link)],
+    )
+
+
+def test_a_step_gets_a_value_the_task_of_an_earlier_step_declared(env):
+    steps = [
+        _job(env, "first"),
+        _job(env, "second", inputs={"vlan": {"from": "step", "step": "first", "output": "new_vlan"}}),
+    ]
+    # A name the task does not declare is refused when the workflow is saved.
+    undeclared = [steps[0], _job(env, "second", inputs={"vlan": {"from": "step", "step": "first", "output": "nope"}})]
+    r = env["owner"].post(
+        API,
+        json={"name": "Undeclared", "graph": {"format": 1, "steps": undeclared, "links": [_link("first", "second")]}},
+    )
+    assert r.status_code == 422 and "does not give" in r.text
+
+    run_id = _started(env, steps, [_link("first", "second")])
+    _end(
+        _job_id(run_id, "first"),
+        "success",
+        hosts_ok=2,
+        outputs={"values": {"new_vlan": 300, "status": "forged", "job_id": 1}, "devices_ok": [], "devices_failed": []},
+    )
+    _pass()
+    assert json.loads(_job_row(_job_id(run_id, "second"))["parameters"]) == {"vlan": 300}
+    handed = _handed(run_id)
+    # The value is kept on the step; a task's value never replaces a built-in one.
+    assert handed["new_vlan"] == 300 and handed["status"] == "success"
+    assert handed["job_id"] == _job_id(run_id, "first")
+    view = env["owner"].get(f"{RUNS}/{run_id}").json()
+    assert next(s for s in view["steps"] if s["key"] == "first")["outputs"]["new_vlan"] == 300
+
+
+@pytest.mark.parametrize("value", ["not-a-number", 1, True, ["300"]])
+def test_a_value_of_the_wrong_type_blocks_the_step_and_launches_nothing(env, value):
+    """Checked like typed input: the VLAN input takes a whole number from 2
+    to 4094."""
+    run_id = _started(
+        env,
+        [
+            _job(env, "first"),
+            _job(env, "second", inputs={"vlan": {"from": "step", "step": "first", "output": "ticket"}}),
+        ],
+        [_link("first", "second")],
+    )
+    _end(_job_id(run_id, "first"), "success", hosts_ok=2, outputs={"values": {"ticket": value}})
+    _pass()
+    step = _steps(run_id)["second"]
+    if isinstance(value, list):
+        # Not a value at all: it is not kept, and the saved job's own value is used.
+        assert "ticket" not in _handed(run_id)
+        assert json.loads(_job_row(int(step["job_id"]))["parameters"]) == {"vlan": 10}
+        return
+    assert step["state"] == "blocked" and step["reason"] == "input_invalid" and step["job_id"] is None
+    assert _stored(run_id)["state"] == "held" and len(_jobs()) == 1
+
+
+def test_a_later_step_runs_only_on_the_devices_that_finished_or_only_on_the_ones_that_failed(env):
+    run_id = _two_lists(env)
+    _end(
+        _job_id(run_id, "first"),
+        "partial",
+        hosts_ok=1,
+        hosts_failed=1,
+        outputs={"values": {}, "devices_ok": [env["h1"]], "devices_failed": [env["h2"]]},
+    )
+    _pass()
+    assert _handed(run_id)["devices_ok"] == [env["h1"]] and _handed(run_id)["devices_failed"] == [env["h2"]]
+    assert _job_hosts(run_id, "on_ok") == [env["h1"]]
+    assert _job_hosts(run_id, "on_failed") == [env["h2"]]
+    # The step keeps the hosts it was started for: a list narrows one launch.
+    assert sorted(_steps(run_id)["on_ok"]["host_ids"]) == sorted([env["h1"], env["h2"]])
+
+
+def test_a_list_never_adds_a_device_the_step_was_not_started_for(env):
+    async def _outside():
+        return await db.add_host(env["g2"], "we-edge1", "192.0.2.90", address_confirmed=True)
+
+    outside = _run(_outside())
+    run_id = _two_lists(env)
+    _end(
+        _job_id(run_id, "first"),
+        "success",
+        hosts_ok=2,
+        outputs={"values": {}, "devices_ok": [env["h1"], outside], "devices_failed": []},
+    )
+    _pass()
+    assert _job_hosts(run_id, "on_ok") == [env["h1"]]
+
+
+def test_a_step_whose_list_is_empty_is_skipped_and_the_run_goes_on(env):
+    run_id = _started(
+        env,
+        [
+            _job(env, "first"),
+            _job(env, "on_ok", devices={"step": "first", "list": "ok"}),
+            _job(env, "on_failed", devices={"step": "first", "list": "failed"}),
+            _job(env, "after_failed"),
+        ],
+        [_link("first", "on_ok"), _link("first", "on_failed"), _link("on_failed", "after_failed", "always")],
+    )
+    _end(
+        _job_id(run_id, "first"),
+        "success",
+        hosts_ok=2,
+        outputs={"values": {}, "devices_ok": [env["h1"], env["h2"]], "devices_failed": []},
+    )
+    _pass()
+    step = _steps(run_id)["on_failed"]
+    assert step["state"] == "skipped" and step["reason"] == "no_devices" and step["job_id"] is None
+    assert _job_hosts(run_id, "on_ok") == sorted([env["h1"], env["h2"]])
+    assert _stored(run_id)["state"] == "running"
+    _end(_job_id(run_id, "on_ok"), "success", hosts_ok=2)
+    _pass()
+    # Nothing ran on no device, so nothing follows it, and nothing failed.
+    assert _states(run_id)["after_failed"] == "skipped"
+    assert _stored(run_id)["state"] == "success" and len(_jobs()) == 2
+
+
+def test_a_step_behind_a_skipped_step_has_no_devices_from_it(env):
+    run_id = _started(
+        env,
+        [
+            _job(env, "first"),
+            _job(env, "rollback"),
+            _job(env, "tidy", devices={"step": "rollback", "list": "ok"}),
+        ],
+        [_link("first", "rollback", "failure"), _link("first", "tidy", "always"), _link("rollback", "tidy", "always")],
+    )
+    _end(_job_id(run_id, "first"), "success", hosts_ok=2)
+    _pass()
+    assert _states(run_id) == {"first": "success", "rollback": "skipped", "tidy": "skipped"}
+    assert _steps(run_id)["tidy"]["reason"] == "no_devices" and len(_jobs()) == 1
+
+
+def test_a_job_that_did_not_name_its_devices_holds_the_step_that_needs_the_list(env):
+    """A job from before the lists were kept, or one whose end no runner
+    reported: never a run on every device instead."""
+    run_id = _two_lists(env)
+    _end(_job_id(run_id, "first"), "success", hosts_ok=2)
+    assert _job_row(_job_id(run_id, "first"))["outputs_json"] is None
+    _pass()
+    for key in ("on_ok", "on_failed"):
+        step = _steps(run_id)[key]
+        assert step["state"] == "blocked" and step["reason"] == "devices_unknown" and step["job_id"] is None
+    assert _stored(run_id)["state"] == "held" and len(_jobs()) == 1
+    view = env["owner"].get(f"{RUNS}/{run_id}").json()
+    assert "did not say which devices" in next(s for s in view["steps"] if s["key"] == "on_ok")["reason_text"]
+
+
+def test_after_a_restart_a_step_still_gets_the_value_and_the_list_stored_with_the_job(env):
+    """The job's end and what it hands on are one write, and the step copies
+    them once: a pass on any server, any time later, reads the same."""
+    run_id = _started(
+        env,
+        [
+            _job(env, "first"),
+            _job(
+                env,
+                "second",
+                devices={"step": "first", "list": "ok"},
+                inputs={"vlan": {"from": "step", "step": "first", "output": "new_vlan"}},
+            ),
+            _job(env, "third", devices={"step": "first", "list": "ok"}),
+        ],
+        [_link("first", "second", "always"), _link("second", "third", "always")],
+    )
+    first = _job_id(run_id, "first")
+    _end(
+        first,
+        "partial",
+        hosts_ok=1,
+        hosts_failed=1,
+        outputs={"values": {"new_vlan": 44}, "devices_ok": [env["h2"]], "devices_failed": [env["h1"]]},
+    )
+    _pass()
+    _pass()
+    # The first job is gone (retention): the step's own copy still serves.
+    _end(
+        _job_id(run_id, "second"), "success", hosts_ok=1, outputs={"values": {}, "devices_ok": [], "devices_failed": []}
+    )
+
+    async def _forget():
+        conn = await db.get_db()
+        try:
+            await conn.execute("UPDATE jobs SET outputs_json = NULL WHERE id = ?", (first,))
+            await conn.commit()
+        finally:
+            await conn.close()
+
+    _run(_forget())
+    _pass()
+    assert json.loads(_job_row(_job_id(run_id, "second"))["parameters"]) == {"vlan": 44}
+    assert _job_hosts(run_id, "second") == [env["h2"]] and _job_hosts(run_id, "third") == [env["h2"]]
+    assert len(_jobs()) == 3
+
+
+@register_playbook
+class _EngineOutputs(BasePlaybook):
+    filename = "workflow_engine_outputs_test.py"
+    display_name = "Workflow engine outputs (test)"
+    description = "test only"
+    tags: list[str] = []
+    outputs_schema = [
+        {"name": "new_vlan", "type": "integer", "label": "New VLAN"},
+        {"name": "ticket", "type": "string"},
+        {"name": "leaked", "type": "string"},
+        {"name": "saved", "type": "boolean"},
+    ]
+
+    async def run(self, hosts, credentials, template_commands=None, dry_run=True):
+        yield self.output("new_vlan", 7)
+        yield self.output("new_vlan", 300)
+        yield self.output("ticket", 12)
+        yield self.output("saved", True)
+        yield self.output("undeclared", "x")
+        yield self.output("leaked", f"enable secret {credentials['password']}")
+        yield self.log_success("Finished processing", host="we-sw1")
+        yield self.log_error("no route to host", host="we-sw2")
+
+
+def _executed(hosts: list[dict]) -> tuple[runner.PlaybookResult, list[LogEvent]]:
+    events: list[LogEvent] = []
+
+    async def _keep(event):
+        events.append(event)
+
+    result = _run(runner.execute_playbook(_EngineOutputs, hosts, {"password": CRED_PASSWORD}, [], True, _keep))
+    return result, events
+
+
+def test_a_task_hands_on_its_declared_values_and_names_the_devices_it_finished_and_failed_on():
+    hosts = [
+        {"id": 11, "hostname": "we-sw1", "ip_address": "192.0.2.71"},
+        {"id": 12, "hostname": "we-sw2", "ip_address": "192.0.2.72"},
+        {"id": 13, "hostname": "we-sw3", "ip_address": "192.0.2.73"},
+    ]
+    result, events = _executed(hosts)
+    # The last value of a name; the wrong type and the undeclared name are dropped.
+    assert {k: v for k, v in result.outputs.items() if k != "leaked"} == {"new_vlan": 300, "saved": True}
+    lines = [e.message for e in events]
+    assert any("'new_vlan' was set more than once" in line for line in lines)
+    assert any("'ticket' was dropped" in line and "not text" in line for line in lines)
+    assert any("'undeclared' is not declared" in line for line in lines)
+    # No value is written to the log, and no event of the value's own kind reaches it.
+    assert not any(CRED_PASSWORD in line or "300" in line for line in lines)
+    assert all(type(e) is LogEvent for e in events)
+    assert result.ok_hosts == ["we-sw1"] and result.failed_hosts == ["we-sw2"]
+
+    outputs, dropped = jobs_module.job_outputs(result, hosts, {CRED_PASSWORD})
+    # The device that reported nothing is in neither list.
+    assert outputs == {"values": {"new_vlan": 300, "saved": True}, "devices_ok": [11], "devices_failed": [12]}
+    assert dropped == ["leaked"]
+
+
+def test_a_task_that_declares_too_much_or_a_built_in_name_has_no_outputs():
+    def declared(schema):
+        return runner.declared_outputs(type("T", (BasePlaybook,), {"outputs_schema": schema}))
+
+    assert declared([{"name": "ticket"}, {"name": "count", "type": "integer"}]) == {
+        "ticket": "string",
+        "count": "integer",
+    }
+    assert declared([{"name": f"v{i}"} for i in range(runner.MAX_OUTPUTS)]) != {}
+    for schema in (
+        [{"name": f"v{i}"} for i in range(runner.MAX_OUTPUTS + 1)],
+        [{"name": "status"}],
+        [{"name": "devices_ok"}],
+        [{"name": "ticket"}, {"name": "ticket"}],
+        [{"name": "key", "type": "secret"}],
+        [{"name": "9lives"}],
+        ["ticket"],
+    ):
+        assert declared(schema) == {}, schema
+    assert runner.declared_outputs(None) == {}
+
+
+@pytest.mark.parametrize(
+    "leak",
+    [
+        CRED_PASSWORD,
+        f"username netops secret {CRED_PASSWORD} privilege 15",
+        CRED_PASSWORD.upper(),
+        VARIABLE_VALUE,
+    ],
+)
+def test_a_value_that_holds_a_secret_is_not_stored_shown_or_passed_on(env, leak):
+    """Left out whole, in any form the log scrubber knows: not masked and
+    kept, because a masked value would still be passed to the next job."""
+    result = runner.PlaybookResult(status="success", hosts_ok=2, outputs={"ticket": leak, "new_vlan": 300})
+    hosts = [{"id": env["h1"], "hostname": "we-sw1", "ip_address": "192.0.2.71"}]
+    outputs, dropped = jobs_module.job_outputs(result, hosts, {CRED_PASSWORD, VARIABLE_VALUE})
+    assert outputs["values"] == {"new_vlan": 300} and dropped == ["ticket"]
+    # The run did not name its devices: no list is made up.
+    assert "devices_ok" not in outputs and "devices_failed" not in outputs
+
+    run_id = _started(
+        env,
+        [
+            _job(env, "first"),
+            _job(env, "second", inputs={"note": {"from": "step", "step": "first", "output": "ticket"}}),
+        ],
+        [_link("first", "second")],
+    )
+    first = _job_id(run_id, "first")
+    _run(db.start_job(first))
+    _run(jobs_module._finish_with_outputs(first, result, hosts, {CRED_PASSWORD, VARIABLE_VALUE}))
+    _pass()
+    second = _job_row(_job_id(run_id, "second"))
+    # The saved job's own value is used; the secret reached no table and no answer.
+    assert json.loads(second["parameters"]) == {"vlan": 10}
+    stored = json.dumps([_jobs(), _run(_rows("SELECT * FROM workflow_run_steps")), _stored(run_id)], default=str)
+    view = env["owner"].get(f"{RUNS}/{run_id}").text
+    events = json.dumps(_run(_rows("SELECT * FROM job_events")), default=str)
+    for text in (stored, view, events):
+        assert leak not in text and leak.lower() not in text.lower()
+    assert "'ticket' was dropped" in events
+
+
+def test_a_secret_reference_handed_on_as_a_value_blocks_the_step(env):
+    """A value is data: it cannot make the next job read a secret variable."""
+    _run(db.create_secret_variable("we_key", encrypt(VARIABLE_VALUE)))
+    run_id = _started(
+        env,
+        [
+            _job(env, "first"),
+            _job(env, "second", inputs={"note": {"from": "step", "step": "first", "output": "ticket"}}),
+        ],
+        [_link("first", "second")],
+    )
+    _end(_job_id(run_id, "first"), "success", hosts_ok=2, outputs={"values": {"ticket": "{{secret.we_key}}"}})
+    _pass()
+    step = _steps(run_id)["second"]
+    assert step["state"] == "blocked" and step["reason"] == "input_invalid" and step["job_id"] is None
+    assert len(_jobs()) == 1
+
+
+def test_a_value_cannot_fill_a_secret_input_and_a_run_input_cannot_name_a_secret(env):
+    _run(db.update_playbook(env["echo"], input_schema=[*SCHEMA, {"name": "key", "type": "secret", "label": "Key"}]))
+    r = env["owner"].post(
+        SAVED,
+        json={
+            "name": "Keyed",
+            "playbook_id": env["echo"],
+            "inventory_group_id": env["g1"],
+            "inputs": {"vlan": 10},
+            "visibility": "everyone",
+            "prompt": {"inputs": ["vlan", "note", "key"]},
+        },
+    )
+    assert r.status_code == 201, r.text
+    env["keyed"] = int(r.json()["id"])
+    for binding in ({"from": "step", "step": "first", "output": "ticket"}, {"from": "input", "name": "which"}):
+        graph = {
+            "format": 1,
+            "steps": [_job(env, "first"), _job(env, "second", "keyed", inputs={"key": binding})],
+            "links": [_link("first", "second")],
+        }
+        r = env["owner"].post(
+            API,
+            json={"name": "Keyed rollout", "graph": graph, "inputs_schema": [{"name": "which", "type": "string"}]},
+        )
+        assert r.status_code == 422, r.text
+        assert {(e["step"], e["code"]) for e in r.json()["detail"]["steps"]} == {("second", "binding_secret")}
+
+    # A run input that is a secret reference is refused at the start, and stored nowhere.
+    wid = _workflow(
+        env,
+        [_job(env, "first", inputs={"note": {"from": "input", "name": "which"}})],
+        [],
+        inputs_schema=[{"name": "which", "type": "string"}],
+    )
+    r = _start(env, wid, inputs={"which": "{{secret.we_key}}"})
+    assert r.status_code == 422 and "inputs.which" in r.json()["detail"]["fields"]
+    assert _jobs() == [] and _run(_rows("SELECT id FROM workflow_runs")) == []
+
+
+# ── A failed run again from a failed step, past runs and retention ───────────
+
+
+async def _write(sql: str, params: tuple = ()) -> None:
+    conn = await db.get_db()
+    try:
+        await conn.execute(sql, params)
+        await conn.commit()
+    finally:
+        await conn.close()
+
+
+def _failed_change(env, **fields) -> int:
+    """A check, a change, then a verify after its success or a rollback
+    after its failure. The change failed and the rollback ran: the run
+    ended ``failed``."""
+    run_id = _started(
+        env,
+        [_job(env, "check"), _job(env, "change"), _job(env, "verify"), _job(env, "rollback")],
+        [_link("check", "change"), _link("change", "verify"), _link("change", "rollback", "failure")],
+        **fields,
+    )
+    _end(_job_id(run_id, "check"), "success", hosts_ok=2)
+    _pass()
+    _end(_job_id(run_id, "change"), "failed", hosts_failed=2)
+    _pass()
+    _end(_job_id(run_id, "rollback"), "success", hosts_ok=2)
+    _pass()
+    assert _stored(run_id)["state"] == "failed"
+    assert _states(run_id) == {"check": "success", "change": "failed", "verify": "skipped", "rollback": "success"}
+    return run_id
+
+
+def _offered(client, run_id: int) -> dict[str, bool]:
+    r = client.get(f"{RUNS}/{run_id}")
+    assert r.status_code == 200, r.text
+    return {step["key"]: step["can_rerun"] for step in r.json()["steps"]}
+
+
+def test_a_failed_run_runs_again_from_its_failed_step_and_keeps_the_earlier_results(env):
+    run_id = _failed_change(env)
+    before = _steps(run_id)
+    ended = _stored(run_id)
+    # Offered on the step that failed, and on no other.
+    assert _offered(env["owner"], run_id) == {"check": False, "change": True, "verify": False, "rollback": False}
+
+    r = env["owner"].post(f"{RUNS}/{run_id}/steps/change/rerun", json={"state_rev": ended["state_rev"]})
+    assert r.status_code == 200, r.text
+    assert r.json()["state"] == "running"
+    run = _stored(run_id)
+    assert run["state"] == "running" and run["finished_at"] is None
+    assert run["state_rev"] > ended["state_rev"] and run["deadline_utc"] > ended["deadline_utc"]
+    after = _steps(run_id)
+    # The step before it keeps its result and its job: it is not run again.
+    assert after["check"]["state"] == "success" and after["check"]["job_id"] == before["check"]["job_id"]
+    assert after["check"]["attempt"] == 1 and after["check"]["outputs"] == before["check"]["outputs"]
+    # The failed step has a new job; its earlier one stays in the job list.
+    assert after["change"]["state"] == "queued" and after["change"]["attempt"] == 2
+    assert after["change"]["job_id"] not in (None, before["change"]["job_id"])
+    assert _job_row(int(before["change"]["job_id"]))["status"] == "failed" and len(_jobs()) == 4
+    # The steps behind it wait for its new result, the rollback that ran too.
+    assert after["verify"]["state"] == "waiting" and after["rollback"]["state"] == "waiting"
+    assert after["rollback"]["job_id"] is None and after["rollback"]["attempt"] == 2 and after["verify"]["attempt"] == 1
+    assert _offered(env["owner"], run_id) == {"check": False, "change": False, "verify": False, "rollback": False}
+
+    _end(_job_id(run_id, "change"), "success", hosts_ok=2)
+    _pass()
+    assert _states(run_id) == {"check": "success", "change": "success", "verify": "queued", "rollback": "skipped"}
+    _end(_job_id(run_id, "verify"), "success", hosts_ok=2)
+    _pass()
+    run = _stored(run_id)
+    assert run["state"] == "success" and run["finished_at"] is not None and len(_jobs()) == 5
+
+
+def test_a_run_that_fails_again_can_be_run_again_once_more(env):
+    run_id = _failed_change(env)
+    r = env["owner"].post(f"{RUNS}/{run_id}/steps/change/rerun", json={"state_rev": _stored(run_id)["state_rev"]})
+    assert r.status_code == 200, r.text
+    _end(_job_id(run_id, "change"), "failed", hosts_failed=2)
+    _pass()
+    assert _states(run_id)["rollback"] == "queued"
+    _end(_job_id(run_id, "rollback"), "success", hosts_ok=2)
+    _pass()
+    assert _stored(run_id)["state"] == "failed"
+    assert _offered(env["owner"], run_id)["change"] is True
+    r = env["owner"].post(f"{RUNS}/{run_id}/steps/change/rerun", json={"state_rev": _stored(run_id)["state_rev"]})
+    assert r.status_code == 200, r.text
+    assert _steps(run_id)["change"]["attempt"] == 3 and _stored(run_id)["state"] == "running"
+
+
+def test_only_the_starter_or_an_admin_runs_a_failed_run_again(env):
+    run_id = _failed_change(env, visibility="everyone")
+    rev = _stored(run_id)["state_rev"]
+    url = f"{RUNS}/{run_id}/steps/change/rerun"
+    nobody = {"check": False, "change": False, "verify": False, "rollback": False}
+
+    # Someone with View only reads the run and is offered nothing.
+    viewer = user_client(env["admin"], "we-viewer", features=["jobs"])
+    assert _offered(viewer, run_id) == nobody
+    assert viewer.get(f"{RUNS}/{run_id}").json()["can_cancel"] is False
+    assert viewer.post(url, json={"state_rev": rev}).status_code == 403
+    assert viewer.post(f"{RUNS}/{run_id}/cancel", json={"state_rev": rev}).status_code == 403
+    # Someone with Modify who did not start it sees it and cannot run it again.
+    assert _offered(env["mate"], run_id) == nobody
+    assert env["mate"].post(url, json={"state_rev": rev}).status_code == 403
+    # Someone whose scope holds none of its hosts gets the unknown-id answer.
+    assert env["edge_only"].post(url, json={"state_rev": rev}).status_code == 404
+    assert _stored(run_id)["state"] == "failed" and _stored(run_id)["state_rev"] == rev and len(_jobs()) == 3
+
+    # An old view of the run, and a step that did not fail, change nothing.
+    assert env["owner"].post(url, json={"state_rev": rev - 1}).status_code == 409
+    for key in ("check", "verify", "rollback", "no_such_step"):
+        assert env["owner"].post(f"{RUNS}/{run_id}/steps/{key}/rerun", json={"state_rev": rev}).status_code == 409
+    assert _stored(run_id)["state"] == "failed" and len(_jobs()) == 3
+
+    # An admin runs another person's run again; the step still runs as its starter.
+    r = env["admin"].post(url, json={"state_rev": rev})
+    assert r.status_code == 200, r.text
+    assert _job_row(_job_id(run_id, "change"))["launched_by"] == OWNER
+    # A second request from the view of the ended run is refused: it runs already.
+    assert env["owner"].post(url, json={"state_rev": rev}).status_code == 409
+    assert len(_jobs()) == 4
+
+
+def test_a_run_its_time_limit_ended_is_not_offered_again(env, monkeypatch):
+    run_id = _branches(env)
+    _end(_job_id(run_id, "first"), "failed", hosts_failed=2)
+    _pass()
+    _clock(monkeypatch, days=2)
+    _pass()
+    _pass()
+    run = _stored(run_id)
+    assert run["state"] == "failed" and run["reason"] == "time_limit" and _states(run_id)["first"] == "failed"
+    # Steps never got their turn: there is no result to go on from.
+    assert not any(_offered(env["owner"], run_id).values())
+    r = env["owner"].post(f"{RUNS}/{run_id}/steps/first/rerun", json={"state_rev": run["state_rev"]})
+    assert r.status_code == 409
+    assert _stored(run_id)["state"] == "failed" and len(_jobs()) == 3
+
+
+def test_a_failed_run_is_not_run_again_while_another_run_of_its_workflow_has_not_ended(env):
+    run_id = _failed_change(env)
+    rev = _stored(run_id)["state_rev"]
+    # The workflow allows one run at a time, and a new one was started.
+    r = _start(env, int(_stored(run_id)["workflow_id"]))
+    assert r.status_code == 201, r.text
+    other = int(r.json()["id"])
+    r = env["owner"].post(f"{RUNS}/{run_id}/steps/change/rerun", json={"state_rev": rev})
+    assert r.status_code == 409
+    assert _stored(run_id)["state"] == "failed" and _states(run_id)["change"] == "failed"
+    assert _stored(other)["state"] == "running" and len(_jobs()) == 4
+
+
+def test_ended_runs_stay_listed_until_the_job_retention_deletes_them_and_an_unfinished_run_stays(env, monkeypatch):
+    import netcontrol.app as app_module
+
+    old = _failed_change(env, name="Old")
+    recent = _failed_change(env, name="Recent")
+    unfinished = _started(env, [_job(env, "first"), _job(env, "second")], [_link("first", "second")], name="Open")
+    first_job = _job_id(unfinished, "first")
+    _end(first_job, "success", hosts_ok=2)
+    _pass()
+    assert _states(unfinished) == {"first": "success", "second": "queued"}
+    old_jobs = [int(row["id"]) for row in _run(_rows("SELECT id FROM jobs WHERE workflow_run_id = ?", (old,)))]
+    assert len(old_jobs) == 3
+
+    # Past runs are listed, newest first, with how each ended.
+    listed = env["owner"].get(RUNS).json()
+    assert [(run["id"], run["state"]) for run in listed] == [
+        (unfinished, "running"),
+        (recent, "failed"),
+        (old, "failed"),
+    ]
+
+    # Forty days pass for the first run and for the run that has not ended.
+    long_ago = (datetime.now(UTC) - timedelta(days=40)).isoformat()
+    _run(_write("UPDATE workflow_runs SET started_at = ?, finished_at = ? WHERE id = ?", (long_ago, long_ago, old)))
+    _run(_write("UPDATE workflow_runs SET started_at = ? WHERE id = ?", (long_ago, unfinished)))
+    _run(
+        _write(
+            "UPDATE jobs SET queued_at = ?, started_at = ?, finished_at = ? WHERE workflow_run_id = ? OR id = ?",
+            (long_ago, long_ago, long_ago, old, first_job),
+        )
+    )
+    monkeypatch.setattr(app_module, "_effective_job_retention_days", lambda: 30)
+    _run(app_module._cleanup_expired_jobs())
+
+    # The old run went with its steps and its jobs, as old jobs do.
+    assert [run["id"] for run in env["owner"].get(RUNS).json()] == [unfinished, recent]
+    assert env["owner"].get(f"{RUNS}/{old}").status_code == 404
+    assert _run(_rows("SELECT step_key FROM workflow_run_steps WHERE run_id = ?", (old,))) == []
+    assert _run(_rows("SELECT id FROM jobs WHERE id IN (?, ?, ?)", tuple(old_jobs))) == []
+    # A run that ended within the period stays with its steps and jobs.
+    assert env["owner"].get(f"{RUNS}/{recent}").status_code == 200
+    assert len(_run(_rows("SELECT id FROM jobs WHERE workflow_run_id = ?", (recent,)))) == 3
+    # A run that has not ended is never deleted, however old, nor is the job a step of it points at.
+    assert _stored(unfinished)["state"] == "running"
+    assert _steps(unfinished)["first"]["job_id"] == first_job and _job_row(first_job)["status"] == "success"
+    _end(_job_id(unfinished, "second"), "success", hosts_ok=2)
+    _pass()
+    assert _stored(unfinished)["state"] == "success"
+
+
+# ── Started by hand, by a schedule and from chat; the notice of a run's end ──
+
+SCHEDULES = "/api/job-schedules"
+PRESETS = "/api/admin/chatops/presets"
+CHAT_USER = "we-chat"
+CHAT_COMMANDS = frozenset(c.name for c in chat_commands.catalogue())
+
+
+def _at(monkeypatch, text: str) -> None:
+    """Set the database clock to a fixed instant, as a schedule counts from it."""
+    instant = datetime.fromisoformat(text).replace(tzinfo=UTC)
+
+    async def _fixed():
+        return instant
+
+    monkeypatch.setattr(db, "database_utc_now", _fixed)
+
+
+def _two_steps(env, **fields) -> int:
+    """A workflow of two dry-run steps, the second after the first succeeds."""
+    return _workflow(env, [_job(env, "first"), _job(env, "second")], [_link("first", "second")], **fields)
+
+
+def _scheduled(env, monkeypatch, wid: int, client: str = "owner", **body):
+    """Schedule workflow ``wid`` every full hour in UTC, at 08:50: the answer."""
+    _at(monkeypatch, "2027-03-01T08:50:00")
+    return env[client].post(
+        SCHEDULES,
+        json={
+            "name": "Hourly rollout",
+            "workflow_id": wid,
+            "workflow_version": 1,
+            "credential_id": env["cred"],
+            "time_zone": "UTC",
+            "rule": {"kind": "hourly", "minute": 0},
+            **body,
+        },
+    )
+
+
+def _dispatch() -> list[dict]:
+    return _run(dispatch.dispatch_pass())
+
+
+def _workflow_runs() -> list[dict]:
+    return _run(_rows("SELECT * FROM workflow_runs ORDER BY id"))
+
+
+def _schedule_runs(schedule_id: int) -> list[dict]:
+    return _run(_rows("SELECT * FROM job_schedule_runs WHERE schedule_id = ? ORDER BY due_utc", (schedule_id,)))
+
+
+def test_a_run_started_by_hand_that_fails_tells_the_workflows_channels_once_about_the_whole_run(env, monkeypatch):
+    _channels(monkeypatch, HOOK, "we-other")
+    wid = _workflow(
+        env,
+        [_job(env, "first"), _job(env, "second"), _job(env, "cleanup")],
+        [_link("first", "second"), _link("first", "cleanup", "failure")],
+        notify_channel_ids=[HOOK],
+    )
+    r = _start(env, wid)
+    assert r.status_code == 201, r.text
+    run_id = int(r.json()["id"])
+    assert r.json()["started_via"] == "" and _stored(run_id)["started_by"] == OWNER
+
+    # A step fails and the run goes on to the step behind its failure: nothing is told yet.
+    _end(_job_id(run_id, "first"), "failed", hosts_failed=2)
+    _pass()
+    assert _states(run_id) == {"first": "failed", "second": "skipped", "cleanup": "queued"}
+    assert _queued() == []
+    _end(_job_id(run_id, "cleanup"), "failed", hosts_failed=1)
+    _pass()
+    assert _stored(run_id)["state"] == "failed"
+
+    # One notice for the run, although two steps failed.
+    (notice,) = _queued()
+    assert notice["event"] == "workflow_run" and notice["run_id"] == run_id and notice["workflow_name"] == "Rollout"
+    assert (notice["result"], notice["result_text"], notice["severity"]) == ("failed", "Failed", "critical")
+    assert notice["failed_step_count"] == 2 and notice["started_by"] == OWNER and notice["started_via"] == ""
+    assert notice["run_url"] == f"/job-workflows/runs/{run_id}"
+    assert notice["message"].splitlines()[0] == f"Workflow 'Rollout': run {run_id} failed."
+    # It names no step, job or device.
+    for word in ("first", "cleanup", "we-sw1", "Job "):
+        assert word not in notice["message"]
+    assert "job_id" not in notice and "failed_devices" not in notice
+    assert nc.alert_summary(notice) == f"[Plexus][CRITICAL] Workflow Rollout: run {run_id} failed"
+    # Only the channels the workflow names, and once: later passes and a second server add nothing.
+    assert _queued("we-other") == []
+    _pass()
+    _run(engine.workflow_notices.run_notice_pass())
+    assert len(_queued()) == 1 and _stored(run_id)["notified_at"]
+
+
+def test_a_run_that_succeeds_and_one_of_a_workflow_without_channels_tell_nobody(env, monkeypatch):
+    _channels(monkeypatch, HOOK)
+    won = int(_start(env, _workflow(env, [_job(env, "only")], [], notify_channel_ids=[HOOK])).json()["id"])
+    _end(_job_id(won, "only"), "success", hosts_ok=2)
+    quiet = int(_start(env, _workflow(env, [_job(env, "only")], [], name="Quiet")).json()["id"])
+    _end(_job_id(quiet, "only"), "failed", hosts_failed=2)
+    _pass()
+    assert (_stored(won)["state"], _stored(quiet)["state"]) == ("success", "failed")
+    # Both are settled, so neither is looked at again.
+    assert _queued() == [] and _stored(won)["notified_at"] and _stored(quiet)["notified_at"]
+
+
+def test_a_cancelled_run_is_told_with_who_cancelled_it(env, monkeypatch):
+    _channels(monkeypatch, HOOK)
+    r = _start(env, _two_steps(env, notify_channel_ids=[HOOK]))
+    run_id = int(r.json()["id"])
+    r = env["owner"].post(f"{RUNS}/{run_id}/cancel", json={"state_rev": _stored(run_id)["state_rev"]})
+    assert r.status_code == 200, r.text
+    _pass()
+    _pass()
+    assert _stored(run_id)["state"] == "cancelled"
+    (notice,) = _queued()
+    assert (notice["result"], notice["severity"]) == ("cancelled", "warning")
+    assert f"Cancelled by: {OWNER}" in notice["message"]
+
+
+def test_a_due_schedule_starts_one_workflow_run_as_its_creator_and_waits_for_the_whole_run(env, monkeypatch):
+    _channels(monkeypatch, HOOK)
+    wid = _two_steps(env)
+    r = _scheduled(env, monkeypatch, wid, notify_channel_ids=[HOOK])
+    assert r.status_code == 201, r.text
+    schedule = r.json()
+    schedule_id = int(schedule["id"])
+    assert (schedule["target_kind"], schedule["workflow_id"], schedule["workflow_name"]) == ("workflow", wid, "Rollout")
+    assert schedule["saved_job_id"] is None and schedule["commit"] is False and schedule["problems"] == []
+
+    _at(monkeypatch, "2027-03-01T08:59:59")
+    assert _dispatch() == [] and _workflow_runs() == []
+
+    # Three servers see the start at once: one run, and its first step is launched as the creator.
+    _at(monkeypatch, "2027-03-01T09:00:10")
+
+    async def _servers():
+        return await asyncio.gather(dispatch.dispatch_pass(), dispatch.dispatch_pass(), dispatch.dispatch_pass())
+
+    (decided,) = [d for server in _run(_servers()) for d in server]
+    assert (decided["outcome"], decided["job_id"]) == ("started", None)
+    (run,) = _workflow_runs()
+    run_id = int(run["id"])
+    assert decided["workflow_run_id"] == run_id
+    assert (run["started_via"], run["started_by"], run["started_by_id"]) == ("schedule", OWNER, env["owner_id"])
+    assert _states(run_id) == {"first": "queued", "second": "waiting"}
+    first = _job_row(_job_id(run_id, "first"))
+    assert first["launched_by"] == OWNER and first["credential_id"] == env["cred"] and first["dry_run"] == 1
+    # A restart after the commit starts nothing twice.
+    assert _dispatch() == [] and len(_workflow_runs()) == 1
+
+    # The first step's job ends, but the run has not: the next start is passed over.
+    _end(int(first["id"]), "success", hosts_ok=2)
+    _pass()
+    _at(monkeypatch, "2027-03-01T10:00:10")
+    (skipped,) = _dispatch()
+    assert (skipped["outcome"], skipped["reason"]) == ("skipped", "previous_run_active")
+    # A start that made no run is told as such, at once.
+    assert len(_workflow_runs()) == 1 and [n["result"] for n in _queued()] == ["not_started"]
+    assert "No run was started" in _queued()[0]["message"]
+
+    # The run ends failed: the schedule is free and tells its channel once, about the run.
+    _end(_job_id(run_id, "second"), "failed", hosts_failed=2)
+    _pass()
+    assert _stored(run_id)["state"] == "failed"
+    assert _dispatch() == []
+    (notice,) = [n for n in _queued() if n["result"] == "failed"]
+    assert notice["event"] == "job_schedule" and notice["schedule_id"] == schedule_id
+    assert (notice["workflow_name"], notice["workflow_run_id"], notice["job_id"]) == ("Rollout", run_id, None)
+    assert notice["failed_devices"] == [] and notice["failed_device_count"] == 0
+    assert notice["job_url"] == f"/job-workflows/runs/{run_id}"
+    assert notice["message"].splitlines()[0] == "Schedule 'Hourly rollout' of workflow 'Rollout': failed."
+    for word in ("second", "we-sw1", "Failed devices"):
+        assert word not in notice["message"]
+    # The skipped start is told as its own start; the steps' jobs add nothing.
+    assert sorted(n["result"] for n in _queued()) == ["failed", "not_started"]
+    _dispatch()
+    assert len(_queued()) == 2
+
+    r = env["owner"].get(f"{SCHEDULES}/{schedule_id}/runs")
+    assert r.status_code == 200, r.text
+    latest, earlier = r.json()
+    assert (latest["outcome"], latest["workflow_run_id"]) == ("skipped", None)
+    assert (earlier["outcome"], earlier["workflow_run_id"], earlier["job_status"]) == ("started", run_id, "failed")
+    assert earlier["job_id"] is None
+    # Someone who may not see the schedule gets the unknown-id answer.
+    assert env["mate"].get(f"{SCHEDULES}/{schedule_id}/runs").status_code == 404
+    assert env["mate"].get(f"{SCHEDULES}/{schedule_id}").status_code == 404
+
+
+def test_a_schedule_is_refused_when_its_creator_could_not_start_the_workflow_by_hand(env, monkeypatch):
+    # It asks for an input at its start: nobody is there to give it.
+    asks = _workflow(
+        env,
+        [_job(env, "first", inputs={"vlan": {"from": "input", "name": "vlan_id"}})],
+        [],
+        name="Asks",
+        inputs_schema=VLAN_INPUT,
+    )
+    r = _scheduled(env, monkeypatch, asks)
+    assert r.status_code == 422 and "workflow_id" in r.json()["detail"]["fields"], r.text
+
+    # A step commits: the schedule needs the creator's word, as a start by hand does.
+    commits = _workflow(env, [_job(env, "change", "change")], [], name="Commits")
+    r = _scheduled(env, monkeypatch, commits)
+    assert r.status_code == 422 and "confirm_commit" in r.json()["detail"]["fields"], r.text
+    r = _scheduled(env, monkeypatch, commits, confirm_commit=True)
+    assert r.status_code == 201 and r.json()["commit"] is True, r.text
+
+    # Not shared with them: unknown. Shared, but with another person's credential: refused.
+    private = _two_steps(env, name="Private")
+    assert _scheduled(env, monkeypatch, private, "mate").status_code == 404
+    shared = _two_steps(env, name="Shared", visibility="everyone")
+    assert _scheduled(env, monkeypatch, shared, "mate").status_code in (403, 404)
+    # The reviewed version must be the one stored, and a schedule starts one thing.
+    assert _scheduled(env, monkeypatch, shared, workflow_version=2).status_code == 409
+    assert _scheduled(env, monkeypatch, shared, saved_job_id=env["check"], saved_job_version=1).status_code == 422
+    assert len(env["owner"].get(SCHEDULES).json()) == 1 and _workflow_runs() == []
+
+
+def test_a_due_start_is_refused_and_the_schedule_pauses_when_its_creator_may_no_longer_start_it(env, monkeypatch):
+    r = _scheduled(env, monkeypatch, _two_steps(env))
+    assert r.status_code == 201, r.text
+    schedule_id = int(r.json()["id"])
+    # The creator loses the right to launch anything.
+    _run(db.set_user_groups(env["owner_id"], []))
+    _at(monkeypatch, "2027-03-01T09:00:10")
+    (decided,) = _dispatch()
+    assert (decided["outcome"], decided["reason"], decided["workflow_run_id"]) == ("refused", "right_lost", None)
+    assert _workflow_runs() == [] and _jobs() == []
+    stored = _run(db.get_job_schedule(schedule_id))
+    assert (stored["state"], stored["reason"], stored["next_due_utc"]) == ("paused", "right_lost", None)
+    assert [(row["outcome"], row["reason"]) for row in _schedule_runs(schedule_id)] == [("refused", "right_lost")]
+    # Nothing is retried on its own.
+    _at(monkeypatch, "2027-03-01T10:00:10")
+    assert _dispatch() == [] and _workflow_runs() == []
+
+
+def test_a_due_start_is_skipped_while_a_run_started_by_hand_has_not_ended(env, monkeypatch):
+    wid = _two_steps(env)
+    r = _scheduled(env, monkeypatch, wid)
+    assert r.status_code == 201, r.text
+    by_hand = _start(env, wid)
+    assert by_hand.status_code == 201, by_hand.text
+    _at(monkeypatch, "2027-03-01T09:00:10")
+    (decided,) = _dispatch()
+    assert (decided["outcome"], decided["reason"]) == ("skipped", "workflow_run_active")
+    assert [run["id"] for run in _workflow_runs()] == [by_hand.json()["id"]]
+    assert _run(db.get_job_schedule(int(r.json()["id"])))["state"] == "enabled"
+
+
+def test_a_workflow_changed_after_its_schedule_was_reviewed_starts_no_run(env, monkeypatch):
+    wid = _two_steps(env)
+    r = _scheduled(env, monkeypatch, wid)
+    assert r.status_code == 201, r.text
+    _run(_write("UPDATE workflows SET version = version + 1 WHERE id = ?", (wid,)))
+    shown = env["owner"].get(f"{SCHEDULES}/{r.json()['id']}").json()
+    assert shown["needs_review"] is True and [p["field"] for p in shown["problems"]] == ["workflow_version"]
+    _at(monkeypatch, "2027-03-01T09:00:10")
+    (decided,) = _dispatch()
+    assert (decided["outcome"], decided["reason"]) == ("refused", "workflow_changed")
+    assert _workflow_runs() == []
+
+
+def _chat_user(env, monkeypatch, username: str = CHAT_USER, features: tuple[str, ...] = ("chatops", *WRITE)):
+    """A Plexus user linked to a chat account, with a credential of their
+    own as the default one: ``(chat user, credential id)``."""
+    import netcontrol.routes.state as state
+
+    user_client(env["admin"], username, features=list(features))
+
+    async def _seed():
+        user = await db.get_user_by_username(username)
+        cred = await db.create_credential(f"{username}-cred", "dev", encrypt("pw"), owner_id=int(user["id"]))
+        await db.create_chatops_user_mapping(
+            platform="slack",
+            chat_user_id=f"U0{username.upper()}",
+            chat_label="",
+            user_id=int(user["id"]),
+            created_by="admin",
+        )
+        return await chat.resolve_user("slack", [f"U0{username.upper()}"]), cred
+
+    who, cred = _run(_seed())
+    monkeypatch.setitem(state.AUTH_CONFIG, "default_credential_id", cred)
+    return who, cred
+
+
+def _say(who, text: str):
+    return _run(chat.handle(who, text, CHAT_COMMANDS))
+
+
+def _preset(env, name: str, wid: int, **body):
+    return env["admin"].post(PRESETS, json={"name": name, "workflow_id": wid, "workflow_version": 1, **body})
+
+
+def test_a_chat_command_starts_an_approved_workflow_as_the_linked_user(env, monkeypatch):
+    wid = _two_steps(env, visibility="everyone")
+    r = _preset(env, "rollout", wid)
+    assert r.status_code == 201, r.text
+    preset = r.json()
+    assert (preset["workflow_id"], preset["workflow_name"], preset["targets"]) == (wid, "Rollout", "2 steps")
+    assert preset["saved_job_id"] is None and preset["workflow_changed"] is False
+    # One thing per preset, and only the version the admin reviewed.
+    assert _preset(env, "both", wid, saved_job_id=env["check"]).status_code == 422
+    assert _preset(env, "stale", wid, workflow_version=2).status_code == 409
+    assert _preset(env, "gone", 999999).status_code == 404
+
+    who, cred = _chat_user(env, monkeypatch)
+    assert _say(who, "run").items == ["rollout (dry run): workflow Rollout"]
+    reply = _say(who, "run rollout")
+    assert reply.ok and reply.public, reply.text
+    (run,) = _workflow_runs()
+    run_id = int(run["id"])
+    assert reply.title == f"Workflow run #{run_id} started: rollout"
+    assert (run["started_via"], run["started_by"]) == ("chat", CHAT_USER)
+    first = _job_row(_job_id(run_id, "first"))
+    assert first["launched_by"] == CHAT_USER and first["credential_id"] == cred and first["dry_run"] == 1
+
+    # The workflow allows one run at a time: the second ask starts nothing.
+    reply = _say(who, "run rollout")
+    assert reply.ok is False and "one run at a time" in reply.text
+    assert len(_workflow_runs()) == 1
+
+
+def test_a_chat_start_is_refused_for_someone_who_could_not_start_the_workflow_by_hand(env, monkeypatch):
+    import netcontrol.routes.state as state
+
+    shared = _two_steps(env, visibility="everyone")
+    assert _preset(env, "rollout", shared).status_code == 201
+    private = _two_steps(env, name="Private")
+    assert _preset(env, "private rollout", private).status_code == 201
+    commits = _workflow(env, [_job(env, "change", "change")], [], name="Commits", visibility="everyone")
+    assert _preset(env, "change vlan", commits).status_code == 201
+    assert _preset(env, "change vlan live", commits, commit=True).status_code == 201
+
+    who, cred = _chat_user(env, monkeypatch)
+    # A workflow that is not shared with them is not listed and reads as unknown.
+    assert "private rollout" not in " ".join(_say(who, "run").items)
+    reply = _say(who, "run private rollout")
+    assert reply.ok is False and "no approved job preset" in reply.text
+    # A workflow that commits, approved as a dry run, does not start.
+    reply = _say(who, "run change vlan")
+    assert reply.ok is False and "approved as a dry run" in reply.text
+    # Approved with commit, it asks first and starts nothing until confirmed.
+    reply = _say(who, "run change vlan live")
+    assert reply.ok and "with commit?" in reply.title and _workflow_runs() == []
+    # Without a credential of their own nothing starts, and the answer names no credential.
+    monkeypatch.setitem(state.AUTH_CONFIG, "default_credential_id", None)
+    reply = _say(who, "run rollout")
+    assert reply.ok is False and "your own credential" in reply.text and "we-owner-cred" not in reply.text
+    monkeypatch.setitem(state.AUTH_CONFIG, "default_credential_id", cred)
+    # Someone who may read jobs but not launch them is stopped at the command.
+    reader, _ = _chat_user(env, monkeypatch, "we-reader", ("chatops", "jobs"))
+    assert _say(reader, "run rollout").ok is False
+    # The workflow changed after the admin approved it: nobody starts it from chat.
+    _run(_write("UPDATE workflows SET version = version + 1 WHERE id = ?", (shared,)))
+    reply = _say(who, "run rollout")
+    assert reply.ok is False and "approve it for chat again" in reply.text
+    assert _workflow_runs() == [] and _jobs() == []

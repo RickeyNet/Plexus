@@ -25,6 +25,19 @@ export function scheduleIdFromPath(pathname: string): number | null {
   return match ? Number(match[1]) : null;
 }
 
+/** Whether the schedule starts a workflow and not a saved job. */
+export function startsWorkflow(schedule: JobSchedule): boolean {
+  return schedule.target_kind === 'workflow';
+}
+
+/** What a schedule starts, in words: its saved job or its workflow, or that it was deleted. */
+export function scheduleTargetText(schedule: JobSchedule): string {
+  if (startsWorkflow(schedule)) {
+    return schedule.workflow_id == null ? 'Workflow deleted' : `Workflow ${schedule.workflow_name ?? ''}`.trim();
+  }
+  return schedule.saved_job_name || 'Saved job deleted';
+}
+
 /** Where a job opens: Assignments, with its window. */
 export function jobPath(jobId: number): string {
   return `/jobs?job=${jobId}`;
