@@ -1,0 +1,122 @@
+# Dell SmartFabric OS10 switches: what the monitoring poll reads from one.
+# Format: netcontrol/device_definitions/__init__.py. Every number is taken
+# from Dell's own MIB modules for OS10, or from a standard MIB; the notes
+# list each object and say what Dell does not document.
+
+schema: 1
+key: dell_os10
+revision: 1
+title: Dell SmartFabric OS10
+vendor: Dell
+device_type: dell_os10
+os: os10
+category: switch
+
+match:
+  # DELLEMC-OS10-PRODUCTS-MIB os10Products: "system Object Identifier values
+  # for sysObjectID.0" of the S, M and Z series running OS10.
+  sys_object_id: ["1.3.6.1.4.1.674.11000.5000.100.2"]
+
+identity:
+  name:
+    - oid: "1.3.6.1.2.1.1.5.0"                              # sysName
+  model:
+    - oid: "1.3.6.1.2.1.47.1.1.1.1.13.1"                    # entPhysicalModelName.1
+  serial:
+    - oid: "1.3.6.1.4.1.674.11000.5000.100.4.1.1.3.1.7.1"   # os10ChassisServiceTag, chassis 1
+    - oid: "1.3.6.1.2.1.47.1.1.1.1.11.1"                    # entPhysicalSerialNum.1
+  version:
+    # sysDescr holds "OS Version: <version>." on a line of its own.
+    - oid: "1.3.6.1.2.1.1.1.0"
+      after: "OS Version: "
+      word: 1
+      strip: "."
+
+cpu:
+  oid: "1.3.6.1.2.1.25.3.3.1.2"          # hrProcessorLoad, a row per core
+  walk: true
+memory:
+  used: "1.3.6.1.2.1.25.2.3.1.6"         # hrStorageUsed of the hrStorageRam row
+  free: ""
+  total: "1.3.6.1.2.1.25.2.3.1.5"        # hrStorageSize
+uptime:
+  oid: "1.3.6.1.2.1.1.3"                 # sysUpTime
+
+health:
+  - table: power_supplies
+    kinds: [power]
+    state_oid: "1.3.6.1.4.1.674.11000.5000.100.4.1.2.1.1.4"   # os10PowerSupplyOperStatus
+    states:                                # Os10CmnOperStatus
+      1: [up, ok]
+      2: [down, down]
+      3: [testing, transitional]
+      4: [unknown, transitional]
+      5: [dormant, transitional]
+      6: [not present, absent]
+      7: [lower layer down, down]
+      8: [failed, down]
+  - table: fans
+    kinds: [fan]
+    state_oid: "1.3.6.1.4.1.674.11000.5000.100.4.1.2.3.1.7"   # os10FanOperStatus
+    states:
+      1: [up, ok]
+      2: [down, down]
+      3: [testing, transitional]
+      4: [unknown, transitional]
+      5: [dormant, transitional]
+      6: [not present, absent]
+      7: [lower layer down, down]
+      8: [failed, down]
+  - use: standard                # BGP, OSPF, IS-IS, VRRP, PoE, LACP
+
+readings:
+  - metric_name: os10_chassis_temperature
+    label: Chassis temperature (degrees C)
+    oid: "1.3.6.1.4.1.674.11000.5000.100.4.1.1.3.1.11"      # os10ChassisTemp, a row per chassis
+    table: true
+    type: gauge
+    aggregate: max
+
+notes: |
+  Sources (object OIDs before the instance or row index). The Dell modules
+  are the ones Dell ships with OS10: DELLEMC-OS10-SMI-MIB (2018-07-06),
+  DELLEMC-OS10-PRODUCTS-MIB (2018-05-15), DELLEMC-OS10-CHASSIS-MIB
+  (2017-06-21) and DELLEMC-OS10-TC-MIB for the Os10CmnOperStatus values.
+  SNMPv2-MIB::sysDescr 1.3.6.1.2.1.1.1
+  SNMPv2-MIB::sysObjectID 1.3.6.1.2.1.1.2
+  SNMPv2-MIB::sysUpTime 1.3.6.1.2.1.1.3
+  SNMPv2-MIB::sysName 1.3.6.1.2.1.1.5
+  ENTITY-MIB::entPhysicalSerialNum 1.3.6.1.2.1.47.1.1.1.1.11
+  ENTITY-MIB::entPhysicalModelName 1.3.6.1.2.1.47.1.1.1.1.13
+  HOST-RESOURCES-MIB::hrStorageType 1.3.6.1.2.1.25.2.3.1.2
+  HOST-RESOURCES-MIB::hrStorageAllocationUnits 1.3.6.1.2.1.25.2.3.1.4
+  HOST-RESOURCES-MIB::hrStorageSize 1.3.6.1.2.1.25.2.3.1.5
+  HOST-RESOURCES-MIB::hrStorageUsed 1.3.6.1.2.1.25.2.3.1.6
+  HOST-RESOURCES-MIB::hrProcessorLoad 1.3.6.1.2.1.25.3.3.1.2
+  DELLEMC-OS10-PRODUCTS-MIB::os10Products 1.3.6.1.4.1.674.11000.5000.100.2
+  DELLEMC-OS10-PRODUCTS-MIB::os10SSeriesProducts 1.3.6.1.4.1.674.11000.5000.100.2.1
+  DELLEMC-OS10-CHASSIS-MIB::os10ChassisServiceTag 1.3.6.1.4.1.674.11000.5000.100.4.1.1.3.1.7
+  DELLEMC-OS10-CHASSIS-MIB::os10ChassisTemp 1.3.6.1.4.1.674.11000.5000.100.4.1.1.3.1.11
+  DELLEMC-OS10-CHASSIS-MIB::os10PowerSupplyOperStatus 1.3.6.1.4.1.674.11000.5000.100.4.1.2.1.1.4
+  DELLEMC-OS10-CHASSIS-MIB::os10FanOperStatus 1.3.6.1.4.1.674.11000.5000.100.4.1.2.3.1.7
+
+  Gaps, stated and not guessed:
+  CPU and memory. The Dell modules read hold no CPU or memory object, so
+  the standard HOST-RESOURCES-MIB objects are read, as for any device type
+  without objects of its own. Dell's list of the MIBs OS10 answers could
+  not be retrieved to confirm it; a switch that does not answer them shows
+  no CPU and no memory.
+  Temperature. os10ChassisTemp is a value in degrees Centigrade with no
+  state and no threshold object, so it is a reading and raises no alert of
+  its own; an alert rule on the reading can.
+  Fan trays. os10FanTrayOperStatus (1.3.6.1.4.1.674.11000.5000.100.4.1.2.2.1.4)
+  is not read: the fans inside the trays and the power supplies are, each
+  fan a row of os10FanTable.
+  Names. The tables have no name column: items are named by their index.
+  Serial. The instance 1 of os10ChassisServiceTag is the chassis whose
+  chassisId is 1; the MIB does not say a standalone switch uses 1.
+  Version. No Dell object holds the running version. It is cut from
+  sysDescr in the form OS10 prints ("OS Version: <version>."), which no MIB
+  specifies; another form gives no version.
+  Model. Whether OS10 fills entPhysicalModelName is not confirmed.
+  Not run against a device.

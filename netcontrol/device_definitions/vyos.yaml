@@ -1,0 +1,78 @@
+# VyOS routers: what the monitoring poll reads from one. Format:
+# netcontrol/device_definitions/__init__.py. VyOS publishes no MIB module
+# of its own. The sysObjectID and the form of sysDescr are taken from the
+# VyOS documentation (Configuration > Service > SNMP); every other number
+# is from a standard MIB. The notes list each and say what VyOS does not
+# document.
+
+schema: 1
+key: vyos
+revision: 1
+title: VyOS
+vendor: VyOS
+device_type: vyos
+os: vyos
+category: router
+
+match:
+  # "A VyOS router always reports 1.3.6.1.4.1.44641" (VyOS documentation).
+  sys_object_id: ["1.3.6.1.4.1.44641"]
+
+identity:
+  name:
+    - oid: "1.3.6.1.2.1.1.5.0"                 # sysName
+  version:
+    # "By default, the SNMP agent publishes VyOS <version> as the system
+    # description."
+    - oid: "1.3.6.1.2.1.1.1.0"
+      after: "VyOS "
+      word: 1
+
+cpu:
+  oid: "1.3.6.1.2.1.25.3.3.1.2"                # hrProcessorLoad, a row per core
+  walk: true
+memory:
+  used: "1.3.6.1.2.1.25.2.3.1.6"               # hrStorageUsed of the hrStorageRam row
+  free: ""
+  total: "1.3.6.1.2.1.25.2.3.1.5"              # hrStorageSize
+uptime:
+  oid: "1.3.6.1.2.1.1.3"                       # sysUpTime
+
+health:
+  - use: standard                # BGP, OSPF, IS-IS, VRRP, PoE, LACP
+
+notes: |
+  Sources (object OIDs before the instance or row index).
+  SNMPv2-MIB::sysDescr 1.3.6.1.2.1.1.1
+  SNMPv2-MIB::sysObjectID 1.3.6.1.2.1.1.2
+  SNMPv2-MIB::sysUpTime 1.3.6.1.2.1.1.3
+  SNMPv2-MIB::sysName 1.3.6.1.2.1.1.5
+  HOST-RESOURCES-MIB::hrStorageType 1.3.6.1.2.1.25.2.3.1.2
+  HOST-RESOURCES-MIB::hrStorageAllocationUnits 1.3.6.1.2.1.25.2.3.1.4
+  HOST-RESOURCES-MIB::hrStorageSize 1.3.6.1.2.1.25.2.3.1.5
+  HOST-RESOURCES-MIB::hrStorageUsed 1.3.6.1.2.1.25.2.3.1.6
+  HOST-RESOURCES-MIB::hrProcessorLoad 1.3.6.1.2.1.25.3.3.1.2
+
+  The value of sysObjectID. It is no object of a MIB module: the VyOS
+  documentation (docs.vyos.io, Configuration > Service > SNMP) says "A
+  VyOS router always reports 1.3.6.1.4.1.44641". It is written here in
+  the form of the lines above, as the value of that object:
+  SNMPv2-MIB::sysObjectID 1.3.6.1.4.1.44641
+
+  Version. The same page says the agent publishes "VyOS <version>" as the
+  system description by default; the version is the word after "VyOS".
+  An administrator can set another description (`set service snmp
+  description`), which then gives no version.
+
+  Gaps, stated and not guessed:
+  CPU and memory. The VyOS documentation names no CPU or memory object and
+  does not list the MIBs the agent answers beyond SNMPv2-MIB and IF-MIB.
+  The standard HOST-RESOURCES-MIB objects are read, as for any device type
+  without objects of its own; a router that does not answer them shows no
+  CPU and no memory.
+  Model and serial number. VyOS documents no object for either, and it
+  runs on hardware of any maker and as a virtual machine: none is read.
+  Hardware health. VyOS documents no power supply, fan or temperature
+  object: none is read. Its script extensions (NET-SNMP-EXTEND-MIB) give
+  what an administrator's own script prints, in no fixed form: not read.
+  Not run against a device.

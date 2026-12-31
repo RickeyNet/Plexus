@@ -64,6 +64,17 @@ PLATFORMS: dict[str, dict[str, Any]] = {
     "netgear-managed": {"label": "Netgear managed switch", "psirt": None},
     "netgear-smart": {"label": "Netgear smart switch", "psirt": None},
     "netgear-ap": {"label": "Netgear access point", "psirt": None},
+    # Switches read over SNMP by a device definition
+    # (``netcontrol/device_definitions``); no advisory source is synced.
+    "os10": {"label": "Dell SmartFabric OS10", "psirt": None},
+    "exos": {"label": "ExtremeXOS", "psirt": None},
+    "comware": {"label": "HPE Comware", "psirt": None},
+    "fastiron": {"label": "Ruckus FastIron (ICX)", "psirt": None},
+    "vrp": {"label": "Huawei VRP (S series)", "psirt": None},
+    "edgeswitch": {"label": "Ubiquiti EdgeSwitch", "psirt": None},
+    "routeros": {"label": "MikroTik RouterOS", "psirt": None},
+    "vyos": {"label": "VyOS", "psirt": None},
+    "edgeos": {"label": "Ubiquiti EdgeOS (EdgeRouter)", "psirt": None},
     # An APC Smart-UPS host is two tracked devices: its Network Management
     # Card (the host's own version, the card's AOS firmware) and the UPS
     # behind it (``UPS_FIRMWARE_PLATFORM``, from the poll's PowerNet-MIB read).
@@ -107,6 +118,15 @@ DEVICE_TYPE_PLATFORMS = {
     "netgear_prosafe": "netgear-managed",
     "netgear_smart": "netgear-smart",
     "netgear_ap": "netgear-ap",
+    "dell_os10": "os10",
+    "extreme_exos": "exos",
+    "hp_comware": "comware",
+    "ruckus_fastiron": "fastiron",
+    "huawei_vrp": "vrp",
+    "ubiquiti_edgeswitch": "edgeswitch",
+    "mikrotik_routeros": "routeros",
+    "vyos": "vyos",
+    "ubiquiti_edgerouter": "edgeos",
     "apc_ups": "apc-nmc",
     "synology_dsm": "dsm",
 }

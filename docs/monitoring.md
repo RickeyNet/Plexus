@@ -131,7 +131,15 @@ and an override:
   the first Routing Engine's `jnxOperatingBuffer` percent, sized by its
   `jnxOperatingMemory`; on Fortinet `fgSysMemUsage` sized by
   `fgSysMemCapacity`; on Cisco and HP / Aruba switches the first pool or
-  module (the processor pool), used plus free its size. A device that
+  module (the processor pool), used plus free its size; on ExtremeXOS
+  the total less the free of `extremeMemoryMonitorSystemTable`; on HPE
+  Comware the percent `hh3cLswSysMemoryRatio` alone, with no size; on Ruckus
+  ICX the percent `snAgSystemDRAMUtil` alone; on a Huawei S series switch
+  `hwEntityMemUsage` of the first entity that reads above 0, sized by its
+  `hwEntityMemSizeMega` (CPU is the mean of the `hwEntityCpuUsage` rows
+  above 0: the table has a row for every physical entity); on a Ubiquiti
+  EdgeSwitch `agentSwitchCpuProcessMemAvailable` less
+  `agentSwitchCpuProcessMemFree` (KBytes). A device that
   answers no RAM or Routing Engine row shows no memory rather than another
   row's value.
 - An OID given with its `.0` instance (a scalar, as Fortinet's are) is
@@ -826,7 +834,26 @@ kind of SNMP device is read: its CPU, memory and uptime objects, its power
 supply, fan and temperature tables, and readings special to it. The poll
 finds the definition by the host's device type. The first one covers the
 Fortinet FortiGate, and reads exactly what Plexus read from a FortiGate
-before; definitions for kinds of device Plexus did not know follow.
+before. Three more cover kinds of switch Plexus did not know: Dell
+SmartFabric OS10 (`dell_os10`), Extreme Networks ExtremeXOS
+(`extreme_exos`) and HPE Comware (`hp_comware`). Discovery recognises each
+by the number its maker gave it, and the poll reads its CPU, memory,
+power supplies and fans (and, on ExtremeXOS, the over-temperature
+alarm). Three more cover Ruckus ICX switches on FastIron
+(`ruckus_fastiron`), Huawei S series switches (`huawei_vrp`) and the
+Ubiquiti EdgeSwitch (`ubiquiti_edgeswitch`). An EdgeSwitch is recognised
+by its description and an object it answers, because Ubiquiti documents no
+number for it, and its CPU is read only where it answers the standard
+`hrProcessorLoad`. Three more cover routers: MikroTik RouterOS
+(`mikrotik_routeros`), VyOS (`vyos`) and the Ubiquiti EdgeRouter on EdgeOS
+(`ubiquiti_edgerouter`). Their CPU and memory are the standard
+`hrProcessorLoad` and `hrStorage` objects, because none of the three
+makers has objects of its own for them. A RouterOS router is recognised
+by MikroTik's number and an answer to its version object, a VyOS router
+by the number VyOS documents, an EdgeRouter by "EdgeOS" in its
+description and an answer to Ubiquiti's model object. Each file's notes name the vendor MIB object behind every
+number and what the vendor does not document; the
+[coverage page](vendor-monitoring-coverage.md) lists the gaps.
 
 Open **Monitoring > Configure > Device definitions**. Anyone with Monitoring
 access can export a definition and expand **Used by** to see the devices
@@ -1109,6 +1136,15 @@ alert without a syslog message or a trap:
 | HPE Aruba AOS-Switch | `hpicfSensorStatus` (HP-ICF-CHASSIS) of the power supply sensors | the same, fan sensors | the same, temperature sensors |
 | HPE Aruba AOS-CX | `arubaWiredPSUStateEnum` (ARUBAWIRED-POWERSUPPLY-MIB) | `arubaWiredFanStateEnum` (ARUBAWIRED-FAN-MIB) | Not read |
 | Netgear managed switches (`netgear_prosafe`) | `boxServicesPowSupplyItemState` (NETGEAR-BOXSERVICES-PRIVATE-MIB) | `boxServicesFanItemState` | `boxServicesTempSensorState` |
+| Dell SmartFabric OS10 (`dell_os10`) | `os10PowerSupplyOperStatus` (DELLEMC-OS10-CHASSIS-MIB) | `os10FanOperStatus` | Not read (the chassis temperature is a reading) |
+| ExtremeXOS (`extreme_exos`) | `extremePowerSupplyStatus` (EXTREME-SYSTEM-MIB) | `extremeFanOperational` | `extremeOverTemperatureAlarm` |
+| HPE Comware (`hp_comware`) | `hh3cDevMPowerStatus` (HH3C-LswDEVM-MIB) | `hh3cDevMFanStatus` | Not read |
+| Ruckus ICX (`ruckus_fastiron`) | `snChasPwrSupplyOperStatus` (FOUNDRY-SN-AGENT-MIB) | `snChasFanOperStatus` | Not read (the chassis temperature is a reading) |
+| Huawei S series (`huawei_vrp`) | `hwEntityPwrState` (HUAWEI-ENTITY-EXTENT-MIB) | `hwEntityFanState` | Not read |
+| Ubiquiti EdgeSwitch (`ubiquiti_edgeswitch`) | `ubntPsuOperStatus` (UBNT-EdgeMAX-MIB) | Not read (the slowest fan's speed is a reading) | Not read (the hottest thermometer is a reading) |
+| MikroTik RouterOS (`mikrotik_routeros`) | `mtxrHlPowerSupplyState` (MIKROTIK-MIB), one item; the backup supply's state is a reading | Not read (the two fan speeds are readings) | Not read (the two temperatures are readings) |
+| VyOS (`vyos`) | Not read (VyOS documents no object) | Not read | Not read |
+| Ubiquiti EdgeRouter (`ubiquiti_edgerouter`) | `ubntPsuOperStatus` (UBNT-EdgeMAX-MIB) | Not read (the slowest fan's speed is a reading) | Not read (the hottest thermometer is a reading) |
 
 Any other platform is not asked. One alert per supply, fan or fan tray, or
 sensor: `power_supply_down` (critical, as the power supply syslog rule),

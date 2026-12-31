@@ -1,0 +1,107 @@
+# Huawei S series switches (VRP): what the monitoring poll reads from one.
+# Format: netcontrol/device_definitions/__init__.py. Every number is taken
+# from Huawei's own MIB modules, or from a standard MIB; the notes list each
+# object and say what Huawei does not document.
+
+schema: 1
+key: huawei_vrp
+revision: 1
+title: Huawei S series switch (VRP)
+vendor: Huawei
+device_type: huawei_vrp
+os: vrp
+category: switch
+
+match:
+  # HUAWEI-MIB lanSw: the product object identifiers of the S series
+  # switches (s5700-28C-EI is lanSw 140, and so on).
+  sys_object_id: ["1.3.6.1.4.1.2011.2.23"]
+
+identity:
+  name:
+    - oid: "1.3.6.1.2.1.1.5.0"                 # sysName
+  model:
+    - oid: "1.3.6.1.2.1.47.1.1.1.1.13.1"       # entPhysicalModelName.1
+  serial:
+    - oid: "1.3.6.1.2.1.47.1.1.1.1.11.1"       # entPhysicalSerialNum.1
+  version:
+    # sysDescr holds "... Version 5.170 (<model> V200R019C10SPC500) ...":
+    # the release is the last word in the brackets.
+    - oid: "1.3.6.1.2.1.1.1.0"
+      after: "Version "
+      until: ")"
+      word: 3
+
+cpu:
+  # hwEntityCpuUsage, a percent, a row per physical entity. The rows that
+  # read above 0 are the processors (netcontrol/cpu_memory.py).
+  oid: "1.3.6.1.4.1.2011.5.25.31.1.1.1.1.5"
+  walk: true
+memory:
+  used: "1.3.6.1.4.1.2011.5.25.31.1.1.1.1.7"    # hwEntityMemUsage, a percent
+  free: ""
+  total: "1.3.6.1.4.1.2011.5.25.31.1.1.1.1.19"  # hwEntityMemSizeMega, M bytes
+uptime:
+  oid: "1.3.6.1.2.1.1.3"                        # sysUpTime
+
+health:
+  - table: power_supplies
+    kinds: [power]
+    state_oid: "1.3.6.1.4.1.2011.5.25.31.1.1.18.1.6"   # hwEntityPwrState
+    states:
+      1: [supply, ok]
+      2: [not supply, down]
+      3: [sleep, transitional]
+      4: [unknown, transitional]
+  - table: fans
+    kinds: [fan]
+    state_oid: "1.3.6.1.4.1.2011.5.25.31.1.1.10.1.7"   # hwEntityFanState
+    states:
+      1: [normal, ok]
+      2: [abnormal, down]
+  - use: standard                # BGP, OSPF, IS-IS, VRRP, PoE, LACP
+
+notes: |
+  Sources (object OIDs before the instance or row index). The Huawei
+  modules are Huawei's own: HUAWEI-MIB (2022-10-24) and
+  HUAWEI-ENTITY-EXTENT-MIB (2022-09-13). Huawei's MIB Reference for the
+  S1720, S2700, S5700 and S6720 gives hwEntityCpuUsage and
+  hwEntityMemUsage with the numbers below.
+  SNMPv2-MIB::sysDescr 1.3.6.1.2.1.1.1
+  SNMPv2-MIB::sysObjectID 1.3.6.1.2.1.1.2
+  SNMPv2-MIB::sysUpTime 1.3.6.1.2.1.1.3
+  SNMPv2-MIB::sysName 1.3.6.1.2.1.1.5
+  ENTITY-MIB::entPhysicalSerialNum 1.3.6.1.2.1.47.1.1.1.1.11
+  ENTITY-MIB::entPhysicalModelName 1.3.6.1.2.1.47.1.1.1.1.13
+  HUAWEI-MIB::lanSw 1.3.6.1.4.1.2011.2.23
+  HUAWEI-ENTITY-EXTENT-MIB::hwEntityCpuUsage 1.3.6.1.4.1.2011.5.25.31.1.1.1.1.5
+  HUAWEI-ENTITY-EXTENT-MIB::hwEntityMemUsage 1.3.6.1.4.1.2011.5.25.31.1.1.1.1.7
+  HUAWEI-ENTITY-EXTENT-MIB::hwEntityMemSizeMega 1.3.6.1.4.1.2011.5.25.31.1.1.1.1.19
+  HUAWEI-ENTITY-EXTENT-MIB::hwEntityFanState 1.3.6.1.4.1.2011.5.25.31.1.1.10.1.7
+  HUAWEI-ENTITY-EXTENT-MIB::hwEntityPwrState 1.3.6.1.4.1.2011.5.25.31.1.1.18.1.6
+
+  The fan and power tables are indexed by slot and number in the slot, so
+  an item is named "Fan 0.1": slot 0, fan 1.
+
+  Gaps, stated and not guessed:
+  Which entities have a processor. hwEntityStateTable has a row for every
+  physical entity, and the MIB names no column that tells a board with a
+  processor or memory from a port or a fan. Plexus takes the rows that
+  read above 0: CPU is their mean (on a stack, of every member), memory
+  the first of them. A processor at exactly 0 percent is left out. A walk
+  stops at 500 rows, so a large stack may be read in part.
+  Empty bays. hwEntityPwrPresent and hwEntityFanPresent say whether an item
+  is there; they are not read, and the MIB does not say what state an
+  empty bay gives. If it gives "not supply", an alert is raised for it.
+  Temperature. hwEntityTemperature (1.3.6.1.4.1.2011.5.25.31.1.1.1.1.11,
+  centigrade) is a value per entity with a threshold beside it and no
+  alarm state: not read.
+  Names. hwEntityFanDesc and hwEntityPwrDesc are text in a form the MIB
+  does not give: not read.
+  Model and serial. Which entPhysicalIndex is the chassis is not stated;
+  row 1 is read, as discovery reads it for every device.
+  Version. The release is cut from sysDescr in the form VRP prints, which
+  no MIB specifies; another form gives no version.
+  CloudEngine switches, routers, firewalls and wireless products have
+  object identifiers elsewhere under hwProducts and are not matched.
+  Not run against a device.
