@@ -187,6 +187,9 @@ export const DEVICE_ROLES = ['', 'router', 'switch', 'firewall', 'wireless', 'wl
 const DEVICE_TYPE_ROLES: Record<string, string> = {
   apc_ups: 'ups',
   synology_dsm: 'server',
+  qnap_nas: 'server',
+  netapp_ontap: 'server',
+  truenas: 'server',
   cato_socket: 'firewall',
 };
 

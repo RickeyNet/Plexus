@@ -69,6 +69,32 @@ describe('SynologyStatusCard', () => {
     expect(html).toContain('N/A');
   });
 
+  it('shows a storage system of another maker without the Synology-only rows', () => {
+    const vendor: VendorStatus = {
+      ...NAS,
+      status: {
+        reader: 'netapp',
+        disks: null,
+        volumes: [
+          { index: '1', name: 'aggr1', is_volume: true, free_bytes: 40 * 1024 ** 3, total_bytes: 100 * 1024 ** 3, used_pct: 60, status_label: '', status_class: '' },
+          { index: '2', name: 'tank', is_volume: true, free_bytes: 10 * 1024 ** 3, total_bytes: 100 * 1024 ** 3, used_pct: 90, status_label: 'Degraded', status_class: 'degraded' },
+        ],
+      },
+    };
+    const html = renderToStaticMarkup(<SynologyStatusCard vendor={vendor} />);
+    expect(html).toContain('aggr1');
+    expect(html).toContain('60% used of 100.0 GB');
+    expect(html).toContain('Degraded');
+    // A volume with space and no state gets no "Unknown" badge.
+    expect(html).not.toContain('Unknown');
+    expect(html).not.toContain('DSM version');
+    expect(html).not.toContain('Thermal');
+    const many = Array.from({ length: 32 }, (_unused, i) => ({ index: String(i), name: `vol${i}`, used_pct: 10, total_bytes: 1024 ** 3 }));
+    const long = renderToStaticMarkup(<SynologyStatusCard vendor={{ ...vendor, status: { reader: 'netapp', volumes: many } }} />);
+    expect(long).toContain('2 more not shown');
+    expect(long).not.toContain('vol31');
+  });
+
   it('renders nothing before the first poll or for another kind', () => {
     expect(renderToStaticMarkup(<SynologyStatusCard vendor={undefined} />)).toBe('');
     expect(renderToStaticMarkup(<SynologyStatusCard vendor={{ ...NAS, kind: 'apc_ups' }} />)).toBe('');

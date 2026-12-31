@@ -30,9 +30,11 @@ from netcontrol import (
     power_units,
     remote_poller as rp,
     snmp_health as sh,
+    storage_units,
 )
 from netcontrol.device_definitions import catalogue, preview, support_file
 from netcontrol.integrations.software.versions import classify_host
+from netcontrol.integrations.synology import snmp as synology_snmp
 from netcontrol.remote_poller_protocol import clean_result
 from netcontrol.routes import snmp
 from starlette.testclient import TestClient
@@ -384,6 +386,11 @@ FIREWALL_PRIVATE = [
     ("serial numbers", "1.3.6.1.4.1.21317.1.16.3.7.0", "example-tag", r"EXAMPLE\d{4}"),
     ("names", "1.3.6.1.4.1.21317.1.22.2.0", "examplemail", r"device-\d+\.example\.com"),
     ("contacts and locations", "1.3.6.1.4.1.21317.1.11.1.3.1", "example-receiver", r"contact-\d+@example\.com"),
+    # A storage system names its pools, datasets and volumes after people and projects.
+    ("names", "1.3.6.1.4.1.50536.1.1.1.1.2.1", "examplepool", r"device-\d+\.example\.com"),
+    ("names", "1.3.6.1.4.1.50536.1.2.1.1.2.4", "examplepool/example-vm", r"device-\d+\.example\.com"),
+    ("names", "1.3.6.1.4.1.50536.1.6.1.1.2.3", "examplepool/home/example-user", r"device-\d+\.example\.com"),
+    ("names", "1.3.6.1.4.1.789.1.5.4.1.2.2", "/vol/example_project/", r"device-\d+\.example\.com"),
 ]
 
 
@@ -946,6 +953,18 @@ _WALK_TEXT = {
     "EXAMPLE-BRD",
     "4200",
     "Volume 1",
+    # Storage systems: invented pool, dataset, drive, aggregate and volume
+    # names, a Snapshot reserve row, and the pool health words of OpenZFS.
+    "tank",
+    "tank/data",
+    "backup",
+    "ONLINE",
+    "DEGRADED",
+    "sda",
+    "sdb",
+    "aggr1",
+    "vol1",
+    "vol1/.snapshot",
 }
 # A maker whose published text names no sysObjectID is matched by its
 # registered enterprise number, cited from the IANA registry in this form.
@@ -1112,6 +1131,9 @@ async def test_shipped_definition_against_its_walk(key, monkeypatch):
     if result.get("ups"):
         # A UPS or power strip: its whole power state (netcontrol/power_units.py).
         actual["ups"] = result["ups"]
+    if result.get(storage_units.RESULT_KEY):
+        # A storage system: its whole NAS state (netcontrol/storage_units.py).
+        actual["nas"] = result[storage_units.RESULT_KEY]
     assert actual == fixture["expected"]
 
 
@@ -1212,6 +1234,87 @@ async def test_server_controller_walk_discovery_and_software(monkeypatch):
     view = await preview.readings(definition, agent.get, agent.walk_table)
     assert view["identity"]["version"] is None
     assert view["identity"]["serial"] == {"value": "EXAMPLE0002", "oid": "1.3.6.1.4.1.21317.1.16.2.4.0"}
+
+
+@pytest.mark.parametrize(("key", "platform"), [("qnap_nas", "qts"), ("netapp_ontap", "ontap"), ("truenas", "truenas")])
+async def test_storage_walk_discovery_and_software(monkeypatch, key, platform):
+    rows = _walk_fixture(dd.loaded().by_type[key])["walk"]
+    _fake_snmp_agent(monkeypatch, rows)
+    device = await snmp._snmp_get("192.0.2.14", 1.0, _V2C)
+    assert device is not None
+    assert (device["device_type"], device["device_category"]) == (key, "server")
+    assert device["sys_name"] == "device-1.example.com"
+    # No maker documents a model, serial or version object openly: none is made up.
+    assert (device["model"], device["serial_number"], device["software_version"]) == ("", "", "")
+    # A version stored on the host some other way is tracked under the maker's platform.
+    assert classify_host(key, "", "") == (platform, "")
+    assert classify_host(key, "", "5.1.0") == (platform, "5.1.0")
+
+
+def test_storage_states_raise_the_nas_alerts():
+    """The expected state of each walk, through the checks a Synology NAS has."""
+
+    def raised(key: str) -> tuple[dict[str, dict], list[str]]:
+        state = _walk_fixture(dd.loaded().by_type[key])["expected"]["nas"]
+        checks = synology_snmp.alert_checks(state)
+        return {check["metric"]: check for check in checks}, synology_snmp.cleared_alerts(state, checks)
+
+    truenas, cleared = raised("truenas")
+    assert set(truenas) == {"synology_storage", "synology_volume_full", "synology_disk_temperature"}
+    assert (truenas["synology_storage"]["severity"], truenas["synology_storage"]["message"]) == (
+        "warning",
+        "NAS storage problem: backup degraded",
+    )
+    assert truenas["synology_volume_full"]["message"] == "NAS volume nearly full: tank 90% (threshold 90%)"
+    assert truenas["synology_disk_temperature"]["severity"] == "critical"
+    assert "61.5 °C on sdb" in truenas["synology_disk_temperature"]["message"]
+    # What the MIB has no object for (system, power, fans, expansion units) is never cleared.
+    assert cleared == ["synology_disk", "synology_disk_bad_sectors"]
+    netapp, cleared = raised("netapp_ontap")
+    assert set(netapp) == {"synology_volume_full"}
+    assert netapp["synology_volume_full"]["message"] == "NAS volume nearly full: vol1 92% (threshold 90%)"
+    assert cleared == ["synology_storage"]
+    state = _walk_fixture(dd.loaded().by_type["truenas"])["expected"]["nas"]
+    samples = synology_snmp.metric_samples(7, state)
+    assert (7, "synology_volume_used_pct", '{"volume": "tank"}', 90.0) in samples
+    assert (7, "synology_disk_temperature_c", '{"disk": "sdb"}', 61.5) in samples
+    assert synology_snmp.host_identity(state) == ("", "", "")
+    # QNAP documents no storage object openly: its definition has no reader.
+    assert "qnap_nas" not in storage_units.DEVICE_TYPES
+    assert "nas" not in _walk_fixture(dd.loaded().by_type["qnap_nas"])["expected"]
+
+
+async def test_storage_walk_unknown_health_and_a_table_cut_short():
+    rows = dict(_walk_fixture(dd.loaded().by_type["truenas"])["walk"])
+    rows["1.3.6.1.4.1.50536.1.1.1.1.3.2"] = "SUSPENDED"
+    del rows["1.3.6.1.4.1.50536.1.6.1.1.4.1"]
+    cut: set[str] = set()
+
+    async def walk_table(oid, _cap):
+        return {key: value for key, value in rows.items() if key.startswith(oid + ".")}, oid not in cut
+
+    state = await storage_units.read_status("truenas", None, walk_table)
+    tank, backup = state["volumes"]
+    # A pool whose dataset gave no available bytes has no size, not a guessed one.
+    assert (tank["total_bytes"], tank["free_bytes"], tank["used_pct"]) == (None, None, None)
+    # A health word OpenZFS does not list is shown and held: not raised, not cleared.
+    assert (backup["status_label"], backup["status_class"]) == ("SUSPENDED", "unknown")
+    checks = synology_snmp.alert_checks(state)
+    assert "synology_storage" not in {check["metric"] for check in checks}
+    assert "synology_storage" not in synology_snmp.cleared_alerts(state, checks)
+    # A table not read to its end: its alerts are neither raised nor cleared.
+    cut.update({storage_units.DATASET_USED, storage_units.HDD_TEMP_VALUE})
+    state = await storage_units.read_status("truenas", None, walk_table)
+    assert (state["volumes"], state["disks"]) == (None, None)
+    assert synology_snmp.alert_checks(state) == [] and synology_snmp.cleared_alerts(state, []) == []
+    cut.add(storage_units.DF_FILE_SYS)
+    state = await storage_units.read_status("netapp_ontap", None, walk_table)
+    assert state["volumes"] is None and synology_snmp.cleared_alerts(state, []) == []
+    # A device that answers none of the objects has no state at all.
+    cut.clear()
+    rows.clear()
+    assert await storage_units.read_status("truenas", None, walk_table) == {}
+    assert await storage_units.read_status("netapp_ontap", None, walk_table) == {}
 
 
 def test_a_joined_identity_source_is_limited_and_needs_every_part():
@@ -1319,6 +1422,9 @@ def test_every_builtin_file_loads():
 # The kinds of device Plexus did not read before their definition: a file of
 # these says what is read, so nothing is there to compare it with.
 NEW_KINDS = {
+    "qnap_nas",
+    "netapp_ontap",
+    "truenas",
     "eaton_ups",
     "vertiv_ups",
     "servertech_pdu",

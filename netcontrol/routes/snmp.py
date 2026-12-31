@@ -256,6 +256,10 @@ SYNOLOGY_VERSION_OID = "1.3.6.1.4.1.6574.1.5.3"  # version
 # ATEN-IPMI-MIB bmcMajorVesion, asked in the identity GET of every device:
 # no device gets a second request to find out that it is not one.
 SUPERMICRO_BMC_VERSION_OID = "1.3.6.1.4.1.21317.1.5.1"  # bmcMajorVesion
+# A TrueNAS system. Its MIB names no sysObjectID either: the object its
+# definition matches on (``device_definitions/truenas.yaml``), asked with
+# the identity for the same reason.
+TRUENAS_ARC_SIZE_OID = "1.3.6.1.4.1.50536.1.3.1"  # zfsArcSize
 
 
 def parse_apc_nmc_sys_descr(sys_descr: str) -> dict[str, str]:
@@ -616,6 +620,7 @@ _IDENTITY_OIDS = (
     f"{SYNOLOGY_SERIAL_OID}.0",
     f"{SYNOLOGY_VERSION_OID}.0",
     f"{SUPERMICRO_BMC_VERSION_OID}.0",
+    f"{TRUENAS_ARC_SIZE_OID}.0",
     # sysObjectID: the maker's own number for the kind of device, which the
     # device definitions are matched on (netcontrol.device_recognition).
     device_recognition.SYS_OBJECT_ID_OID,

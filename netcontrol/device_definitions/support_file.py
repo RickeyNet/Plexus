@@ -78,6 +78,12 @@ _FIELDS = {
     "1.3.6.1.4.1.21317.1.22.2": "name",  # smtpServer
     "1.3.6.1.4.1.21317.1.22.5": "contact",  # smtpSenderEmail
     "1.3.6.1.4.1.21317.1.11.1.3": "contact",  # destinationAddress (alert receiver)
+    # A storage system's pools, datasets and volumes are named after people
+    # and projects (TRUENAS-MIB; the df table of NetApp's custom MIB).
+    "1.3.6.1.4.1.50536.1.1.1.1.2": "name",  # zpoolName
+    "1.3.6.1.4.1.50536.1.2.1.1.2": "name",  # zvolDescr
+    "1.3.6.1.4.1.50536.1.6.1.1.2": "name",  # datasetDescr
+    "1.3.6.1.4.1.789.1.5.4.1.2": "name",  # dfFileSys
 }
 # What each kind of invented value is counted as for the administrator.
 _LABELS = {

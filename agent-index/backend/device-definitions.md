@@ -42,6 +42,14 @@ gets a second request to find out that it is not one. Its version is three
 numbers in the MIB: an identity source's `join` lists up to three more
 instances whose text follows the first, a dot between each; a missing part
 gives no value. The walk's `identity` holds the first instance's answer.
+`truenas.yaml` and `netapp_ontap.yaml` give the type and name of a storage
+system; its pools, volumes, drives and space are read by
+`netcontrol/storage_units.py` (one reader per source, keyed by device type)
+into the Synology NAS state, metrics and alerts, and the walk's `expected`
+holds it whole under `nas`. A key the source has no object for is None or
+empty there, so it raises and clears nothing. `qnap_nas.yaml` has no reader:
+its maker's MIB was not reviewed. A storage type whose page shows the NAS
+card goes in `NAS_TYPES` of the frontend `src/lib/deviceTypes.ts`.
 
 1. Add `netcontrol/device_definitions/<key>.yaml`. Use schema 1, a unique key
    matching the filename, revision 1 (increase on edits), title, vendor, device

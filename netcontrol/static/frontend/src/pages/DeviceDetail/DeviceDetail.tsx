@@ -57,7 +57,7 @@ import {
 } from '@/api/deviceDetail';
 
 import { CustomValuesCard } from './CustomValuesCard';
-import { POWER_UNIT_TYPES } from '@/lib/deviceTypes';
+import { NAS_TYPES, POWER_UNIT_TYPES } from '@/lib/deviceTypes';
 import { deviceCompareLink } from '@/lib/metricCompare';
 import { canUseFeature } from '@/lib/tabGating';
 import { DeviceHealthHeader } from './DeviceHealthHeader';
@@ -187,8 +187,9 @@ function DevicePage() {
   // An APC UPS has no CPU or memory: its Overview charts battery, load,
   // runtime, voltage, frequency and temperature.
   const isUps = POWER_UNIT_TYPES.includes(polls.data?.polls?.[0]?.device_type ?? '');
-  // A Synology NAS keeps the CPU and memory charts and adds its state card.
-  const isNas = polls.data?.polls?.[0]?.device_type === 'synology_dsm';
+  // A Synology NAS, and a storage system read into the same state, keeps
+  // the CPU and memory charts and adds its state card.
+  const isNas = NAS_TYPES.includes(polls.data?.polls?.[0]?.device_type ?? '');
   const vendor = useVendorStatus(hostId, isUps || isNas);
   const cpu = useMetricQuery('cpu_percent', hostId, range, loadOverview && !isUps, compare);
   const mem = useMetricQuery('memory_percent', hostId, range, loadOverview && !isUps, compare);

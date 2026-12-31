@@ -69,6 +69,7 @@ from netcontrol import (
     schedule_wake,
     snmp_health,
     status_poll,
+    storage_units,
     wireless_health,
 )
 from netcontrol.client_cache import fingerprint
@@ -876,6 +877,10 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
                         "Synology MIB objects",
                         host.get("hostname", host["ip_address"]),
                     )
+            # A storage system of another maker (netcontrol/storage_units.py):
+            # its pools, volumes, drives and space in the same state.
+            elif device_type in storage_units.DEVICE_TYPES and (uptime_vals or if_oper):
+                result[storage_units.RESULT_KEY] = await storage_units.read_status(device_type, _get, _walk_table)
 
         except Exception as exc:
             LOGGER.warning(

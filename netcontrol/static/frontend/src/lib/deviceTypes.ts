@@ -13,6 +13,11 @@ export const POWER_UNIT_TYPES: readonly string[] = [
   'servertech_pdu',
 ];
 
+/** The device types whose page shows the NAS state card: a Synology NAS, and
+ *  the storage systems read into the same state (a QNAP NAS has no storage
+ *  reading yet, so no card). */
+export const NAS_TYPES: readonly string[] = ['synology_dsm', 'truenas', 'netapp_ontap'];
+
 export const DEVICE_TYPES: readonly { value: string; label: string }[] = [
   { value: 'cisco_ios', label: 'Cisco IOS' },
   { value: 'cisco_xe', label: 'Cisco IOS-XE' },
@@ -49,6 +54,9 @@ export const DEVICE_TYPES: readonly { value: string; label: string }[] = [
   { value: 'servertech_pdu', label: 'Server Technology PRO power strip (SNMP only)' },
   { value: 'supermicro_bmc', label: 'Supermicro server BMC (SNMP only)' },
   { value: 'synology_dsm', label: 'Synology NAS (DSM, SNMP only)' },
+  { value: 'qnap_nas', label: 'QNAP NAS (SNMP only)' },
+  { value: 'netapp_ontap', label: 'NetApp ONTAP storage (SNMP only)' },
+  { value: 'truenas', label: 'TrueNAS storage (SNMP only)' },
   { value: 'cato_socket', label: 'Cato Socket (SNMP only)' },
   // Read over its OPNsense source's API (backup, health) and SNMP; no SSH.
   // A source collection sets it on the inventory host it matches.

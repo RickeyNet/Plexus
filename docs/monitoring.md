@@ -921,6 +921,29 @@ and no overall health. The definition is checked against an invented walk,
 not a live server. Dell iDRAC, HPE iLO and Lenovo XClarity Controller have
 no definition yet (see the [coverage page](vendor-monitoring-coverage.md)).
 
+Three definitions cover storage systems: **TrueNAS** (`truenas`), **NetApp
+ONTAP** (`netapp_ontap`) and **QNAP NAS** (`qnap_nas`). Each reads the name
+and the interfaces. What else is read depends on what the maker publishes:
+
+- TrueNAS publishes its MIB file. The poll reads each pool's health and
+  space and each drive's temperature into the NAS state a Synology unit has,
+  shown on the device page, with the same alerts: a degraded or faulted
+  pool, a pool nearly full and a hot drive. CPU and memory come from the
+  standard objects its SNMP agent serves. The MIB has no model, serial
+  number, version, fan or power supply object.
+- NetApp keeps its MIB file behind a support sign-in. Its knowledge base
+  names the objects for the size and use of each volume and aggregate: those
+  are read into the same NAS state, and a volume nearly full raises the
+  alert. Nothing else of ONTAP is read: no model, serial number, version,
+  CPU, memory, disk or hardware state.
+- QNAP offers its MIB file only as a download from the NAS. A QNAP NAS is
+  recognised, and its CPU and memory are read where it serves the standard
+  objects; its volumes, disks and hardware state are not read yet.
+
+The definitions are checked against invented walks, not live systems. To
+close the NetApp and QNAP gaps, the maker's MIB file is needed (see the
+[coverage page](vendor-monitoring-coverage.md)).
+
 Open **Monitoring > Configure > Device definitions**. Anyone with Monitoring
 access can export a definition and expand **Used by** to see the devices
 they can access. Only administrators can test or change definitions.

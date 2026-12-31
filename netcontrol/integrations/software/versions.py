@@ -85,6 +85,12 @@ PLATFORMS: dict[str, dict[str, Any]] = {
     "servertech-pro": {"label": "Server Technology PRO power strip", "psirt": None},
     # A server's management controller: the controller's own firmware.
     "supermicro-bmc": {"label": "Supermicro BMC firmware", "psirt": None},
+    # Storage systems recognised by a device definition. None of the three
+    # gives its version in an object its maker documents openly: the entry
+    # is for a version a sync or a person stores on the host.
+    "qts": {"label": "QNAP QTS / QuTS hero", "psirt": None},
+    "ontap": {"label": "NetApp ONTAP", "psirt": None},
+    "truenas": {"label": "TrueNAS", "psirt": None},
     # An APC Smart-UPS host is two tracked devices: its Network Management
     # Card (the host's own version, the card's AOS firmware) and the UPS
     # behind it (``UPS_FIRMWARE_PLATFORM``, from the poll's PowerNet-MIB read).
@@ -145,6 +151,9 @@ DEVICE_TYPE_PLATFORMS = {
     "raritan_pdu": "raritan-px",
     "servertech_pdu": "servertech-pro",
     "supermicro_bmc": "supermicro-bmc",
+    "qnap_nas": "qts",
+    "netapp_ontap": "ontap",
+    "truenas": "truenas",
     "apc_ups": "apc-nmc",
     "synology_dsm": "dsm",
 }

@@ -1,0 +1,83 @@
+# TrueNAS storage systems: what the monitoring poll reads from one. Format:
+# netcontrol/device_definitions/__init__.py. Every enterprise number is from
+# the TRUENAS-MIB file TrueNAS publishes with its SNMP documentation; the
+# rest is from standard MIBs. The pools, their space and the drive
+# temperatures are read by netcontrol/storage_units.py into the checks and
+# alerts a Synology NAS has. The notes list each object and say what the
+# MIB does not document.
+
+schema: 1
+key: truenas
+revision: 1
+title: TrueNAS
+vendor: TrueNAS
+device_type: truenas
+os: truenas
+category: server
+
+match:
+  # The MIB names no sysObjectID and no description text. A device that
+  # answers the ZFS cache size of TRUENAS-MIB is one. Discovery asks for it
+  # in its first request (netcontrol/routes/snmp.py TRUENAS_ARC_SIZE_OID),
+  # so no device gets a request more.
+  answers: ["1.3.6.1.4.1.50536.1.3.1.0"]         # zfsArcSize
+
+identity:
+  name:
+    - oid: "1.3.6.1.2.1.1.5.0"                   # sysName
+
+# "TrueNAS uses Net-SNMP to provide SNMP" (TrueNAS documentation): CPU and
+# memory are read from the standard HOST-RESOURCES-MIB that agent serves.
+cpu:
+  oid: "1.3.6.1.2.1.25.3.3.1.2"                  # hrProcessorLoad, a row per core
+  walk: true
+memory:
+  used: "1.3.6.1.2.1.25.2.3.1.6"                 # hrStorageUsed of the hrStorageRam row
+  free: ""
+  total: "1.3.6.1.2.1.25.2.3.1.5"                # hrStorageSize
+uptime:
+  oid: "1.3.6.1.2.1.1.3"                         # sysUpTime
+health: []
+
+notes: |
+  TrueNAS documentation, SNMP service (Management Information Bases), with
+  a static copy of the MIB file: https://www.truenas.com/docs/files/truenas-mib-28.txt
+  (TRUENAS-MIB, last updated 21 April 2026).
+  Pool health words: OpenZFS zpoolconcepts(7), "Device Failure and Recovery".
+  SNMPv2-MIB::sysUpTime 1.3.6.1.2.1.1.3
+  SNMPv2-MIB::sysName 1.3.6.1.2.1.1.5
+  IF-MIB::ifAdminStatus 1.3.6.1.2.1.2.2.1.7
+  IF-MIB::ifOperStatus 1.3.6.1.2.1.2.2.1.8
+  HOST-RESOURCES-MIB::hrStorageType 1.3.6.1.2.1.25.2.3.1.2
+  HOST-RESOURCES-MIB::hrStorageAllocationUnits 1.3.6.1.2.1.25.2.3.1.4
+  HOST-RESOURCES-MIB::hrStorageSize 1.3.6.1.2.1.25.2.3.1.5
+  HOST-RESOURCES-MIB::hrStorageUsed 1.3.6.1.2.1.25.2.3.1.6
+  HOST-RESOURCES-MIB::hrProcessorLoad 1.3.6.1.2.1.25.3.3.1.2
+  TRUENAS-MIB::zpoolName 1.3.6.1.4.1.50536.1.1.1.1.2
+  TRUENAS-MIB::zpoolHealth 1.3.6.1.4.1.50536.1.1.1.1.3
+  TRUENAS-MIB::zfsArcSize 1.3.6.1.4.1.50536.1.3.1
+  TRUENAS-MIB::datasetDescr 1.3.6.1.4.1.50536.1.6.1.1.2
+  TRUENAS-MIB::datasetUsedBytes 1.3.6.1.4.1.50536.1.6.1.1.3
+  TRUENAS-MIB::datasetAvailableBytes 1.3.6.1.4.1.50536.1.6.1.1.4
+  TRUENAS-MIB::hddTempDevice 1.3.6.1.4.1.50536.3.1.2
+  TRUENAS-MIB::hddTempValue 1.3.6.1.4.1.50536.3.1.3
+
+  zpoolHealth is a text whose values the MIB does not list. OpenZFS: "A
+  pool's health status is described by one of three states: online,
+  degraded, or faulted": degraded is a warning, faulted critical, any
+  other text is shown and neither raises nor clears the storage alert. A
+  pool's space is the used and available bytes ("The zfs used property
+  value", "The zfs available property value") of the dataset that carries
+  the pool's name; its size is their sum. hddTempValue is "in mC":
+  thousandths of a degree Celsius.
+  Gaps: the MIB has no model, serial number or version object, and
+  TrueNAS documents no form of sysDescr, so none is read and Software
+  Versions has no version of its own to track. It names no sysObjectID,
+  so discovery asks every device for zfsArcSize in its first request. No
+  fan, power supply, system temperature or drive health object: a failed
+  drive shows as its pool's health. Datasets below a pool are not judged
+  for space (a quota is not in the MIB). Memory in use is what
+  HOST-RESOURCES-MIB reports, the ZFS cache included. The MIB is the one
+  of the documented release; an earlier release's FREENAS-MIB has other
+  columns and was not reviewed: its pools show an unknown health or none.
+  Alerts TrueNAS sends as traps (alert, alertCancellation) are not read.

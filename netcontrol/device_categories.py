@@ -38,6 +38,10 @@ DEVICE_TYPE_CATEGORIES: dict[str, str] = {
     "servertech_pdu": "ups",
     # A server's management controller is drawn and filtered as a server.
     "supermicro_bmc": "server",
+    # Storage systems are drawn and filtered as servers, like a Synology NAS.
+    "qnap_nas": "server",
+    "netapp_ontap": "server",
+    "truenas": "server",
 }
 
 
