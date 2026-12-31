@@ -112,6 +112,8 @@ def _value_xml(value: Any) -> str:
             return f'<val xsi:type="ArrayOfManagedObjectReference">{items}</val>'
         items = "".join(_struct_xml(item["_type"], item) for item in value)
         return f'<val xsi:type="ArrayOf{value[0]["_type"]}">{items}</val>'
+    if isinstance(value, dict):
+        return _struct_xml("val", value)
     return f'<val xsi:type="xsd:string">{escape(str(value))}</val>'
 
 
