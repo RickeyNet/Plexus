@@ -11,6 +11,14 @@ version it cannot compare, a kernel condition on a machine class the
 report does not give) is undecided, and a definition that is undecided
 and not true is counted ``incomplete``, never left out silently.
 
+A Windows server has no package list to match: its inventory is its
+exact build (the reported ``kernel``, ``10.0.20348.2227``) and the numbers
+of its installed updates, and the tests compare the build with the build
+that fixes each vulnerability (``feed_parser``, the ``win_`` kinds). A
+build Microsoft's data does not cover gives no result at all, and one
+older than the stored months gives its findings and one more
+``incomplete``.
+
 Results are cached per feed version and inventory, so the page reads and
 the scheduled alert evaluation of an unchanged host cost one feed status
 read.
@@ -31,7 +39,13 @@ from routes.db import os_cves as store
 from netcontrol.bounded_map import BoundedDict
 from netcontrol.integrations.os_cves.feeds import Feed
 from netcontrol.integrations.os_cves.records import PACKAGE_NAME
-from netcontrol.integrations.os_cves.versions import DPKG_VERSION, PACMAN_VERSION, dpkg_compare, pacman_compare
+from netcontrol.integrations.os_cves.versions import (
+    DPKG_VERSION,
+    PACMAN_VERSION,
+    dpkg_compare,
+    pacman_compare,
+    windows_build,
+)
 from netcontrol.ubuntu_host_monitor import SEVERITIES, findings, severity
 
 FALSE, UNDECIDED, TRUE = 0, 1, 2
@@ -42,6 +56,8 @@ KERNEL_RELEASE = re.compile(r"[A-Za-z0-9._+~-]{1,64}")
 # The version part of a kernel release, as Canonical's OVAL captures it
 # (feed_parser.KERNEL_CAPTURE, checked there to be exactly this).
 _KERNEL_CAPTURE = re.compile(r"^([\d|\.]+-\d+)[-|\w]+$")
+# One installed Windows update, as the agent reports it.
+WINDOWS_UPDATE_ID = re.compile(r"KB([0-9]{4,9})")
 _CACHE: BoundedDict = BoundedDict(512)
 
 
@@ -55,13 +71,48 @@ class Inventory:
     sources: dict[str, list[str]] = field(default_factory=dict)
     bad: int = 0
     digest: str = ""
+    # Windows: the update revision of the build and the installed update numbers.
+    revision: int = 0
+    updates: frozenset[str] = frozenset()
 
 
-def inventory(packages: Any, feed: Feed) -> Inventory | None:
+def _windows_update(row: Any) -> str | None:
+    if not isinstance(row, list) or len(row) != 1 or not isinstance(row[0], str):
+        return None
+    match = WINDOWS_UPDATE_ID.fullmatch(row[0])
+    return match[1] if match else None
+
+
+def _windows_inventory(packages: dict, feed: Feed, build: str | None) -> Inventory:
+    """A Windows server: the exact build, in ``binaries`` under its family
+    (the name the stored tests are read by), and the installed updates. No
+    installed update is a list too; a build without its update revision
+    cannot be judged."""
+    rows, total = packages.get("rows"), packages.get("total")
+    if packages.get("manager") != feed.manager:
+        raise InventoryError("the inventory is of another package manager")
+    if not isinstance(rows, list) or not isinstance(total, int) or isinstance(total, bool) or total > len(rows):
+        raise InventoryError("the inventory is cut")
+    try:
+        family, revision = windows_build(build or "")
+    except ValueError:
+        raise InventoryError("the build is not exact") from None
+    result = Inventory(binaries={family: [build or ""]}, revision=revision)
+    updates = [_windows_update(row) for row in rows]
+    result.bad = updates.count(None)
+    result.updates = frozenset(update for update in updates if update)
+    canonical = json.dumps([feed.family, build, sorted(result.updates), result.bad])
+    result.digest = hashlib.sha256(canonical.encode()).hexdigest()
+    return result
+
+
+def inventory(packages: Any, feed: Feed, kernel: str | None = None) -> Inventory | None:
     """The checked inventory, ``None`` when there is none, or
     ``InventoryError`` when it cannot give a clean result."""
     if not isinstance(packages, dict) or packages.get("status") != "ok":
         return None
+    if feed.manager == "windows":
+        return _windows_inventory(packages, feed, kernel)
     rows, total = packages.get("rows"), packages.get("total")
     if not isinstance(rows, list) or not rows:
         return None
@@ -105,6 +156,30 @@ def _first_below(versions: Iterable[str], bound: str, compare) -> str | None | b
     return False if undecided else None
 
 
+def _windows_value(row: dict, inv: Inventory) -> tuple[int, dict | None]:
+    """A ``win_`` test on a server of the test's build family."""
+    kind, family, fixed, update = row["kind"], row["name"], row["version"], row["extra"]
+    installed = inv.binaries.get(family)
+    if not installed or kind == "win_floor":
+        return FALSE, None
+    if update and update in inv.updates:
+        return FALSE, None  # the fix itself is installed
+    if kind == "win_any":
+        return TRUE, {"installed": installed[0], "fixed": None}
+    if kind == "win_kb":
+        return UNDECIDED, None
+    try:
+        below = inv.revision < windows_build(fixed)[1]
+    except ValueError:
+        return UNDECIDED, None
+    if below:
+        return TRUE, {"installed": installed[0], "fixed": fixed}
+    # At or above the fix. A fix with a later alternative (a hotpatch beside
+    # the cumulative update) is on another line of builds: only the later
+    # build, or the update itself, shows the server has one of them.
+    return (FALSE if kind == "win_lt" else UNDECIDED), None
+
+
 def test_value(row: dict, inv: Inventory, kernel: str | None) -> tuple[int, dict | None]:
     """The value of one test row, and what matched (installed, fixed)."""
     kind, name, version, extra = row["kind"], row["name"], row["version"], row["extra"]
@@ -112,6 +187,8 @@ def test_value(row: dict, inv: Inventory, kernel: str | None) -> tuple[int, dict
         return TRUE, None
     if kind == "unknown":
         return UNDECIDED, None
+    if kind.startswith("win_"):
+        return _windows_value(row, inv)
     if kind in ("uname", "kernel_lt"):
         if kernel is None:
             return UNDECIDED, None
@@ -155,19 +232,27 @@ def test_value(row: dict, inv: Inventory, kernel: str | None) -> tuple[int, dict
 
 async def evaluate(feed: Feed, inv: Inventory, kernel: str | None) -> dict[str, Any] | None:
     """Findings of ``inv`` in the stored ``feed``: ``findings()`` plus
-    ``incomplete``, or ``None`` when the feed knows none of the installed
-    Debian source packages (a feed that cannot be about this host)."""
+    ``incomplete``, or ``None`` when the feed cannot be about this host: it
+    knows none of the installed Debian source packages, or (Windows) no
+    build of the server's family."""
     names = sorted(inv.sources if feed.family == "debian" else inv.binaries)
     tests: dict[int, tuple[int, dict | None]] = {}
     known = False
+    floors: list[int] = []
     for row in await store.tests_for(feed.key, names):
         known = known or bool(row["name"] and row["kind"].startswith("src_"))
+        if row["kind"] == "win_floor":
+            floors.append(windows_build(row["version"])[1])
         value, detail = test_value(row, inv, kernel)
         held = tests.get(row["test_no"], (FALSE, None))
         if value > held[0]:
             tests[row["test_no"]] = (value, detail)
     if feed.family == "debian" and not known:
         return None
+    if feed.family == "windows" and not floors:
+        return None
+    # A build older than the stored months: its findings are those months' only.
+    before = int(any(inv.revision < floor for floor in floors))
     live = [number for number, (value, _) in tests.items() if value > FALSE]
     members: dict[int, list[tuple[int, dict | None]]] = {}
     for clause, test in await store.clauses_with(feed.key, live):
@@ -199,7 +284,7 @@ async def evaluate(feed: Feed, inv: Inventory, kernel: str | None) -> dict[str, 
             detail = row["detail"] or {}
             finding.update(package=row["package"], installed=detail.get("installed"), fixed=detail.get("fixed"))
         found[key] = finding
-    return {**findings(found.values()), "incomplete": len(undecided - found.keys()) + inv.bad}
+    return {**findings(found.values()), "incomplete": len(undecided - found.keys()) + inv.bad + before}
 
 
 def _fresh(fetched_at: str | None, now: datetime) -> bool:
@@ -216,7 +301,7 @@ async def assess_feed(feed: Feed, kernel: str, packages: Any, now: datetime | No
     """The ``assess`` answer for a host whose feed is ``feed`` and whose
     feed downloads are turned on."""
     try:
-        inv = inventory(packages, feed)
+        inv = inventory(packages, feed, kernel.strip() if isinstance(kernel, str) else None)
     except InventoryError:
         return {"status": "error"}
     if inv is None:

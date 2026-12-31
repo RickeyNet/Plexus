@@ -1,10 +1,13 @@
 <#
 .SYNOPSIS
-Reads this Windows server's health and sends one report to Plexus.
+Reads this Windows server's health or security posture and sends one report to Plexus.
 
 .DESCRIPTION
-Reads CPU, memory, the configured volumes, uptime and the configured services
-of the server it runs on, and sends them to Plexus over HTTPS. It listens on
+health reads CPU, memory, the configured volumes, uptime, the configured
+services and storage health of the server it runs on. posture reads the
+pending updates, whether an update waits for a restart, each firewall
+profile's state and default inbound action, and Microsoft Defender. Either
+report is sent to Plexus over HTTPS. It listens on
 nothing, takes nothing back from Plexus and changes nothing on the server. A
 value that cannot be read is sent as unknown, never as healthy.
 
@@ -27,7 +30,7 @@ Windows PowerShell:
     Set-PlexusServerAgentToken
 
 .PARAMETER Kind
-health. posture is not part of this version.
+health (the default) or posture.
 
 .PARAMETER ConfigDirectory
 The folder of config.json and token.bin.
@@ -36,8 +39,9 @@ The folder of config.json and token.bin.
 Print the report and send nothing. The token is not read.
 
 .PARAMETER Repeat
-Keep running and send one report a minute, until stopped. Without it one
-report is sent, as the service that starts the script each minute needs.
+Keep running and send one health report a minute, or one posture report every
+30 minutes, until stopped. Without it one report is sent, as the service that
+starts the script needs.
 
 .EXAMPLE
 powershell.exe -NoProfile -NonInteractive -File Send-PlexusReport.ps1 health -Repeat

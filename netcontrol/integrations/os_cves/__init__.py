@@ -1,4 +1,4 @@
-"""Linux package CVE assessment on the server (docs/os-cve-feeds.md).
+"""Linux package and Windows Server CVE assessment on the server (docs/os-cve-feeds.md).
 
 Plexus downloads the distributions' security feeds; the host collectors
 (``netcontrol.ubuntu_host_monitor``, ``netcontrol.server_health_agent``)
@@ -22,7 +22,10 @@ models validate (``netcontrol.routes.host_monitor.PackagesCheck``)::
 version, source package, source version]``. ``manager`` ``pacman``: one row
 per native package, ``[name, version]``. ``total`` is the number installed;
 more than ``len(rows)`` means the collector cut the list, and an assessment
-of a cut list is never a clean result.
+of a cut list is never a clean result. ``manager`` ``windows``: one row per
+installed update, ``[KB number]``; the server is judged by its exact build,
+which it reports as ``kernel`` (``10.0.20348.2227``), with Microsoft's
+security update data.
 
 ``assess`` answers a dictionary that validates as
 ``netcontrol.routes.host_monitor.CveCheck``: ``status`` ``ok`` with
@@ -30,8 +33,8 @@ of a cut list is never a clean result.
 ``feed_fetched_at`` and ``incomplete``; ``unsupported`` when no feed covers
 the distribution and release; ``unavailable`` when there is no inventory or
 the feed is not downloaded yet; ``disabled`` when the feed downloads are
-turned off; ``error`` when the feed is too old to trust or the inventory
-is cut.
+turned off; ``error`` when the feed is too old to trust, the inventory is
+cut, or (Windows) the build is not exact or not one the data covers.
 
 The implementation is in the sibling modules: ``feeds`` (the feed
 catalogue), ``sync`` (download, sandboxed parse and store; the scheduled

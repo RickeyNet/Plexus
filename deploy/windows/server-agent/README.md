@@ -2,9 +2,10 @@
 
 Use **64-bit Windows PowerShell 5.1 as administrator** on Windows Server 2019,
 2022 or 2025. Use the scripts from the release matching your Plexus server.
-Update Plexus first. The service sends health once a minute, not a posture
-report. It needs outbound HTTPS to Plexus and a certificate chain trusted by
-the machine. Server 2019 needs TLS 1.2 enabled at the server.
+Update Plexus first. The service sends health once a minute and a security
+posture report every 30 minutes. It needs outbound HTTPS to Plexus and a
+certificate chain trusted by the machine. Server 2019 needs TLS 1.2 enabled at
+the server.
 
 ## Install
 
@@ -61,6 +62,119 @@ group shows **Unknown (collection failed)** and the others still report.
 The report lists up to 16 physical disks, 32 pools and 32 virtual disks, with
 problems first. Only a complete healthy report clears the alert.
 
+## Windows log events
+
+The service reads no Windows log until an administrator of the server names
+events in `config.json`. Each entry names one of the **System**,
+**Application** and **Security** logs and 1 to 20 event numbers:
+
+```json
+"events": [
+  {"log": "System", "ids": [41, 6008, 7031, 7034]},
+  {"log": "Security", "ids": [4625, 4740]}
+]
+```
+
+Edit the file as an administrator and restart the service. Plexus cannot
+change this setting. Remove `events` to turn the reading off.
+
+Once a minute, with the health report, the service sends the named events
+logged since its last accepted report: the event number, level, provider,
+time and up to 1000 characters of its text. A log named for the first time
+starts at its newest event; nothing older is sent. The Security log is
+readable only after you add the service account
+`NT SERVICE\PlexusServerAgent` to the local group **Event Log Readers** and
+restart the service.
+
+In Plexus the events are listed under **Monitoring > Events** with the
+server's other events, as `WinEvent-<log>[<event number>]: <provider>: <text>`.
+To be alerted, add a custom rule under **Monitoring > Configure > Rules**
+(Kind **Syslog rules**) that matches that text, for example **contains**
+`WinEvent-System[7031]`. See [Syslog rules](../../../docs/syslog-rules.md#windows-log-events).
+
+Limits:
+
+- At most 100 events of one log go into one report, oldest first. The rest of
+  what that run read are not sent later. Plexus adds one event that says how
+  many were left out (`... chosen event(s) were not sent`), and a rule can
+  alert on it. During a burst the service counts up to 1000 such events a
+  minute; a longer burst is read over the following minutes.
+- The service keeps where it read each log to in
+  `%ProgramData%\Plexus\ServerAgent\state\events.json`, the one folder it
+  may write to, and moves on only after Plexus accepted the report. After a
+  restart, or a report that got no answer, it sends the same events again and
+  Plexus stores each once. Events logged while the service was stopped are
+  sent when it runs again.
+- Not covered: events that Windows overwrote before the service read them; a
+  log that was cleared and then grew past the old place within one minute;
+  the events between an unreadable or deleted `events.json` and the next run
+  (reading starts again at the newest event). Removing the service deletes
+  the folder.
+- A log the service cannot read is reported as not read and the others still
+  report; its place is kept. If the `state` folder is missing (a service
+  installed before this release), no event is read: run this release's
+  installer.
+- Not yet checked on a production server: the reading under the restricted
+  service account, and the Event Log Readers step for the Security log.
+
+## Security posture
+
+Every 30 minutes, and when the service starts, it sends a second report with
+five readings. Open the server's **Readings > Security posture** in
+**Settings > Monitoring**. The service reads only; it installs no update and
+changes no firewall or Microsoft Defender setting.
+
+| Reading | Read from | Shown | Alert |
+|---|---|---|---|
+| Known vulnerabilities | The exact build of Windows (the version with its update revision, as `winver` shows it, read from `UBR` under `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion`) and the numbers of the installed updates (`Win32_QuickFixEngineering`). The service downloads nothing: Plexus compares them with Microsoft's security update data, which it downloads itself. | The CVEs the build is missing the fix for, each with the update that fixes it, or **Not assessed**. See [Windows Server](../../../docs/os-cve-feeds.md#windows-server). | `server_cves_critical` and `server_cves_high`, as for Linux servers. |
+| Pending updates | The Windows Update Agent's own search for software updates that are offered and not installed. By default it reads what the server already knows and contacts nothing. | The count, up to 200 names (the KB number and title) and the time of the last search. | None. History metric `server_updates_pending`. |
+| Restart needed | Windows Update's own flag. | **Yes**, **No** or **Unknown**. It covers updates only: a restart pending for another reason is not seen, so **No** is not proof that none is pending. | None. History metric `server_reboot_required`. |
+| Windows Firewall | The policy in force (Group Policy and local settings together) for the Domain, Private and Public profiles, and which profiles a connected network uses. | Each profile: **On** or **Off**, default inbound **Block** or **Allow**, and whether it is in use. | `server_firewall` (warning) when a profile in use is off or allows incoming traffic by default. All three profiles are judged when no network is connected or the networks could not be read. History metric `server_firewall_active`. |
+| Microsoft Defender | Its own status: running mode, antivirus, real-time protection and the age of the definitions. | Each value, or **Not running**, **Passive** or **Not installed**. | `server_defender` (warning) when it is not running, the antivirus or real-time protection is off, or the definitions are more than 7 days old. History metrics `server_defender_protected` and `server_defender_signature_age_days`. |
+
+A reading that cannot be trusted never shows as clean, and never resolves an
+alert:
+
+- A read that fails (access denied, a time-out, an error) shows **Unknown
+  (collection failed)**. One value that could not be read, or that Windows
+  reports as not configured, shows **Unknown** next to the values that were
+  read. A problem that was read still raises its alert.
+- The update count is sent only when Windows completed a search for updates in
+  the last 7 days. Otherwise it shows **Unknown** with the time of the last
+  search, and the chart has a gap. An empty list from an old search is not
+  proof that nothing is pending.
+- Vulnerabilities show **Not assessed**, never none, when the update revision
+  or the installed updates could not be read, when Microsoft's data does not
+  cover the build, and when Plexus has no data newer than three days.
+- A posture report older than two hours is marked stale. It raises nothing and
+  resolves nothing until a new one arrives, and adds nothing to the history.
+- With the Windows Update service disabled the update readings show **Not
+  available**. With Microsoft Defender not installed its reading shows **Not
+  installed**, and an open Defender alert resolves.
+- In passive mode another antivirus product protects the server. Plexus shows
+  **Passive** and raises no Defender alert; it does not check the other
+  product. A third-party firewall that turns Windows Firewall off raises the
+  firewall alert: suppress it on that server.
+
+`"update_search": "online"` in `config.json` (or `-UpdateSearch online` at the
+first install) lets the search ask the update source the server is already
+configured for. On a server managed by an update server the list holds only
+what that server offers.
+
+Gaps: only Windows itself is assessed for CVEs, not other installed software
+or containers; firewall
+rules are not audited, and automatic update settings are not read. Nothing
+here has been checked on a production server yet: which of these readings the
+restricted service account may make on Windows Server 2019, 2022 and 2025
+still needs confirming. A reading it may not make shows **Unknown (collection
+failed)**, with the kind of error in the service's output; the others still
+report.
+
+In the Application log, source `PlexusServerAgent`, event 205 says a posture
+report was accepted and event 2 that one failed. After a failure, or a restart
+of the service within 15 minutes of the last accepted report, the service
+tries again after five minutes.
+
 ## Update, rotate or remove
 
 Run the next signed package's installer with `-PublisherThumbprint $pin`.
@@ -71,7 +185,8 @@ when `config.json` exists.
 
 `%ProgramData%\Plexus\ServerAgent` holds `config.json` and the machine-encrypted
 `token.bin`. Only the specific service identity has read access besides
-SYSTEM and Administrators. Do not grant access to the shared Local Service
+SYSTEM and Administrators. The service may write only to the `state` folder
+below it, which holds where each Windows log was read to. Do not grant access to the shared Local Service
 account. After rotating the token in Plexus, from the matching signed folder:
 
 ```powershell
