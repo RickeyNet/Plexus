@@ -1,4 +1,4 @@
-"""Linux agent enrollment, single-snapshot storage, and atomic metric ingestion.
+"""Server agent enrollment, single-snapshot storage, and atomic metric ingestion.
 
 The package inventory of a posture report is kept in ``packages_json``; the
 posture keeps only its status, manager and total, so that nothing but the
@@ -18,7 +18,11 @@ from typing import Any
 import routes.database as core
 from routes.db.path_tests import utc_text
 
-_SUMMARY = """SELECT a.host_id, h.hostname, h.group_id, a.enrolled_at, a.last_seen_at, a.posture_at
+# Project only the platform fields, not a page of full snapshots. The first
+# posture report can arrive before the first heartbeat.
+_SUMMARY = """SELECT a.host_id, h.hostname, h.group_id, a.enrolled_at, a.last_seen_at, a.posture_at,
+                     COALESCE(a.health_json, a.posture_json)::json ->> 'distro' AS distro,
+                     COALESCE(a.health_json, a.posture_json)::json ->> 'release' AS release
               FROM server_agents a JOIN hosts h ON h.id = a.host_id"""
 
 

@@ -36,7 +36,7 @@ The rows of [new-ui-checklist.md](new-ui-checklist.md) for Settings, Help, plugi
 - [x] tab: Discovery (Topology discovery, STP polling, STP root policies, MAC tracking, Discovery crawl)
 - [x] action: Discovery Save Schedule per block, Run Now, and Save Policy
 - [x] dialog: STP root policy (VLAN, Expected Root Bridge ID, Expected Hostname, Enabled; an inline form, not a dialog) with a Delete confirmation
-- [x] tab: Monitoring, with the views Polling and alerts, Certificates, Remote pollers and Linux server agents
+- [x] tab: Monitoring, with the views Polling and alerts, Certificates, Remote pollers and Server agents
 - [x] action: Polling and alerts: Poll Now, thresholds, feature monitoring switches, interface history, DHCP pools, alerting and escalation
 - [x] action: Polling and alerts Save Monitoring Settings, with a saved message and the value kept after reload
 - [x] action: Certificates: Check certificates on a schedule, Ports, Every, Hosts at once, Timeout, Warning and Critical days, weak key and replaced alerts, Save Certificate Settings
@@ -47,6 +47,7 @@ The rows of [new-ui-checklist.md](new-ui-checklist.md) for Settings, Help, plugi
 - [x] action: poller Rotate token and Delete, each behind a confirmation
 - [x] link: Poller setup guide, and "When a poller goes offline" help
 - [x] action: Enroll a server (Inventory host, Cancel)
+- [ ] action: choose Windows Server, download the installer, copy install commands and rotate a Windows token
 - [x] action: server agent Readings, Rotate token and Revoke, the last two behind a confirmation
 - [x] action: server agents First page and Next page
 - [x] dialog: Copy the server agent token (shown once, Copy token)

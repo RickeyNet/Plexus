@@ -144,7 +144,7 @@ const TAB_HELP: Record<Tab, { title: string; guide: string; text: string }> = {
   monitoring: {
     title: 'Monitoring Settings',
     guide: 'Administration#monitoring',
-    text: 'Turn polling and route and VPN collection on or off, and set the poll interval, retention, CPU and memory alert thresholds, and alert cooldown and escalation. Poll Now runs one poll immediately.',
+    text: 'Enroll Linux and Windows servers under Server agents. Turn polling and route and VPN collection on or off, and set the poll interval, retention, CPU and memory alert thresholds, and alert cooldown and escalation. Poll Now runs one poll immediately.',
   },
   netflow: {
     title: 'NetFlow / sFlow Collector',
@@ -246,7 +246,7 @@ const MONITORING_VIEWS: { key: MonitoringView; label: string }[] = [
   { key: 'polling', label: 'Polling and alerts' },
   { key: 'certificates', label: 'Certificates' },
   { key: 'remote-pollers', label: 'Remote pollers' },
-  { key: 'server-agents', label: 'Linux server agents' },
+  { key: 'server-agents', label: 'Server agents' },
 ];
 const MONITORING_VIEW_KEYS = MONITORING_VIEWS.map((v) => v.key);
 

@@ -12,10 +12,10 @@ import { feedState, sandboxState, visibleFeeds } from '@/lib/osCveFeeds';
 import { CheckboxField } from './FormFields';
 
 /**
- * The vendor security feeds of the Linux package CVE check
+ * The vendor security feeds of the Linux package and Windows build CVE checks
  * (docs/os-cve-feeds.md): which are wanted, when each was downloaded, the
  * last error, the download switch and a sync now. Shared by the Ubuntu host
- * monitor and the Linux server agent sections.
+ * monitor and the server agent sections.
  */
 export function OsCveFeedStatus() {
   const query = useOsCveFeeds();
@@ -27,7 +27,7 @@ export function OsCveFeedStatus() {
     <div className="stack stack-sm" role="group" aria-label="Package CVE feeds">
       <h4>Package CVE feeds</h4>
       <p>
-        Plexus downloads each distribution&apos;s security data and checks the packages the hosts report against it.{' '}
+        Plexus checks reported Linux packages and Windows builds against each vendor&apos;s security data.{' '}
         <GuideLink guide="Linux-Package-CVE-Feeds">How the feeds are downloaded and checked</GuideLink>
       </p>
       {query.isError && !data && <QueryError what="package CVE feeds" query={query} />}

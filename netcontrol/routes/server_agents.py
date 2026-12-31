@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import io
 import json
 import re
+import zipfile
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import routes.database as db
@@ -381,6 +384,33 @@ async def list_agents(response: Response, after: int = Query(0, ge=0)) -> dict:
     response.headers["Cache-Control"] = "no-store"
     rows = await store.summary(101, after)
     return {"agents": rows[:100], "next": rows[99]["host_id"] if len(rows) > 100 else None}
+
+
+@admin_router.get("/windows/installer.zip", response_class=Response)
+@scoped("admin")
+def windows_installer() -> Response:
+    """Ship only the matching release's scripts, never local settings or credentials."""
+    directory = Path(__file__).resolve().parents[2] / "deploy" / "windows" / "server-agent"
+    files = (
+        "Install-PlexusServerAgent.ps1",
+        "Uninstall-PlexusServerAgent.ps1",
+        "Send-PlexusReport.ps1",
+        "PlexusServerAgent.psd1",
+        "PlexusServerAgent.psm1",
+    )
+    package = io.BytesIO()
+    try:
+        with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED) as archive:
+            for name in files:
+                archive.writestr(name, (directory / name).read_bytes())
+    except OSError:
+        LOGGER.exception("Cannot read the Windows server installer")
+        raise HTTPException(503, "Windows installer unavailable in this installation") from None
+    return Response(
+        package.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="PlexusServerAgent.zip"', "Cache-Control": "no-store"},
+    )
 
 
 @admin_router.get("/{host_id}")

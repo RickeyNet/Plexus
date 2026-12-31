@@ -75,6 +75,7 @@ import { SupportFileButton } from './SupportFileButton';
 // Overview, the tab a device opens on, ships with the page; the larger tabs
 // are their own chunks, fetched when first opened.
 const InterfaceTab = lazyNamed(() => import('./InterfaceTab'), 'InterfaceTab');
+const ServerAgentReadings = lazyNamed(() => import('../Settings/ServerAgentsSection'), 'ServerAgentReadings');
 const BgpIntentSection = lazyNamed(() => import('./BgpIntentSection'), 'BgpIntentSection');
 const ErrorsQosSummary = lazyNamed(() => import('./ErrorTrendingTab'), 'ErrorsQosSummary');
 const FlowTab = lazyNamed(() => import('./FlowTab'), 'FlowTab');
@@ -90,7 +91,7 @@ type TabId = DeviceTab;
 const TAB_HELP: Record<TabId, { title: string; text: string }> = {
   overview: {
     title: 'Device Health at a Glance',
-    text: 'CPU, memory, response time, and packet loss for this device over the selected range. The first place to look when triaging an alert. Below, the round-trip time, jitter, loss and MOS of each IP SLA operation and the temperature, voltage and current sensors, when the device has them, then the newest polls with what each read.',
+    text: 'CPU, memory, response time, and packet loss for this device over the selected range. Administrators also see server agent readings for enrolled hosts. Below, the round-trip time, jitter, loss and MOS of each IP SLA operation and the temperature, voltage and current sensors, when the device has them, then the newest polls with what each read.',
   },
   interfaces: {
     title: 'Per-Interface Metrics',
@@ -307,6 +308,7 @@ function DevicePage() {
               />
             )}
             <HealthLineCard hostId={hostId} range={range} />
+            {auth.data?.role === 'admin' && <ServerAgentReadings key={hostId} hostId={hostId} />}
             {isUps ? (
               <UpsOverviewTab
                 hostId={hostId}

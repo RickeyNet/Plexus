@@ -53,7 +53,7 @@ to 200 rows; CVE lists show up to 100 findings per host or image.
 
 ### History and alerts
 
-**Settings → Monitoring → Linux server agents → Readings** shows the latest
+**Settings → Monitoring → Server agents → Readings** shows the latest
 report, CPU and memory charts, filesystem usage, services, security posture and
 a posture history chart (critical and high CVEs, pending updates). The existing
 metrics API and rollups also retain `server_cpu_percent`,
@@ -97,7 +97,8 @@ CVEs alert as above; they do not feed the network firmware tracker.
 
 1. Add the server to **Inventory**. It can use ICMP-only monitoring or have no
    Plexus-initiated polls if it should only push reports.
-2. Open **Settings → Monitoring → Linux server agents**, select the host,
+2. Open **Settings → Monitoring → Server agents**, choose **Enroll a server**,
+   select the host, leave **Operating system** set to **Linux**,
    and choose **Enroll**. Copy the credential shown once. It can submit for
    that host only, cannot read Plexus data, and cannot authenticate to other
    APIs. Rotate it if lost or revoke it when decommissioning a host.
