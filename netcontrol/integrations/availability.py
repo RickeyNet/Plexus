@@ -38,6 +38,11 @@ the collection worked), structural edges with no status (LAN, stack, managed
 by), edges to users, and Meraki networks (their status is only the worst of
 their devices', which are tracked one by one).
 
+The Microsoft Hyper-V servers have no snapshot of a collection: the
+inventory put together from their agents' reports
+(``netcontrol.routes.hyperv_monitoring``) is read by
+``netcontrol.integrations.hyperv.availability`` (``hyperv_entity_states``).
+
 A VMware vSphere snapshot has no nodes or edges: its hosts and virtual
 machines (``device``) and its clusters and datastores (``service``) are read
 from the inventory it stores, with the state rules of
@@ -53,6 +58,11 @@ from typing import Any
 from netcontrol.integrations.aws.normalize import _LINK_LABELS as _AWS_LINK_LABELS
 from netcontrol.integrations.azure.normalize import _LINK_LABELS as _AZURE_LINK_LABELS
 from netcontrol.integrations.gcp.normalize import _LINK_LABELS as _GCP_LINK_LABELS
+from netcontrol.integrations.hyperv.availability import (
+    INVENTORY_KEY as _HYPERV_INVENTORY_KEY,
+    PROVIDER as HYPERV_PROVIDER,
+    entity_records as hyperv_entity_records,
+)
 from netcontrol.integrations.link_metrics import edge_samples
 from netcontrol.integrations.meraki.normalize import _STATUS_RANK, _UPLINK_STATUS
 from netcontrol.integrations.vsphere.availability import entity_records as vsphere_entity_records
@@ -373,9 +383,17 @@ def clean_entity_types(provider: str, snapshot: dict | None) -> frozenset[str]:
     - VMware vSphere: as above, and nothing unless the collection read
       every part (``summary["complete"]``): a part that was not read
       reports no machine, which is not a machine that is gone.
+    - Microsoft Hyper-V: every type, always. Its inventory is put together
+      from what is stored, and it keeps everything a stored report or a
+      bound machine still stands for (a server that stopped reporting, a
+      machine its server did not list): only a server whose agent is no
+      longer enrolled or has no role any more, and a machine the sync has
+      counted gone, are absent from it.
     """
     if not snapshot:
         return frozenset()
+    if _text(provider).lower() == HYPERV_PROVIDER:
+        return frozenset(ENTITY_TYPES) if isinstance(snapshot.get(_HYPERV_INVENTORY_KEY), dict) else frozenset()
     if _text(provider).lower() == VSPHERE_PROVIDER and not (snapshot.get("summary") or {}).get("complete"):
         return frozenset()
     if any(isinstance(s, dict) and s.get("not_collected") for s in snapshot.get("sites") or []):
@@ -513,6 +531,29 @@ def vsphere_entity_states(provider: str, org_ref: int, snapshot: dict) -> list[E
     ]
 
 
+def hyperv_entity_states(provider: str, org_ref: int, snapshot: dict) -> list[EntityState]:
+    """The servers, failover clusters and virtual machines of the Hyper-V
+    inventory (``hyperv.availability.entity_records``): a machine that is
+    off, saved or paused and a server that stopped reporting are
+    ``unknown``, never ``down``."""
+    return [
+        EntityState(
+            provider=provider,
+            org_ref=org_ref,
+            entity_type=record["entity_type"],
+            entity_id=record["entity_id"],
+            name=record["name"],
+            state=record["state"] if record["state"] in STATES else "unknown",
+            raw_status=record["raw_status"],
+            site=record["site"],
+            model=record["model"],
+            host_id=record["host_id"],
+            meta=record["meta"],
+        )
+        for record in hyperv_entity_records(snapshot.get(_HYPERV_INVENTORY_KEY))
+    ]
+
+
 def extract_entity_states(provider: str, org_ref: int, snapshot: dict | None) -> list[EntityState]:
     """The tracked entities of one snapshot with their availability state."""
     snapshot = snapshot or {}
@@ -627,6 +668,10 @@ def extract_entity_states(provider: str, org_ref: int, snapshot: dict | None) ->
 
     if provider == VSPHERE_PROVIDER:
         for entity in vsphere_entity_states(provider, org_ref, snapshot):
+            add(entity)
+
+    if provider == HYPERV_PROVIDER:
+        for entity in hyperv_entity_states(provider, org_ref, snapshot):
             add(entity)
 
     for service in snapshot.get("services") or []:

@@ -95,6 +95,9 @@ PLATFORMS: dict[str, dict[str, Any]] = {
     # (:func:`vsphere_version`).
     "esxi": {"label": "VMware ESXi", "psirt": None},
     "vcenter": {"label": "VMware vCenter Server", "psirt": None},
+    # A Microsoft Hyper-V server: the version of Windows its agent reports,
+    # with the update revision when it is known (:func:`windows_server_version`).
+    "windows-server": {"label": "Windows Server", "psirt": None},
     "other": {"label": "Other", "psirt": None},
 }
 
@@ -277,6 +280,21 @@ def vsphere_version(raw: Any, build: Any = "") -> str:
     given = str(build if build is not None else "").strip()
     number = given if given.isdigit() else (named or suffix or "")
     return f"{version}-{number}" if number else version
+
+
+WINDOWS_SERVER_PLATFORM = "windows-server"
+# A Windows version as the system itself gives it: major, minor and build,
+# and the update revision where it was read ("10.0.20348.2227").
+_WINDOWS_VERSION = re.compile(r"\d{1,3}\.\d{1,3}\.\d{3,6}(?:\.\d{1,6})?")
+
+
+def windows_server_version(raw: Any) -> str:
+    """A Windows Server version as it is tracked: ``10.0.20348.2227`` (the
+    build tells the release, the last number its cumulative update), or
+    ``10.0.20348`` when the update revision was not read. ``""`` for
+    anything else: a release name alone ("2022") is not a version."""
+    text = str(raw or "").strip()
+    return text if _WINDOWS_VERSION.fullmatch(text) else ""
 
 
 def compare_versions(a: Any, b: Any) -> int:

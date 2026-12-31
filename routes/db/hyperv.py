@@ -130,6 +130,53 @@ async def summary(host_id: int) -> dict | None:
     return {**row, "received_at": utc_text(row["received_at"]), "synced_at": utc_text(row["synced_at"])}
 
 
+async def domain_reports() -> list[dict]:
+    """Every stored report with what monitoring needs beside it: the
+    inventory host (``hostname``, ``ip_address``), how long ago the report
+    came (``age_seconds``, by the database's clock, so a restart or a clock
+    step of the application changes nothing), where the sync placed the
+    server (``cluster_uid``, ``cluster_id``, ``cluster_name``: the record's
+    name) and the agent's latest health and posture reports with the age of
+    its last check-in (``health``, ``posture``, ``health_age_seconds``;
+    ``None`` when it sent none). Ordered by host."""
+    async with connection(read_only=True) as db:
+        cursor = await db.execute(
+            """SELECT r.host_id, r.report_json, r.cluster_uid, r.cluster_id,
+                      EXTRACT(EPOCH FROM (NOW() - r.received_at)) AS age_seconds,
+                      h.hostname, h.ip_address, c.name AS cluster_name,
+                      a.health_json, a.posture_json,
+                      EXTRACT(EPOCH FROM (NOW() - a.last_seen_at)) AS health_age_seconds
+               FROM hyperv_reports r
+               JOIN hosts h ON h.id = r.host_id
+               JOIN server_agents a ON a.host_id = r.host_id
+               LEFT JOIN clusters c ON c.id = r.cluster_id
+               ORDER BY r.host_id"""
+        )
+        rows = rows_to_list(await cursor.fetchall())
+    for row in rows:
+        row["report"] = json.loads(row.pop("report_json"))
+        for column in ("health_json", "posture_json"):
+            value = row.pop(column)
+            row[column.removesuffix("_json")] = json.loads(value) if value else None
+        for column in ("age_seconds", "health_age_seconds"):
+            row[column] = float(row[column]) if row[column] is not None else None
+    return rows
+
+
+async def held_machines() -> list[dict]:
+    """Every bound machine: its Hyper-V identity (``vm_uid``), the server
+    that holds it (``holder_id``; ``None``: that server was deleted), how
+    many complete reads of that server in a row did not list it
+    (``misses``) and the ``name`` of its virtual machine record. Ordered by
+    identity."""
+    async with connection(read_only=True) as db:
+        cursor = await db.execute(
+            """SELECT m.vm_uid, m.host_id AS holder_id, m.misses, v.name
+               FROM hyperv_machines m JOIN virtual_machines v ON v.id = m.vm_id ORDER BY m.vm_uid"""
+        )
+        return rows_to_list(await cursor.fetchall())
+
+
 # ── Clusters ─────────────────────────────────────────────────────────────────
 
 

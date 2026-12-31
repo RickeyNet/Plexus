@@ -3,7 +3,8 @@
 ``CLUSTER`` is a failover cluster of two nodes, ``NODE_1`` and ``NODE_2``;
 ``LAB`` is a server on its own. Names, identities and addresses are made up
 (documentation ranges only). ``report`` builds the report one of the servers
-sends; a test changes a copy where it says so.
+sends; a test changes a copy where it says so. ``health`` and ``posture``
+are what the same server's agent says of Windows itself.
 """
 
 from __future__ import annotations
@@ -42,9 +43,12 @@ _MACHINES: dict[str, dict[str, Any]] = {
         "id": WEB.upper(),
         "name": "web-01",
         "state": "running",
+        "health": "ok",
         "vcpus": 4,
         "memory_mb": 8192,
         "dynamic_memory": False,
+        "cpu_percent": 25,
+        "memory_assigned_mb": 8192,
         "disks": 2,
         "disk_bytes": 140 * _GIB,
         "adapters": [
@@ -57,9 +61,13 @@ _MACHINES: dict[str, dict[str, Any]] = {
         "id": DB.upper(),
         "name": "db-01",
         "state": "running",
+        "health": "ok",
         "vcpus": 8,
         "memory_mb": 32768,
         "dynamic_memory": True,
+        "cpu_percent": 70,
+        # Dynamic memory: what is assigned now, not the startup memory.
+        "memory_assigned_mb": 20480,
         "disks": 1,
         # One byte over 500 GiB: rounded up once, to 501.
         "disk_bytes": 500 * _GIB + 1,
@@ -69,6 +77,7 @@ _MACHINES: dict[str, dict[str, Any]] = {
         "id": FILES.upper(),
         "name": "files-01",
         "state": "off",
+        "health": "ok",
         "vcpus": 2,
         "memory_mb": 4096,
         "dynamic_memory": False,
@@ -81,9 +90,12 @@ _MACHINES: dict[str, dict[str, Any]] = {
         "id": BUILD.upper(),
         "name": "build-01",
         "state": "running",
+        "health": "ok",
         "vcpus": 2,
         "memory_mb": 2048,
         "dynamic_memory": False,
+        "cpu_percent": 5,
+        "memory_assigned_mb": 2048,
         "disks": 1,
         "disk_bytes": 40 * _GIB,
         "adapters": [_adapter(BUILD, 1, "00155D000401", [("198.51.100.21", "255.255.255.0")])],
@@ -131,6 +143,35 @@ def report(server: str, machines: tuple[str, ...] | None = None) -> dict[str, An
             "cluster": cluster,
         },
     }
+
+
+# Windows Server 2022 with a cumulative update, as the agent's reports name it.
+RELEASE = "2022"
+BASE_VERSION = "10.0.20348"
+PATCHED_VERSION = "10.0.20348.2227"
+
+
+def health(cpu: float | None = 35.0, memory: float | None = 60.0) -> dict[str, Any]:
+    """What a server's agent says of Windows itself in its health report
+    (the fields monitoring reads; a real report holds more)."""
+    return {
+        "schema_version": 1,
+        "kind": "health",
+        "distro": "windows",
+        "release": RELEASE,
+        "kernel": BASE_VERSION,
+        "cpu_percent": cpu,
+        "memory_percent": memory,
+        "mounts": {},
+        "services": {},
+        "docker": {"status": "unavailable"},
+    }
+
+
+def posture() -> dict[str, Any]:
+    """The fields of the agent's posture report that name the version of
+    Windows with its update revision."""
+    return {"schema_version": 1, "kind": "posture", "distro": "windows", "release": RELEASE, "kernel": PATCHED_VERSION}
 
 
 def without_role() -> dict[str, Any]:

@@ -10,6 +10,11 @@ agent found no Hyper-V provider) and ``failed`` when the provider could not
 be read. ``machines.status`` is ``partial`` when the list is cut at the limit
 or the server runs more machines than the agent was shown: the rows are true,
 but a machine that is not among them is not known to be gone.
+
+A machine's ``health`` is what Hyper-V itself says of it (``unknown`` when it
+says nothing usable); ``cpu_percent`` and ``memory_assigned_mb`` are what a
+running machine uses right now. Agents before these readings omit all three:
+then nothing is known, which is never a failure and never a zero.
 """
 
 from __future__ import annotations
@@ -44,10 +49,14 @@ class Machine(BaseModel):
     id: Guid
     name: Loose = ""
     state: Literal["running", "off", "paused", "saved", "other"]
+    health: Literal["ok", "degraded", "failed", "unknown"] | None = None  # null: an agent that does not read it
     migrating: bool = False  # a hint only: it names no destination
     vcpus: Whole | None = None
     memory_mb: Whole | None = None  # the startup memory when dynamic_memory is true
     dynamic_memory: bool | None = None
+    # A running machine only: the mean load of its virtual processors, and the memory assigned to it now.
+    cpu_percent: Annotated[int, Field(ge=0, le=100)] | None = None
+    memory_assigned_mb: Whole | None = None
     disks: Annotated[int, Field(ge=0, le=1024)] | None = None
     disk_bytes: Whole | None = None  # the capacity of the virtual disks; null when one is unknown
     adapters: Annotated[list[Adapter], Field(max_length=protocol.MAX_VM_ADAPTERS)] | None = None

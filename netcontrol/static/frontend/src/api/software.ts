@@ -21,7 +21,7 @@ export interface SoftwareDevice {
   id: number;
   /** `host:<id>` for an inventory host, `<provider>:<org_ref>:<serial>` for a topology device. */
   device_key: string;
-  source: 'inventory' | 'meraki' | 'cato' | 'fmc' | 'panorama' | 'appgate' | 'opnsense' | 'vsphere' | string;
+  source: 'inventory' | 'meraki' | 'cato' | 'fmc' | 'panorama' | 'appgate' | 'opnsense' | 'vsphere' | 'hyperv' | string;
   org_ref: number;
   host_id: number | null;
   name: string;

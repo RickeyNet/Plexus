@@ -214,7 +214,9 @@ the partial first day comes from the raw samples while they are kept).
 
 What a source measures of an entity besides a network path (the CPU,
 memory, storage, disk latency and traffic of a
-[vSphere source](virtualization.md#usage-history-and-alerts-of-a-vsphere-source))
+[vSphere source](virtualization.md#usage-history-and-alerts-of-a-vsphere-source),
+the CPU and memory of
+[Hyper-V servers and their machines](virtualization.md#usage-history-and-alerts-of-hyper-v-servers))
 is kept the same way in tables of its own (`topology_entity_values`,
 `topology_entity_value_daily`). No SLA target is evaluated on these values;
 alert rules can use them.

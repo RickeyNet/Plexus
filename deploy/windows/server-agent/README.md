@@ -185,17 +185,23 @@ command, signs in to no guest and changes nothing.
 
 | Read | Sent |
 |---|---|
-| Virtual machines | The machine's GUID and name, its state (running, off, saved, paused, or in between), whether it is being moved, its virtual processors, its memory in MB (the startup memory when memory is dynamic), the number and capacity of its virtual hard disks. Checkpoints and planned copies are not machines |
+| Virtual machines | The machine's GUID and name, its state (running, off, saved, paused, or in between), its health as Hyper-V gives it (good, degraded, failed or unknown), whether it is being moved, its virtual processors, its memory in MB (the startup memory when memory is dynamic), the number and capacity of its virtual hard disks. Checkpoints and planned copies are not machines |
+| What a running machine uses | The mean load of its virtual processors (a whole percentage) and the memory Hyper-V has assigned to it in MB. A machine that does not run sends neither |
 | Network adapters | Each adapter's identity, label and MAC address and, when the guest reports them, its addresses and masks |
 | Virtual switches | Name and health |
 | Failover cluster | The cluster's name and each node's name and state |
 
 A value Hyper-V does not give is sent as unknown, never as zero: a disk
-without a size, memory in a unit that is not megabytes. No file name, no
+without a size, memory in a unit that is not megabytes, a processor without
+a load, a machine with several memory devices (their sizes are not known to
+add up). When the load or the assigned memory cannot be read at all, the
+machines are still listed. No file name, no
 checkpoint and no guest data beyond the addresses is sent. A report holds at
 most 2048 machines; past that it says that its list is incomplete.
 
-In Plexus the machines appear under **Assets > Virtualization**; see
+In Plexus the machines appear under **Assets > Virtualization**, and the
+server, its failover cluster and its machines under **Monitoring >
+Availability** with their uptime, outages, usage history and alerts; see
 [Microsoft Hyper-V servers](../../../docs/virtualization.md#microsoft-hyper-v-servers).
 
 **A server without the Hyper-V role** has no Hyper-V provider. The report
@@ -222,7 +228,8 @@ In both cases Plexus keeps the server's machines as last reported.
 
 Not covered: a list that is shown in part (some machines hidden from the
 account) is taken as complete; virtual hard disk usage, files and
-checkpoints; which switch an adapter is connected to; Storage Spaces Direct
+checkpoints; the disk and network rates of a machine and the memory its
+guest uses; which switch an adapter is connected to; Storage Spaces Direct
 and Cluster Shared Volumes (the server's own disks and pools are in
 [Storage health](#storage-health)). Plexus knows a failover
 cluster by its name: two clusters with one name are told apart only by

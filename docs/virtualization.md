@@ -379,9 +379,13 @@ on the server. There is no source to add: enroll the server's agent, and the
 report follows. A Windows server without the role says so and gets no
 record here.
 
-**Not built yet** (gaps): the availability, SLA, usage history and software
-tracking a vSphere source has. The records below are what a Hyper-V server
-gives today.
+From the same reports Plexus follows each server, failover cluster and
+virtual machine the way it follows a vSphere source: their
+[availability](#availability-of-hyper-v-servers), with uptime, outages, SLA
+targets and alerts, their [usage history](#usage-history-and-alerts-of-hyper-v-servers)
+and the [version of Windows](#windows-version-of-a-hyper-v-server) each
+server runs. Where Windows does not give a value a vSphere source has, the
+section says so.
 
 ### What a report puts on this page
 
@@ -444,6 +448,134 @@ compares the node names Windows reports with the inventory names of the
 servers (the full name, or the short name against a full one). A server the
 others do not name is listed on its own and its agent readings say so:
 give each node its Windows computer name in the inventory.
+
+### Availability of Hyper-V servers
+
+Every Hyper-V server that reports, every failover cluster and every virtual
+machine appears under **Monitoring > Availability & SLA > Integrations**,
+source **Microsoft Hyper-V** (servers and virtual machines as devices,
+failover clusters as services), with its state changes, outage history and
+uptime, and an SLA target can be set on it. A change to **down** or
+**degraded** raises an alert, once, and a return to **up** resolves it. A
+server's alert is raised on its inventory host. All servers are one source:
+a machine keeps its history when it moves from one server to another.
+
+The states are worked out once a minute from the latest report of every
+server:
+
+| What the reports say | State |
+|---|---|
+| Server whose report is current | Up; degraded while a virtual switch of it is degraded or failed, or while its failover cluster has it down although it reports |
+| Server with no report for 15 minutes that another node of its failover cluster, in a current report, has down | Down |
+| Server with no report for 15 minutes otherwise | Unknown |
+| Server paused in its failover cluster (drained), or whose Hyper-V could not be read | Unknown |
+| Virtual machine running | Up; degraded while Hyper-V gives its health as degraded |
+| Virtual machine running whose health Hyper-V gives as failed | Down |
+| Virtual machine paused whose health Hyper-V gives as failed (Hyper-V pauses a machine that cannot go on, for example when its storage is full) | Down |
+| Virtual machine off, saved or paused | Unknown |
+| Virtual machine starting, stopping or saving | Unknown |
+| Virtual machine whose server has no current report, could not read its machines, or does not list it | Unknown |
+| Failover cluster with every node up, or with nodes paused or joining and at least one up | Up |
+| Failover cluster with a node down and a node up | Degraded |
+| Failover cluster with no node up and at least one down | Down |
+| Failover cluster none of whose servers has a current report that read it, or whose reports disagree about every node | Unknown |
+
+**Unknown is not an outage.** Time in the unknown state counts neither for
+nor against uptime, raises no alert and closes none. So a machine someone
+switched off, saved or paused and a node drained for maintenance cost no
+uptime and breach no SLA target; an entity that was unknown for the whole
+SLA window shows **No data**.
+
+**An agent that stops makes nothing look down.** A server whose report is
+older than 15 minutes (three reports) turns unknown together with the
+machines it holds, with no alert: the agent's own alert, **No server agent
+heartbeat**, says that it stopped. The server is down only on the word of
+another node of its cluster, and the machines of a lost node stay unknown
+until a server lists them again: the cluster restarts them elsewhere, so
+they are not known to have stopped. A list of machines that failed or was
+cut short changes no machine to down.
+
+**A machine is one entity whichever server lists it.** Its state is the one
+its current server gives; being moved changes nothing. A machine is removed
+from tracking when its server has read its machines in full three times
+without it and no other server lists it; a server when its agent is revoked
+or the server no longer has the Hyper-V role. Their open alerts are then
+closed without a recovery notice.
+
+Gaps, where Windows does not give what vSphere does:
+
+- **A stopped server or a stopped cluster is not seen from inside.** A
+  server on its own that goes down only stops reporting, which is unknown;
+  its inventory host's own monitoring (ping, SNMP, the agent heartbeat) is
+  what alerts. A failover cluster whose nodes all stop is unknown, not down.
+- **A failed machine that is off looks like one switched off.** Hyper-V
+  gives no reason why a machine is off, so a machine that went off because
+  its files were lost is unknown, not down. A machine Hyper-V paused is told
+  from one a person paused only by its health.
+- An agent older than this feature sends no health: a running machine is
+  then up, never down or degraded. Update the agent (version 0.7.0).
+- Virtual switches are not tracked on their own (a switch that is not
+  healthy degrades its server); adapters, virtual disks and Cluster Shared
+  Volumes are not tracked: there is no datastore to follow.
+- Hyper-V reports no latency, jitter or loss of a network path, so those SLA
+  metrics show **No data**.
+- The state is as old as the last report (5 minutes) plus the pass (1
+  minute), not live.
+- A server on its own has no cluster entity, as a standalone vSphere host
+  has none.
+
+### Usage history and alerts of Hyper-V servers
+
+Each report also stores what the server and its running machines use, and
+keeps the history:
+
+| Of | Values kept |
+|---|---|
+| A server | CPU used and memory used (%, of Windows itself, from the same agent's health report), the number of its machines that run, the memory assigned to them (MB) |
+| A virtual machine | CPU used (%, the mean load of its virtual processors), the memory Hyper-V has assigned to it now (MB; with dynamic memory this moves, and it is not the startup memory) |
+
+Open a server or a machine under **Monitoring > Availability & SLA >
+Integrations** to see a chart per value. A value that was not read is a gap
+in the chart, never a zero: a machine that does not run has none, a server
+whose machine list failed or was cut has no count, and the memory assigned
+on a server is known only when every running machine gave its own. A report
+is stored once; a server that did not report adds nothing. The values age
+out like those of a vSphere source.
+
+Two alerts are built in, with the levels of a vSphere host:
+
+| Alert | Warning | Critical |
+|---|---|---|
+| A server is short of CPU | 90% | 95% |
+| A server is short of memory | 90% | 95% |
+
+They are raised on the server's inventory host, rise to critical past the
+critical level, and are resolved with a recovery notice by the first report
+that reads the value back under its level. A value that was not read raises
+nothing and resolves nothing. A mute, a not monitored rule or an alert
+suppression of the metric holds them back.
+
+**Alert rules** can use every one of these values: choose a metric named
+**Hyper-V ...** under **Monitoring > Configure > Rules**
+([the metric names](monitoring.md#hyper-v-rule-metrics)). For a busy
+machine, or another level than the built-in one, add a rule.
+
+Gaps, where Windows does not give what vSphere does: a machine's disk
+latency, its network traffic, the memory its guest is using and the space
+its files take; the age of a checkpoint; a server's storage as one value
+(its volumes are monitored by the agent, with the alert **A monitored
+filesystem is ... full**, and are charted on the host). A machine with
+several memory devices reports no assigned memory. A failover cluster has no
+values of its own. The built-in levels cannot be changed.
+
+### Windows version of a Hyper-V server
+
+Each Hyper-V server is listed under **Software Versions** (source
+**Microsoft Hyper-V**, platform **Windows Server**) with the version of
+Windows its agent reports, its version history and its end of support; see
+[Windows Server on a Hyper-V server](software-versions.md#windows-server-on-a-hyper-v-server).
+Hyper-V has no version of its own: it is part of Windows. Virtual machines
+are not listed, because what runs in a guest is not read.
 
 ### What the agent needs on the server
 
