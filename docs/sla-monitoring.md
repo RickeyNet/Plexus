@@ -212,6 +212,13 @@ squares, min, max; kept for `sla_retention_days`, default 400), so a window
 longer than the raw retention is read from the daily rows (whole UTC days;
 the partial first day comes from the raw samples while they are kept).
 
+What a source measures of an entity besides a network path (the CPU,
+memory, storage, disk latency and traffic of a
+[vSphere source](virtualization.md#usage-history-and-alerts-of-a-vsphere-source))
+is kept the same way in tables of its own (`topology_entity_values`,
+`topology_entity_value_daily`). No SLA target is evaluated on these values;
+alert rules can use them.
+
 Results go to `topology_sla_target_status` and its history. A status that
 gets worse (to warning, or to breach) raises an `sla_breach` alert once, on
 its inventory device when it has one, else as an alert with no device about

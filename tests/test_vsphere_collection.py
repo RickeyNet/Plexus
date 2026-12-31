@@ -20,6 +20,7 @@ Covered:
 
 from __future__ import annotations
 
+import copy
 import inspect
 import ssl
 import xml.etree.ElementTree as ElementTree
@@ -29,7 +30,12 @@ from xml.sax.saxutils import escape
 
 import httpx
 import pytest
-from netcontrol.integrations.vsphere import client as client_module, collector as collector_module, sample
+from netcontrol.integrations.vsphere import (
+    client as client_module,
+    collector as collector_module,
+    perf as perf_module,
+    sample,
+)
 from netcontrol.integrations.vsphere.client import (
     READ_METHODS,
     Ref,
@@ -136,6 +142,15 @@ class _FakeVsphere:
         self.break_continue_for = ""  # property type whose next page fails
         self.expire_on: tuple[str, int] | None = None  # (method, nth call): the session ends there
         self.short_pages = False  # one object a page, whatever was asked
+        # The performance manager: its counters, what it reads now (by
+        # object and counter number) and how it answers.
+        self.perf_counters = copy.deepcopy(sample.PERF_COUNTERS)
+        self.perf_readings = sample.sample_perf_readings(kind)
+        self.perf_times: dict[str, str] = {}  # object -> sample time, when not the default
+        self.perf_supported = True  # whether it keeps current values
+        self.perf_refused: set[str] = set()  # objects a query that names them fails for
+        self.perf_fault = ""  # the fault of every query
+        self.perf_batches: list[list[str]] = []  # the objects of each query
 
     # ── answers ────────────────────────────────────────────────────────────
 
@@ -251,6 +266,16 @@ class _FakeVsphere:
             wanted = _child_text(prop, "type")
             paths = [element.text or "" for element in _children(prop, "pathSet")]
             assert _child_text(prop, "all") == "false"
+            if wanted == "PerformanceManager":
+                assert paths == ["perfCounter"] and _child_text(_child(spec, "objectSet"), "obj") == "PerfMgr"
+                return self._ok(
+                    method,
+                    '<returnval><objects><obj type="PerformanceManager">PerfMgr</obj>'
+                    f"<propSet><name>perfCounter</name>{_value_xml(self.perf_counters)}</propSet>"
+                    "</objects></returnval>"
+                    if self.perf_counters
+                    else "",
+                )
             if _child_text(_child(spec, "objectSet"), "obj") not in self.views:
                 return self._fault("ManagedObjectNotFound", "The object has already been deleted.")
             size = int(_child_text(_child(call, "options"), "maxObjects"))
@@ -277,6 +302,46 @@ class _FakeVsphere:
             del self.tokens[token]
             self.cancelled.append(token)
             return self._ok(method)
+        if method == "QueryPerfProviderSummary":
+            entity = _child(call, "entity")
+            return self._ok(
+                method,
+                f'<returnval><entity type="{entity.get("type")}">{entity.text}</entity>'
+                f"<currentSupported>{'true' if self.perf_supported else 'false'}</currentSupported>"
+                "<summarySupported>true</summarySupported>"
+                f"<refreshRate>{sample.PERF_REFRESH_SECONDS if self.perf_supported else -1}</refreshRate></returnval>",
+            )
+        if method == "QueryPerf":
+            specs = _children(call, "querySpec")
+            keys = [f"{_child(spec, 'entity').get('type')}:{_child_text(spec, 'entity')}" for spec in specs]
+            self.perf_batches.append(keys)
+            if self.perf_fault:
+                return self._fault(self.perf_fault, "The operation could not be completed.")
+            if self.perf_refused & set(keys):
+                return self._fault("InvalidArgument", "A specified parameter was not correct.")
+            answers = []
+            for spec, key in zip(specs, keys, strict=True):
+                assert _child_text(spec, "maxSample") == "1"
+                assert _child_text(spec, "intervalId") == str(sample.PERF_REFRESH_SECONDS)
+                wanted_ids = [int(_child_text(metric, "counterId")) for metric in _children(spec, "metricId")]
+                assert all(_child_text(metric, "instance") == "" for metric in _children(spec, "metricId"))
+                readings = self.perf_readings.get(key)
+                if not readings:
+                    continue  # nothing is kept for it: no entry at all
+                kind_, _, value = key.partition(":")
+                series = "".join(
+                    '<value xsi:type="PerfMetricIntSeries">'
+                    f"<id><counterId>{number}</counterId><instance></instance></id>"
+                    f"<value>{readings[number]}</value></value>"
+                    for number in wanted_ids
+                    if number in readings
+                )
+                answers.append(
+                    f'<returnval xsi:type="PerfEntityMetric"><entity type="{kind_}">{value}</entity>'
+                    f"<sampleInfo><timestamp>{self.perf_times.get(key, sample.PERF_SAMPLE_TIME)}</timestamp>"
+                    f"<interval>{sample.PERF_REFRESH_SECONDS}</interval></sampleInfo>{series}</returnval>"
+                )
+            return self._ok(method, "".join(answers))
         raise AssertionError(f"the collection sent an operation it must never send: {method}")
 
 
@@ -801,6 +866,8 @@ async def test_only_read_operations_are_ever_sent():
         "RetrievePropertiesEx",
         "ContinueRetrievePropertiesEx",
         "CancelRetrievePropertiesEx",
+        "QueryPerfProviderSummary",
+        "QueryPerf",
     }
     fake = _FakeVsphere()
     async with _client(fake) as client:
@@ -906,3 +973,207 @@ async def test_a_document_type_declaration_is_refused():
     with pytest.raises(VsphereApiError, match="document type declaration"):
         await client.connect()
     await client.close()
+
+
+# ── Capacity, storage and snapshots ──────────────────────────────────────────
+
+
+def _object_of(fake: _FakeVsphere, ref: Ref) -> dict[str, Any]:
+    return next(item for item in fake.objects if item["ref"] == ref)
+
+
+async def test_capacity_storage_and_snapshots_are_collected():
+    fake = _FakeVsphere()
+    _object_of(fake, sample.VM_WEB)["props"]["snapshot"] = {
+        "_type": "VirtualMachineSnapshotInfo",
+        "rootSnapshotList": [
+            sample.snapshot_tree(
+                "before upgrade",
+                "2026-01-02T08:00:00Z",
+                [sample.snapshot_tree("after upgrade", "2026-01-05T09:30:00Z")],
+            ),
+            sample.snapshot_tree("second root", "2026-01-03T10:00:00Z"),
+        ],
+    }
+    result = await _collect(fake)
+    host = _by_name(result["hosts"])["esx-prod-01.example.com"]
+    # 16 cores of 2400 MHz; 256 GiB.
+    assert (host["cpu_capacity_mhz"], host["memory_capacity_mb"]) == (38400, 262144)
+    vms = _by_name(result["virtual_machines"])
+    assert vms["web-01"]["storage_committed_bytes"] == 30 * 2**30
+    assert vms["web-01"]["storage_uncommitted_bytes"] == 10 * 2**30
+    # Parents before children, every root.
+    assert vms["web-01"]["snapshots"] == [
+        {"name": "before upgrade", "created": "2026-01-02T08:00:00Z"},
+        {"name": "second root", "created": "2026-01-03T10:00:00Z"},
+        {"name": "after upgrade", "created": "2026-01-05T09:30:00Z"},
+    ]
+    # No snapshot: the property is not returned at all, which is "none".
+    assert vms["db-01"]["snapshots"] == []
+    # Switched off: its files still take their space.
+    assert vms["batch-01"]["storage_committed_bytes"] == 30 * 2**30 and vms["batch-01"]["snapshots"] == []
+
+
+async def test_snapshots_the_account_may_not_read_are_unknown_not_none():
+    fake = _FakeVsphere()
+    _object_of(fake, sample.VM_WEB)["props"]["snapshot"] = {
+        "_type": "VirtualMachineSnapshotInfo",
+        "rootSnapshotList": [sample.snapshot_tree("kept", "2026-01-02T08:00:00Z")],
+    }
+    fake.refused.add((sample.VM_WEB.value, "snapshot"))
+    result = await _collect(fake)
+    assert _by_name(result["virtual_machines"])["web-01"]["snapshots"] is None
+
+
+async def test_a_host_whose_hardware_was_not_read_has_no_capacity():
+    fake = _FakeVsphere()
+    props = _object_of(fake, sample.HOST_A)["props"]
+    del props["summary.hardware.numCpuCores"], props["summary.hardware.memorySize"]
+    host = _by_name((await _collect(fake))["hosts"])["esx-prod-01.example.com"]
+    assert host["cpu_capacity_mhz"] is None and host["memory_capacity_mb"] is None
+    assert host["cpu_usage_mhz"] == 4200
+
+
+# ── Disk latency and network traffic ─────────────────────────────────────────
+
+_HOST_A, _WEB, _DB, _LAB, _OFF = (
+    f"{ref.type}:{ref.value}" for ref in (sample.HOST_A, sample.VM_WEB, sample.VM_DB, sample.VM_LAB, sample.VM_OFF)
+)
+
+
+async def _collect_with_performance(fake: _FakeVsphere, url: str = sample.VCENTER_URL) -> tuple[dict, dict]:
+    async with _client(fake, url) as client:
+        raw = await collect_vsphere(client)
+        status = await perf_module.collect_performance(client, raw)
+    return raw, status
+
+
+def test_the_wanted_counters_are_found_by_what_they_measure_not_by_number():
+    found = perf_module.resolve_counters(sample.PERF_COUNTERS)
+    assert {number: counter.value_key for number, counter in found.items()} == {
+        sample.LATENCY_COUNTER: "disk_latency_ms",
+        sample.NET_IN_COUNTER: "net_in_bps",
+        sample.NET_OUT_COUNTER: "net_out_bps",
+    }
+    # Renumbered on another server: still found; one it lacks is left out.
+    moved = copy.deepcopy(sample.PERF_COUNTERS)
+    for info in moved:
+        info["key"] += 1000
+    assert sorted(perf_module.resolve_counters(moved)) == [1133, 1148, 1149]
+    only_net = [info for info in sample.PERF_COUNTERS if info["groupInfo"]["key"] == "net"]
+    assert {c.value_key for c in perf_module.resolve_counters(only_net).values()} == {"net_in_bps", "net_out_bps"}
+    assert perf_module.resolve_counters(None) == {} and perf_module.resolve_counters([{"key": "x"}]) == {}
+
+
+async def test_disk_latency_and_traffic_are_read_for_what_is_running():
+    fake = _FakeVsphere()
+    raw, status = await _collect_with_performance(fake)
+    assert status == {"available": True, "complete": True, "asked": 6, "read": 6, "not_read": [], "error": ""}
+    assert raw["performance"] == status
+    hosts, vms = _by_name(raw["hosts"]), _by_name(raw["virtual_machines"])
+    first = hosts["esx-prod-01.example.com"]
+    # Milliseconds as read; kilobytes a second as bits a second.
+    assert first["disk_latency_ms"] == 4.0
+    assert (first["net_in_bps"], first["net_out_bps"]) == (2000 * 8192.0, 1500 * 8192.0)
+    assert vms["db-01"]["disk_latency_ms"] == 3.0 and vms["db-01"]["net_in_bps"] == 310 * 8192.0
+    # Switched off: asked nothing, and no value rather than 0.
+    off = vms["batch-01"]
+    assert (off["disk_latency_ms"], off["net_in_bps"], off["net_out_bps"]) == (None, None, None)
+    assert _OFF not in [name for batch in fake.perf_batches for name in batch]
+    # Hosts, then machines: three counters an object fit one request each.
+    assert [len(batch) for batch in fake.perf_batches] == [3, 3]
+    assert fake.counts["QueryPerfProviderSummary"] == 2
+    # The same values as the sample data carries without a server.
+    assert sample.build_sample_raw()["hosts"][0]["disk_latency_ms"] == raw["hosts"][0]["disk_latency_ms"]
+
+
+async def test_an_esxi_host_on_its_own_is_read_too():
+    raw, status = await _collect_with_performance(_FakeVsphere("esxi"), sample.ESXI_URL)
+    assert status["complete"] and status["read"] == 2
+    assert raw["hosts"][0]["disk_latency_ms"] == 4.0
+
+
+async def test_an_object_the_server_refuses_is_a_gap_and_the_others_are_read():
+    fake = _FakeVsphere()
+    fake.perf_refused = {_DB}
+    raw, status = await _collect_with_performance(fake)
+    vms = _by_name(raw["virtual_machines"])
+    assert vms["db-01"]["disk_latency_ms"] is None and vms["db-01"]["net_in_bps"] is None
+    assert vms["web-01"]["disk_latency_ms"] == 2.0 and vms["lab-01"]["disk_latency_ms"] == 4.0
+    assert status["not_read"] == [_DB] and status["read"] == 5 and status["asked"] == 6
+    assert status["complete"] is False and status["error"] == ""
+    # The request that named it was halved until it stood alone.
+    assert [_DB] in fake.perf_batches
+
+
+async def test_a_counter_the_server_did_not_fill_is_a_gap():
+    fake = _FakeVsphere()
+    # -1 is the server's "no value"; a counter it has no series for is absent.
+    fake.perf_readings[_HOST_A][sample.LATENCY_COUNTER] = -1
+    del fake.perf_readings[_WEB][sample.NET_OUT_COUNTER]
+    raw, _status = await _collect_with_performance(fake)
+    host = _by_name(raw["hosts"])["esx-prod-01.example.com"]
+    assert host["disk_latency_ms"] is None and host["net_in_bps"] == 2000 * 8192.0
+    web = _by_name(raw["virtual_machines"])["web-01"]
+    assert web["net_out_bps"] is None and web["net_in_bps"] == 300 * 8192.0
+
+
+async def test_a_reading_that_stopped_being_refreshed_is_a_gap():
+    fake = _FakeVsphere()
+    fake.perf_times[_LAB] = "2026-01-10T09:00:00Z"  # three hours behind the others
+    raw, status = await _collect_with_performance(fake)
+    assert _by_name(raw["virtual_machines"])["lab-01"]["disk_latency_ms"] is None
+    assert _by_name(raw["virtual_machines"])["web-01"]["disk_latency_ms"] == 2.0
+    assert status["read"] == 5 and status["complete"] is False
+
+
+@pytest.mark.parametrize("knob", ["no_counters", "no_current_values"])
+async def test_a_server_without_these_values_gives_gaps_and_no_error(knob):
+    fake = _FakeVsphere()
+    if knob == "no_counters":
+        fake.perf_counters = [info for info in fake.perf_counters if info["groupInfo"]["key"] == "cpu"]
+    else:
+        fake.perf_supported = False
+    raw, status = await _collect_with_performance(fake)
+    assert status["error"] == "" and status["read"] == 0 and status["complete"] is False
+    assert status["available"] is (knob == "no_current_values")
+    assert fake.perf_batches == []
+    assert all(host["disk_latency_ms"] is None and host["net_in_bps"] is None for host in raw["hosts"])
+    # The inventory itself is whole.
+    assert raw["complete"] is True and raw["errors"] == []
+
+
+async def test_a_performance_manager_that_refuses_every_query_fails_nothing():
+    fake = _FakeVsphere()
+    fake.perf_fault = "NoPermission"
+    raw, status = await _collect_with_performance(fake)
+    # Refused one object at a time: every object is a gap, the inventory stands.
+    assert status["read"] == 0 and len(status["not_read"]) == 6 and status["complete"] is False
+    assert all(vm["disk_latency_ms"] is None for vm in raw["virtual_machines"])
+    assert raw["complete"] is True and len(raw["hosts"]) == 3
+
+
+async def test_a_session_that_expires_while_reading_values_logs_in_again():
+    fake = _FakeVsphere()
+    fake.expire_on = ("QueryPerf", 1)
+    raw, status = await _collect_with_performance(fake)
+    assert status["complete"] is True and status["read"] == 6 and fake.logins == 2
+    assert _by_name(raw["hosts"])["esx-prod-01.example.com"]["disk_latency_ms"] == 4.0
+
+
+async def test_a_series_that_does_not_line_up_with_its_sample_times_is_left_out():
+    counters = perf_module.resolve_counters(sample.PERF_COUNTERS)
+    answer = {
+        "entity": sample.HOST_A,
+        "sampleInfo": {"timestamp": sample.PERF_SAMPLE_TIME, "interval": "20"},
+        "value": [
+            {"id": {"counterId": str(sample.LATENCY_COUNTER), "instance": ""}, "value": ["3", "9"]},
+            # One adapter only, not the object's sum.
+            {"id": {"counterId": str(sample.NET_IN_COUNTER), "instance": "vmnic0"}, "value": "700"},
+            {"id": {"counterId": str(sample.NET_OUT_COUNTER), "instance": ""}, "value": "50"},
+        ],
+    }
+    parsed = perf_module.parse_answer([answer], counters)
+    assert set(parsed[_HOST_A]) == {"net_out_bps", "at"} and parsed[_HOST_A]["net_out_bps"] == 50 * 8192.0
+    # No sample time: nothing to date the readings by.
+    assert perf_module.parse_answer([{**answer, "sampleInfo": {"interval": "20"}}], counters) == {}

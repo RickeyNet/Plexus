@@ -281,9 +281,72 @@ only when a complete collection no longer reports it.
 Gaps: a standalone host's compute resource is not tracked apart from its
 host; virtual switches, physical adapters and virtual adapters are not
 tracked; a datastore in maintenance mode is not told apart (the collection
-does not read it); vSphere reports no latency, jitter or loss, so those
-SLA metrics show **No data**; and the state is read at each collection
-only (hourly by default), not in between.
+does not read it); vSphere reports no latency, jitter or loss of a network
+path, so those SLA metrics show **No data**; and the state is read at each
+collection only (hourly by default), not in between.
+
+### Usage history and alerts of a vSphere source
+
+Every collection also stores what each host, virtual machine and datastore
+is using, and keeps its history:
+
+| Of | Values kept |
+|---|---|
+| A host | CPU used (MHz, and % of all its cores), memory used (MB, and % of its memory), space used on the datastores it mounts (bytes and %), disk latency (ms), network traffic in and out (bits per second) |
+| A virtual machine | CPU used (MHz), the memory its host gives it and the memory the guest is using (MB), the space its files take (bytes), disk latency (ms), network traffic in and out (bits per second), the age of its oldest snapshot (days; 0 with no snapshot) |
+| A datastore | Capacity, free and used space (bytes), and % used |
+
+Open a host, virtual machine or datastore under
+**Monitoring > Availability & SLA > Integrations** to see one chart per
+value. A cluster has no values of its own.
+
+**A value that was not read is a gap.** A machine that is switched off and
+a host that is not connected have no CPU, memory, latency or traffic; a
+percentage needs both the use and the capacity; a host's storage needs the
+size of every datastore it mounts. Such a value is stored as "not read",
+never as 0: the chart's line breaks at that collection, the day's average
+leaves it out, and it raises no alert and resolves none.
+
+**Retention.** Each collection's values are kept for the monitoring
+retention (`retention_days`), like raw polls. One row per value and day
+(number of readings, average, lowest, highest) is kept for the SLA
+retention (`sla_retention_days`, default 400 days).
+
+**Disk latency and network traffic** are read from the server's current
+performance values after the inventory: the highest disk latency and the
+average traffic of the server's newest sample (20 seconds on most servers),
+not an average over the time between two collections. They are read for
+connected, powered-on hosts and running machines, for at most 2000 of them
+per collection; the others show a gap. A server that keeps no current
+values gives gaps. One that refuses these queries gives gaps and a warning
+on the source. The rest of the collection is stored as usual.
+
+**Built-in alerts.** Raised once, at the collection that first sees the
+value at its level, and resolved by the first collection that reads the
+value under it:
+
+| Alert | Raised when | Critical when |
+|---|---|---|
+| A datastore is filling up | 85% of its capacity is used | 95% |
+| A host is short of CPU | It uses 90% of its CPU | 95% |
+| A host is short of memory | It uses 90% of its memory | 95% |
+| A virtual machine has an old snapshot | Its oldest snapshot is 7 days old | never |
+
+The levels are fixed. An alert of a host that is also an inventory host is
+raised on that host. A muted or not monitored entity raises none, and an
+alert suppression of the metric holds them back. When the entity is no
+longer at the source, or the source is deleted, its alerts are closed
+without a recovery notice.
+
+**Alert rules** can use every one of these values: choose a metric named
+**vSphere ...** under **Monitoring > Configure > Rules**
+([the metric names](monitoring.md#vsphere-rule-metrics)). For another level
+than the built-in one, add a rule.
+
+Gaps: the values and their alerts are read at each collection only (hourly
+by default), not in between; a datastore shared by several hosts counts in
+the storage of each of them; the built-in levels cannot be changed; and the
+space a host's own local disks hold outside a datastore is not read.
 
 ### API
 

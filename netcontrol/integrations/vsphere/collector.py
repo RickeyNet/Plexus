@@ -112,6 +112,9 @@ SECTIONS: tuple[Section, ...] = (
             "runtime.powerState",
             "runtime.inMaintenanceMode",
             "summary.hardware.uuid",
+            "summary.hardware.cpuMhz",
+            "summary.hardware.numCpuCores",
+            "summary.hardware.memorySize",
             "summary.config.product.name",
             "summary.config.product.version",
             "summary.config.product.build",
@@ -144,6 +147,9 @@ SECTIONS: tuple[Section, ...] = (
             "summary.quickStats.overallCpuUsage",
             "summary.quickStats.guestMemoryUsage",
             "summary.quickStats.hostMemoryUsage",
+            "summary.storage.committed",
+            "summary.storage.uncommitted",
+            "snapshot",
             "datastore",
         ),
     ),
@@ -233,6 +239,43 @@ def _cidr(address: Any, prefix: Any) -> str | None:
         return ipaddress.ip_interface(f"{text}/{length}").with_prefixlen
     except ValueError:
         return None
+
+
+def _megabytes(value: Any) -> int | None:
+    size = _int(value)
+    return size // 2**20 if size is not None and size >= 0 else None
+
+
+def _cpu_capacity(props: dict[str, Any]) -> int | None:
+    """What a host's processors give together, in MHz: the speed of one
+    core times the cores. ``None`` when either was not read."""
+    speed, cores = _int(props.get("summary.hardware.cpuMhz")), _int(props.get("summary.hardware.numCpuCores"))
+    if speed is None or cores is None or speed <= 0 or cores <= 0:
+        return None
+    return speed * cores
+
+
+# A snapshot tree deeper or wider than this is cut: no machine has so many.
+_MAX_SNAPSHOTS = 500
+
+
+def _snapshots(item: _Object) -> list[dict[str, Any]] | None:
+    """Every snapshot of a machine, ``{"name", "created"}`` (the creation
+    time as the server gave it), parents before children. ``[]``: it has
+    none (the property is then not returned at all). ``None``: the account
+    may not read them, which is not "none"."""
+    if "snapshot" in item.missing:
+        return None
+    info = item.props.get("snapshot")
+    found: list[dict[str, Any]] = []
+    queue = as_list(info.get("rootSnapshotList")) if isinstance(info, dict) else []
+    while queue and len(found) < _MAX_SNAPSHOTS:
+        tree = queue.pop(0)
+        if not isinstance(tree, dict):
+            continue
+        found.append({"name": _text(tree.get("name")), "created": _text(tree.get("createTime"))})
+        queue.extend(as_list(tree.get("childSnapshotList")))
+    return found
 
 
 # ── one page, one part ───────────────────────────────────────────────────────
@@ -630,6 +673,9 @@ def build_inventory(read: dict[str, list[_Object]]) -> dict[str, Any]:
                 },
                 "cpu_usage_mhz": _int(props.get("summary.quickStats.overallCpuUsage")),
                 "memory_usage_mb": _int(props.get("summary.quickStats.overallMemoryUsage")),
+                # What the usage is a share of; unset when the hardware was not read.
+                "cpu_capacity_mhz": _cpu_capacity(props),
+                "memory_capacity_mb": _megabytes(props.get("summary.hardware.memorySize")),
                 # ``None``: the adapter list did not come back (unknown, not "no adapters").
                 "nics": [
                     {
@@ -709,6 +755,10 @@ def build_inventory(read: dict[str, list[_Object]]) -> dict[str, Any]:
                 "cpu_usage_mhz": _int(props.get("summary.quickStats.overallCpuUsage")) if running else None,
                 "guest_memory_mb": _int(props.get("summary.quickStats.guestMemoryUsage")) if running else None,
                 "host_memory_mb": _int(props.get("summary.quickStats.hostMemoryUsage")) if running else None,
+                # The space its files take on its datastores, running or not.
+                "storage_committed_bytes": _int(props.get("summary.storage.committed")),
+                "storage_uncommitted_bytes": _int(props.get("summary.storage.uncommitted")),
+                "snapshots": _snapshots(item),
                 "datastores": _refs(props.get("datastore")),
             }
         )

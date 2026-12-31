@@ -203,7 +203,7 @@ def build_snapshot(raw: dict, _inventory: object = None) -> dict[str, Any]:
     counts = {key: len(raw.get(key) or []) for key in lists}
     parts = raw.get("sections")
     sections: dict[str, Any] = parts if isinstance(parts, dict) else {}
-    errors = [
+    errors: list[dict[str, Any]] = [
         {"scope": name, "path": key, "status": None, "message": str(status.get("error"))}
         for key, status in sections.items()
         if isinstance(status, dict) and status.get("error")
@@ -220,6 +220,19 @@ def build_snapshot(raw: dict, _inventory: object = None) -> dict[str, Any]:
         for refused in status.get("refused") or []
         if isinstance(refused, dict)
     )
+    performance = raw.get("performance")
+    if isinstance(performance, dict) and performance.get("error"):
+        errors.append(
+            {
+                "scope": name,
+                "path": "disk latency and network traffic",
+                "status": None,
+                "message": str(performance["error"]),
+                # Leaves hosts and machines without these values; it says
+                # nothing about what exists (``availability.clean_entity_types``).
+                "measurement": True,
+            }
+        )
     return {
         "schema": SCHEMA_VERSION,
         "provider": PROVIDER,

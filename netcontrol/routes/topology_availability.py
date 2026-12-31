@@ -77,6 +77,7 @@ from netcontrol.integrations.link_metrics import SAMPLE_KEYS, lookback_since, ne
 from netcontrol.integrations.meraki.alerts import DEVICE_DOWN
 from netcontrol.integrations.meraki.incident_match import summary_text
 from netcontrol.integrations.traffic import store_time
+from netcontrol.integrations.vsphere import metrics as vsphere_metrics
 from netcontrol.outage_cause import keep_earlier
 from netcontrol.public_url import absolute_url, load_base_url
 from netcontrol.routes import (
@@ -152,12 +153,16 @@ def expiry_dedup_key(t: dict, tier: str) -> str:
 def alert_keys(row: dict) -> list[str]:
     """Every dedup key an entity's open alerts may have: its state alert's
     and, for a role-tracked entity, its failover alerts', for a
-    certificate its expiry alerts'."""
+    certificate its expiry alerts', for a vSphere entity the built-in
+    alerts on its measured values."""
     keys = [dedup_key(row), flapping_dedup_key(row)]
     if "role" in (row.get("meta") or {}):
         keys += [failover_dedup_key(row, role) for role in FAILOVER_ROLES]
     if row.get("entity_type") == "certificate":
         keys += [expiry_dedup_key(row, tier) for tier in CERTIFICATE_TIER_SEVERITY]
+    if row.get("provider") == vsphere_metrics.PROVIDER:
+        # The built-in alerts on its measured values (``entity_values``).
+        keys += [vsphere_metrics.alert_dedup_key(dedup_key(row), name) for name in vsphere_metrics.ALERT_NAMES]
     return keys
 
 

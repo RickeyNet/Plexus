@@ -235,6 +235,7 @@ from netcontrol.integrations.vsphere.client import (
     validate_base_url as validate_vsphere_base_url,
 )
 from netcontrol.integrations.vsphere.collector import check_access as check_vsphere_access, collect_vsphere
+from netcontrol.integrations.vsphere.perf import collect_performance as collect_vsphere_performance
 from netcontrol.integrations.vsphere.records import match_inventory_host as match_vsphere_inventory_host
 from netcontrol.integrations.vsphere.sample import (
     SAMPLE_USERNAME as SAMPLE_VSPHERE_USERNAME,
@@ -1386,6 +1387,7 @@ async def delete_meraki_org_api(org_ref: int, request: Request):
     await db.delete_source_status_read(_provider_of(org), org_ref)
     if _provider_of(org) == PROVIDER_VSPHERE:
         await _virtualization_source_deleted()
+        await _vsphere_values_source_deleted(org_ref)
     payload_cache.forget(org_ref)
     _topology_changed()
     await _audit(
@@ -1704,6 +1706,10 @@ async def _collect_vsphere(org: dict, password: str, options: dict, progress) ->
         await _pin_vsphere(org, about)
         progress({"phase": "reading the inventory"})
         raw = await collect_vsphere(client)
+        # Disk latency and network traffic, on the same session; what it
+        # cannot read stays unset and never fails the collection.
+        progress({"phase": "reading disk latency and network traffic"})
+        await collect_vsphere_performance(client, raw)
     # The snapshot is named after the entry.
     raw["name"] = org["name"]
     raw["url"] = str(org.get("base_url") or "")
@@ -1791,6 +1797,31 @@ async def _virtualization_changed(org: dict, snapshot: dict) -> None:
         LOGGER.warning("vsphere: virtual machine sync failed for source %s", org.get("id"), exc_info=True)
 
 
+async def _vsphere_values_changed(org: dict, snapshot: dict) -> None:
+    """A vSphere collection was stored and its availability recorded: store
+    the CPU, memory, storage, disk latency and traffic values it read and
+    judge the alerts on them (``netcontrol.routes.entity_values``).
+    Best-effort; never raises."""
+    try:
+        from netcontrol.routes.entity_values import record_vsphere_values
+
+        await record_vsphere_values(int(org["id"]), snapshot)
+    except Exception:  # noqa: BLE001 - the collection is already stored
+        LOGGER.warning("vsphere: measured values not recorded for source %s", org.get("id"), exc_info=True)
+
+
+async def _vsphere_values_source_deleted(org_ref: int) -> None:
+    """A vSphere source was deleted: close the alerts on its measured
+    values, which no collection would judge again. Best-effort; never
+    raises."""
+    try:
+        from netcontrol.routes.entity_values import close_source_alerts
+
+        await close_source_alerts(org_ref)
+    except Exception:  # noqa: BLE001 - the source is already deleted
+        LOGGER.warning("vsphere: alerts of deleted source %s not closed", org_ref, exc_info=True)
+
+
 async def _note_vsphere_inventory_hosts(snapshot: dict) -> None:
     """Before a vSphere collection is stored: note on each collected host
     the inventory host it is (``records.match_inventory_host``: exactly one
@@ -1854,6 +1885,7 @@ async def _store_snapshot(org: dict, snapshot: dict, *, user: str, started: floa
     if _provider_of(org) == PROVIDER_MERAKI:
         _floor_plans_changed(org)
     if _provider_of(org) == PROVIDER_VSPHERE:
+        await _vsphere_values_changed(org, snapshot)
         await _virtualization_changed(org, snapshot)
     return {
         "snapshot_id": snapshot_id,

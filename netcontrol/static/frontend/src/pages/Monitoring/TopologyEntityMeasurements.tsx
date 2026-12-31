@@ -7,18 +7,23 @@ import { QueryError } from '@/components/QueryError';
 import { StatGrid, StatTile } from '@/components/StatTile';
 import { TimeSeriesChart } from '@/lib/echart';
 
-import { entityMetricCharts, formatTraffic } from './topologyMetrics';
+import { entityMetricCharts, entityValueCharts, formatTraffic } from './topologyMetrics';
 
 /**
  * What the vendor measures of one tracked entity over the period, in its
  * detail view: the window means and a chart per measurement it has samples
  * of (an OPNsense gateway's latency, jitter and loss; a Meraki uplink's loss
  * and latency; a Cato WAN link's RTT, jitter and loss; a tunnel's traffic
- * in / out).
+ * in / out; a vSphere host's, virtual machine's or datastore's CPU, memory,
+ * storage, disk latency and traffic, with a break where a collection did
+ * not read a value).
  */
 export function TopologyEntityMeasurements({ entity, days }: { entity: TopologyEntityRef; days: number }) {
   const history = useTopologyEntityMetrics(entity, days);
-  const charts = useMemo(() => entityMetricCharts(history.data?.samples ?? []), [history.data]);
+  const charts = useMemo(
+    () => [...entityMetricCharts(history.data?.samples ?? []), ...entityValueCharts(history.data?.values ?? [])],
+    [history.data],
+  );
   const summary = history.data?.summary;
   const tiles = [
     { label: 'Avg latency', value: summary?.avg_latency_ms, text: (v: number) => `${v.toFixed(1)} ms` },

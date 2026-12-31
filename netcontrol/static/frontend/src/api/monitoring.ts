@@ -2567,6 +2567,8 @@ export interface TopologyAvailabilityEntity {
   /** Traffic received / sent through the entity, bits per second (OPNsense tunnels and OpenVPN servers). */
   avg_in_bps?: number | null;
   avg_out_bps?: number | null;
+  /** A source measures values of it by name (a vSphere host's CPU, a datastore's space). */
+  has_values?: boolean;
   sla_status?: SlaStatus | null;
   /**
    * What it is down behind (the root cause): the `<type>:<id>` keys and
@@ -2621,6 +2623,21 @@ export interface TopologyEntityMetricSample {
   out_bps?: number | null;
 }
 
+/**
+ * One value a source measures of an entity (a vSphere host's CPU, memory,
+ * storage, disk latency or traffic), over the period.
+ */
+export interface TopologyEntityValueSeries {
+  metric: string;
+  label: string;
+  /** `%`, `MHz`, `MB`, `bytes`, `ms`, `bps` or `days`. */
+  unit: string;
+  /** One per collection, oldest first; `value` is null where the collection did not read it (a gap). */
+  samples: { sampled_at: string; value: number | null }[];
+  /** One per day from the daily rollups, which outlive the raw samples. */
+  daily: { day: string; avg: number | null; min: number | null; max: number | null; samples: number }[];
+}
+
 /** GET /availability/topology/metrics: the measurements of one entity. */
 export interface TopologyEntityMetricHistory {
   provider: string;
@@ -2638,6 +2655,8 @@ export interface TopologyEntityMetricHistory {
     avg_out_bps?: number | null;
   };
   samples: TopologyEntityMetricSample[];
+  /** The values measured by name; absent or empty when the source measures none. */
+  values?: TopologyEntityValueSeries[];
 }
 
 export interface TopologyAvailabilityOrg {
