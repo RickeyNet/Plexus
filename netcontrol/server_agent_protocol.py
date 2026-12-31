@@ -27,3 +27,16 @@ EVENT_LOGS = ("System", "Application", "Security")
 MAX_EVENTS = 100
 MAX_EVENT_MESSAGE = 1000
 EVENT_TRANSPORT = "agent"
+# The virtualization report of a Windows agent on a Hyper-V server: how often
+# the service sends it, how soon after one the next is accepted, how long a
+# server's listing of a machine counts as current, how many complete reads in
+# a row must miss a machine before it counts as gone, and the bounds of a report.
+VIRTUALIZATION_INTERVAL = 5 * 60
+VIRTUALIZATION_MIN_SECONDS = 60
+VIRTUALIZATION_STALE_SECONDS = 3 * VIRTUALIZATION_INTERVAL
+VIRTUALIZATION_MISSES = 3
+MAX_VIRTUAL_MACHINES = 2048
+MAX_VM_ADAPTERS = 12
+MAX_VM_ADDRESSES = 16
+MAX_VIRTUAL_SWITCHES = 64
+MAX_CLUSTER_NODES = 64

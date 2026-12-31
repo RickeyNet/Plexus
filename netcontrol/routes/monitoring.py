@@ -79,6 +79,7 @@ from netcontrol.integrations.availability import ENTITY_TYPES as TOPOLOGY_ENTITY
 from netcontrol.integrations.cato import snmp as cato_snmp
 from netcontrol.integrations.opnsense import health as opnsense_health
 from netcontrol.integrations.synology import snmp as synology_snmp
+from netcontrol.integrations.vsphere import metrics as vsphere_metrics
 from netcontrol.maintenance_schedule import RECURRENCES, suppression_matches
 from netcontrol.managed_targets import (
     ADDRESS_AWAITING_CONFIRMATION,
@@ -1219,6 +1220,8 @@ def _is_rule_metric(metric: str) -> bool:
         )
         or interface_rules.is_interface_metric(metric)
         or custom_oids.is_custom_metric(metric)
+        # Read by a vSphere collection, not a poll (``entity_values``).
+        or vsphere_metrics.is_metric(metric)
     )
 
 
@@ -1950,6 +1953,10 @@ async def _evaluate_alerts_for_poll(
         applicable.add(rule_id)
         if rule["metric"] in interface_rules.CAPACITY_METRICS:
             continue  # judged once a day (netcontrol/capacity_alerts.py), its alerts stay
+        if vsphere_metrics.is_metric(rule["metric"]):
+            # Judged at each vSphere collection (netcontrol/routes/entity_values.py):
+            # no poll reads it, so a no-data rule must not fire here.
+            continue
         if interface_rules.is_interface_metric(rule["metric"]):
             if not alert_rule_conditions.schedule_active(rule, read_at):
                 continue  # paused outside its schedule; its alerts stay as they are
@@ -6983,6 +6990,10 @@ async def _add_topology_entity_facts(
     metrics = await db.get_topology_entity_metric_values(
         days, provider=provider, org_ref=org_ref, entity_type=entity_type, entity_id=entity_id
     )
+    # The entities with a value by metric name (a vSphere host's CPU, a datastore's space).
+    measured = await db.list_topology_entities_with_values(
+        days, provider=provider, org_ref=org_ref, entity_type=entity_type, entity_id=entity_id
+    )
     sla_rows = await db.get_topology_sla_compliance(
         provider=provider, org_ref=org_ref, entity_type=entity_type, entity_id=entity_id
     )
@@ -6994,6 +7005,7 @@ async def _add_topology_entity_facts(
         values = metrics["entities"].get(key) or {}
         for field in ("avg_latency_ms", "jitter_ms", "avg_packet_loss_pct", "avg_in_bps", "avg_out_bps"):
             entity[field] = values.get(field)
+        entity["has_values"] = key in measured
         found = statuses.get(key)
         entity["sla_status"] = max(found, key=lambda s: _SLA_STATUS_RANK.get(s, 0)) if found else None
     return sla_rows
@@ -7089,11 +7101,23 @@ async def topology_availability_metrics_api(
     (an OPNsense gateway uplink; an OPNsense tunnel or OpenVPN server for
     traffic, ``in_bps`` / ``out_bps``): the raw samples still retained, one
     row per day from the daily rollups (which outlive the raw retention),
-    and the window means."""
+    and the window means. ``values``: what a source measures of the entity
+    by metric name (a vSphere host's, virtual machine's or datastore's CPU,
+    memory, storage, disk latency and traffic), one entry per metric with
+    its ``label`` and ``unit``, its raw ``samples`` (a ``value`` of null:
+    the collection at that time did not read it, a gap) and its ``daily``
+    rollups."""
     keys = await _topology_keys(request)
     if keys is not None and (provider, org_ref, entity_type, entity_id) not in keys:
         raise HTTPException(status_code=404, detail=_ENTITY_NOT_FOUND)
-    return await db.get_topology_entity_metric_history(provider, org_ref, entity_type, entity_id, days, limit=limit)
+    history = await db.get_topology_entity_metric_history(provider, org_ref, entity_type, entity_id, days, limit=limit)
+    stored = await db.get_topology_entity_value_history(provider, org_ref, entity_type, entity_id, days, limit=limit)
+    history["values"] = [
+        {"metric": metric, "label": described.label, "unit": described.unit, **stored[metric]}
+        for metric, described in vsphere_metrics.METRICS.items()
+        if metric in stored
+    ]
+    return history
 
 
 @router.get("/api/availability/topology/transitions")

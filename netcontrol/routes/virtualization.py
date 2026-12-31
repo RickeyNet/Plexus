@@ -32,6 +32,10 @@ placement written once (``cluster_host_sources``); a ``discovered`` VM per
 instance UUID. What the collection did not read is left as it is, and a
 machine counts as gone only after a complete read of the machines.
 
+Hyper-V sync: ``netcontrol.routes.hyperv_virtualization`` mirrors what the
+Windows agents of Hyper-V servers report, under the same rules and with the
+helpers of the two syncs here (records bound by ``routes.db.hyperv``).
+
 Object scope: cluster types and groups are shared (read by every scoped
 caller, changed by unrestricted callers only, their cluster counts scoped);
 a scoped caller reads and changes the clusters of their tenants or sites or

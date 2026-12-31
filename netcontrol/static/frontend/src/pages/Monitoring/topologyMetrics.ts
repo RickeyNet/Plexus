@@ -1,5 +1,5 @@
-import type { TopologyAvailabilityEntity, TopologyEntityMetricSample } from '@/api/monitoring';
-import { formatBpsValue } from '@/lib/chartFormat';
+import type { TopologyAvailabilityEntity, TopologyEntityMetricSample, TopologyEntityValueSeries } from '@/api/monitoring';
+import { formatBpsValue, formatBytesValue } from '@/lib/chartFormat';
 import { parseBackendDate } from '@/lib/datetime';
 import type { TimeSeries } from '@/lib/echart';
 
@@ -7,7 +7,8 @@ type SampleField = 'latency_ms' | 'jitter_ms' | 'loss_pct' | 'in_bps' | 'out_bps
 
 /** One chart of an entity's measurements: its series, unit and how values print. */
 export interface EntityMetricChart {
-  key: 'delay' | 'loss' | 'traffic';
+  /** A built-in chart, or the metric name of a value chart. */
+  key: string;
   title: string;
   series: TimeSeries[];
   unit?: string;
@@ -71,9 +72,40 @@ export function entityMetricCharts(samples: TopologyEntityMetricSample[]): Entit
   return charts;
 }
 
+/**
+ * One chart per value a source measures of the entity by name (a vSphere
+ * host's CPU, memory, storage, disk latency and traffic). A collection that
+ * did not read the value leaves a point with no value, so the line breaks
+ * there: a gap, not a zero and not a line drawn across it. A value never
+ * read in the period gets no chart.
+ */
+export function entityValueCharts(values: TopologyEntityValueSeries[]): EntityMetricChart[] {
+  const charts: EntityMetricChart[] = [];
+  for (const series of values) {
+    const data: { time: string; value: number }[] = [];
+    const gaps: string[] = [];
+    for (const s of series.samples) {
+      const at = parseBackendDate(s.sampled_at);
+      if (!at) continue;
+      if (typeof s.value === 'number') data.push({ time: at.toISOString(), value: s.value });
+      else gaps.push(at.toISOString());
+    }
+    if (!data.length) continue;
+    const sized = series.unit === 'bytes' || series.unit === 'bps';
+    charts.push({
+      key: series.metric,
+      title: sized ? series.label : `${series.label} (${series.unit})`,
+      series: [{ name: series.label, data, gaps, color: 'var(--primary)' }],
+      unit: sized ? undefined : series.unit === '%' ? '%' : ` ${series.unit}`,
+      valueFormatter: series.unit === 'bytes' ? formatBytesValue : series.unit === 'bps' ? formatBpsValue : undefined,
+    });
+  }
+  return charts;
+}
+
 /** Whether the vendor measures anything of the entity (its row then offers the measurements). */
 export function hasEntityMetrics(e: TopologyAvailabilityEntity): boolean {
-  return [e.avg_latency_ms, e.jitter_ms, e.avg_packet_loss_pct, e.avg_in_bps, e.avg_out_bps].some((v) => typeof v === 'number');
+  return e.has_values === true || [e.avg_latency_ms, e.jitter_ms, e.avg_packet_loss_pct, e.avg_in_bps, e.avg_out_bps].some((v) => typeof v === 'number');
 }
 
 /** "1.2 Mbps in / 300.0 kbps out", or "-" without traffic samples. */

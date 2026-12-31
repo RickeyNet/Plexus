@@ -1,6 +1,24 @@
 import { describe, expect, it } from 'vitest';
 
-import { chartTime, hasLegend, markLabels, legendRight, lineChartTop, resetZoomRoom, showsSymbols } from './chartLayout';
+import { chartTime, hasLegend, linePoints, markLabels, legendRight, lineChartTop, resetZoomRoom, showsSymbols } from './chartLayout';
+
+describe('linePoints', () => {
+  const data = [
+    { time: '2026-01-10T00:00:00.000Z', value: 4 },
+    { time: '2026-01-10T02:00:00.000Z', value: 6 },
+  ];
+
+  it('passes the values on as they are without gaps', () => {
+    expect(linePoints(data)).toEqual(data.map((p) => [chartTime(p.time), p.value]));
+    expect(linePoints(data, [])).toEqual(linePoints(data));
+  });
+
+  it('puts a point with no value at each gap, in time order, so the line breaks there', () => {
+    const points = linePoints(data, ['2026-01-10T03:00:00.000Z', '2026-01-10T01:00:00.000Z']);
+    expect(points.map((p) => p[1])).toEqual([4, null, 6, null]);
+    expect(points[1][0]).toBe(chartTime('2026-01-10T01:00:00.000Z'));
+  });
+});
 
 describe('lineChartTop', () => {
   it('keeps a button row free on a bare single-series chart with download buttons', () => {

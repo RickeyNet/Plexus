@@ -175,6 +175,65 @@ report was accepted and event 2 that one failed. After a failure, or a restart
 of the service within 15 minutes of the last accepted report, the service
 tries again after five minutes.
 
+## Hyper-V
+
+Every 5 minutes, and when the service starts, it sends a third report about
+the server as a Hyper-V server. It reads the local Hyper-V provider only
+(`root\virtualization\v2`) and, on a node of a failover cluster, the local
+cluster provider (`root\MSCluster`). It connects to no other server, runs no
+command, signs in to no guest and changes nothing.
+
+| Read | Sent |
+|---|---|
+| Virtual machines | The machine's GUID and name, its state (running, off, saved, paused, or in between), whether it is being moved, its virtual processors, its memory in MB (the startup memory when memory is dynamic), the number and capacity of its virtual hard disks. Checkpoints and planned copies are not machines |
+| Network adapters | Each adapter's identity, label and MAC address and, when the guest reports them, its addresses and masks |
+| Virtual switches | Name and health |
+| Failover cluster | The cluster's name and each node's name and state |
+
+A value Hyper-V does not give is sent as unknown, never as zero: a disk
+without a size, memory in a unit that is not megabytes. No file name, no
+checkpoint and no guest data beyond the addresses is sent. A report holds at
+most 2048 machines; past that it says that its list is incomplete.
+
+In Plexus the machines appear under **Assets > Virtualization**; see
+[Microsoft Hyper-V servers](../../../docs/virtualization.md#microsoft-hyper-v-servers).
+
+**A server without the Hyper-V role** has no Hyper-V provider. The report
+says so and nothing else happens.
+
+**Access.** The service account (`NT SERVICE\PlexusServerAgent`) cannot read
+Hyper-V until an administrator of the server allows it. Grant it **Enable
+Account** (read) on `root\virtualization\v2` and, on a cluster node,
+`root\MSCluster` (**Computer Management > Services and Applications > WMI
+Control > Properties > Security**), then check under **Readings** that the
+number of machines is the number the server has. Do not add the service to
+**Hyper-V Administrators** or to **Administrators**: either lets it change
+virtual machines. Whether read access alone shows every machine on each
+Windows Server release is not confirmed (gap); the service guards against
+the two failures it can see:
+
+- The provider does not show the server itself: the report says Hyper-V
+  could not be read.
+- No machine is shown while the hypervisor runs some, or the hypervisor
+  cannot be asked: the report says the machines could not be read, never
+  that there are none.
+
+In both cases Plexus keeps the server's machines as last reported.
+
+Not covered: a list that is shown in part (some machines hidden from the
+account) is taken as complete; virtual hard disk usage, files and
+checkpoints; which switch an adapter is connected to; Storage Spaces Direct
+and Cluster Shared Volumes (the server's own disks and pools are in
+[Storage health](#storage-health)). Plexus knows a failover
+cluster by its name: two clusters with one name are told apart only by
+their nodes not naming each other. The Hyper-V readers were checked
+against invented provider data only, and their tests
+(`tests/windows_agent`) have not been run on a Windows Server with the role.
+
+A Plexus server older than the agent refuses this report. The Application
+log then records **Virtualization report failed** once; health and security
+posture keep reporting.
+
 ## Update, rotate or remove
 
 Run the next signed package's installer with `-PublisherThumbprint $pin`.

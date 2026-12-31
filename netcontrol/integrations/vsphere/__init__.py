@@ -19,7 +19,9 @@ ever changed on the server:
 
 A source is added, tested, collected and removed through
 ``netcontrol.routes.meraki_topology`` (provider ``vsphere``). Using what a
-collection stored (bindings, observations, placement history) and
-software tracking are separate work described in
+collection stored (bindings, observations, placement history) is separate
+work; the version of each ESXi host and of the vCenter reaches the software
+tracker through ``netcontrol.integrations.software.versions.vsphere_devices``.
+The design is in
 ``docs/superpowers/specs/2026-12-29-vsphere-hyper-v-collection-design.md``.
 """

@@ -71,6 +71,9 @@ __all__ = [
     "get_topology_entity_metric_values",
     "get_topology_entity_metric_history",
     "purge_topology_entity_metrics",
+    "record_topology_entity_values",
+    "get_topology_entity_value_history",
+    "list_topology_entities_with_values",
     "record_topology_sla_target_statuses",
     "get_topology_sla_compliance",
     "get_topology_sla_compliance_history",
@@ -1558,11 +1561,174 @@ async def purge_topology_entity_metrics(raw_retention_days: int, rollup_retentio
     rollup_cutoff = _fmt(now - timedelta(days=max(1, int(rollup_retention_days))))
     deleted = await _dbcore.chunked_delete("topology_entity_metrics", "sampled_at < ?", (raw_cutoff,))
     deleted += await _dbcore.chunked_delete("topology_entity_metric_daily", "day < ?", (rollup_cutoff[:10],))
+    # The measured values by metric name (migration 0278): the same two ages.
+    deleted += await _dbcore.chunked_delete("topology_entity_values", "sampled_at < ?", (raw_cutoff,))
+    deleted += await _dbcore.chunked_delete("topology_entity_value_daily", "day < ?", (rollup_cutoff[:10],))
     # Counter readings of keys no longer read (migration 0125): far past
     # ``MAX_RATE_GAP_SECONDS``, so they could not give a rate anyway.
     await _dbcore.chunked_delete("topology_traffic_counters", "read_at < ?", (raw_cutoff,))
     await _dbcore.chunked_delete("topology_sla_target_status_history", "evaluated_at < ?", (rollup_cutoff,))
     return deleted
+
+
+# ── Measured values by metric name ───────────────────────────────────────────
+#
+# Migration 0278. A source that reads how much of something an entity uses
+# (a vSphere host's CPU, memory, storage, disk latency and traffic;
+# ``netcontrol.integrations.vsphere.metrics``) stores one raw
+# ``topology_entity_values`` row per entity, metric and collection, and adds
+# each value read to the entity's ``topology_entity_value_daily`` row of the
+# day (count, sum, lowest, highest). A metric the collection did not read is
+# stored as a raw row with no value: a gap in the history. Raw rows are
+# purged with the monitoring retention, daily rows with the SLA retention
+# (``purge_topology_entity_metrics``).
+
+
+async def record_topology_entity_values(
+    provider: str,
+    org_ref: int,
+    samples: list[dict],
+    *,
+    now: str | None = None,
+) -> int:
+    """Store one collection's values: ``samples`` are ``{"entity_type",
+    "entity_id", "values": {metric: number or None}}``, all stored at
+    ``now``. ``None`` is kept as a raw row without a value (the metric was
+    not read) and adds nothing to the daily row. A collection already
+    stored at the same time for the source is not stored again, so one
+    recorded twice does not count twice. Returns the raw rows written."""
+    at = str(now or _now())[:19].replace("T", " ")
+    day = at[:10]
+    raw: list[tuple] = []
+    daily: list[tuple] = []
+    for sample in samples:
+        key = (str(provider), int(org_ref), str(sample["entity_type"]), str(sample["entity_id"]))
+        for metric, found in (sample.get("values") or {}).items():
+            value = _metric_value(found)
+            raw.append((*key, str(metric), at, value))
+            if value is not None:
+                daily.append((*key, day, str(metric), 1, value, value, value))
+    if not raw:
+        return 0
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            "SELECT 1 AS found FROM topology_entity_values WHERE sampled_at = ? AND provider = ? AND org_ref = ? LIMIT 1",
+            (at, str(provider), int(org_ref)),
+        )
+        if await cursor.fetchone():
+            return 0
+        await db.executemany(
+            """INSERT INTO topology_entity_values
+               (provider, org_ref, entity_type, entity_id, metric, sampled_at, value)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            raw,
+        )
+        if daily:
+            await db.executemany(
+                """INSERT INTO topology_entity_value_daily
+                   (provider, org_ref, entity_type, entity_id, day, metric,
+                    sample_count, sum_value, min_value, max_value)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT (provider, org_ref, entity_type, entity_id, day, metric) DO UPDATE SET
+                       sample_count = topology_entity_value_daily.sample_count + excluded.sample_count,
+                       sum_value = topology_entity_value_daily.sum_value + excluded.sum_value,
+                       min_value = LEAST(topology_entity_value_daily.min_value, excluded.min_value),
+                       max_value = GREATEST(topology_entity_value_daily.max_value, excluded.max_value)""",
+                daily,
+            )
+        await db.commit()
+    finally:
+        await db.close()
+    return len(raw)
+
+
+async def get_topology_entity_value_history(
+    provider: str,
+    org_ref: int,
+    entity_type: str,
+    entity_id: str,
+    days: int = 7,
+    *,
+    now: str | None = None,
+    limit: int = 5000,
+) -> dict[str, dict[str, list[dict]]]:
+    """The values of one entity by metric: ``{metric: {"samples": [...],
+    "daily": [...]}}``. ``samples`` are the raw rows of the last ``days``
+    still retained, oldest first (``sampled_at``, ``value``; ``value`` is
+    ``None`` where the collection did not read the metric), at most
+    ``limit`` rows over all metrics, the newest kept. ``daily`` is one row
+    per day from the daily rollups (``day``, ``avg``, ``min``, ``max``,
+    ``samples``), which outlive the raw rows."""
+    window_start, window_end = _window(days, now)
+    key = (provider, int(org_ref), entity_type, entity_id)
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            """SELECT metric, sampled_at, value FROM topology_entity_values
+               WHERE provider = ? AND org_ref = ? AND entity_type = ? AND entity_id = ?
+                 AND sampled_at >= ? AND sampled_at <= ?
+               ORDER BY sampled_at DESC, id DESC LIMIT ?""",
+            (*key, window_start, window_end, max(1, int(limit))),
+        )
+        samples = rows_to_list(await cursor.fetchall())
+        cursor = await db.execute(
+            """SELECT day, metric, sample_count, sum_value, min_value, max_value FROM topology_entity_value_daily
+               WHERE provider = ? AND org_ref = ? AND entity_type = ? AND entity_id = ?
+                 AND day >= ? AND day <= ?
+               ORDER BY day, metric""",
+            (*key, window_start[:10], window_end[:10]),
+        )
+        rollups = rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+    out: dict[str, dict[str, list[dict]]] = {}
+    for row in reversed(samples):
+        value = row["value"]
+        out.setdefault(str(row["metric"]), {"samples": [], "daily": []})["samples"].append(
+            {"sampled_at": str(row["sampled_at"]), "value": None if value is None else float(value)}
+        )
+    for row in rollups:
+        count = int(row["sample_count"] or 0)
+        out.setdefault(str(row["metric"]), {"samples": [], "daily": []})["daily"].append(
+            {
+                "day": str(row["day"]),
+                "avg": float(row["sum_value"] or 0) / count if count else None,
+                "min": row["min_value"],
+                "max": row["max_value"],
+                "samples": count,
+            }
+        )
+    return out
+
+
+async def list_topology_entities_with_values(
+    days: int = 30,
+    *,
+    now: str | None = None,
+    provider: str | None = None,
+    org_ref: int | None = None,
+    entity_type: str | None = None,
+    entity_id: str | None = None,
+) -> set[tuple[str, int, str, str]]:
+    """The keys ``(provider, org_ref, entity_type, entity_id)`` of the
+    entities with a measured value on a day of the last ``days``."""
+    window_start, window_end = _window(days, now)
+    clauses, params = _filters("m", provider, org_ref, entity_type, entity_id)
+    extra = "".join(f" AND {c}" for c in clauses)
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            # nosec B608 - the clauses are fixed column comparisons; every value is bound
+            f"""SELECT DISTINCT m.provider, m.org_ref, m.entity_type, m.entity_id
+                FROM topology_entity_value_daily m
+                WHERE m.day >= ? AND m.day <= ?{extra}""",
+            (window_start[:10], window_end[:10], *params),
+        )
+        rows = rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+    return {_key(r) for r in rows}
 
 
 # ── SLA targets of topology entities ─────────────────────────────────────────

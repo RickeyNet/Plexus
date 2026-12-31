@@ -354,9 +354,18 @@ def test_windows_agent_repeats_the_protocol_constants():
         "MaxArrays": str(protocol.MAX_ARRAYS),
         "MaxEvents": str(protocol.MAX_EVENTS),
         "PostureInterval": str(protocol.POSTURE_INTERVAL),
+        "VirtualizationInterval": str(protocol.VIRTUALIZATION_INTERVAL),
+        "MaxVirtualMachines": str(protocol.MAX_VIRTUAL_MACHINES),
+        "MaxVmAdapters": str(protocol.MAX_VM_ADAPTERS),
+        "MaxVmAddresses": str(protocol.MAX_VM_ADDRESSES),
+        "MaxVirtualSwitches": str(protocol.MAX_VIRTUAL_SWITCHES),
+        "MaxClusterNodes": str(protocol.MAX_CLUSTER_NODES),
     }
     # Two reports fit in the time after which the server calls a posture report stale.
     assert 2 * protocol.POSTURE_INTERVAL < protocol.POSTURE_STALE_SECONDS
+    # A server that reports on time is never taken for one that went silent, and no report comes too soon.
+    assert protocol.VIRTUALIZATION_MIN_SECONDS < protocol.VIRTUALIZATION_INTERVAL
+    assert 2 * protocol.VIRTUALIZATION_INTERVAL < protocol.VIRTUALIZATION_STALE_SECONDS
 
 
 def test_windows_health_report_is_valid_and_unknown_readings_stay_unknown():

@@ -90,6 +90,9 @@ READ_METHODS = frozenset(
         "RetrievePropertiesEx",
         "ContinueRetrievePropertiesEx",
         "CancelRetrievePropertiesEx",
+        # Disk latency and network traffic (``perf.collect_performance``).
+        "QueryPerfProviderSummary",
+        "QueryPerf",
     }
 )
 
@@ -503,6 +506,16 @@ class VsphereClient:
             answer = await self._send(method, this, arguments or {}, retry=retry)
         value = _find(answer, "returnval")
         return to_data(value) if value is not None else None
+
+    async def call_all(
+        self, method: str, this: Ref, arguments: dict[str, Any] | None = None, *, retry: bool = True
+    ) -> list[Any]:
+        """Every ``returnval`` of ``method`` called on ``this``, as plain
+        data: an operation that returns an array answers with one element
+        per item (``QueryPerf``), none for an empty array."""
+        async with self._lock:
+            answer = await self._send(method, this, arguments or {}, retry=retry)
+        return [to_data(child) for child in answer if local_name(child.tag) == "returnval"]
 
     # ── Session ────────────────────────────────────────────────────────────
 

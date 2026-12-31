@@ -636,12 +636,12 @@ Administrators manage [Linux](linux-server-monitoring.md) and [Windows](windows-
 |---|---|---|
 | GET | `/api/admin/server-agents?after=0` | Up to 100 enrolled hosts, heartbeat and posture times, reported distribution and release, and the next cursor. |
 | GET | `/api/admin/server-agents/windows/installer.zip` | Windows installer scripts matching this Plexus release. Sign before use. |
-| GET | `/api/admin/server-agents/{host_id}` | Latest health and posture reports; 404 when not enrolled. |
+| GET | `/api/admin/server-agents/{host_id}` | Latest health and posture reports and, under `virtualization`, what the server last reported as a Hyper-V server (`null` when it sent no such report): `status` (`ok`, `absent` without the role, `failed`), the count of machines, the virtual disks, the virtual switches, the failover cluster and what the sync did with it; 404 when not enrolled. |
 | POST | `/api/admin/server-agents/{host_id}` | Enroll an inventory host; 409 if already enrolled. |
 | POST | `/api/admin/server-agents/{host_id}/token` | Replace the current token immediately. |
 | DELETE | `/api/admin/server-agents/{host_id}` | Revoke the token and delete the enrollment and latest reports. |
 
-The service sends `POST /api/server-agent/v1/report` over HTTPS with its own bearer token. An accepted report returns 204. The token cannot call the administrator endpoints.
+The service sends `POST /api/server-agent/v1/report` over HTTPS with its own bearer token. An accepted report returns 204. The token cannot call the administrator endpoints. A report is a `health`, a `posture` or, from a Windows server, a `virtualization` report (see [Microsoft Hyper-V servers](virtualization.md#microsoft-hyper-v-servers)); each kind has its own shortest interval, and a report sent sooner returns 429.
 
 ### Linux package CVE feeds
 The vendor security feeds behind the CVE check of Linux and Windows server agents and the Ubuntu host collector: Plexus downloads them and matches each host's reported package inventory, or a Windows server's build and installed updates (see [os-cve-feeds.md](os-cve-feeds.md)). Admin only; writes are audited (`monitoring` / `os_cve_feeds.settings`, `os_cve_feeds.sync`).

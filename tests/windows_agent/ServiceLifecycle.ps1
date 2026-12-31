@@ -137,6 +137,17 @@ $receive = {
             $chars = [char[]]::new($length)
             if ($reader.ReadBlock($chars, 0, $length) -ne $length) { throw 'Truncated report.' }
             $report = ConvertFrom-Json -InputObject (-join $chars)
+            if ($report.kind -eq 'virtualization') {
+                # The Hyper-V report of the same service. The runner need not have the
+                # role: the report then says so, and never lists a machine it did not read.
+                if ($report.distro -ne 'windows' -or $report.schema_version -ne 1 -or
+                    $report.hyperv.status -notin 'ok', 'absent', 'failed' -or
+                    ($report.hyperv.status -ne 'ok' -and $null -ne $report.hyperv.PSObject.Properties['machines'])) {
+                    throw 'Unexpected virtualization report.'
+                }
+                $writer.Write("HTTP/1.1 204 No Content`r`nConnection: close`r`n`r`n")
+                continue
+            }
             if ($report.kind -eq 'posture') {
                 # The security posture report of the same service. Every reading says
                 # whether it was read; a firewall that was read names its three profiles.

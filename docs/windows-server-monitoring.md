@@ -111,6 +111,14 @@ The charts show CPU and memory, critical and high findings and pending updates.
   [Windows log events](syslog-rules.md#windows-log-events) for alert rules.
   Reading the Security log needs **Event Log Readers** membership for
   `NT SERVICE\PlexusServerAgent`.
+- On a server with the Hyper-V role, **Hyper-V** shows its virtual
+  machines (how many, how many running), its virtual disks, its virtual
+  switches and its failover cluster with the state of each node. The
+  service sends this every 5 minutes; the machines are listed under
+  **Assets > Virtualization**. See
+  [Microsoft Hyper-V servers](virtualization.md#microsoft-hyper-v-servers)
+  for the rules and for the access the service needs. A server without the
+  role shows that it has none.
 - Heartbeats do not measure host availability or SLA. Use inventory ICMP
   or synthetic probes for that.
 

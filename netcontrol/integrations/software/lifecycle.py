@@ -12,7 +12,15 @@ wins.
 
 An **entry** (``software_eol_entries``) gives one series of one platform its
 end-of-life date: the day security fixes stop. It is how every platform
-gets a status, and for OPNsense it overrides the built-in estimate.
+gets a status, and for OPNsense and vSphere it overrides the built-in date.
+
+VMware ESXi and vCenter Server need no entry for the releases in
+``VSPHERE_GENERAL_SUPPORT``. Their series is the first two numbers of the
+version (``8.0.3-24022510`` -> ``8.0``), and the date is the end of general
+support the vendor **published** for that release: the day it stops
+receiving new security patches (source ``published``, not an estimate). A
+release that is not in the table (9.0: no published date was confirmed when
+it was written) is ``unknown`` until an administrator's entry names it.
 
 OPNsense needs no entry. Its release engineering (``Makefile`` of
 opnsense/core, ``CORE_NEXT``) knows two major series a year per edition:
@@ -34,7 +42,7 @@ entry wins over both.
 ``evaluate`` folds this into one status per device: ``supported``,
 ``ending`` (the date is within the warning window), ``end_of_life`` (the
 date has come) or ``unknown`` (no entry and no built-in rule); the source
-is ``entry``, ``estimate`` or ``reported``. ``lifecycle_advisories`` turns
+is ``entry``, ``estimate``, ``reported`` or ``published``. ``lifecycle_advisories`` turns
 the series that are ending or end of life into generated advisories of the
 source ``lifecycle`` that the software tracker matches, alerts and notifies
 on like any other (``netcontrol.routes.software_eol``).
@@ -48,7 +56,13 @@ from datetime import date
 from typing import Any
 
 from netcontrol.hardware_lifecycle import MAX_WARN_DAYS, days_until
-from netcontrol.integrations.software.versions import PLATFORMS, canonical_version, compare_versions, version_matches
+from netcontrol.integrations.software.versions import (
+    PLATFORMS,
+    canonical_version,
+    compare_versions,
+    extract_version,
+    version_matches,
+)
 
 __all__ = [
     "ADVISORY_PREFIX",
@@ -57,6 +71,8 @@ __all__ = [
     "ENTRY_SOURCES",
     "MAX_WARN_DAYS",
     "STATUSES",
+    "VSPHERE_GENERAL_SUPPORT",
+    "VSPHERE_PLATFORMS",
     "WARN_DAYS_SETTING",
     "evaluate",
     "fleet_statuses",
@@ -87,6 +103,21 @@ OPNSENSE_RELEASES_URL = "https://docs.opnsense.org/releases.html"
 # to add), as ``CORE_NEXT`` of opnsense/core's Makefile computes it.
 _OPNSENSE_SUCCESSOR = {1: (7, 0), 7: (1, 1), 4: (10, 0), 10: (4, 1)}
 _OPNSENSE_SERIES = re.compile(r"^(\d{2})\.(\d{1,2})(?!\d)")
+# VMware ESXi and vCenter Server: release -> the end of general support the
+# vendor published for it (both products share a release's date). Sources:
+# the vendor's knowledge base articles "End of General Support for vSphere
+# 6.5 and vSphere 6.7" (89305), "... for vSphere 7.0" (415405, moved from
+# 2025-04-02) and "... for vSphere 8.0" (459135). Add a release only with
+# its published date; a release left out reads as unknown.
+VSPHERE_PLATFORMS = ("esxi", "vcenter")
+VSPHERE_GENERAL_SUPPORT = {
+    "6.5": "2022-10-15",
+    "6.7": "2022-10-15",
+    "7.0": "2025-10-02",
+    "8.0": "2027-10-11",
+}
+VSPHERE_LIFECYCLE_URL = "https://support.broadcom.com/group/ecx/productlifecycle"
+_VSPHERE_SERIES = re.compile(r"^(\d+)\.(\d+)(?!\d)")
 _ID_UNSAFE = re.compile(r"[^A-Za-z0-9._\-]+")
 # What the title of an end-of-life advisory says (an ending one says
 # "reaches end of life").
@@ -113,10 +144,16 @@ def _opnsense_series(version: Any) -> str:
     return f"{int(match.group(1))}.{int(match.group(2))}" if match else ""
 
 
+def _vsphere_series(version: Any) -> str:
+    match = _VSPHERE_SERIES.match(extract_version(version))
+    return f"{int(match.group(1))}.{int(match.group(2))}" if match else ""
+
+
 def series_of(platform: str, version: Any, entries: list[dict] | None = None) -> str:
     """The release series of ``version`` on ``platform`` (``""`` when there
     is none): OPNsense by its own rule, every other platform by the longest
-    enabled entry of the platform the version belongs to."""
+    enabled entry of the platform the version belongs to. ESXi and vCenter
+    take such an entry when one matches, else the release (``8.0``)."""
     if platform == OPNSENSE:
         return _opnsense_series(version)
     best = ""
@@ -129,6 +166,8 @@ def series_of(platform: str, version: Any, entries: list[dict] | None = None) ->
             and series_matches(version, series)
         ):
             best = series
+    if not best and platform in VSPHERE_PLATFORMS:
+        return _vsphere_series(version)
     return best
 
 
@@ -209,8 +248,8 @@ def evaluate(
     a newer major release the device itself reports as available.
     Returns ``series``, ``status`` (one of ``STATUSES``), ``date`` (the end
     of life, ``YYYY-MM-DD``, or ``None``), ``days`` (to that date; negative
-    once passed), ``source`` (``entry``, ``estimate``, ``reported`` or
-    ``""``), ``estimate`` (whether the date is an estimate), ``basis`` (one
+    once passed), ``source`` (``entry``, ``estimate``, ``reported``,
+    ``published`` or ``""``), ``estimate`` (whether the date is an estimate), ``basis`` (one
     line saying why), ``successor`` (the series that supersedes it, when
     known) and the entry's ``url`` and ``release_date``.
     """
@@ -263,6 +302,15 @@ def evaluate(
         else:
             result["basis"] = f"{label} {series} is not a known major series."
             return result
+    elif platform in VSPHERE_PLATFORMS and series in VSPHERE_GENERAL_SUPPORT:
+        published = VSPHERE_GENERAL_SUPPORT[series]
+        result.update(
+            date=published,
+            source="published",
+            url=VSPHERE_LIFECYCLE_URL,
+            basis=f"The vendor's published end of general support for {label} {series} is {published}: "
+            "no new security patches after it.",
+        )
     else:
         result["basis"] = f"No end-of-life entry for {label} {series}."
         return result
@@ -292,6 +340,8 @@ def status_text(status: dict[str, Any]) -> str:
         text = f"Supported until {when}"
     else:
         return "Unknown: " + str(status.get("basis") or "no end-of-life information").rstrip(".")
+    if status.get("source") == "published":
+        return f"{text} (the vendor's published date)"
     return f"{text} ({'estimate' if status.get('estimate') else 'administrator entry'})"
 
 

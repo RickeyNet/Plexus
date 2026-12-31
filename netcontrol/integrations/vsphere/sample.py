@@ -88,6 +88,15 @@ def _guest_nic(device_key: int, addresses: list[tuple[str, int]]) -> dict[str, A
     }
 
 
+def snapshot_tree(name: str, created: str, children: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """One snapshot of a machine as the server describes it, with the
+    snapshots taken after it."""
+    tree: dict[str, Any] = {"_type": "VirtualMachineSnapshotTree", "name": name, "createTime": created}
+    if children:
+        tree["childSnapshotList"] = children
+    return tree
+
+
 def _host(
     ref: Ref,
     name: str,
@@ -109,6 +118,9 @@ def _host(
         runtime__powerState="poweredOn",
         runtime__inMaintenanceMode=maintenance,
         summary__hardware__uuid=uuid,
+        summary__hardware__cpuMhz=2400,
+        summary__hardware__numCpuCores=16,
+        summary__hardware__memorySize=256 * 2**30,
         summary__config__product__name="VMware ESXi",
         summary__config__product__version="8.0.3",
         summary__config__product__build=build,
@@ -135,6 +147,7 @@ def _vm(
     guest_nics: list[dict[str, Any]] | None = None,
     ip_address: str = "",
     datastores: list[Ref],
+    snapshots: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     props: dict[str, Any] = {
         "name": name,
@@ -152,8 +165,13 @@ def _vm(
         "summary.quickStats.overallCpuUsage": 350,
         "summary.quickStats.guestMemoryUsage": 2048,
         "summary.quickStats.hostMemoryUsage": 6144,
+        "summary.storage.committed": 30 * 2**30,
+        "summary.storage.uncommitted": 10 * 2**30,
         "datastore": datastores,
     }
+    if snapshots:
+        # A machine without snapshots has no such property at all.
+        props["snapshot"] = {"_type": "VirtualMachineSnapshotInfo", "rootSnapshotList": snapshots}
     if host is not None:
         props["runtime.host"] = host
     if ip_address:
@@ -430,5 +448,66 @@ def build_sample_raw(kind: str = "vcenter") -> dict[str, Any]:
     server asked."""
     # Imported here: the collector is not needed to describe the objects.
     from netcontrol.integrations.vsphere.collector import result_from_objects
+    from netcontrol.integrations.vsphere.perf import apply_values
 
-    return result_from_objects(sample_about(kind), build_sample_objects(kind))
+    raw = result_from_objects(sample_about(kind), build_sample_objects(kind))
+    apply_values(raw, sample_performance(kind))
+    return raw
+
+
+# The counters the invented server lists (``perfManager.perfCounter``): the
+# three the collection wants among others it must not pick.
+def _counter(key: int, group: str, name: str, rollup: str, stats: str, unit: str) -> dict[str, Any]:
+    return {
+        "_type": "PerfCounterInfo",
+        "key": key,
+        "nameInfo": {"label": name, "summary": name, "key": name},
+        "groupInfo": {"label": group, "summary": group, "key": group},
+        "unitInfo": {"label": unit, "summary": unit, "key": unit},
+        "rollupType": rollup,
+        "statsType": stats,
+    }
+
+
+LATENCY_COUNTER = 133
+NET_IN_COUNTER = 148
+NET_OUT_COUNTER = 149
+PERF_COUNTERS: list[dict[str, Any]] = [
+    _counter(2, "cpu", "usage", "average", "rate", "percent"),
+    _counter(125, "disk", "usage", "average", "rate", "kiloBytesPerSecond"),
+    # The same name with another rollup: not the wanted one.
+    _counter(132, "disk", "maxTotalLatency", "average", "absolute", "millisecond"),
+    _counter(LATENCY_COUNTER, "disk", "maxTotalLatency", "latest", "absolute", "millisecond"),
+    _counter(143, "net", "usage", "average", "rate", "kiloBytesPerSecond"),
+    _counter(NET_IN_COUNTER, "net", "received", "average", "rate", "kiloBytesPerSecond"),
+    _counter(NET_OUT_COUNTER, "net", "transmitted", "average", "rate", "kiloBytesPerSecond"),
+]
+PERF_REFRESH_SECONDS = 20
+PERF_SAMPLE_TIME = "2026-01-10T12:00:20Z"
+
+
+def sample_perf_readings(kind: str = "vcenter") -> dict[str, dict[int, int]]:
+    """What the invented server's performance manager reads now, by object
+    and counter number: milliseconds, and kilobytes per second. Only a
+    connected host and a running machine have readings."""
+    hosts = [ESXI_HOST] if kind == "esxi" else [HOST_A, HOST_B, HOST_LAB]
+    machines = [ESXI_VM_ONE] if kind == "esxi" else [VM_WEB, VM_DB, VM_LAB]
+    readings: dict[str, dict[int, int]] = {}
+    for index, ref in enumerate(hosts):
+        readings[ref.key] = {LATENCY_COUNTER: 4 + index, NET_IN_COUNTER: 2000 + 100 * index, NET_OUT_COUNTER: 1500}
+    for index, ref in enumerate(machines):
+        readings[ref.key] = {LATENCY_COUNTER: 2 + index, NET_IN_COUNTER: 300 + 10 * index, NET_OUT_COUNTER: 120}
+    return readings
+
+
+def sample_performance(kind: str = "vcenter") -> dict[str, dict[str, float]]:
+    """The same readings as ``perf.collect_performance`` would put them on
+    the records: milliseconds and bits per second."""
+    return {
+        ref: {
+            "disk_latency_ms": float(values[LATENCY_COUNTER]),
+            "net_in_bps": float(values[NET_IN_COUNTER] * 8 * 1024),
+            "net_out_bps": float(values[NET_OUT_COUNTER] * 8 * 1024),
+        }
+        for ref, values in sample_perf_readings(kind).items()
+    }

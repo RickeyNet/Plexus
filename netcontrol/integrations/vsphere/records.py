@@ -95,7 +95,8 @@ def vm_status(vm: dict[str, Any]) -> str | None:
     return "offline" if power in _OFFLINE_POWER else None
 
 
-def _count(raw: object, limit: int) -> int | None:
+def count_within(raw: object, limit: int) -> int | None:
+    """``raw`` when it is a whole number from 0 to ``limit``, else ``None``."""
     if isinstance(raw, bool) or not isinstance(raw, int) or not 0 <= raw <= limit:
         return None
     return raw
@@ -106,7 +107,7 @@ def disk_gb(disk_bytes: object) -> int | None:
     out of range."""
     if isinstance(disk_bytes, bool) or not isinstance(disk_bytes, int) or disk_bytes < 0:
         return None
-    return _count(math.ceil(disk_bytes / _GIB), DISK_GB_MAX)
+    return count_within(math.ceil(disk_bytes / _GIB), DISK_GB_MAX)
 
 
 def _address(raw: object) -> str | None:
@@ -194,7 +195,7 @@ def vm_record(vm: dict[str, Any]) -> dict[str, Any]:
         ("memory_mb", vm.get("memory_mb"), MEMORY_MB_MAX),
         ("disk_gb", disk_gb(vm.get("disk_bytes")), DISK_GB_MAX),
     ):
-        number = _count(raw, limit)
+        number = count_within(raw, limit)
         if number is not None:
             values[key] = number
     platform = str(vm.get("guest_os") or "").strip()[:PLATFORM_MAX]
