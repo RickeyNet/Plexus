@@ -368,6 +368,92 @@ POST   /api/sources/sample?provider=vsphere
 `api_key` is the password. A failed test has `reason` `password`,
 `certificate`, `permission`, or empty for any other failure.
 
+## Microsoft Hyper-V servers
+
+A Windows server with the Hyper-V role reports its own virtual machines
+through its Windows agent (see
+[Windows Server monitoring](windows-server-monitoring.md)). Plexus asks the
+server nothing and stores no Windows password: every 5 minutes the agent
+reads the server it runs on and sends what it found. Nothing is ever changed
+on the server. There is no source to add: enroll the server's agent, and the
+report follows. A Windows server without the role says so and gets no
+record here.
+
+**Not built yet** (gaps): the availability, SLA, usage history and software
+tracking a vSphere source has. The records below are what a Hyper-V server
+gives today.
+
+### What a report puts on this page
+
+| Hyper-V | Record on this page |
+|---|---|
+| A failover cluster | One **cluster** of type `Microsoft Hyper-V` (created when missing), named after the failover cluster, origin `discovered`, however many of its nodes report. When another cluster has the name, ` (Hyper-V)` is added. Created once: your later changes to its name, group, site, tenant or description stay |
+| A server that is in no failover cluster | A **cluster** of its own, named after the server in the inventory |
+| The reporting server | A **cluster host**: the inventory host the agent is enrolled for. Never another server, even one the report names |
+| A virtual machine | A **virtual machine** in the cluster of the server that runs it, origin `discovered`: its name, status, vCPUs, memory (the startup memory when memory is dynamic) and disk (the capacity of its virtual hard disks, in GiB, rounded up) |
+| A network adapter | A **VM interface** named after the adapter's own identity (`nic-1a2b3c4d`), with its label as the description, its MAC address and, while the machine runs and its guest reports them, its addresses. Hyper-V names no primary address, so none is set |
+
+The virtual switches of the server, the count and capacity of its virtual
+disks and the nodes of its failover cluster with their state are shown with
+the server's agent readings (**Settings > Monitoring > Server agents >
+Readings**, or the device's **Overview**).
+
+The rules are those of a vSphere source:
+
+- **A machine is followed by its own identity** (the GUID Hyper-V gives it),
+  never by its name or by the server that lists it.
+- **Running** is `active`. **Off**, **saved** and **paused** are `offline`:
+  the machine stays listed in its place with its values and addresses. A
+  machine between two states (starting, stopping) keeps the status it had.
+- **A value the agent did not read is left as it is**, never stored as zero
+  or empty: a disk whose size Hyper-V does not give, the addresses of a
+  machine that is off or has no integration services.
+- **Your edits win.** Editing a machine or its interfaces makes it `manual`
+  and later reports leave every value alone. Where it runs is still
+  followed, so it is never listed twice.
+- **Machines are never deleted.** One its server no longer lists is set
+  `offline` after three complete reports in a row. A report that failed, was
+  cut short or came from an account that is not shown the machines proves
+  nothing gone.
+
+### A cluster whose nodes all report
+
+Every node reports only itself, and Plexus puts the reports together.
+
+- **Each machine once.** A machine belongs to the server that holds it.
+  When it moves (a live migration, a failover), the destination takes it
+  over once the server it left has sent a complete report that no longer
+  lists it. Until then the record stays as it is: the machine is never
+  listed twice and the last sender does not win. In the short time neither
+  server lists it, it is not shown as offline.
+- **A node that is down** cannot say that it let its machines go. Another
+  node of the same cluster that lists the machine and reports that node as
+  down takes it over. Only nodes of the same cluster record are believed.
+- **A node that stopped reporting** while the cluster still has it up keeps
+  its machines as last reported. Its agent's readings say the report is
+  stale, and the node that lists the machine now shows how many it is
+  waiting for. Revoke the silent server's agent to let them go.
+- **A moved machine keeps its record**: the same entry, interfaces and
+  comments, in the cluster of the server that runs it now.
+- **Enroll every node.** The machines of a node without an agent are not
+  listed while they run there.
+
+A server joins the record of a failover cluster other servers are already in
+only when one of them and the newcomer name each other as nodes. Plexus
+compares the node names Windows reports with the inventory names of the
+servers (the full name, or the short name against a full one). A server the
+others do not name is listed on its own and its agent readings say so:
+give each node its Windows computer name in the inventory.
+
+### What the agent needs on the server
+
+The service runs as a restricted Windows service, not as an administrator.
+To read Hyper-V it needs read access to two WMI namespaces, which an
+administrator of the server grants; see
+[the agent's guide](../deploy/windows/server-agent/README.md#hyper-v).
+Until then the readings say **The agent could not read Hyper-V on this
+server**, and no record is changed.
+
 ## API
 
 All under `/api/virtualization`; see [API reference](api-reference.md#virtualization).

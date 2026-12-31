@@ -11,6 +11,7 @@ BeforeAll {
     Import-Module (Join-Path $repo 'deploy\windows\server-agent\PlexusServerAgent.psd1') -Force
     $FixturePath = Join-Path $PSScriptRoot 'health-report.json'
     $PostureFixturePath = Join-Path $PSScriptRoot 'posture-report.json'
+    $VirtualizationFixturePath = Join-Path $PSScriptRoot 'virtualization-report.json'
     $Settings = [pscustomobject]@{
         server   = 'https://plexus.example.net'
         services = @('W32Time', 'Dnscache', 'Spooler', 'Ghost', 'Hidden')
@@ -76,6 +77,7 @@ Describe 'Windows server agent' {
             AntivirusSignatureAge = [uint32]1
         })
         $global:PlexusTestAbsent = $false
+        $global:PlexusTestHyperV = @{}
         $global:PlexusTestRevision = [int]2227
         $global:PlexusTestHotfixes = @(
             [pscustomobject]@{ HotFixID = 'KB5099002' }
@@ -104,6 +106,7 @@ Describe 'Windows server agent' {
                 'MSFT_NetConnectionProfile' { $global:PlexusTestNetworks }
                 'MSFT_MpComputerStatus' { $global:PlexusTestDefender }
                 'Win32_QuickFixEngineering' { $global:PlexusTestHotfixes }
+                default { if ($global:PlexusTestHyperV.ContainsKey($ClassName)) { $global:PlexusTestHyperV[$ClassName] } }
             }
         }
         Mock -ModuleName PlexusServerAgent Get-PlexusUpdateRevision {
@@ -341,6 +344,254 @@ Describe 'Windows server agent' {
                 $check.total | Should -Be 33
                 $check.items[0].health | Should -BeExactly 'failed'
                 $check.items[0].name.Length | Should -Be 200
+            }
+        }
+    }
+
+    Context 'Hyper-V report' {
+        BeforeEach {
+            $web = '11111111-AAAA-4BBB-8CCC-000000000001'
+            $files = '11111111-AAAA-4BBB-8CCC-000000000003'
+            $part = {
+                param($Group, $Part)
+                [pscustomobject]@{
+                    GroupComponent = [pscustomobject]@{ InstanceID = $Group }
+                    PartComponent  = [pscustomobject]@{ InstanceID = $Part }
+                }
+            }
+            $disk = 'Microsoft:Hyper-V:Virtual Hard Disk'
+            # One node of a failover cluster: itself, a running machine with a
+            # checkpoint and a machine that is switched off.
+            $global:PlexusTestHyperV = @{
+                Msvm_ComputerSystem = @(
+                    [pscustomobject]@{ Name = 'HV-NODE-01'; ElementName = 'HV-NODE-01'; EnabledState = [uint16]2; OperationalStatus = @([uint16]2) }
+                    [pscustomobject]@{ Name = $files; ElementName = 'files-01'; EnabledState = [uint16]3; OperationalStatus = @([uint16]2) }
+                    [pscustomobject]@{ Name = $web; ElementName = 'web-01'; EnabledState = [uint16]2; OperationalStatus = @([uint16]2) }
+                )
+                Msvm_VirtualSystemSettingData = @(
+                    [pscustomobject]@{ InstanceID = 'set-web'; VirtualSystemIdentifier = $web; VirtualSystemType = 'Microsoft:Hyper-V:System:Realized' }
+                    [pscustomobject]@{ InstanceID = 'set-web-checkpoint'; VirtualSystemIdentifier = $web; VirtualSystemType = 'Microsoft:Hyper-V:Snapshot:Realized' }
+                    [pscustomobject]@{ InstanceID = 'set-files'; VirtualSystemIdentifier = $files; VirtualSystemType = 'Microsoft:Hyper-V:System:Realized' }
+                )
+                Msvm_VirtualSystemSettingDataComponent = @(
+                    (& $part 'set-web' 'cpu-web'), (& $part 'set-web' 'mem-web'), (& $part 'set-web' 'disk-web'),
+                    (& $part 'set-web' 'dvd-web'), (& $part 'set-web' 'nic-web-1'),
+                    # The checkpoint has its own copies: they are not the machine's.
+                    (& $part 'set-web-checkpoint' 'cpu-web-checkpoint'), (& $part 'set-web-checkpoint' 'disk-web-checkpoint'),
+                    (& $part 'set-files' 'cpu-files'), (& $part 'set-files' 'mem-files'), (& $part 'set-files' 'disk-files'),
+                    (& $part 'set-files' 'nic-files-1')
+                )
+                Msvm_ProcessorSettingData = @(
+                    [pscustomobject]@{ InstanceID = 'cpu-web'; VirtualQuantity = [uint64]4 }
+                    [pscustomobject]@{ InstanceID = 'cpu-web-checkpoint'; VirtualQuantity = [uint64]8 }
+                    [pscustomobject]@{ InstanceID = 'cpu-files'; VirtualQuantity = [uint64]2 }
+                )
+                Msvm_MemorySettingData = @(
+                    [pscustomobject]@{ InstanceID = 'mem-web'; VirtualQuantity = [uint64]8192; AllocationUnits = 'byte * 2^20'; DynamicMemoryEnabled = $false }
+                    [pscustomobject]@{ InstanceID = 'mem-files'; VirtualQuantity = [uint64]4096; AllocationUnits = 'byte * 2^20'; DynamicMemoryEnabled = $true }
+                )
+                Msvm_StorageAllocationSettingData = @(
+                    # 167772160 blocks of 512 bytes are 80 GiB.
+                    [pscustomobject]@{ InstanceID = 'disk-web'; ResourceType = [uint16]31; ResourceSubType = $disk; VirtualQuantity = [uint64]167772160; VirtualResourceBlockSize = [uint64]512 }
+                    [pscustomobject]@{ InstanceID = 'disk-web-checkpoint'; ResourceType = [uint16]31; ResourceSubType = $disk; VirtualQuantity = [uint64]167772160; VirtualResourceBlockSize = [uint64]512 }
+                    [pscustomobject]@{ InstanceID = 'dvd-web'; ResourceType = [uint16]16; ResourceSubType = 'Microsoft:Hyper-V:Virtual CD/DVD Disk'; VirtualQuantity = $null; VirtualResourceBlockSize = $null }
+                    # A block size of 1: the provider does not give this disk's size.
+                    [pscustomobject]@{ InstanceID = 'disk-files'; ResourceType = [uint16]31; ResourceSubType = $disk; VirtualQuantity = [uint64]1; VirtualResourceBlockSize = [uint64]1 }
+                )
+                Msvm_SyntheticEthernetPortSettingData = @(
+                    [pscustomobject]@{ InstanceID = 'nic-web-1'; ElementName = 'Network Adapter'; Address = '00155D000101' }
+                    [pscustomobject]@{ InstanceID = 'nic-files-1'; ElementName = 'Network Adapter'; Address = $null }
+                )
+                Msvm_EmulatedEthernetPortSettingData = @()
+                Msvm_SettingDataComponent = @((& $part 'nic-web-1' 'guest-web-1'))
+                Msvm_GuestNetworkAdapterConfiguration = @(
+                    [pscustomobject]@{ InstanceID = 'guest-web-1'; IPAddresses = @('192.0.2.121', '2001:db8:20::121'); Subnets = @('255.255.255.0', '/64') }
+                )
+                Msvm_VirtualEthernetSwitch = @(
+                    [pscustomobject]@{ Name = '33333333-AAAA-4BBB-8CCC-000000000001'; ElementName = 'External'; HealthState = [uint16]5 }
+                )
+                MSCluster_Cluster = @([pscustomobject]@{ Name = 'hv-prod' })
+                MSCluster_Node = @(
+                    [pscustomobject]@{ Name = 'HV-NODE-02'; State = [uint32]1 }
+                    [pscustomobject]@{ Name = 'HV-NODE-01'; State = [uint32]0 }
+                )
+                Win32_PerfRawData_HvStats_HyperVHypervisor = @([pscustomobject]@{ Partitions = [uint64]1 })
+            }
+        }
+
+        It 'is the report the Plexus server accepts (tests/test_hyperv_virtualization.py reads the same file)' {
+            $expected = Get-Content -LiteralPath $VirtualizationFixturePath -Raw | ConvertFrom-Json | ConvertTo-Json -Depth 10 -Compress
+            ConvertTo-PlexusJson (New-PlexusVirtualizationReport) | Should -BeExactly $expected
+        }
+
+        It 'reads the provider of this server only, and never a remote one' {
+            $null = New-PlexusVirtualizationReport
+            Should -Invoke -ModuleName PlexusServerAgent Invoke-PlexusCim -Times 0 -Exactly -ParameterFilter {
+                $Namespace -and $Namespace -notin 'root\virtualization\v2', 'root\MSCluster'
+            }
+        }
+
+        It 'lists a machine once whatever checkpoints it has, with its own settings' {
+            $rows = (Get-PlexusHyperV).machines.rows
+            @($rows | ForEach-Object { $_.name }) | Should -Be @('web-01', 'files-01')
+            $rows[0].vcpus | Should -Be 4
+            $rows[0].disks | Should -Be 1
+        }
+
+        It 'lists a server on its own without a failover cluster' {
+            $global:PlexusTestFail = @('MSCluster_Cluster')
+            $global:PlexusTestAbsent = $true
+            $hyperv = Get-PlexusHyperV
+            $hyperv.status | Should -BeExactly 'ok'
+            $hyperv.cluster.status | Should -BeExactly 'absent'
+            $hyperv.machines.rows.Count | Should -Be 2
+        }
+
+        It 'says the failover cluster was not read, never that there is none, when its read is refused' {
+            $global:PlexusTestFail = @('MSCluster_Node')
+            $hyperv = Get-PlexusHyperV
+            $hyperv.cluster.status | Should -BeExactly 'failed'
+            $hyperv.cluster.Contains('name') | Should -BeFalse
+            $hyperv.machines.status | Should -BeExactly 'ok'
+        }
+
+        It 'tells a machine that <Why> as <State>' -ForEach @(
+            @{ Why = 'runs'; Code = 2; State = 'running' }
+            @{ Why = 'is off'; Code = 3; State = 'off' }
+            @{ Why = 'is saved'; Code = 6; State = 'saved' }
+            @{ Why = 'is paused'; Code = 9; State = 'paused' }
+            @{ Why = 'is starting'; Code = 10; State = 'other' }
+            @{ Why = 'is shutting down'; Code = 4; State = 'other' }
+            @{ Why = 'has no state'; Code = $null; State = 'other' }
+        ) {
+            $global:PlexusTestHyperV.Msvm_ComputerSystem[2].EnabledState = $Code
+            (Get-PlexusHyperV).machines.rows[0].state | Should -BeExactly $State
+        }
+
+        It 'marks a machine that is being moved and names no destination' {
+            $global:PlexusTestHyperV.Msvm_ComputerSystem[2].OperationalStatus = @([uint16]2, [uint16]32774)
+            $rows = (Get-PlexusHyperV).machines.rows
+            $rows[0].migrating | Should -BeTrue
+            $rows[1].migrating | Should -BeFalse
+        }
+
+        It 'says a server without the Hyper-V role has none, and sends no section' {
+            $global:PlexusTestFail = @('Msvm_ComputerSystem')
+            $global:PlexusTestAbsent = $true
+            ConvertTo-PlexusJson (New-PlexusVirtualizationReport) |
+                Should -BeExactly '{"schema_version":1,"kind":"virtualization","distro":"windows","hyperv":{"status":"absent"}}'
+        }
+
+        It 'says the role was not read, never that it is absent or empty, when the read is refused' {
+            $global:PlexusTestFail = @('Msvm_ComputerSystem')
+            ConvertTo-PlexusJson (New-PlexusVirtualizationReport) |
+                Should -BeExactly '{"schema_version":1,"kind":"virtualization","distro":"windows","hyperv":{"status":"failed"}}'
+        }
+
+        It 'trusts nothing from a provider that does not show the server itself' {
+            $global:PlexusTestHyperV.Msvm_ComputerSystem = @($global:PlexusTestHyperV.Msvm_ComputerSystem | Select-Object -Skip 1)
+            (Get-PlexusHyperV).status | Should -BeExactly 'failed'
+        }
+
+        It 'lists no machine as a true answer only when the hypervisor runs none' {
+            $global:PlexusTestHyperV.Msvm_ComputerSystem = @($global:PlexusTestHyperV.Msvm_ComputerSystem[0])
+            $empty = Get-PlexusHyperV
+            $empty.machines.status | Should -BeExactly 'ok'
+            (ConvertTo-PlexusJson $empty) | Should -BeLike '*"machines":{"status":"ok","rows":`[`]}*'
+
+            # Machines run that this account is not shown: the empty list is not the truth.
+            $global:PlexusTestHyperV.Win32_PerfRawData_HvStats_HyperVHypervisor[0].Partitions = [uint64]3
+            $hidden = Get-PlexusHyperV
+            $hidden.machines.status | Should -BeExactly 'failed'
+            $hidden.machines.Contains('rows') | Should -BeFalse
+
+            $global:PlexusTestFail = @('Win32_PerfRawData_HvStats_HyperVHypervisor')
+            (Get-PlexusHyperV).machines.status | Should -BeExactly 'failed'
+        }
+
+        It 'lists no machine at all when a part of the read fails, and still reads the rest' {
+            $global:PlexusTestFail = @('Msvm_VirtualSystemSettingDataComponent')
+            $hyperv = Get-PlexusHyperV
+            $hyperv.status | Should -BeExactly 'ok'
+            $hyperv.machines.status | Should -BeExactly 'failed'
+            $hyperv.switches.rows.Count | Should -Be 1
+            $hyperv.cluster.name | Should -BeExactly 'hv-prod'
+        }
+
+        It 'sends a size it cannot join to one machine as unknown, never as a guess' {
+            # A disk no settings claim could be any machine's: no capacity is known then.
+            $global:PlexusTestHyperV.Msvm_StorageAllocationSettingData += [pscustomobject]@{
+                InstanceID = 'disk-stray'; ResourceType = [uint16]31; ResourceSubType = 'Microsoft:Hyper-V:Virtual Hard Disk'
+                VirtualQuantity = [uint64]10; VirtualResourceBlockSize = [uint64]512
+            }
+            # Memory in a unit that is not megabytes, and two processor settings for one machine.
+            $global:PlexusTestHyperV.Msvm_MemorySettingData[0].AllocationUnits = 'byte'
+            $global:PlexusTestHyperV.Msvm_ProcessorSettingData += [pscustomobject]@{ InstanceID = 'cpu-files-2'; VirtualQuantity = [uint64]4 }
+            $global:PlexusTestHyperV.Msvm_VirtualSystemSettingDataComponent += [pscustomobject]@{
+                GroupComponent = [pscustomobject]@{ InstanceID = 'set-files' }; PartComponent = [pscustomobject]@{ InstanceID = 'cpu-files-2' }
+            }
+            $rows = (Get-PlexusHyperV).machines.rows
+            $rows[0].disk_bytes | Should -BeNullOrEmpty
+            $rows[0].memory_mb | Should -BeNullOrEmpty
+            $rows[0].vcpus | Should -Be 4
+            $rows[1].vcpus | Should -BeNullOrEmpty
+        }
+
+        It 'sends guest addresses only as the guest lists them, and none it cannot bound' {
+            $global:PlexusTestHyperV.Msvm_GuestNetworkAdapterConfiguration[0].IPAddresses = @(1..17 | ForEach-Object { "192.0.2.$_" })
+            $adapter = (Get-PlexusHyperV).machines.rows[0].adapters[0]
+            $adapter.Contains('ip_addresses') | Should -BeFalse
+            $adapter.mac | Should -BeExactly '00155D000101'
+        }
+
+        It 'reports a switch by the health the provider gives it' {
+            $global:PlexusTestHyperV.Msvm_VirtualEthernetSwitch += [pscustomobject]@{ Name = '33333333-AAAA-4BBB-8CCC-000000000002'; ElementName = 'Internal'; HealthState = [uint16]25 }
+            $global:PlexusTestHyperV.Msvm_VirtualEthernetSwitch += [pscustomobject]@{ Name = '33333333-AAAA-4BBB-8CCC-000000000003'; ElementName = 'Lab'; HealthState = $null }
+            @((Get-PlexusHyperV).switches.rows | ForEach-Object { $_.health }) | Should -Be @('ok', 'failed', 'unknown')
+
+            $global:PlexusTestFail = @('Msvm_VirtualEthernetSwitch')
+            (Get-PlexusHyperV).switches.status | Should -BeExactly 'failed'
+        }
+
+        It 'logs the kind of error and never its text' {
+            $global:PlexusTestFail = @('Msvm_ComputerSystem')
+            $null = Get-PlexusHyperV
+            Should -Invoke -ModuleName PlexusServerAgent Write-PlexusLog -Times 1 -Exactly -ParameterFilter {
+                $Message -eq 'Hyper-V read failed (UnauthorizedAccessException)'
+            }
+        }
+
+        Context 'sent by the service' {
+            BeforeEach {
+                Mock -ModuleName PlexusServerAgent Read-PlexusAgentConfig {
+                    [pscustomobject]@{ server = 'https://plexus.example.net'; services = @('W32Time'); volumes = @('C:') }
+                }
+                Mock -ModuleName PlexusServerAgent Read-PlexusAgentToken { 'plx_srv_' + ('a' * 43) }
+            }
+
+            It 'sends one virtualization report when asked for one' {
+                Invoke-PlexusServerAgent -Kind virtualization -ConfigDirectory $TestDrive | Should -Be 0
+                Should -Invoke -ModuleName PlexusServerAgent Invoke-PlexusHttpPost -Times 1 -Exactly -ParameterFilter {
+                    [System.Text.Encoding]::UTF8.GetString($Body) -like '{"schema_version":1,"kind":"virtualization","distro":"windows","hyperv":{"status":"ok",*'
+                }
+            }
+
+            It 'ends with 1 when the Plexus server is older than the agent and refuses the report' {
+                $global:PlexusTestStatus = 422
+                Invoke-PlexusServerAgent -Kind virtualization -ConfigDirectory $TestDrive | Should -Be 1
+            }
+
+            It 'sends a virtualization report every 5 minutes when asked to keep running' {
+                $code = Invoke-PlexusServerAgent -Kind virtualization -ConfigDirectory $TestDrive -Repeat -MaxRuns 2
+                $code | Should -Be 0
+                Should -Invoke -ModuleName PlexusServerAgent Start-Sleep -Times 1 -Exactly -ParameterFilter {
+                    $Seconds -ge 290 -and $Seconds -le 300
+                }
+            }
+
+            It 'puts no machine into a health or a posture report' {
+                (ConvertTo-PlexusJson (New-PlexusHealthReport -Settings $Settings)) | Should -Not -BeLike '*hyperv*'
+                (ConvertTo-PlexusJson (New-PlexusPostureReport -Settings $Settings)) | Should -Not -BeLike '*hyperv*'
             }
         }
     }

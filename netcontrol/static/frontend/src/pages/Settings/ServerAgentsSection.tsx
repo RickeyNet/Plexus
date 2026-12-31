@@ -25,6 +25,7 @@ import { metricPoints as points } from '@/lib/metricPoints';
 
 import { FormRow } from './FormFields';
 import { CveResults, DockerResults, PackageInventory, PostureHistory, StorageResults, WindowsPosture } from './HostMonitorReadings';
+import { HyperVResults } from './HyperVReadings';
 import { OsCveFeedStatus } from './OsCveFeedStatus';
 import { SectionCard } from './SectionCard';
 import { WindowsInstaller } from './WindowsInstaller';
@@ -117,6 +118,7 @@ export function ServerAgentReadings({ hostId, onClose }: { hostId: number; onClo
                 )}
               </>
             )}
+            <HyperVResults reading={data.virtualization} now={now} />
             <MetricHistory hostId={hostId} />
             <PostureHistory hostId={hostId} />
             <section>

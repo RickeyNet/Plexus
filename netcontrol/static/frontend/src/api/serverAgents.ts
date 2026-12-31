@@ -34,6 +34,24 @@ export type DefenderReading = Check & {
   mode?: 'active' | 'passive' | 'off'; antivirus_enabled?: boolean; realtime_enabled?: boolean;
   signature_age_days?: number;
 };
+/**
+ * The latest Hyper-V report of a Windows server: `absent` without the role,
+ * `failed` when the agent could not read it. A count that was not read is null.
+ */
+export interface HyperVReading {
+  received_at: string | null;
+  synced_at: string | null;
+  status: 'ok' | 'absent' | 'failed';
+  machines: { status?: 'ok' | 'partial' | 'failed' | null; total: number | null; running: number | null; complete: boolean };
+  storage: { virtual_disks: number | null; provisioned_bytes: number | null };
+  switches?: null | { status: 'ok' | 'failed'; rows?: { id: string; name?: string; health: 'ok' | 'degraded' | 'failed' | 'unknown' }[] };
+  cluster?: null | {
+    status: 'ok' | 'absent' | 'failed'; name?: string;
+    nodes?: { name: string; state: 'up' | 'down' | 'paused' | 'joining' | 'unknown' }[];
+  };
+  /** What the last sync did with the report: counts by outcome. */
+  sync?: null | Partial<Record<'created' | 'updated' | 'unchanged' | 'moved' | 'held' | 'offline' | 'skipped' | 'failed' | 'unconfirmed_cluster', number>>;
+}
 export interface AgentSummary {
   host_id: number;
   hostname: string;
@@ -63,6 +81,8 @@ export interface AgentDetail extends AgentSummary {
     image_cves?: Check & { total?: number; images?: Record<string, AdvisoryReading> };
     smart?: SmartReading;
   };
+  /** Absent or null: the agent sent no Hyper-V report (a Linux server, an earlier agent). */
+  virtualization?: HyperVReading | null;
 }
 export type AgentCredential = { host_id: number; token: string };
 const KEY = ['admin', 'server-agents'] as const;
