@@ -164,6 +164,10 @@ async function settle(ms = 0) {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(ms);
   });
+  // A read that starts on the last of those milliseconds is on the page one later.
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1);
+  });
 }
 
 async function click(el: HTMLElement) {

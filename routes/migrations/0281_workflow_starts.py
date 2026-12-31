@@ -1,5 +1,5 @@
 """
-Migration 0274: a workflow started by a schedule or from chat
+Migration 0281: a workflow started by a schedule or from chat
 (``netcontrol/job_schedule_dispatch.py``, ``netcontrol/chatops/commands.py``).
 
 Adds to ``job_schedules``:
@@ -29,7 +29,7 @@ changes nothing.
 
 from __future__ import annotations
 
-VERSION = 274
+VERSION = 281
 DESCRIPTION = "Workflows: started by a schedule or from chat"
 
 

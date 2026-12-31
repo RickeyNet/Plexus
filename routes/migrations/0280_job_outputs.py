@@ -1,5 +1,5 @@
 """
-Migration 0273: what a job hands to the steps after it in a workflow
+Migration 0280: what a job hands to the steps after it in a workflow
 (``netcontrol/workflow_engine.py``).
 
 Adds to ``jobs``:
@@ -15,7 +15,7 @@ Running it again changes nothing.
 
 from __future__ import annotations
 
-VERSION = 273
+VERSION = 280
 DESCRIPTION = "Jobs: the values and device lists a job hands to a workflow"
 
 

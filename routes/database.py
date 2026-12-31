@@ -706,7 +706,7 @@ CREATE TABLE IF NOT EXISTS job_schedules (
     -- when it succeeds (netcontrol/job_schedule_notices.py; migration 0267).
     notify_channel_ids TEXT   NOT NULL DEFAULT '[]',
     notify_on_success INTEGER NOT NULL DEFAULT 0,
-    -- What it starts: 'saved_job' or 'workflow' (migration 0274). For a
+    -- What it starts: 'saved_job' or 'workflow' (migration 0281). For a
     -- workflow: its id (workflows.id, kept without a reference: a deleted
     -- workflow is one the id no longer finds), its name, the version the
     -- creator reviewed and whether a step of it committed then.
@@ -755,7 +755,7 @@ CREATE TABLE IF NOT EXISTS job_schedule_runs (
     notified_at     TEXT,
     -- The workflow run a workflow's schedule started (workflow_runs.id, kept
     -- without a reference; job_status then holds how the run ended).
-    -- Migration 0274.
+    -- Migration 0281.
     workflow_run_id INTEGER,
     UNIQUE (schedule_id, due_utc)
 );
@@ -820,7 +820,7 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
     finished_at      TEXT,
     cancelled_by     TEXT    NOT NULL DEFAULT '',
     notified_at      TEXT,
-    -- How it was started: '' by hand, 'schedule' or 'chat' (migration 0274).
+    -- How it was started: '' by hand, 'schedule' or 'chat' (migration 0281).
     started_via      TEXT    NOT NULL DEFAULT ''
 );
 -- One run at a time of a workflow that asks for it.

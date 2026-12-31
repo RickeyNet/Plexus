@@ -826,6 +826,8 @@ def test_a_notice_holds_no_secret(env, monkeypatch):
         "failed_device_count",
         "job_path",
         "job_url",
+        "workflow_run_id",
+        "workflow_name",
     }
     # What each channel type sends is made of the same notice.
     for sent in (nc.format_webhook(notice), nc.format_teams(notice), nc.notice_lines(notice), nc.alert_facts(notice)):

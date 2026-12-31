@@ -12,7 +12,7 @@ running-job count in the database), the Approvals tab entries of step 6,
 and the notice of a held run and of a run that succeeds. A run's end as
 `failed` or `cancelled` is told (`run_notice_pass`). Added after this design:
 a schedule and a chat preset can start a workflow, and the start dialog
-exists (user guide: `docs/workflows.md`; migration `0274`). The tables are in migrations `0270` and `0271`; `0272` adds
+exists (user guide: `docs/workflows.md`; migration `0281`). The tables are in migrations `0270` and `0271`; `0272` adds
 `workflow_run_steps.notified_at`. This extends
 [saved jobs](2026-12-29-saved-jobs-design.md) and
 [job schedules](2026-12-29-job-schedules-design.md). The decisions below were
