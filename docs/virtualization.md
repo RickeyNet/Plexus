@@ -13,8 +13,12 @@ Virtualization**.
 | **Virtual machine** | A VM in a cluster | `web-01`, 4 vCPU, 8 GB, `192.0.2.10` |
 | **VM interface** | A VM's interface with its MAC, MTU, VLAN, VRF and addresses | `eth0`, `192.0.2.10/24` |
 
-The page has four tabs: **Virtual machines**, **Clusters**, **Cluster
-types** and **Cluster groups**. A VM's detail panel lists its interfaces
+The page has six tabs: **Virtual machines**, **Hosts**, **Clusters**,
+**Datastores**, **Cluster types** and **Cluster groups**. What a VMware
+vSphere source or a Hyper-V server reports shows its state, load and open
+alerts (see
+[State, load and alerts on this page](#state-load-and-alerts-on-this-page)).
+A VM's detail panel lists its interfaces
 and addresses, links to its cluster and to the cloud resource it mirrors,
 and shows its change log; a cluster's lists its hypervisor hosts and VMs.
 The device page of a host that is a cluster member says which clusters it
@@ -24,7 +28,8 @@ is a hypervisor of.
 
 | Action | Needs |
 |---|---|
-| See clusters, VMs, types and groups | The `virtualization` feature |
+| See clusters, VMs, hosts, datastores, types and groups, with their state, load and alert counts | The `virtualization` feature |
+| Open a record's history page and its alerts | Also the `monitoring` feature |
 | Add, change or delete them, add or remove cluster hosts | `virtualization` and `virtualization.write` (admins have both) |
 | Run the cloud sync by hand | An admin |
 
@@ -60,6 +65,111 @@ subscribe to those types.
   needs a mode.
 - A refused value answers 422 with `detail = {message, fields}`; the
   dialogs show each message under its field.
+
+## State, load and alerts on this page
+
+What a VMware vSphere source or a Hyper-V server reports is shown on this
+page with its health, so you need not look it up under Monitoring:
+
+| Tab | Lists | With |
+|---|---|---|
+| **Virtual machines** | Every VM record | State, load (CPU and memory used; for a vSphere machine also the space its files take), open alerts |
+| **Hosts** | Every host of a vSphere source and every Hyper-V server that reports, also one that is not in the inventory | State, load (CPU, memory and, for vSphere, storage used in %; for Hyper-V the number of running machines), open alerts, the source and the cluster |
+| **Clusters** | Every cluster record | State, load (the mean CPU and memory of its hosts that gave a value), open alerts |
+| **Datastores** | Every datastore of a vSphere source | State, space used in % and free space, open alerts |
+
+- **State** is **Up**, **Degraded**, **Down** or **Unknown**, as worked out
+  under [Availability of a vSphere source](#availability-of-a-vsphere-source)
+  and [Availability of Hyper-V servers](#availability-of-hyper-v-servers).
+  Hover over it for the source's own words. Unknown is not an outage: a
+  machine someone switched off is unknown, and its **Status** says offline.
+- **Load** is what the last collection or report read. A value that was not
+  read shows **Not read**, never 0. It turns amber from 75% and red from
+  90% of CPU, memory or storage.
+- **Alerts** counts the alerts about it that are not resolved: its state
+  alert, the built-in alerts on its values and those of your alert rules.
+- The Hosts and Datastores tabs list what needs attention first: down, then
+  degraded.
+- A cluster's or a virtual machine's detail panel has a **Health** section
+  with the same values, since when it is in its state and what reports it.
+  A cluster's hosts are listed with their own state and load.
+
+Links, each shown only where it leads somewhere:
+
+| Link | Opens | Shown when |
+|---|---|---|
+| **History** (and the alert count) | The record's own page under **Monitoring > Availability & SLA > Integrations**: state changes, outages, uptime, SLA targets, its alerts and a chart per value | You have the `monitoring` feature |
+| The host's name, **Device** | The inventory device | The host is an inventory device |
+| **Map** | The **Topology** map zoomed in on the host and its neighbors | The host is an inventory device and you have the `topology` feature |
+
+On a phone the lists show the state, load and alerts under each name
+instead of in columns of their own, and the Hosts and Datastores tabs show
+one block per record.
+
+**Records typed by hand work as before.** A cluster or virtual machine no
+source reports (one you added yourself, or one mirrored from a cloud
+account) shows **Not monitored** in place of a state and has no load, no
+alerts and no History link. Every other value, the detail panel and editing
+are unchanged. A discovered machine you edited is still reported by its
+source, so it keeps its health. A host you added to a cluster by hand shows
+its **Device** and **Map** links, and a state only when a source reports
+that host.
+
+**Setup.** There is nothing to turn on for this page:
+
+1. Add the source: a vCenter or ESXi host under **Topology > Sources**
+   ([VMware vSphere sources](#vmware-vsphere-sources)), or enroll the
+   Windows agent of each Hyper-V server
+   ([Microsoft Hyper-V servers](#microsoft-hyper-v-servers)).
+2. Wait for the first collection or report. The state follows at once, the
+   load with the same collection.
+3. For the **Device** and **Map** links of a vSphere host, add the ESXi
+   host under **Inventory** with the name vSphere gives it; the next
+   collection links it. A Hyper-V server is always an inventory device.
+
+**Rights needed.**
+
+| To | Needs |
+|---|---|
+| See state, load and alert counts on this page | The `virtualization` feature |
+| Open **History** and the alerts | Also the `monitoring` feature |
+| Open **Map** | Also the `topology` feature |
+| Add the vSphere source | An administrator with the `topology` feature; on the vCenter, an account with the built-in **Read-only** role at the top of the inventory |
+| Let a Hyper-V server report | An administrator who enrolls its agent; on the server, read access to two WMI namespaces ([what the agent needs](#what-the-agent-needs-on-the-server)) |
+
+An account limited to selected inventory groups sees the health of the
+clusters and virtual machines it may read and of the hosts that are
+inventory devices of its groups. It sees no datastore and no host that is
+not in the inventory, and a cluster's load counts only the hosts it may see.
+
+**Gaps.**
+
+- The values are as old as the last collection (hourly by default for
+  vSphere) or report (5 minutes for Hyper-V); the page reads them again
+  every minute. It shows the latest values only: the charts are on the
+  History page.
+- A host that is not an inventory device has no **Device** and no **Map**
+  link, although the map draws it.
+- A stand-alone vSphere host and a Hyper-V server in no failover cluster
+  are not tracked as clusters: their cluster record shows the state, load
+  and alerts of its one host, and says so. That needs the host to be an
+  inventory device in the cluster; otherwise the record shows **Not
+  monitored**.
+- A cluster has no values of its own: its load is the mean of its hosts,
+  matched to the cluster by the name the source gives.
+- Hyper-V reports no datastores, no storage share of a server and no
+  space, latency or traffic of a machine; a failover cluster's servers
+  give its load.
+- Cloud instances have no state here: follow them under **Cloud
+  Visibility**.
+- The virtual machine list is not filtered or sorted by state, and a
+  datastore does not list the hosts that mount it or the machines on it.
+- The host a vSphere machine runs on is named in its **Health** section but
+  is not a link.
+- Two vSphere machines that report the same instance UUID are not tracked,
+  so both show **Not monitored**.
+
+`GET /api/virtualization/health` returns all of it in one read.
 
 ## Cloud instances as virtual machines
 

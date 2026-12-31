@@ -306,3 +306,16 @@ async def released(host_id: int, vm_uid: str) -> bool:
         )
         row = await cursor.fetchone()
         return row is None or (bool(row["complete"]) and not bool(row["listed"]))
+
+
+async def record_bindings() -> dict[str, dict[str, int]]:
+    """Which record every Hyper-V identity is: ``clusters`` by the uid of
+    its failover cluster or stand-alone server and ``machines`` by the
+    machine's identity, each the id of its cluster or virtual machine
+    record."""
+    async with connection(read_only=True) as db:
+        cursor = await db.execute("SELECT cluster_uid, cluster_id FROM hyperv_clusters")
+        clusters = {str(r["cluster_uid"]): int(r["cluster_id"]) for r in rows_to_list(await cursor.fetchall())}
+        cursor = await db.execute("SELECT vm_uid, vm_id FROM hyperv_machines")
+        machines = {str(r["vm_uid"]): int(r["vm_id"]) for r in rows_to_list(await cursor.fetchall())}
+    return {"clusters": clusters, "machines": machines}

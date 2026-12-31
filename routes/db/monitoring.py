@@ -72,6 +72,7 @@ __all__ = [
     "get_monitoring_summary",
     "create_monitoring_alert",
     "get_monitoring_alerts",
+    "list_unresolved_entity_alerts",
     "count_monitoring_alerts",
     "count_open_alerts_by_rule",
     "get_monitoring_alert",
@@ -1579,6 +1580,36 @@ def _alerts_where(
     if search_sql:
         clauses.append(search_sql)
     return (" AND ".join(clauses) or "1=1"), params
+
+
+async def list_unresolved_entity_alerts(providers: Iterable[str]) -> list[dict]:
+    """The open and acknowledged alerts about the tracked entities of
+    ``providers`` (their state alerts and the alerts on their measured
+    values): ``id``, ``dedup_key``, ``subject_kind``, ``subject_ref``,
+    ``severity`` and ``host_id`` of each, oldest first. An alert is found by
+    its key (``topo:<provider>:...``) or by its subject (``entity``,
+    ``<provider>:...``); the caller matches it to an entity."""
+    wanted = list(dict.fromkeys(str(p) for p in providers if p))
+    if not wanted:
+        return []
+    clauses: list[str] = []
+    params: list[Any] = []
+    for provider in wanted:
+        clauses.append("a.dedup_key LIKE ? ESCAPE '\\'")
+        clauses.append("(a.subject_kind = 'entity' AND a.subject_ref LIKE ? ESCAPE '\\')")
+        params.extend([like_prefix(f"topo:{provider}:"), like_prefix(f"{provider}:")])
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT a.id, a.dedup_key, a.subject_kind, a.subject_ref, a.severity, a.host_id
+                FROM monitoring_alerts a
+                WHERE a.state <> 'resolved' AND ({" OR ".join(clauses)})
+                ORDER BY a.id""",  # nosec B608 - fixed clauses, placeholders only
+            tuple(params),
+        )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
 
 
 async def get_monitoring_alerts(
