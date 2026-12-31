@@ -599,7 +599,12 @@ function Get-PlexusEventChoice {
         if ($null -eq $name -or -not $seen.Add([string]$name)) {
             throw (New-PlexusError 'config.json: "events" names each of System, Application and Security at most once, and no other log')
         }
-        $ids = Get-PlexusField $entry 'ids'
+        # Read in place: a function's return would turn a list of one number into that number.
+        $ids = $null
+        if ($null -ne $entry) {
+            $field = $entry.PSObject.Properties['ids']
+            if ($null -ne $field) { $ids = $field.Value }
+        }
         if ($ids -isnot [array] -or $ids.Count -lt 1 -or $ids.Count -gt $script:MaxEventIds) {
             throw (New-PlexusError ('config.json: "ids" must be a list of 1 to {0} event numbers' -f $script:MaxEventIds))
         }
