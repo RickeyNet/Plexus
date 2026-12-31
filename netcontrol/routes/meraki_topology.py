@@ -1382,6 +1382,8 @@ async def delete_meraki_org_api(org_ref: int, request: Request):
         raise HTTPException(status_code=409, detail="A topology build is running for this organization")
     await db.delete_meraki_org(org_ref)
     await db.delete_source_status_read(_provider_of(org), org_ref)
+    if _provider_of(org) == PROVIDER_VSPHERE:
+        await _virtualization_source_deleted()
     payload_cache.forget(org_ref)
     _topology_changed()
     await _audit(
@@ -1772,6 +1774,32 @@ async def _resolve_org_id(client: MerakiClient, org: dict) -> str:
     return resolved
 
 
+async def _virtualization_changed(org: dict, snapshot: dict) -> None:
+    """A vSphere collection was stored: mirror its clusters, hosts and
+    virtual machines as virtualization records (docs/virtualization.md).
+    Best-effort; never raises."""
+    inventory = snapshot.get(vsphere_source.INVENTORY_KEY)
+    if not isinstance(inventory, dict):
+        return
+    try:
+        from netcontrol.routes.virtualization import sync_vsphere_virtual_machines
+
+        await sync_vsphere_virtual_machines(org, inventory)
+    except Exception:  # noqa: BLE001 - the collection is already stored
+        LOGGER.warning("vsphere: virtual machine sync failed for source %s", org.get("id"), exc_info=True)
+
+
+async def _virtualization_source_deleted() -> None:
+    """A vSphere source was deleted: its virtual machines are kept and set
+    offline. Best-effort; never raises."""
+    try:
+        from netcontrol.routes.virtualization import retire_deleted_source_machines
+
+        await retire_deleted_source_machines()
+    except Exception:  # noqa: BLE001 - the source is already deleted
+        LOGGER.warning("vsphere: could not set the machines of a deleted source offline", exc_info=True)
+
+
 async def _store_snapshot(org: dict, snapshot: dict, *, user: str, started: float) -> dict:
     duration = round(time.monotonic() - started, 1)
     # What each port connects to is remembered on its own, not in the snapshot.
@@ -1798,6 +1826,8 @@ async def _store_snapshot(org: dict, snapshot: dict, *, user: str, started: floa
     await _availability_changed(_provider_of(org), org["id"], snapshot, f"snapshot:{snapshot_id}")
     if _provider_of(org) == PROVIDER_MERAKI:
         _floor_plans_changed(org)
+    if _provider_of(org) == PROVIDER_VSPHERE:
+        await _virtualization_changed(org, snapshot)
     return {
         "snapshot_id": snapshot_id,
         "summary": snapshot.get("summary") or {},

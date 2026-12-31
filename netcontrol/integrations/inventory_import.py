@@ -77,8 +77,9 @@ PROVIDER_NOTES: dict[str, str] = {
     ),
     # No device prefix above: nothing of a vSphere collection is a map node yet.
     "vsphere": (
-        "The hosts and virtual machines of a vSphere source are stored with its collection and are not "
-        "imported into the inventory yet. Add an ESXi host under Inventory to monitor it."
+        "The clusters and virtual machines of a vSphere source appear under Virtualization. Its hosts are not "
+        "imported into the inventory yet. Add an ESXi host under Inventory to monitor it; the next collection "
+        "links it to its cluster."
     ),
 }
 

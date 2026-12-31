@@ -120,10 +120,11 @@ as a source. Plexus signs in with a read-only account and reads the data
 centers, clusters, hosts, virtual machines (templates are left out),
 datastores and virtual switches. It never changes anything on the server.
 
-Each collection stores what it read with the source. **It is not drawn on
-the map, not listed on this page and not tracked for availability, SLA or
-software versions yet** (gap): the source is how Plexus reaches the server,
-and its collection history shows that the reading works.
+Each collection stores what it read with the source, and its clusters,
+hosts and virtual machines appear on this page (see
+[What a collection puts on this page](#what-a-collection-puts-on-this-page)).
+**It is not drawn on the map and not tracked for availability, SLA or
+software versions yet** (gap).
 
 ### Where it is and what you need
 
@@ -168,10 +169,71 @@ the other parts are kept. A collection that cannot sign in, or meets an
 untrusted certificate, fails with the same messages as the test.
 
 **Delete** removes the source, its stored password and its collection
-history. Nothing changes on the server.
+history. Its clusters and virtual machines stay on this page; the
+discovered machines are set to `offline`. Nothing changes on the server.
 
 **Load Sample > VMware vSphere** adds an invented vCenter with a few
-hosts and virtual machines. It has no password, so it is never collected.
+hosts and virtual machines, which appear on this page like those of a real
+source. It has no password, so it is never collected.
+
+### What a collection puts on this page
+
+After every stored collection (by hand, on the schedule, or the sample)
+Plexus mirrors what it read. A failed sync is logged and never fails the
+collection.
+
+| vSphere | Record on this page |
+|---|---|
+| A cluster, or a standalone host's compute resource | A **cluster** of type `VMware vSphere` (created when missing), named after it, origin `discovered`. When another cluster has the name, the source's name is added in brackets |
+| A host that is also an inventory host | A **cluster host** of its cluster |
+| A virtual machine (templates are left out) | A **virtual machine**, origin `discovered`, in the cluster of the host it runs on |
+| A virtual network adapter | A **VM interface** `vnic-<device key>` with its MAC address and the addresses the guest reports |
+
+For each virtual machine the sync stores:
+
+| Value | From |
+|---|---|
+| Name | The machine's name. Two machines with one name in a cluster: the second is stored as `name (<first 8 characters of its instance UUID>)` |
+| Status | `active` when powered on, `offline` when powered off or suspended. A machine vCenter has lost contact with (disconnected, orphaned, inaccessible) keeps the status it had |
+| vCPUs, memory | The configured virtual CPUs and memory (MB) |
+| Disk | The provisioned capacity of its virtual disks, summed and rounded up to whole GiB |
+| Platform | The guest operating system the machine is configured for |
+| Primary IPv4 / IPv6, interface addresses | What VMware Tools reports while the machine runs. Without running tools the stored addresses stay |
+
+How the sync treats what is there:
+
+- A machine is known by its instance UUID, never by its name, host or
+  address. A machine that moved to another host stays the same record; when
+  the host is in another cluster, the record moves to that cluster.
+- A sync with nothing new changes nothing (no changes, no change log
+  entries).
+- **A VM a person edited is never overwritten.** Saving a discovered VM,
+  or adding, changing or removing one of its interfaces, makes it `manual`;
+  from then on the sync leaves it alone.
+- A discovered VM that a complete collection no longer finds is set to
+  `offline`, never deleted; it follows its power state again when it comes
+  back. A collection that could not read the virtual machines (a
+  **partial** one) sets nothing offline.
+- A value a collection did not read is left as it is; it is never stored as
+  zero or empty.
+- Deleting a discovered VM that still exists brings it back at the next
+  collection.
+- A cluster is created once. Rename it, give it a group, site or tenant,
+  or change its description: the sync finds it by the source's own
+  reference and does not write to it again.
+- **Hosts are linked, never added.** A vSphere host becomes a cluster host
+  only when exactly one inventory host has its name (the full name, or one
+  of the two is the short form of the other, as `esx-01` and
+  `esx-01.example.com`) or has its name as its address. Otherwise it is
+  not linked: add the ESXi host under **Inventory** and the next collection
+  links it. The sync writes a link once, and again only when the host moved
+  to another cluster. A link you removed is not put back, and a link you
+  added yourself is never removed.
+- Two machines that report the same instance UUID cannot be told apart and
+  are both skipped until one of them has its own.
+
+Not stored (gap): the host a machine runs on, its datastores, its resource
+pool and whether an adapter is connected.
 
 ### API
 

@@ -135,7 +135,7 @@ export function VirtualMachinesTab() {
             <EmptyState
               compact
               message="No virtual machines yet."
-              description="Add one by hand, or let the cloud sync mirror the AWS, Azure and GCP instances Cloud Visibility discovers."
+              description="Add one by hand, or let a sync mirror the AWS, Azure and GCP instances Cloud Visibility discovers and the machines of a VMware vSphere source."
               action={addButton || undefined}
             />
           )
@@ -183,7 +183,7 @@ export function VirtualMachinesTab() {
                         onEdit={() => setEditing(vm)}
                         onDelete={() =>
                           void deleting.run(vm.id, async () => {
-                            const note = vm.origin === 'discovered' ? 'The cloud sync adds it again while the instance exists.' : '';
+                            const note = vm.origin === 'discovered' ? 'The sync adds it again while its source still reports it.' : '';
                             if (await confirmDelete('virtual machine', vm.name, () => remove.mutateAsync(vm.id), note)) {
                               if (selectedId === vm.id) setSelectedId(null);
                             }
