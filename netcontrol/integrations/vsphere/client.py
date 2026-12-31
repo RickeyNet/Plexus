@@ -134,6 +134,7 @@ class VsphereApiError(RuntimeError):
     its message and ``privilege`` the right a ``NoPermission`` fault names.
     ``stop`` says the pass must end here: trying the next part would only
     repeat the failure (or, for credentials, lock the account).
+    ``certificate`` says the server's TLS certificate was not trusted.
     """
 
     def __init__(
@@ -145,6 +146,7 @@ class VsphereApiError(RuntimeError):
         detail: str = "",
         privilege: str = "",
         stop: bool = False,
+        certificate: bool = False,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
@@ -152,6 +154,11 @@ class VsphereApiError(RuntimeError):
         self.detail = detail
         self.privilege = privilege
         self.stop = stop
+        self.certificate = certificate
+
+    @property
+    def invalid_login(self) -> bool:
+        return self.fault == FAULT_INVALID_LOGIN
 
     @property
     def not_authenticated(self) -> bool:
@@ -407,6 +414,7 @@ class VsphereClient:
                 + ". Give this source the CA certificate that signed it, or install a certificate"
                 " for this host name from a trusted CA",
                 stop=True,
+                certificate=True,
             )
         return VsphereApiError(connect_failure(exc, DEVICE, _NO_CERTIFICATE_OPTION), stop=True)
 

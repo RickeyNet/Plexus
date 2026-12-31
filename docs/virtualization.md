@@ -113,6 +113,83 @@ How the sync treats existing VMs:
 - A cluster the sync created can be renamed, given a group, site or tenant;
   the sync finds it by its key, not its name.
 
+## VMware vSphere sources
+
+An administrator can connect a VMware vCenter, or one ESXi host on its own,
+as a source. Plexus signs in with a read-only account and reads the data
+centers, clusters, hosts, virtual machines (templates are left out),
+datastores and virtual switches. It never changes anything on the server.
+
+Each collection stores what it read with the source. **It is not drawn on
+the map, not listed on this page and not tracked for availability, SLA or
+software versions yet** (gap): the source is how Plexus reaches the server,
+and its collection history shows that the reading works.
+
+### Where it is and what you need
+
+**Topology > Sources > Add Source > VMware vCenter or ESXi host**
+(administrators, with the `topology` feature).
+
+| Field | What to enter |
+|---|---|
+| **Name** | Your name for the source, unique among sources |
+| **vCenter or ESXi address** | `https://vcenter.example.com`: https only, the host and an optional port, no path |
+| **Username**, **Password** | A dedicated account with the built-in **Read-only** role at the top of the inventory, applied to everything below. The password is stored encrypted and never shown again; leave it blank on an edit to keep it |
+| **CA certificate (optional)** | Only when the server's certificate is signed by your own CA: that CA's certificate in PEM form. A private key is refused |
+| **vCenter instance ID** | Leave empty. Plexus fills it in when the vCenter first answers and from then on refuses any other server at this address. Clear it after you replace the vCenter. It stays empty for an ESXi host |
+| **Auto-collect**, **Interval** | Whether the schedule of the Sources dialog collects it, and its own interval (0 uses the default) |
+
+Plexus always checks the server's certificate against the trusted CAs of
+the Plexus host, or against the CA certificate you gave. There is no
+option that turns the check off.
+
+Saving another address or another CA certificate needs the password again:
+both decide which server receives it. Another address also empties the
+instance ID.
+
+### Test, collect, remove
+
+After **Add**, Plexus tests the source and runs the first collection.
+**Test Login** on its row repeats the test at any time: it signs in and
+reads the names of the hosts and virtual machines, since a sign-in alone
+does not show that the account may read the inventory.
+
+| The test says | What to do |
+|---|---|
+| vSphere rejected the user name or password | Correct them on the source. Plexus tries once, so a wrong password does not lock the account |
+| Plexus does not trust the server's TLS certificate | Paste the CA certificate that signed it, or install a certificate for this host name from a trusted CA. The password was not sent |
+| The account signed in but lacks a right, or can see no host and no virtual machine | Give the account the Read-only role at the top of the inventory, applied to everything below |
+| A different server answers at this address | The vCenter was replaced: clear **vCenter instance ID** if that is expected |
+
+**Collect Now** reads the inventory now; the schedule reads it when its
+interval has passed since the last collection, successful or not. A part
+the account may not read is a warning on the collection (**partial**), and
+the other parts are kept. A collection that cannot sign in, or meets an
+untrusted certificate, fails with the same messages as the test.
+
+**Delete** removes the source, its stored password and its collection
+history. Nothing changes on the server.
+
+**Load Sample > VMware vSphere** adds an invented vCenter with a few
+hosts and virtual machines. It has no password, so it is never collected.
+
+### API
+
+The source uses the routes of every source, with `provider` `vsphere`
+(see the [API reference](api-reference.md)):
+
+```
+POST   /api/sources                     {name, provider: "vsphere", base_url, api_key, options: {username, ca_pem}}
+PUT    /api/sources/{id}
+POST   /api/sources/{id}/validate       {ok, message, reason}
+POST   /api/sources/{id}/build
+DELETE /api/sources/{id}
+POST   /api/sources/sample?provider=vsphere
+```
+
+`api_key` is the password. A failed test has `reason` `password`,
+`certificate`, `permission`, or empty for any other failure.
+
 ## API
 
 All under `/api/virtualization`; see [API reference](api-reference.md#virtualization).

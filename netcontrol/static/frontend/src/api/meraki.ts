@@ -31,7 +31,8 @@ export type CloudProvider =
   | "fmc"
   | "panorama"
   | "appgate"
-  | "opnsense";
+  | "opnsense"
+  | "vsphere";
 
 /** Clouds whose accounts are Cloud Visibility accounts that also feed the map. */
 export type CloudAccountProvider = "aws" | "azure" | "gcp";
@@ -44,6 +45,7 @@ export const ORG_PROVIDERS: readonly CloudProvider[] = [
   "panorama",
   "appgate",
   "opnsense",
+  "vsphere",
 ];
 
 /** Every Cloud Visibility cloud, in display order. */
@@ -186,25 +188,42 @@ export interface OpnsenseBuildOptions {
   inventory_enrich: boolean;
 }
 
+/**
+ * A VMware vCenter or one ESXi host, read with a read-only account (the
+ * entry's write-only secret is its password). The certificate is always
+ * checked; there is no option that turns the check off.
+ */
+export interface VsphereBuildOptions {
+  /** The account Plexus signs in with. */
+  username: string;
+  /** PEM certificates to trust instead of the system store (a private CA); '' for the system store. */
+  ca_pem: string;
+}
+
 export type OrgBuildOptions =
   | MerakiBuildOptions
   | CatoBuildOptions
   | FmcBuildOptions
   | PanoramaBuildOptions
   | AppgateBuildOptions
-  | OpnsenseBuildOptions;
+  | OpnsenseBuildOptions
+  | VsphereBuildOptions;
 
 /**
  * A Meraki organization, a Cato account (`provider` 'cato'), a Cisco FMC
  * (`provider` 'fmc'), a Palo Alto Panorama (`provider` 'panorama') or an
- * Appgate SDP collective (`provider` 'appgate') or an OPNsense firewall
- * (`provider` 'opnsense').
+ * Appgate SDP collective (`provider` 'appgate'), an OPNsense firewall
+ * (`provider` 'opnsense') or a VMware vCenter or ESXi host (`provider`
+ * 'vsphere').
  */
 export interface MerakiOrg {
   id: number;
   name: string;
   provider: CloudProvider;
-  /** Meraki organization ID, Cato account ID, FMC domain, Panorama device group or Appgate identity provider ('local' for OPNsense). */
+  /**
+   * Meraki organization ID, Cato account ID, FMC domain, Panorama device group or Appgate identity provider ('local' for OPNsense).
+   * vSphere: the instance ID of the vCenter the entry is pinned to ('' until it first answers, and for an ESXi host).
+   */
   org_id: string;
   base_url: string;
   /** The API key / password is write-only: the API only reports whether one is stored. */
@@ -269,6 +288,9 @@ export interface MerakiSnapshotSummary {
   vlans?: number;
   /** Cato and Appgate only: remote users connected when the collection ran. */
   remote_users?: number;
+  /** vSphere only: the hosts and virtual machines (templates left out) the collection read. */
+  hosts?: number;
+  virtual_machines?: number;
 }
 
 export interface MerakiSnapshot {
@@ -363,6 +385,12 @@ export interface MerakiValidateResult {
   ok: boolean;
   message: string;
   organizations: { id: string; name: string }[];
+  /**
+   * vSphere only, on a failed test: 'password' (the user name or password was
+   * refused), 'certificate' (the server certificate is not trusted),
+   * 'permission' (the account lacks a right or sees nothing), or '' for any other failure.
+   */
+  reason?: string;
 }
 
 export interface DetailSection {
@@ -1132,6 +1160,7 @@ export function useMerakiOrgs() {
         panorama_default_options: PanoramaBuildOptions;
         appgate_default_options: AppgateBuildOptions;
         opnsense_default_options: OpnsenseBuildOptions;
+        vsphere_default_options: VsphereBuildOptions;
       }>("/sources", { signal }),
     // Keeps the "Building" badge honest for builds this tab isn't tracking
     // (started in another tab, or before a page reload).

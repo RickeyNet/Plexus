@@ -65,6 +65,11 @@ _TOOLS_RUNNING = "guestToolsRunning"
 _POWERED_ON = "poweredOn"
 _MAC_RE = re.compile(r"^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$")
 _COMPUTE_TYPES = ("ClusterComputeResource", "ComputeResource")
+# The subtypes a part's type also matches, where the inventory has any.
+_SUBTYPES = {
+    "ComputeResource": _COMPUTE_TYPES,
+    "DistributedVirtualSwitch": ("DistributedVirtualSwitch", "VmwareDistributedVirtualSwitch"),
+}
 _MAX_ERROR_CHARS = 300
 _MAX_PARENT_DEPTH = 64
 
@@ -379,14 +384,7 @@ async def collect_vsphere(client: VsphereClient, *, page_size: int = DEFAULT_PAG
     stopped = ""
     try:
         for section in SECTIONS:
-            status: dict[str, Any] = {
-                "complete": False,
-                "objects": 0,
-                "pages": 0,
-                "skipped": 0,
-                "error": "",
-                "refused": [],
-            }
+            status = _new_status()
             sections[section.key] = status
             if stopped:
                 status["error"] = f"not read: {stopped}"
@@ -409,10 +407,51 @@ async def collect_vsphere(client: VsphereClient, *, page_size: int = DEFAULT_PAG
     finally:
         await run.close_view()
 
+    return _result(client.about, read, sections, errors, {**client.stats, "relogins": run.relogins})
+
+
+# What a test of a source reads: only the names, of every host and of every
+# virtual machine (templates too), page by page.
+ACCESS_SECTIONS: tuple[Section, ...] = (
+    Section("hosts", "HostSystem", ("name",)),
+    Section("virtual_machines", "VirtualMachine", ("name",)),
+)
+
+
+async def check_access(client: VsphereClient, *, page_size: int = DEFAULT_PAGE_SIZE) -> dict[str, int]:
+    """Whether the account can read the inventory: how many hosts and
+    virtual machines (templates included) it sees, read by name only and
+    through every page. Signing in proves nothing about that, so a test of
+    a source asks. Any failure raises :class:`VsphereApiError`; the view is
+    destroyed either way and the caller closes the client."""
+    if not client.content:
+        await client.connect()
+    run = _Pass(client, page_size)
+    seen: dict[str, int] = {}
+    try:
+        for section in ACCESS_SECTIONS:
+            objects, _pages = await run.read(section)
+            seen[section.key] = len(objects)
+    finally:
+        await run.close_view()
+    return seen
+
+
+def _new_status() -> dict[str, Any]:
+    return {"complete": False, "objects": 0, "pages": 0, "skipped": 0, "error": "", "refused": []}
+
+
+def _result(
+    about: dict[str, str],
+    read: dict[str, list[_Object]],
+    sections: dict[str, dict[str, Any]],
+    errors: list[str],
+    stats: dict[str, int],
+) -> dict[str, Any]:
+    """What a pass returns, from the parts it read and their outcomes."""
     lists = build_inventory(read)
     templates = lists.pop("_templates")
     sections["virtual_machines"]["skipped"] = templates
-    about = client.about
     return {
         "schema": SCHEMA,
         "source": {
@@ -431,8 +470,27 @@ async def collect_vsphere(client: VsphereClient, *, page_size: int = DEFAULT_PAG
         },
         "complete": all(status["complete"] for status in sections.values()),
         "errors": errors,
-        "stats": {**client.stats, "relogins": run.relogins},
+        "stats": stats,
     }
+
+
+def result_from_objects(about: dict[str, str], objects: list[dict[str, Any]]) -> dict[str, Any]:
+    """What a complete pass over ``objects`` (each ``{"ref", "props"}``, as
+    ``sample.build_sample_objects`` gives them) would return, with no server
+    asked: the sample data of a source."""
+    read: dict[str, list[_Object]] = {}
+    sections: dict[str, dict[str, Any]] = {}
+    for section in SECTIONS:
+        # A type also matches its subtypes: a cluster is a compute resource.
+        types = _SUBTYPES.get(section.type, (section.type,))
+        found = [
+            _Object(item["ref"], {path: item["props"][path] for path in section.paths if path in item["props"]}, {})
+            for item in objects
+            if item["ref"].type in types
+        ]
+        read[section.key] = found
+        sections[section.key] = {**_new_status(), "complete": True, "objects": len(found), "pages": 1 if found else 0}
+    return _result(about, read, sections, [], {"requests": 0, "retries": 0, "logins": 0, "relogins": 0})
 
 
 # ── objects -> records ───────────────────────────────────────────────────────

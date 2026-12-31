@@ -422,3 +422,13 @@ def build_sample_objects(kind: str = "vcenter") -> list[dict[str, Any]]:
 def sample_about(kind: str = "vcenter") -> dict[str, str]:
     """What the invented server says about itself."""
     return dict(ESXI_ABOUT if kind == "esxi" else VCENTER_ABOUT)
+
+
+def build_sample_raw(kind: str = "vcenter") -> dict[str, Any]:
+    """What a complete collection of the invented vCenter (or ESXi host)
+    returns: the collector's result, built from the objects above with no
+    server asked."""
+    # Imported here: the collector is not needed to describe the objects.
+    from netcontrol.integrations.vsphere.collector import result_from_objects
+
+    return result_from_objects(sample_about(kind), build_sample_objects(kind))
