@@ -16,6 +16,10 @@ sent. A new kind of private value gets a rule there and a row in `PRIVATE` in
 
 Use the [FortiGate definition](../../netcontrol/device_definitions/fortinet_fortigate.yaml)
 and its [invented walk](../../tests/device_walks/fortinet_fortigate.json) as a pair.
+For a kind Plexus did not read before, see `dell_os10.yaml`, `extreme_exos.yaml`
+and `hp_comware.yaml` beside it: add its type to `NEW_KINDS` in the test file, a
+platform in `netcontrol/integrations/software/versions.py`, and a label in the
+frontend `src/lib/deviceTypes.ts`.
 
 1. Add `netcontrol/device_definitions/<key>.yaml`. Use schema 1, a unique key
    matching the filename, revision 1 (increase on edits), title, vendor, device
@@ -23,7 +27,7 @@ and its [invented walk](../../tests/device_walks/fortinet_fortigate.json) as a p
    `parse_definition` for the fields and limits. Reuse a health reader by
    `use` where possible. Keep existing types' OID maps and plans equivalent.
 2. Look up each number, unit, index and state in the published MIB. In a
-   literal `notes: |` block give one source per line, for example
+   literal `notes: |` block (at most 4000 characters) give one source per line, for example
    `SNMPv2-MIB::sysUpTime 1.3.6.1.2.1.1.3`. Use the module, object and
    numeric **base** (no instance). Include the match prefix and objects
    exercised through named readers. CI checks citation coverage; review the

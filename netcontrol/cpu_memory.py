@@ -24,6 +24,9 @@ OID override and a remote poller's OID map are read the same way:
     ASA or FTD, HP / Aruba switch memory): the first pool row, the processor
     pool (management module), used + free its size.
   - used and total of an unknown OID pair: bytes, the first row both answer.
+  - free and total with no used OID: used is total less free, the first row
+    both answer; bytes, except ``extremeMemoryMonitorSystemTotal`` / ``Free``
+    (ExtremeXOS), which are Kbytes written as text.
   - used alone of an unknown OID: a percent.
 
 * A scalar OID given with its ``.0`` instance (Fortinet's) is walked from its
@@ -57,6 +60,10 @@ _JNX_PROCESSOR_WORDS = ("routing engine",)
 
 FG_SYS_MEM_USAGE = "1.3.6.1.4.1.12356.101.4.1.4"  # percent
 FG_SYS_MEM_CAPACITY = "1.3.6.1.4.1.12356.101.4.1.5"  # KB
+
+# EXTREME-SOFTWARE-MONITOR-MIB extremeMemoryMonitorSystemTotal: "Total amount
+# of DRAM in Kbytes"; extremeMemoryMonitorSystemFree is in Kbytes too.
+EXTREME_MEM_TOTAL = "1.3.6.1.4.1.1916.1.32.2.2.1.2"
 
 _MB = 1048576
 
@@ -173,6 +180,17 @@ def read_memory(
     used_oid = str(oid_map.get("mem_used_oid") or "")
     free_oid = str(oid_map.get("mem_free_oid") or "")
     total_oid = str(oid_map.get("mem_total_oid") or "")
+    if not used_oid and free_oid and total_oid:
+        free, total = _rows(free_walk, free_oid), _rows(total_walk, total_oid)
+        idx = _first_common(total, free)
+        if idx is None:
+            return None
+        free_units, total_units = _int(free[idx]), _int(total[idx])
+        if free_units is None or total_units is None:
+            return None
+        scale = 1024 if _same(total_oid, EXTREME_MEM_TOTAL) else 1
+        return _sizes((total_units - free_units) * scale, total_units * scale)
+
     used = _rows(used_walk, used_oid)
     if not used:
         return None

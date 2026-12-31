@@ -842,7 +842,25 @@ WALKS = Path(__file__).with_name("device_walks")
 _SOURCE = re.compile(r"^[A-Za-z][\w-]*-MIB::[A-Za-z][\w-]* (1\.3\.6\.1(?:\.\d+)+)$", re.MULTILINE)
 # Closed vocabulary: an arbitrary string could be a real short host name,
 # even if it contains neither an address nor a domain. Review new labels here.
-_WALK_TEXT = {"FortiGate", "PS2 Status", "Fan 1", "CPU Temp"}
+_WALK_TEXT = {
+    "FortiGate",
+    "PS2 Status",
+    "Fan 1",
+    "CPU Temp",
+    # Invented models and descriptions in the form each system prints.
+    "EXAMPLE-ON",
+    "Dell EMC Networking OS10 Enterprise. OS Version: 10.5.6. System Type: EXAMPLE-ON",
+    "EXAMPLE-48",
+    "ExtremeXOS (EXAMPLE-48) version 32.7.1 by example",
+    "EXAMPLE-24G",
+    "HPE Comware Platform Software, Software Version 7.1.070, Release 0000 EXAMPLE-24G",
+    # HOST-RESOURCES-TYPES hrStorageRam and hrStorageFixedDisk (hrStorageType values).
+    "1.3.6.1.2.1.25.2.1.2",
+    "1.3.6.1.2.1.25.2.1.4",
+    # extremeMemoryMonitorSystemTotal / Free: Kbytes as text (a DisplayString).
+    "1048576",
+    "262144",
+}
 
 
 def _unique(pairs: list) -> dict:
@@ -979,10 +997,16 @@ def test_every_builtin_file_loads():
     assert fortigate.readings == ()
 
 
+# The kinds of device Plexus did not read before their definition: a file of
+# these says what is read, so nothing is there to compare it with.
+NEW_KINDS = {"dell_os10", "extreme_exos", "hp_comware"}
+
+
 async def test_the_builtin_definitions_change_nothing_read_before(monkeypatch):
     """The OID map, the health plan and the custom entries of every device
     type known before the definitions, and of every type a built-in file
-    serves, are what they were without the files."""
+    serves that is not a new kind (``NEW_KINDS``), are what they were
+    without the files."""
 
     async def no_entry(_device_type):
         return None
@@ -992,12 +1016,15 @@ async def test_the_builtin_definitions_change_nothing_read_before(monkeypatch):
 
     monkeypatch.setattr(metrics_engine.db, "get_vendor_oid_for_host", no_entry)
     monkeypatch.setattr(custom_oids, "_load_profiles", no_profiles)
+    known_before = {*hc.DEVICE_PLANS, *hc.NOT_READ, *metrics_engine.VENDOR_OID_DEFAULTS}
+    # A type with a plan or an OID map of its own is never passed over as new.
+    assert not NEW_KINDS & known_before
     device_types = sorted(
         {
             *hc.DEVICE_PLANS,
             *hc.NOT_READ,
             *(key for key in metrics_engine.VENDOR_OID_DEFAULTS if key != "_fallback"),
-            *dd.load_folder().by_type,
+            *(set(dd.load_folder().by_type) - NEW_KINDS),
             "juniper_junos",
             "aruba_instant_on",
             "fortinet_fortiswitch",

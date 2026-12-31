@@ -64,6 +64,11 @@ PLATFORMS: dict[str, dict[str, Any]] = {
     "netgear-managed": {"label": "Netgear managed switch", "psirt": None},
     "netgear-smart": {"label": "Netgear smart switch", "psirt": None},
     "netgear-ap": {"label": "Netgear access point", "psirt": None},
+    # Switches read over SNMP by a device definition
+    # (``netcontrol/device_definitions``); no advisory source is synced.
+    "os10": {"label": "Dell SmartFabric OS10", "psirt": None},
+    "exos": {"label": "ExtremeXOS", "psirt": None},
+    "comware": {"label": "HPE Comware", "psirt": None},
     # An APC Smart-UPS host is two tracked devices: its Network Management
     # Card (the host's own version, the card's AOS firmware) and the UPS
     # behind it (``UPS_FIRMWARE_PLATFORM``, from the poll's PowerNet-MIB read).
@@ -107,6 +112,9 @@ DEVICE_TYPE_PLATFORMS = {
     "netgear_prosafe": "netgear-managed",
     "netgear_smart": "netgear-smart",
     "netgear_ap": "netgear-ap",
+    "dell_os10": "os10",
+    "extreme_exos": "exos",
+    "hp_comware": "comware",
     "apc_ups": "apc-nmc",
     "synology_dsm": "dsm",
 }
