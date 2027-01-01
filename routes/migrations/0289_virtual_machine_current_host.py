@@ -1,4 +1,4 @@
-"""Migration 0287: the host name last reported for a virtual machine.
+"""Migration 0289: the host name last reported for a virtual machine.
 
 An ESXi host need not be an inventory device. Existing machines have no
 host name until the next vSphere sync can resolve their placement.
@@ -6,7 +6,7 @@ host name until the next vSphere sync can resolve their placement.
 
 from __future__ import annotations
 
-VERSION = 287
+VERSION = 289
 DESCRIPTION = "Store the host name reported for a virtual machine"
 
 
