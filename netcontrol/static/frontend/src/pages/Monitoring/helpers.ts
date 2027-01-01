@@ -224,6 +224,7 @@ const ALERT_SUBJECT_KINDS: readonly AlertSubjectKind[] = [
   'saved_path',
   'endpoint',
   'single_point',
+  'design_check',
   'source',
 ];
 

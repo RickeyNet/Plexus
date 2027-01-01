@@ -37,7 +37,7 @@ result of its subject names devices that are all in those groups.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import datetime
 from typing import Any
 
@@ -60,6 +60,8 @@ __all__ = [
     "list_design_check_exceptions",
     "list_design_check_history",
     "list_design_check_results",
+    "list_design_check_alert_rows",
+    "ABSENT_SUMMARY",
     "list_design_checks",
     "prune_design_check_exceptions",
     "prune_design_check_history",
@@ -81,6 +83,7 @@ _FIELDS = (
     "max_age_hours",
     "severity",
     "interval_minutes",
+    "alert_not_read",
 )
 _COLUMNS = {"params": "params_json", "selection": "selection_json"}
 _COLUMN_LIST = ", ".join(_COLUMNS.get(f, f) for f in _FIELDS)
@@ -99,6 +102,7 @@ def _decode(row: dict) -> dict:
     row["selection"] = stored.get("selection") or {}
     row["second_selection"] = stored.get("second_selection")
     row["enabled"] = bool(row["enabled"])
+    row["alert_not_read"] = bool(row.get("alert_not_read"))
     return row
 
 
@@ -110,8 +114,8 @@ def _values(fields: dict[str, Any]) -> tuple:
             values.append(json.dumps(both))
         elif name == "params":
             values.append(json.dumps(fields["params"]))
-        elif name == "enabled":
-            values.append(int(bool(fields["enabled"])))
+        elif name in ("enabled", "alert_not_read"):
+            values.append(int(bool(fields.get(name))))
         else:
             values.append(fields[name])
     return tuple(values)
@@ -329,8 +333,18 @@ def _all_devices_readable(group_ids: Iterable[int] | None) -> tuple[str, tuple[i
 _RESULT_ORDER = "CASE r.result WHEN 'fail' THEN 0 WHEN 'not_read' THEN 1 WHEN 'excepted' THEN 2 ELSE 3 END"
 
 
+# What a subject no evaluation finds any more is shown with.
+ABSENT_SUMMARY = "No longer reported"
+
+
 async def store_design_check_results(
-    check_id: int, results: list[dict], *, revision: int, now: datetime
+    check_id: int,
+    results: list[dict],
+    *,
+    revision: int,
+    now: datetime,
+    keep_absent: Callable[[list[int]], bool] | None = None,
+    forget_before: datetime | None = None,
 ) -> dict[str, int] | None:
     """Replace a check's results with those of one evaluation, in one
     transaction: all of them are stored or none. None, storing nothing, when
@@ -345,8 +359,16 @@ async def store_design_check_results(
     ``differing_since`` from its first failure until it passes, also while it
     is not read. The history gets a row for every subject whose result or
     difference changed, and the stretch before it is ended; so is the stretch
-    of a subject this evaluation did not find. Returns how many subjects have
-    each result."""
+    of a subject this evaluation did not find. Each result keeps in
+    ``last_read`` the result it had when it was last read.
+
+    A subject this evaluation did not find is dropped, but for one that
+    differed when it was last read (``fail`` or ``excepted``) and whose
+    devices ``keep_absent`` says yes to: that one is not a passing subject. It
+    is kept as ``not_read`` with ``ABSENT_SUMMARY`` and ``absent_since``,
+    until it is found again or has been absent since before
+    ``forget_before``. Without ``keep_absent`` every such subject is dropped.
+    Returns how many subjects have each result."""
     db = await _dbcore.get_db()
     try:
         # Also the row lock that makes two evaluations of one check write in turn.
@@ -369,6 +391,36 @@ async def store_design_check_results(
             (int(check_id),),
         )
         held = {row["subject_key"]: row for row in rows_to_list(await cursor.fetchall())}
+        found = {str(result["subject_key"]) for result in results}
+        if keep_absent is not None:
+            # Not those absent since before ``forget_before``: they are forgotten now.
+            cursor = await db.execute(
+                """SELECT subject_key, subject_kind, host_ids_json, values_json
+                     FROM design_check_results
+                    WHERE check_id = ? AND last_read IN ('fail', 'excepted')
+                      AND (absent_since IS NULL OR CAST(? AS TIMESTAMPTZ) IS NULL
+                           OR absent_since > CAST(? AS TIMESTAMPTZ))""",
+                (int(check_id), forget_before, forget_before),
+            )
+            absent: list[dict] = []
+            for row in rows_to_list(await cursor.fetchall()):
+                if row["subject_key"] in found:
+                    continue
+                host_ids = [int(host_id) for host_id in json.loads(row["host_ids_json"] or "[]")]
+                if keep_absent(host_ids):
+                    absent.append(
+                        {
+                            "subject_key": row["subject_key"],
+                            "subject_kind": row["subject_kind"],
+                            "host_ids": host_ids,
+                            "result": "not_read",
+                            "summary": ABSENT_SUMMARY,
+                            "values": json.loads(row["values_json"] or "{}"),
+                            "difference": "",
+                            "absent": True,
+                        }
+                    )
+            results = [*results, *absent]
         counts: dict[str, int] = {}
         rows = []
         # (difference, when it begins: None for the result's own status_since, subject)
@@ -400,14 +452,16 @@ async def store_design_check_results(
                     now,
                     now,
                     now if verdict in ("fail", "excepted") else None,
+                    "" if verdict == "not_read" else verdict,
+                    now if result.get("absent") else None,
                 )
             )
         if rows:
             await db.executemany(
                 """INSERT INTO design_check_results
                        (check_id, subject_key, subject_kind, host_ids_json, result, values_json, summary,
-                        checked_at, status_since, differing_since)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        checked_at, status_since, differing_since, last_read, absent_since)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT (check_id, subject_key) DO UPDATE SET
                        subject_kind = excluded.subject_kind,
                        host_ids_json = excluded.host_ids_json,
@@ -421,6 +475,10 @@ async def store_design_check_results(
                            WHEN excluded.result = 'pass' THEN NULL
                            WHEN excluded.result = 'not_read' THEN design_check_results.differing_since
                            ELSE COALESCE(design_check_results.differing_since, excluded.differing_since) END,
+                       last_read = CASE WHEN excluded.result = 'not_read' THEN design_check_results.last_read
+                                        ELSE excluded.result END,
+                       absent_since = CASE WHEN excluded.absent_since IS NULL THEN NULL
+                                           ELSE COALESCE(design_check_results.absent_since, excluded.absent_since) END,
                        result = excluded.result""",
                 rows,
             )
@@ -440,7 +498,7 @@ async def store_design_check_results(
                      FROM design_check_results r WHERE r.check_id = ? AND r.subject_key = ?""",
                 begun,
             )
-        # A subject this evaluation did not find is dropped.
+        # A subject this evaluation did not find, and did not keep, is dropped.
         await db.execute(
             "DELETE FROM design_check_results WHERE check_id = ? AND checked_at <> ?", (int(check_id), now)
         )
@@ -467,6 +525,33 @@ async def list_design_check_results(check_id: int, *, group_ids: Iterable[int] |
     for row in rows:
         row["host_ids"] = json.loads(row.pop("host_ids_json") or "[]")
         row["values"] = json.loads(row.pop("values_json") or "{}")
+    return rows
+
+
+async def list_design_check_alert_rows(check_id: int | None = None) -> list[dict]:
+    """What the alert pass reads of the stored results: per switched-on check
+    (``check_id``: of that one only), the subjects that fail, and those not
+    read that count for its alert: every one when the check asks for an alert
+    on missing data, else only those that failed when they were last read.
+    Each with ``check_id``, ``host_ids``, ``result`` and ``last_read``. The
+    passing subjects are only counted: ``passing`` on a row of its own per
+    check that has some (``result`` ``pass``, no devices)."""
+    one, params = ("", ()) if check_id is None else (" AND c.id = ?", (int(check_id),))
+    rows = await _read(
+        f"""SELECT r.check_id, r.host_ids_json, r.result, r.last_read, 0 AS passing
+              FROM design_check_results r JOIN design_checks c ON c.id = r.check_id
+             WHERE c.enabled = 1{one}
+               AND (r.result = 'fail'
+                    OR (r.result = 'not_read' AND (c.alert_not_read = 1 OR r.last_read = 'fail')))
+            UNION ALL
+            SELECT r.check_id, '[]', 'pass', 'pass', COUNT(*)
+              FROM design_check_results r JOIN design_checks c ON c.id = r.check_id
+             WHERE c.enabled = 1{one} AND r.result = 'pass'
+             GROUP BY r.check_id""",  # nosec B608 - a fixed fragment and placeholders
+        (*params, *params),
+    )
+    for row in rows:
+        row["host_ids"] = json.loads(row.pop("host_ids_json") or "[]")
     return rows
 
 

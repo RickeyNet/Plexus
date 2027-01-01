@@ -63,6 +63,7 @@ __all__ = [
     "get_host_state_changes",
     "get_interface_state_changes",
     "get_open_alert_message",
+    "update_open_alert_text",
     "get_entity_state_changes",
     "get_top_hosts_by_alert_count",
     "count_latest_monitoring_polls",
@@ -227,6 +228,7 @@ ALERT_SUBJECT_KINDS: tuple[str, ...] = (
     "saved_path",
     "endpoint",
     "single_point",
+    "design_check",
 )
 
 
@@ -2419,6 +2421,25 @@ async def get_open_alert_message(dedup_key: str) -> str:
         )
         rows = rows_to_list(await cursor.fetchall())
         return str(rows[0]["message"] or "") if rows else ""
+    finally:
+        await db.close()
+
+
+async def update_open_alert_text(dedup_key: str, message: str, value: float | None = None) -> bool:
+    """Bring the open alert of a key up to what its source reads now: its
+    ``message`` and ``value`` (a source with one alert about several things,
+    whose list changes while it is open). No notice, and no count. False
+    when none is open or it already says so."""
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            """UPDATE monitoring_alerts SET message = ?, value = ?
+                WHERE dedup_key = ? AND acknowledged = 0 AND message <> ? RETURNING id""",
+            (message, value, dedup_key, message),
+        )
+        changed = bool(await cursor.fetchall())
+        await db.commit()
+        return changed
     finally:
         await db.close()
 

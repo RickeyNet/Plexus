@@ -14,7 +14,20 @@ and after it is saved, and grants, changes and ends exceptions.
 must never pass (``netcontrol.design_traffic``, judged by the path trace over
 the whole map) on the stored data, with no session to any device, and stores
 its results in one transaction; ``GET .../{id}/results`` reads them. The
-other kinds are not evaluated yet, and nothing raises an alert yet.
+other kinds are not evaluated yet.
+
+Alerts: a check has one alert, with no inventory host, that names the check
+and the devices that differ (``raise_alerts``, from the stored results:
+after **Run now** and at every look of the schedule, so a restart between
+storing and alerting, a suppression that ended and a maintenance window
+that closed are all caught up with). Its text follows the devices as they
+change, with no second notice; it is resolved when no subject fails any
+more. A device under a suppression of the check's metric or in a
+maintenance window that silences alerts is left out, and raises nothing
+alone. A subject that is not read raises nothing unless the check has
+``alert_not_read``, and one that failed when it was last read, or that no
+run finds any more (kept as *No longer reported* for ``ABSENT_DAYS``),
+keeps the alert open: missing data is not agreement.
 
 Runs: ``design_check_loop`` evaluates the checks whose interval has passed,
 one after the other, while monitoring is on, and **Run now** one of them.
@@ -65,6 +78,7 @@ from __future__ import annotations
 import asyncio
 import random
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
@@ -88,8 +102,10 @@ from netcontrol.dynamic_groups import (
     resolve_hosts,
     validate_filter,
 )
+from netcontrol.maintenance_schedule import suppression_matches
 from netcontrol.object_scope import UNRESTRICTED, ObjectScope, group_filter, refuse_scoped, request_scope, scoped
 from netcontrol.routes.shared import _audit, _corr_id, _session_user
+from netcontrol.routes.topology_availability import deliver_alert
 from netcontrol.service_status import iso_z, parse_utc
 from netcontrol.task_supervision import supervise_task
 from netcontrol.telemetry import configure_logging, redact_value
@@ -115,6 +131,8 @@ CLAIM_SECONDS = 300
 # A check whose evaluation failed here is left alone this long.
 RETRY_SECONDS = 900.0
 HISTORY_MAX = 1000
+# A subject that differed and that no run finds any more is kept this long.
+ABSENT_DAYS = 7
 
 NOTHING_TO_COMPARE = "Nothing to compare: the selection holds fewer than two devices now"
 NO_DEVICE = "No device is covered now: {what} match none"
@@ -137,6 +155,8 @@ class DesignCheckBody(BaseModel):
     max_age_hours: int = Field(default=48, ge=1, le=720)
     severity: str = Field(default="warning", pattern=r"^(info|warning|critical)$")
     interval_minutes: int = Field(default=60, ge=0, le=MAX_INTERVAL_MINUTES)
+    # Devices that could not be read raise the check's alert too.
+    alert_not_read: bool = False
 
 
 class PreviewBody(BaseModel):
@@ -571,6 +591,8 @@ def _result_payload(row: dict) -> dict[str, Any]:
         "path": values.get("path") or [],
         "reply_path": values.get("reply_path") or [],
         "to_confirm": bool(row.get("to_confirm")),
+        # Since when no run finds the subject any more (kept as not read); None: it is found.
+        "absent_since": iso_z(row.get("absent_since")),
         "checked_at": iso_z(row["checked_at"]),
         "status_since": iso_z(row["status_since"]),
         # Since when the subject differs, also through the time it was not read.
@@ -780,6 +802,136 @@ async def _evaluate(check: dict, hosts: list[dict], now: datetime) -> tuple[list
     return await _run_links(check, [int(host["id"]) for host in covered["first"]], hosts, now)
 
 
+async def _keeps_absent(check: dict, hosts: list[dict]) -> Callable[[list[int]], bool] | None:
+    """Which subjects that differed stay, as not read, when a run no longer
+    finds them (``db.store_design_check_results``): those whose devices are
+    all still in the inventory and, but for a traffic check (its devices are
+    those of a path, not of the selection), one of which the check still
+    covers. None, every such subject is dropped, at the first run after the
+    selection or the oldest reading accepted was changed (``last_run_at`` is
+    empty then): that run asks about other devices."""
+    if check.get("last_run_at") is None:
+        return None
+    known = {int(host["id"]) for host in hosts}
+    covered = await _covered(check, UNRESTRICTED, hosts)
+    chosen = {int(host["id"]) for name in ("first", "second") for host in covered[name] or []}
+    any_device = check["kind"] in dt.KINDS
+
+    def keep(host_ids: list[int]) -> bool:
+        devices = [host_id for host_id in host_ids if host_id > 0]
+        return all(host_id in known for host_id in devices) and (any_device or any(d in chosen for d in devices))
+
+    return keep
+
+
+# ── Alerts ───────────────────────────────────────────────────────────────────
+
+RESOLVED = "auto-resolved"
+# Not a recovery: what differed is no longer compared, or is accepted.
+RESOLVED_QUIETLY = "auto-resolved (no longer compared)"
+RESOLVED_GONE = "auto-resolved (check switched off or deleted)"
+
+
+async def raise_alerts(check_id: int | None = None) -> dict[str, int]:
+    """One alert pass, from the stored results: of every check, or of
+    ``check_id`` only. A check that is switched on has one alert
+    (``dc.alert_key``), with no inventory host:
+
+    - raised, with the check's severity, when a subject fails, or is not
+      read and the check asks for that; it names the check and the devices
+      (``dc.alert_message``). A device under a suppression of the check's
+      metric, or in a maintenance window that silences alerts, is left out,
+      and raises nothing alone;
+    - brought up to date, with no notice, when the devices change;
+    - resolved when nothing fails any more: with a recovery notice when a
+      subject was read and agrees, without one when what differed is no
+      longer compared or is accepted by an exception;
+    - left as it is while a subject that failed is not read, is no longer
+      reported or is silenced.
+
+    An open alert of a check that is switched off or gone is resolved with
+    no notice (a server that stopped between the change and the resolve).
+    Nothing is kept in memory, so a restart between storing results and
+    alerting is repaired by the next pass, and two servers that pass
+    together raise one alert (one open alert per key). One check that fails
+    does not stop the others. Returns how many alerts were ``raised``,
+    ``updated`` and ``resolved``."""
+    counts = {"raised": 0, "updated": 0, "resolved": 0}
+    if check_id is None:
+        checks = {int(check["id"]): check for check in await db.list_design_checks()}
+    else:
+        one = await db.get_design_check(int(check_id))
+        checks = {int(one["id"]): one} if one else {}
+    open_keys = set(await db.list_open_monitoring_alert_keys(None, alert_type=dc.ALERT_TYPE, include_held=True))
+    by_check: dict[int, list[dict]] = {}
+    for row in await db.list_design_check_alert_rows(check_id):
+        by_check.setdefault(int(row["check_id"]), []).append(row)
+    switched_on = {dc.alert_key(known): check for known, check in checks.items() if check["enabled"]}
+    if check_id is None:
+        for key in open_keys - set(switched_on):
+            counts["resolved"] += bool(await db.resolve_monitoring_alerts(key, RESOLVED_GONE, notify=False))
+    suppressions: list[dict] = []
+    hosts: dict[int, dict] = {}
+    if by_check:
+        suppressions = await db.get_active_alert_suppressions()
+        hosts = {int(host["id"]): host for host in await db.get_all_hosts()}
+    names = {host_id: str(host.get("hostname") or "") for host_id, host in hosts.items()}
+    for key, check in switched_on.items():
+        metric = dc.alert_metric(check["id"])
+
+        def quiet(host_id: int, metric: str = metric) -> bool:
+            group_id = (hosts.get(host_id) or {}).get("group_id")
+            return suppression_matches(suppressions, host_id, metric, group_id)
+
+        try:
+            decision = dc.alert_decision(
+                by_check.get(int(check["id"]), []), alert_not_read=bool(check.get("alert_not_read")), quiet=quiet
+            )
+            if decision["raise"]:
+                message = dc.alert_message(check["name"], decision, names)
+                value = float(len(decision["differing"]) + len(decision["unread"]))
+                if key in open_keys:
+                    counts["updated"] += bool(await db.update_open_alert_text(key, message, value))
+                    continue
+                await deliver_alert(
+                    host_id=None,
+                    name=check["name"],
+                    alert_type=dc.ALERT_TYPE,
+                    metric=metric,
+                    message=message,
+                    severity=check["severity"],
+                    dedup_key=key,
+                    value=value,
+                    hold_acknowledged=True,
+                    subject_kind=dc.ALERT_SUBJECT_KIND,
+                    subject_ref=str(check["id"]),
+                    subject_name=check["name"],
+                )
+                counts["raised"] += 1
+            elif key in open_keys and not decision["hold"]:
+                if decision["agree"]:
+                    closed = await db.resolve_monitoring_alerts(key, RESOLVED)
+                else:
+                    closed = await db.resolve_monitoring_alerts(key, RESOLVED_QUIETLY, notify=False)
+                counts["resolved"] += bool(closed)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - one check never stops the others
+            LOGGER.warning("design check %s: alert pass failed: %s", check["id"], redact_value(type(exc).__name__))
+    return counts
+
+
+async def _alerts_after_run(check_id: int) -> None:
+    """The alert pass of one check after its results were stored. A failure
+    is logged, never the run's: the schedule's next look passes again."""
+    try:
+        await raise_alerts(check_id)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - the results are stored; the next pass alerts
+        LOGGER.warning("design check %s: alert pass failed: %s", check_id, redact_value(type(exc).__name__))
+
+
 async def _renew(check_id: int, claim: str) -> None:
     """Say every ``RENEW_SECONDS`` that the evaluation still goes on."""
     while True:
@@ -804,11 +956,20 @@ async def _claimed_run(check: dict, claim: str) -> tuple[str, list[dict], bool]:
     )
     try:
         now = datetime.now(UTC)
-        evaluated = await _evaluate(check, await db.get_all_hosts(), now)
+        hosts = await db.get_all_hosts()
+        evaluated = await _evaluate(check, hosts, now)
         if evaluated is None:
             return DELETED, [], False
         results, cut = evaluated
-        if await db.store_design_check_results(check["id"], results, revision=check["revision"], now=now) is None:
+        stored = await db.store_design_check_results(
+            check["id"],
+            results,
+            revision=check["revision"],
+            now=now,
+            keep_absent=await _keeps_absent(check, hosts),
+            forget_before=now - timedelta(days=ABSENT_DAYS),
+        )
+        if stored is None:
             return CHANGED, results, cut
         return STORED, results, cut
     finally:
@@ -867,6 +1028,8 @@ async def design_check_loop() -> None:
             await asyncio.sleep(TICK_SECONDS + random.uniform(0, 1))  # nosec B311 - spreads the servers, no secret
             if state.MONITORING_CONFIG.get("enabled"):
                 await run_due_checks()
+                # Also for the checks not due: a suppression or a window may have ended.
+                await raise_alerts()
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - the loop never dies
@@ -898,6 +1061,7 @@ async def run_check(check_id: int, request: Request) -> dict:
     if outcome == CHANGED:
         raise await _conflict(check_id, request)
     _failed.pop(int(check_id), None)
+    await _alerts_after_run(int(check_id))
     await _audit(
         "monitoring",
         "design_check.run",

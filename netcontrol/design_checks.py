@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 from routes.user_regex import compile_user_regex
@@ -126,6 +127,112 @@ _SETTINGS: dict[str, tuple[str, ...]] = {
 
 def alert_metric(check_id: int) -> str:
     return f"design_check_{int(check_id)}"
+
+
+# ── The alert of a check ─────────────────────────────────────────────────────
+
+# What a check's alert is about (``routes.db.monitoring.ALERT_SUBJECT_KINDS``);
+# its ref is the check's id. It has no inventory host: it names several.
+ALERT_SUBJECT_KIND = "design_check"
+# The devices an alert's text names; the others are counted.
+ALERT_NAMES_MAX = 10
+
+
+def alert_key(check_id: int) -> str:
+    """The dedup key of a check's one alert."""
+    return f"design_check:{int(check_id)}"
+
+
+def alert_decision(rows: Iterable[dict], *, alert_not_read: bool, quiet: Callable[[int], bool]) -> dict[str, Any]:
+    """What a check's stored results ask of its one alert.
+
+    ``rows``: the check's results with ``host_ids``, ``result`` and
+    ``last_read`` (the result when last read). ``quiet(host_id)``: whether a
+    suppression or a maintenance window silences this check's alert for that
+    device (0: for an alert with no device). ``alert_not_read``: the check
+    asks for an alert on missing data too.
+
+    Returns ``raise`` (an alert is to be open, about ``differing`` and
+    ``unread``: the ids of the devices of the subjects that fail, and of
+    those not read when that was asked for), ``hold`` (no alert is to be
+    raised, and an open one is not to be resolved) and ``agree`` (a subject
+    was read and passes).
+
+    - A failing subject one of whose devices is quiet raises nothing, and
+      holds an open alert: it still differs.
+    - A subject that is not read raises nothing unless ``alert_not_read``.
+      One that failed when it was last read holds an open alert: missing
+      data is not agreement.
+    - ``excepted`` and ``pass`` ask for nothing."""
+    differing: set[int] = set()
+    unread: set[int] = set()
+    raised = hold = agree = False
+    subjects = 0
+    for row in rows:
+        result = str(row.get("result") or "")
+        if result == "pass":
+            agree = True
+            continue
+        if result not in ("fail", "not_read"):
+            continue
+        devices = [int(host_id) for host_id in row.get("host_ids") or [] if int(host_id) > 0]
+        silenced = any(quiet(host_id) for host_id in devices) if devices else quiet(0)
+        if result == "fail":
+            if silenced:
+                hold = True
+            else:
+                raised = True
+                subjects += 1
+                differing.update(devices)
+        else:
+            if str(row.get("last_read") or "") == "fail":
+                hold = True
+            if alert_not_read:
+                if silenced:
+                    hold = True
+                else:
+                    raised = True
+                    unread.update(devices)
+    return {
+        "raise": raised,
+        "hold": hold,
+        "agree": agree,
+        "differing": sorted(differing),
+        "unread": sorted(unread - differing),
+        "subjects": subjects,
+    }
+
+
+def _named(host_ids: list[int], names: Mapping[int, str]) -> str:
+    shown = sorted(names.get(host_id) or f"device {host_id}" for host_id in host_ids)
+    more = len(shown) - ALERT_NAMES_MAX
+    listed = ", ".join(shown[:ALERT_NAMES_MAX])
+    return f"{listed} and {more} more" if more > 0 else listed
+
+
+def _devices(count: int) -> str:
+    return f"{count} device{'' if count == 1 else 's'}"
+
+
+def alert_message(name: str, decision: Mapping[str, Any], names: Mapping[int, str]) -> str:
+    """The text of a check's alert: the check and the devices that differ,
+    then those that could not be read when the check asks for that. The same
+    results give the same text, so a text that changed is a change."""
+    differing, unread = list(decision["differing"]), list(decision["unread"])
+    parts: list[str] = []
+    if differing:
+        parts.append(f'Design check "{name}" failed on {_devices(len(differing))}: {_named(differing, names)}.')
+    elif decision.get("subjects"):
+        count = int(decision["subjects"])
+        parts.append(
+            f'Design check "{name}" failed on {count} result{"" if count == 1 else "s"} with no inventory device.'
+        )
+    if unread:
+        read = f"{_devices(len(unread))}: {_named(unread, names)}."
+        parts.append(f"Not read: {read}" if parts else f'Design check "{name}" could not be read on {read}')
+    elif not parts:
+        parts.append(f'Design check "{name}" could not be read.')
+    return " ".join(parts)
 
 
 def _whole_number(raw: object, name: str, low: int, high: int) -> int:

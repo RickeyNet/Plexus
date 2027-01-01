@@ -2293,6 +2293,8 @@ CREATE TABLE IF NOT EXISTS design_checks (
     -- is another server's to take.
     run_claim       TEXT    NOT NULL DEFAULT '',
     run_claimed_at  TIMESTAMPTZ,
+    -- 0284: 1: devices that could not be read raise the check's alert too.
+    alert_not_read  INTEGER NOT NULL DEFAULT 0,
     created_by      TEXT    NOT NULL DEFAULT '',
     updated_by      TEXT    NOT NULL DEFAULT '',
     created_at      TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
@@ -2316,6 +2318,9 @@ CREATE TABLE IF NOT EXISTS design_check_results (
     -- 0283: since when the subject differs (fail or excepted). Kept while
     -- it is not read, so an outage does not move it; NULL once it passes.
     differing_since TIMESTAMPTZ,
+    -- 0284: the result when the subject was last read (pass, fail or
+    -- excepted), kept while it is not read; '' when it never was read.
+    last_read       TEXT    NOT NULL DEFAULT '',
     PRIMARY KEY (check_id, subject_key)
 );
 

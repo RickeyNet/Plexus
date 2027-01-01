@@ -8,8 +8,9 @@ compare the two ends of a link, the kinds that say what routing should
 look like, the kinds that say what redundancy should look like and the kinds
 that say which traffic must pass and which must never pass, with their
 results (see "Built so far", "Routing", "Redundancy" and "Traffic"); the
-schedule with its claim, and the history of results.
-Not built: alerts, the confirmation round, and the evaluation
+schedule with its claim, the history of results, and the alert of a failed
+check (see "The alert" under "Built so far").
+Not built: the confirmation round, and the evaluation
 of `link_subnet`, `gateway_group` and `same_value`. The decisions
 below were made by the assistant from the code as it stands and have not
 been reviewed by the owner. "Today" marks what the code does now;
@@ -24,7 +25,7 @@ links, the readings and the comparison of two link ends),
 "Redundancy"), `netcontrol/design_traffic.py` (pure: the traffic kinds, see
 "Traffic"),
 `netcontrol/routes/design_checks.py`, `routes/db/design_checks.py`,
-migrations 0273, 0274, 0282 and 0283. Where the build settles something this document
+migrations 0273, 0274, 0282, 0283 and 0284. Where the build settles something this document
 left open:
 
 - **Link ends are compared by a run by hand.** `POST .../{id}/run`
@@ -52,9 +53,10 @@ left open:
 - **A port with two stored rows** (one by SNMP, one by SSH, spelled
   differently) gives each value from the newest row that holds it.
 - **Left for the next steps:** a run stores no *to be confirmed* mark, so
-  the confirmation round is still to come with the alerts; a link that
-  left the neighbor table loses its result at the next run instead of
-  being kept 7 days as *No longer reported*; with
+  the confirmation round is still to come: a failure alerts at the run
+  that finds it; a subject that passed or was never read and is no longer
+  reported loses its result at the next run (one that differed is kept,
+  see "The alert"); with
   **Also require the VLAN to be defined**, the age of the VLAN table is
   not judged. The network audit report still has its own comparison of
   speed, duplex and trunk VLANs (`netcontrol/routes/audit.py`): moving it
@@ -93,6 +95,43 @@ left open:
   stretches are deleted by the monitoring retention pass once they ended
   longer ago than `retention_days` (default 30); the stretch a subject is
   in now is kept, and the history goes with its check.
+- **The alert.** A check has **one** alert, not one per subject as first
+  proposed: metric `design_check_<id>`, dedup key `design_check:<id>`,
+  subject kind `design_check`, no inventory host, the check's severity. Its
+  text names the check and the devices of the subjects that fail ("Design
+  check "Core trunks" failed on 3 devices: ..."; ten names, the others
+  counted). `raise_alerts` decides it from the stored results after **Run
+  now** and at every look of the schedule, so a restart between storing and
+  alerting is repaired, and the end of a suppression or of a maintenance
+  window is caught up with without a run. Nothing about it is kept in
+  memory; one open alert per key makes two servers raise one.
+  - *Updated:* when the devices change, the open alert's text and count
+    follow, with no notice.
+  - *Resolved:* when no subject fails any more. With the recovery notice
+    when a subject was read and passes; with none when what differed is
+    accepted by an exception, is no longer compared (the selection
+    changed, the device was deleted) or was forgotten. Switching off,
+    changing the question and deleting resolve with none, as before; an
+    alert such a change left open is resolved by the next pass.
+  - *Suppressions and maintenance windows:* a subject one of whose devices
+    is under a suppression of the check's metric (its own, its group's or a
+    global one) or in a window that silences alerts is left out of the
+    alert and raises none alone. While the alert is open such a subject
+    does not resolve it: it still differs.
+  - *Acknowledged:* held until the check agrees; not raised again.
+  - *An exception* takes effect at the next run, which stores the result
+    as *excepted*.
+  - *Missing data:* a subject that is *not read* raises nothing, unless the
+    check has `alert_not_read` (**Also alert on missing data**, off by
+    default; changing it keeps results and exceptions): then its devices
+    are named after "Not read:". A result keeps in `last_read` what it was
+    when last read; one that failed and is not read now keeps the alert
+    open. A subject that differed when last read and that a run no longer
+    finds is kept as *not read*, "No longer reported", with `absent_since`,
+    while its devices are all in the inventory and the check still covers
+    one of them (a traffic check: while they are in the inventory), and
+    dropped after 7 days or at the first run after the selection or the
+    oldest reading accepted was changed.
 - **Routes.** As under "Where it lives", with `GET .../{id}`, `GET .../{id}/devices` (the devices
   covered now) and `POST .../{id}/copy` (a copy, switched off, without
   results or exceptions). An exception is changed and ended at
@@ -114,7 +153,7 @@ left open:
   hold answers 409 with their number, and is made when sent again with
   `end_exceptions`. The answer says how many were ended.
 - **Switching a check off or on** drops its results and resolves its
-  alerts; its exceptions stay.
+  alert; its exceptions stay.
 - **A changed selection** makes the check due at once; the run drops the
   subjects no longer covered.
 - **A limited user sees an exception** only when a stored result of its
@@ -586,8 +625,9 @@ readers of collected data and the dynamic group resolver, and nothing from
   and says so.
 - **Schedule:** every N minutes (default 60, at least 15, 0 for only by
   hand). Evaluating more often than the data is collected gives nothing new.
-- **Alerts:** one per check and subject, metric `design_check_<id>`, dedup
-  key `design_check:<id>:<subject key>`, with the check's severity. An
+- **Alerts:** proposed: one per check and subject, metric
+  `design_check_<id>`, dedup key `design_check:<id>:<subject key>`, with
+  the check's severity. Today: one per check ("The alert"). An
   alert about a link or a pair is attached to the device with the lower id
   and names the others; an alert about a set has the subject kind
   `design_check` and no device, as a single point alert has its own subject
