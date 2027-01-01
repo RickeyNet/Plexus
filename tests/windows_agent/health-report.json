@@ -3,7 +3,7 @@
   "kind": "health",
   "distro": "windows",
   "release": "2022",
-  "kernel": "10.0.20348",
+  "kernel": "10.0.20348.2227",
   "cpu_percent": 42.5,
   "memory_percent": 61.3,
   "uptime_seconds": 216000,

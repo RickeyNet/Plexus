@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: [Windows Server](docs/windows-server-monitoring.md) health reports now include the update revision when available, so they show the same exact build as security posture reports.
 - Fixed: [Windows Server vulnerability checks](docs/os-cve-feeds.md#windows-server) now use the previous three months of findings through the 14th if Microsoft publishes updates for other products before its Windows fixes.
 - Fixed: The Windows service now reads each secondary storage status only for the kind of item that reports it, so a physical disk, storage pool or virtual disk on a [Windows server](docs/windows-server-monitoring.md) is no longer shown as failed or degraded because of a status that belongs to another kind. A storage pool that is incomplete or has unhealthy disks is now shown as failed or degraded.
 - Fixed: Storage alerts now clear after repairs on [Windows servers](docs/windows-server-monitoring.md) with more than 16 physical disks, 32 storage pools or 32 virtual disks. Update Plexus first, then the Windows service to 0.7.2 or later so it can confirm that every item is healthy.

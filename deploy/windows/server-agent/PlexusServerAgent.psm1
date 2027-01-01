@@ -317,7 +317,8 @@ function New-PlexusHealthReport {
     try { $os = Get-PlexusOperatingSystem } catch { Write-PlexusFailure 'operating system' $_ }
     if ($null -ne $os) {
         try { $release = Get-PlexusRelease $os } catch { Write-PlexusFailure 'release' $_ }
-        try { if ([string]$os.Version) { $kernel = ([string]$os.Version) } } catch { Write-PlexusFailure 'version' $_ }
+        $version = Get-PlexusKernelVersion $os
+        if ($version) { $kernel = $version }
         try { $memory = Get-PlexusMemoryPercent $os } catch { Write-PlexusFailure 'memory' $_ }
         try { $uptime = Get-PlexusUptimeSeconds $os } catch { Write-PlexusFailure 'uptime' $_ }
     }
@@ -328,7 +329,7 @@ function New-PlexusHealthReport {
         kind           = 'health'
         distro         = 'windows'
         release        = $release.Substring(0, [math]::Min(200, $release.Length))
-        kernel         = $kernel.Substring(0, [math]::Min(200, $kernel.Length))
+        kernel         = $kernel
         cpu_percent    = $cpu
         memory_percent = $memory
         uptime_seconds = $uptime
@@ -557,6 +558,20 @@ function Get-PlexusUpdateRevision {
     return (Get-ItemProperty -LiteralPath $key -Name 'UBR' -ErrorAction Stop).UBR
 }
 
+function Get-PlexusKernelVersion {
+    param($OperatingSystem)
+    try { $version = [string]$OperatingSystem.Version } catch { Write-PlexusFailure 'version' $_; return $null }
+    if (-not $version) { return $null }
+    # Keep the base build when the revision cannot be read or validated.
+    if ($version -cmatch '^[0-9]+\.[0-9]+\.[0-9]+\z') {
+        try {
+            $revision = [string](Get-PlexusUpdateRevision)
+            if ($revision -cmatch '^[0-9]{1,6}\z') { $version = $version + '.' + $revision }
+        } catch { Write-PlexusFailure 'update revision' $_ }
+    }
+    return $version.Substring(0, [math]::Min(200, $version.Length))
+}
+
 function Get-PlexusInstalledUpdateIds {
     # The updates Windows lists as installed, each by its article number (KB5099000).
     return @(Invoke-PlexusCim -ClassName 'Win32_QuickFixEngineering' -Property 'HotFixID' |
@@ -588,19 +603,8 @@ function New-PlexusPostureReport {
     try {
         $os = Get-PlexusOperatingSystem
         try { $report.release = Get-PlexusRelease $os } catch { Write-PlexusFailure 'release' $_ }
-        try {
-            $version = [string]$os.Version
-            if ($version) {
-                # Without the revision Plexus cannot judge the build, and says so.
-                try {
-                    $revision = [string](Get-PlexusUpdateRevision)
-                    if ($version -cmatch '^[0-9]+\.[0-9]+\.[0-9]+\z' -and $revision -cmatch '^[0-9]{1,6}\z') {
-                        $version = $version + '.' + $revision
-                    }
-                } catch { Write-PlexusFailure 'update revision' $_ }
-                $report.kernel = $version.Substring(0, [math]::Min(200, $version.Length))
-            }
-        } catch { Write-PlexusFailure 'version' $_ }
+        $version = Get-PlexusKernelVersion $os
+        if ($version) { $report.kernel = $version }
     } catch {
         Write-PlexusFailure 'operating system' $_
     }

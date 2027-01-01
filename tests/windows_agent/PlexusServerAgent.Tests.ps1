@@ -199,6 +199,20 @@ Describe 'Windows server agent' {
             $global:PlexusTestOs.BuildNumber = $Build
             Get-PlexusRelease $global:PlexusTestOs | Should -BeExactly $Release
         }
+
+        It 'sends <Expected> in health and posture when the revision is <Why>' -ForEach @(
+            @{ Why = 'available'; Fail = @(); Revision = [int]2227; Expected = '10.0.20348.2227' }
+            @{ Why = 'unreadable'; Fail = @('Revision'); Revision = [int]2227; Expected = '10.0.20348' }
+            @{ Why = 'missing'; Fail = @(); Revision = $null; Expected = '10.0.20348' }
+            @{ Why = 'not a number'; Fail = @(); Revision = 'x'; Expected = '10.0.20348' }
+        ) {
+            $global:PlexusTestFail = $Fail
+            $global:PlexusTestRevision = $Revision
+            (New-PlexusHealthReport -Settings $Settings).kernel | Should -BeExactly $Expected
+            $report = New-PlexusPostureReport -Settings $Settings
+            $report.kernel | Should -BeExactly $Expected
+            $report.packages.status | Should -BeExactly 'ok'
+        }
     }
 
     Context 'Volumes' {
@@ -963,18 +977,6 @@ Describe 'Windows server agent' {
             $check = Get-PlexusInstalledUpdates
             $check.total | Should -Be 1005
             $check.rows.Count | Should -Be 1000
-        }
-
-        It 'sends the build without a revision, never a guessed one, when the revision is <Why>' -ForEach @(
-            @{ Why = 'unreadable'; Fail = @('Revision'); Revision = [int]2227 }
-            @{ Why = 'missing'; Fail = @(); Revision = $null }
-            @{ Why = 'not a number'; Fail = @(); Revision = 'x' }
-        ) {
-            $global:PlexusTestFail = $Fail
-            $global:PlexusTestRevision = $Revision
-            $report = New-PlexusPostureReport -Settings $Settings
-            $report.kernel | Should -BeExactly '10.0.20348'
-            $report.packages.status | Should -BeExactly 'ok'
         }
 
         It 'reports installed updates it cannot read as failed, not as none installed' {
