@@ -41,6 +41,10 @@ interface Props {
   onLaunched: (jobId: number) => void;
 }
 
+function isSavedJobMissing(error: unknown) {
+  return error instanceof CustomDataError && error.status === 404;
+}
+
 /**
  * Launch a saved job: the fields it leaves open are asked for, filled in
  * with the saved values; the rest is shown and cannot be changed. The
@@ -52,12 +56,21 @@ export function SavedJobLaunchModal({ savedJobId, initialError, onClose, onLaunc
   // A refusal that sends the launcher back to review the saved job as it is now.
   const [notice, setNotice] = useState<string | null>(initialError ?? null);
   const [reloads, setReloads] = useState(0);
+  // A failed refetch can leave the old job in the cache.
+  const [missingAtLaunch, setMissingAtLaunch] = useState(false);
+  const missing = missingAtLaunch || isSavedJobMissing(query.error);
 
-  if (!query.data) {
+  if (missing || !query.data) {
     return (
       <Modal isOpen onClose={onClose} title="Launch Saved Job" footer={<button type="button" className="btn btn-secondary" onClick={onClose}>Close</button>}>
-        {notice && <Callout tone="danger">{notice}</Callout>}
-        {query.error ? <QueryError what="saved job" query={query} /> : <LoadingState />}
+        {missing ? (
+          <Callout tone="danger">This saved job was deleted or is no longer shared with you.</Callout>
+        ) : (
+          <>
+            {notice && <Callout tone="danger">{notice}</Callout>}
+            {query.error ? <QueryError what="saved job" query={query} /> : <LoadingState />}
+          </>
+        )}
       </Modal>
     );
   }
@@ -68,6 +81,7 @@ export function SavedJobLaunchModal({ savedJobId, initialError, onClose, onLaunc
       notice={notice}
       onClose={onClose}
       onLaunched={onLaunched}
+      onMissing={() => setMissingAtLaunch(true)}
       onChanged={(message) => {
         setNotice(message);
         // Changed, or something it points to is gone: show it as it is now, with fresh values.
@@ -91,12 +105,14 @@ function LaunchForm({
   notice,
   onClose,
   onLaunched,
+  onMissing,
   onChanged,
 }: {
   job: SavedJobDetail;
   notice: string | null;
   onClose: () => void;
   onLaunched: (jobId: number) => void;
+  onMissing: () => void;
   onChanged: (message: string) => void;
 }) {
   const formId = useId();
@@ -204,7 +220,8 @@ function LaunchForm({
         if (!review) return;
         Object.assign(body, review);
       } catch (error) {
-        setLaunchError((error as Error).message);
+        if (isSavedJobMissing(error)) onMissing();
+        else setLaunchError((error as Error).message);
         return;
       } finally {
         setReviewing(false);
@@ -220,8 +237,10 @@ function LaunchForm({
           onLaunched(r.job_id);
         },
         onError: (err) => {
-          if (err instanceof CustomDataError && (err.status === 409 || err.status === 404)) {
-            onChanged(err.status === 404 ? 'This saved job was deleted or is no longer shared with you.' : err.message);
+          if (isSavedJobMissing(err)) {
+            onMissing();
+          } else if (err instanceof CustomDataError && err.status === 409) {
+            onChanged(err.message);
           } else if (err instanceof CustomDataError && Object.keys(err.fields).length > 0) {
             const known = new Set(openSchema.map((f) => f.name));
             const entries = Object.entries(err.fields);

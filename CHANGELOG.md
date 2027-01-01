@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: If a [saved job](docs/jobs.md#saved-jobs) is deleted or no longer shared with you, the launch dialog now explains why and removes both Run buttons.
 - Performance: Opening [saved jobs](docs/jobs.md#saved-jobs) now skips the database update unless a missing task has returned.
 - Fixed: A [saved job](docs/jobs.md#saved-jobs) now reports a deleted task instead of switching to a different task that uses the same file.
 - Jobs: **Run from** can select each device's available poller or Central automatically. Review the sites for a job, saved job or workflow step and see each device's outcome in one [job result](docs/jobs.md#where-each-device-runs).
