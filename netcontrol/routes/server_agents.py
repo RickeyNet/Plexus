@@ -546,10 +546,12 @@ def conditions(row: dict, now: datetime) -> dict[str, tuple[str | None, float | 
         return result
     result["server_agent_offline"] = (None, None)
     health = row["health"]
+    is_windows = health.get("distro") == "windows"
     mounts = list(health["mounts"].values())
     full = max((value for value in mounts if value is not None), default=0)
     if full >= protocol.DISK_WARNING:
-        result["server_disk_percent"] = (f"A monitored filesystem is {full:g}% full", full)
+        target = "volume" if is_windows else "filesystem"
+        result["server_disk_percent"] = (f"A monitored {target} is {full:g}% full", full)
     elif all(value is not None for value in mounts):
         result["server_disk_percent"] = (None, None)
     services = list(health["services"].values())
@@ -562,7 +564,7 @@ def conditions(row: dict, now: datetime) -> dict[str, tuple[str | None, float | 
     if containers is not None:
         result["server_container"] = containers
     report = row.get("posture") if fresh_posture(row, now) else None
-    if health.get("distro") == "windows":
+    if is_windows:
         storage = _windows_storage((health.get("storage") or {}).get("windows"))
     else:
         storage = _storage(health.get("storage"), (report or {}).get("smart"))
