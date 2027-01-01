@@ -1,0 +1,140 @@
+# A network printer that serves the standard Printer MIB (RFC 3805, with
+# the printer objects of HOST-RESOURCES-MIB, RFC 2790): what the monitoring
+# poll reads from one. Format: netcontrol/device_definitions/__init__.py.
+# Every number is from the two RFCs. Supplies, trays and the printer's own
+# alerts are readings: a low supply is information and raises no alert.
+
+schema: 1
+key: printer
+revision: 1
+title: Printer (standard Printer MIB)
+vendor: Generic
+device_type: printer
+os: printer-firmware
+
+match:
+  # The Printer MIB names no sysObjectID (each maker has its own): a device
+  # that answers the printer's configuration change counter is one.
+  answers: ["1.3.6.1.2.1.43.5.1.1.1.1"]          # prtGeneralConfigChanges, device 1
+
+identity:
+  name:
+    - oid: "1.3.6.1.2.1.1.5.0"                   # sysName
+  model:
+    - oid: "1.3.6.1.2.1.25.3.2.1.3.1"            # hrDeviceDescr, device 1
+      prefer: true
+  serial:
+    - oid: "1.3.6.1.2.1.43.5.1.1.17.1"           # prtGeneralSerialNumber, device 1
+      prefer: true
+
+# A printer that serves the processor and storage tables gives CPU and
+# memory; one that does not gives neither.
+cpu:
+  oid: "1.3.6.1.2.1.25.3.3.1.2"                  # hrProcessorLoad
+  walk: true
+memory:
+  used: "1.3.6.1.2.1.25.2.3.1.6"                 # hrStorageUsed of the hrStorageRam row
+  free: ""
+  total: "1.3.6.1.2.1.25.2.3.1.5"                # hrStorageSize
+uptime:
+  oid: "1.3.6.1.2.1.1.3"                         # sysUpTime
+health: []
+
+readings:
+  - metric_name: printer_device_status
+    label: Printer device status
+    oid: "1.3.6.1.2.1.25.3.2.1.5.1"              # hrDeviceStatus, device 1
+    type: enum
+    enum: {1: unknown, 2: running, 3: warning, 4: testing, 5: down}
+  - metric_name: printer_status
+    label: Printer activity
+    oid: "1.3.6.1.2.1.25.3.5.1.1.1"              # hrPrinterStatus, device 1
+    type: enum
+    enum: {1: other, 2: unknown, 3: idle, 4: printing, 5: warming up}
+  - metric_name: printer_page_count
+    label: Lifetime count of the first marker
+    oid: "1.3.6.1.2.1.43.10.2.1.4.1.1"           # prtMarkerLifeCount, device 1, marker 1
+    type: gauge
+  # Toner, ink and waste containers. The lowest level is the metric.
+  - metric_name: printer_supply_level
+    label: Supply level (lowest)
+    oid: "1.3.6.1.2.1.43.11.1.1.9"               # prtMarkerSuppliesLevel
+    label_oid: "1.3.6.1.2.1.43.11.1.1.6"         # prtMarkerSuppliesDescription
+    table: true
+    type: gauge
+    aggregate: min
+  - metric_name: printer_supply_capacity
+    label: Supply capacity
+    oid: "1.3.6.1.2.1.43.11.1.1.8"               # prtMarkerSuppliesMaxCapacity
+    label_oid: "1.3.6.1.2.1.43.11.1.1.6"         # prtMarkerSuppliesDescription
+    table: true
+    type: gauge
+  - metric_name: printer_tray_level
+    label: Paper tray level (lowest)
+    oid: "1.3.6.1.2.1.43.8.2.1.10"               # prtInputCurrentLevel
+    label_oid: "1.3.6.1.2.1.43.8.2.1.13"         # prtInputName
+    table: true
+    type: gauge
+    aggregate: min
+  - metric_name: printer_tray_capacity
+    label: Paper tray capacity
+    oid: "1.3.6.1.2.1.43.8.2.1.9"                # prtInputMaxCapacity
+    label_oid: "1.3.6.1.2.1.43.8.2.1.13"         # prtInputName
+    table: true
+    type: gauge
+  # What the printer itself reports as wrong, each with its description.
+  - metric_name: printer_alert_severity
+    label: Printer alert
+    oid: "1.3.6.1.2.1.43.18.1.1.2"               # prtAlertSeverityLevel
+    label_oid: "1.3.6.1.2.1.43.18.1.1.8"         # prtAlertDescription
+    table: true
+    type: enum
+    enum: {1: other, 3: critical, 4: warning, 5: warning}
+
+notes: |
+  RFC 3805, Printer MIB v2: https://www.rfc-editor.org/rfc/rfc3805
+  RFC 2790, Host Resources MIB: https://www.rfc-editor.org/rfc/rfc2790
+  SNMPv2-MIB::sysDescr 1.3.6.1.2.1.1.1
+  SNMPv2-MIB::sysUpTime 1.3.6.1.2.1.1.3
+  SNMPv2-MIB::sysName 1.3.6.1.2.1.1.5
+  IF-MIB::ifAdminStatus 1.3.6.1.2.1.2.2.1.7
+  IF-MIB::ifOperStatus 1.3.6.1.2.1.2.2.1.8
+  HOST-RESOURCES-MIB::hrStorageType 1.3.6.1.2.1.25.2.3.1.2
+  HOST-RESOURCES-MIB::hrStorageAllocationUnits 1.3.6.1.2.1.25.2.3.1.4
+  HOST-RESOURCES-MIB::hrStorageSize 1.3.6.1.2.1.25.2.3.1.5
+  HOST-RESOURCES-MIB::hrStorageUsed 1.3.6.1.2.1.25.2.3.1.6
+  HOST-RESOURCES-MIB::hrDeviceDescr 1.3.6.1.2.1.25.3.2.1.3
+  HOST-RESOURCES-MIB::hrDeviceStatus 1.3.6.1.2.1.25.3.2.1.5
+  HOST-RESOURCES-MIB::hrProcessorLoad 1.3.6.1.2.1.25.3.3.1.2
+  HOST-RESOURCES-MIB::hrPrinterStatus 1.3.6.1.2.1.25.3.5.1.1
+  Printer-MIB::prtGeneralConfigChanges 1.3.6.1.2.1.43.5.1.1.1
+  Printer-MIB::prtGeneralSerialNumber 1.3.6.1.2.1.43.5.1.1.17
+  Printer-MIB::prtInputMaxCapacity 1.3.6.1.2.1.43.8.2.1.9
+  Printer-MIB::prtInputCurrentLevel 1.3.6.1.2.1.43.8.2.1.10
+  Printer-MIB::prtInputName 1.3.6.1.2.1.43.8.2.1.13
+  Printer-MIB::prtMarkerLifeCount 1.3.6.1.2.1.43.10.2.1.4
+  Printer-MIB::prtMarkerSuppliesDescription 1.3.6.1.2.1.43.11.1.1.6
+  Printer-MIB::prtMarkerSuppliesMaxCapacity 1.3.6.1.2.1.43.11.1.1.8
+  Printer-MIB::prtMarkerSuppliesLevel 1.3.6.1.2.1.43.11.1.1.9
+  Printer-MIB::prtAlertSeverityLevel 1.3.6.1.2.1.43.18.1.1.2
+  Printer-MIB::prtAlertDescription 1.3.6.1.2.1.43.18.1.1.8
+
+  Indexes: the printer's hrDeviceIndex, then the tray, marker, supply or
+  alert. Levels and capacities are in the unit the row's own unit object
+  names (prtMarkerSuppliesSupplyUnit, prtInputCapacityUnit: sheets,
+  tenths of grams, percent and others), which is not read: compare a level
+  with its capacity. -1 is other, -2 unknown, and a level of -3 means
+  some remains. The lifetime count is in the unit of prtMarkerCounterUnit.
+  prtAlertSeverityLevel: other(1), critical(3), warning(4),
+  warningBinaryChangeEvent(5). hrDeviceStatus warning(3) is what a low
+  supply gives: it and every other reading here raise no alert of their
+  own; an alert rule on a reading can.
+  Gaps: the Printer MIB has no firmware version object, so none is read.
+  The RFC does not fix the printer's hrDeviceIndex: the usual 1 is
+  assumed, and a printer that numbers itself otherwise is not recognised
+  (set its type by hand; the tables are still read, the three single
+  objects are not). hrPrinterDetectedErrorState is a bit string and is
+  not decoded; prtAlertTable carries the same conditions with text.
+  Covers, output bins, media paths, channels, interpreters and the
+  console are not read. Each maker's own MIB (exact toner percentages,
+  firmware, counters per colour) is not read.

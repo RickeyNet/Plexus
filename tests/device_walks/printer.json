@@ -1,0 +1,70 @@
+{
+  "walk": {
+    "1.3.6.1.2.1.1.1.0": "Example printer",
+    "1.3.6.1.2.1.1.3.0": 17280000,
+    "1.3.6.1.2.1.1.5.0": "device-1.example.com",
+    "1.3.6.1.2.1.2.2.1.7.1": 1,
+    "1.3.6.1.2.1.2.2.1.8.1": 1,
+    "1.3.6.1.2.1.25.2.3.1.2.1": "1.3.6.1.2.1.25.2.1.2",
+    "1.3.6.1.2.1.25.2.3.1.2.2": "1.3.6.1.2.1.25.2.1.4",
+    "1.3.6.1.2.1.25.2.3.1.4.1": 1024,
+    "1.3.6.1.2.1.25.2.3.1.4.2": 4096,
+    "1.3.6.1.2.1.25.2.3.1.5.1": 524288,
+    "1.3.6.1.2.1.25.2.3.1.5.2": 1000000,
+    "1.3.6.1.2.1.25.2.3.1.6.1": 131072,
+    "1.3.6.1.2.1.25.2.3.1.6.2": 150000,
+    "1.3.6.1.2.1.25.3.2.1.3.1": "EXAMPLE-PRT",
+    "1.3.6.1.2.1.25.3.2.1.5.1": 3,
+    "1.3.6.1.2.1.25.3.3.1.2.2": 9,
+    "1.3.6.1.2.1.25.3.5.1.1.1": 3,
+    "1.3.6.1.2.1.43.5.1.1.1.1": 4,
+    "1.3.6.1.2.1.43.5.1.1.17.1": "EXAMPLE0001",
+    "1.3.6.1.2.1.43.8.2.1.9.1.1": 500,
+    "1.3.6.1.2.1.43.8.2.1.10.1.1": 40,
+    "1.3.6.1.2.1.43.8.2.1.13.1.1": "Tray 1",
+    "1.3.6.1.2.1.43.10.2.1.4.1.1": 18250,
+    "1.3.6.1.2.1.43.11.1.1.6.1.1": "Black toner",
+    "1.3.6.1.2.1.43.11.1.1.6.1.2": "Cyan toner",
+    "1.3.6.1.2.1.43.11.1.1.8.1.1": 100,
+    "1.3.6.1.2.1.43.11.1.1.8.1.2": 100,
+    "1.3.6.1.2.1.43.11.1.1.9.1.1": 8,
+    "1.3.6.1.2.1.43.11.1.1.9.1.2": 64,
+    "1.3.6.1.2.1.43.18.1.1.2.1.1": 4,
+    "1.3.6.1.2.1.43.18.1.1.8.1.1": "Black toner low"
+  },
+  "identity": {
+    "name": ["device-1.example.com"],
+    "model": ["EXAMPLE-PRT"],
+    "serial": ["EXAMPLE0001"]
+  },
+  "expected": {
+    "interfaces": {"1": "up"},
+    "uptime_seconds": 172800,
+    "cpu_percent": 9,
+    "memory_percent": 25,
+    "memory_used_mb": 128,
+    "memory_total_mb": 512,
+    "custom_metrics": {
+      "custom_printer_device_status": 3,
+      "custom_printer_status": 3,
+      "custom_printer_page_count": 18250,
+      "custom_printer_supply_level": 8,
+      "custom_printer_supply_capacity": 100,
+      "custom_printer_tray_level": 40,
+      "custom_printer_tray_capacity": 500,
+      "custom_printer_alert_severity": 4
+    },
+    "custom_values": [
+      ["custom_printer_device_status", "", 3, "warning"],
+      ["custom_printer_status", "", 3, "idle"],
+      ["custom_printer_page_count", "", 18250, null],
+      ["custom_printer_supply_level", "Black toner", 8, null],
+      ["custom_printer_supply_level", "Cyan toner", 64, null],
+      ["custom_printer_supply_capacity", "Black toner", 100, null],
+      ["custom_printer_supply_capacity", "Cyan toner", 100, null],
+      ["custom_printer_tray_level", "Tray 1", 40, null],
+      ["custom_printer_tray_capacity", "Tray 1", 500, null],
+      ["custom_printer_alert_severity", "Black toner low", 4, "warning"]
+    ]
+  }
+}

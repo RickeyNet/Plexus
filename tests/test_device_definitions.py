@@ -391,6 +391,13 @@ FIREWALL_PRIVATE = [
     ("names", "1.3.6.1.4.1.50536.1.2.1.1.2.4", "examplepool/example-vm", r"device-\d+\.example\.com"),
     ("names", "1.3.6.1.4.1.50536.1.6.1.1.2.3", "examplepool/home/example-user", r"device-\d+\.example\.com"),
     ("names", "1.3.6.1.4.1.789.1.5.4.1.2.2", "/vol/example_project/", r"device-\d+\.example\.com"),
+    # An APC environmental monitor: the unit's serial number, and the names
+    # and places people give its sensors and contact inputs (module, then
+    # sensor or input, in the index).
+    ("serial numbers", "1.3.6.1.4.1.318.1.1.10.3.1.6.0", "EX-321", r"EXAMPLE\d{4}"),
+    ("names", "1.3.6.1.4.1.318.1.1.10.4.2.3.1.3.1.2", "Example customer cage", r"device-\d+\.example\.com"),
+    ("contacts and locations", "1.3.6.1.4.1.318.1.1.10.4.2.3.1.4.1.2", "Row 7", r"Example location \d+"),
+    ("names", "1.3.6.1.4.1.318.1.1.10.4.3.2.1.3.2.1", "Example vault door", r"device-\d+\.example\.com"),
 ]
 
 
@@ -972,6 +979,23 @@ _WALK_TEXT = {
     "6.6.55",
     "radio-a",
     "radio-b",
+    # Printers and room sensor units: invented descriptions, models, a
+    # firmware revision, and the names of supplies, a tray, a printer alert,
+    # sensors and contact inputs.
+    "Example printer",
+    "EXAMPLE-PRT",
+    "Tray 1",
+    "Black toner",
+    "Cyan toner",
+    "Black toner low",
+    "APC NetBotz Rack Monitor",
+    "EXAMPLE-NB",
+    "3.2.0",
+    "Cold aisle sensor",
+    "Hot aisle sensor",
+    "Rack door",
+    "Leak rope",
+    "Geist environmental monitor",
 }
 # A maker whose published text names no sysObjectID is matched by its
 # registered enterprise number, cited from the IANA registry in this form.
@@ -986,13 +1010,34 @@ _TWO_PART_INDEX = {
 
 _SENTRY4 = "1.3.6.1.4.1.1718.4.1"
 _PDU2 = "1.3.6.1.4.1.13742.6"
+_PRINTER = "1.3.6.1.2.1.43"
+_APC_MEM = "1.3.6.1.4.1.318.1.1.10.4"
 # The cited power strip columns and the number of index parts their MIB
 # gives them (Sentry4-MIB: unit, then cord, sensor or fan, then phase or
 # outlet; PDU2-MIB: pduId, then board type and index, an outlet, or an inlet
-# or outlet and its sensor type).
+# or outlet and its sensor type). Printer-MIB: hrDeviceIndex, then the tray,
+# marker, supply or alert. PowerNet-MIB memSensorsStatusTable and
+# memInputsStatusTable: module, then sensor or input.
 _INDEX_ARCS = {
     **dict.fromkeys(
         (
+            f"{_PRINTER}.8.2.1.9",  # prtInputMaxCapacity
+            f"{_PRINTER}.8.2.1.10",  # prtInputCurrentLevel
+            f"{_PRINTER}.8.2.1.13",  # prtInputName
+            f"{_PRINTER}.10.2.1.4",  # prtMarkerLifeCount
+            f"{_PRINTER}.11.1.1.6",  # prtMarkerSuppliesDescription
+            f"{_PRINTER}.11.1.1.8",  # prtMarkerSuppliesMaxCapacity
+            f"{_PRINTER}.11.1.1.9",  # prtMarkerSuppliesLevel
+            f"{_PRINTER}.18.1.1.2",  # prtAlertSeverityLevel
+            f"{_PRINTER}.18.1.1.8",  # prtAlertDescription
+            f"{_APC_MEM}.2.3.1.3",  # memSensorsStatusSensorName
+            f"{_APC_MEM}.2.3.1.5",  # memSensorsTemperature
+            f"{_APC_MEM}.2.3.1.6",  # memSensorsHumidity
+            f"{_APC_MEM}.2.3.1.7",  # memSensorsCommStatus
+            f"{_APC_MEM}.2.3.1.8",  # memSensorsAlarmStatus
+            f"{_APC_MEM}.3.2.1.3",  # memInputsStatusInputName
+            f"{_APC_MEM}.3.2.1.5",  # memInputsStatusCurrentState
+            f"{_APC_MEM}.3.2.1.7",  # memInputsStatusAlarmStatus
             f"{_SENTRY4}.3.2.1.3",  # st4InputCordName
             f"{_SENTRY4}.3.3.1.1",  # st4InputCordState
             f"{_SENTRY4}.3.3.1.2",  # st4InputCordStatus
@@ -1314,6 +1359,61 @@ async def test_wireless_walk_discovery_and_software(monkeypatch, key, category, 
     assert classify_host(key, model, "7.1.0") == (platform, "7.1.0")
 
 
+@pytest.mark.parametrize(
+    ("key", "platform", "model", "serial", "version"),
+    [
+        # The standard Printer MIB has no version object.
+        ("printer", "printer-firmware", "EXAMPLE-PRT", "EXAMPLE0001", ""),
+        ("apc_netbotz", "netbotz", "EXAMPLE-NB", "EXAMPLE0001", "3.2.0"),
+        # The Geist MIB was not reviewed: no model, serial or version is made up.
+        ("geist_watchdog", "geist-monitor", "", "", ""),
+    ],
+)
+async def test_printer_and_room_sensor_walk_discovery_and_software(monkeypatch, key, platform, model, serial, version):
+    rows = _walk_fixture(dd.loaded().by_type[key])["walk"]
+    _fake_snmp_agent(monkeypatch, rows)
+    device = await snmp._snmp_get("192.0.2.16", 1.0, _V2C)
+    assert device is not None
+    # Neither kind has a category of its own: the map draws it by its type.
+    assert (device["device_type"], device["device_category"]) == (key, "")
+    assert device["sys_name"] == "device-1.example.com"
+    assert (device["model"], device["serial_number"], device["software_version"]) == (model, serial, version)
+    assert classify_host(key, model, version) == (platform, version)
+    # A version stored on the host some other way is tracked under the platform.
+    assert classify_host(key, model, "4.1.0") == (platform, "4.1.0")
+
+
+async def test_a_low_printer_supply_raises_no_alert(monkeypatch):
+    """The printer walk has a toner at 8 of 100, a warning device status and
+    a printer alert: readings only."""
+    printer = dd.loaded().by_type["printer"]
+    assert printer.plan == () and all(entry.metric.startswith("custom_printer_") for entry in printer.readings)
+    rows = _walk_fixture(printer)["walk"]
+    group_id, host_id = await add_host("printer")
+    result = await poll(monkeypatch, {**(await db.get_host(host_id)), "group_id": group_id}, Agent(rows, rows))
+    assert result["custom_metrics"]["custom_printer_supply_level"] == 8
+    await evaluate(host_id, group_id, result)
+    assert await open_alerts(host_id) == {}
+
+
+async def test_a_room_sensor_in_alarm_raises_the_temperature_alert(monkeypatch):
+    """The walk has one sensor the unit holds in critical, and a leak input
+    in alarm that is a reading."""
+    rows = dict(_walk_fixture(dd.loaded().by_type["apc_netbotz"])["walk"])
+    group_id, host_id = await add_host("apc_netbotz")
+    host = {**(await db.get_host(host_id)), "group_id": group_id}
+    result = await poll(monkeypatch, host, Agent(rows, rows))
+    assert result["custom_metrics"]["custom_netbotz_input_alarm"] == 3
+    await evaluate(host_id, group_id, result)
+    alerts = await open_alerts(host_id)
+    assert set(alerts) == {f"{host_id}:temperature_alarm:1.2"}
+    assert alerts[f"{host_id}:temperature_alarm:1.2"]["severity"] == "critical"
+    # The unit holds the sensor as normal again: the next poll resolves it.
+    rows["1.3.6.1.4.1.318.1.1.10.4.2.3.1.8.1.2"] = 1
+    await evaluate(host_id, group_id, await poll(monkeypatch, host, Agent(rows, rows)))
+    assert await open_alerts(host_id) == {}
+
+
 def test_support_file_hides_the_access_points_of_a_wireless_controller():
     """An access point's name, serial number and location, a network name,
     and the AP MAC address in the index of the Ruckus access point tables."""
@@ -1480,6 +1580,9 @@ def test_every_builtin_file_loads():
 # The kinds of device Plexus did not read before their definition: a file of
 # these says what is read, so nothing is there to compare it with.
 NEW_KINDS = {
+    "printer",
+    "apc_netbotz",
+    "geist_watchdog",
     "ruckus_smartzone",
     "extreme_wireless",
     "ubiquiti_unifi_ap",

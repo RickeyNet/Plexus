@@ -943,6 +943,37 @@ name, the interfaces and the uptime, and feeds the
   have no unit: the total is kept as a reading of unknown unit.
 
 The three are checked against invented walks, not live devices.
+
+Three definitions cover printers and room sensor units: **printers**
+(`printer`), the **APC NetBotz Rack Monitor** (`apc_netbotz`) and the
+**Vertiv Geist environmental monitor** (`geist_watchdog`, also sold under
+the Geist name). Each reads the name, the interfaces and the uptime:
+
+- A printer of any maker that serves the standard Printer MIB is
+  recognised. Discovery reads its model and serial number. Under
+  **Readings** the device page shows its status, the level and capacity
+  of each toner or ink supply and each paper tray, the lifetime count and
+  what the printer itself reports as wrong. A low supply is information:
+  it raises no alert. Add an alert rule on `custom_printer_supply_level`
+  (the lowest level) if you want one. Levels are in the unit the printer
+  uses (sheets, grams, percent): compare a level with its capacity. The
+  standard MIB has no firmware version.
+- An APC NetBotz Rack Monitor gives its model, serial number and
+  firmware, each sensor's temperature and humidity and each contact
+  input's state (a door switch, a leak rope). A sensor the unit itself
+  holds in warning or critical raises the temperature alert, by the
+  thresholds set on the unit. An open door or water is shown under
+  **Readings** and raises no alert of its own: add an alert rule on
+  `custom_netbotz_input_alarm` (3 is critical) for one. Temperatures are
+  in the scale set on the unit.
+- A Vertiv Geist monitor is recognised and monitored for reachability
+  only. Vertiv gives its MIB as a download from the unit, which was not
+  available, so its sensors are not read yet.
+
+The three are checked against invented walks, not live units. Neither kind
+has a map category of its own (see the
+[coverage page](vendor-monitoring-coverage.md)).
+
 Three definitions cover storage systems: **TrueNAS** (`truenas`), **NetApp
 ONTAP** (`netapp_ontap`) and **QNAP NAS** (`qnap_nas`). Each reads the name
 and the interfaces. What else is read depends on what the maker publishes:

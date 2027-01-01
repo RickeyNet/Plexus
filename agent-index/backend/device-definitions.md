@@ -59,6 +59,15 @@ with invented rows, not in the walk: an AP table indexed by a MAC address
 has more index parts than a walk allows. A table whose rows are indexed by
 a text (the SmartZone node table, by serial number) cannot be an identity
 source: state it as a gap.
+`printer.yaml` is matched by one `answers` instance of the standard
+Printer MIB (device 1 of its table), which is also in `_IDENTITY_OIDS`.
+Its supplies, trays and alerts are table readings only, so a low supply
+raises nothing; the tables are indexed by the device and a row number
+(`_INDEX_ARCS`). `apc_netbotz.yaml` declares the sensors' alarm state as
+a temperature table with the device's severities and reads doors and
+leak inputs as readings: no check kind exists for a contact input.
+`geist_watchdog.yaml` has no reading: its maker's MIB was not reviewed.
+None of the three has a category (no printer or sensor category exists).
 
 1. Add `netcontrol/device_definitions/<key>.yaml`. Use schema 1, a unique key
    matching the filename, revision 1 (increase on edits), title, vendor, device

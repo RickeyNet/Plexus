@@ -97,6 +97,12 @@ PLATFORMS: dict[str, dict[str, Any]] = {
     "smartzone": {"label": "Ruckus SmartZone", "psirt": None},
     "extreme-wireless": {"label": "Extreme wireless controller", "psirt": None},
     "unifi-ap": {"label": "Ubiquiti UniFi access point firmware", "psirt": None},
+    # Printers and room sensor units recognised by a device definition. The
+    # standard Printer MIB has no version object and the Geist MIB was not
+    # reviewed: their entries are for a version a person stores.
+    "printer-firmware": {"label": "Printer firmware", "psirt": None},
+    "netbotz": {"label": "APC NetBotz Rack Monitor", "psirt": None},
+    "geist-monitor": {"label": "Vertiv Geist environmental monitor", "psirt": None},
     # An APC Smart-UPS host is two tracked devices: its Network Management
     # Card (the host's own version, the card's AOS firmware) and the UPS
     # behind it (``UPS_FIRMWARE_PLATFORM``, from the poll's PowerNet-MIB read).
@@ -171,6 +177,9 @@ DEVICE_TYPE_PLATFORMS = {
     "ruckus_smartzone": "smartzone",
     "extreme_wireless": "extreme-wireless",
     "ubiquiti_unifi_ap": "unifi-ap",
+    "printer": "printer-firmware",
+    "apc_netbotz": "netbotz",
+    "geist_watchdog": "geist-monitor",
     "apc_ups": "apc-nmc",
     "synology_dsm": "dsm",
 }

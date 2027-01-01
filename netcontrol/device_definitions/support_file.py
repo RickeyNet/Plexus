@@ -46,6 +46,10 @@ _CHECKPOINT_TUNNEL_ENTRY = "1.3.6.1.4.1.2620.500.9002.1."
 # radio or WLAN index after it in the tables below the AP table.
 _RUCKUS_AP_TABLES = "1.3.6.1.4.1.25053.1.8.1.1.1.2."
 _RUCKUS_COLUMN_ARCS = _RUCKUS_AP_TABLES.count(".") + 3  # table, entry, column
+# PowerNet-MIB memSensorsStatusTable and memInputsStatusTable (APC modular
+# environmental manager): a row's index is the module number and then the
+# sensor or input number.
+_APC_TWO_PART_TABLES = ("1.3.6.1.4.1.318.1.1.10.4.2.3.1.", "1.3.6.1.4.1.318.1.1.10.4.3.2.1.")
 
 # Columns whose whole value is one kind of private text.
 _FIELDS = {
@@ -73,6 +77,18 @@ _FIELDS = {
     "1.3.6.1.4.1.4329.15.3.5.1.2.1.29": "name",  # apHostname
     "1.3.6.1.4.1.4329.15.3.5.1.2.1.30": "location",  # apLocation
     "1.3.6.1.4.1.41112.1.6.1.2.1.6": "name",  # unifiVapEssId (a network name)
+    # APC environmental monitors (PowerNet-MIB): the unit's and its modules'
+    # serial numbers, and the names and places people give modules, sensors
+    # and contact inputs (a room, a rack, a customer).
+    "1.3.6.1.4.1.318.1.1.10.3.1.1": "name",  # emsIdentEMSName
+    "1.3.6.1.4.1.318.1.1.10.3.1.6": "serial",  # emsIdentSerialNumber
+    "1.3.6.1.4.1.318.1.1.10.4.1.2.1.2": "name",  # memModulesStatusModuleName
+    "1.3.6.1.4.1.318.1.1.10.4.1.2.1.3": "location",  # memModulesStatusModuleLocation
+    "1.3.6.1.4.1.318.1.1.10.4.1.2.1.5": "serial",  # memModulesStatusSerialNumber
+    "1.3.6.1.4.1.318.1.1.10.4.2.3.1.3": "name",  # memSensorsStatusSensorName
+    "1.3.6.1.4.1.318.1.1.10.4.2.3.1.4": "location",  # memSensorsStatusSensorLocation
+    "1.3.6.1.4.1.318.1.1.10.4.3.2.1.3": "name",  # memInputsStatusInputName
+    "1.3.6.1.4.1.318.1.1.10.4.3.2.1.4": "location",  # memInputsStatusInputLocation
     # ATEN-IPMI-MIB (Supermicro BMC): its user table answers the user names
     # and the passwords; they are replaced as a community string is.
     "1.3.6.1.4.1.21317.1.9.1.2": "community",  # username
@@ -215,10 +231,14 @@ def _address(text: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
 def _field(oid: str) -> str | None:
     """The kind of private text the whole value of an instance is, by its
     column: the instance less its last arc, or, in the Ruckus access point
-    tables, less its whole index."""
-    kind = _FIELDS.get(oid.rpartition(".")[0])
+    tables, less its whole index; in the APC sensor and input tables, less
+    the module and the sensor or input number."""
+    column = oid.rpartition(".")[0]
+    kind = _FIELDS.get(column)
     if kind is None and oid.startswith(_RUCKUS_AP_TABLES):
         kind = _FIELDS.get(".".join(oid.split(".")[:_RUCKUS_COLUMN_ARCS]))
+    if kind is None and oid.startswith(_APC_TWO_PART_TABLES):
+        kind = _FIELDS.get(column.rpartition(".")[0])
     return kind
 
 
