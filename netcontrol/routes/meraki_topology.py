@@ -110,7 +110,7 @@ from netcontrol.integrations.bigip.client import (
     BigIpClient,
     validate_base_url as validate_bigip_base_url,
 )
-from netcontrol.integrations.bigip.collector import collect_bigip
+from netcontrol.integrations.bigip.collector import collect_bigip, collect_network
 from netcontrol.integrations.bigip.normalize import build_snapshot as build_bigip_snapshot
 from netcontrol.integrations.cato.client import (
     DEFAULT_BASE_URL as CATO_BASE_URL,
@@ -1706,6 +1706,10 @@ async def _collect_bigip(org: dict, password: str, progress) -> dict:
     progress({"phase": "signing in"})
     async with await _bigip_client(org, password) as client:
         raw = await collect_bigip(client, lambda label: progress({"phase": label}))
+        # What the map and path trace read beside the pass, unless the pass
+        # ended early on a failure that would only repeat.
+        if raw["parts"]["devices"]["complete"] and not any(p["reason"] == "not_read" for p in raw["parts"].values()):
+            raw["network"] = await collect_network(client, lambda label: progress({"phase": label}))
     # The collector keeps optional failures as warnings. Without the device
     # list there is no usable inventory: keep the last good snapshot instead.
     devices = raw["parts"]["devices"]

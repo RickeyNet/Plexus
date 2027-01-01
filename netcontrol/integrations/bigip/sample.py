@@ -20,7 +20,7 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-from netcontrol.integrations.bigip.collector import READS, self_device, statistics_tree
+from netcontrol.integrations.bigip.collector import NETWORK_READS, READS, self_device, statistics_tree
 
 BIGIP_URL = "https://bigip-a.example.com"
 SAMPLE_USERNAME = "plexus-audit"
@@ -54,6 +54,20 @@ VIRTUAL_STATUS_PATH = "/mgmt/tm/ltm/virtual/stats"
 POOL_PATH = "/mgmt/tm/ltm/pool"
 POOL_STATUS_PATH = "/mgmt/tm/ltm/pool/members/stats"
 VOLUME_PATH = "/mgmt/tm/sys/software/volume"
+SELF_IP_PATH = "/mgmt/tm/net/self"
+ROUTE_PATH = "/mgmt/tm/net/route"
+SNAT_POOL_PATH = "/mgmt/tm/ltm/snatpool"
+
+# The network of the pair: clients reach the virtual addresses on the
+# external VLAN, the pool members are on the internal one.
+VLAN_EXTERNAL = "/Common/external"
+VLAN_INTERNAL = "/Common/internal"
+SELF_EXTERNAL = "203.0.113.2"
+SELF_INTERNAL = "198.51.100.2"
+FLOATING_INTERNAL = "198.51.100.1"
+GATEWAY = "203.0.113.254"
+SNAT_POOL = "/Shop/snat_shop"
+SNAT_POOL_ADDRESS = "198.51.100.5"
 
 
 def _link(path: str, full_path: str = "") -> str:
@@ -287,6 +301,35 @@ _VOLUMES = [
 ]
 
 
+def _self_ip(name: str, address: str, vlan: str, *, floating: bool = False) -> dict[str, Any]:
+    return _named(
+        SELF_IP_PATH,
+        f"/Common/{name}",
+        "tm:net:self:selfstate",
+        address=address,
+        vlan=vlan,
+        floating="enabled" if floating else "disabled",
+        trafficGroup=TRAFFIC_GROUP if floating else "/Common/traffic-group-local-only",
+    )
+
+
+_SELF_IPS = [
+    _self_ip("self_external", f"{SELF_EXTERNAL}/24", VLAN_EXTERNAL),
+    _self_ip("self_internal", f"{SELF_INTERNAL}/24", VLAN_INTERNAL),
+    _self_ip("float_internal", f"{FLOATING_INTERNAL}/24", VLAN_INTERNAL, floating=True),
+]
+
+_ROUTES = [
+    _named(ROUTE_PATH, "/Common/default_gateway", "tm:net:route:routestate", network="default", gw=GATEWAY),
+]
+
+_SNAT_POOLS = [
+    _named(
+        SNAT_POOL_PATH, SNAT_POOL, "tm:ltm:snatpool:snatpoolstate", members=[f"/Common/{SNAT_POOL_ADDRESS}"]
+    ),
+]
+
+
 def collections() -> dict[str, list[dict[str, Any]]]:
     """The items of each configuration collection, by path (a fresh copy)."""
     return copy.deepcopy(
@@ -297,6 +340,9 @@ def collections() -> dict[str, list[dict[str, Any]]]:
             VIRTUAL_PATH: _VIRTUALS,
             POOL_PATH: _POOLS,
             VOLUME_PATH: _VOLUMES,
+            SELF_IP_PATH: _SELF_IPS,
+            ROUTE_PATH: _ROUTES,
+            SNAT_POOL_PATH: _SNAT_POOLS,
         }
     )
 
@@ -445,4 +491,8 @@ def build_sample_raw() -> dict[str, Any]:
         else:
             raw[read.key] = statistics_tree(status[path]["entries"])
     raw["source"] = self_device(raw["devices"])
+    raw["network"] = {"parts": {}}
+    for read in NETWORK_READS:
+        assert read.shape is not None
+        raw["network"][read.key] = [read.shape(item) for item in config[read.paths[0]]]
     return raw

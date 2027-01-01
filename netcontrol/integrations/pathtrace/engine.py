@@ -14,7 +14,8 @@ and VNets (``cloud``) and the blocks built for inventory hosts
      lower metric
   4. the rule sets applied on the way out, and those applied to all traffic
      (FTD access control, which matches the zones of both interfaces)
-  5. source NAT; out into a device's own network that was not collected
+  5. source NAT (on the way to another device; a BIG-IP's also where it
+     delivers the flow itself); out into a device's own network that was not collected
      (an interface with ``behind_ip``), the device's local address: where a
      client table placed it (``placements``), else not known. A block with
      an ``egress_policy`` (the Cato Cloud's network rules) decides the
@@ -163,6 +164,8 @@ _MISSING_SETS = {
     # An Appgate Gateway's entitlements, applied to every flow it forwards.
     "Entitlements": ("any", POLICY),
     "Allowed destinations": ("any", POLICY),
+    # What a BIG-IP listens for: it drops a flow no virtual server takes.
+    "Virtual servers": ("traffic", POLICY),
 }
 _STATELESS_MISSING = ("Switch ACL", "Access lists")
 # Destination NAT a flow from the WAN may meet.
@@ -206,8 +209,14 @@ _NAT_KINDS = {
     "vip": "Virtual IP",
     "policy_nat": "Policy NAT",
     "central_snat": "Central SNAT",
+    "virtual_server": "Virtual server",
+    "snat_automap": "SNAT automap",
+    "snat_pool": "SNAT pool",
 }
 _MERAKI_DNAT = ("one_to_one", "port_forward", "one_to_many")
+# Source NAT a device applies to a flow it delivers on a connected network
+# too (a BIG-IP's, towards a pool member): the replies come back to it.
+_DELIVERY_SNAT = ("snat_automap", "snat_pool")
 # The evaluators of a block's ``egress_policy``, by its ``kind``.
 _EGRESS_POLICIES = {cato_network_rules.KIND: cato_network_rules.trace_egress}
 _LINK_WORDS = {
@@ -601,7 +610,7 @@ def _and(names: list[str]) -> str:
     return f"{', '.join(names[:-1])} and {names[-1]}"
 
 
-_PLURAL_WORDS = ("rules", "routes", "policies", "lists", "ranges", "groups", "objects")
+_PLURAL_WORDS = ("rules", "routes", "policies", "lists", "ranges", "groups", "objects", "servers")
 
 
 def _plural(name: str) -> bool:
@@ -1107,6 +1116,12 @@ class Tracer:
                     public = net(cidr) if str(cidr).lower() not in ("any", "interface") else None
                     if public is not None and public.prefixlen > 0:
                         self.nat_owner.append((public, gid))
+            # Addresses the device answers for that no interface has (the
+            # virtual servers of a BIG-IP), whatever it does with the flow.
+            for cidr in (block or {}).get("virtual_addresses") or []:
+                listed = net(cidr)
+                if listed is not None and listed.prefixlen > 0:
+                    self.nat_owner.append((listed, gid))
 
         # The clouds, with the instances that are a device the trace follows itself.
         self.clouds: dict[int, CloudAdapter] = {}
@@ -2796,6 +2811,15 @@ class Tracer:
                 )
                 items.append(item(ROUTE, UNKNOWN, source, text))
                 return self._stop(walk, ctx)
+            listener = None if walk.reply else self._virtual_holder(walk.dest, gid, flow.dst, egress)
+            if listener is not None:
+                # The end asked about answers for the address without having
+                # it on an interface: it takes the flow and decides it.
+                text = f"{route['prefix']} is connected on {name}: {self.label(walk.dest)} answers for {show(flow.dst)}."
+                items.append(item(ROUTE, OK, source, text))
+                self._route_info(route_notes, walk, ctx)
+                target = {"node": walk.dest, "out": name, "out_kind": _iface_class(egress), "interface": listener}
+                return self._leave(at, walk, block, ctx, egress, target, route)
             wrong = self._elsewhere(walk, gid, str((egress or {}).get("name") or ""))
             if wrong is not None:
                 items.append(item(ROUTE, INFO, source, f"{route['prefix']} is connected on {name}."))
@@ -2813,6 +2837,11 @@ class Tracer:
                     items.append(item(NOTE, UNKNOWN, note_name, text))
             if _blocked(items):
                 return self._stop(walk, ctx)
+            if not walk.reply and any(
+                isinstance(e, dict) and e.get("kind") in _DELIVERY_SNAT for e in block.get("nat") or []
+            ):
+                # The server sees the translated source, and answers to it.
+                self._snat(gid, block, ctx, egress, "lan", route, walk)
             self._routed_on_note(walk, gid, str((egress or {}).get("name") or ""))
             walk.delivered = True
             self._leftover_notes(walk, ctx)
@@ -2837,6 +2866,29 @@ class Tracer:
                 lookup["text"] += f" No other route covers {show(flow.dst)}, a private address."
             self._route_info(route_notes, walk, ctx)
         return self._leave(at, walk, block, ctx, target.get("egress", egress), target, route)
+
+    def _virtual_holder(self, dest: Any, gid: Any, network: Network, egress: dict | None) -> str | None:
+        """For a flow the device ``gid`` delivers on a connected network:
+        the interface of ``dest``, the end asked about, on that network
+        (``""`` when none is known), when ``dest`` is another device that
+        answers for all of ``network`` without having it on an interface
+        (``virtual_addresses`` of its block). ``None`` otherwise: the flow
+        is delivered where it is."""
+        if dest is None or dest == gid or dest not in self.nodes:
+            return None
+        block = self.forwarding(dest)[0] or {}
+        listed = [str(c) for c in block.get("virtual_addresses") or []]
+        if not listed or cover(listed, network) != FULL:
+            return None
+        near = net((egress or {}).get("ip"))
+        for wanted in (near, network):
+            if wanted is None:
+                continue
+            for entry in block.get("interfaces") or []:
+                cidr = net(entry.get("cidr")) if isinstance(entry, dict) else None
+                if cidr is not None and cidr.version == wanted.version and contains(cidr, wanted):
+                    return str(entry.get("of") or entry.get("name") or "")
+        return ""
 
     def _policy_route(
         self, block: dict, walk: _Walk, ctx: _Hop, interfaces: list[dict], vrf: str
@@ -3588,6 +3640,7 @@ class Tracer:
             if consulted is None:
                 items.append(self._undecided(name, walk, ctx))
                 continue
+            policy = self._translated_here(gid, policy, walk)
             found, goes_past = self._evaluate(policy, flow, ctx.in_zone, out_zone, walk.reply, past)
             items.extend(found)
             past = goes_past or past
@@ -3598,6 +3651,24 @@ class Tracer:
                         each.update(status=INFO, text=_NOTHING_LEFT)
             if any(i["status"] == BLOCKED for i in found):
                 return
+
+    @staticmethod
+    def _translated_here(gid: Any, policy: dict, walk: _Walk) -> dict:
+        """``policy`` without the rules bound to a destination NAT of this
+        device (``translated_by``: the name of the NAT entry) that did not
+        translate this flow: such a rule stands for what the entry lets
+        through, and a flow sent straight to the translated address is not
+        its traffic."""
+        rules = policy.get("rules") or []
+        if not any(isinstance(r, dict) and r.get("translated_by") for r in rules):
+            return policy
+        done = {
+            str(s.get("name") or "")
+            for s in walk.sessions.get(gid, [])
+            if s["field"] == "dst" and s["translated"].overlaps(walk.flow.dst)
+        }
+        kept = [r for r in rules if not isinstance(r, dict) or not r.get("translated_by") or r["translated_by"] in done]
+        return {**policy, "rules": kept}
 
     def _evaluate(
         self,
@@ -3759,7 +3830,13 @@ class Tracer:
                 text += "; only part of the traffic asked about is translated"
             items.append(item(NAT, status, where, text + ".", index))
             walk.sessions.setdefault(gid, []).append(
-                {"field": "dst", "original": flow.dst, "translated": translated, "where": where}
+                {
+                    "field": "dst",
+                    "original": flow.dst,
+                    "translated": translated,
+                    "where": where,
+                    "name": str(entry.get("name") or ""),
+                }
             )
             allowed = entry.get("allowed_src") or ["any"]
             allowed_match = cover(allowed, flow.src)

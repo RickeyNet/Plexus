@@ -80,6 +80,52 @@ in and out, with daily summaries. Traffic is the average in bits per second
 between collections. The first reading, a counter reset or a gap over
 three hours gives no rate. The source does not measure latency, jitter or loss.
 
+## Topology map and path trace
+
+The appliance that answers is drawn with its failover peer, joined by an HA
+link, and with a link to the gateway of each static route. A gateway that
+is an inventory device is that device on the map. The appliance's details
+list its **Connected subnets** (one row per self address, with its VLAN)
+and **Static routes**; the subnets can be picked as the ends of a path.
+
+In [Path Mode](path-trace.md) a flow to a virtual server goes through the
+appliance:
+
+- The virtual server that listens for the address, port, protocol, source
+  and VLAN translates the destination to a pool member that is up. Members
+  that are down, disabled or forced offline are passed over. One member is
+  followed; the hop names the pool and the member.
+- Automap changes the source to a floating self address of the VLAN that
+  reaches the member, or to the fixed one when there is none. A SNAT pool
+  changes it to the pool's first address. The replies are translated back
+  both ways.
+- The appliance drops what no virtual server listens for, a flow sent
+  straight to a pool member included. A forwarding virtual server routes
+  its traffic on unchanged.
+- **Blocked**: the virtual server is disabled or of the reject type, has no
+  pool, or no member of its pool is up.
+- **Could not be decided**: an iRule is attached, the pool or the state of
+  its members was not read, no monitor checks the members, the SNAT pool
+  was not read, address translation is off, or an address is in a route
+  domain other than 0. The hop says which.
+
+The most specific virtual server decides, as on the appliance: the longest
+destination mask, then the longest source mask, then a port before any
+port. A disabled virtual server keeps its address, so a wider one does not
+take its traffic.
+
+For this Plexus reads three more collections with the same account: the
+self addresses (`/mgmt/tm/net/self`), the static routes
+(`/mgmt/tm/net/route`) and the SNAT pools (`/mgmt/tm/ltm/snatpool`). A read
+the account may not make is a warning on the source and changes nothing
+about availability. Without the self addresses the appliance is on the map
+with no networks and a trace passes it undecided; without the routes a flow
+that needs one is undecided.
+
+A standby appliance carries no traffic and gets no networks of its own: add
+the active one as a source, or both, and the map shows the networks from
+the one that is active.
+
 ## Software versions, advisories and end of support
 
 Each collection puts the appliance and every peer it lists on the
@@ -122,6 +168,13 @@ independently, set their monitoring mode to **Ping**. The collection
 reports software versions; advisories and end-of-support dates need manual
 entry or import, as described above.
 There is no separate status pass between collections.
+Path trace follows one pool member per virtual server and reads the
+appliance as of the last collection: a member that went down since is
+still followed until the next one. Local traffic policies, packet filters,
+SNAT and NAT objects outside virtual servers, dynamic routes and route
+domains other than 0 are not read. The names of the three network
+collections and of the forwarding and reject properties come from the
+vendor's documentation and have not been checked on an appliance.
 Releases before 13.1 are refused when identified.
 The sample is based on documentation; live release and role coverage
 has not been verified.

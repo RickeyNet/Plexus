@@ -84,7 +84,10 @@ Out: BIG-IQ, BIG-IP Next, the F5OS platform layer itself, F5 Distributed
 Cloud, and the DNS, access, web application firewall and network firewall
 modules. No configuration writes, no command execution, no archive or key
 download, no traffic capture. Path trace through a BIG-IP is a later design;
-this one only stores the translation facts it will need.
+this one only stores the translation facts it will need. (Built since:
+`netcontrol/integrations/bigip/forwarding.py`, from rows 9, 12 to 14 and 16
+and the static routes, `/mgmt/tm/net/route`; see
+`docs/f5-big-ip.md`, "Topology map and path trace".)
 
 ## Sign-in with a read-only account
 

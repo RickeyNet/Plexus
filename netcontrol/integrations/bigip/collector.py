@@ -4,7 +4,9 @@ Design: ``docs/superpowers/specs/2026-12-31-f5-big-ip-integration-design.md``
 ("The calls", rows 3 to 10, 12, 13 and 19; "Large installs"). It reads the
 devices, the high availability state (device groups, traffic groups, and the
 failover and configuration sync status), the virtual servers and the pools
-with their members, part by part and page by page.
+with their members, part by part and page by page. ``collect_network``
+reads, apart from a pass, what the topology map and path trace need (rows
+14 and 16 and the static routes).
 
 A partial read proves nothing about the rest
 --------------------------------------------
@@ -101,6 +103,10 @@ VIRTUAL_FIELDS = (
     "vlansEnabled",
     "vlansDisabled",
     "rules",
+    # The kinds of virtual server that take traffic without a pool, or refuse it.
+    "ipForward",
+    "l2Forward",
+    "reject",
 )
 SOURCE_TRANSLATION_FIELDS = ("type", "pool")
 PROFILE_FIELDS = (*_NAMES, "context")
@@ -126,6 +132,9 @@ MEMBER_FIELDS = (
     "ephemeral",
 )
 VOLUME_FIELDS = ("name", "active", "product", "version", "build", "basebuild", "status")
+SELF_IP_FIELDS = (*_NAMES, "address", "vlan", "floating", "trafficGroup")
+ROUTE_FIELDS = (*_NAMES, "network", "gw", "tmInterface", "blackhole", "pool")
+SNAT_POOL_FIELDS = (*_NAMES, "members")
 
 _EXPAND = {"expandSubcollections": "true"}
 
@@ -190,6 +199,18 @@ def _pool(item: dict[str, Any]) -> dict[str, Any]:
 
 def _volume(item: dict[str, Any]) -> dict[str, Any]:
     return pick(item, VOLUME_FIELDS)
+
+
+def _self_ip(item: dict[str, Any]) -> dict[str, Any]:
+    return pick(item, SELF_IP_FIELDS)
+
+
+def _route(item: dict[str, Any]) -> dict[str, Any]:
+    return pick(item, ROUTE_FIELDS)
+
+
+def _snat_pool(item: dict[str, Any]) -> dict[str, Any]:
+    return pick(item, SNAT_POOL_FIELDS)
 
 
 # ── Statistics ───────────────────────────────────────────────────────────────
@@ -267,6 +288,8 @@ SECTION_HA = "high_availability"
 SECTION_VIRTUAL_SERVERS = "virtual_servers"
 SECTION_POOLS = "pools"
 SECTIONS = (SECTION_DEVICES, SECTION_HA, SECTION_VIRTUAL_SERVERS, SECTION_POOLS)
+# Read by ``collect_network``, apart from the sections of a pass.
+SECTION_NETWORK = "network"
 
 DEVICES_READ = Read(
     "devices", SECTION_DEVICES, "devices", ("/mgmt/tm/cm/device",), _device, select=DEVICE_FIELDS, counted=True
@@ -307,6 +330,17 @@ READS: tuple[Read, ...] = (
         "pool and member status",
         ("/mgmt/tm/ltm/pool/members/stats", "/mgmt/tm/ltm/pool/stats"),
     ),
+)
+
+
+# What the topology map and path trace need beside a pass (design rows 14
+# and 16, and the route table): the self addresses with their VLANs, the
+# static routes and the SNAT pools. They are no part of ``READS``: a device
+# or an account that refuses them keeps its availability readings complete.
+NETWORK_READS: tuple[Read, ...] = (
+    Read("self_ips", SECTION_NETWORK, "self IP addresses", ("/mgmt/tm/net/self",), _self_ip),
+    Read("routes", SECTION_NETWORK, "routes", ("/mgmt/tm/net/route",), _route),
+    Read("snat_pools", SECTION_NETWORK, "SNAT pools", ("/mgmt/tm/ltm/snatpool",), _snat_pool),
 )
 
 
@@ -461,3 +495,36 @@ async def collect_bigip(
         "errors": errors,
         "stats": dict(client.stats),
     }
+
+
+async def collect_network(
+    client: BigIpClient,
+    progress: Callable[[str], None] | None = None,
+    *,
+    page_size: int | None = None,
+) -> dict[str, Any]:
+    """The ``NETWORK_READS`` of the BIG-IP behind ``client``, after a pass
+    (``collect_bigip``) on the same sign-in. Never raises: each read is a
+    list, or ``None`` when it failed, with its outcome under ``parts`` as a
+    pass reports it. A failure that would repeat ends the reads."""
+    found: dict[str, Any] = {"parts": {}}
+    stopped = ""
+    for read in NETWORK_READS:
+        part = _new_part()
+        found["parts"][read.key] = part
+        found[read.key] = None
+        if stopped:
+            part.update(error=f"not read: {stopped}", reason="not_read")
+            continue
+        if progress is not None:
+            progress(f"big-ip {read.label}")
+        try:
+            items, pages, count = await _run(client, read, page_size)
+        except BigIpApiError as exc:
+            part.update(error=_error_text(exc), reason=exc.kind)
+            if exc.stop:
+                stopped = part["error"]
+            continue
+        found[read.key] = items
+        part.update(complete=True, items=count, pages=pages)
+    return found
