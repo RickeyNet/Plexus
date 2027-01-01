@@ -216,11 +216,8 @@ def _member(item: dict[str, Any]) -> dict[str, Any]:
 
 def _pool(item: dict[str, Any]) -> dict[str, Any]:
     kept = pick(item, POOL_FIELDS)
-    found = item.get("membersReference")
-    items = found.get("items") if isinstance(found, dict) else None
-    kept["members"] = (
-        [_member(child) for child in items if isinstance(child, dict)] if isinstance(items, list) else None
-    )
+    items = _children(item, "membersReference", (*MEMBER_FIELDS, "fqdn"))
+    kept["members"] = [_member(child) for child in items] if items is not None else None
     return kept
 
 
@@ -486,6 +483,17 @@ def is_true(value: Any) -> bool:
 def self_device(devices: list[dict[str, Any]] | None) -> dict[str, Any]:
     """The entry of the device that answered, among the devices it lists."""
     return next((device for device in devices or [] if is_true(device.get("selfDevice"))), {})
+
+
+def management_ip(device: dict) -> str:
+    return str(device.get("managementIp") or "").strip().split("/")[0]
+
+
+def device_key(device: dict) -> str:
+    """The inventory source link for this appliance, including on a pair."""
+    serial = str(device.get("chassisId") or "").strip()
+    ip = management_ip(device)
+    return f"d:{serial or device.get('fullPath') or device.get('hostname') or device.get('name') or ip}"
 
 
 def version_tuple(version: str) -> tuple[int, int] | None:

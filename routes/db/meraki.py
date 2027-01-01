@@ -24,6 +24,7 @@ __all__ = [
     "create_meraki_org",
     "get_meraki_org",
     "get_meraki_org_by_name",
+    "get_device_source_candidates",
     "list_meraki_orgs",
     "MerakiOrgChanged",
     "update_meraki_org",
@@ -173,6 +174,26 @@ async def get_meraki_org_by_name(name: str) -> dict | None:
     try:
         cursor = await db.execute(f"SELECT {_ORG_COLUMNS} FROM meraki_orgs WHERE name = ?", (name,))
         return _org_row(await cursor.fetchone())
+    finally:
+        await db.close()
+
+
+async def get_device_source_candidates(provider: str, device_id: str, ip_address: str, org_id: str) -> list[dict]:
+    """For a linked device, find its import source and any source pinned
+    to its own appliance. Keep credential-free samples on their own link."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            """SELECT h.id AS host_id, h.source_org_ref, s.id AS org_ref, s.org_id
+               FROM hosts h
+               JOIN meraki_orgs linked ON linked.id = h.source_org_ref AND linked.provider = h.source_provider
+               JOIN meraki_orgs s ON s.provider = h.source_provider
+                 AND (s.id = h.source_org_ref OR
+                      (s.org_id = ? AND s.org_id <> '' AND s.api_key_enc <> '' AND linked.api_key_enc <> ''))
+               WHERE h.source_provider = ? AND h.source_device_id = ? AND h.ip_address = ?""",
+            (org_id, provider, device_id, ip_address),
+        )
+        return rows_to_list(await cursor.fetchall())
     finally:
         await db.close()
 

@@ -14,6 +14,7 @@ from netcontrol.integrations.availability import extract_entity_states
 from netcontrol.integrations.bigip import sample
 from netcontrol.integrations.bigip.client import BigIpClient
 from netcontrol.integrations.software.versions import snapshot_devices
+from netcontrol.mcp.redact import MASK
 
 from mcp_helpers import admin_client, user_client
 from saml_fake import make_key_and_cert
@@ -105,6 +106,157 @@ def test_add_check_edit_collect_import_and_remove(api, server):
     assert api.delete(path).status_code == 200
     assert api.get(snapshot).status_code == 404 and api.post(f"{path}/validate").status_code == 404
     assert len(api.get(f"/api/inventory/{group}/hosts").json()) == 2
+
+
+@pytest.fixture
+def pair(api):
+    path = f"/api/sources/{_add(api)['id']}"
+    assert _build(api, path)["status"] == "completed"
+    devices = api.get(f"{path}/importable-devices").json()["devices"]
+    imported = api.post(
+        f"{path}/import-devices", json={"device_keys": [d["key"] for d in devices], "new_group_name": "Pair"}
+    ).json()
+    group = imported["group"]["id"]
+    hosts = api.get(f"/api/inventory/{group}/hosts").json()
+    ids = {h["ip_address"]: h["id"] for h in hosts}
+    return path, group, ids["192.0.2.11"], ids["192.0.2.12"]
+
+
+def test_bigip_backup_diff_search_masking_drift_and_no_restore(api, server, pair):
+    path, group, host, peer = pair
+    backups = "/api/config-backups"
+    drift = "/api/config-drift"
+    target = {"host_id": host}
+    assert api.post(f"{drift}/check", json=target).status_code == 409
+    assert _build(api, path)["status"] == "completed"
+    first, = api.get(backups).json()
+    assert first["host_id"] == host and first["capture_method"] == "bigip-api"
+    assert api.post(f"{drift}/check", json={"host_id": peer}).status_code == 409
+    text = api.get(f"{backups}/{first['id']}").json()["config_text"]
+    assert sample.VS_WWW_HTTPS in text and sample.POOL_COMMON_WEB in text and sample.GATEWAY in text
+    assert "MUST-NOT-BE-KEPT" not in text and sample.SAMPLE_PASSWORD not in text and "TOKEN-" not in text
+    assert api.post(f"{drift}/baselines", json={**target, "config_text": text}).status_code == 201
+
+    # A status change and a different return order are not configuration changes.
+    pools = server.collections[sample.POOL_PATH]
+    members = pools[0]["membersReference"]["items"]
+    members[0].update(state="down", session="monitor-disabled")
+    members.reverse()
+    pools.reverse()
+    assert _build(api, path)["status"] == "completed"
+    assert [row["id"] for row in api.get(backups).json()] == [first["id"]]
+    assert not api.post(f"{drift}/check", json=target).json()["drifted"]
+
+    server.collections[sample.VIRTUAL_PATH][0].update(
+        destination="/Common/203.0.113.99:443", description="checkout password invented-login"
+    )
+    policy = api.post(f"{backups}/policies", json={"group_id": group, "name": "Pair backup"}).json()
+    result = api.post(f"{backups}/policies/{policy['id']}/run-now").json()
+    assert result["backed_up"] == 1 and result["errors"] == 1 and result["failures"][0]["host_id"] == peer
+    current, previous = api.get(backups, params=target).json()
+    assert previous["id"] == first["id"] and current["policy_id"] == policy["id"]
+    url = f"{backups}/{current['id']}"
+    assert "invented-login" in api.get(url).json()["config_text"]
+    reader = user_client(api, "backup-reader", features=["config-backups", "config-drift"], read_groups=[group])
+    change = reader.get(f"{url}/diff").json()
+    assert change["previous_backup_id"] == first["id"] and "203.0.113.99" in change["diff_text"]
+    search = f"{backups}/search?mode=substring&latest_only=true&q="
+    hit, = reader.get(search + "checkout").json()["results"]
+    assert hit["host_id"] == host and MASK in hit["match_line"]
+    assert not reader.get(search + "invented-login").json()["results"]
+    check = api.post(f"{drift}/check", json=target).json()
+    assert check["drifted"]
+    event_id = check["event_id"]
+    event, = reader.get(f"{drift}/events").json()
+    assert event["id"] == event_id and event["source_provider"] == "bigip"
+    for endpoint in (url, f"{url}/diff", f"{drift}/events/{event_id}", f"{drift}/snapshots/{check['snapshot_id']}"):
+        response = reader.get(endpoint)
+        assert response.status_code == 200 and MASK in response.text and "invented-login" not in response.text
+    other = api.post("/api/inventory", json={"name": "Elsewhere"}).json()["id"]
+    outsider = user_client(api, "other-reader", features=["config-backups", "config-drift"], read_groups=[other])
+    assert outsider.get(url).status_code == outsider.get(f"{drift}/events/{event_id}").status_code == 404
+    assert not outsider.get(search + "checkout").json()["results"]
+    for endpoint, body in (
+        (f"{backups}/restore", {"backup_id": current["id"]}),
+        (f"{drift}/events/revert", {"event_id": event_id}),
+    ):
+        refused = api.post(endpoint, json={**body, "credential_id": 1})
+        assert refused.status_code == 400 and "BIG-IP" in refused.text and "read only" in refused.text
+    assert not server.tokens
+
+
+def test_bigip_pair_import_then_collect_peer_on_its_own_source(api, server, pair, monkeypatch):
+    path, group, host, peer = pair
+    backups = "/api/config-backups"
+    policy = api.post(f"{backups}/policies", json={"group_id": group, "name": "Both appliances"}).json()
+    run = f"{backups}/policies/{policy['id']}/run-now"
+    server.collections[sample.VIRTUAL_PATH][0]["description"] = "first-appliance"
+    assert _build(api, path)["status"] == "completed"
+    assert api.post(run).json()["failures"][0]["host_id"] == peer
+    original = {row["host_id"]: row["id"] for row in api.get(backups).json()}
+
+    # Both hosts are already in inventory, linked to A. B reports itself
+    # from its own URL and has settings that have not been synced to A.
+    second = _FakeBigIp()
+    a, b = second.collections[sample.DEVICE_PATH]
+    a["selfDevice"], b["selfDevice"] = "false", "true"
+    second.collections[sample.VIRTUAL_PATH][0]["description"] = "second-appliance"
+    first_handler = server.handler
+
+    def dispatch(request):
+        return first_handler(request) if request.url.host == "bigip-a.example.com" else second.handler(request)
+
+    monkeypatch.setattr(server, "handler", dispatch)
+    other = _add(api, name="Second appliance", base_url="https://bigip-b.example.com")
+    assert _build(api, f"/api/sources/{other['id']}")["status"] == "completed"
+    assert _build(api, path)["status"] == "completed"
+
+    def history(host_id):
+        return api.get(backups, params={"host_id": host_id}).json()
+
+    def text(row):
+        return api.get(f"{backups}/{row['id']}").json()["config_text"]
+
+    first, = history(host)
+    latest, prior_error = history(peer)
+    assert first["id"] == original[host] and prior_error["id"] == original[peer]
+    assert latest["capture_method"] == "bigip-api"
+    assert "first-appliance" in text(first) and "second-appliance" in text(latest)
+    server.collections[sample.VIRTUAL_PATH][0]["description"] = "updated-first"
+    second.collections[sample.VIRTUAL_PATH][0]["description"] = "updated-second"
+    result = api.post(run).json()
+    assert result["backed_up"] == 2 and not result["errors"]
+    assert "updated-first" in text(history(host)[0])
+    assert "updated-second" in text(history(peer)[0])
+
+    # Matching the chassis alone is insufficient, even on a policy read.
+    b["managementIp"] = a["managementIp"]
+    second.collections[sample.VIRTUAL_PATH][0]["description"] = "wrong-address"
+    assert api.post(run).json()["failures"][0]["host_id"] == peer
+    assert history(peer)[0]["status"] == "error"
+    assert "updated-second" in text(history(peer)[1])
+    assert len(history(host)) == 2
+
+
+def test_bigip_partial_read_keeps_last_good_backup(api, server, pair):
+    path, group, host, _ = pair
+    backups = "/api/config-backups"
+    assert _build(api, path)["status"] == "completed"
+    original, = api.get(backups).json()
+    # A truncated expansion isn't a deletion, even on an otherwise complete pass.
+    members = server.collections[sample.POOL_PATH][0]["membersReference"]
+    members["totalItems"] = len(members["items"]) + 1
+    _build(api, path)
+    assert api.get(backups).json() == [original]
+    del members["totalItems"]
+    server.refused.add(sample.ROUTE_PATH)
+    policy = api.post(f"{backups}/policies", json={"group_id": group, "name": "Daily"}).json()
+    run = api.post(f"{backups}/policies/{policy['id']}/run-now").json()
+    assert run["errors"] == 2 and not run["backed_up"]
+    error, good = api.get(backups, params={"host_id": host}).json()
+    assert error["status"] == "error" and good["id"] == original["id"]
+    server.refused.clear()
+    assert api.post(f"{backups}/policies/{policy['id']}/run-now").json()["skipped"] == 1
 
 
 def test_appliance_health_and_expiring_virtual_server_certificate_are_scoped(api, server):

@@ -43,7 +43,7 @@ const TAB_HELP: Record<Tab, { title: string; text: string }> = {
   },
   backups: {
     title: 'Config Backups',
-    text: 'Devices lists each device’s newest config: search them all (which switches use a deprecated SNMP community, which still allow Telnet), then open a config with the matching lines highlighted. History holds every captured config, to diff or restore. Policies set which devices are backed up, how often, and for how long.',
+    text: 'Search the newest configurations in Devices and open a match to see the highlighted lines. History lets you compare backups and restore supported devices. BIG-IP backups are read only. Policies set which devices are backed up, how often, and for how long.',
   },
 };
 

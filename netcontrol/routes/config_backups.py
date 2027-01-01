@@ -41,7 +41,7 @@ from netcontrol.object_scope import (
     require_object_host,
     scoped,
 )
-from netcontrol.routes import opnsense_masking
+from netcontrol.routes import bigip_backup, opnsense_masking
 from netcontrol.routes.config_visibility import has_raw_config_feature, mask_off_loop, sees_raw_config, text_size
 from netcontrol.routes.device_config import get_device_config
 from netcontrol.routes.opnsense_backup import backup_firewall
@@ -79,7 +79,7 @@ _running_policies: set[int] = set()
 class ConfigBackupPolicyCreate(BaseModel):
     name: str
     group_id: int
-    # None: the policy backs up API-read devices only (OPNsense firewalls).
+    # None: the policy backs up API-read devices only (OPNsense and BIG-IP).
     credential_id: int | None = None
     interval_seconds: int = 86400
     retention_days: int = 30
@@ -151,7 +151,7 @@ async def create_backup_policy(body: ConfigBackupPolicyCreate, request: Request)
     user: the group must exist (and be writable for a caller limited to
     selected inventory groups) and the user may use the credential (or it
     is the service credential). Without a credential the policy backs up
-    the devices read over an API only (OPNsense firewalls). The interval
+    the devices read over an API only (OPNsense and BIG-IP). The interval
     and retention are clamped to their bounds. Audited. Returns the stored
     policy."""
     await require_group(request, body.group_id, write=True, not_found="Inventory group not found")
@@ -688,7 +688,7 @@ async def run_config_backup_policy_now(policy_id: int, request: Request):
         if not policy:
             raise HTTPException(status_code=404, detail="Policy not found")
         hosts = await db.get_hosts_for_group(policy["group_id"])
-        # Without a credential only the OPNsense hosts are backed up (over
+        # Without a credential only the API hosts are backed up (over
         # their source's API); an SSH host gets an error row that says so.
         cred = None
         if policy.get("credential_id") is not None:
@@ -786,6 +786,8 @@ async def restore_config_from_backup(body: ConfigBackupRestoreRequest, request: 
     host = await db.get_host(backup["host_id"])
     if not host:
         raise HTTPException(status_code=404, detail="Host not found")
+    if bigip_backup.is_host(host) or bigip_backup.is_config(backup["config_text"]) or bigip_backup.is_capture(backup):
+        raise HTTPException(status_code=400, detail=bigip_backup.READ_ONLY)
     if opnsense_masking.is_opnsense_host(host) or opnsense_masking.is_opnsense_text(
         backup["config_text"], capture_method=backup.get("capture_method")
     ):
@@ -845,8 +847,12 @@ _POLL_INTERVAL_SECONDS = 60
 
 NO_CREDENTIAL_MESSAGE = (
     "This backup policy has no credential: a device backed up over SSH needs one. "
-    "Choose a credential for the policy; without one it backs up API-read devices (OPNsense) only"
+    "Choose a credential for the policy; without one it backs up API-read devices (OPNsense and BIG-IP) only"
 )
+
+
+def _api_host(host: dict) -> bool:
+    return bigip_backup.is_host(host) or opnsense_masking.is_opnsense_host(host)
 
 
 async def backup_host_outcome(
@@ -860,8 +866,7 @@ async def backup_host_outcome(
     error row). ``capture_method`` is stored on the row: ``scheduled``,
     ``manual``, ``syslog`` (a configuration change message from the device).
 
-    An OPNsense firewall is backed up over the API key of its OPNsense
-    source (``opnsense_backup.backup_firewall``: no SSH, ``cred`` unused);
+    BIG-IP and OPNsense are backed up through their sources (no SSH, ``cred`` unused);
     any other host over SSH with ``cred``, and with none (a policy without
     a credential) it gets an error row that says so. ``deferred``: the run
     is not the credential owner's own request (the schedule, a syslog
@@ -869,7 +874,9 @@ async def backup_host_outcome(
     set or an admin confirmed (``managed_targets``); a refused host gets an
     error row with the reason."""
     try:
-        if opnsense_masking.is_opnsense_host(host):
+        if bigip_backup.is_host(host):
+            stored = await bigip_backup.backup_host(host, policy_id=policy_id, capture_method=capture_method)
+        elif opnsense_masking.is_opnsense_host(host):
             stored = await backup_firewall(host, policy_id=policy_id, capture_method=capture_method)
         elif cred is None:
             raise RuntimeError(NO_CREDENTIAL_MESSAGE)
@@ -929,27 +936,27 @@ async def _policy_credential(policy: dict) -> dict | None:
 async def host_backup_policy(host: dict) -> tuple[dict, dict | None] | None:
     """The enabled backup policy of ``host``'s inventory group to back it up
     with outside the schedule, and that policy's credential: the first one
-    by name whose credential is accepted. An OPNsense firewall needs no
+    by name whose credential is accepted. An API-backed host needs no
     credential (``backup_host`` reads it over the API): the first enabled
     policy, with its credential when accepted, else None. None when there
     is no such policy."""
     if host.get("group_id") is None:
         return None
-    opnsense = opnsense_masking.is_opnsense_host(host)
+    api_host = _api_host(host)
     for policy in await db.get_config_backup_policies(int(host["group_id"])):
         if not policy.get("enabled"):
             continue
         cred = await _policy_credential(policy)
-        if cred is not None or opnsense:
+        if cred is not None or api_host:
             return policy, cred
     return None
 
 
 async def _run_config_backups_once() -> dict:
     """Run backups for all due policies. A policy without a credential
-    backs up its OPNsense hosts and writes an error row for each SSH host.
+    backs up its API hosts and writes an error row for each SSH host.
     A policy whose credential is rejected counts one error and backs up
-    its OPNsense hosts only (its SSH hosts get no row); with none it is
+    its API hosts only (its SSH hosts get no row); with none it is
     retried at the next wake-up, as before."""
     due_policies = await db.get_config_backup_policies_due()
     policies_run = 0
@@ -964,7 +971,7 @@ async def _run_config_backups_once() -> dict:
             cred = await _policy_credential(policy)
             if cred is None and policy.get("credential_id") is not None:
                 errors += 1
-                hosts = [h for h in hosts if opnsense_masking.is_opnsense_host(h)]
+                hosts = [h for h in hosts if _api_host(h)]
                 if not hosts:
                     continue
 

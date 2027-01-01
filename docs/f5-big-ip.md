@@ -40,6 +40,40 @@ reopen **Edit** to review the current settings before trying again.
 **Delete** removes the source, stored password and collections. Imported
 inventory hosts remain.
 
+## Configuration backups
+
+Import the appliance into inventory. The next collection backs up the
+settings of the appliance that answered. For a pair, add a management
+source for each appliance. If you already imported both through the first
+source, add and collect the second source. You do not need to import the
+peer again. Its inventory record, monitoring link and backup history stay
+in place.
+
+Plexus matches the peer's chassis ID and management address to its
+inventory record. Collections and policies use the peer's own login for
+its backups. If more than one other source reports that chassis ID,
+Plexus skips the peer rather than choosing between them.
+
+In **Configuration > Backups**, search **Devices** or use **History > Diff**
+to compare captures. To take a fresh backup between collections, create a
+group policy and choose **Run Now**. Choose **None (OPNsense and BIG-IP
+only)** for a group without SSH devices. BIG-IP uses the source login.
+An unchanged read checks the previous backup again. A missing collection
+of settings or an incomplete list of members leaves the last good backup
+in place. A failed policy run shows the reason in **History**.
+
+The text covers device and failover settings, virtual servers, attached
+profile and rule names, pools and configured members, self IPs, routes,
+SNAT pools and SSL profile certificate references. It omits traffic
+counters, live health, rule bodies, private keys and passphrases. The
+[usual backup access and masking rules](config-backups-and-drift.md) apply.
+
+**Config Drift > Capture Snapshot** uses the newest successful backup.
+Choose **None** for the credential. Once a baseline is set, the scheduled
+drift check picks up changed backups. Review changes on the appliance or
+accept the new baseline. **Restore and revert are unavailable**: the
+read-only API supplies selected settings, not a recovery archive.
+
 ## Test Login
 
 If the appliance does not report its version in the device list, **Test

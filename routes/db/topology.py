@@ -1775,9 +1775,10 @@ async def get_config_drift_event(event_id: int) -> dict | None:
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
-            """SELECT e.*, h.hostname, h.ip_address, h.device_type
+            """SELECT e.*, h.hostname, h.ip_address, h.device_type, h.source_provider, s.capture_method
                FROM config_drift_events e
                JOIN hosts h ON h.id = e.host_id
+               LEFT JOIN config_snapshots s ON s.id = e.snapshot_id AND s.host_id = e.host_id
                WHERE e.id = ?""",
             (event_id,),
         )
@@ -2010,9 +2011,10 @@ async def get_config_drift_events(
             f"""SELECT e.id, e.host_id, e.snapshot_id, e.baseline_id,
                        e.status, e.diff_text, e.diff_lines_added, e.diff_lines_removed,
                        e.detected_at, e.resolved_at, e.resolved_by,
-                       h.hostname, h.ip_address, h.device_type
+                       h.hostname, h.ip_address, h.device_type, h.source_provider, s.capture_method
                 FROM config_drift_events e
                 JOIN hosts h ON h.id = e.host_id
+                LEFT JOIN config_snapshots s ON s.id = e.snapshot_id AND s.host_id = e.host_id
                 {where}
                 ORDER BY e.detected_at DESC LIMIT ?""",
             tuple(params),
@@ -2130,7 +2132,7 @@ async def create_config_backup_policy(
     created_by: str = "",
 ) -> int:
     """Create a new config backup policy. ``credential_id`` ``None``: the
-    policy backs up API-read devices (OPNsense) only."""
+    policy backs up API-read devices (OPNsense and BIG-IP) only."""
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(
@@ -2616,7 +2618,7 @@ async def get_config_backups(
         cursor = await db.execute(
             f"""SELECT b.id, b.policy_id, b.host_id, b.capture_method, b.status,
                        b.error_message, b.captured_at, LENGTH(b.config_text) as config_length,
-                       h.hostname, h.ip_address, h.device_type
+                       h.hostname, h.ip_address, h.device_type, h.source_provider
                 FROM config_backups b
                 LEFT JOIN hosts h ON h.id = b.host_id
                 {where}

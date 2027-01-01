@@ -22,7 +22,15 @@ from typing import Any
 
 from netcontrol.integrations.bigip.availability import device_role, ha_block, services
 from netcontrol.integrations.bigip.certificates import certificate_records, unmatched_profiles
-from netcontrol.integrations.bigip.collector import CERTIFICATE_READS, EXTRA_READS, READS, VOLUMES_READ, is_true
+from netcontrol.integrations.bigip.collector import (
+    CERTIFICATE_READS,
+    EXTRA_READS,
+    READS,
+    VOLUMES_READ,
+    device_key,
+    is_true,
+    management_ip,
+)
 from netcontrol.integrations.bigip.forwarding import forwarding_block, gateways, self_addresses, static_routes
 from netcontrol.integrations.bigip.metrics import METRICS, device_health
 from netcontrol.integrations.bigip.source import PROVIDER, failure
@@ -180,11 +188,11 @@ def build_snapshot(raw: dict, inventory: InventoryIndex | None = None) -> dict[s
     for device in raw.get("devices") or []:
         local = is_true(device.get("selfDevice"))
         serial = str(device.get("chassisId") or "").strip()
-        ip = str(device.get("managementIp") or "").strip().split("/")[0]
+        ip = management_ip(device)
         label = str(device.get("hostname") or device.get("name") or ip or serial)
         if not label:
             continue
-        key = f"d:{serial or device.get('fullPath') or label}"
+        key = device_key(device)
         if local:
             local_id = key
         if device.get("fullPath"):

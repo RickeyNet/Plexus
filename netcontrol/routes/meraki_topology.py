@@ -259,7 +259,7 @@ from netcontrol.object_scope import (
     require_group,
     scoped,
 )
-from netcontrol.routes import background_jobs, opnsense_reach, state
+from netcontrol.routes import background_jobs, bigip_backup, opnsense_reach, state
 from netcontrol.routes.cloud_collectors import skipped_note
 from netcontrol.routes.cloud_visibility import discovery_progress
 from netcontrol.routes.failure_simulation import impact as failure_impact_report, resolve_picks, simulate_flow
@@ -1380,7 +1380,7 @@ async def update_meraki_org_api(org_ref: int, body: MerakiOrgUpdate, request: Re
     if provider == PROVIDER_BIGIP:
         # Checking the address can yield to a scheduled build or another edit.
         current = await _get_org_or_404(org_ref)
-        if org_ref in _running_builds:
+        if org_ref in _running_builds or bigip_backup.source_lock(org_ref).locked():
             raise HTTPException(status_code=409, detail="Wait for the BIG-IP collection to finish before editing")
     if body.api_key and body.api_key.strip():
         _check_secret(provider, body.api_key)
@@ -1432,6 +1432,8 @@ async def update_meraki_org_api(org_ref: int, body: MerakiOrgUpdate, request: Re
 @scoped("admin")
 async def delete_meraki_org_api(org_ref: int, request: Request):
     org = await _get_org_or_404(org_ref)
+    if _provider_of(org) == PROVIDER_BIGIP and bigip_backup.source_lock(org_ref).locked():
+        raise HTTPException(status_code=409, detail="Wait for the BIG-IP collection to finish before deleting")
     if org_ref in _running_builds:
         raise HTTPException(status_code=409, detail="A topology build is running for this organization")
     await db.delete_meraki_org(org_ref)
@@ -2074,7 +2076,9 @@ async def _run_build(job_id: str, org: dict, user: str) -> None:
         elif provider == PROVIDER_VSPHERE:
             raw = await _collect_vsphere(org, api_key, options, progress)
         elif provider == PROVIDER_BIGIP:
-            raw = await _collect_bigip(org, api_key, progress)
+            async with bigip_backup.source_lock(org_ref):
+                raw = await _collect_bigip(org, api_key, progress)
+                await bigip_backup.after_collection(org_ref, raw)
         else:
             async with MerakiClient(
                 api_key,
@@ -2335,6 +2339,8 @@ async def _build_bigip_sample(user: str) -> dict:
         raise HTTPException(status_code=409, detail="A source with the sample BIG-IP name already exists")
     raw = bigip_sample.build_sample_raw()
     raw["name"] = org["name"]
+    async with bigip_backup.source_lock(org["id"]):
+        await bigip_backup.after_collection(org["id"], raw)
     result = await _store_snapshot(org, build_bigip_snapshot(raw), user=user, started=started)
     return {"ok": True, "org_ref": org["id"], **result}
 
