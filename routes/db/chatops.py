@@ -77,6 +77,14 @@ def _preset(row: dict | None) -> dict | None:
     linked = item.get("saved_job_id") is not None
     item["saved_job_missing"] = not linked and "saved_job_version" in item["spec"]
     item["saved_job_changed"] = linked and item["spec"].get("saved_job_version") != item["current_version"]
+    # A preset of a workflow: the id is kept without a reference, so a
+    # deleted workflow is one it no longer finds.
+    item["workflow"] = "workflow_version" in item["spec"]
+    found = item.pop("workflow_live_id", None) is not None
+    item["workflow_missing"] = item["workflow"] and not found
+    item["workflow_changed"] = (
+        item["workflow"] and found and item["spec"].get("workflow_version") != item.get("workflow_current_version")
+    )
     item["commit"] = bool(item.pop("commit_mode", 0))
     item["enabled"] = bool(item.get("enabled"))
     return item
@@ -279,12 +287,20 @@ async def list_chatops_job_presets(
     if access:
         conditions.append(f"(p.saved_job_id IS NULL OR {access})")
         params.extend(values)
+        # A workflow is shared by the saved job rule.
+        access, values = _dbcore.saved_job_access_condition(
+            user_id, access_group_ids, "w", link_table="workflow_access_groups", link_column="workflow_id"
+        )
+        conditions.append(f"(w.id IS NULL OR {access})")
+        params.extend(values)
     where = "WHERE " + " AND ".join(conditions) if conditions else ""
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
-            "SELECT p.*, s.name AS saved_job_name, s.version AS current_version "  # nosec B608 - bound filters
+            "SELECT p.*, s.name AS saved_job_name, s.version AS current_version, "  # nosec B608 - bound filters
+            "w.id AS workflow_live_id, w.name AS workflow_name, w.version AS workflow_current_version "
             "FROM chatops_job_presets p LEFT JOIN saved_jobs s ON s.id = p.saved_job_id "
+            "LEFT JOIN workflows w ON w.id = p.workflow_id "
             f"{where} ORDER BY lower(p.name)",
             tuple(params),
         )
@@ -310,6 +326,7 @@ async def create_chatops_job_preset(
     spec: dict,
     source_job_id: int | None,
     saved_job_id: int | None = None,
+    workflow_id: int | None = None,
     playbook_name: str,
     commit: bool,
     enabled: bool,
@@ -321,15 +338,16 @@ async def create_chatops_job_preset(
     try:
         cursor = await db.execute(
             """INSERT INTO chatops_job_presets
-                   (name, description, spec, source_job_id, saved_job_id, playbook_name, commit_mode, enabled,
-                    created_by, created_at, updated_by, updated_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id""",
+                   (name, description, spec, source_job_id, saved_job_id, workflow_id, playbook_name, commit_mode,
+                    enabled, created_by, created_at, updated_by, updated_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id""",
             (
                 name,
                 description,
                 json.dumps(spec),
                 source_job_id,
                 saved_job_id,
+                workflow_id,
                 playbook_name,
                 1 if commit else 0,
                 1 if enabled else 0,

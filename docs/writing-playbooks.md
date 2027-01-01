@@ -117,6 +117,43 @@ all honour `dry_run`; **NTP Compliance Check** only reads.
 Ansible playbooks receive the inputs as extra vars (`{{ vlan_id }}`) and run
 with `--check --diff` in a dry run.
 
+## Outputs for a workflow
+
+A Python playbook can hand named values to the steps that run after it in a
+workflow. Declare them as `outputs_schema` and emit one with `self.output`:
+
+```python
+    outputs_schema = [
+        {"name": "new_version", "type": "string", "label": "Version after the change"},
+        {"name": "ports_changed", "type": "integer"},
+    ]
+
+    async def run(self, hosts, credentials, template_commands=None, dry_run=True):
+        ...
+        yield self.output("ports_changed", 12)
+```
+
+- Types: `string` (one line, at most 1000 characters), `integer`, `boolean`.
+  At most 20 outputs. The names `status`, `job_id`, `hosts_ok`,
+  `hosts_failed`, `hosts_skipped`, `devices_ok` and `devices_failed` are the
+  job's own and cannot be declared. A declaration that breaks a rule gives
+  the task no outputs.
+- A value is for the whole job, not per device. Emitted twice, the last
+  value is kept and the log says so. A name that is not declared, a value of
+  another type and values over 16 KB together are dropped with a log line.
+- The log names an output that was set, not its value.
+- Never emit a secret. A value that holds a secret of the job (a secret
+  variable, the credential's password or enable secret) is dropped whole: it
+  is not stored, shown or passed on.
+- The step that reads a value checks it as a typed input of its own task.
+
+A job also hands on which devices finished and which failed, read from the
+same events that make the counts: a `success` event with "Finished
+processing" and a `host`, and `error` events with a `host`. Name the device
+by its hostname or its address in `host`, or a later step cannot run on
+"only the devices that finished". Ansible playbooks give these lists and no
+declared values.
+
 ## Device sessions
 
 The built-in playbooks that change devices open their SSH sessions through

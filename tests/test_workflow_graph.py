@@ -397,3 +397,57 @@ def test_the_design_example_runs_as_its_table_says(results, start, skip):
     graph, errors = wg.check_graph(EXAMPLE, input_names={"vlan_id"})
     assert errors == []
     assert wg.evaluate(graph, results) == {"start": start, "skip": skip}
+
+
+def test_a_step_reads_an_output_its_source_steps_task_declares():
+    def check(output, **kw):
+        graph = _graph(
+            [_job("a"), _job("b", inputs={"vlan": {"from": "step", "step": "a", "output": output}}), _approval("gate")],
+            [_link("a", "b"), _link("gate", "b")],
+        )
+        return wg.check_graph(graph, **kw)[1]
+
+    assert check("new_vlan", task_outputs={"a": {"new_vlan": "integer"}}) == []
+    # Declared by another step's task, or by none: not given.
+    for declared in ({"b": {"new_vlan": "integer"}}, {"a": {}}, {}, None):
+        errors = check("new_vlan", task_outputs=declared)
+        assert _codes(errors) == {("b", "binding")} and "does not give" in errors[0]["message"]
+
+
+@pytest.mark.parametrize("name", ["ok", "failed"])
+def test_a_step_may_run_only_on_the_devices_an_earlier_job_step_finished_or_failed_on(name):
+    def check(devices, links=None):
+        graph = _graph(
+            [_job("a"), _job("b", devices=devices), _job("side"), _approval("gate")],
+            links if links is not None else [_link("a", "b", "always"), _link("gate", "b")],
+        )
+        return wg.check_graph(graph)
+
+    graph, errors = check({"step": "a", "list": name, "extra": 1})
+    assert errors == []
+    # Canonical: nothing but the step and the list is kept.
+    assert graph["steps"][1]["devices"] == {"step": "a", "list": name}
+    assert "devices" not in graph["steps"][0]
+    for devices, part in (
+        ({"step": "a", "list": "skipped"}, "ok or failed"),
+        ({"step": "a"}, "ok or failed"),
+        ("a", "ok or failed"),
+        ({"step": "ghost", "list": name}, "not a job step"),
+        ({"step": "gate", "list": name}, "not a job step"),
+        ({"step": "side", "list": name}, "does not come before"),
+        ({"step": "b", "list": name}, "does not come before"),
+    ):
+        errors = check(devices)[1]
+        assert _codes(errors) == {("b", "devices")}, devices
+        assert part in errors[0]["message"]
+
+
+@pytest.mark.parametrize("output", ["devices_ok", "devices_failed"])
+def test_a_list_of_devices_is_never_a_value_for_a_task_input(output):
+    graph = _graph(
+        [_job("a"), _job("b", inputs={"note": {"from": "step", "step": "a", "output": output}})], [_link("a", "b")]
+    )
+    # Not even when a task claims the name as an output of its own.
+    for declared in (None, {"a": {output: "string"}}):
+        errors = wg.check_graph(graph, task_outputs=declared)[1]
+        assert _codes(errors) == {("b", "binding")} and "list of devices" in errors[0]["message"]

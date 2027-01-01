@@ -12,6 +12,7 @@ import { resolveTab, visibleTabs } from '@/lib/tabGating';
 import { tabFromRoutePath } from './helpers';
 import { JobsTab } from './JobsTab';
 import { SCHEDULE_PATH, scheduleIdFromPath } from './schedules';
+import { workflowRunIdFromPath } from './workflows';
 
 // Assignments, the tab the sidebar opens, ships with the page; the others
 // are their own chunks, fetched when first opened.
@@ -19,12 +20,13 @@ const ApprovalsTab = lazyNamed(() => import('./ApprovalsTab'), 'ApprovalsTab');
 const CommandsTab = lazyNamed(() => import('./CommandsTab'), 'CommandsTab');
 const SavedJobsTab = lazyNamed(() => import('./SavedJobsTab'), 'SavedJobsTab');
 const SchedulesTab = lazyNamed(() => import('./SchedulesTab'), 'SchedulesTab');
+const WorkflowsTab = lazyNamed(() => import('./WorkflowsTab'), 'WorkflowsTab');
 const RunbooksTab = lazyNamed(() => import('./RunbooksTab'), 'RunbooksTab');
 const PlaybooksTab = lazyNamed(() => import('./PlaybooksTab'), 'PlaybooksTab');
 const TemplatesTab = lazyNamed(() => import('./TemplatesTab'), 'TemplatesTab');
 
 // Device credentials and secret variables live in Settings > Authentication.
-type Tab = 'assignments' | 'saved' | 'schedules' | 'approvals' | 'commands' | 'diagnosis' | 'tasks' | 'instructions';
+type Tab = 'assignments' | 'saved' | 'schedules' | 'workflows' | 'approvals' | 'commands' | 'diagnosis' | 'tasks' | 'instructions';
 
 // Each tab gates on the backend feature its API requires, so a user granted
 // only some Delegator features never lands on a tab whose data they can't load.
@@ -32,6 +34,7 @@ const TABS: { key: Tab; label: string; path: string; feature: string }[] = [
   { key: 'assignments', label: 'Assignments', path: '/assignments', feature: 'jobs' },
   { key: 'saved', label: 'Saved Jobs', path: '/saved-jobs', feature: 'jobs' },
   { key: 'schedules', label: 'Schedules', path: SCHEDULE_PATH, feature: 'jobs' },
+  { key: 'workflows', label: 'Workflows', path: '/job-workflows', feature: 'jobs' },
   // Jobs awaiting approval: only for holders of jobs.approve (and admins).
   { key: 'approvals', label: 'Approvals', path: '/approvals', feature: 'jobs.approve' },
   { key: 'commands', label: 'Show Commands', path: '/show-commands', feature: 'jobs' },
@@ -56,6 +59,11 @@ const TAB_HELP: Record<Tab, { title: string; text: string; guide?: string }> = {
     title: 'Run a Saved Job on a Schedule',
     text: 'A schedule runs a saved job once or on a calendar, as the person who made it and with a credential of theirs. Each row shows the next run and how the last one ended; open a schedule for its past runs, also the ones that could not start.',
     guide: 'Running-Jobs#schedules',
+  },
+  workflows: {
+    title: 'Run Saved Jobs as Steps',
+    text: 'A workflow runs saved jobs one after another. A link between two steps says what follows a success, a failure or either, so a failed change can lead to a rollback. An approval step waits for a person. Build one in the drawing or with the keyboard; a problem shows at its step before you save.',
+    guide: 'Running-Jobs#workflows',
   },
   approvals: {
     title: 'Approve Held Jobs',
@@ -97,6 +105,8 @@ const TAB_BY_PATH: ReadonlyMap<string, Tab> = new Map([
 function tabFromPath(pathname: string): Tab {
   // The page of one schedule (/job-schedules/<id>) is part of the Schedules tab.
   if (scheduleIdFromPath(pathname) != null) return 'schedules';
+  // So is the page of one workflow run (/job-workflows/runs/<id>) of the Workflows tab.
+  if (workflowRunIdFromPath(pathname) != null) return 'workflows';
   return tabFromRoutePath(pathname, TAB_BY_PATH, 'assignments');
 }
 
@@ -154,6 +164,7 @@ export function Jobs() {
         {tab === 'assignments' && <JobsTab />}
         {tab === 'saved' && <SavedJobsTab />}
         {tab === 'schedules' && <SchedulesTab />}
+        {tab === 'workflows' && <WorkflowsTab />}
         {tab === 'approvals' && <ApprovalsTab />}
         {tab === 'commands' && <CommandsTab />}
         {tab === 'diagnosis' && <RunbooksTab />}

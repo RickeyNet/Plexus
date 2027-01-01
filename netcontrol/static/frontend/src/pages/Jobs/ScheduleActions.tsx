@@ -6,11 +6,14 @@ import {
   type JobSchedule,
 } from '@/api/jobSchedules';
 import { useLaunchSavedJob, useSavedJobs } from '@/api/savedJobs';
+import { useWorkflows } from '@/api/workflows';
 import { BusyButton } from '@/components/BusyButton';
 import { useDialogs } from '@/components/DialogProvider-context';
 import { useConfirmDelete } from '@/components/useConfirmDelete';
 import { canWriteFeature } from '@/lib/tabGating';
 import { usePendingKeys } from '@/lib/usePendingKeys';
+
+import { startsWorkflow } from './schedules';
 
 interface Props {
   schedule: JobSchedule;
@@ -30,6 +33,8 @@ export function ScheduleActions({ schedule, onEdit, onJob, onDeleted }: Props) {
   const { confirm, alert } = useDialogs();
   const confirmDelete = useConfirmDelete();
   const savedJobsQ = useSavedJobs();
+  const workflowsQ = useWorkflows();
+  const workflow = startsWorkflow(schedule);
   const pauseMut = usePauseJobSchedule();
   const resumeMut = useResumeJobSchedule();
   const deleteMut = useDeleteJobSchedule();
@@ -49,22 +54,21 @@ export function ScheduleActions({ schedule, onEdit, onJob, onDeleted }: Props) {
       const ok = await confirm({
         title: 'Resume schedule',
         message:
-          `Resume schedule "${schedule.name}"? Plexus checks again that you may launch its saved job as it is now` +
+          `Resume schedule "${schedule.name}"? Plexus checks again that you may ${workflow ? 'start its workflow' : 'launch its saved job'} as it is now` +
           (schedule.needs_review ? ', which was changed after you last reviewed this schedule' : '') +
           '. Its next start is the first one after now: starts that passed while it was paused do not run.' +
           (schedule.commit ? ' Every start commits changes to devices.' : ''),
         confirmLabel: schedule.commit ? 'Resume and commit' : 'Resume schedule',
       });
       if (!ok) return;
-      const current = savedJobsQ.data?.find((j) => j.id === schedule.saved_job_id)?.version;
+      // The saved job or workflow as it is now: resuming reviews it.
+      const reviewed = workflow
+        ? { workflow_version: workflowsQ.data?.find((w) => w.id === schedule.workflow_id)?.version ?? schedule.workflow_version }
+        : { saved_job_version: savedJobsQ.data?.find((j) => j.id === schedule.saved_job_id)?.version ?? schedule.saved_job_version };
       await resumeMut
         .mutateAsync({
           id: schedule.id,
-          body: {
-            revision: schedule.revision,
-            saved_job_version: current ?? schedule.saved_job_version,
-            confirm_commit: schedule.commit,
-          },
+          body: { revision: schedule.revision, ...reviewed, confirm_commit: schedule.commit },
         })
         .catch(refused('Schedule not resumed'));
     });
@@ -102,7 +106,9 @@ export function ScheduleActions({ schedule, onEdit, onJob, onDeleted }: Props) {
       'schedule',
       schedule.name,
       () => deleteMut.mutateAsync(schedule.id),
-      'It never runs again. Jobs it already started keep running.',
+      workflow
+        ? 'It never runs again. A workflow run it already started goes on.'
+        : 'It never runs again. Jobs it already started keep running.',
     ).then((deleted) => { if (deleted) onDeleted?.(); });
   }
 

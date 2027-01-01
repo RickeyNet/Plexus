@@ -1,5 +1,8 @@
-"""Job schedules (``job_schedules``): a saved job run once or on a calendar
-as the person who made the schedule (``netcontrol/routes/job_schedules.py``).
+"""Job schedules (``job_schedules``): a saved job or a workflow run once or
+on a calendar as the person who made the schedule
+(``netcontrol/routes/job_schedules.py``). ``target_kind`` says which; a
+workflow's schedule has no saved job, and its runs name a workflow run
+(``workflow_run_id``) where a saved job's name a job.
 
 ``revision`` goes up by one with every saved change; a change names the
 revision it was made from and does nothing when the row has moved on.
@@ -31,7 +34,7 @@ from datetime import UTC, datetime
 
 import routes.database as _dbcore
 from routes.database import row_to_dict, rows_to_list
-from routes.db import jobs as _jobs
+from routes.db import jobs as _jobs, workflows as _workflows
 from routes.db.jobs import JOB_FINISHED_STATUSES, target_scope_condition
 from routes.db.notification_outbox import insert_notification_outbox_rows
 
@@ -81,16 +84,24 @@ _COLUMNS = (
     "next_due_utc",
     "notify_channel_ids",
     "notify_on_success",
+    "target_kind",
+    "workflow_id",
+    "workflow_name",
+    "workflow_version",
+    "workflow_commits",
 )
 
-# A schedule with its credential's name and what its saved job is now.
+# A schedule with its credential's name and what its saved job or workflow is now.
 _SELECT = (
     "SELECT js.*, c.name AS credential_name, s.version AS saved_job_current_version, "
-    "s.commit_mode AS saved_job_commit_mode "
+    "s.commit_mode AS saved_job_commit_mode, w.id AS workflow_live_id, w.version AS workflow_current_version "
     "FROM job_schedules js "
     "LEFT JOIN credentials c ON c.id = js.credential_id "
-    "LEFT JOIN saved_jobs s ON s.id = js.saved_job_id"
+    "LEFT JOIN saved_jobs s ON s.id = js.saved_job_id "
+    "LEFT JOIN workflows w ON w.id = js.workflow_id"
 )
+# A run with what its job or its workflow run is now.
+_RUN_JOINS = "LEFT JOIN jobs j ON j.id = r.job_id LEFT JOIN workflow_runs wr ON wr.id = r.workflow_run_id"
 
 
 def _now() -> str:
@@ -102,7 +113,7 @@ def _value(column: str, value):
         return json.dumps(value or {}, sort_keys=True)
     if column == "notify_channel_ids":
         return json.dumps([str(c) for c in value or []])
-    if column == "notify_on_success":
+    if column in ("notify_on_success", "workflow_commits"):
         return 1 if value else 0
     return value
 
@@ -125,6 +136,10 @@ def _decode(row: dict | None) -> dict | None:
         rule = {}
     row["rule"] = rule if isinstance(rule, dict) else {}
     row["saved_job_commit"] = bool(row.pop("saved_job_commit_mode", 0))
+    row["workflow_commits"] = bool(row.get("workflow_commits"))
+    # The id is kept without a reference: a deleted workflow is one it no longer finds.
+    row["workflow_deleted"] = row.get("target_kind") == "workflow" and row.pop("workflow_live_id", None) is None
+    row.pop("workflow_live_id", None)
     row["notify_channel_ids"] = _channel_ids(row.get("notify_channel_ids"))
     row["notify_on_success"] = bool(row.get("notify_on_success"))
     return row
@@ -145,7 +160,8 @@ async def database_utc_now() -> datetime:
 async def get_job_schedule(schedule_id: int) -> dict | None:
     """One schedule (archived ones too) with ``rule`` decoded,
     ``credential_name``, ``saved_job_current_version`` and
-    ``saved_job_commit``; ``None`` when unknown. Access is the caller's to
+    ``saved_job_commit``; for a workflow's schedule ``workflow_deleted``
+    and ``workflow_current_version``; ``None`` when unknown. Access is the caller's to
     check."""
     db = await _dbcore.get_db(read_only=True)
     try:
@@ -159,12 +175,15 @@ async def list_job_schedules(
     *,
     creator_id: int | None = None,
     group_ids: Iterable[int] | None = None,
+    viewer_id: int | None = None,
 ) -> list[dict]:
     """The schedules that are not archived, by name. ``creator_id``: only
     that user's (``None``: everyone's, for an admin). ``group_ids``: the
     caller's readable inventory groups (object-level permissions; ``None``:
     unrestricted): every stored target of the saved job must be in them, as
-    for the saved job itself."""
+    for the saved job itself. A workflow's schedule has no targets of its
+    own to compare, so a caller limited to some groups is given only those
+    ``viewer_id`` made."""
     conditions = ["js.state <> 'archived'"]
     params: list = []
     if creator_id is not None:
@@ -175,8 +194,10 @@ async def list_job_schedules(
         if not ids:
             return []
         scope_sql, scope_params = target_scope_condition(ids, "1 = 1", (), "s")
-        conditions.append(scope_sql)
-        params.extend(scope_params)
+        conditions.append(
+            f"((js.target_kind <> 'workflow' AND {scope_sql}) OR (js.target_kind = 'workflow' AND js.creator_id = ?))"
+        )
+        params.extend([*scope_params, int(viewer_id or 0)])
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
@@ -287,25 +308,33 @@ async def _lock_schedule(db, schedule_id: int) -> dict | None:
 
 
 async def _release(db, row: dict, now: datetime) -> bool:
-    """Free the locked schedule ``row`` when the job of its active run has
-    ended: the run keeps how the job ended, the schedule keeps when
+    """Free the locked schedule ``row`` when the job (for a workflow's
+    schedule, the workflow run) of its active run has ended: the run keeps how the job ended, the schedule keeps when
     (``last_release_utc``). ``row`` is updated. True when it was freed."""
     run_id = row.get("active_run_id")
     if run_id is None:
         return False
     cursor = await db.execute(
-        "SELECT r.id, r.job_id, r.job_status, j.status AS live_status, j.finished_at "
-        "FROM job_schedule_runs r LEFT JOIN jobs j ON j.id = r.job_id WHERE r.id = ?",
+        "SELECT r.id, r.job_id, r.workflow_run_id, r.job_status, j.status AS live_status, j.finished_at, "
+        "wr.state AS run_state, wr.finished_at AS run_finished_at "
+        f"FROM job_schedule_runs r {_RUN_JOINS} WHERE r.id = ?",  # nosec B608 - fixed text
         (int(run_id),),
     )
     run = row_to_dict(await cursor.fetchone())
     released = now.astimezone(UTC)
     if run is not None:
-        status = run.get("live_status")
-        if status is not None and status not in JOB_FINISHED_STATUSES:
-            return False
-        # A job that retention removed had ended; how is no longer known here.
-        ended = _instant(run.get("finished_at"))
+        if run.get("workflow_run_id") is not None:
+            # A workflow's schedule waits for the whole run, not for a step's job.
+            status = run.get("run_state")
+            if status in _workflows.WORKFLOW_RUN_OPEN_STATES:
+                return False
+            ended = _instant(run.get("run_finished_at"))
+        else:
+            status = run.get("live_status")
+            if status is not None and status not in JOB_FINISHED_STATUSES:
+                return False
+            ended = _instant(run.get("finished_at"))
+        # A job or run that retention removed had ended; how is no longer known here.
         released = min(released, ended) if ended is not None else released
         await db.execute(
             "UPDATE job_schedule_runs SET job_status = ?, closed_at = ? WHERE id = ?",
@@ -334,6 +363,7 @@ async def _decide(db, schedule_id: int, decision: dict) -> dict:
         or row.get("next_due_utc") != decision.get("cursor")
         or row.get("saved_job_id") != decision.get("saved_job_id")
         or row.get("credential_id") != decision.get("credential_id")
+        or row.get("workflow_id") != decision.get("workflow_id")
     ):
         return stale
     outcome, reason = str(decision.get("outcome") or ""), str(decision.get("reason") or "")
@@ -346,7 +376,11 @@ async def _decide(db, schedule_id: int, decision: dict) -> dict:
     late_after = _instant(decision.get("late_after"))
     if outcome != "missed" and late_after is not None and now > late_after:
         return stale
-    if outcome == "launch":
+    workflow_run = decision.get("workflow_run") if row.get("target_kind") == "workflow" else None
+    if outcome == "launch" and row.get("target_kind") == "workflow":
+        if not workflow_run:
+            return stale
+    elif outcome == "launch":
         cursor = await db.execute("SELECT version FROM saved_jobs WHERE id = ?", (row.get("saved_job_id"),))
         saved = row_to_dict(await cursor.fetchone())
         if saved is None or int(saved["version"]) != int(row.get("saved_job_version") or 0):
@@ -370,9 +404,29 @@ async def _decide(db, schedule_id: int, decision: dict) -> dict:
     job_id = None
     job_status = ""
     run_id = None
+    workflow_run_id = None
     stamp = now.astimezone(UTC).isoformat()
     if outcome:
-        if outcome == "launch":
+        if outcome == "launch" and workflow_run:
+            try:
+                workflow_run_id = await _workflows.insert_workflow_run(
+                    db,
+                    int(row["workflow_id"]),
+                    expected_version=int(row.get("workflow_version") or 0),
+                    started_via="schedule",
+                    **workflow_run,
+                )
+            except _workflows.WorkflowRunLimit as exc:
+                # A run of it that has not ended (started by hand, from chat
+                # or by another schedule) is in the way: this start is passed over.
+                outcome = "skipped"
+                reason = "workflow_run_active" if exc.code == "exclusive" else "workflow_run_limit"
+            else:
+                if workflow_run_id is None:
+                    # Edited or deleted since the preparation; nothing was written for it.
+                    return stale
+                outcome = "started"
+        elif outcome == "launch":
             job = dict(decision["job"])
             job_id = await _jobs.insert_job_row(db, **job)
             job_status = _jobs.JOB_PENDING_APPROVAL if job.get("approval_required") else "queued"
@@ -380,8 +434,8 @@ async def _decide(db, schedule_id: int, decision: dict) -> dict:
         cursor = await db.execute(
             """INSERT INTO job_schedule_runs
                (schedule_id, due_utc, local_time, utc_offset, revision, decided_at, missed_from_utc,
-                missed_to_utc, deadline_utc, outcome, reason, job_id, closed_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id""",
+                missed_to_utc, deadline_utc, outcome, reason, job_id, closed_at, workflow_run_id)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id""",
             (
                 int(schedule_id),
                 due.isoformat(),
@@ -395,14 +449,15 @@ async def _decide(db, schedule_id: int, decision: dict) -> dict:
                 outcome,
                 reason,
                 job_id,
-                None if job_id is not None else stamp,
+                None if job_id is not None or workflow_run_id is not None else stamp,
+                workflow_run_id,
             ),
         )
         run_id = int(cursor.lastrowid)
     last_consumed = max(consumed, due) if consumed is not None else due
     assignments = "last_consumed_utc = ?, next_due_utc = ?, updated_at = ?"
     params: list = [last_consumed.isoformat(), None if pause else next_due, stamp]
-    if job_id is not None:
+    if job_id is not None or workflow_run_id is not None:
         # A skip or a miss leaves the hold of the run before it alone.
         assignments += ", active_run_id = ?"
         params.append(run_id)
@@ -417,6 +472,7 @@ async def _decide(db, schedule_id: int, decision: dict) -> dict:
         "run_id": run_id,
         "job_id": job_id,
         "job_status": job_status,
+        "workflow_run_id": workflow_run_id,
         "paused": pause,
     }
 
@@ -436,7 +492,12 @@ async def decide_job_schedule_run(schedule_id: int, decision: dict) -> dict:
     ``reason`` (a fixed code); ``next_due_utc`` (``None``: there is no later
     start); ``stale_at`` (the start after ``due_utc``) and ``late_after``
     (when ``due_utc`` is too late to start); ``deadline_utc``; and ``job``,
-    the keywords of ``insert_job_row``.
+    the keywords of ``insert_job_row``. For a workflow's schedule:
+    ``workflow_id`` as read and, instead of ``job``, ``workflow_run`` (the
+    starter, inputs and steps of ``insert_workflow_run``); the answer then
+    has ``workflow_run_id``, and a start is skipped (``workflow_run_active``,
+    ``workflow_run_limit``) while runs of the workflow that have not ended
+    are in the way.
 
     The answer's ``result``: ``locked`` (another server or an edit holds
     the row), ``stale`` (the schedule or the clock moved on since the
@@ -466,19 +527,22 @@ async def decide_job_schedule_run(schedule_id: int, decision: dict) -> dict:
 
 
 async def release_finished_job_schedule_runs(limit: int = 200) -> int:
-    """Free the schedules whose active run's job has ended (or is gone), so
+    """Free the schedules whose active run's job or workflow run has ended (or is gone), so
     their history shows how it ended and their next start is not held up.
     Returns how many were freed."""
     finished = ",".join("?" * len(JOB_FINISHED_STATUSES))
+    still_open = ",".join("?" * len(_workflows.WORKFLOW_RUN_OPEN_STATES))
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(
             f"""SELECT js.id FROM job_schedules js
                 LEFT JOIN job_schedule_runs r ON r.id = js.active_run_id
-                LEFT JOIN jobs j ON j.id = r.job_id
-                WHERE js.active_run_id IS NOT NULL AND (j.id IS NULL OR j.status IN ({finished}))
-                ORDER BY js.id LIMIT ?""",  # nosec B608 - placeholders only
-            (*JOB_FINISHED_STATUSES, max(1, int(limit))),
+                {_RUN_JOINS}
+                WHERE js.active_run_id IS NOT NULL AND (
+                    (r.workflow_run_id IS NULL AND (j.id IS NULL OR j.status IN ({finished})))
+                    OR (r.workflow_run_id IS NOT NULL AND (wr.id IS NULL OR wr.state NOT IN ({still_open}))))
+                ORDER BY js.id LIMIT ?""",  # nosec B608 - placeholders and fixed text only
+            (*JOB_FINISHED_STATUSES, *_workflows.WORKFLOW_RUN_OPEN_STATES, max(1, int(limit))),
         )
         ids = [int(row["id"]) for row in rows_to_list(await cursor.fetchall())]
         freed = 0
@@ -572,13 +636,14 @@ async def get_job_schedule_run_for_job(job_id: int) -> dict | None:
 async def list_job_schedule_runs(schedule_id: int, limit: int = 100) -> list[dict]:
     """The history of a schedule, latest start first: each run with
     ``live_status``, the status its job has now (``None``: no job, or
-    retention removed it) and the job's ``launched_by`` and targets for the
+    retention removed it), ``run_state``, the state its workflow run has
+    now (``None`` likewise) and the job's ``launched_by`` and targets for the
     caller's visibility check. Access to the schedule is the caller's to
     check."""
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
-            "SELECT r.*, j.status AS live_status FROM job_schedule_runs r LEFT JOIN jobs j ON j.id = r.job_id "
+            f"SELECT r.*, j.status AS live_status, wr.state AS run_state FROM job_schedule_runs r {_RUN_JOINS} "  # nosec B608 - fixed text
             "WHERE r.schedule_id = ? ORDER BY r.due_utc DESC, r.id DESC LIMIT ?",
             (int(schedule_id), max(1, min(500, int(limit)))),
         )
@@ -597,8 +662,8 @@ async def latest_job_schedule_runs(schedule_ids: Iterable[int]) -> dict[int, dic
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
-            "SELECT DISTINCT ON (r.schedule_id) r.*, j.status AS live_status "
-            "FROM job_schedule_runs r LEFT JOIN jobs j ON j.id = r.job_id "
+            "SELECT DISTINCT ON (r.schedule_id) r.*, j.status AS live_status, wr.state AS run_state "
+            f"FROM job_schedule_runs r {_RUN_JOINS} "
             f"WHERE r.schedule_id IN ({','.join('?' * len(ids))}) "  # nosec B608 - placeholders only
             "ORDER BY r.schedule_id, r.due_utc DESC, r.id DESC",
             tuple(ids),
@@ -613,18 +678,22 @@ async def list_job_schedule_runs_to_notify(limit: int = 50) -> list[dict]:
     first, at most ``limit``: each with its schedule's ``schedule_name``,
     ``saved_job_name``, ``time_zone``, ``notify_channel_ids`` (a list) and
     ``notify_on_success``, and its job's ``live_status`` (``None``: no job,
-    or retention removed it), ``job_started_at`` and ``hosts_failed``."""
+    or retention removed it), ``job_started_at`` and ``hosts_failed``. For
+    a workflow's schedule (``target_kind``): ``workflow_name`` and its
+    workflow run's ``run_state`` and ``run_reason`` (``None``: no run, or
+    retention removed it)."""
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
-            """SELECT r.*, js.name AS schedule_name, js.saved_job_name, js.time_zone,
-                      js.notify_channel_ids, js.notify_on_success,
-                      j.status AS live_status, j.started_at AS job_started_at, j.hosts_failed
+            f"""SELECT r.*, js.name AS schedule_name, js.saved_job_name, js.time_zone,
+                      js.notify_channel_ids, js.notify_on_success, js.target_kind, js.workflow_name,
+                      j.status AS live_status, j.started_at AS job_started_at, j.hosts_failed,
+                      wr.state AS run_state, wr.reason AS run_reason
                FROM job_schedule_runs r
                JOIN job_schedules js ON js.id = r.schedule_id
-               LEFT JOIN jobs j ON j.id = r.job_id
+               {_RUN_JOINS}
                WHERE r.notified_at IS NULL AND r.closed_at IS NOT NULL
-               ORDER BY r.id LIMIT ?""",
+               ORDER BY r.id LIMIT ?""",  # nosec B608 - fixed text
             (max(1, int(limit)),),
         )
         runs = rows_to_list(await cursor.fetchall())

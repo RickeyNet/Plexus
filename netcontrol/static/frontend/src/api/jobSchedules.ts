@@ -1,6 +1,6 @@
 /**
- * Job schedules API: a saved job run once or on a calendar, as the person
- * who made the schedule (`/api/job-schedules`, feature `jobs`; `jobs.write`
+ * Job schedules API: a saved job or a workflow run once or on a calendar,
+ * as the person who made the schedule (`/api/job-schedules`, feature `jobs`; `jobs.write`
  * for everything but reading). Only its creator edits or resumes one; an
  * admin may read, pause and delete it.
  */
@@ -58,7 +58,7 @@ export interface ScheduleLastRun {
   /** A fixed code; `message` says it in words. */
   reason: string;
   message: string;
-  /** The status of its job now; '' when there is none. */
+  /** The status of its job (for a workflow's schedule, the state of the whole run) now; '' when there is none. */
   job_status: string;
 }
 
@@ -71,7 +71,14 @@ export interface JobSchedule {
   saved_job_name: string;
   /** The saved job's version the creator reviewed. */
   saved_job_version: number;
-  /** Whether its saved job commits changes to devices. */
+  /** What it starts; left out by an older server, which only knew saved jobs. */
+  target_kind?: 'saved_job' | 'workflow';
+  /** For a workflow's schedule; null once the workflow was deleted. */
+  workflow_id?: number | null;
+  workflow_name?: string;
+  /** The workflow's version the creator reviewed. */
+  workflow_version?: number;
+  /** Whether its saved job, or a step of its workflow, commits changes to devices. */
   commit: boolean;
   time_zone: string;
   rule: ScheduleRule;
@@ -116,6 +123,8 @@ export interface JobScheduleRun {
   message: string;
   /** Null when no job was made, or the signed-in user may not see it. */
   job_id: number | null;
+  /** The run a workflow's schedule started; null likewise. */
+  workflow_run_id?: number | null;
   job_status: string;
   closed_at: string | null;
 }
@@ -129,7 +138,9 @@ export interface ScheduleChannel {
 
 export interface ScheduleFieldsBody {
   name: string;
-  saved_job_version: number;
+  /** The version reviewed: of the saved job, or of the workflow for a workflow's schedule. */
+  saved_job_version?: number;
+  workflow_version?: number;
   credential_id: number;
   time_zone: string;
   rule: ScheduleRule;
@@ -140,7 +151,9 @@ export interface ScheduleFieldsBody {
 }
 
 export interface ScheduleCreateBody extends ScheduleFieldsBody {
-  saved_job_id: number;
+  /** Exactly one of the two. */
+  saved_job_id?: number;
+  workflow_id?: number;
 }
 
 export interface ScheduleUpdateBody extends ScheduleFieldsBody {
@@ -149,7 +162,8 @@ export interface ScheduleUpdateBody extends ScheduleFieldsBody {
 
 export interface ScheduleResumeBody {
   revision: number;
-  saved_job_version: number;
+  saved_job_version?: number;
+  workflow_version?: number;
   confirm_commit?: boolean;
 }
 

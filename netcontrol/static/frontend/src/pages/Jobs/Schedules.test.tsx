@@ -31,6 +31,7 @@ const state = vi.hoisted(() => ({
   one: undefined as unknown,
   runs: [] as unknown[],
   savedJobs: [] as unknown[],
+  workflows: [] as unknown[],
   create: vi.fn(),
   update: vi.fn(),
   preview: vi.fn(),
@@ -70,6 +71,10 @@ vi.mock('@/api/savedJobs', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/savedJobs')>()),
   useSavedJobs: () => query(state.savedJobs),
   useLaunchSavedJob: () => ({ ...idle, mutateAsync: state.launch }),
+}));
+vi.mock('@/api/workflows', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/workflows')>()),
+  useWorkflows: () => query(state.workflows),
 }));
 vi.mock('@/api/jobs', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/jobs')>()),
@@ -240,6 +245,7 @@ beforeEach(() => {
   state.one = undefined;
   state.runs = [];
   state.savedJobs = [SAVED, ASKS];
+  state.workflows = [];
   for (const fn of [state.create, state.update, state.preview, state.pause, state.resume, state.remove, state.launch, state.alert]) fn.mockReset();
   state.pause.mockResolvedValue({});
   state.resume.mockResolvedValue({});
@@ -260,7 +266,7 @@ describe('creating a weekly schedule', () => {
     await renderAt('/job-schedules');
     await click(button('+ New Schedule')!);
     await setValue(byLabel<HTMLInputElement>('Name')!, 'Weekly branch check');
-    await choose(byLabel<HTMLSelectElement>('Saved job')!, '7');
+    await choose(byLabel<HTMLSelectElement>('Saved job or workflow')!, '7');
     await setValue(byLabel<HTMLInputElement>('Time zone')!, 'America/New_York');
     await choose(byLabel<HTMLSelectElement>('Repeats')!, 'weekly');
   }
@@ -313,7 +319,7 @@ describe('creating a weekly schedule', () => {
 
   it('does not offer a saved job that asks for a field at launch', async () => {
     await openForm();
-    const options = Array.from(byLabel<HTMLSelectElement>('Saved job')!.options);
+    const options = Array.from(byLabel<HTMLSelectElement>('Saved job or workflow')!.options);
     expect(options.find((o) => o.value === '8')!.disabled).toBe(true);
     expect(options.find((o) => o.value === '7')!.disabled).toBe(false);
   });
@@ -327,6 +333,58 @@ describe('creating a weekly schedule', () => {
     await click(tickBox('This schedule may commit changes to devices'));
     await submit();
     expect(state.create.mock.calls[0][0]).toMatchObject({ confirm_commit: true });
+  });
+});
+
+describe('a schedule of a workflow', () => {
+  const ROLLOUT = { id: 12, name: 'Branch rollout', version: 3, can_start: true, saved_jobs: { change: { commit: true } } };
+  const HOURLY: JobSchedule = {
+    ...WEEKLY,
+    id: 40,
+    name: 'Hourly rollout',
+    target_kind: 'workflow',
+    saved_job_id: null,
+    saved_job_name: '',
+    saved_job_version: 0,
+    workflow_id: 12,
+    workflow_name: 'Branch rollout',
+    workflow_version: 3,
+    commit: true,
+  };
+
+  it('sends the workflow as it is now and waits for the tick when a step commits', async () => {
+    state.workflows = [ROLLOUT];
+    await renderAt('/job-schedules');
+    await click(button('+ New Schedule')!);
+    await setValue(byLabel<HTMLInputElement>('Name')!, 'Hourly rollout');
+    await choose(byLabel<HTMLSelectElement>('Saved job or workflow')!, 'w:12');
+    await choose(byLabel<HTMLSelectElement>('Credential')!, '5');
+    await setValue(byLabel<HTMLInputElement>('Time zone')!, 'UTC');
+    await choose(byLabel<HTMLSelectElement>('Repeats')!, 'hourly');
+    await submit();
+    expect(state.create).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('Tick this to let the schedule commit changes to devices');
+  });
+
+  it('names its workflow in the list, offers no Run Now and resumes with the workflow version', async () => {
+    state.workflows = [{ ...ROLLOUT, version: 4 }];
+    state.list = [{ ...HOURLY, state: 'paused', reason: 'paused_by_creator', revision: 2, next_due_utc: null, next_runs: [] }];
+    state.confirm.mockResolvedValue(true);
+    await renderAt('/job-schedules');
+    expect(host.textContent).toContain('Workflow Branch rollout');
+    expect(button('Run Now')).toBeUndefined();
+    await click(button('Resume')!);
+    expect(state.resume).toHaveBeenCalledWith({ id: 40, body: { revision: 2, workflow_version: 4, confirm_commit: true } });
+  });
+
+  it('links a start to its workflow run and says how the whole run ended', async () => {
+    state.one = HOURLY;
+    state.runs = [run({ id: 9, outcome: 'started', job_id: null, workflow_run_id: 77, job_status: 'failed' })];
+    await renderAt('/job-schedules/40');
+    const link = Array.from(host.querySelectorAll('a')).find((a) => a.textContent === 'Workflow run #77');
+    expect(link?.getAttribute('href')).toBe('/job-workflows/runs/77');
+    expect(host.textContent).toContain('Workflow');
+    expect(host.textContent).not.toContain('Job #');
   });
 });
 

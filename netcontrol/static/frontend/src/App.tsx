@@ -274,6 +274,8 @@ export function App() {
           <Route path="/assignments" element={<Jobs />} />
           <Route path="/saved-jobs" element={<Jobs />} />
           <Route path="/job-schedules/:scheduleId?" element={<Jobs />} />
+          <Route path="/job-workflows" element={<Jobs />} />
+          <Route path="/job-workflows/runs/:runId" element={<Jobs />} />
           <Route path="/approvals" element={<Jobs />} />
           <Route path="/show-commands" element={<Jobs />} />
           <Route path="/diagnosis" element={<Jobs />} />
