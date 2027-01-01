@@ -49,8 +49,8 @@ in scope: the agent uses no graphical component. **[confirm]** on Server Core
 that every module and COM class named below is present.
 
 The agent tells the version from the build number
-(`Win32_OperatingSystem.BuildNumber`), never from the product name, which is
-localised. A build it does not know (a later release) still reports health;
+(`Win32_OperatingSystem.BuildNumber`), never from `Caption`, which can be
+localised (S5). A build it does not know (a later release) still reports health;
 `release` is then the build number.
 
 Differences between the supported versions that the design depends on:
@@ -60,7 +60,8 @@ Differences between the supported versions that the design depends on:
   (`deploy/nginx.conf`, `ssl_protocols TLSv1.2 TLSv1.3`), so 2019 agents
   connect. A deployment that turns TLS 1.2 off loses its 2019 agents: the user
   guide must say so.
-- Windows PowerShell 5.1 is part of all three (S20, not fetched).
+- The design uses the Windows PowerShell 5.1 that ships with Windows (S20).
+  PowerShell 7 installs separately, alongside it.
 
 ## Form of the agent
 
@@ -106,10 +107,10 @@ does not use.
 
 | Linux reading | Windows source | Field | Gap or note |
 |---|---|---|---|
-| CPU utilization (`/proc/stat`, two samples) | `Win32_PerfRawData_PerfOS_Processor` where `Name='_Total'`, two reads one second apart: `100 * (1 - (PercentProcessorTime2 - PercentProcessorTime1) / (Timestamp_Sys100NS2 - Timestamp_Sys100NS1))`, the inverse 100 ns timer formula (S4, formula page not fetched) | `cpu_percent` | **[confirm]** the formula against Performance Monitor on a real server, and that LOCAL SERVICE can read the class. This is "% Processor Time"; Task Manager shows a different counter ("% Processor Utility") and can read higher. |
-| Memory in use (`MemTotal`, `MemAvailable`) | `Win32_OperatingSystem`: `100 * (TotalVisibleMemorySize - FreePhysicalMemory) / TotalVisibleMemorySize`, both in kilobytes (S5, not fetched) | `memory_percent` | **[confirm]** that `FreePhysicalMemory` is the "Available" figure of Task Manager (the counterpart of `MemAvailable`), not the smaller "Free" figure. |
-| Configured mount usage | `Win32_Volume` where `DriveType = 3` (local disk), matched on `Name`: `100 * (Capacity - FreeSpace) / Capacity` (S6, not fetched) | `mounts`, keyed by the configured name (`C:`, or a mounted folder path) | A configured volume that is absent, locked (BitLocker) or of zero size is `null`, never 0%. Network drives and removable media are not read. |
-| Required systemd service state | `Win32_Service` by its service name (the key name, not the display name) (S7, not fetched) | `services`: `Running` is `active`, `Stopped` is `inactive`, no such service is `missing`, the other states (`Start Pending`, `Stop Pending`, `Continue Pending`, `Pause Pending`, `Paused`) are sent lower-cased with a hyphen | `missing` raises an alert, so "not installed" must be told from "not readable": a service whose key exists under `HKLM\SYSTEM\CurrentControlSet\Services` but that the query does not return is `unknown`. **[confirm]** which services LOCAL SERVICE cannot query. A service that is stopped by design (trigger start, manual) must not be listed. |
+| CPU utilization (`/proc/stat`, two samples) | `Win32_PerfRawData_PerfOS_Processor` where `Name='_Total'`, two reads one second apart: `100 * (1 - (PercentProcessorTime2 - PercentProcessorTime1) / (Timestamp_Sys100NS2 - Timestamp_Sys100NS1))` (`PERF_100NSEC_TIMER_INV`, S4) | `cpu_percent` | Use the measured interval, not the requested sleep time. **[confirm]** the reading against Performance Monitor's "% Processor Time" and that LOCAL SERVICE can read the class. |
+| Memory in use (`MemTotal`, `MemAvailable`) | `Win32_OperatingSystem`: `100 * (TotalVisibleMemorySize - FreePhysicalMemory) / TotalVisibleMemorySize`, both in kilobytes (S5) | `memory_percent` | The total is physical memory visible to the OS, not necessarily all installed RAM. `FreePhysicalMemory` is unused and available physical memory. **[confirm]** how it compares with Task Manager's "Available" figure. |
+| Configured mount usage | `Win32_Volume` where `DriveType = 3` (local disk): `100 * (Capacity - FreeSpace) / Capacity`, both in bytes. Match drive letters by `DriveLetter` and mounted folders through the `Win32_MountPoint` association between `Directory` and `Volume` (S6). | `mounts`, keyed by the configured name (`C:` or a mounted folder path) | An absent, unreadable, ambiguous or zero-size volume gives `null`, never 0%. Network drives and removable media are excluded. The current reader matches only `Name`, which S6 does not guarantee lists every mount path. **[confirm]** folder mounts on a volume with and without a drive letter. |
+| Required systemd service state | Read `Win32_Service.State` by `Name`, the service key, not `DisplayName` (S7) | `services`: `Running` is `active`, `Stopped` is `inactive`, `Unknown` is `unknown`. Send `Start Pending`, `Stop Pending`, `Continue Pending`, `Pause Pending` and `Paused` in lower case with spaces replaced by hyphens. | `missing` raises an alert. Send it only when a successful query finds no service and a readable `HKLM\SYSTEM\CurrentControlSet\Services` has no corresponding key. An unreadable service is `unknown`. **[confirm]** which services LOCAL SERVICE cannot query. A service that is stopped by design (trigger start, manual) must not be listed. |
 | Container state, health check, restarts (rootful Docker) | Docker Engine on Windows, over its named pipe | `docker` | **Gap in the first version**: always `{"status": "unavailable"}`, which neither raises nor clears a container alert (`container_condition`). By default only Administrators can use the pipe (S8); reading it would need the agent to run as an administrator or a group to be granted what amounts to control of the Docker host. Left to a later step with its own decision. |
 | Linux software RAID (md) | none | `storage.md`: `unavailable` | Not applicable. See Storage Spaces below. |
 | ZFS pool health | none | `storage.zfs`: `unavailable` | Not applicable. OpenZFS on Windows is not read. |
@@ -121,14 +122,14 @@ does not use.
 
 | Linux reading | Windows source | Field | Gap or note |
 |---|---|---|---|
-| SMART overall health (`smartctl --health`) | `Get-PhysicalDisk`: `HealthStatus` and `OperationalStatus`, up to 16 disks (`MAX_DISKS`) (S9, S10 not fetched) | `smart.disks`, the name being the disk number and `FriendlyName`, no serial number | `failing` when the operational status is `Predictive Failure` ("the drive reported that it's close to failing"), `Failed Media` or `Device Hardware Failure` (S9). `passed` when `HealthStatus` is `Healthy`. Every other state (`Lost Communication`, `IO Error`, maintenance mode, `Unknown`) is `unknown`. This is Windows' verdict on the disk, not a raw SMART read: attributes and self-tests are not read, as on Linux. **[confirm]** the exact status values (use the numeric codes of `MSFT_PhysicalDisk`, not the display text), that a failing disk outside a storage pool shows `Predictive Failure`, that the read does not wake a sleeping disk, and that LOCAL SERVICE can make it. A disk behind a hardware RAID controller appears as one logical disk and its members are not seen. |
+| SMART overall health (`smartctl --health`) | `Get-PhysicalDisk` returns `MSFT_PhysicalDisk` objects visible to storage providers. Read `HealthStatus` and the `OperationalStatus` array for up to 16 disks (`MAX_DISKS`) (S9, S10). | `smart.disks`: `FriendlyName` with `DeviceId` if numeric, no serial number. `DeviceId` is a string, not necessarily a disk number. | `failing` if any operational status is `Predictive Failure`, `Failed Media` or `Device Hardware Failure` (S9). `passed` only for `Healthy` with `OK` and no conflicting status; otherwise `unknown`. This is provider health, not raw SMART. A RAID controller may hide member disks. **[confirm]** operational codes, predictive failure reporting outside a pool, whether the read wakes a sleeping disk and LOCAL SERVICE access. |
 | Pending updates | Windows Update Agent, `Microsoft.Update.Session`, `CreateUpdateSearcher()`, `Search("IsInstalled=0 and IsHidden=0 and Type='Software'")` (S11) with `Online = $false` (S12) | `updates.total`, `updates.packages` (up to 200: the KB number and the title) | The offline search is the counterpart of "DNF and APT use their existing metadata and do not refresh it". On a server managed by an update server the result holds only what that server offers. **[confirm]** what an offline search returns from an old or empty cache, how long it takes, and that LOCAL SERVICE may search. Optional `"update_search": "online"` lets the search contact the server's own configured update source, as `checkupdates` contacts the mirrors on Arch. Update service disabled: `unavailable`. |
-| APT index age (`indexes_refreshed_at`) | `Microsoft.Update.AutoUpdate`, `Results.LastSearchSuccessDate` (S13, not fetched) | `updates.indexes_refreshed_at` | |
+| APT index age (`indexes_refreshed_at`) | `Microsoft.Update.AutoUpdate`, `Results.LastSearchSuccessDate` (S13) | `updates.indexes_refreshed_at` | UTC time of the last successful search by Automatic Updates. Only that component sets this property. It does not date the agent's offline search or guarantee that the cache is current. |
 | Reboot flag (`/run/reboot-required`) | `Microsoft.Update.SystemInfo`, `RebootRequired`: "a system restart is required to complete the installation or uninstallation of one or more updates" (S14) | `updates.reboot_required` | It covers updates only. A restart pending for another reason (a role or feature change, a pending file rename) is not seen, so `false` is not proof that no restart is pending, the same caveat the guide gives for Debian. |
 | Unattended-upgrade configuration | `Microsoft.Update.AutoUpdate`, `Settings.NotificationLevel` (S15) | `unattended.configured`: true only for level 4, "automatically installs updates according to the schedule" | Levels 0 to 3 (not configured, disabled, notify before download, notify before installation) are false. **[confirm]** that the value follows Group Policy on 2019 to 2025. |
 | Package CVEs | The pending updates above that are security updates: each one's `CveIDs` (S16) rated by its `MsrcSeverity` (S17): Critical is `critical`, Important is `high`, Moderate is `medium`, Low is `low` | `cves` with `source: "windows"`, the path DNF hosts use: findings, counts, `advisories` (the KB numbers), `advisory_total` | A pending security update that lists no CVE is one finding under its KB number at its own severity, so a missing CVE list cannot read as clean. **[confirm]** whether `CveIDs` is filled for cumulative updates, and how a security update is told apart when `MsrcSeverity` is empty (the update classification). `unavailable` (unknown, never clears an alert) when no search has succeeded or the last one is older than 3 days: an empty list from stale data is not proof of a patched server. **Gap**: this covers only fixes Windows Update offers this server, for Windows and, where the server is opted in, other Microsoft products. A CVE with no update, third-party software and anything installed by hand are not assessed. |
 | Installed packages (dpkg, pacman) | none sent | `packages` omitted | **Gap by design** in the first version. Plexus has no feed to match a Windows inventory against. `Win32_QuickFixEngineering` lists only component-servicing updates, not those from Windows Installer or the update site (S18), so it is not a full inventory either. See step 8. |
-| Firewall (UFW, firewalld, nftables) | `Get-NetFirewallProfile -PolicyStore ActiveStore`, the resulting policy of Group Policy and local settings (S19); the profiles in use from `Get-NetConnectionProfile` (S21, not fetched) | `firewall` with `backend: "windows"`: `active` is true when every profile in use is enabled; `incoming` is `allow` when a profile in use has `DefaultInboundAction` `Allow`, otherwise `deny`; `active_zones` holds the profiles in use | With no connected network all three profiles are judged. A value that still reads `NotConfigured` is `error`, never a guess. A third-party firewall that turns Windows Firewall off reads as inactive: the operator suppresses that alert. Not a rules audit. **[confirm]** the `ActiveStore` values and that LOCAL SERVICE can read them. |
+| Firewall (UFW, firewalld, nftables) | `Get-NetFirewallProfile -PolicyStore ActiveStore` gives the resulting Group Policy and local settings (S19). Map each `Get-NetConnectionProfile` network category to a firewall profile: `DomainAuthenticated` to `Domain`, `Private` and `Public` to their namesakes (S21). | `firewall` with `backend: "windows"`: `active` is true when every profile in use is enabled; `incoming` is `allow` when a profile in use has `DefaultInboundAction` `Allow`, otherwise `deny`; `active_zones` holds the profiles in use | With no connected network all three profiles are judged. A value that still reads `NotConfigured` is `error`, never a guess. A third-party firewall that turns Windows Firewall off reads as inactive: the operator suppresses that alert. Not a rules audit. **[confirm]** the `ActiveStore` values and that LOCAL SERVICE can read them. |
 | Docker image CVEs (Trivy) | none | `image_cves` omitted | **Gap**: follows the container gap above. |
 | Distribution, release, kernel | `Win32_OperatingSystem` | `distro: "windows"`, `release` (`2019`, `2022`, `2025` from the build), `kernel` (`Version`, for example `10.0.20348`) | The update revision of the build is not in `Version`. **[confirm]** a documented source for it before adding it. |
 
@@ -245,15 +246,16 @@ Administrators and the two task SIDs.
 
 **Entering it.** `Set-PlexusServerAgentToken` reads the token from a prompt
 (`Read-Host -AsSecureString`) or from standard input. It is never a parameter:
-a command line is recorded by process auditing and by PowerShell's own logs.
+process auditing or PowerShell logging can expose command-line arguments.
 The file is written whole to a temporary name and then swapped in, so a task
 that runs during a rotation reads the old token or the new one, never half.
 
 **In use.** The token is decrypted for one request and sent in the
 `Authorization` header. It is set through the .NET request object, not passed
-to a cmdlet: PowerShell module logging records the parameter values of cmdlets
-(S26, not fetched). **[confirm]** with module logging, script block logging
-and transcription all on that the token appears in none of them.
+to a cmdlet. When enabled, module logging records pipeline execution events
+for selected modules, script block logging records script content, and
+transcription captures command input and output (S26). **[confirm]** with
+all three enabled that the token appears in none of them.
 
 **The connection**, matching `submit` in the Linux agent:
 
@@ -295,25 +297,30 @@ Plexus is updated first. The server's report schema forbids unknown fields, so
 a Windows agent newer than the server gets `422`; the agent logs that as "the
 Plexus server is older than this agent".
 
-**Signing.** Every `.ps1`, `.psm1` and `.psd1` carries an Authenticode
-signature (SHA-256, with a timestamp so it stays valid after the certificate
-expires) (S28, not fetched).
+**Signing.** Before installation, sign every `.ps1`, `.psm1` and `.psd1`
+with Authenticode using `-HashAlgorithm SHA256` and `-TimestampServer`.
+A verifiable timestamp can keep a signature valid after certificate expiry
+by showing that the certificate was valid at signing (S28).
 
-- The tasks run `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy
-  AllSigned -File ...`, so a changed or unsigned script does not run.
-- Microsoft does not call the execution policy a security boundary, and a
-  Group Policy setting overrides the command-line one (S29, not fetched). The
-  protection against tampering is the ACL of `%ProgramFiles%` (only
-  administrators can write); the signature shows where the files came from.
-- `AllSigned` without a prompt needs the signer in the machine's Trusted
-  Publishers store. The installer adds it only when run with
+- The tasks request `AllSigned` with `powershell.exe -NoProfile -NonInteractive
+  -ExecutionPolicy AllSigned -File ...`. When effective, `AllSigned` requires
+  scripts and configuration files, including local ones, to be signed by a
+  trusted publisher. Group Policy overrides the command-line setting.
+  Execution policy is not a security boundary (S29). The installation
+  directory's ACL protects the files against tampering.
+- A trusted certificate chain alone does not prevent a prompt for an
+  unclassified publisher (S28, S29). For unattended tasks the design uses
+  the machine's Trusted Publishers store. The installer adds the signer only with
   `-TrustPublisher`: a machine-wide trust change is the administrator's choice.
   **[confirm]** that a task fails cleanly, not hangs, when the publisher is
   not trusted.
-- Under application control (App Control for Business, AppLocker) a script
-  whose signer the policy does not allow runs in Constrained Language mode,
-  where COM objects and .NET calls are blocked (S30, not fetched). The agent
-  checks the language mode first and exits with one clear log line.
+- Under App Control for Business or AppLocker, scripts and script modules
+  allowed by policy can run in `FullLanguage` even in a `ConstrainedLanguage`
+  session. Constrained mode permits only certain COM
+  objects and restricts .NET method calls. The Windows Update COM objects
+  used here are not on the permitted list (S30). The entry script checks
+  its language mode first and exits with one clear log line unless it has
+  `FullLanguage`.
 
 **Who signs is the owner's decision**, and the build step cannot be finished
 without it:
@@ -337,8 +344,8 @@ a configuration management tool. Plexus cannot trigger them.
 it is already done, so a run that was interrupted (a closed session, a restart)
 is finished by running it again:
 
-1. Check the build is supported, the language mode is Full, and report the
-   effective execution policy.
+1. Check that the build is supported and the language mode is `FullLanguage`.
+   Report the effective execution policy.
 2. Verify the signatures.
 3. Copy the files to `%ProgramFiles%\Plexus\ServerAgent\<version>\` and check
    that only SYSTEM and Administrators can write there.
@@ -402,8 +409,10 @@ Linux agents of this and earlier releases are unaffected.
 | The agent list and Readings page | show Windows and its version; hide md, ZFS, packages and Docker rows that do not apply instead of showing them as failed; the section title "Linux server agents" becomes "Server agents" |
 | Docs | a new `docs/windows-server-monitoring.md` and its entry in `netcontrol/docs_catalog.py`; `docs/api-reference.md`; `docs/vendor-monitoring-coverage.md`; `CHANGELOG.md` |
 
-As built, the posture report differs from the table in three ways. The agent
-sends the three firewall `profiles` (name, `enabled`, `inbound`, `connected`)
+As built, the agent reads `MSFT_PhysicalDisk` directly and reports
+`storage.windows.physical_disks` in health rather than `smart.disks` in posture.
+It reads `NetworkCategory` from `MSFT_NetConnectionProfile` and sends
+the three firewall `profiles` (name, `enabled`, `inbound`, `connected`)
 and no `active` or `incoming` of its own: Plexus judges the profiles in use,
 so a value the agent could not read cannot clear an alert. Microsoft Defender
 is a reading the table did not have (`defender`: `mode`, `antivirus_enabled`,
@@ -461,14 +470,14 @@ Every **[confirm]** above, in one list for step 1:
 
 1. Server Core has every module and COM class used.
 2. The CPU formula matches Performance Monitor; the cost of a one-minute run.
-3. `FreePhysicalMemory` is the "Available" figure.
+3. How `FreePhysicalMemory` compares with Task Manager's "Available" figure.
 4. Which services, classes and cmdlets LOCAL SERVICE cannot read: the
    processor class, `Win32_Service`, storage pools, virtual disks, physical
    disks, firewall profiles, connection profiles, the update search, the
    reboot flag, the automatic update settings.
 5. `powershell.exe` and the readers start with only `SeChangeNotifyPrivilege`.
-6. Physical disk status values and codes; a failing disk outside a pool shows
-   `Predictive Failure`; the read does not wake a sleeping disk.
+6. Physical disk operational codes; whether a failing disk outside a pool
+   reports `Predictive Failure` and whether the read wakes a sleeping disk.
 7. The offline update search: result from an old or empty cache, duration.
 8. `NotificationLevel` follows Group Policy on 2019 to 2025.
 9. `CveIDs` and `MsrcSeverity` on current cumulative updates; how to tell a
@@ -482,43 +491,44 @@ Every **[confirm]** above, in one list for step 1:
 15. A task whose publisher is not trusted fails and does not hang.
 16. LOCAL SERVICE can write to the registered event source.
 17. A firewall rule can be tied to the task's SID.
+18. How folder mounts resolve on volumes with and without a drive letter.
 
 ## Sources
 
-Microsoft documentation. "Fetched" means the page was read on 2026-12-29 and
-the statement taken from it. The others are cited from the assistant's
-knowledge of the page: their address and content must be re-read before the
-code that rests on them is written.
+"Fetched" means the Microsoft documentation was read and checked against
+the design. S4–S7, S10, S13, S20–S21, S26 and S28–S30 were checked on
+2026-12-31; the other rows were checked on 2026-12-29. **[confirm]** marks
+questions that still need a real server.
 
 | | Page | Fetched |
 |---|---|---|
 | S1 | Windows Server release information, `https://learn.microsoft.com/en-us/windows/release-health/windows-server-release-info` | yes |
 | S2 | Protocols in TLS/SSL (Schannel SSP), `https://learn.microsoft.com/en-us/windows/win32/secauthn/protocols-in-tls-ssl--schannel-ssp-` | yes |
 | S3 | Interval (repetitionType) element, `https://learn.microsoft.com/en-us/windows/win32/taskschd/taskschedulerschema-interval-repetitiontype-element` | yes |
-| S4 | WMI performance counter types, `https://learn.microsoft.com/en-us/windows/win32/wmisdk/wmi-performance-counter-types` (index fetched; the timer algorithm page with the formula was not) | partly |
-| S5 | Win32_OperatingSystem class, `https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-operatingsystem` | no |
-| S6 | Win32_Volume class, `https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-volume` | no |
-| S7 | Win32_Service class, `https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-service` | no |
+| S4 | Timer Algorithm Counter Types, `https://learn.microsoft.com/en-us/windows/win32/wmisdk/timer-algorithm-counter-types`; Monitoring Performance Data, raw processor example and formula, `https://learn.microsoft.com/en-us/windows/win32/wmisdk/monitoring-performance-data` | yes |
+| S5 | Win32_OperatingSystem class, `https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-operatingsystem` | yes |
+| S6 | Win32_Volume class, `https://learn.microsoft.com/en-us/previous-versions/windows/desktop/vdswmi/win32-volume`; Win32_MountPoint class, `https://learn.microsoft.com/en-us/previous-versions/windows/desktop/vdswmi/win32-mountpoint` | yes |
+| S7 | Win32_Service class, `https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-service` | yes |
 | S8 | Configure Docker in Windows, "Set Docker security group", `https://learn.microsoft.com/en-us/virtualization/windowscontainers/manage-docker/configure-docker-daemon` | yes |
 | S9 | Storage Spaces and Storage Spaces Direct health and operational states, `https://learn.microsoft.com/en-us/windows-server/storage/storage-spaces/storage-spaces-states` | yes |
-| S10 | Get-PhysicalDisk, `https://learn.microsoft.com/en-us/powershell/module/storage/get-physicaldisk` | no |
+| S10 | Get-PhysicalDisk, `https://learn.microsoft.com/en-us/powershell/module/storage/get-physicaldisk?view=windowsserver2019-ps`; MSFT_PhysicalDisk class, `https://learn.microsoft.com/en-us/windows-hardware/drivers/storage/msft-physicaldisk` | yes |
 | S11 | IUpdateSearcher::Search, `https://learn.microsoft.com/en-us/windows/win32/api/wuapi/nf-wuapi-iupdatesearcher-search` | yes |
 | S12 | IUpdateSearcher::get_Online, `https://learn.microsoft.com/en-us/windows/win32/api/wuapi/nf-wuapi-iupdatesearcher-get_online` | yes |
-| S13 | IAutomaticUpdatesResults, `https://learn.microsoft.com/en-us/windows/win32/api/wuapi/nn-wuapi-iautomaticupdatesresults` | no |
+| S13 | IAutomaticUpdates2::get_Results, `https://learn.microsoft.com/en-us/windows/win32/api/wuapi/nf-wuapi-iautomaticupdates2-get_results`; IAutomaticUpdatesResults::get_LastSearchSuccessDate, `https://learn.microsoft.com/en-us/windows/win32/api/wuapi/nf-wuapi-iautomaticupdatesresults-get_lastsearchsuccessdate` | yes |
 | S14 | ISystemInformation::get_RebootRequired, `https://learn.microsoft.com/en-us/windows/win32/api/wuapi/nf-wuapi-isysteminformation-get_rebootrequired` | yes |
 | S15 | AutomaticUpdatesNotificationLevel, `https://learn.microsoft.com/en-us/windows/win32/api/wuapi/ne-wuapi-automaticupdatesnotificationlevel` | yes |
 | S16 | IUpdate2::get_CveIDs, `https://learn.microsoft.com/en-us/windows/win32/api/wuapi/nf-wuapi-iupdate2-get_cveids` | yes |
 | S17 | IUpdate::get_MsrcSeverity, `https://learn.microsoft.com/en-us/windows/win32/api/wuapi/nf-wuapi-iupdate-get_msrcseverity` | yes |
 | S18 | Win32_QuickFixEngineering class, `https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-quickfixengineering` | yes |
 | S19 | Get-NetFirewallProfile, `https://learn.microsoft.com/en-us/powershell/module/netsecurity/get-netfirewallprofile` | yes |
-| S20 | Installing Windows PowerShell, `https://learn.microsoft.com/en-us/powershell/scripting/windows-powershell/install/installing-windows-powershell` | no |
-| S21 | Get-NetConnectionProfile, `https://learn.microsoft.com/en-us/powershell/module/netconnection/get-netconnectionprofile` | no |
+| S20 | What is Windows PowerShell? `https://learn.microsoft.com/en-us/powershell/scripting/what-is-windows-powershell`; Installing PowerShell on Windows, `https://learn.microsoft.com/en-us/powershell/scripting/install/install-powershell-on-windows` | yes |
+| S21 | Get-NetConnectionProfile, `https://learn.microsoft.com/en-us/powershell/module/netconnection/get-netconnectionprofile?view=windowsserver2019-ps` | yes |
 | S22 | LocalService account, `https://learn.microsoft.com/en-us/windows/win32/services/localservice-account` | yes |
 | S23 | Task security hardening, `https://learn.microsoft.com/en-us/windows/win32/taskschd/task-security-hardening` | yes |
 | S24 | Access to WMI namespaces, `https://learn.microsoft.com/en-us/windows/win32/wmisdk/access-to-wmi-namespaces` | yes |
 | S25 | DataProtectionScope enum, `https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.dataprotectionscope` | yes |
-| S26 | about_Logging_Windows, `https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_logging_windows` | no |
+| S26 | about_Logging, `https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_logging?view=powershell-5.1`; about_Group_Policy_Settings, `https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_group_policy_settings?view=powershell-5.1` | yes |
 | S27 | Transport Layer Security (TLS) best practices with .NET Framework, `https://learn.microsoft.com/en-us/dotnet/framework/network-programming/tls` | yes |
-| S28 | about_Signing, `https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_signing` | no |
-| S29 | about_Execution_Policies, `https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies` | no |
-| S30 | about_Language_Modes, `https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_language_modes` | no |
+| S28 | about_Signing, `https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_signing?view=powershell-5.1`; Set-AuthenticodeSignature, `https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/set-authenticodesignature?view=powershell-5.1` | yes |
+| S29 | about_Execution_Policies, `https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies?view=powershell-5.1` | yes |
+| S30 | about_Language_Modes, `https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_language_modes?view=powershell-5.1` | yes |

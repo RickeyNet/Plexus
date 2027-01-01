@@ -177,6 +177,8 @@ __all__ = [
     "get_deployment",
     "update_deployment_status",
     "claim_deployment_for_execute",
+    "DEPLOYMENT_VERIFICATION_LOCK_SPACE",
+    "fail_interrupted_deployment_verifications",
     "delete_deployment",
     "get_deployment_summary",
     "create_deployment_checkpoint",
@@ -3951,6 +3953,28 @@ async def claim_deployment_for_execute(deployment_id: int) -> bool:
         )
         await db.commit()
         return (cursor.rowcount or 0) > 0
+    finally:
+        await db.close()
+
+
+DEPLOYMENT_VERIFICATION_LOCK_SPACE = 0x44565246  # "DVRF"
+
+
+async def fail_interrupted_deployment_verifications() -> int:
+    """Fail only checks whose verifier no longer holds its PostgreSQL session lock."""
+    db = await _dbcore.get_db()
+    try:
+        # Match SessionLock's key without waiting for live checks on another
+        # server. CASE limits lock attempts to rows actually being verified.
+        cursor = await db.execute(
+            """UPDATE deployments SET status = ?
+               WHERE CASE WHEN status = ?
+                          THEN pg_try_advisory_xact_lock(?, hashtext(id::text))
+                          ELSE FALSE END""",
+            ("verification_failed", "verifying", DEPLOYMENT_VERIFICATION_LOCK_SPACE),
+        )
+        await db.commit()
+        return cursor.rowcount or 0
     finally:
         await db.close()
 
