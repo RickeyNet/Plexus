@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import routes.database as db
-from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator, model_validator
 from routes.db import hyperv as hyperv_store, server_agents as store
 
@@ -452,14 +452,20 @@ def windows_installer() -> Response:
 
 @admin_router.get("/{host_id}")
 @scoped("admin")
-async def agent_detail(host_id: int, response: Response) -> dict:
+async def agent_detail(
+    host_id: int,
+    response: Response,
+    optional_enrollment: Annotated[bool, Header(alias="X-Optional-Enrollment")] = False,
+) -> dict | None:
+    response.headers["Cache-Control"] = "no-store"
     row = await store.detail(host_id)
     if row is None:
+        if optional_enrollment:
+            return None
         raise HTTPException(404, "Server agent not enrolled")
     if row.get("posture"):
         row["posture"]["cves"] = await agent_cves(host_id, row["posture_at"], row["posture"])
     row["virtualization"] = await agent_virtualization(host_id)
-    response.headers["Cache-Control"] = "no-store"
     return row
 
 

@@ -25,7 +25,8 @@ Formats (docs/os-cve-feeds.md):
 - ``arch-json``: the Arch Linux Security Tracker advisory groups.
 - ``msrc-cvrf``: Microsoft's monthly security update documents (CVRF 1.1
   XML), several in one file, oldest first, each after a line that gives
-  its length in bytes. Only the Windows Server products are read.
+  its length in bytes. A ``pending`` prefix permits the last document
+  to list only other products before the Windows Server release.
 
 Records, one per line, fields separated by a tab:
 
@@ -613,6 +614,8 @@ def _read_cvrf(source) -> tuple[set[str], list[tuple]]:
     from defusedxml.ElementTree import iterparse  # stdlib-only sandbox: defusedxml is the one extra
 
     servers: set[str] = set()
+    has_other_products = False
+    names_server = False
     vulnerabilities: list[tuple] = []
     stack: list = []
     for event, element in iterparse(source, events=("start", "end"), forbid_dtd=True):
@@ -622,16 +625,23 @@ def _read_cvrf(source) -> tuple[set[str], list[tuple]]:
             stack.append(element)
             continue
         if element.tag == _PROD + "FullProductName":
-            if (element.text or "").strip().startswith(_WINDOWS_SERVER) and element.get("ProductID"):
-                servers.add(element.get("ProductID"))
+            name = (element.text or "").strip()
+            product_id = element.get("ProductID")
+            if name.startswith(_WINDOWS_SERVER):
+                names_server = True
+                if product_id:
+                    servers.add(product_id)
+            elif name and product_id:
+                has_other_products = True
         elif element.tag == _VULN + "Vulnerability" and len(stack) == 2:
             vulnerabilities.append(_cvrf_vulnerability(element))
         if len(stack) == 2:
             stack[0].remove(element)
         stack.pop()
-    if not servers or not vulnerabilities:
-        # Every month has Windows Server fixes; a document without them is not one to judge by.
-        raise FeedError("the document names no Windows Server product")
+    if names_server and not servers:
+        raise FeedError("missing Windows Server product ids")
+    if not (servers or has_other_products) or not vulnerabilities:
+        raise FeedError("the document lacks products or vulnerabilities")
     return servers, vulnerabilities
 
 
@@ -643,6 +653,8 @@ def _cvrf_documents(path: str) -> list[tuple[set[str], list[tuple]]]:
             header = stream.readline(32)
             if not header:
                 break
+            pending = header.startswith(b"pending ")
+            header = header.removeprefix(b"pending ")
             if not header.endswith(b"\n") or not header[:-1].isdigit():
                 raise FeedError("invalid document length")
             length = int(header)
@@ -650,9 +662,14 @@ def _cvrf_documents(path: str) -> list[tuple[set[str], list[tuple]]]:
             if total > MAX_XML_BYTES or len(documents) >= MAX_CVRF_DOCUMENTS:
                 raise FeedError("feed exceeds the size limit")
             part = _Slice(stream, length)
-            documents.append(_read_cvrf(part))
+            servers, vulnerabilities = _read_cvrf(part)
             if part.left:
                 raise FeedError("a document ended early")
+            if not servers:
+                if pending and documents and not stream.peek(1):
+                    break
+                raise FeedError("the document names no Windows Server product")
+            documents.append((servers, vulnerabilities))
     if not documents:
         raise FeedError("no security update document")
     return documents

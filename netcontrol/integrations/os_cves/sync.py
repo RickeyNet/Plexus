@@ -21,9 +21,9 @@ A feed made of monthly documents (``Feed.documents``, the Windows feed) is
 downloaded one document at a time, each appended to the parser's one input
 file after a line with its length, oldest first. Every document must
 arrive: a month left out would hide its vulnerabilities, so one failed
-download fails the sync and keeps the stored feed. Only the current
-month's document may be missing, and only up to the day Microsoft
-releases it by.
+download fails the sync and keeps the stored feed. Until the Windows
+release deadline, the current month may be missing or list only other
+products. Mark that month in the length header for the sandboxed parser.
 """
 
 from __future__ import annotations
@@ -178,24 +178,20 @@ async def _store_checked(workdir: Path, feed: Feed, index: int, fetched_at: str)
         return f"storing the feed failed ({type(exc).__name__})"
 
 
-def _append(part: Path, target: Path) -> None:
+def _append(part: Path, target: Path, *, pending: bool) -> None:
     """Add the document ``part`` to the parser input ``target`` after a
     line with its length, and remove it. The bytes are copied, never read."""
     with open(part, "rb") as source, open(target, "ab") as output:
+        if pending:
+            output.write(b"pending ")
         output.write(f"{part.stat().st_size}\n".encode("ascii"))
         shutil.copyfileobj(source, output, COPY_BYTES)
     part.unlink()
 
 
-def _not_released_yet(exc: BaseException, name: str, names: list[str], now: datetime) -> bool:
-    """The current month's document, not found, up to its release day."""
-    return (
-        isinstance(exc, DownloadError)
-        and "HTTP 404," in str(exc)
-        and name == names[-1]
-        and len(names) > 1
-        and now.day <= WINDOWS_RELEASED_BY_DAY
-    )
+def _not_released_yet(name: str, names: list[str], now: datetime) -> bool:
+    """Only the current month's Windows fixes may still be pending."""
+    return len(names) > 1 and name == names[-1] and now.day <= WINDOWS_RELEASED_BY_DAY
 
 
 async def _sync_documents(feed: Feed, now: datetime) -> dict[str, str]:
@@ -205,6 +201,7 @@ async def _sync_documents(feed: Feed, now: datetime) -> dict[str, str]:
         names = document_ids(now, feed.documents)
         part = workdir / PART_NAME
         for name in names:
+            pending = _not_released_yet(name, names, now)
             try:
                 await download_to_file(
                     feed.url + name,
@@ -214,12 +211,12 @@ async def _sync_documents(feed: Feed, now: datetime) -> dict[str, str]:
                     transport=TRANSPORT,
                 )
             except Exception as exc:  # noqa: BLE001 - every failure becomes a feed status
-                if not _not_released_yet(exc, name, names, now):
+                if not (pending and isinstance(exc, DownloadError) and "HTTP 404," in str(exc)):
                     return {feed.key: download_error(exc, feed)}
                 await asyncio.to_thread(part.unlink, True)
                 continue
             try:
-                await asyncio.to_thread(_append, part, workdir / INPUT_NAME)
+                await asyncio.to_thread(_append, part, workdir / INPUT_NAME, pending=pending)
             except OSError as exc:
                 return {feed.key: download_error(exc, feed)}
         return {feed.key: await _store_checked(workdir, feed, 0, fetched_at)}

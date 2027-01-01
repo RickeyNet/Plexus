@@ -2,8 +2,8 @@ import { useState } from 'react';
 
 import { useMetricsQuery } from '@/api/dashboard';
 import { useDeviceName } from '@/pages/DeviceDetail/useDeviceName';
-import type { CveCheck, PackagesCheck, UpdateCheck } from '@/api/hostMonitor';
-import type { DefenderReading, DockerReading, FirewallReading, MdArray, SmartReading, StorageReading } from '@/api/serverAgents';
+import type { CveCheck, PackagesCheck } from '@/api/hostMonitor';
+import type { AgentDetail, DockerReading, MdArray, SmartReading, StorageReading } from '@/api/serverAgents';
 import { Badge } from '@/components/Badge';
 import { Callout } from '@/components/Callout';
 import { LoadingState } from '@/components/LoadingState';
@@ -126,9 +126,7 @@ function Reading({ value, good, yes, no }: { value?: boolean; good: boolean; yes
 }
 
 /** The Windows agent's posture readings: known vulnerabilities, firewall profiles, Microsoft Defender, updates and restart. */
-export function WindowsPosture({ updates, firewall, defender, cves, packages }: {
-  updates: UpdateCheck; firewall: FirewallReading; defender?: DefenderReading; cves?: CveCheck; packages?: PackagesCheck;
-}) {
+export function WindowsPosture({ updates, unattended, firewall, defender, cves, packages }: NonNullable<AgentDetail['posture']>) {
   const profiles = firewall.profiles ?? [];
   const named = profiles.filter((profile) => profile.connected != null);
   // Plexus judges the profiles a connected network uses; all three when none is known to be in use.
@@ -167,6 +165,9 @@ export function WindowsPosture({ updates, firewall, defender, cves, packages }: 
               : <Badge tone={age > 7 ? 'danger' : 'success'} size="sm">{age === 1 ? '1 day old' : `${age} days old`}</Badge>}
           </>
         )}
+      </p>
+      <p><strong>Automatic updates:</strong>{' '}
+        <Reading value={unattended?.status === 'ok' ? unattended.configured : undefined} good yes="Configured" no="Not configured" />
       </p>
       <p><strong>Pending updates:</strong>{' '}
         {updates.status === 'error' && 'Unknown (the update search failed)'}

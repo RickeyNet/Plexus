@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Monitoring: **Readings** and the device **Overview** now show whether [Windows Server](docs/windows-server-monitoring.md) is configured to install updates automatically. Update the Windows service to 0.8.0 or later for this reading. Older services and unreadable settings show **Unknown**.
+- Fixed: Opening a device’s **Overview** as an administrator no longer logs a 404 when the device has no server agent. Enrolled devices still show their readings.
+- Fixed: [Windows Server](docs/windows-server-monitoring.md) health reports continue when Plexus rejects a report with log events. The service retries once without events and keeps them for the next run.
+- Fixed: [Windows Server](docs/windows-server-monitoring.md) health reports now include the update revision when available, so they show the same exact build as security posture reports.
+- Fixed: [Windows Server vulnerability checks](docs/os-cve-feeds.md#windows-server) now use the previous three months of findings through the 14th if Microsoft publishes updates for other products before its Windows fixes.
+- Fixed: The Windows service now reads each secondary storage status only for the kind of item that reports it, so a physical disk, storage pool or virtual disk on a [Windows server](docs/windows-server-monitoring.md) is no longer shown as failed or degraded because of a status that belongs to another kind. A storage pool that is incomplete or has unhealthy disks is now shown as failed or degraded.
 - Fixed: A [Cato alert](docs/cato-alerts.md#raising-and-clearing-alerts) for a site or link disconnect no longer raises a second alert and notification on a polled Cato Socket that Plexus already reports down, when the event arrives before a collection has seen the site down. It is listed under the Cato alerts as **Already notified (device down)**.
 - Fixed: **Map Sources > Import devices** now lets you select [Cato Sockets](docs/cato-topology.md#polling-sockets-over-snmp) already monitored from the source and switch them to **Full** in their current groups. Previously the list disabled every device already in the inventory.
 - Monitoring: A [Cato Socket polled over SNMP](docs/cato-topology.md#polling-sockets-over-snmp) now shows its firmware, serial number, WAN links, byte counters and Cloud tunnel codes on the device page. Each enabled WAN link reported down raises its own warning. Cato currently returns fixed role and health codes, so check the Cato source for live HA status.

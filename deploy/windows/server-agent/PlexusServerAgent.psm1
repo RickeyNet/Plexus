@@ -36,6 +36,10 @@ class PlexusAgentError : System.Exception {
     PlexusAgentError([string]$message) : base($message) {}
 }
 
+class PlexusInvalidReport : PlexusAgentError {
+    PlexusInvalidReport() : base('Plexus rejected the report (HTTP 422); the server may be older than this agent') {}
+}
+
 function New-PlexusError {
     param([Parameter(Mandatory)][string]$Message)
     return [PlexusAgentError]::new($Message)
@@ -207,11 +211,33 @@ function Get-PlexusServiceStates {
 }
 
 function ConvertTo-PlexusStorageHealth {
-    param($Health, $Operational)
+    param($Health, $Operational, [string]$ClassName)
     # MSFT_* HealthStatus and OperationalStatus are different enumerations.
     # A predictive failure, failed medium, hardware error or loss of redundancy
     # can be a secondary status even when the first operational status is OK.
     # Compare as strings so null never casts to Healthy (0).
+    # Standard CIM codes, the same for every class: 3 Degraded,
+    # 5 Predictive Failure, 6 Error, 7 Non-Recoverable Error.
+    $failedCodes = @(5, 6, 7)
+    $degradedCodes = @(3)
+    # Codes from 0x8000 up are numbered per class (Microsoft's Storage
+    # provider reference and the Values of storagewmi.mof), so each is read
+    # only for its own class.
+    switch ($ClassName) {
+        'MSFT_PhysicalDisk' {
+            $failedCodes += 53252  # 0xD004 Failed Media
+            $failedCodes += 53272  # 0xD018 Device Hardware Error
+        }
+        'MSFT_StoragePool' {
+            $failedCodes += 32768    # 0x8000 Majority Disks Unhealthy
+            $degradedCodes += 32769  # 0x8001 Minority Disks Unhealthy
+            $failedCodes += 53249    # 0xD001 Incomplete: too few disks present for the pool to work
+        }
+        'MSFT_VirtualDisk' {
+            $degradedCodes += 53251  # 0xD003 Incomplete: too little redundancy left to repair its data
+            $failedCodes += 53284    # 0xD024 No Redundancy
+        }
+    }
     $state = switch ([string]$Health) {
         '0' { 'healthy' }
         '1' { 'degraded' }
@@ -219,8 +245,8 @@ function ConvertTo-PlexusStorageHealth {
         default { 'unknown' }
     }
     foreach ($code in $Operational) {
-        if ($code -in 5, 6, 7, 53252, 53272, 53284) { return 'failed' }
-        if ($code -in 3, 53251) { $state = 'degraded' }
+        if ($code -in $failedCodes) { return 'failed' }
+        if ($code -in $degradedCodes) { $state = 'degraded' }
         # Lost communication, maintenance etc. are not proof of good health.
         if ($code -ne 2 -and $state -eq 'healthy') { $state = 'unknown' }
     }
@@ -247,7 +273,7 @@ function Get-PlexusStorageItem {
         $health, $operational = $null, $null
         if ($fields['HealthStatus']) { $health = $fields['HealthStatus'].Value }
         if ($fields['OperationalStatus']) { $operational = $fields['OperationalStatus'].Value }
-        $item.health = ConvertTo-PlexusStorageHealth $health $operational
+        $item.health = ConvertTo-PlexusStorageHealth $health $operational $ClassName
         if ($ClassName -eq 'MSFT_StoragePool' -and $fields['IsReadOnly'] -and $fields['IsReadOnly'].Value -is [bool]) {
             $item.read_only = $fields['IsReadOnly'].Value
         }
@@ -295,7 +321,8 @@ function New-PlexusHealthReport {
     try { $os = Get-PlexusOperatingSystem } catch { Write-PlexusFailure 'operating system' $_ }
     if ($null -ne $os) {
         try { $release = Get-PlexusRelease $os } catch { Write-PlexusFailure 'release' $_ }
-        try { if ([string]$os.Version) { $kernel = ([string]$os.Version) } } catch { Write-PlexusFailure 'version' $_ }
+        $version = Get-PlexusKernelVersion $os
+        if ($version) { $kernel = $version }
         try { $memory = Get-PlexusMemoryPercent $os } catch { Write-PlexusFailure 'memory' $_ }
         try { $uptime = Get-PlexusUptimeSeconds $os } catch { Write-PlexusFailure 'uptime' $_ }
     }
@@ -306,7 +333,7 @@ function New-PlexusHealthReport {
         kind           = 'health'
         distro         = 'windows'
         release        = $release.Substring(0, [math]::Min(200, $release.Length))
-        kernel         = $kernel.Substring(0, [math]::Min(200, $kernel.Length))
+        kernel         = $kernel
         cpu_percent    = $cpu
         memory_percent = $memory
         uptime_seconds = $uptime
@@ -358,9 +385,29 @@ function Get-PlexusPendingUpdates {
     return $rows.ToArray()  # callers wrap it in @(): one update or none must stay a list
 }
 
+function Get-PlexusAutomaticUpdates {
+    return New-Object -ComObject 'Microsoft.Update.AutoUpdate'
+}
+
+function Get-PlexusUnattendedCheck {
+    # WUA AutomaticUpdatesNotificationLevel: only scheduled installation (4)
+    # installs automatically. Do not coerce a missing or invalid level to 0.
+    try {
+        $automatic = Get-PlexusAutomaticUpdates
+        $level = $automatic.Settings.NotificationLevel
+        if ($level -isnot [int] -or $level -notin 0, 1, 2, 3, 4) {
+            throw (New-PlexusError 'unknown automatic update setting')
+        }
+        return [ordered]@{ status = 'ok'; configured = ($level -eq 4) }
+    } catch {
+        Write-PlexusFailure 'automatic updates' $_
+        return [ordered]@{ status = 'error' }
+    }
+}
+
 function Get-PlexusLastUpdateSearch {
     # When Windows last completed a search for updates (UTC), or null when it never has.
-    $automatic = New-Object -ComObject 'Microsoft.Update.AutoUpdate'
+    $automatic = Get-PlexusAutomaticUpdates
     $found = $automatic.Results.LastSearchSuccessDate
     if ($found -isnot [datetime] -or $found.Year -lt 2000) { return $null }
     return [datetime]::SpecifyKind($found, [DateTimeKind]::Utc)
@@ -535,6 +582,20 @@ function Get-PlexusUpdateRevision {
     return (Get-ItemProperty -LiteralPath $key -Name 'UBR' -ErrorAction Stop).UBR
 }
 
+function Get-PlexusKernelVersion {
+    param($OperatingSystem)
+    try { $version = [string]$OperatingSystem.Version } catch { Write-PlexusFailure 'version' $_; return $null }
+    if (-not $version) { return $null }
+    # Keep the base build when the revision cannot be read or validated.
+    if ($version -cmatch '^[0-9]+\.[0-9]+\.[0-9]+\z') {
+        try {
+            $revision = [string](Get-PlexusUpdateRevision)
+            if ($revision -cmatch '^[0-9]{1,6}\z') { $version = $version + '.' + $revision }
+        } catch { Write-PlexusFailure 'update revision' $_ }
+    }
+    return $version.Substring(0, [math]::Min(200, $version.Length))
+}
+
 function Get-PlexusInstalledUpdateIds {
     # The updates Windows lists as installed, each by its article number (KB5099000).
     return @(Invoke-PlexusCim -ClassName 'Win32_QuickFixEngineering' -Property 'HotFixID' |
@@ -559,30 +620,20 @@ function Get-PlexusInstalledUpdates {
 }
 
 function New-PlexusPostureReport {
-    # The exact build and the installed updates, pending updates, a needed
-    # restart, the firewall profiles and Microsoft Defender.
+    # The exact build, installed and pending updates, restart flag, automatic
+    # installation setting, firewall profiles and Microsoft Defender.
     param($Settings)
     $report = [ordered]@{ schema_version = 1; kind = 'posture'; distro = 'windows'; source = 'windows' }
     try {
         $os = Get-PlexusOperatingSystem
         try { $report.release = Get-PlexusRelease $os } catch { Write-PlexusFailure 'release' $_ }
-        try {
-            $version = [string]$os.Version
-            if ($version) {
-                # Without the revision Plexus cannot judge the build, and says so.
-                try {
-                    $revision = [string](Get-PlexusUpdateRevision)
-                    if ($version -cmatch '^[0-9]+\.[0-9]+\.[0-9]+\z' -and $revision -cmatch '^[0-9]{1,6}\z') {
-                        $version = $version + '.' + $revision
-                    }
-                } catch { Write-PlexusFailure 'update revision' $_ }
-                $report.kernel = $version.Substring(0, [math]::Min(200, $version.Length))
-            }
-        } catch { Write-PlexusFailure 'version' $_ }
+        $version = Get-PlexusKernelVersion $os
+        if ($version) { $report.kernel = $version }
     } catch {
         Write-PlexusFailure 'operating system' $_
     }
     $report.updates = Get-PlexusUpdateCheck -Settings $Settings
+    $report.unattended = Get-PlexusUnattendedCheck
     $report.packages = Get-PlexusInstalledUpdates
     $report.firewall = Get-PlexusFirewallCheck
     $report.defender = Get-PlexusDefenderCheck
@@ -707,7 +758,7 @@ function Get-PlexusEventStatePath {
 
 function Read-PlexusEventState {
     # Per log: sent, the record the last accepted report read to, and through,
-    # the record a report read to that Plexus has not answered yet. No file:
+    # the record a report read to that Plexus has not accepted yet. No file:
     # no log was read before.
     param([Parameter(Mandatory)][string]$Path)
     $state = @{}
@@ -766,7 +817,7 @@ function Get-PlexusEventCheck {
             }
             $after = [long]$mark.sent
             $through = $newest
-            # A report Plexus did not answer is built again from the same records, so
+            # A batch Plexus has not accepted is built again from the same records, so
             # Plexus can tell it from a new one and nothing in it is counted twice.
             if ($mark.ContainsKey('through')) { $through = [long]$mark.through }
             if ($newest -lt $after -or $newest -lt $through) {
@@ -1469,7 +1520,7 @@ function Send-PlexusAgentReport {
     $body = [System.Text.Encoding]::UTF8.GetBytes((ConvertTo-PlexusJson $Report))
     if ($body.Length -gt $script:Protocol.MaxReportBytes) { throw (New-PlexusError 'the report is too large') }
     $status = Invoke-PlexusHttpPost -Url ($Server + $script:Protocol.ReportPath) -Token $Token -Body $body
-    if ($status -eq 422) { throw (New-PlexusError 'the Plexus server is older than this agent (HTTP 422)') }
+    if ($status -eq 422) { throw [PlexusInvalidReport]::new() }
     if ($status -ne 204) { throw (New-PlexusError ('Plexus did not accept the report (HTTP {0})' -f $status)) }
 }
 
@@ -1501,7 +1552,16 @@ function Invoke-PlexusAgentRun {
             return 0
         }
         $token = Read-PlexusAgentToken -Path (Join-Path $ConfigDirectory 'token.bin')
-        Send-PlexusAgentReport -Server $settings.server -Token $token -Report $report
+        try {
+            Send-PlexusAgentReport -Server $settings.server -Token $token -Report $report
+        } catch [PlexusInvalidReport] {
+            if ($null -eq $events) { throw }
+            Write-PlexusLog 'Plexus rejected the health report (HTTP 422); retrying without events'
+            $report.Remove('events')
+            Send-PlexusAgentReport -Server $settings.server -Token $token -Report $report
+            # Only the health readings were accepted. Keep the events pending for the next run.
+            return 0
+        }
         if ($null -ne $events) { Complete-PlexusEventState -ConfigDirectory $ConfigDirectory -Pending $events.pending }
         return 0
     } catch {

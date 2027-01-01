@@ -106,6 +106,12 @@ The charts show CPU and memory, critical and high findings and pending updates.
   healthy. A failed read affects that check only. An older service may omit
   readings. **Not installed** and **Passive** distinguish absent Defender
   from a server using another antivirus product.
+- **Automatic updates** shows **Configured** when Windows Update reports
+  scheduled installation. **Not configured** means the setting is unset,
+  disabled or requires someone to approve the download or installation.
+  An unreadable or unrecognized setting shows **Unknown**, as does a service
+  [older than 0.8.0](#update-rotate-or-revoke). This reports the setting,
+  not whether updates installed successfully.
 - Windows Update normally reads the local search results. A search older
   than seven days gives an unknown count. A disabled service shows **Not
   available**. Use `-UpdateSearch online` at first install to query the

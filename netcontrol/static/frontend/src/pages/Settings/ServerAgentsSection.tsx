@@ -129,7 +129,7 @@ export function ServerAgentReadings({ hostId, onClose }: { hostId: number; onClo
               {posture && windows && (
                 <>
                   {posture.kernel && <p>Windows build: {posture.kernel}</p>}
-                  <WindowsPosture updates={posture.updates} firewall={posture.firewall} defender={posture.defender} cves={posture.cves} packages={posture.packages} />
+                  <WindowsPosture {...posture} />
                 </>
               )}
               {posture && !windows && (
