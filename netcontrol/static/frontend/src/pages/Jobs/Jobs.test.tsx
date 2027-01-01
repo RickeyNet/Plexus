@@ -10,7 +10,7 @@ import { DialogProvider } from '@/components/DialogProvider';
 
 import { Jobs } from './Jobs';
 
-it('opens the job in a notice and follows another job link without resetting the list', async () => {
+it('clears the job link on close and follows another link without resetting the list', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
   client.setQueryData(['auth', 'status'], { feature_access: ['jobs'] });
@@ -18,12 +18,12 @@ it('opens the job in a notice and follows another job link without resetting the
   client.setQueryData(['saved-jobs'], []);
   // The linked runs need not be in the first page of recent jobs.
   client.setQueryData(['jobs', 100], []);
-  for (const id of [41, 52]) {
+  for (const id of [12, 41, 52]) {
     client.setQueryData(['job', id], { id, status: 'success' });
     client.setQueryData(['job-events', id], [{ message: `Output of run ${id}`, timestamp: '2026-11-14 08:01:00' }]);
   }
   const router = createMemoryRouter([{ path: '/jobs', element: <Jobs /> }], {
-    initialEntries: ['/jobs?job=41'],
+    initialEntries: ['/jobs?job=12'],
   });
   const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot(host);
@@ -34,10 +34,18 @@ it('opens the job in a notice and follows another job link without resetting the
         <DialogProvider><RouterProvider router={router} /></DialogProvider>
       </QueryClientProvider>,
     ));
+    expect(dialog()?.getAttribute('aria-label')).toBe('Job #12');
+    await act(async () => dialog()!.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click());
+    expect(dialog()).toBeNull();
+    expect(router.state.location).toMatchObject({ pathname: '/jobs', search: '' });
+    expect(router.state.historyAction).toBe('REPLACE');
+
+    await act(async () => router.navigate('/jobs?job=41&source=notice'));
     expect(dialog()?.getAttribute('aria-label')).toBe('Job #41');
     expect(dialog()?.textContent).toContain('Output of run 41');
 
     await act(async () => dialog()!.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click());
+    expect(router.state.location.search).toBe('?source=notice');
     const filter = document.querySelector<HTMLSelectElement>('[aria-label="Filter by status"]')!;
     await act(async () => {
       filter.value = 'failed';

@@ -17,6 +17,7 @@ import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 import { formatBackendDateTime } from '@/lib/datetime';
+import { useLinkedParam } from '@/lib/useLinkedParam';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 
 import {
@@ -74,6 +75,7 @@ export function JobsTab() {
   // Another /jobs?job=12 link can reuse this tab. Apply it once per navigation
   // so closing the window sticks through polling and list filters survive.
   const { key, search } = useLocation();
+  const [linkedJob, clearLinkedJob] = useLinkedParam('job');
   const [prevKey, setPrevKey] = useState(key);
   const [viewJobId, setViewJobId] = useState<number | null>(() => jobIdFromSearch(search));
   if (key !== prevKey) {
@@ -213,7 +215,10 @@ export function JobsTab() {
       )}
       <JobOutputModal
         jobId={viewJobId}
-        onClose={() => setViewJobId(null)}
+        onClose={() => {
+          setViewJobId(null);
+          if (linkedJob !== null) clearLinkedJob();
+        }}
         onRetried={(newId) => setViewJobId(newId)}
       />
     </div>

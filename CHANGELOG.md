@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: After you close a job opened from a [scheduled run notice](docs/jobs.md#notices-of-a-scheduled-run), reloading **Assignments** no longer reopens the job window.
 - Fixed: Opening a [scheduled run notice](docs/jobs.md#notices-of-a-scheduled-run) now shows the linked job's output even when **Assignments** is already open.
 - Fixed: If Plexus repeatedly fails to store 50 [scheduled run notices](docs/jobs.md#notices-of-a-scheduled-run), it now stores notices for later runs before retrying the earlier ones.
 - Security: A queued [scheduled job](docs/jobs.md#schedules) now fails before starting if its creator loses permission to launch it, access to the saved job or write access to any target. Before, Plexus checked those rights only when it queued the job.
