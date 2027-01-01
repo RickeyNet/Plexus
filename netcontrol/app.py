@@ -2124,6 +2124,10 @@ async def lifespan(app: FastAPI):
     await db.seed_built_in_diagnosis_runbooks(diagnosis_builtins.built_in_runbooks())
     await db.get_or_create_builtin_ipam_source()
     await _cleanup_expired_jobs()
+    # Recover checks lost on restart, skipping those still running on a peer.
+    interrupted = await db.fail_interrupted_deployment_verifications()
+    if interrupted:
+        LOGGER.warning("Marked %d deployment verification(s) interrupted by restart as failed", interrupted)
     # Reconcile the job queue after a possible crash: fail jobs orphaned in
     # 'running' (they would block the concurrency gate forever) and drain any
     # jobs left 'queued' from before the restart.

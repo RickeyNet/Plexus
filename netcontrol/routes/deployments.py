@@ -297,11 +297,17 @@ async def _run_post_deployment_verification(
 ):
     """Background task: wait, then compare the state of the deployed hosts
     and run drift checks and metric health checks on them."""
+    # Hold the lock before publishing "verifying" and through the final
+    # status write. A standby starting up must never reap a live check.
+    lock = db.SessionLock(db.DEPLOYMENT_VERIFICATION_LOCK_SPACE, str(deployment_id))
+    claimed = False
     try:
+        await lock.acquire()
         # Only a run that is still ``completed`` is verified: a rollback asked
         # for before this task got to run has taken the deployment, and its
         # status is the rollback's from then on.
-        if not await db.update_deployment_status(deployment_id, "verifying", only_from=("completed",)):
+        claimed = await db.update_deployment_status(deployment_id, "verifying", only_from=("completed",))
+        if not claimed:
             await _broadcast_deploy_line(
                 job_id, f"{_clock()} Post-deployment verification skipped: the deployment is no longer completed.\n"
             )
@@ -312,6 +318,8 @@ async def _run_post_deployment_verification(
             f"waiting {VERIFICATION_DELAY_SECONDS}s for metrics to settle...\n",
         )
         await asyncio.sleep(VERIFICATION_DELAY_SECONDS)
+        if not await lock.held():
+            raise RuntimeError("Lost the deployment verification lock")
 
         # Retrieve pre-deployment metric baselines
         all_checkpoints = await db.get_deployment_checkpoints(deployment_id)
@@ -466,7 +474,10 @@ async def _run_post_deployment_verification(
     except Exception as exc:
         LOGGER.error("post-deployment verification failed for deployment %d: %s", deployment_id, exc)
         await _broadcast_deploy_line(job_id, f"[{datetime.now(UTC).strftime('%H:%M:%S')}] Verification error: {exc}\n")
-        await db.update_deployment_status(deployment_id, "verification_failed", only_from=("verifying",))
+        if claimed:
+            await db.update_deployment_status(deployment_id, "verification_failed", only_from=("verifying",))
+    finally:
+        await lock.release()
 
 
 async def _run_deployment_job(
@@ -1604,20 +1615,20 @@ async def reject_deployment(deployment_id: int, body: DeploymentApprovalDecision
     return {"ok": True, "approval_status": "rejected"}
 
 
-# The statuses a rollback may start from. ``verifying`` is left out: the
-# verification is still reading the devices and would judge a config that is
-# being put back.
-ROLLBACK_FROM_STATUSES = ("completed", "failed", "post-check", "verified", "verification_failed")
+# During post-check the deployment job still has to write its final status.
+# During verification the devices must keep the config being checked.
+ROLLBACK_FROM_STATUSES = ("completed", "failed", "verified", "verification_failed")
 
 
 def _require_rollback_status(status: str) -> None:
     """400/409 unless a deployment in ``status`` can be rolled back."""
     if status in ROLLBACK_FROM_STATUSES:
         return
-    if status == "verifying":
+    if status in ("post-check", "verifying"):
+        phase = "Post-check" if status == "post-check" else "Verification"
         raise HTTPException(
             status_code=400,
-            detail="Verification is still running. Wait for it to finish, then roll back.",
+            detail=f"{phase} is still running. Wait for it to finish, then roll back.",
         )
     if status == "rolling-back":
         raise HTTPException(status_code=409, detail="Deployment is already being rolled back")
