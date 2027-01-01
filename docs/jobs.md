@@ -1343,7 +1343,7 @@ with no channel sends nothing.
 
 The notice names the schedule and its saved job, the scheduled time, the
 result, the devices that failed (the first 20 by name, the rest as a
-number) and a link to the Jobs page with the job's number. Set the
+number) and a link that opens the job's output in **Delegator > Assignments**. Set the
 [public base URL](alert-notification-channels.md#public-base-url) to get a
 full link. For a start that made no job, the link goes to the saved jobs.
 

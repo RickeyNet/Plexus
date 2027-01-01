@@ -71,9 +71,15 @@ export function JobsTab() {
   const [dateRange, setDateRange] = useState<DateRange>('all');
 
   const [showLaunch, setShowLaunch] = useState(false);
-  // A link to one job (`/jobs?job=12`, as a schedule's past runs and its notices give) opens that job's window.
-  const { search } = useLocation();
+  // Another /jobs?job=12 link can reuse this tab. Apply it once per navigation
+  // so closing the window sticks through polling and list filters survive.
+  const { key, search } = useLocation();
+  const [prevKey, setPrevKey] = useState(key);
   const [viewJobId, setViewJobId] = useState<number | null>(() => jobIdFromSearch(search));
+  if (key !== prevKey) {
+    setPrevKey(key);
+    setViewJobId(jobIdFromSearch(search));
+  }
 
   const filtered = useMemo(() => {
     const items = jobsQuery.data ?? [];
