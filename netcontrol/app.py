@@ -256,6 +256,7 @@ from netcontrol.routes.federation import (
     federation_sync_loop,
     router as federation_router,
 )
+from netcontrol.routes.fix_rules import router as fix_rules_router
 from netcontrol.routes.flow_collector import (
     FLOW_COLLECTOR_CONFIG,
     _cancel_aggregation_task as _cancel_flow_aggregation_task,
@@ -3100,6 +3101,10 @@ app.include_router(jobs_ws_router)  # WebSocket - handles its own auth
 # Saved jobs: reading needs jobs; creating, editing, deleting and launching jobs.write.
 app.include_router(
     saved_jobs_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("jobs"))],
+)
+app.include_router(
+    fix_rules_router,
     dependencies=[Depends(require_auth), Depends(require_feature_method("jobs"))],
 )
 # Job schedules: reading needs jobs; a preview and every change jobs.write.

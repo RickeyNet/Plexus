@@ -179,12 +179,15 @@ async def _targets_readable(scope: ObjectScope, row: dict) -> bool:
     return await targets_visible(scope, row, dynamic=True)
 
 
-async def _require_saved_job(request: Request, saved_job_id: int, *, edit: bool = False) -> tuple[dict, _Caller]:
+async def _require_saved_job(
+    request: Request, saved_job_id: int, *, edit: bool = False, relink: bool = True
+) -> tuple[dict, _Caller]:
     """The saved job and the caller; 404 when unknown, not shared with the
     caller or (scoped caller) a stored target is not readable; 403 on
     ``edit`` for anyone but its owner or an admin."""
     caller = await _caller(request)
-    await db.relink_saved_job_playbooks()
+    if relink:
+        await db.relink_saved_job_playbooks()
     row = await db.get_saved_job(saved_job_id, viewer_id=caller.user_id)
     if not row or not _may_use(row, caller):
         raise HTTPException(404, _NOT_FOUND)
@@ -711,6 +714,31 @@ async def launch_saved_job_from_request(
     never silently substitute a default credential for a chat user."""
     row, caller = await _require_saved_job(request, saved_job_id)
     await _require_version(row, caller, body.version, "launch")
+    launch = await prepare_saved_launch(request, row, body)
+    try:
+        result = await launch_from_request(
+            launch, request, saved_job={"id": saved_job_id, "name": row["name"]}, audit_context=chat_context
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        # Deleted while this launch was being checked: the job row could not
+        # name it. Nothing was queued.
+        if client_error_for(exc) is not REFERENCE or await db.get_saved_job(saved_job_id) is not None:
+            raise
+        raise HTTPException(404, _NOT_FOUND) from exc
+
+    # After the job is stored: a restart in between leaves a queued job and,
+    # at worst, a credential that is asked for once more.
+    if body.remember_credential and body.credential_id is not None and caller.user_id is not None:
+        await db.set_saved_job_credential(saved_job_id, caller.user_id, body.credential_id)
+    await db.mark_saved_job_launched(saved_job_id)
+    return {**result, "saved_job_id": saved_job_id}
+
+
+async def prepare_saved_launch(request: Request, row: dict, body: SavedJobLaunch) -> JobLaunch:
+    """Apply prompt locks and merge overrides for an accessible, version-checked
+    saved job. The caller still runs plan_launch. Nothing is queued or remembered."""
     _refuse_locked(row, body)
     if isinstance(request, MappedUserRequest) and row.get("my_credential_id") is None:
         raise _field_error("credential_id", "Choose a credential for this saved job in Plexus first.")
@@ -735,7 +763,7 @@ async def launch_saved_job_from_request(
             ad_hoc_ips=row.get("ad_hoc_ips"),
         )
     _one_target(targets)
-    launch = _launch_request(
+    return _launch_request(
         int(row["playbook_id"]),
         targets,
         template_id=body.template_id if "template_id" in body.model_fields_set else row.get("template_id"),
@@ -744,25 +772,6 @@ async def launch_saved_job_from_request(
         commit=body.commit if body.commit is not None else bool(row.get("commit")),
         credential_id=await _launch_credential(request, row, body),
     )
-    try:
-        result = await launch_from_request(
-            launch, request, saved_job={"id": saved_job_id, "name": row["name"]}, audit_context=chat_context
-        )
-    except HTTPException:
-        raise
-    except Exception as exc:
-        # Deleted while this launch was being checked: the job row could not
-        # name it. Nothing was queued.
-        if client_error_for(exc) is not REFERENCE or await db.get_saved_job(saved_job_id) is not None:
-            raise
-        raise HTTPException(404, _NOT_FOUND) from exc
-
-    # After the job is stored: a restart in between leaves a queued job and,
-    # at worst, a credential that is asked for once more.
-    if body.remember_credential and body.credential_id is not None and caller.user_id is not None:
-        await db.set_saved_job_credential(saved_job_id, caller.user_id, body.credential_id)
-    await db.mark_saved_job_launched(saved_job_id)
-    return {**result, "saved_job_id": saved_job_id}
 
 
 @router.put("/{saved_job_id}/credential")

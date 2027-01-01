@@ -1,0 +1,481 @@
+"""Fix rule CRUD and offline preview (/api/fix-rules, jobs + jobs.write).
+
+Read scope follows the source, inventory group and saved job. Only the
+requester can author a rule; an admin can also stop it. No dispatch here.
+"""
+
+from __future__ import annotations
+
+from typing import Annotated, Literal, NamedTuple
+
+import routes.database as db
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from netcontrol import (
+    alert_rule_conditions,
+    diagnosis_runbooks,
+    diagnosis_runner,
+    fix_operations,
+    interface_rules,
+    job_inputs,
+    monitoring_mode,
+)
+from netcontrol.managed_targets import may_send_credential
+from netcontrol.object_scope import request_scope, require_group, require_row, scoped, sql_condition
+from netcontrol.routes import monitoring, saved_jobs
+from netcontrol.routes.jobs import plan_launch
+from netcontrol.routes.playbooks import effective_input_schema
+from netcontrol.routes.shared import (
+    _audit,
+    _corr_id,
+    _session_user_id,
+    caller_features,
+    request_session,
+    require_any_feature,
+)
+from netcontrol.routes.state import ALERT_SEVERITY_RANK
+
+Id = Annotated[int, Field(strict=True, gt=0, lt=2**31)]
+RuleId = Annotated[int, Path(gt=0, lt=2**31)]
+Code = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
+_STALE = "The fix or its saved job changed. Review it again."
+
+
+class _Body(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class AlertTrigger(_Body):
+    kind: Literal["alert"]
+    alert_type: Code
+    metric: Code
+    alert_rule_id: Id | None = None
+    minimum_severity: Literal["info", "warning", "critical"] | None = None
+
+    @property
+    def needs_interfaces(self) -> bool:
+        return self.metric in (
+            interface_rules.CRITICAL_DOWN_METRIC,
+            interface_rules.FLAPPING_METRIC,
+            *interface_rules.INTERFACE_METRICS,
+        )
+
+
+class DiagnosisTrigger(_Body):
+    kind: Literal["diagnosis"]
+    runbook_id: Id
+    runbook_version: Id
+    finding_code: Code
+
+
+class Verification(_Body):
+    check: Code
+    success: Code
+
+
+class FixRule(_Body):
+    name: str = Field(min_length=1, max_length=80)
+    trigger: AlertTrigger | DiagnosisTrigger = Field(discriminator="kind")
+    inventory_group_id: Id
+    device_types: list[Code] = Field(min_length=1, max_length=100)
+    saved_job_id: Id
+    saved_job_version: Id
+    input_bindings: dict[Code, Literal["host_id", "interface_index"]] = Field(max_length=32)
+    approver_group_ids: list[Id] = Field(default_factory=list, max_length=100)
+    verification: Verification
+    require_change_window: bool = False
+
+    @field_validator("name")
+    @classmethod
+    def valid_name(cls, value: str) -> str:
+        if not job_inputs.JOB_NAME_RE.fullmatch(value):
+            raise ValueError(job_inputs.JOB_NAME_RULE)
+        return value.strip()
+
+    @field_validator("device_types", "approver_group_ids")
+    @classmethod
+    def distinct(cls, values: list) -> list:
+        if len(set(values)) != len(values):
+            raise ValueError("Choose each entry only once.")
+        return values
+
+
+class EditRule(FixRule):
+    revision: Id
+
+
+class SwitchRule(_Body):
+    revision: Id
+    enabled: bool
+
+
+async def _record(request: Request, action: str, rule_id: int | None, revision: int | None = None) -> None:
+    await _audit(
+        "jobs",
+        f"fix_rule.{action}",
+        user=(request_session(request) or {}).get("user", ""),
+        detail=f"{request.method} fix rule {rule_id} revision={revision}",
+        correlation_id=_corr_id(request),
+    )
+
+
+async def _operator(request: Request):
+    try:
+        if (request_session(request) or {}).get("auth_mode") == "token":
+            raise HTTPException(403, "Sign in as a named operator to manage fixes.")
+        yield
+    except (HTTPException, RequestValidationError) as exc:
+        if request.method != "GET":
+            await _record(request, "refused", request.path_params.get("rule_id"))
+        if isinstance(exc, RequestValidationError):
+            # The global validation response is intentionally generic. Identify
+            # only known fields, never echo a supplied key, value or expression.
+            first = exc.errors()[0]
+            fields = {*EditRule.model_fields, "enabled", "rule_id"}
+            field = next((key for key in first["loc"] if key in fields), "request")
+            reason = {
+                "name": job_inputs.JOB_NAME_RULE,
+                "trigger": "Choose one exact alert type and metric with an optional severity, or one diagnosis finding.",
+                "input_bindings": "Map declared input names to host_id or interface_index only.",
+                "verification": "Choose a registered read-only check and success condition.",
+                "device_types": "Choose one or more distinct device types.",
+                "approver_group_ids": "Choose distinct positive access group IDs.",
+            }.get(field, "Unexpected field or invalid value." if field == "request" else f"Invalid or missing {field}.")
+            raise _invalid(field, reason) from None
+        raise
+
+
+router = APIRouter(prefix="/api/fix-rules", dependencies=[Depends(_operator)])
+
+
+def _invalid(field: str, reason: str) -> HTTPException:
+    return HTTPException(422, {"message": reason, "fields": {field: reason}})
+
+
+def _reachable(book: dict, code: str, device_type: str, *, allow_poll: bool = True) -> bool:
+    """Walk forward on one device type; never combine different drivers' paths."""
+    positions = {1}
+    for position, step in enumerate(book["steps"], start=1):
+        if position not in positions or (step["kind"] == "poll" and not allow_poll):
+            continue
+        for outcome in diagnosis_runner.conclusive_outcomes(step, device_type):
+            target = diagnosis_runbooks.follow(book, position, outcome)
+            if target == code:
+                return True
+            if isinstance(target, int):
+                positions.add(target)
+    return False
+
+
+class _Source(NamedTuple):
+    alert_rule: dict | None = None
+    poll_required_for: frozenset[str] = frozenset()
+
+
+async def _source(request: Request, body: FixRule) -> _Source:
+    """Check source access before returning any incompatibility about it."""
+    trigger = body.trigger
+    if isinstance(trigger, DiagnosisTrigger):
+        book = await db.get_diagnosis_runbook(trigger.runbook_id)
+        if not book:
+            raise HTTPException(404, "Runbook not found")
+        if book["version"] != trigger.runbook_version:
+            raise HTTPException(409, "The diagnosis runbook changed. Review it again.")
+        if not set(body.device_types) <= set(book["device_types"]):
+            raise _invalid("device_types", "The runbook does not cover every selected device type.")
+        code = trigger.finding_code
+        if (
+            code in (*diagnosis_runbooks.RESERVED_FINDINGS, diagnosis_runbooks.DEFAULT_FINDING, "not_read")
+            or code not in book["findings"]
+            or not all(_reachable(book, code, device_type) for device_type in body.device_types)
+        ):
+            raise _invalid(
+                "finding_code", "Choose a finding reachable by completed checks on every selected device type."
+            )
+        # A poll is unread with monitoring off. Check for an independent
+        # path once per device type, rather than walking the book per host.
+        return _Source(
+            poll_required_for=frozenset(
+                device_type
+                for device_type in body.device_types
+                if not _reachable(book, code, device_type, allow_poll=False)
+            )
+        )
+    await require_any_feature(request, "monitoring")
+    if trigger.alert_rule_id is None:
+        return _Source()
+    rule = await require_row(
+        request,
+        monitoring.MONITORING_RULE.name,
+        await db.get_alert_rule(trigger.alert_rule_id),
+        not_found="Rule not found",
+    )
+    if (
+        not rule["enabled"]
+        or rule["metric"] != trigger.metric
+        or alert_rule_conditions.rule_type(rule) != trigger.alert_type
+    ):
+        raise _invalid("alert_rule_id", "Choose an enabled alert rule with the same type and metric.")
+    # Only a raise or reopen creates a fix event. A later timed escalation
+    # changes the same occurrence, and interface polls use one severity.
+    levels = [rule["severity"]]
+    if not interface_rules.is_interface_metric(trigger.metric) and rule.get("critical_value") is not None:
+        levels.append("critical")
+    if not any(
+        ALERT_SEVERITY_RANK.get(level, -1) >= ALERT_SEVERITY_RANK[trigger.minimum_severity or "info"]
+        for level in levels
+    ):
+        raise _invalid("minimum_severity", "This rule cannot raise an alert at the selected severity.")
+    rule["scope_host_ids"] = await db.alert_rule_scope_hosts(
+        rule.get("site_id"), rule.get("tag_id"), rule.get("device_type")
+    )
+    return _Source(alert_rule=rule)
+
+
+async def _target(body: FixRule, job: dict, source: _Source, group: dict) -> int:
+    if job.get("ad_hoc_ips"):
+        raise _invalid("saved_job_id", "A fix cannot target ad hoc addresses.")
+    fixed = not job["prompt"].get("targets")
+    ids = job.get("host_ids") or []
+    if fixed and (len(ids) != 1 or job.get("inventory_group_id") or job.get("dynamic_group_id")):
+        raise _invalid("saved_job_id", "Allow target selection or save exactly one fixed inventory device.")
+    credential = await db.get_credential_raw(job["my_credential_id"], resolve_external=False)
+    rule = source.alert_rule
+    needs_interfaces = isinstance(body.trigger, AlertTrigger) and body.trigger.needs_interfaces
+    not_polled = False
+    blocked = False
+    for host in await db.get_hosts_for_group(body.inventory_group_id):
+        if host["device_type"] not in body.device_types or (fixed and host["id"] != ids[0]):
+            continue
+        if rule and not monitoring._rule_covers_host(rule, host["id"], body.inventory_group_id):
+            continue
+        if needs_interfaces or host["device_type"] in source.poll_required_for:
+            mode, _ = monitoring_mode.effective_mode(
+                host.get("monitoring_mode"), group.get("monitoring_mode"), host.get("kind_off")
+            )
+            if mode == monitoring_mode.MODE_OFF or (needs_interfaces and mode != monitoring_mode.MODE_FULL):
+                not_polled = True
+                continue
+        if not host.get("ip_address") or not may_send_credential(host, credential, deferred=True):
+            blocked = True
+            continue
+        return int(host["id"])
+    if blocked:
+        raise _invalid("inventory_group_id", "No matching device has an address eligible for this credential.")
+    if not_polled:
+        if not needs_interfaces:
+            raise _invalid("inventory_group_id", "This finding requires a matching device with monitoring turned on.")
+        raise _invalid("inventory_group_id", "Interface alerts require a matching device with full monitoring.")
+    raise _invalid("inventory_group_id", "No device matches the group, device types, trigger and saved job target.")
+
+
+async def _validate(request: Request, body: FixRule) -> tuple[int, int, dict]:
+    """Check a one-device live plan as its requester, without launching it."""
+    group = await require_group(request, body.inventory_group_id, write=True)
+    source = await _source(request, body)
+    job, _ = await saved_jobs._require_saved_job(request, body.saved_job_id, relink=False)
+    if job["version"] != body.saved_job_version:
+        raise HTTPException(409, _STALE)
+    if not job["commit"] or job.get("template_id") or job.get("template_name"):
+        raise _invalid("saved_job_id", "Choose a live saved job without a command template.")
+    credential_id = job.get("my_credential_id")
+    if not credential_id:
+        raise _invalid("saved_job_id", "First remember your own credential for this saved job.")
+    if await db.missing_fix_groups(body.approver_group_ids):
+        raise _invalid("approver_group_ids", "An approver access group does not exist.")
+    playbook = await db.get_playbook(job["playbook_id"]) if job.get("playbook_id") else None
+    if not playbook:
+        raise _invalid("saved_job_id", "The saved job's task was deleted.")
+    schema = effective_input_schema(playbook)[0]
+    try:
+        operation = fix_operations.reviewed_operation(playbook, schema, body.device_types)
+    except fix_operations.InvalidOperation as exc:
+        raise _invalid("saved_job_id", exc.reason) from None
+    if body.input_bindings != operation.bindings:
+        raise _invalid("input_bindings", "Bind exactly the reviewed inputs to their required sources.")
+    prompt = job["prompt"]
+    if prompt.get("priority") or prompt.get("template") or set(prompt.get("inputs") or []) - operation.bindings.keys():
+        raise _invalid("saved_job_id", "Keep priority, command templates and all unbound job inputs fixed.")
+    if (body.verification.check, body.verification.success) != (operation.check, operation.success):
+        raise _invalid("verification", "The read-only check and success condition must match the operation.")
+    port = "interface_index" in operation.bindings.values()
+    if isinstance(body.trigger, AlertTrigger):
+        if (body.trigger.alert_type, body.trigger.metric) not in operation.alerts:
+            raise _invalid("trigger", "This alert type and metric are not supported by the operation.")
+        if port and not body.trigger.needs_interfaces:
+            raise _invalid("trigger", "This alert does not identify one interface.")
+    elif port:
+        raise _invalid("trigger", "A diagnosis has no structured interface reference.")
+    host_id = await _target(body, job, source, group)
+    # A schema example only. Never store or return a guessed port as a target.
+    inputs = fix_operations.bind_inputs(operation, host_id=host_id, interface_index=1 if port else None)
+    targets = saved_jobs.SavedJobTargets(host_ids=[host_id]) if job["prompt"].get("targets") else None
+    launch = await saved_jobs.prepare_saved_launch(
+        request,
+        job,
+        saved_jobs.SavedJobLaunch(
+            version=body.saved_job_version,
+            credential_id=credential_id,
+            targets=targets,
+            inputs=inputs,
+        ),
+    )
+    plan = await plan_launch(launch, request)
+    if (
+        plan.playbook != playbook
+        or plan.dry_run
+        or plan.host_ids != [host_id]
+        or plan.inventory_group_id != body.inventory_group_id
+    ):
+        raise HTTPException(409, "The task or inventory target changed. Review it again.")
+    if any(plan.inputs.get(key) != value for key, value in inputs.items()):
+        raise _invalid("input_bindings", "The job must accept each resolved input without substitution.")
+    fixed = {key: value for key, value in plan.inputs.items() if key not in inputs}
+    if fixed != {key: value for key, value in job["parameters"].items() if key not in inputs}:
+        raise _invalid("saved_job_id", "Review and save the job's fixed inputs again.")
+    try:
+        operation.validate_fixed(fixed)
+    except fix_operations.InvalidOperation as exc:
+        raise _invalid("saved_job_id", exc.reason) from None
+    preview = {key: None if operation.bindings[key] == "interface_index" else value for key, value in inputs.items()}
+    return (
+        credential_id,
+        playbook["id"],
+        {
+            "example_host_id": host_id,
+            "trigger": body.trigger.model_dump(),
+            "inputs": {**dict.fromkeys(fixed, "••••••••"), **preview},
+            "input_bindings": body.input_bindings,
+            "verification": body.verification.model_dump(),
+        },
+    )
+
+
+async def _visible(request: Request, rule_id: int | None = None) -> list[dict]:
+    caller = await saved_jobs._caller(request)
+    scope = await request_scope(request)
+    features = await caller_features(request)
+    return await db.list_fix_rules(
+        viewer_id=int(caller.user_id or 0),
+        admin=caller.admin,
+        access_group_ids=caller.access_groups,
+        group_ids=None if scope.unrestricted else scope.read_groups,
+        monitoring=features is None or "monitoring" in features,
+        rule_scope=await sql_condition(monitoring.MONITORING_RULE.name, scope, alias="a"),
+        rule_id=rule_id,
+    )
+
+
+async def _one(request: Request, rule_id: int, revision: int | None = None, *, stop: bool = False) -> dict:
+    rows = await _visible(request, rule_id)
+    if not rows:
+        raise HTTPException(404, "Fix rule not found")
+    row = rows[0]
+    if revision is not None:
+        caller = await saved_jobs._caller(request)
+        if caller.user_id != row["owner_id"] and not (stop and caller.admin):
+            raise HTTPException(403, "Only the requester can change this fix. An admin can also disable it.")
+        await require_group(request, row["inventory_group_id"], write=True)
+        if row["revision"] != revision:
+            raise HTTPException(409, _STALE)
+    return row
+
+
+def _describe(row: dict) -> dict:
+    return {
+        **row["definition"],
+        **{
+            k: row[k]
+            for k in (
+                "id",
+                "owner_id",
+                "owner_name",
+                "revision",
+                "enabled",
+                "problem",
+                "created_at",
+                "updated_at",
+            )
+        },
+    }
+
+
+@router.get("")
+@scoped("list")
+async def list_fixes(request: Request):
+    return [_describe(row) for row in await _visible(request)]
+
+
+@router.get("/{rule_id}")
+@scoped("fix_rule")
+async def get_fix(rule_id: RuleId, request: Request):
+    return _describe(await _one(request, rule_id))
+
+
+@router.post("/preview")
+@scoped("group")
+async def preview_fix(body: FixRule, request: Request):
+    """Show an example. A port index remains unresolved until an actual event."""
+    _, _, preview = await _validate(request, body)
+    return preview
+
+
+async def _save(request: Request, body: FixRule, row: dict | None = None, *, enable: bool = False) -> dict:
+    credential_id, playbook_id, _ = await _validate(request, body)
+    if enable and row and row["playbook_id"] != playbook_id:
+        raise HTTPException(409, "The saved job task changed. Save the rule again first.")
+    if enable and row and row["credential_id"] != credential_id:
+        raise HTTPException(409, "The saved job credential changed. Save the rule again first.")
+    revision = row["revision"] if row else 0
+    rule_id = await db.save_fix_rule(
+        body.model_dump(exclude={"revision"}),
+        owner_id=_session_user_id(request),
+        credential_id=credential_id,
+        playbook_id=playbook_id,
+        rule_id=row["id"] if row else None,
+        revision=revision,
+        enable=enable,
+    )
+    if rule_id is None:
+        raise HTTPException(409, _STALE)
+    await _record(request, "enable" if enable else "update" if row else "create", rule_id, revision + 1)
+    return {"id": rule_id, "revision": revision + 1, "enabled": enable}
+
+
+@router.post("", status_code=201)
+@scoped("group")
+async def create_fix(body: FixRule, request: Request):
+    return await _save(request, body)
+
+
+@router.put("/{rule_id}")
+@scoped("fix_rule")
+async def edit_fix(rule_id: RuleId, body: EditRule, request: Request):
+    """A replacement requires a fresh enable, even if the earlier rule was on."""
+    return await _save(request, body, await _one(request, rule_id, body.revision))
+
+
+@router.patch("/{rule_id}")
+@scoped("fix_rule")
+async def switch_fix(rule_id: RuleId, body: SwitchRule, request: Request):
+    row = await _one(request, rule_id, body.revision, stop=not body.enabled)
+    if body.enabled:
+        if row["problem"]:
+            raise HTTPException(409, row["problem"])
+        return await _save(request, FixRule.model_validate(row["definition"]), row, enable=True)
+    if not await db.stop_fix_rule(rule_id, body.revision):
+        raise HTTPException(409, _STALE)
+    await _record(request, "disable", rule_id, body.revision + 1)
+    return {"id": rule_id, "revision": body.revision + 1, "enabled": False}
+
+
+@router.delete("/{rule_id}")
+@scoped("fix_rule")
+async def delete_fix(rule_id: RuleId, request: Request, revision: Annotated[int, Query(gt=0, lt=2**31)]):
+    await _one(request, rule_id, revision)
+    if not await db.stop_fix_rule(rule_id, revision, delete=True):
+        raise HTTPException(409, _STALE)
+    await _record(request, "delete", rule_id, revision)
+    return {"ok": True}

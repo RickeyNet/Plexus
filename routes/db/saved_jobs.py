@@ -383,6 +383,12 @@ async def set_saved_job_credential(saved_job_id: int, user_id: int, credential_i
     db = await _dbcore.get_db()
     try:
         await _set_credential(db, int(saved_job_id), int(user_id), credential_id)
+        # Restoring an earlier choice later must not switch a fix back on.
+        await db.execute(
+            """UPDATE fix_rules SET enabled = 0, revision = revision + 1, updated_at = NOW()
+               WHERE saved_job_id = ? AND owner_id = ? AND enabled = 1 AND credential_id IS DISTINCT FROM ?""",
+            (saved_job_id, user_id, credential_id),
+        )
         await db.commit()
         return True
     except Exception as exc:

@@ -65,6 +65,14 @@ class NetflowEnabler(BasePlaybook):
 
     parameters_schema = [
         {
+            "name": "device_id",
+            "type": "integer",
+            "label": "Expected inventory device ID",
+            "required": False,
+            "min": 1,
+            "help": "When set, require this one device and use only the saved interfaces. A fix fills this from its source.",
+        },
+        {
             "name": "collector_ip",
             "type": "ip",
             "label": "Collector IP",
@@ -112,6 +120,10 @@ class NetflowEnabler(BasePlaybook):
         # Parameters arrive on ``self`` for playbooks that opt into them;
         # fall back to ``None`` so _resolve_collector can default cleanly.
         parameters = getattr(self, "parameters", None)
+        expected = (parameters or {}).get("device_id")
+        if expected is not None and (len(hosts) != 1 or hosts[0].get("id") != expected):
+            yield self.log_error("The target does not match the expected inventory device.")
+            return
         collector_ip, collector_port = _resolve_collector(parameters)
 
         # Without a collector destination the push is meaningless - fail
@@ -140,11 +152,16 @@ class NetflowEnabler(BasePlaybook):
 
         async def run_host(host: dict) -> AsyncGenerator[LogEvent]:
             ip = host.get("ip_address") or host.get("host")
+            if not ip:
+                yield self.log_error("The target has no management address.")
+                return
             hostname = host.get("hostname", ip or "unknown")
             device_type = host.get("device_type", "cisco_ios")
             # Per-host override beats the global default; useful when only
             # some uplinks should be monitored on a given device.
-            interfaces = host.get("netflow_interfaces") or default_interfaces
+            interfaces = (
+                default_interfaces if expected is not None else host.get("netflow_interfaces") or default_interfaces
+            )
 
             yield self.log_sep()
             yield self.log_info(
