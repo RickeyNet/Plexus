@@ -1575,7 +1575,7 @@ def test_a_suppression_and_a_maintenance_window_silence_their_devices(admin, sen
     asyncio.run(db.delete_alert_suppression(muted))
     asyncio.run(db.create_alert_suppression("Other", "2099-01-01 00:00:00", host_id=t["b1"], metric="cpu"))
     assert asyncio.run(dcr.raise_alerts()) == {"raised": 0, "updated": 1, "resolved": 0}
-    assert "edge-fw1.example.com" in _alert(check["id"])["message"] and len(sent["raised"]) == 1
+    assert _alert(check["id"])["message"].count("edge-fw1.example.com") == 1 and len(sent["raised"]) == 1
 
     # Muted while the alert is open: the alert is neither resolved nor raised again.
     asyncio.run(db.create_alert_suppression("Everything", "2099-01-01 00:00:00", metric=check["alert_metric"]))
