@@ -56,6 +56,7 @@ const LABELS: Record<string, string> = {
   '/job-workflows/runs': 'Delegator · Workflows',
   '/show-commands': 'Delegator · Show Commands',
   '/diagnosis': 'Delegator · Diagnosis',
+  '/fixes': 'Delegator · Fixes',
   '/tasks': 'Delegator · Tasks',
   '/instructions': 'Delegator · Instructions',
   // Legacy paths that still open the Delegator tabs (LEGACY_PATHS in Jobs.tsx).

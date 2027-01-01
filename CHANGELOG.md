@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Jobs: Build and preview [fix rules](docs/jobs.md#proposed-fixes) in **Delegator > Fixes**, then see who approved each change and whether it worked. Reviewers can check the dry run and approve or deny a proposal on the alert or in **Delegator > Approvals**.
 - Jobs: After an [approved fix](docs/jobs.md#proposed-fixes), Plexus polls the device and shows the result on the alert and job. The requester and approver hear about failures and uncertain results. Three consecutive confirmed failures switch the rule off. Admins can enable fixes in **Delegator > Approvals** after upgrading all queue servers.
 - Jobs: Added review and queue checks for [proposed fixes](docs/jobs.md#proposed-fixes). Live fixes stay off until recovery checks are available. Admins can inspect interrupted fixes in **Delegator > Approvals** even after the original saved job or device is deleted.
 - Jobs: A new alert or completed [diagnosis](docs/diagnosis-runbooks.md) that matches an enabled fix rule shows the proposed saved job, device and inputs. Eligible reviewers get one in-app notice linking to **Approvals**. [Proposals](docs/jobs.md#proposed-fixes) expire after 15 minutes and disappear when the alert ends. No job runs.

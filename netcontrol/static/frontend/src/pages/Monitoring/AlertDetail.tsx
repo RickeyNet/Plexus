@@ -256,8 +256,8 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
       <AlertPathMode key={alert.id} alert={alert} host={host} />
 
       <AlertLifecyclePanel detail={detail} canWrite={canWrite} username={authStatus?.username ?? ''} />
-      {detail.fix_proposal && <ProposedFix fix={detail.fix_proposal} />}
-      {detail.fix_outcome && <div className="card card-sm"><FixOutcome fix={detail.fix_outcome} /></div>}
+      {canUseFeature('jobs', authStatus) && detail.fix_proposal && <ProposedFix fix={detail.fix_proposal} />}
+      {canUseFeature('jobs', authStatus) && detail.fix_outcome && <div className="card card-sm"><FixOutcome fix={detail.fix_outcome} /></div>}
 
       <section className="card">
         <h3 style={SECTION_HEADING}>What raised it</h3>

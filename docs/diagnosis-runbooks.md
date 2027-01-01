@@ -116,9 +116,10 @@ A crash leaves no record of the runs that were waiting.
 
 ## Proposed fixes
 
-To suggest a saved job for a finding, set the trigger of a
-[fix rule](jobs.md#proposed-fixes) to `diagnosis` and select the runbook
-ID, version and `finding_code`. The code identifies the finding; changing
+To suggest a saved job for a finding, open **Delegator > Fixes > New fix**.
+Choose a reviewed job, set **Propose when** to **A diagnosis finds a cause**
+and select the runbook version and finding. [Preview and enable the rule](jobs.md#proposed-fixes).
+The code identifies the finding; changing
 the wording never supplies job inputs. A completed run can show the proposal
 below its finding. A run linked to an alert must still refer to the same
 open occurrence. Skipped, interrupted, cancelled or unread checks cannot

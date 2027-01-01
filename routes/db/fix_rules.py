@@ -90,7 +90,10 @@ async def list_fix_rules(
         rows = rows_to_list(await cursor.fetchall())
         for row in rows:
             row["definition"] = json.loads(row.pop("definition_json"))
-            row["enabled"] = bool(row["enabled"] and not row["problem"])
+            # A temporary dependency problem blocks matching without flipping
+            # the switch. Operators must still be able to turn it off.
+            row["stored_enabled"] = bool(row["enabled"])
+            row["enabled"] = row["stored_enabled"] and not row["problem"]
         return rows
     finally:
         await db.close()

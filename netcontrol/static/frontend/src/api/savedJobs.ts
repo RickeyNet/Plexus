@@ -7,6 +7,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { detailRequest } from './customData';
+import type { FixOperation } from './fixRules';
 import type { JobInputField, JobLaunchResult } from './jobs';
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -68,6 +69,8 @@ export interface SavedJob {
   /** Whether the signed-in user is its owner or an admin. */
   can_edit: boolean;
   problems: SavedJobProblem[];
+  /** Present for live jobs with a server-reviewed task and input schema. */
+  fix_operation?: FixOperation;
   /** The signed-in user's own remembered credential, never another user's. */
   my_credential: { id: number; name: string } | null;
   /** Only for someone who may edit it. */

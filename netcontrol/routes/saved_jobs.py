@@ -35,7 +35,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from routes.secret_resolver import extract_secret_names
 
 import netcontrol.routes.state as state
-from netcontrol import job_inputs
+from netcontrol import fix_operations, job_inputs
 from netcontrol.account_rules import API_TOKEN_USER
 from netcontrol.db_errors import REFERENCE, client_error_for
 from netcontrol.object_scope import ObjectScope, request_scope, scoped
@@ -292,6 +292,10 @@ async def _describe(rows: list[dict], caller: _Caller, *, with_schema: bool = Fa
         }
         item["can_edit"] = can_edit
         item["problems"] = _problems(row, playbook, known_hosts)
+        if playbook and row.get("commit") and not item["problems"]:
+            options = fix_operations.rule_options(playbook, effective_input_schema(playbook)[0])
+            if options:
+                item["fix_operation"] = options
         item["my_credential"] = (
             {"id": row["my_credential_id"], "name": row.get("my_credential_name") or ""}
             if row.get("my_credential_id") is not None

@@ -16,7 +16,7 @@ from routes.runner import get_playbook_class
 from templates.playbooks import netflow_enable
 
 from netcontrol import interface_rules, job_inputs
-from netcontrol.drivers import get_driver, registered_device_types
+from netcontrol.drivers import NetflowConfig, get_driver, registered_device_types
 
 
 def digest(value: object) -> str:
@@ -134,6 +134,35 @@ def reviewed_operation(playbook: dict, schema: list[dict], device_types: list[st
     if any(kinds.get(name) != "integer" for name in op.bindings):
         raise InvalidOperation("A bound input must be a declared integer.")
     return op
+
+
+def rule_options(playbook: dict, schema: list[dict]) -> dict | None:
+    """Give the editor only choices from the same contract used at save time."""
+    try:
+        op = reviewed_operation(playbook, schema, [])
+    except InvalidOperation:
+        return None
+    return {
+        "device_types": sorted(op.device_types.intersection(registered_device_types())),
+        "alerts": sorted(op.alerts),
+        "input_bindings": op.bindings,
+        "verification": {"check": op.check, "success": op.success},
+    }
+
+
+def dry_run_commands(plan: dict) -> list[str] | None:
+    """Render only reviewed, fixed inputs with the live task's driver. No session or job."""
+    if plan.get("filename") != netflow_enable.NetflowEnabler.filename:
+        return None
+    inputs = plan["inputs"]
+    return get_driver(plan["device_type"]).build_netflow_config(
+        NetflowConfig(
+            collector_ip=inputs["collector_ip"],
+            collector_port=inputs["collector_port"],
+            interfaces=list(inputs["interfaces"]),
+            sampling_rate=inputs["sampling_rate"],
+        )
+    )
 
 
 def bind_inputs(op: FixOperation, *, host_id: int, interface_index: int | None = None) -> dict[str, int]:

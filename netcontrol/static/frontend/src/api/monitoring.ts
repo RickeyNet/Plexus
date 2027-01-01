@@ -1368,9 +1368,10 @@ export function useMonitoringRouteSnapshots(hostId: number | null, limit = 10) {
   });
 }
 
-export function useAlertRules() {
+export function useAlertRules(enabled = true) {
   return useQuery<AlertRule[]>({
     queryKey: ['alert-rules'],
+    enabled,
     queryFn: ({ signal }) => apiRequest('/monitoring/rules', { signal }),
   });
 }

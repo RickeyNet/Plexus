@@ -1,19 +1,27 @@
 /** Scoped notices and recovery results shared across both app shells. */
 import { Link } from 'react-router';
 
-import { type FixStatus, useFixInbox, useFixNotices } from '@/api/fixProposals';
+import { type FixResult, useFixInbox, useFixNotices } from '@/api/fixProposals';
 import { Callout } from '@/components/Callout';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { alertDetailLink } from '@/lib/healthReason';
 
-export function FixOutcome({ fix }: { fix: FixStatus }) {
+export function FixOutcome({ fix }: { fix: FixResult }) {
   const message = fix.state === 'verified' ? 'Recovery verified.'
     : fix.state === 'still_failing' ? 'The fix did not work. The condition was still present.'
     : fix.state === 'unknown' ? 'Could not confirm recovery. Inspect the device.'
-    : fix.state === 'verifying' ? 'Checking recovery…' : fix.state;
+    : fix.state === 'verifying' ? 'Checking recovery…'
+    : fix.state === 'stale' ? 'Withdrawn because the plan or source changed.'
+    : fix.state === 'approved' ? 'Queued' : fix.state;
+  const decision = fix.job_id != null ? 'Approved' : fix.state === 'denied' ? 'Denied'
+    : fix.state === 'cancelled' ? 'Cancelled' : null;
   return (
     <span>
-      Fix #{fix.id} · Job #{fix.job_id}: {message}
+      Fix #{fix.id}{fix.job_id != null && ` · Job #${fix.job_id}`}: {message}
+      {decision && fix.decided_by && (
+        <> · {decision} by {fix.decided_by}
+          {fix.decided_at && ` at ${formatBackendDateTime(fix.decided_at)}`}</>
+      )}
       {!!fix.rule_disabled && <strong> Fix rule #{fix.rule_id} was switched off after three failures.</strong>}
       {fix.check_poll_id && ` Poll #${fix.check_poll_id}.`}
       {fix.ended_at && ` ${formatBackendDateTime(fix.ended_at)}`}

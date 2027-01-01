@@ -14,7 +14,7 @@ from routes.db.saved_jobs import saved_job_access_condition
 from routes.db.scalars import fetch_scalar
 
 __all__ = [
-    "delete_expired_fixes", "fix_event_batch", "settle_fix_event", "list_pending_fixes",
+    "delete_expired_fixes", "fix_event_batch", "settle_fix_event", "list_fix_proposals",
     "withdraw_old_fixes",
 ]
 
@@ -325,7 +325,8 @@ _LIVE = """
     JOIN saved_jobs s ON s.id = f.saved_job_id AND s.version = f.saved_job_version AND s.playbook_id = f.playbook_id
     JOIN saved_job_credentials c ON c.user_id = f.owner_id AND c.saved_job_id = s.id AND c.credential_id = f.credential_id
     LEFT JOIN monitoring_alerts a ON a.id = p.alert_id AND a.host_id = h.id AND a.fix_generation = p.generation
-    LEFT JOIN alert_rules ar ON ar.id = (f.definition_json::jsonb->'trigger'->>'alert_rule_id')::int
+    LEFT JOIN alert_rules ar ON ar.id = COALESCE((f.definition_json::jsonb->'trigger'->>'alert_rule_id')::int,
+                                                (e.evidence_json::jsonb->>'rule_id')::int)
     LEFT JOIN diagnosis_runs r ON r.id = e.run_id AND r.host_id = h.id AND r.status = 'finished'
     LEFT JOIN diagnosis_runbooks b ON b.id = r.runbook_id AND b.version = r.runbook_version
     WHERE p.state IN ('pending', 'approved') AND p.expires_at > NOW()
@@ -396,7 +397,24 @@ async def delete_expired_fixes(retention_days: int) -> None:
     )
 
 
-async def list_pending_fixes(
+# History keeps the original references after a rule edit or shutdown. As for
+# fix_context/_access, require the current host, saved job and all linked sources.
+_HISTORY = """
+    SELECT p.id, p.revision, p.rule_id, p.host_id, h.hostname, p.alert_id, e.run_id,
+           s.id AS saved_job_id, (p.plan_json::jsonb->>'saved_job_version')::int AS job_version,
+           p.job_id, p.state, p.decided_by, p.decided_at, p.ended_at, p.rule_disabled, p.check_poll_id
+    FROM fix_proposals p
+    JOIN fix_events e ON e.id = p.event_id AND e.proposal_id = p.id AND e.host_id = p.host_id
+        AND e.alert_id IS NOT DISTINCT FROM p.alert_id AND e.generation IS NOT DISTINCT FROM p.generation
+    JOIN hosts h ON h.id = p.host_id
+    JOIN saved_jobs s ON s.id = (p.plan_json::jsonb->>'saved_job_id')::int
+    LEFT JOIN monitoring_alerts a ON a.id = p.alert_id AND a.host_id = h.id
+    LEFT JOIN alert_rules ar ON ar.id = (e.evidence_json::jsonb->>'rule_id')::int
+    WHERE p.state <> 'pending' AND (p.alert_id IS NULL OR a.id IS NOT NULL)
+"""
+
+
+async def list_fix_proposals(
     *,
     viewer_id: int | None,
     access_group_ids: Iterable[int],
@@ -406,10 +424,19 @@ async def list_pending_fixes(
     monitoring: bool,
     alert_id: int | None = None,
     run_id: int | None = None,
+    history_offset: int | None = None,
 ) -> list[dict]:
     access, args = saved_job_access_condition(viewer_id, access_group_ids)
     params = list(args)
-    where = ["p.state = 'pending'"]
+    # A wildcard alert trigger still needs access to the rule that actually
+    # raised the alert. A supporting diagnosis must belong to that same host/source.
+    where = [
+        "e.evidence_json::jsonb->>'rule_id' IS NULL OR ar.id IS NOT NULL",
+        """NOT EXISTS (
+            SELECT 1 FROM fix_events l LEFT JOIN diagnosis_runs d ON d.id = l.run_id
+            WHERE l.proposal_id = p.id AND l.run_id IS NOT NULL
+              AND (d.host_id IS DISTINCT FROM p.host_id OR d.alert_id IS DISTINCT FROM p.alert_id))""",
+    ]
     if access:
         where.append(access)
     if not monitoring:
@@ -438,6 +465,12 @@ async def list_pending_fixes(
     clause = "".join(f" AND ({term})" for term in where)
     db = await _dbcore.get_db(read_only=True)
     try:
+        if history_offset is not None:
+            cursor = await db.execute(
+                _HISTORY + clause + " ORDER BY p.id DESC LIMIT 51 OFFSET ?",  # nosec B608 - bound scope and page
+                (*params, history_offset),
+            )
+            return rows_to_list(await cursor.fetchall())
         cursor = await db.execute(
             """SELECT p.id, p.revision, p.host_id, p.alert_id, e.run_id, p.expires_at, e.observed_at, h.group_id,
                       h.hostname, s.name AS job_name, s.version AS job_version, u.username AS requester,
@@ -446,7 +479,7 @@ async def list_pending_fixes(
                       (SELECT json_agg(json_build_array(d.started_by_id, d.started_by))::text
                        FROM fix_events l JOIN diagnosis_runs d ON d.id = l.run_id
                        WHERE l.proposal_id = p.id AND d.host_id = p.host_id) AS starters"""
-            + _LIVE + clause + " ORDER BY p.id",  # nosec B608 - fixed predicates, bound values
+            + _LIVE + clause + " AND p.state = 'pending' ORDER BY p.id",  # nosec B608 - fixed predicates, bound values
             tuple(params),
         )
         return rows_to_list(await cursor.fetchall())

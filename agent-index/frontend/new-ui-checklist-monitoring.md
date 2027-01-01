@@ -131,6 +131,7 @@ The Monitoring and device page rows of [new-ui-checklist.md](new-ui-checklist.md
 
 ### Alert page (`/monitoring/alerts/:alertId`)
 
+- [ ] action: Review a proposed fix and its dry run, approve or deny, read the outcome
 - [x] action: Acknowledge
 - [x] action: Suppress, opens Create Alert Suppression
 - [x] action: Route history, opens the Route snapshots dialog

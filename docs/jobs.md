@@ -12,7 +12,7 @@ them and run them from the UI.
 
 ## Where it is
 
-Open **Change > Delegator**. The page has eight tabs. The UI uses its own
+Open **Change > Delegator**. The UI uses its own
 names for the core objects:
 
 | Tab | What it holds | Core concept | Feature you need |
@@ -20,9 +20,11 @@ names for the core objects:
 | **Assignments** | Jobs: launch, watch and history | Job | `jobs` |
 | **Saved Jobs** | Jobs kept under a name, to launch again ([Saved jobs](#saved-jobs)) | Job | `jobs` |
 | **Schedules** | Saved jobs that run once or on a calendar ([Schedules](#schedules)) | Job | `jobs` |
-| **Approvals** | Jobs waiting for your approval | Job | `jobs.approve` |
+| **Workflows** | Saved jobs run in sequence ([Workflows](#workflows)) | Job | `jobs` |
+| **Approvals** | Jobs and proposed fixes waiting for your approval | Job | `jobs.approve`, also `jobs` for fixes |
 | **Show Commands** | Read-only show commands run on devices ([Show commands](command-runner.md)) | - | `jobs` |
 | **Diagnosis** | Runbooks of read-only checks that look for the cause of a problem ([Diagnosis runbooks](diagnosis-runbooks.md)) | - | `jobs` |
+| **Fixes** | Rules that propose a change and the outcomes of past proposals ([Proposed fixes](#proposed-fixes)) | Job | `jobs` |
 | **Tasks** | Python and Ansible automation scripts | Playbook | `playbooks` |
 | **Instructions** | Blocks of CLI commands a task pushes | Template | `templates` |
 
@@ -169,12 +171,48 @@ require a matching recovery check. Each server must already
 trust the device's SSH key for its management address on port 22 in the
 server account's `~/.ssh/known_hosts`. A missing or changed key stops a fix.
 
-An enabled rule under `/api/fix-rules` can suggest a saved job for one
-device. A rule matches either an alert type and metric or a
-[diagnosis finding](diagnosis-runbooks.md#proposed-fixes) by runbook, version
-and finding code. Only reviewed operations qualify. The rule starts disabled;
-editing it requires enabling it again. Enabling a rule does not revisit past
-alerts or findings.
+#### Set up a fix
+
+1. Sign in as the person who will request the change. You need **Jobs**
+   with **Modify** (`jobs.write`), write access to the inventory group
+   and permission to run and commit the task. For alert triggers you
+   also need **Monitoring**. Use a named account, not an API token.
+2. In [Saved Jobs](#saved-jobs), save **Enable NetFlow Export** in
+   **Commit** mode. This is the reviewed fix task for Cisco IOS and IOS XE.
+   Remember your own personal credential and make sure a separate reviewer
+   can read the saved job. Under **Ask at launch** select **Targets** and
+   **Expected inventory device ID**. Alternatively, fix the target to a
+   single inventory host. No ad hoc addresses or instruction sets are allowed.
+3. Keep priority and all other inputs fixed. Set an IPv4 collector (for
+   example `192.0.2.8`), its port and one to 64 full interface names such
+   as `GigabitEthernet1/0/7`. Use `GigabitEthernet` or `TenGigabitEthernet`,
+   sampling rate 1, strict matching and no session log. **The saved list
+   controls which interfaces change**, even if only one raised the alert.
+4. Open **Delegator > Fixes > New fix**. Name it, choose the saved job
+   version, inventory group and device types. Without **Inventory** access,
+   enter the group ID. For an alert choose an inbound rate, outbound rate
+   or utilization threshold, optionally one enabled alert rule and a minimum
+   severity. Interface alerts require full monitoring. For a
+   [diagnosis finding](diagnosis-runbooks.md#proposed-fixes) select the
+   runbook version and a conclusive finding reachable on every chosen type.
+5. To restrict reviewers, enter access group IDs separated by commas.
+   Blank allows any otherwise eligible reviewer. Optionally require an
+   active change window. **Preview fix** checks a sample target offline
+   and masks fixed inputs. Changing a choice requires another preview.
+   Choose **Save disabled**, review the rule and then **Enable** it.
+   The installation switch must also be on. Earlier alerts are not replayed.
+
+Only the requester can edit, enable or delete the rule. An admin can also
+disable it. **Blocked** means the switch is still on, but a dependency
+prevents new proposals. For example, if someone turns off the linked
+alert rule, turning it back on can resume proposals. Choose **Disable**
+while blocked to keep the fix off after the problem clears.
+Editing disables the rule and invalidates waiting proposals.
+If the job or runbook changes, select its new version and review the rule
+again. If another person changed a record first, reopen it to see their
+change before deciding what to do.
+
+#### Review and decide
 
 Open the alert or the finished diagnosis to see the job version, device,
 resolved inputs, requester, recovery check and expiry. You need **Jobs** and
@@ -186,6 +224,13 @@ Reviewers see a single notice linking to **Delegator > Approvals**. The list
 access to the device and membership in a reviewer group if the rule names
 one. The requester and anyone who started a linked diagnosis cannot review
 their own proposal.
+
+On the **alert page**, the finished diagnosis or **Approvals**, review
+the same proposal. Expand **Dry run** when available to see the commands
+the device driver builds from these inputs. This offline preview does
+not check device state, test connectivity or guarantee that the commands
+will succeed. Check the collector and every interface before confirming.
+If you can read the proposal but cannot decide it, the buttons are absent.
 
 **Approve fix** queues the exact live job once, using the requester's
 remembered personal credential. **Deny fix** ends the proposal. The job
@@ -199,6 +244,8 @@ Confirm a warning explicitly. A new warning or block in the queue cancels
 the job. A rule may require an active window even if no window blocks changes.
 For a standalone diagnosis, the latest finding must still apply and a
 read-only device check must confirm the fault. An unreadable check stops the job.
+
+#### Limits and safety
 
 Acknowledging, clearing or resolving the alert withdraws the suggestion.
 Repeated readings do not create another proposal or extend its 15-minute
@@ -219,7 +266,12 @@ only the reads, up to three attempts in five minutes. On Cisco IOS and
 IOS XE, the NetFlow check looks for an increase in exports to the saved
 collector and port between two readings after the job.
 
-The job and its linked alert show the result:
+Open **Delegator > Fixes > Fix history** for decisions, including denials
+that created no job. The list shows the device, original saved job version,
+who decided and when, and the outcome. **Older** and **Newer** move through
+the records you can still read. Losing access to a device, saved job or
+linked source hides its history. The job and its linked alert also show
+recovery results:
 
 - **Recovery verified** means the device check succeeded and a fresh poll
   shows that the original alert condition is gone. For a count of down
@@ -259,12 +311,24 @@ inspection and frees the slot. It never restarts the job.
 API (signed-in session and CSRF protection for changes):
 
 ```text
+GET /api/fix-rules
+POST /api/fix-rules/preview
+POST /api/fix-rules
+GET /api/fix-rules/{id}
+PUT /api/fix-rules/{id}
+PATCH /api/fix-rules/{id}
+DELETE /api/fix-rules/{id}?revision={revision}
+GET /api/fix-rules/proposals/pending
+GET /api/fix-rules/proposals/history?offset=0
 GET /api/fix-rules/proposals/{id}
 GET /api/fix-rules/notices
 POST /api/fix-rules/proposals/{id}/decision
 GET /api/fix-rules/control
 PUT /api/fix-rules/control
 ```
+
+On the rule list and detail, `stored_enabled` is the saved switch.
+`enabled` is false if the switch is off or `problem` reports a blocked dependency.
 
 Send `revision` and `decision` (`approve`, `deny`, `cancel` or `inspected`).
 For a warning, pass the displayed `gate.ack` as `warning_ack`. Optional

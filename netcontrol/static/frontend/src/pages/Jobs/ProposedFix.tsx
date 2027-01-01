@@ -1,17 +1,36 @@
 /** The same immutable plan on its alert, diagnosis and review pages. */
 import { Link } from 'react-router';
 
+import { useAuthStatus } from '@/api/auth';
 import { type FixProposal, useFixControl, useFixDecision, useFixInbox, useFixStatus } from '@/api/fixProposals';
 import { BusyButton } from '@/components/BusyButton';
 import { useDialogs } from '@/components/DialogProvider-context';
 import { FixOutcome } from '@/components/FixNotice';
+import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { alertDetailLink } from '@/lib/healthReason';
+import { canUseFeature } from '@/lib/tabGating';
 
 import { formatJobInputs } from './jobInputs';
 
-export function ProposedFix({ fix, inbox = false }: { fix: FixProposal; inbox?: boolean }) {
+export function ProposedFix({ fix }: { fix: FixProposal }) {
+  const { data: auth } = useAuthStatus();
+  return canUseFeature('jobs.approve', auth) && canUseFeature('jobs', auth) && !auth?.object_scope?.read_only
+    ? <SourceReview fix={fix} />
+    : <FixPlan fix={fix} />;
+}
+
+function SourceReview({ fix }: { fix: FixProposal }) {
+  // Feature access alone is insufficient: only the inbox enforces reviewer
+  // groups, write scope and separation from the requester and run starter.
+  const inbox = useFixInbox();
+  const eligible = !inbox.isError && inbox.data?.find(item =>
+    item.id === fix.id && item.revision === fix.revision && item.alert_id === fix.alert_id && item.host_id === fix.host_id);
+  return eligible ? <FixPlan fix={eligible} review /> : <FixPlan fix={fix} />;
+}
+
+function FixPlan({ fix, review, inbox }: { fix: FixProposal; review?: boolean; inbox?: boolean }) {
   return (
     <section className="card card-sm stack stack-sm" aria-label="Proposed fix" style={{ overflowWrap: 'anywhere' }}>
       <strong>Proposed fix #{fix.id}: {fix.job_name} (version {fix.job_version})</strong>
@@ -24,12 +43,21 @@ export function ProposedFix({ fix, inbox = false }: { fix: FixProposal; inbox?: 
         {inbox && fix.alert_id != null && <> <Link to={alertDetailLink(fix.alert_id)}>Open alert #{fix.alert_id}</Link></>}
       </div>
       <div>Inputs: <code>{formatJobInputs(JSON.stringify(fix.inputs))}</code></div>
+      {fix.dry_run?.length ? (
+        <details>
+          <summary>Dry run · {fix.dry_run.length} {fix.dry_run.length === 1 ? 'command' : 'commands'}</summary>
+          <p>Commands generated from the proposed inputs. No connection to the device was made.</p>
+          <pre style={{ whiteSpace: 'pre-wrap' }}>{fix.dry_run.join('\n')}</pre>
+        </details>
+      ) : !fix.gate.block && <div className="text-muted">No dry run available for this task.</div>}
       <div>Recovery check: {fix.verification.check} must report {fix.verification.success}.</div>
       <div className="text-muted">
         This job would change the device. Nothing has been queued. {fix.require_change_window && 'A change window is required. '}
         Expires {formatBackendDateTime(fix.expires_at)}.
       </div>
-      {inbox && <ReviewActions fix={fix} />}
+      {fix.gate.block && <strong>{fix.gate.block}</strong>}
+      {fix.gate.warning && <strong>{fix.gate.warning}</strong>}
+      {review && <ReviewActions key={fix.id} fix={fix} />}
     </section>
   );
 }
@@ -51,21 +79,19 @@ function ReviewActions({ fix }: { fix: FixProposal }) {
       const result = await decide.mutateAsync({
         id: fix.id, revision: fix.revision, decision, warning_ack: approve ? fix.gate.ack : undefined,
       });
-      if (result.job_id) await alert({ message: `Fix #${fix.id} approved. Job #${result.job_id} was queued for ${fix.requester}.` });
+      await alert({ message: approve
+        ? `Fix #${fix.id} approved. Job #${result.job_id} was queued for ${fix.requester}.`
+        : `Fix #${fix.id} denied. No job was queued.` });
     } catch (e) {
       await alert({ message: (e as Error).message, variant: 'error' });
     }
   }
   return (
-    <>
-      {fix.gate.block && <strong>{fix.gate.block}</strong>}
-      {fix.gate.warning && <strong>{fix.gate.warning}</strong>}
-      <div className="btn-group">
-        <BusyButton className="btn btn-secondary btn-sm" busy={decide.isPending} onClick={() => void send('deny')}>Deny fix</BusyButton>
-        <BusyButton className="btn btn-primary btn-sm" busy={decide.isPending} disabled={!!fix.gate.block}
-          onClick={() => void send('approve')}>Approve fix</BusyButton>
-      </div>
-    </>
+    <div className="btn-group">
+      <BusyButton className="btn btn-secondary btn-sm" busy={decide.isPending} onClick={() => void send('deny')}>Deny fix</BusyButton>
+      <BusyButton className="btn btn-primary btn-sm" busy={decide.isPending} disabled={!!fix.gate.block}
+        onClick={() => void send('approve')}>Approve fix</BusyButton>
+    </div>
   );
 }
 
@@ -146,5 +172,11 @@ export function FixOrigin({ id, canCancel, admin }: { id: number; canCancel: boo
 export function FixReviewList() {
   const inbox = useFixInbox();
   if (inbox.isError) return <QueryError what="proposed fixes" query={inbox} />;
-  return inbox.data?.map((fix) => <ProposedFix key={fix.id} fix={fix} inbox />);
+  if (inbox.isPending) return <LoadingState text="Loading proposed fixes…" />;
+  return (
+    <section className="stack stack-sm" aria-label="Fixes awaiting your review">
+      <h3>Fixes awaiting your review ({inbox.data.length})</h3>
+      {inbox.data.map((fix) => <FixPlan key={fix.id} fix={fix} review inbox />)}
+    </section>
+  );
 }

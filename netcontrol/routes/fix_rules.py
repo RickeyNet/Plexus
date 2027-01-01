@@ -426,6 +426,7 @@ def _describe(row: dict) -> dict:
                 "owner_name",
                 "revision",
                 "enabled",
+                "stored_enabled",
                 "problem",
                 "created_at",
                 "updated_at",
@@ -440,21 +441,19 @@ async def list_fixes(request: Request):
     return [_describe(row) for row in await _visible(request)]
 
 
-async def pending_fixes(request: Request, *, alert_id: int | None = None, run_id: int | None = None) -> list[dict]:
-    """Source pages show readable plans. The inbox is narrower: only the
-    signed-in people who can review them, checked again on every refresh."""
-    from netcontrol.fix_execution import require_reviewer, window_review
-
-    inbox = alert_id is None and run_id is None
+async def _proposal_rows(
+    request: Request, *, alert_id: int | None = None, run_id: int | None = None, history_offset: int | None = None
+) -> tuple[list[dict], saved_jobs._Caller]:
+    inbox = alert_id is None and run_id is None and history_offset is None
     features = await caller_features(request)
-    if features is not None and ("jobs" not in features or (inbox and JOB_APPROVE_FEATURE not in features)):
-        return []
     caller = await saved_jobs._caller(request)
+    if features is not None and ("jobs" not in features or (inbox and JOB_APPROVE_FEATURE not in features)):
+        return [], caller
     if not caller.user_id or (request_session(request) or {}).get("auth_mode") == "token":
-        return []
+        return [], caller
     scope = await request_scope(request)
     monitoring_access = features is None or "monitoring" in features
-    rows = await db.list_pending_fixes(
+    rows = await db.list_fix_proposals(
         viewer_id=None if caller.admin else caller.user_id,
         access_group_ids=caller.access_groups,
         group_ids=None if scope.unrestricted else scope.read_groups,
@@ -463,7 +462,25 @@ async def pending_fixes(request: Request, *, alert_id: int | None = None, run_id
         monitoring=monitoring_access,
         alert_id=alert_id,
         run_id=run_id,
+        history_offset=history_offset,
     )
+    return rows, caller
+
+
+@router.get("/proposals/history")
+@scoped("list")
+async def fix_history(request: Request, offset: Annotated[int, Query(ge=0, lt=2**31)] = 0):
+    rows, _ = await _proposal_rows(request, history_offset=offset)
+    return {"items": rows[:50], "has_more": len(rows) > 50}
+
+
+async def pending_fixes(request: Request, *, alert_id: int | None = None, run_id: int | None = None) -> list[dict]:
+    """Source pages show readable plans. The inbox is narrower: only the
+    signed-in people who can review them, checked again on every refresh."""
+    from netcontrol.fix_execution import require_reviewer, window_review
+
+    inbox = alert_id is None and run_id is None
+    rows, caller = await _proposal_rows(request, alert_id=alert_id, run_id=run_id)
     silences = await db.get_active_alert_suppressions() if rows else []
     result = []
     for row in rows:
@@ -484,9 +501,15 @@ async def pending_fixes(request: Request, *, alert_id: int | None = None, run_id
             gate["block"] = "The server has no trusted SSH key for this device."
         if not fix_operations.recovery_available(plan["verification"]):
             gate["block"] = fix_operations.RECOVERY_UNAVAILABLE
+        try:
+            commands = fix_operations.dry_run_commands(plan)
+        except (KeyError, TypeError, ValueError, NotImplementedError):
+            commands = None
+            gate["block"] = "The dry run could not be generated. Review the saved job."
         result.append({
             **row,
             "gate": gate,
+            "dry_run": commands,
             "inputs": plan["inputs"],
             "saved_job_id": plan["saved_job_id"],
             "verification": plan["verification"],

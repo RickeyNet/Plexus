@@ -6,7 +6,7 @@ The Change pages' rows of [new-ui-checklist.md](new-ui-checklist.md), split out 
 
 ### Delegator (`/assignments`)
 
-Its other addresses (`/jobs`, `/saved-jobs`, `/job-schedules`, `/job-workflows`, `/approvals`, `/show-commands`, `/tasks`, `/instructions`, `/playbooks`, `/templates`) open the same page on one tab.
+Its other addresses (`/jobs`, `/saved-jobs`, `/job-schedules`, `/job-workflows`, `/approvals`, `/show-commands`, `/diagnosis`, `/fixes`, `/tasks`, `/instructions`, `/playbooks`, `/templates`) open the same page on one tab.
 
 - [x] gate: sidebar entry needs any of `playbooks`, `jobs`, `templates`; a user without `jobs` is sent to the first tab they can open
 - [x] link: page help "Delegate Work to the Fleet", and a help line for each tab (Show Commands links its guide)
@@ -15,6 +15,8 @@ Its other addresses (`/jobs`, `/saved-jobs`, `/job-schedules`, `/job-workflows`,
 - [ ] tab: Schedules (needs `jobs`): list with next run, last result and owner; New, Edit, Pause, Resume, Run Now and Delete with modify access; a schedule's page (`/job-schedules/<id>`) with its past runs
 - [ ] tab: Workflows (needs `jobs`): list with steps, owner and last start; New, Edit, Copy and Delete with modify access, View without; the editor with its drawing, a step's fields, links, inputs and problems at 1280px and 375px; the list of runs and the page of a run (`/job-workflows/runs/<id>`) with its live step states, job links and the cancel, hold, approve, deny and run-again buttons
 - [x] tab: Approvals (needs the job approval right; admins always have it)
+- [ ] tab: Fixes, including rule preview, enable, disable, edit, delete and decision history
+- [ ] action: Review the dry run and approve or deny a proposed fix in Approvals
 - [x] tab: Show Commands (needs `jobs`)
 - [x] tab: Tasks (needs `playbooks`)
 - [x] tab: Instructions (needs `templates`)

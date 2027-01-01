@@ -1,5 +1,5 @@
 /** Single-device suggestions. The server only puts eligible reviewers in the inbox. */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiRequest } from './client';
 
@@ -22,6 +22,7 @@ export interface FixProposal {
   job_name: string;
   job_version: number;
   inputs: Record<string, unknown>;
+  dry_run?: string[] | null;
   verification: { check: string; success: string };
   require_change_window: boolean;
 }
@@ -34,31 +35,60 @@ export function useFixInbox() {
   });
 }
 
+export function invalidateFixes(client: QueryClient) {
+  return Promise.all(['fix-rules', 'fix-proposals', 'monitoring-alerts', 'diagnosis-runs']
+    .map(key => client.invalidateQueries({ queryKey: [key] })));
+}
+
 export function useFixDecision() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ id, ...body }: {
       id: number; revision: number; decision: 'approve' | 'deny' | 'cancel' | 'inspected'; warning_ack?: string;
     }) => apiRequest<{ job_id: number | null }>(`/fix-rules/proposals/${id}/decision`, { method: 'POST', body }),
-    onSettled: () => {
-      for (const key of ['fix-proposals', 'jobs', 'job-queue', 'job']) void qc.invalidateQueries({ queryKey: [key] });
-    },
+    onSettled: () => Promise.all([
+      invalidateFixes(qc),
+      ...['jobs', 'job-queue', 'job'].map(key => qc.invalidateQueries({ queryKey: [key] })),
+    ]),
   });
 }
 
-export interface FixStatus {
+export interface FixResult {
   id: number;
   revision: number;
   alert_id: number | null;
-  job_id: number;
+  job_id: number | null;
+  decided_by: string | null;
+  decided_at: string | null;
   rule_id: number;
   state: string;
-  interrupted: boolean;
-  stop_requested: number;
   rule_disabled: number;
   ended_at: string | null;
   check_poll_id: number | null;
+}
+
+export interface FixStatus extends FixResult {
+  interrupted: boolean;
+  stop_requested: number;
   check_attempts: number;
+}
+
+interface HistoryEntry extends FixResult {
+  host_id: number;
+  hostname: string;
+  saved_job_id: number;
+  job_version: number;
+  run_id: number | null;
+}
+
+export function useFixHistory(offset: number) {
+  return useQuery({
+    queryKey: ['fix-proposals', 'history', offset],
+    queryFn: ({ signal }) => apiRequest<{ items: HistoryEntry[]; has_more: boolean }>(
+      `/fix-rules/proposals/history?offset=${offset}`, { signal },
+    ),
+    refetchInterval: offset === 0 ? 15_000 : false,
+  });
 }
 
 export function useFixNotices() {
@@ -94,7 +124,7 @@ export function useFixControl() {
   });
   const change = useMutation({
     mutationFn: (enabled: boolean) => apiRequest('/fix-rules/control', { method: 'PUT', body: { enabled } }),
-    onSettled: () => qc.invalidateQueries({ queryKey: ['fix-proposals'] }),
+    onSettled: () => invalidateFixes(qc),
   });
   return { control, change };
 }
