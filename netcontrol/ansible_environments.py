@@ -116,7 +116,7 @@ def _dependency_problems(report: object) -> list[str]:
     return problems
 
 
-def _compare(pins: dict, output: bytes) -> dict:
+def _compare(pins: dict, output: bytes, *, include_lock: bool = False) -> dict:
     observed = json.loads(output)
     if not isinstance(observed, dict):
         raise ValueError
@@ -141,10 +141,13 @@ def _compare(pins: dict, output: bytes) -> dict:
     missing = sorted(set(pins["packages"]) - libraries)
     if missing:
         problems.append("Missing packages: " + ", ".join(missing))
-    return {"ok": not problems, "error": " ".join(problems), "ansible_core": core, "collections": installed}
+    result = {"ok": not problems, "error": " ".join(problems), "ansible_core": core, "collections": installed}
+    if include_lock and not problems:
+        result["lock"] = {"collections": installed, "packages": sorted(libraries)}
+    return result
 
 
-async def check_environment(env_id: int, pins: dict) -> dict:
+async def check_environment(env_id: int, pins: dict, *, include_lock: bool = False) -> dict:
     """Publish only validated readings. No fallback to packages in the web server."""
     result: dict = {"ok": False, "error": "The runner could not check this image. Check Docker and the Ansible tools."}
     try:
@@ -178,7 +181,7 @@ async def check_environment(env_id: int, pins: dict) -> dict:
                         result.update(server=server, image=image)
                     elif message.get("type") == "ended" and "image" in result:
                         if message.get("reason") == "exited" and message.get("exit_code") == 0:
-                            result.update(_compare(pins, bytes(output)))
+                            result.update(_compare(pins, bytes(output), include_lock=include_lock))
             finally:
                 await conn.close()
     except runner.BrokerUnavailable:

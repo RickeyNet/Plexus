@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Jobs: [Offline installs](deploy/DEPLOYMENT.md#offline-ansible-environments) include the Built-in Ansible environment and runner. Host administrators can import other environments from signed files. Plexus refuses unsigned or changed files.
 - Jobs: admins can [choose an Ansible environment](docs/jobs.md#choosing-an-ansible-environment) for a task and override it on a saved job. Job history shows the environment and version. Existing tasks keep using **Built-in**.
 - Settings: administrators can [add, copy and edit Ansible environments](docs/ansible-environments.md), check the installed Ansible version and collections against their pins, and see which tasks prevent deletion.
 - Jobs: [Isolated Ansible runs](docs/jobs.md#isolated-ansible-runs) keep playbooks away from Plexus keys, settings and other jobs’ files. Each run has its own container, a one-hour time limit and 1 GiB of memory by default. **Cancel** stops the container, and the runner removes leftover containers after a crash. On existing servers, [install the runner](deploy/DEPLOYMENT.md#isolated-ansible-runs) and set `APP_ANSIBLE_ISOLATION=required` to prevent fallback to running inside Plexus.

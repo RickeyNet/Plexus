@@ -59,7 +59,8 @@ Memory and CPU at 100 to 10,000 devices, and disk per device, syslog message and
 | `systemd/plexus-updater.{path,service}` | Path unit watches `@INSTALL_DIR@/state/updates/request.json`, runs `plexus-updater.sh` |
 | `systemd/plexus-server-agent@.service`, `plexus-server-health.timer` (minutely), `plexus-server-posture.timer` (30 min) | Linux server agent on monitored hosts (`netcontrol/server_health_agent.py` installed to `/usr/local/lib/plexus/`) |
 | `systemd/plexus-host-monitor.{service,timer}` | Local Ubuntu host posture report every 30 min (`netcontrol/ubuntu_host_monitor.py`) |
-| `airgap/bundle.sh`, `airgap/install.sh` | Build offline bundle (images, Docker debs, repo) online; install/update/roll back on the offline VM (`--docker-only`, `--skip-backup`) |
+| `airgap/bundle.sh`, `airgap/install.sh` | Build offline bundle (app, supporting and runner images, host packages, repo) online; install/update/roll back on the offline VM (`--docker-only`, `--skip-backup`). `upgrade.sh` installs the runner service and saves its previous image ids. |
+| `plexus-environment.sh`, `plexus-environment.py` | Signed Ansible environment export/import on the runner host. See [isolated Ansible runs](backend/ansible-isolation.md) and `deploy/DEPLOYMENT.md`. |
 | `airgap/README.md`, `VM_SETUP.md`, `RELEASE_NOTES_v1.0.0.md` | Air-gap procedure, VM prep, bundle release notes |
 | `build-ca/README.txt` | Extra build CAs (above) |
 

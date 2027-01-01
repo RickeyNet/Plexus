@@ -8,14 +8,14 @@ it to the VM, and run one installer script.
 
 **On the online machine** (Linux/macOS/WSL2 with Docker Desktop or Engine):
 - Docker 24+ with `buildx` enabled (default on modern Docker)
-- ~3 GB free disk for the bundle
+- Space for the app, runner and supporting images plus the unpacked and compressed bundle
 - Network access to Docker Hub, `download.docker.com`, and `packages.mozilla.org`
 
 **On the offline VM:**
 - Ubuntu 26.04 amd64
 - 2 vCPU / 8 GiB RAM / 40 GiB disk for up to 100 polled devices (worked out, not measured). Larger networks need more; see [Sizing the server](../DEPLOYMENT.md#sizing-the-server)
 - `sudo` access
-- A way to receive ~1 GB of files (USB, SCP from a jump host, hypervisor shared folder, etc.)
+- A way to receive the archive (USB, SCP from a jump host, hypervisor shared folder, etc.)
 
 > **First time installing on a fresh VM?** Do the network/RDP/AD prep in
 > [VM_SETUP.md](VM_SETUP.md) first - static IP, hostname, SSH, time sync,
@@ -30,7 +30,7 @@ From the repo root:
 bash deploy/airgap/bundle.sh
 ```
 
-This produces `plexus-airgap.tar.gz` (~800 MB – 1.2 GB) in the repo root,
+This produces `plexus-airgap.tar.gz` in the repo root,
 and `plexus-airgap.tar.gz.sha256` next to it. Each release also has a
 bundle ready to download: `plexus-airgap-vX.Y.Z-amd64.tar.gz` and its
 `.sha256` among the release's files. That one is built without the desktop
@@ -41,11 +41,12 @@ archive contains:
 plexus-airgap-bundle/
 ├── images/
 │   ├── plexus.tar          # Plexus app image (built from this repo)
+│   ├── runner.tar          # Built-in Ansible environment and its base
 │   ├── postgres.tar        # the postgres image docker-compose.yml pins
 │   └── nginx.tar           # the nginx image docker-compose.yml pins
 ├── debs/
-│   ├── *.deb               # Docker Engine + compose plugin and what they
-│   │                       # need (resolute/amd64)
+│   ├── *.deb               # Docker Engine, compose, Python, nftables,
+│   │                       # OpenSSL and dependencies (resolute/amd64)
 │   └── Packages, Release   # index: install.sh uses debs/ as a local apt
 │                           # repository
 ├── desktop-debs/
@@ -60,7 +61,7 @@ plexus-airgap-bundle/
 │   ├── .env.example
 │   ├── docker-compose.airgap.yml   # the loaded postgres/nginx tags
 │   └── deploy/             # nginx.conf, setup.sh, backup.sh, plexus.cron,
-│                           # upgrade.sh
+│                           # upgrade.sh, runner, unit and environment tools
 ├── BUNDLE_INFO             # version, commit, platform, Ubuntu release
 ├── SHA256SUMS              # checksum of every file; install.sh checks them
 ├── install.sh              # installs Plexus, or updates it (Docker + stack)
@@ -117,7 +118,7 @@ The installer:
    VM that gets Plexus later.
 3. Runs the bundle's `deploy/upgrade.sh --bundle` (the same script as every
    later update, see Updates). On a first install it:
-   - loads the `plexus`, `postgres` and `nginx` images (`docker load`);
+   - loads the app, Ansible runner and base, postgres and nginx images (`docker load`);
    - copies the compose project into `/opt/plexus`;
    - runs `deploy/setup.sh` to generate `.env` (random DB password;
      `APP_API_TOKEN` stays empty unless you run the installer as
@@ -134,9 +135,12 @@ The installer:
      waits until the app answers, directly and through nginx
      (`PLEXUS_HEALTHCHECK_TIMEOUT`, default 300 seconds). When it does not,
      it prints the end of the app's log and exits with an error.
-4. Schedules the nightly backup (`/etc/cron.d/plexus`, see Backups) unless
+4. Enables `plexus-runner-broker.service` for isolated Ansible runs. A new
+   `.env` requires isolation. Python, nftables and OpenSSL come from `debs/`
+   if missing, even on a VM with Docker already installed.
+5. Schedules the nightly backup (`/etc/cron.d/plexus`, see Backups) unless
    that file exists already or `PLEXUS_INSTALL_BACKUP_CRON=false` is set.
-5. Opens firewall ports if `ufw` is active, and prints the version it
+6. Opens firewall ports if `ufw` is active, and prints the version it
    installed.
 
 **Pinned images offline.** `docker-compose.yml` names `postgres` and `nginx`
@@ -167,6 +171,16 @@ remove the flag. The reset fires only once per arming: if the flag is left in
 again, remove the flag, restart, then set it to `true` again.
 
 ## Common follow-ups
+
+### Ansible environments
+
+Check **Built-in** in **Settings > Ansible Environments**. For other
+environments, a host administrator signs an export on the source and runs
+`sudo bash deploy/plexus-environment.sh import /media/transfer/branch.plexus`
+from the installed project. Install the trusted public key separately first.
+See [Offline Ansible environments](../DEPLOYMENT.md#offline-ansible-environments)
+or `repo/deploy/DEPLOYMENT.md` in the extracted bundle. Import rejects
+unsigned or changed files. Run **Check** after import.
 
 ### Use your own TLS cert
 The self-signed cert lives at `/opt/plexus/certs/{cert,key}.pem` (bind-mounted
@@ -203,7 +217,7 @@ When Plexus runs in `/opt/plexus` already, the installer updates it with
 
 1. Snapshots the database (`/opt/plexus/state/backups/upgrades/db-*.sql.gz`,
    the last 10 kept).
-2. Records what runs now: the ids of the app, postgres and nginx images
+2. Records what runs now: the ids of the app, Ansible, postgres and nginx images
    (loading the bundle moves their tags) and a copy of each host file the
    bundle replaces (`state/.upgrade-previous`,
    `state/.upgrade-previous-files.tar`).
@@ -211,7 +225,8 @@ When Plexus runs in `/opt/plexus` already, the installer updates it with
    the override, `deploy/`) and starts the stack. Compose replaces the app
    container; postgres and nginx keep running unless the bundle brings
    another image or other settings for them, and nginx is recreated when
-   `deploy/nginx.conf` changed. `.env` keeps your settings.
+   `deploy/nginx.conf` changed. `.env` keeps your settings. Update between
+   jobs because a changed runner service restarts after the app is healthy.
 4. Waits until the app answers, directly and through nginx. When the new
    version does not come up, it puts the previous one back (images, host
    files) and exits with code 3.

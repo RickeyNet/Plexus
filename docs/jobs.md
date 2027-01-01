@@ -883,11 +883,11 @@ run is isolated and name the environment.
 | `localhost` tasks | A task that runs on `localhost` runs inside the run's container, not on the Plexus server. |
 
 **Turning it on.** The runs are started by a small service on the Docker
-host, `plexus-runner-broker`, which `deploy/bootstrap.sh` installs together
+host, `plexus-runner-broker`, which `deploy/bootstrap.sh` or the offline installer installs together
 with the image the runs start from. Plexus itself never gets control of
 Docker: it can only ask this service to run a playbook. On a server installed
 before this existed, run `sudo bash deploy/bootstrap.sh` once and then
-`docker compose up -d`.
+`docker compose up -d`, or update from the current offline bundle.
 
 For **Built-in**, `APP_ANSIBLE_ISOLATION` decides what happens when the service
 does not answer:
@@ -895,7 +895,7 @@ does not answer:
 | Value | Service answers | Service does not answer |
 |---|---|---|
 | `auto` (when unset) | Isolated | The playbook runs inside the Plexus server, as before, with a warning on Compose installs |
-| `required` (new installs with `bootstrap.sh`) | Isolated | The job fails and says the playbook was not started |
+| `required` (new bootstrap and offline installs) | Isolated | The job fails and says the playbook was not started |
 
 The limits are the host's, in `state/runner-status/broker.conf` (owned by
 root; one `name = value` per line, then
@@ -904,9 +904,8 @@ root; one `name = value` per line, then
 `cpus`, `max_output_mb` and `max_runs` (8 runs at once).
 
 Not yet part of this: an isolated run can still open connections to any
-address the Docker host can reach except other runs and the Plexus network,
-an offline (air-gap) install and an install updated from a registry image
-do not get the run image and the service by themselves.
+address the Docker host can reach except other runs and the Plexus network.
+Updating from a registry image alone does not install the run image and service.
 
 ## Ansible collections in the image
 

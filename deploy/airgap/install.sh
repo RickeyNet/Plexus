@@ -45,6 +45,7 @@ bundle_info() {
 BUNDLE_VERSION="$(bundle_info PLEXUS_VERSION)"
 BUNDLE_PLATFORM="$(bundle_info PLATFORM)"
 BUNDLE_CODENAME="$(bundle_info UBUNTU_CODENAME)"
+RUNNER_IMAGE="$(bundle_info RUNNER_IMAGE)"
 
 echo "═══════════════════════════════════════════════════"
 echo "  Plexus Air-Gap Installer"
@@ -90,7 +91,7 @@ fi
 # repository. apt sees only that repository (no Ubuntu mirror, no network)
 # and the packages already installed: it takes from debs/ only what this
 # host lacks, in dependency order.
-install_docker() {
+install_packages() {
     # A fresh Ubuntu runs unattended-upgrades shortly after boot (even
     # offline it starts, then times out), and apt errors out at once while
     # that holds the lock. Wait for it rather than fail.
@@ -119,7 +120,7 @@ install_docker() {
     )
     apt-get "${apt_opts[@]}" update
     if ! DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a \
-        apt-get "${apt_opts[@]}" install -y "${DOCKER_PACKAGES[@]}"; then
+        apt-get "${apt_opts[@]}" install -y "$@"; then
         rm -rf "$apt_dir"
         echo "" >&2
         echo "ERROR: the packages in debs/ do not cover what this host needs (above)." >&2
@@ -129,17 +130,33 @@ install_docker() {
         exit 1
     fi
     rm -rf "$apt_dir"
+}
+
+# ── 1. Install Docker from local .debs ───────────────────────────────
+if [ -n "$RUNNER_IMAGE" ] && ! $DOCKER_ONLY; then
+    if ! command -v systemctl >/dev/null || [ ! -d /run/systemd/system ]; then
+        echo "ERROR: the Ansible runner needs a host running systemd" >&2
+        exit 1
+    fi
+    missing=()
+    command -v python3 >/dev/null || missing+=(python3)
+    command -v nft >/dev/null || missing+=(nftables)
+    command -v openssl >/dev/null || missing+=(openssl)
+    if (( ${#missing[@]} )); then install_packages "${missing[@]}"; fi
+    if ! /usr/bin/python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' \
+        || ! nft --version || ! openssl version; then
+        echo "ERROR: the Ansible runner requires Python 3.10+, nft and OpenSSL" >&2
+        exit 1
+    fi
+fi
+if ! command -v docker >/dev/null 2>&1; then
+    echo ""
+    echo "[1/3] Installing Docker from the bundle's packages..."
+    install_packages "${DOCKER_PACKAGES[@]}"
     # A container (the CI check) has no systemd to start services with.
     if [ -d /run/systemd/system ]; then
         systemctl enable --now docker
     fi
-}
-
-# ── 1. Install Docker from local .debs ───────────────────────────────
-if ! command -v docker >/dev/null 2>&1; then
-    echo ""
-    echo "[1/3] Installing Docker from the bundle's packages..."
-    install_docker
 else
     echo "[1/3] Docker already installed: $(docker --version)"
 fi

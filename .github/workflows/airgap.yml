@@ -24,6 +24,10 @@ on:
       - requirements*.txt
       - requirements-ansible*.yml
       - netcontrol/version.py
+      - netcontrol/ansible*.py
+      - tools/runner_requirements.py
+      - tools/prepare_ansible_collections.sh
+      - tools/check_ansible_collections.py
       - scripts/fetch_pyodide.py
       - deploy/**
       - .github/workflows/airgap.yml
@@ -37,6 +41,10 @@ on:
       - requirements*.txt
       - requirements-ansible*.yml
       - netcontrol/version.py
+      - netcontrol/ansible*.py
+      - tools/runner_requirements.py
+      - tools/prepare_ansible_collections.sh
+      - tools/check_ansible_collections.py
       - scripts/fetch_pyodide.py
       - deploy/**
       - .github/workflows/airgap.yml
@@ -101,6 +109,14 @@ jobs:
               printf "#!/bin/sh\nexit 101\n" > /usr/sbin/policy-rc.d
               chmod +x /usr/sbin/policy-rc.d
               bash /bundle/install.sh --docker-only
+              # Prove the runner prerequisites resolve from the offline index too.
+              echo "deb [trusted=yes] file:/bundle/debs ./" > /tmp/offline.list
+              opts=(-o Dir::Etc::SourceList=/tmp/offline.list -o Dir::Etc::SourceParts=- -o APT::Sandbox::User=root)
+              apt-get "${opts[@]}" update
+              DEBIAN_FRONTEND=noninteractive apt-get "${opts[@]}" install -y python3 nftables openssl
+              PYTHONPYCACHEPREFIX=/tmp/cache python3 -m py_compile /bundle/repo/deploy/plexus-{runner-broker,environment}.py
+              nft --version
+              openssl version
               docker buildx version
               containerd --version
             '
@@ -185,6 +201,92 @@ jobs:
             echo "::error::the app container reaches the internet; the test is not offline"
             exit 1
           fi
+
+      - name: Check Built-in through the offline runner and transfer a signed environment
+        run: |
+          cd "$INSTALL_DIR"
+          sudo grep -qx 'APP_ANSIBLE_ISOLATION=required' .env
+          sudo systemctl is-active plexus-runner-broker
+          docker image inspect plexus-environment/base:local >/dev/null
+          image="$(docker image inspect --format '{{.Id}}' plexus-environment/builtin:local)"
+          # Use the same image with a smaller required package list. Remove
+          # both the source row and its approval before importing it back.
+          app() { docker exec -i --user plexus plexus-app python - "$@"; }
+          digest="$(app "$image" <<'PY'
+          import asyncio, sys
+          import routes.database as db
+          from netcontrol.ansible_environments import builtin_pins, check_environment, spec_digest
+          pins = builtin_pins()
+          result = asyncio.run(check_environment(0, pins))
+          assert result["ok"] and result["image"] == sys.argv[1], result
+          custom = {**pins, "packages": []}
+          asyncio.run(db.save_ansible_environment("Offline", "", custom))
+          print(spec_digest(custom))
+          PY
+          )"
+          echo "run_image.$digest = $image" | sudo tee state/runner-status/broker.conf
+          restart() {
+            sudo systemctl restart plexus-runner-broker
+            for _ in {1..30}; do [ ! -S state/runner/broker.sock ] || return 0; sleep 1; done
+            return 1
+          }
+          restart
+          sudo install -d -m 0700 /etc/plexus
+          sudo openssl genpkey -algorithm Ed25519 -out /etc/plexus/environment-signing.pem
+          sudo openssl pkey -in /etc/plexus/environment-signing.pem -pubout -out /etc/plexus/environment-trusted.pem
+          transfer() { sudo bash deploy/plexus-environment.sh "$@"; }
+          file="$VM_DIR/offline.plexus"
+          transfer export Offline 1 -o "$file"
+          sudo rm /etc/plexus/environment-signing.pem state/runner-status/broker.conf
+          restart
+          app <<'PY'
+          import asyncio
+          import routes.database as db
+          async def remove():
+              row, = [r for r in await db.list_ansible_environments() if r["name"] == "Offline"]
+              await db.delete_ansible_environment(row["id"], row["revision"])
+          asyncio.run(remove())
+          PY
+          # Keep file lengths intact: changing any of the signature, pins
+          # or final layer must fail before Docker gets a tag or an approval.
+          for offset in 0 80 -1; do
+            flip() {
+              sudo python3 - "$file" "$offset" <<'PY'
+          import sys
+          with open(sys.argv[1], "r+b") as f:
+              pos = int(sys.argv[2])
+              f.seek(pos, 2 if pos < 0 else 0)
+              byte = f.read(1)[0]
+              f.seek(-1, 1)
+              f.write(bytes([byte ^ 1]))
+          PY
+            }
+            flip
+            if transfer import "$file"; then exit 1; fi
+            flip
+          done
+          if transfer import "$VM_DIR/plexus-airgap-bundle/images/runner.tar"; then exit 1; fi
+          sudo test ! -e "state/runner-status/imports/$digest"
+          test -z "$(docker image ls -q plexus-environment/imported)"
+          transfer import "$file"
+          transfer import "$file"
+          sudo rm "$file"
+          # A classic store can report a config ID where a containerd store
+          # reports an index or manifest ID. The broker must use the local one.
+          config="$(docker image ls --format '{{.Tag}}' plexus-environment/imported)"
+          [[ "$config" =~ ^[0-9a-f]{64}$ ]]
+          imported="$(docker image inspect --format '{{.Id}}' "plexus-environment/imported:$config")"
+          test "$(sudo cat "state/runner-status/imports/$digest")" = "$imported"
+          layers() { docker image inspect --format '{{json .RootFS.Layers}}' "$1"; }
+          test "$(layers "$image")" = "$(layers "$imported")"
+          app "$imported" <<'PY'
+          import asyncio, sys
+          import routes.database as db
+          from netcontrol.ansible_environments import check_environment
+          row, = [r for r in asyncio.run(db.list_ansible_environments()) if r["name"] == "Offline"]
+          result = asyncio.run(check_environment(row["id"], row["pins"]))
+          assert result["ok"] and result["image"] == sys.argv[1], result
+          PY
 
       # The update path of an air-gapped install: the installer again. With
       # the same bundle nothing changes, so nothing may be recreated.

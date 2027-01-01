@@ -102,7 +102,12 @@ fi
 
 # ── 5. Clone or update repo into INSTALL_DIR ──────────────────────────
 mkdir -p "${INSTALL_DIR}"
-chown -R "${TARGET_USER}:${TARGET_USER}" "${INSTALL_DIR}"
+# The broker only trusts root-owned imported approvals. Never give the
+# checkout owner the runner policy directory, even briefly during a rerun.
+(
+    cd "${INSTALL_DIR}"
+    find . -path ./state/runner-status -prune -o -exec chown -h "${TARGET_USER}:${TARGET_USER}" -- {} +
+)
 if [[ -d "${INSTALL_DIR}/.git" ]]; then
     log "Repo already cloned at ${INSTALL_DIR} - pulling latest"
     # Older upgrade.sh builds left the repo on a detached HEAD, where

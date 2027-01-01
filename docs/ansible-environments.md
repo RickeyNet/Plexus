@@ -25,6 +25,10 @@ is installed. **Check** needs that service and a local image on its host.
 
 ## Check the image
 
+An offline install includes **Built-in**. For other pins a host administrator
+can [import a signed environment file](../deploy/DEPLOYMENT.md#offline-ansible-environments).
+Refresh the list after import and check the matching environment.
+
 Choose **Check**. The runner starts a temporary container with no network
 and reads Ansible's version, the collection list and installed Python packages.
 It does not run a playbook or download packages. The Ansible version and

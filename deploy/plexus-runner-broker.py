@@ -205,6 +205,28 @@ def read_settings(path: str | None) -> dict:
     return settings
 
 
+def approved_image(settings: dict, digest: str, *, check: bool = False) -> str | None:
+    """Explicit host policy wins, including a check-only restriction. Signed
+    imports publish one root-owned id atomically, without restarting live runs."""
+    if not re.fullmatch("[0-9a-f]{64}", digest):
+        return None
+    image = settings.get(f"run_image.{digest}")
+    probe = settings.get(f"check_image.{digest}")
+    if image or probe:
+        return image or (probe if check else None)
+    if not settings.get("imports"):
+        return None
+    try:
+        with open(os.path.join(settings["imports"], digest), "rb") as entry:
+            info = os.fstat(entry.fileno())
+            if info.st_uid != 0 or info.st_mode & 0o022:
+                return None
+            value = entry.read(73)
+    except OSError:
+        return None
+    return value.strip().decode("ascii") if re.fullmatch(rb"sha256:[0-9a-f]{64}\n?", value) else None
+
+
 def _whole(value: object, low: int, high: int) -> int | None:
     """``value`` when it is a whole number from ``low`` to ``high``."""
     if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
@@ -560,12 +582,10 @@ def handle_run(broker: Broker, conn: socket.socket, header: dict, rest: bytes) -
     custom_image = None
     if environment_id != BUILTIN_ENVIRONMENT_ID:
         digest = header.get("digest")
-        if isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest):
+        if isinstance(digest, str):
             # Only root's run list grants execution. A check-only entry never
             # does, and the request's image is a comparison, not a Docker argument.
-            custom_image = broker.settings.get(f"run_image.{digest}")
-            if check:
-                custom_image = custom_image or broker.settings.get(f"check_image.{digest}")
+            custom_image = approved_image(broker.settings, digest, check=check)
     if environment_id != BUILTIN_ENVIRONMENT_ID and not custom_image:
         _say(conn, {"type": "refused", "reason": "unknown_environment", "text": "no matching image is approved for this environment on this server"})
         return
@@ -753,6 +773,7 @@ def main() -> int:
         return 0
     try:
         settings = read_settings(conf_path)
+        settings["imports"] = os.path.join(install_dir, "state", "runner-status", "imports")
     except (OSError, ValueError) as exc:
         log(f"cannot read the settings: {exc}")
         return 2

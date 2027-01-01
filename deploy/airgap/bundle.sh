@@ -20,6 +20,8 @@ OUT_DIR="${OUT_DIR:-$REPO_ROOT/plexus-airgap-bundle}"
 PLATFORM="${PLATFORM:-linux/amd64}"
 UBUNTU_CODENAME="${UBUNTU_CODENAME:-resolute}"   # 26.04 LTS suite
 PLEXUS_IMAGE_TAG="${PLEXUS_IMAGE_TAG:-plexus:airgap}"
+RUNNER_IMAGE=plexus-environment/builtin:local
+RUNNER_BASE=plexus-environment/base:local
 # Bake the cloud SDKs in: the target has no PyPI access, so this is the only
 # chance to install them. Set to false for a smaller bundle.
 INSTALL_CLOUD_SDKS="${INSTALL_CLOUD_SDKS:-true}"
@@ -86,6 +88,12 @@ docker buildx build --platform "$PLATFORM" --load -t "$PLEXUS_IMAGE_TAG" \
     --build-arg "PLEXUS_VERSION=$PLEXUS_VERSION" \
     --build-arg "PLEXUS_GIT_SHA=$PLEXUS_GIT_SHA" .
 
+echo "Building the Ansible base and Built-in environment for $PLATFORM..."
+docker buildx build --platform "$PLATFORM" --load -f deploy/runner/Dockerfile \
+    --target base -t "$RUNNER_BASE" .
+docker buildx build --platform "$PLATFORM" --load -f deploy/runner/Dockerfile \
+    --build-arg "PLEXUS_VERSION=$PLEXUS_VERSION" -t "$RUNNER_IMAGE" .
+
 # ── 2. Pull supporting images for the target platform ────────────────
 echo ""
 echo "[2/6] Pulling $POSTGRES_IMAGE and $NGINX_IMAGE for $PLATFORM..."
@@ -98,6 +106,8 @@ docker tag "$NGINX_IMAGE" "$NGINX_TAG"
 echo ""
 echo "[3/6] Saving images to tar files..."
 docker save -o "$OUT_DIR/images/plexus.tar"   "$PLEXUS_IMAGE_TAG"
+# Save the shared layers only once.
+docker save -o "$OUT_DIR/images/runner.tar"   "$RUNNER_IMAGE" "$RUNNER_BASE"
 docker save -o "$OUT_DIR/images/postgres.tar" "$POSTGRES_TAG"
 docker save -o "$OUT_DIR/images/nginx.tar"    "$NGINX_TAG"
 ls -lh "$OUT_DIR/images/"
@@ -118,6 +128,9 @@ docker run --rm --platform "$PLATFORM" \
         set -euo pipefail
         export DEBIAN_FRONTEND=noninteractive
         apt-get update
+        # Include dependencies before curl/gnupg install some of them here.
+        apt-get install -y --download-only python3 nftables openssl
+        cp /var/cache/apt/archives/*.deb /out/
         apt-get install -y --no-install-recommends ca-certificates curl gnupg
         install -m 0755 -d /etc/apt/keyrings
         curl -fsSL https://download.docker.com/linux/ubuntu/gpg \
@@ -212,11 +225,15 @@ cp deploy/backup.sh        "$OUT_DIR/repo/deploy/"
 cp deploy/plexus.cron      "$OUT_DIR/repo/deploy/"
 # install.sh runs it: the install and every later update (--bundle).
 cp deploy/upgrade.sh       "$OUT_DIR/repo/deploy/"
+mkdir -p "$OUT_DIR/repo/deploy/systemd"
+cp deploy/plexus-runner-broker.py deploy/plexus-environment.{sh,py} "$OUT_DIR/repo/deploy/"
+cp deploy/systemd/plexus-runner-broker.service "$OUT_DIR/repo/deploy/systemd/"
+cp deploy/DEPLOYMENT.md "$OUT_DIR/repo/deploy/"
 cp deploy/airgap/install.sh   "$OUT_DIR/install.sh"
 cp deploy/airgap/README.md    "$OUT_DIR/README.md"
 cp deploy/airgap/VM_SETUP.md  "$OUT_DIR/VM_SETUP.md"
 chmod +x "$OUT_DIR/install.sh" "$OUT_DIR/repo/deploy/setup.sh" "$OUT_DIR/repo/deploy/backup.sh" \
-    "$OUT_DIR/repo/deploy/upgrade.sh"
+    "$OUT_DIR/repo/deploy/upgrade.sh" "$OUT_DIR/repo/deploy/plexus-environment.sh"
 
 # What this bundle is: install.sh checks the platform and prints the
 # version, upgrade.sh reads the app image's tag. KEY=value lines, read with
@@ -225,6 +242,8 @@ cat > "$OUT_DIR/BUNDLE_INFO" <<EOF
 PLEXUS_VERSION=$PLEXUS_VERSION
 PLEXUS_GIT_SHA=$PLEXUS_GIT_SHA
 PLEXUS_IMAGE=$PLEXUS_IMAGE_TAG
+RUNNER_IMAGE=$RUNNER_IMAGE
+RUNNER_BASE=$RUNNER_BASE
 PLATFORM=$PLATFORM
 UBUNTU_CODENAME=$UBUNTU_CODENAME
 POSTGRES_IMAGE=$POSTGRES_IMAGE
