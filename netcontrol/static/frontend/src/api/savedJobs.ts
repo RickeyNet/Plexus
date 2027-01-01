@@ -7,7 +7,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { detailRequest } from './customData';
-import type { JobInputField, JobLaunchResult } from './jobs';
+import type { JobInputField, JobLaunchResult, RemotePlan, RunFrom } from './jobs';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -38,6 +38,8 @@ export interface SavedJobProblem {
 }
 
 export interface SavedJob {
+  run_from?: RunFrom;
+  supports_sites?: boolean;
   ansible_environment_id?: number | null;
   id: number;
   name: string;
@@ -81,6 +83,7 @@ export interface SavedJobDetail extends SavedJob {
 }
 
 export interface SavedJobFields extends SavedJobTargets {
+  run_from?: RunFrom;
   ansible_environment_id?: number | null;
   name: string;
   description?: string;
@@ -106,6 +109,9 @@ export interface SavedJobUpdateBody extends SavedJobFields {
 }
 
 export interface SavedJobLaunchBody {
+  run_from?: RunFrom;
+  confirmation?: string;
+  inspected?: boolean;
   version: number;
   commit?: boolean;
   credential_id?: number;
@@ -184,6 +190,10 @@ export function useDeleteSavedJob() {
  * field, a 409 a saved job that changed or lost something it points to, a
  * 404 one that was deleted or is no longer shared.
  */
+export function previewSavedJob(id: number, body: SavedJobLaunchBody) {
+  return detailRequest<{ plan: RemotePlan; confirmation: string }>(`/saved-jobs/${id}/preview`, { method: 'POST', body });
+}
+
 export function useLaunchSavedJob() {
   const qc = useQueryClient();
   return useMutation({

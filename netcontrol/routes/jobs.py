@@ -68,6 +68,7 @@ from netcontrol.object_scope import (
     request_scope,
     require_group,
     require_host_ids,
+    scope_for_user,
     scoped,
     ws_scope,
 )
@@ -565,11 +566,12 @@ async def _finish_with_outputs(
 
 class JobLaunch(BaseModel):
     playbook_id: int
+    run_from: remote_jobs.RunFrom | None = None
     ansible_environment_id: int | None = Field(default=None, ge=0, le=2147483647, strict=True)
     inventory_group_id: int | None = None  # Optional for backward compatibility
     host_ids: list[int] | None = None  # List of specific host IDs to target
-    # A dynamic group (saved host filter): its hosts are resolved when the
-    # queue starts the job, within the launcher's object scope.
+    # Ordinary jobs resolve a dynamic group at queue start. A signed
+    # destination review freezes the IDs and the queue rechecks access.
     dynamic_group_id: int | None = None
     ad_hoc_ips: list[str] | None = None  # Free-form IP addresses not in inventory
     credential_id: int | None = None
@@ -1057,14 +1059,12 @@ async def _resolve_job_hosts(job: dict) -> list[dict]:
     stored host selection, else its dynamic group (resolved now, within the
     object scope of the user who launched it), else its inventory group.
     Ad-hoc addresses are added by the caller."""
-    stored_host_ids = None
-    if job.get("host_ids"):
-        try:
-            stored_host_ids = json.loads(job["host_ids"])
-        except (json.JSONDecodeError, TypeError) as exc:
-            LOGGER.warning("job %s: failed to parse stored host_ids: %s", job.get("id"), exc)
+    stored_host_ids = _stored_list(job, "host_ids")
     if stored_host_ids:
         return await db.get_hosts_by_ids(stored_host_ids)
+    if job.get("remote_nonce") or job.get("workflow_run_id"):
+        # A reviewed group's id is a label, never permission to expand its list.
+        return []
     if job.get("dynamic_group_id"):
         scope = await scope_for_launcher(job.get("launched_by"))
         hosts = await resolve_group(int(job["dynamic_group_id"]), scope) or []
@@ -1076,6 +1076,24 @@ async def _resolve_job_hosts(job: dict) -> list[dict]:
     if job.get("inventory_group_id"):
         return await db.get_hosts_for_group(job["inventory_group_id"])
     return []
+
+
+async def _reviewed_targets_allowed(job: dict, hosts: list[dict]) -> bool:
+    """A signed review fixes the targets, not the launcher's write access."""
+    ids = set(_stored_list(job, "host_ids") or [])
+    if ids != {host["id"] for host in hosts}:
+        return False
+    user = await db.get_user_by_username(job["launched_by"])
+    if not user or unattended_refusal(user) or not {"jobs", "jobs.write"}.issubset(await _get_user_features(user)):
+        return False
+    scope = await scope_for_user(user)
+    if scope.restricted and _stored_list(job, "ad_hoc_ips"):
+        return False
+    try:
+        await require_host_ids(scope, ids, write=True)
+    except HTTPException:
+        return False
+    return True
 
 
 async def _process_job_queue():
@@ -1339,6 +1357,10 @@ async def _start_queued_job(next_job: dict) -> bool:
     if refusal:
         await _fail_queued_job(job_id, refusal)
         return True
+    if next_job.get("remote_nonce") or next_job.get("workflow_run_id"):
+        if not await _reviewed_targets_allowed(next_job, hosts):
+            await _fail_queued_job(job_id, "A reviewed device is missing or the launcher no longer has write access.")
+            return True
 
     # Reconstruct ad-hoc host dicts from stored IPs
     if next_job.get("ad_hoc_ips"):
@@ -2107,6 +2129,8 @@ async def launch_from_request(
     the job and kick the queue: ``{"job_id", "status"}``. ``saved_job``: the
     saved job (``id``, ``name``) the request was built from, kept on the job
     and in the audit line."""
+    if body.run_from in ("assigned", "auto"):
+        raise HTTPException(409, "Review the device destinations with the job preview before launching.")
     plan = await plan_launch(body, request)
     session = _get_session(request)
     playbook, dry_run, priority = plan.playbook, plan.dry_run, plan.priority
@@ -2191,6 +2215,16 @@ async def _cancel_job(job_id: int, user: str) -> bool:
     itself, so the cancel waits for it (``_CANCEL_WIND_DOWN_SECONDS``; a
     runner that takes longer still stores the line). A job without a runner
     (awaiting approval, queued, being prepared) gets the line here."""
+    job = await db.get_job(job_id)
+    if job and job.get("remote_plan"):
+        # A workflow cancellation must leave the watcher alive until every
+        # issued device acknowledges the stop or its lease expires.
+        if job["cancelled_at"] or job["status"] not in _CANCELLABLE_JOB_STATUSES:
+            return False
+        status = await remote_jobs.cancel(job_id, user)
+        if status == "cancelled" and job["status"] != "running":
+            await _complete_job_stream(job_id, status)
+        return status in ("cancelled", "cancelling")
     async with _running_tasks_lock:
         task = _running_job_tasks.pop(job_id, None)
     if task and not task.done():

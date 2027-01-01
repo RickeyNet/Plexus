@@ -320,10 +320,11 @@ async def take_remote_poller_poll_now(poller_id: int) -> list[int]:
         await db.close()
 
 
-async def get_poller_assignment_rows() -> tuple[dict[int, int], dict[int, int | None], dict[int, dict]]:
+async def get_poller_assignment_rows(*, for_jobs: bool = False) -> tuple[dict[int, int], dict[int, int | None], dict[int, dict]]:
     """``(group -> poller, host -> poller or None (central), poller id ->
     {id, name, enabled, last_seen_epoch, created_epoch, returned_epoch,
-    failover_policy, backup_poller_id})`` in three reads."""
+    failover_policy, backup_poller_id})`` in three reads. Jobs take the
+    separate job policy and heartbeat instead of monitoring failover."""
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute("SELECT group_id, poller_id FROM group_poller_assignments")
@@ -333,6 +334,11 @@ async def get_poller_assignment_rows() -> tuple[dict[int, int], dict[int, int | 
             int(r["host_id"]): (int(r["poller_id"]) if r["poller_id"] is not None else None)
             for r in rows_to_list(await cursor.fetchall())
         }
+        if for_jobs:
+            cursor = await db.execute("""SELECT id,name,enabled,job_peer,job_generation,job_groups,
+                    job_secrets,job_contract,(job_seen > NOW() - INTERVAL '15 seconds') AS job_fresh
+                    FROM remote_pollers""")
+            return groups, hosts, {r["id"]: dict(r) for r in await cursor.fetchall()}
         cursor = await db.execute(
             """SELECT id, name, enabled, failover_policy, backup_poller_id,
                       EXTRACT(EPOCH FROM last_seen_at) AS last_seen_epoch,

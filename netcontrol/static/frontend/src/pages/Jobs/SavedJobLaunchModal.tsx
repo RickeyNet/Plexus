@@ -4,8 +4,8 @@ import { useAuthStatus } from '@/api/auth';
 import { CustomDataError } from '@/api/customData';
 import { useDynamicGroups } from '@/api/dynamicGroups';
 import { useInventoryGroupsFull } from '@/api/inventory';
-import { useJobCredentials, usePlaybooks, useSecretVariables, useTemplates } from '@/api/jobs';
-import { useLaunchSavedJob, useSavedJob, type SavedJobDetail, type SavedJobLaunchBody } from '@/api/savedJobs';
+import { confirmJobDestinations, useJobCredentials, usePlaybooks, useSecretVariables, useTemplates, type RunFrom } from '@/api/jobs';
+import { previewSavedJob, useLaunchSavedJob, useSavedJob, type SavedJobDetail, type SavedJobLaunchBody } from '@/api/savedJobs';
 import { BusyButton } from '@/components/BusyButton';
 import { Callout } from '@/components/Callout';
 import { useDialogs } from '@/components/DialogProvider-context';
@@ -20,6 +20,7 @@ import { priorityLabel } from './helpers';
 import { JobInputsForm } from './JobInputsForm';
 import { validateInputs, validateInputValue, type InputValue, type InputValues } from './jobInputs';
 import { SavedJobTargetsField } from './SavedJobFields';
+import { RunFromField } from './RunFromField';
 import {
   inputValuesOf,
   openInputsPayload,
@@ -136,6 +137,8 @@ function LaunchForm({
   const [credentialErr, setCredentialErr] = useState<string | null>(null);
   const [launchError, setLaunchError] = useState<string | null>(null);
   const [pendingCommit, setPendingCommit] = useState<boolean | null>(null);
+  const [runFrom, setRunFrom] = useState<RunFrom>(job.run_from ?? 'central');
+  const [reviewing, setReviewing] = useState(false);
 
   // What is gone and cannot be replaced here stops the launch; an editor repairs it.
   const replaceable = new Set([...(prompt.targets ? ['targets'] : []), ...(prompt.template ? ['template_id'] : []), ...prompt.inputs]);
@@ -173,7 +176,7 @@ function LaunchForm({
     setInputErrors(inErrs);
     if (tgtErr || Object.keys(inErrs).length > 0) return;
 
-    if (commit) {
+    if (commit && !job.supports_sites) {
       const ok = await confirm({
         title: 'Run and commit job',
         message:
@@ -193,6 +196,20 @@ function LaunchForm({
     if (prompt.template) body.template_id = templateId ? Number(templateId) : null;
     if (prompt.priority) body.priority = Number(priority);
     if (openSchema.length > 0) body.inputs = openInputsPayload(openSchema, inputValues);
+    if (job.supports_sites) {
+      body.run_from = runFrom;
+      setReviewing(true);
+      try {
+        const review = await confirmJobDestinations(await previewSavedJob(job.id, body), commit, confirm);
+        if (!review) return;
+        Object.assign(body, review);
+      } catch (error) {
+        setLaunchError((error as Error).message);
+        return;
+      } finally {
+        setReviewing(false);
+      }
+    }
 
     setPendingCommit(commit);
     launchMut.mutate(
@@ -224,17 +241,17 @@ function LaunchForm({
     );
   }
 
-  const blocked = launchMut.isPending || blocking.length > 0 || !canRun;
+  const blocked = reviewing || launchMut.isPending || blocking.length > 0 || !canRun;
   const anyOpen = prompt.targets || prompt.template || prompt.priority || openSchema.length > 0;
 
   return (
     <Modal
       isOpen
-      onClose={onClose}
+      onClose={() => { if (!reviewing) onClose(); }}
       title={`Launch ${job.name}`}
       footer={
         <>
-          <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
+          <button type="button" className="btn btn-secondary" disabled={reviewing} onClick={onClose}>Cancel</button>
           {supportsDryRun && (
             <BusyButton
               type="submit"
@@ -291,6 +308,7 @@ function LaunchForm({
           <Fixed label="Saved mode">{job.commit ? 'Commit' : 'Dry run'}</Fixed>
         </dl>
 
+        {job.supports_sites && <RunFromField value={runFrom} onChange={setRunFrom} />}
         {anyOpen && <h3 style={{ marginBottom: '0.5rem' }}>Asked at launch</h3>}
 
         {prompt.targets && (

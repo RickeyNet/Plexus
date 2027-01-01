@@ -26,6 +26,7 @@ the credential, for the person saving.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from typing import Literal
 
@@ -35,7 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from routes.secret_resolver import extract_secret_names
 
 import netcontrol.routes.state as state
-from netcontrol import job_inputs
+from netcontrol import job_inputs, remote_jobs
 from netcontrol.account_rules import API_TOKEN_USER
 from netcontrol.db_errors import REFERENCE, client_error_for
 from netcontrol.object_scope import ObjectScope, request_scope, scoped
@@ -90,6 +91,7 @@ class SavedJobTargets(BaseModel):
 
 
 class _SavedJobFields(SavedJobTargets):
+    run_from: remote_jobs.RunFrom = "central"
     name: str = Field(default="", max_length=80)
     description: str = Field(default="", max_length=500)
     playbook_id: int | None = None
@@ -120,6 +122,9 @@ class SavedJobUpdate(_SavedJobFields):
 class SavedJobLaunch(BaseModel):
     # The version the launcher was shown.
     version: int
+    run_from: remote_jobs.RunFrom | None = None
+    confirmation: str | None = Field(default=None, min_length=1, max_length=1024)
+    inspected: bool = Field(default=False, strict=True)
     commit: bool | None = None
     credential_id: int | None = None
     remember_credential: bool = True
@@ -272,6 +277,7 @@ async def _describe(rows: list[dict], caller: _Caller, *, with_schema: bool = Fa
                 "visibility",
                 "playbook_id",
                 "playbook_name",
+                "run_from",
                 "inventory_group_id",
                 "dynamic_group_id",
                 "target_name",
@@ -291,6 +297,7 @@ async def _describe(rows: list[dict], caller: _Caller, *, with_schema: bool = Fa
             )
         }
         item["can_edit"] = can_edit
+        item["supports_sites"] = bool(playbook and remote_jobs.supports_sites(playbook))
         if caller.admin:
             item["ansible_environment_id"] = row.get("ansible_environment_id")
         item["problems"] = _problems(row, playbook, known_hosts)
@@ -402,6 +409,8 @@ async def _checked_fields(request: Request, body: _SavedJobFields) -> dict:
         credential=False,
     )
 
+    if body.run_from != "central" and not remote_jobs.supports_sites(plan.playbook):
+        raise _field_error("run_from", "This task runs on Central only.")
     schema = job_inputs.normalize_schema(effective_input_schema(plan.playbook)[0])
     declared = {field["name"] for field in schema}
     prompt_inputs = list(dict.fromkeys(body.prompt.inputs))
@@ -432,6 +441,7 @@ async def _checked_fields(request: Request, body: _SavedJobFields) -> dict:
         "visibility": body.visibility,
         "playbook_id": body.playbook_id,
         "ansible_environment_id": body.ansible_environment_id,
+        "run_from": body.run_from,
         "playbook_name": plan.playbook.get("name") or "",
         "playbook_filename": plan.playbook.get("filename") or "",
         "inventory_group_id": inventory_group_id,
@@ -484,6 +494,8 @@ async def _from_job(request: Request, body: SavedJobCreate, caller: _Caller) -> 
     spec = job_clone_spec(job)
     sent = body.model_fields_set
     updates: dict = {}
+    if "run_from" not in sent and job.get("remote_plan") and body.playbook_id in (None, spec["playbook_id"]):
+        updates["run_from"] = json.loads(job["remote_plan"]).get("run_from", "assigned")
     if "playbook_id" not in sent:
         updates["playbook_id"] = spec["playbook_id"]
     if "ansible_environment_id" not in sent and body.playbook_id in (None, spec["playbook_id"]):
@@ -601,6 +613,8 @@ async def update_saved_job(saved_job_id: int, body: SavedJobUpdate, request: Req
     await _require_version(row, caller, body.version, "save")
     if "ansible_environment_id" not in body.model_fields_set and body.playbook_id == row.get("playbook_id"):
         body.ansible_environment_id = row.get("ansible_environment_id")
+    if "run_from" not in body.model_fields_set and body.playbook_id == row.get("playbook_id"):
+        body.run_from = row.get("run_from", "central")
     owner: tuple[int | None, str] | None = None
     if "owner_id" in body.model_fields_set and body.owner_id != row.get("owner_id"):
         if not caller.admin:
@@ -710,6 +724,12 @@ async def _launch_credential(request: Request, row: dict, body: SavedJobLaunch) 
     )
 
 
+@router.post("/{saved_job_id}/preview")
+@scoped("saved_job")
+async def preview_saved_job(saved_job_id: int, body: SavedJobLaunch, request: Request):
+    return await launch_saved_job_from_request(saved_job_id, body, request, preview=True)
+
+
 @router.post("/{saved_job_id}/launch", status_code=201)
 @scoped("saved_job")
 async def launch_saved_job(saved_job_id: int, body: SavedJobLaunch, request: Request):
@@ -719,7 +739,7 @@ async def launch_saved_job(saved_job_id: int, body: SavedJobLaunch, request: Req
 
 
 async def launch_saved_job_from_request(
-    saved_job_id: int, body: SavedJobLaunch, request: Request, *, chat_context: str = ""
+    saved_job_id: int, body: SavedJobLaunch, request: Request, *, chat_context: str = "", preview: bool = False
 ) -> dict:
     """Chat uses the same checks, but needs an explicit remembered choice:
     never silently substitute a default credential for a chat user."""
@@ -759,10 +779,15 @@ async def launch_saved_job_from_request(
         commit=body.commit if body.commit is not None else bool(row.get("commit")),
         credential_id=await _launch_credential(request, row, body),
     )
+    launch.run_from = body.run_from or row.get("run_from", "central")
+    saved_job = {"id": saved_job_id, "name": row["name"], "version": row["version"]}
     try:
-        result = await launch_from_request(
-            launch, request, saved_job={"id": saved_job_id, "name": row["name"]}, audit_context=chat_context
-        )
+        if preview:
+            return await remote_jobs.launch(launch, request, saved_job=saved_job)
+        if body.confirmation:
+            result = await remote_jobs.launch(launch, request, body.confirmation, body.inspected, saved_job=saved_job)
+        else:
+            result = await launch_from_request(launch, request, saved_job=saved_job, audit_context=chat_context)
     except HTTPException:
         raise
     except Exception as exc:

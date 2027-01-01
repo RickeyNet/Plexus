@@ -129,6 +129,7 @@ export function useCreateRemotePoller() {
 }
 
 export interface JobDevice {
+  central: boolean;
   id: number;
   hostname: string;
   address: string;

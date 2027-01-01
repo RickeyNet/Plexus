@@ -173,7 +173,7 @@ after an upgrade. Assigning a host never authorizes sending an SSH login.
 An administrator must first set up the [job channel](../deploy/DEPLOYMENT.md#optional-job-channel).
 
 1. Under **Settings > Monitoring > Remote pollers**, open **Jobs: Off**.
-   For each assigned device, verify its SSH fingerprint and port against
+   Under **Assigned and central devices**, verify each device's SSH fingerprint and port against
    a trusted record and save the device key. Check the poller's job key
    against the site console. Select **Allow jobs**, choose access groups
    (none means admins only) and explicitly grant any secret variables the
@@ -182,7 +182,7 @@ An administrator must first set up the [job channel](../deploy/DEPLOYMENT.md#opt
    commands during a run. Use a limited, site-specific account.
 2. In **Delegator > Jobs**, launch **Template Configurator** with a template
    or [Ansible](#ansible-at-a-site) with an environment. Choose
-   **Use assigned pollers**, your own credential and up to 256
+   **Automatic** or **Use assigned pollers**, your own credential and up to 256
    confirmed inventory devices. Check the devices, sites and mode. Even a
    dry run signs in. A device override wins over its group's assignment;
    unassigned devices run centrally. Monitoring backups never take jobs.
@@ -190,8 +190,8 @@ An administrator must first set up the [job channel](../deploy/DEPLOYMENT.md#opt
 3. You need **Jobs** with **Modify**, permission to run the task (and
    commit for a live change), and write access to every target. Normal
    approval and queue rules apply. Only IOS and IOS XE devices are
-   supported. Session recording, arbitrary addresses, schedules, saved
-   job launches and other tasks cannot use this channel.
+   supported. Session recording, arbitrary addresses, schedules, chat
+   launches and other tasks cannot use this channel.
 4. Open the job to watch each device's task messages and outcome. The
    poller masks the login and resolved secrets before sending output.
    Command echoes, session transcripts and exception details stay off the
@@ -213,6 +213,24 @@ An administrator must first set up the [job channel](../deploy/DEPLOYMENT.md#opt
    review and any required approval. Plexus never retries automatically.
    Two records with the same SSH key count as one device: select just one
    record and wait for an earlier worker's lease to end.
+
+**Automatic** uses the assigned poller only if **Allow jobs** is on,
+your account is allowed and the compatible job worker has checked in
+within 15 seconds. A monitoring check-in alone is not enough. Otherwise
+the preview shows **Central** for that device. Automatic still checks the
+verified port and key for pinned devices and needs an isolated worker on
+Central for those devices. **Use assigned pollers** instead refuses the
+whole launch if an assigned site is unavailable. Choose **Central** to
+use the ordinary central runner for all devices.
+
+The [job form, saved jobs and workflow steps](jobs.md#where-each-device-runs)
+use the same choices. Saving a choice sends no login. The person starting
+the run confirms the sites; a step may override the saved choice. A changed
+plan needs a new review. The job keeps one result across sites: a success
+and a failure give **Partial**. Losing a site after work starts never sends
+its devices to a backup or retries them centrally. Completed devices keep
+their results, and an unacknowledged change can leave the job **Failed**
+with an unknown device outcome.
 
 Clear **Allow jobs** to stop delivery while monitoring continues. Disabling
 the poller or rotating its token also removes its pairing. If compromised,

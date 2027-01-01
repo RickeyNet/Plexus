@@ -336,6 +336,8 @@ async def review(
     (``netcontrol.job_schedule_dispatch``)."""
     row, _ = await _require_saved_job(request, saved_job_id)
     await _require_version(row, caller, saved_job_version, "schedule it")
+    if row.get("run_from", "central") != "central":
+        raise _fields_error({"saved_job_id": "Choose a Central saved job. Poller destinations need a signed-in review."})
 
     prompt = row.get("prompt") or {}
     refused: dict[str, str] = {}
@@ -437,6 +439,8 @@ async def review_workflow(
                 },
             ) from None
         raise
+    if any(s.get("spec", {}).get("destinations") for s in checked.steps):
+        raise _fields_error({"workflow_id": "Choose Central for scheduled steps. Poller destinations need review."})
     fields = {
         "target_kind": "workflow",
         "workflow_id": int(checked.workflow["id"]),

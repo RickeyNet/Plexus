@@ -4,7 +4,7 @@ import { useAuthStatus } from '@/api/auth';
 import { CustomDataError } from '@/api/customData';
 import { useDynamicGroups } from '@/api/dynamicGroups';
 import { useInventoryGroupsFull } from '@/api/inventory';
-import { usePlaybooks, useSecretVariables, useTemplates, type JobInputField } from '@/api/jobs';
+import { usePlaybooks, useSecretVariables, useTemplates, type JobInputField, type RunFrom } from '@/api/jobs';
 import {
   useCreateSavedJob,
   useSavedJob,
@@ -27,6 +27,7 @@ import { AnsibleEnvironmentField } from './AnsibleEnvironmentField';
 import { JobInputsForm } from './JobInputsForm';
 import { seedInputValues, validateInputs, validateInputValue, buildInputsPayload, type InputValue, type InputValues } from './jobInputs';
 import { RunCredentialField } from './RunCredentialField';
+import { RunFromField } from './RunFromField';
 import { SavedJobPromptField, SavedJobSharingField, SavedJobTargetsField } from './SavedJobFields';
 import {
   copyName,
@@ -108,6 +109,7 @@ function SavedJobForm({
   const [description, setDescription] = useState(source?.description ?? '');
   const [playbookId, setPlaybookId] = useState(source?.playbook_id != null ? String(source.playbook_id) : '');
   const [environmentId, setEnvironmentId] = useState(source?.ansible_environment_id ?? null);
+  const [runFrom, setRunFrom] = useState<RunFrom>(source?.run_from ?? 'auto');
   const [targets, setTargets] = useState<TargetsState>(() => targetsStateOf(source));
   const [templateId, setTemplateId] = useState(source?.template_id != null ? String(source.template_id) : '');
   const [priority, setPriority] = useState(String(source?.priority ?? 2));
@@ -135,6 +137,8 @@ function SavedJobForm({
     selectedPb?.parameters_schema ??
     (source && String(source.playbook_id) === playbookId ? source.input_schema : []);
   const isAnsible = selectedPb?.type === 'ansible';
+  const supportsSites = isAnsible || selectedPb?.filename === 'template_configurator.py'
+    || (source?.supports_sites && String(source.playbook_id) === playbookId);
   const supportsDryRun = selectedPb?.supports_dry_run !== false;
   const wantsSecrets = isAdmin && inputSchema.some((f) => f.type === 'secret');
   const secretsQuery = useSecretVariables(wantsSecrets);
@@ -152,6 +156,7 @@ function SavedJobForm({
   function changePlaybook(next: string) {
     setPlaybookId(next);
     setEnvironmentId(null);
+    setRunFrom('auto');
     clearError('playbook_id');
     // Another task has other inputs: start from its defaults, and ask for none of them.
     const pb = playbooksQuery.data?.find((p) => String(p.id) === next);
@@ -202,6 +207,7 @@ function SavedJobForm({
       description: description.trim(),
       playbook_id: Number(playbookId),
       ansible_environment_id: isAdmin && isAnsible ? environmentId : undefined,
+      run_from: supportsSites ? runFrom : undefined,
       ...targetsPayload(targets),
       template_id: !isAnsible && templateId ? Number(templateId) : null,
       inputs: buildInputsPayload(inputSchema, inputValues),
@@ -327,6 +333,10 @@ function SavedJobForm({
           <FieldError>{errors.playbook_id}</FieldError>
         </div>
 
+        {supportsSites && <>
+          <RunFromField value={runFrom} onChange={setRunFrom} />
+          {runFrom !== 'central' && <small className="text-muted">For schedules or chat, choose Central.</small>}
+        </>}
         {isAdmin && isAnsible && (
           <AnsibleEnvironmentField
             value={environmentId}

@@ -15,6 +15,7 @@ import {
   useSecretVariables,
   useTemplates,
   type JobInputField,
+  type RunFrom,
 } from '@/api/jobs';
 import { useDynamicGroups } from '@/api/dynamicGroups';
 import { useInventoryGroupsFull } from '@/api/inventory';
@@ -22,6 +23,7 @@ import { useInventoryGroupsFull } from '@/api/inventory';
 import { AnsibleEnvironmentField } from './AnsibleEnvironmentField';
 import { HostTargetPicker } from './HostTargetPicker';
 import { JobInputsForm } from './JobInputsForm';
+import { RunFromField } from './RunFromField';
 import {
   buildInputsPayload,
   seedInputValues,
@@ -45,7 +47,7 @@ export function LaunchJobModal({ isOpen, onClose, onLaunched }: Props) {
   const credsQuery = useJobCredentials();
   const tplQuery = useTemplates();
   const launchMut = useLaunchJob();
-  const [assigned, setAssigned] = useState(false);
+  const [runFrom, setRunFrom] = useState<RunFrom>('auto');
   const [environmentId, setEnvironmentId] = useState<number | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const dynamicGroupsQ = useDynamicGroups(isOpen);
@@ -73,6 +75,7 @@ export function LaunchJobModal({ isOpen, onClose, onLaunched }: Props) {
     [playbooksQuery.data, playbookId],
   );
   const isAnsible = selectedPb?.type === 'ansible';
+  const supportsSites = selectedPb?.filename === 'template_configurator.py' || (isAnsible && isAdmin);
   const inputSchema: JobInputField[] = selectedPb?.input_schema ?? selectedPb?.parameters_schema ?? [];
   const supportsDryRun = selectedPb?.supports_dry_run !== false;
   const canRun = selectedPb?.can_run !== false;
@@ -89,7 +92,7 @@ export function LaunchJobModal({ isOpen, onClose, onLaunched }: Props) {
   // shows the schema's defaults instead of stale state from a prior selection.
   const [prevPbId, setPrevPbId] = useState(selectedPb?.id);
   if (selectedPb?.id !== prevPbId) {
-    setAssigned(false);
+    setRunFrom('auto');
     setEnvironmentId(null);
     setPrevPbId(selectedPb?.id);
     setInputValues(selectedPb ? seedInputValues(inputSchema) : {});
@@ -97,7 +100,7 @@ export function LaunchJobModal({ isOpen, onClose, onLaunched }: Props) {
   }
 
   function reset() {
-    setAssigned(false);
+    setRunFrom('auto');
     setEnvironmentId(null);
     setPlaybookId(''); setCredentialId(''); setTemplateId('');
     setPriority('2'); setDependsOn('');
@@ -153,7 +156,7 @@ export function LaunchJobModal({ isOpen, onClose, onLaunched }: Props) {
       ? dependsOn.split(',').map((s) => parseInt(s.trim(), 10)).filter((n) => !isNaN(n))
       : undefined;
 
-    if (commit && !assigned) {
+    if (commit && !supportsSites) {
       const groupNames = (groups ?? [])
         .filter((g) => (g.hosts ?? []).some((h) => hostIds.has(h.id)))
         .map((g) => g.name);
@@ -178,7 +181,8 @@ export function LaunchJobModal({ isOpen, onClose, onLaunched }: Props) {
         playbook_id: parseInt(playbookId, 10),
         credential_id: credentialId ? parseInt(credentialId, 10) : undefined,
         template_id: !isAnsible && templateId ? parseInt(templateId, 10) : undefined,
-        ansible_environment_id: assigned && isAnsible ? environmentId ?? undefined : undefined,
+        run_from: supportsSites ? runFrom : undefined,
+        ansible_environment_id: isAnsible ? environmentId ?? undefined : undefined,
         commit,
         priority: parseInt(priority, 10) || 2,
         host_ids: !dynamicGroup && hostIds.size > 0 ? Array.from(hostIds) : undefined,
@@ -188,7 +192,7 @@ export function LaunchJobModal({ isOpen, onClose, onLaunched }: Props) {
         inputs: inputSchema.length > 0 ? buildInputsPayload(inputSchema, inputValues) : undefined,
     };
     let review;
-    if (assigned) {
+    if (supportsSites) {
       setPreviewing(true);
       try {
         review = await reviewRemoteJob(body, confirm);
@@ -264,20 +268,9 @@ export function LaunchJobModal({ isOpen, onClose, onLaunched }: Props) {
       <form id={formId} onSubmit={handleSubmit}>
         <fieldset disabled={previewing} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
         {launchError && <Callout tone="danger">{launchError}</Callout>}
-        {(selectedPb?.filename === 'template_configurator.py' || (isAnsible && isAdmin)) && (
-          <div className="form-group">
-            <label className="form-label" htmlFor={`${formId}-destination`}>Run from</label>
-            <select id={`${formId}-destination`} className="form-select" value={assigned ? 'assigned' : 'central'}
-              onChange={(e) => setAssigned(e.target.value === 'assigned')}>
-              <option value="central">Central</option>
-              <option value="assigned">Use assigned pollers</option>
-            </select>
-            {assigned && <div className="form-help">{isAnsible
-              ? 'Select your own login. Each device runs a separate play. The site must have the selected environment.'
-              : 'Select your own login and a template. Review the devices and sites before sending.'}</div>}
-          </div>
-        )}
-        {assigned && isAdmin && isAnsible && (
+        {supportsSites ? <RunFromField value={runFrom} onChange={setRunFrom} /> :
+          selectedPb && <p className="form-help">Run from Central for all devices.</p>}
+        {isAdmin && isAnsible && (
           <AnsibleEnvironmentField value={environmentId} onChange={setEnvironmentId}
             taskDefault={selectedPb.ansible_environment_id ?? 0} />
         )}
@@ -336,7 +329,9 @@ export function LaunchJobModal({ isOpen, onClose, onLaunched }: Props) {
               </select>
               {dynamicGroup && (
                 <small className="text-muted">
-                  The job runs on the hosts that match this dynamic group when it starts, not on a fixed list.
+                  {supportsSites
+                    ? 'Review fixes the device list. The job checks your write access again when it starts.'
+                    : 'The job runs on the hosts that match this dynamic group when it starts, not on a fixed list.'}
                 </small>
               )}
             </div>
@@ -369,7 +364,7 @@ export function LaunchJobModal({ isOpen, onClose, onLaunched }: Props) {
         </div>
 
         <div className="form-group">
-          <label className="form-label" htmlFor={`${formId}-credential`}>{assigned ? 'Personal credential' : 'Credential (optional)'}</label>
+          <label className="form-label" htmlFor={`${formId}-credential`}>{supportsSites && runFrom !== 'central' ? 'Personal credential' : 'Credential (optional)'}</label>
           <select id={`${formId}-credential`} className="form-select" value={credentialId} onChange={(e) => setCredentialId(e.target.value)} disabled={credsQuery.isError}>
             <option value="">None</option>
             {(credsQuery.data ?? []).map((c) => (

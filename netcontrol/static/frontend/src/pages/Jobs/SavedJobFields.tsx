@@ -89,7 +89,7 @@ export function SavedJobTargetsField({
           </select>
           {dynamicGroup && (
             <small className="text-muted">
-              Each launch runs on the hosts that match this dynamic group when the job starts.
+              Each launch checks membership again. If you review destinations, only the listed devices can run.
             </small>
           )}
         </div>

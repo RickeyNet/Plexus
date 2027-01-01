@@ -432,6 +432,181 @@ def _admit_site(site_job):
     return peer, jid
 
 
+def test_automatic_split_keeps_one_result_and_workflow_device_lists(site_job, monkeypatch):
+    client, ids, call = site_job
+    monkeypatch.setattr(job_worker, "available", AsyncMock(return_value=True))
+    call(db.set_host_poller, ids["n2"], "central")
+    ids["body"]["run_from"] = "auto"
+    peer, jid = _admit_site(site_job)
+    detail = client.get(f"/api/jobs/{jid}").json()
+    assert [(h["id"], h["site"]) for h in json.loads(detail["remote_plan"])["targets"]] == [
+        (ids["n1"], "north-poller"), (ids["n2"], "Central"),
+    ]
+    for site, device, result in ((peer, "n1", "success"), (remote_jobs._local, "n2", "failed")):
+        attempt = call(db.remote_job_offer, site, remote_jobs._epoch, job_worker.CONTRACT, True)
+        payload = call(remote_jobs.exchange, site, "claim", attempt)["payload"]
+        assert payload["target"]["id"] == ids[device]
+        assert call(remote_jobs.exchange, site, result, attempt) == {"lease": 0}
+    assert call(db.settle_remote_job, jid, remote_jobs._epoch) == "partial"
+    parent = call(db.get_job, jid)
+    assert (parent["hosts_ok"], parent["hosts_failed"]) == (1, 1)
+    assert json.loads(parent["outputs_json"]) == {
+        "values": {}, "devices_ok": [ids["n1"]], "devices_failed": [ids["n2"]],
+    }
+
+
+def test_manual_central_overrides_saved_automatic_without_editing_it(site_job):
+    client, ids, call = site_job
+    peer = _pair_site(site_job)
+    saved = client.post("/api/saved-jobs", json={**ids["body"], "host_ids": [ids["n1"]],
+                                                 "name": "Check north", "run_from": "auto"})
+    assert saved.status_code == 201, saved.text
+    sid = saved.json()["id"]
+    path = f"/api/saved-jobs/{sid}"
+    auto = client.post(f"{path}/preview", json={"version": 1}).json()
+    assert auto["plan"]["targets"][0]["site"] == "north-poller"
+    body = {"version": 1, "run_from": "central"}
+    preview = client.post(f"{path}/preview", json=body).json()
+    assert preview["plan"]["targets"][0]["site"] == "Central"
+    assert client.post(f"{path}/launch", json={**body, "confirmation": auto["confirmation"]}).status_code == 409
+    launched = client.post(f"{path}/launch", json={**body, "confirmation": preview["confirmation"]})
+    assert launched.status_code == 201, launched.text
+    job = call(db.get_job, launched.json()["job_id"])
+    assert job["saved_job_id"] == sid and job["remote_plan"] is None
+    assert call(db.remote_job_offer, peer, remote_jobs._epoch, job_worker.CONTRACT, True) is None
+    assert client.get(path).json()["run_from"] == "auto"
+    reader = user_client(client, features=["jobs", "jobs.write"])
+    assert reader.post(f"{path}/preview", json=body).status_code == 404
+
+
+@pytest.mark.parametrize("mode", ["central", "auto"])
+def test_reviewed_dynamic_group_rechecks_write_access_without_adding_devices(site_job, mode, monkeypatch):
+    from routes.crypto import encrypt
+
+    client, ids, call = site_job
+    group = client.post("/api/dynamic-groups", json={"name": "South devices", "filter": {"groups": [ids["south"]]}})
+    launcher = user_client(client, "south-user", features=["jobs", "jobs.write"], write_groups=[ids["south"]])
+    uid = call(db.get_user_by_username, "south-user")["id"]
+    credential = call(db.create_credential, "south login", "operator", encrypt("example-only"), "", uid)
+    body = {"playbook_id": ids["task"], "template_id": ids["template"], "credential_id": credential,
+            "run_from": mode, "dynamic_group_id": group.json()["id"]}
+    review = launcher.post("/api/jobs/remote/preview", json=body).json()
+    assert [(h["id"], h["site"]) for h in review["plan"]["targets"]] == [(ids["s1"], "Central")]
+    launched = launcher.post("/api/jobs/remote/launch", json={"launch": body, "confirmation": review["confirmation"]})
+    assert launched.status_code == 201, launched.text
+    jid = launched.json()["job_id"]
+    job = call(db.get_job, jid)
+    assert job["remote_plan"] is None and job["status"] == "queued"
+    call(_site_sql, "UPDATE hosts SET group_id=? WHERE id=?", ids["south"], ids["n1"])
+    assert [h["id"] for h in call(jobs._resolve_job_hosts, job)] == [ids["s1"]]
+    call(_site_sql, "UPDATE hosts SET group_id=? WHERE id=?", ids["north"], ids["s1"])
+    runner = AsyncMock()
+    monkeypatch.setattr(jobs, "_run_job", runner)
+    assert call(jobs._prepare_and_start, job)
+    assert call(db.get_job, jid)["status"] == "failed"
+    assert "write access" in call(db.get_job_events, jid)[-1]["message"]
+    runner.assert_not_called()
+
+
+@pytest.mark.parametrize("mode", ["central", "auto"])
+def test_saved_central_ansible_keeps_inventory_name_and_reviewed_ids(site_job, mode):
+    client, ids, call = site_job
+    _site_ansible(site_job)
+    body = dict(ids["body"])
+    body.pop("host_ids")
+    call(_site_sql, "UPDATE playbooks SET content=? WHERE id=?",
+         "- hosts: site-south\n  tasks:\n    - debug: {msg: checked}\n", body["playbook_id"])
+    saved = client.post("/api/saved-jobs", json={**body, "name": "Read south", "run_from": mode,
+                                                "inventory_group_id": ids["south"]})
+    assert saved.status_code == 201, saved.text
+    path = f"/api/saved-jobs/{saved.json()['id']}"
+    review = client.post(f"{path}/preview", json={"version": 1}).json()
+    launched = client.post(f"{path}/launch", json={"version": 1, "confirmation": review["confirmation"]})
+    assert launched.status_code == 201, launched.text
+    job = call(db.get_job, launched.json()["job_id"])
+    assert job["remote_plan"] is None and job["group_name"] == "site-south"
+    assert job["inventory_group_id"] == ids["south"]
+    call(_site_sql, "UPDATE hosts SET group_id=? WHERE id=?", ids["south"], ids["n2"])
+    assert [h["id"] for h in call(jobs._resolve_job_hosts, job)] == [ids["s1"]]
+
+
+def test_automatic_offline_fallback_needs_fresh_confirmation(site_job, monkeypatch):
+    client, ids, call = site_job
+    monkeypatch.setattr(job_worker, "available", AsyncMock(return_value=True))
+    peer = _pair_site(site_job)
+    body = {**ids["body"], "run_from": "auto"}
+    online = client.post("/api/jobs/remote/preview", json=body).json()
+    call(_site_sql, "UPDATE remote_pollers SET job_seen=NULL WHERE id=?", peer["id"])
+    assert client.post("/api/jobs/remote/launch", json={
+        "launch": body, "confirmation": online["confirmation"],
+    }).status_code == 409
+    assert client.post("/api/jobs/remote/preview", json=ids["body"]).status_code == 409
+    offline = client.post("/api/jobs/remote/preview", json=body).json()
+    assert [h["site"] for h in offline["plan"]["targets"]] == ["Central", "Central"]
+    launched = client.post("/api/jobs/remote/launch", json={"launch": body, "confirmation": offline["confirmation"]})
+    jid = launched.json()["job_id"]
+    assert call(db.admit_remote_job, jid, remote_jobs._epoch)
+    assert call(db.remote_job_offer, peer, remote_jobs._epoch, job_worker.CONTRACT, True) is None
+    key = call(db.remote_job_offer, remote_jobs._local, remote_jobs._epoch, job_worker.CONTRACT, True)
+    assert call(remote_jobs.exchange, remote_jobs._local, "claim", key)["payload"]["target"]["port"] == 2222
+    assert call(remote_jobs.exchange, remote_jobs._local, "success", key) == {"lease": 0}
+    assert call(remote_jobs.cancel, jid, "admin") == "cancelled"
+
+
+def test_workflow_step_overrides_central_and_consumes_one_review(site_job):
+    client, ids, call = site_job
+    _pair_site(site_job)
+    saved = client.post("/api/saved-jobs", json={**ids["body"], "host_ids": [ids["n1"]], "name": "North check"})
+    sid = saved.json()["id"]
+    other = client.post("/api/saved-jobs", json={**ids["body"], "host_ids": [ids["n2"]], "name": "Local check",
+                                                 "run_from": "auto"})
+    graph = {"format": 1, "steps": [
+        {"key": "check", "name": "Check", "kind": "job", "saved_job_id": sid, "run_from": "auto"},
+        {"key": "local", "name": "Local", "kind": "job", "saved_job_id": other.json()["id"], "run_from": "central"},
+    ], "links": [{"from": "check", "to": "local", "on": "success"}]}
+    workflow = client.post("/api/workflows", json={"name": "North workflow", "graph": graph})
+    assert workflow.status_code == 201, workflow.text
+    path = f"/api/workflows/{workflow.json()['id']}"
+    body = {"version": 1, "credential_id": ids["credential"]}
+    reader = user_client(client, features=["jobs", "jobs.write"])
+    assert reader.post(f"{path}/preview", json=body).status_code == 404
+    review = client.post(f"{path}/preview", json=body).json()
+    assert review["plans"]["check"]["targets"][0]["site"] == "north-poller"
+    assert [(h["id"], h["site"]) for h in review["plans"]["local"]["targets"]] == [(ids["n2"], "Central")]
+    assert client.post(f"{path}/start", json=body).status_code == 409
+    body["confirmation"] = review["confirmation"]
+    call(_site_sql, "UPDATE hosts SET hostname=? WHERE id=?", "renamed-local", ids["n2"])
+    assert client.post(f"{path}/start", json=body).status_code == 409
+    body.pop("confirmation")
+    body["confirmation"] = client.post(f"{path}/preview", json=body).json()["confirmation"]
+    started = client.post(f"{path}/start", json=body)
+    assert started.status_code == 201, started.text
+    assert client.post(f"{path}/start", json=body).status_code == 409
+    jid = started.json()["steps"][0]["job_id"]
+    job = call(db.get_job, jid)
+    assert job["workflow_run_id"] == started.json()["id"] and job["saved_job_id"] == sid
+    assert [r["poller_id"] for r in call(db.remote_job_results, jid)] == [ids["poller"]]
+    assert call(jobs._cancel_job, jid, "admin")
+    assert call(db.remote_job_results, jid)[0]["state"] == "cancelled"
+
+
+def test_central_only_override_lists_devices_and_can_be_scheduled(site_job):
+    client, ids, _ = site_job
+    saved = client.post("/api/saved-jobs", json={**ids["body"], "host_ids": [ids["n1"]], "name": "Check north",
+                                                 "run_from": "auto"})
+    graph = {"format": 1, "steps": [{"key": "check", "name": "Check", "kind": "job",
+                                     "saved_job_id": saved.json()["id"], "run_from": "central"}], "links": []}
+    workflow = client.post("/api/workflows", json={"name": "Central check", "graph": graph})
+    wid = workflow.json()["id"]
+    review = client.post(f"/api/workflows/{wid}/preview", json={"version": 1, "credential_id": ids["credential"]})
+    assert [(h["id"], h["site"]) for h in review.json()["plans"]["check"]["targets"]] == [(ids["n1"], "Central")]
+    schedule = client.post("/api/job-schedules", json={
+        "name": "Hourly check", "workflow_id": wid, "workflow_version": 1, "credential_id": ids["credential"],
+        "time_zone": "UTC", "rule": {"kind": "hourly", "minute": 0},
+    })
+    assert schedule.status_code == 201, schedule.text
+
+
 @pytest.mark.parametrize(("last", "status"), [("success", "success"), ("failed", "partial")])
 def test_site_job_single_release_and_duplicate_receipts(site_job, last, status):
     _, ids, call = site_job

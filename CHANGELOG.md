@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Jobs: **Run from** can select each device's available poller or Central automatically. Review the sites for a job, saved job or workflow step and see each device's outcome in one [job result](docs/jobs.md#where-each-device-runs).
 - Jobs: admins can [run single-device Ansible plays on assigned pollers](docs/remote-pollers.md#ansible-at-a-site). Every site checks the selected environment before any device starts. If a site cannot run that version, the job shows why.
 - Jobs: [Jobs on remote pollers](docs/remote-pollers.md#running-a-job-at-a-site) show live output with secrets masked. After a brief outage, missing lines arrive in order and the poller receives any cancellation.
 - Jobs: [Template Configurator can run from assigned pollers](docs/remote-pollers.md#running-a-job-at-a-site) after an administrator enables jobs and you confirm the destinations. If a site drops out, the job shows which devices to check before retrying.

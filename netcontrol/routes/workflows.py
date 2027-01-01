@@ -444,6 +444,7 @@ async def _describe(rows: list[dict], lookups: _Lookups) -> list[dict]:
                     "playbook_name": usable[step["key"]].get("playbook_name") or "",
                     "target_name": usable[step["key"]].get("target_name") or "",
                     "commit": bool(usable[step["key"]].get("commit")),
+                    "run_from": usable[step["key"]].get("run_from", "central"),
                     "version": usable[step["key"]].get("version"),
                     # The values its task hands to later steps, name to type.
                     "outputs": outputs.get(step["key"]) or {},

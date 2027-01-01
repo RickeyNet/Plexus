@@ -2,7 +2,7 @@ import { useId, useState } from 'react';
 
 import { useAuthStatus } from '@/api/auth';
 import { CustomDataError } from '@/api/customData';
-import { usePlaybooks, type Job } from '@/api/jobs';
+import { usePlaybooks, type Job, type RemotePlan } from '@/api/jobs';
 import { useCreateSavedJob, type SavedJobPrompt, type SavedJobVisibility } from '@/api/savedJobs';
 import { useAccessGroups } from '@/api/settings';
 import { Callout } from '@/components/Callout';
@@ -50,6 +50,7 @@ export function SavedJobFromJobModal({ job, onClose, onSaved }: Props) {
   const playbook = playbooksQuery.data?.find((p) => p.id === job.playbook_id);
   const schema = playbook?.input_schema ?? playbook?.parameters_schema ?? [];
   const inputs = formatJobInputs(job.parameters);
+  const plan: RemotePlan | null = job.remote_plan ? JSON.parse(job.remote_plan) : null;
 
   function save() {
     setSaveError(null);
@@ -110,9 +111,10 @@ export function SavedJobFromJobModal({ job, onClose, onSaved }: Props) {
         {saveError && <Callout tone="danger">{saveError}</Callout>}
         <p className="text-muted" style={{ marginTop: 0 }}>
           Keeps this job under a name so it can be launched again from Saved Jobs: task &apos;{job.playbook_name || 'Unknown'}&apos; on{' '}
-          {jobTargetLabel(job)}, as a {job.dry_run ? 'dry run' : 'commit'}
+          {plan ? `${plan.targets.length} devices (${plan.run_from === 'auto' ? 'automatic' : 'assigned pollers'})` : jobTargetLabel(job)}, as a {job.dry_run ? 'dry run' : 'commit'}
           {inputs ? `, with ${inputs}` : ''}. The credential is not saved: each person who launches it uses one of their own.
         </p>
+        {plan && <p className="form-help">Each launch reviews current destinations for the same device list.</p>}
 
         <div className="form-group">
           <label className="form-label" htmlFor={`${formId}-name`}>Name</label>

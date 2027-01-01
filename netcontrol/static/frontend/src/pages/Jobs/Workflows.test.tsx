@@ -27,6 +27,7 @@ const state = vi.hoisted(() => ({
   validate: vi.fn(),
   create: vi.fn(),
   update: vi.fn(),
+  preview: vi.fn(),
   start: vi.fn(),
   confirm: vi.fn(),
 }));
@@ -53,6 +54,7 @@ vi.mock('@/api/workflows', async (importOriginal) => ({
   useCreateWorkflow: () => ({ ...idle, mutateAsync: state.create }),
   useUpdateWorkflow: () => ({ ...idle, mutateAsync: state.update }),
   useDeleteWorkflow: () => idle,
+  previewWorkflow: state.preview,
   useStartWorkflow: () => ({ ...idle, mutate: state.start }),
   // The runs under the list have their own tests (WorkflowRun.test.tsx).
   useWorkflowRuns: () => query([]),
@@ -246,6 +248,15 @@ beforeEach(() => {
   state.validate.mockReset().mockResolvedValue(VALID);
   state.create.mockReset().mockResolvedValue({ id: 5, version: 1 });
   state.update.mockReset().mockResolvedValue({ id: 5, version: 4 });
+  state.preview.mockReset().mockResolvedValue({
+    confirmation: 'reviewed',
+    plans: {
+      change: {
+        task: 'Change', credential: 'ops-ssh', commit: true, run_from: 'central',
+        targets: [{ id: 7, hostname: 'branch', ip_address: '192.0.2.7', site: 'Central', port: null }],
+      },
+    },
+  });
   state.start.mockReset();
   state.confirm.mockReset().mockResolvedValue(true);
   host = document.createElement('div');
@@ -505,13 +516,14 @@ describe('starting a workflow by hand', () => {
     await click(button('Start'));
   };
 
-  it('asks for its inputs and the commit tick, then sends the version that was shown', async () => {
+  it('reviews Central devices after the commit tick and sends the confirmed version', async () => {
     state.list = [STORED];
     await open();
     expect(host.querySelector('[role="dialog"] h2')!.textContent).toBe('Start Workflow: Branch VLAN change');
 
     // A step commits: nothing is sent until the tick says it may.
     await submit();
+    expect(state.preview).not.toHaveBeenCalled();
     expect(state.start).not.toHaveBeenCalled();
     expect(host.textContent).toContain('Tick this to let the run commit changes to devices');
 
@@ -519,21 +531,22 @@ describe('starting a workflow by hand', () => {
     await choose(byLabel<HTMLSelectElement>('Your credential'), '3');
     await click(host.querySelector<HTMLInputElement>('[role="dialog"] input[type="checkbox"]')!);
     await submit();
+    expect(state.confirm).toHaveBeenCalledWith(expect.objectContaining({
+      message: expect.stringContaining('Central: #7 branch (192.0.2.7)'),
+    }));
     expect(state.start).toHaveBeenCalledTimes(1);
     expect(state.start.mock.calls[0][0]).toEqual({
       id: 5,
-      body: { version: 3, inputs: { vlan_id: 120 }, commit_confirmed: true, credential_id: 3 },
+      body: { version: 3, inputs: { vlan_id: 120 }, commit_confirmed: true, credential_id: 3, confirmation: 'reviewed' },
     });
   });
 
   it('shows why the server refused the start and keeps the dialog open', async () => {
     state.list = [{ ...STORED, saved_jobs: {} }];
-    state.start.mockImplementation((_sent: unknown, handlers: { onError: (err: Error) => void }) =>
-      handlers.onError(
-        new CustomDataError('This workflow commits changes to devices. Confirm that this run may commit.', 422, {
-          commit_confirmed: 'Confirm Start and commit.',
-        }),
-      ),
+    state.preview.mockRejectedValue(
+      new CustomDataError('This workflow commits changes to devices. Confirm that this run may commit.', 422, {
+        commit_confirmed: 'Confirm Start and commit.',
+      }),
     );
     await open();
     await submit();

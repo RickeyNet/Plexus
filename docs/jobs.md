@@ -369,6 +369,36 @@ Launch the job again to run the new text.`, and the next queued job starts.
 before this check existed run with the text the instruction set holds when
 they start.
 
+### Where each device runs
+
+For **Template Configurator** and supported [Ansible plays](remote-pollers.md#ansible-at-a-site),
+choose **Run from**. Other tasks run on Central.
+
+| Choice | Where the job runs |
+|---|---|
+| **Automatic** | The device's assigned poller if it is online, paired for jobs and allows you to use it. Otherwise Central. This is the initial choice in the new job form. |
+| **Central** | The central server for every device, regardless of monitoring assignments. |
+| **Use assigned pollers** | Require every assigned poller to be ready and allowed. Unassigned devices and devices explicitly set to Central still run centrally. |
+
+Check the list of devices and sites when you choose **Run dry-run** or
+**Run and commit**. A site receives your login even for a dry run. A
+device setting wins over its group's setting. For example, two devices
+can use the group's North poller and one can use Central. They share one
+job number, approval, output and result. Open **Assigned devices and sites**
+in the job to see the destinations, then **Device outcomes** when it ends.
+Central-only jobs show Central for all targets.
+
+An administrator sets up [job access and device keys](remote-pollers.md#running-a-job-at-a-site).
+For a split job, select your own credential and verify that every device,
+including the central ones, has a key. Automatic keeps using verified keys
+and the isolated worker when a pinned device runs centrally. Missing keys,
+an unsupported task or a missing secret grant can stop the launch. A
+review fixes the device list, including a dynamic group's members. Central
+checks your write access again when the queued job starts. If a reviewed
+device is missing or no longer writable, the job stops before running.
+If a site goes offline after confirmation, work never moves to another site.
+Check any **Outcome unknown** on the device before retrying.
+
 ## Saved jobs
 
 A saved job keeps a whole launch under a name: the task, the targets, the
@@ -415,6 +445,7 @@ job starts.
 | **Description** | Optional, up to 500 characters. |
 | **Run on** | **Chosen hosts**, **An inventory group** or **A dynamic group**. A group is saved as the group, so each launch runs on the hosts it has at that moment. **Ad-Hoc IP Addresses** can be added to any of them. |
 | **Mode** | **Dry run** (default) or **Commit**: the mode it is saved with. A task with no dry-run mode is always **Commit**. |
+| **Run from** | Save a [destination choice](#where-each-device-runs). Existing saved jobs keep **Central**. Choose Central for schedules and chat, which cannot confirm a list of sites. |
 | **Ask at launch** | The fields that are asked for at every launch: **Targets**, **Instructions**, **Priority**, and each task input by itself. Nothing is ticked at first. |
 | **Shared with** | **Nobody: only you and admins**, **Members of access groups** or **Everyone who can see jobs**. Only an admin can choose the access groups; another owner keeps the groups an admin chose, or changes to one of the other two. |
 | **Credential** | Only when you create or copy: one of your credentials, remembered for your own launches. **Default credential** remembers none. |
@@ -445,7 +476,8 @@ tab to change the rest.
 
 **Launch** on a row starts the job at once and opens its output when all of
 this is true: the saved job asks for no field, its mode is **Dry run**, you
-have a credential remembered for it, and it does not need attention.
+have a credential remembered for it, it does not need attention, and the
+task has no **Run from** choice.
 Otherwise a dialog opens:
 
 - The fields the saved job keeps fixed are shown as text and cannot be
@@ -461,6 +493,8 @@ Otherwise a dialog opens:
   chose.
 - **Run dry-run** and **Run and commit** work as in the launch form, whatever
   mode the saved job has. **Run and commit** always asks you to confirm.
+- **Run from** starts with the saved choice. Changing it here applies to
+  this launch only. Each launch reviews the current devices and sites.
 
 If the saved job was changed after the dialog opened, the launch is refused
 with who changed it and when, and the dialog shows the saved job as it is
@@ -616,6 +650,7 @@ step has a solid border, an approval step a dashed one.
 | Add a step | **+ Add Job Step** or **+ Add Approval Step**. The new step is selected and its fields open beside the drawing |
 | Change a step | Select it in the drawing. Give it a name; its key (the name used in the API and in runs) follows the name until you type one |
 | Say what a job step runs | Choose its **Saved job**. The step runs the saved job as it is stored: its task, devices and mode |
+| Choose where a step runs | By default it uses the saved job's **Run from**. Tick **Override saved destination for this step** to choose another. Starting by hand lists the devices for every job step, including **Central** steps. An earlier step can narrow the list but cannot add a destination. Central-only schedules need no interactive review. |
 | Join two steps | Select the first step. Under **What follows this step** choose **When** and **Next step**, then **Add Link**. Or choose **Pick in Drawing** and then select the next step in the drawing |
 | Change or remove a link | Under **What follows this step**, change the kind in the list or select **Remove** |
 | Join after several steps | A step with more than one step before it waits until all of them have ended. **It runs when** says whether one followed link is enough or every link must be followed |
@@ -1151,6 +1186,8 @@ GET    /api/jobs/queue
 GET    /api/jobs/{id}
 GET    /api/jobs/{id}/events          (limit up to 100000)
 POST   /api/jobs/launch               (inputs, commit)
+POST   /api/jobs/remote/preview       (launch fields and run_from)
+POST   /api/jobs/remote/launch        (launch, confirmation, inspected)
 POST   /api/jobs/{id}/cancel
 POST   /api/jobs/{id}/retry
 POST   /api/jobs/{id}/rerun           (same job, live)
@@ -1170,6 +1207,7 @@ GET    /api/saved-jobs/{id}
 POST   /api/saved-jobs                    (fields of a launch, or from_job_id)
 PUT    /api/saved-jobs/{id}               (owner or admin; sends version)
 DELETE /api/saved-jobs/{id}               (owner or admin)
+POST   /api/saved-jobs/{id}/preview       (same fields as launch)
 POST   /api/saved-jobs/{id}/launch        (version; commit, credential_id, and the fields it opens)
 PUT    /api/saved-jobs/{id}/credential    (your own credential for it)
 ```
@@ -1177,6 +1215,14 @@ PUT    /api/saved-jobs/{id}/credential    (your own credential for it)
 A saved job never holds a credential: everyone who launches it uses a
 credential of their own, and passes the same checks as with
 `POST /api/jobs/launch`.
+
+Use `run_from: "auto"`, `"central"` or `"assigned"` on a saved job, a
+launch or a workflow job step. For routed launches, review first. Send the
+returned `confirmation` with the same saved job launch or workflow start
+fields (`POST /api/workflows/{id}/preview` then `POST /api/workflows/{id}/start`).
+For a direct job, put the reviewed fields in `launch` beside `confirmation`.
+The confirmation is valid once for two minutes. The ordinary
+`POST /api/jobs/launch` stays central.
 
 Schedules for a saved job (reading needs `jobs`, the rest `jobs.write`):
 

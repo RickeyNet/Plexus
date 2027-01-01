@@ -141,6 +141,11 @@ def _step(raw: object, index: int, seen: set[str], errors: list[dict]) -> dict |
             errors.append(_error(key, "saved_job_missing", f"Step '{key}': choose a saved job."))
             saved_job_id = None
         step["saved_job_id"] = saved_job_id
+        if "run_from" in raw:
+            if raw["run_from"] not in ("central", "auto", "assigned"):
+                errors.append(_error(key, "run_from", f"Step '{key}': select a valid job destination."))
+            else:
+                step["run_from"] = raw["run_from"]
         inputs = raw.get("inputs") or {}
         bindings: dict = {}
         if not isinstance(inputs, dict):

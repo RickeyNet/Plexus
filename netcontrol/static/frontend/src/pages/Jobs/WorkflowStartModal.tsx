@@ -2,9 +2,10 @@ import { useId, useState } from 'react';
 
 import { CustomDataError } from '@/api/customData';
 import { useInventoryGroupsFull } from '@/api/inventory';
-import { useJobCredentials } from '@/api/jobs';
-import { useStartWorkflow, type Workflow } from '@/api/workflows';
+import { describeRemotePlan, useJobCredentials } from '@/api/jobs';
+import { previewWorkflow, useStartWorkflow, type Workflow, type WorkflowStartBody } from '@/api/workflows';
 import { Callout } from '@/components/Callout';
+import { useDialogs } from '@/components/DialogProvider-context';
 import { FieldError } from '@/components/FieldError';
 import { Modal } from '@/components/Modal';
 import { ModalActions } from '@/components/ModalActions';
@@ -27,6 +28,9 @@ interface Props {
 export function WorkflowStartModal({ workflow, onClose, onStarted }: Props) {
   const formId = useId();
   const startMut = useStartWorkflow();
+  const { confirm } = useDialogs();
+  const [reviewing, setReviewing] = useState(false);
+  const needsReview = workflow.graph.steps?.some((step) => step.kind === 'job');
   const credentialsQ = useJobCredentials();
   const schema = workflow.inputs_schema ?? [];
   const groupsQuery = useInventoryGroupsFull(schema.some((f) => f.type === 'host' || f.type === 'group'));
@@ -53,38 +57,57 @@ export function WorkflowStartModal({ workflow, onClose, onStarted }: Props) {
     if (message) setInputErrors((prev) => ({ ...prev, [name]: message }));
   }
 
-  function start() {
+  function showRefusal(err: unknown) {
+    const fields = err instanceof CustomDataError ? err.fields : {};
+    const inputs: Record<string, string> = {};
+    for (const [key, message] of Object.entries(fields)) {
+      if (key.startsWith('inputs.')) inputs[key.slice('inputs.'.length)] = message;
+    }
+    setInputErrors(inputs);
+    if ('commit_confirmed' in fields) {
+      setMustConfirm(true);
+      setCommitError(fields.commit_confirmed);
+    }
+    setFailure(`The run was not started: ${(err as Error).message}`);
+  }
+
+  async function start() {
     setFailure(null);
     const found = validateInputs(schema, values);
     setInputErrors(found);
     const unticked = commits && !confirmCommit;
     setCommitError(unticked ? 'Tick this to let the run commit changes to devices' : null);
     if (Object.keys(found).length > 0 || unticked) return;
+    const body: WorkflowStartBody = {
+      version: workflow.version,
+      inputs: buildInputsPayload(schema, values),
+      commit_confirmed: commits && confirmCommit,
+      ...(credentialId ? { credential_id: Number(credentialId) } : {}),
+    };
+    if (needsReview) {
+      setReviewing(true);
+      try {
+        const preview = await previewWorkflow(workflow.id, body);
+        const sites = Object.entries(preview.plans).map(([key, plan]) =>
+          `${key} · ${plan.commit ? 'Commit' : 'Dry run'}\n${describeRemotePlan(plan)}`);
+        if (!await confirm({
+          title: 'Confirm workflow destinations',
+          message: `Each site below can receive your login even in a dry run. Earlier results may narrow these lists.\n${sites.join('\n\n')}`,
+          confirmLabel: commits ? 'Start and commit' : 'Start run',
+        })) return;
+        body.confirmation = preview.confirmation;
+      } catch (error) {
+        showRefusal(error);
+        return;
+      } finally {
+        setReviewing(false);
+      }
+    }
     startMut.mutate(
-      {
-        id: workflow.id,
-        body: {
-          version: workflow.version,
-          inputs: buildInputsPayload(schema, values),
-          commit_confirmed: commits && confirmCommit,
-          ...(credentialId ? { credential_id: Number(credentialId) } : {}),
-        },
-      },
+      { id: workflow.id, body },
       {
         onSuccess: (run) => onStarted(run.id),
-        onError: (err) => {
-          const fields = err instanceof CustomDataError ? err.fields : {};
-          const inputs: Record<string, string> = {};
-          for (const [key, message] of Object.entries(fields)) {
-            if (key.startsWith('inputs.')) inputs[key.slice('inputs.'.length)] = message;
-          }
-          setInputErrors(inputs);
-          if ('commit_confirmed' in fields) {
-            setMustConfirm(true);
-            setCommitError(fields.commit_confirmed);
-          }
-          setFailure(`The run was not started: ${(err as Error).message}`);
-        },
+        onError: showRefusal,
       },
     );
   }
@@ -92,23 +115,24 @@ export function WorkflowStartModal({ workflow, onClose, onStarted }: Props) {
   return (
     <Modal
       isOpen
-      onClose={onClose}
+      onClose={() => { if (!reviewing) onClose(); }}
       title={`Start Workflow: ${workflow.name}`}
       footer={
         <ModalActions
-          onClose={onClose}
+          onClose={() => { if (!reviewing) onClose(); }}
           primaryLabel={commits ? 'Start and Commit' : 'Start Run'}
           primaryBusyLabel="Starting…"
-          primaryBusy={startMut.isPending}
-          primaryDisabled={startMut.isPending}
+          primaryBusy={reviewing || startMut.isPending}
+          primaryDisabled={reviewing || startMut.isPending}
           formId={formId}
         />
       }
     >
-      <ModalForm id={formId} onSubmit={start} disabled={startMut.isPending}>
+      <ModalForm id={formId} onSubmit={start} disabled={reviewing || startMut.isPending}>
         {failure && <Callout tone="danger">{failure}</Callout>}
         <p className="text-muted">
           Every step runs its saved job as you. The run is stored only when every step passes the checks of a launch.
+          {needsReview && ' Review the devices and destinations for each job step before the run starts.'}
         </p>
 
         <JobInputsForm

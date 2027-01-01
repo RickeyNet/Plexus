@@ -305,6 +305,8 @@ async def insert_job_row(
     workflow_run_id: int | None = None,
     workflow_step: str | None = None,
     ansible_environment_id: int | None = None,
+    remote_plan: dict | None = None,
+    remote_nonce: str | None = None,
 ) -> int:
     """Insert a job on the caller's connection and return its id. Nothing
     is committed: the caller's transaction decides, so a job and what
@@ -318,8 +320,9 @@ async def insert_job_row(
            (playbook_id, inventory_group_id, credential_id, template_id,
             dry_run, status, priority, depends_on, queued_at, launched_by,
             host_ids, ad_hoc_ips, parameters, dynamic_group_id, approval_status,
-            template_sha256, saved_job_id, workflow_run_id, workflow_step, ansible_environment_id)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            template_sha256, saved_job_id, workflow_run_id, workflow_step, ansible_environment_id,
+            remote_plan, remote_nonce)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (
             playbook_id,
             inventory_group_id,
@@ -341,9 +344,16 @@ async def insert_job_row(
             workflow_run_id,
             workflow_step,
             ansible_environment_id,
+            json.dumps(remote_plan) if remote_plan else None,
+            remote_nonce,
         ),
     )
-    return int(cursor.lastrowid)
+    job_id = int(cursor.lastrowid)
+    if remote_plan:
+        from routes.db.remote_jobs import insert_attempts
+
+        await insert_attempts(db, job_id, remote_plan)
+    return job_id
 
 
 @tracks_changes("job", "update", id_arg="job_id")

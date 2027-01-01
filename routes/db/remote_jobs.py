@@ -123,24 +123,28 @@ async def remote_job_environment(env_id: int) -> dict | None:
         await conn.close()
 
 
-async def create_remote_job(plan: dict, nonce: str) -> int | None:
+async def create_remote_job(plan: dict, nonce: str, *, saved_job_id: int | None = None) -> int | None:
     """Consume one confirmation and freeze the deduplicated host list in the same commit."""
     async with _transaction() as conn:
         await conn.execute("SELECT pg_advisory_xact_lock(hashtext(?))", (nonce,))
         if await _one(conn, "SELECT id FROM jobs WHERE remote_nonce=?", (nonce,)):
             return None
-        job_id = await insert_job_row(conn, **plan["job"])
-        await conn.execute("UPDATE jobs SET remote_plan=?,remote_nonce=? WHERE id=?", (json.dumps(plan), nonce, job_id))
-        if env := plan.get("environment"):
-            await conn.execute("UPDATE jobs SET ansible_environment_name=?,ansible_environment_version=? WHERE id=?",
-                               (env["name"], env["version"], job_id))
-        await conn.executemany(
-            "INSERT INTO job_attempts(attempt,job_id,host_id,poller_id,generation,device_key) VALUES(?,?,?,?,?,?)",
-            [(secrets.token_hex(24), job_id, h["id"], h["poller"], h["generation"], h["fingerprint"])
-             for h in plan["targets"]],
-        )
+        job_id = await insert_job_row(conn, **plan["job"], remote_nonce=nonce, saved_job_id=saved_job_id,
+                                      remote_plan=None if plan.get("central_only") else plan)
     await announce_job_created(job_id)
     return job_id
+
+
+async def insert_attempts(conn, job_id: int, plan: dict) -> None:
+    """In the parent insert transaction, including when a workflow owns it."""
+    if env := plan.get("environment"):
+        await conn.execute("UPDATE jobs SET ansible_environment_name=?,ansible_environment_version=? WHERE id=?",
+                           (env["name"], env["version"], job_id))
+    await conn.executemany(
+        "INSERT INTO job_attempts(attempt,job_id,host_id,poller_id,generation,device_key) VALUES(?,?,?,?,?,?)",
+        [(secrets.token_hex(24), job_id, h["id"], h["poller"], h["generation"], h["fingerprint"])
+         for h in plan["targets"]],
+    )
 
 
 async def _dispatcher(conn, epoch: int) -> bool:
@@ -458,9 +462,11 @@ async def _settle(conn, job: dict, *, fence: bool = False, finalize: bool = True
         # A claim can withdraw all attempts. Leave the parent to its
         # watcher, which also emits the completion notification once.
         return status
+    outputs = {"values": {}, "devices_ok": [r["host_id"] for r in rows if r["state"] == "success"],
+               "devices_failed": [r["host_id"] for r in rows if r["state"] == "failed"]}
     await conn.execute("""UPDATE jobs SET status=?,end_reason=?,finished_at=?,hosts_ok=?,hosts_failed=?,
-        hosts_skipped=? WHERE id=?""", (status, reason, datetime.now(UTC).isoformat(), ok,
-        counts["failed"] + counts["unknown"], counts["not_started"] + counts["cancelled"], job["id"]))
+        hosts_skipped=?,outputs_json=? WHERE id=?""", (status, reason, datetime.now(UTC).isoformat(), ok,
+        counts["failed"] + counts["unknown"], counts["not_started"] + counts["cancelled"], json.dumps(outputs), job["id"]))
     return status
 
 

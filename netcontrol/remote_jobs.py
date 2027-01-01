@@ -1,4 +1,4 @@
-"""Plan interactive assigned-poller jobs and dispatch a single device at a time."""
+"""Plan device destinations for jobs and workflow steps, then dispatch once per device."""
 
 import asyncio
 import hashlib
@@ -7,6 +7,7 @@ import json
 import logging
 import secrets
 from copy import copy
+from typing import Literal
 
 import routes.database as db
 from fastapi import HTTPException, Request
@@ -29,6 +30,7 @@ from netcontrol.routes.shared import (
 )
 
 LOGGER = logging.getLogger(__name__)
+RunFrom = Literal["auto", "central", "assigned"]
 _preview = URLSafeTimedSerializer(secrets.token_bytes(32), salt="assigned-pollers")
 _local = {"id": 0, "job_generation": 0}
 _epoch = 0
@@ -59,21 +61,115 @@ def _digest(plan: dict) -> str:
     return hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
 
 
-async def _plan(body, user_id: int, *, ready: bool, release: int | None = None, job_id: int = 0) -> tuple[dict, dict]:
+def preview_ticket(plan: dict) -> str:
+    return _preview.dumps([_digest(plan), secrets.token_hex(24)])
+
+
+def confirm_ticket(plan: dict, confirmation: str) -> str:
+    try:
+        digest, nonce = _preview.loads(confirmation, max_age=120)
+    except BadSignature:
+        raise HTTPException(409, "Preview expired. Review the plan again.") from None
+    if digest != _digest(plan):
+        raise HTTPException(409, "The plan changed. Review it again.")
+    return nonce
+
+
+def supports_sites(task: dict) -> bool:
+    return task.get("type") == "ansible" or task.get("filename") == "template_configurator.py"
+
+
+async def _destinations(hosts: dict, mode: RunFrom, role: str, memberships, running: dict | None) -> dict:
+    """Never follow monitoring failover. A live attempt losing contact is handled
+    by the lease sweep, not by changing its destination during a sibling's claim."""
+    if mode == "central":
+        return {}
+    groups, overrides, sites = await db.get_poller_assignment_rows(for_jobs=True)
+    allowed = {pid for pid, p in sites.items()
+               if role == "admin" or set(memberships).intersection(json.loads(p["job_groups"]))}
+    pinned = {h["id"]: h["poller"] for h in running["targets"]} if running else {}
+    result = {}
+    for hid, host in hosts.items():
+        pid = overrides.get(hid, groups.get(host["group_id"]))
+        if not pid:
+            continue
+        p = sites.get(pid)
+        if not p or not p["enabled"] or not p["job_peer"]:
+            if mode == "auto":
+                continue
+            raise HTTPException(409, f"Jobs disabled on assigned poller #{pid}.")
+        if pid not in allowed:
+            if mode == "auto":
+                continue
+            raise HTTPException(403, "You may not use an assigned poller for jobs.")
+        if running:
+            if mode == "auto" and not pinned[hid]:
+                continue
+        elif not job_worker.CONTRACT or not p["job_fresh"] or p["job_contract"] != job_worker.CONTRACT:
+            if mode == "auto":
+                continue
+            raise HTTPException(409, f"Jobs unavailable on {p['name']}. Check pairing and upgrade the poller.")
+        result[hid] = p
+    return result
+
+
+def central_targets(ids, hosts: dict, uncertain: dict) -> list[dict]:
+    """Display only the devices resolved by the launch checks, never new group members."""
+    return [{"id": hid, "hostname": hosts[hid]["hostname"], "ip_address": hosts[hid]["ip_address"],
+             "port": None, "site": "Central", "unknown_job": uncertain.get(hid)} for hid in ids]
+
+
+async def _plan(body, user_id: int, *, ready: bool, release: int | None = None, job_id: int = 0,
+                running: dict | None = None) -> tuple[dict, dict]:
     from netcontrol.routes import jobs
 
     refusal, user = await job_schedule_guard.owner_refusal(user_id)
     if refusal or not user or not {"jobs", "jobs.write"}.issubset(await _get_user_features(user)):
         raise HTTPException(403, "Job access required")
-    if (not body.credential_id or body.ad_hoc_ips
-            or sum(map(bool, (body.host_ids, body.inventory_group_id, body.dynamic_group_id))) != 1):
-        raise HTTPException(422, "Select inventory devices and your own credential.")
     request = MappedUserRequest(user)
     # Read-only checks while the release transaction holds policy locks.
     # require_credential_access also commits a use audit and can contact a
     # vault, so run it only during preflight and payload preparation.
     checked = await jobs.plan_launch(body, request, credential=ready)
     task = checked.playbook
+    mode: RunFrom = body.run_from or "assigned"
+    ids = sorted(set(checked.target_host_ids))
+    hosts = {h["id"]: h for h in await db.get_hosts_by_ids(ids)} if ids else {}
+    if sorted(hosts) != ids or (body.host_ids and ids != sorted(set(body.host_ids))):
+        raise HTTPException(404, "Host not found")
+    role, memberships = await job_inputs.user_permissions(request.state.auth_session)
+    sites = await _destinations(hosts, mode, role, memberships, running)
+    pins = await db.job_pins(ids) if ids and mode != "central" else {}
+    # A site going offline must not downgrade a pinned connection to an
+    # ordinary SSH session on the default port, even for a single device.
+    if mode != "assigned" and not sites and not pins and not job_id:
+        # Keep the ordinary runner (including its default credential, typed
+        # inputs and multi-host semantics) when no login leaves central.
+        tpl = await db.get_template(body.template_id) if body.template_id else None
+        cred_id = body.credential_id or jobs.state.AUTH_CONFIG.get("default_credential_id")
+        if not isinstance(cred_id, (int, str)):
+            raise HTTPException(400, "Select a credential.")
+        cred = await db.get_credential_raw(int(cred_id), resolve_external=False)
+        # The group supplies the Ansible inventory name and approval label.
+        # Execution is still bounded by the reviewed IDs, never the whole group.
+        job = {"playbook_id": task["id"], "inventory_group_id": checked.inventory_group_id,
+               "credential_id": int(cred_id),
+               "template_id": body.template_id, "dry_run": checked.dry_run, "launched_by": user["username"],
+               "priority": checked.priority, "depends_on": body.depends_on, "host_ids": ids or None,
+               "ad_hoc_ips": checked.ad_hoc_ips, "parameters": checked.parameters,
+               "approval_required": jobs.playbook_requires_approval(task),
+               "ansible_environment_id": checked.ansible_environment_id,
+               "template_sha256": await db.get_template_digest(body.template_id)}
+        uncertain = await db.uncertain_attempts(ids) if ids else {}
+        central = central_targets(ids, hosts, uncertain)
+        central.extend({"id": None, "hostname": ip, "ip_address": ip, "port": None,
+                        "site": "Central", "unknown_job": None} for ip in checked.ad_hoc_ips or [])
+        return {"user_id": user_id, "run_from": mode, "central_only": True, "task": task["name"],
+                "template": tpl["name"] if tpl else None, "credential": (cred or {}).get("name", "Default"),
+                "targets": central, "job": job}, {}
+    if (not body.credential_id or body.ad_hoc_ips
+            or sum(map(bool, (body.host_ids, body.inventory_group_id, body.dynamic_group_id))) != 1):
+        raise HTTPException(422, "Select inventory devices and your own credential.")
     environment = None
     if task.get("type") == "ansible":
         if checked.ansible_environment_id is None:
@@ -95,14 +191,10 @@ async def _plan(body, user_id: int, *, ready: bool, release: int | None = None, 
             or any(k not in ("session_log", "relaxed_matching") or not isinstance(v, bool)
                    for k, v in checked.parameters.items())):
         raise HTTPException(422, "Select Template Configurator with a template and no session recording, or Ansible.")
-    ids = sorted(set(checked.target_host_ids))
-    if not ids or (body.host_ids and ids != sorted(set(body.host_ids))):
+    if not ids:
         raise HTTPException(404, "Host not found")
     if len(ids) > 256:
         raise HTTPException(422, "Select up to 256 devices per assigned-poller job.")
-    hosts = {h["id"]: h for h in await db.get_hosts_by_ids(ids)}
-    if sorted(hosts) != ids:
-        raise HTTPException(404, "Host not found")
     if release is None:
         cred = await db.get_credential_raw(body.credential_id, resolve_external=False)
     else:
@@ -113,12 +205,8 @@ async def _plan(body, user_id: int, *, ready: bool, release: int | None = None, 
     if not tpl and not environment:
         raise HTTPException(404, "Template not found")
     variants = await db.get_template_variants(tpl["name"]) if tpl else []
-    groups, overrides, _ = await db.get_poller_assignment_rows()
-    pins = await db.job_pins(ids)
     uncertain = await db.uncertain_attempts(ids, job_id)
-    role, memberships = await job_inputs.user_permissions(request.state.auth_session)
     targets: list[dict] = []
-    pollers: dict[int, dict] = {}
     payload: dict = {}
     endpoints = set()
     identities = set()
@@ -133,7 +221,7 @@ async def _plan(body, user_id: int, *, ready: bool, release: int | None = None, 
             raise HTTPException(422, "A numeric SSH address is required.") from None
         if address != pin["address"] or host["device_type"] not in job_worker.DRIVERS:
             raise HTTPException(422, "Use a canonical IP address and a supported IOS device type.")
-        pid = overrides.get(hid, groups.get(host["group_id"])) or 0
+        pid = sites[hid]["id"] if hid in sites else 0
         endpoint = (pid, address, pin["port"])
         if endpoint in endpoints or pin["fingerprint"] in identities:
             raise HTTPException(409, "The same device was selected under two inventory records.")
@@ -152,16 +240,7 @@ async def _plan(body, user_id: int, *, ready: bool, release: int | None = None, 
                 raise HTTPException(403, jobs.SECRET_UNAVAILABLE)
         generation, site = 0, "Central"
         if pid:
-            if pid not in pollers:
-                p = await db.get_remote_poller(pid)
-                if not p or not p["enabled"] or not p["job_peer"]:
-                    raise HTTPException(409, f"Jobs disabled on assigned poller #{pid}.")
-                if role != "admin" and not set(memberships).intersection(json.loads(p["job_groups"])):
-                    raise HTTPException(403, "You may not use an assigned poller for jobs.")
-                if ready and (not job_worker.CONTRACT or not p["job_fresh"] or p["job_contract"] != job_worker.CONTRACT):
-                    raise HTTPException(409, f"Jobs unavailable on {p['name']}. Check pairing and upgrade the poller.")
-                pollers[pid] = p
-            p = pollers[pid]
+            p = sites[hid]
             if not set(refs).issubset(json.loads(p["job_secrets"])):
                 raise HTTPException(403, jobs.SECRET_UNAVAILABLE)
             generation, site = p["job_generation"], p["name"]
@@ -200,6 +279,8 @@ async def _plan(body, user_id: int, *, ready: bool, release: int | None = None, 
            "template_sha256": db.template_text_digest(tpl, variants) if tpl else None}
     plan = {"user_id": user_id, "contract": job_worker.CONTRACT, "task": task["name"],
             "template": tpl["name"] if tpl else None, "credential": cred["name"], "targets": targets, "job": job}
+    if mode == "auto":
+        plan["run_from"] = mode
     if environment:
         job["ansible_environment_id"] = environment["id"]
         plan.update(environment=environment, override=body.ansible_environment_id,
@@ -216,33 +297,37 @@ def review_plan(plan: dict) -> dict:
     """Only the destinations and labels the operator is asked to confirm."""
     environment = plan.get("environment")
     return {"task": plan["task"], "template": plan["template"], "credential": plan["credential"],
+            "commit": not plan["job"]["dry_run"],
+            "run_from": plan.get("run_from", "assigned"),
             **({"environment": {k: environment[k] for k in ("id", "name", "version")}} if environment else {}),
             "targets": [{k: h[k] for k in ("id", "hostname", "ip_address", "port", "site", "unknown_job")}
                         for h in plan["targets"]]}
 
 
-async def launch(body, request: Request, confirmation: str | None = None, inspected: bool = False) -> dict:
-    from netcontrol.routes import jobs
-
+async def prepare(body, request: Request) -> dict:
     session = request_session(request)
     if not session or session.get("auth_mode") == "token" or isinstance(request, MappedUserRequest):
-        raise HTTPException(403, "Sign in to launch an assigned-poller job.")
+        raise HTTPException(403, "Sign in to review device destinations.")
     plan, _ = await _plan(body, session["user_id"], ready=True)
+    return plan
+
+
+async def launch(body, request: Request, confirmation: str | None = None, inspected: bool = False,
+                 *, saved_job: dict | None = None) -> dict:
+    from netcontrol.routes import jobs
+
+    plan = await prepare(body, request)
+    review = {"plan": plan, "saved_job": saved_job}
     if confirmation is None:
-        ticket = _preview.dumps([_digest(plan), secrets.token_hex(24)])
-        return {"confirmation": ticket, "plan": review_plan(plan)}
-    try:
-        digest, nonce = _preview.loads(confirmation, max_age=120)
-    except BadSignature:
-        raise HTTPException(409, "Preview expired. Review the plan again.") from None
-    if digest != _digest(plan):
-        raise HTTPException(409, "The plan changed. Review it again.")
+        return {"confirmation": preview_ticket(review), "plan": review_plan(plan)}
+    nonce = confirm_ticket(review, confirmation)
     if not inspected and any(h["unknown_job"] for h in plan["targets"]):
         raise HTTPException(409, "Check the devices with an unknown outcome before retrying.")
-    job_id = await db.create_remote_job(plan, nonce)
+    job_id = await db.create_remote_job(plan, nonce, saved_job_id=saved_job["id"] if saved_job else None)
     if not job_id:
         raise HTTPException(409, "This preview has already been used.")
-    await _audit("jobs", "job.launch", user=session["user"], detail=f"assigned pollers job {job_id}",
+    await _audit("jobs", "job.launch", user=plan["job"]["launched_by"],
+                 detail=f"job {job_id} run_from={plan.get('run_from', 'assigned')} saved_job={saved_job}",
                  correlation_id=_corr_id(request))
     if not plan["job"]["approval_required"]:
         jobs.supervise_task(asyncio.ensure_future(jobs.kick_job_queue()), "assigned job queue")
@@ -254,11 +339,15 @@ async def revalidate(parent: dict, release: int | None = None) -> dict:
 
     plan = json.loads(parent["remote_plan"])
     job = plan["job"]
-    body = JobLaunch(ansible_environment_id=plan.get("override"),
+    body = JobLaunch(ansible_environment_id=plan.get("override"), run_from=plan.get("run_from"),
                      **{k: job[k] for k in ("playbook_id", "host_ids", "credential_id", "template_id",
                                            "priority", "depends_on", "dry_run", "parameters")})
     current, payload = await _plan(body, plan["user_id"], ready=parent["status"] != "running",
-                                   release=release, job_id=parent["id"])
+                                   release=release, job_id=parent["id"],
+                                   running=plan if parent["status"] == "running" else None)
+    if parent.get("workflow_run_id") and await job_schedule_guard.scheduled_start_refusal(
+            parent, await db.get_hosts_by_ids(job["host_ids"])):
+        raise HTTPException(409, "The workflow step may no longer run.")
     if (current != plan or parent["launched_by"] != job["launched_by"]
             or parent.get("ansible_environment_id") != job.get("ansible_environment_id")):
         raise HTTPException(409, "The approved plan changed. Review the job again.")

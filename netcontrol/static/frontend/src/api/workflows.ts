@@ -6,7 +6,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { detailRequest } from './customData';
-import type { JobInputField } from './jobs';
+import type { JobInputField, RemotePlan, RunFrom } from './jobs';
 import type { SavedJobVisibility } from './savedJobs';
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -26,6 +26,7 @@ interface WorkflowStepBase {
 }
 
 export interface WorkflowJobStep extends WorkflowStepBase {
+  run_from?: RunFrom;
   kind: 'job';
   saved_job_id: number | null;
   inputs?: Record<string, WorkflowBinding>;
@@ -64,6 +65,7 @@ export interface WorkflowFinding {
 
 /** What the signed-in user may see of a job step's saved job. */
 export interface WorkflowSavedJob {
+  run_from?: RunFrom;
   id: number;
   name: string;
   playbook_name: string;
@@ -294,6 +296,7 @@ export function useDeleteWorkflow() {
 // ── Runs ───────────────────────────────────────────────────────────────────
 
 export interface WorkflowStartBody {
+  confirmation?: string;
   /** The version the starter was shown: a 409 says it changed since. */
   version: number;
   inputs?: Record<string, unknown>;
@@ -301,6 +304,12 @@ export interface WorkflowStartBody {
   commit_confirmed?: boolean;
   /** For every step; left out, each step uses the one its saved job remembers for the starter. */
   credential_id?: number;
+}
+
+export function previewWorkflow(id: number, body: WorkflowStartBody) {
+  return detailRequest<{ plans: Record<string, RemotePlan>; confirmation: string }>(
+    `/workflows/${id}/preview`, { method: 'POST', body },
+  );
 }
 
 /** Start a run by hand, as the signed-in user. A refusal stores nothing. */

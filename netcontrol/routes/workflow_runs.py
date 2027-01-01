@@ -66,7 +66,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 import netcontrol.routes.state as state
-from netcontrol import job_inputs, workflow_engine, workflow_graph
+from netcontrol import job_inputs, remote_jobs, workflow_engine, workflow_graph
 from netcontrol.approvals import APPROVAL_COMMENT_MAX
 from netcontrol.device_model import MAX_ID
 from netcontrol.object_scope import ObjectScope, request_scope, scoped
@@ -109,6 +109,7 @@ approvals_router = APIRouter()
 _RUN_NOT_FOUND = "Workflow run not found"
 _ACT_REFUSED = "Only the person who started a workflow run or an admin can do this"
 _LIMITS = {
+    "review_used": "This destination review has already been used. Review the workflow again.",
     "exclusive": "A run of this workflow has not ended, and it allows one run at a time.",
     "workflow_limit": f"{db.MAX_OPEN_RUNS_PER_WORKFLOW} runs of this workflow have not ended. Wait for one to end.",
     "total_limit": f"{db.MAX_OPEN_RUNS} workflow runs have not ended. Wait for one to end.",
@@ -119,6 +120,7 @@ _CHOICES = {"blocked": ["retry", "failed"], "interrupted": ["failed", "succeeded
 
 class WorkflowStart(BaseModel):
     version: int = Field(ge=1)
+    confirmation: str | None = Field(default=None, min_length=1, max_length=1024)
     inputs: dict = Field(default_factory=dict)
     # Required when a step commits changes to devices.
     commit_confirmed: bool = False
@@ -439,7 +441,7 @@ async def _step_rows(
             if credential_id is None:
                 raise HTTPException(422, "no credential")
             # The caller's own personal credential: never a service one, never another user's.
-            await require_credential_access(int(credential_id), session=credential_session(request))
+            credential = await require_credential_access(int(credential_id), session=credential_session(request))
         except HTTPException as exc:
             if exc.status_code >= 500:
                 raise
@@ -447,6 +449,18 @@ async def _step_rows(
                 _step_error(key, "credential", f"Step '{key}': choose one of your credentials for this step.")
             )
             continue
+        mode = step.get("run_from", saved.get("run_from", "central"))
+        destinations = None
+        if mode != "central":
+            launch.run_from = mode
+            launch.credential_id = chosen or saved.get("my_credential_id")
+            # Resolve the same hosts that passed the start checks. A binding
+            # may subsequently narrow this set, never add a new destination.
+            launch.host_ids = list(plan.target_host_ids)
+            launch.inventory_group_id = launch.dynamic_group_id = None
+            destinations = await remote_jobs.prepare(launch, request)
+            if any(h["unknown_job"] for h in destinations["targets"]):
+                raise HTTPException(409, f"Step '{key}': inspect and resolve the previous unknown device outcome first.")
         if not plan.dry_run:
             committing.append(key)
         rows.append(
@@ -468,6 +482,15 @@ async def _step_rows(
                 "window_group_ids": [] if plan.dry_run else list(plan.target_group_ids),
             }
         )
+        if destinations:
+            rows[-1]["spec"]["destinations"] = destinations
+        else:
+            # Display labels only, outside the stored step spec. Central steps
+            # need no site grant and can still be started by a schedule.
+            rows[-1]["central_labels"] = {
+                "task": plan.playbook["name"], "template": saved.get("template_name"),
+                "credential": credential["name"], "commit": not plan.dry_run, "run_from": "central",
+            }
     return rows, errors, committing
 
 
@@ -543,6 +566,34 @@ async def check_start(request: Request, workflow_id: int, body: WorkflowStart) -
     return CheckedStart(row, caller, inputs, steps, committing)
 
 
+async def _destination_review(checked: CheckedStart) -> dict:
+    # Use the already checked IDs, including steps with deferred inputs.
+    # Bind Central addresses to the same confirmation as the poller plans.
+    ids = sorted({hid for step in checked.steps if "central_labels" in step for hid in step["host_ids"]})
+    hosts = {h["id"]: h for h in await db.get_hosts_by_ids(ids)} if ids else {}
+    if sorted(hosts) != ids:
+        raise HTTPException(409, "The workflow devices changed. Review them again.")
+    uncertain = await db.uncertain_attempts(ids) if ids else {}
+    plans = {}
+    for step in checked.steps:
+        if "central_labels" in step:
+            plans[step["step_key"]] = {
+                **step["central_labels"], "targets": remote_jobs.central_targets(step["host_ids"], hosts, uncertain),
+            }
+        elif plan := step.get("spec", {}).get("destinations"):
+            plans[step["step_key"]] = remote_jobs.review_plan(plan)
+    return {"workflow": checked.workflow["id"], "version": checked.workflow["version"],
+            "starter": checked.caller.user_id, "inputs": checked.inputs, "steps": checked.steps, "plans": plans}
+
+
+@router.post("/api/workflows/{workflow_id}/preview")
+@scoped("workflow")
+async def preview_workflow(workflow_id: int, body: WorkflowStart, request: Request):
+    checked = await check_start(request, workflow_id, body)
+    review = await _destination_review(checked)
+    return {"plans": review["plans"], "confirmation": remote_jobs.preview_ticket(review)}
+
+
 async def start_workflow_from_request(
     workflow_id: int, body: WorkflowStart, request: Request, *, via: str = "", context: str = ""
 ) -> dict:
@@ -552,6 +603,11 @@ async def start_workflow_from_request(
     preset and platform); it holds no input value."""
     checked = await check_start(request, workflow_id, body)
     row, caller = checked.workflow, checked.caller
+    nonce = None
+    if body.confirmation or any(s.get("spec", {}).get("destinations") for s in checked.steps):
+        if not body.confirmation:
+            raise HTTPException(409, "Review the workflow's device destinations before starting.")
+        nonce = remote_jobs.confirm_ticket(await _destination_review(checked), body.confirmation)
     try:
         run_id = await db.create_workflow_run(
             workflow_id,
@@ -561,6 +617,7 @@ async def start_workflow_from_request(
             expected_version=int(row["version"]),
             steps=checked.steps,
             started_via=via,
+            destination_nonce=nonce,
         )
     except db.WorkflowRunLimit as exc:
         raise HTTPException(409, _LIMITS[exc.code]) from exc

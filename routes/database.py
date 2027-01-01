@@ -661,6 +661,7 @@ CREATE TABLE IF NOT EXISTS saved_jobs (
     playbook_id         INTEGER REFERENCES playbooks(id) ON DELETE SET NULL,
     playbook_name       TEXT    NOT NULL DEFAULT '',
     playbook_filename   TEXT    NOT NULL DEFAULT '',
+    run_from            TEXT    NOT NULL DEFAULT 'central',
     -- NULL follows the task. Keep a deleted override distinguishable from NULL.
     ansible_environment_id INTEGER,
     inventory_group_id  INTEGER REFERENCES inventory_groups(id) ON DELETE SET NULL,
@@ -859,7 +860,8 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
     cancelled_by     TEXT    NOT NULL DEFAULT '',
     notified_at      TEXT,
     -- How it was started: '' by hand, 'schedule' or 'chat' (migration 0281).
-    started_via      TEXT    NOT NULL DEFAULT ''
+    started_via      TEXT    NOT NULL DEFAULT '',
+    destination_nonce TEXT
 );
 -- One run at a time of a workflow that asks for it.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_runs_exclusive

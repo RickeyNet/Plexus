@@ -46,6 +46,7 @@ _FIELDS = (
     "playbook_name",
     "playbook_filename",
     "ansible_environment_id",
+    "run_from",
     "inventory_group_id",
     "dynamic_group_id",
     "target_name",
@@ -88,6 +89,8 @@ def _values(fields: dict) -> tuple:
             value = json.dumps(value or {})
         elif key == "commit_mode":
             value = 1 if value else 0
+        elif key == "run_from":
+            value = value or "central"
         out.append(value)
     return tuple(out)
 

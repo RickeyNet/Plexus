@@ -69,7 +69,7 @@ export function PollerJobsModal({ poller, onClose }: { poller: RemotePoller; onC
           </label>
         </>}
         {devices.isError && <QueryError what="assigned devices" query={devices} />}
-        <label className="form-label">Assigned devices
+        <label className="form-label">Assigned and central devices
           <select className="form-select" value={deviceId} onChange={(e) => {
             const h = devices.data?.find((item) => String(item.id) === e.target.value);
             setDeviceId(e.target.value);
@@ -78,7 +78,9 @@ export function PollerJobsModal({ poller, onClose }: { poller: RemotePoller; onC
             pin.reset();
           }}>
             <option value="">Select a device to verify its SSH key</option>
-            {devices.data?.map((h) => <option value={h.id} key={h.id}>{h.hostname} ({h.address})</option>)}
+            {devices.data?.map((h) => <option value={h.id} key={h.id}>
+              {h.central ? 'Central' : poller.name} · {h.hostname} ({h.address})
+            </option>)}
           </select>
         </label>
       </ModalForm>

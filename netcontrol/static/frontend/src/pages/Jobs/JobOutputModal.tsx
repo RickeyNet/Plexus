@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 
 import { useAuthStatus } from '@/api/auth';
 import { useSavedJobs } from '@/api/savedJobs';
+import { parseJsonArray } from '@/lib/json';
 import { ApprovalSection } from '@/components/ApprovalSection';
 import { Badge, StatusBadge } from '@/components/Badge';
 import { BusyButton } from '@/components/BusyButton';
@@ -73,6 +74,7 @@ function RemoteRetry({ job, onRetried, writable }: { job: Job; onRetried?: Props
       const body: JobLaunchBody = {
         playbook_id: job.playbook_id, credential_id: job.credential_id, template_id: job.template_id,
         ansible_environment_id: plan.environment?.id,
+        run_from: plan.run_from,
         host_ids: selected, commit, priority: job.priority, inputs: JSON.parse(job.parameters || '{}'),
       };
       const uncertain = attempts.some((a) => selected.includes(a.host_id) && a.state === 'unknown');
@@ -285,7 +287,7 @@ export function JobOutputModal({ jobId, onClose, onRetried }: Props) {
                 text={() => shownEvents.map(eventLine).join('\n')}
                 disabled={shownEvents.length === 0}
               />
-              {canSave && !job.remote_plan && (
+              {canSave && (
                 <button type="button" className="btn btn-secondary" onClick={() => setShowSave(true)}>Save Job</button>
               )}
               {!isFinished && (
@@ -333,6 +335,11 @@ export function JobOutputModal({ jobId, onClose, onRetried }: Props) {
           {savedAs && (
             <Callout tone="success">Saved as &apos;{savedAs}&apos;. Launch it again under Delegator &gt; Saved Jobs.</Callout>
           )}
+          {!job.remote_plan && <div className="text-muted" style={{ overflowWrap: 'anywhere' }}>
+            Run from Central · All devices
+            {job.host_ids && ` · ${parseJsonArray<number>(job.host_ids).map((id) => `#${id}`).join(', ')}`}
+            {job.ad_hoc_ips && ` · ${parseJsonArray<string>(job.ad_hoc_ips).join(', ')}`}
+          </div>}
           {job.remote_plan && <>
             <details>
               <summary>Assigned devices and sites</summary>

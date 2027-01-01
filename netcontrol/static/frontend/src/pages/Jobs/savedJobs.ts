@@ -142,7 +142,8 @@ export function openFieldCount(job: Pick<SavedJob, 'prompt'>): number {
  * for it is known, nothing it points to is gone, and it is a dry run.
  */
 export function launchesInOneStep(job: SavedJob): boolean {
-  return openFieldCount(job) === 0 && job.my_credential != null && job.problems.length === 0 && !job.commit;
+  return !job.supports_sites && (!job.run_from || job.run_from === 'central')
+    && openFieldCount(job) === 0 && job.my_credential != null && job.problems.length === 0 && !job.commit;
 }
 
 /** The name a copy starts with, cut to the longest name allowed. */

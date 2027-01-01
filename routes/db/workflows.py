@@ -424,6 +424,7 @@ async def create_workflow_run(
     expected_version: int | None = None,
     steps: list[dict] | None = None,
     started_via: str = "",
+    destination_nonce: str | None = None,
 ) -> int | None:
     """Store a run of the workflow as it is now: one statement copies its
     name, version, steps and links, so the run never reads them from the
@@ -455,6 +456,14 @@ async def create_workflow_run(
         if run_id is None:
             await db.rollback()
             return None
+        if destination_nonce:
+            # The unique index makes two concurrent confirmations one start.
+            try:
+                await db.execute("UPDATE workflow_runs SET destination_nonce=? WHERE id=?", (destination_nonce, run_id))
+            except Exception as exc:
+                if _is_unique_violation(exc):
+                    raise WorkflowRunLimit("review_used") from exc
+                raise
         await db.commit()
         return run_id
     except WorkflowRunLimit:

@@ -342,10 +342,12 @@ class JobPin(BaseModel):
 async def job_devices(poller_id: int):
     await _require_poller(poller_id)
     groups, overrides, _ = await db.get_poller_assignment_rows()
+    # A split job needs verified keys for its central devices too.
     hosts = [h for h in await db.get_all_hosts()
-             if overrides.get(h["id"], groups.get(h["group_id"])) == poller_id]
+             if overrides.get(h["id"], groups.get(h["group_id"])) in (poller_id, None)]
     pins = await db.job_pins([h["id"] for h in hosts])
     return [{"id": h["id"], "hostname": h["hostname"], "address": h["ip_address"],
+             "central": overrides.get(h["id"], groups.get(h["group_id"])) is None,
              "pin": pins.get(h["id"])} for h in hosts]
 
 
