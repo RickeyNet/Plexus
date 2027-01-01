@@ -10,8 +10,7 @@ Check before reporting. Add unfixed gaps; delete on fix. Track security privatel
 
 - Workflows: parts of the design
   (`docs/superpowers/specs/2026-12-30-workflows-design.md`) are not built.
-  A held run and one that succeeds send no notice, and a workflow's
-  notification channels are set only through the API (`notify_channel_ids`).
+  A held run and one that succeeds send no notice to the workflow's channels.
   A scheduled workflow takes no inputs and one
   credential for every step; a chat start gives no inputs. A step blocked
   because a required input has no value says `input_invalid`, not

@@ -4,7 +4,6 @@ import { CustomDataError } from '@/api/customData';
 import {
   useCreateJobSchedule,
   usePreviewJobSchedule,
-  useScheduleChannels,
   useUpdateJobSchedule,
   type JobSchedule,
   type SchedulePreview,
@@ -21,6 +20,7 @@ import { ModalActions } from '@/components/ModalActions';
 import { ModalForm } from '@/components/ModalForm';
 import { timeZoneOptions } from '@/lib/organization';
 
+import { JobNotificationChannels } from './JobNotificationChannels';
 import { SAVED_JOB_NAME_MAX, savedJobNameError } from './savedJobs';
 import {
   RULE_KIND_LABELS,
@@ -78,7 +78,6 @@ export function ScheduleFormModal({ schedule, onClose }: Props) {
   const savedJobsQ = useSavedJobs();
   const workflowsQ = useWorkflows();
   const credentialsQ = useJobCredentials();
-  const channelsQ = useScheduleChannels();
   const createMut = useCreateJobSchedule();
   const updateMut = useUpdateJobSchedule();
   const previewMut = usePreviewJobSchedule();
@@ -110,9 +109,6 @@ export function ScheduleFormModal({ schedule, onClose }: Props) {
   const commits = mustConfirm || ((forWorkflow ? workflowCommits : savedJob?.commit) ?? schedule?.commit ?? false);
   const remembered = schedule?.credential?.id ?? savedJob?.my_credential?.id;
   const credentialId = credentialChoice ?? (remembered != null ? String(remembered) : '');
-  const channels = channelsQ.data ?? [];
-  // A channel the schedule names that was removed since: shown so it can be unticked.
-  const goneChannels = Array.from(channelIds).filter((id) => !channels.some((c) => c.id === id));
 
   function clear(...keys: string[]) {
     setErrors((prev) => {
@@ -488,32 +484,13 @@ export function ScheduleFormModal({ schedule, onClose }: Props) {
 
         <fieldset className="form-group" style={{ border: 0, padding: 0, margin: 0 }}>
           <legend className="form-label">Tell these notification channels (optional)</legend>
-          {channels.length === 0 && goneChannels.length === 0 ? (
-            <small className="text-muted">
-              {channelsQ.isPending ? 'Loading notification channels…' : 'No notification channel is set up. An admin adds them under Settings.'}
-            </small>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
-              {[...channels, ...goneChannels.map((id) => ({ id, name: `Removed channel ${id}`, type: '', enabled: false }))].map((c) => (
-                <label key={c.id} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                  <input
-                    type="checkbox"
-                    checked={channelIds.has(c.id)}
-                    onChange={(e) => {
-                      const next = new Set(channelIds);
-                      if (e.target.checked) next.add(c.id);
-                      else next.delete(c.id);
-                      setChannelIds(next);
-                      clear('notify_channel_ids');
-                    }}
-                  />
-                  {c.name}
-                  {c.type && <span className="text-muted">({c.type})</span>}
-                  {!c.enabled && <span className="text-muted">gets no notice</span>}
-                </label>
-              ))}
-            </div>
-          )}
+          <JobNotificationChannels
+            selected={channelIds}
+            onChange={(next) => {
+              setChannelIds(next);
+              clear('notify_channel_ids');
+            }}
+          />
           <FieldError>{errors.notify_channel_ids}</FieldError>
           <small className="text-muted">
             They hear when a run fails, ends partly done, is cancelled or could not start.

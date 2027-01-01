@@ -686,6 +686,7 @@ step has a solid border, an approval step a dashed one.
 | Ask for a value at the start | Add a field under **Inputs asked at the start**. A secret cannot be asked for |
 | Pass a value to a step | Under **Inputs** of a job step, choose a workflow input or an output of an earlier step for an input the saved job leaves open |
 | Run on some devices only | Under **Devices**, choose the devices an earlier step finished on or failed on |
+| Choose who gets [workflow notices](workflows.md#notices) | Open **Notification channels** and tick the channels to tell when a run fails, is cancelled or waits for approval. Untick all of them to stop these notices |
 
 A link that would lead back to a step the run has already passed is not
 added. The editor says which two steps would form the circle.

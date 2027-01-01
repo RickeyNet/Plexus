@@ -13,7 +13,7 @@ Its other addresses (`/jobs`, `/saved-jobs`, `/job-schedules`, `/job-workflows`,
 - [x] tab: Assignments (needs `jobs`)
 - [ ] tab: Saved Jobs (needs `jobs`)
 - [ ] tab: Schedules (needs `jobs`): list with next run, last result and owner; New, Edit, Pause, Resume, Run Now and Delete with modify access; a schedule's page (`/job-schedules/<id>`) with its past runs
-- [ ] tab: Workflows (needs `jobs`): list with steps, owner and last start; New, Edit, Copy and Delete with modify access, View without; the editor with its drawing, a step's fields, links, inputs and problems at 1280px and 375px; the list of runs and the page of a run (`/job-workflows/runs/<id>`) with its live step states, job links and the cancel, hold, approve, deny and run-again buttons
+- [ ] tab: Workflows (needs `jobs`): list with steps, owner and last start; New, Edit, Copy and Delete with modify access, View without; the editor with its drawing, a step's fields, links, inputs, notification channels and problems at 1280px and 375px; the list of runs and the page of a run (`/job-workflows/runs/<id>`) with its live step states, job links and the cancel, hold, approve, deny and run-again buttons
 - [x] tab: Approvals (needs the job approval right; admins always have it)
 - [x] tab: Show Commands (needs `jobs`)
 - [x] tab: Tasks (needs `playbooks`)

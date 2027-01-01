@@ -123,6 +123,8 @@ export interface WorkflowFields extends WorkflowCheckBody {
   description: string;
   exclusive: boolean;
   max_run_minutes: number;
+  /** Omit to keep or inherit the current channels; send [] to clear them. */
+  notify_channel_ids?: string[];
   visibility: SavedJobVisibility;
   access_group_ids: number[];
 }

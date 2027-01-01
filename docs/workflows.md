@@ -31,7 +31,8 @@ stored, with that task, those devices and that mode (dry run or commit).
    person who starts it must give. Hand a value to a step under the step's
    **Inputs**. A secret cannot be asked for.
 5. Set the **Time limit of a run** and whether **Only one run at a time**
-   is allowed. Choose who the workflow is shared with.
+   is allowed. Under **Notification channels**, choose who gets [notices](#notices).
+   Choose who the workflow is shared with.
 6. Select **Check Workflow** to see what the server finds, then **Save**.
 
 [The workflow editor](jobs.md#the-workflow-editor) lists every part of the
@@ -187,6 +188,11 @@ on.
 
 ## Notices
 
+Open **Notification channels** in the workflow editor and tick up to 20
+channels. Save the workflow to apply the selection. To stop workflow
+notices, untick all the channels and save. A schedule has its own choices.
+Disabled or removed channels get no notices.
+
 A notice is about the run as a whole. No notice is sent for a single step
 that failed, and no notice names a device, a job's output, an input or a
 credential.
@@ -244,9 +250,6 @@ through.
 
 ## Limits
 
-- A workflow's notification channels are set through the API
-  (`notify_channel_ids`); the editor has no field for them. An edit in the
-  editor keeps the channels the workflow has.
 - A run that succeeds sends no notice to the workflow's channels, and a
   held run sends none. A schedule can tell its own channels of a success.
 - A scheduled workflow cannot take inputs, and a chat start cannot give

@@ -62,7 +62,7 @@ const TAB_HELP: Record<Tab, { title: string; text: string; guide?: string }> = {
   },
   workflows: {
     title: 'Run Saved Jobs as Steps',
-    text: 'A workflow runs saved jobs one after another. A link between two steps says what follows a success, a failure or either, so a failed change can lead to a rollback. An approval step waits for a person. Build one in the drawing or with the keyboard; a problem shows at its step before you save.',
+    text: 'A workflow runs saved jobs one after another. A link between two steps says what follows a success, a failure or either, so a failed change can lead to a rollback. Build one in the drawing or with the keyboard; a problem shows at its step before you save. Choose notification channels for failed or cancelled runs and steps waiting for approval.',
     guide: 'Running-Jobs#workflows',
   },
   approvals: {

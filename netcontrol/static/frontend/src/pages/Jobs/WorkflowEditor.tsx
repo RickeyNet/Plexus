@@ -23,6 +23,7 @@ import { ModalForm } from '@/components/ModalForm';
 import { QueryError } from '@/components/QueryError';
 
 import { fieldFromRow, rowFromField, validateSchemaRows, type SchemaRow } from './jobInputs';
+import { JobNotificationChannels } from './JobNotificationChannels';
 import { InputSchemaEditor } from './PlaybookInputsEditor';
 import { SavedJobSharingField } from './SavedJobFields';
 import { copyName, SAVED_JOB_DESCRIPTION_MAX, SAVED_JOB_NAME_MAX, savedJobNameError } from './savedJobs';
@@ -86,7 +87,7 @@ export function WorkflowEditor({ mode, workflowId, onClose }: { mode: Mode; work
 
 function WorkflowForm({
   mode,
-  source,
+  source: initialSource,
   onClose,
   onReload,
 }: {
@@ -109,10 +110,14 @@ function WorkflowForm({
   const updateMut = useUpdateWorkflow();
   const busy = validateMut.isPending || createMut.isPending || updateMut.isPending;
 
+  // A background refetch must not advance the version under an unsaved draft.
+  const [source] = useState(initialSource);
   const [name, setName] = useState(source ? (mode === 'copy' ? copyName(source.name) : source.name) : '');
   const [description, setDescription] = useState(source?.description ?? '');
   const [exclusive, setExclusive] = useState(source?.exclusive ?? true);
   const [maxRunMinutes, setMaxRunMinutes] = useState(String(source?.max_run_minutes ?? DEFAULT_RUN_MINUTES));
+  const [channelsOpen, setChannelsOpen] = useState(!!source?.notify_channel_ids?.length);
+  const [channelIds, setChannelIds] = useState<Set<string> | null>(null);
   // A copy is private until its new owner shares it.
   const [visibility, setVisibility] = useState<SavedJobVisibility>(mode === 'edit' || mode === 'view' ? source?.visibility ?? 'private' : 'private');
   const [accessGroupIds, setAccessGroupIds] = useState<Set<number>>(() => new Set(mode === 'edit' ? source?.access_group_ids ?? [] : []));
@@ -269,6 +274,7 @@ function WorkflowForm({
         inputs_schema,
         exclusive,
         max_run_minutes: minutes,
+        ...(channelIds !== null && { notify_channel_ids: [...channelIds] }),
         visibility,
         access_group_ids: visibility === 'groups' ? Array.from(accessGroupIds) : [],
       },
@@ -287,7 +293,6 @@ function WorkflowForm({
       if (mode === 'edit' && source) {
         await updateMut.mutateAsync({ id: source.id, body: { ...checked.body, version: source.version } });
       } else {
-        // A copy also takes what this form does not show, such as who hears of a run.
         await createMut.mutateAsync(mode === 'copy' && source ? { ...checked.body, from_workflow_id: source.id } : checked.body);
       }
       onClose();
@@ -296,7 +301,7 @@ function WorkflowForm({
         setStale(true);
         setSaveError(err.message);
       } else if (err instanceof CustomDataError && Object.keys(err.fields).length > 0) {
-        const shown = new Set(['name', 'max_run_minutes', 'access_group_ids']);
+        const shown = new Set(['name', 'max_run_minutes', 'notify_channel_ids', 'access_group_ids']);
         const entries = Object.entries(err.fields);
         setFieldErrors(Object.fromEntries(entries.filter(([k]) => shown.has(k))));
         const other = entries.filter(([k]) => !shown.has(k)).map(([, m]) => m);
@@ -502,6 +507,26 @@ function WorkflowForm({
                 Only one run at a time
               </label>
             </div>
+          </div>
+          <div className="form-group">
+            <details open={channelsOpen} onToggle={(e) => setChannelsOpen(e.currentTarget.open)}>
+              <summary>Notification channels (optional)</summary>
+              <small className="text-muted">
+                Notify these channels when a run fails, is cancelled or waits for approval.
+              </small>
+              {channelsOpen && (
+                <JobNotificationChannels
+                  selected={channelIds ?? new Set(source?.notify_channel_ids ?? [])}
+                  copying={mode === 'copy'}
+                  onChange={(next) => {
+                    setChannelIds(next);
+                    setFieldErrors((prev) => ({ ...prev, notify_channel_ids: '' }));
+                    touch();
+                  }}
+                />
+              )}
+            </details>
+            <FieldError>{fieldErrors.notify_channel_ids}</FieldError>
           </div>
           <SavedJobSharingField
             id={field('sharing')}
