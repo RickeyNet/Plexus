@@ -65,6 +65,8 @@ _ROUTE_DOMAIN = re.compile(r"%(\d+)")
 _MEMBER_PORT = re.compile(r"[:.](\d+)$")
 _PROTOCOLS = {"tcp": "tcp", "udp": "udp", "any": ANY, "": ANY}
 _DEFAULTS = {"default": "0.0.0.0/0", "default-inet6": "::/0"}
+# Wildcard destinations in BIG-IP configuration, not local socket binds.
+_WILDCARDS = {"any": str(ipaddress.IPv4Address(0)), "any6": str(ipaddress.IPv6Address(0))}
 # The raw states (``availability.services``) of a member a person took out.
 _NO_NEW_CONNECTIONS = ("disabled", "forced offline")
 
@@ -230,7 +232,7 @@ def _listener(virtual: dict) -> dict[str, Any] | None:
     ``None`` when its destination is no address."""
     text, foreign = _domain(_leaf(virtual.get("destination")))
     address, _, port = text.rpartition(":") if text.count(":") == 1 else text.rpartition(".")
-    address = {"any": "0.0.0.0", "any6": "::"}.get(address.lower(), address)
+    address = _WILDCARDS.get(address.lower(), address)
     dst = _network(address, virtual.get("mask"))
     if not dst:
         return None

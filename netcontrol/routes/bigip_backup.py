@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from typing import TYPE_CHECKING
 from weakref import WeakValueDictionary
 
 import routes.database as db
@@ -10,8 +11,10 @@ import routes.database as db
 from netcontrol.integrations.bigip import config, source
 from netcontrol.integrations.bigip.client import BigIpApiError
 from netcontrol.integrations.bigip.collector import collect_extras, device_key, is_true, management_ip, self_device
-from netcontrol.routes.device_config import DeviceConfig, host_lock, store_device_config
 from netcontrol.telemetry import configure_logging
+
+if TYPE_CHECKING:
+    from netcontrol.routes.device_config import DeviceConfig
 
 LOGGER = configure_logging("plexus.bigip")
 READ_ONLY = "BIG-IP backups are read only. Restore and revert are unavailable."
@@ -70,6 +73,9 @@ async def _target(key: str, ip: str) -> tuple[int, int] | None:
 
 
 async def _store(host_id: int, org_ref: int, raw: dict, *, method: str, policy_id: int | None) -> DeviceConfig:
+    # device_config imports topology through IPAM, which imports this module.
+    from netcontrol.routes.device_config import host_lock, store_device_config
+
     local = [d for d in raw.get("devices") or [] if is_true(d.get("selfDevice"))]
     if len(local) != 1:
         raise BackupError(config.INCOMPLETE)
