@@ -380,12 +380,23 @@ async def _all_hosts(checks: list[dict]) -> list[dict] | None:
 @scoped("list")
 async def list_checks(request: Request) -> list[dict]:
     """Every check, each with how many devices it covers now among those the
-    caller may read."""
+    caller may read, whether it is evaluated, and how many of its stored
+    results fail, were not read, are excepted and pass (``counts``: as
+    ``GET .../{id}/results`` counts them for the caller)."""
     checks = await db.list_design_checks()
     scope = await request_scope(request)
     # One read of the host table for every check, not one per check.
     hosts = await _all_hosts(checks)
-    return [_payload(check, await _covered(check, scope, hosts)) for check in checks]
+    group_ids = (await group_filter(request)).get("group_ids")
+    stored = await db.count_design_check_results(group_ids=group_ids) if checks else {}
+    return [
+        {
+            **_payload(check, await _covered(check, scope, hosts)),
+            "evaluated": check["kind"] in EVALUATED,
+            "counts": {name: stored.get(int(check["id"]), {}).get(name, 0) for name in _RESULTS},
+        }
+        for check in checks
+    ]
 
 
 @router.post("/preview")

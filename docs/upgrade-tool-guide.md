@@ -460,7 +460,7 @@ For the upgrade, a routing neighbor or an interface that was up must come back, 
 
 #### Design checks around the upgrade
 
-A campaign can also run the [design checks](monitoring.md) that cover each device before Activate and after its reload. Tick **Run design checks before and after** when you create or edit the campaign (`design_checks` in its options). It applies to devices that are in the inventory; a device added by address only is covered by no check.
+A campaign can also run the [design checks](design-checks.md) that cover each device before Activate and after its reload. Tick **Run design checks before and after** when you create or edit the campaign (`design_checks` in its options). It applies to devices that are in the inventory; a device added by address only is covered by no check.
 
 Plexus reads the device once more on the session it already holds, before the activate commands and again once the state is back after the reload, and runs the checks each time. The device's **State** view lists what newly failed, what failed before too, what is fixed and what was not read, as described in [the deployments guide](deployments.md#design-checks-before-and-after). A check that already failed before the upgrade is not blamed on it.
 

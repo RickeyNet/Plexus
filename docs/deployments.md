@@ -216,7 +216,7 @@ deployment.
 
 ## Design checks before and after
 
-A [design check](monitoring.md) compares several devices with each other:
+A [design check](design-checks.md) compares several devices with each other:
 both ends of a link, the devices that share a gateway address, which traffic
 must pass. A deployment can run the design checks that cover its devices
 just before the commands are sent and again in the verification, and show

@@ -90,6 +90,7 @@ Full file list with one-line purposes: [../generated/frontend-files/](../generat
 | `TagColorPicker` | Palette radio chips. `value`, `onChange`, `legend` |
 | `CustomFieldInput` / `CustomFieldsForm` | One / all custom-field inputs for an `objectType`. `values`, `onChange`, `errors` |
 | `CustomDataSection` | Tags + custom fields part of an object form, bound to `useCustomDataDraft`. `objectType`, `draft`, `canCreateTags` |
+| `DynamicGroupFilterBuilder` | The criteria of a dynamic group filter (`lib/dynamicGroupFilter.ts` `FilterDraft`): inventory groups, tags and fields, platforms, status, name search, prefixes. `formId`, `draft`, `groups`, `onChange(patch)`. Used by the dynamic group editor and a design check's selection |
 | `CustomDataFilter` | "Filter" menu over tags, custom fields and (with `deviceFacets`) device model facets. `objectType`, `value`, `onChange` |
 | `CheckList` | Scrollable checkbox list with tri-state Select all. `label`, `items: {id,name,disabled?}[]`, `selected: Set`, `onChange` |
 | `AccessGroupChecks` / `AccessRuleChecks` | Access-group checkboxes / a `{roles, groups}` permission rule. `value`, `onChange`, `accessGroups` |

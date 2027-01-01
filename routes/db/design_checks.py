@@ -63,6 +63,7 @@ __all__ = [
     "accept_design_check_suggestions",
     "claim_design_check",
     "claim_due_design_checks",
+    "count_design_check_results",
     "count_design_checks",
     "count_holding_design_check_exceptions",
     "create_design_check",
@@ -549,6 +550,23 @@ async def list_design_check_results(check_id: int, *, group_ids: Iterable[int] |
         row["host_ids"] = json.loads(row.pop("host_ids_json") or "[]")
         row["values"] = json.loads(row.pop("values_json") or "{}")
     return rows
+
+
+async def count_design_check_results(*, group_ids: Iterable[int] | None = None) -> dict[int, dict[str, int]]:
+    """How many stored results of each kind every check has, per check id.
+    With ``group_ids``, only the results ``list_design_check_results`` would
+    list for them are counted."""
+    hidden, params = _all_devices_readable(group_ids)
+    rows = await _read(
+        f"""SELECT r.check_id, r.result, COUNT(*) AS n FROM design_check_results r
+             WHERE 1 = 1{hidden}
+             GROUP BY r.check_id, r.result""",  # nosec B608 - fixed fragments and placeholders
+        params,
+    )
+    counts: dict[int, dict[str, int]] = {}
+    for row in rows:
+        counts.setdefault(int(row["check_id"]), {})[str(row["result"])] = int(row["n"])
+    return counts
 
 
 async def list_design_check_alert_rows(check_id: int | None = None) -> list[dict]:

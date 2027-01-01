@@ -27,6 +27,7 @@ vi.mock('@/components/PageHelp', () => ({ PageHelp: ({ title }: { title: string 
 vi.mock('./RulesTab', () => ({ RulesTab: () => 'body:metric-rules' }));
 vi.mock('./BaselineRulesTab', () => ({ BaselineRulesTab: () => 'body:baseline-rules' }));
 vi.mock('./RunningChecksTab', () => ({ RunningChecksTab: () => 'body:state-checks' }));
+vi.mock('./DesignChecksTab', () => ({ DesignChecksTab: () => 'body:design-checks' }));
 vi.mock('./SyslogRulesTab', () => ({ SyslogRulesTab: () => 'body:syslog-rules' }));
 vi.mock('./TrapRulesSection', () => ({ TrapRulesSection: () => 'body:trap-rules' }));
 vi.mock('./AlertFeedsTab', () => ({ AlertFeedsTab: () => 'body:alert-feeds' }));
@@ -93,14 +94,14 @@ describe('Configure sub-tabs and their gates', () => {
     // Without graph-templates: Graphs is not opened.
     state.auth = { role: 'user', feature_access: ['monitoring'] };
     const graphs = await renderAt('/monitoring/configure/graphs');
-    expect(bodies(graphs)).toEqual(['metric-rules', 'baseline-rules', 'state-checks', 'syslog-rules', 'trap-rules', 'alert-feeds', 'grouping-rules']);
+    expect(bodies(graphs)).toEqual(['metric-rules', 'baseline-rules', 'state-checks', 'design-checks', 'syslog-rules', 'trap-rules', 'alert-feeds', 'grouping-rules']);
   });
 });
 
 describe('Rules: one list by Kind', () => {
   it('shows every kind, one section each, with no Kind set', async () => {
     const html = await renderAt('/monitoring/configure');
-    expect(bodies(html)).toEqual(['metric-rules', 'baseline-rules', 'state-checks', 'syslog-rules', 'trap-rules', 'alert-feeds', 'grouping-rules']);
+    expect(bodies(html)).toEqual(['metric-rules', 'baseline-rules', 'state-checks', 'design-checks', 'syslog-rules', 'trap-rules', 'alert-feeds', 'grouping-rules']);
     for (const k of RULE_KINDS) expect(html).toContain(`>${k.label}</h3>`);
     expect(html).toContain('<option value="" selected="">All kinds</option>');
   });
@@ -109,6 +110,7 @@ describe('Rules: one list by Kind', () => {
     ['metric', 'metric-rules'],
     ['baseline', 'baseline-rules'],
     ['state', 'state-checks'],
+    ['design', 'design-checks'],
     ['syslog', 'syslog-rules'],
     ['trap', 'trap-rules'],
     ['feed', 'alert-feeds'],
@@ -120,14 +122,14 @@ describe('Rules: one list by Kind', () => {
   });
 
   it('reads an unknown Kind as every kind', async () => {
-    expect(bodies(await renderAt('/monitoring/configure?kind=bogus'))).toHaveLength(7);
+    expect(bodies(await renderAt('/monitoring/configure?kind=bogus'))).toHaveLength(8);
     expect(parseRuleKind('bogus')).toBeNull();
     expect(parseRuleKind(null)).toBeNull();
     expect(parseRuleKind('trap')).toBe('trap');
   });
 
   it('filters by Kind', () => {
-    expect(RULE_KINDS.filter((k) => showsRuleKind(null, k.key)).map((k) => k.key)).toEqual(['metric', 'baseline', 'state', 'syslog', 'trap', 'feed', 'grouping']);
+    expect(RULE_KINDS.filter((k) => showsRuleKind(null, k.key)).map((k) => k.key)).toEqual(['metric', 'baseline', 'state', 'design', 'syslog', 'trap', 'feed', 'grouping']);
     expect(RULE_KINDS.filter((k) => showsRuleKind('syslog', k.key)).map((k) => k.key)).toEqual(['syslog']);
     expect(ruleKindPath('trap')).toBe('/monitoring/configure?kind=trap');
   });
