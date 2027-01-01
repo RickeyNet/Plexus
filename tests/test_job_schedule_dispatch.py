@@ -147,6 +147,7 @@ def _schedule(
     created_at: str = "2027-03-01T08:50:00",
     playbook: str = "echo",
     notify: dict | None = None,
+    saved_by: str = "owner",
     **saved,
 ) -> int:
     """An hourly schedule in UTC, made by the owner at ``created_at``: its
@@ -154,7 +155,7 @@ def _schedule(
     _clock(monkeypatch, created_at)
     body = {"name": "Hourly check", "playbook_id": env[playbook], "inventory_group_id": env["group"]}
     body.update(saved)
-    r = env["owner"].post(SAVED, json=body)
+    r = env[saved_by].post(SAVED, json=body)
     assert r.status_code == 201, r.text
     r = env["owner"].post(
         API,
@@ -599,7 +600,8 @@ def test_pause_cancels_a_queued_job_even_if_the_queue_already_picked_it(env, mon
     schedule_id, job_id = _started(env, monkeypatch)
     (picked,) = _jobs()
     assert picked["status"] == "queued"
-    assert _run(job_schedule_guard.scheduled_start_refusal(picked, [])) == ""
+    hosts = _run(db.get_hosts_for_group(env["group"]))
+    assert _run(job_schedule_guard.scheduled_start_refusal(picked, hosts)) == ""
 
     url = f"{API}/{schedule_id}"
     paused = env["owner"].post(f"{url}/pause")
@@ -614,7 +616,7 @@ def test_pause_cancels_a_queued_job_even_if_the_queue_already_picked_it(env, mon
     resumed = env["owner"].post(f"{url}/resume", json={"revision": paused.json()["revision"], "saved_job_version": 1})
     assert resumed.status_code == 200, resumed.text
     assert _pass() == []
-    assert _run(job_schedule_guard.scheduled_start_refusal(picked, []))
+    assert _run(job_schedule_guard.scheduled_start_refusal(picked, hosts))
     (job,) = _jobs()
     assert job["status"] == "cancelled" and job["started_at"] is None
 
@@ -670,6 +672,43 @@ def test_pause_after_start_leaves_the_running_job_and_its_hold(env, monkeypatch)
     assert run["closed_at"] is None and _stored(schedule_id)["active_run_id"] == run["id"]
 
 
+@pytest.mark.parametrize("lost", ["jobs.write", "saved_job", "target_write"])
+def test_queued_scheduled_job_does_not_start_after_creator_loses_access(env, monkeypatch, lost):
+    from netcontrol.routes import jobs
+
+    owner_id = env["owner_id"]
+    (group_id,) = _run(db.get_user_group_ids(owner_id))
+    saved = {}
+    if lost == "saved_job":
+        saved = {"saved_by": "admin", "visibility": "groups", "access_group_ids": [group_id]}
+    _, job_id = _started(env, monkeypatch, **saved)
+    (job,) = _run(db.get_queued_jobs())
+    hosts = _run(db.get_hosts_for_group(env["group"]))
+    assert _run(job_schedule_guard.scheduled_start_refusal(job, hosts)) == ""
+
+    if lost == "jobs.write":
+        # Like a change on another server, this leaves the dispatcher's cache warm.
+        _run(_write("DELETE FROM access_group_features WHERE group_id = ? AND feature_key = ?", (group_id, lost)))
+        assert _run(db.get_user_effective_features(owner_id)) == ["jobs"]
+    else:
+        # Keep Jobs Modify, but lose the share or retain only read access to the devices.
+        scope = {}
+        if lost == "target_write":
+            scope = {
+                "object_scope": "groups",
+                "inventory_scopes": [{"inventory_group_id": env["group"], "can_write": False}],
+            }
+        replacement = _run(db.create_access_group("jd-replacement", "", WRITE, **scope))
+        _run(db.set_user_groups(owner_id, [replacement]))
+
+    refusal = _run(job_schedule_guard.scheduled_start_refusal(job, hosts))
+    assert refusal.startswith("Not started:")
+    assert _run(jobs._prepare_and_start(job))
+    failed = _run(db.get_job(job_id))
+    assert failed["status"] == "failed" and failed["end_reason"] == "not_started" and failed["started_at"] is None
+    assert any(event["message"] == refusal for event in _run(db.get_job_events(job_id)))
+
+
 def test_a_queued_scheduled_job_does_not_start_once_its_creator_is_disabled(env, monkeypatch):
     _schedule(env, monkeypatch)
     _clock(monkeypatch, "2027-03-01T09:00:10")
@@ -722,7 +761,8 @@ def test_a_one_time_schedule_runs_once_and_has_no_next_start(env, monkeypatch):
     assert decided["outcome"] == "started" and decided["paused"] == "once_done"
     stored = _stored(schedule_id)
     assert stored["state"] == "paused" and stored["reason"] == "once_done" and stored["next_due_utc"] is None
-    assert _run(job_schedule_guard.scheduled_start_refusal(_jobs()[0], [])) == ""
+    hosts = _run(db.get_hosts_for_group(env["group"]))
+    assert _run(job_schedule_guard.scheduled_start_refusal(_jobs()[0], hosts)) == ""
     _clock(monkeypatch, "2027-03-02T09:15:30")
     assert _pass() == [] and len(_jobs()) == 1
 

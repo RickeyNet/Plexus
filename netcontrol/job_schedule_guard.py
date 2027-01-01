@@ -1,12 +1,11 @@
 """The checks a job schedule's run must pass both when it is decided and
-again when its job starts: the account it runs as, the start deadline and
-the maintenance windows.
+again when its job starts: the creator's launch rights, the start deadline
+and the maintenance windows.
 
 Shared by the pass that decides due starts
 (``netcontrol.job_schedule_dispatch``) and by the job queue
 (``netcontrol.routes.jobs``), which asks ``scheduled_start_refusal`` just
-before a queued job starts. Imports nothing from the jobs routes, so both
-can use it. Design: ``docs/superpowers/specs/2026-12-29-job-schedules-design.md``.
+before a queued job starts. Design: ``docs/superpowers/specs/2026-12-29-job-schedules-design.md``.
 """
 
 from __future__ import annotations
@@ -15,13 +14,17 @@ from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 
 import routes.database as db
+from fastapi import HTTPException
 
 import netcontrol.routes.state as state
+from netcontrol import authz_cache
 from netcontrol.routes.maintenance_windows import evaluate_change_gate
+from netcontrol.routes.shared import MappedUserRequest, caller_features
 
 __all__ = [
     "START_DEADLINE",
     "START_DEADLINE_LINE",
+    "launch_request",
     "owner_refusal",
     "scheduled_start_refusal",
     "window_block",
@@ -68,6 +71,46 @@ async def owner_refusal(creator_id: int | None) -> tuple[str, dict | None]:
     return "", user
 
 
+async def launch_request(user: dict) -> MappedUserRequest | None:
+    """Check launch rights as the creator by id, never as the server token."""
+    request = MappedUserRequest(user)
+    features = await caller_features(request)
+    if features is not None and not {"jobs", "jobs.write"}.issubset(features):
+        return None
+    return request
+
+
+async def _launch_refusal(run: dict, job: dict, hosts: list[dict], user: dict) -> str:
+    """Repeat dispatch's review without replacing the targets the queue picked."""
+    # The routes import this guard at module load.
+    from netcontrol.routes.job_schedules import review
+    from netcontrol.routes.jobs import _stored_list
+    from netcontrol.routes.saved_jobs import _caller
+
+    request = await launch_request(user)
+    if request is None:
+        return "Not started: the schedule's creator no longer has permission to launch jobs."
+    if run["saved_job_id"] is None or run["saved_job_id"] != job.get("saved_job_id"):
+        return "Not started: the scheduled saved job is no longer available."
+    try:
+        fields, plan, _ = await review(
+            request,
+            await _caller(request),
+            run["saved_job_id"],
+            run["saved_job_version"],
+            job.get("credential_id"),
+            confirm_commit=not job.get("dry_run"),
+        )
+    except HTTPException:
+        return "Not started: the schedule's creator can no longer launch this saved job on its targets."
+    if fields["playbook_id"] != job["playbook_id"] or fields["template_sha256"] != job.get("template_sha256"):
+        return "Not started: the scheduled task or its instructions changed."
+    frozen = set(_stored_list(job, "host_ids") or [])
+    if not frozen or frozen != set(plan.target_host_ids) or frozen != {h["id"] for h in hosts}:
+        return "Not started: the scheduled targets changed or are no longer accessible."
+    return ""
+
+
 async def window_block(group_ids: Iterable[int | None], now: datetime) -> str:
     """Why a live change to hosts of the inventory groups ``group_ids`` is
     blocked at ``now`` by a maintenance window, or ``""``. Each group is
@@ -87,8 +130,8 @@ async def scheduled_start_refusal(job: dict, hosts: list[dict]) -> str:
     about to run on.
 
     It starts only for the active run of the current schedule, before its
-    deadline, while the schedule's creator may still run unattended work
-    and is the account the job is stored under,
+    deadline, while the creator is still the account the job is stored
+    under and may still launch the saved job on every reviewed target,
     and, for a live run, while no maintenance window blocks any of its
     groups now. A start refused here is never put off to a later time.
 
@@ -106,7 +149,7 @@ async def scheduled_start_refusal(job: dict, hosts: list[dict]) -> str:
     code, user = await owner_refusal(run.get("creator_id"))
     if code:
         return f"Not started: {_OWNER_LINES[code]}."
-    if (user or {}).get("username") != job.get("launched_by"):
+    if not user or user.get("username") != job.get("launched_by"):
         return "Not started: the account this schedule runs as is not the one this job is stored under."
     # Dispatch pauses a one-time schedule and advances its revision in the
     # very transaction that makes its job. Only that single advance is valid.
@@ -118,6 +161,12 @@ async def scheduled_start_refusal(job: dict, hosts: list[dict]) -> str:
         or run["schedule_revision"] != run["revision"] + int(once_done)
     ):
         return "Not started: the schedule changed or no longer waits for this job."
+    # Another server may have revoked access since dispatch populated this
+    # server's feature and object-scope caches.
+    with authz_cache.uncached():
+        refusal = await _launch_refusal(run, job, hosts, user)
+    if refusal:
+        return refusal
     if not job.get("dry_run"):
         block = await window_block({h.get("group_id") for h in hosts if h.get("id") is not None}, now)
         if block:

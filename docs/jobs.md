@@ -1297,6 +1297,10 @@ check is made again for that start, as the creator is then.
   that work on the devices has stopped before cancelling it.
 - **Approval.** A task that needs approval gets a job that waits in
   **Approvals**, one for each start. An approval covers that job only.
+- **While waiting.** Before the job leaves the queue, Plexus checks that
+  the schedule's creator still has **Modify** on `jobs`, can run the saved
+  job and can write to every target. If a check fails or the device list
+  has changed, the job fails before it starts. Its log explains why.
 - **Start deadline.** A scheduled job must start within one hour of its
   scheduled time. A job still waiting for approval or in the queue then is
   cancelled with **Start deadline passed**, and cannot be approved after.

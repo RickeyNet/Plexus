@@ -78,7 +78,6 @@ from netcontrol.routes.saved_jobs import _caller, _require_saved_job
 from netcontrol.routes.shared import (
     MappedUserRequest,
     _audit,
-    caller_features,
     credential_session,
     require_credential_access,
 )
@@ -95,7 +94,6 @@ PASS_SECONDS = 15.0
 LATE_AFTER = timedelta(minutes=5)
 # How many due schedules one pass decides; the rest wait for the next.
 BATCH = 50
-_WRITE_FEATURE = "jobs.write"
 
 
 def _iso(instant: datetime) -> str:
@@ -110,11 +108,8 @@ async def _prepare(row: dict, now: datetime) -> tuple[str, str, dict | None]:
     code, user = await job_schedule_guard.owner_refusal(row.get("creator_id"))
     if code or user is None:
         return "refused", code or "owner_deleted", None
-    # The creator by id, as an in-process identity: never "no session",
-    # which the launch checks read as the server API token.
-    request = MappedUserRequest(user)
-    features = await caller_features(request)
-    if features is not None and _WRITE_FEATURE not in features:
+    request = await job_schedule_guard.launch_request(user)
+    if request is None:
         return "refused", "right_lost", None
     if row.get("target_kind") == "workflow":
         return await _prepare_workflow(row, request, now)

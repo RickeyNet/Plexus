@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Security: A queued [scheduled job](docs/jobs.md#schedules) now fails before starting if its creator loses permission to launch it, access to the saved job or write access to any target. Before, Plexus checked those rights only when it queued the job.
+- Upgrade guidance: If a scheduled job fails before starting, check its log and review the creator's access and the target list before running it again.
 - Fixed: Starting another server no longer marks jobs in an active [schedule run](docs/jobs.md#schedules) as failed, including steps of a scheduled workflow. Before, the next scheduled job could start while the first was still changing devices.
 - Fixed: Pausing, editing or deleting a [job schedule](docs/jobs.md#schedules) now cancels jobs it created that are queued or waiting for approval. Before, they could still start within the hour.
 - Fixed: Disabling an account now pauses its [job schedules](docs/jobs.md#schedules) immediately. Deleting the account archives them. Before, schedules could stay enabled until the next start.

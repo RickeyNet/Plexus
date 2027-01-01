@@ -650,12 +650,13 @@ async def has_queued_scheduled_job() -> bool:
 
 async def get_job_schedule_run_for_job(job_id: int) -> dict | None:
     """The run that made job ``job_id`` with its schedule's ``creator_id``,
-    name, active run, state, reason and current revision; ``None`` for a
-    job no schedule made."""
+    name, active run, state, reason, current revision and reviewed saved
+    job reference; ``None`` for a job no schedule made."""
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
             "SELECT r.*, js.creator_id, js.name AS schedule_name, js.active_run_id, "
+            "js.saved_job_id, js.saved_job_version, "
             "js.state AS schedule_state, js.reason AS schedule_reason, js.revision AS schedule_revision "
             "FROM job_schedule_runs r JOIN job_schedules js ON js.id = r.schedule_id WHERE r.job_id = ?",
             (int(job_id),),
