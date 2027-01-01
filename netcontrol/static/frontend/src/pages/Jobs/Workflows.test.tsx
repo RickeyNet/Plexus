@@ -267,6 +267,24 @@ afterEach(async () => {
 });
 
 describe('building a workflow in the editor', () => {
+  it('moves focus between steps in the drawing with ArrowDown and ArrowUp', async () => {
+    state.workflow = STORED;
+    await act(async () => root.render(<WorkflowEditor mode="edit" workflowId={STORED.id} onClose={() => {}} />));
+    const first = node('s1');
+    const second = node('s2');
+    first.focus();
+
+    await act(async () => {
+      first.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).toBe(second);
+
+    await act(async () => {
+      second.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).toBe(first);
+  });
+
   it.each(['Workflow name', 'Cancel Link'])('Escape from %s cancels only Pick in Drawing', async (control) => {
     const onClose = vi.fn();
     await act(async () => root.render(<WorkflowEditor mode="create" onClose={onClose} />));
