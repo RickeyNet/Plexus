@@ -29,7 +29,6 @@ from collections.abc import Iterable
 from typing import Any
 
 from netcontrol.integrations.provider_keys import provider_key
-from netcontrol.integrations.vsphere import availability as vsphere_availability
 
 # ── Platforms ────────────────────────────────────────────────────────────────
 
@@ -534,6 +533,9 @@ def vsphere_devices(snapshot: dict) -> list[dict[str, Any]]:
     host's; the one host of an ESXi source takes what the server says about
     itself, which is that host. Virtual machines are not tracked: the guest
     name vSphere holds is not a patch level."""
+    # The offline path tracer imports version helpers but carries no vSphere modules.
+    from netcontrol.integrations.vsphere import availability as vsphere_availability
+
     inventory = _dict(snapshot.get("inventory"))
     source = _dict(inventory.get("source"))
     is_vcenter = str(source.get("kind") or "") == _VSPHERE_VCENTER
