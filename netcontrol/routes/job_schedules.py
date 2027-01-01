@@ -68,7 +68,7 @@ from netcontrol.job_schedule_calendar import (
 )
 from netcontrol.object_scope import request_scope, scope_exempt, scoped
 from netcontrol.organization import OrganizationValueError, clean_time_zone
-from netcontrol.routes.jobs import LaunchPlan, job_visible, plan_launch
+from netcontrol.routes.jobs import LaunchPlan, announce_schedule_cancellation, job_visible, plan_launch
 from netcontrol.routes.saved_jobs import (
     _Caller,
     _caller,
@@ -692,6 +692,7 @@ RUN_REASONS = {
     "maintenance_window": "Skipped: a maintenance window blocks changes to its targets",
     "no_targets": "Skipped: its group had no hosts",
     "start_deadline_passed": "Start deadline passed: the job did not start within one hour",
+    "schedule_changed": "Job cancelled before it started because its schedule changed",
     "owner_deleted": "The account it runs as no longer exists",
     "owner_disabled": "The account it runs as is disabled",
     "owner_sign_in_unused": "The account it runs as belongs to a sign-in that is not in use",
@@ -815,6 +816,14 @@ async def create_job_schedule(body: ScheduleCreate, request: Request):
     return _describe(row, caller, after)
 
 
+async def _change_schedule(schedule_id: int, fields: dict, **options) -> bool:
+    """Publish a cancellation only after the change and the job have committed."""
+    changed, cancelled = await db.update_job_schedule(schedule_id, fields, **options)
+    if cancelled is not None:
+        await announce_schedule_cancellation(cancelled, RUN_REASONS["schedule_changed"])
+    return changed
+
+
 @router.put("/{schedule_id}")
 @scoped("job_schedule")
 async def update_job_schedule(schedule_id: int, body: ScheduleUpdate, request: Request):
@@ -836,7 +845,7 @@ async def update_job_schedule(schedule_id: int, body: ScheduleUpdate, request: R
     enabled = row.get("state") == "enabled"
     # Checked for a paused schedule too, so a rule that could never run is not stored.
     next_due = _first_due(compiled, zone, after)
-    saved = await db.update_job_schedule(
+    saved = await _change_schedule(
         schedule_id,
         {
             **reviewed,
@@ -877,13 +886,12 @@ async def pause_job_schedule(schedule_id: int, request: Request):
     row, caller = await _require_schedule(request, schedule_id)
     if row.get("state") == "archived":
         raise HTTPException(409, _ARCHIVED)
-    if row.get("state") == "enabled":
+    if row.get("state") == "enabled" or (row.get("reason") == "once_done" and row.get("active_run_id") is not None):
         reason = "paused_by_creator" if _is_creator(row, caller) else "paused_by_admin"
-        paused = await db.update_job_schedule(
+        paused = await _change_schedule(
             schedule_id,
             {"state": "paused", "reason": reason, "next_due_utc": None},
             updated_by=caller.username,
-            from_states=("enabled",),
         )
         if paused:
             await _audit(
@@ -923,7 +931,7 @@ async def resume_job_schedule(schedule_id: int, body: ScheduleResume, request: R
         body.confirm_commit,
     )
     next_due = _first_due(compiled, zone, after)
-    resumed = await db.update_job_schedule(
+    resumed = await _change_schedule(
         schedule_id,
         {**reviewed, "state": "enabled", "reason": "", "next_due_utc": next_due},
         updated_by=caller.username,
@@ -953,7 +961,7 @@ async def delete_job_schedule(schedule_id: int, request: Request):
     row, caller = await _require_schedule(request, schedule_id)
     if row.get("state") != "archived":
         reason = "deleted_by_creator" if _is_creator(row, caller) else "deleted_by_admin"
-        archived = await db.update_job_schedule(
+        archived = await _change_schedule(
             schedule_id,
             {"state": "archived", "reason": reason, "next_due_utc": None},
             updated_by=caller.username,

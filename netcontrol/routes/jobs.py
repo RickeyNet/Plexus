@@ -1189,14 +1189,22 @@ async def kick_job_queue() -> None:
     await _process_job_queue()
 
 
+async def announce_schedule_cancellation(job_id: int, message: str) -> None:
+    """Tell viewers after the schedule transaction has cancelled a waiting job."""
+    try:
+        await _emit_job_event(job_id, "warning", message)
+    except Exception:
+        LOGGER.exception("Could not log the schedule cancellation for job %s", job_id)
+    await _complete_job_stream(job_id, "cancelled")
+
+
 async def cancel_late_scheduled_jobs(*, job_id: int | None = None) -> list[int]:
     """Cancel the jobs schedules made that did not start before their
     deadline and still await approval or are queued (``job_id``: only that
     one), and tell their viewers why. Returns the cancelled job ids."""
     cancelled = await db.expire_job_schedule_runs(await db.database_utc_now(), job_id=job_id)
     for late_id in cancelled:
-        await _emit_job_event(late_id, "warning", job_schedule_guard.START_DEADLINE_LINE)
-        await _complete_job_stream(late_id, "cancelled")
+        await announce_schedule_cancellation(late_id, job_schedule_guard.START_DEADLINE_LINE)
     return cancelled
 
 

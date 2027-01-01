@@ -25,10 +25,10 @@ Check before reporting. Add unfixed gaps; delete on fix. Track security privatel
   A running scheduled job has no runner token or heartbeat, so
   `reap_orphaned_running_jobs` fails it at any server's start like every job,
   and a second server that joins fails the first one's running jobs. The
-  queue's capacity check is still per process. Pausing, editing or archiving
-  a schedule, and disabling or deleting its creator, cancel no job already
-  made (the start check in `netcontrol/job_schedule_guard.py` stops one of a
-  disabled creator). A cancelled running job frees its schedule at once, not
+  queue's capacity check is still per process. Disabling or deleting a
+  schedule's creator does not immediately cancel a waiting job (the start
+  check in `netcontrol/job_schedule_guard.py` stops it). A cancelled running
+  job frees its schedule at once, not
   when its runner has stopped. A dynamic group is resolved when the start is
   decided and not compared again at job start.
 - Arista EOS upgrades: Activate refuses every switch in an MLAG pair and every

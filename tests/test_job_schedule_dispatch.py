@@ -24,7 +24,7 @@ from datetime import UTC, datetime
 
 import pytest
 import routes.database as db
-from netcontrol import job_schedule_dispatch as dispatch, job_schedule_notices as notices
+from netcontrol import job_schedule_dispatch as dispatch, job_schedule_guard, job_schedule_notices as notices
 from netcontrol.routes import notification_channels as nc
 from netcontrol.routes.job_schedules import RUN_REASONS
 from routes.crypto import encrypt
@@ -567,9 +567,82 @@ def test_the_pass_cancels_a_queued_job_that_did_not_start_before_its_deadline(en
 # ── At the start of a queued job ─────────────────────────────────────────────
 
 
-def test_a_queued_scheduled_job_does_not_start_once_its_creator_is_disabled(env, monkeypatch):
-    from netcontrol import job_schedule_guard
+def test_pause_cancels_a_queued_job_even_if_the_queue_already_picked_it(env, monkeypatch):
+    schedule_id, job_id = _started(env, monkeypatch)
+    (picked,) = _jobs()
+    assert picked["status"] == "queued"
+    assert _run(job_schedule_guard.scheduled_start_refusal(picked, [])) == ""
 
+    url = f"{API}/{schedule_id}"
+    paused = env["owner"].post(f"{url}/pause")
+    assert paused.status_code == 200, paused.text
+    assert _stored(schedule_id)["active_run_id"] is None
+    (run,) = _runs(schedule_id)
+    assert run["job_status"] == "cancelled" and run["closed_at"] is not None
+    assert run["reason"] == "schedule_changed"
+    assert not _run(db.start_job(job_id))
+
+    # Neither resuming nor another server's pass within the hour revives it.
+    resumed = env["owner"].post(f"{url}/resume", json={"revision": paused.json()["revision"], "saved_job_version": 1})
+    assert resumed.status_code == 200, resumed.text
+    assert _pass() == []
+    assert _run(job_schedule_guard.scheduled_start_refusal(picked, []))
+    (job,) = _jobs()
+    assert job["status"] == "cancelled" and job["started_at"] is None
+
+
+def test_archiving_cancels_a_pending_job_before_an_approver_can_start_it(env, monkeypatch):
+    schedule_id, job_id = _started(env, monkeypatch, playbook="gated")
+    assert _jobs()[0]["status"] == "pending_approval"
+    archived = env["admin"].delete(f"{API}/{schedule_id}")
+    assert archived.status_code == 200, archived.text
+    assert _stored(schedule_id)["state"] == "archived"
+    assert _jobs()[0]["status"] == "cancelled"
+    approval = env["admin"].post(f"/api/jobs/{job_id}/approve", json={})
+    assert approval.status_code == 400, approval.text
+    # An approver who had already read the pending row also loses the write.
+    assert not _run(db.decide_job_approval(job_id, approve=True, decided_by="reviewer"))
+    assert not _run(db.start_job(job_id))
+    (job,) = _jobs()
+    assert job["status"] == "cancelled" and job["started_at"] is None
+    assert _runs(schedule_id)[0]["job_status"] == "cancelled"
+
+
+def test_edit_cancels_only_the_waiting_job_of_the_revision_it_replaces(env, monkeypatch):
+    schedule_id, job_id = _started(env, monkeypatch, playbook="gated")
+    assert env["admin"].post(f"/api/jobs/{job_id}/approve", json={}).status_code == 200
+    body = {
+        "name": "Quarter past",
+        "saved_job_version": 1,
+        "revision": 1,
+        "credential_id": env["owner_cred"],
+        "time_zone": "UTC",
+        "rule": {"kind": "hourly", "minute": 15},
+    }
+    url = f"{API}/{schedule_id}"
+    edited = env["owner"].put(url, json=body)
+    assert edited.status_code == 200, edited.text
+    assert _jobs()[0]["status"] == "cancelled"
+    assert not _run(db.start_job(job_id))
+
+    _clock(monkeypatch, "2027-03-01T09:15:10")
+    (next_run,) = _pass()
+    assert next_run["job_status"] == "pending_approval"
+    assert env["owner"].put(url, json=body).status_code == 409
+    assert [job["status"] for job in _jobs()] == ["cancelled", "pending_approval"]
+    assert _stored(schedule_id)["active_run_id"] == next_run["run_id"]
+
+
+def test_pause_after_start_leaves_the_running_job_and_its_hold(env, monkeypatch):
+    schedule_id, job_id = _started(env, monkeypatch)
+    assert _run(db.start_job(job_id))
+    assert env["owner"].post(f"{API}/{schedule_id}/pause").status_code == 200
+    assert _jobs()[0]["status"] == "running"
+    (run,) = _runs(schedule_id)
+    assert run["closed_at"] is None and _stored(schedule_id)["active_run_id"] == run["id"]
+
+
+def test_a_queued_scheduled_job_does_not_start_once_its_creator_is_disabled(env, monkeypatch):
     _schedule(env, monkeypatch)
     _clock(monkeypatch, "2027-03-01T09:00:10")
     _pass()
@@ -586,8 +659,6 @@ def test_a_queued_scheduled_job_does_not_start_once_its_creator_is_disabled(env,
 
 
 def test_a_job_no_schedule_made_is_not_held_to_a_deadline(env, monkeypatch):
-    from netcontrol import job_schedule_guard
-
     async def _plain():
         job_id = await db.create_job(env["echo"], env["group"], env["owner_cred"], launched_by="jd-owner")
         return await job_schedule_guard.scheduled_start_refusal(await db.get_job(job_id), [])
@@ -623,6 +694,7 @@ def test_a_one_time_schedule_runs_once_and_has_no_next_start(env, monkeypatch):
     assert decided["outcome"] == "started" and decided["paused"] == "once_done"
     stored = _stored(schedule_id)
     assert stored["state"] == "paused" and stored["reason"] == "once_done" and stored["next_due_utc"] is None
+    assert _run(job_schedule_guard.scheduled_start_refusal(_jobs()[0], [])) == ""
     _clock(monkeypatch, "2027-03-02T09:15:30")
     assert _pass() == [] and len(_jobs()) == 1
 

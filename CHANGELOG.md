@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Pausing, editing or deleting a [job schedule](docs/jobs.md#schedules) now cancels jobs it created that are queued or waiting for approval. Before, they could still start within the hour.
 - Fixed: Disabling an account now pauses its [job schedules](docs/jobs.md#schedules) immediately. Deleting the account archives them. Before, schedules could stay enabled until the next start.
 - Fixed: Previewing or saving a [one-time job schedule](docs/jobs.md#schedules) dated January 1, 0001 now asks for a future date. Before, some time zones caused a server error.
 - Jobs: Owners with **Jobs Modify** can now choose access groups when saving a past job, creating a [saved job](docs/jobs.md#saved-jobs) or editing who can use it. Before, only admins could choose groups in Jobs.

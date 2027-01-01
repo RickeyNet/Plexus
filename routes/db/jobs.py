@@ -13,6 +13,7 @@ import json
 import os
 import re
 from collections.abc import Iterable
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
 import routes.database as _dbcore
@@ -502,6 +503,24 @@ async def delete_expired_jobs(retention_days: int) -> int:
         await db.close()
 
 
+@asynccontextmanager
+async def _job_start_transaction(job_id: int):
+    """Take the same locks as a schedule change: schedule first, then job.
+    If the change won, the queued-only update sees its cancellation."""
+    db = await _dbcore.get_db()
+    try:
+        async with db.atomic():
+            await db.execute(
+                "SELECT js.id FROM job_schedule_runs r JOIN job_schedules js ON js.id = r.schedule_id "
+                "WHERE r.job_id = ? FOR UPDATE OF js",
+                (job_id,),
+            )
+            yield db
+        await db.commit()
+    finally:
+        await db.close()
+
+
 @tracks_changes("job", "update", id_arg="job_id")
 async def start_ansible_job(job_id: int) -> dict | None:
     """Claim the job and snapshot the current version in the same statement.
@@ -509,8 +528,7 @@ async def start_ansible_job(job_id: int) -> dict | None:
     A pre-upgrade queue entry has no selection and belongs to Built-in.
     A deleted selection must never fall back to the task or Built-in.
     """
-    db = await _dbcore.get_db()
-    try:
+    async with _job_start_transaction(job_id) as db:
         cursor = await db.execute(
             """UPDATE jobs AS j SET status='running', started_at=?,
                       ansible_environment_id=e.id, ansible_environment_name=e.name,
@@ -529,10 +547,7 @@ async def start_ansible_job(job_id: int) -> dict | None:
             return None
         row["pins"] = json.loads(row["pins"])
         row["check_result"] = json.loads(row["check_result"] or "{}")
-        await db.commit()
         return row
-    finally:
-        await db.close()
 
 
 @tracks_changes("job", "update", id_arg="job_id")
@@ -542,16 +557,12 @@ async def start_job(job_id: int) -> bool:
     Returns True only when this call won the queued→running transition; a
     False return means another path (a concurrent queue kick, a cancel)
     already moved the job, and the caller must NOT launch the runner."""
-    db = await _dbcore.get_db()
-    try:
+    async with _job_start_transaction(job_id) as db:
         cursor = await db.execute(
             "UPDATE jobs SET status = 'running', started_at = ? WHERE id = ? AND status = 'queued'",
             (datetime.now(UTC).isoformat(), job_id),
         )
-        await db.commit()
         return cursor.rowcount == 1
-    finally:
-        await db.close()
 
 
 @tracks_changes("job", "update", id_arg="job_id")

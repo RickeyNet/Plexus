@@ -592,8 +592,12 @@ dialog was open, the save is refused with who changed it and when.
 
 All four need **Modify** on `jobs`.
 
+Pausing, editing or deleting a saved job's schedule cancels any job it
+created that is still in the queue or waiting for approval. Resuming the
+schedule does not bring that job back. A job already running continues.
+
 - **Pause.** Its owner or an admin. The schedule has no next start until it
-  is resumed. A job it already started keeps running.
+  is resumed.
 - **Resume.** Its owner only. Plexus makes the launch checks again. The
   next start is the first one after now: starts that passed while it was
   paused do not run.
@@ -605,7 +609,7 @@ All four need **Modify** on `jobs`.
   launch is refused: edit the schedule to review it first. It is not
   offered for a schedule of a workflow: start the workflow by hand.
 - **Delete.** Its owner or an admin. The schedule never runs again and
-  leaves the list. Jobs it already started are untouched.
+  leaves the list.
 
 ### A schedule's page and its past runs
 

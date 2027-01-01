@@ -86,8 +86,9 @@ async def scheduled_start_refusal(job: dict, hosts: list[dict]) -> str:
     (also for a job no schedule made). ``hosts``: the inventory hosts it is
     about to run on.
 
-    It starts only before its deadline, while the schedule's creator may
-    still run unattended work and is the account the job is stored under,
+    It starts only for the active run of the current schedule, before its
+    deadline, while the schedule's creator may still run unattended work
+    and is the account the job is stored under,
     and, for a live run, while no maintenance window blocks any of its
     groups now. A start refused here is never put off to a later time.
 
@@ -107,6 +108,16 @@ async def scheduled_start_refusal(job: dict, hosts: list[dict]) -> str:
         return f"Not started: {_OWNER_LINES[code]}."
     if (user or {}).get("username") != job.get("launched_by"):
         return "Not started: the account this schedule runs as is not the one this job is stored under."
+    # Dispatch pauses a one-time schedule and advances its revision in the
+    # very transaction that makes its job. Only that single advance is valid.
+    once_done = run["schedule_state"] == "paused" and run["schedule_reason"] == "once_done"
+    if (
+        run["active_run_id"] != run["id"]
+        or run["closed_at"] is not None
+        or (run["schedule_state"] != "enabled" and not once_done)
+        or run["schedule_revision"] != run["revision"] + int(once_done)
+    ):
+        return "Not started: the schedule changed or no longer waits for this job."
     if not job.get("dry_run"):
         block = await window_block({h.get("group_id") for h in hosts if h.get("id") is not None}, now)
         if block:

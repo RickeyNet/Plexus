@@ -242,11 +242,11 @@ async def update_job_schedule(
     updated_by: str,
     expected_revision: int | None = None,
     from_states: Iterable[str] = (),
-) -> bool:
+) -> tuple[bool, int | None]:
     """Write ``fields`` and raise the revision by one. With
     ``expected_revision`` only when the row still has that revision; with
-    ``from_states`` only while it is in one of them. False, and nothing
-    changed, otherwise (or when the schedule is unknown)."""
+    ``from_states`` only while it is in one of them. Return whether the
+    change took effect and the id of any unstarted job it cancelled."""
     columns = [c for c in _COLUMNS if c in fields]
     assignments = [f"{c} = ?" for c in columns] + ["updated_by = ?", "updated_at = ?", "revision = revision + 1"]
     params: list = [*(_value(c, fields[c]) for c in columns), updated_by, _now(), int(schedule_id)]
@@ -254,6 +254,10 @@ async def update_job_schedule(
     if fields.get("state") == "enabled":
         # A disable need not change the revision of an already paused row.
         where += " AND EXISTS (SELECT 1 FROM users WHERE id = job_schedules.creator_id AND disabled = 0 FOR SHARE)"
+    elif fields.get("state") == "paused":
+        # A final dispatch may have auto-paused while the user was pressing
+        # Pause. An explicit pause still withdraws that last waiting job.
+        where += " AND (state = 'enabled' OR (state = 'paused' AND reason = 'once_done' AND active_run_id IS NOT NULL))"
     if expected_revision is not None:
         where += " AND revision = ?"
         params.append(int(expected_revision))
@@ -264,11 +268,22 @@ async def update_job_schedule(
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(
-            f"UPDATE job_schedules SET {', '.join(assignments)} WHERE {where}",  # nosec B608 - fixed column names
+            f"UPDATE job_schedules SET {', '.join(assignments)} WHERE {where} RETURNING id, active_run_id",  # nosec B608 - fixed column names
             tuple(params),
         )
+        # Use the hold under the schedule lock, not the one the handler saw:
+        # dispatch may have made a job in between without changing the revision.
+        row = row_to_dict(await cursor.fetchone())
+        cancelled = None
+        if row and row["active_run_id"] is not None:
+            now = await _dbcore.database_utc_now()
+            cancelled = await _cancel_unstarted_run(
+                db, row["active_run_id"], now.isoformat(), updated_by, "schedule_changed"
+            )
+            if cancelled is not None:
+                await _release(db, row, now)
         await db.commit()
-        return bool(cursor.rowcount)
+        return row is not None, cancelled
     except Exception:
         await db.rollback()
         raise
@@ -566,6 +581,24 @@ async def release_finished_job_schedule_runs(limit: int = 200) -> int:
         await db.close()
 
 
+async def _cancel_unstarted_run(db, run_id: int, stamp: str, actor: str, reason: str) -> int | None:
+    """Only the job of this open run, and only if start has not won.
+    A workflow run has no direct job and continues under its own controls."""
+    unstarted = ",".join("?" * len(_UNSTARTED))
+    cursor = await db.execute(
+        f"""UPDATE jobs SET status = 'cancelled', cancelled_at = ?, cancelled_by = ?,
+            finished_at = COALESCE(finished_at, ?)
+            WHERE id = (SELECT job_id FROM job_schedule_runs WHERE id = ? AND closed_at IS NULL)
+            AND status IN ({unstarted}) RETURNING id""",  # nosec B608 - placeholders only
+        (stamp, actor, stamp, int(run_id), *_UNSTARTED),
+    )
+    job = row_to_dict(await cursor.fetchone())
+    if job is None:
+        return None
+    await db.execute("UPDATE job_schedule_runs SET reason = ? WHERE id = ?", (reason, int(run_id)))
+    return int(job["id"])
+
+
 async def expire_job_schedule_runs(now: datetime, *, job_id: int | None = None) -> list[int]:
     """Cancel the scheduled jobs that did not start before their deadline
     (``deadline_utc``) and are still awaiting approval or queued; their run
@@ -583,23 +616,15 @@ async def expire_job_schedule_runs(now: datetime, *, job_id: int | None = None) 
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(
-            f"""SELECT r.id, r.job_id FROM job_schedule_runs r JOIN jobs j ON j.id = r.job_id
+            f"""SELECT r.id FROM job_schedule_runs r JOIN jobs j ON j.id = r.job_id
                 WHERE {conditions} AND j.status IN ({unstarted}) ORDER BY r.id LIMIT 200""",  # nosec B608 - fixed clauses, values bound
             (*params, *_UNSTARTED),
         )
         cancelled: list[int] = []
         for run in rows_to_list(await cursor.fetchall()):
-            cursor = await db.execute(
-                f"""UPDATE jobs SET status = 'cancelled', cancelled_at = ?, cancelled_by = ?,
-                    finished_at = COALESCE(finished_at, ?)
-                    WHERE id = ? AND status IN ({unstarted})""",  # nosec B608 - placeholders only
-                (stamp, "schedule", stamp, int(run["job_id"]), *_UNSTARTED),
-            )
-            if cursor.rowcount:
-                await db.execute(
-                    "UPDATE job_schedule_runs SET reason = 'start_deadline_passed' WHERE id = ?", (int(run["id"]),)
-                )
-                cancelled.append(int(run["job_id"]))
+            ended = await _cancel_unstarted_run(db, run["id"], stamp, "schedule", "start_deadline_passed")
+            if ended is not None:
+                cancelled.append(ended)
             await db.commit()
         return cancelled
     except Exception:
@@ -625,12 +650,13 @@ async def has_queued_scheduled_job() -> bool:
 
 async def get_job_schedule_run_for_job(job_id: int) -> dict | None:
     """The run that made job ``job_id`` with its schedule's ``creator_id``,
-    ``schedule_name`` and ``active_run_id``; ``None`` for a job no schedule
-    made."""
+    name, active run, state, reason and current revision; ``None`` for a
+    job no schedule made."""
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
-            "SELECT r.*, js.creator_id, js.name AS schedule_name, js.active_run_id "
+            "SELECT r.*, js.creator_id, js.name AS schedule_name, js.active_run_id, "
+            "js.state AS schedule_state, js.reason AS schedule_reason, js.revision AS schedule_revision "
             "FROM job_schedule_runs r JOIN job_schedules js ON js.id = r.schedule_id WHERE r.job_id = ?",
             (int(job_id),),
         )
