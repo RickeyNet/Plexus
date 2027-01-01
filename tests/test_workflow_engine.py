@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -32,6 +33,7 @@ from netcontrol.routes import jobs as jobs_module, notification_channels as nc
 from routes.crypto import encrypt
 from routes.database import rows_to_list
 from routes.runner import BasePlaybook, LogEvent, register_playbook
+from starlette.testclient import TestClient
 
 from mcp_helpers import admin_client, user_client
 from pg_raw import connect as pg_connect
@@ -1121,6 +1123,21 @@ def test_the_person_who_started_the_run_cannot_decide_its_approval_step(env):
     # A second person decides it; the job behind it still runs as the starter.
     assert _answer(_approver(env), run_id).status_code == 200
     assert _job_row(_job_id(run_id, "change"))["launched_by"] == BOSS
+
+
+def test_server_api_token_cannot_list_or_approve_waiting_steps(env, monkeypatch):
+    import netcontrol.app as app_module
+
+    run_id = _waiting(env)
+    monkeypatch.setattr(app_module, "APP_API_TOKEN", "workflow-test-token")
+    with closing(TestClient(app_module.app, headers={"X-API-Token": app_module.APP_API_TOKEN})) as token:
+        listed = token.get(f"{RUNS}/approvals")
+        assert listed.status_code == 403 and "server API token" in listed.json()["error"]["message"], listed.text
+        answer = _answer(token, run_id)
+        assert answer.status_code == 403 and "server API token" in answer.json()["error"]["message"], answer.text
+
+    step = _steps(run_id)["approve"]
+    assert step["state"] == "awaiting_approval" and step["decided_by"] == "" and _jobs() == []
 
 
 def test_only_the_steps_access_groups_and_writers_of_every_host_decide_it(env):
