@@ -258,15 +258,21 @@ async def test_a_run_that_fails_partway_keeps_the_lines_it_had(backend, tmp_path
     assert not backend._ACTIVE_RUN_DIRS
 
 
-async def test_a_run_cut_off_keeps_the_lines_it_had_and_takes_no_later_one(backend, tmp_path, monkeypatch):
+@pytest.mark.parametrize("callback_fails", [False, True], ids=["healthy-log", "first-event-raises"])
+async def test_a_run_cut_off_keeps_the_lines_it_had_and_takes_no_later_one(
+    backend, tmp_path, monkeypatch, callback_fails
+):
     import asyncio
     import threading
 
     monkeypatch.setattr(backend.tempfile, "tempdir", str(tmp_path))
     release = threading.Event()
     run_ended = threading.Event()
+    cancel_requested = None
 
     def fake_run(**kwargs):
+        nonlocal cancel_requested
+        cancel_requested = kwargs.get("cancel_callback")
         try:
             kwargs["event_handler"](_ok("u1", "one"))
             release.wait(_WAIT)
@@ -282,6 +288,8 @@ async def test_a_run_cut_off_keeps_the_lines_it_had_and_takes_no_later_one(backe
         delivered.append(event.message)
         if event.message == "OK: one":
             first_delivered.set()
+            if callback_fails:
+                raise RuntimeError("log unavailable")
 
     monkeypatch.setattr(backend.ansible_runner, "run", fake_run, raising=False)
     task = asyncio.create_task(
@@ -289,10 +297,15 @@ async def test_a_run_cut_off_keeps_the_lines_it_had_and_takes_no_later_one(backe
     )
     try:
         await asyncio.wait_for(first_delivered.wait(), _WAIT)
+        # The first streamed event follows the launch notice. A broken log
+        # should already be asking the runner to stop, before the user does.
+        stop_before_cancel = cancel_requested and cancel_requested()
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-        assert "OK: one" in delivered
+        assert stop_before_cancel is callback_fails
+        assert cancel_requested()
+        assert delivered[1:] == ["OK: one"]
     finally:
         release.set()
         await asyncio.to_thread(run_ended.wait, _WAIT)

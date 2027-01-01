@@ -302,8 +302,8 @@ class _EventStream:
     thread and only schedules a put on the loop, never waits for it. One
     consumer task translates and delivers the events, so they keep their
     order and the loop is not held. ``finish`` delivers what is queued, then
-    stops; an event the thread emits after that (a run still going after its
-    job was cut off) is dropped."""
+    stops. If delivery fails or the job is cut off, ``stopped`` asks
+    ansible-runner to stop and prevents any more events from queuing."""
 
     _END = object()
 
@@ -311,7 +311,7 @@ class _EventStream:
         self._loop = asyncio.get_running_loop()
         self._callback = event_callback
         self._queue: asyncio.Queue = asyncio.Queue()
-        self._stopped = threading.Event()
+        self.stopped = threading.Event()
         self._ended = False
         # Every event handed over, in order, and the ids of those events.
         self.events: list[dict] = []
@@ -321,12 +321,12 @@ class _EventStream:
     def handler(self, event: dict) -> bool:
         """Called by ansible-runner in the run's thread for every event.
         True keeps the event in the run's artifacts as well."""
-        if not self._stopped.is_set():
+        if not self.stopped.is_set():
             try:
                 self._loop.call_soon_threadsafe(self._queue.put_nowait, event)
             except RuntimeError:
                 # The event loop is closed (the app is shutting down).
-                self._stopped.set()
+                self.stopped.set()
         return True
 
     async def deliver(self, event: dict) -> None:
@@ -339,20 +339,28 @@ class _EventStream:
             await self._callback(log_event)
 
     async def _consume(self) -> None:
-        while True:
-            event = await self._queue.get()
-            if event is self._END:
-                return
-            await self.deliver(event)
+        try:
+            while True:
+                event = await self._queue.get()
+                if event is self._END:
+                    return
+                await self.deliver(event)
+        finally:
+            # A broken log must stop the run even before finish() is called.
+            self.stopped.set()
 
-    async def finish(self) -> None:
-        """Deliver the events queued so far and stop. Raises what the
-        callback raised, if it did. Safe to call twice."""
-        self._stopped.set()
+    async def finish(self, *, cancelled: bool = False) -> None:
+        """Drain the log without letting a callback error replace cancellation."""
+        self.stopped.set()
         if not self._ended:
             self._ended = True
             self._queue.put_nowait(self._END)
-        await self._task
+        try:
+            await self._task
+        except Exception:
+            if not cancelled:
+                raise
+            _LOGGER.warning("Ansible log delivery failed during a cancelled run", exc_info=True)
 
 
 async def execute_ansible_playbook(
@@ -412,6 +420,7 @@ async def execute_ansible_playbook(
         # Each event is handed to the loop as Ansible emits it, so the log
         # fills while the playbook runs.
         stream = _EventStream(event_callback)
+        cancelled = False
         try:
             runner = await run_long_blocking(
                 "ansible",
@@ -423,11 +432,15 @@ async def execute_ansible_playbook(
                 cmdline=cmdline or None,
                 quiet=True,
                 event_handler=stream.handler,
+                cancel_callback=stream.stopped.is_set,
             )
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
         finally:
             # Also when the run raised or the job was cut off: the lines
             # emitted until then are delivered before anything else is said.
-            await stream.finish()
+            await stream.finish(cancelled=cancelled)
 
         # The run's artifacts hold every event too. Deliver any that did not
         # come through the stream, so none is lost and none is shown twice.
