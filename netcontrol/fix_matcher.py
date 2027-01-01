@@ -8,7 +8,7 @@ import routes.database as db
 from fastapi import HTTPException
 
 from netcontrol import fix_operations, job_schedule_guard, poll_schedule
-from netcontrol.routes import fix_rules, state
+from netcontrol.routes import fix_rules, jobs, state
 from netcontrol.routes.shared import MappedUserRequest, caller_features
 from netcontrol.schedule_wake import FIX_MATCH_WAKE
 from netcontrol.telemetry import configure_logging
@@ -36,7 +36,7 @@ def _matches(rule: dict, event: dict) -> bool:
     )
 
 
-async def _prepare(event: dict, rule: dict) -> tuple[dict, int | None] | None:
+async def _prepare(event: dict, rule: dict, *, credential_check: bool = True) -> tuple[dict, int | None] | None:
     reason, user = await job_schedule_guard.owner_refusal(rule["owner_id"])
     if reason or not user:
         return None
@@ -63,7 +63,8 @@ async def _prepare(event: dict, rule: dict) -> tuple[dict, int | None] | None:
         )
         port_age = 2 * interval
     credential, task, resolved = await fix_rules._validate(
-        request, body, target_id=event["host_id"], interface_index=source.get("interface_index")
+        request, body, target_id=event["host_id"], interface_index=source.get("interface_index"),
+        credential=credential_check, target_device_type=source["device_type"],
     )
     if credential != rule["credential_id"] or task != rule["playbook_id"]:
         return None
@@ -79,6 +80,10 @@ async def _prepare(event: dict, rule: dict) -> tuple[dict, int | None] | None:
         "host_id": event["host_id"],
         "device_type": source["device_type"],
         "ip_address": source["ip_address"],
+        "serial_number": source.get("serial_number"),
+        "switch_generation": source.get("switch_generation"),
+        "ssh_port": 22,
+        "host_keys": fix_operations.trusted_keys(source["ip_address"]),
         "if_name": name,
         "approver_group_ids": sorted(body.approver_group_ids),
         "verification": body.verification.model_dump(),
@@ -87,6 +92,9 @@ async def _prepare(event: dict, rule: dict) -> tuple[dict, int | None] | None:
 
 
 async def _match(event: dict) -> str:
+    control = await db.fix_control()
+    if not control["enabled"] or event["evidence"].get("switch_generation") != control["generation"]:
+        return await db.settle_fix_event(event, "stopped")
     if event["expired"]:
         return await db.settle_fix_event(event, "expired")
     matches = []
@@ -107,6 +115,7 @@ async def _match(event: dict) -> str:
 
 async def match_pass() -> int:
     """Resume after a restart; competing servers settle each event once."""
+    await db.reconcile_fixes()
     await db.withdraw_old_fixes()
     count = 0
     for event in await db.fix_event_batch():
@@ -124,6 +133,10 @@ async def fix_match_loop() -> None:
         wake.clear()
         try:
             await match_pass()
+            # Recover a lost kick, including a slot released by inspection
+            # or by a runner on another server.
+            if await db.has_queued_fix():
+                await jobs.kick_job_queue()
         except Exception as exc:
             LOGGER.warning("Fix matching deferred: %s", type(exc).__name__)
         try:

@@ -31,6 +31,9 @@ async def record_fix_event(
 
 
 async def _capture(db, alert_id: int | None, raised_severity: str | None, run_id: int | None) -> bool:
+    generation = await fetch_scalar(await db.execute("SELECT generation FROM fix_limits WHERE id = 2 AND enabled = 1"))
+    if generation is None:
+        return False
     kind = "diagnosis" if run_id else "alert"
     cursor = await db.execute(
         """SELECT id, revision, inventory_group_id, definition_json::jsonb->'trigger'->>'metric' AS metric,
@@ -79,7 +82,7 @@ async def _capture(db, alert_id: int | None, raised_severity: str | None, run_id
             # only the severity of the reading that began this occurrence.
             source["severity"] = raised_severity
     host_id = source["host_id"]
-    cursor = await db.execute("SELECT group_id, device_type, ip_address FROM hosts WHERE id = ?", (host_id,))
+    cursor = await db.execute("SELECT group_id, device_type, ip_address, serial_number FROM hosts WHERE id = ?", (host_id,))
     host = row_to_dict(await cursor.fetchone())
     if not host:
         return False
@@ -91,7 +94,7 @@ async def _capture(db, alert_id: int | None, raised_severity: str | None, run_id
     }
     if not revisions:
         return False
-    source.update(host, revisions=revisions)
+    source.update(host, revisions=revisions, switch_generation=generation)
     metric = source.get("metric") or source.get("finding_code", "")
     if await _dbcore.is_alert_suppressed(host_id, metric, host["group_id"]):
         return False
@@ -167,47 +170,81 @@ async def fix_event_batch() -> list[dict]:
         await db.close()
 
 
-async def _reserve(db, event: dict, rule: dict, plan: dict, port_age: int | None) -> tuple[str, int | None]:
+async def lock_diagnosis_target(db, host_id: int, runbook_id: int) -> None:
+    """Reserve even an absent running row until the insert or fix claim commits."""
+    await db.execute(
+        "SELECT pg_advisory_xact_lock(?, hashtext(?))",
+        (0x44495447, f"{host_id}:{runbook_id}"),  # DITG
+    )
+
+
+async def lock_fix_source(db, event: dict, rule: dict, port_age: int | None) -> str:
     """Lock the source before inserting. A concurrent clear either wins here
     or withdraws the new proposal in the very transaction that ends the alert."""
     source = event["evidence"]
     host_id = event["host_id"]
     if event["alert_id"]:
         cursor = await db.execute(
-            """SELECT id FROM monitoring_alerts WHERE id = ? AND host_id = ? AND fix_generation = ?
+            """SELECT id, dedup_key FROM monitoring_alerts WHERE id = ? AND host_id = ? AND fix_generation = ?
                AND state = 'open' AND acknowledged = 0 AND cleared_at IS NULL AND resolved_at IS NULL
                AND metric = ? AND alert_type = ? AND rule_id IS NOT DISTINCT FROM ? FOR SHARE""",
             (event["alert_id"], host_id, event["generation"], source["metric"], source["alert_type"], source["rule_id"]),
         )
-        if not await cursor.fetchone():
-            return "ended", None
+        alert = await cursor.fetchone()
+        if not alert:
+            return "ended"
+        if port_age is not None:
+            from netcontrol.interface_rules import interface_of_alert
+
+            if interface_of_alert(alert["dedup_key"]) != (host_id, source["if_name"]):
+                return "port_changed"
     if event["run_id"]:
+        if not event["alert_id"]:
+            await lock_diagnosis_target(db, host_id, source["runbook_id"])
         cursor = await db.execute(
             """SELECT r.id FROM diagnosis_runs r JOIN diagnosis_runbooks b ON b.id = r.runbook_id
                WHERE r.id = ? AND r.host_id = ? AND r.status = 'finished' AND b.version = r.runbook_version
+               AND r.alert_id IS NOT DISTINCT FROM ? AND r.alert_generation IS NOT DISTINCT FROM ?
+               AND r.runbook_id = ? AND r.runbook_version = ? AND r.finding_code = ?
                AND (r.alert_id IS NOT NULL OR NOT EXISTS (SELECT 1 FROM diagnosis_runs n
-                    WHERE n.host_id = r.host_id AND n.runbook_id = r.runbook_id AND n.status = 'finished' AND n.id > r.id))
+                    WHERE n.host_id = r.host_id AND n.runbook_id = r.runbook_id
+                    AND (n.status = 'running' OR (n.status = 'finished' AND n.id > r.id))))
                FOR SHARE OF r, b""",
-            (event["run_id"], host_id),
+            (event["run_id"], host_id, event["alert_id"], event["generation"],
+             source["runbook_id"], source["runbook_version"], source["finding_code"]),
         )
         if not await cursor.fetchone():
-            return "superseded", None
+            return "superseded"
     cursor = await db.execute(
         """SELECT f.id FROM fix_rules f JOIN hosts h ON h.group_id = f.inventory_group_id
            JOIN saved_jobs s ON s.id = f.saved_job_id AND s.version = f.saved_job_version AND s.playbook_id = f.playbook_id
            JOIN saved_job_credentials c ON c.user_id = f.owner_id AND c.saved_job_id = s.id AND c.credential_id = f.credential_id
+           JOIN credentials cr ON cr.id = c.credential_id AND cr.owner_id = f.owner_id AND cr.is_service = 0
+           JOIN playbooks pb ON pb.id = f.playbook_id
            WHERE f.id = ? AND f.revision = ? AND f.enabled = 1 AND h.id = ? AND h.device_type = ? AND h.ip_address = ?
-           FOR SHARE OF f, h, s, c""",
-        (rule["id"], rule["revision"], host_id, source["device_type"], source["ip_address"]),
+           AND h.serial_number = ? AND h.group_id = ?
+           FOR SHARE OF f, h, s, c, cr, pb""",
+        (rule["id"], rule["revision"], host_id, source["device_type"], source["ip_address"],
+         source.get("serial_number"), source["group_id"]),
     )
     if not await cursor.fetchone():
-        return "changed", None
+        return "changed"
     if port_age is not None and await _port_index(db, source, port_age) != source["interface_index"]:
-        return "port_changed", None
+        return "port_changed"
     metric = source.get("metric") or source.get("finding_code", "")
     if await _dbcore.is_alert_suppressed(host_id, metric, source["group_id"]):
-        return "suppressed", None
-    await db.execute("SELECT id FROM fix_limits WHERE id = 2 FOR UPDATE")
+        return "suppressed"
+    return ""
+
+
+async def _reserve(db, event: dict, rule: dict, plan: dict, port_age: int | None) -> tuple[str, int | None]:
+    reason = await lock_fix_source(db, event, rule, port_age)
+    if reason:
+        return reason, None
+    control = await db.execute("SELECT generation FROM fix_limits WHERE id = 2 AND enabled = 1 FOR UPDATE")
+    if not plan.get("switch_generation") or await fetch_scalar(control) != plan["switch_generation"]:
+        return "stopped", None
+    host_id = event["host_id"]
     snapshot = json.dumps(plan, sort_keys=True)
     cursor = await db.execute(
         """SELECT id, state, plan_json FROM fix_proposals WHERE alert_id = ? AND generation = ? AND host_id = ?
@@ -267,6 +304,7 @@ async def settle_fix_event(event: dict, outcome: str, *, rule=None, plan=None, p
 _LIVE = """
     FROM fix_proposals p
     JOIN fix_events e ON e.id = p.event_id
+    JOIN fix_limits lmt ON lmt.id = 2 AND lmt.enabled = 1 AND lmt.generation = (p.plan_json::jsonb->>'switch_generation')::bigint
     JOIN fix_rules f ON f.id = p.rule_id AND f.revision = p.revision AND f.enabled = 1
     JOIN users u ON u.id = f.owner_id AND u.disabled = 0
     JOIN hosts h ON h.id = p.host_id AND h.group_id = f.inventory_group_id
@@ -276,7 +314,7 @@ _LIVE = """
     LEFT JOIN alert_rules ar ON ar.id = (f.definition_json::jsonb->'trigger'->>'alert_rule_id')::int
     LEFT JOIN diagnosis_runs r ON r.id = e.run_id AND r.host_id = h.id AND r.status = 'finished'
     LEFT JOIN diagnosis_runbooks b ON b.id = r.runbook_id AND b.version = r.runbook_version
-    WHERE p.state = 'pending' AND p.expires_at > NOW()
+    WHERE p.state IN ('pending', 'approved') AND p.expires_at > NOW()
     AND h.device_type = e.evidence_json::jsonb->>'device_type' AND h.ip_address = e.evidence_json::jsonb->>'ip_address'
     AND (f.definition_json::jsonb->'trigger'->>'alert_rule_id' IS NULL OR (ar.enabled = 1 AND ar.id = a.rule_id))
     AND (p.alert_id IS NULL OR (a.state = 'open' AND a.acknowledged = 0 AND a.cleared_at IS NULL AND a.resolved_at IS NULL))
@@ -290,6 +328,10 @@ async def withdraw_old_fixes() -> None:
     """Reconcile unstarted work after expiry, deletion, suppression or edits."""
     db = await _dbcore.get_db()
     try:
+        # Serialize observation through cancellation with approvals and claims.
+        # A silence observed here must stick even if lifted before a slot opens.
+        async with db.atomic():
+            await db.execute("SELECT id FROM fix_limits WHERE id = 2 FOR UPDATE")
         cursor = await db.execute(
             """SELECT p.id, h.group_id, h.id AS host_id, COALESCE(a.metric, r.finding_code) AS metric"""
             + _LIVE  # nosec B608 - constant joins
@@ -302,9 +344,10 @@ async def withdraw_old_fixes() -> None:
                 r["id"] for r in rows if suppression_matches(silences, r["host_id"], r["metric"], r["group_id"])
             ]
         await db.execute(
-            """UPDATE fix_proposals SET ended_at = NOW(),
+            """UPDATE fix_proposals SET ended_at = NOW(), actor = 'system',
+                      reason = CASE WHEN expires_at <= NOW() THEN 'deadline' ELSE 'source_changed' END,
                       state = CASE WHEN expires_at <= NOW() THEN 'expired' ELSE 'stale' END
-               WHERE state = 'pending' AND (id = ANY(?::bigint[]) OR id NOT IN (SELECT p.id """
+               WHERE state IN ('pending', 'approved') AND (id = ANY(?::bigint[]) OR id NOT IN (SELECT p.id """
             + _LIVE + "))",  # nosec B608 - constant joins
             (suppressed,),
         )
@@ -321,6 +364,12 @@ async def delete_expired_fixes(retention_days: int) -> None:
         """ended_at < NOW() - make_interval(days => ?::int)
            AND NOT EXISTS (SELECT 1 FROM monitoring_alerts a WHERE a.id = fix_proposals.alert_id
                            AND a.fix_generation = fix_proposals.generation AND a.state = 'open')""",
+        age,
+    )
+    await _dbcore.chunked_delete(
+        "fix_transitions",
+        "recorded_at < NOW() - make_interval(days => ?::int) AND NOT EXISTS "
+        "(SELECT 1 FROM fix_proposals p WHERE p.id = fix_transitions.proposal_id)",
         age,
     )
     await _dbcore.chunked_delete(
@@ -344,7 +393,9 @@ async def list_pending_fixes(
 ) -> list[dict]:
     access, args = saved_job_access_condition(viewer_id, access_group_ids)
     params = list(args)
-    where = [access] if access else []
+    where = ["p.state = 'pending'"]
+    if access:
+        where.append(access)
     if not monitoring:
         where.append("p.alert_id IS NULL")
     condition, values = rule_scope
@@ -372,7 +423,7 @@ async def list_pending_fixes(
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
-            """SELECT p.id, p.host_id, p.alert_id, e.run_id, p.expires_at, e.observed_at, h.group_id,
+            """SELECT p.id, p.revision, p.host_id, p.alert_id, e.run_id, p.expires_at, e.observed_at, h.group_id,
                       h.hostname, s.name AS job_name, s.version AS job_version, u.username AS requester,
                       f.owner_id, f.definition_json::jsonb->>'name' AS rule_name, p.plan_json,
                       COALESCE(a.metric, r.finding_code) AS metric, r.finding_code,

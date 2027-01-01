@@ -257,7 +257,7 @@ from netcontrol.routes.federation import (
     federation_sync_loop,
     router as federation_router,
 )
-from netcontrol.routes.fix_rules import router as fix_rules_router
+from netcontrol.routes.fix_rules import approvals_router as fix_approvals_router, router as fix_rules_router
 from netcontrol.routes.flow_collector import (
     FLOW_COLLECTOR_CONFIG,
     _cancel_aggregation_task as _cancel_flow_aggregation_task,
@@ -3110,6 +3110,10 @@ app.include_router(
 app.include_router(
     fix_rules_router,
     dependencies=[Depends(require_auth), Depends(require_feature_method("jobs"))],
+)
+app.include_router(
+    fix_approvals_router,
+    dependencies=[Depends(require_auth), Depends(require_feature("jobs"))],
 )
 # Job schedules: reading needs jobs; a preview and every change jobs.write.
 app.include_router(

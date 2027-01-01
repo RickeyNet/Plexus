@@ -163,6 +163,17 @@ job is launched; a refused launch answers `403`.
 
 ### Proposed fixes
 
+**Live fixes are unavailable in this release.** Plexus blocks activation
+until it can check recovery after a job. Even a previously enabled server
+cannot start a fix or authorize a write without the matching recovery check.
+Admins can still stop fixes and release interrupted reservations in
+**Delegator > Approvals**.
+
+When recovery checks are available, an admin can enable fixes after all
+queue servers have been upgraded. Fixes start off. Each server must already
+trust the device's SSH key for its management address on port 22 in the
+server account's `~/.ssh/known_hosts`. A missing or changed key stops a fix.
+
 An enabled rule under `/api/fix-rules` can suggest a saved job for one
 device. A rule matches either an alert type and metric or a
 [diagnosis finding](diagnosis-runbooks.md#proposed-fixes) by runbook, version
@@ -173,7 +184,7 @@ alerts or findings.
 Open the alert or the finished diagnosis to see the job version, device,
 resolved inputs, requester, recovery check and expiry. You need **Jobs** and
 access to the saved job and device, plus **Monitoring** for a linked alert.
-The proposal is a preview. It does not queue a job or contact the device.
+The proposal alone does not queue a job or contact the device.
 
 Reviewers see a single notice linking to **Delegator > Approvals**. The list
 (`GET /api/fix-rules/proposals/pending`) requires `jobs.approve`, write
@@ -181,13 +192,57 @@ access to the device and membership in a reviewer group if the rule names
 one. The requester and anyone who started a linked diagnosis cannot review
 their own proposal.
 
+**Approve fix** queues the exact live job once, using the requester's
+remembered personal credential. **Deny fix** ends the proposal. The job
+shows the approver and links to the alert when you can read it. The
+requester or an admin can open the job and choose **Cancel fix**. Retry
+and editing are unavailable. A new change needs a new proposal.
+
+The queue checks the match, device, job, inputs, both people's rights and
+maintenance window again. A blocking window leaves the proposal pending.
+Confirm a warning explicitly. A new warning or block in the queue cancels
+the job. A rule may require an active window even if no window blocks changes.
+For a standalone diagnosis, the latest finding must still apply and a
+read-only device check must confirm the fault. An unreadable check stops the job.
+
 Acknowledging, clearing or resolving the alert withdraws the suggestion.
 Repeated readings do not create another proposal or extend its 15-minute
 deadline. A new occurrence after a clear can qualify again. The rule uses
 the new reading's severity, even if the previous occurrence escalated.
-Silenced devices and conflicting matches produce no proposal. Plexus allows one pending fix
+Silenced devices and conflicting matches produce no proposal. A silence
+detected while a fix waits in the queue cancels it permanently. Plexus allows one pending fix
 per device and at most three new proposals per device and 60 overall in a
 rolling hour. Excess matches are skipped.
+
+Up to four fixes can run at once, subject to the normal job queue limit.
+The 15-minute deadline includes queue time. A start counts even if the job
+fails: one per device every 30 minutes and 20 overall in a rolling hour.
+Job success alone does not prove recovery.
+
+**Stop all fixes** cancels pending and queued changes. Running fixes stop
+before their next write. Inspect the device for partial changes: a command
+already sent cannot be recalled. Enabling fixes again never replays old
+events. If the runner stops responding, its slot stays reserved. An admin
+must confirm the runner has stopped and inspect the device before choosing
+**Confirm inspection** on the job or under **Delegator > Approvals**.
+The latter lists the original device address and serial number, if recorded,
+even if the device or saved job has been deleted. Confirmation records the
+inspection and frees the slot. It never restarts the job.
+
+API (signed-in session and CSRF protection for changes):
+
+```text
+GET /api/fix-rules/proposals/{id}
+POST /api/fix-rules/proposals/{id}/decision
+GET /api/fix-rules/control
+PUT /api/fix-rules/control
+```
+
+Send `revision` and `decision` (`approve`, `deny`, `cancel` or `inspected`).
+For a warning, pass the displayed `gate.ack` as `warning_ack`. Optional
+comments are masked. The admin control lists interrupted reservations and
+accepts `{"enabled": false}` to stop. Enabling returns 409 while
+`recovery_available` is false.
 
 ### Approvals
 

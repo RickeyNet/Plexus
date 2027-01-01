@@ -40,6 +40,7 @@ import {
   type JobStreamLine,
 } from './helpers';
 import { formatJobInputs } from './jobInputs';
+import { FixOrigin } from './ProposedFix';
 import { SavedJobFromJobModal } from './SavedJobFromJobModal';
 
 interface Props {
@@ -223,13 +224,13 @@ export function JobOutputModal({ jobId, onClose, onRetried }: Props) {
                 text={() => shownEvents.map(eventLine).join('\n')}
                 disabled={shownEvents.length === 0}
               />
-              {canSave && (
+              {canSave && !job?.fix_proposal_id && (
                 <button type="button" className="btn btn-secondary" onClick={() => setShowSave(true)}>Save Job</button>
               )}
-              {!isFinished && (
+              {!isFinished && !job?.fix_proposal_id && (
                 <button type="button" className="btn btn-danger" onClick={handleCancel}>Cancel Job</button>
               )}
-              {isJobRetryable(effectiveStatus) && (
+              {!job?.fix_proposal_id && isJobRetryable(effectiveStatus) && (
                 <BusyButton className="btn btn-primary" busy={retryMut.isPending} busyLabel="Retrying…" onClick={handleRetry}>
                   Retry
                 </BusyButton>
@@ -268,6 +269,7 @@ export function JobOutputModal({ jobId, onClose, onRetried }: Props) {
           {savedAs && (
             <Callout tone="success">Saved as &apos;{savedAs}&apos;. Launch it again under Delegator &gt; Saved Jobs.</Callout>
           )}
+          {job.fix_proposal_id && <FixOrigin id={job.fix_proposal_id} canCancel={canSave} admin={auth?.role === 'admin'} />}
           {fromSavedJob && (
             <div className="text-muted" style={{ fontSize: '0.85rem', marginBottom: '0.5rem', overflowWrap: 'anywhere' }}>
               From saved job: {fromSavedJob}

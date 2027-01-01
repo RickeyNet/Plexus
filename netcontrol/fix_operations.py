@@ -2,16 +2,52 @@
 
 from __future__ import annotations
 
+import hashlib
+import inspect
 import ipaddress
+import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import cache
+from pathlib import Path
 
 from routes.runner import get_playbook_class
 from templates.playbooks import netflow_enable
 
 from netcontrol import interface_rules, job_inputs
-from netcontrol.drivers import registered_device_types
+from netcontrol.drivers import get_driver, registered_device_types
+
+
+def digest(value: object) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+@cache
+def _implementation(cls: type) -> str:
+    return digest(inspect.getsource(cls))
+
+
+def task_identity(playbook: dict, schema: list[dict], device_type: str) -> str:
+    runner = get_playbook_class(playbook["filename"])
+    if not runner:
+        raise InvalidOperation("Missing fix runner.")
+    driver: type = type(get_driver(device_type))
+    return digest([
+        playbook["filename"], playbook.get("content"), schema, _implementation(runner),
+        _implementation(driver),
+    ])
+
+
+def trusted_keys(address: str) -> list[str]:
+    """Pin only keys already trusted by the server account, never learn on use."""
+    try:
+        from paramiko import HostKeys
+
+        keys = HostKeys(str(Path.home() / ".ssh" / "known_hosts")).lookup(address)
+        return sorted(digest(key.get_base64()) for key in keys.values()) if keys else []
+    except (ImportError, OSError, ValueError):
+        return []
 
 
 class InvalidOperation(ValueError):
@@ -71,6 +107,18 @@ OPERATIONS: dict[type, FixOperation] = {
         validate_fixed=_netflow,
     ),
 }
+
+
+# Only implemented post-job recovery checks belong here. A declared rule
+# check, preflight probe or timeout to "unknown" is not a recovery worker.
+RECOVERY_CHECKS: frozenset[tuple[str, str]] = frozenset()
+RECOVERY_UNAVAILABLE = "Live fixes are unavailable until recovery checks are installed."
+
+
+def recovery_available(verification: dict | None = None) -> bool:
+    if verification is None:
+        return any((op.check, op.success) in RECOVERY_CHECKS for op in OPERATIONS.values())
+    return (verification.get("check"), verification.get("success")) in RECOVERY_CHECKS
 
 
 def reviewed_operation(playbook: dict, schema: list[dict], device_types: list[str]) -> FixOperation:

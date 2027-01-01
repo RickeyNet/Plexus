@@ -11,7 +11,7 @@ import { canUseFeature, resolveTab, visibleTabs } from '@/lib/tabGating';
 
 import { tabFromRoutePath } from './helpers';
 import { JobsTab } from './JobsTab';
-import { FixReviewList } from './ProposedFix';
+import { FixControl, FixReviewList } from './ProposedFix';
 import { SCHEDULE_PATH, scheduleIdFromPath } from './schedules';
 import { workflowRunIdFromPath } from './workflows';
 
@@ -68,7 +68,7 @@ const TAB_HELP: Record<Tab, { title: string; text: string; guide?: string }> = {
   },
   approvals: {
     title: 'Approve Held Jobs',
-    text: 'Proposed fixes show the exact change for review before a job exists. Jobs already waiting for approval can be approved or denied by someone other than the requester.',
+    text: 'Approve or deny a proposed fix for one device. Approval queues the saved job once, as the requester. Plexus checks the device, inputs and maintenance window again before it starts.',
     guide: 'Running-Jobs#proposed-fixes',
   },
   commands: {
@@ -167,6 +167,7 @@ export function Jobs() {
         {tab === 'saved' && <SavedJobsTab />}
         {tab === 'schedules' && <SchedulesTab />}
         {tab === 'workflows' && <WorkflowsTab />}
+        {tab === 'approvals' && auth?.role === 'admin' && <FixControl />}
         {tab === 'approvals' && canUseFeature('jobs', auth) && <FixReviewList />}
         {tab === 'approvals' && <ApprovalsTab />}
         {tab === 'commands' && <CommandsTab />}

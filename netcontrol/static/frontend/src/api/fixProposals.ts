@@ -1,10 +1,12 @@
 /** Single-device suggestions. The server only puts eligible reviewers in the inbox. */
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiRequest } from './client';
 
 export interface FixProposal {
   id: number;
+  revision: number;
+  gate: { block?: string; warning?: string; ack?: string };
   host_id: number;
   hostname: string;
   if_name: string | null;
@@ -30,4 +32,48 @@ export function useFixInbox() {
     queryFn: ({ signal }) => apiRequest('/fix-rules/proposals/pending', { signal }),
     refetchInterval: 15_000,
   });
+}
+
+export function useFixDecision() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...body }: {
+      id: number; revision: number; decision: 'approve' | 'deny' | 'cancel' | 'inspected'; warning_ack?: string;
+    }) => apiRequest<{ job_id: number | null }>(`/fix-rules/proposals/${id}/decision`, { method: 'POST', body }),
+    onSettled: () => {
+      for (const key of ['fix-proposals', 'jobs', 'job-queue', 'job']) void qc.invalidateQueries({ queryKey: [key] });
+    },
+  });
+}
+
+export function useFixStatus(id: number) {
+  return useQuery({
+    queryKey: ['fix-proposals', id],
+    queryFn: ({ signal }) => apiRequest<{
+      revision: number; alert_id: number | null; state: string; interrupted: boolean; stop_requested: number;
+    }>(`/fix-rules/proposals/${id}`, { signal }),
+    retry: false,
+    refetchInterval: 15_000,
+  });
+}
+
+export function useFixControl() {
+  const qc = useQueryClient();
+  const control = useQuery({
+    queryKey: ['fix-proposals', 'control'],
+    queryFn: ({ signal }) => apiRequest<{
+      enabled: number;
+      recovery_available: boolean;
+      interrupted: {
+        id: number; revision: number; job_id: number; host_id: number; started_at: string;
+        ip_address: string; serial_number: string | null;
+      }[];
+    }>('/fix-rules/control', { signal }),
+    refetchInterval: 15_000,
+  });
+  const change = useMutation({
+    mutationFn: (enabled: boolean) => apiRequest('/fix-rules/control', { method: 'PUT', body: { enabled } }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['fix-proposals'] }),
+  });
+  return { control, change };
 }

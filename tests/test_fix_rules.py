@@ -1,17 +1,22 @@
-"""Fix rule API: real saved jobs and scope, no device access or queue dispatch."""
+"""Fix rules, review and guarded queue claims with no device access."""
 
 from __future__ import annotations
 
 import asyncio
 
+import asyncpg
+import httpx
 import pytest
 import routes.database as db
-from netcontrol import fix_matcher, fix_operations as ops, interface_rules
+from netcontrol import fix_execution, fix_matcher, fix_operations as ops, interface_rules
+from netcontrol.routes import jobs
 from routes.crypto import encrypt
 from routes.runner import BasePlaybook, register_playbook
 from starlette.testclient import TestClient
+from templates.playbooks import _common
 from templates.playbooks.netflow_enable import NetflowEnabler
 
+import pg_raw
 from mcp_helpers import admin_client, user_client
 
 API = "/api/fix-rules"
@@ -51,6 +56,15 @@ def _ok(response, status=200):
     return response.json()
 
 
+def test_fix_activation_requires_installed_recovery(monkeypatch, request):
+    admin = admin_client(monkeypatch, request)
+    control = _ok(admin.get(API + "/control"))
+    assert not control["enabled"] and not control["recovery_available"]
+    assert admin.put(API + "/control", json={"enabled": True}).status_code == 409
+    assert _ok(admin.get(API + "/control")) == control
+    assert not _ok(admin.put(API + "/control", json={"enabled": False}))["enabled"]
+
+
 @pytest.fixture
 def env(monkeypatch, request):
     # Drive the matcher one pass at a time, including with two servers.
@@ -59,7 +73,11 @@ def env(monkeypatch, request):
 
     monkeypatch.setattr("netcontrol.app.fix_match_loop", idle)
     monkeypatch.setitem(ops.OPERATIONS, _PortJob, PORT)
+    monkeypatch.setattr(ops, "RECOVERY_CHECKS", frozenset((op.check, op.success) for op in ops.OPERATIONS.values()))
+    monkeypatch.setattr(ops, "trusted_keys", lambda address: ["lab-key"])
     admin = admin_client(monkeypatch, request)
+    assert not _ok(admin.get(API + "/control"))["enabled"]
+    assert _ok(admin.put(API + "/control", json={"enabled": True}))["enabled"]
     owner = user_client(admin, "fix-owner", features=WRITE)
 
     async def seed():
@@ -487,6 +505,394 @@ INBOX = API + "/proposals/pending"
 REVIEW = ["jobs", "jobs.approve", "monitoring"]
 PORT_NAME = "GigabitEthernet1/0/7"
 TRAFFIC = {"kind": "alert", "alert_type": "threshold", "metric": "if_utilization_pct"}
+
+
+@pytest.fixture
+def reviewer(env, monkeypatch):
+    async def hold():
+        pass
+
+    monkeypatch.setattr(jobs, "kick_job_queue", hold)
+    return user_client(env["admin"], "lab-reviewer", features=REVIEW)
+
+
+@pytest.fixture
+def proposal(env, export_job, reviewer):
+    rule = _enable(env, **export_job, trigger=TRAFFIC, approver_group_ids=[], require_change_window=False)
+    alert = asyncio.run(db.create_monitoring_alert(env["host"], None, "threshold", TRAFFIC["metric"], "high"))
+    assert asyncio.run(fix_matcher.match_pass()) == 1
+    [p] = _ok(reviewer.get(INBOX))
+    assert p["alert_id"] == alert
+    return {**p, "reviewer": reviewer, "rule": rule, "path": f"{API}/proposals/{p['id']}"}
+
+
+def _decide(p, decision="approve", *, client=None, **fields):
+    return (client or p["reviewer"]).post(
+        p["path"] + "/decision", json={"decision": decision, "revision": p["revision"], **fields},
+    )
+
+
+async def _claim(job_id):
+    job = await db.get_job(job_id)
+    hosts = await jobs._resolve_job_hosts(job)
+    return await fix_execution.start(job, NetflowEnabler, hosts, {}, jobs._stored_params(job["parameters"]))
+
+
+@pytest.mark.parametrize("stage", ["approval", "start", "write"])
+def test_fix_missing_recovery_blocks_live_work(proposal, monkeypatch, stage):
+    job_id = _ok(_decide(proposal))["job_id"] if stage != "approval" else None
+    guard = asyncio.run(_claim(job_id)) if stage == "write" else None
+    # Another operation being ready cannot authorize this one.
+    monkeypatch.setattr(ops, "RECOVERY_CHECKS", frozenset({(PORT.check, PORT.success)}))
+    if stage == "approval":
+        assert _decide(proposal).status_code == 409
+        assert not asyncio.run(db.get_all_jobs())
+    elif stage == "start":
+        assert not asyncio.run(_claim(job_id))
+        assert asyncio.run(db.get_job(job_id))["status"] == "cancelled"
+    else:
+        with pytest.raises(RuntimeError, match="Inspect"):
+            asyncio.run(guard.before_write())
+
+
+def test_fix_silence_withdraws_approval_while_waiting(env, proposal):
+    job_id = _ok(_decide(proposal))["job_id"]
+    assert _ok(proposal["reviewer"].get(INBOX)) == []
+    asyncio.run(fix_matcher.match_pass())
+    assert asyncio.run(db.get_job(job_id))["status"] == "queued"
+    silence = asyncio.run(db.create_alert_suppression("Lab work", "2099-01-01 00:00:00", host_id=env["host"]))
+    asyncio.run(fix_matcher.match_pass())
+    asyncio.run(db.delete_alert_suppression(silence))
+    assert asyncio.run(db.get_job(job_id))["status"] == "cancelled"
+    assert not asyncio.run(_claim(job_id))
+    assert _decide(proposal).status_code == 409
+
+
+def test_fix_inspection_after_saved_job_deletion(env, proposal):
+    admin = env["admin"]
+    job_id = _ok(_decide(proposal))["job_id"]
+    guard = asyncio.run(_claim(job_id))
+    assert guard and asyncio.run(db.fix_capacity_full(1))
+    _ok(env["owner"].delete(f"{JOBS}/{proposal['saved_job_id']}"))
+    assert _decide(proposal, "inspected", client=admin).status_code == 409
+    asyncio.run(pg_raw.execute(
+        "UPDATE fix_proposals SET heartbeat_at = NOW() - INTERVAL '2 minutes' WHERE id = $1", proposal["id"],
+    ))
+    asyncio.run(db.reconcile_fixes())
+    assert proposal["reviewer"].get(API + "/control").status_code == 403
+    assert _decide(proposal, "inspected").status_code == 403
+    [lost] = _ok(admin.get(API + "/control"))["interrupted"]
+    assert lost["job_id"] == job_id and lost["id"] == proposal["id"] and lost["ip_address"] == "192.0.2.40"
+    assert _decide(proposal, "inspected", client=admin, revision=lost["revision"] + 1).status_code == 409
+    assert asyncio.run(db.fix_capacity_full(1))
+    _ok(_decide(proposal, "inspected", client=admin))
+    assert not _ok(admin.get(API + "/control"))["interrupted"]
+    assert not asyncio.run(db.fix_capacity_full(1))
+    assert asyncio.run(db.get_job(job_id))["end_reason"] == "interrupted"
+    assert _decide(proposal, "inspected", client=admin).status_code == 409
+    audits = asyncio.run(db.get_audit_events(category="jobs", user="admin"))
+    assert [a["action"] for a in audits if a["action"] == "fix.inspected" and f"job={job_id}" in a["detail"]] == ["fix.inspected"]
+    with pytest.raises(RuntimeError):
+        asyncio.run(guard.before_write())
+
+
+@pytest.mark.parametrize("insert_first", [True, False])
+def test_fix_standalone_claim_serializes_diagnosis_creation(env, export_job, reviewer, monkeypatch, insert_first):
+    trigger = _busy_trigger(env["owner"])
+    _enable(env, **export_job, trigger=trigger, approver_group_ids=[], require_change_window=False)
+    book = asyncio.run(db.get_diagnosis_runbook(trigger["runbook_id"]))
+    host = {"id": env["host"]}
+    run = asyncio.run(db.create_diagnosis_run(book, host, started_by=""))
+    assert asyncio.run(db.finish_diagnosis_step(run, 1, "pass", "sample"))
+    assert asyncio.run(db.finish_diagnosis_run(run, "finished", "busy", "Device busy"))
+    assert asyncio.run(fix_matcher.match_pass()) == 1
+    [p] = _ok(reviewer.get(INBOX))
+    job_id = _ok(_decide({**p, "reviewer": reviewer, "path": f"{API}/proposals/{p['id']}"}))["job_id"]
+
+    async def probe(*args):
+        if insert_first:
+            assert await db.create_diagnosis_run(book, host, started_by="")
+        return True
+
+    monkeypatch.setattr(fix_execution, "_confirm_fault", probe)
+    if insert_first:
+        assert not asyncio.run(_claim(job_id))
+        assert asyncio.run(db.get_job(job_id))["status"] == "cancelled"
+        return
+
+    async def race():
+        ready = asyncio.Event()
+
+        async def insert_on_other_server():
+            await ready.wait()
+            conn = await db.get_db()
+            try:
+                await conn.execute("SET LOCAL lock_timeout = '1s'")
+                with pytest.raises(asyncpg.LockNotAvailableError):
+                    await db.create_diagnosis_run(book, host, started_by="")
+            finally:
+                await conn.close()
+
+        other = asyncio.create_task(insert_on_other_server())
+        claim = db.claim_fix_job
+
+        async def between_check_and_claim(conn, row):
+            ready.set()
+            await other
+            return await claim(conn, row)
+
+        monkeypatch.setattr(db, "claim_fix_job", between_check_and_claim)
+        guard = await _claim(job_id)
+        assert guard and await db.create_diagnosis_run(book, host, started_by="")
+        with pytest.raises(RuntimeError):
+            await guard.before_write()
+
+    asyncio.run(race())
+
+
+def test_fix_approve_queue_once_and_guard_writes(env, proposal, monkeypatch):
+    p = proposal
+    assert _decide(p, revision=p["revision"] + 1).status_code == 409
+    assert _decide(p, inputs={"device_id": 77}).status_code == 422
+    job_id = _ok(_decide(p, comment="private text"))["job_id"]
+    job = asyncio.run(db.get_job(job_id))
+    assert job["status"] == "queued" and job["approval_status"] == "approved"
+    assert job["fix_proposal_id"] == p["id"] and job["saved_job_id"] == p["saved_job_id"]
+    assert job["credential_id"] == env["cred"] and job["launched_by"] == "fix-owner"
+    assert job["approved_by"] == "lab-reviewer" and "private text" not in str(job)
+    assert jobs._stored_params(job["parameters"]) == p["inputs"] and job["dry_run"] == 0
+    assert _ok(env["owner"].get(p["path"]))["alert_id"] == p["alert_id"]
+    assert _decide(p).status_code == 409
+    assert not asyncio.run(db.start_job(job_id))
+    assert env["owner"].post(f"/api/jobs/{job_id}/cancel").status_code == 409
+    started = []
+
+    async def run(self, *args):
+        await self.before_write()
+        started.append(self)
+
+    async def dispatch():
+        queued = await db.get_job(job_id)
+        await jobs._start_queued_job(queued)
+        await asyncio.gather(*list(jobs._running_job_tasks.values()))
+        await jobs._start_queued_job(queued)
+        assert job_id not in await db.reap_orphaned_running_jobs()
+
+    monkeypatch.setattr(fix_execution.FixRunner, "run", run)
+    asyncio.run(dispatch())
+    assert len(started) == 1
+    assert _ok(p["reviewer"].get(p["path"]))["state"] == "running"
+    _ok(env["admin"].put(API + "/control", json={"enabled": False}))
+    with pytest.raises(RuntimeError, match="Inspect"):
+        asyncio.run(started[0].before_write())
+    assert not asyncio.run(_claim(job_id))
+
+
+def test_fix_deny_and_hidden_replay(env, proposal):
+    p = proposal
+    other = user_client(env["admin"], "hidden-fix", features=REVIEW, write_groups=[env["other"]])
+    reader = user_client(env["admin"], "read-fix", features=REVIEW, read_groups=[env["group"]])
+    assert _decide(p, client=other).status_code == 404
+    assert _decide(p, client=reader).status_code == 403
+    assert _decide(p, client=env["owner"]).status_code == 403
+    assert _ok(_decide(p, "deny"))["job_id"] is None
+    assert _decide(p, client=other).status_code == 404
+    assert other.get(p["path"]).status_code == 404
+    assert _decide(p).status_code == 409
+    assert _ok(p["reviewer"].get(p["path"]))["state"] == "denied"
+    assert not asyncio.run(db.get_all_jobs())
+
+
+def test_fix_simultaneous_approvals(env, proposal):
+    other = user_client(env["admin"], "lab-reviewer-two", features=REVIEW)
+
+    async def race():
+        transport = httpx.ASGITransport(app=other.raw.app)
+
+        async def decide(client):
+            async with httpx.AsyncClient(
+                transport=transport, base_url=str(client.raw.base_url), cookies=client.raw.cookies,
+            ) as http:
+                return await http.post(
+                    proposal["path"] + "/decision", headers={"X-CSRF-Token": client._csrf},
+                    json={"revision": proposal["revision"], "decision": "approve"},
+                )
+
+        return await asyncio.gather(decide(proposal["reviewer"]), decide(other))
+
+    assert sorted(r.status_code for r in asyncio.run(race())) == [200, 409]
+    [job] = asyncio.run(db.get_all_jobs())
+    decision = _ok(other.get(proposal["path"]))
+    assert decision["job_id"] == job["id"] and decision["decided_by"] == job["approved_by"]
+
+
+@pytest.mark.parametrize("change", [
+    "ended", "input", "device", "reviewer", "owner", "limit", "window", "disable", "stop", "expiry",
+    "credential", "library", "host_key", "version", "suppressed",
+])
+def test_fix_invalidated_in_queue(env, proposal, change, monkeypatch):
+    p = proposal
+    job_id = _ok(_decide(p))["job_id"]
+    if change == "ended":
+        asyncio.run(db.acknowledge_monitoring_alert(p["alert_id"], "operator"))
+    elif change == "input":
+        asyncio.run(pg_raw.execute("UPDATE jobs SET parameters = '{}' WHERE id = $1", job_id))
+    elif change == "device":
+        asyncio.run(db.update_host_serial(env["host"], "REPLACED"))
+    elif change == "library":
+        monkeypatch.setattr(ops.netflow_enable, "NETMIKO_AVAILABLE", False)
+    elif change == "host_key":
+        monkeypatch.setattr(ops, "trusted_keys", lambda address: ["different-key"])
+    elif change == "credential":
+        asyncio.run(pg_raw.execute("DELETE FROM saved_job_credentials WHERE saved_job_id = $1", p["saved_job_id"]))
+    elif change == "version":
+        asyncio.run(pg_raw.execute("UPDATE saved_jobs SET version = version + 1 WHERE id = $1", p["saved_job_id"]))
+    elif change == "suppressed":
+        asyncio.run(db.create_alert_suppression("Lab work", "2099-01-01 00:00:00", host_id=env["host"]))
+    elif change in ("owner", "reviewer"):
+        user = asyncio.run(db.get_user_by_username("fix-owner" if change == "owner" else "lab-reviewer"))
+        asyncio.run(db.set_user_groups(user["id"], []))
+    elif change == "limit":
+        _previous_start(env["host"])
+    elif change == "window":
+        _closed_window(env)
+    elif change == "disable":
+        _ok(_switch(env["owner"], p["rule"], 2, False))
+    elif change == "expiry":
+        asyncio.run(pg_raw.execute("UPDATE fix_proposals SET expires_at = NOW() WHERE id = $1", p["id"]))
+    else:
+        for enabled in (False, True):
+            _ok(env["admin"].put(API + "/control", json={"enabled": enabled}))
+    assert not asyncio.run(_claim(job_id))
+    assert asyncio.run(db.get_job(job_id))["status"] == "cancelled"
+    assert _decide(p, client=env["admin"]).status_code == 409
+
+
+def _previous_start(host):
+    asyncio.run(pg_raw.execute(
+        """INSERT INTO fix_proposals (event_id, host_id, rule_id, revision, plan_json, state, started_at, expires_at, ended_at)
+           VALUES (-1, $1, 1, 1, '{}', 'unknown', NOW() - INTERVAL '29 minutes', NOW(), NOW())""", host,
+    ))
+
+
+def _closed_window(env, policy="block_outside_window"):
+    return asyncio.run(db.create_maintenance_window(
+        "Lab window", "2099-01-01 01:00:00", "2099-01-01 02:00:00", group_ids=[env["group"]], policy=policy,
+    ))
+
+
+def test_fix_limit_and_window_leave_pending(env, proposal):
+    p = proposal
+    window = _closed_window(env)
+    assert _ok(p["reviewer"].get(INBOX))[0]["gate"]["block"]
+    assert _decide(p).status_code == 409
+    asyncio.run(db.delete_maintenance_window(window))
+    _previous_start(env["host"])
+    assert _decide(p).status_code == 409
+    assert _ok(p["reviewer"].get(p["path"]))["state"] == "pending"
+    assert not asyncio.run(db.get_all_jobs())
+
+
+def test_fix_shared_rolling_hour_limit(proposal):
+    asyncio.run(pg_raw.execute(
+        """INSERT INTO fix_proposals (event_id, host_id, rule_id, revision, plan_json, state, started_at, expires_at, ended_at)
+           SELECT -i, -i, 1, 1, '{}', 'unknown', NOW() - INTERVAL '59 minutes', NOW(), NOW()
+           FROM generate_series(1,20) AS i"""
+    ))
+    assert _decide(proposal).status_code == 409
+    asyncio.run(pg_raw.execute("UPDATE fix_proposals SET started_at = NOW() - INTERVAL '61 minutes' WHERE event_id = -1"))
+    assert _ok(_decide(proposal))["job_id"]
+
+
+def test_fix_stop_between_driver_commands(proposal, monkeypatch):
+    job_id = _ok(_decide(proposal))["job_id"]
+    sent = []
+
+    class Connection:
+        def send_config_set(self, commands, **kwargs):
+            sent.extend(commands)
+            asyncio.run(db.set_fix_control(False, "lab-admin", ""))
+
+    async def execute(*args):
+        session = _common.DeviceSession(NetflowEnabler(), Connection(), "192.0.2.40", "lab-edge", _common.SessionRecord())
+        with pytest.raises(RuntimeError, match="Inspect"):
+            await session.configure(["first", "second"])
+        assert session.changed and not session.saved
+        await db.finish_job(job_id, status="failed")
+
+    monkeypatch.setattr(jobs, "_run_job", execute)
+    guard = asyncio.run(_claim(job_id))
+    asyncio.run(guard.run())
+    assert sent == ["first"]
+    assert _ok(proposal["reviewer"].get(proposal["path"]))["state"] == "unknown"
+
+
+def test_fix_warning_bound_to_verdict(env, proposal):
+    p = proposal
+    window = _closed_window(env, "warn_outside_window")
+    ack = _ok(p["reviewer"].get(INBOX))[0]["gate"]["ack"]
+    assert _decide(p).status_code == 409
+    assert _ok(_decide(p, warning_ack=ack))["job_id"]
+    asyncio.run(db.delete_maintenance_window(window))
+    _closed_window(env, "warn_outside_window")
+    [job] = asyncio.run(db.get_queued_jobs())
+    assert not asyncio.run(_claim(job["id"]))
+    assert asyncio.run(db.get_job(job["id"]))["status"] == "cancelled"
+
+
+def test_fix_ended_before_approval(proposal):
+    asyncio.run(db.acknowledge_monitoring_alert(proposal["alert_id"], "operator"))
+    assert _decide(proposal).status_code == 409
+    assert not asyncio.run(db.get_all_jobs())
+
+
+def test_fix_capacity_wait_and_interrupted_runner(env, proposal):
+    job_id = _ok(_decide(proposal))["job_id"]
+    asyncio.run(pg_raw.execute(
+        """INSERT INTO fix_proposals (event_id, host_id, rule_id, revision, plan_json, state, started_at, expires_at, heartbeat_at)
+           SELECT -i, -i, 1, 1, '{}', 'running', NOW(), NOW(), NOW() FROM generate_series(1,4) AS i"""
+    ))
+    assert not asyncio.run(_claim(job_id))
+    assert asyncio.run(db.get_job(job_id))["status"] == "queued"
+    asyncio.run(pg_raw.execute("UPDATE fix_proposals SET state = 'unknown' WHERE event_id = -1"))
+    guard = asyncio.run(_claim(job_id))
+    assert guard
+    asyncio.run(pg_raw.execute(
+        "UPDATE fix_proposals SET heartbeat_at = NOW() - INTERVAL '2 minutes' WHERE id = $1", proposal["id"],
+    ))
+    asyncio.run(db.reconcile_fixes())
+    assert not asyncio.run(_claim(job_id))
+    assert asyncio.run(db.fix_capacity_full(10))
+    assert _decide(proposal, "inspected").status_code == 403
+    _ok(_decide(proposal, "inspected", client=env["admin"]))
+    assert not asyncio.run(db.fix_capacity_full(10))
+    assert not asyncio.run(db.finish_job(job_id, status="success"))
+    assert asyncio.run(db.get_job(job_id))["end_reason"] == "interrupted"
+    with pytest.raises(RuntimeError):
+        asyncio.run(guard.before_write())
+
+
+def test_fix_owner_cancel_and_replay(env, proposal):
+    job_id = _ok(_decide(proposal))["job_id"]
+    assert _decide(proposal, "cancel").status_code == 403
+    _ok(_decide(proposal, "cancel", client=env["owner"]))
+    assert not asyncio.run(_claim(job_id))
+    assert asyncio.run(db.get_job(job_id))["status"] == "cancelled"
+    assert _decide(proposal).status_code == 409
+
+
+def test_fix_stop_never_drains_pre_stop_events(env, proposal):
+    host = env["host"]
+    admin = env["admin"]
+    assert proposal["reviewer"].put(API + "/control", json={"enabled": False}).status_code == 403
+    asyncio.run(db.create_monitoring_alert(host, None, "threshold", TRAFFIC["metric"], "before", dedup_key="before"))
+    _ok(admin.put(API + "/control", json={"enabled": False}))
+    asyncio.run(db.create_monitoring_alert(host, None, "threshold", TRAFFIC["metric"], "during", dedup_key="during"))
+    _ok(admin.put(API + "/control", json={"enabled": True}))
+    assert not asyncio.run(fix_matcher.match_pass())
+    assert _decide(proposal).status_code == 409
+    assert not _ok(admin.get(INBOX))
+    assert not asyncio.run(db.get_all_jobs())
 
 
 def _enable(env, **changes):

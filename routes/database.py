@@ -19,6 +19,7 @@ Tables:
                         with) and saved_job_credentials (each user's own credential for it; migration 0261)
     fix_rules         - versioned suggestions for a saved job, disabled by default (migration 0287)
     fix_events, fix_proposals - durable sources and single-device review inbox (migration 0288)
+    fix_transitions  - decisions, starts and stops of approved fixes (migration 0289)
     job_schedules     - a saved job run once or on a calendar as its creator (migration 0265)
     job_schedule_runs - what a schedule decided for each start that came due: a job, or why none
                         (migration 0266), and whether its notice was settled (migration 0267)
@@ -601,6 +602,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     launched_by     TEXT    DEFAULT 'admin',
     -- The saved job it was launched from (NULL: none, or deleted); migration 0261.
     saved_job_id    INTEGER REFERENCES saved_jobs(id) ON DELETE SET NULL,
+    fix_proposal_id BIGINT,
     -- The workflow run and the step of it this job was made for (NULL: none);
     -- migration 0271.
     workflow_run_id INTEGER REFERENCES workflow_runs(id) ON DELETE SET NULL,
@@ -713,6 +715,17 @@ CREATE TABLE IF NOT EXISTS fix_proposals (
     rule_id INTEGER NOT NULL,
     revision INTEGER NOT NULL,
     plan_json TEXT NOT NULL,
+    job_id INTEGER,
+    decided_by_id INTEGER,
+    decided_by TEXT,
+    decided_at TIMESTAMPTZ,
+    warning_ack TEXT,
+    started_at TIMESTAMPTZ,
+    runner_token TEXT,
+    heartbeat_at TIMESTAMPTZ,
+    stop_requested INTEGER NOT NULL DEFAULT 0,
+    actor TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT '',
     state TEXT NOT NULL DEFAULT 'pending',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     expires_at TIMESTAMPTZ NOT NULL,
@@ -721,7 +734,21 @@ CREATE TABLE IF NOT EXISTS fix_proposals (
 
 CREATE TABLE IF NOT EXISTS fix_limits (
     id INTEGER PRIMARY KEY,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    generation BIGINT NOT NULL DEFAULT 1,
     overflow BIGINT NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS fix_transitions (
+    id BIGINT PRIMARY KEY AUTOINCREMENT,
+    proposal_id BIGINT NOT NULL,
+    revision INTEGER NOT NULL,
+    job_id INTEGER,
+    actor TEXT NOT NULL,
+    previous_state TEXT,
+    state TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    recorded_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
 );
 
 -- Job schedules: a saved job run once or on a calendar, as the person who
@@ -5721,6 +5748,7 @@ from routes.db.dynamic_groups import *  # noqa: E402,F403
 from routes.db.endpoint_tracking import *  # noqa: E402,F403
 from routes.db.escalation_policies import *  # noqa: E402,F403
 from routes.db.export_templates import *  # noqa: E402,F403
+from routes.db.fix_execution import *  # noqa: E402,F403
 from routes.db.fix_proposals import *  # noqa: E402,F403
 from routes.db.fix_rules import *  # noqa: E402,F403
 from routes.db.flows import *  # noqa: E402,F403

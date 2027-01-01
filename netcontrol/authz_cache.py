@@ -30,11 +30,24 @@ import functools
 import logging
 import os
 from collections.abc import Awaitable, Callable, Hashable
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from typing import Any
 
 from netcontrol.secrets_providers.base import TTLCache
 
 LOGGER = logging.getLogger("plexus.authz_cache")
+_fresh = ContextVar("fresh_authz", default=False)
+
+
+@asynccontextmanager
+async def fresh_permissions():
+    """Read grants from the database at a cross-server execution boundary."""
+    token = _fresh.set(True)
+    try:
+        yield
+    finally:
+        _fresh.reset(token)
 
 # Seconds an entry lives (``APP_AUTHZ_CACHE_TTL``); 0 turns the cache off.
 DEFAULT_TTL = 20.0
@@ -112,7 +125,7 @@ async def get_or_load(key: Hashable, loader: Callable[[], Awaitable[Any]]) -> An
     """The cached value of ``key``, else ``await loader()`` (stored unless
     an invalidation ran meanwhile). The value must be immutable."""
     ttl = ttl_seconds()
-    if ttl <= 0:
+    if ttl <= 0 or _fresh.get():
         return await loader()
     try:
         hit = _CACHE.get(key)

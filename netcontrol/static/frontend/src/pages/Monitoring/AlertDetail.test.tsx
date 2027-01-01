@@ -217,7 +217,7 @@ describe('AlertDetail', () => {
     state.result = ok({
       ...DETAIL,
       fix_proposal: {
-        id: 9, host_id: 7, hostname: 'lab-edge', if_name: 'GigabitEthernet1/0/7',
+        id: 9, revision: 2, gate: {}, host_id: 7, hostname: 'lab-edge', if_name: 'GigabitEthernet1/0/7',
         alert_id: 42, run_id: null, metric: 'interface_critical_down', finding_code: null,
         observed_at: '2027-01-01 00:00:00', expires_at: '2027-01-01 00:15:00',
         rule_name: 'Restore port', requester: 'lab-operator', saved_job_id: 3,

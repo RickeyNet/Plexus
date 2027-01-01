@@ -1,7 +1,7 @@
-"""Fix rule CRUD and offline preview (/api/fix-rules, jobs + jobs.write).
+"""Fix rule CRUD, offline preview and scoped review (/api/fix-rules).
 
 Read scope follows the source, inventory group and saved job. Only the
-requester can author a rule; an admin can also stop it. No dispatch here.
+requester can author a rule; an admin can also stop it.
 """
 
 from __future__ import annotations
@@ -23,10 +23,10 @@ from netcontrol import (
     job_inputs,
     monitoring_mode,
 )
-from netcontrol.approvals import require_different_approver
+from netcontrol.approvals import APPROVAL_COMMENT_MAX
 from netcontrol.maintenance_schedule import suppression_matches
 from netcontrol.managed_targets import may_send_credential
-from netcontrol.object_scope import request_scope, require_group, require_row, scoped, sql_condition
+from netcontrol.object_scope import request_scope, require_group, require_row, scope_exempt, scoped, sql_condition
 from netcontrol.routes import monitoring, saved_jobs
 from netcontrol.routes.jobs import JOB_APPROVE_FEATURE, plan_launch
 from netcontrol.routes.playbooks import effective_input_schema
@@ -34,6 +34,7 @@ from netcontrol.routes.shared import (
     _audit,
     _corr_id,
     _session_user_id,
+    admin_session,
     caller_features,
     request_session,
     require_any_feature,
@@ -114,6 +115,17 @@ class SwitchRule(_Body):
     enabled: bool
 
 
+class FixDecision(_Body):
+    revision: Id
+    decision: Literal["approve", "deny", "cancel", "inspected"]
+    warning_ack: str = Field(default="", max_length=64)
+    comment: str = Field(default="", max_length=APPROVAL_COMMENT_MAX)
+
+
+class FixControl(_Body):
+    enabled: bool
+
+
 async def _record(request: Request, action: str, rule_id: int | None, revision: int | None = None) -> None:
     await _audit(
         "jobs",
@@ -151,6 +163,7 @@ async def _operator(request: Request):
 
 
 router = APIRouter(prefix="/api/fix-rules", dependencies=[Depends(_operator)])
+approvals_router = APIRouter(prefix="/api/fix-rules/proposals", dependencies=[Depends(_operator)])
 
 
 def _invalid(field: str, reason: str) -> HTTPException:
@@ -275,7 +288,8 @@ async def _target(body: FixRule, job: dict, source: _Source, group: dict, host_i
 
 
 async def _validate(
-    request: Request, body: FixRule, *, target_id: int | None = None, interface_index: int | None = None
+    request: Request, body: FixRule, *, target_id: int | None = None, interface_index: int | None = None,
+    credential: bool = True, target_device_type: str | None = None,
 ) -> tuple[int, int, dict]:
     """Check a one-device live plan as its requester, without launching it."""
     group = await require_group(request, body.inventory_group_id, write=True)
@@ -329,7 +343,7 @@ async def _validate(
             inputs=inputs,
         ),
     )
-    plan = await plan_launch(launch, request)
+    plan = await plan_launch(launch, request, credential=credential)
     if (
         plan.playbook != playbook
         or plan.dry_run
@@ -351,7 +365,12 @@ async def _validate(
         # output, prompt text or secret fields enter a review snapshot.
         if any(field["type"] == "secret" for field in schema):
             raise _invalid("saved_job_id", "A fix cannot include secret inputs.")
-        return credential_id, playbook["id"], {"inputs": plan.inputs, "priority": plan.priority}
+        if plan.parameters != plan.inputs or target_device_type not in body.device_types:
+            raise _invalid("input_bindings", "A fix cannot substitute stored inputs.")
+        return credential_id, playbook["id"], {
+            "inputs": plan.inputs, "priority": plan.priority, "filename": playbook["filename"],
+            "task_identity": fix_operations.task_identity(playbook, schema, target_device_type),
+        }
     preview = {key: None if operation.bindings[key] == "interface_index" else value for key, value in inputs.items()}
     return (
         credential_id,
@@ -424,6 +443,8 @@ async def list_fixes(request: Request):
 async def pending_fixes(request: Request, *, alert_id: int | None = None, run_id: int | None = None) -> list[dict]:
     """Source pages show readable plans. The inbox is narrower: only the
     signed-in people who can review them, checked again on every refresh."""
+    from netcontrol.fix_execution import require_reviewer, window_review
+
     inbox = alert_id is None and run_id is None
     features = await caller_features(request)
     if features is not None and ("jobs" not in features or (inbox and JOB_APPROVE_FEATURE not in features)):
@@ -451,21 +472,21 @@ async def pending_fixes(request: Request, *, alert_id: int | None = None, run_id
         plan = json.loads(row.pop("plan_json"))
         starters = json.loads(row.pop("starters") or "[]")
         owner_id = row.pop("owner_id")
-        row.pop("group_id")
+        group_id = row.pop("group_id")
         if inbox:
-            groups = plan["approver_group_ids"]
-            if groups and not caller.access_groups.intersection(groups):
-                continue
             starters.append([owner_id, row["requester"]])
-            if any(user_id == caller.user_id for user_id, _ in starters):
-                continue
             try:
-                for _, name in starters:
-                    require_different_approver(caller.username, name)
+                require_reviewer(caller, plan["approver_group_ids"], starters)
             except HTTPException:
                 continue
+        gate = await window_review(row["id"], row["revision"], group_id, plan["require_change_window"])
+        if not plan.get("host_keys"):
+            gate["block"] = "The server has no trusted SSH key for this device."
+        if not fix_operations.recovery_available(plan["verification"]):
+            gate["block"] = fix_operations.RECOVERY_UNAVAILABLE
         result.append({
             **row,
+            "gate": gate,
             "inputs": plan["inputs"],
             "saved_job_id": plan["saved_job_id"],
             "verification": plan["verification"],
@@ -480,6 +501,55 @@ async def pending_fixes(request: Request, *, alert_id: int | None = None, run_id
 async def review_inbox(request: Request):
     await require_any_feature(request, JOB_APPROVE_FEATURE)
     return await pending_fixes(request)
+
+
+ProposalId = Annotated[int, Path(gt=0, lt=2**63)]
+
+
+@approvals_router.post("/{proposal_id}/decision")
+@scoped("fix_proposal")
+async def decide_fix(proposal_id: ProposalId, body: FixDecision, request: Request):
+    from netcontrol.fix_execution import decide
+
+    try:
+        return await decide(request, proposal_id, body)
+    except TimeoutError:
+        raise HTTPException(409, "The proposal could not be approved in time.") from None
+
+
+@approvals_router.get("/{proposal_id}")
+@scoped("fix_proposal")
+async def fix_status(proposal_id: ProposalId, request: Request):
+    from netcontrol.fix_execution import _access
+
+    p = await db.fix_context(proposal_id)
+    await _access(request, p, "read")
+    if not p:
+        raise HTTPException(404, "Fix proposal not found")
+    return {k: p[k] for k in (
+        "id", "revision", "alert_id", "run_id", "host_id", "state", "job_id", "decided_by",
+        "decided_at", "started_at", "stop_requested", "interrupted", "reason",
+    )}
+
+
+@router.get("/control")
+@scope_exempt("Installation-wide admin stop switch")
+async def read_control(request: Request):
+    await admin_session(request)
+    return {
+        **await db.fix_control(),
+        "recovery_available": fix_operations.recovery_available(),
+        "interrupted": await db.interrupted_fixes(),
+    }
+
+
+@router.put("/control")
+@scope_exempt("Installation-wide admin stop switch")
+async def switch_control(body: FixControl, request: Request):
+    session = await admin_session(request)
+    if body.enabled and not fix_operations.recovery_available():
+        raise HTTPException(409, fix_operations.RECOVERY_UNAVAILABLE)
+    return await db.set_fix_control(body.enabled, session["user"], _corr_id(request))
 
 
 @router.get("/{rule_id}")

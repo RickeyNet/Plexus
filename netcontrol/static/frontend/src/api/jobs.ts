@@ -128,6 +128,7 @@ export type JobApprovalStatus = 'not_required' | 'pending' | 'approved' | 'denie
 
 export interface Job {
   id: number;
+  fix_proposal_id?: number | null;
   playbook_id?: number;
   playbook_name?: string;
   group_name?: string;

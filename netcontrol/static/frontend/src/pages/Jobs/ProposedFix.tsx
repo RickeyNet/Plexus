@@ -1,7 +1,9 @@
 /** The same immutable plan on its alert, diagnosis and review pages. */
 import { Link } from 'react-router';
 
-import { type FixProposal, useFixInbox } from '@/api/fixProposals';
+import { type FixProposal, useFixControl, useFixDecision, useFixInbox, useFixStatus } from '@/api/fixProposals';
+import { BusyButton } from '@/components/BusyButton';
+import { useDialogs } from '@/components/DialogProvider-context';
 import { QueryError } from '@/components/QueryError';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { alertDetailLink } from '@/lib/healthReason';
@@ -26,7 +28,117 @@ export function ProposedFix({ fix, inbox = false }: { fix: FixProposal; inbox?: 
         This job would change the device. Nothing has been queued. {fix.require_change_window && 'A change window is required. '}
         Expires {formatBackendDateTime(fix.expires_at)}.
       </div>
+      {inbox && <ReviewActions fix={fix} />}
     </section>
+  );
+}
+
+function ReviewActions({ fix }: { fix: FixProposal }) {
+  const { confirm, alert } = useDialogs();
+  const decide = useFixDecision();
+  async function send(decision: 'approve' | 'deny') {
+    const approve = decision === 'approve';
+    if (!await confirm({
+      title: `${approve ? 'Approve' : 'Deny'} fix #${fix.id}`,
+      message: approve
+        ? `Run "${fix.job_name}" live on ${fix.hostname}? This can interrupt service. ${fix.gate.warning ?? ''}`
+        : `Deny "${fix.job_name}" on ${fix.hostname}? This proposal cannot be reopened.`,
+      confirmLabel: approve ? (fix.gate.warning ? 'Acknowledge and approve' : 'Approve fix') : 'Deny fix',
+      confirmVariant: 'danger',
+    })) return;
+    try {
+      const result = await decide.mutateAsync({
+        id: fix.id, revision: fix.revision, decision, warning_ack: approve ? fix.gate.ack : undefined,
+      });
+      if (result.job_id) await alert({ message: `Fix #${fix.id} approved. Job #${result.job_id} was queued for ${fix.requester}.` });
+    } catch (e) {
+      await alert({ message: (e as Error).message, variant: 'error' });
+    }
+  }
+  return (
+    <>
+      {fix.gate.block && <strong>{fix.gate.block}</strong>}
+      {fix.gate.warning && <strong>{fix.gate.warning}</strong>}
+      <div className="btn-group">
+        <BusyButton className="btn btn-secondary btn-sm" busy={decide.isPending} onClick={() => void send('deny')}>Deny fix</BusyButton>
+        <BusyButton className="btn btn-primary btn-sm" busy={decide.isPending} disabled={!!fix.gate.block}
+          onClick={() => void send('approve')}>Approve fix</BusyButton>
+      </div>
+    </>
+  );
+}
+
+export function FixControl() {
+  const { control, change } = useFixControl();
+  const { confirm, alert } = useDialogs();
+  if (control.isError) return <QueryError what="fix controls" query={control} />;
+  if (!control.data) return null;
+  const enabled = !!control.data.enabled;
+  const { recovery_available: available, interrupted } = control.data;
+  const label = enabled ? 'Stop all fixes' : 'Enable fixes';
+  async function toggle() {
+    if (await confirm({
+      title: label, confirmLabel: label, confirmVariant: 'danger',
+      message: enabled
+        ? 'Cancel pending and queued fixes and stop running fixes at their next safe point? Commands already sent may have changed a device.'
+        : 'Allow new proposals from enabled rules? Approved fixes can change devices. Every queue server must support fix approvals.',
+    })) change.mutate(!enabled, { onError: (e) => void alert({ message: e.message, variant: 'error' }) });
+  }
+  return (
+    <div className="card card-sm stack stack-sm">
+      <div>
+        {available ? `Fixes are ${enabled ? 'enabled' : 'off'} across this installation.`
+          : 'Live fixes are unavailable until recovery checks are installed.'}{' '}
+        {(enabled || available) && (
+          <BusyButton className={enabled ? 'btn btn-danger btn-sm' : 'btn btn-secondary btn-sm'} busy={change.isPending}
+            onClick={() => void toggle()}>{label}</BusyButton>
+        )}
+      </div>
+      {interrupted.map((fix) => (
+        <div key={fix.id}>
+          Interrupted fix #{fix.id} · Job #{fix.job_id} · Started {formatBackendDateTime(fix.started_at)}.
+          {' '}Original device #{fix.host_id}: {fix.ip_address}{fix.serial_number && ` (serial ${fix.serial_number})`}.{' '}
+          <FixAction id={fix.id} revision={fix.revision} inspect />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function FixAction({ id, revision, inspect }: { id: number; revision: number; inspect: boolean }) {
+  const decide = useFixDecision();
+  const { confirm, alert } = useDialogs();
+  const label = inspect ? 'Confirm inspection' : 'Cancel fix';
+  async function act() {
+    if (await confirm({
+      title: `${label} #${id}`, confirmLabel: label, confirmVariant: 'danger',
+      message: inspect ? 'Have you confirmed the runner stopped and inspected the device for partial changes? This releases its reservation.'
+        : 'Stop this fix at the next safe point? Check the device for changes already made.',
+    })) decide.mutate({ id, revision, decision: inspect ? 'inspected' : 'cancel' },
+      { onError: (e) => void alert({ message: e.message, variant: 'error' }) });
+  }
+  return (
+    <BusyButton className="btn btn-danger btn-sm" busy={decide.isPending}
+      onClick={() => void act()}>{label}</BusyButton>
+  );
+}
+
+export function FixOrigin({ id, canCancel, admin }: { id: number; canCancel: boolean; admin: boolean }) {
+  const { data, isError } = useFixStatus(id);
+  if (!data || isError) return null;
+  const running = data.state === 'running';
+  const inspect = running && data.interrupted;
+  return (
+    <div>
+      Fix #{id}: {inspect ? 'Runner not responding. Inspect the device.'
+        : running && data.stop_requested ? 'Stop requested. Check for partial changes.'
+        : data.state === 'unknown' ? 'Outcome unknown. Inspect the device.' : data.state}
+      {data.alert_id && <> · <Link to={alertDetailLink(data.alert_id)}>Alert #{data.alert_id}</Link></>}
+      {' '}
+      {(inspect ? admin : canCancel && !data.stop_requested && (running || data.state === 'approved')) && (
+        <FixAction id={id} revision={data.revision} inspect={inspect} />
+      )}
+    </div>
   );
 }
 

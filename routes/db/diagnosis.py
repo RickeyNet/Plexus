@@ -28,7 +28,7 @@ from netcontrol.schedule_wake import FIX_MATCH_WAKE
 import routes.database as _dbcore
 from routes.database import rows_to_list
 from routes.db.command_runs import STALE_SECONDS
-from routes.db.fix_proposals import record_fix_event
+from routes.db.fix_proposals import lock_diagnosis_target, record_fix_event
 
 __all__ = [
     "SERVER_LOCK_SPACE",
@@ -290,6 +290,11 @@ async def create_diagnosis_run(
     finding and every step skipped."""
     db = await _dbcore.get_db()
     try:
+        if not skip:
+            # Start the transaction before the SELECT; the reservation lasts
+            # through the commit below, including creation of the step rows.
+            async with db.atomic():
+                await lock_diagnosis_target(db, int(host["id"]), runbook["id"])
         cursor = await db.execute(
             "INSERT INTO diagnosis_runs "
             "(runbook_id, runbook_name, runbook_version, host_id, hostname, alert_id, path_test_id, started_by, server, "
