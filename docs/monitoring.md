@@ -832,7 +832,10 @@ reads the device.
 A **device definition** is a YAML file that says how one
 kind of SNMP device is read: its CPU, memory and uptime objects, its power
 supply, fan and temperature tables, and readings special to it. The poll
-finds the definition by the host's device type. The first one covers the
+finds the definition by the host's device type. The
+[Device definitions](device-definitions.md) guide lists every kind Plexus
+recognises with what is read from it, and says how to add, test and share a
+definition. The first one covers the
 Fortinet FortiGate, and reads exactly what Plexus read from a FortiGate
 before. Three more cover kinds of switch Plexus did not know: Dell
 SmartFabric OS10 (`dell_os10`), Extreme Networks ExtremeXOS

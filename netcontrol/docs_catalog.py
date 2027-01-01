@@ -124,6 +124,7 @@ PAGES: list[tuple[str, list[tuple[str, str]]]] = [
         [
             ("Dashboard", "docs/dashboard.md"),
             ("Monitoring", "docs/monitoring.md"),
+            ("Device-Definitions", "docs/device-definitions.md"),
             ("Syslog-Rules", "docs/syslog-rules.md"),
             ("SNMP-Traps", "docs/snmp-traps.md"),
             ("Graph-Templates", "docs/graph-templates.md"),

@@ -105,3 +105,10 @@ None of the three has a category (no printer or sensor category exists).
    A refused file, missing or orphan walk, uncited object, unapproved text
    or different result fails the suite. Update the vendor guide and
    [coverage matrix](../../docs/vendor-monitoring-coverage.md) for new coverage.
+5. Run `python tools/device_definitions_guide.py` after adding or changing a
+   YAML file. It rewrites the list of makes in the
+   [user guide](../../docs/device-definitions.md) from the files; never edit
+   that section by hand. CI runs it with `--check` and fails when a file
+   does not load or the list differs. A new health kind gets its words in
+   `KIND_LABELS` there; a new reader keyed by device type, a row in
+   `TYPE_READERS`.
