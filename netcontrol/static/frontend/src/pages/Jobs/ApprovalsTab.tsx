@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-import { useApproveJob, useDenyJob, useJobApprovals, type Job } from '@/api/jobs';
+import { describeRemotePlan, useApproveJob, useDenyJob, useJobApprovals, type Job } from '@/api/jobs';
 import { ApprovalSection } from '@/components/ApprovalSection';
 import { Badge } from '@/components/Badge';
 import { useDialogs } from '@/components/DialogProvider-context';
@@ -83,6 +83,9 @@ export function ApprovalRow({ job }: { job: Job }) {
         {jobTargetLabel(job)} • requested by {job.launched_by || 'unknown'}
         {job.queued_at && <> • {formatBackendDateTime(job.queued_at)}</>}
       </div>
+      {job.remote_plan && <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+        {describeRemotePlan(JSON.parse(job.remote_plan))}
+      </div>}
       {inputs && (
         <div className="text-muted" style={{ fontSize: '0.85rem', marginBottom: '0.5rem', overflowWrap: 'anywhere' }}>
           Inputs: {inputs}

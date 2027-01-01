@@ -1,0 +1,405 @@
+"""Single-release job ledger. No payload, SSH login or agent text is ever persisted."""
+
+import json
+import secrets
+from collections import Counter
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+
+import routes.database as _dbcore
+from routes.db.change_events import emit_object_change, fetch_object_snapshot, wants_object_type
+from routes.db.jobs import announce_job_created, insert_job_row
+from routes.runner import host_concurrency_limit
+
+__all__ = [
+    "set_job_policy", "set_job_pin", "job_pins", "create_remote_job", "take_job_dispatcher",
+    "admit_remote_job", "remote_job_offer", "remote_job_attempt", "remote_job_transition",
+    "settle_remote_job", "remote_job_results", "uncertain_attempts", "job_input_versions",
+]
+
+_OPEN = ("waiting", "offered", "issued")
+_MESSAGES = {
+    "issued": "Released once to the assigned worker.",
+    "success": "Succeeded.",
+    "failed": "Device task failed.",
+    "not_started": "Not started. Check the poller, permissions and device assignment.",
+    "unknown": "Outcome unknown — check the device before retrying.",
+    "cancelled": "Cancelled. Changes already made were not reversed.",
+    "connecting": "Opening a verified SSH session.",
+    "connected": "SSH connected.",
+    "configuring": "Applying configuration.",
+    "saving": "Saving configuration.",
+    "waiting": "Waiting for the device.",
+    "gap": "Output incomplete. Some progress updates were lost.",
+}
+
+
+@asynccontextmanager
+async def _transaction():
+    conn = await _dbcore.get_db()
+    try:
+        async with conn.atomic():
+            yield conn
+        await conn.commit()
+    finally:
+        await conn.close()
+
+
+async def _one(conn, sql, params=()):
+    row = await (await conn.execute(sql, params)).fetchone()
+    return dict(row) if row else None
+
+
+async def _now(conn) -> int:
+    row = await _one(conn, "SELECT FLOOR(EXTRACT(EPOCH FROM clock_timestamp())) AS seconds")
+    return int(row["seconds"])
+
+
+async def set_job_policy(poller_id: int, generation: int, peer: str, groups: list[int], grants: list[int]) -> bool:
+    async with _transaction() as conn:
+        updated = await conn.execute(
+            """UPDATE remote_pollers SET job_peer=?, job_groups=?, job_secrets=?, job_generation=job_generation+1,
+               job_seen=NULL, job_contract='' WHERE id=? AND job_generation=? AND (enabled=1 OR ?='')""",
+            (peer, json.dumps(groups), json.dumps(grants), poller_id, generation, peer),
+        )
+        return updated.rowcount == 1
+
+
+async def set_job_pin(host_id: int, address: str, port: int, fingerprint: str) -> None:
+    async with _transaction() as conn:
+        await conn.execute(
+            """INSERT INTO job_ssh_pins(host_id,address,port,fingerprint) VALUES(?,?,?,?)
+               ON CONFLICT(host_id) DO UPDATE SET address=excluded.address,port=excluded.port,
+               fingerprint=excluded.fingerprint""", (host_id, address, port, fingerprint),
+        )
+
+
+async def job_pins(host_ids: list[int]) -> dict[int, dict]:
+    conn = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await conn.execute(
+            "SELECT * FROM job_ssh_pins WHERE host_id = ANY(CAST(? AS INTEGER[]))", (host_ids,)
+        )
+        return {row["host_id"]: dict(row) for row in await cursor.fetchall()}
+    finally:
+        await conn.close()
+
+
+async def uncertain_attempts(host_ids: list[int], exclude: int = 0) -> dict[int, int]:
+    """A replacement job must acknowledge the last unresolved change to each device."""
+    conn = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await conn.execute("""SELECT DISTINCT ON (k.host_id) k.host_id,a.job_id,a.state
+            FROM job_ssh_pins k JOIN job_attempts a ON a.device_key=k.fingerprint OR a.host_id=k.host_id
+            WHERE k.host_id=ANY(CAST(? AS INTEGER[])) AND a.issued_at IS NOT NULL AND a.job_id<>?
+            ORDER BY k.host_id,a.issued_at DESC,a.job_id DESC""", (host_ids, exclude))
+        return {r["host_id"]: r["job_id"] for r in await cursor.fetchall() if r["state"] == "unknown"}
+    finally:
+        await conn.close()
+
+
+async def create_remote_job(plan: dict, nonce: str) -> int | None:
+    """Consume one confirmation and freeze the deduplicated host list in the same commit."""
+    async with _transaction() as conn:
+        await conn.execute("SELECT pg_advisory_xact_lock(hashtext(?))", (nonce,))
+        if await _one(conn, "SELECT id FROM jobs WHERE remote_nonce=?", (nonce,)):
+            return None
+        job_id = await insert_job_row(conn, **plan["job"])
+        await conn.execute("UPDATE jobs SET remote_plan=?,remote_nonce=? WHERE id=?", (json.dumps(plan), nonce, job_id))
+        await conn.executemany(
+            "INSERT INTO job_attempts(attempt,job_id,host_id,poller_id,generation,device_key) VALUES(?,?,?,?,?,?)",
+            [(secrets.token_hex(24), job_id, h["id"], h["poller"], h["generation"], h["fingerprint"])
+             for h in plan["targets"]],
+        )
+    await announce_job_created(job_id)
+    return job_id
+
+
+async def _dispatcher(conn, epoch: int) -> bool:
+    return bool(await _one(conn, "SELECT id FROM job_dispatcher WHERE id=1 AND epoch=? FOR SHARE", (epoch,)))
+
+
+async def take_job_dispatcher() -> int:
+    """A takeover fences the old dispatcher and resolves its running parents before admitting more."""
+    async with _transaction() as conn:
+        row = await _one(conn, """INSERT INTO job_dispatcher(id,epoch) VALUES(1,1)
+            ON CONFLICT(id) DO UPDATE SET epoch=job_dispatcher.epoch+1 RETURNING epoch""")
+        cursor = await conn.execute(
+            "SELECT * FROM jobs WHERE remote_plan IS NOT NULL AND status='running' ORDER BY id FOR UPDATE"
+        )
+        for parent in await cursor.fetchall():
+            await _settle(conn, dict(parent), fence=True)
+        return int(row["epoch"])
+
+
+async def admit_remote_job(job_id: int, epoch: int) -> bool:
+    async with _transaction() as conn:
+        if not await _one(conn, "SELECT id FROM job_dispatcher WHERE id=1 AND epoch=? FOR UPDATE", (epoch,)):
+            return False
+        conflict = await _one(conn, """SELECT old.host_id FROM job_attempts next_attempt
+            JOIN job_attempts old ON (old.host_id=next_attempt.host_id OR old.device_key=next_attempt.device_key)
+                AND old.job_id<>next_attempt.job_id
+            JOIN jobs j ON j.id=old.job_id WHERE next_attempt.job_id=?
+            AND (j.status='running' OR (old.state='unknown' AND old.deadline>?)) LIMIT 1""",
+            (job_id, await _now(conn)))
+        if conflict:
+            raise ValueError("Previous device lease still active")
+        changed = await conn.execute(
+            """UPDATE jobs SET status='running',started_at=? WHERE id=? AND remote_plan IS NOT NULL
+               AND status='queued' AND approval_status IN ('approved','not_required')""",
+            (datetime.now(UTC).isoformat(), job_id),
+        )
+        if changed.rowcount != 1:
+            return False
+        await conn.execute("UPDATE job_attempts SET epoch=?,deadline=? WHERE job_id=? AND state='waiting'",
+                           (epoch, await _now(conn) + 900, job_id))
+        return True
+
+
+async def _peer(conn, peer: dict) -> bool:
+    if not peer["id"]:
+        return True  # Only the local supervisor can supply id zero.
+    return bool(await _one(conn, """SELECT id FROM remote_pollers WHERE id=? AND enabled=1
+        AND job_generation=? AND job_peer=? AND job_peer<>'' AND token_hash=? FOR SHARE""",
+        (peer["id"], peer["job_generation"], peer["job_peer"], peer["token_hash"])))
+
+
+async def remote_job_offer(peer: dict, epoch: int, contract: str, free: bool, *, local_job: int = 0) -> str | None:
+    """A check-in is independent of monitoring. One outstanding slot per site; no host details."""
+    pid = peer["id"]
+    async with _transaction() as conn:
+        if not await _one(conn, "SELECT id FROM job_dispatcher WHERE id=1 AND epoch=? FOR UPDATE", (epoch,)):
+            raise LookupError
+        if not await _peer(conn, peer):
+            raise LookupError
+        if pid:
+            await conn.execute("UPDATE remote_pollers SET job_seen=NOW(),job_contract=? WHERE id=?", (contract, pid))
+        if not free or not contract:
+            return None
+        now = await _now(conn)
+        row = await _one(conn, """SELECT a.* FROM job_attempts a JOIN jobs j ON j.id=a.job_id
+            WHERE a.poller_id=? AND a.generation=? AND a.epoch=? AND j.status='running' AND j.cancelled_at IS NULL
+            AND (?=0 OR j.id=?) AND a.state IN ('waiting','offered','issued')
+            ORDER BY a.issued_at IS NULL, a.state='waiting' ASC, a.job_id,a.host_id LIMIT 1 FOR UPDATE OF a""",
+            (pid, peer["job_generation"], epoch, local_job, local_job))
+        if not row or row["state"] == "issued" or now >= row["deadline"]:
+            return None
+        if row["state"] == "waiting":
+            capacity = await _one(conn, """SELECT COUNT(*) AS total,
+                COUNT(*) FILTER (WHERE job_id=?) AS parent_count FROM job_attempts
+                WHERE epoch=? AND state IN ('issued','offered')""", (row["job_id"], epoch))
+            if capacity["parent_count"] >= host_concurrency_limit() or capacity["total"] >= 32:
+                return None
+            await conn.execute("UPDATE job_attempts SET state='offered',deadline=? WHERE attempt=?",
+                               (min(now + 30, row["deadline"]), row["attempt"]))
+        return str(row["attempt"])
+
+
+async def remote_job_attempt(peer: dict, attempt: str, epoch: int) -> dict | None:
+    conn = await _dbcore.get_db()
+    try:
+        return await _one(conn, """SELECT * FROM job_attempts WHERE attempt=? AND poller_id=? AND generation=?
+            AND epoch=?""", (attempt, peer["id"], peer["job_generation"], epoch))
+    finally:
+        await conn.close()
+
+
+async def _record(conn, row: dict, state: str, receipt: str | None = None) -> None:
+    """Fixed progress codes only: never store a worker-supplied line or parse one as a result."""
+    await conn.execute("UPDATE job_attempts SET state=?,receipt=? WHERE attempt=?", (state, receipt, row["attempt"]))
+    await _event(conn, row, state)
+    row["state"] = state
+
+
+async def _event(conn, row: dict, state: str) -> None:
+    level = "error" if state in ("unknown", "failed", "not_started") else "warning" if state == "gap" else "info"
+    await conn.execute("INSERT INTO job_events(job_id,level,host,message) VALUES(?,?,?,?)",
+                       (row["job_id"], level, f"Device #{row['host_id']}", _MESSAGES[state]))
+
+
+async def job_input_versions(plan: dict, target: dict) -> list[tuple]:
+    """Compare row revisions across slow external resolution without retaining secret data."""
+    conn = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await conn.execute("""SELECT 'login' AS kind,id,xmin::text FROM credentials WHERE id=?
+            UNION ALL SELECT 'secret',id,xmin::text FROM secret_variables WHERE id=ANY(CAST(? AS INTEGER[]))
+            UNION ALL SELECT 'task',id,xmin::text FROM playbooks WHERE id=? ORDER BY 1,2""",
+            (plan["job"]["credential_id"], target["secrets"], plan["job"]["playbook_id"]))
+        return [tuple(r) for r in await cursor.fetchall()]
+    finally:
+        await conn.close()
+
+
+async def _lock_plan(conn, plan: dict) -> None:
+    # Prevent new grants, scope rules, overrides or template variants from
+    # changing a negative lookup. Only lock the selected hosts and sites.
+    await conn.execute("""LOCK TABLE users, auth_settings, access_groups, access_group_features,
+        user_group_memberships, access_group_inventory_scopes, access_group_scope_rules,
+        inventory_groups, host_poller_assignments, group_poller_assignments, job_ssh_pins,
+        templates, playbooks, credentials, secret_variables IN SHARE MODE""")
+    await conn.execute("SELECT id FROM hosts WHERE id=ANY(CAST(? AS INTEGER[])) ORDER BY id FOR SHARE",
+                       (plan["job"]["host_ids"],))
+    await conn.execute("SELECT id FROM remote_pollers WHERE id=ANY(CAST(? AS INTEGER[])) ORDER BY id FOR SHARE",
+                       (sorted({h["poller"] for h in plan["targets"] if h["poller"]}),))
+
+
+async def _release_audit(conn, job, row, target) -> None:
+    # Deliberately separate from forwarded application events. Accessible
+    # only to the central database operator, even after job retention.
+    await conn.execute("""INSERT INTO job_release_audit
+        (job_id,host_id,poller_id,generation,launcher,approver,credential_id,secret_ids,released_at)
+        VALUES(?,?,?,?,?,?,?,?,clock_timestamp())""",
+        (job["id"], row["host_id"], row["poller_id"], row["generation"], job["launched_by"],
+         job.get("approved_by"), job["credential_id"], json.dumps(target["secrets"])))
+
+
+async def _progress(conn, row, sequence, codes) -> int:
+    """Ack the contiguous prefix. Only an explicit gap can skip missing numbers."""
+    last = row["last_sequence"]
+    for number, code in enumerate(codes, sequence):
+        if number <= last:
+            continue
+        if number != last + 1 and code != "gap":
+            break
+        await _event(conn, row, code)
+        last = number
+    if last != row["last_sequence"]:
+        await conn.execute("UPDATE job_attempts SET last_sequence=? WHERE attempt=?", (last, row["attempt"]))
+    return last
+
+
+async def remote_job_transition(peer: dict, attempt: str, epoch: int, job_id: int, action: str, *,
+                                validate=None, versions=None, sequence: int = 0, codes=()) -> int | None:
+    """Commit issue *before* returning. A lost response never makes a second claim possible."""
+    async with _transaction() as conn:
+        if not await _dispatcher(conn, epoch) or not await _peer(conn, peer):
+            return None
+        job = await _one(conn, "SELECT * FROM jobs WHERE id=? FOR UPDATE", (job_id,))
+        row = await _one(conn, """SELECT * FROM job_attempts WHERE attempt=? AND job_id=? AND poller_id=?
+            AND generation=? AND epoch=? FOR UPDATE""", (attempt, job_id, peer["id"], peer["job_generation"], epoch))
+        if not row or not job:
+            return None
+        if row["receipt"] == action and row["last_sequence"] == sequence:
+            return 0
+        now = await _now(conn)
+        if job["status"] != "running" or now >= row["deadline"]:
+            return None
+        if action == "claim":
+            if (row["state"] != "offered" or job["cancelled_at"] or not validate
+                    or job["approval_status"] not in ("approved", "not_required")):
+                return None
+            plan = json.loads(job["remote_plan"])
+            target = next(h for h in plan["targets"] if h["id"] == row["host_id"])
+            await _lock_plan(conn, plan)
+            if (target["poller"] != peer["id"] or target["fingerprint"] != row["device_key"]
+                    or versions != await job_input_versions(plan, target) or not await validate(job)):
+                await _settle(conn, job, fence=True, finalize=False)
+                return None
+            if not await _one(conn, "SELECT 1 FROM job_attempts WHERE job_id=? AND issued_at IS NOT NULL LIMIT 1",
+                              (job_id,)) and await _settle(conn, job, finalize=False) != "running":
+                return None
+            now = await _now(conn)
+            if now >= row["deadline"]:
+                return None
+            await conn.execute("UPDATE job_attempts SET issued_at=?,deadline=? WHERE attempt=?", (now, now + 30, attempt))
+            await _release_audit(conn, job, row, target)
+            await _record(conn, row, "issued")
+            return 30
+        if row["state"] != "issued":
+            return None
+        if action == "progress":
+            return -1 if job["cancelled_at"] else await _progress(conn, row, sequence, codes)
+        if action in ("success", "failed", "unknown", "cancelled"):
+            if sequence < row["last_sequence"]:
+                return None
+            if sequence > row["last_sequence"] and bool(job["cancelled_at"]) == (action == "cancelled"):
+                await _progress(conn, row, sequence, ("gap",))
+        if job["cancelled_at"]:
+            if action == "cancelled":
+                await _record(conn, row, action, action)
+                return 0
+            return None
+        if action == "renew":
+            until = min(now + 30, row["issued_at"] + 900)
+            await conn.execute("UPDATE job_attempts SET deadline=? WHERE attempt=?", (until, attempt))
+            return until - now
+        if action in ("success", "failed", "unknown"):
+            await _record(conn, row, action, action)
+            return 0
+        return None
+
+
+async def _settle(conn, job: dict, *, fence: bool = False, finalize: bool = True) -> str:
+    cursor = await conn.execute("""SELECT a.*, p.job_generation AS current_generation,
+        (p.enabled=1 AND p.job_peer<>'' AND p.job_contract=? AND
+         p.job_seen > clock_timestamp() - INTERVAL '15 seconds') AS fresh FROM job_attempts a
+        LEFT JOIN remote_pollers p ON p.id=a.poller_id WHERE job_id=? ORDER BY host_id FOR UPDATE OF a""",
+        (json.loads(job["remote_plan"])["contract"], job["id"]))
+    rows = [dict(row) for row in await cursor.fetchall()]
+    now = await _now(conn)
+    cancelled = bool(job["cancelled_at"])
+    if not cancelled and not any(r["issued_at"] for r in rows):
+        fence |= any((r["poller_id"] and (not r["fresh"] or r["generation"] != r["current_generation"]))
+                     or (r["deadline"] is not None and r["deadline"] <= now) for r in rows)
+    for row in rows:
+        if row["state"] not in _OPEN:
+            continue
+        revoked = row["poller_id"] and row["generation"] != row["current_generation"]
+        stale = row["poller_id"] and row["state"] == "waiting" and not row["fresh"]
+        if fence or revoked or stale or (row["deadline"] is not None and row["deadline"] <= now):
+            await _record(conn, row, "unknown" if row["state"] == "issued" else "not_started")
+        elif cancelled and row["state"] != "issued":
+            await _record(conn, row, "cancelled")
+    counts = Counter(r["state"] for r in rows)
+    if any(counts[k] for k in _OPEN):
+        return "cancelling" if cancelled else "running"
+    ok = counts["success"]
+    reason = "interrupted" if counts["unknown"] else ""
+    if cancelled:
+        status = "cancelled"
+    elif not any(r["issued_at"] for r in rows):
+        status, reason = "failed", "not_started"
+    elif reason or not ok:
+        status = "failed"
+    else:
+        status = "success" if ok == len(rows) else "partial"
+    if not finalize:
+        # A claim can withdraw all attempts. Leave the parent to its
+        # watcher, which also emits the completion notification once.
+        return status
+    await conn.execute("""UPDATE jobs SET status=?,end_reason=?,finished_at=?,hosts_ok=?,hosts_failed=?,
+        hosts_skipped=? WHERE id=?""", (status, reason, datetime.now(UTC).isoformat(), ok,
+        counts["failed"] + counts["unknown"], counts["not_started"] + counts["cancelled"], job["id"]))
+    return status
+
+
+async def settle_remote_job(job_id: int, epoch: int, *, cancel: str = "", fence: bool = False) -> str | None:
+    async with _transaction() as conn:
+        if not await _dispatcher(conn, epoch):
+            return None
+        job = await _one(conn, "SELECT * FROM jobs WHERE id=? AND remote_plan IS NOT NULL FOR UPDATE", (job_id,))
+        if not job or job["status"] not in ("queued", "pending_approval", "running"):
+            return job["status"] if job else None
+        if cancel and not job["cancelled_at"]:
+            if await _one(conn, """SELECT attempt FROM job_attempts WHERE job_id=?
+                    AND state IN ('waiting','offered','issued') LIMIT 1""", (job_id,)):
+                job["cancelled_at"] = datetime.now(UTC).isoformat()
+                await conn.execute("UPDATE jobs SET cancelled_at=?,cancelled_by=? WHERE id=?",
+                                   (job["cancelled_at"], cancel, job_id))
+                await conn.execute("INSERT INTO job_events(job_id,message) VALUES(?,?)", (job_id, "Cancelling."))
+        status = await _settle(conn, job, fence=fence)
+    if status not in ("running", "cancelling") and wants_object_type("job"):
+        after = await fetch_object_snapshot("job", job_id)
+        if after:
+            await emit_object_change("job", "update", job_id, before={**after, "status": job["status"]}, after=after)
+    return status
+
+
+async def remote_job_results(job_id: int) -> list[dict]:
+    conn = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await conn.execute(
+            "SELECT host_id,poller_id,state,issued_at FROM job_attempts WHERE job_id=? ORDER BY host_id", (job_id,))
+        return _dbcore.rows_to_list(await cursor.fetchall())
+    finally:
+        await conn.close()

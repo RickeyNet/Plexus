@@ -46,7 +46,7 @@ from routes.secret_resolver import (
 )
 
 import netcontrol.routes.state as state
-from netcontrol import job_inputs, job_schedule_guard
+from netcontrol import job_inputs, job_schedule_guard, remote_jobs
 from netcontrol.account_rules import API_TOKEN_USER
 from netcontrol.approvals import ApprovalDecision, decision_audit_detail, require_different_approver
 from netcontrol.dynamic_groups import resolve_group, scope_for_launcher
@@ -216,6 +216,13 @@ async def _broadcast_to_job_sockets(job_id: int, payload: dict) -> None:
                 masked_text = json.dumps({**payload, "message": masked})
 
     async def _send(ws: WebSocket) -> WebSocket | None:
+        if getattr(getattr(ws, "state", None), "remote_job", False):
+            try:
+                if not await _still_visible(ws, job_id):
+                    await ws.close(code=1008)
+                    return ws
+            except Exception:
+                return ws
         return None if await _deliver(ws, text if _reads_raw(ws) else masked_text) else ws
 
     results = await asyncio.gather(*(_send(ws) for ws in sockets))
@@ -1092,6 +1099,9 @@ async def reap_and_resume_jobs() -> None:
     2. Prime the queue so 'queued' jobs left from before the restart drain
        (the processor is otherwise only kicked reactively by API actions).
     """
+    global _shutting_down
+    _shutting_down = False
+    await remote_jobs.takeover()
     try:
         orphaned = await db.reap_orphaned_running_jobs()
     except Exception as exc:
@@ -1139,6 +1149,9 @@ async def drain_running_jobs(grace_seconds: float | None = None) -> None:
     )
     _, pending = await asyncio.wait(tasks, timeout=grace_seconds)
     if pending:
+        for jid, task in list(_running_job_tasks.items()):
+            if task in pending:
+                await remote_jobs.fence(jid)
         LOGGER.warning(
             "shutdown: %d job(s) still running after the grace window; "
             "they will be reconciled by the reaper on next boot",
@@ -1226,6 +1239,10 @@ async def _process_job_queue_inner() -> bool:
     for queued in await db.get_queued_jobs():
         waits, ended = await _dependencies_of(queued)
         if ended:
+            if queued.get("remote_plan"):
+                await remote_jobs.fence(queued["id"])
+                await _complete_job_stream(queued["id"], "failed")
+                return True
             listed = ", ".join(f"#{dep} ({status})" for dep, status in sorted(ended.items()))
             await _fail_queued_job(queued["id"], f"Not started, because a job it depends on did not succeed: {listed}")
             return True
@@ -1289,6 +1306,8 @@ async def _start_queued_job(next_job: dict) -> bool:
     """Prepare and launch a picked job; True when it left 'queued' (started
     or failed), False when it was no longer queued at start."""
     job_id = next_job["id"]
+    if next_job.get("remote_plan") is not None:
+        return await remote_jobs.start(next_job)
     LOGGER.info(
         "Queue: processing job %d (playbook_id=%s, group_id=%s, host_ids=%s, ad_hoc_ips=%s)",
         job_id,
@@ -1544,6 +1563,11 @@ async def _start_queued_job(next_job: dict) -> bool:
                 template_by_device_type,
             )
         )
+    return await track_job(job_id, task)
+
+
+async def track_job(job_id: int, task: asyncio.Task) -> bool:
+    """One queue slot per running parent, released when its runner exits."""
     async with _running_tasks_lock:
         _running_job_tasks[job_id] = task
 
@@ -1770,7 +1794,15 @@ async def list_job_approvals(request: Request, limit: int = Query(200, ge=1, le=
     user = await _require_approver(request)
     scope = await request_scope(request)
     scope_filter = {} if scope.unrestricted else {"group_ids": scope.write_groups, "launched_by": user}
-    return await db.get_jobs_pending_approval(exclude_launched_by=user or API_TOKEN_USER, limit=limit, **scope_filter)
+    pending = await db.get_jobs_pending_approval(exclude_launched_by=user or API_TOKEN_USER, limit=limit, **scope_filter)
+    return [_review_job(job) for job in pending]
+
+
+def _review_job(job: dict) -> dict:
+    job.pop("remote_nonce", None)
+    if job.get("remote_plan"):
+        job["remote_plan"] = json.dumps(remote_jobs.review_plan(json.loads(job["remote_plan"])))
+    return job
 
 
 async def _decide_job(job_id: int, body: ApprovalDecision, request: Request, *, approve: bool) -> dict:
@@ -1783,6 +1815,8 @@ async def _decide_job(job_id: int, body: ApprovalDecision, request: Request, *, 
         verb = "approve" if approve else "deny"
         raise HTTPException(400, f"Cannot {verb} job with status '{job['status']}'")
     require_different_approver(user, job.get("launched_by"), requester_label="requester")
+    if approve and job.get("remote_plan"):
+        await remote_jobs.revalidate(job)
     if approve and await cancel_late_scheduled_jobs(job_id=job_id):
         # An approval never revives a start that is over.
         raise HTTPException(409, f"{job_schedule_guard.START_DEADLINE_LINE} The job was cancelled.")
@@ -1828,7 +1862,9 @@ async def deny_job(job_id: int, body: ApprovalDecision, request: Request):
 async def get_job(job_id: int, request: Request):
     job = await _require_job(request, job_id)
     await require_owner_or_admin(request, job.get("launched_by"))
-    return job
+    if job.get("remote_plan"):
+        job["attempts"] = await db.remote_job_results(job_id)
+    return _review_job(job)
 
 
 @router.get("/api/jobs/{job_id}/events")
@@ -2114,6 +2150,25 @@ async def launch_from_request(
     return {"job_id": job_id, "status": launch_status(needs_approval)}
 
 
+@router.post("/api/jobs/remote/preview")
+@scoped("hosts")
+async def preview_remote_job(body: JobLaunch, request: Request):
+    return await remote_jobs.launch(body, request)
+
+
+class ConfirmRemoteJob(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    launch: JobLaunch
+    confirmation: str = Field(min_length=1, max_length=1024)
+    inspected: bool = Field(default=False, strict=True)
+
+
+@router.post("/api/jobs/remote/launch", status_code=201)
+@scoped("hosts")
+async def launch_remote_job(body: ConfirmRemoteJob, request: Request):
+    return await remote_jobs.launch(body.launch, request, body.confirmation, body.inspected)
+
+
 @router.post("/api/jobs/launch", status_code=201)
 @scoped("hosts")
 async def launch_job(body: JobLaunch, request: Request):
@@ -2157,6 +2212,17 @@ async def _cancel_job(job_id: int, user: str) -> bool:
 async def cancel_job_endpoint(job_id: int, request: Request):
     """Cancel a job that is awaiting approval, queued or running."""
     job = await _require_job(request, job_id, write=True)
+    if job.get("remote_plan"):
+        await require_owner_or_admin(request, job.get("launched_by"))
+        user = _caller_name(request) or API_TOKEN_USER
+        status = await remote_jobs.cancel(job_id, user)
+        if not status:
+            raise HTTPException(409, "The job dispatcher is unavailable.")
+        if job["status"] in ("queued", db.JOB_PENDING_APPROVAL) and status == "cancelled":
+            await _complete_job_stream(job_id, status)
+            supervise_task(asyncio.ensure_future(_process_job_queue()), "job queue")
+        await _audit("jobs", "job.cancel", user=user, detail=f"job {job_id}: {status}", correlation_id=_corr_id(request))
+        return {"ok": True, "status": status}
     if job["status"] not in _CANCELLABLE_JOB_STATUSES:
         raise HTTPException(400, f"Cannot cancel job with status '{job['status']}'")
 
@@ -2181,6 +2247,8 @@ async def retry_job_endpoint(job_id: int, request: Request):
     with the same parameters and targets (awaiting approval again when its
     playbook needs it)."""
     job = await _require_job(request, job_id, write=True)
+    if job.get("remote_plan"):
+        raise HTTPException(409, "Check device outcomes and confirm a new assigned-poller plan.")
     if job["status"] not in ("failed", STATUS_PARTIAL, "cancelled", db.JOB_DENIED):
         raise HTTPException(
             400, f"Can only retry failed, partial, cancelled or denied jobs, current status: '{job['status']}'"
@@ -2220,6 +2288,8 @@ async def rerun_job_endpoint(job_id: int, request: Request):
     original parameters but forces ``dry_run=False``.
     """
     job = await _require_job(request, job_id, write=True)
+    if job.get("remote_plan"):
+        raise HTTPException(409, "Check device outcomes and confirm a new assigned-poller plan.")
     if job["status"] in _CANCELLABLE_JOB_STATUSES:
         raise HTTPException(400, f"Job is still {job['status']} - wait for it to finish first")
 
@@ -2278,6 +2348,20 @@ async def update_job_priority_endpoint(job_id: int, body: dict, request: Request
 # ── WebSocket for live job streaming ─────────────────────────────────────────
 
 
+async def _still_visible(ws: WebSocket, job_id: int) -> bool:
+    """A long-running site job must not keep a revoked subscriber."""
+    session = await verify_ws_session(ws.cookies.get("session"), ws)
+    if not session:
+        return False
+    user = await db.get_user_by_id(session["user_id"])
+    job = await db.get_job(job_id)
+    if not user or not job:
+        return False
+    if user["role"] != "admin" and (session["user"] != job["launched_by"] or "jobs" not in await _get_user_features(user)):
+        return False
+    return await job_visible(await ws_scope(session), job, session["user"])
+
+
 @ws_router.websocket("/ws/jobs/{job_id}")
 @scoped("job")
 @limit_websocket(LIVE_STREAMS)
@@ -2327,6 +2411,7 @@ async def websocket_job(websocket: WebSocket, job_id: int):
         user.get("role") == "admin" or RAW_CONFIG_FEATURE in features, scope, job, session.get("user")
     )
     websocket.state.raw_job_output = raw
+    websocket.state.remote_job = bool(job.get("remote_plan"))
 
     def history(rows: list[dict]) -> list[dict]:
         return rows if raw else redact_log_events(rows)

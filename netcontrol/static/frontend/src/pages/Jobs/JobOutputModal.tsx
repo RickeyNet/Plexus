@@ -14,13 +14,19 @@ import { Modal } from '@/components/Modal';
 import { QueryError } from '@/components/QueryError';
 import { useDialogs } from '@/components/DialogProvider-context';
 import {
+  describeRemotePlan,
+  reviewRemoteJob,
   useCancelJob,
   useJob,
   useJobEvents,
   useJobQueue,
+  useLaunchJob,
   useRerunJobLive,
   useRetryJob,
+  type Job,
   type JobEvent,
+  type JobLaunchBody,
+  type RemotePlan,
 } from '@/api/jobs';
 import { formatBackendTime } from '@/lib/datetime';
 import { LOG_BUFFER_CAP, useBufferedLog } from '@/lib/logBuffer';
@@ -49,6 +55,61 @@ interface Props {
 }
 
 type LiveEvent = JobStreamLine;
+
+function RemoteRetry({ job, onRetried, writable }: { job: Job; onRetried?: Props['onRetried']; writable: boolean }) {
+  const { confirm, alert } = useDialogs();
+  const launch = useLaunchJob();
+  const [reviewing, setReviewing] = useState(false);
+  const attempts = job.attempts ?? [];
+  const plan: RemotePlan = JSON.parse(job.remote_plan!);
+  const [selected, setSelected] = useState(() => attempts.filter((a) =>
+    a.state === 'not_started' || (a.state === 'cancelled' && a.issued_at == null),
+  ).map((a) => a.host_id));
+
+  async function review(commit: boolean) {
+    if (!job.playbook_id || !job.credential_id || !job.template_id) return;
+    setReviewing(true);
+    try {
+      const body: JobLaunchBody = {
+        playbook_id: job.playbook_id, credential_id: job.credential_id, template_id: job.template_id,
+        host_ids: selected, commit, priority: job.priority, inputs: JSON.parse(job.parameters || '{}'),
+      };
+      const uncertain = attempts.some((a) => selected.includes(a.host_id) && a.state === 'unknown');
+      const approval = await reviewRemoteJob(body, confirm, uncertain);
+      if (!approval) return;
+      const result = await launch.mutateAsync({ ...body, ...approval });
+      onRetried?.(result.job_id);
+    } catch (error) {
+      await alert({ message: (error as Error).message, variant: 'error' });
+    } finally {
+      setReviewing(false);
+    }
+  }
+  const canRetry = isJobRetryable(job.status);
+  const canLaunch = writable && Boolean((canRetry || job.dry_run) && job.playbook_id && job.template_id && job.credential_id);
+  return (
+    <fieldset disabled={reviewing}>
+      <legend>Device outcomes</legend>
+      {canLaunch && <p>Choose devices for a new job. Only devices that never started are selected by default.</p>}
+      <div style={{ maxHeight: '14rem', overflowY: 'auto' }}>
+        {plan.targets.map((h) => {
+          const state = attempts.find((a) => a.host_id === h.id)?.state;
+          return (
+            <label key={h.id} style={{ display: 'block', overflowWrap: 'anywhere' }}>
+              {canLaunch && <input type="checkbox" checked={selected.includes(h.id)}
+                onChange={(e) => setSelected(e.target.checked ? [...selected, h.id] : selected.filter((id) => id !== h.id))} />}
+              {' '}{h.site} · {h.hostname} ({h.ip_address}) — {state === 'unknown' ? 'Outcome unknown' : state?.replaceAll('_', ' ')}
+            </label>
+          );
+        })}
+      </div>
+      {canLaunch && canRetry && <button type="button" className="btn btn-primary" disabled={!selected.length}
+        onClick={() => void review(!job.dry_run)}>Retry</button>}
+      {canLaunch && Boolean(job.dry_run) && <button type="button" className="btn btn-danger" disabled={!selected.length}
+        onClick={() => void review(true)}>Run Live</button>}
+    </fieldset>
+  );
+}
 
 export function JobOutputModal({ jobId, onClose, onRetried }: Props) {
   const { alert } = useDialogs();
@@ -223,18 +284,18 @@ export function JobOutputModal({ jobId, onClose, onRetried }: Props) {
                 text={() => shownEvents.map(eventLine).join('\n')}
                 disabled={shownEvents.length === 0}
               />
-              {canSave && (
+              {canSave && !job.remote_plan && (
                 <button type="button" className="btn btn-secondary" onClick={() => setShowSave(true)}>Save Job</button>
               )}
               {!isFinished && (
                 <button type="button" className="btn btn-danger" onClick={handleCancel}>Cancel Job</button>
               )}
-              {isJobRetryable(effectiveStatus) && (
+              {!job.remote_plan && isJobRetryable(effectiveStatus) && (
                 <BusyButton className="btn btn-primary" busy={retryMut.isPending} busyLabel="Retrying…" onClick={handleRetry}>
                   Retry
                 </BusyButton>
               )}
-              {isFinished && isDry && (
+              {!job.remote_plan && isFinished && isDry && (
                 <button type="button" className="btn btn-danger" onClick={handleRunLive}>Run Live</button>
               )}
             </>
@@ -271,6 +332,18 @@ export function JobOutputModal({ jobId, onClose, onRetried }: Props) {
           {savedAs && (
             <Callout tone="success">Saved as &apos;{savedAs}&apos;. Launch it again under Delegator &gt; Saved Jobs.</Callout>
           )}
+          {job.remote_plan && <>
+            <details>
+              <summary>Assigned devices and sites</summary>
+              <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{describeRemotePlan(JSON.parse(job.remote_plan))}</div>
+            </details>
+            {job.cancelled_at && !isFinished && <Callout tone="warning">Cancelling. Waiting for workers to stop.</Callout>}
+            {job.attempts?.some((a) => a.state === 'unknown') && (
+              <Callout tone="danger">Outcome unknown — check the device before retrying.</Callout>
+            )}
+            {isJobFinished(job.status) && <RemoteRetry key={job.id} job={job} onRetried={onRetried}
+              writable={canSave && auth?.username === job.launched_by} />}
+          </>}
           {fromSavedJob && (
             <div className="text-muted" style={{ fontSize: '0.85rem', marginBottom: '0.5rem', overflowWrap: 'anywhere' }}>
               From saved job: {fromSavedJob}

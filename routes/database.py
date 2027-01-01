@@ -16,6 +16,7 @@ Tables:
     credentials       - encrypted SSH credentials per inventory group
     jobs              - execution history
     job_events        - per-host log lines for each job
+    job_attempts      - single-release device outcomes, with job_dispatcher, job_ssh_pins and job_release_audit
     saved_jobs        - a job launch kept under a name, with saved_job_access_groups (who it is shared
                         with) and saved_job_credentials (each user's own credential for it; migration 0261)
     job_schedules     - a saved job run once or on a calendar as its creator (migration 0265)
@@ -600,6 +601,8 @@ CREATE TABLE IF NOT EXISTS secret_variables (
 
 CREATE TABLE IF NOT EXISTS jobs (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    remote_plan     TEXT,
+    remote_nonce    TEXT,
     playbook_id     INTEGER NOT NULL REFERENCES playbooks(id),
     ansible_environment_id INTEGER,
     ansible_environment_name TEXT,
@@ -2933,6 +2936,12 @@ CREATE INDEX IF NOT EXISTS idx_os_cve_definitions_set ON os_cve_definitions (fee
 -- its group's poller.
 CREATE TABLE IF NOT EXISTS remote_pollers (
     id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_peer          TEXT NOT NULL DEFAULT '',
+    job_generation    INTEGER NOT NULL DEFAULT 0,
+    job_groups        TEXT NOT NULL DEFAULT '[]',
+    job_secrets       TEXT NOT NULL DEFAULT '[]',
+    job_seen          TIMESTAMPTZ,
+    job_contract      TEXT NOT NULL DEFAULT '',
     name              TEXT    NOT NULL,
     description       TEXT    NOT NULL DEFAULT '',
     token_hash        TEXT    NOT NULL,
@@ -2950,6 +2959,27 @@ CREATE TABLE IF NOT EXISTS remote_pollers (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_remote_pollers_name ON remote_pollers (LOWER(name));
 CREATE UNIQUE INDEX IF NOT EXISTS idx_remote_pollers_token ON remote_pollers (token_hash);
+
+CREATE TABLE IF NOT EXISTS job_ssh_pins (
+    host_id INTEGER PRIMARY KEY REFERENCES hosts(id) ON DELETE CASCADE,
+    address TEXT NOT NULL, port INTEGER NOT NULL, fingerprint TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS job_dispatcher (
+    id INTEGER PRIMARY KEY, epoch BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS job_attempts (
+    attempt TEXT PRIMARY KEY, job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    host_id INTEGER NOT NULL, poller_id INTEGER NOT NULL, generation INTEGER NOT NULL,
+    epoch BIGINT, state TEXT NOT NULL DEFAULT 'waiting', deadline BIGINT,
+    device_key TEXT NOT NULL, last_sequence INTEGER NOT NULL DEFAULT 0,
+    issued_at BIGINT, receipt TEXT, UNIQUE(job_id, host_id), UNIQUE(job_id, device_key)
+);
+CREATE TABLE IF NOT EXISTS job_release_audit (
+    job_id INTEGER NOT NULL, host_id INTEGER NOT NULL, poller_id INTEGER NOT NULL,
+    generation INTEGER NOT NULL, launcher TEXT NOT NULL, approver TEXT,
+    credential_id INTEGER NOT NULL, secret_ids TEXT NOT NULL,
+    released_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY(job_id, host_id)
+);
 
 CREATE TABLE IF NOT EXISTS group_poller_assignments (
     group_id   INTEGER PRIMARY KEY REFERENCES inventory_groups(id) ON DELETE CASCADE,
@@ -5760,6 +5790,7 @@ from routes.db.poll_intervals import *  # noqa: E402,F403
 from routes.db.poller_health import *  # noqa: E402,F403
 from routes.db.port_links import *  # noqa: E402,F403
 from routes.db.qos import *  # noqa: E402,F403
+from routes.db.remote_jobs import *  # noqa: E402,F403
 from routes.db.remote_pollers import *  # noqa: E402,F403
 from routes.db.reporting import *  # noqa: E402,F403
 from routes.db.route_history import *  # noqa: E402,F403

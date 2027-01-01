@@ -67,6 +67,7 @@ from netcontrol.integrations.cisco_fdm.collector import fdm_poll_loop
 from netcontrol.integrations.os_cves.sync import os_cve_feed_loop
 from netcontrol.ipam_snapshots import LOOP_NAME as ipam_snapshot_loop_name, ipam_snapshot_loop
 from netcontrol.job_schedule_dispatch import job_schedule_loop
+from netcontrol.job_worker import JOB_PATH
 from netcontrol.key_widening import key_widening_loop
 from netcontrol.mcp.server import build_mcp_app
 from netcontrol.monitored_hosts import apply_to_dashboard as apply_monitoring_modes, unpolled_dashboard_rows
@@ -1096,7 +1097,7 @@ SAML_ACS_PATH = "/api/auth/saml/acs"
 WEBHOOK_PATHS = frozenset({MERAKI_WEBHOOK_PATH}) | CHATOPS_WEBHOOK_PATHS
 # The remote poller API (netcontrol/routes/remote_pollers.py) is handled the
 # same way: each route authenticates a poller token itself, never a session.
-WEBHOOK_PATHS |= REMOTE_POLLER_PATHS | {SERVER_AGENT_REPORT_PATH}
+WEBHOOK_PATHS |= REMOTE_POLLER_PATHS | {SERVER_AGENT_REPORT_PATH, JOB_PATH}
 # PagerDuty, ServiceNow and Jira acknowledge / resolve alerts: each message is
 # signed with a notification channel's inbound secret.
 WEBHOOK_PATHS |= ALERT_INBOUND_PATHS

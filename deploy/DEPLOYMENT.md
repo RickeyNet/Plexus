@@ -73,6 +73,71 @@ stores the results. Pollers run no status poll; the central server runs it only 
   [agent-index/server-sizing.md](../agent-index/server-sizing.md#poll-settings-by-number-of-devices). For 1,000 devices
   with answer times up to 2 s, that guide gives 2 pollers at the 500-device cap, and so does the count above (0.15 core per 100 devices fits the cap).
 
+#### Optional job channel
+
+Jobs are off by default. This requires direct HTTPS to **one active Plexus
+process**. The normal proxy does not convey a job identity. To accept
+client certificates on the existing server, start that server with the
+`PairedHTTPS` HTTP protocol, a server certificate and a dedicated job
+client CA. For example, from the installed project, using the existing
+server environment and substituting your certificate paths:
+
+```python
+import ssl
+import uvicorn
+from netcontrol.job_channel import PairedHTTPS
+
+uvicorn.run("netcontrol.app:app", host="0.0.0.0", port=8443,
+            http=PairedHTTPS, proxy_headers=False,
+            ssl_certfile="/run/tls/server.pem", ssl_keyfile="/run/tls/server.key",
+            ssl_ca_certs="/run/tls/job-client-ca.pem", ssl_cert_reqs=ssl.CERT_OPTIONAL)
+```
+
+The certificate is optional for ordinary requests and mandatory for the
+job channel. Do not start a second app against the same database for this:
+starting the active server fences earlier workers. Restrict access to this
+listener. Disable request and response body capture, debugging, hibernation,
+swap and core dumps. Use a dedicated unprivileged account, a read-only
+installation and a token file. Workers require Linux x86-64 or arm64 with
+Landlock ABI 4 or newer, `/proc`, and the installed Python SSH dependencies.
+The worker uses the configured address and port, then denies new TCP
+connections and filesystem writes. Apply the same profile on central if a
+confirmed plan contains central devices. Root workers are refused. Install
+the same task, IOS drivers and SSH dependency versions on both ends.
+Before advertising capacity the poller starts a disposable worker to check
+the installed revisions and apply the restrictions. The job connection pins
+the approved server addresses for the life of the poller; restart and pair
+again after a server address change.
+
+1. Start the normal poller with its HTTPS central URL and add
+   `--job-certificate /run/tls/site-client.pem`. Omit this option for
+   monitoring only. HTTP lab mode never enables jobs.
+2. The console prints a public fingerprint and a certificate signing
+   request. Check the site and fingerprint out of band. Have the dedicated
+   CA sign the request for TLS client authentication for **at most 24 hours**.
+   Put the signed PEM certificate (and intermediates) at that path. The
+   private key stays in memory. Restarting the process requires a new
+   certificate and pairing; repeat before expiry.
+3. In **Settings > Monitoring > Remote pollers**, open **Jobs: Off**,
+   verify each device's SSH fingerprint and port, then allow the verified
+   job key. See [Running a job at a site](../docs/remote-pollers.md#running-a-job-at-a-site).
+   To verify a central device in a mixed plan, a signed-in admin sends
+   `PUT /api/admin/hosts/{host_id}/job-key` with its `address`, `port` and
+   OpenSSH `fingerprint`. An empty fingerprint revokes trust.
+4. Wait for **Jobs: Ready**. If unavailable, check the direct TLS listener,
+   certificate lifetime, token, worker profile and matching Plexus versions.
+   The job heartbeat is separate from monitoring. Start with one dry run.
+   Before downgrade turn off access, cancel pending jobs and let all
+   running attempts settle. An older queue does not understand remote plans.
+
+`APP_PLAYBOOK_HOST_CONCURRENCY` limits the combined number of offered
+and running devices in one job across all sites and central (default 5).
+For incident response, the central database operator can inspect
+`job_release_audit` by `job_id` or `poller_id`. Each row records the
+release time, device, poller generation, launcher, approver, credential ID
+and secret IDs. Restrict access to this history. It survives job deletion
+and is never sent to the poller or to event subscribers.
+
 ### Device types: what each one adds
 
 | Device type | Disk kept per device, MiB (measured) | Poll CPU per device, status poll / full poll, s (measured) |

@@ -183,7 +183,8 @@ async def connect_device(
     events: list[LogEvent] = []
     conn = None
     device = build_device_dict(ip, device_type, credentials)
-    if record is not None:
+    connector = credentials.get("_pinned_connector")
+    if record is not None and connector is None:
         device["session_log"] = record
     if relaxed:
         device["global_cmd_verify"] = False
@@ -191,7 +192,7 @@ async def connect_device(
     try:
         # Netmiko is blocking, so push it onto a worker thread to keep
         # the playbook's async loop responsive.
-        conn = await asyncio.to_thread(ConnectHandler, **device)
+        conn = await asyncio.to_thread(connector or ConnectHandler, **device)
     except NetmikoTimeoutException:
         events.append(pb.log_error(f"TIMEOUT connecting to {ip} - skipping.", host=hostname))
     except NetmikoAuthenticationException:
@@ -317,7 +318,9 @@ class DeviceSession:
         *,
         relaxed: bool = False,
         log_output: bool = False,
+        progress: Callable[[str], None] | None = None,
     ) -> None:
+        self._progress = progress
         self.conn = conn
         self.ip = ip
         self.hostname = hostname
@@ -363,10 +366,14 @@ class DeviceSession:
     async def configure(self, commands: list[str]) -> str:
         """Send configuration lines; the device's output."""
         self.changed, self.saved = True, False
+        if self._progress:
+            self._progress("configuring")
         return str(await asyncio.to_thread(self.conn.send_config_set, commands, read_timeout=COMMAND_READ_TIMEOUT))
 
     async def save(self) -> None:
         """Write the running configuration to startup."""
+        if self._progress:
+            self._progress("saving")
         mark = self.record.written
         try:
             await asyncio.to_thread(_save_config, self.conn, verify_echo=True)
@@ -481,8 +488,11 @@ async def run_device_session(
     # can hold secrets.
     log_output = bool(options.get(SESSION_LOG_INPUT))
     record = SessionRecord()
+    progress = credentials.get("_job_progress")
 
     def still_waiting(seconds: int) -> LogEvent:
+        if progress:
+            progress("waiting")
         message = f"Still waiting for {hostname} ({ip}) to answer: {seconds}s so far."
         if log_output:
             message += record.last_output()
@@ -495,7 +505,10 @@ async def run_device_session(
         for ev in events:
             yield ev
         if conn is not None:
-            session = DeviceSession(pb, conn, ip, hostname, record, relaxed=relaxed, log_output=log_output)
+            if progress:
+                progress("connected")
+            session = DeviceSession(pb, conn, ip, hostname, record, relaxed=relaxed, log_output=log_output,
+                                    progress=progress)
             try:
                 # Closed here, not left to the garbage collector, when the job
                 # is cancelled or the caller stops early: a step may be running.

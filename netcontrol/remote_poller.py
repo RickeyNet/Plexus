@@ -771,6 +771,7 @@ def build_parser() -> argparse.ArgumentParser:
             default=int(env.get(variable, 0) or 0),
             help=f"UDP port to receive {kind} from the poller's hosts and relay to central (0: off; {variable})",
         )
+    parser.add_argument("--job-certificate", help="public certificate for this run's job key (default: jobs off)")
     parser.add_argument("--once", action="store_true", help="run one cycle and exit")
     return parser
 
@@ -801,8 +802,21 @@ def main(argv: list[str] | None = None) -> int:
     if args.once:
         asyncio.run(_once(agent))
         return 0 if not agent.failures else 1
+    async def run():
+        jobs = None
+        if args.job_certificate:
+            from netcontrol.job_channel import job_loop
+
+            jobs = asyncio.create_task(job_loop(url, token, args.job_certificate, ca_pem))
+        try:
+            await agent.run_forever(relay_ports)
+        finally:
+            if jobs:
+                jobs.cancel()
+                await asyncio.gather(jobs, return_exceptions=True)
+
     try:
-        asyncio.run(agent.run_forever(relay_ports))
+        asyncio.run(run())
     except KeyboardInterrupt:
         pass
     return 0

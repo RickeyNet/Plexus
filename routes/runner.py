@@ -279,6 +279,15 @@ class HostOutcomes:
 # ── Base class ───────────────────────────────────────────────────────────────
 
 
+def host_concurrency_limit(configured: int | None = None) -> int:
+    if configured is None:
+        try:
+            configured = int(os.getenv("APP_PLAYBOOK_HOST_CONCURRENCY", "5"))
+        except ValueError:
+            configured = 5
+    return max(1, configured)
+
+
 class BasePlaybook:
     """
     Abstract base for all automation playbooks.
@@ -397,13 +406,7 @@ class BasePlaybook:
         if not hosts:
             return
 
-        configured = self.host_concurrency
-        if configured is None:
-            try:
-                configured = int(os.getenv("APP_PLAYBOOK_HOST_CONCURRENCY", "5"))
-            except ValueError:
-                configured = 5
-        limit = max(1, configured)
+        limit = host_concurrency_limit(self.host_concurrency)
 
         semaphore = asyncio.Semaphore(limit)
         queue: asyncio.Queue[tuple[LogEvent | None, BaseException | None]] = asyncio.Queue()

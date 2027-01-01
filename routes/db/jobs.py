@@ -156,6 +156,16 @@ def launched_by_condition(cond: str, params: tuple, username: str | None, alias:
     return (f"({cond}) AND {own}" if cond else own), (*params, username)
 
 
+def _list_rows(rows) -> list[dict]:
+    jobs = rows_to_list(rows)
+    for job in jobs:
+        job.pop("remote_nonce", None)
+        job["assigned_pollers"] = bool(job.pop("remote_plan", None))
+        if job["assigned_pollers"]:
+            job.pop("credential_id", None)
+    return jobs
+
+
 async def get_all_jobs(
     limit: int = 50,
     *,
@@ -182,7 +192,7 @@ async def get_all_jobs(
         """,  # nosec B608
             (*cond_params, limit),
         )
-        return rows_to_list(await cursor.fetchall())
+        return _list_rows(await cursor.fetchall())
     finally:
         await db.close()
 
@@ -582,6 +592,10 @@ async def decide_job_approval(job_id: int, *, approve: bool, decided_by: str, co
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(sql, params)
+        if not approve and cursor.rowcount == 1:
+            await db.execute(
+                "UPDATE job_attempts SET state='not_started' WHERE job_id=? AND state='waiting'", (job_id,)
+            )
         await db.commit()
         return (cursor.rowcount or 0) == 1
     finally:
@@ -640,7 +654,7 @@ async def get_job_queue(*, group_ids: Iterable[int] | None = None, launched_by: 
                ORDER BY j.status = 'running' DESC, j.priority DESC, j.queued_at ASC""",  # nosec B608
             cond_params,
         )
-        return rows_to_list(await cursor.fetchall())
+        return _list_rows(await cursor.fetchall())
     finally:
         await db.close()
 
@@ -723,11 +737,12 @@ async def reap_orphaned_running_jobs() -> list[int]:
     """
     db = await _dbcore.get_db()
     try:
-        cursor = await db.execute("SELECT id FROM jobs WHERE status = 'running'")
+        cursor = await db.execute("SELECT id FROM jobs WHERE status = 'running' AND remote_plan IS NULL")
         ids = [row[0] for row in await cursor.fetchall()]
         if ids:
             await db.execute(
-                "UPDATE jobs SET status = 'failed', finished_at = ?, end_reason = ? WHERE status = 'running'",
+                """UPDATE jobs SET status = 'failed', finished_at = ?, end_reason = ?
+                   WHERE status = 'running' AND remote_plan IS NULL""",
                 (datetime.now(UTC).isoformat(), JOB_END_INTERRUPTED),
             )
             await db.commit()

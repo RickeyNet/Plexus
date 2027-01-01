@@ -30,6 +30,8 @@ import functools
 import logging
 import os
 from collections.abc import Awaitable, Callable, Hashable
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 from netcontrol.secrets_providers.base import TTLCache
@@ -45,6 +47,17 @@ _CACHE = TTLCache(max_entries=4096)
 # Bumped by every invalidation: a load that saw another generation when it
 # started is returned but not stored.
 _generation = 0
+_uncached = ContextVar("uncached_authorization", default=False)
+
+
+@contextmanager
+def uncached():
+    """Read current policy inside an authorization transaction, without publishing its snapshot."""
+    token = _uncached.set(True)
+    try:
+        yield
+    finally:
+        _uncached.reset(token)
 
 
 def ttl_seconds() -> float:
@@ -112,7 +125,7 @@ async def get_or_load(key: Hashable, loader: Callable[[], Awaitable[Any]]) -> An
     """The cached value of ``key``, else ``await loader()`` (stored unless
     an invalidation ran meanwhile). The value must be immutable."""
     ttl = ttl_seconds()
-    if ttl <= 0:
+    if ttl <= 0 or _uncached.get():
         return await loader()
     try:
         hit = _CACHE.get(key)

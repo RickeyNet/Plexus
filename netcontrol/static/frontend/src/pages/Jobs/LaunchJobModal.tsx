@@ -8,6 +8,7 @@ import { Modal } from '@/components/Modal';
 import { useAuthStatus } from '@/api/auth';
 import { CustomDataError } from '@/api/customData';
 import {
+  reviewRemoteJob,
   useJobCredentials,
   useLaunchJob,
   usePlaybooks,
@@ -43,6 +44,8 @@ export function LaunchJobModal({ isOpen, onClose, onLaunched }: Props) {
   const credsQuery = useJobCredentials();
   const tplQuery = useTemplates();
   const launchMut = useLaunchJob();
+  const [assigned, setAssigned] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
   const dynamicGroupsQ = useDynamicGroups(isOpen);
   const auth = useAuthStatus();
   const isAdmin = auth.data?.role === 'admin';
@@ -84,12 +87,14 @@ export function LaunchJobModal({ isOpen, onClose, onLaunched }: Props) {
   // shows the schema's defaults instead of stale state from a prior selection.
   const [prevPbId, setPrevPbId] = useState(selectedPb?.id);
   if (selectedPb?.id !== prevPbId) {
+    setAssigned(false);
     setPrevPbId(selectedPb?.id);
     setInputValues(selectedPb ? seedInputValues(inputSchema) : {});
     setInputErrors({});
   }
 
   function reset() {
+    setAssigned(false);
     setPlaybookId(''); setCredentialId(''); setTemplateId('');
     setPriority('2'); setDependsOn('');
     setAdHocIps(''); setHostIds(new Set()); setDynamicGroupId('');
@@ -144,7 +149,7 @@ export function LaunchJobModal({ isOpen, onClose, onLaunched }: Props) {
       ? dependsOn.split(',').map((s) => parseInt(s.trim(), 10)).filter((n) => !isNaN(n))
       : undefined;
 
-    if (commit) {
+    if (commit && !assigned) {
       const groupNames = (groups ?? [])
         .filter((g) => (g.hosts ?? []).some((h) => hostIds.has(h.id)))
         .map((g) => g.name);
@@ -165,8 +170,7 @@ export function LaunchJobModal({ isOpen, onClose, onLaunched }: Props) {
       if (!ok) return;
     }
 
-    launchMut.mutate(
-      {
+    const body = {
         playbook_id: parseInt(playbookId, 10),
         credential_id: credentialId ? parseInt(credentialId, 10) : undefined,
         template_id: !isAnsible && templateId ? parseInt(templateId, 10) : undefined,
@@ -177,7 +181,22 @@ export function LaunchJobModal({ isOpen, onClose, onLaunched }: Props) {
         depends_on: depsList && depsList.length > 0 ? depsList : undefined,
         ad_hoc_ips: adHocList.length > 0 ? adHocList : undefined,
         inputs: inputSchema.length > 0 ? buildInputsPayload(inputSchema, inputValues) : undefined,
-      },
+    };
+    let review;
+    if (assigned) {
+      setPreviewing(true);
+      try {
+        review = await reviewRemoteJob(body, confirm);
+        if (!review) return;
+      } catch (error) {
+        setLaunchError((error as Error).message);
+        return;
+      } finally {
+        setPreviewing(false);
+      }
+    }
+    launchMut.mutate(
+      review ? { ...body, ...review } : body,
       {
         onSuccess: (r) => {
           reset();
@@ -207,11 +226,11 @@ export function LaunchJobModal({ isOpen, onClose, onLaunched }: Props) {
   return (
     <Modal
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={() => { if (!previewing) { reset(); onClose(); } }}
       title="Launch Job"
       footer={
         <>
-          <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
+          <button type="button" className="btn btn-secondary" disabled={previewing} onClick={() => { reset(); onClose(); }}>Cancel</button>
           {supportsDryRun && (
             <BusyButton
               type="submit"
@@ -219,7 +238,7 @@ export function LaunchJobModal({ isOpen, onClose, onLaunched }: Props) {
               className="btn btn-primary"
               busy={launchMut.isPending && pendingCommit === false}
               busyLabel="Starting…"
-              disabled={launchMut.isPending || runBlocked}
+              disabled={previewing || launchMut.isPending || runBlocked}
             >
               Run dry-run
             </BusyButton>
@@ -229,7 +248,7 @@ export function LaunchJobModal({ isOpen, onClose, onLaunched }: Props) {
             className="btn btn-danger"
             busy={launchMut.isPending && pendingCommit === true}
             busyLabel="Starting…"
-            disabled={launchMut.isPending || runBlocked || !canCommit}
+            disabled={previewing || launchMut.isPending || runBlocked || !canCommit}
             onClick={() => void handleRun(true)}
           >
             Run and commit
@@ -238,7 +257,19 @@ export function LaunchJobModal({ isOpen, onClose, onLaunched }: Props) {
       }
     >
       <form id={formId} onSubmit={handleSubmit}>
+        <fieldset disabled={previewing} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
         {launchError && <Callout tone="danger">{launchError}</Callout>}
+        {selectedPb?.filename === 'template_configurator.py' && (
+          <div className="form-group">
+            <label className="form-label" htmlFor={`${formId}-destination`}>Run from</label>
+            <select id={`${formId}-destination`} className="form-select" value={assigned ? 'assigned' : 'central'}
+              onChange={(e) => setAssigned(e.target.value === 'assigned')}>
+              <option value="central">Central</option>
+              <option value="assigned">Use assigned pollers</option>
+            </select>
+            {assigned && <div className="form-help">Select your own login and a template. Review the devices and sites before sending.</div>}
+          </div>
+        )}
         {selectedPb && !canRun && (
           <Callout tone="warning">You are not allowed to run this task. Ask an admin to add you to its run permissions.</Callout>
         )}
@@ -393,6 +424,7 @@ export function LaunchJobModal({ isOpen, onClose, onLaunched }: Props) {
             />
           </div>
         </div>
+        </fieldset>
       </form>
     </Modal>
   );

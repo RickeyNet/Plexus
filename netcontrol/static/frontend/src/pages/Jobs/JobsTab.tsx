@@ -295,8 +295,12 @@ function JobRow({
           </BusyButton>
         )}
         {isJobRetryable(job.status) && (
-          <BusyButton className="btn btn-sm btn-primary" busy={isBusy} onClick={(e) => { e.stopPropagation(); onRetry(); }}>
-            Retry
+          <BusyButton className="btn btn-sm btn-primary" busy={isBusy} onClick={(e) => {
+            e.stopPropagation();
+            if (job.assigned_pollers) onView();
+            else onRetry();
+          }}>
+            {job.assigned_pollers ? 'Review retry' : 'Retry'}
           </BusyButton>
         )}
         <button className="btn btn-sm btn-secondary" onClick={onView}>View Output</button>

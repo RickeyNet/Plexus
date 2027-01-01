@@ -252,7 +252,9 @@ async def resolve_secrets(
     return _substitute(template_commands, secrets_map)
 
 
-async def _usable_values(names: set[str], user: SecretUser, *, redact: bool = False) -> dict[str, str]:
+async def _usable_values(
+    names: set[str], user: SecretUser, *, redact: bool = False, allowed_ids: set[int] | None = None
+) -> dict[str, str]:
     """Each of ``names`` mapped to its value (``********`` with ``redact``),
     fetched once. Raises ``SecretResolutionError`` naming those that do not
     exist, that ``user`` may not use, or whose external reference failed."""
@@ -261,7 +263,7 @@ async def _usable_values(names: set[str], user: SecretUser, *, redact: bool = Fa
     rows = await db.get_secret_variables_by_names(names)
     for name in names:
         row = rows.get(name)
-        if row is None or not may_use_secret(row, user):
+        if row is None or not may_use_secret(row, user) or (allowed_ids is not None and row["id"] not in allowed_ids):
             continue
         if redact:
             secrets_map[name] = "********"
@@ -287,7 +289,7 @@ def _substitute(lines: list[str], secrets_map: dict[str, str]) -> list[str]:
 
 
 async def resolve_secret_bodies(
-    bodies: list[list[str]], *, user: SecretUser = None
+    bodies: list[list[str]], *, user: SecretUser = None, allowed_ids: set[int] | None = None
 ) -> tuple[list[list[str]], set[str]]:
     """``resolve_secrets`` for several command bodies at once, returning the
     resolved bodies (same order) and the values to scrub from the job log.
@@ -301,7 +303,7 @@ async def resolve_secret_bodies(
         names |= extract_secret_names(body)
     if not names:
         return [list(body) for body in bodies], set()
-    secrets_map = await _usable_values(names, user)
+    secrets_map = await _usable_values(names, user, allowed_ids=allowed_ids)
     return [_substitute(body, secrets_map) for body in bodies], {v for v in secrets_map.values() if v}
 
 

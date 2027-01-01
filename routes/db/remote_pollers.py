@@ -53,6 +53,8 @@ _COLUMNS = """
     p.id, p.name, p.description, p.token_hash, p.token_prefix, p.enabled, p.created_by,
     p.created_at, p.token_rotated_at, p.last_seen_at, p.agent_version, p.last_address,
     p.last_counts, p.last_error, p.poll_now_host_ids, p.failover_policy, p.backup_poller_id,
+    p.job_peer, p.job_generation, p.job_groups, p.job_secrets, p.job_contract,
+    (p.job_seen > NOW() - INTERVAL '15 seconds') AS job_fresh,
     EXTRACT(EPOCH FROM p.created_at) AS created_epoch,
     EXTRACT(EPOCH FROM p.last_seen_at) AS last_seen_epoch,
     EXTRACT(EPOCH FROM p.returned_at) AS returned_epoch
@@ -191,6 +193,9 @@ async def update_remote_poller(
     if enabled is not None:
         sets.append("enabled = ?")
         params.append(1 if enabled else 0)
+        if not enabled:
+            sets.extend(["job_peer = ''", "job_generation = job_generation + 1", "job_seen = NULL",
+                         "job_groups = '[]'", "job_secrets = '[]'", "job_contract = ''"])
     if failover is not None:
         sets.extend(["failover_policy = ?", "backup_poller_id = ?"])
         params.extend([failover[0], failover[1]])
@@ -212,7 +217,9 @@ async def set_remote_poller_token(poller_id: int, token_hash: str, token_prefix:
     db = await _dbcore.get_db()
     try:
         await db.execute(
-            "UPDATE remote_pollers SET token_hash = ?, token_prefix = ?, token_rotated_at = NOW() WHERE id = ?",
+            """UPDATE remote_pollers SET token_hash = ?, token_prefix = ?, token_rotated_at = NOW(),
+               job_peer = '', job_generation = job_generation + 1, job_seen = NULL,
+               job_groups = '[]', job_secrets = '[]', job_contract = '' WHERE id = ?""",
             (token_hash, token_prefix, int(poller_id)),
         )
         await db.commit()

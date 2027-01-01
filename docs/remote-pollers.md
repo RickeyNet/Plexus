@@ -148,8 +148,9 @@ tests it runs), and central on HTTPS.
   settings the poll reads (ICMP, VPN and layer 2 switches, concurrency,
   timeout, intervals); and the OID map of each device type. For the probes
   and path tests it runs: their type, target, port, interval, timeout and
-  options, and for an application probe **its token or API key**. **Never
-  an SSH or CLI credential**, and nothing about any other host or check.
+  options, and for an application probe **its token or API key**. Monitoring
+  never receives an SSH or CLI credential. [Jobs](#running-a-job-at-a-site)
+  need separate pairing and permission.
 - **HTTPS only.** Central answers the poller API only over HTTPS: the
   connection's own scheme, or `X-Forwarded-Proto: https` from a reverse
   proxy that `FORWARDED_ALLOW_IPS` trusts (the bundled nginx sets the
@@ -164,6 +165,56 @@ tests it runs), and central on HTTPS.
   followed, the address checked). It never logs the token or a credential.
 - The poller API is rate limited per address with the webhook receivers'
   budget, and a results POST is limited to 200 results and 8 MB.
+
+## Running a job at a site
+
+Monitoring and jobs use separate connections. Jobs start **off**, including
+after an upgrade. Assigning a host never authorizes sending an SSH login.
+An administrator must first set up the [job channel](../deploy/DEPLOYMENT.md#optional-job-channel).
+
+1. Under **Settings > Monitoring > Remote pollers**, open **Jobs: Off**.
+   For each assigned device, verify its SSH fingerprint and port against
+   a trusted record and save the device key. Check the poller's job key
+   against the site console. Select **Allow jobs**, choose access groups
+   (none means admins only) and explicitly grant any secret variables the
+   site may receive. The variable's **Usable by** rule still applies.
+   Save and confirm. The machine's operator can read credentials and
+   commands during a run. Use a limited, site-specific account.
+2. In **Delegator > Jobs**, launch **Template Configurator**. Choose
+   **Use assigned pollers**, a template, your own credential and up to 256
+   confirmed inventory devices. Check the devices, sites and mode. Even a
+   dry run signs in. A device override wins over its group's assignment;
+   unassigned devices run centrally. Monitoring backups never take jobs.
+   The confirmed device list is fixed, even for a dynamic group.
+3. You need **Jobs** with **Modify**, permission to run the task (and
+   commit for a live change), and write access to every target. Normal
+   approval and queue rules apply. Only IOS and IOS XE devices are
+   supported. Session recording, arbitrary addresses, schedules, saved
+   job launches and other tasks cannot use this channel.
+4. Open the job for per-device progress and outcomes. The worker reports
+   stages such as connecting, applying and saving without command output.
+   **Output incomplete** means some progress updates were lost. **Not
+   started** means no login was issued for that device. **Outcome unknown**
+   means a change may have happened, including when SSH disconnected during
+   a push or save. Cancellation stops further work, not changes already
+   made. A disconnected worker loses permission within 30 seconds.
+5. To **Retry** or **Run Live**, review the outcomes and choose devices.
+   Only devices that never started are selected by default. Inspect any
+   uncertain devices before confirming. Each run needs a fresh destination
+   review and any required approval. Plexus never retries automatically.
+   Two records with the same SSH key count as one device: select just one
+   record and wait for an earlier worker's lease to end.
+
+Clear **Allow jobs** to stop delivery while monitoring continues. Disabling
+the poller or rotating its token also removes its pairing. If compromised,
+rotate the token and exposed device credentials, end device sessions,
+verify changes and pair a rebuilt poller with a new key.
+
+The interactive API uses `POST /api/jobs/remote/preview` and
+`POST /api/jobs/remote/launch` with the same launch settings and a
+single-use confirmation valid for two minutes. The site uses only
+`POST /api/poller/jobs/v1` for jobs, with both its token and client
+certificate.
 
 ## What a remote poll covers
 

@@ -6,6 +6,7 @@
  */
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
+import type { DialogApi } from '@/components/DialogProvider-context';
 import type { ExternalReferenceBody, ReferencedRow } from '@/lib/secretsProviders';
 import type { Tone } from '@/lib/severity';
 
@@ -130,6 +131,12 @@ export type JobStatus =
 export type JobApprovalStatus = 'not_required' | 'pending' | 'approved' | 'denied';
 
 export interface Job {
+  assigned_pollers?: boolean;
+  credential_id?: number;
+  template_id?: number;
+  remote_plan?: string | null;
+  cancelled_at?: string | null;
+  attempts?: { host_id: number; state: string; issued_at?: number | null }[];
   ansible_environment_id?: number | null;
   ansible_environment_name?: string | null;
   ansible_environment_version?: number | null;
@@ -363,12 +370,48 @@ export function useJobQueue() {
   });
 }
 
+export interface RemotePlan {
+  task: string;
+  template: string;
+  credential: string;
+  targets: { id: number; hostname: string; ip_address: string; port: number; site: string; unknown_job?: number }[];
+}
+
+export function describeRemotePlan(plan: RemotePlan) {
+  return `${plan.task} · ${plan.template} · Sign in with ${plan.credential}\n` +
+    plan.targets.map((h) => `${h.site}: #${h.id} ${h.hostname} (${h.ip_address}, port ${h.port})` +
+      (h.unknown_job ? ` — outcome unknown for job #${h.unknown_job}` : '')).join('\n');
+}
+
+export function previewRemoteJob(body: JobLaunchBody) {
+  return detailRequest<{ confirmation: string; plan: RemotePlan }>('/jobs/remote/preview', { method: 'POST', body });
+}
+
+export async function reviewRemoteJob(body: JobLaunchBody, confirm: DialogApi['confirm'], uncertain = false) {
+  const { plan, confirmation } = await previewRemoteJob(body);
+  const commit = body.commit ?? body.dry_run === false;
+  const inspected = uncertain || plan.targets.some((h) => h.unknown_job);
+  if (inspected && !await confirm({
+    title: 'Check the devices before retrying',
+    message: `A previous job may already have made changes. Have you inspected the affected devices?\n${describeRemotePlan(plan)}`,
+    confirmLabel: 'I checked the devices',
+  })) return null;
+  const ok = await confirm({
+    title: commit ? 'Commit changes through assigned pollers?' : 'Dry run through assigned pollers?',
+    message: `Each site below receives your SSH login, even in a dry run.\n${describeRemotePlan(plan)}`,
+    confirmLabel: commit ? 'Send login and commit' : 'Send login and dry run',
+  });
+  return ok ? { confirmation, inspected } : null;
+}
+
 export function useLaunchJob() {
   const qc = useQueryClient();
   return useMutation({
     // detailRequest: invalid inputs answer 422 with per-field messages.
-    mutationFn: (body: JobLaunchBody) =>
-      detailRequest<JobLaunchResult>('/jobs/launch', { method: 'POST', body }),
+    mutationFn: ({ confirmation, inspected, ...body }: JobLaunchBody & { confirmation?: string; inspected?: boolean }) =>
+      confirmation
+        ? detailRequest<JobLaunchResult>('/jobs/remote/launch', { method: 'POST', body: { launch: body, confirmation, inspected } })
+        : detailRequest<JobLaunchResult>('/jobs/launch', { method: 'POST', body }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['jobs'] });
       qc.invalidateQueries({ queryKey: ['job-queue'] });

@@ -55,7 +55,7 @@ from typing import Any, Literal
 import routes.database as db
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 import netcontrol.routes.monitoring as monitoring
 import netcontrol.routes.state as state
@@ -63,9 +63,11 @@ from netcontrol import (
     custom_oids,
     device_definitions,
     path_tests as path_engine,
+    remote_jobs,
     remote_pollers,
     synthetic_probes as probe_engine,
 )
+from netcontrol.job_worker import CONTRACT, JOB_PATH
 from netcontrol.listener_sources import canonical_address
 from netcontrol.managed_targets import split_by_confirmation
 from netcontrol.mcp.auth import extract_bearer, generate_token, hash_token
@@ -186,6 +188,11 @@ def _public(row: dict, state_name: str, host_count: int, failover: dict | None =
         "name": row["name"],
         "description": row["description"],
         "enabled": row["enabled"],
+        "job_peer": row.get("job_peer", ""),
+        "job_generation": row.get("job_generation", 0),
+        "job_groups": json.loads(row.get("job_groups", "[]")),
+        "job_secrets": json.loads(row.get("job_secrets", "[]")),
+        "jobs_ready": bool(row.get("job_peer") and row.get("job_fresh") and row.get("job_contract") == CONTRACT),
         "state": state_name,
         "token_prefix": row["token_prefix"],
         "created_by": row["created_by"],
@@ -290,6 +297,71 @@ async def list_pollers() -> dict:
         "offline_after_seconds": threshold,
         "allow_http": truthy(os.getenv(ALLOW_HTTP_ENV)),
     }
+
+
+class JobPolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    generation: int = Field(ge=0)
+    peer: str = Field(pattern=r"^([a-f0-9]{64})?$")
+    groups: list[int] = Field(default_factory=list, max_length=100)
+    secrets: list[int] = Field(default_factory=list, max_length=100)
+
+
+@admin_router.put("/api/admin/remote-pollers/{poller_id}/jobs")
+@scoped("admin")
+async def job_policy(poller_id: int, body: JobPolicy, request: Request):
+    session = await admin_session(request)
+    if session.get("auth_mode") == "token":
+        raise HTTPException(403, "A signed-in administrator must verify the job key.")
+    await _require_poller(poller_id)
+    if not body.peer and (body.groups or body.secrets):
+        raise HTTPException(422, "Remove grants when disabling jobs.")
+    for gid in body.groups:
+        if not await db.get_access_group(gid):
+            raise HTTPException(404, "Access group not found")
+    for sid in body.secrets:
+        if not await db.get_secret_variable(sid):
+            raise HTTPException(404, "Secret not found")
+    if not await db.set_job_policy(poller_id, body.generation, body.peer, body.groups, body.secrets):
+        raise HTTPException(409, "Poller disabled or changed. Reload and review its identity.")
+    await _audit("jobs", "poller.jobs", user=session["user"], correlation_id=_corr_id(request),
+                 detail=f"poller={poller_id} generation={body.generation + 1} peer={body.peer or 'off'} "
+                        f"groups={body.groups} grants={body.secrets}")
+    return {"ok": True}
+
+
+class JobPin(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    address: str = Field(min_length=1, max_length=64)
+    port: int = Field(ge=1, le=65535)
+    fingerprint: str = Field(pattern=r"^(SHA256:[A-Za-z0-9+/]{43})?$")
+
+
+@admin_router.get("/api/admin/remote-pollers/{poller_id}/job-devices")
+@scoped("admin")
+async def job_devices(poller_id: int):
+    await _require_poller(poller_id)
+    groups, overrides, _ = await db.get_poller_assignment_rows()
+    hosts = [h for h in await db.get_all_hosts()
+             if overrides.get(h["id"], groups.get(h["group_id"])) == poller_id]
+    pins = await db.job_pins([h["id"] for h in hosts])
+    return [{"id": h["id"], "hostname": h["hostname"], "address": h["ip_address"],
+             "pin": pins.get(h["id"])} for h in hosts]
+
+
+@admin_router.put("/api/admin/hosts/{host_id}/job-key")
+@scoped("host")
+async def job_pin(host_id: int, body: JobPin, request: Request):
+    session = await admin_session(request)
+    if session.get("auth_mode") == "token":
+        raise HTTPException(403, "A signed-in administrator must verify the device key.")
+    host = await require_host(request, host_id, write=True)
+    if body.address != host["ip_address"]:
+        raise HTTPException(409, "Verify the current inventory address.")
+    await db.set_job_pin(host_id, body.address, body.port, body.fingerprint)
+    await _audit("jobs", "job.ssh_key", user=session["user"], correlation_id=_corr_id(request),
+                 detail=f"host={host_id} port={body.port} fingerprint={body.fingerprint or 'revoked'}")
+    return {"ok": True}
 
 
 @admin_router.post("/api/admin/remote-pollers", status_code=201)
@@ -523,6 +595,57 @@ async def _authenticate(request: Request) -> dict:
     if row is None or not secrets.compare_digest(str(row.get("token_hash") or ""), digest) or not row["enabled"]:
         raise _refuse(401, "invalid_token", "Missing or invalid poller token")
     return row
+
+
+class JobMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    contract: str = Field(max_length=100)
+    action: Literal["pull", "claim", "renew", "progress", "success", "failed", "cancelled", "unknown"]
+    attempt: str = Field(pattern=r"^([a-f0-9]{48})?$")
+    free: bool
+    sequence: int = Field(default=0, ge=0, le=4096)
+    codes: list[Literal["connecting", "connected", "configuring", "saving", "waiting", "gap"]] = Field(
+        default_factory=list, max_length=16)
+
+
+_job_rates: dict[int, tuple[int, int]] = {}
+
+
+@poller_router.post(JOB_PATH, include_in_schema=False)
+async def poller_jobs(request: Request):
+    identity = request.scope.get("plexus.job_peer")
+    if request.scope.get("scheme") != "https" or not identity:
+        raise HTTPException(403, "Verified client TLS required")
+    peer = await _authenticate(request)
+    if not peer["job_peer"] or not secrets.compare_digest(peer["job_peer"], identity):
+        raise HTTPException(403, "Job access denied")
+    second = int(time.monotonic())
+    start, count = _job_rates.get(peer["id"], (second, 0))
+    count = count + 1 if second == start else 1
+    _job_rates[peer["id"]] = (second, count)
+    if count > 8:
+        raise HTTPException(429, "Too many job requests")
+    raw = await read_bounded_body(request, 1024)
+    if raw is None:
+        raise HTTPException(413, "Job message too large")
+    try:
+        msg = JobMessage.model_validate_json(raw)
+    except ValidationError:
+        raise HTTPException(422, "Invalid job message") from None
+    if not CONTRACT or msg.contract != CONTRACT or bool(msg.attempt) == (msg.action == "pull"):
+        raise HTTPException(409, "Jobs unavailable. Check the protocol and upgrade the poller.")
+    if (bool(msg.codes) != (msg.action == "progress") or (msg.codes and
+            (not msg.sequence or msg.sequence + len(msg.codes) > 4097))
+            or (msg.action in ("pull", "claim", "renew") and msg.sequence)):
+        raise HTTPException(422, "Invalid progress sequence")
+    try:
+        response = await remote_jobs.exchange(peer, msg.action, msg.attempt, free=msg.free,
+                                              sequence=msg.sequence, codes=msg.codes)
+    except LookupError:
+        await _audit("jobs", "poller.refused", detail=f"poller={peer['id']} action={msg.action}",
+                     correlation_id=_corr_id(request))
+        raise HTTPException(404, "Attempt not found") from None
+    return JSONResponse(response, headers={"Cache-Control": "no-store"})
 
 
 async def _check_in(request: Request, poller: dict, *, counts: dict | None = None, error: str | None = None) -> None:

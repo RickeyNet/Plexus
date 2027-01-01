@@ -173,6 +173,24 @@ describe('JobOutputModal saved jobs', () => {
     expect(render()).toContain('>Save Job<');
   });
 
+  it('offers a fresh site review with only unreleased devices selected', () => {
+    const states = ['success', 'not_started', 'unknown', 'failed'];
+    state.job = {
+      ...RUNNING, status: 'failed', playbook_id: 1, credential_id: 2, template_id: 3,
+      attempts: states.map((outcome, id) => ({ host_id: id, state: outcome })),
+      remote_plan: JSON.stringify({
+        task: 'Template Configurator', template: 'Branch', credential: 'Branch login',
+        targets: states.map((_, id) => ({ id, site: 'North', hostname: `edge-${id}`, ip_address: `192.0.2.${id + 1}`, port: 22 })),
+      }),
+    };
+    const html = render();
+    expect(html).toContain('>Retry<');
+    expect(html).toContain('>Run Live<');
+    expect(html).toContain('Outcome unknown');
+    expect(html.match(/<input[^>]*checked[^>]*>/g)).toHaveLength(1);
+    expect(html).toMatch(/<input[^>]*checked[^>]*>[^<]*edge-1/);
+  });
+
   it('offers it to an admin, and not to another user or a read-only user', () => {
     state.auth = { role: 'admin', username: 'root-admin' };
     expect(render()).toContain('>Save Job<');
