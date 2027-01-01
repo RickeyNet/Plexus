@@ -277,13 +277,29 @@ export interface SynologyStatus {
   volumes?: SynologyVolume[] | null;
 }
 
-/** The newest vendor-specific state of a host (`kind` '' when none): an APC
- *  UPS (`apc_ups`) or a Synology NAS (`synology_dsm`). `model` and `serial`
- *  are shared by both. */
+/** Socket codes have no published state mapping. Octet counts are decimal
+ *  strings so a 64-bit counter survives the JSON round trip. */
+export interface CatoSocketStatus {
+  version?: string;
+  serial?: string;
+  ha_role?: number;
+  ha_state?: number;
+  wan_links?: {
+    index: string;
+    outlet_id?: string;
+    state?: string;
+    oper_state?: 'up' | 'down';
+    in_octets?: string;
+    out_octets?: string;
+  }[];
+  cloud_tunnels?: { index: string; if_index?: string; status_code: number }[];
+}
+
+/** The newest vendor-specific state of a host (`kind` '' when none). */
 export interface VendorStatus {
   host_id: number;
   kind: string;
-  status: UpsStatus & SynologyStatus;
+  status: UpsStatus & SynologyStatus & CatoSocketStatus;
   polled_at: string;
 }
 

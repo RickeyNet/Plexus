@@ -54,10 +54,13 @@ export function defaultSelection(devices: readonly ImportableDevice[], max: numb
   );
 }
 
-/**
- * `selected` with `key` toggled. A device already in the inventory is never
- * selected (the import would skip it), and nothing is added past `max`.
- */
+/** Existing Sockets need an explicit choice to switch from source monitoring to Full. */
+export function canImportDevice(device: ImportableDevice): boolean {
+  return !device.existing ||
+    (device.device_type === 'cato_socket' && device.existing.effective_monitoring_mode === 'source');
+}
+
+/** Toggle one eligible device without exceeding the import limit. */
 export function toggleDevice(
   selected: ReadonlySet<string>,
   device: ImportableDevice,
@@ -65,7 +68,7 @@ export function toggleDevice(
 ): Set<string> {
   const next = new Set(selected);
   if (next.has(device.key)) next.delete(device.key);
-  else if (!device.existing && next.size < max) next.add(device.key);
+  else if (canImportDevice(device) && next.size < max) next.add(device.key);
   return next;
 }
 
@@ -105,7 +108,7 @@ export function snmpCapableCount(
   devices: readonly ImportableDevice[],
   selected: ReadonlySet<string>,
 ): number {
-  return devices.filter((d) => selected.has(d.key) && d.capabilities.snmp_polling).length;
+  return devices.filter((d) => !d.existing && selected.has(d.key) && d.capabilities.snmp_polling).length;
 }
 
 /** Where the devices go: a new top-level group by name, or an existing group. */
@@ -168,18 +171,23 @@ export function collectedText(provider: string, summary: CollectedCounts): strin
 
 /** What the import did, one sentence per line, for the result panel. */
 export function describeImportResult(result: ImportDevicesResult): string[] {
-  const lines = [
-    `${plural(result.counts.added, 'device')} added to ${result.group.created ? 'the new group' : 'group'} "${result.group.name}".`,
-  ];
-  if (result.counts.skipped) lines.push(`${plural(result.counts.skipped, 'device')} already in the inventory, left as they are.`);
+  const lines: string[] = [];
+  if (result.counts.added)
+    lines.push(`${plural(result.counts.added, 'device')} added to ${result.group.created ? 'the new group' : 'group'} "${result.group.name}".`);
+  // Existing Sockets appear in both skipped (no duplicate added) and updated.
+  const unchanged = result.counts.skipped - (result.updated?.length ?? 0);
+  if (unchanged > 0) lines.push(`${plural(unchanged, 'device')} already in the inventory, left as they are.`);
   if (result.counts.errors) lines.push(`${plural(result.counts.errors, 'device')} could not be added.`);
   // A Socket imported before Sockets were polled was in mode `source`; the import switches it to full.
   const switched = (result.updated ?? []).filter((u) => u.previous_monitoring_mode === 'source');
   if (switched.length)
     lines.push(
       `${plural(switched.length, 'Cato Socket')} already in the inventory (${switched.map((u) => u.hostname).join(', ')}) ` +
-        `switched from monitored from the source to Full, so Plexus polls ${switched.length === 1 ? 'it' : 'them'}.`,
+        `switched to Full monitoring.`,
     );
+  const retyped = (result.updated ?? []).filter((u) => u.previous_monitoring_mode !== 'source');
+  if (retyped.length)
+    lines.push(`Device type set to Cato Socket for ${retyped.map((u) => u.hostname).join(', ')}.`);
   const snmp = result.snmp_profile;
   if (snmp.status === 'assigned') lines.push(`SNMP profile "${snmp.profile_name}" assigned to the group.`);
   if (snmp.status === 'kept')

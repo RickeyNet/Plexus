@@ -109,9 +109,12 @@ export function useServerAgent(hostId: number) {
     queryKey: [...KEY, 'host', hostId],
     queryFn: async ({ signal }) => {
       try {
-        return await apiRequest<AgentDetail>(`${PATH}/${hostId}`, { signal });
+        return await apiRequest<AgentDetail | null>(`${PATH}/${hostId}`, {
+          signal,
+          headers: { 'X-Optional-Enrollment': 'true' },
+        });
       } catch (error) {
-        // Revocation deletes the enrollment. Replace any cached report, including on an open device page.
+        // Older servers still return 404 for missing or revoked enrollments.
         if (error instanceof ApiError && error.status === 404) return null;
         throw error;
       }

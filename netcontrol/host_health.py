@@ -10,7 +10,7 @@ A host's **reasons** are its open problems, worst first:
 - ``host_down`` (a root cause) or ``host_unreachable`` (behind the named
   down hosts): the reachability evaluation of the monitoring module
   (``annotate_host_reachability`` over ``netcontrol.host_reachability``);
-- ``vendor``: an APC UPS or Synology NAS state in fault, judged from its
+- ``vendor``: a UPS, NAS or Cato Socket state in fault, judged from its
   stored state by the vendor's own alert checks;
 - ``interface_down``: a critical interface the newest poll reads down
   (``netcontrol.interface_rules``), or its open alert;
@@ -70,6 +70,7 @@ from netcontrol import (
 )
 from netcontrol.integrations.apc import snmp as apc_snmp
 from netcontrol.integrations.availability import CERTIFICATE_TIER_SEVERITY
+from netcontrol.integrations.cato import snmp as cato_snmp
 from netcontrol.integrations.synology import snmp as synology_snmp
 from netcontrol.routes.monitoring import annotate_host_reachability, critical_interface_sets
 from netcontrol.routes.services import service_readable
@@ -105,6 +106,7 @@ STATES: tuple[str, ...] = ("down", "unreachable", "critical", "warning", "ok")
 _VENDOR_CHECKS = (
     (apc_snmp.STATUS_KIND, power_units.alert_checks, (*power_units.ALERT_METRICS, apc_snmp.ALERT_COMMUNICATION)),
     (synology_snmp.STATUS_KIND, synology_snmp.alert_checks, synology_snmp.ALERT_METRICS),
+    (cato_snmp.STATUS_KIND, cato_snmp.alert_checks, (cato_snmp.ALERT_WAN_DOWN,)),
 )
 VENDOR_METRICS: frozenset[str] = frozenset(m for _kind, _checks, metrics in _VENDOR_CHECKS for m in metrics)
 _SLA_ALERT_TYPE = "sla_breach"
@@ -180,7 +182,8 @@ def alert_subject(alert: Mapping[str, Any]) -> tuple[str, dict[str, Any] | None]
         kind = "interface_down" if metric == interface_rules.CRITICAL_DOWN_METRIC else "alert"
         return kind, {"type": "interface", "id": None, "name": port[1]}
     if metric in VENDOR_METRICS:
-        return "vendor", {"type": "vendor", "id": None, "name": metric}
+        name = key.partition(":")[2] if metric == cato_snmp.ALERT_WAN_DOWN else metric
+        return "vendor", {"type": "vendor", "id": None, "name": name}
     if alert_type == _SLA_ALERT_TYPE and (target := _id_after("sla", key)) is not None:
         return "sla_missed", {"type": "sla_target", "id": target, "name": ""}
     if alert_type == ci.ALERT_TYPE and (cert := _id_after("tlscert", key)) is not None:
@@ -319,7 +322,11 @@ def _vendor_reasons(status_row: Mapping[str, Any]) -> list[dict[str, Any]]:
                 "kind": "vendor",
                 "severity": str(check.get("severity") or "warning"),
                 "message": str(check.get("message") or ""),
-                "subject": {"type": "vendor", "id": None, "name": str(check.get("metric") or "")},
+                "subject": {
+                    "type": "vendor",
+                    "id": None,
+                    "name": f"{check['metric']}:{check['instance']}" if "instance" in check else check["metric"],
+                },
                 "alert_type": str(check.get("alert_type") or ""),
                 "metric": str(check.get("metric") or ""),
                 "value": _number(check.get("value")),

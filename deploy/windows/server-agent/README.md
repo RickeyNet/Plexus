@@ -103,10 +103,13 @@ Limits:
   minute; a longer burst is read over the following minutes.
 - The service keeps where it read each log to in
   `%ProgramData%\Plexus\ServerAgent\state\events.json`, the one folder it
-  may write to, and moves on only after Plexus accepted the report. After a
+  may write to, and moves on only after Plexus accepts the events. After a
   restart, or a report that got no answer, it sends the same events again and
   Plexus stores each once. Events logged while the service was stopped are
   sent when it runs again.
+- If Plexus rejects a health report with events (HTTP 422), the service
+  retries once without events. Health readings can still arrive while Plexus
+  rejects the events. Each run tries the pending events before newer ones.
 - Not covered: events that Windows overwrote before the service read them; a
   log that was cleared and then grew past the old place within one minute;
   the events between an unreadable or deleted `events.json` and the next run
@@ -121,26 +124,28 @@ Limits:
 
 ## Security posture
 
-Every 30 minutes, and when the service starts, it sends a second report with
-five readings. Open the server's **Readings > Security posture** in
-**Settings > Monitoring**. The service reads only; it installs no update and
-changes no firewall or Microsoft Defender setting.
+Every 30 minutes, and when the service starts, it sends a second report.
+Open **Settings > Monitoring > Server agents > Readings** or the device's
+**Overview** and look under **Security posture**. The service reads only;
+it installs no update and changes no settings.
 
 | Reading | Read from | Shown | Alert |
 |---|---|---|---|
 | Known vulnerabilities | The exact build of Windows (the version with its update revision, as `winver` shows it, read from `UBR` under `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion`) and the numbers of the installed updates (`Win32_QuickFixEngineering`). The service downloads nothing: Plexus compares them with Microsoft's security update data, which it downloads itself. | The CVEs the build is missing the fix for, each with the update that fixes it, or **Not assessed**. See [Windows Server](../../../docs/os-cve-feeds.md#windows-server). | `server_cves_critical` and `server_cves_high`, as for Linux servers. |
+| Automatic updates | The Windows Update Agent's `Microsoft.Update.AutoUpdate` object, `Settings.NotificationLevel` (service 0.8.0 or later). | **Configured** for scheduled installation (4). **Not configured** for unset (0), disabled (1), notify before download (2) or notify before installation (3). **Unknown** for any other value, a failed read or an older service. | None. |
 | Pending updates | The Windows Update Agent's own search for software updates that are offered and not installed. By default it reads what the server already knows and contacts nothing. | The count, up to 200 names (the KB number and title) and the time of the last search. | None. History metric `server_updates_pending`. |
 | Restart needed | Windows Update's own flag. | **Yes**, **No** or **Unknown**. It covers updates only: a restart pending for another reason is not seen, so **No** is not proof that none is pending. | None. History metric `server_reboot_required`. |
 | Windows Firewall | The policy in force (Group Policy and local settings together) for the Domain, Private and Public profiles, and which profiles a connected network uses. | Each profile: **On** or **Off**, default inbound **Block** or **Allow**, and whether it is in use. | `server_firewall` (warning) when a profile in use is off or allows incoming traffic by default. All three profiles are judged when no network is connected or the networks could not be read. History metric `server_firewall_active`. |
-| Microsoft Defender | Its own status: running mode, antivirus, real-time protection and the age of the definitions. | Each value, or **Not running**, **Passive** or **Not installed**. | `server_defender` (warning) when it is not running, the antivirus or real-time protection is off, or the definitions are more than 7 days old. History metrics `server_defender_protected` and `server_defender_signature_age_days`. |
+| Microsoft Defender | Its own status: running mode, antivirus, real-time protection and the age of the definitions. | Each value, or **Not running**, **Passive** or **Not installed**. | `server_defender` (warning) when Defender is not running. In active mode it also warns if the antivirus or real-time protection is off, or the definitions are more than 7 days old. History metrics `server_defender_protected` and `server_defender_signature_age_days`. |
 
 A reading that cannot be trusted never shows as clean, and never resolves an
 alert:
 
-- A read that fails (access denied, a time-out, an error) shows **Unknown
-  (collection failed)**. One value that could not be read, or that Windows
-  reports as not configured, shows **Unknown** next to the values that were
-  read. A problem that was read still raises its alert.
+- A read that fails (access denied, a time-out, an error) shows **Unknown**.
+  A problem that was read still raises its alert.
+- The automatic installation setting is read independently of the search.
+  It does not confirm that updates installed successfully. How the reported
+  level reflects Group Policy still needs confirmation on Windows Server.
 - The update count is sent only when Windows completed a search for updates in
   the last 7 days. Otherwise it shows **Unknown** with the time of the last
   search, and the chart has a gap. An empty list from an old search is not
@@ -150,9 +155,13 @@ alert:
   cover the build, and when Plexus has no data newer than three days.
 - A posture report older than two hours is marked stale. It raises nothing and
   resolves nothing until a new one arrives, and adds nothing to the history.
-- With the Windows Update service disabled the update readings show **Not
+- With the Windows Update service disabled the pending update count shows **Not
   available**. With Microsoft Defender not installed its reading shows **Not
   installed**, and an open Defender alert resolves.
+- When the page shows **Running mode unknown**, Plexus neither opens nor
+  resolves a Defender alert, even if antivirus or real-time protection shows
+  **Off**. Defender may be in passive mode while another antivirus protects
+  the server. Plexus records neither Defender history metric for that reading.
 - In passive mode another antivirus product protects the server. Plexus shows
   **Passive** and raises no Defender alert; it does not check the other
   product. A third-party firewall that turns Windows Firewall off raises the
@@ -164,12 +173,11 @@ configured for. On a server managed by an update server the list holds only
 what that server offers.
 
 Gaps: only Windows itself is assessed for CVEs, not other installed software
-or containers; firewall
-rules are not audited, and automatic update settings are not read. Nothing
+or containers; firewall rules are not audited. Nothing
 here has been checked on a production server yet: which of these readings the
 restricted service account may make on Windows Server 2019, 2022 and 2025
-still needs confirming. A reading it may not make shows **Unknown (collection
-failed)**, with the kind of error in the service's output; the others still
+still needs confirming. A reading it may not make shows **Unknown**,
+with the kind of error in the service's output; the others still
 report.
 
 In the Application log, source `PlexusServerAgent`, event 205 says a posture

@@ -187,6 +187,7 @@ DEVICE_TYPE_PLATFORMS = {
     "geist_watchdog": "geist-monitor",
     "apc_ups": "apc-nmc",
     "synology_dsm": "dsm",
+    "cato_socket": "cato-socket",
 }
 
 # The platform of the UPS firmware of an ``apc_ups`` host (its own tracked

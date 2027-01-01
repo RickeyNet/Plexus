@@ -26,8 +26,9 @@ import pytest
 import routes.database as db_module
 from netcontrol import host_reachability as hr, neighbor_alerts
 from netcontrol.integrations import availability
+from netcontrol.integrations.cato import events_feed, sample as cato_sample
 from netcontrol.integrations.entity_dependencies import dependency_graph, entity_key, host_key
-from netcontrol.routes import entity_root_cause, monitoring
+from netcontrol.routes import entity_root_cause, monitoring, vendor_alerts
 from netcontrol.routes.monitoring import _track_availability_from_poll
 
 from mcp_helpers import admin_client, user_client
@@ -399,6 +400,56 @@ async def test_down_polled_cato_socket_alerts_once(notifications, sweep, monkeyp
     assert notifications == []
     stored = await db_module.list_topology_entity_behind("cato", 65)
     assert stored[("device", "d:5004")]["hosts"] == [socket]
+
+
+async def test_cato_disconnect_event_for_a_down_polled_socket_adds_no_alert(notifications, sweep, monkeypatch):
+    """The events feed reports the site disconnected before any collection
+    has seen it down: the Socket's host is already reported down, so its
+    host_down alert stays the only alert and the only notification."""
+    await db_module.init_db()
+    pages: list[dict] = []
+
+    async def _page(alert: dict) -> None:
+        pages.append(alert)
+
+    monkeypatch.setattr("routes.db.monitoring._alert_created_hook", _page)
+    org = await db_module.create_meraki_org(
+        "Example Cato", provider="cato", org_id=cato_sample.EVENTS_ACCOUNT_ID, api_key="k"
+    )
+    group = await db_module.create_group("root-cause-cato-feed")
+    socket = await db_module.add_host(
+        group, "denver-socket", "192.0.2.34", device_type="cato_socket", address_confirmed=True
+    )
+    await _poll(socket, "ok")
+    up = SNAPSHOTS["cato"]()
+    next(n for n in up["nodes"] if n["id"] == "d:5004")["inventory"] = {"host_id": socket}
+    up = _set_status(up, "online", "d:5004")
+    next(s for s in up["sites"] if s["id"] == "1003")["status"] = "online"
+    for edge in up["edges"]:
+        if edge["a"] == "d:5004":
+            edge["status"] = "reachable"
+    # The only collection: everything of Branch-Denver is up in it.
+    await tracking.record_snapshot_states("cato", org["id"], up, now=T0)
+
+    await _fail(socket)
+    await monitoring._evaluate_host_reachability([])
+    page = events_feed.parse_page(cato_sample.feed_page([cato_sample.site_disconnected()]))
+    events = events_feed.classify(page["records"], org_ref=org["id"], org_name="Example Cato")["alerts"]
+    result = await vendor_alerts.ingest("cato", events)
+
+    # Stored and listed against the host, with no alert of its own.
+    assert result["new"] == 1 and result["alerted"] == 1
+    (row,) = await db_module.list_vendor_alerts(provider="cato")
+    assert row["alert_via"] == vendor_alerts.VIA_HOST_DOWN and row["host_id"] == socket
+    alerts = await db_module.get_monitoring_alerts(host_id=socket, acknowledged=False)
+    assert [a["metric"] for a in alerts] == ["host_down"]
+    assert not [a for a in await db_module.get_monitoring_alerts() if a["alert_type"] == vendor_alerts.ALERT_TYPE]
+    assert [p["metric"] for p in pages] == ["host_down"]
+    assert notifications == []
+
+    # The same event read again changes nothing.
+    again = await vendor_alerts.ingest("cato", events)
+    assert again["alerted"] == 0 and [p["metric"] for p in pages] == ["host_down"]
 
 
 async def _entity_alert(host_id: int) -> str:

@@ -683,9 +683,11 @@ step; the source stays saved and a running collection carries on.
    the schedule on when it is off.
 3. **Import devices** (optional). The devices of the collection that have a
    management address are listed with the device type each would get and
-   what Plexus does with it once it is an inventory host. Devices that are
-   in the inventory already (same address, or matched by the collection) are
-   shown and cannot be selected; the rest are selected. Choose:
+   what Plexus does with it once it is an inventory host. Only new devices
+   are selected by default. Devices already in the inventory (same address,
+   or matched by the collection) cannot be selected except for
+   [Cato Sockets monitored from the source](cato-topology.md#polling-sockets-over-snmp),
+   which you can select to switch to **Full** in place. For new devices choose:
    - **Inventory group**: a new top-level group, named after the source by
      default, or an existing one.
    - For **F5 BIG-IP**, the import step ends with the device and group
