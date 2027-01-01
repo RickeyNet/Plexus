@@ -127,6 +127,11 @@ apart from the saved job, per user:
 |---|---|
 | `saved_job_credentials` | `saved_job_id` (cascade), `user_id` (cascade), `credential_id` (cascade), `updated_at`; primary key `(saved_job_id, user_id)` |
 
+When creating a saved job from `from_job_id`, Plexus remembers the original
+job's credential for the creator only if they own it and omit `credential_id`.
+An admin who saves another user's job without choosing a credential of their
+own has no remembered credential for the new saved job.
+
 At a launch the credential is the first of these that exists:
 
 1. `credential_id` in the launch request. It must pass
@@ -406,7 +411,9 @@ Each step is one change that passes CI on its own.
    credential order, `problems`, the `409` on a stale version, audit, the
    `saved_jobs` kind in the credential delete dialog. Tests with a second user,
    a scoped user and a deleted task, instruction set, group, host, credential
-   and access group.
+   and access group. Test that an admin can save another user's job via
+   `from_job_id` without supplying `credential_id` and that the admin then
+   sees `my_credential: null` on the new saved job.
 4. **Saved Jobs tab.** The list, form and launch dialog; **Save Job** in the
    job window; the badge in the job list. Frontend tests next to the files.
 5. **ChatOps presets.** The `saved_job_id` column, the picker, `run` through
