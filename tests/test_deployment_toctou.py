@@ -5,7 +5,7 @@ and both pushed commands to the devices. claim_deployment_for_execute
 atomically flips planning/failed -> pre-check; only the first caller wins.
 
 Rollback: it starts from a finished run (verified and verification_failed
-included), is refused while the verification runs, takes the deployment in
+included), is refused during post-check and verification, takes the deployment in
 one statement so two requests start one job, and a verification that runs
 late never writes its status over a rollback's.
 """
@@ -147,17 +147,18 @@ def test_rollback_starts_from_a_finished_run(rollback_api, status):
     assert _status(dep) == ("rolling-back", "in_progress")
 
 
-def test_rollback_is_refused_while_verification_runs(rollback_api):
+@pytest.mark.parametrize("status, phase", [("post-check", "Post-check"), ("verifying", "Verification")])
+def test_rollback_is_refused_while_checks_run(rollback_api, status, phase):
     api, make, started = rollback_api
-    dep = make("verifying")
+    dep = make(status)
 
     r = api.post(f"/api/deployments/{dep}/rollback")
 
     assert r.status_code == 400, r.text
     message = r.json()["error"]["message"]
-    assert "Wait" in message and "Verification is still running" in message
+    assert "Wait" in message and f"{phase} is still running" in message
     assert started == []
-    assert _status(dep)[0] == "verifying"
+    assert _status(dep) == (status, "")
 
 
 @pytest.mark.parametrize("status", ["planning", "executing", "rolled-back"])
@@ -204,24 +205,25 @@ def test_a_rollback_that_loses_the_race_starts_no_job(rollback_api, monkeypatch)
     assert _status(dep) == ("rolling-back", "in_progress")
 
 
-def test_verification_starting_during_the_rollback_check_is_told_to_wait(rollback_api, monkeypatch):
-    """The run was ``completed`` at the status check, and its verification
-    began before the rollback took the deployment."""
+@pytest.mark.parametrize("initial, active", [("failed", "post-check"), ("completed", "verifying")])
+def test_rollback_loses_the_claim_if_checks_begin(rollback_api, monkeypatch, initial, active):
+    """A retry reaches post-check or verification begins after the initial status read."""
     api, make, started = rollback_api
-    dep = make("completed")
+    dep = make(initial)
     real = deployments._resolve_deployment_credential
 
-    async def verification_begins(*args, **kwargs):
-        assert await db_module.update_deployment_status(dep, "verifying", only_from=("completed",))
+    async def checks_begin(*args, **kwargs):
+        assert await db_module.update_deployment_status(dep, active, only_from=(initial,))
         return await real(*args, **kwargs)
 
-    monkeypatch.setattr(deployments, "_resolve_deployment_credential", verification_begins)
+    monkeypatch.setattr(deployments, "_resolve_deployment_credential", checks_begin)
 
     r = api.post(f"/api/deployments/{dep}/rollback")
 
     assert r.status_code == 400, r.text
     assert "Wait" in r.json()["error"]["message"]
-    assert started == [] and _status(dep)[0] == "verifying"
+    assert started == []
+    assert _status(dep) == (active, "")
 
 
 def test_of_two_claims_at_once_one_wins(dep_db):

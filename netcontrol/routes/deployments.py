@@ -1604,20 +1604,20 @@ async def reject_deployment(deployment_id: int, body: DeploymentApprovalDecision
     return {"ok": True, "approval_status": "rejected"}
 
 
-# The statuses a rollback may start from. ``verifying`` is left out: the
-# verification is still reading the devices and would judge a config that is
-# being put back.
-ROLLBACK_FROM_STATUSES = ("completed", "failed", "post-check", "verified", "verification_failed")
+# During post-check the deployment job still has to write its final status.
+# During verification the devices must keep the config being checked.
+ROLLBACK_FROM_STATUSES = ("completed", "failed", "verified", "verification_failed")
 
 
 def _require_rollback_status(status: str) -> None:
     """400/409 unless a deployment in ``status`` can be rolled back."""
     if status in ROLLBACK_FROM_STATUSES:
         return
-    if status == "verifying":
+    if status in ("post-check", "verifying"):
+        phase = "Post-check" if status == "post-check" else "Verification"
         raise HTTPException(
             status_code=400,
-            detail="Verification is still running. Wait for it to finish, then roll back.",
+            detail=f"{phase} is still running. Wait for it to finish, then roll back.",
         )
     if status == "rolling-back":
         raise HTTPException(status_code=409, detail="Deployment is already being rolled back")

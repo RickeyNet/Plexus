@@ -329,7 +329,8 @@ Bugs found by reading the code (not run):
    newest, partly changed config.
 9. A restart leaves deployments `executing`, `verifying` or `rolling-back`;
    they cannot be run, rolled back or deleted (no startup reset found).
-10. Rollback is allowed in `post-check` while the job still runs.
+10. Fixed: rollback is refused during `post-check`, including when a retry
+    reaches that phase while the rollback request is in progress.
 11. Recurring windows are worked out in UTC: they move an hour at daylight
     saving changes and can land on the wrong day near midnight.
 12. `no shutdown` in a simulation removes every line containing "shutdown".

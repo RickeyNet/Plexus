@@ -227,13 +227,12 @@ It then reads the configuration again and reports whether it now matches
 the snapshot, or how many lines still differ. A host with no snapshot is
 skipped.
 
-Rollback is accepted for deployments in `completed`, `failed`, `verified`,
-`verification_failed` or `post-check` status. So a deployment can be rolled
-back whether its verification passed or failed.
+Rollback is available when the status is `completed`, `failed`, `verified`
+or `verification_failed`. You can roll back whether verification passed or failed.
 
-While the status is `verifying`, rollback is refused with "Verification is
-still running. Wait for it to finish, then roll back." The verification
-starts right after a successful run and takes a little over 60 seconds.
+During `post-check` or `verifying`, Plexus refuses rollback and asks you to
+wait for the check to finish. Verification starts right after a successful
+run and takes a little over 60 seconds.
 
 Only one rollback runs for a deployment at a time. If two people ask at
 once, one rollback starts and the other request gets "Deployment is already
