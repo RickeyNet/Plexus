@@ -1097,19 +1097,24 @@ def _refused(outputs: Outputs, command: str) -> bool:
 # What a device says of a protocol it does not run.
 _OSPF_OFF = re.compile(r"ospf\b.*\b(?:not enabled|not running|not configured|no router process)", re.I)
 _BGP_OFF = re.compile(r"bgp\b.*\bnot (?:active|running|enabled|configured)", re.I)
-# The heading of ``show ip ospf interface brief``: a process with no interface.
-_OSPF_BRIEF_HEAD = re.compile(r"^Interface\s+PID\s+Area\b", re.MULTILINE)
+_OSPF_BRIEF_HEAD = re.compile(r"^Interface[ \t]+PID[ \t]+Area\b.*", re.MULTILINE)
 
 
-def _not_understood(outputs: Outputs, command: str, off: re.Pattern[str], *known: re.Pattern[str]) -> Record | None:
+def _not_understood(outputs: Outputs, command: str, off: re.Pattern[str]) -> Record | None:
     """The record for an answer that gave nothing to read, unless it is one
     that says the protocol does not run: an empty answer, the device's own
-    "not active" line (``off``) or a table with a heading (``known``) and no
-    row. A refusal or any other text is not "it does not run here"."""
+    "not active" line (``off``) or a recognised empty interface list.
+    A refusal or any other text is not "it does not run here"."""
     if _refused(outputs, command):
         return _unknown(REFUSED.format(command=command))
     text = _text(outputs, command)
-    if not text.strip() or off.search(text) or any(pattern.search(text) for pattern in known):
+    if command == _IOS_OSPF_INTERFACES and (heading := _OSPF_BRIEF_HEAD.search(text)):
+        # Skipped rows (for example, unnumbered tunnels) are not an empty table.
+        if not text[heading.end() :].strip():
+            return None
+    elif command == _FORTIOS_OSPF_INTERFACES and _OSPF_IF_HEAD.search(text):
+        return None
+    elif not text.strip() or off.search(text):
         return None
     return _unknown(NOT_RECOGNISED.format(command=command))
 
@@ -1117,14 +1122,9 @@ def _not_understood(outputs: Outputs, command: str, off: re.Pattern[str], *known
 def _parse_ospf(profile: str, commands: list[str], outputs: Outputs) -> Record:
     interfaces_command, neighbors_command, *database = commands
     text = _text(outputs, interfaces_command)
-    if profile == "ios":
-        interfaces = _ospf_interfaces_brief(text)
-        known = (_OSPF_BRIEF_HEAD,)
-    else:
-        interfaces = _ospf_interfaces_detail(text)
-        known = (_OSPF_IF_HEAD,)
+    interfaces = _ospf_interfaces_brief(text) if profile == "ios" else _ospf_interfaces_detail(text)
     if not interfaces:
-        unread = _not_understood(outputs, interfaces_command, _OSPF_OFF, *known)
+        unread = _not_understood(outputs, interfaces_command, _OSPF_OFF)
         if unread is not None:
             return unread
         return _record({"running": False, "processes": [], "interfaces": [], "neighbors": []})

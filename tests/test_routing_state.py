@@ -47,7 +47,8 @@ BGP_HEAD = _bgp_row("", "Network", "Next Hop", "Metric", "LocPrf", "Weight", "Pa
 
 # ── Cisco IOS / IOS-XE ───────────────────────────────────────────────────────
 
-OSPF_INTERFACES = """Interface    PID   Area            IP Address/Mask    Cost  State Nbrs F/C
+OSPF_BRIEF_HEAD = "Interface    PID   Area            IP Address/Mask    Cost  State Nbrs F/C\n"
+OSPF_INTERFACES = OSPF_BRIEF_HEAD + """\
 Gi0/0/0      1     0               198.51.100.1/24    10    DR    1/1
 Lo0          1     0               192.0.2.1/32       1     LOOP  0/0
 """
@@ -734,6 +735,12 @@ def test_ios_denied_command_makes_the_whole_kind_unknown(kind, command, answer):
         (
             "ospf",
             "show ip ospf interface brief",
+            OSPF_BRIEF_HEAD + "Tu0 1 0 Unnumbered Lo0 1000 P2P 1/1\n",
+            "not recognised",
+        ),
+        (
+            "ospf",
+            "show ip ospf interface brief",
             "Interface  Process  Zone  Address\nGi0/0/0  one  0  n/a\n",
             "not recognised",
         ),
@@ -756,11 +763,8 @@ def test_on_ios_an_answer_that_is_not_understood_is_not_a_protocol_that_does_not
     [
         ("ospf", "show ip ospf interface brief", ""),
         ("ospf", "show ip ospf interface brief", "%OSPF: No router process is configured\n"),
-        (
-            "ospf",
-            "show ip ospf interface brief",
-            "Interface    PID   Area            IP Address/Mask    Cost  State Nbrs F/C\n",
-        ),
+        ("ospf", "show ip ospf interface brief", OSPF_BRIEF_HEAD),
+        ("ospf", "show ip ospf interface brief", OSPF_BRIEF_HEAD + " \t\n"),
         ("bgp", "show bgp ipv4 unicast summary", ""),
         ("bgp", "show bgp ipv4 unicast summary", "% BGP not active\n"),
     ],

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: [Routing state for backup paths](docs/path-trace.md#routing-state-for-backup-paths) now shows OSPF as unknown instead of not running when Plexus cannot read any of the interfaces listed by Cisco IOS or IOS-XE.
 - Fixed: [Routing state for backup paths](docs/path-trace.md#routing-state-for-backup-paths) now shows gateway groups or spanning tree as unknown when Cisco IOS or IOS-XE rejects the command. Before, Plexus could report no groups or no spanning tree.
 - Jobs: Build and preview [fix rules](docs/jobs.md#proposed-fixes) in **Delegator > Fixes**, then see who approved each change and whether it worked. Reviewers can check the dry run and approve or deny a proposal on the alert or in **Delegator > Approvals**.
 - Jobs: After an [approved fix](docs/jobs.md#proposed-fixes), Plexus polls the device and shows the result on the alert and job. The requester and approver hear about failures and uncertain results. Three consecutive confirmed failures switch the rule off. Admins can enable fixes in **Delegator > Approvals** after upgrading all queue servers.
