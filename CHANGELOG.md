@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Monitoring: **Alerts** now shows [Cisco Catalyst SD-WAN alarms](docs/cisco-sdwan.md#manager-alarms), closes them when Manager reports a clear and avoids a second notification for an outage Plexus already reported.
 - Topology: **Path Mode** and the HTML export follow [Cisco Catalyst SD-WAN](docs/cisco-sdwan.md#topology-map-and-path-trace) routes, directional tunnels and centralized policies between sites and out to the internet. The trace explains when missing evidence prevents a decision.
 - Software: **Versions** keeps [Cisco Catalyst SD-WAN](docs/cisco-sdwan.md#software-versions-and-support) build history even for unidentified devices, shows Cisco's support dates for covered releases and checks eligible IOS XE versions without dropping build suffixes.
 - Monitoring: [Cisco Catalyst SD-WAN](docs/cisco-sdwan.md#availability-and-sla) now keeps tunnel loss, latency and jitter for SLA targets and shows likely causes on transport outage alerts. Planned shutdowns and failed Manager reads count as unknown time.

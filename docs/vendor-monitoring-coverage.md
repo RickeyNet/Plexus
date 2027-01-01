@@ -971,6 +971,7 @@ matched inventory host) or the notification channels.
 | Vendor / source | Alert feed | Status | Notes |
 |---|---|---|---|
 | F5 BIG-IP | None | No | Plexus evaluates collected states, health and expiry. There is no separate event feed. |
+| [Cisco Catalyst SD-WAN](cisco-sdwan.md#manager-alarms) | Manager alarm pages and individual alarm details every 300 s per live source by default | Yes | Explicit Manager clears only. Alarms first seen cleared go straight to history. Recognized device and site outages share notifications with availability. Device matching requires recorded system IP ownership at alarm start. Initial 24-hour lookback can miss older active alarms; up to 25 outstanding details rechecked per poll. Requires Alarms read. Fields, timing and rule names not verified on a live fabric. |
 | Cisco Meraki | Assurance alerts polled every 60 s (`organizations/{id}/assurance/alerts`); optional webhook receiver (`POST /api/webhooks/meraki`) | Yes | `docs/meraki-alerts.md`. One alert per device and condition across both paths; device-down is not notified twice with the topology availability tracker. Checked end to end on invented data (`docs/meraki-alerts.md#checked-end-to-end`): poll and webhook ingestion, repeated deliveries, the degraded availability alert's message and **What Meraki reports** detail for MR, MS, MX, MG, MV and MT (Systems Manager and unknown types on the Meraki alert's page), unreadable or missing readings, and recovery. Gaps: a Meraki alert other than device-down and the degraded alert of the same device are both notified; no camera, Systems Manager or unknown-type detail beyond what the alert carries (no documented API call); not checked against a live organization. |
 | APC Smart-UPS (Network Management Card) | SNMP traps (PowerNet-MIB, v1 / v2c / v3) to the Plexus trap receiver (UDP 10162) | Yes | `docs/apc-ups.md#snmp-traps`. On battery, power restored, low battery, overload, bypass, off / sleep, battery replacement, no batteries and communication lost / established raise or resolve the poll's alerts on the matched `apc_ups` host, and every APC trap re-polls the host within seconds. Accepted only from an inventory host address (listener allowlist) with the host's stored SNMP community (SNMPv3: the host's SNMPv3 poll user), through the receiver's bounded queue. The receiver is turned on in Settings > Syslog & Traps and then starts with Plexus (Docker publishes host 162 to it). |
 | Synology NAS (DSM) | None | Not applicable | Synology's MIB guide: "DSM does not support SNMP traps". The NAS state arrives with the poll only; DSM's own notifications (e-mail, push) are not received. |
@@ -1148,7 +1149,7 @@ Monitoring > Events > Security (IDS) (`GET /api/monitoring/security-events`).
    well) as path trace destinations
    and egress check targets, so a Cato egress address is checked against
    their security groups too.
-6. Vendor alert feeds: Meraki, Cato (events feed), AWS (CloudWatch alarms,
+6. Vendor alert feeds: Meraki, Cato (events feed), Cisco Catalyst SD-WAN (Manager alarms), AWS (CloudWatch alarms,
    AWS Health, EC2 status) and Azure (Azure Monitor alerts, Resource
    Health) are ingested between collections. Remaining: signals AWS only
    sends through EventBridge (VPN tunnel state, Direct Connect),

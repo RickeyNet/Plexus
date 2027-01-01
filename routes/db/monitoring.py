@@ -1277,7 +1277,7 @@ ALERT_SOURCE_SUBJECTS: dict[str, str] = {
 }
 # The Source filter keys of the alerts a Cato check raised (their alert type).
 ALERT_SOURCE_TYPES: dict[str, str] = {"cato-egress": "cato_egress", "cato-shared-hosts": "cato_shared_host"}
-_INTEGRATION_SOURCES: tuple[str, ...] = ("meraki", "cato", "aws", "azure", "topology")
+_INTEGRATION_SOURCES: tuple[str, ...] = ("meraki", "cato", "aws", "azure", "cisco_sdwan", "topology")
 
 # A service alert's service (``subject_ref`` is its id) is readable when it
 # has a member and every member is placed on a host of the given groups: a
@@ -1432,7 +1432,7 @@ def _alert_group_key_sql(group_by: str) -> str:
         # Fixed module constants only, so they are written into the SQL.
         whens = [f"WHEN a.subject_kind = '{kind}' THEN '{key}'" for key, kind in ALERT_SOURCE_SUBJECTS.items()]
         whens += [f"WHEN a.alert_type = '{kind}' THEN '{key}'" for key, kind in ALERT_SOURCE_TYPES.items()]
-        whens += [f"WHEN a.metric LIKE '{name} %' THEN '{name}'" for name in _INTEGRATION_SOURCES]
+        whens += [f"WHEN a.metric LIKE '{like_prefix(name + ' ')}' ESCAPE '\\' THEN '{name}'" for name in _INTEGRATION_SOURCES]
         whens.append("WHEN a.host_id IS NOT NULL AND a.subject_kind = '' THEN 'device'")
         whens.append("WHEN a.subject_kind <> '' THEN a.subject_kind")
         return f"CASE {' '.join(whens)} ELSE 'other' END"

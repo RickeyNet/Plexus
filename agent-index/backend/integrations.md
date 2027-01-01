@@ -111,7 +111,7 @@ Source: `AGENTS.md` "Vendor Monitoring Parity Standard"; per-vendor state:
 | Faster-than-collection state | Optional: a `status_snapshot` + reader registered in `netcontrol/routes/source_status.py` |
 | Version classifier | `PLATFORMS`, `snapshot_platform`, `snapshot_devices` provider allow-list in `versions.py` |
 | Advisory source or documented gap | PSIRT key in `PLATFORMS`, a sync like `software_ghsa`, or a "Manual" row with reason in the coverage matrix |
-| Vendor alert feed (optional) | `FeedProvider` registered with `vendor_alerts.register` (see `cato_alerts.py`) |
+| Vendor alert feed (optional) | `FeedProvider` registered with `vendor_alerts.register` (see `cato_alerts.py`; `netcontrol/routes/cisco_sdwan_alerts.py` for overlapping windows and explicit clears, `tracker_recovery=False`) |
 | Tests from `sample.py` | e.g. `tests/test_cato_topology.py` imports `cato.sample.build_sample_raw`; no SDK, no network |
 | Docs | `docs/<vendor>-topology.md`, register in `netcontrol/docs_catalog.py`, coverage matrix row |
 

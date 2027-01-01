@@ -7,6 +7,8 @@ import { useDialogs } from '@/components/DialogProvider-context';
 import { MerakiAlertsSettings } from '@/pages/Topology/MerakiAlertsSettings';
 import { VendorAlertsSettings } from '@/pages/Topology/VendorAlertsSettings';
 
+import { VENDOR_ALERT_FEEDS } from './vendorAlertFeeds';
+
 /**
  * Monitoring > Configure > Rules, Kind Vendor alert feeds
  * (/monitoring/configure?kind=feed; the old /monitoring/configure/alert-feeds redirects):
@@ -28,9 +30,9 @@ export function AlertFeedsTab() {
       {isAdmin ? (
         <>
           <MerakiAlertsSettings />
-          <VendorAlertsSettings provider="cato" />
-          <VendorAlertsSettings provider="aws" />
-          <VendorAlertsSettings provider="azure" />
+          {Object.keys(VENDOR_ALERT_FEEDS).map((provider) => (
+            <VendorAlertsSettings key={provider} provider={provider} />
+          ))}
         </>
       ) : (
         <p className="text-muted" style={{ margin: 0 }}>Only administrators change the feed settings or poll a feed.</p>

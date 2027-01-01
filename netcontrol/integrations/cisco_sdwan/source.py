@@ -21,6 +21,7 @@ _PERMISSIONS = {
     "quality": "Device Monitoring read for application-aware routing statistics",
     "routes": "Routing read for WAN edge routes",
     "policies": "Policy Configuration read for centralized policies and lists",
+    "alarms": "Alarms read",
 }
 _MESSAGES = {
     "login": ("password", "Manager rejected the user name or password. Check the local account and password."),

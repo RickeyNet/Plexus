@@ -9,6 +9,16 @@ MANAGER_URL = "https://manager.example.com"
 POLICY_ID = "00000000-0000-4000-8000-000000000020"
 
 
+def sample_alarm() -> dict:
+    stamp = int(time.time() * 1000) - 60_000
+    return {
+        "uuid": "00000000-0000-4000-8000-000000000041",
+        "entry_time": stamp, "update_time": stamp, "active": "true", "suppressed": "false",
+        "acknowledged": False, "severity": "Critical", "rulename": "vedge-connectivity",
+        "message": "WAN edge unreachable", "devices": '[{"system-ip":"192.0.2.4"}]', "site_id": "20",
+    }
+
+
 def sample_data() -> dict:
     stamp = int(time.time() * 1000)
     controllers: list[dict] = []

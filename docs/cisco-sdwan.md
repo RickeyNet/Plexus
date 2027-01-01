@@ -22,6 +22,7 @@ Browser sign-in and single sign-on are outside this collector.
 | Controller and edge lists | Device Inventory: Controller read and Edge read |
 | Device status, transport locations (TLOCs), BFD sessions and application-aware routing statistics | Device Monitoring read |
 | Site connectivity | RBAC VPN read for the intended VPNs |
+| Alarm pages and individual alarm details | Alarms read |
 | Installed IPv4 routes on WAN edges | Routing read |
 | Active centralized policy, data definitions and site, VPN and data prefix lists | Policy Configuration read |
 
@@ -32,6 +33,46 @@ identity. Conflicting roles for one device disqualify it as evidence of
 Manager identity. The check reads only the first page of BFD sessions and
 path statistics. Route and policy reads run during collection, not **Test
 Login**. Plexus never requests additional rights after a refusal.
+
+## Manager alarms
+
+In **Monitoring > Alerts**, select **Cisco Catalyst SD-WAN** under **Source**.
+The feed entries below the alerts include informational, muted and suppressed
+alarms. Select **Show resolved** for cleared entries. Administrators can choose
+**Monitoring > Configure > Rules > Vendor alert feeds** to see the last read
+and any error per Manager, change the interval, exclude a source or **Poll Now**.
+The feed uses the saved login and checks Manager identity and inventory every
+five minutes by default, independently of the collection schedule. It skips
+the sample. Check alarm permissions here, separately from **Test Login**.
+
+Plexus tracks each alarm by Manager source and alarm ID. Critical raises a
+critical alert; Major, Medium and Minor raise warnings. Other severities and
+alarms suppressed by Manager are listed without a notification. Acknowledging
+an alarm in Manager does not clear it. Only a newer, explicit clear from
+Manager ends the alert. A missing alarm, a device coming back up in a
+collection or an unreachable Manager leaves it open. Failed reads retry
+automatically with a longer wait between attempts. If an alarm starts and
+clears between reads, **Show resolved** lists both times without sending a
+late notification.
+
+For recognized device and site connectivity alarms, an existing availability
+or device-down alert covers the same outage. Other alarms on that device,
+such as certificate problems, remain separate. When a site alarm lists several
+devices, they must all belong to the named site. A device match requires a
+unique system IP in this fabric and a collection showing that device held
+the IP before the alarm began. Alarms from before the first collection or
+an IP transfer stay unassigned. Only the corresponding imported host can
+carry that alarm; its readers see the rule rather than free text that might
+name other devices. Site, ambiguous and unmatched alarms require unrestricted
+access. The alarm feed does not change availability or SLA measurements.
+
+The first read covers the previous 24 hours. Later reads overlap the last
+completed window by five minutes and catch up after interruptions. An alarm
+already active before the first window can be missed. Plexus rechecks up to
+25 previously open alarms missing from the window per poll, in rotation.
+If a detail is unavailable, the entry stays open. Very busy windows are
+split; if even one second reaches the 10,000-record limit the feed reports
+the gap rather than skipping it.
 
 ## Add and manage a source
 
@@ -294,7 +335,7 @@ The route read covers up to 500 edge tables and 100,000 rows in total.
 An incomplete table or one with readings older than 20 minutes is excluded.
 The policy read covers up to 100 active data definitions. Check the
 collection time before relying on the map. There is no separate fast status
-check, expiry timer when collection stops or Manager alarm feed.
+check or expiry timer when collection stops.
 
 The response fields, timestamps and model mappings have not been verified
 on a live fabric. See

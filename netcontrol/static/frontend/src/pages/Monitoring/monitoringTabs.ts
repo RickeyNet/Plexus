@@ -46,7 +46,7 @@ export const ALERTS_BASE = '/monitoring/alerts';
 /** The muted line above the one Alerts list: what it holds and how to narrow it. */
 export const ALERTS_NOTE =
   'Every alert in one list: raised on inventory devices by the polls, the rules, traps and syslog, on probes and ' +
-  'path tests, and the alerts Meraki, Cato, AWS and Azure report, with the findings of the Cato checks. The Source ' +
+  'path tests, and the alerts Meraki, Cato, AWS, Azure and Cisco Catalyst SD-WAN report, with the findings of the Cato checks. The Source ' +
   'filter keeps one kind; a vendor feed or check adds its own entries below the list. The feed settings are under ' +
   'Configure > Rules (Kind: Vendor alert feeds).';
 

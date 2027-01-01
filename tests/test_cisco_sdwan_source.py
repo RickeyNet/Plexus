@@ -14,17 +14,21 @@ from netcontrol.integrations.cisco_sdwan import client, normalize, sample, sourc
 from netcontrol.integrations.software import lifecycle
 from netcontrol.integrations.software.versions import advisory_applies, snapshot_device_key, snapshot_devices
 from netcontrol.integrations.traffic import store_time
-from netcontrol.routes import monitoring, net_guard, software, state, topology_availability
+from netcontrol.routes import monitoring, net_guard, software, state, topology_availability, vendor_alerts
 
 from mcp_helpers import admin_client, user_client
 from saml_fake import make_key_and_cert
 from source_build_wait import wait_for_build
-from test_cisco_sdwan_collection import Manager
+from test_cisco_sdwan_collection import CURSOR, Manager
 
 
 @pytest.fixture
 def server(monkeypatch):
     manager = Manager()
+    # The alarm tests drive one pass at a time; don't race the app's timer.
+    monkeypatch.setattr(vendor_alerts, "TICK_SECONDS", 3600)
+    monkeypatch.setattr(vendor_alerts, "_CONFIG", {})
+    monkeypatch.setattr(vendor_alerts, "_LAST_CYCLE", {})
 
     def connect(address, **kwargs):
         return client.CiscoSdwanClient(address, transport=httpx.MockTransport(manager.reply), **kwargs)
@@ -59,6 +63,265 @@ def _build(api, path):
     started = api.post(f"{path}/build")
     assert started.status_code == 202, started.text
     return wait_for_build(api, started.json()["job_id"])
+
+
+_FEED = "/api/monitoring/vendor-alerts/cisco_sdwan"
+_ENTRIES = "/api/monitoring/vendor-alerts?provider=cisco_sdwan"
+
+
+def _poll_alarms(api):
+    response = api.post(f"{_FEED}/poll")
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _clear_alarm(alarm):
+    when = alarm["update_time"] + 1000
+    return {**alarm, "active": False, "update_time": when, "cleared_time": when}
+
+
+def _known_fabric(api, server):
+    """The tracker saw these devices before Manager recorded the sample alarm."""
+    path = _add(api)
+    ref = int(path.rsplit("/", 1)[1])
+    asyncio.run(_record_at(sample.build_sample_raw(), ref, server.data["alarms"][0]["entry_time"] - 60_000))
+    assert _build(api, path)["status"] == "completed"
+    return path
+
+
+def test_manager_alarm_replay_acknowledgement_and_explicit_clear(api, server):
+    path = _known_fabric(api, server)
+    alarm = server.data["alarms"][0]
+    server.data["alarms"].append(dict(alarm))
+    first = _poll_alarms(api)
+    assert first["new"] == first["alerted"] == 1
+    (entry,) = api.get(_ENTRIES).json()["alerts"]
+    assert entry["entity_id"] == "d:unit-4" and entry["site"] == "Site 20"
+    assert entry["vendor_event_id"] == alarm["uuid"] and entry["severity"] == "critical"
+    (alert,) = api.get("/api/monitoring/alerts?source=cisco_sdwan").json()
+    assert alert["alert_type"] == alert["subject_kind"] == "vendor_alert"
+    assert alert["dedup_key"] == f"vendor_alert:{entry['alert_key']}"
+    server.data["alarms"] = [alarm]
+    alarm.update(acknowledged="true", update_time=alarm["entry_time"] + 5000)
+    assert _poll_alarms(api)["alerted"] == 0
+    (still_open,) = api.get(_ENTRIES).json()["alerts"]
+    assert still_open["detail"]["acknowledged"] and still_open["occurrences"] == 2
+    # A newer collection showing the device up is not a Manager clear.
+    assert _build(api, path)["status"] == "completed"
+    server.data["alarms"] = [_clear_alarm({**alarm, "update_time": alarm["entry_time"]})]
+    assert _poll_alarms(api)["resolved"] == 0
+    assert not asyncio.run(db.get_monitoring_alert(alert["id"]))["cleared_at"]
+    server.data["alarms"] = [_clear_alarm(alarm)]
+    assert _poll_alarms(api)["resolved"] == 1
+    assert _poll_alarms(api)["resolved"] == 0
+    server.data["alarms"] = [alarm]
+    assert _poll_alarms(api)["alerted"] == 0
+    assert api.get(_ENTRIES).json()["total"] == 0
+    (closed,) = asyncio.run(db.get_monitoring_alerts())
+    assert closed["id"] == alert["id"] and closed["cleared_at"]
+
+
+def test_manager_first_seen_cleared_is_history_even_after_active_replay(api, server):
+    _add(api)
+    (active,) = server.data["alarms"]
+    cleared = _clear_alarm(active)
+    server.data["alarms"] = [cleared]
+    result = _poll_alarms(api)
+    assert result["new"] == result["resolved"] == 1 and result["alerted"] == 0
+    for stale in (cleared, active):
+        server.data["alarms"] = [stale]
+        result = _poll_alarms(api)
+        assert result["ok"] and result["new"] == result["resolved"] == result["alerted"] == 0
+    assert api.get(_ENTRIES).json()["total"] == 0
+    (history,) = api.get(f"{_ENTRIES}&include_resolved=true").json()["alerts"]
+    assert history["status"] == "resolved" and history["occurrences"] == 1
+    assert history["vendor_event_id"] == active["uuid"] and not history["alert_via"]
+    assert history["started_at"] == store_time(datetime.fromtimestamp(active["entry_time"] / 1000, UTC))
+    assert history["resolved_at"] == store_time(datetime.fromtimestamp(cleared["cleared_time"] / 1000, UTC))
+    assert not history["entity_key"]  # No ownership evidence before the first collection.
+    assert not asyncio.run(db.get_monitoring_alerts(source="cisco_sdwan"))
+
+
+@pytest.mark.parametrize("collect_before_poll", [False, True], ids=["alarms-first", "collection-first"])
+def test_manager_outage_already_notified_by_availability(api, server, collect_before_poll):
+    path = _known_fabric(api, server)
+    for row in (server.data["edges"][0], server.data["devices"]["data"][3]):
+        row["reachability"] = "unreachable"
+    assert _build(api, path)["status"] == "completed"
+    (down,) = asyncio.run(db.get_monitoring_alerts())
+    assert down["metric"] == "topology device"
+    # An unavailable collection changes the state to unknown, not recovered.
+    server.overrides["login"] = [httpx.ConnectError("unreachable")]
+    assert _build(api, path)["status"] == "failed"
+    if collect_before_poll:
+        assert _build(api, path)["status"] == "completed"  # Same edge and IP, still down.
+    alarm = server.data["alarms"][0]
+    server.data["alarms"].append({**alarm, "uuid": sample.POLICY_ID, "rulename": "certificate-expired",
+                                  "severity": "Major"})
+    assert _poll_alarms(api)["new"] == 2
+    entries = {r["title"]: r for r in api.get(_ENTRIES).json()["alerts"]}
+    assert entries["vedge-connectivity"]["alert_via"] == "topology"
+    assert entries["vedge-connectivity"]["entity_id"] == "d:unit-4"
+    assert entries["certificate-expired"]["alert_via"] == "monitoring"
+    (other,) = api.get("/api/monitoring/alerts?source=cisco_sdwan").json()
+    assert other["severity"] == "warning"
+    assert other["dedup_key"] == f"vendor_alert:{entries['certificate-expired']['alert_key']}"
+    server.data["alarms"][0] = _clear_alarm(alarm)
+    assert _poll_alarms(api)["resolved"] == 1
+    assert not asyncio.run(db.get_monitoring_alert(down["id"]))["cleared_at"]
+
+
+def _two_edges_at_one_site(edges, devices, up, partial):
+    for row in (edges[1], devices[4], partial[0]):
+        row["site-id"] = "20"
+    up.append(partial.pop())
+
+
+def test_manager_site_outage_requires_agreement_from_every_listed_device(api, server):
+    path = _add(api)
+    data = server.data
+    _two_edges_at_one_site(data["edges"], data["devices"]["data"], data["siteup"]["data"], data["sitepartial"]["data"])
+    assert _build(api, path)["status"] == "completed"
+    data["sitedown"]["data"], data["siteup"]["data"] = data["siteup"]["data"], []
+    assert _build(api, path)["status"] == "completed"
+    (down,) = asyncio.run(db.get_monitoring_alerts(source="topology"))
+    assert down["dedup_key"].endswith(":site:20")
+    (alarm,) = data["alarms"]
+    members = [{"system-ip": "192.0.2.4"}, {"system-ip": "192.0.2.5"}]
+    alarm.update(rulename="site-down", devices=json.dumps(members))
+    assert _poll_alarms(api)["new"] == 1
+    (site,) = api.get(_ENTRIES).json()["alerts"]
+    assert site["entity_type"] == "site" and site["entity_id"] == "20" and not site["host_id"]
+    assert site["alert_via"] == "topology" and not asyncio.run(db.get_monitoring_alerts(source="cisco_sdwan"))
+    # One member belongs to site 10. The others must not mask the conflict.
+    data["alarms"].append({**alarm, "uuid": sample.POLICY_ID, "devices": [*members, {"system-ip": "192.0.2.1"}]})
+    assert _poll_alarms(api)["new"] == 1
+    conflict = next(r for r in api.get(_ENTRIES).json()["alerts"] if r["vendor_event_id"] == sample.POLICY_ID)
+    assert not conflict["entity_key"] and not conflict["host_id"] and not conflict["site"]
+    assert conflict["alert_via"] == "monitoring"
+
+
+def test_manager_backfill_does_not_follow_a_system_ip_between_scoped_edges(api, server):
+    path = _add(api)
+    ref = int(path.rsplit("/", 1)[1])
+    data = server.data
+    (old,) = data["alarms"]
+    _two_edges_at_one_site(data["edges"], data["devices"]["data"], data["siteup"]["data"], data["sitepartial"]["data"])
+    raw = sample.build_sample_raw()
+    _two_edges_at_one_site(raw["edges"], raw["devices"], raw["siteup"], raw["sitepartial"])
+    # Both UUIDs existed before the alarm. Only the IP ownership changed.
+    transfer = old["entry_time"] + 30_000
+    for stamp in (old["entry_time"] - 60_000, transfer):
+        for left, right in (raw["edges"], raw["devices"][3:], raw["siteup"]):
+            left["system-ip"], right["system-ip"] = right["system-ip"], left["system-ip"]
+        asyncio.run(_record_at(raw, ref, stamp))
+    assert _build(api, path)["status"] == "completed"
+    readers = {}
+    for edge in ("unit-4", "unit-5"):
+        imported = api.post(f"{path}/import-devices", json={
+            "device_keys": [f"d:{edge}"], "new_group_name": f"Group {edge}",
+        }).json()
+        readers[edge] = user_client(api, f"reader-{edge}", features=["monitoring"], read_groups=[imported["group"]["id"]])
+    old["update_time"] = transfer + 5000  # Updated after the transfer, opened before it.
+    data["alarms"].append({**old, "uuid": sample.POLICY_ID, "entry_time": transfer + 5000})
+    assert _poll_alarms(api)["new"] == 2
+    previous = next(r for r in api.get(_ENTRIES).json()["alerts"] if r["vendor_event_id"] == old["uuid"])
+    assert not previous["entity_key"] and not previous["host_id"] and not previous["site"]
+    assert readers["unit-5"].get(_ENTRIES).json()["total"] == 0
+    (current,) = readers["unit-4"].get(_ENTRIES).json()["alerts"]
+    assert current["vendor_event_id"] == sample.POLICY_ID and current["entity_id"] == "d:unit-4"
+
+
+def test_manager_alarm_outage_backoff_restart_and_older_detail(api, server, monkeypatch):
+    _add(api)
+    assert _poll_alarms(api)["new"] == 1
+    (alarm,) = server.data["alarms"]
+    (before,) = asyncio.run(db.list_vendor_alert_feeds(source.PROVIDER, "alarms"))
+    server.overrides["login"] = [httpx.ConnectError("private error") for _ in range(2)]
+    for _ in range(2):
+        failed = _poll_alarms(api)
+        assert not failed["ok"] and failed["sources"][0]["feed_status"] == "unreachable"
+        assert "private error" not in str(failed)
+    monkeypatch.setattr(vendor_alerts, "OWNER", "replacement-worker")
+    assert asyncio.run(vendor_alerts.run_poll_cycle(source.PROVIDER))["skipped"] == 1
+    (failed_row,) = asyncio.run(db.list_vendor_alert_feeds(source.PROVIDER, "alarms"))
+    assert failed_row["failures"] == 2 and failed_row["next_poll_at"]
+    assert failed_row["feed_cursor"] == before["feed_cursor"]
+    server.data["alarms"] = []
+    server.overrides["alarm_detail"] = [httpx.Response(404), httpx.Response(200, json={
+        "data": [{**_clear_alarm(alarm), "uuid": sample.POLICY_ID}],
+    })]
+    for _ in range(2):
+        assert _poll_alarms(api)["sources"][0]["feed_status"] == "partial"
+        assert api.get(_ENTRIES).json()["total"] == 1
+    through = datetime.fromisoformat(json.loads(before["feed_cursor"])["through"])
+    assert server.alarm_windows[1][0] == (through - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%S UTC")
+    server.data["older"] = [_clear_alarm(alarm)]
+    assert _poll_alarms(api)["resolved"] == 1
+    assert api.get(_ENTRIES).json()["total"] == 0
+    (status,) = api.get(f"{_FEED}/settings").json()["sources"]
+    assert status["feed_status"] == "ok" and not status["next_poll_at"]
+
+
+def test_interrupted_alarm_scroll_does_not_apply_a_partial_clear(api, server):
+    _add(api)
+    assert _poll_alarms(api)["new"] == 1
+    (before,) = asyncio.run(db.list_vendor_alert_feeds(source.PROVIDER, "alarms"))
+    clear = _clear_alarm(server.data["alarms"][0])
+    page = httpx.Response(200, json={
+        "data": [clear], "pageInfo": {"hasMoreData": True, "scrollId": CURSOR, "count": 1, "totalCount": 2},
+    })
+    server.overrides["alarms"] = [page, httpx.ReadTimeout("interrupted")] * 2
+    assert not _poll_alarms(api)["ok"]
+    (after,) = asyncio.run(db.list_vendor_alert_feeds(source.PROVIDER, "alarms"))
+    assert after["feed_cursor"] == before["feed_cursor"] and CURSOR not in str(after)
+    assert api.get(_ENTRIES).json()["total"] == 1
+    server.overrides["alarms"] = [page, httpx.Response(200, json={
+        "data": [{**sample.sample_alarm(), "uuid": sample.POLICY_ID, "suppressed": True}],
+        "pageInfo": {"hasMoreData": False, "count": 1, "totalCount": 2},
+    })]
+    result = _poll_alarms(api)
+    assert result["resolved"] == result["new"] == 1 and result["alerted"] == 0
+    (entry,) = api.get(_ENTRIES).json()["alerts"]
+    assert entry["alert_via"] == "suppressed"
+
+
+def test_manager_alarm_uuid_is_local_to_the_source(api, server):
+    _add(api)
+    _add(api, name="Second fabric")
+    alarm = server.data["alarms"][0]
+    alarm["devices"] = [{"system-ip": "192.0.2.4"}, {"system-ip": "192.0.2.5"}]
+    assert _poll_alarms(api)["new"] == 2
+    first, second = api.get(_ENTRIES).json()["alerts"]
+    assert first["alert_key"] != second["alert_key"]
+    assert not first["entity_key"] and not second["site"]
+    assert api.put(f"{_FEED}/settings", json={"excluded_sources": [first["org_ref"]]}).status_code == 200
+    server.data["alarms"] = [_clear_alarm(alarm)]
+    assert _poll_alarms(api)["resolved"] == 1
+    (remaining,) = api.get(_ENTRIES).json()["alerts"]
+    assert remaining["alert_key"] == first["alert_key"]
+
+
+def test_manager_alarm_matches_only_the_imported_edge_and_precedes_tracker(api, server):
+    path = _known_fabric(api, server)
+    imported = api.post(f"{path}/import-devices", json={
+        "device_keys": ["d:unit-4"], "new_group_name": "Example branch",
+    }).json()
+    group = imported["group"]["id"]
+    reader = user_client(api, "edge-reader", features=["monitoring"], read_groups=[group])
+    other = user_client(api, "other-edge-reader", features=["monitoring"], read_groups=[])
+    alarm = server.data["alarms"][0]
+    alarm["message"] = "unfiltered example"
+    server.data["alarms"].append({**alarm, "uuid": sample.POLICY_ID, "devices": [], "rulename": "site-down"})
+    assert _poll_alarms(api)["new"] == 2
+    assert other.get(_ENTRIES).json()["total"] == 0
+    (visible,) = reader.get(_ENTRIES).json()["alerts"]
+    assert visible["entity_id"] == "d:unit-4" and "unfiltered example" not in str(visible)
+    for row in (server.data["edges"][0], server.data["devices"]["data"][3]):
+        row["reachability"] = "unreachable"
+    assert _build(api, path)["status"] == "completed"
+    assert not asyncio.run(db.get_monitoring_alerts(source="topology"))
+    assert len(asyncio.run(db.get_monitoring_alerts(source="cisco_sdwan"))) == 2
 
 
 def test_add_validate_edit_collect_import_and_delete(api, server):

@@ -11,6 +11,7 @@ import secrets
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
+from datetime import datetime
 from email.utils import parsedate_to_datetime
 from ipaddress import IPv4Address
 from typing import Any
@@ -36,6 +37,8 @@ SERVER = "/dataservice/client/server"
 SITES = "/dataservice/device/bfd/sites/detail"
 BFD = "/dataservice/data/device/state/BFDSessions"
 QUALITY = "/dataservice/statistics/approute/page"
+ALARMS = "/dataservice/alarms/page"
+ALARM_DETAIL = "/dataservice/alarms/uuid/"
 ROUTES = "/dataservice/device/ip/routetable"
 POLICY = "/dataservice/template/policy"
 DATA_POLICY = f"{POLICY}/definition/data/"
@@ -178,8 +181,9 @@ class CiscoSdwanClient:
             raise CiscoSdwanApiError("Could not save Manager rate limit", "busy", stop=True) from None
 
     async def _exchange(self, path: str, params: dict[str, str] | None = None) -> httpx.Response:
-        if path not in {LOGIN, TOKEN, SERVER, LOGOUT, ROUTES, *READS.values(), *POLICY_READS.values()} and not (
-            path.startswith(DATA_POLICY) and re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", path[len(DATA_POLICY):])
+        if path not in {LOGIN, TOKEN, SERVER, LOGOUT, ROUTES, ALARMS, *READS.values(), *POLICY_READS.values()} and not any(
+            path.startswith(prefix) and re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", path[len(prefix):])
+            for prefix in (DATA_POLICY, ALARM_DETAIL)
         ):
             raise ValueError("Unsupported Manager operation")
         method = "POST" if path in (LOGIN, LOGOUT) else "GET"
@@ -217,14 +221,14 @@ class CiscoSdwanClient:
 
     async def _request(self, path: str, params: dict[str, str] | None = None) -> httpx.Response:
         session_change = path in (LOGIN, LOGOUT)
-        scroll = path == QUALITY and params and "scrollId" in params
+        scroll = path in (QUALITY, ALARMS) and params and "scrollId" in params
         for attempt in range(1, 4):
             if (wait := self._paused_until - time.monotonic()) > 0:
                 if wait >= DATASET_SECONDS:
                     raise CiscoSdwanApiError("Manager rate limit exceeds deadline", "rate_limit", stop=True)
                 await asyncio.sleep(wait)
                 self._paused_until = 0
-            if path == BFD:
+            if path in (BFD, ALARMS):
                 await self._bulk.wait()
             await self._normal.wait()
             if self._lease is not None and not await self._lease.held():
@@ -341,6 +345,23 @@ class CiscoSdwanClient:
             if self._paused_until > time.monotonic():
                 raise CiscoSdwanApiError("Manager rate limit exceeds deadline", "rate_limit", stop=True) from None
             raise CiscoSdwanApiError("Manager dataset deadline reached", "timeout", stop=not self._ready) from None
+
+    async def alarm_page(self, window: tuple[datetime, datetime], cursor: str) -> Any:
+        if not self._ready:
+            raise ValueError("Expected a signed-in Manager read")
+        params = {"count": "1000"}
+        if cursor:
+            params["scrollId"] = cursor
+        else:
+            dates = [at.strftime("%Y-%m-%dT%H:%M:%S UTC") for at in window]
+            rule = {"field": "entry_time", "type": "date", "operator": "between", "value": dates}
+            params["query"] = json.dumps({"query": {"condition": "AND", "rules": [rule]}, "size": 10000})
+        return _json(await self._request(ALARMS, params))
+
+    async def alarm_detail(self, alarm_id: str) -> Any:
+        if not self._ready:
+            raise ValueError("Expected a signed-in Manager read")
+        return _json(await self._request(ALARM_DETAIL + str(UUID(alarm_id))))
 
     async def path_data(self, name: str, key: str = "") -> Any:
         """Only a system IP or a canonical policy UUID can select a resource."""

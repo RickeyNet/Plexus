@@ -4600,13 +4600,14 @@ state (`?subject_kind=entity&subject_ref=<key>`).
 ### Vendor alerts
 
 What the vendors report themselves is in the one [Alerts](#alerts) list:
-each warning or critical alert of the **Meraki**, **Cato**, **AWS** and
-**Azure** feeds raises an alert there (on the inventory device it matched,
+each unsuppressed warning or critical alert of the **Meraki**, **Cato**, **AWS**,
+**Azure** and [**Cisco Catalyst SD-WAN**](cisco-sdwan.md#manager-alarms) feeds
+raises an alert there (on the inventory device it matched,
 else with no device), and so does each warning of the **Cato egress vs cloud
 allow-lists** and
 [**Cato shared hosts vs Azure**](cato-topology.md#shared-hosts-check-azure)
 checks on a device. Pick the feed or check in the **Source** filter
-(`?source=meraki`, `cato`, `aws`, `azure`, `cato-egress`,
+(`?source=meraki`, `cato`, `aws`, `azure`, `cisco_sdwan`, `cato-egress`,
 `cato-shared-hosts`): under its alerts the list then shows the feed's own
 entries, which also hold what raised no alert (info alerts, muted ones, the
 resolved ones with **Show resolved**), or the check's findings. These used
@@ -4614,7 +4615,7 @@ to be the **Vendor alerts** sub-tab (`/monitoring/alerts/vendor`, which now
 opens **Alerts**).
 
 Each feed's entries (**Meraki alerts**, **Cato alerts**, **AWS alerts**,
-**Azure alerts**) have a search box that matches the alert's name and
+**Azure alerts**, **Cisco Catalyst SD-WAN alarms**) have a search box that matches the alert's name and
 message, its device, site or resource, the network, the organization or
 account and the event type, a severity filter, and, when the feed has
 alerts from more than one organization, account or subscription, a filter
@@ -4636,8 +4637,8 @@ resource) opens that entity's view (`?entity=`), and under a device link
 listed only).
 
 **Configure > Rules** (Kind **Vendor alert feeds**) (`/monitoring/configure?kind=feed`) holds each
-feed's settings with **Poll Now** (administrators; the same settings are also
-under Topology > Sources and Cloud Visibility > Accounts), and **Run Check**
+feed's settings with **Poll Now** (administrators; Meraki and Cato settings are also
+under Topology > Sources and cloud feeds under Cloud Visibility > Accounts), and **Run Check**
 for the two Cato checks, which otherwise run after every Cato collection and
 cloud discovery.
 

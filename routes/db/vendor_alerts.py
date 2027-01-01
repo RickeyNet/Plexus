@@ -315,6 +315,7 @@ async def apply_vendor_alert_events(provider: str, events: list[dict], *, now: s
 
     Each event: ``key``, ``state`` (``open`` / ``resolved``), the fields of
     ``_FIELDS``, ``started_at`` (open) or ``resolved_at`` (resolved),
+    both timestamps for an occurrence already complete on first sight,
     ``auto_expire`` and ``detail``. Returns ``{"new", "updated",
     "reopened", "resolved", "alerts", "clears"}``: ``alerts`` the rows left
     open that need an alert raised (new, reopened or worse than the alert
@@ -338,8 +339,24 @@ async def apply_vendor_alert_events(provider: str, events: list[dict], *, now: s
         for event in events:
             key = str(event["key"])
             row = stored.get(key)
-            if event.get("state") == "resolved":
-                if row is None or row["status"] != "open":
+            if row and "revision_ms" in event:
+                # A window overlaps its predecessor, and detail reads may
+                # lag the page. Compare vendor clocks, not the poll times
+                # or second-resolution started_at. Never move an open
+                # alarm's text onto another device on a later read.
+                previous = _row(row)["detail"].get("revision_ms", 0)
+                if event["revision_ms"] < previous:
+                    continue
+                if event.get("state") == "resolved":
+                    if event["clear_ms"] <= previous:
+                        continue
+                elif row["status"] == "open" and any(
+                    (event.get(k) or "") != row.get(k) for k in ("entity_type", "entity_id")
+                ):
+                    continue
+            resolved = event.get("state") == "resolved"
+            if resolved and row is not None:
+                if row["status"] != "open":
                     continue
                 resolved_at = str(event.get("resolved_at") or now)
                 if resolved_at < str(row.get("started_at") or ""):
@@ -355,21 +372,31 @@ async def apply_vendor_alert_events(provider: str, events: list[dict], *, now: s
                     clears.append(dict(row))
                 stored[key] = {**row, "status": "resolved", "resolved_at": resolved_at, "alert_state": ""}
                 continue
+            # A catch-up read may return the entire occurrence after it
+            # ended. Store it directly in history without raising or
+            # clearing a notification. A bare recovery is still a no-op.
+            if resolved and (not event.get("started_at") or not event.get("resolved_at")
+                             or event["resolved_at"] < event["started_at"]):
+                continue
             started = str(event.get("started_at") or now)
             detail = _detail(event)
             expire = 1 if event.get("auto_expire") else 0
             if row is None:
+                status = "resolved" if resolved else "open"
+                resolved_at = event["resolved_at"] if resolved else ""
                 await db.execute(
                     f"""INSERT INTO vendor_alerts
                         (provider, alert_key, {columns}, status, auto_expire, started_at, resolved_at, first_seen,
                          last_seen, occurrences, detail_json, alert_state, alert_via)
-                        VALUES (?, ?, {", ".join("?" for _ in _FIELDS)}, 'open', ?, ?, '', ?, ?, 1, ?, '', '')""",  # nosec B608 - fixed columns
-                    (provider, key, *_values(event), expire, started, now, now, detail),
+                        VALUES (?, ?, {", ".join("?" for _ in _FIELDS)}, ?, ?, ?, ?, ?, ?, 1, ?, '', '')""",  # nosec B608 - fixed columns
+                    (provider, key, *_values(event), status, expire, started, resolved_at, now, now, detail),
                 )
                 counts["new"] += 1
-                fresh = {**event, "provider": provider, "alert_key": key, "status": "open", "alert_state": ""}
-                stored[key] = {**fresh, "started_at": started, "resolved_at": ""}
-                if event.get("severity") in ALERTING:
+                fresh = {**event, "provider": provider, "alert_key": key, "status": status, "alert_state": ""}
+                stored[key] = {**fresh, "started_at": started, "resolved_at": resolved_at, "detail_json": detail}
+                if resolved:
+                    counts["resolved"] += 1
+                elif event.get("severity") in ALERTING:
                     alerts[key] = fresh
                 continue
             if row["status"] != "open":
@@ -415,7 +442,8 @@ async def apply_vendor_alert_events(provider: str, events: list[dict], *, now: s
             stored[key] = {**row, "severity": severity}
             alerted = str(row.get("alert_state") or "")
             if severity in ALERTING and SEVERITY_RANK.get(severity, 0) > SEVERITY_RANK.get(alerted, 0):
-                alerts[key] = {**row, "severity": severity, "alert_key": key, "status": "open"}
+                alerts[key] = {**row, "severity": severity, "alert_key": key, "status": "open",
+                               "vendor_suppressed": event.get("vendor_suppressed", False)}
         await db.commit()
     finally:
         await db.close()

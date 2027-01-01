@@ -12,7 +12,7 @@ import pytest
 from netcontrol.integrations.availability import extract_entity_states
 from netcontrol.integrations.cisco_sdwan import client as api, collector
 from netcontrol.integrations.cisco_sdwan.normalize import build_snapshot, transport_state
-from netcontrol.integrations.cisco_sdwan.sample import MANAGER_URL, sample_data
+from netcontrol.integrations.cisco_sdwan.sample import MANAGER_URL, sample_alarm, sample_data
 from netcontrol.routes import net_guard
 
 CURSOR = "opaque &/+?=1"
@@ -23,6 +23,8 @@ class Manager:
 
     def __init__(self):
         self.data = sample_data()
+        self.data["alarms"] = [sample_alarm()]
+        self.alarm_windows = []
         self.username = "observer"
         self.password = "invented & value"
         self.calls = []
@@ -55,6 +57,20 @@ class Manager:
                 if path == "/dataservice/device/bfd/sites/detail":
                     assert query["state"] in ("siteup", "sitepartial", "sitedown")
                     name = query["state"]
+                elif path == "/dataservice/alarms/page":
+                    name = "alarms"
+                    if "scrollId" in query:
+                        assert query == {"count": "1000", "scrollId": CURSOR}
+                    else:
+                        assert query["count"] == "1000"
+                        search = json.loads(query["query"])
+                        assert search["size"] == 10000
+                        (rule,) = search["query"]["rules"]
+                        assert rule["field"] == "entry_time" and rule["operator"] == "between"
+                        self.alarm_windows.append(rule["value"])
+                elif path.startswith("/dataservice/alarms/uuid/"):
+                    assert not query
+                    name = "alarm_detail"
                 else:
                     name = {
                         "/dataservice/client/token": "token",
@@ -99,7 +115,11 @@ class Manager:
         if name == "routes":
             assert query == {"deviceId": query["deviceId"], "address-family": "IPv4"}
             return httpx.Response(200, json=self.data["routes"][query["deviceId"]])
-        if name == "quality":
+        if name == "alarm_detail":
+            return httpx.Response(200, json={"data": [
+                row for row in self.data.get("older", []) if path.endswith("/" + row["uuid"])
+            ]})
+        if name in ("quality", "alarms"):
             size = int(query["count"])
             start = size if "scrollId" in query else 0
             rows = self.data[name][start:start + size]

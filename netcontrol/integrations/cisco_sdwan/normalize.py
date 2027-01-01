@@ -15,7 +15,7 @@ from netcontrol.integrations.meraki.normalize import SCHEMA_VERSION, _layout, kv
 from netcontrol.integrations.software.versions import sdwan_build
 from netcontrol.integrations.traffic import parse_time
 
-from . import forwarding, source
+from . import alarms, forwarding, source
 from .client import BUCKETS
 
 _CONTROLLERS = {"vmanage": "sdwan-manager", "vsmart": "sdwan-controller", "vbond": "sdwan-validator"}
@@ -889,6 +889,15 @@ def qualify_history(snapshot: dict, stored: list[dict], now: str) -> dict:
             resumed = evidence_ms
             stopped_at = 0
         node["sdwan_quality"] = {"system_ip": ip, "after": after, "paused": bool(stopped_at)}
+        # Quality must restart after a missed collection, but alarms from
+        # before the gap still belong to this UUID if its IP is unchanged.
+        # Bound the saved history and never bridge the unobserved interval.
+        if ip and prior.get("system_ip") == ip and not prior.get("paused"):
+            windows = prior.get("previous_ip_windows", [])
+            if old.get("missing") and old.get("first_seen"):
+                windows = alarms.ownership_windows(old)[-32:]
+            if windows:
+                node["sdwan_quality"]["previous_ip_windows"] = windows
         if resumed:
             device_resume[device] = node["sdwan_quality"]["resumed_ms"] = resumed
         if stopped_at:

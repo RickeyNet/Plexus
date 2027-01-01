@@ -11,14 +11,14 @@ from typing import Any
 
 from netcontrol.integrations import link_metrics
 
-from . import forwarding
+from . import alarms, forwarding
 from .client import BUCKETS, READS, CiscoSdwanApiError, CiscoSdwanClient
 from .normalize import ADMIN_FIELDS, _fresh, manager_ids, observations
 
 _INVENTORY = ("controllers", "edges", "devices")
 _DEVICE = ("uuid", "host-name", "system-ip", "site-id", "version", "lastupdated", "reachability")
 _DETAIL = (*_DEVICE, "deviceType", "deviceModel", "platformFamily")
-_PAGED = {"tunnels": ("moreEntries", "endId"), "quality": ("hasMoreData", "scrollId")}
+_PAGED = {"tunnels": ("moreEntries", "endId"), **dict.fromkeys(("quality", "alarms"), ("hasMoreData", "scrollId"))}
 _MEASUREMENTS = ("latency", "jitter", "loss_percentage")
 _FIELDS = {
     "controllers": _DETAIL,
@@ -37,6 +37,7 @@ _KEYS = {
     "transports": ("system-ip", "color"),
     "tunnels": ("vdevice-dataKey",),
     "quality": ("id",),
+    "alarms": ("uuid",),
 }
 MAX_PAGES = 100
 MAX_TABLES = 500
@@ -71,6 +72,8 @@ def _rows(name: str, body: Any) -> list:
 def _project(name: str, item: Any) -> dict:
     if not isinstance(item, dict) or "error" in item:
         raise CiscoSdwanApiError("Invalid Manager row")
+    if name == "alarms":
+        return alarms.project(item)
     fields = _FIELDS[name] if name == "quality" else (*_FIELDS[name], *ADMIN_FIELDS)
     row = {key: item[key] for key in fields if key in item}
     for key, value in row.items():
@@ -116,15 +119,19 @@ def _check_binding(raw: dict, binding: dict) -> None:
         raise CiscoSdwanApiError("Manager binding could not be confirmed", "binding", stop=True)
 
 
-async def _read(client: CiscoSdwanClient, name: str, size: int, probe: bool) -> tuple[list[dict], int, bool]:
+async def _read(
+    client: CiscoSdwanClient, name: str, size: int, probe: bool, window: tuple[datetime, datetime] | None = None,
+) -> tuple[list[dict], int, bool]:
     # This staging belongs to one attempt. Never return a prefix as a dataset.
     seen: dict[tuple, dict] = {}
     cursor = ""
     cursors: set[str] = set()
     total = None
+    received = 0
     for number in range(1, MAX_PAGES + 1):
-        body = await client.page(name, count=size, cursor=cursor)
+        body = await client.alarm_page(window, cursor) if window else await client.page(name, count=size, cursor=cursor)
         rows = _rows(name, body)
+        received += len(rows)
         before = len(seen)
         for item in rows:
             row = _project(name, item)
@@ -139,14 +146,18 @@ async def _read(client: CiscoSdwanClient, name: str, size: int, probe: bool) -> 
             raise CiscoSdwanApiError("Missing Manager completion flag")
         if "count" in info and (type(info["count"]) is not int or info["count"] != len(rows)):
             raise CiscoSdwanApiError("Inconsistent Manager page count")
-        if name == "quality" and "totalCount" in info:
+        if name in ("quality", "alarms") and "totalCount" in info:
             if type(info["totalCount"]) is not int or total is not None and info["totalCount"] != total:
                 raise CiscoSdwanApiError("Inconsistent Manager total")
             total = info["totalCount"]
         if len(rows) > size or (number > 1 or info[more_key]) and len(seen) == before:
             raise CiscoSdwanApiError("Invalid or non-advancing Manager page")
+        if window and max(total or 0, received) >= 10_000:
+            return [], number, True  # Possibly capped. Retry a smaller window.
         if not info[more_key]:
-            if total is not None and total != len(seen):
+            # A Manager alarm page can repeat an identical UUID. Its
+            # advertised count may include those duplicate records.
+            if total is not None and total != len(seen) and not (window and total == received):
                 raise CiscoSdwanApiError("Incomplete Manager statistics")
             return list(seen.values()), number, False
         next_id = info.get(cursor_key)
@@ -158,6 +169,51 @@ async def _read(client: CiscoSdwanClient, name: str, size: int, probe: bool) -> 
         if name == "tunnels":  # Scroll IDs may repeat while the rows advance.
             cursors.add(cursor)
     raise CiscoSdwanApiError("Manager page limit reached", "limit")
+
+
+async def alarm_inventory(client: CiscoSdwanClient, binding: dict | None) -> tuple[dict, dict]:
+    """Confirm the fabric in this session and use only its undisputed system IPs."""
+    raw: dict[str, Any] = dict.fromkeys((*BUCKETS, "transports", "tunnels"))
+    for name in _INVENTORY:
+        try:
+            raw[name], _, _ = await _read(client, name, 1000, False)
+        except CiscoSdwanApiError as exc:
+            exc.read = name
+            raise
+    confirmed = {"address": client.base_url, "server": client.server, "managers": manager_ids(raw)}
+    if not confirmed["managers"]:
+        raise CiscoSdwanApiError("No confirmed Manager", "invisible")
+    if binding is not None:
+        _check_binding(confirmed, binding)
+    raw["inventory_complete"] = True
+    labels = {r["uuid"]: r.get("host-name") for name in _INVENTORY for r in raw[name]}
+    devices = {
+        d["system-ip"]: {"id": f"d:{uid}", "name": labels.get(uid) or uid, "site": d["site-id"] or ""}
+        for uid, d in observations(raw)["devices"].items() if d["system-ip"] and d["role"]
+    }
+    return devices, confirmed
+
+
+async def alarm_window(client: CiscoSdwanClient, start: datetime, end: datetime) -> tuple[list[dict], datetime]:
+    """Stage a complete scroll. Never advance over a capped time range."""
+    while True:
+        rows, _, capped = await _read(client, "alarms", 1000, False, (start, end))
+        if not capped:
+            return rows, end
+        smaller = (start + (end - start) / 2).replace(microsecond=0)
+        if smaller <= start:
+            raise CiscoSdwanApiError("Manager alarm window too dense", "dense")
+        end = smaller
+
+
+async def alarm_detail(client: CiscoSdwanClient, uid: str) -> dict:
+    body = await client.alarm_detail(uid)
+    if not isinstance(body, dict) or len(rows := _rows("alarm_detail", body)) != 1:
+        raise CiscoSdwanApiError("Expected one Manager alarm")
+    row = _project("alarms", rows[0])
+    if row["uuid"] != uid:
+        raise CiscoSdwanApiError("Manager alarm identity did not match")
+    return row
 
 
 async def _policies(client: CiscoSdwanClient) -> tuple[dict, int, bool]:
