@@ -66,6 +66,7 @@ __all__ = [
     "list_source_host_links",
     "list_source_virtual_machines",
     "list_virtual_machines",
+    "list_vm_health_records",
     "list_vm_interfaces",
     "list_vm_interfaces_by_vm_ids",
     "missing_references",
@@ -534,6 +535,35 @@ _VM_SELECT = """
 """
 
 
+def _vm_scope_clauses(
+    scope_tenant_ids: Iterable[int] | None, scope_cluster_ids: Iterable[int] | None
+) -> tuple[list[str], list[Any]]:
+    if scope_tenant_ids is None and scope_cluster_ids is None:
+        return [], []
+    either: list[str] = []
+    params: list[Any] = []
+    for column, ids in (("v.tenant_id", scope_tenant_ids), ("v.cluster_id", scope_cluster_ids)):
+        wanted = sorted({int(i) for i in ids or ()})
+        if wanted:
+            either.append(f"{column} IN ({_marks(wanted)})")
+            params += wanted
+    return [f"({' OR '.join(either)})" if either else "1 = 0"], params
+
+
+async def list_vm_health_records(
+    *, scope_tenant_ids: Iterable[int] | None = None, scope_cluster_ids: Iterable[int] | None = None
+) -> list[dict]:
+    """All VM identity and scope keys for health, without the inventory list's
+    limit, display joins or interface counts. Hyper-V binds by record id."""
+    clauses, params = _vm_scope_clauses(scope_tenant_ids, scope_cluster_ids)
+    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+    return await _fetch_all(
+        f"""SELECT v.id, v.source_id, v.source_uid, v.tenant_id, v.cluster_id, c.site_id
+            FROM virtual_machines v JOIN clusters c ON c.id = v.cluster_id{where}""",  # nosec B608 - bound scope ids
+        params,
+    )
+
+
 async def list_virtual_machines(
     *,
     cluster_id: int | None = None,
@@ -554,16 +584,7 @@ async def list_virtual_machines(
     ``search`` matches the name, description, platform and primary IPs.
     Object scope: when ``scope_tenant_ids`` or ``scope_cluster_ids`` is
     given, only the VMs of those tenants or in those clusters."""
-    clauses: list[str] = []
-    params: list[Any] = []
-    if scope_tenant_ids is not None or scope_cluster_ids is not None:
-        either: list[str] = []
-        for column, ids in (("v.tenant_id", scope_tenant_ids), ("v.cluster_id", scope_cluster_ids)):
-            wanted = sorted({int(i) for i in ids or ()})
-            if wanted:
-                either.append(f"{column} IN ({_marks(wanted)})")
-                params += wanted
-        clauses.append(f"({' OR '.join(either)})" if either else "1 = 0")
+    clauses, params = _vm_scope_clauses(scope_tenant_ids, scope_cluster_ids)
     for column, value in (
         ("v.cluster_id", cluster_id),
         ("c.cluster_type_id", cluster_type_id),
