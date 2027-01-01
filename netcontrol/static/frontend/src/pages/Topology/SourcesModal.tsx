@@ -51,6 +51,7 @@ import {
   PROVIDER_INVENTORY,
 } from "./helpers";
 import { CollectionProgressCard } from "./CollectionProgressCard";
+import { ImportDevicesStep } from "./ImportDevicesStep";
 import { InventoryCollectModal } from "./InventoryCollectModal";
 import { CatoAlertsSettings } from "./CatoAlertsSettings";
 import { MerakiAlertsSettings } from "./MerakiAlertsSettings";
@@ -579,6 +580,7 @@ export function SourcesModal({
                       : undefined
                   }
                   isAdmin={isAdmin}
+                  canImport={canWrite && canUseFeature("inventory", auth)}
                   canWrite={canWrite}
                   canCollect={
                     canCollect(source) &&
@@ -670,6 +672,7 @@ interface SourceRowProps {
   /** The organization behind a Meraki or Cato source, once loaded. */
   org: MerakiOrg | undefined;
   isAdmin: boolean;
+  canImport: boolean;
   canWrite: boolean;
   canCollect: boolean;
   isBusy: boolean;
@@ -717,6 +720,7 @@ function SourceRow({
   source,
   org,
   isAdmin,
+  canImport,
   canWrite,
   canCollect,
   isBusy,
@@ -731,6 +735,7 @@ function SourceRow({
   const validate = useValidateMerakiOrg();
   const remove = useDeleteMerakiOrg();
   const isOrg = isOrgSource(source);
+  const [importing, setImporting] = useState(false);
 
   const handleValidate = async () => {
     try {
@@ -875,6 +880,23 @@ function SourceRow({
           )}
           {isOrg && isAdmin && (
             <>
+              {canImport && source.type === "cato" && source.id != null && source.snapshot_id != null && (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-secondary"
+                    disabled={isBusy}
+                    onClick={() => setImporting(true)}
+                  >
+                    Import devices
+                  </button>
+                  {importing && (
+                    <Modal isOpen onClose={() => setImporting(false)} title={`Import devices: ${source.name}`} size="large">
+                      <ImportDevicesStep orgRef={source.id} onNavigate={onNavigate} />
+                    </Modal>
+                  )}
+                </>
+              )}
               <button
                 type="button"
                 className="btn btn-sm btn-secondary"

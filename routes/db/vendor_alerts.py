@@ -481,8 +481,10 @@ async def set_vendor_alert_raised(
 ) -> None:
     """Record that an alert was raised for a row at ``severity``: ``via`` is
     ``monitoring`` (on an inventory host), ``notification`` (the channels),
-    ``topology`` (the topology availability tracker already notified it) or
-    ``muted`` (its entity or site is muted: recorded, not raised)."""
+    ``topology`` (the topology availability tracker already notified it),
+    ``host_down`` (its inventory host is already reported down: recorded,
+    not raised) or ``muted`` (its entity or site is muted: recorded, not
+    raised)."""
     db = await _dbcore.get_db()
     try:
         await db.execute(

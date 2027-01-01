@@ -1383,6 +1383,37 @@ async def test_every_monthly_document_must_arrive(microsoft):
     assert (await store.get_feed("windows"))["version"] == before["version"] + 1
 
 
+@pytest.mark.asyncio
+async def test_only_the_pending_month_can_list_other_products_without_windows_server(microsoft):
+    now = WINDOWS_NOW.replace(day=14)
+    documents = microsoft["documents"]
+    other_products = documents["2026-Dec"].replace(b"Windows Server", b"Example Browser")
+    documents["2026-Dec"] = other_products
+    await os_cves.want("windows", "2099", "")
+    assert await sync.sync(now=now) == {"status": "completed", "feeds": {"windows": "ok"}}
+    stored = await store.get_feed("windows")
+    assert stored["definitions"] == 6
+    result = await _windows("10.0.30000.170", "KB5200020")
+    assert result["status"] == "ok"
+    assert {f["id"] for f in result["findings"]} == {"CVE-2099-3001", "CVE-2099-3002", "CVE-2099-3004"}
+
+    # After the deadline, or in a previous month, the same document must fail.
+    assert (await sync.sync(force=True, now=now.replace(day=15)))["status"] == "failed"
+    # A malformed current document is not an early release for other products.
+    documents["2026-Dec"] = other_products[:-40]
+    assert (await sync.sync(force=True, now=now))["status"] == "failed"
+    documents["2026-Dec"] = MICROSOFT_DOCUMENTS["2026-Dec"]
+    documents["2026-Nov"] = other_products
+    failed = await sync.sync(force=True, now=now)
+    assert failed["status"] == "failed" and "rejected the feed" in failed["feeds"]["windows"]
+    assert (await store.get_feed("windows"))["version"] == stored["version"]
+
+    # Windows fixes already published before the deadline must be included.
+    documents["2026-Nov"] = MICROSOFT_DOCUMENTS["2026-Nov"]
+    assert (await sync.sync(force=True, now=now))["feeds"]["windows"] == "ok"
+    assert (await store.get_feed("windows"))["definitions"] == 7
+
+
 # ── Admin routes ─────────────────────────────────────────────────────────────
 
 

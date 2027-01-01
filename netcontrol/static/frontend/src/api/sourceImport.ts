@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { apiRequest } from "./client";
 import type { CloudProvider } from "./meraki";
+import type { MonitoringMode } from "./monitoring";
 
 /** What Plexus does with a device once it is an inventory host, beyond pinging it. */
 export interface DeviceCapabilities {
@@ -18,6 +19,8 @@ export interface ExistingHost {
   ip_address: string;
   group_id: number | null;
   group_name: string;
+  /** Returned for matched Cato Sockets, including modes inherited from a group. */
+  effective_monitoring_mode?: MonitoringMode | null;
 }
 
 /** One device of a source's latest collection that can be added to the inventory. */
@@ -141,6 +144,8 @@ export function useImportSourceDevices() {
       for (const key of [
         "inventory",
         "inventory-groups",
+        "monitoring-polls",
+        "monitoring-summary",
         "snmp-profile-assignments",
         "config-backup-policies",
         "config-backup-summary",

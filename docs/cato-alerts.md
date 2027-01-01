@@ -140,6 +140,15 @@ topology availability tracker:
   **Already notified (availability)**); when the feed alert came first, the
   tracker does not notify the same site or links again. The same rule as the
   Meraki feed's device-down alerts.
+- **No second alert on a Socket already reported down.** When the event's
+  inventory host is one Plexus polls (a
+  [Socket polled over SNMP](cato-topology.md#polling-sockets-over-snmp)) and
+  already reports down, the site or link down is the same outage as that
+  host's down alert, also when the event arrives before any collection has
+  seen the site down: it is recorded without an alert or a notification
+  (shown as **Already notified (device down)**). If the host answers again
+  while a collection still shows the site down, the tracker alerts on the
+  site then.
 - **Mutes.** A topology mute of the site (or of the entity) covers its feed
   alerts: they are stored as **Muted** and not raised; creating a mute
   acknowledges the open ones.
@@ -216,7 +225,8 @@ See [api-reference.md](api-reference.md#vendor-alert-feeds).
   keeps happening.
 - **A site down was not notified.** It may be muted, or the availability
   tracker already notified it (the row shows **Already notified
-  (availability)**).
+  (availability)**), or its Socket is a polled device already reported down
+  (**Already notified (device down)**).
 
 ## Limitations
 

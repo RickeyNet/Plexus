@@ -217,6 +217,15 @@ def rows_by_index(rows: dict[str, Any], column_oid: str) -> dict[str, Any]:
     return out
 
 
+def table_rows(rows: dict[str, Any] | None, entry_oid: str, columns: dict[str, int]) -> dict[str, dict[str, Any]]:
+    """``{row index: {column key: raw value}}`` of a walked table."""
+    out: dict[str, dict[str, Any]] = {}
+    for key, column in columns.items():
+        for index, value in rows_by_index(rows or {}, f"{entry_oid}.{column}").items():
+            out.setdefault(index, {})[key] = value
+    return dict(sorted(out.items(), key=lambda item: oid_sort_key(item[0])))
+
+
 def _states(source: TableSource, state_rows: dict[str, Any]) -> dict[str, int]:
     """The present rows of a walked status column: ``{index: state}``."""
     states: dict[str, int] = {}

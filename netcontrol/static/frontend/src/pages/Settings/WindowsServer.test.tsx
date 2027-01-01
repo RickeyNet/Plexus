@@ -45,6 +45,7 @@ const report: AgentDetail = {
   },
   posture: {
     source: 'windows', kernel: '10.0.20348.1234', updates: { status: 'ok', total: 0, reboot_required: false },
+    unattended: { status: 'ok', configured: true },
     defender: { status: 'ok', mode: 'active', realtime_enabled: true, antivirus_enabled: true, signature_age_days: 1 },
     firewall: { status: 'ok', profiles: [{ name: 'domain', enabled: true, connected: true, inbound: 'block' }] },
   },
@@ -149,10 +150,36 @@ it('shows healthy Windows readings in Settings and on the device without Linux f
     expect(text).toContain('Windows build: 10.0.20348.1234');
     expect(text).toContain('Windows Firewall');
     expect(text).toContain('Microsoft Defender');
+    expect(text).toContain('Automatic updates: Configured');
     expect(text).toContain('Pending updates: 0');
     expect(text).toContain('Not assessed');
     expect(text).not.toMatch(/Docker|systemd|Linux md|SMART|ZFS|APT|Package CVEs|collection failed|Offline|stale/);
   }
+});
+
+it('distinguishes manual updates from unread or omitted settings on refresh', async () => {
+  const posture = report.posture!;
+  state.request.mockResolvedValueOnce({ ...report, posture: { ...posture, unattended: { status: 'ok', configured: false } } });
+  await render(<ServerAgentReadings hostId={7} />);
+  expect(document.body.textContent).toContain('Automatic updates: Not configured');
+  for (const unattended of [{ status: 'error' }, { status: 'ok' }, { status: 'unavailable', configured: true }, undefined]) {
+    state.request.mockResolvedValueOnce({ ...report, posture: { ...posture, unattended } });
+    await act(async () => { await client.invalidateQueries(); });
+    expect(document.body.textContent).toContain('Automatic updates: Unknown');
+    expect(document.body.textContent).toContain('Pending updates: 0');
+  }
+});
+
+it('keeps the Linux APT label and omits it for older reports without the check', async () => {
+  const posture = { source: 'debian', updates: { status: 'ok', total: 0 }, firewall: { status: 'unavailable' } };
+  const linux = { ...summary, distro: 'debian', release: '12', health: null, posture };
+  state.request.mockResolvedValueOnce({ ...linux, posture: { ...posture, unattended: { status: 'ok', configured: false } } });
+  await render(<ServerAgentReadings hostId={7} />);
+  expect(document.body.textContent).toContain('APT automatic upgrades: Not configured');
+  expect(document.body.textContent).not.toContain('Automatic updates:');
+  state.request.mockResolvedValueOnce(linux);
+  await act(async () => { await client.invalidateQueries(); });
+  expect(document.body.textContent).not.toMatch(/APT automatic upgrades|Automatic updates:/);
 });
 
 it('marks stale heartbeat and posture at their independent cutoffs', async () => {
