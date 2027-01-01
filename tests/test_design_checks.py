@@ -10,7 +10,14 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 import routes.database as db
-from netcontrol import design_checks as dc, object_scope
+from netcontrol import (
+    design_checks as dc,
+    design_redundancy as dn,
+    design_routing as dr,
+    design_traffic as dt,
+    object_scope,
+)
+from netcontrol.routes import route_capture
 
 from mcp_helpers import CsrfClient, admin_client, user_client
 from pg_raw import execute as pg_execute, fetchval as pg_fetchval
@@ -48,6 +55,22 @@ ALL = {"all": True}
         ("root_in_set", {}, {"split_by": "", "vlans": []}),
         ("linked_to", {}, {"min_links": 2}),
         ("linked_to", {"min_links": 3}, {"min_links": 3}),
+        ("routing_neighbors", {}, {"protocol": "ospf", "min_neighbors": 0}),
+        ("routing_neighbors", {"protocol": "bgp", "min_neighbors": 2}, {"protocol": "bgp", "min_neighbors": 2}),
+        ("unique_router_id", {"protocol": "bgp"}, {"protocol": "bgp"}),
+        ("ospf_area", {}, {}),
+        ("route_path", {"network": "Default"}, {"network": "0.0.0.0/0", "backup_via": None}),
+        (
+            "route_path",
+            {"network": "203.0.113.7/24", "backup_via": {"all": True}},
+            {"network": "203.0.113.0/24", "backup_via": {"all": True}},
+        ),
+        ("default_route", {}, {"learned": ""}),
+        ("default_route", {"learned": "bgp"}, {"learned": "bgp"}),
+        ("gateway_active", {}, {}),
+        ("pair_health", {}, {}),
+        ("pair_alike", {}, {"compare": ["gateways", "vlans"]}),
+        ("pair_alike", {"compare": ["model", "version", "model"]}, {"compare": ["version", "model"]}),
     ],
 )
 def test_the_settings_of_each_kind(kind, sent, stored):
@@ -91,6 +114,22 @@ def test_the_settings_of_each_kind(kind, sent, stored):
         ("linked_to", {"min_links": 17}, "1 to 16"),
         ("linked_to", {"min_links": True}, "1 to 16"),
         ("linked_to", {"min_links": "2"}, "1 to 16"),
+        ("routing_neighbors", {"protocol": "eigrp"}, "ospf or bgp"),
+        ("routing_neighbors", {"min_neighbors": 17}, "0 to 16"),
+        ("routing_neighbors", {"neighbor": "192.0.2.1"}, "not a setting"),
+        ("unique_router_id", {"protocol": ""}, "ospf or bgp"),
+        ("ospf_area", {"area": 0}, "not a setting"),
+        ("route_path", {}, "Type the network"),
+        ("route_path", {"network": "core-01"}, "Type the network"),
+        ("route_path", {"network": "default", "backup_via": {}}, "backup_via: Choose the devices"),
+        ("route_path", {"network": "default", "next_hop": "192.0.2.1"}, "not a setting"),
+        ("default_route", {"learned": "rip"}, "static, ospf or bgp"),
+        # Which device is active is said by choosing devices, never by a name in the settings.
+        ("gateway_active", {"active": "dist-01"}, "not a setting"),
+        ("pair_health", {"partner": "fw-02"}, "not a setting"),
+        ("pair_alike", {"compare": []}, "compared on"),
+        ("pair_alike", {"compare": ["hostname"]}, "compared on"),
+        ("pair_alike", {"compare": "vlans"}, "compared on"),
     ],
 )
 def test_what_each_kind_refuses(kind, sent, says):
@@ -99,12 +138,27 @@ def test_what_each_kind_refuses(kind, sent, says):
 
 
 def test_every_kind_is_covered_by_the_two_tables_above():
-    assert set(dc.KINDS) == set(dc.LINK_KINDS) | set(dc.SHARED_KINDS) | set(dc.SET_KINDS) and len(dc.KINDS) == 12
-    assert set(dc.SECOND_SELECTION) == {"linked_to", "root_in_set"}
+    groups = (dc.LINK_KINDS, dc.SHARED_KINDS, dc.SET_KINDS, dc.ROUTING_KINDS, dc.REDUNDANCY_KINDS, dc.TRAFFIC_KINDS)
+    assert set(dc.KINDS) == {kind for group in groups for kind in group} and len(dc.KINDS) == 22
+    assert set(dc.SECOND_SELECTION) == {
+        "linked_to",
+        "root_in_set",
+        "routing_neighbors",
+        "route_path",
+        "gateway_active",
+        *dc.TRAFFIC_KINDS,
+    }
+    # The kinds judged by path trace have their settings covered in tests/test_design_traffic.py.
+    assert set(dt.KINDS) == set(dc.TRAFFIC_KINDS)
+    # Every kind the redundancy module judges can be chosen, and the other way round.
+    assert set(dn.KINDS) == {*dc.REDUNDANCY_KINDS, "root_in_set", "linked_to"}
+    # Every kind the routing module judges can be chosen, and the other way round.
+    assert set(dr.KINDS) == {*dc.ROUTING_KINDS, "bgp_session"}
+    needed = {"same_value": {"value": "model"}, "route_path": {"network": "default"}}
     for kind in dc.KINDS:
         if kind in dc.NOT_COLLECTED:
             continue
-        assert dc.clean_params(kind, {"value": "model"} if kind == "same_value" else {}) is not None
+        assert dc.clean_params(kind, needed.get(kind, {})) is not None
 
 
 def test_the_forms_of_a_selection():
@@ -697,9 +751,16 @@ def test_running_a_link_check_stores_a_result_with_both_ends(admin):
     assert result["summary"] == "Speed differs: 10000 and 1000 Mb/s" and result["difference_key"] == "speed:10000|1000"
     # Both devices, both ports and both values.
     near, far = result["ends"]
-    assert (near["host_id"], near["device"], near["port"]) == (t["a1"], "dist-01.example.com", "TenGigabitEthernet1/0/1")
+    assert (near["host_id"], near["device"], near["port"]) == (
+        t["a1"],
+        "dist-01.example.com",
+        "TenGigabitEthernet1/0/1",
+    )
     assert (far["host_id"], far["device"], far["port"]) == (t["a2"], "dist-02.example.com", "Te1/0/2")
-    assert near["value"] == {"speed_mbps": 10000, "duplex": "full"} and far["value"] == {"speed_mbps": 1000, "duplex": "full"}
+    assert near["value"] == {"speed_mbps": 10000, "duplex": "full"} and far["value"] == {
+        "speed_mbps": 1000,
+        "duplex": "full",
+    }
     assert near["read_at"] and far["read_at"] and near["reason"] == far["reason"] == ""
     # What was stored is what is read back.
     assert admin.get(f"{path}/results").json()["results"] == ran["results"]
@@ -745,10 +806,10 @@ def test_which_links_a_run_covers_and_what_cannot_be_run(admin):
     assert [r["result"] for r in _run(admin, either["id"])["results"]] == ["pass"]
 
     # A kind that is not evaluated yet, and a check that is switched off.
-    session = _make(admin, name="Sessions", kind="bgp_session")
-    refused = admin.post(f"{API}/{session['id']}/run")
+    gateways = _make(admin, name="Gateways", kind="gateway_group")
+    refused = admin.post(f"{API}/{gateways['id']}/run")
     assert refused.status_code == 409 and "not evaluated yet" in refused.text
-    assert admin.get(f"{API}/{session['id']}/results").json()["evaluated"] is False
+    assert admin.get(f"{API}/{gateways['id']}/results").json()["evaluated"] is False
     off = admin.put(f"{API}/{either['id']}", json={"revision": 1, "enabled": False})
     assert off.status_code == 200, off.text
     refused = admin.post(f"{API}/{either['id']}/run")
@@ -789,3 +850,253 @@ def test_a_limited_user_sees_only_results_whose_devices_are_all_theirs(admin):
     # A run covers devices by a filter, so it is not theirs to start.
     assert limited.post(f"{path}/run").status_code == 403
     assert len(admin.get(f"{path}/results").json()["results"]) == 2
+
+
+# ── Running a check of what routing should look like ─────────────────────────
+
+# Invented route tables: a Cisco IOS XE one whose default route goes through
+# the firewall's address, and a FortiOS one with no default route.
+_IOS_ROUTES = """\
+Gateway of last resort is 198.51.100.11 to network 0.0.0.0
+
+S*    0.0.0.0/0 [1/0] via 198.51.100.11
+C        192.0.2.0/24 is directly connected, GigabitEthernet0/0/0
+"""
+_FORTIOS_ROUTES = """\
+Routing table for VRF=0
+S       203.0.113.0/24 [10/0] via 192.0.2.11, port1, [1/0]
+C       198.51.100.0/24 is directly connected, port1
+"""
+
+
+async def _table(host_id: int, text: str) -> bool:
+    """Store a route table as a read of the device does; whether a row was written."""
+    written, _previous = await route_capture.store_route_snapshot(host_id, text, 2, monitor=False)
+    return written
+
+
+def _by_device(ran: dict) -> dict[str, dict]:
+    return {result["ends"][0]["device"]: result for result in ran["results"]}
+
+
+def test_running_a_default_route_check_on_two_platforms(admin):
+    t = _tree(admin)
+    assert asyncio.run(_table(t["a1"], _IOS_ROUTES)) and asyncio.run(_table(t["b1"], _FORTIOS_ROUTES))
+    check = _make(admin, name="A default route everywhere", kind="default_route", params={"learned": "static"})
+    assert check["params"] == {"learned": "static"} and check["second_device_count"] is None
+    assert admin.get(f"{API}/{check['id']}/results").json()["evaluated"] is True
+
+    ran = _run(admin, check["id"])
+    assert ran["counts"] == {"fail": 1, "not_read": 1, "excepted": 0, "pass": 1} and ran["warnings"] == []
+    found = _by_device(ran)
+    router, firewall, unread = (found[f"{name}.example.com"] for name in ("dist-01", "edge-fw1", "dist-02"))
+    assert (router["result"], router["subject_key"], router["subject_kind"]) == (
+        "pass",
+        f"default_route:{t['a1']}",
+        "device",
+    )
+    assert router["summary"] == "dist-01.example.com has a default route through 198.51.100.11"
+    assert router["ends"][0]["value"]["next_hops"] == ["198.51.100.11"] and router["ends"][0]["read_at"]
+    assert (firewall["result"], firewall["difference_key"]) == ("fail", "default:none")
+    assert firewall["summary"] == "edge-fw1.example.com has no default route" and firewall["host_ids"] == [t["b1"]]
+    # A device whose route table was never collected is not read: no pass, no failure.
+    assert unread["result"] == "not_read" and "never collected" in unread["summary"]
+
+    # The failure can be accepted like any other.
+    _grant(admin, check["id"], subject_key=firewall["subject_key"], difference_key="default:none")
+    assert _by_device(_run(admin, check["id"]))["edge-fw1.example.com"]["result"] == "excepted"
+
+
+def test_a_route_table_is_as_old_as_the_last_read_that_found_it_unchanged(admin):
+    t = _tree(admin)
+    assert asyncio.run(_table(t["a1"], _IOS_ROUTES))
+    # The table was stored long ago: by its age alone it is not read.
+    old = "UPDATE route_snapshots SET captured_at = '2020-01-01 00:00:00' WHERE host_id = $1"
+    asyncio.run(pg_execute(old, t["a1"]))
+    check = _make(admin, name="Default", kind="default_route", selection={"groups": [t["a"]]})
+    stale = _by_device(_run(admin, check["id"]))["dist-01.example.com"]
+    assert stale["result"] == "not_read" and "last read" in stale["summary"]
+    # A read finds the same table: no new row, and the reading is recent again.
+    assert asyncio.run(_table(t["a1"], _IOS_ROUTES)) is False
+    rows = "SELECT COUNT(*) FROM route_snapshots WHERE host_id = $1 AND checked_at IS NOT NULL"
+    assert asyncio.run(pg_fetchval(rows, t["a1"])) == 1
+    assert _by_device(_run(admin, check["id"]))["dist-01.example.com"]["result"] == "pass"
+
+
+def test_a_path_check_names_the_devices_of_the_preferred_and_the_backup_path(admin):
+    t = _tree(admin)
+    asyncio.run(_table(t["a1"], _IOS_ROUTES))
+    firewalls = {"groups": [t["b"]]}
+    body = {"name": "Out through the firewall", "kind": "route_path", "selection": {"groups": [t["a"]]}}
+    # The preferred path needs its devices, and the backup path a selection that exists.
+    refused = admin.post(API, json={**body, "params": {"network": "default"}})
+    assert refused.status_code == 400 and "second_selection" in refused.text
+    gone = {"network": "default", "backup_via": {"dynamic_group_id": 999999}}
+    refused = admin.post(API, json={**body, "params": gone, "second_selection": firewalls})
+    assert refused.status_code == 400 and "params.backup_via" in refused.text
+    preview = admin.post(
+        f"{API}/preview",
+        json={"kind": "route_path", "params": {"network": "default"}, "selection": ALL, "second_selection": firewalls},
+    )
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["params"] == {"network": "0.0.0.0/0", "backup_via": None} and preview.json()["warnings"] == []
+
+    check = _make(admin, **body, params={"network": "default"}, second_selection=firewalls)
+    assert (check["device_count"], check["second_device_count"]) == (2, 1)
+    found = _by_device(_run(admin, check["id"]))
+    # The next hop is the address the firewall is managed at.
+    router = found["dist-01.example.com"]
+    assert router["result"] == "pass" and router["host_ids"] == sorted([t["a1"], t["b1"]])
+    assert router["summary"] == "dist-01.example.com reaches 0.0.0.0/0 through edge-fw1.example.com"
+    assert found["dist-02.example.com"]["result"] == "not_read"
+
+    # With a backup path asked for and no BGP table collected, the backup is not read.
+    backed = _make(
+        admin,
+        **{**body, "name": "With a backup"},
+        params={"network": "default", "backup_via": firewalls},
+        second_selection=firewalls,
+    )
+    router = _by_device(_run(admin, backed["id"]))["dist-01.example.com"]
+    assert router["result"] == "not_read" and "its backup path could not be read" in router["summary"]
+
+
+def test_a_router_id_check_with_nothing_collected_is_not_read(admin):
+    t = _tree(admin)
+    check = _make(admin, name="Router IDs", kind="unique_router_id", params={"protocol": "ospf"})
+    ran = _run(admin, check["id"])
+    assert ran["counts"] == {"fail": 0, "not_read": 1, "excepted": 0, "pass": 0}
+    [result] = ran["results"]
+    assert (result["subject_key"], result["subject_kind"]) == ("router_id:ospf", "set")
+    assert result["host_ids"] == sorted([t["a1"], t["a2"], t["b1"]])
+    assert all("OSPF never collected" in end["reason"] for end in result["ends"])
+
+
+# ── Running a check of what redundancy should look like ──────────────────────
+
+
+async def _neighbor(source: int, target: int, port: str) -> None:
+    """A row of ``source``'s neighbor table that names ``target`` on ``port``."""
+    await pg_execute(
+        """INSERT INTO topology_links
+               (source_host_id, source_ip, source_interface, target_host_id, target_device_name, target_interface)
+           VALUES ($1, '198.51.100.11', $3, $2, $4, 'Te1/1/1')""",
+        source,
+        target,
+        port,
+        f"neighbor-{target}",
+    )
+
+
+async def _root(host_id: int, root: str, *, is_root: bool = False) -> None:
+    """What a device reports as the spanning tree root of VLAN 20."""
+    await pg_execute("DELETE FROM stp_port_states WHERE host_id = $1", host_id)
+    await pg_execute(
+        """INSERT INTO stp_port_states (host_id, vlan_id, bridge_port, interface_name, root_bridge_id, is_root_bridge)
+           VALUES ($1, 20, 1, 'Te1/0/1', $2, $3)""",
+        host_id,
+        root,
+        int(is_root),
+    )
+
+
+def test_running_a_check_of_a_minimum_number_of_links(admin):
+    t = _tree(admin)
+    check = _make(
+        admin,
+        name="Two uplinks",
+        kind="linked_to",
+        params={"min_links": 2},
+        selection={"groups": [t["b"]]},
+        second_selection={"groups": [t["a"]]},
+    )
+    assert admin.get(f"{API}/{check['id']}/results").json()["evaluated"] is True
+    # Neighbors never collected: not read, neither a pass nor a failure.
+    [unread] = _run(admin, check["id"])["results"]
+    assert (unread["result"], unread["subject_key"], unread["subject_kind"]) == (
+        "not_read",
+        f"linked:{t['b1']}",
+        "device",
+    )
+    assert "its neighbors were never collected" in unread["summary"]
+    # One link of the two needed.
+    asyncio.run(_neighbor(t["b1"], t["a1"], "port1"))
+    [short] = _run(admin, check["id"])["results"]
+    assert (short["result"], short["difference_key"]) == ("fail", "links:1of2")
+    assert short["summary"] == (
+        "edge-fw1.example.com has links to 1 of the 2 devices needed (dist-01.example.com only)"
+    )
+    # The second link is reported by the other side.
+    asyncio.run(_neighbor(t["a2"], t["b1"], "Te1/0/9"))
+    ran = _run(admin, check["id"])
+    assert ran["counts"] == {"fail": 0, "not_read": 0, "excepted": 0, "pass": 1} and ran["warnings"] == []
+    assert ran["results"][0]["host_ids"] == sorted([t["a1"], t["a2"], t["b1"]])
+
+
+def test_running_a_check_of_the_intended_spanning_tree_root(admin):
+    t = _tree(admin)
+    # The firewall group stands for the intended root; the two switches are read.
+    body = {"kind": "root_in_set", "selection": {"groups": [t["b"]]}, "second_selection": {"groups": [t["a"]]}}
+    # One intended root is enough: no warning that there is nothing to compare.
+    assert admin.post(f"{API}/preview", json=body).json()["warnings"] == []
+    check = _make(admin, name="Root of every VLAN", **body)
+    # Nothing collected: each device read has a result of its own, not read.
+    ran = _run(admin, check["id"])
+    assert ran["counts"] == {"fail": 0, "not_read": 2, "excepted": 0, "pass": 0}
+    assert {r["subject_key"] for r in ran["results"]} == {f"root:device:{t['a1']}", f"root:device:{t['a2']}"}
+
+    bridge, other = "24596 0000.5e00.5301", "32788 0000.5e00.5307"
+    asyncio.run(_root(t["b1"], bridge, is_root=True))
+    asyncio.run(_root(t["a1"], bridge))
+    # One of the two devices read was not collected yet: still not read.
+    [partly] = _run(admin, check["id"])["results"]
+    assert (partly["result"], partly["subject_key"]) == ("not_read", "root:20")
+    asyncio.run(_root(t["a2"], bridge))
+    [agreed] = _run(admin, check["id"])["results"]
+    assert (agreed["result"], agreed["subject_kind"]) == ("pass", "vlan")
+    assert agreed["summary"] == "The root of VLAN 20 is edge-fw1.example.com"
+    assert agreed["host_ids"] == sorted([t["a1"], t["a2"]])
+
+    # dist-01 takes the root over: a failure that names it.
+    asyncio.run(_root(t["a1"], other, is_root=True))
+    [taken] = _run(admin, check["id"])["results"]
+    assert (taken["result"], taken["difference_key"]) == ("fail", f"root:20:{t['a1']}")
+    assert taken["summary"] == "The root of VLAN 20 is dist-01.example.com, which is not in the selection"
+
+
+# ── Running a check of which traffic must pass or must never pass ────────────
+
+
+def test_running_a_traffic_check_with_no_network_collected_is_not_read(admin):
+    t = _tree(admin)
+    body = {
+        "kind": "traffic_denied",
+        "selection": {"groups": [t["a"]]},
+        "params": {"protocol": "tcp", "port": 23, "to_zone": "servers"},
+    }
+    # The devices the traffic goes to are a selection of their own.
+    missing = admin.post(API, json=_body(name="No telnet to the servers", **body))
+    assert missing.status_code == 400 and "second_selection" in missing.text
+    body["second_selection"] = {"groups": [t["b"]]}
+    assert admin.post(f"{API}/preview", json=body).json()["warnings"] == []
+    check = _make(admin, name="No telnet to the servers", **body)
+    assert check["params"] == {
+        "protocol": "tcp",
+        "port": 23,
+        "from_zone": "",
+        "to_zone": "servers",
+        "from_networks": [],
+        "to_networks": [],
+    }
+    assert (check["device_count"], check["second_device_count"]) == (2, 1)
+    assert admin.get(f"{API}/{check['id']}/results").json()["evaluated"] is True
+
+    # No route table and no configuration was collected: which networks the devices hold is not
+    # known, so nothing is traced and every chosen device is not read. Never a pass.
+    ran = _run(admin, check["id"])
+    assert ran["counts"] == {"fail": 0, "not_read": 3, "excepted": 0, "pass": 0}
+    assert ran["warnings"] == [] and ran["cut_short"] is False
+    assert {r["subject_key"] for r in ran["results"]} == {f"device:{t[key]}" for key in ("a1", "a2", "b1")}
+    for result in ran["results"]:
+        assert result["subject_kind"] == "device" and "its networks are not known" in result["summary"]
+        assert result["path"] == [] and result["reply_path"] == []

@@ -4,9 +4,12 @@ Status: proposed, partly built. Built: the three tables, the settings of
 every kind, selections, and the API that creates, reads, changes, copies,
 switches off and deletes checks, shows the devices a selection covers, and
 grants, changes and ends exceptions; and running by hand the kinds that
-compare the two ends of a link, with their results (see "Built so far").
+compare the two ends of a link, the kinds that say what routing should
+look like, the kinds that say what redundancy should look like and the kinds
+that say which traffic must pass and which must never pass, with their
+results (see "Built so far", "Routing", "Redundancy" and "Traffic").
 Not built: the schedule, alerts, the confirmation round, and the evaluation
-of `link_subnet` and of the kinds that are not about a link. The decisions
+of `link_subnet`, `gateway_group` and `same_value`. The decisions
 below were made by the assistant from the code as it stands and have not
 been reviewed by the owner. "Today" marks what the code does now;
 everything else is proposed.
@@ -15,8 +18,12 @@ everything else is proposed.
 
 `netcontrol/design_checks.py`, `netcontrol/design_links.py` (pure: the
 links, the readings and the comparison of two link ends),
+`netcontrol/design_routing.py` (pure: the routing kinds, see "Routing"),
+`netcontrol/design_redundancy.py` (pure: the redundancy kinds, see
+"Redundancy"), `netcontrol/design_traffic.py` (pure: the traffic kinds, see
+"Traffic"),
 `netcontrol/routes/design_checks.py`, `routes/db/design_checks.py`,
-migrations 0273 and 0274. Where the build settles something this document
+migrations 0273, 0274 and 0282. Where the build settles something this document
 left open:
 
 - **Link ends are compared by a run by hand.** `POST .../{id}/run`
@@ -24,8 +31,9 @@ left open:
   `link_native_vlan`, `link_port_channel` and `link_ospf` on the stored
   data and replaces the check's results in one transaction; `GET
   .../{id}/results` reads them. Every result holds both ends: device, port,
-  value, when it was read and, for an end not read, why. Any other kind
-  answers 409 to a run.
+  value, when it was read and, for an end not read, why. The routing, the
+  redundancy and the traffic kinds run the same way ("Routing",
+  "Redundancy", "Traffic"). Any other kind answers 409 to a run.
 - **`link_native_vlan`** is a twelfth kind, apart from `link_vlans`, so
   that a platform whose native VLAN is not read still has its allowed
   VLANs compared. It compares two trunks; a link with an access port on
@@ -55,9 +63,12 @@ left open:
   covered now) and `POST .../{id}/copy` (a copy, switched off, without
   results or exceptions). An exception is changed and ended at
   `.../{id}/exceptions/{exception id}`.
-- **Fields.** `selection` and, for `linked_to` and `root_in_set`,
+- **Fields.** `selection` and, for the kinds that have one (`linked_to`,
+  `root_in_set`, `routing_neighbors`, `route_path`, `gateway_active`,
+  `traffic_allowed`, `traffic_denied`),
   `second_selection` (the devices to be linked to; the devices whose
-  spanning tree is read). **One end is enough** is `one_end` in `params`.
+  spanning tree is read; the devices meant to be standby; the devices that
+  hold the networks the traffic goes to). **One end is enough** is `one_end` in `params`.
   **Oldest reading accepted** is `max_age_hours`; the schedule is
   `interval_minutes`.
 - **The preview** shows the devices of each selection and warns when there
@@ -74,7 +85,10 @@ left open:
   subjects no longer covered.
 - **A limited user sees an exception** only when a stored result of its
   subject names devices that are all theirs to read.
-- **Every kind can be saved.** Only the six above are evaluated.
+- **`traffic_allowed` and `traffic_denied`** are two more kinds
+  ("Traffic"): they make twenty-two.
+- **Every kind can be saved.** `link_subnet`, `gateway_group` and
+  `same_value` are not evaluated yet.
 - **A single named device** is a selection whose only way to match is a
   search for one whole name (`^name$`).
 
@@ -188,9 +202,177 @@ the value held by more than half of **all** devices of the set, read or
 not. With no such value the result names no device: "4 read 17.9.4, 4 read
 17.6.5".
 
+### Routing
+
+What routing should look like, judged by `netcontrol/design_routing.py` on
+the `ospf` and `bgp` routing state captures (read on Cisco IOS and IOS-XE
+and Fortinet FortiOS; every other platform is *not read* with the reason),
+the stored route table (`route_snapshots`, every platform whose table the
+path trace parses) and `interface_addresses`. A neighbor, a BGP peer or a
+next hop is an address: it is tied to a device through the interface
+addresses, the addresses the captures themselves name (an OSPF interface,
+the local end of a BGP session) and the address a device is managed at; an
+OSPF neighbor also through its router ID.
+
+| Kind | Passes when | Example | Subject |
+|---|---|---|---|
+| `routing_neighbors` | Every device of the selection holds a neighbor of `protocol` (`ospf`: FULL or 2WAY; `bgp`: Established) with every device of the second selection, or with at least `min_neighbors` of them (0, the default: every one) | Selection: role Edge; second selection: role Core. `edge-01` lists `core-02` in state INIT: **fail**, "edge-01 holds no OSPF neighbor with core-02 (core-02 is held in state INIT)" | The device |
+| `unique_router_id` | No two devices of the selection use the same router ID of `protocol` | `edge-01` and `fw-01` both print 192.0.2.1: **fail**, "edge-01 and fw-01 both use OSPF router ID 192.0.2.1" | The selection |
+| `bgp_session` | As under "Devices that share something": each lists the other, both Established, and the AS each expects is the other's own | "edge-01 expects AS 64999, fw-01 is AS 64500" | The pair of devices |
+| `ospf_area` | The OSPF interfaces that two or more chosen devices have in one network are in one area (`0` and `0.0.0.0` are one area) | "On 198.51.100.0/24, edge-01 Gi0/0/0 is in area 0.0.0.0, fw-01 port1 is in area 0.0.0.1" | The network |
+| `route_path` | Every device of the selection has a route to exactly `network` (a prefix, or `default`) in its global table whose next hops all belong to devices of the second selection, the preferred path; with `backup_via` (a selection, kept in `params`), its BGP table also holds a valid path through a next hop not in use that belongs to a device of that selection | "edge-01 reaches 203.0.113.0/24 through core-02 (198.51.100.4), which is not a device of the preferred path"; "edge-01 holds no second path to 203.0.113.0/24" | The device |
+| `default_route` | Every device of the selection has an IPv4 default route in its global table; with `learned` (`static`, `ospf` or `bgp`), learned that way | "fw-01 has no default route"; "edge-01 learns its default route from Static route, not from BGP" | The device |
+
+Where the build settles something:
+
+- **A reading that is missing never passes**, as for links. A failure is
+  decided from part of the readings only when it is certain: two devices
+  already read the same router ID whatever a third reads; a session one
+  end holds in Idle fails whatever the other end says. A neighbor or next
+  hop that can be tied to no device decides nothing while the addresses of
+  a device it could be were never collected.
+- **A device that could not be read has a result of its own** for
+  `bgp_session` and `ospf_area` (*not read*, with the reason), since its
+  sessions and networks are not known: no subject is silently absent.
+- **A device that does not run the protocol** fails `routing_neighbors`
+  ("does not run OSPF") and is left out of `unique_router_id`.
+- **The backup path is read from the BGP table only.** A network the BGP
+  table does not hold (learned from OSPF or a static route, or a public
+  prefix the capture does not keep) is *not read* for its backup; the
+  second OSPF path is not worked out here.
+- **The age of a route table** is the last read that found it unchanged:
+  `route_snapshots.checked_at` (migration 0282), set by every read whose
+  text equals the stored one, since a row is written only on a change. A
+  row never confirmed is as old as its `captured_at`. A table past the
+  capture limit that does not hold the route is *not read*.
+- **A device of the preferred path** in the selection is not judged on
+  reaching itself. A device in both selections of `routing_neighbors` is
+  not its own neighbor.
+- **Not judged:** VRFs other than the global table, IPv6 sessions, the age
+  of the interface addresses, and OSPF timers or authentication.
+
+### Redundancy
+
+What redundancy should look like, judged by
+`netcontrol/design_redundancy.py` on the `gateway` and `pair` routing state
+captures, the spanning tree roots (`stp_port_states`), the neighbor tables
+(`topology_links`) and the VLAN tables (`vlan_definitions`). An intention is
+always said by choosing devices, never by a name or a value in the settings.
+
+| Kind | Passes when | Example | Subject |
+|---|---|---|---|
+| `gateway_active` | For each virtual address (HSRP, VRRP) the chosen devices hold: a device of the selection (meant to be active) reads Active or Master, and the devices of the second selection (meant to be standby) that hold it read Standby or Backup | "dist-01 is meant to be active for 192.0.2.254 and reads Standby; dist-02 is meant to be standby for 192.0.2.254 and reads Active" | The virtual address |
+| `root_in_set` | For each VLAN (or the VLANs named), the root that the devices of the second selection report is a device of the selection: the intended root. One check per root states a different root for different VLANs | "The root of VLAN 20 is access-07, which is not in the selection" | The VLAN |
+| `pair_health` | Every device of the selection is one of a pair whose other unit is ready, and every interface the pair watches is up | "fw-01 has no partner: it runs standalone"; "port1 of fw-01b is down" | The device |
+| `pair_alike` | Both members of a pair are configured alike. Two chosen devices that hold one virtual address are a pair, compared on `compare`: `gateways` (the virtual addresses each holds), `vlans` (the VLANs defined), `version`, `model`; the default is the first two. A device that reports a pair of its own is judged on its units being in sync | "192.0.2.126 is held by dist-01 only; VLAN 30 is defined on dist-01 only"; "The units of fw-01's pair are not in sync: fw-01b" | The pair |
+| `linked_to` | Every device of the selection has links to at least `min_links` different devices of the second selection | "access-07 has links to 1 of the 2 devices needed (dist-01 only)" | The device |
+
+Where the build settles something:
+
+- **Read on.** Gateway groups on the platforms of the `gateway` capture
+  (see `gateway_group` above); the pair on Fortinet FortiOS only (the `pair`
+  capture), so `pair_health` is *not read* on every other platform;
+  spanning tree roots wherever the SNMP spanning tree collection reads
+  them.
+- **A reading that is missing never passes.** A failure is decided from
+  part of the readings only when it is certain: a device meant to be
+  standby that reads Active fails whatever an unread device holds. "No
+  device meant to be standby holds the address" is a failure only once
+  every device of that selection was read; a root that is no device read is
+  a failure only once every intended root was read, since an unread one
+  could be it.
+- **A device that could not be read has a result of its own** (*not
+  read*, with the reason) when it is in no other result, for
+  `gateway_active`, `root_in_set` and `pair_alike`: the addresses, VLANs or
+  pair it is part of are not known.
+- **A third device of a gateway group that listens** is accepted as
+  standby while another device reads Standby. An address every switch
+  answers for (a virtual router with no election) is left out of
+  `gateway_active`. A device in both selections is meant to be active.
+- **The root of a VLAN is tied to a device** by the device that says of
+  itself that it is the root with the same bridge identifier. With **Split
+  by**, the devices read are cut by the value and the root must be an
+  intended root with the same value.
+- **Links are counted from either side** and only when seen within the
+  oldest reading accepted. Too few links is a failure only when the
+  device's own neighbor table was read within that time; a device with no
+  row of its own is *not read*, which is also what a device that reports no
+  neighbor at all gives.
+- **Not judged:** the age of the VLAN tables, the software version and
+  the model; gateway priorities and preempt (they differ by design); pairs
+  of switches that share no virtual address (a stack, a multi-chassis
+  pair): no collection reads their state.
+
+### Traffic
+
+Which traffic must pass and which must never pass, judged by
+`netcontrol/design_traffic.py` with the [path trace](../../path-trace.md)
+over the whole map, on the stored route tables, configurations and source
+collections. A check adds no finding of its own: every verdict is the
+trace's.
+
+| Kind | Passes when | Example | Subject |
+|---|---|---|---|
+| `traffic_allowed` | The traffic passes from every network of the first side to every network of the second side, and its replies come back | "tcp/443 from 192.0.2.0/25 on edge-01 to 198.51.100.0/24 on core-01 does not pass: fw-01 blocks it (ACL inside_in: Rule 9 (deny ip any any) denies it)" | The pair of networks |
+| `traffic_denied` | The traffic never passes from a network of the first side to a network of the second side: a rule blocks it, or no route carries it | "tcp/23 from 192.0.2.128/25 on edge-01 to 198.51.100.0/24 on core-01 passes: edge-01 → fw-01 → core-01; allowed by fw-01 (ACL guest_in)" | The pair of networks |
+
+- **A side** is the networks that the devices of a selection hold on their
+  own interfaces: the selection is the first side, the second selection
+  the second. So a side is chosen by tag, role, group or any other
+  criterion of a selection. `from_zone` and `to_zone` keep the networks on
+  an interface of that zone (the zone or nameif of a firewall; on a
+  platform without zones, the interface's own name), whatever its case;
+  `from_networks` and `to_networks` (at most 50 prefixes each) keep the
+  networks inside a prefix typed, and trace a typed prefix itself where it
+  is inside a network of a device. Both may be given. Networks behind a
+  static route, loopbacks and management interfaces are no network of a
+  side.
+- **The traffic** is `protocol` (`tcp`, `udp`, `icmp`; empty for any
+  traffic) and, for tcp and udp, `port`.
+- **One result per pair of networks**, traced from the whole source network
+  at its device to the whole destination network at its device. Networks of
+  different IP families, or that share an address, are no pair. At most
+  2,000 pairs are traced; beyond that the run says it was cut short.
+- **A result names the path and the device that decides.** Its summary
+  names the devices the request crosses and the device whose rules allow
+  it, or the device that blocks it with the rule set and the rule. `path`
+  and `reply_path` of a result list each device crossed, with the
+  interfaces in and out and what decided there. The source, the
+  destination and every inventory device crossed are the devices of the
+  subject, each with when it was read.
+- **Must never pass is judged on the request alone.** Traffic that arrives
+  is a failure even when its replies are blocked. Must pass needs the
+  replies as well.
+- **Part of the traffic** allowed and part blocked (some addresses of a
+  network, some equal-cost paths) fails both kinds: it does not all pass,
+  and it does not all stay out.
+- **A trace that cannot be decided is *not read*, never a pass**, for both
+  kinds: a rule set that was not collected or not read in full, an end the
+  trace could not place, replies that were not traced, more equal-cost
+  paths than were followed and, for `traffic_denied`, a path that stops at
+  a link that is down now (nothing forbids the traffic; for
+  `traffic_allowed` that is a failure, since it does not pass now).
+- **The age of what a trace rests on.** The route table and the
+  configuration backup of every inventory device on the path (the last
+  read that found each unchanged) and the collection of every other
+  device's source must be within **Oldest reading accepted**. One that is
+  older makes the result *not read*, a failure as much as a pass: a
+  failure here is never decided from part of the readings. A device with
+  neither a route table nor a backup has no age; the trace itself says
+  what is not known there.
+- **A chosen device with no collected network** has a result of its own
+  (*not read*): which networks it holds is not known.
+- **A path over a device that is no inventory device** (one known only from
+  a source) gives a result that an account limited to some inventory
+  groups does not see, since its summary names that device.
+- **Not judged:** traffic from a named user, applications and domains,
+  networks that only a source or a cloud holds (they can be on the path,
+  not an end), and the ports a rule set leaves open when any traffic is
+  asked about.
+
 ## Choosing devices
 
-A check holds one selection (two for `linked_to` and `root_in_set`). A
+A check holds one selection (two for the kinds named under "Fields"). A
 selection is one of:
 
 | Selection | Stored as | Follows changes |

@@ -60,7 +60,15 @@ MAX_SUBJECTS = 20_000
 
 _DUPLEX = ("full", "half")
 _SETTLED = ("FULL", "2WAY")
-_CAPTURE_LABEL = {"port_channel": "port channels", "ospf": "OSPF"}
+_CAPTURE_LABEL = {
+    "port_channel": "port channels",
+    "ospf": "OSPF",
+    "bgp": "BGP",
+    "gateway": "gateway groups",
+    "pair": "pair state",
+}
+# The devices named in one sentence; beyond these, how many more.
+NAMED_MAX = 5
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 Subject = dict[str, Any]
@@ -164,6 +172,16 @@ class _Readings:
     def named(self, end: End) -> str:
         return f"{self.device(end)} {end['port']}"
 
+    def name(self, host_id: int) -> str:
+        return self.device({"host_id": int(host_id)})
+
+    def names(self, host_ids: Iterable[int]) -> str:
+        """Device names in a sentence; beyond a few, how many more."""
+        found = sorted({self.name(host_id) for host_id in host_ids})
+        if len(found) > NAMED_MAX:
+            return ", ".join(found[:NAMED_MAX]) + f" and {len(found) - NAMED_MAX} more"
+        return found[0] if len(found) == 1 else ", ".join(found[:-1]) + " and " + found[-1] if found else ""
+
     def too_old(self, at: Any) -> str:
         """Why a reading taken at ``at`` is not accepted; '' when it is."""
         moment = parse_utc(at)
@@ -225,10 +243,19 @@ def _end(readings: _Readings, end: End, value: Any, at: Any, reason: str) -> dic
     }
 
 
-def _decided(subject: Subject, ends: list[dict[str, Any]], differences: list[Difference], passed: str) -> Result:
-    """The result of a subject from the two ends as read and the differences
-    found between the values that were read."""
-    missing = [f"{end['device']}: {end['reason']}" for end in ends if end["reason"]]
+def _decided(
+    subject: Subject,
+    ends: list[dict[str, Any]],
+    differences: list[Difference],
+    passed: str,
+    *,
+    kind: str = SUBJECT_KIND,
+    notes: Iterable[str] = (),
+) -> Result:
+    """The result of a subject from its ends as read and the differences
+    found between the values that were read. ``kind``: what the subject is;
+    ``notes``: why it cannot be decided, where no single end is the reason."""
+    missing = [f"{end['device']}: {end['reason']}" for end in ends if end["reason"]] + list(notes)
     if differences:
         result, summary = FAIL, "; ".join(text for _key, text in differences)
     elif missing:
@@ -237,7 +264,7 @@ def _decided(subject: Subject, ends: list[dict[str, Any]], differences: list[Dif
         result, summary = PASS, passed
     return {
         "subject_key": subject["key"],
-        "subject_kind": SUBJECT_KIND,
+        "subject_kind": kind,
         "host_ids": sorted({end["host_id"] for end in ends}),
         "result": result,
         "summary": summary,
@@ -518,6 +545,13 @@ def _ospf(readings: _Readings, subject: Subject, params: dict[str, Any]) -> Resu
             stored["value"] = {k: v for k, v in stored["value"].items() if k not in ("neighbors", "address")}
     return _decided(subject, ends, differences, passed)
 
+
+# What the routing checks (netcontrol/design_routing.py) and the redundancy
+# checks (netcontrol/design_redundancy.py) share with these.
+Readings = _Readings
+end_of = _end
+decided = _decided
+only = _only
 
 _JUDGES: dict[str, Callable[[_Readings, Subject, dict[str, Any]], Result | None]] = {
     "link_speed_duplex": _speed_duplex,

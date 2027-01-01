@@ -113,12 +113,14 @@ __all__ = [
     "list_open_monitoring_alerts_by_metric",
     "set_alert_causes",
     "create_route_snapshot",
+    "confirm_route_snapshot",
     "get_route_snapshots",
     "get_latest_route_snapshot",
     "get_latest_route_snapshots_for_hosts",
     "get_route_snapshot_ids_as_of",
     "get_route_snapshots_by_ids",
     "get_latest_route_snapshot_ids_for_hosts",
+    "get_latest_route_snapshot_times_for_hosts",
     "delete_old_route_snapshots",
     "create_alert_rule",
     "get_alert_rules",
@@ -2700,6 +2702,18 @@ async def create_route_snapshot(
         await db.close()
 
 
+async def confirm_route_snapshot(snapshot_id: int) -> None:
+    """Record that a read just found the host's table as this snapshot
+    holds it: a snapshot is stored only when the table changed, so this is
+    how old an unchanged table is known to be."""
+    db = await _dbcore.get_db()
+    try:
+        await db.execute("UPDATE route_snapshots SET checked_at = datetime('now') WHERE id = ?", (int(snapshot_id),))
+        await db.commit()
+    finally:
+        await db.close()
+
+
 async def get_route_snapshots(
     host_id: int,
     limit: int = 50,
@@ -2805,6 +2819,30 @@ async def get_latest_route_snapshot_ids_for_hosts(host_ids: list[int]) -> dict[i
             tuple(wanted),
         )
         return {int(row["host_id"]): int(row["id"]) for row in rows_to_list(await cursor.fetchall())}
+    finally:
+        await db.close()
+
+
+async def get_latest_route_snapshot_times_for_hosts(host_ids: list[int]) -> dict[int, Any]:
+    """``host_id -> when its newest route snapshot was last read``: the last
+    read that found it unchanged (``checked_at``), else when it was captured.
+    Without the route text. A host with no capture is left out."""
+    wanted = sorted({int(h) for h in host_ids})
+    if not wanted:
+        return {}
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        placeholders = ",".join("?" * len(wanted))
+        cursor = await db.execute(
+            f"""SELECT h.id AS host_id, r.checked_at AS checked_at, r.captured_at AS captured_at FROM hosts h
+                {_LATEST_ROUTE_SNAPSHOT_JOIN}
+                WHERE h.id IN ({placeholders})""",  # nosec B608 - placeholders only
+            tuple(wanted),
+        )
+        return {
+            int(row["host_id"]): row["checked_at"] or row["captured_at"]
+            for row in rows_to_list(await cursor.fetchall())
+        }
     finally:
         await db.close()
 

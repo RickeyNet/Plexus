@@ -1782,7 +1782,10 @@ CREATE TABLE IF NOT EXISTS route_snapshots (
     route_count     INTEGER NOT NULL DEFAULT 0,
     routes_text     TEXT    NOT NULL DEFAULT '',
     routes_hash     TEXT    NOT NULL DEFAULT '',
-    captured_at     TEXT    NOT NULL DEFAULT (datetime('now'))
+    captured_at     TEXT    NOT NULL DEFAULT (datetime('now')),
+    -- 0280: the last read that found the table unchanged; NULL: none since
+    -- it was stored.
+    checked_at      TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_route_snapshots_host_id ON route_snapshots(host_id, id);
 
