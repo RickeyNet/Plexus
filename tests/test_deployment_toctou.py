@@ -5,7 +5,7 @@ and both pushed commands to the devices. claim_deployment_for_execute
 atomically flips planning/failed -> pre-check; only the first caller wins.
 
 Rollback: it starts from a finished run (verified and verification_failed
-included), is refused while the verification runs, takes the deployment in
+included), is refused during post-check and verification, takes the deployment in
 one statement so two requests start one job, and a verification that runs
 late never writes its status over a rollback's.
 """
@@ -83,10 +83,8 @@ def test_completed_deployment_cannot_be_claimed(dep_db):
 
 
 @pytest.fixture
-def rollback_api(monkeypatch, request):
-    """An admin client, a host and a credential, and the rollback jobs the
-    route started (the job itself is replaced: no device is contacted)."""
-    api = admin_client(monkeypatch, request)
+def rollback_jobs(monkeypatch):
+    """Record the jobs the route starts without contacting any device."""
     started: list[int] = []
 
     async def record(_job_id, deployment_id, *_a, **_k):
@@ -94,6 +92,13 @@ def rollback_api(monkeypatch, request):
 
     monkeypatch.setattr(deployments, "_run_rollback_job", record)
     monkeypatch.setattr(deployments, "VERIFICATION_DELAY_SECONDS", 0)
+    return started
+
+
+@pytest.fixture
+def rollback_api(monkeypatch, request, rollback_jobs):
+    """An admin client, a host and a credential, and the rollback jobs the route started."""
+    api = admin_client(monkeypatch, request)
 
     async def seed() -> tuple[int, int, int]:
         admin = await db_module.get_user_by_username("admin")
@@ -126,12 +131,76 @@ def rollback_api(monkeypatch, request):
 
         return asyncio.run(go())
 
-    return api, make, started
+    return api, make, rollback_jobs
 
 
 def _status(dep: int) -> tuple[str, str]:
     row = asyncio.run(db_module.get_deployment(dep))
     return row["status"], row["rollback_status"] or ""
+
+
+def test_startup_allows_rollback_after_interrupted_verification(dep_db, monkeypatch, request, rollback_jobs):
+    async def seed():
+        gid = await db_module.create_group("interrupted-checks")
+        await db_module.add_host(gid, "lab-sw-03", "192.0.2.62", "cisco_xe", address_confirmed=True)
+        cred = await db_module.create_credential("rollback", "netops", encrypt("rollback-password"), is_service=True)
+        dep = await db_module.create_deployment(name="ntp", group_id=gid, credential_id=cred)
+        await db_module.update_deployment_status(dep, "completed")
+        await db_module.update_deployment_status(dep, "verifying")
+        other = await db_module.create_deployment(name="dns", group_id=gid, credential_id=cred)
+        await db_module.update_deployment_status(other, "verified")
+        return dep, other
+
+    dep, other = asyncio.run(seed())
+    before = asyncio.run(db_module.get_deployment(dep))
+    assert before["status"] == "verifying"
+    api = admin_client(monkeypatch, request)  # Enter the app lifespan with no verification task.
+
+    assert _status(dep) == ("verification_failed", "")
+    assert asyncio.run(db_module.get_deployment(dep))["finished_at"] == before["finished_at"]
+    assert _status(other) == ("verified", "")
+    assert rollback_jobs == []
+    response = api.post(f"/api/deployments/{dep}/rollback")
+    assert response.status_code == 200, response.text
+    assert rollback_jobs == [dep]
+    assert asyncio.run(db_module.fail_interrupted_deployment_verifications()) == 0
+    assert _status(dep) == ("rolling-back", "in_progress")
+
+
+@pytest.mark.asyncio
+async def test_standby_startup_preserves_live_verification(dep_db, monkeypatch, request, rollback_jobs):
+    dep = await _make_deployment(status="completed")
+    row = await db_module.get_deployment(dep)
+    orphan = await db_module.create_deployment(
+        name="interrupted", group_id=row["group_id"], credential_id=row["credential_id"]
+    )
+    await db_module.update_deployment_status(orphan, "verifying")
+    checking = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def check(*_args, **_kwargs):
+        checking.set()
+        await finish.wait()
+        return True
+
+    monkeypatch.setattr(deployments, "_verify_state", check)
+    verification = asyncio.create_task(
+        deployments._run_post_deployment_verification("active-server", dep, [], "admin", {})
+    )
+    try:
+        await asyncio.wait_for(checking.wait(), timeout=10)
+        # A separate app lifespan sees both checks in the shared database.
+        standby = admin_client(monkeypatch, request)
+        assert (await db_module.get_deployment(orphan))["status"] == "verification_failed"
+        assert (await db_module.get_deployment(dep))["status"] == "verifying"
+        response = standby.post(f"/api/deployments/{dep}/rollback")
+        assert response.status_code == 400, response.text
+        assert "Verification is still running" in response.json()["error"]["message"]
+        assert rollback_jobs == []
+    finally:
+        finish.set()
+        await verification
+    assert (await db_module.get_deployment(dep))["status"] == "verified"
 
 
 @pytest.mark.parametrize("status", ["verified", "verification_failed", "completed", "failed"])
@@ -147,17 +216,18 @@ def test_rollback_starts_from_a_finished_run(rollback_api, status):
     assert _status(dep) == ("rolling-back", "in_progress")
 
 
-def test_rollback_is_refused_while_verification_runs(rollback_api):
+@pytest.mark.parametrize("status, phase", [("post-check", "Post-check"), ("verifying", "Verification")])
+def test_rollback_is_refused_while_checks_run(rollback_api, status, phase):
     api, make, started = rollback_api
-    dep = make("verifying")
+    dep = make(status)
 
     r = api.post(f"/api/deployments/{dep}/rollback")
 
     assert r.status_code == 400, r.text
     message = r.json()["error"]["message"]
-    assert "Wait" in message and "Verification is still running" in message
+    assert "Wait" in message and f"{phase} is still running" in message
     assert started == []
-    assert _status(dep)[0] == "verifying"
+    assert _status(dep) == (status, "")
 
 
 @pytest.mark.parametrize("status", ["planning", "executing", "rolled-back"])
@@ -204,24 +274,25 @@ def test_a_rollback_that_loses_the_race_starts_no_job(rollback_api, monkeypatch)
     assert _status(dep) == ("rolling-back", "in_progress")
 
 
-def test_verification_starting_during_the_rollback_check_is_told_to_wait(rollback_api, monkeypatch):
-    """The run was ``completed`` at the status check, and its verification
-    began before the rollback took the deployment."""
+@pytest.mark.parametrize("initial, active", [("failed", "post-check"), ("completed", "verifying")])
+def test_rollback_loses_the_claim_if_checks_begin(rollback_api, monkeypatch, initial, active):
+    """A retry reaches post-check or verification begins after the initial status read."""
     api, make, started = rollback_api
-    dep = make("completed")
+    dep = make(initial)
     real = deployments._resolve_deployment_credential
 
-    async def verification_begins(*args, **kwargs):
-        assert await db_module.update_deployment_status(dep, "verifying", only_from=("completed",))
+    async def checks_begin(*args, **kwargs):
+        assert await db_module.update_deployment_status(dep, active, only_from=(initial,))
         return await real(*args, **kwargs)
 
-    monkeypatch.setattr(deployments, "_resolve_deployment_credential", verification_begins)
+    monkeypatch.setattr(deployments, "_resolve_deployment_credential", checks_begin)
 
     r = api.post(f"/api/deployments/{dep}/rollback")
 
     assert r.status_code == 400, r.text
     assert "Wait" in r.json()["error"]["message"]
-    assert started == [] and _status(dep)[0] == "verifying"
+    assert started == []
+    assert _status(dep) == (active, "")
 
 
 def test_of_two_claims_at_once_one_wins(dep_db):
