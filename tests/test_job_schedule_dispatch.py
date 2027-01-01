@@ -383,9 +383,45 @@ def test_a_start_is_skipped_while_the_run_before_it_has_not_ended(env, monkeypat
 # ── Runs that cannot start ───────────────────────────────────────────────────
 
 
-def test_a_disabled_creator_gets_no_job_and_the_schedule_pauses_with_the_reason(env, monkeypatch):
+def test_disabling_then_deleting_creator_pauses_then_archives_before_dispatch(env, monkeypatch):
+    schedule_id = _schedule(env, monkeypatch)
+    account = f"/api/admin/users/{env['owner_id']}"
+    original = _stored(schedule_id)
+    assert original["state"] == "enabled" and original["next_due_utc"] == _utc("2027-03-01T09:00:00")
+    _clock(monkeypatch, "2027-03-01T09:00:05")
+    now = _run(db.database_utc_now())
+    decision = _run(dispatch._decision(original, now))
+    assert decision["outcome"] == "launch"
+
+    response = env["admin"].put(account, json={"disabled": True})
+    assert response.status_code == 200, response.text
+    paused = _stored(schedule_id)
+    assert (paused["state"], paused["reason"], paused["revision"]) == ("paused", "owner_disabled", 2)
+    assert paused["next_due_utc"] is None and paused["creator_id"] == env["owner_id"]
+    assert _run(db.decide_job_schedule_run(schedule_id, decision)) == {"result": "stale"}
+
+    response = env["admin"].delete(account)
+    assert response.status_code == 200, response.text
+    archived = _stored(schedule_id)
+    assert (archived["state"], archived["reason"], archived["revision"]) == ("archived", "owner_deleted", 3)
+    assert archived["next_due_utc"] is None and archived["creator_id"] is None
+    assert archived["creator_name"] == original["creator_name"] and archived["last_consumed_utc"] is None
+    assert _pass() == [] and _jobs() == [] and _runs(schedule_id) == []
+
+
+def test_reenabling_creator_does_not_resume_the_schedule(env, monkeypatch):
     schedule_id = _schedule(env, monkeypatch)
     _run(db.update_user_admin(env["owner_id"], disabled=True))
+    _run(db.update_user_admin(env["owner_id"], disabled=False))
+    _clock(monkeypatch, "2027-03-01T09:00:10")
+    assert _pass() == [] and _jobs() == []
+    assert _stored(schedule_id)["state"] == "paused"
+
+
+def test_dispatch_still_refuses_an_enabled_schedule_with_a_disabled_creator(env, monkeypatch):
+    schedule_id = _schedule(env, monkeypatch)
+    # Simulate an account changed outside Plexus, bypassing the automatic pause.
+    _run(_write("UPDATE users SET disabled = 1 WHERE id = ?", (env["owner_id"],)))
     _clock(monkeypatch, "2027-03-01T09:00:10")
     (decided,) = _pass()
     assert (decided["outcome"], decided["reason"], decided["job_id"]) == ("refused", "owner_disabled", None)
@@ -402,12 +438,6 @@ def test_a_disabled_creator_gets_no_job_and_the_schedule_pauses_with_the_reason(
     (entry,) = r.json()
     assert entry["outcome"] == "refused" and entry["reason"] == "owner_disabled"
     assert entry["message"] == "The account it runs as is disabled" and entry["job_id"] is None
-
-    # Enabling the account again resumes nothing: the creator must review it.
-    _run(db.update_user_admin(env["owner_id"], disabled=False))
-    _clock(monkeypatch, "2027-03-01T10:00:10")
-    assert _pass() == [] and _jobs() == []
-    assert _stored(schedule_id)["state"] == "paused"
 
 
 def test_a_creator_who_lost_the_right_gets_no_job(env, monkeypatch):
@@ -734,16 +764,16 @@ def test_a_cancelled_run_is_told(env, monkeypatch):
 def test_a_start_that_made_no_job_is_told_with_the_reason(env, monkeypatch):
     _channels(monkeypatch, HOOK)
     schedule_id = _schedule(env, monkeypatch, notify=TO_HOOK)
-    _run(db.update_user_admin(env["owner_id"], disabled=True))
+    _run(db.set_user_groups(env["owner_id"], []))
     _clock(monkeypatch, "2027-03-01T09:00:10")
     (decided,) = _pass()
     assert (decided["outcome"], decided["job_id"]) == ("refused", None)
     # Decided and told in the same pass.
     (notice,) = _queued()
     assert (notice["result"], notice["result_text"]) == ("not_started", "Did not start")
-    assert notice["reason"] == RUN_REASONS["owner_disabled"] and notice["job_id"] is None
+    assert notice["reason"] == RUN_REASONS["right_lost"] and notice["job_id"] is None
     assert notice["job_path"] == "/saved-jobs" and notice["failed_devices"] == []
-    assert f"Reason: {RUN_REASONS['owner_disabled']}" in notice["message"]
+    assert f"Reason: {RUN_REASONS['right_lost']}" in notice["message"]
     assert "No job was made" in notice["message"]
     _pass()
     assert len(_queued()) == 1 and _runs(schedule_id)[0]["notified_at"] is not None

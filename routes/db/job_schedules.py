@@ -209,20 +209,23 @@ async def list_job_schedules(
         await db.close()
 
 
-async def create_job_schedule(fields: dict, *, creator_id: int, creator_name: str) -> int:
+async def create_job_schedule(fields: dict, *, creator_id: int, creator_name: str) -> int | None:
     """Store a schedule (``fields``: the columns a change may write) owned
-    by user ``creator_id``. Returns its id."""
+    by user ``creator_id``. Returns its id, or None if the account became
+    unavailable during review."""
     now = _now()
     columns = [c for c in _COLUMNS if c in fields]
-    names = (*columns, "creator_id", "creator_name", "updated_by", "created_at", "updated_at")
+    names = (*columns, "creator_name", "updated_by", "created_at", "updated_at")
     db = await _dbcore.get_db()
     try:
+        # Hold the creator through commit. A concurrent disable or delete
+        # either sees this schedule or prevents the insert altogether.
         cursor = await db.execute(
-            f"INSERT INTO job_schedules ({', '.join(names)}) "  # nosec B608 - fixed column names
-            f"VALUES ({','.join('?' * len(names))}) RETURNING id",
-            (*(_value(c, fields[c]) for c in columns), int(creator_id), creator_name, creator_name, now, now),
+            f"INSERT INTO job_schedules (creator_id, {', '.join(names)}) "  # nosec B608 - fixed column names
+            f"SELECT id, {','.join('?' * len(names))} FROM users WHERE id = ? AND disabled = 0 FOR SHARE RETURNING id",
+            (*(_value(c, fields[c]) for c in columns), creator_name, creator_name, now, now, int(creator_id)),
         )
-        schedule_id = int(cursor.lastrowid)
+        schedule_id = int(cursor.lastrowid) if cursor.rowcount else None
         await db.commit()
         return schedule_id
     except Exception:
@@ -248,6 +251,9 @@ async def update_job_schedule(
     assignments = [f"{c} = ?" for c in columns] + ["updated_by = ?", "updated_at = ?", "revision = revision + 1"]
     params: list = [*(_value(c, fields[c]) for c in columns), updated_by, _now(), int(schedule_id)]
     where = "id = ?"
+    if fields.get("state") == "enabled":
+        # A disable need not change the revision of an already paused row.
+        where += " AND EXISTS (SELECT 1 FROM users WHERE id = job_schedules.creator_id AND disabled = 0 FOR SHARE)"
     if expected_revision is not None:
         where += " AND revision = ?"
         params.append(int(expected_revision))

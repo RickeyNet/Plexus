@@ -1296,12 +1296,15 @@ check is made again for that start, as the creator is then.
   **Skipped** when a [maintenance window](maintenance-windows.md) blocks
   changes to any of its inventory groups at that moment. It is checked
   again when the job leaves the queue. A dry run is not held back.
-- **Needs your attention.** The schedule is paused, and the start gets no
-  job, when the creator's account is disabled or deleted, when they lost
-  the right to launch the job, when the saved job, its task or its
-  instruction text changed after the schedule was reviewed, or when the
-  credential was deleted. The creator reviews and resumes it. Enabling
-  the account again resumes nothing.
+- **Account changes.** Disabling the creator's account immediately pauses
+  their enabled schedules. After the account is enabled again, the creator
+  must review and resume them. Deleting the account permanently archives
+  its schedules, including paused ones. Both changes clear the next start
+  and keep the run history.
+- **Needs your attention.** Plexus pauses the schedule and creates no job
+  if the creator loses the right to launch it, the saved job, its task or
+  its instruction text changes after review, or the credential is deleted.
+  The creator reviews and resumes the schedule.
 
 `GET /api/job-schedules/{id}/runs` lists each start that came due, also the
 ones without a job, with the scheduled time, the outcome (`started`,

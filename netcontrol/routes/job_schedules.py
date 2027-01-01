@@ -801,6 +801,8 @@ async def create_job_schedule(body: ScheduleCreate, request: Request):
         creator_id=int(caller.user_id or 0),
         creator_name=caller.username,
     )
+    if schedule_id is None:
+        raise HTTPException(403, "Your account is no longer available to schedule jobs.")
     await _audit(
         "jobs",
         "job_schedule.create",
