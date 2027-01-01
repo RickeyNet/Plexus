@@ -164,8 +164,8 @@ not in the inventory, and a cluster's load counts only the hosts it may see.
   Visibility**.
 - The virtual machine list is not filtered or sorted by state, and a
   datastore does not list the hosts that mount it or the machines on it.
-- The host a vSphere machine runs on is named in its **Health** section but
-  is not a link.
+- The host name under **Cluster** and in a vSphere machine's **Health**
+  section is not a link.
 - Two vSphere machines that report the same instance UUID are not tracked,
   so both show **Not monitored**.
 
@@ -312,6 +312,7 @@ For each virtual machine the sync stores:
 |---|---|
 | Name | The machine's name. If another machine in the cluster has that name, Plexus adds the first 8 characters of the instance UUID in parentheses. If that name is also taken, Plexus uses the full UUID in parentheses, shortening the name as needed. |
 | Status | `active` when powered on, `offline` when powered off or suspended. A machine vCenter has lost contact with (disconnected, orphaned, inaccessible) keeps the status it had |
+| Host | The last ESXi host name vSphere reported for the machine in this cluster, even if the host is not in Inventory. **Virtual machines** shows it under **Cluster**. The API returns it as `current_host`, or `null` when unknown |
 | vCPUs, memory | The configured virtual CPUs and memory (MB) |
 | Disk | The provisioned capacity of its virtual disks, summed and rounded up to whole GiB |
 | Platform | The guest operating system the machine is configured for |
@@ -320,8 +321,9 @@ For each virtual machine the sync stores:
 How the sync treats what is there:
 
 - A machine is known by its instance UUID, never by its name, host or
-  address. A machine that moved to another host stays the same record; when
-  the host is in another cluster, the record moves to that cluster.
+  address. A move updates the host on the same record, even within a
+  cluster. If the cluster changes, the old host name is cleared unless
+  the collection also identifies the new host.
 - A sync with nothing new changes nothing (no changes, no change log
   entries).
 - **A VM a person edited is never overwritten.** Saving a discovered VM,
@@ -349,8 +351,8 @@ How the sync treats what is there:
 - Two machines that report the same instance UUID cannot be told apart and
   are both skipped until one of them has its own.
 
-Not stored (gap): the host a machine runs on, its datastores, its resource
-pool and whether an adapter is connected.
+Not stored (gap): a machine's datastores, its resource pool and whether
+an adapter is connected.
 
 ### Availability of a vSphere source
 

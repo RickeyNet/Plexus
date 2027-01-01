@@ -29,7 +29,8 @@ The same rules, with records bound to the source (``source_id`` and
 ``source_uid``, never the cloud columns): a cluster per compute resource,
 seeded once; the hosts that are inventory hosts linked as members, each
 placement written once (``cluster_host_sources``); a ``discovered`` VM per
-instance UUID. What the collection did not read is left as it is, and a
+instance UUID with the last host name reported in its cluster. What the
+collection did not read is left as it is, and a
 machine counts as gone only after a complete read of the machines.
 
 Hyper-V sync: ``netcontrol.routes.hyperv_virtualization`` mirrors what the
@@ -848,6 +849,8 @@ async def update_virtual_machine(vm_id: int, body: VmUpdate, request: Request) -
             request, values.get("tenant_id", current.get("tenant_id")), values.get("cluster_id", current["cluster_id"])
         )
     await _cloud_link(values, current)
+    if values.get("cluster_id", current["cluster_id"]) != current["cluster_id"]:
+        values["current_host"] = None
     try:
         row = await db.update_virtual_machine(vm_id, {**values, "origin": "manual"}, user=_session_user(request))
     except db.VirtualizationNameTaken as exc:
@@ -1244,7 +1247,13 @@ async def _vsphere_hosts(source_id: int, inventory: dict, clusters: dict[str, in
 
 
 async def _sync_vsphere_vm(
-    source_id: int, uid: str, observed: dict, vm: dict | None, clusters: dict[str, int], summary: dict[str, int]
+    source_id: int,
+    uid: str,
+    observed: dict,
+    vm: dict | None,
+    clusters: dict[str, int],
+    current_host: str | None,
+    summary: dict[str, int],
 ) -> None:
     spec = vsphere_records.vm_record(observed)
     # No cluster read for it (a part failed, or host and pool disagree): it stays where it is.
@@ -1268,6 +1277,9 @@ async def _sync_vsphere_vm(
         summary["skipped"] += 1
         return
     values: dict[str, Any] = {"name": name, "cluster_id": cluster_id, "status": status, **spec["values"]}
+    # A partial read keeps the last placement, but never carry a host into another cluster.
+    if current_host or (vm and cluster_id != vm["cluster_id"]):
+        values["current_host"] = current_host
     outcome = "created"
     if vm is None:
         vm = await db.create_virtual_machine(
@@ -1286,6 +1298,12 @@ async def _sync_vsphere_vm(
 
 async def _vsphere_machines(source_id: int, inventory: dict, clusters: dict[str, int], summary: dict[str, int]) -> None:
     observed = [vm for vm in inventory.get("virtual_machines") or [] if isinstance(vm, dict)]
+    # The source's own references work even for hosts not linked to inventory.
+    host_names = {
+        (h["cluster"], h["ref"]): str(h["name"]).strip()
+        for h in inventory.get("hosts") or []
+        if h.get("cluster") in clusters and h.get("ref") and h.get("name")
+    }
     existing = {str(v["source_uid"]): v for v in await db.list_source_virtual_machines(source_id)}
     duplicates = vsphere_records.duplicate_uids(observed)
     seen: set[str] = set()
@@ -1305,7 +1323,8 @@ async def _vsphere_machines(source_id: int, inventory: dict, clusters: dict[str,
             summary["kept_manual"] += 1
             continue
         try:
-            await _sync_vsphere_vm(source_id, uid, machine, vm, clusters, summary)
+            current_host = host_names.get((machine.get("cluster"), machine.get("host"))) or None
+            await _sync_vsphere_vm(source_id, uid, machine, vm, clusters, current_host, summary)
         except Exception:
             summary["failed"] += 1
             LOGGER.warning("virtualization: vSphere sync of machine %s failed", uid, exc_info=True)

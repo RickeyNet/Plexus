@@ -112,6 +112,7 @@ _COLUMNS: dict[str, frozenset[str]] = {
         {
             "name",
             "cluster_id",
+            "current_host",
             "status",
             "role_id",
             "tenant_id",
