@@ -210,7 +210,11 @@ def build_health(
 
     by_kind: dict[str, list[tuple[EntityKey, dict[str, Any]]]] = {}
     for row in rows:
-        by_kind.setdefault(_kind(row), []).append((keys[id(row)], health(row)))
+        kind = _kind(row)
+        # Missing rows remain in availability history, but are no longer reported.
+        if kind in (KIND_HOST, KIND_DATASTORE) and row.get("missing"):
+            continue
+        by_kind.setdefault(kind, []).append((keys[id(row)], health(row)))
 
     # Which record a cluster entity is.
     vsphere_records = {

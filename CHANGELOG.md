@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: The **Hosts** and **Datastores** tabs in [Virtualization](docs/virtualization.md) no longer list hosts and datastores as **Unknown** after their source stops reporting them.
 - Fixed: [Virtualization](docs/virtualization.md) shows health for every virtual machine reported by vSphere or Hyper-V. Previously, machines after the first 5,000 by name could show **Not monitored**.
 - Fixed: [Path trace](docs/path-trace.md) uses a cloud service's collected DNS name and address even when several virtual machines share that name. Previously, the trace asked you to enter an IP address instead.
 - Docs: The [virtualization guide](docs/virtualization.md#hosts-on-the-topology-map) explains why **Topology** keeps neighbors with the same short name at different IP addresses separate from a host of that name.
