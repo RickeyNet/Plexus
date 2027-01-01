@@ -88,6 +88,12 @@ an alert. Windows sees only disks, pools and virtual disks exposed by its
 storage provider. A controller may hide individual drives. Plexus omits Linux
 checks such as systemd, Docker, md, ZFS and SMART.
 
+**Storage health** lists up to 16 physical disks, 32 storage pools and 32
+virtual disks, with problems first. For larger systems, update Plexus first,
+then [update the Windows service](#update-rotate-or-revoke) to 0.7.2 or later.
+It counts healthy items beyond these limits so the alert can clear after a
+repair. An unknown reading or a failed check keeps the alert open.
+
 **Security posture** shows the exact build when available, pending updates,
 restart needed for updates, Windows Firewall profiles, Microsoft Defender and
 [known vulnerabilities of the Windows build](os-cve-feeds.md#windows-server).

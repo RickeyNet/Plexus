@@ -3050,14 +3050,16 @@ everything that raises an alert, one section per kind: **Metric rules**
 value against what is normal for its hour, see
 [Baseline rules](#baseline-rules-configure--rules-kind-baseline-rules)),
 **Running state checks** (what a device reports now against an expected
-value, see [Running state checks](#running-state-checks)), **Syslog rules** with the
+value, see [Running state checks](#running-state-checks)), **Design checks**
+(how several devices compare with each other, see
+[Design checks](design-checks.md)), **Syslog rules** with the
 messages received ([Syslog rules](syslog-rules.md)), **Trap rules**
 ([SNMP traps](snmp-traps.md)) and **Vendor alert feeds**. The **Kind**
-filter keeps one (`?kind=metric`, `baseline`, `state`, `syslog`, `trap` or `feed`). Each rule
+filter keeps one (`?kind=metric`, `baseline`, `state`, `design`, `syslog`, `trap` or `feed`). Each rule
 shows how many unacknowledged alerts it raised (**N open**), a link to
 **Alerts** filtered to them: an alert rule by `?rule=<id>`, a baseline,
-syslog or trap rule or a running state check by its alert metric (`?metric=baseline_<metric>`,
-`running_check_<id>`,
+syslog or trap rule, a running state check or a design check by its alert metric (`?metric=baseline_<metric>`,
+`running_check_<id>`, `design_check_<id>`,
 `syslog_<key>`, `trap_<key>`); the
 list's **Rule** or **Metric** chip clears it. A rule, suppression or SLA
 target scoped to one device names it as a link to its device page.

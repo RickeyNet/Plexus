@@ -11,6 +11,7 @@ import { RULE_KINDS, RULE_KIND_PARAM, parseRuleKind, showsRuleKind, type RuleKin
 // fetched when first shown.
 const BaselineRulesTab = lazyNamed(() => import('./BaselineRulesTab'), 'BaselineRulesTab');
 const RunningChecksTab = lazyNamed(() => import('./RunningChecksTab'), 'RunningChecksTab');
+const DesignChecksTab = lazyNamed(() => import('./DesignChecksTab'), 'DesignChecksTab');
 const SyslogRulesTab = lazyNamed(() => import('./SyslogRulesTab'), 'SyslogRulesTab');
 const TrapRulesSection = lazyNamed(() => import('./TrapRulesSection'), 'TrapRulesSection');
 const AlertFeedsTab = lazyNamed(() => import('./AlertFeedsTab'), 'AlertFeedsTab');
@@ -20,6 +21,7 @@ const SECTIONS: Record<RuleKind, () => ReactNode> = {
   metric: () => <RulesTab />,
   baseline: () => <BaselineRulesTab />,
   state: () => <RunningChecksTab />,
+  design: () => <DesignChecksTab />,
   syslog: () => <SyslogRulesTab />,
   trap: () => <TrapRulesSection />,
   feed: () => <AlertFeedsTab />,
@@ -29,7 +31,8 @@ const SECTIONS: Record<RuleKind, () => ReactNode> = {
 /**
  * Monitoring > Configure > Rules: everything that raises an alert, by kind
  * (`?kind=`, `RULE_KINDS`): the alert rules on polled metrics, the
- * baseline deviation rules, the running state checks, the syslog
+ * baseline deviation rules, the running state checks, the design checks
+ * (several devices compared with each other), the syslog
  * rules (with the messages received), the SNMP trap rules and the vendor
  * alert feeds; and the grouping rules, which join alerts into incidents.
  * No Kind: every kind, one section each. Each rule that raises alerts shows

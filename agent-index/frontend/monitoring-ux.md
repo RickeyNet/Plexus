@@ -271,3 +271,5 @@ lists, dashboard lists and switcher, setup guide and Top Talkers (flow addresses
   `jobs`): a new catalog entry needs its topics in
   `netcontrol/alert_commands.py`.
 - 2026-12-15 (MP-53): Rules `?kind=state` (`RunningChecksTab.tsx`).
+- 2026-12-31: Rules `?kind=design` (`DesignChecksTab.tsx`; a result links
+  each device and its place on the map, `DesignCheckResultsModal.tsx`).

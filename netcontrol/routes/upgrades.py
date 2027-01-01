@@ -41,6 +41,13 @@ from starlette.datastructures import UploadFile
 
 import netcontrol.routes.state as state
 from netcontrol.account_rules import API_TOKEN_USER, UNKNOWN_USER, former_user_name
+from netcontrol.design_change import (
+    NEWLY_FAILED,
+    DesignCheckRule,
+    reasons as design_check_reasons,
+    said as design_checks_said,
+    stored_rule as design_rule,
+)
 from netcontrol.device_state import (
     AREAS,
     UPGRADE_STATE_RULE,
@@ -89,6 +96,7 @@ from netcontrol.object_scope import (
     scoped,
     ws_scope,
 )
+from netcontrol.routes import change_checks
 from netcontrol.routes.auth import _get_user_features
 from netcontrol.routes.device_config import store_device_config
 from netcontrol.routes.shared import (
@@ -862,8 +870,9 @@ def _normalise_options(options: dict) -> dict:
     """Campaign options as they are stored: ``hold_before_commit`` written
     by ``_hold_before_commit`` and the retired ``verify_upgrade`` dropped,
     so an older caller that still sends it keeps its meaning. A
-    ``state_rule`` must be one ``StateRule`` accepts, and ``epld_image_map``
-    name a file for each model pattern (400 otherwise)."""
+    ``state_rule`` must be one ``StateRule`` accepts, ``design_checks`` one
+    ``DesignCheckRule`` accepts, and ``epld_image_map`` name a file for each
+    model pattern (400 otherwise)."""
     epld_images = options.get("epld_image_map")
     if epld_images is not None and not (
         isinstance(epld_images, dict)
@@ -876,6 +885,11 @@ def _normalise_options(options: dict) -> dict:
             StateRule.model_validate(options["state_rule"])
         except ValueError as exc:
             raise HTTPException(400, f"Invalid state_rule: {exc}") from exc
+    if options.get("design_checks") is not None:
+        try:
+            DesignCheckRule.model_validate(options["design_checks"])
+        except ValueError as exc:
+            raise HTTPException(400, f"Invalid design_checks: {exc}") from exc
     stored = {k: v for k, v in options.items() if k != "verify_upgrade"}
     stored["hold_before_commit"] = _hold_before_commit(options)
     return stored
@@ -2435,6 +2449,8 @@ async def get_device_state(campaign_id: int, device_id: int, request: Request):
         "reasons": json.loads(device.get("state_reasons") or "[]"),
         "commit_deadline": device.get("commit_deadline"),
         "override": {"by": override_by, "reason": device.get("commit_override_reason") or ""} if override_by else None,
+        # What the design checks covering the device said before and after; null: not compared.
+        "design_checks": await change_checks.shown(request, upgrade_device_id=device_id),
         "before_backup_id": before_rows[0]["config_backup_id"] if before_rows else None,
         "after_backup_id": after_rows[0]["config_backup_id"] if after and after_rows else None,
     }
@@ -7701,7 +7717,60 @@ async def _take_state_snapshot(campaign_id, dev, conn, device_type, ip, phase, b
             await _emit(campaign_id, dev["id"], "warn", f"Config backup with the {phase} state failed: {exc}", host=ip)
     host_row = {"id": host_id, "hostname": dev.get("hostname") or "", "ip_address": ip}
     capture = await capture_for_upgrade(int(dev["id"]), phase, conn, device_type, host_row, config_backup_id=backup_id)
+    if phase == "before":
+        await _design_checks_before(campaign_id, dev, conn, device_type, ip)
     return capture, backup_id
+
+
+async def _design_checks_before(campaign_id, dev, conn, device_type, ip) -> None:
+    """With the campaign's ``design_checks`` on, read the device once more on
+    the session held and keep what the design checks that cover it say
+    before its reload (``netcontrol/routes/change_checks.py``). A device that
+    is not in the inventory is covered by no check. It never stops the
+    upgrade."""
+    host_id = dev.get("host_id")
+    try:
+        campaign = await db.get_upgrade_campaign(campaign_id) or {}
+        options = campaign.get("options") or {}
+        rule = design_rule((json.loads(options) if isinstance(options, str) else options).get("design_checks"))
+    except Exception as exc:  # noqa: BLE001 - options that cannot be read run no check
+        LOGGER.warning("upgrade %s: design check option not read: %s", dev["id"], type(exc).__name__)
+        return
+    if not rule.enabled or not host_id:
+        return
+    await _emit(campaign_id, dev["id"], "info", "Running the design checks that cover this device...", host=ip)
+    since = datetime.now(UTC)
+    problem = await change_checks.refresh_on_session(int(host_id), conn, device_type)
+    if problem:
+        await _emit(campaign_id, dev["id"], "warn", f"Not read for the design checks: {problem}", host=ip)
+    before = await change_checks.before_change([int(host_id)], since, upgrade_device_id=int(dev["id"]))
+    if before is None:
+        note = "The design checks could not be run; they will not be compared"
+        await _emit(campaign_id, dev["id"], "warn", note, host=ip)
+
+
+async def _design_checks_after(campaign_id, dev, conn, device_type, ip, options) -> list[str]:
+    """With the campaign's ``design_checks`` on, read the device once more,
+    run the design checks again and compare them with the run before the
+    reload. Returns why that fails the comparison of the state: the checks
+    that newly fail, when the campaign asks for that; a check that failed
+    before, one that is not read and a run that could not be made give
+    none."""
+    host_id = dev.get("host_id")
+    rule = design_rule((options or {}).get("design_checks"))
+    if not rule.enabled or not host_id:
+        return []
+    problem = await change_checks.refresh_on_session(int(host_id), conn, device_type)
+    if problem:
+        await _emit(campaign_id, dev["id"], "warn", f"Not read for the design checks: {problem}", host=ip)
+    # ``since`` left out: a reading from before the run kept before the reload is not accepted.
+    result = await change_checks.after_change([int(host_id)], None, rule, upgrade_device_id=int(dev["id"]))
+    if result is None:
+        await _emit(campaign_id, dev["id"], "warn", "The design checks could not be run; not compared", host=ip)
+        return []
+    level = "warn" if result["counts"][NEWLY_FAILED] else "info"
+    await _emit(campaign_id, dev["id"], level, f"Design checks: {design_checks_said(result)}", host=ip)
+    return design_check_reasons(result)
 
 
 def _judge_upgrade_state(before, after, options) -> tuple[list[dict], list[str]]:
@@ -7715,6 +7784,23 @@ def _judge_upgrade_state(before, after, options) -> tuple[list[dict], list[str]]
             pass  # a rule the form could not have saved: keep the default
     rows = compare_states(before, after)
     return rows, judge(rows, rule)
+
+
+async def _judge_state_at_commit(
+    campaign_id, dev, conn, device_type, ip, before_state, options
+) -> tuple[str, list[str]]:
+    """The verdict and reasons Commit judges a held device by: the state
+    read now against ``before_state``, and the design checks run again
+    (``_design_checks_after``), so a device held because a check newly
+    failed still needs a reason to be committed while the check fails."""
+    capture, _ = await _take_state_snapshot(campaign_id, dev, conn, device_type, ip, "after")
+    rows, reasons = _judge_upgrade_state(before_state, capture["state"], options)
+    await _emit_state_differences(campaign_id, dev["id"], ip, rows)
+    if capture["status"] == "failed" and not reasons:
+        reasons = [f"The state after the reload could not be read: {capture['error']}"]
+    reasons = reasons + await _design_checks_after(campaign_id, dev, conn, device_type, ip, options)
+    verdict = "unread" if capture["status"] == "failed" else ("failed" if reasons else "passed")
+    return verdict, reasons
 
 
 def _unread_areas(state: dict | None) -> list[str]:
@@ -7747,7 +7833,9 @@ async def _state_after_reload(campaign_id, dev, conn, device_type, ip, before_st
     auto-abort timer has left: the operator keeps time to commit). Returns
     ``(capture, rows, reasons)`` of the last read; the newest stored ``after``
     capture is the one judged. ``more_problems`` is asked with each read for
-    reasons of its own (a vPC pair's health)."""
+    reasons of its own (a vPC pair's health). The design checks
+    (``_design_checks_after``) are run once the state is back, and at the
+    last read: a check that newly fails is read again like a difference."""
     wait = min(max(_seconds_option(options, "state_settle_wait", STATE_SETTLE_WAIT), 0), STATE_SETTLE_MAX)
     interval = max(_seconds_option(options, "state_settle_interval", STATE_SETTLE_INTERVAL), 0)
     install, _ = await _read_install_state(conn, device_type)
@@ -7773,7 +7861,10 @@ async def _state_after_reload(campaign_id, dev, conn, device_type, ip, before_st
             reasons = [f"The state after the reload could not be read: {capture['error']}"]
         if more_problems is not None:
             reasons = reasons + await more_problems()
-        if not reasons or time.monotonic() + interval > give_up:
+        last = time.monotonic() + interval > give_up
+        if not reasons or last:
+            reasons = reasons + await _design_checks_after(campaign_id, dev, conn, device_type, ip, options)
+        if not reasons or last:
             return capture, rows, reasons
         await _emit(
             campaign_id,
@@ -10962,12 +11053,9 @@ async def _device_commit(campaign_id, dev, credentials, options, *, override_rea
             verdict = "unread"
             reasons = ["No state was stored before Activate to compare against"]
         else:
-            capture, _ = await _take_state_snapshot(campaign_id, dev, conn, device_type, ip, "after")
-            rows, reasons = _judge_upgrade_state(before_state, capture["state"], options)
-            await _emit_state_differences(campaign_id, dev_id, ip, rows)
-            verdict = "unread" if capture["status"] == "failed" else ("failed" if reasons else "passed")
-            if capture["status"] == "failed" and not reasons:
-                reasons = [f"The state after the reload could not be read: {capture['error']}"]
+            verdict, reasons = await _judge_state_at_commit(
+                campaign_id, dev, conn, device_type, ip, before_state, options
+            )
         await db.update_upgrade_device(dev_id, state_verdict=verdict, state_reasons=json.dumps(reasons))
         if reasons:
             if not override_reason:

@@ -5,7 +5,11 @@ Includes deployment creation, execution with pre/post checkpoints,
 rollback via pre-deployment snapshots, and WebSocket streaming. The state of
 the devices (routes, routing neighbors, interfaces, MAC and ARP counts) is
 captured before the push and in the verification, which a loss past the
-deployment's ``state_checks`` fails (``netcontrol/device_state.py``).
+deployment's ``state_checks`` fails (``netcontrol/device_state.py``). With
+``design_checks`` on, the design checks that cover the target devices are
+run before the push and in the verification, each after one more read of
+those devices; what newly fails is shown, and fails the verification when
+the deployment asks for that (``netcontrol/routes/change_checks.py``).
 
 Object scope: an account limited to selected inventory groups sees a
 deployment (lists, summary, detail, job output) when its inventory group and
@@ -29,6 +33,7 @@ from pydantic import BaseModel, Field
 import netcontrol.routes.state as state
 from netcontrol.account_rules import API_TOKEN_USER
 from netcontrol.approvals import ApprovalDecision, decision_audit_detail, require_different_approver
+from netcontrol.design_change import DesignCheckRule, said as design_checks_said, stored_rule as design_rule
 from netcontrol.device_state import StateRule, compare_states, judge, stored_rule
 from netcontrol.managed_targets import (
     ADDRESS_AWAITING_CONFIRMATION,
@@ -51,6 +56,7 @@ from netcontrol.object_scope import (
     scoped,
     ws_scope,
 )
+from netcontrol.routes import change_checks
 from netcontrol.routes.auth import _get_user_features
 from netcontrol.routes.config_drift import _analyze_drift_for_host, _build_revert_commands
 from netcontrol.routes.config_visibility import (
@@ -109,6 +115,9 @@ class DeploymentCreate(BaseModel):
     host_ids: list[int] = Field(default_factory=list, max_length=100000)
     # What the verification accepts as a difference in the devices' state.
     state_checks: StateRule = Field(default_factory=StateRule)
+    # Whether the design checks covering the targets run before and after,
+    # and whether a new failure fails the verification.
+    design_checks: DesignCheckRule = Field(default_factory=DesignCheckRule)
 
 
 class DeploymentExecute(BaseModel):
@@ -277,6 +286,74 @@ async def _verify_state(
     return all_passed
 
 
+async def _design_checks_before(
+    job_id: str, deployment_id: int, hosts: list[dict], credentials: dict, *, deferred: bool
+) -> None:
+    """Read the hosts once more and keep what the design checks that cover
+    them say before the push. It never stops the deployment."""
+    await _broadcast_deploy_line(job_id, f"{_clock()} Running the design checks that cover {len(hosts)} host(s)...\n")
+    since = datetime.now(UTC)
+    host_ids = [int(h["id"]) for h in hosts]
+    try:
+        await change_checks.refresh_hosts(host_ids, credentials, deferred=deferred)
+    except Exception as exc:
+        LOGGER.warning("deployment %d: read for the design checks failed: %s", deployment_id, type(exc).__name__)
+    before = await change_checks.before_change(host_ids, since, deployment_id=deployment_id)
+    if before is None:
+        await _broadcast_deploy_line(
+            job_id, f"{_clock()} The design checks could not be run; they will not be compared.\n"
+        )
+        return
+    subjects = sum(len(check["subjects"]) for check in before["checks"].values())
+    await _broadcast_deploy_line(
+        job_id, f"{_clock()} Design checks before the change: {len(before['checks'])} check(s), {subjects} result(s).\n"
+    )
+
+
+async def _verify_design_checks(
+    job_id: str,
+    deployment_id: int,
+    hosts: list[dict],
+    credentials: dict,
+    changed_at: datetime | None,
+    *,
+    deferred: bool,
+) -> bool:
+    """Read the hosts once more, run the design checks again and compare
+    them with the run before the push, in one ``design_checks`` checkpoint
+    (the counts; the checks themselves are read through the state view).
+    False only when a check newly fails and the deployment says that fails
+    its verification: a check that failed before, one that is not read and
+    a run that could not be made never do."""
+    rule = design_rule(((await db.get_deployment(deployment_id)) or {}).get("design_checks"))
+    if not rule.enabled:
+        return True
+    cp_id = await db.create_deployment_checkpoint(
+        deployment_id, phase="verify", check_name="design_checks", check_type="design_checks"
+    )
+    host_ids = [int(h["id"]) for h in hosts]
+    try:
+        await change_checks.refresh_hosts(host_ids, credentials, deferred=deferred)
+    except Exception as exc:
+        LOGGER.warning("deployment %d: read for the design checks failed: %s", deployment_id, type(exc).__name__)
+    result = await change_checks.after_change(
+        host_ids, changed_at or datetime.now(UTC), rule, deployment_id=deployment_id
+    )
+    if result is None or not result["compared"]:
+        note = "The design checks could not be run" if result is None else result["note"]
+        await db.update_deployment_checkpoint(cp_id, "skipped", json.dumps({"note": note}))
+        await _broadcast_deploy_line(job_id, f"{_clock()} Design checks: not compared ({note})\n")
+        return True
+    failed = bool(result["failed"])
+    await db.update_deployment_checkpoint(
+        cp_id,
+        "failed" if failed else "passed",
+        json.dumps({"counts": result["counts"], "fail_on_new": rule.fail_on_new}),
+    )
+    await _broadcast_deploy_line(job_id, f"{_clock()} Design checks: {design_checks_said(result)}\n")
+    return not failed
+
+
 def _state_reasons(rows: list[dict], rule: StateRule, after_error: str) -> list[str]:
     """Why a host breaks the rule: one reason when it could not be read at
     all after the change, else one per area (``device_state.judge``)."""
@@ -294,14 +371,22 @@ async def _run_post_deployment_verification(
     credentials: dict,
     *,
     deferred: bool = False,
+    changed_at: datetime | None = None,
 ):
-    """Background task: wait, then compare the state of the deployed hosts
-    and run drift checks and metric health checks on them."""
+    """Background task: wait, then compare the state of the deployed hosts,
+    run the design checks again (``changed_at``: when the push began) and
+    run drift checks and metric health checks on them."""
+    # Hold the lock before publishing "verifying" and through the final
+    # status write. A standby starting up must never reap a live check.
+    lock = db.SessionLock(db.DEPLOYMENT_VERIFICATION_LOCK_SPACE, str(deployment_id))
+    claimed = False
     try:
+        await lock.acquire()
         # Only a run that is still ``completed`` is verified: a rollback asked
         # for before this task got to run has taken the deployment, and its
         # status is the rollback's from then on.
-        if not await db.update_deployment_status(deployment_id, "verifying", only_from=("completed",)):
+        claimed = await db.update_deployment_status(deployment_id, "verifying", only_from=("completed",))
+        if not claimed:
             await _broadcast_deploy_line(
                 job_id, f"{_clock()} Post-deployment verification skipped: the deployment is no longer completed.\n"
             )
@@ -312,6 +397,8 @@ async def _run_post_deployment_verification(
             f"waiting {VERIFICATION_DELAY_SECONDS}s for metrics to settle...\n",
         )
         await asyncio.sleep(VERIFICATION_DELAY_SECONDS)
+        if not await lock.held():
+            raise RuntimeError("Lost the deployment verification lock")
 
         # Retrieve pre-deployment metric baselines
         all_checkpoints = await db.get_deployment_checkpoints(deployment_id)
@@ -329,6 +416,8 @@ async def _run_post_deployment_verification(
                     )
 
         all_passed = await _verify_state(job_id, deployment_id, hosts, credentials, user, deferred=deferred)
+        if not await _verify_design_checks(job_id, deployment_id, hosts, credentials, changed_at, deferred=deferred):
+            all_passed = False
         now_iso = datetime.now(UTC).isoformat()
         five_min_ago = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
 
@@ -466,7 +555,10 @@ async def _run_post_deployment_verification(
     except Exception as exc:
         LOGGER.error("post-deployment verification failed for deployment %d: %s", deployment_id, exc)
         await _broadcast_deploy_line(job_id, f"[{datetime.now(UTC).strftime('%H:%M:%S')}] Verification error: {exc}\n")
-        await db.update_deployment_status(deployment_id, "verification_failed", only_from=("verifying",))
+        if claimed:
+            await db.update_deployment_status(deployment_id, "verification_failed", only_from=("verifying",))
+    finally:
+        await lock.release()
 
 
 async def _run_deployment_job(
@@ -561,8 +653,13 @@ async def _run_deployment_job(
 
         # The state to compare with after the push, taken last so that it is
         # as close to the change as can be.
-        if stored_rule((await db.get_deployment(deployment_id) or {}).get("state_checks")).enabled:
+        planned = await db.get_deployment(deployment_id) or {}
+        if stored_rule(planned.get("state_checks")).enabled:
             await _capture_state_before(job_id, deployment_id, hosts, credentials, user, deferred=deferred)
+        if design_rule(planned.get("design_checks")).enabled:
+            await _design_checks_before(job_id, deployment_id, hosts, credentials, deferred=deferred)
+        # A reading of a target from before this moment is not one of the state after the change.
+        changed_at = datetime.now(UTC)
 
         # ── Execute deployment ───────────────────────────────────────────
         await db.update_deployment_status(deployment_id, "executing")
@@ -708,6 +805,7 @@ async def _run_deployment_job(
                         user,
                         credentials,
                         deferred=deferred,
+                        changed_at=changed_at,
                     )
                 ),
                 f"deployment post-verify {job_id}",
@@ -944,11 +1042,13 @@ async def _deployments_as_read(request: Request, deps: list[dict]) -> list[dict]
     a caller with the raw-config feature who may change every target (its
     group, when it names no hosts), else with their secrets masked
     (``secrets_masked: true``). Read side only: execute reads the stored
-    commands. ``state_checks`` is given as the rule that applies."""
+    commands. ``state_checks`` and ``design_checks`` are given as the rules
+    that apply."""
     raw = await has_raw_config_feature(request)
     scope = await request_scope(request) if raw else None
     for dep in deps:
         dep["state_checks"] = stored_rule(dep.get("state_checks")).model_dump()
+        dep["design_checks"] = design_rule(dep.get("design_checks")).model_dump()
         if scope is not None and await _deployment_visible(scope, dep, write=True):
             continue
         commands = str(dep.get("proposed_commands") or "")
@@ -1036,6 +1136,7 @@ async def create_deployment(body: DeploymentCreate, request: Request):
         template_id=body.template_id,
         risk_analysis_id=body.risk_analysis_id,
         state_checks=body.state_checks,
+        design_checks=body.design_checks,
     )
 
 
@@ -1053,6 +1154,7 @@ async def plan_deployment(
     template_id: int | None = None,
     risk_analysis_id: int | None = None,
     state_checks: StateRule | None = None,
+    design_checks: DesignCheckRule | None = None,
 ) -> dict:
     """Store a deployment plan (status ``planning``), flag it for approval
     when its group or the group of any target host is a production group, or
@@ -1074,6 +1176,7 @@ async def plan_deployment(
         host_ids=json.dumps(host_ids),
         created_by=user or API_TOKEN_USER,
         state_checks=(state_checks or StateRule()).model_dump_json(),
+        design_checks=(design_checks or DesignCheckRule()).model_dump_json(),
     )
 
     # Auto-flag approval when (a) target group is marked production, or
@@ -1290,7 +1393,10 @@ async def get_deployment_detail(deployment_id: int, request: Request):
 async def get_deployment_state(deployment_id: int, request: Request) -> dict:
     """The state captures of the deployment's latest run (``before``,
     ``after``; null when not taken) and what differs per host: ``areas``, and
-    ``reasons``, why it breaks the deployment's rule."""
+    ``reasons``, why it breaks the deployment's rule. ``design_checks``: the
+    deployment's choice (``rule``) and what the design checks covering its
+    devices said before and after (``result``; null: not compared yet), as
+    the caller may read it (``netcontrol/routes/change_checks.py``)."""
     dep = await _require_deployment(request, deployment_id)
     await require_owner_or_admin(request, dep.get("created_by"))
     rule = stored_rule(dep.get("state_checks"))
@@ -1304,7 +1410,17 @@ async def get_deployment_state(deployment_id: int, request: Request) -> dict:
         )
         for host in hosts:
             host["reasons"] = _state_reasons(host["areas"], rule, host["after_error"])
-    return {"state_checks": rule.model_dump(), "before": before, "after": after, "hosts": hosts}
+    design = {
+        "rule": design_rule(dep.get("design_checks")).model_dump(),
+        "result": await change_checks.shown(request, deployment_id=deployment_id),
+    }
+    return {
+        "state_checks": rule.model_dump(),
+        "before": before,
+        "after": after,
+        "hosts": hosts,
+        "design_checks": design,
+    }
 
 
 @router.get("/api/deployments/{deployment_id}/correlation")
@@ -1604,20 +1720,20 @@ async def reject_deployment(deployment_id: int, body: DeploymentApprovalDecision
     return {"ok": True, "approval_status": "rejected"}
 
 
-# The statuses a rollback may start from. ``verifying`` is left out: the
-# verification is still reading the devices and would judge a config that is
-# being put back.
-ROLLBACK_FROM_STATUSES = ("completed", "failed", "post-check", "verified", "verification_failed")
+# During post-check the deployment job still has to write its final status.
+# During verification the devices must keep the config being checked.
+ROLLBACK_FROM_STATUSES = ("completed", "failed", "verified", "verification_failed")
 
 
 def _require_rollback_status(status: str) -> None:
     """400/409 unless a deployment in ``status`` can be rolled back."""
     if status in ROLLBACK_FROM_STATUSES:
         return
-    if status == "verifying":
+    if status in ("post-check", "verifying"):
+        phase = "Post-check" if status == "post-check" else "Verification"
         raise HTTPException(
             status_code=400,
-            detail="Verification is still running. Wait for it to finish, then roll back.",
+            detail=f"{phase} is still running. Wait for it to finish, then roll back.",
         )
     if status == "rolling-back":
         raise HTTPException(status_code=409, detail="Deployment is already being rolled back")

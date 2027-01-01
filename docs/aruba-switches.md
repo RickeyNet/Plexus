@@ -104,14 +104,14 @@ too, by MAC address; those rows are dropped and the LLDP entry is kept.
 
 ## Ansible
 
-The Ansible inventory maps `aruba_aoscx` to `arubanetworks.aoscx.aoscx` and
-the AOS-Switch types to `community.network.procurve`. Neither collection is
-in the Plexus image, so an Ansible task run from Plexus cannot manage these
-switches: see
-[Ansible collections in the image](jobs.md#ansible-collections-in-the-image)
-for the reasons. Use a Python task for them. The mapping still reaches a
-control node of your own through the Ansible inventory Plexus serves; there,
-note that `community.network` has no `procurve` plugin.
+The Ansible inventory maps `aruba_aoscx` to `arubanetworks.aoscx.aoscx`.
+Set up SSH access first. The Plexus image disables initial password setup.
+Ansible tasks can run commands and change the configuration over SSH with
+the [AOS-CX collection in the image](jobs.md#ansible-collections-in-the-image).
+
+Use a Python task for AOS-Switch and HP ProCurve. The Ansible inventory
+maps these types to `community.network.procurve`, but `community.network`
+has no `procurve` plugin.
 
 ## Software advisories
 

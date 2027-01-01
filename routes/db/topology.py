@@ -177,6 +177,8 @@ __all__ = [
     "get_deployment",
     "update_deployment_status",
     "claim_deployment_for_execute",
+    "DEPLOYMENT_VERIFICATION_LOCK_SPACE",
+    "fail_interrupted_deployment_verifications",
     "delete_deployment",
     "get_deployment_summary",
     "create_deployment_checkpoint",
@@ -3835,6 +3837,7 @@ async def create_deployment(
     description: str = "",
     created_by: str = "",
     state_checks: str = "",
+    design_checks: str = "",
 ) -> int:
     db = await _dbcore.get_db()
     try:
@@ -3842,8 +3845,8 @@ async def create_deployment(
             """INSERT INTO deployments
                (name, description, group_id, credential_id, change_type,
                 proposed_commands, template_id, risk_analysis_id, host_ids,
-                created_by, state_checks, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))""",
+                created_by, state_checks, design_checks, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))""",
             (
                 name,
                 description,
@@ -3856,6 +3859,7 @@ async def create_deployment(
                 host_ids,
                 created_by,
                 state_checks,
+                design_checks,
             ),
         )
         await db.commit()
@@ -3949,6 +3953,28 @@ async def claim_deployment_for_execute(deployment_id: int) -> bool:
         )
         await db.commit()
         return (cursor.rowcount or 0) > 0
+    finally:
+        await db.close()
+
+
+DEPLOYMENT_VERIFICATION_LOCK_SPACE = 0x44565246  # "DVRF"
+
+
+async def fail_interrupted_deployment_verifications() -> int:
+    """Fail only checks whose verifier no longer holds its PostgreSQL session lock."""
+    db = await _dbcore.get_db()
+    try:
+        # Match SessionLock's key without waiting for live checks on another
+        # server. CASE limits lock attempts to rows actually being verified.
+        cursor = await db.execute(
+            """UPDATE deployments SET status = ?
+               WHERE CASE WHEN status = ?
+                          THEN pg_try_advisory_xact_lock(?, hashtext(id::text))
+                          ELSE FALSE END""",
+            ("verification_failed", "verifying", DEPLOYMENT_VERIFICATION_LOCK_SPACE),
+        )
+        await db.commit()
+        return cursor.rowcount or 0
     finally:
         await db.close()
 
