@@ -149,7 +149,8 @@ def _host_model(host: dict[str, Any]) -> str:
     return " ".join(part for part in (_text(product.get("name")), _text(product.get("version"))) if part)
 
 
-def _inventory_host(host: dict[str, Any]) -> int | None:
+def linked_host_id(host: dict[str, Any]) -> int | None:
+    """Return the inventory host ID recorded on a collected vSphere host, if valid."""
     raw = host.get(INVENTORY_HOST_KEY)
     if isinstance(raw, bool) or not isinstance(raw, int) or raw <= 0:
         return None
@@ -211,7 +212,7 @@ def entity_records(inventory: object) -> list[dict[str, Any]]:
             host_states[ref],
             host,
             model=_host_model(host),
-            host_id=_inventory_host(host),
+            host_id=linked_host_id(host),
             kind=KIND_HOST,
             cluster=cluster_names.get(_text(host.get("cluster")), ""),
         )

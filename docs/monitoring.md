@@ -3850,7 +3850,8 @@ raised. A rule with no scope checks at most 200 devices: narrow it to a
 group or a device for the rest.
 
 - **Polls in a row** (default 1, 1 to 100): the rule fires only when its
-  condition held at that many polls in a row. The count is kept in memory:
+  condition held at that many polls in a row. For vSphere and Hyper-V values,
+  the count survives a restart. For host polls the count is kept in memory:
   after a restart of Plexus the rule waits for that many polls again (use
   **Held for** for a wait that outlasts a restart).
 - **Cooldown (min, 0=off)** (default 15, 0 to 1440): an alert of the rule
@@ -4238,12 +4239,14 @@ one alert per rule and entity (dedup key
   disabled or moved to another metric or scope, or the entity or its source
   is gone, the alert is closed without a recovery notice.
 
+Plexus saves the count for **Polls in a row** and the start time for
+**Held for** per rule and entity. Both carry over when Plexus restarts or
+another server using the same database handles the next collection.
+
 Limits: the values change only at a collection (hourly by default), so a
-duration is counted from the first collection that saw the value and is
-met at a later one; how long a rule
-has held is not kept over a restart of Plexus, which counts again while an
-open alert stays open; **Test** replays host polls and reads none of these
-values; and a rule on these metrics has no baseline.
+duration starts at the first collection that meets the condition and is
+checked at later collections. **Test** replays host polls and reads none
+of these values. A rule on these metrics has no baseline.
 
 #### Hyper-V rule metrics
 

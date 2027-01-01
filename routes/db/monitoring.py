@@ -3165,11 +3165,11 @@ async def set_alert_rule_hold(host_id: int, rule_id: int, since: str | None) -> 
 
 
 async def clear_alert_rule_holds(rule_id: int) -> None:
-    """Forget the held conditions of a rule on every host (its conditions
-    or scope changed: the duration counts again)."""
+    """Forget a rule's holds on hosts and tracked entities after a condition or scope change."""
     db = await _dbcore.get_db()
     try:
         await db.execute("DELETE FROM alert_rule_holds WHERE rule_id = ?", (int(rule_id),))
+        await db.execute("DELETE FROM topology_rule_holds WHERE rule_id = ?", (int(rule_id),))
         await db.commit()
     finally:
         await db.close()

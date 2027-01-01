@@ -69,6 +69,8 @@ export interface VirtualMachine extends Stamps {
   name: string;
   cluster_id: number;
   cluster_name: string;
+  /** Last host name reported by vSphere in this cluster, even without an inventory link. */
+  current_host: string | null;
   cluster_type_id: number;
   cluster_type_name: string;
   cluster_group_id: number | null;

@@ -495,6 +495,12 @@ def _result(
     lists = build_inventory(read)
     templates = lists.pop("_templates")
     sections["virtual_machines"]["skipped"] = templates
+    complete_lists = {
+        name: all(sections[key]["complete"] for key in keys) for name, keys in LIST_SECTIONS.items()
+    }
+    # A refused switch list hides entire standard switches even when every host was read.
+    if any(entry["property"] == "config.network.vswitch" for entry in sections["hosts"]["refused"]):
+        complete_lists["virtual_switches"] = False
     return {
         "schema": SCHEMA,
         "source": {
@@ -508,9 +514,7 @@ def _result(
         },
         **lists,
         "sections": sections,
-        "complete_lists": {
-            name: all(sections[key]["complete"] for key in keys) for name, keys in LIST_SECTIONS.items()
-        },
+        "complete_lists": complete_lists,
         "complete": all(status["complete"] for status in sections.values()),
         "errors": errors,
         "stats": stats,

@@ -30,7 +30,7 @@ export function Virtualization() {
         guide="Virtualization"
         pageKey="virtualization"
         title="Clusters and virtual machines"
-        text="Model the clusters that run your virtual machines, the hypervisor hosts in each, and every VM with its interfaces and addresses. What a VMware vSphere source or a Hyper-V server reports shows its state, load and open alerts, with links to its history, its inventory device and the map; a record you type by hand works without them. AWS, Azure and GCP instances found by Cloud Visibility are added and kept current automatically; a VM you edit keeps your values."
+        text="Model the clusters that run your virtual machines, the hypervisor hosts in each, and every VM with its interfaces and addresses. For vSphere machines, look under Cluster for the last reported host. What a VMware vSphere source or a Hyper-V server reports shows its state, load and open alerts, with links to its history, its inventory device and the map; a record you type by hand works without them. AWS, Azure and GCP instances found by Cloud Visibility are added and kept current automatically; a VM you edit keeps your values."
       />
       <TabBar tabs={TABS} active={tab} onChange={selectTab} aria-label="Virtualization sections" />
       {tab === 'vms' && <VirtualMachinesTab />}

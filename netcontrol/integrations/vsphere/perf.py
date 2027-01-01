@@ -32,10 +32,13 @@ releases), not an average over the time between two collections.
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from typing import Any, NamedTuple
 
 from netcontrol.integrations.vsphere.client import Ref, VsphereApiError, VsphereClient, as_list
+
+LOGGER = logging.getLogger(__name__)
 
 # The client's budget of value series in one ``QueryPerf``.
 SERIES_PER_REQUEST = 32
@@ -328,10 +331,10 @@ async def collect_performance(client: VsphereClient, raw: dict[str, Any]) -> dic
         "error": "",
     }
     found: dict[str, dict[str, Any]] = {}
-    hosts, machines = targets(raw)
-    manager = client.content.get("perfManager") if client.content else None
     reader: _Reader | None = None
     try:
+        hosts, machines = targets(raw)
+        manager = client.content.get("perfManager") if client.content else None
         if isinstance(manager, Ref):
             reader = _Reader(client, manager)
             counters = await reader.counters()
@@ -356,6 +359,9 @@ async def collect_performance(client: VsphereClient, raw: dict[str, Any]) -> dic
                             raise VsphereApiError("The vSphere server refused every disk and network value asked for")
     except VsphereApiError as exc:
         status["error"] = _error(exc)
+    except Exception:  # Keep the inventory and any batches already read.
+        LOGGER.warning("Unexpected error reading vSphere performance values", exc_info=True)
+        status["error"] = "Plexus could not finish reading disk latency and network traffic."
     if reader is not None:
         status["not_read"].extend(reader.refused)
     found = drop_stale(found)
