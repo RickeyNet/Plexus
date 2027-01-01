@@ -2216,6 +2216,11 @@ def _retention_steps(retention_days: int, sla_retention_days: int) -> list[tuple
         ("security_events", lambda: db.purge_security_events(days)),
         ("path_test_runs", lambda: db.purge_path_test_runs(days)),
         ("saved_path_runs", lambda: db.purge_saved_path_runs(days)),
+        # The ended stretches of the design checks' history; the one a subject is in stays.
+        (
+            "design_check_history",
+            lambda: db.prune_design_check_history(datetime.now(UTC) - timedelta(days=days)),
+        ),
         # Wireless AP samples with the raw polls, AP state changes with the SLA rollups.
         ("wireless_data", lambda: db.purge_wireless_data(days, sla_days)),
         ("dhcp_pool_samples", lambda: db.purge_dhcp_pool_samples(days)),

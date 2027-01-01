@@ -1,7 +1,9 @@
 """Design checks through the API: what each kind accepts, the devices a
 selection covers before and after it is saved, changing, copying, switching
-off and deleting a check, exceptions with a reason and an end date, and who
-may do what. Every name and address is invented."""
+off and deleting a check, exceptions with a reason and an end date, who may
+do what, and runs: the schedule, two servers on one database, a server that
+stops partway, a device that stops answering, the history and its
+retention. Every name and address is invented."""
 
 from __future__ import annotations
 
@@ -17,10 +19,11 @@ from netcontrol import (
     design_traffic as dt,
     object_scope,
 )
-from netcontrol.routes import route_capture
+from netcontrol.routes import design_checks as dcr, monitoring, route_capture
+from routes.db import monitoring as db_monitoring
 
 from mcp_helpers import CsrfClient, admin_client, user_client
-from pg_raw import execute as pg_execute, fetchval as pg_fetchval
+from pg_raw import execute as pg_execute, fetch as pg_fetch, fetchval as pg_fetchval
 
 API = "/api/monitoring/design-checks"
 ALL = {"all": True}
@@ -1100,3 +1103,609 @@ def test_running_a_traffic_check_with_no_network_collected_is_not_read(admin):
     for result in ran["results"]:
         assert result["subject_kind"] == "device" and "its networks are not known" in result["summary"]
         assert result["path"] == [] and result["reply_path"] == []
+
+
+# ── The schedule, two servers, a restart, a device that does not answer ──────
+
+
+@pytest.fixture
+def no_failures(monkeypatch):
+    """No check is held back by a failure of an earlier test."""
+    monkeypatch.setattr(dcr, "_failed", {})
+
+
+async def _last_run(check_id: int, minutes_ago: int) -> None:
+    await pg_execute(
+        "UPDATE design_checks SET last_run_at = now() - make_interval(mins => $2) WHERE id = $1", check_id, minutes_ago
+    )
+
+
+async def _column(check_id: int, column: str):
+    assert column in ("last_run_at", "run_claim", "run_claimed_at")
+    return await pg_fetchval(f"SELECT {column} FROM design_checks WHERE id = $1", check_id)
+
+
+async def _claim_due(claim: str) -> list[dict]:
+    now = datetime.now(UTC)
+    stale = now - timedelta(seconds=dcr.CLAIM_SECONDS)
+    return await db.claim_due_design_checks(now, claim=claim, stale_before=stale, kinds=dcr.EVALUATED)
+
+
+def _link_key(t: dict[str, int], far: str = "a2") -> str:
+    return f"link:{t['a1']}:te1/0/1|{t[far]}:te1/0/2"
+
+
+def _iso(moment: datetime) -> str:
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def test_a_check_runs_when_its_interval_has_passed(admin, no_failures):
+    t = _tree(admin)
+    asyncio.run(_link(t))
+    check = _make(admin, interval_minutes=15)
+    never = [
+        _make(admin, name="Only by hand", interval_minutes=0),
+        _make(admin, name="Switched off", enabled=False),
+        # A kind that is not evaluated yet is not claimed either.
+        _make(admin, name="Gateways", kind="gateway_group"),
+    ]
+
+    # Never run: due at once. The results are those a run by hand stores.
+    assert asyncio.run(dcr.run_due_checks()) == [check["id"]]
+    shown = admin.get(f"{API}/{check['id']}/results").json()
+    assert shown["last_run_at"] and shown["counts"] == {"fail": 1, "not_read": 0, "excepted": 0, "pass": 0}
+    assert shown["results"][0]["subject_key"] == _link_key(t)
+    assert asyncio.run(_column(check["id"], "run_claim")) == ""
+
+    # Not again before the interval has passed, however often the schedule is looked at.
+    assert asyncio.run(dcr.run_due_checks()) == []
+    asyncio.run(_last_run(check["id"], 14))
+    assert asyncio.run(dcr.run_due_checks()) == []
+    asyncio.run(_last_run(check["id"], 16))
+    assert asyncio.run(dcr.run_due_checks()) == [check["id"]]
+    # Two runs with the same answer are one stretch of the history.
+    history = admin.get(f"{API}/{check['id']}/history").json()["history"]
+    assert [(row["result"], row["ended_at"]) for row in history] == [("fail", None)]
+
+    for other in never:
+        assert asyncio.run(_column(other["id"], "last_run_at")) is None
+        assert asyncio.run(_results(other["id"])) == 0
+
+    # A changed selection makes the check due at once.
+    present = admin.get(f"{API}/{check['id']}").json()
+    changed = admin.put(
+        f"{API}/{check['id']}", json={"revision": present["revision"], "selection": {"groups": [t["a"]]}}
+    )
+    assert changed.status_code == 200, changed.text
+    assert asyncio.run(dcr.run_due_checks()) == [check["id"]]
+
+
+def test_two_servers_run_a_check_once_per_interval(admin, no_failures):
+    t = _tree(admin)
+    asyncio.run(_link(t))
+    check = _make(admin)
+    path = f"{API}/{check['id']}"
+
+    # Both servers look at the schedule at the same moment: one of them gets the check.
+    async def both() -> list[list[dict]]:
+        return list(await asyncio.gather(_claim_due("server-a"), _claim_due("server-b")))
+
+    first, second = asyncio.run(both())
+    assert sorted([len(first), len(second)]) == [0, 1]
+    holder = "server-a" if first else "server-b"
+    assert asyncio.run(_column(check["id"], "run_claim")) == holder
+
+    # While it evaluates, the other server starts nothing, and a run by hand
+    # is answered with what is stored.
+    assert asyncio.run(dcr.run_due_checks()) == []
+    ran = _run(admin, check["id"])
+    assert ran["running"] is True and ran["warnings"] == [dcr.RUNNING]
+    assert ran["results"] == [] and ran["last_run_at"] is None
+
+    # The holder stores its results and gives the check up.
+    result = {
+        "subject_key": _link_key(t),
+        "subject_kind": "link",
+        "host_ids": [t["a1"], t["a2"]],
+        "result": "pass",
+        "summary": "",
+    }
+    now = datetime.now(UTC)
+    assert asyncio.run(db.store_design_check_results(check["id"], [result], revision=1, now=now)) == {"pass": 1}
+    asyncio.run(db.release_design_check_claim(check["id"], holder))
+    assert asyncio.run(_column(check["id"], "run_claim")) == ""
+    # The other server finds the run of this interval made.
+    assert asyncio.run(dcr.run_due_checks()) == []
+    assert asyncio.run(_claim_due("server-b")) == []
+
+    # An interval later, two passes at once still make one run.
+    asyncio.run(_last_run(check["id"], 61))
+
+    async def two_passes() -> list[int]:
+        one, two = await asyncio.gather(dcr.run_due_checks(), dcr.run_due_checks())
+        return [*one, *two]
+
+    assert asyncio.run(two_passes()) == [check["id"]]
+    history = admin.get(f"{path}/history").json()["history"]
+    # The pass the first server stored ended with the failure the run found: two stretches, no third.
+    assert [(row["result"], row["ended_at"] is None) for row in history] == [("fail", True), ("pass", False)]
+    # Nothing holds the check any more: a run by hand evaluates.
+    assert _run(admin, check["id"])["running"] is False
+
+
+def test_a_server_that_stops_partway_leaves_the_check_due(admin, no_failures, monkeypatch):
+    t = _tree(admin)
+    asyncio.run(_link(t))
+    check = _make(admin)
+
+    # A server claims the run and stops before it stored anything.
+    assert [claimed["id"] for claimed in asyncio.run(_claim_due("stopped-server"))] == [check["id"]]
+    assert asyncio.run(_column(check["id"], "last_run_at")) is None and asyncio.run(_results(check["id"])) == 0
+    # Its claim is fresh: nobody else starts the check yet.
+    assert asyncio.run(dcr.run_due_checks()) == []
+    assert _run(admin, check["id"])["running"] is True
+    assert asyncio.run(_results(check["id"])) == 0
+
+    # The claim was not renewed for longer than a running evaluation would leave it.
+    minutes = dcr.CLAIM_SECONDS // 60 + 1
+    asyncio.run(
+        pg_execute(
+            "UPDATE design_checks SET run_claimed_at = now() - make_interval(mins => $2) WHERE id = $1",
+            check["id"],
+            minutes,
+        )
+    )
+    assert asyncio.run(dcr.run_due_checks()) == [check["id"]]
+    assert asyncio.run(_results(check["id"])) == 1
+    assert asyncio.run(_column(check["id"], "run_claim")) == ""
+
+    # The stopped server's late word does not take the check from the one that holds it now.
+    now = datetime.now(UTC)
+    stale = now - timedelta(seconds=dcr.CLAIM_SECONDS)
+    assert asyncio.run(db.claim_design_check(check["id"], claim="next", now=now, stale_before=stale)) is True
+    assert asyncio.run(db.renew_design_check_claim(check["id"], "stopped-server", now)) is False
+    asyncio.run(db.release_design_check_claim(check["id"], "stopped-server"))
+    assert asyncio.run(_column(check["id"], "run_claim")) == "next"
+    asyncio.run(db.release_design_check_claim(check["id"], "next"))
+
+    # An evaluation that fails stores nothing, gives the check up and leaves it due;
+    # this server leaves it alone for a while and a run by hand still works.
+    asyncio.run(_last_run(check["id"], 61))
+    before = asyncio.run(_column(check["id"], "last_run_at"))
+    calls = []
+
+    async def broken(*_args):
+        calls.append(1)
+        raise RuntimeError("no answer")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(dcr, "_evaluate", broken)
+        assert asyncio.run(dcr.run_due_checks()) == []
+        assert asyncio.run(dcr.run_due_checks()) == []
+    assert calls == [1] and check["id"] in dcr._failed
+    assert asyncio.run(_column(check["id"], "run_claim")) == ""
+    assert asyncio.run(_column(check["id"], "last_run_at")) == before
+    assert asyncio.run(_results(check["id"])) == 1
+    assert _run(admin, check["id"])["running"] is False
+    assert check["id"] not in dcr._failed
+
+
+def test_a_device_that_stops_answering_keeps_when_it_began_to_differ(admin, no_failures):
+    t = _tree(admin)
+    asyncio.run(_link(t))
+    check = _make(admin)
+    path = f"{API}/{check['id']}"
+    failed = _run(admin, check["id"])["results"][0]
+    assert failed["result"] == "fail" and failed["differing_since"] == failed["status_since"]
+
+    # The difference was found two hours ago.
+    began = datetime.now(UTC).replace(microsecond=0) - timedelta(hours=2)
+    asyncio.run(pg_execute("UPDATE design_check_results SET differing_since = $1, status_since = $1", began))
+    asyncio.run(pg_execute("UPDATE design_check_history SET differing_since = $1, began_at = $1", began))
+
+    async def read_at(when: datetime) -> None:
+        """dist-02's port table was last collected at ``when``."""
+        stamp = when.strftime("%Y-%m-%d %H:%M:%S")
+        await pg_execute("UPDATE interface_inventory SET collected_at = $2 WHERE host_id = $1", t["a2"], stamp)
+
+    def scheduled_run() -> dict:
+        asyncio.run(_last_run(check["id"], 61))
+        assert asyncio.run(dcr.run_due_checks()) == [check["id"]]
+        return admin.get(f"{path}/results").json()["results"][0]
+
+    # dist-02 stopped answering its collection three days ago: its reading is older than the
+    # check accepts. Neither a pass nor a failure, and the time the link began to differ stays.
+    asyncio.run(read_at(datetime.now(UTC) - timedelta(days=3)))
+    unread = scheduled_run()
+    assert unread["result"] == "not_read" and "last read 3 days ago" in unread["summary"]
+    assert unread["differing_since"] == _iso(began) and unread["status_since"] != _iso(began)
+    shown = admin.get(f"{path}/history").json()
+    newest, oldest = shown["history"]
+    assert (newest["result"], newest["ended_at"], newest["differing_since"]) == ("not_read", None, _iso(began))
+    assert (oldest["result"], oldest["began_at"]) == ("fail", _iso(began)) and oldest["ended_at"]
+    assert oldest["difference_key"] == "speed:10000|1000" and oldest["host_ids"] == [t["a1"], t["a2"]]
+    assert shown["devices"] == [
+        {"host_id": t["a1"], "device": "dist-01.example.com", "since": _iso(began), "subjects": 1, "not_read": True},
+        {"host_id": t["a2"], "device": "dist-02.example.com", "since": _iso(began), "subjects": 1, "not_read": True},
+    ]
+    # It still does not answer at the next run: nothing new in the history.
+    assert scheduled_run()["result"] == "not_read"
+    assert len(admin.get(f"{path}/history").json()["history"]) == 2
+
+    # It answers again and still differs: the same difference, since the same time.
+    asyncio.run(read_at(datetime.now(UTC)))
+    back = scheduled_run()
+    assert back["result"] == "fail" and back["differing_since"] == _iso(began)
+    shown = admin.get(f"{path}/history").json()
+    assert [row["result"] for row in shown["history"]] == ["fail", "not_read", "fail"]
+    assert shown["history"][0]["differing_since"] == _iso(began) and shown["history"][1]["ended_at"]
+    assert [device["not_read"] for device in shown["devices"]] == [False, False]
+
+    # Both ends agree: nothing differs any more, and the history keeps what did.
+    asyncio.run(_far_speed(t["a2"], 10000))
+    passed = scheduled_run()
+    assert passed["result"] == "pass" and passed["differing_since"] is None
+    shown = admin.get(f"{path}/history").json()
+    assert shown["devices"] == []
+    assert [row["result"] for row in shown["history"]] == ["pass", "fail", "not_read", "fail"]
+    assert shown["history"][0]["differing_since"] is None
+
+    # The link left the neighbor tables: its stretch ends; switching the check off ends any other.
+    asyncio.run(pg_execute("DELETE FROM topology_links"))
+    asyncio.run(_last_run(check["id"], 61))
+    assert asyncio.run(dcr.run_due_checks()) == [check["id"]]
+    assert all(row["ended_at"] for row in admin.get(f"{path}/history").json()["history"])
+
+
+def test_the_history_of_a_limited_user_and_of_one_device(admin, no_failures):
+    t = _tree(admin)
+    asyncio.run(_link(t))
+    asyncio.run(_link(t, far="b1"))
+    check = _make(admin)
+    path = f"{API}/{check['id']}"
+    assert _run(admin, check["id"])["counts"]["fail"] == 2
+
+    whole = admin.get(f"{path}/history").json()
+    assert {tuple(row["host_ids"]) for row in whole["history"]} == {(t["a1"], t["a2"]), (t["a1"], t["b1"])}
+    # dist-01 is an end of both links.
+    assert [(d["host_id"], d["subjects"]) for d in whole["devices"]] == [(t["a1"], 2), (t["a2"], 1), (t["b1"], 1)]
+    one = admin.get(f"{path}/history", params={"host_id": t["b1"]}).json()
+    assert [row["host_ids"] for row in one["history"]] == [[t["a1"], t["b1"]]]
+    assert [(d["host_id"], d["subjects"]) for d in one["devices"]] == [(t["a1"], 1), (t["b1"], 1)]
+    assert len(admin.get(f"{path}/history", params={"limit": 1}).json()["history"]) == 1
+    assert admin.get(f"{path}/history", params={"limit": 0}).status_code == 422
+    assert admin.get(f"{API}/999999/history").status_code == 404
+
+    # The link to the hidden firewall is not in a limited user's history, and its device is not named.
+    limited = user_client(admin, "dc-history", features=["monitoring"], read_groups=[t["a"]])
+    seen = limited.get(f"{path}/history")
+    assert seen.status_code == 200, seen.text
+    assert [row["host_ids"] for row in seen.json()["history"]] == [[t["a1"], t["a2"]]]
+    assert [(d["host_id"], d["subjects"]) for d in seen.json()["devices"]] == [(t["a1"], 1), (t["a2"], 1)]
+    assert "edge-fw1" not in seen.text
+
+
+def test_the_history_is_kept_as_long_as_the_monitoring_history(admin):
+    t = _tree(admin)
+    check = _make(admin)
+    now = datetime.now(UTC)
+
+    async def stretch(subject: str, began_days: int, ended_days: int | None) -> None:
+        await pg_execute(
+            """INSERT INTO design_check_history
+                   (check_id, subject_key, subject_kind, host_ids_json, result, began_at, ended_at)
+               VALUES ($1, $2, 'link', $3, 'fail', $4, $5)""",
+            check["id"],
+            subject,
+            str([t["a1"], t["a2"]]),
+            now - timedelta(days=began_days),
+            None if ended_days is None else now - timedelta(days=ended_days),
+        )
+
+    asyncio.run(stretch("link:ended-long-ago", 60, 40))
+    asyncio.run(stretch("link:ended-lately", 20, 10))
+    asyncio.run(stretch("link:still-differs", 400, None))
+
+    async def kept() -> set[str]:
+        return {row["subject_key"] for row in await pg_fetch("SELECT subject_key FROM design_check_history")}
+
+    # The retention pass of the monitoring history, at 30 days: what ended before that goes;
+    # the stretch a subject is still in stays whatever its age.
+    step = dict(monitoring._retention_steps(30, 365))["design_check_history"]
+    assert asyncio.run(step()) == 1
+    assert asyncio.run(kept()) == {"link:ended-lately", "link:still-differs"}
+    assert asyncio.run(step()) == 0
+    # A longer retention keeps more; nothing is deleted twice.
+    assert asyncio.run(db.prune_design_check_history(now - timedelta(days=5))) == 1
+    assert asyncio.run(kept()) == {"link:still-differs"}
+
+    # The history goes with its check.
+    assert admin.delete(f"{API}/{check['id']}").status_code == 200
+    assert asyncio.run(kept()) == set()
+
+
+# ── Alerts ───────────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def sent(admin, monkeypatch):
+    """The notices of new and resolved alerts, in place of the channels."""
+    out: dict[str, list[dict]] = {"raised": [], "resolved": []}
+
+    async def _raised(alert: dict) -> None:
+        out["raised"].append(alert)
+
+    async def _resolved(alert: dict) -> None:
+        out["resolved"].append(alert)
+
+    monkeypatch.setattr(db_monitoring, "_alert_created_hook", _raised)
+    monkeypatch.setattr(db_monitoring, "_alert_resolved_hook", _resolved)
+    return out
+
+
+async def _alerts_of(check_id: int) -> list[dict]:
+    """The open alerts of a check."""
+    rows = await pg_fetch(
+        """SELECT message, severity, value, host_id, subject_kind, subject_ref, subject_name, metric, alert_type
+             FROM monitoring_alerts WHERE dedup_key = $1 AND acknowledged = 0""",
+        dc.alert_key(check_id),
+    )
+    return [dict(row) for row in rows]
+
+
+def _alert(check_id: int) -> dict:
+    (alert,) = asyncio.run(_alerts_of(check_id))
+    return alert
+
+
+NAME = "Same speed on both ends"
+
+
+def test_what_the_results_ask_of_the_alert():
+    fail = {"result": "fail", "last_read": "fail"}
+    unread = {"result": "not_read", "last_read": ""}
+    loud = {"alert_not_read": False, "quiet": lambda host_id: False}
+
+    asked = dc.alert_decision([{**fail, "host_ids": [2, 1]}, {**fail, "host_ids": [2, 3]}], **loud)
+    assert (asked["raise"], asked["hold"], asked["differing"], asked["unread"]) == (True, False, [1, 2, 3], [])
+    names = {1: "dist-01", 2: "dist-02", 3: "edge-fw1"}
+    assert (
+        dc.alert_message(NAME, asked, names)
+        == f'Design check "{NAME}" failed on 3 devices: dist-01, dist-02, edge-fw1.'
+    )
+
+    # Nothing to raise, nothing to hold: excepted and passing subjects, and ones never read.
+    rows = [{"result": "excepted", "host_ids": [1, 2]}, {"result": "pass", "host_ids": []}, {**unread, "host_ids": [3]}]
+    asked = dc.alert_decision(rows, **loud)
+    assert (asked["raise"], asked["hold"], asked["agree"]) == (False, False, True)
+    # Asked for: the devices not read are named apart from those that differ.
+    asked = dc.alert_decision(
+        [{**fail, "host_ids": [1, 2]}, {**unread, "host_ids": [2, 3]}], alert_not_read=True, quiet=lambda h: False
+    )
+    assert (asked["differing"], asked["unread"]) == ([1, 2], [3])
+    assert dc.alert_message(NAME, asked, names).endswith("dist-01, dist-02. Not read: 1 device: edge-fw1.")
+    asked = dc.alert_decision([{**unread, "host_ids": [3]}], alert_not_read=True, quiet=lambda h: False)
+    assert dc.alert_message(NAME, asked, names) == f'Design check "{NAME}" could not be read on 1 device: edge-fw1.'
+
+    # A subject that failed and is not read now raises nothing and lets nothing be resolved.
+    asked = dc.alert_decision([{"result": "not_read", "last_read": "fail", "host_ids": [1, 2]}], **loud)
+    assert (asked["raise"], asked["hold"]) == (False, True)
+    # A silenced device takes its subject out, and it still differs.
+    asked = dc.alert_decision([{**fail, "host_ids": [1, 2]}], alert_not_read=False, quiet=lambda host_id: host_id == 2)
+    assert (asked["raise"], asked["hold"], asked["differing"]) == (False, True, [])
+    # More devices than a text names are counted; a path outside the inventory has no device.
+    many = dc.alert_decision([{**fail, "host_ids": list(range(1, 14))}], **loud)
+    assert dc.alert_message(NAME, many, {}).endswith(" and 3 more.")
+    outside = dc.alert_decision([{**fail, "host_ids": [0]}], **loud)
+    assert outside["raise"] and "1 result with no inventory device" in dc.alert_message(NAME, outside, {})
+
+
+def test_a_failed_check_raises_one_alert_updates_it_and_resolves_when_all_agree(admin, sent):
+    t = _tree(admin)
+    asyncio.run(_link(t))
+    check = _make(admin, severity="critical")
+    assert check["alert_not_read"] is False
+    _run(admin, check["id"])
+
+    # One alert, with no inventory host: it names the check and both devices.
+    alert = _alert(check["id"])
+    assert alert["message"] == f'Design check "{NAME}" failed on 2 devices: dist-01.example.com, dist-02.example.com.'
+    assert (alert["severity"], alert["host_id"], alert["value"]) == ("critical", None, 2.0)
+    assert (alert["alert_type"], alert["metric"]) == ("design_check", check["alert_metric"])
+    assert (alert["subject_kind"], alert["subject_ref"], alert["subject_name"]) == (
+        "design_check",
+        str(check["id"]),
+        NAME,
+    )
+    assert [(a["severity"], a["message"]) for a in sent["raised"]] == [("critical", alert["message"])]
+    # Another pass and another run with the same results change nothing and send nothing.
+    assert asyncio.run(dcr.raise_alerts()) == {"raised": 0, "updated": 0, "resolved": 0}
+    _run(admin, check["id"])
+    assert _alert(check["id"]) == alert and len(sent["raised"]) == 1
+
+    # A second link differs too: the same alert names the third device, with no second notice.
+    asyncio.run(_link(t, far="b1", speed=100))
+    _run(admin, check["id"])
+    alert = _alert(check["id"])
+    assert alert["message"].endswith("3 devices: dist-01.example.com, dist-02.example.com, edge-fw1.example.com.")
+    assert alert["value"] == 3.0 and len(sent["raised"]) == 1 and sent["resolved"] == []
+
+    # The first link agrees: its device leaves the alert, which stays open for the other.
+    asyncio.run(_far_speed(t["a2"], 10000))
+    _run(admin, check["id"])
+    assert _alert(check["id"])["message"].endswith("2 devices: dist-01.example.com, edge-fw1.example.com.")
+    assert sent["resolved"] == []
+
+    # All agree: resolved, with its recovery notice.
+    asyncio.run(_far_speed(t["b1"], 10000))
+    _run(admin, check["id"])
+    assert asyncio.run(_alerts_of(check["id"])) == [] and len(sent["resolved"]) == 1 and len(sent["raised"]) == 1
+
+
+def test_a_suppression_and_a_maintenance_window_silence_their_devices(admin, sent):
+    t = _tree(admin)
+    asyncio.run(_link(t))
+    asyncio.run(_link(t, far="b1", speed=100))
+    check = _make(admin)
+    # The firewall is muted for this check's metric, and the switches' group is in a window
+    # that silences alerts: both links fail, and nothing is raised.
+    muted = asyncio.run(
+        db.create_alert_suppression(
+            "Firewall swap", "2099-01-01 00:00:00", host_id=t["b1"], metric=check["alert_metric"]
+        )
+    )
+    window = asyncio.run(
+        db.create_maintenance_window(
+            "Switch work",
+            (datetime.now(UTC) - timedelta(hours=1)).isoformat(),
+            (datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+            silence_alerts=True,
+            group_ids=[t["a"]],
+        )
+    )
+    assert _run(admin, check["id"])["counts"]["fail"] == 2
+    assert asyncio.run(_alerts_of(check["id"])) == [] and sent["raised"] == []
+
+    # The window is over: the next pass, with no new run, raises the alert about the link between
+    # the switches. The link to the muted firewall stays out of it.
+    asyncio.run(db.delete_maintenance_window(window))
+    assert asyncio.run(dcr.raise_alerts())["raised"] == 1
+    assert _alert(check["id"])["message"].endswith("2 devices: dist-01.example.com, dist-02.example.com.")
+    # A suppression of another metric silences nothing here; the end of this one adds the firewall.
+    asyncio.run(db.delete_alert_suppression(muted))
+    asyncio.run(db.create_alert_suppression("Other", "2099-01-01 00:00:00", host_id=t["b1"], metric="cpu"))
+    assert asyncio.run(dcr.raise_alerts()) == {"raised": 0, "updated": 1, "resolved": 0}
+    assert _alert(check["id"])["message"].count("edge-fw1.example.com") == 1 and len(sent["raised"]) == 1
+
+    # Muted while the alert is open: the alert is neither resolved nor raised again.
+    asyncio.run(db.create_alert_suppression("Everything", "2099-01-01 00:00:00", metric=check["alert_metric"]))
+    assert asyncio.run(dcr.raise_alerts()) == {"raised": 0, "updated": 0, "resolved": 0}
+    assert len(asyncio.run(_alerts_of(check["id"]))) == 1 and sent["resolved"] == []
+
+
+def test_an_exception_raises_nothing_and_closes_an_open_alert_without_a_notice(admin, sent):
+    t = _tree(admin)
+    asyncio.run(_link(t))
+    check = _make(admin)
+    _run(admin, check["id"])
+    assert len(sent["raised"]) == 1
+
+    # The difference is accepted: at the next run the alert is closed, and that is no recovery.
+    _grant(admin, check["id"], subject_key=_link_key(t), difference_key="speed:10000|1000")
+    assert _run(admin, check["id"])["counts"]["excepted"] == 1
+    assert asyncio.run(_alerts_of(check["id"])) == [] and sent["resolved"] == []
+    # It raises nothing while it holds.
+    _run(admin, check["id"])
+    assert asyncio.run(dcr.raise_alerts()) == {"raised": 0, "updated": 0, "resolved": 0} and len(sent["raised"]) == 1
+
+    # A wider difference is not what was accepted: a new alert.
+    asyncio.run(_far_speed(t["a2"], 100))
+    _run(admin, check["id"])
+    assert len(asyncio.run(_alerts_of(check["id"]))) == 1 and len(sent["raised"]) == 2
+
+
+def test_missing_data_neither_resolves_an_alert_nor_raises_one_unless_asked(admin, sent):
+    t = _tree(admin)
+    asyncio.run(_link(t))
+    check = _make(admin)
+    path = f"{API}/{check['id']}"
+    _run(admin, check["id"])
+    alert = _alert(check["id"])
+
+    # The far end cannot be read any more: that is not agreement. The alert stays as it is.
+    asyncio.run(_far_speed(t["a2"], 0))
+    assert _run(admin, check["id"])["counts"]["not_read"] == 1
+    assert _alert(check["id"]) == alert and sent["resolved"] == []
+
+    # The link leaves the neighbor tables (a collection that failed): the subject is kept as
+    # not read, and the alert stays.
+    asyncio.run(pg_execute("DELETE FROM topology_links"))
+    (gone,) = _run(admin, check["id"])["results"]
+    assert (gone["result"], gone["summary"], gone["subject_key"]) == ("not_read", "No longer reported", _link_key(t))
+    assert gone["absent_since"] and gone["differing_since"] and gone["host_ids"] == [t["a1"], t["a2"]]
+    (again,) = _run(admin, check["id"])["results"]
+    assert again["absent_since"] == gone["absent_since"]
+    assert _alert(check["id"]) == alert and sent["resolved"] == []
+
+    # It is reported again and still differs: the same alert, no second notice.
+    asyncio.run(_link(t))
+    asyncio.run(_far_speed(t["a2"], 1000))
+    (back,) = _run(admin, check["id"])["results"]
+    assert (back["result"], back["absent_since"]) == ("fail", None)
+    assert _alert(check["id"]) == alert and len(sent["raised"]) == 1
+
+    # Gone for longer than it is kept: forgotten, and the alert is closed with no notice.
+    asyncio.run(pg_execute("DELETE FROM topology_links"))
+    _run(admin, check["id"])
+    asyncio.run(pg_execute("UPDATE design_check_results SET absent_since = now() - interval '8 days'"))
+    assert _run(admin, check["id"])["results"] == []
+    assert asyncio.run(_alerts_of(check["id"])) == [] and sent["resolved"] == []
+
+    # A link never read raises nothing...
+    asyncio.run(_link(t))
+    asyncio.run(_far_speed(t["a2"], 0))
+    assert _run(admin, check["id"])["counts"]["not_read"] == 1
+    assert asyncio.run(_alerts_of(check["id"])) == [] and len(sent["raised"]) == 1
+    # ...until the check asks for an alert on missing data. That keeps its results and exceptions.
+    asked = admin.put(path, json={"revision": check["revision"], "alert_not_read": True})
+    assert asked.status_code == 200 and asked.json()["alert_not_read"] is True, asked.text
+    assert asyncio.run(_results(check["id"])) == 1
+    assert asyncio.run(dcr.raise_alerts())["raised"] == 1
+    assert _alert(check["id"])["message"] == (
+        f'Design check "{NAME}" could not be read on 2 devices: dist-01.example.com, dist-02.example.com.'
+    )
+    # Read and agreeing: resolved, with its notice.
+    asyncio.run(_far_speed(t["a2"], 10000))
+    _run(admin, check["id"])
+    assert asyncio.run(_alerts_of(check["id"])) == [] and len(sent["resolved"]) == 1
+
+
+def test_a_selection_that_no_longer_covers_a_device_drops_its_subject_and_its_alert(admin, sent):
+    t = _tree(admin)
+    asyncio.run(_link(t))
+    check = _make(admin)
+    path = f"{API}/{check['id']}"
+    _run(admin, check["id"])
+    assert len(asyncio.run(_alerts_of(check["id"]))) == 1
+
+    # The check is narrowed to the other site: the link is no longer asked about, so it is not
+    # kept as missing.
+    narrowed = admin.put(path, json={"revision": check["revision"], "selection": {"groups": [t["b"]]}})
+    assert narrowed.status_code == 200, narrowed.text
+    assert _run(admin, check["id"])["results"] == []
+    assert asyncio.run(_alerts_of(check["id"])) == [] and sent["resolved"] == []
+
+
+def test_a_restart_between_storing_results_and_alerting_is_repaired_by_the_next_pass(admin, sent, monkeypatch):
+    t = _tree(admin)
+    asyncio.run(_link(t))
+    check = _make(admin)
+    path = f"{API}/{check['id']}"
+
+    async def stopped(check_id: int) -> None:
+        """The server stopped after the results were stored."""
+
+    with monkeypatch.context() as patched:
+        patched.setattr(dcr, "_alerts_after_run", stopped)
+        assert _run(admin, check["id"])["counts"]["fail"] == 1
+    assert asyncio.run(_alerts_of(check["id"])) == []
+    # The next look of the schedule raises it from the stored results, once.
+    assert asyncio.run(dcr.raise_alerts())["raised"] == 1
+    assert asyncio.run(dcr.raise_alerts())["raised"] == 0 and len(sent["raised"]) == 1
+
+    # An operator acknowledged it: it is held while the check still fails, not raised again.
+    asyncio.run(pg_execute("UPDATE monitoring_alerts SET acknowledged = 1, acknowledged_by = 'admin'"))
+    assert asyncio.run(dcr.raise_alerts()) == {"raised": 0, "updated": 0, "resolved": 0}
+    assert len(sent["raised"]) == 1
+
+    # A check switched off whose alert was left open (the server stopped before resolving it).
+    other = _make(admin, name="Other")
+    _run(admin, other["id"])
+    assert len(asyncio.run(_alerts_of(other["id"]))) == 1
+    asyncio.run(pg_execute("UPDATE design_checks SET enabled = 0 WHERE id = $1", other["id"]))
+    assert asyncio.run(dcr.raise_alerts())["resolved"] == 1
+    assert asyncio.run(_alerts_of(other["id"])) == []
+    # Deleting a check resolves its alert.
+    assert admin.delete(path).status_code == 200
+    held = "SELECT COUNT(*) FROM monitoring_alerts WHERE dedup_key = $1 AND cleared_at IS NULL"
+    assert asyncio.run(pg_fetchval(held, dc.alert_key(check["id"]))) == 0
