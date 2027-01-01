@@ -34,6 +34,7 @@ from routes.database import rows_to_list
 from routes.runner import BasePlaybook, LogEvent, register_playbook
 
 from mcp_helpers import admin_client, user_client
+from pg_raw import connect as pg_connect
 from routes import runner
 
 API = "/api/workflows"
@@ -724,6 +725,49 @@ def test_a_start_is_refused_whole_and_stores_nothing(env):
     r = _start(env, wid)
     assert r.status_code == 409 and "one run at a time" in r.json()["error"]["message"]
     assert len(_run(db.list_workflow_runs())) == 1 and len(_jobs()) == 1
+
+
+@pytest.mark.parametrize("limit", ["workflow", "total"])
+def test_two_simultaneous_starts_only_store_one_run_in_the_last_slot(env, limit):
+    wid = _workflow(env, [_job(env, "check")], [], exclusive=False)
+    for _ in range(4):
+        assert _start(env, wid).status_code == 201
+    other = wid
+    if limit == "total":
+        other = _workflow(env, [_job(env, "check")], [], name="Other", exclusive=False)
+        # Held runs still count after their workflows have been deleted.
+        _run(_write("INSERT INTO workflow_runs (state) SELECT 'held' FROM generate_series(1, 45)"))
+    before = {row["id"] for row in _workflow_runs() if row["state"] in db.WORKFLOW_RUN_OPEN_STATES}
+    assert len(before) == (4 if limit == "workflow" else 49)
+
+    async def race():
+        gate = await pg_connect()
+        try:
+            async with gate.transaction():
+                # Allow counts but hold back inserts until both requests are
+                # waiting. Without the fix both have already counted by then.
+                await gate.execute("LOCK TABLE workflow_runs IN SHARE MODE")
+                starts = asyncio.gather(asyncio.to_thread(_start, env, wid), asyncio.to_thread(_start, env, other))
+                async with asyncio.timeout(10):
+                    while True:
+                        waits = await gate.fetch(
+                            "SELECT pid, pg_blocking_pids(pid) AS blockers FROM pg_locks WHERE NOT granted"
+                        )
+                        direct = {r["pid"] for r in waits if gate.get_server_pid() in r["blockers"]}
+                        # Either both wait on the gate, or the second waits on the first.
+                        if len(direct) == 2 or any(direct.intersection(r["blockers"]) for r in waits):
+                            break
+                        await asyncio.sleep(0.01)
+            return await starts
+        finally:
+            await gate.close()
+
+    created, refused = sorted(_run(race()), key=lambda response: response.status_code)
+    assert (created.status_code, refused.status_code) == (201, 409), (created.text, refused.text)
+    expected = "5 runs of this workflow" if limit == "workflow" else "50 workflow runs"
+    assert expected in refused.json()["error"]["message"]
+    assert created.json()["id"] not in before
+    assert {row["id"] for row in _workflow_runs()} == before | {created.json()["id"]}
 
 
 def test_an_approval_step_waits_and_fails_at_its_deadline(env, monkeypatch):

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Simultaneous [workflow starts](docs/workflows.md) now respect the limits of five unfinished runs per workflow and 50 in total. Before, two starts could both take the last slot.
 - Security: [Workflow runs](docs/workflows.md#who-can-do-what) now show a saved job's name and ID only to people who can use it. Before, anyone who could read the run could see both.
 - Upgrade guidance: This applies to existing runs as soon as you refresh the page. Steps stay visible even when the saved job is no longer shared with you.
 - Performance: Plexus now limits how many combinations of [workflow links](docs/jobs.md#the-workflow-editor) it checks and flags overly complex conditions. Before, checking a workflow on save or when opening the list could delay other requests.

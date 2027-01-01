@@ -68,6 +68,7 @@ WORKFLOW_STEP_HELD_STATES = ("blocked", "interrupted")
 # Runs that have not ended: of one workflow that allows several, and in all.
 MAX_OPEN_RUNS_PER_WORKFLOW = 5
 MAX_OPEN_RUNS = 50
+_RUN_LIMIT_LOCK_KEY = 0x574652554E  # WFRUN
 _OPEN_SQL = "('running', 'held', 'cancelling')"
 # How a run was started, beside ``""`` (a person, by hand).
 WORKFLOW_RUN_STARTED_VIA = ("schedule", "chat")
@@ -320,6 +321,28 @@ async def delete_workflow(workflow_id: int, *, expected_version: int) -> bool:
         await db.close()
 
 
+async def _check_run_limits(db, workflow_id: int | None, *, exclusive: bool = False) -> None:
+    # The workflow row alone cannot protect the last slot across different
+    # workflows. Starts and reruns hold this lock until commit; count in a
+    # separate statement so a waiter sees the preceding commit.
+    await db.execute("SELECT pg_advisory_xact_lock(?)", (_RUN_LIMIT_LOCK_KEY,))
+    cursor = await db.execute(
+        f"SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN workflow_id = ? THEN 1 ELSE 0 END), 0) AS mine, "  # nosec B608 - constant
+        f"COALESCE(SUM(CASE WHEN workflow_id = ? AND exclusive = 1 THEN 1 ELSE 0 END), 0) AS held "
+        f"FROM workflow_runs WHERE state IN {_OPEN_SQL}",
+        (workflow_id, workflow_id),
+    )
+    counts = row_to_dict(await cursor.fetchone()) or {}
+    # Refuse before the unique index does: a failed insert would abort
+    # the schedule's transaction before it could record the skipped start.
+    if exclusive and int(counts.get("held") or 0):
+        raise WorkflowRunLimit("exclusive")
+    if int(counts.get("mine") or 0) >= MAX_OPEN_RUNS_PER_WORKFLOW:
+        raise WorkflowRunLimit("workflow_limit")
+    if int(counts.get("total") or 0) >= MAX_OPEN_RUNS:
+        raise WorkflowRunLimit("total_limit")
+
+
 async def insert_workflow_run(
     db,
     workflow_id: int,
@@ -345,22 +368,7 @@ async def insert_workflow_run(
     found = row_to_dict(await cursor.fetchone())
     if not found or (expected_version is not None and int(found["version"]) != int(expected_version)):
         return None
-    cursor = await db.execute(
-        f"SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN workflow_id = ? THEN 1 ELSE 0 END), 0) AS mine, "  # nosec B608 - constant
-        f"COALESCE(SUM(CASE WHEN workflow_id = ? AND exclusive = 1 THEN 1 ELSE 0 END), 0) AS held "
-        f"FROM workflow_runs WHERE state IN {_OPEN_SQL}",
-        (int(workflow_id), int(workflow_id)),
-    )
-    counts = row_to_dict(await cursor.fetchone()) or {}
-    mine = int(counts.get("mine") or 0)
-    # What the unique index would refuse, said before the insert: a refused
-    # statement would end the caller's transaction.
-    if found.get("exclusive") and int(counts.get("held") or 0):
-        raise WorkflowRunLimit("exclusive")
-    if mine >= MAX_OPEN_RUNS_PER_WORKFLOW:
-        raise WorkflowRunLimit("workflow_limit")
-    if int(counts.get("total") or 0) >= MAX_OPEN_RUNS:
-        raise WorkflowRunLimit("total_limit")
+    await _check_run_limits(db, int(workflow_id), exclusive=bool(found.get("exclusive")))
     if steps is None:
         try:
             graph = json.loads(found.get("graph_json") or "{}")
@@ -443,16 +451,19 @@ async def create_workflow_run(
     ``MAX_OPEN_RUNS`` runs of all workflows have not ended."""
     db = await _dbcore.get_db()
     try:
-        run_id = await insert_workflow_run(
-            db,
-            workflow_id,
-            started_by_id=started_by_id,
-            started_by=started_by,
-            inputs=inputs,
-            expected_version=expected_version,
-            steps=steps,
-            started_via=started_via,
-        )
+        # SELECTs do not open an implicit transaction. Start one before
+        # taking either lock and keep it through the confirmation and commit.
+        async with db.atomic():
+            run_id = await insert_workflow_run(
+                db,
+                workflow_id,
+                started_by_id=started_by_id,
+                started_by=started_by,
+                inputs=inputs,
+                expected_version=expected_version,
+                steps=steps,
+                started_via=started_via,
+            )
         if run_id is None:
             await db.rollback()
             return None
@@ -1072,16 +1083,7 @@ async def rerun_workflow_run_from_step(run_id: int, step_key: str, *, state_rev:
             run = row_to_dict(await cursor.fetchone()) or {}
             if run.get("reason"):
                 return False
-            cursor = await db.execute(
-                f"SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN workflow_id = ? THEN 1 ELSE 0 END), 0) AS mine "  # nosec B608 - constant
-                f"FROM workflow_runs WHERE state IN {_OPEN_SQL}",
-                (workflow_id,),
-            )
-            counts = row_to_dict(await cursor.fetchone()) or {}
-            if workflow_id is not None and int(counts.get("mine") or 0) >= MAX_OPEN_RUNS_PER_WORKFLOW:
-                raise WorkflowRunLimit("workflow_limit")
-            if int(counts.get("total") or 0) >= MAX_OPEN_RUNS:
-                raise WorkflowRunLimit("total_limit")
+            await _check_run_limits(db, workflow_id)
             cursor = await db.execute(
                 "SELECT 1 FROM workflow_run_steps WHERE run_id = ? AND step_key = ? AND state = 'failed'",
                 (int(run_id), step_key),
