@@ -58,6 +58,10 @@ PLATFORMS: dict[str, dict[str, Any]] = {
     "panorama": {"label": "Palo Alto Panorama", "psirt": None},
     "appgate": {"label": "Appgate SDP appliance", "psirt": None},
     "opnsense": {"label": "OPNsense", "psirt": None},
+    # Each appliance's version from the source's device list. No advisory
+    # source is synced and no end-of-support date is built in: the vendor
+    # publishes both as knowledge articles an automated client cannot read
+    # (docs/f5-big-ip.md). Advisories and lifecycle entries are entered.
     "bigip": {"label": "F5 BIG-IP", "psirt": None},
     "aos-cx": {"label": "Aruba AOS-CX", "psirt": None},
     "aos-switch": {"label": "Aruba AOS-Switch / HP ProCurve", "psirt": None},

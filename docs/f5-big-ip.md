@@ -80,11 +80,47 @@ in and out, with daily summaries. Traffic is the average in bits per second
 between collections. The first reading, a counter reset or a gap over
 three hours gives no rate. The source does not measure latency, jitter or loss.
 
+## Software versions, advisories and end of support
+
+Each collection puts the appliance and every peer it lists on the
+**Software** page as platform **F5 BIG-IP**, with the version each one
+reports (`17.1.1.3`). An appliance that reports no version is left out.
+Virtual servers, pools and members have no version.
+
+**Advisories.** Plexus has no automatic source for F5 security advisories.
+F5 publishes them as knowledge articles on its support site, which an
+automated client cannot read, so nothing is synced. Until you add one, the
+platform shows as not covered by any advisory source. To track an advisory,
+add or import it on the **Advisories** tab with platform **F5 BIG-IP** and
+the affected versions from the article's table, one specification per
+affected branch: for example `17.1.0..17.1.1.2` when the fix is in
+`17.1.1.3`. An appliance on `17.1.1` matches and gets an alert; one on
+`17.1.1.3` does not. See
+[affected version specifications](software-versions.md#affected-version-specifications).
+
+An engineering hotfix keeps the version and changes only the build. The
+build and edition are shown on the appliance in the map but are not part of
+the tracked version, so an advisory fixed only by a hotfix still matches
+that appliance. Acknowledge the alert after checking the hotfix.
+
+**End of support.** Plexus has no built-in end-of-support dates for BIG-IP.
+They are in F5's software support policy article, which could not be read
+for the same reason, and Plexus does not ship dates that were not checked
+against the vendor's page. Until a date is entered the status is
+**Unknown**, never supported. To set it, add a series under
+**Software End of Life** on the **Versions** tab: platform **F5 BIG-IP**,
+the release branch as the series (`17.1` covers `17.1.1` and `17.1.1.3`,
+not `17.10.0`), and the end of technical support date from the policy.
+Plexus then warns before the date and raises an advisory for the branch
+once it has passed. See
+[software end of life](software-versions.md#software-end-of-life).
+
 ## Limits
 
 New inventory hosts get their status from this source. To ping them
 independently, set their monitoring mode to **Ping**. The collection
-reports software versions; advisories need manual entry or import.
+reports software versions; advisories and end-of-support dates need manual
+entry or import, as described above.
 There is no separate status pass between collections.
 Releases before 13.1 are refused when identified.
 The sample is based on documentation; live release and role coverage

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Software: the [F5 BIG-IP guide](docs/f5-big-ip.md#software-versions-advisories-and-end-of-support) now explains how each appliance's version is tracked, how to enter F5 advisories and end-of-support dates by hand, and why Plexus cannot fetch them. An appliance on an engineering hotfix still matches an advisory for its version.
 - Monitoring: [F5 BIG-IP](docs/f5-big-ip.md#availability-and-sla) now tracks failover, configuration sync, virtual servers, pools and members with uptime, outages and SLA alerts. A working pool with a failed member shows as degraded. Disabled services and failed reads do not count as outages. Service history includes connections and traffic where reported.
 - Topology: [F5 BIG-IP](docs/f5-big-ip.md) is available under **Sources**. Add a read-only account, test access, schedule collection and import the appliance and its peers into inventory. **Test Login** distinguishes a refused password, an untrusted certificate and missing permissions. **Load Sample** shows an invented pair.
 
