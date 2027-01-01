@@ -310,7 +310,7 @@ For each virtual machine the sync stores:
 
 | Value | From |
 |---|---|
-| Name | The machine's name. Two machines with one name in a cluster: the second is stored as `name (<first 8 characters of its instance UUID>)` |
+| Name | The machine's name. If another machine in the cluster has that name, Plexus adds the first 8 characters of the instance UUID in parentheses. If that name is also taken, Plexus uses the full UUID in parentheses, shortening the name as needed. |
 | Status | `active` when powered on, `offline` when powered off or suspended. A machine vCenter has lost contact with (disconnected, orphaned, inaccessible) keeps the status it had |
 | vCPUs, memory | The configured virtual CPUs and memory (MB) |
 | Disk | The provisioned capacity of its virtual disks, summed and rounded up to whole GiB |

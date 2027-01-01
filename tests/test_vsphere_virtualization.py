@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import copy
 
+import pytest
 import routes.database as db
 from netcontrol.integrations.vsphere import records, sample
 from netcontrol.routes.virtualization import (
@@ -533,6 +534,33 @@ async def test_two_machines_with_one_name_are_two_records():
     assert (await sync_vsphere_virtual_machines(source, inventory))["created"] == 1
     lab = [v for v in await db.list_virtual_machines() if v["name"].startswith("lab-02")]
     assert {v["name"]: v["origin"] for v in lab} == {"lab-02": "manual", "lab-02 (50210a11)": "discovered"}
+
+
+@pytest.mark.parametrize("name", ["web-01", "x" * NAME_MAX])
+async def test_three_machines_with_one_name_and_uuid_prefix_are_three_records(name):
+    await db.init_db()
+    source = await _source()
+    inventory = _inventory()
+    machines = [vm for vm in inventory["virtual_machines"] if vm["cluster"] == PROD]
+    inventory["virtual_machines"] = machines
+    for vm in machines:
+        vm["name"] = name
+    uids = sorted(vm["instance_uuid"] for vm in machines)
+    assert {uid[:8] for uid in uids} == {"50210a11"}
+
+    first = await sync_vsphere_virtual_machines(source, inventory)
+    assert first["created"] == 3 and first["skipped"] == 0 and first["failed"] == 0
+    stored = await _machines(source["id"])
+    assert {key: vm["source_uid"] for key, vm in stored.items()} == {
+        name: uids[0],
+        records.suffixed(name, "50210a11"): uids[1],
+        records.suffixed(name, uids[2]): uids[2],
+    }
+
+    machines.reverse()
+    second = await sync_vsphere_virtual_machines(source, inventory)
+    assert second["unchanged"] == 3 and second["skipped"] == 0
+    assert await _machines(source["id"]) == stored
 
 
 async def test_machines_that_cannot_be_told_apart_or_placed_are_not_written():

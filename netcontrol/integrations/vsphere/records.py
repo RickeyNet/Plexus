@@ -47,7 +47,7 @@ _GIB = 2**30
 _ACTIVE_POWER = "poweredOn"
 _OFFLINE_POWER = ("poweredOff", "suspended")
 _CONNECTED = "connected"
-# How many characters of the identity tell two same-named records apart.
+# Try this many characters before using the full instance UUID for a name collision.
 SUFFIX_CHARS = 8
 
 

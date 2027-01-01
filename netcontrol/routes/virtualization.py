@@ -994,15 +994,18 @@ async def _cloud_cluster(provider: str, account: dict, region: str, cache: dict[
     return cache[key]
 
 
-async def _free_name(cluster_id: int, name: str, uid: str, vm_id: int | None) -> str | None:
-    """``name``, or ``name (<instance id>)`` when another VM of the cluster
-    has it; ``None`` when both are taken."""
-    if not await db.vm_name_taken(cluster_id, name, except_id=vm_id):
-        return name
-    alternative = f"{name} ({uid.rsplit(':', 1)[-1]})"[:NAME_MAX]
-    if not await db.vm_name_taken(cluster_id, alternative, except_id=vm_id):
-        return alternative
+async def _first_free_vm_name(cluster_id: int, vm_id: int | None, *candidates: str) -> str | None:
+    """The first name not held by another machine in the target cluster."""
+    for candidate in candidates:
+        if not await db.vm_name_taken(cluster_id, candidate, except_id=vm_id):
+            return candidate
     return None
+
+
+async def _free_name(cluster_id: int, name: str, uid: str, vm_id: int | None) -> str | None:
+    """Try the plain name, then the name with the instance ID."""
+    alternative = f"{name} ({uid.rsplit(':', 1)[-1]})"[:NAME_MAX]
+    return await _first_free_vm_name(cluster_id, vm_id, name, alternative)
 
 
 async def _sync_interfaces(vm_id: int, wanted: list[dict], user: str = SYNC_USER) -> bool:
@@ -1251,8 +1254,14 @@ async def _sync_vsphere_vm(
         # Nothing to place it in or no state to give it yet: the next collection may tell.
         summary["skipped"] += 1
         return
-    name = await _free_name(
-        cluster_id, spec["name"], uid[: vsphere_records.SUFFIX_CHARS], int(vm["id"]) if vm else None
+    # Some instance UUIDs differ only at the end. Keep the short suffix when it is free.
+    stem = spec["name"]
+    name = await _first_free_vm_name(
+        cluster_id,
+        int(vm["id"]) if vm else None,
+        stem,
+        vsphere_records.suffixed(stem, uid[: vsphere_records.SUFFIX_CHARS]),
+        vsphere_records.suffixed(stem, uid),
     )
     if name is None:
         LOGGER.warning("virtualization: no free name for vSphere machine %s in cluster %s", uid, cluster_id)
