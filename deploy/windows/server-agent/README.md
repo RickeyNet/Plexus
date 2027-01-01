@@ -132,7 +132,7 @@ changes no firewall or Microsoft Defender setting.
 | Pending updates | The Windows Update Agent's own search for software updates that are offered and not installed. By default it reads what the server already knows and contacts nothing. | The count, up to 200 names (the KB number and title) and the time of the last search. | None. History metric `server_updates_pending`. |
 | Restart needed | Windows Update's own flag. | **Yes**, **No** or **Unknown**. It covers updates only: a restart pending for another reason is not seen, so **No** is not proof that none is pending. | None. History metric `server_reboot_required`. |
 | Windows Firewall | The policy in force (Group Policy and local settings together) for the Domain, Private and Public profiles, and which profiles a connected network uses. | Each profile: **On** or **Off**, default inbound **Block** or **Allow**, and whether it is in use. | `server_firewall` (warning) when a profile in use is off or allows incoming traffic by default. All three profiles are judged when no network is connected or the networks could not be read. History metric `server_firewall_active`. |
-| Microsoft Defender | Its own status: running mode, antivirus, real-time protection and the age of the definitions. | Each value, or **Not running**, **Passive** or **Not installed**. | `server_defender` (warning) when it is not running, the antivirus or real-time protection is off, or the definitions are more than 7 days old. History metrics `server_defender_protected` and `server_defender_signature_age_days`. |
+| Microsoft Defender | Its own status: running mode, antivirus, real-time protection and the age of the definitions. | Each value, or **Not running**, **Passive** or **Not installed**. | `server_defender` (warning) when Defender is not running. In active mode it also warns if the antivirus or real-time protection is off, or the definitions are more than 7 days old. History metrics `server_defender_protected` and `server_defender_signature_age_days`. |
 
 A reading that cannot be trusted never shows as clean, and never resolves an
 alert:
@@ -153,6 +153,10 @@ alert:
 - With the Windows Update service disabled the update readings show **Not
   available**. With Microsoft Defender not installed its reading shows **Not
   installed**, and an open Defender alert resolves.
+- When the page shows **Running mode unknown**, Plexus neither opens nor
+  resolves a Defender alert, even if antivirus or real-time protection shows
+  **Off**. Defender may be in passive mode while another antivirus protects
+  the server. Plexus records neither Defender history metric for that reading.
 - In passive mode another antivirus product protects the server. Plexus shows
   **Passive** and raises no Defender alert; it does not check the other
   product. A third-party firewall that turns Windows Firewall off raises the

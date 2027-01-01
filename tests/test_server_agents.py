@@ -1426,13 +1426,16 @@ def test_windows_firewall_is_judged_from_each_profile_in_use(check, expected, ac
             (None, None),
             None,
         ),
-        # Values the agent could not read: unknown, never protected.
+        # An unknown mode could be passive. Even an explicit Off neither raises nor clears an alert.
         ({**DEFENDER_OK, "mode": None}, None, None),
+        ({**DEFENDER_OK, "mode": None, "antivirus_enabled": False}, None, None),
+        ({**DEFENDER_OK, "mode": None, "realtime_enabled": False}, None, None),
         ({"status": "ok", "antivirus_enabled": False, "realtime_enabled": False}, None, None),
+        # Values the agent could not read: unknown, never protected.
         ({**DEFENDER_OK, "antivirus_enabled": None}, None, None),
         ({**DEFENDER_OK, "realtime_enabled": None}, None, None),
         ({**DEFENDER_OK, "signature_age_days": None}, None, None),
-        # A known problem is raised even when another value could not be read.
+        # In active mode a known problem is raised even when another value could not be read.
         (
             {**DEFENDER_OK, "realtime_enabled": False, "signature_age_days": None},
             ("Microsoft Defender real-time protection is off", 1.0),
