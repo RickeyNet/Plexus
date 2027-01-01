@@ -1,0 +1,168 @@
+"""Allowed APIC inventory reads, projected fields and distinguished names."""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+FIELDS = {
+    "fabricNode": "id role name serial model address fabricSt version",
+    "infraCont": "fbDmNm healthy",
+    "fabricPod": "id",
+    "topSystem": "id podId role serial state version",
+    "infraWiNode": "podId id name addr apicMode adminSt operSt health",
+    "firmwareCtrlrRunning": "version",
+    "firmwareRunning": "version",
+    "fabricLink": "n1 s1 p1 sp1 n2 s2 p2 sp2 linkState wiringIssues",
+    "fabricPathEp": "name",
+    "l1PhysIf": "id adminSt",
+    "ethpmPhysIf": "operSt operStQual",
+    "tunnelIf": "id src dest tType adminSt operSt",
+    "bgpPeerEntry": "addr localIp operSt",
+    "ospfAdjEp": "id peerIp operSt",
+    "l3extOut": "name",
+    "l3extInstP": "name",
+    "l3extRsEctx": "tDn tnFvCtxName state",
+    "l3extSubnet": "ip scope",
+    "l3extLNodeP": "name",
+    "l3extLIfP": "name",
+    "l3extRsNodeL3OutAtt": "tDn rtrId state",
+    "l3extRsPathL3OutAtt": "tDn ifInstT addr encap state",
+    "l2extOut": "name",
+    "l2extInstP": "name",
+    "l2extRsEBd": "tDn tnFvBDName encap state",
+    "l2extLNodeP": "name",
+    "l2extLIfP": "name",
+    "l2extRsPathL2OutAtt": "tDn state",
+}
+REQUIRED = ("fabricNode", "infraCont")
+PARTITIONED = {"l1PhysIf", "ethpmPhysIf", "tunnelIf", "bgpPeerEntry", "ospfAdjEp"}
+POD = re.compile(r"topology/pod-([1-9][0-9]*)")
+NODE = re.compile(POD.pattern + r"/node-([1-9][0-9]*)")
+_ID = r"[1-9][0-9]*"
+_NAME = r"[^/\[\]]+"
+_TENANT = rf"uni/tn-{_NAME}"
+_LINK_END = rf"({_ID})-({_ID})-({_ID})"
+_LINK = re.compile(rf"{POD.pattern}/lnkcnt-{_ID}/lnk-{_LINK_END}-to-{_LINK_END}")
+FABRIC_ROUTING_PROFILE = re.compile(rf"{_TENANT}/fabricExtConnP-{_ID}/fabricExtRoutingP-{_NAME}")
+_PATH = re.compile(
+    rf"{POD.pattern}/(?:paths-{_ID}(?:/extpaths-{_ID})?"
+    rf"|protpaths-{_ID}-{_ID}(?:/extprotpaths-{_ID}-{_ID})?)/pathep-\[(?P<port>{_NAME}(?:/{_NAME})*)\]"
+)
+_ATTACHMENTS = {
+    "l3extRsNodeL3OutAtt": ("l3extLNodeP", "rsnodeL3OutAtt", "fabricNode"),
+    "l3extRsPathL3OutAtt": ("l3extLIfP", "rspathL3OutAtt", "fabricPathEp"),
+    "l2extRsPathL2OutAtt": ("l2extLIfP", "rspathL2OutAtt", "fabricPathEp"),
+}
+_EXTERNAL = {
+    "l3extRsEctx": rf"{_TENANT}/out-{_NAME}/rsectx",
+    "l2extRsEBd": rf"{_TENANT}/l2out-{_NAME}/rseBd",
+}
+for _family, _prefix in (("l3ext", "out"), ("l2ext", "l2out")):
+    _out = rf"{_TENANT}/{_prefix}-{_NAME}"
+    _EXTERNAL.update({
+        _family + "Out": _out,
+        _family + "InstP": rf"{_out}/instP-{_NAME}",
+        _family + "LNodeP": rf"{_out}/lnodep-{_NAME}",
+        _family + "LIfP": rf"{_out}/lnodep-{_NAME}/lifp-{_NAME}",
+    })
+
+
+def attachment(name: str, row: dict) -> tuple[str, str] | None:
+    """Check the typed owner and embedded target, including nested port brackets."""
+    if name not in _ATTACHMENTS:
+        return None
+    owner, relation, target_class = _ATTACHMENTS[name]
+    parts = segments(row["dn"])
+    if not re.fullmatch(_EXTERNAL[owner], "/".join(parts[:-1])):
+        raise ValueError
+    target = row.get("tDn", "")
+    pattern = NODE if target_class == "fabricNode" else _PATH
+    if not pattern.fullmatch(target) or parts[-1] != f"{relation}-[{target}]":
+        raise ValueError
+    return owner, target_class
+
+
+def _external_identity(name: str, row: dict[str, str], parts: list[str]) -> None:
+    if attachment(name, row):
+        return
+    if name == "l3extSubnet":
+        owner = "/".join(parts[:-1])
+        if not re.fullmatch(_EXTERNAL["l3extInstP"], owner) and not FABRIC_ROUTING_PROFILE.fullmatch(owner):
+            raise ValueError
+        subnet = re.fullmatch(r"extsubnet-\[([^/\[\]]+/[0-9]+)\]", parts[-1])
+        if not subnet or subnet[1] != row.get("ip"):
+            raise ValueError
+    elif not re.fullmatch(_EXTERNAL[name], row["dn"]):
+        raise ValueError
+    if name in ("l3extRsEctx", "l2extRsEBd") and row.get("tDn"):
+        prefix = "ctx" if name == "l3extRsEctx" else "BD"
+        if not re.fullmatch(rf"{_TENANT}/{prefix}-{_NAME}", row["tDn"]):
+            raise ValueError
+
+
+def segments(dn: str) -> list[str]:
+    """A relation or path can embed a complete DN or interface name in brackets."""
+    if not dn or len(dn) > 4096 or not dn.isprintable() or any(c in dn for c in "\\?#%"):
+        raise ValueError
+    depth = start = 0
+    parts = []
+    for index, char in enumerate(dn):
+        if char == "[":
+            depth += 1
+        elif char == "]":
+            depth -= 1
+            if depth < 0:
+                raise ValueError
+        elif char == "/" and not depth:
+            parts.append(dn[start:index])
+            start = index + 1
+    parts.append(dn[start:])
+    if depth or any(part in ("", ".", "..") for part in parts):
+        raise ValueError
+    return parts
+
+
+def project(name: str, item: Any, root: str) -> dict[str, str]:
+    if not isinstance(item, dict) or list(item) != [name] or not isinstance(item[name], dict):
+        raise ValueError
+    attrs = item[name].get("attributes")
+    if not isinstance(attrs, dict) or not isinstance(attrs.get("dn"), str):
+        raise ValueError
+    row = {"dn": attrs["dn"]}
+    for key in FIELDS[name].split():
+        if key in attrs:
+            value = attrs[key]
+            if type(value) not in (str, int):
+                raise ValueError
+            row[key] = str(value)
+    dn = row["dn"]
+    parts = segments(dn)
+    if root and not dn.startswith(root + "/"):
+        raise ValueError
+    if name == "fabricNode":
+        match = NODE.fullmatch(dn)
+        if not match or match[2] != row.get("id") or not row.get("role", "").strip():
+            raise ValueError
+    elif name == "fabricPod":
+        match = POD.fullmatch(dn)
+        if not match or match[1] != row.get("id"):
+            raise ValueError
+    elif name == "fabricPathEp":
+        match = _PATH.fullmatch(dn)
+        if not match or match["port"] != row.get("name"):
+            raise ValueError
+    elif name == "fabricLink":
+        match = _LINK.fullmatch(dn)
+        endpoints = tuple(row.get(k) for k in ("n1", "s1", "p1", "n2", "s2", "p2"))
+        if not match or match.groups()[1:] != endpoints:
+            raise ValueError
+    elif name.startswith(("l2ext", "l3ext")):
+        _external_identity(name, row, parts)
+    else:
+        match = NODE.fullmatch("/".join(parts[:3]))
+        if not match or len(parts) < 4 or parts[3] != ("av" if name.startswith("infra") else "sys"):
+            raise ValueError
+        if name == "topSystem" and (row.get("podId"), row.get("id")) != match.groups():
+            raise ValueError
+    return row

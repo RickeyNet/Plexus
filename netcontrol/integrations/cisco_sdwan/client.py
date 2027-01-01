@@ -4,15 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
-import math
 import re
 import secrets
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime
-from email.utils import parsedate_to_datetime
 from ipaddress import IPv4Address
 from typing import Any
 from uuid import UUID
@@ -24,6 +21,8 @@ from netcontrol.integrations.http_common import (
     certificate_refusal,
     clean_ca_pem,
     guard_api_host,
+    private_http_exchange,
+    rate_delay,
     retry_delay,
     validate_https_host,
 )
@@ -79,19 +78,6 @@ class CiscoSdwanApiError(RuntimeError):
         self.kind = kind
         self.stop = stop
         self.read = read
-
-
-def _rate_delay(attempt: int, response: httpx.Response) -> float:
-    # The common helper caps Retry-After. Manager may ask for a longer pause.
-    value = response.headers.get("retry-after", "").strip()
-    delay = retry_delay(attempt, rate_limited=True)
-    with suppress(ValueError):
-        seconds = float(value)
-        if math.isfinite(seconds) and seconds >= 0:
-            return max(1.0, seconds)
-    with suppress(TypeError, ValueError, OverflowError, OSError):
-        return max(1.0, parsedate_to_datetime(value).timestamp() - time.time())
-    return delay
 
 
 def _json(response: httpx.Response) -> Any:
@@ -196,28 +182,12 @@ class CiscoSdwanClient:
             url = httpx.URL(self.base_url + path, params=params)
         except (UnicodeError, httpx.InvalidURL):
             raise CiscoSdwanApiError("Invalid Manager continuation") from None
-        # httpx logs the URL at INFO and httpcore can log response cookies
-        # at DEBUG. Silence only this exchange, not other tasks' HTTP logs.
-        task = asyncio.current_task()
-
-        def other_task(record: logging.LogRecord) -> bool:
-            try:
-                return asyncio.current_task() is not task
-            except RuntimeError:
-                return True
-
-        loggers = [logging.getLogger(name) for name in ("httpx", "httpcore.http11", "httpcore.http2")]
-        for logger in loggers:
-            logger.addFilter(other_task)
-        try:
+        with private_http_exchange():
             return await send_request(
                 method, str(url), data=self._credentials if path == LOGIN else None,
                 headers=headers, verify=self._verify, transport=self._transport,
                 max_bytes=MAX_BYTES, timeout_s=30,
             )
-        finally:
-            for logger in loggers:
-                logger.removeFilter(other_task)
 
     async def _request(self, path: str, params: dict[str, str] | None = None) -> httpx.Response:
         session_change = path in (LOGIN, LOGOUT)
@@ -254,7 +224,7 @@ class CiscoSdwanClient:
                 status = response.status_code
                 if status == 429:
                     self.stats["rate_limited"] += 1
-                    await self._pause(_rate_delay(attempt, response))
+                    await self._pause(rate_delay(attempt, response))
                     if attempt == 3 or session_change:
                         raise CiscoSdwanApiError("Manager rate limit reached", "rate_limit", stop=True)
                     self.stats["retries"] += 1

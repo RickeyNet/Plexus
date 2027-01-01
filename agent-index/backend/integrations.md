@@ -31,6 +31,8 @@ Vendor APIs, snapshots, availability, software, CVEs and alert feeds.
 
 ## Package shape (verified)
 
+`cisco_aci/`: gated APIC collector.
+
 | Package | client | collector | normalize | sample | Other |
 |---|---|---|---|---|---|
 | `meraki/` | `client.py` | `collector.py` (`collect_organization`, `read_statuses`) | yes (+`status_snapshot`) | yes | `forwarding.py` (path-trace schema), `enrich.py`, `unified.py`, `html_export.py`, `alerts.py`, `compliance.py`, `uplink_metrics.py`, `vpn_stats.py`, `floor_plans.py` (AP planner import reads: floor plans, AP positions, radios, the floor image download), `address_use.py` (online clients in an MX's client VPN pools, for the lease feed; not in the offline path tracer) |
