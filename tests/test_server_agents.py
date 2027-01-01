@@ -534,6 +534,48 @@ async def test_windows_storage_alert_survives_incomplete_reports_then_recovers()
     assert await open_metrics(host) == []  # Windows sends no SMART posture report
 
 
+@pytest.mark.parametrize("kind", ["physical_disks", "pools", "virtual_disks"])
+@pytest.mark.asyncio
+async def test_windows_storage_alert_needs_healthy_count_beyond_detail_limit(kind):
+    host, token = await enrolled("win-storage-large", "192.0.2.39")
+    client = agent_client()
+    report = windows_health(**WINDOWS_OK)
+    checks = report["storage"]["windows"]
+    checks["physical_disks"]["items"][0]["health"] = "healthy"
+    check = checks[kind]
+    limit = protocol.MAX_DISKS if kind == "physical_disks" else protocol.MAX_ARRAYS
+    total = limit + 1
+    check.update(total=total, items=[{"name": f"Device {i}", "health": "healthy"} for i in range(limit)])
+    check["items"][0]["health"] = "failed"
+    check["healthy_count"] = total - 1
+    assert send(client, token, report) == 204
+    assert await open_metrics(host) == ["server_storage"]
+
+    async def still_open():
+        await silent_for(host, 30)
+        assert send(client, token, report) == 204
+        assert await open_metrics(host) == ["server_storage"]
+
+    # The same count with healthy details means the omitted device is unknown or faulty.
+    check["items"][0]["health"] = "healthy"
+    await still_open()
+    del check["healthy_count"]  # Older agent: no proof about the omitted device.
+    await still_open()
+
+    # The count cannot override a visible unknown or a list cut below the limit.
+    check["healthy_count"] = total
+    check["items"][0]["health"] = "unknown"
+    await still_open()
+    check["items"][0]["health"] = "healthy"
+    last = check["items"].pop()
+    await still_open()
+
+    check["items"].append(last)
+    await silent_for(host, 30)
+    assert send(client, token, report) == 204
+    assert await open_metrics(host) == []
+
+
 @pytest.mark.asyncio
 async def test_windows_alerts_raise_and_resolve_and_history_is_kept():
     host, token = await enrolled("win-alerts", "192.0.2.32")
