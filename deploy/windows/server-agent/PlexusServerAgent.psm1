@@ -385,9 +385,29 @@ function Get-PlexusPendingUpdates {
     return $rows.ToArray()  # callers wrap it in @(): one update or none must stay a list
 }
 
+function Get-PlexusAutomaticUpdates {
+    return New-Object -ComObject 'Microsoft.Update.AutoUpdate'
+}
+
+function Get-PlexusUnattendedCheck {
+    # WUA AutomaticUpdatesNotificationLevel: only scheduled installation (4)
+    # installs automatically. Do not coerce a missing or invalid level to 0.
+    try {
+        $automatic = Get-PlexusAutomaticUpdates
+        $level = $automatic.Settings.NotificationLevel
+        if ($level -isnot [int] -or $level -notin 0, 1, 2, 3, 4) {
+            throw (New-PlexusError 'unknown automatic update setting')
+        }
+        return [ordered]@{ status = 'ok'; configured = ($level -eq 4) }
+    } catch {
+        Write-PlexusFailure 'automatic updates' $_
+        return [ordered]@{ status = 'error' }
+    }
+}
+
 function Get-PlexusLastUpdateSearch {
     # When Windows last completed a search for updates (UTC), or null when it never has.
-    $automatic = New-Object -ComObject 'Microsoft.Update.AutoUpdate'
+    $automatic = Get-PlexusAutomaticUpdates
     $found = $automatic.Results.LastSearchSuccessDate
     if ($found -isnot [datetime] -or $found.Year -lt 2000) { return $null }
     return [datetime]::SpecifyKind($found, [DateTimeKind]::Utc)
@@ -600,8 +620,8 @@ function Get-PlexusInstalledUpdates {
 }
 
 function New-PlexusPostureReport {
-    # The exact build and the installed updates, pending updates, a needed
-    # restart, the firewall profiles and Microsoft Defender.
+    # The exact build, installed and pending updates, restart flag, automatic
+    # installation setting, firewall profiles and Microsoft Defender.
     param($Settings)
     $report = [ordered]@{ schema_version = 1; kind = 'posture'; distro = 'windows'; source = 'windows' }
     try {
@@ -613,6 +633,7 @@ function New-PlexusPostureReport {
         Write-PlexusFailure 'operating system' $_
     }
     $report.updates = Get-PlexusUpdateCheck -Settings $Settings
+    $report.unattended = Get-PlexusUnattendedCheck
     $report.packages = Get-PlexusInstalledUpdates
     $report.firewall = Get-PlexusFirewallCheck
     $report.defender = Get-PlexusDefenderCheck

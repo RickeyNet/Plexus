@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Monitoring: **Readings** and the device **Overview** now show whether [Windows Server](docs/windows-server-monitoring.md) is configured to install updates automatically. Update the Windows service to 0.8.0 or later for this reading. Older services and unreadable settings show **Unknown**.
 - Fixed: Opening a device’s **Overview** as an administrator no longer logs a 404 when the device has no server agent. Enrolled devices still show their readings.
 - Fixed: [Windows Server](docs/windows-server-monitoring.md) health reports continue when Plexus rejects a report with log events. The service retries once without events and keeps them for the next run.
 - Fixed: [Windows Server](docs/windows-server-monitoring.md) health reports now include the update revision when available, so they show the same exact build as security posture reports.

@@ -66,6 +66,7 @@ Describe 'Windows server agent' {
             [pscustomobject]@{ Title = 'Example Driver Update'; Articles = @() }
         )
         $global:PlexusTestRestart = $true
+        $global:PlexusTestNotificationLevel = 4
         $global:PlexusTestFirewall = @(
             [pscustomobject]@{ Name = 'Domain'; Enabled = 'True'; DefaultInboundAction = 'Block' }
             [pscustomobject]@{ Name = 'Private'; Enabled = 1; DefaultInboundAction = 4 }
@@ -121,6 +122,10 @@ Describe 'Windows server agent' {
         Mock -ModuleName PlexusServerAgent Get-PlexusLastUpdateSearch {
             if ($global:PlexusTestFail -contains 'LastSearch') { throw (New-Object System.UnauthorizedAccessException 'secret detail') }
             $global:PlexusTestSearched
+        }
+        Mock -ModuleName PlexusServerAgent Get-PlexusAutomaticUpdates {
+            if ($global:PlexusTestFail -contains 'AutomaticUpdates') { throw (New-Object System.UnauthorizedAccessException 'secret detail') }
+            [pscustomobject]@{ Settings = [pscustomobject]@{ NotificationLevel = $global:PlexusTestNotificationLevel } }
         }
         Mock -ModuleName PlexusServerAgent Get-PlexusRestartRequired {
             if ($global:PlexusTestFail -contains 'Restart') { throw (New-Object System.UnauthorizedAccessException 'secret detail') }
@@ -766,6 +771,37 @@ Describe 'Windows server agent' {
             ConvertTo-PlexusJson (New-PlexusPostureReport -Settings $Settings) | Should -BeExactly $expected
         }
 
+        It 'reports automatic installation as <Configured> for notification level <Level> even if the search fails' -ForEach @(
+            @{ Level = 0; Configured = $false }
+            @{ Level = 1; Configured = $false }
+            @{ Level = 2; Configured = $false }
+            @{ Level = 3; Configured = $false }
+            @{ Level = 4; Configured = $true }
+        ) {
+            $global:PlexusTestNotificationLevel = $Level
+            $global:PlexusTestFail = @('Updates')
+            $report = New-PlexusPostureReport -Settings $Settings
+            $report.updates.status | Should -BeExactly 'error'
+            $report.unattended.status | Should -BeExactly 'ok'
+            $report.unattended.configured | Should -BeOfType [bool]
+            $report.unattended.configured | Should -Be $Configured
+        }
+
+        It 'leaves automatic installation unknown for <Why> without losing pending updates' -ForEach @(
+            @{ Why = 'a missing level'; Level = $null }
+            @{ Why = 'a negative level'; Level = -1 }
+            @{ Why = 'a new level'; Level = 5 }
+            @{ Why = 'a string'; Level = '4' }
+            @{ Why = 'a boolean'; Level = $false }
+            @{ Why = 'a fractional number'; Level = 3.9 }
+        ) {
+            $global:PlexusTestNotificationLevel = $Level
+            $report = New-PlexusPostureReport -Settings $Settings
+            $report.unattended.status | Should -BeExactly 'error'
+            $report.unattended.Contains('configured') | Should -Be $false
+            $report.updates.total | Should -Be 2
+        }
+
         It 'counts the pending updates and names each by its article number' {
             $check = Get-PlexusUpdateCheck -Settings $Settings
             $check.status | Should -BeExactly 'ok'
@@ -988,23 +1024,23 @@ Describe 'Windows server agent' {
 
         It 'sends nothing as clean when every read fails' {
             $global:PlexusTestFail = @(
-                'Win32_OperatingSystem', 'Win32_Service', 'Updates', 'LastSearch', 'Restart', 'Firewall',
+                'Win32_OperatingSystem', 'Win32_Service', 'Updates', 'LastSearch', 'Restart', 'AutomaticUpdates', 'Firewall',
                 'MSFT_NetConnectionProfile', 'MSFT_MpComputerStatus', 'Win32_QuickFixEngineering', 'Revision'
             )
             $report = New-PlexusPostureReport -Settings $Settings
             $report.kind | Should -BeExactly 'posture'
             $report.Contains('release') | Should -Be $false
             $report.Contains('kernel') | Should -Be $false
-            foreach ($name in 'updates', 'packages', 'firewall', 'defender') {
+            foreach ($name in 'updates', 'unattended', 'packages', 'firewall', 'defender') {
                 $report[$name].status | Should -BeExactly 'error'
                 $report[$name].Count | Should -Be 1
             }
         }
 
         It 'logs the kind of error and never its text or an update title' {
-            $global:PlexusTestFail = @('Updates', 'Firewall', 'MSFT_MpComputerStatus')
+            $global:PlexusTestFail = @('Updates', 'AutomaticUpdates', 'Firewall', 'MSFT_MpComputerStatus')
             $null = New-PlexusPostureReport -Settings $Settings
-            Should -Invoke -ModuleName PlexusServerAgent Write-PlexusLog -Times 3 -Exactly
+            Should -Invoke -ModuleName PlexusServerAgent Write-PlexusLog -Times 4 -Exactly
             Should -Invoke -ModuleName PlexusServerAgent Write-PlexusLog -Times 0 -Exactly -ParameterFilter {
                 $Message -like '*secret detail*' -or $Message -like '*Cumulative*'
             }

@@ -1363,6 +1363,7 @@ def test_windows_posture_report_is_valid_and_each_reading_is_kept():
     ]
     assert report.defender.model_dump() == DEFENDER_OK
     kept = stored(windows_posture())
+    assert kept["unattended"] == {"status": "ok", "configured": True}
     # The public profile is off and open, but no connected network uses it.
     assert endpoints.posture.firewall_condition(kept["firewall"]) == (None, None)
     assert endpoints.posture.defender_condition(kept["defender"]) == (None, None)
@@ -1373,6 +1374,18 @@ def test_windows_posture_report_is_valid_and_each_reading_is_kept():
         "server_defender_protected": 1.0,
         "server_defender_signature_age_days": 1.0,
     }
+
+
+@pytest.mark.parametrize("check", [{"status": "ok", "configured": False}, {"status": "error"}, None])
+def test_automatic_update_reading_preserves_false_failure_and_older_reports(check):
+    for report in (windows_posture(unattended=None), posture_report()):
+        if check is not None:
+            report["unattended"] = check
+        kept = stored(report)
+        if check is None:
+            assert "unattended" not in kept
+        else:
+            assert kept["unattended"] == check
 
 
 @pytest.mark.parametrize(
