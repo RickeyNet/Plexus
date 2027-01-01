@@ -62,4 +62,4 @@ docs: `docs/jobs.md` ("Isolated Ansible runs"), `deploy/DEPLOYMENT.md`. Design:
 | No network limit for ordinary central runs (design step 5): they can reach the host and what it reaches. `hello` reports `firewall: false`, mode `open`. Assigned jobs bypass this network. | `deploy/plexus-runner-broker.py` (`ensure_network`) |
 | A registry (`--image`) update alone carries neither the run image nor the service. Fresh bootstrap and air-gap installs include both and write `required`. | `deploy/airgap/`, `deploy/upgrade.sh`, `.github/workflows/release.yml` |
 | No custom image builds yet; **Settings** does not show the service status. | `routes/ansible_runner_backend.py` |
-| Against the design's text: the container starts without `--rm` (the service reads its out-of-memory state, then removes it) and without a fixed address. | `deploy/plexus-runner-broker.py` (`run_command`) |
+| Unlike the design, the run container starts without a fixed address. | `deploy/plexus-runner-broker.py` (`run_command`) |

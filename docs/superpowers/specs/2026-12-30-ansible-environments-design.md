@@ -227,7 +227,7 @@ run by the host's `python3`.
    the firewall rules for that address, and starts the container:
 
    ```
-   docker run --rm -i --init
+   docker run -i --init
      --name plexus-run-<job id>-<random>   --label plexus.run=<job id>
      --user 1000:1000  --read-only  --cap-drop ALL
      --security-opt no-new-privileges
@@ -258,10 +258,13 @@ run by the host's `python3`.
    `on_event`, and skips the zip of artifacts the worker sends at the end
    (never unpacked: a zip from an untrusted side is a path-traversal
    risk, and Plexus needs nothing from it).
-8. The container ends and `--rm` removes it with its memory file systems.
-   The broker removes the firewall rules, frees the address, sends
-   `ended` and closes. The app finishes the job from the events, as
-   `_host_results` does today.
+8. When the container exits, its memory file systems disappear. The broker
+   keeps the stopped container long enough to read `State.ExitCode` and
+   `State.OOMKilled` with `docker inspect`. The exit code alone cannot
+   distinguish a memory kill from a manual kill. The broker then removes
+   the container with `docker rm -f -v`, removes the firewall rules, frees
+   the address, sends `ended` and closes. The app finishes the job from
+   the events, as `_host_results` does today.
 
 **A run lives no longer than its connection.** If the connection closes
 before `ended` (the app stopped, crashed or was replaced by an update), the
@@ -282,7 +285,7 @@ values; step 3 measures a real run and corrects them and
 
 | Limit | Default | Host maximum (default) | Enforced by | What the job says |
 |---|---|---|---|---|
-| Memory (no swap on top) | 1 GiB | 2 GiB | Docker (cgroup) | "The run used more than 1 GiB of memory and was stopped" (from the container's `OOMKilled` state) |
+| Memory (no swap on top) | 1 GiB | 2 GiB | Docker (cgroup) | "The run used more than 1024 MiB of memory and was stopped" when the broker reads `State.OOMKilled = true` before removing the container |
 | Memory file systems (`/runner`, `/tmp`) | 256 MiB together | 1 GiB | Docker; counted in the memory limit | Ansible's own "no space" error |
 | Processes | 512 | 2048 | Docker `--pids-limit` | Ansible's own fork error |
 | CPU | 2 | all | Docker `--cpus` | Nothing: the run is slower |
@@ -389,12 +392,12 @@ every outcome ends the job; none leaves it `running`.
 
 | What dies | Who notices | Job | Left behind |
 |---|---|---|---|
-| The run container: out of memory, a crash, killed by hand | The broker: the container exits without the end mark. It reads the exit code and `OOMKilled` | `failed`, `end_reason = interrupted`, a line naming the cause. Hosts without a result count as failed | Nothing: `--rm`, rules removed |
+| The run container: out of memory, a crash, killed by hand | The broker: the container exits without the end mark. It inspects the stopped container for the exit code and `State.OOMKilled` before removal | `failed`, `end_reason = interrupted`, a line naming the cause. Hosts without a result count as failed | The broker removes the container and its firewall rules and frees the address |
 | The broker: crash, `systemctl restart`, an update of its file | The app: the connection closes without `ended` | The same, with "the runner service stopped" | The containers outlive the broker for a moment. On start the broker removes every container labelled `plexus.run`, its rules and its addresses before it listens. The unit has `Restart=on-failure` |
-| Docker itself, or the host | Docker restart: the broker sees its containers gone, sends `ended`. Host reboot: nobody; the app's start-up reap marks the jobs, as today | The same | The broker's start-up sweep |
+| Docker itself, or the host | Docker restart: the broker sees `docker run` exit and sends `ended`. Host reboot: nobody; the app's start-up reap marks the jobs, as today | The same | The broker retries cleanup for that run when Docker returns. After a reboot the broker's start-up sweep takes over |
 | The app (the reader) | The broker: the connection closes | The app's start-up reap, as today | The broker stops the container (the connection rule) |
 
-- **Nothing is retried.** A playbook that changed half its devices must
+- **Only cleanup is retried.** A playbook that changed half its devices must
   not run again by itself; the operator reruns. This is the existing rule
   of the reap.
 - **Broker not there at job start** (not installed, stopped, socket
