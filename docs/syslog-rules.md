@@ -957,9 +957,10 @@ with `logging source-interface` on Cisco IOS.
   guide could not be read), so no tag or program to match them is known.
   Custom **Contains** rules work on them; APC UPS state changes also
   arrive as SNMP traps.
-- API-polled platforms (Cato, AWS, Azure, GCP, Meraki, Cisco FMC,
-  Panorama, Appgate) send no syslog to Plexus; their state comes from the
-  scheduled collections and, for Meraki, its alert feed
+- API integrations (Cato, AWS, Azure, GCP, Meraki, Cisco FMC,
+  Cisco ACI, Panorama, Appgate) do not depend on syslog. For example,
+  Cisco ACI state comes from collection and [APIC faults](cisco-aci.md#apic-faults)
+  arrive through a separate feed
   ([Vendor Monitoring Coverage](vendor-monitoring-coverage.md)).
 - Threshold counters and pending configuration-change runs are kept in
   memory. At start Plexus rebuilds them from the stored messages: the

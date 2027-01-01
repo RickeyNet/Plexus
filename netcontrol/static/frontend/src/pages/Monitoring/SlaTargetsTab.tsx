@@ -321,7 +321,9 @@ function SlaTargetFormModal({ target, onClose }: { target: SlaTarget | null; onC
                 ))}
               </select>
               <div className="text-muted" style={{ fontSize: '0.8em', marginTop: '0.25rem' }}>
-                Uptime works for everything an integration tracks. Latency, jitter and packet loss are available when reported for OPNsense gateways, Cato WAN links, Meraki AutoVPN tunnels and Cisco Catalyst SD-WAN tunnels. Meraki uplinks report latency and loss only. Other targets for these metrics show no data.
+                {uptimeOnly
+                  ? 'Cisco ACI supports uptime targets for devices and connections. Use metric rules for health scores.'
+                  : 'Latency, jitter and packet loss are available when reported for OPNsense gateways, Cato WAN links, Meraki AutoVPN tunnels and Cisco Catalyst SD-WAN tunnels. Meraki uplinks report latency and loss only. Other targets for these metrics show no data.'}
               </div>
             </div>
           </>

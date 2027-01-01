@@ -46,7 +46,7 @@ export const ALERTS_BASE = '/monitoring/alerts';
 /** The muted line above the one Alerts list: what it holds and how to narrow it. */
 export const ALERTS_NOTE =
   'Every alert in one list: raised on inventory devices by the polls, the rules, traps and syslog, on probes and ' +
-  'path tests, and the alerts Meraki, Cato, AWS, Azure and Cisco Catalyst SD-WAN report, with the findings of the Cato checks. The Source ' +
+  'path tests, and the alerts Meraki, Cato, AWS, Azure, Cisco ACI and Cisco Catalyst SD-WAN report, with the findings of the Cato checks. The Source ' +
   'filter keeps one kind; a vendor feed or check adds its own entries below the list. The feed settings are under ' +
   'Configure > Rules (Kind: Vendor alert feeds).';
 
@@ -82,7 +82,8 @@ export const AVAILABILITY_VIEWS: MonitoringSubTab<AvailabilityView>[] = [
     feature: 'monitoring',
     note:
       'When the sites, devices, uplinks, tunnels and cloud connections the integrations report were up or down, ' +
-      'from source collections and cloud discoveries. For Cisco Catalyst SD-WAN, collections update availability ' +
+      'from source collections and cloud discoveries. Cisco ACI collections update device and connection states ' +
+      'and health scores. APIC faults appear separately under Alerts. For Cisco Catalyst SD-WAN, collections update availability ' +
       'and tunnel quality. Manager alarms arrive separately under Alerts. Meraki, Cato, AWS and Azure states ' +
       'are also refreshed between collections by status reads (Settings > Monitoring).',
   },

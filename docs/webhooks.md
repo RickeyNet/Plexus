@@ -189,7 +189,7 @@ notification channels including the SMTP server of an email channel, SIEM
 sinks, federation peers, secrets providers including the AWS Secrets
 Manager endpoint URL, identity providers, the RADIUS, TACACS+ and LDAP
 servers, the application syslog forwarder, sync connections, Git data
-sources, and the topology source APIs: FMC, Panorama, Appgate, OPNsense, F5 BIG-IP,
+sources, and the topology source APIs: FMC, Cisco ACI, Panorama, Appgate, OPNsense, F5 BIG-IP,
 Cato, Meraki and the FDM API of a Cisco FTD host) first passes one guard
 (`netcontrol/routes/net_guard.py`):
 
@@ -228,7 +228,13 @@ certificate check, so a second DNS answer (DNS rebinding) cannot send it
 anywhere else. SIEM TCP and TLS sinks connect to the checked addresses
 the same way; a UDP sink sends to the first one.
 
-For topology sources, a refused address stops the collection. Direct
+For topology sources, a refused address stops the collection.
+[Cisco ACI](cisco-aci.md#add-and-schedule-a-source) needs a direct connection:
+Plexus picks the first approved address for the APIC session and checks
+it again on each request. If that address disappears or a proxy applies,
+the request fails. Use `NO_PROXY` for the APIC host.
+
+For other topology sources, direct
 connections, including those to F5 BIG-IP, use a checked address.
 If an environment proxy applies to a request (`HTTPS_PROXY`, subject to
 `NO_PROXY`), the proxy resolves the name and the connection is not pinned.

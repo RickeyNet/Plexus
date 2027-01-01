@@ -483,9 +483,9 @@ const ACI: SourceFormConfig = {
       kind: 'note',
       content: (
         <>
-          Use a local read-only APIC account with fabric inventory access. Plexus verifies the server certificate
-          and stores the password encrypted. Changing the APIC address, login or trusted CA clears the previous
-          configuration history.{' '}
+          Use a local read-only APIC account with fabric inventory access and a direct HTTPS connection.
+          Plexus verifies the server certificate and stores the password encrypted. Changing the APIC address,
+          login or trusted CA clears configuration history, availability, health scores and fault entries.{' '}
           <GuideLink guide="Cisco-ACI#account-and-permissions" newTab>
             Account and permissions (new tab)
           </GuideLink>

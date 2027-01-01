@@ -11,6 +11,7 @@ Related guides: [SLA monitoring](sla-monitoring.md),
 [Alert notification channels](alert-notification-channels.md),
 [Vendor monitoring coverage](vendor-monitoring-coverage.md),
 [Meraki alerts](meraki-alerts.md), [Cato alerts](cato-alerts.md),
+[Cisco ACI faults](cisco-aci.md#apic-faults),
 [Cisco Catalyst SD-WAN alarms](cisco-sdwan.md#manager-alarms), [Software versions](software-versions.md),
 [NetFlow / sFlow / IPFIX](flow-collector.md) and
 [Graph templates](graph-templates.md).
@@ -556,7 +557,9 @@ own (`netcontrol/monitoring_mode.py`, migration 0167):
   collections: the device the collection matched to the host, else the only
   one with its address, else the only one with its name; this runs at every
   import for that source and from `POST /api/sources/link-inventory-hosts`
-  for every source. It never changes a mode or replaces a link.
+  across sources. Automatic linking skips Cisco ACI and Cisco Catalyst
+  SD-WAN, which need an explicit source link. It never changes a mode or
+  replaces a link.
 - **Polling.** `source` and `off` hosts are never poll targets, centrally or
   on a remote poller (the poller's work list is built from the same
   targets); a remote poller polls a `ping` host ICMP only. **Poll Now** says
@@ -2747,7 +2750,7 @@ each new alert, at least as severe as **Run them for**
 
 ### Down root cause of collected entities
 
-The entities the integrations collect (Meraki, Cato, Cisco Catalyst SD-WAN, AWS, Azure, GCP, FMC,
+The entities the integrations collect (Meraki, Cato, Cisco ACI, Cisco Catalyst SD-WAN, AWS, Azure, GCP, FMC,
 Panorama, Appgate, OPNsense, F5 BIG-IP: see [Availability](#availability)) alert one
 by one when they go down. After each stored collection the server
 classifies the down entities with the same classifier as inventory hosts,
@@ -2756,7 +2759,7 @@ inventory hosts reported down:
 
 | Relation | Vendors |
 |---|---|
-| An uplink (WAN link, gateway or transport color) behind its device | Every vendor with uplinks (Meraki, Cato, Cisco Catalyst SD-WAN, OPNsense, FMC, Panorama, clouds) |
+| An uplink (WAN link, external port, gateway or transport color) behind its device | Every vendor with uplinks (Meraki, Cato, Cisco ACI, Cisco Catalyst SD-WAN, OPNsense, FMC, Panorama, clouds) |
 | A tunnel, VPN connection, circuit, peering or HA / peer link behind either tracked device at its ends (a cloud VPN connection or Direct Connect / ExpressRoute / Interconnect circuit behind its gateway when the gateway is a tracked node) | Every vendor |
 | A service, certificate or CARP group behind the device it runs on | OPNsense, cloud services that name a device |
 | A member behind its down pool; a pool behind its enabled virtual servers when all are down | F5 BIG-IP |
@@ -2827,7 +2830,7 @@ minutes:
 | AWS | Per region: instance status, VPN connections, transit gateway attachments, VPC peerings, Direct Connect connections and virtual interfaces |
 | Azure | ExpressRoute circuits, and the gateway connections and VNet peerings the discovery found |
 
-GCP, FMC, Cisco Catalyst SD-WAN, Panorama, Appgate, OPNsense and F5 BIG-IP have none yet (their states
+GCP, FMC, Cisco ACI, Cisco Catalyst SD-WAN, Panorama, Appgate, OPNsense and F5 BIG-IP have none yet (their states
 change with their collection; see
 [the coverage matrix](vendor-monitoring-coverage.md#source-status-reads)).
 
@@ -2954,7 +2957,7 @@ a line that says what it shows.
 | Tab | Sub-tabs (path) | What it shows |
 |---|---|---|
 | **Devices** | **Devices** (`/monitoring`), **Interfaces down** (`/monitoring/devices/interfaces`), **Wireless** (`/monitoring/devices/wireless`), **Wireless clients** (`/monitoring/devices/clients`), **Certificates** (`/monitoring/devices/certificates`) | Each inventory device with its latest poll ([Devices](#devices)); the down interfaces of every device ([Interfaces down](#interfaces-down)); the access points of the wireless controllers ([Wireless access points](#wireless-access-points)) and a search over the Meraki wireless clients; the TLS certificates of the inventory ([Certificates](#certificates)) |
-| **Alerts** | none: one list (`/monitoring/alerts`; one alert at `/monitoring/alerts/<id>`) | What is down right now, then every alert: raised on inventory devices by the polls, the alert, syslog and trap rules, on probes and path tests, and by the integrations, the alerts Meraki, Cato, Cisco Catalyst SD-WAN, AWS and Azure report and the Cato checks included; the **Source** filter keeps one kind ([Alerts](#alerts), [Vendor alerts](#vendor-alerts)) |
+| **Alerts** | none: one list (`/monitoring/alerts`; one alert at `/monitoring/alerts/<id>`) | What is down right now, then every alert: raised on inventory devices by the polls, the alert, syslog and trap rules, on probes and path tests, and by the integrations, the alerts Meraki, Cato, Cisco ACI, Cisco Catalyst SD-WAN, AWS and Azure report and the Cato checks included; the **Source** filter keeps one kind ([Alerts](#alerts), [Vendor alerts](#vendor-alerts)) |
 | **Events** | **Syslog & traps** (`/monitoring/events`), **Security (IDS)** (`/monitoring/events/security`) | The syslog messages and SNMP traps received, as they arrived ([Events](#events)); the intrusion detection events of OPNsense firewalls and Cato ([Security](#security)) |
 | **Availability & SLA** | **Devices** (`/monitoring/availability`), **Integrations** (`/monitoring/availability/integrations`), **SLA** (`/monitoring/availability/sla`) | When each inventory device and each site, uplink, tunnel or cloud connection the integrations report was up or down, with its outages ([Availability](#availability)); uptime, latency, jitter and loss against the SLA targets ([SLA Monitoring](sla-monitoring.md)) |
 | **Services** | **Services**, **Probes**, **Path tests** (`/monitoring/services`, `/monitoring/services/probes`, `/monitoring/services/path-tests`) | Services built from hosts, interfaces and probes, the synthetic probes and the scheduled traceroutes ([Synthetic probes and services](#synthetic-probes-and-services), [Path tests](#path-tests)) |
@@ -2972,6 +2975,10 @@ list as **Right now**, so a long list of interfaces down on the Dashboard is
 not missing from Monitoring. **Availability and SLA.** **Devices** and
 **Integrations** are the history of up and down; **SLA** compares the
 measured figures with the targets set under **Configure > SLA Targets**.
+For [Cisco ACI](cisco-aci.md#availability-and-sla), **Integrations** shows
+device and connection uptime and separate [health scores](cisco-aci.md#health-scores) for the fabric,
+tenants and endpoint groups. Set metric rules for scores. **Alerts > Source >
+Cisco ACI** shows APIC faults, which do not change availability.
 For [Cisco Catalyst SD-WAN](cisco-sdwan.md#availability-and-sla), open
 **Integrations** for controllers, WAN edges, sites, transport colors
 and directional tunnels. **Alerts > Source > Cisco Catalyst SD-WAN**
@@ -3307,7 +3314,7 @@ no source closed is acknowledged; every other acknowledged alert is
 resolved, at the time it cleared.
 
 **Alerts with no device.** A synthetic probe or path test with no inventory
-host, a vendor alert feed entry (Meraki, Cato, Cisco Catalyst SD-WAN, AWS, Azure) that no
+host, a vendor alert feed entry (Meraki, Cato, Cisco ACI, Cisco Catalyst SD-WAN, AWS, Azure) that no
 inventory host matched, a service, the SLA target of an integration entity
 with no inventory device, and a Cato check finding (egress, shared hosts)
 that matches no device raise an alert with no device: the row names the
@@ -3441,7 +3448,7 @@ or who resolved it. Click the metric, or **Details**, to open the alert's page.
   rule and its condition (only the rule number when the rule is on a group
   you cannot see), a trap or syslog rule, the SLA evaluation, the
   availability of a device an integration collects, or a Meraki, Cato,
-  Cisco Catalyst SD-WAN, AWS or Azure alert feed. Any other alert shows its alert type. A rule is a
+  Cisco ACI, Cisco Catalyst SD-WAN, AWS or Azure alert feed. Any other alert shows its alert type. A rule is a
   link that opens it in its editor (`/monitoring/configure?rule=<id>`).
 - **Value over time**: the value read and the threshold when it was raised,
   and the stored samples of the metric on the device from an hour before it
@@ -4548,7 +4555,7 @@ it holds only the column names. Text a spreadsheet could read as a formula is
 prefixed with an apostrophe.
 
 **Integrations** (`/monitoring/availability/integrations`) shows the same
-for what Meraki, Cato, FMC, Cisco Catalyst SD-WAN, Panorama, Appgate, OPNsense, vSphere, F5 BIG-IP,
+for what Meraki, Cato, FMC, Cisco ACI, Cisco Catalyst SD-WAN, Panorama, Appgate, OPNsense, vSphere, F5 BIG-IP,
 AWS, Azure and GCP report (sites, devices, uplinks, tunnels, services, cloud connections, each named by
 its type), with **Tracked**, **Up**, **Degraded**, **Down**, **Avg Uptime**
 and **Outages**, filtered by **Source**, **Type**, **State** and a search
@@ -4599,7 +4606,7 @@ each SLA target that applies to it with, when missed, by how much and
 against which target (an uptime target links the outages over its window),
 its outages and state changes over the period, the measurements, and the
 alerts raised about it (its state, failover, certificate expiry and SLA
-alerts and the vendor feed alerts about it: a Cato, Cisco Catalyst SD-WAN, AWS or Azure feed entry
+alerts and the vendor feed alerts about it: a Cato, Cisco ACI, Cisco Catalyst SD-WAN, AWS or Azure feed entry
 that names it, a Meraki alert of the Meraki device; each a link to the
 alert), with **All alerts of** it: the Alerts list kept to those, every
 state (`?subject_kind=entity&subject_ref=<key>`).

@@ -394,7 +394,8 @@ export function SourcesModal({
       <p className="text-muted" style={{ marginTop: 0, fontSize: "0.9rem" }}>
         Everything on the map comes from one of these sources. Meraki
         organizations, Cato accounts, Cisco FMCs, Palo Alto Panoramas, Appgate
-        SDP collectives, OPNsense firewalls, F5 BIG-IP appliances, Cisco Catalyst SD-WAN fabrics, AWS accounts, Azure subscriptions and GCP projects are
+        SDP collectives, OPNsense firewalls, F5 BIG-IP appliances, Cisco ACI and
+        Cisco Catalyst SD-WAN fabrics, AWS accounts, Azure subscriptions and GCP projects are
         read from their APIs. A VMware vCenter or ESXi host is read and listed
         here too; its hosts and virtual machines are not drawn on the map yet. All other devices, the ones in the inventory, are
         scanned over SNMP for their CDP and LLDP neighbors, and read over SSH
@@ -621,7 +622,7 @@ export function SourcesModal({
 
       <h4 style={{ margin: "1.25rem 0 0.5rem" }}>
         Collection history (Meraki, Cato, Cisco FMC, Palo Alto Panorama,
-        Appgate SDP, OPNsense, VMware vSphere, F5 BIG-IP and Cisco Catalyst SD-WAN)
+        Appgate SDP, OPNsense, VMware vSphere, F5 BIG-IP, Cisco ACI and Cisco Catalyst SD-WAN)
       </h4>
       {snapshots.error && !snapshots.data ? (
         <QueryError what="collection history" query={snapshots} />

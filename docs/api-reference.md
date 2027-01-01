@@ -291,8 +291,9 @@ collect again before listing or importing devices.
 
 For [Cisco ACI](cisco-aci.md#api), use `cisco_aci`. Only controllers,
 leaves and spines with a unique fabric address are importable. The device
-key is its full fabric node name within that source. After a login change,
-collect again before importing. Imported devices use source monitoring.
+key is its full node distinguished name within that source. After a login change,
+collect again before importing. Imported devices use `icmp_only` with
+monitoring mode `source`. A matching name or address alone cannot link a host.
 
 [ACI configuration history](cisco-aci.md#configuration-history) requires
 Topology and Config Backups read access with unrestricted inventory scope.
@@ -307,7 +308,7 @@ Both requests accept `q` for a case-insensitive text search.
 |--------|----------|-------------|
 | GET    | `/api/sources/{org_ref}/importable-devices` | The devices of the source's latest collection that have a usable management address: `devices` (each `key` (node id), `name`, `ip`, `model`, `serial`, `kind`, `site`, `platform`, `device_type` it would get, `capabilities` `{snmp_polling, config_backup}`, `existing` (the inventory host it already is, by address or by the collection's match, or null; includes `effective_monitoring_mode` for Cato Sockets)), `reason` (why the list is empty, else `""`), `provider`, `provider_note`, `snapshot_id`, `collected_at`, `suggested_group_name`, `max_devices`, `monitoring_enabled`. One device per address, sorted by name |
 | POST   | `/api/sources/{org_ref}/import-devices` | `{device_keys, group_id \| new_group_name, snmp_profile_id?, backup_credential_id?}`. Everything is validated before anything is written (keys of the latest collection, an existing group or a new top-level name not taken (409), an existing SNMP profile, a credential the caller may use, and a backup only for devices Config Backups can read). Adds the devices not in the inventory, assigns the SNMP profile to the group unless it already has another (`kept`), and creates a daily backup policy for the group unless it has one (`exists`). Existing hosts are reported under `skipped` and keep their group. `updated` lists existing Cato Sockets given the Socket device type or switched from `source` to `full` (`off` and `ping` are kept). Returns `group {id, name, created}`, `added`, `skipped`, `errors`, `counts`, `snmp_profile {status, profile_id, profile_name}`, `backup_policy {status, policy_id, name, interval_seconds, retention_days}`, `monitoring_enabled`, `monitoring_mode {mode, set_on}` (`full` for added Sockets, otherwise `source` on the new group (`group`) or on the added hosts of an existing group (`hosts`); `none` when nothing was added) and `source_links {linked, backfilled}` (each added or found host is linked to its source device; hosts with no link are matched best effort for this source). Audited. 409 when the source has never been collected |
-| POST   | `/api/sources/link-inventory-hosts` | Link the inventory hosts with no source link to a device of the stored collections of every source, best effort (the device the collection matched to the host, else the only one with its address, else the only one with its name). Never changes a mode or replaces a link. `{"ok": true, "checked", "linked"}`. Admin only. Audited |
+| POST   | `/api/sources/link-inventory-hosts` | Link inventory hosts with no source link to a collected device, best effort (the device the collection matched to the host, else the only one with its address, else the only one with its name). Skips Cisco ACI and Cisco Catalyst SD-WAN. Never changes a mode or replaces a link. `{"ok": true, "checked", "linked"}`. Admin only. Audited |
 
 ### OPNsense firewall rules
 Read-only views of an OPNsense firewall's filter rules, read from the `config.xml` its OPNsense collection stores as the config backup of its inventory host; the firewall is never contacted. Needs the `config-backups` feature and checks the caller's inventory group scope on the host (`404` outside it). Only parsed rules, aliases and NAT are returned, never the backup's text. See [opnsense-topology.md](opnsense-topology.md#firewall-rules-and-path-trace).
@@ -546,7 +547,7 @@ Read-only show commands on inventory devices. See [command-runner.md](command-ru
 | GET    | `/api/command-runs/{id}/compare/{other_id}/hosts/{host_id}` | `diffs` of one inventory device: `command`, `diff` (unified), `added`, `removed`; `secrets_masked` |
 
 ### Integration availability mutes
-Mutes of the entities the integrations collect (Meraki, Cato, FMC, Cisco Catalyst SD-WAN, Panorama, Appgate, OPNsense, vSphere, F5 BIG-IP, AWS, Azure, GCP). A muted entity is left off the Dashboard and raises no alert. See [meraki-topology.md](meraki-topology.md#muting).
+Mutes of the entities the integrations collect (Meraki, Cato, FMC, Cisco ACI, Cisco Catalyst SD-WAN, Panorama, Appgate, OPNsense, vSphere, F5 BIG-IP, AWS, Azure, GCP). A muted entity is left off the Dashboard and raises no alert. See [meraki-topology.md](meraki-topology.md#muting).
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
@@ -570,6 +571,12 @@ Which two alerts share one incident under a title you choose ([monitoring.md](mo
 | DELETE | `/api/monitoring/correlation-rules/{id}` | Returns `ok`; `404` when absent. Its incidents keep their alerts and title |
 
 ### Integration entity metrics and SLA
+
+For `provider=cisco_aci`, `entity_type=health`, `values` holds the
+[health score](cisco-aci.md#health-scores) history (`aci_fabric_health`,
+`aci_tenant_health` or `aci_epg_health`). Use metric rules for scores.
+ACI SLA targets accept only `uptime` for `device`, `link`, `uplink`,
+`tunnel` or `peering`, or all these types together.
 Latency, jitter and loss reported by an integration for an entity (OPNsense gateways: dpinger RTT, RTT deviation as jitter, loss), and SLA targets of integration entities. See [sla-monitoring.md](sla-monitoring.md#targets-on-integrations).
 
 For `provider=bigip`, the metrics response also includes `values` for

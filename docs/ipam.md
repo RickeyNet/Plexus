@@ -53,6 +53,9 @@ with several is held by each of them, for example **On-prem** and
 Only configured address space is a subnet. A range that something only
 refers to is never one:
 
+- [Cisco ACI](cisco-aci.md#topology-map-and-path-trace) uses learned
+  addresses and external security prefixes for path tracing. Neither
+  establishes subnet ownership in IPAM.
 - Of a cloud account only networks (a VPC, a VNet) and their subnets are
   listed, each with every range it holds (IPv4 and IPv6), not the
   destination of a route or a rule of a security group or of a network ACL.

@@ -31,10 +31,11 @@ poll pipeline below), `ping` (the poll pipeline, ICMP only), `source` (not
 polled: up / down is the state of the topology source device the host was
 imported from, so its availability, SLA and alerts are the topology
 pipeline's, for every provider that reports device entities: Meraki, Cato,
-FMC, Panorama, Appgate, OPNsense, vSphere, F5 BIG-IP, Cisco Catalyst SD-WAN, AWS, Azure and GCP alike) and `off`
+FMC, Panorama, Appgate, OPNsense, vSphere, F5 BIG-IP, Cisco ACI, Cisco Catalyst SD-WAN, AWS, Azure and GCP alike) and `off`
 (inventory only: no poll, no availability, no alert). The source import links
-the hosts it adds to their source device; older hosts are linked best effort
-by address or name. In **Map Sources > Import devices**, selecting an existing
+the hosts it adds to their source device. Automatic linking by address or
+name for older hosts skips Cisco ACI and Cisco Catalyst SD-WAN: both
+require an explicit source link. In **Map Sources > Import devices**, selecting an existing
 Cato Socket monitored from its source switches that host to `full` in its
 current group. Devices of AWS, Azure and GCP accounts are not offered by
 **Import devices** today, so their hosts get the link from that best-effort
@@ -207,6 +208,7 @@ never adds or removes an entity (`netcontrol/routes/source_status.py`,
 | Vendor / source | Status read | Calls per read | Notes |
 |---|---|---|---|
 | F5 BIG-IP | No | None | State, service traffic, health and certificate expiry are read on collection. The default inventory import uses source status, not a separate poll. |
+| Cisco ACI | No | None | Manual and scheduled collections update state and health scores. Imported devices use APIC status by default. The [fault feed](cisco-aci.md#apic-faults) does not refresh availability. |
 | Cisco Catalyst SD-WAN | No | None | Availability changes with each collection. The [Manager alarm feed](cisco-sdwan.md#manager-alarms) does not refresh it. Imported hosts use the source and device UUID, with no address-based linking or separate device poll by default. |
 | Cisco Meraki | Yes | `devices/statuses`, `uplinks/statuses`, `appliance/vpn/statuses` (3 organization calls, paginated) | Devices, uplinks, AutoVPN and third-party VPN tunnels. Same paced client as the alert poll. A refused uplink or VPN call is one warning (those keep their state); a refused device status call fails the read. |
 | Cato Networks | Yes | `accountSnapshot` sites query (1 GraphQL call; the reduced queries when the full one is refused, each one warning) | Sites, Sockets, WAN links and IPsec tunnels. |
@@ -226,6 +228,7 @@ acknowledge and Suppressions instead.
 | Vendor / source | Mute (entity or site, server-side, no alert or notification while muted) | Removed when gone at the source | Faster than the next collection |
 |---|---|---|---|
 | F5 BIG-IP | Yes | Devices, HA links and services require complete availability data, including member readings. Certificates require a complete assignment and file list. Incomplete reads preserve unseen records of the affected types. | No |
+| Cisco ACI | Yes | No. APIC can hide objects from the account. An unseen device or connection becomes unknown, not recovered or removed. | No |
 | Cisco Catalyst SD-WAN | Yes | No. A Manager account can lose visibility of devices and paths; missing entries become unknown. | No |
 | Cisco Meraki | Yes | Yes: devices at any stored collection; uplinks and tunnels when no organization-wide call failed | Yes, for a device that had an open Meraki alert: confirmed with one API call by the alert poll, about a minute |
 | Cato Networks | Yes | Yes, at a collection with no warnings (a refused `accountMetrics` link measurement aside) and no site marked not collected | No |
@@ -656,6 +659,7 @@ was checked against a live device.
 
 | Vendor / platform | Table source | Parsed into history | Distance / metric | Status | Notes |
 |---|---|---|---|---|---|
+| Cisco ACI | No installed route table | No | No | [Path Mode](cisco-aci.md#topology-map-and-path-trace) checks learned endpoints, connected subnets and contracts | External security prefixes select policy, not routes. ACI does not supply IPAM subnet holders. |
 | F5 BIG-IP | Self addresses and static routes from iControl REST | No | No | Map and path trace | [IPAM](ipam.md#where-subnets-come-from) lists connected self IP subnets, not static routes. The forwarding view comes from collection. No dynamic routes. |
 | Cisco IOS / IOS XE | SSH `show ip route` + `show ip route vrf *` | Yes | Yes | Yes | |
 | Cisco NX-OS | SSH `show ip route` + `vrf all` | Yes (best paths, ECMP) | Yes | Yes | |
@@ -720,6 +724,7 @@ reads), so down detection needs no per-vendor setup.
 
 | Source | Down alert | Root cause (unreachable behind) |
 |---|---|---|
+| [Cisco ACI](cisco-aci.md#availability-and-sla) | Yes, through topology availability | Fabric links behind their tracked ends; external ports, tunnels and routing neighbors behind their switch. No inferred outage from a contract or health score. |
 | Inventory hosts of every vendor (Cisco, Juniper, Arista, Fortinet, PAN-OS, HPE Aruba, Netgear, APC, OPNsense, ICMP-only and the rest) | Yes (`host_down`) | Yes, over CDP / LLDP / MAC-inferred links between inventory hosts and the manual "depends on" parents of a host or its group |
 | Meraki | Yes, through the topology availability tracker (`netcontrol/integrations/availability.py`) | Yes: devices behind their link layer neighbors, else the network's primary appliance; uplinks and AutoVPN / third-party tunnels behind their appliance. Not derived: a switch whose uplink is missing from the link layer (behind the appliance instead) |
 | Cato | Yes, as above | Yes: Sockets behind their site, the secondary Socket of an HA pair behind the primary, WAN links and tunnels behind their Socket, a site behind the inventory hosts of its Sockets. Not derived: the hosts a site serves (not collected) |
@@ -766,7 +771,7 @@ discovery reads, and Meraki switches through their source.
 |---|---|---|
 | SNMP-polled inventory hosts (Cisco IOS / IOS XE / NX-OS / ASA / FTD, Juniper, Arista, Fortinet, PAN-OS, HPE Aruba, Netgear, APC, OPNsense, Cato Sockets and the rest) | Yes | Yes |
 | ICMP-only and SSH-only inventory hosts (no interface table) | No (gap) | No (gap) |
-| API-collected entities (Meraki, Cato, FMC, Cisco Catalyst SD-WAN, Panorama, Appgate, OPNsense, vSphere, F5 BIG-IP, AWS, Azure, GCP) | No (gap): tracked entities have topology availability and SLA targets instead | No per-interface rules. BIG-IP has an appliance-wide count of down interfaces. SD-WAN transports are logical uplinks, not physical ports. |
+| API-collected entities (Meraki, Cato, FMC, Cisco ACI, Cisco Catalyst SD-WAN, Panorama, Appgate, OPNsense, vSphere, F5 BIG-IP, AWS, Azure, GCP) | No (gap): tracked devices and connections have topology availability and SLA targets instead | No per-interface rules. ACI uses port state to qualify links and external attachments. BIG-IP has an appliance-wide count of down interfaces. SD-WAN transports are logical uplinks, not physical ports. |
 
 Gaps for every vendor: an interface alert is not tied to a neighbor host
 that is down; an interface critical only through its neighbor link raises
@@ -934,6 +939,7 @@ in another (`netcontrol/integrations/pathtrace`, see `docs/path-trace.md`,
 
 | Vendor | Egress address of a flow to the internet | Public address of a resource as a trace destination | Filtering checked against the post-NAT source | Notes |
 |---|---|---|---|---|
+| [Cisco ACI](cisco-aci.md#topology-map-and-path-trace) | Unknown | No inbound translation modeled | No | An L3Out contract can block the flow. A permit cannot prove the installed route, handoff or reply beyond the border leaf. |
 | [Cisco Catalyst SD-WAN](cisco-sdwan.md#topology-map-and-path-trace) | Unknown. Centralized policy can select direct internet NAT through VPN 0 with a static route. | No inbound translation modeled | No | The trace stops at the internet boundary. Even if the request can leave, the reply and overall result are unknown. |
 | F5 BIG-IP | Virtual server automap or a SNAT pool where configured | Virtual address and port to one available pool member | Listener selection, not packet filters or iRule execution | [Path Mode](f5-big-ip.md#topology-map-and-path-trace) uses the collected forwarding view and reverses translations for replies. Route domain 0 only. |
 | Cato Networks | Yes: INTERNET network rules (`policy.wanNetwork`) evaluated at the Cato Cloud; NAT gives the allocated IP (`popLocations.allocatedIpList`, else the allocated IP's name), several candidates checked each; VIA / OPTIMIZED / NONE give an unknown public address (a PoP's shared address is not reported); rules that match only by name are listed | n/a | n/a | Custom category contents are not in the API (reported as not collected); BACKHAUL egress is not traced past the site. |
@@ -980,14 +986,14 @@ channels). See `docs/cato-topology.md`, "Shared Hosts check (Azure)".
 
 ## Vendor alert feeds
 
-Near-real-time ingestion of the vendor's own alerts, separate from the
-collections that feed availability: the vendor tells Plexus about a problem
-within about a minute instead of the next collection seeing it. Alerts are
+Plexus reads the vendor's own alerts separately from the collections that
+feed availability. The interval varies by feed. Alerts are
 persisted, deduplicated and raised server-side into `monitoring_alerts` (on a
 matched inventory host) or the notification channels.
 
 | Vendor / source | Alert feed | Status | Notes |
 |---|---|---|---|
+| [Cisco ACI](cisco-aci.md#apic-faults) | APIC `faultInst` every 900 s per live source by default | Yes | Current faults only. Acknowledgement, absence and recovery in a collection do not clear them. Recognized outages can share an alert with availability or the linked device. A short fault or clear can be missed. Requires separate fault read access. |
 | F5 BIG-IP | None | No | Plexus evaluates collected states, health and expiry. There is no separate event feed. |
 | [Cisco Catalyst SD-WAN](cisco-sdwan.md#manager-alarms) | Manager alarm pages and individual alarm details every 300 s per live source by default | Yes | Explicit Manager clears only. Alarms first seen cleared go straight to history. Recognized device and site outages share notifications with availability. Device matching requires recorded system IP ownership at alarm start. Initial 24-hour lookback can miss older active alarms; up to 25 outstanding details rechecked per poll. Requires Alarms read. Fields, timing and rule names not verified on a live fabric. |
 | Cisco Meraki | Assurance alerts polled every 60 s (`organizations/{id}/assurance/alerts`); optional webhook receiver (`POST /api/webhooks/meraki`) | Yes | `docs/meraki-alerts.md`. One alert per device and condition across both paths; device-down is not notified twice with the topology availability tracker. Checked end to end on invented data (`docs/meraki-alerts.md#checked-end-to-end`): poll and webhook ingestion, repeated deliveries, the degraded availability alert's message and **What Meraki reports** detail for MR, MS, MX, MG, MV and MT (Systems Manager and unknown types on the Meraki alert's page), unreadable or missing readings, and recovery. Gaps: a Meraki alert other than device-down and the degraded alert of the same device are both notified; no camera, Systems Manager or unknown-type detail beyond what the alert carries (no documented API call); not checked against a live organization. |
@@ -1147,7 +1153,8 @@ Monitoring > Events > Security (IDS) (`GET /api/monitoring/security-events`).
    reports an RTT for them is not known), the second Socket of a Cato HA
    pair (Cato aggregates the pair), Meraki third-party IPsec tunnels (no
    statistics in the API), FMC and Panorama (SD-WAN path metrics have no
-   confirmed API read). Not exposed by the vendor, so documented gaps with
+   confirmed API read). Cisco ACI collects connection states but no latency,
+   jitter or loss. Not exposed by the vendor, so documented gaps with
    synthetic probes (`docs/service-monitoring.md`) as the alternative: AWS
    VPN and Direct Connect, Azure gateway connections and ExpressRoute,
    GCP HA VPN and Interconnect, Appgate. Tunnel traffic still missing for
@@ -1168,7 +1175,7 @@ Monitoring > Events > Security (IDS) (`GET /api/monitoring/security-events`).
    well) as path trace destinations
    and egress check targets, so a Cato egress address is checked against
    their security groups too.
-6. Vendor alert feeds: Meraki, Cato (events feed), Cisco Catalyst SD-WAN (Manager alarms), AWS (CloudWatch alarms,
+6. Vendor alert feeds: Meraki, Cato (events feed), Cisco ACI (APIC faults), Cisco Catalyst SD-WAN (Manager alarms), AWS (CloudWatch alarms,
    AWS Health, EC2 status) and Azure (Azure Monitor alerts, Resource
    Health) are ingested between collections. Remaining: signals AWS only
    sends through EventBridge (VPN tunnel state, Direct Connect),
@@ -1194,6 +1201,9 @@ Monitoring > Events > Security (IDS) (`GET /api/monitoring/security-events`).
    [Cisco Catalyst SD-WAN](cisco-sdwan.md#what-has-not-been-verified) uses
    invented Manager responses. Account rights, readings, alarms, forwarding
    decisions and model mappings have not been verified on a live fabric.
+   [Cisco ACI](cisco-aci.md#what-has-not-been-verified) also uses invented
+   responses. No live qualification of APIC access, collection, faults,
+   audit attribution, path decisions or advisory responses.
 10. Polled routing and optics gaps: OSPFv3 neighbors, Cisco IPsec
     tunnels on NX-OS and IOS XR (no crypto MIB) and an on-demand crypto
     map tunnel that fails after its traffic had stopped (reads as idle), optics on FortiOS, AOS-CX and Netgear (no light-level table

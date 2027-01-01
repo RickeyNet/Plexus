@@ -24,6 +24,8 @@ firmware and security audit, and its config.xml as a configuration backup);
 see [opnsense-topology.md](opnsense-topology.md).
 [F5 BIG-IP](f5-big-ip.md) adds appliances, their failover peers and paths
 through virtual servers to pool members.
+[Cisco ACI](cisco-aci.md) adds controllers, leaves, spines, fabric links,
+endpoint groups and external connections.
 [Cisco Catalyst SD-WAN](cisco-sdwan.md) adds controllers, WAN edges, sites,
 transport colors and directed tunnels.
 AWS accounts, Azure subscriptions and
@@ -39,7 +41,7 @@ other hardening controls; see [meraki-compliance.md](meraki-compliance.md).
 
 1. Open **Network → Topology** and click **Sources** in the toolbar. The
    dialog lists everything that feeds the map (Meraki organizations, Cato
-   accounts, Cisco FMCs, Cisco Catalyst SD-WAN fabrics, Palo Alto Panoramas, Appgate SDP collectives, OPNsense
+   accounts, Cisco FMCs, Cisco ACI and Cisco Catalyst SD-WAN fabrics, Palo Alto Panoramas, Appgate SDP collectives, OPNsense
    firewalls, VMware vSphere, F5 BIG-IP appliances, AWS, Azure and GCP,
    neighbor discovery of the inventory, and **All other devices
    (SSH)**, which reads every inventory device the integrations do not
@@ -76,7 +78,7 @@ only `GET` requests and never changes Meraki configuration. The key is stored
 encrypted and is never returned by the API or shown in the UI again.
 
 **A key the server cannot read:** the key or password of each source (Meraki, Cato,
-FMC, Cisco Catalyst SD-WAN, Panorama, Appgate, OPNsense, vSphere, F5 BIG-IP) is encrypted with the install's key file,
+FMC, Cisco ACI, Cisco Catalyst SD-WAN, Panorama, Appgate, OPNsense, vSphere, F5 BIG-IP) is encrypted with the install's key file,
 `netcontrol.key`. A database that moved to an install with another key file
 (for example from a run from source to Docker Compose, which keeps its own
 key in the `plexus-db` volume) holds keys this server cannot decrypt. The
@@ -670,6 +672,7 @@ collection is marked *partial*; the rest of the data is still used.
 ## After adding a source
 
 Adding a Meraki organization, Cato account, Cisco FMC,
+[Cisco ACI fabric](cisco-aci.md#add-and-schedule-a-source),
 [Cisco Catalyst SD-WAN Manager](cisco-sdwan.md#add-and-manage-a-source), Palo Alto Panorama,
 Appgate SDP collective, OPNsense firewall or [F5 BIG-IP appliance](f5-big-ip.md)
 (admins: **Add source** at the top of the sidebar or
@@ -687,7 +690,7 @@ step; the source stays saved and a running collection carries on.
    says whether the source is collected on the schedule, and offers to turn
    the schedule on when it is off.
 3. **Import devices** (optional). The devices of the collection that have a
-   management address (a unique system IP for Cisco Catalyst SD-WAN) are
+   management address (a unique fabric IP for Cisco ACI or system IP for Cisco Catalyst SD-WAN) are
    listed with the device type each would get and
    what Plexus does with it once it is an inventory host. Only new devices
    are selected by default. Devices already in the inventory (same address,
@@ -696,7 +699,7 @@ step; the source stays saved and a running collection carries on.
    which you can select to switch to **Full** in place. For new devices choose:
    - **Inventory group**: a new top-level group, named after the source by
      default, or an existing one.
-   - For **F5 BIG-IP** and **Cisco Catalyst SD-WAN**, the import step ends with the device and group
+   - For **F5 BIG-IP**, **Cisco ACI** and **Cisco Catalyst SD-WAN**, the import step ends with the device and group
      selections. New devices use source status. The SNMP, backup policy
      and polling options below are not shown.
    - **SNMP profile**: an existing profile, assigned to the group for
@@ -720,6 +723,7 @@ What each source's devices become:
 | Meraki | MX, MS, MR, MG... with a LAN address, and the CDP/LLDP neighbors they report | ICMP-only (cloud-managed); a neighbor gets the driver its platform names (NX-OS, Junos...) when the reported platform says which | ping; a neighbor of a known platform is also polled over SNMP and, where its driver reads the configuration, backed up |
 | Cato | Sockets with an internal (LAN) address, each HA member on its own; IPsec sites are not devices | `cato_socket` | ping, SNMP polling once an SNMP profile is assigned; no backup |
 | Cisco FMC | managed FTDs (ASAs) with a management address | `cisco_ftd` (`cisco_asa`) | ping, SNMP polling; no backup (the configuration lives in the FMC) |
+| [Cisco ACI](cisco-aci.md#import-edit-and-delete) | controllers, leaves and spines with a unique fabric address, which may not be reachable | ICMP-only | use APIC status by default. The source and node distinguished name identify the import. Configuration history belongs to the source. |
 | Cisco Catalyst SD-WAN | controllers and WAN edges with a unique system IP, which may not be reachable | ICMP-only | use Manager status by default. A matching address or name alone cannot link an existing host. |
 | Palo Alto Panorama | managed firewalls with a management address | `paloalto_panos` | ping, SNMP polling; no backup (the configuration lives in Panorama) |
 | Appgate SDP | Controllers, Gateways and other appliances with an address | ICMP-only | ping |
@@ -738,7 +742,7 @@ scheduled discovery is on (it is off by default) with a button to turn it on.
 
 ## Scheduled collection
 
-Meraki organizations, Cato accounts, Cisco FMCs, Cisco Catalyst SD-WAN fabrics, Palo Alto Panoramas,
+Meraki organizations, Cato accounts, Cisco FMCs, Cisco ACI and Cisco Catalyst SD-WAN fabrics, Palo Alto Panoramas,
 Appgate SDP collectives, OPNsense firewalls, vSphere and F5 BIG-IP sources
 are collected on a schedule as well as by **Collect
 Now**, so their map, MAC tracking clients and availability stay current
@@ -779,7 +783,7 @@ Settings > Monitoring; 0: none). See
 
 ## Availability tracking
 
-Every stored collection of a Meraki organization, Cato account, Cisco FMC, Cisco Catalyst SD-WAN fabric,
+Every stored collection of a Meraki organization, Cato account, Cisco FMC, Cisco ACI fabric, Cisco Catalyst SD-WAN fabric,
 Palo Alto Panorama, Appgate SDP collective, OPNsense firewall, vSphere or
 F5 BIG-IP source, and every AWS, Azure or GCP
 discovery (scheduled or **Discover**), also records the state of what it
@@ -821,6 +825,7 @@ What is tracked, per source:
 | Meraki | appliances, switches, access points, cameras, sensors, cellular gateways | WAN uplinks, AutoVPN and third-party IPsec tunnels |
 | Cato | Sockets and IPsec sites | sites (connectivity status), Socket WAN uplinks, Socket and IPsec tunnels |
 | Cisco FMC | FTDs | outside uplinks, site-to-site tunnels, HA and cluster links |
+| [Cisco ACI](cisco-aci.md#availability-and-sla) | controllers, leaves and spines | fabric links, single-port external attachments (uplinks), tunnels and BGP or OSPF neighbors (peerings). Health scores have history but no uptime. |
 | Palo Alto Panorama | firewalls | uplinks, site-to-site tunnels, HA links |
 | Appgate SDP | Controllers, Gateways and other appliances | sites, appliance peer links |
 | [Cisco Catalyst SD-WAN](cisco-sdwan.md#availability-and-sla) | controllers and WAN edges | sites, transport colors per edge (uplinks), directional BFD sessions (tunnels) with latency, jitter and loss when reported |
@@ -1102,7 +1107,7 @@ How it behaves:
   (`retention_days`) are deleted.
 - Collections are what drive it: AWS, Azure and GCP follow the cloud
   discovery schedule (hourly by default, when enabled under Cloud
-  Visibility); Meraki, Cato, FMC, Cisco Catalyst SD-WAN, Panorama, Appgate, OPNsense, vSphere and F5 BIG-IP follow the source
+  Visibility); Meraki, Cato, FMC, Cisco ACI, Cisco Catalyst SD-WAN, Panorama, Appgate, OPNsense, vSphere and F5 BIG-IP follow the source
   collection schedule (see [Scheduled collection](#scheduled-collection))
   and **Collect Now** in the Sources dialog.
 
@@ -1293,7 +1298,7 @@ everything:
 | Meraki devices | was stored at all (a collection that cannot list the networks and devices fails and stores nothing) |
 | Meraki uplinks and tunnels | had no failed organization-wide call |
 | Cato, FMC, Panorama, Appgate | finished with no collection warnings and no site marked not collected (a Cato link measurement that was refused does not count) |
-| Cisco Catalyst SD-WAN | never on absence alone. A change in account visibility can hide devices or paths, so missing entities become unknown. |
+| Cisco ACI, Cisco Catalyst SD-WAN | never on absence alone. A change in account visibility can hide devices or paths, so missing entities become unknown. |
 | F5 BIG-IP | read the full availability data for devices, HA and services, including member status. Certificate removal depends separately on reading and matching certificate files and profile assignments |
 | OPNsense | finished with no collection warnings other than informational ones (a pending firmware update, audit findings, config.xml not stored, a CARP VIP in `INIT` or a CARP demotion) |
 | AWS, Azure, GCP | finished with no warnings and drew no *not collected* network (a peered VPC or VNet outside the collected accounts and regions). A cloud that always has such a peering never removes on its own: its gone entities stay `unknown` until the retention cleanup |

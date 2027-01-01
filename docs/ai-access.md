@@ -181,7 +181,7 @@ Regex patterns use RE2 syntax, at most 200 characters, tested line by line.
 
 | Tool | Arguments | Answers |
 |---|---|---|
-| `list_alerts` | `host`, `severity`, `state` (`active` or `all`), `source` (`meraki`, `cato`, `aws`, `azure`, `topology`), `search`, `since`, `until`, `limit`, `cursor` | Monitoring alerts and the feeds' own records: Meraki alerts, Cato events, AWS and Azure alerts and [Cisco Catalyst SD-WAN alarms](cisco-sdwan.md#manager-alarms). Omit `source` to include Manager alarms: the tool has no separate filter for them. `source` keeps the alerts one integration raised (`topology`: the availability of what the integrations collect); `search` matches the device or entity name, site, message or alert type |
+| `list_alerts` | `host`, `severity`, `state` (`active` or `all`), `source` (`meraki`, `cato`, `aws`, `azure`, `topology`), `search`, `since`, `until`, `limit`, `cursor` | Monitoring alerts and the feeds' own records: Meraki alerts, Cato events, AWS and Azure alerts, [Cisco ACI faults](cisco-aci.md#apic-faults) and [Cisco Catalyst SD-WAN alarms](cisco-sdwan.md#manager-alarms). Omit `source` to include APIC faults and Manager alarms: the tool has no separate filters for them. `source` keeps the alerts one integration raised (`topology`: the availability of what the integrations collect); `search` matches the device or entity name, site, message or alert type |
 | `get_device_health` | `host`, `hours` | Latest poll, minimum / average / maximum per metric over the window, failed polls, interface error counters |
 | `get_sla_status` | `target` | SLA targets, devices not meeting them, 30-day summary |
 | `list_outages` | `since`, `until`, `entity`, `limit`, `cursor` | Outages and up/down transitions across every tracked vendor |

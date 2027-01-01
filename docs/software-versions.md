@@ -320,7 +320,7 @@ use it:
    encryption key changed) is reported as such: enter it again.
 
 A sync asks Cisco about eligible releases of IOS, IOS XE, IOS XR, NX-OS, ASA, FTD, FMC
-and FXOS (Meraki is not in that query; see Meraki families below). One request is sent
+and FXOS (see below for the separate ACI queries and Meraki families). One request is sent
 per version, paced to stay inside Cisco's rate limits, so a fleet with
 twenty distinct Cisco versions takes about a minute. Every advisory Cisco
 answers with is stored with source **Cisco PSIRT**, the exact version it
@@ -975,7 +975,8 @@ After an update, a Meraki source that synced before reads `ok` with an empty
   relative to your own fleet. End of life is known for OPNsense (estimated
   from the release cadence, confirmed by the firewall), for VMware ESXi and
   vCenter Server 6.5 to 8.0 and Windows Server 2016 to 2025 on a Hyper-V
-  server, and selected [Catalyst SD-WAN releases](cisco-sdwan.md#software-versions-and-support)
+  server, and selected [Cisco ACI](cisco-aci.md#software-versions-and-support)
+  and [Catalyst SD-WAN releases](cisco-sdwan.md#software-versions-and-support)
   (lists of published dates built into Plexus, not feeds) and for
   the series an
   administrator enters; there is no end-of-life feed for the other vendors.
