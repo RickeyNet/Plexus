@@ -61,6 +61,10 @@ collections:
   - name: https://github.com/fortinet-ansible-dev/ansible-galaxy-fortios-collection.git
     type: git
     version: 5174d341626cb099a079b18276906f3f91f4a110
+  # arubanetworks.aoscx 4.4.0 (tag v4.4.0)
+  - name: https://github.com/aruba/aoscx-ansible-collection.git
+    type: git
+    version: 93159019f022c844f65d929a61b35cba6fd11fb0
   # dellemc.os10 1.1.1 (tag v1.1.1)
   - name: https://github.com/ansible-collections/dellemc.os10.git
     type: git

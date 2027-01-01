@@ -40,6 +40,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import re
@@ -70,6 +71,10 @@ _EXACT_VERSION = re.compile(r"^\d+\.\d+\.\d+$")
 _COLLECTION_NAME = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
 _GIT_URL = re.compile(r"^https://[^\s,#]+\.git$")
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
+
+# Review the SSH helper when updating arubanetworks.aoscx. This is the
+# 4.4.0 file after the Dockerfile removes automatic device provisioning.
+_AOSCX_SSH_SHA256 = "22156d775a36333cbdd184972ac679723c0e2b1b73f9d8b496c1e44b62ac2a79"
 
 
 def load_device_types(root: Path) -> ModuleType:
@@ -286,6 +291,16 @@ def check_installed(collections_dir: Path, device_types: ModuleType, pins: dict[
     for name in installed:
         if name not in pins:
             errors.append(f"{name} {installed[name]} is installed but not pinned in {PINS_FILE}")
+
+    if "arubanetworks.aoscx" in installed:
+        utils = base / "arubanetworks/aoscx/plugins/module_utils"
+        helper = utils / "aoscx.py"
+        if (
+            (utils / "aoscx_ztp.py").exists()
+            or not helper.is_file()
+            or hashlib.sha256(helper.read_bytes()).hexdigest() != _AOSCX_SSH_SHA256
+        ):
+            errors.append("arubanetworks.aoscx: expected the reviewed SSH helper without automatic device setup")
 
     for name, deps in dependencies.items():
         for dep, wanted in deps.items():

@@ -107,6 +107,16 @@ RUN ansible-galaxy collection install --no-deps -r requirements-ansible.yml -p /
     && chmod -R a+rX /usr/share/ansible \
     && rm -rf /root/.ansible
 
+# For both sources of arubanetworks.aoscx 4.4.0, keep commands and config
+# on the existing network_cli socket. Initial password setup does not belong
+# in a job. The --installed step below checks the resulting file's digest.
+RUN cd /usr/share/ansible/collections/ansible_collections/arubanetworks/aoscx/plugins/module_utils \
+    && sed -i -e '/^from .*\.aoscx_ztp import /,/^$/d' \
+              -e '/^_DEVICE_ZTP = False$/d' \
+              -e '/^    connection = Connection(module\._socket_path)$/,/^    return connection$/c\    return Connection(module._socket_path)  # Plexus: use only the configured session.' \
+              aoscx.py \
+    && rm aoscx_ztp.py
+
 COPY . .
 
 # What was installed is exactly what requirements-ansible.yml pins: the
