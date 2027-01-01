@@ -1,6 +1,6 @@
 @{
     RootModule        = 'PlexusServerAgent.psm1'
-    ModuleVersion     = '0.7.0'
+    ModuleVersion     = '0.7.1'
     GUID              = '6f0c1c1e-6a0b-4a55-9d0e-2a7f1d0c5b11'
     Author            = 'Plexus'
     Description       = 'Read-only, push-only health and security posture reporting for Windows Server. Run on the monitored server.'
