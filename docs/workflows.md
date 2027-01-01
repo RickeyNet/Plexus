@@ -139,8 +139,9 @@ is linked to:
   a required input that has no default cannot be started from chat.
 - **Commit needs the admin's tick.** A workflow with a step that commits
   starts only from a preset with **Run with commit**, and then chat asks
-  for a confirmation first (`/plexus run <name> confirm`). From a dry-run
-  preset it is refused.
+  for confirmation. Press **Run with commit** or copy the full command
+  from the reply, including its `confirm:` code. A dry-run preset cannot
+  start a workflow that commits.
 - **A changed workflow needs a new approval.** After an edit of the
   workflow the preset is marked **Workflow changed** and starts nothing.
   Delete the preset and add it again to approve the new version.

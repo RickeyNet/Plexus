@@ -43,11 +43,17 @@ def parse(text: str) -> tuple[str, list[str]]:
         words = shlex.split(text)
     except ValueError:
         words = text.split()
-    while words and words[0].lower() in _PREFIXES:
-        words = words[1:]
-    if not words:
+    start = 0
+    while start < len(words) and words[start].lower() in _PREFIXES:
+        start += 1
+    if start == len(words):
         return "help", []
-    return words[0].lower(), words[1:]
+    command = words[start].lower()
+    if command == "run" and len(words) > start + 1 and "  " in text and not any(c in text for c in "'\"\\"):
+        # In an unquoted preset name each space counts. Keep empty words
+        # so joining the name in _run restores the original spacing.
+        return command, text.split(None, start + 1)[-1].split(" ")
+    return command, words[start + 1 :]
 
 
 async def resolve_user(platform: str, identities: list[str], display_name: str = "") -> ChatUser:
@@ -135,6 +141,8 @@ async def handle(
         await _record(user, command.name, args, "denied", reason, started)
         return error("Not allowed", reason)
     try:
+        if user.platform == "teams" and command.write and len(text.strip().splitlines()) > 1:
+            raise CommandError("Send this command on one line.")
         reply = await command.handler(inv, args)
     except CommandError as exc:
         await _record(user, command.name, args, "error", str(exc), started)

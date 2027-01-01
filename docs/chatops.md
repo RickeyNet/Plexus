@@ -55,7 +55,7 @@ directly (Webex), or mention the outgoing webhook (Teams), then the command.
 | `trace <source> <destination> [tcp\|udp\|icmp] [port] [as <user>]` | The path trace from stored routes, NAT and firewall rules: verdict, hops, return path. Everything after `as` is the user the flow is from (`as Dana Reyes`, `as alice@example.com`): rules that name users or user groups are decided for that user, and the reply names it. Without it, a flow from the address of a user connected to Cato is traced as that user. The reply ends with the notes of the trace, for example that a Cato account has no user of that name. Nothing is sent on the network | `topology` |
 | `jobs [count]` | The most recent jobs (up to 25) | `jobs` |
 | `job <id>` | One job's status, mode, host counts and last log lines (device secrets masked for everyone); only jobs you launched unless you are an admin | `jobs` |
-| `run [preset] [confirm]` | Launches an approved [job preset](#job-presets); without a name, lists them | `jobs` and `jobs.write` |
+| `run [preset] [confirm:<code>]` | Launches an approved [job preset](#job-presets); without a name, lists them | `jobs` and `jobs.write` |
 
 A device can be named by host name (or part of it), primary or secondary
 address, or the numeric id a previous answer showed; when several match,
@@ -151,6 +151,9 @@ is still verified on every request. Its limits: it works in channels of one
 team (not in personal chats), answers only the person who mentioned it,
 must answer within five seconds, and cannot post alerts or receive button
 presses, so the Teams card shows the command to type instead of a button.
+Send `run` and `ack` on a single line, including any confirmation code.
+Plexus rejects line breaks in these commands so it cannot join parts of
+a preset name or alert number.
 
 1. In Teams, open the team > **Manage team** > **Apps** > **Create an
    outgoing webhook**.
@@ -276,10 +279,12 @@ it for chat.
 
 Every preset defaults to **dry run**, even if the saved job normally commits.
 With **Run with commit** selected, `/plexus run <name>` asks for confirmation.
-Press **Run with commit** to confirm that specific preset. If an admin
-replaces it, the old button expires even if the name stays the same.
-Use `/plexus run <name>` again for a fresh button. Typing
-`/plexus run <name> confirm` always refers to the current preset by that name.
+Press **Run with commit** or copy the full command from the reply, including
+the quotes and the `confirm:` code. Spaces inside a preset name count.
+The button and code confirm only that preset and, for a saved job, the
+approved version. If an admin replaces the preset, even under the same
+name, use `/plexus run <name>` again. A name and `confirm` alone cannot
+launch a job.
 Plexus checks the preset and the person confirming again. Confirmation does
 not replace any separate approval the playbook requires. You can disable a
 preset without deleting it.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Security: Typed [ChatOps confirmations](docs/chatops.md#job-presets) now match the original preset and saved job version. Before, a replacement preset or a name with different spacing could run a different job.
+- Upgrade guidance: For an older chat prompt, type `/plexus run <name>` again and copy the full command, including the `confirm:` code.
 - Security: A [ChatOps](docs/chatops.md#job-presets) **Run with commit** button now confirms only the original preset. Before, it could run a replacement with the same name.
 - Upgrade guidance: For a **Run with commit** button sent before the upgrade, type `/plexus run <name>` again to get a new button.
 - Fixed: If a [saved job](docs/jobs.md#saved-jobs) is deleted or no longer shared with you, the launch dialog now explains why and removes both Run buttons.

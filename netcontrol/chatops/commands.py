@@ -610,8 +610,7 @@ async def _run(inv: Invocation, args: list[str]) -> Reply:
     confirmation = args[-1].lower() if len(args) > 1 else ""
     bound = confirmation.startswith("confirm:")
     expired = "This confirmation is no longer valid. Use /plexus run to review the current presets."
-    # Older buttons sent the same name-only command a person can type.
-    # Never resolve one of those clicks against a replacement preset.
+    # Older buttons sent only a name. Never treat one as a new launch.
     if inv.from_button and not bound:
         raise CommandError(expired)
     confirmed = bound or confirmation == "confirm"
@@ -637,8 +636,6 @@ async def _run(inv: Invocation, args: list[str]) -> Reply:
     if not presets:
         raise CommandError(unknown)
     preset = presets[0]
-    if bound and (confirmation != f"confirm:{preset['id']}" or not preset["commit"]):
-        raise CommandError(expired)
     if preset["saved_job_missing"]:
         raise CommandError("The preset's saved job no longer exists.")
     if preset["saved_job_changed"]:
@@ -648,19 +645,21 @@ async def _run(inv: Invocation, args: list[str]) -> Reply:
     if preset["workflow_changed"]:
         raise CommandError("The workflow changed. Ask an admin to approve it for chat again.")
     commit = bool(preset["commit"])
+    # Compare with the current, visible preset; never take launch inputs
+    # from chat. A name-only confirmation must not even launch a dry run.
+    expected = f"confirm:{preset['id']}"
+    if preset["saved_job_id"] is not None:
+        expected += f":{preset['saved_job_id']}:{preset['spec']['saved_job_version']}"
+    if confirmed and (not commit or confirmation != expected):
+        raise CommandError(expired)
     if commit and not confirmed:
-        command = f"run {preset['name']} confirm"
+        # Preset names cannot contain quotes. Use the same exact command
+        # for buttons, text-only cards and the plain-text fallback.
+        command = f'run "{preset["name"]}" {expected}'
         return Reply(
             title=f"Run '{preset['name']}' with commit?",
             text="This preset changes device configuration.",
-            actions=[
-                Action(
-                    "Run with commit",
-                    command,
-                    danger=True,
-                    button_command=f'run "{preset["name"]}" confirm:{preset["id"]}',
-                )
-            ],
+            actions=[Action("Run with commit", command, danger=True)],
             note=f"Or type /plexus {command}",
         )
     if preset["workflow"]:
@@ -883,7 +882,7 @@ register(Command("job", "job <job id>", "Shows one job's status and its last log
 register(
     Command(
         "run",
-        "run [preset] [confirm]",
+        "run [preset] [confirm:<code>]",
         "Launches a job or workflow preset an admin approved for chat; without a name lists them.",
         _run,
         features=("jobs", "jobs.write"),
