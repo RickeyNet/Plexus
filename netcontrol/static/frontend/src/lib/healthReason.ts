@@ -106,7 +106,7 @@ export function alertOriginKind(
   return { kind: 'other', alertType: alert.alert_type || 'unknown' };
 }
 
-const VENDOR_NAMES: Record<string, string> = { apc_ups: 'UPS', synology_dsm: 'NAS' };
+const VENDOR_NAMES: Record<string, string> = { apc_ups: 'UPS', synology_dsm: 'NAS', cato_socket: 'Cato Socket' };
 
 /** "what raised it", short, for the reason line. */
 export function reasonOrigin(reason: HealthReason, sources: readonly AlertSourceName[] = []): string {

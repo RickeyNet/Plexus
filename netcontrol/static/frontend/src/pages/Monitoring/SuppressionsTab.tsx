@@ -343,6 +343,8 @@ export function CreateSuppressionModal({
             <option value="ipam_subnet_full">IPAM Subnet Filling</option>
             <option value="ipam_ip_conflict">IPAM Address Conflict</option>
             <option value="ap_needs_location">AP Needs a Location (AP Planner)</option>
+            <option value="cato_wan_down">Cato Socket WAN link down</option>
+            <option value="cato_wan_links_down">Cato Socket WAN links down (count)</option>
             {/* A vSphere source's built-in alerts and rule alerts carry the metric they watch. */}
             {VSPHERE_METRIC_OPTIONS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
             {HYPERV_METRIC_OPTIONS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}

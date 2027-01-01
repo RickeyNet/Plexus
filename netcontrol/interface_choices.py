@@ -261,13 +261,14 @@ def apply(res: dict, settings: dict[str, dict], config: dict | None = None) -> l
     return skipped
 
 
-async def apply_to_result(res: dict) -> None:
-    """``apply`` with the host's stored choices, and the rows left out
-    kept for the device page when they changed. Never fails the poll: an
-    error is logged and every row is kept."""
+async def apply_to_result(res: dict) -> list[dict]:
+    """Apply the host's choices and return the excluded rows for other
+    readings keyed by ifIndex. Save changes for the device page. A failure
+    to save the list does not undo the exclusions or fail the poll."""
     if not res.get("if_details"):
-        return
+        return []
     host_id = int(res["host_id"])
+    skipped: list[dict] = []
     try:
         settings = (await _all_settings()).get(host_id, {})
         skipped = apply(res, settings)
@@ -277,6 +278,7 @@ async def apply_to_result(res: dict) -> None:
             _skipped_digest[host_id] = digest
     except Exception as exc:  # noqa: BLE001 - the poll result is stored whatever happens here
         LOGGER.warning("monitoring: interface choices failed for host %s: %s", host_id, type(exc).__name__)
+    return skipped
 
 
 async def filter_monitored(host_id: int, details: list[dict]) -> list[dict]:

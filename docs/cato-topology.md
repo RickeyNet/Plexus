@@ -774,10 +774,32 @@ that sits in another group.
 system MIBs, and interfaces from the IF-MIB poll, so the critical-interface
 rules apply to them. A counter that goes backwards after a reboot, an upgrade
 or an HA failover is treated as a reset and that interval is skipped, so no
-traffic spike is charted. Cato's own private MIB is not read yet: its object
-list has not been confirmed, so no Cato health values are stored and no alert
-comes from SNMP. Routing, HA, module, sensor and component tables are not read
-for this type.
+traffic spike is charted.
+
+**Socket status on the device page.** The poll reads the serial number and
+firmware version into the inventory. The card shows the Socket's WAN ports,
+their state and cumulative bytes in and out, and the Cloud tunnel status
+codes by interface. Several tunnels can use one port. The traffic charts
+use the same interface counters. A port number here is the SNMP interface
+index, not the WAN outlet ID.
+
+**WAN warnings.** An enabled WAN interface reported down by IF-MIB raises a
+warning. Only an up reading on that same host and port reports recovery. A
+missing reading or an incomplete Cato interface table clears nothing. Choosing
+**Never** or excluding the port with a skip rule removes it from the card
+and metrics at the next poll and closes its warning without a recovery notice.
+While the port is flapping, the flapping alert replaces its WAN warning.
+If the port settles down, Plexus sends a new WAN warning. For a rule
+on the number down, choose **Cato Socket WAN links down**. The count is
+unavailable when a reported WAN link has no definite operational state.
+
+**Code limits.** In [Cato's MIB](https://knowledge.catonetworks.com/docs/pt-br/snmp-mib-files-and-supported-oids)
+(16 November 2026), the agent reports role `3` and health `1` for every
+Socket. These codes cannot identify the active HA member. Cato does not
+define the tunnel codes as connected or disconnected; `0` can mean no data.
+Check the Cato source for live HA and tunnel status. The codes raise no
+alerts. Routing, module, sensor and component tables are not read for this
+type.
 
 **One outage, one alert.** A polled Socket is also the Socket that the Cato
 account reports. When its host is down, Plexus raises one alert, the host's
