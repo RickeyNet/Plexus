@@ -277,6 +277,9 @@ def check_installed(collections_dir: Path, device_types: ModuleType, pins: dict[
     installed: dict[str, str] = {}
     dependencies: dict[str, dict[str, str]] = {}
     for manifest in sorted(base.glob("*/*/MANIFEST.json")):
+        if not manifest.is_file():
+            # The readability pass below reports dangling links.
+            continue
         name = f"{manifest.parent.parent.name}.{manifest.parent.name}"
         info = _manifest(manifest)
         installed[name] = str(info.get("version", ""))
@@ -337,12 +340,18 @@ def check_installed(collections_dir: Path, device_types: ModuleType, pins: dict[
     # The app runs as its own user, not as the root that installed these.
     unreadable = 0
     for path in [base, *base.rglob("*")]:
-        mode = path.stat().st_mode
-        need = stat.S_IROTH | (stat.S_IXOTH if stat.S_ISDIR(mode) else 0)
-        if mode & need != need:
-            unreadable += 1
-            if unreadable <= 5:
-                errors.append(f"{path} is not readable by other users (mode {stat.filemode(mode)})")
+        try:
+            mode = path.stat().st_mode
+        except OSError as exc:
+            problem = f"cannot inspect {path}: {exc.strerror}"
+        else:
+            need = stat.S_IROTH | (stat.S_IXOTH if stat.S_ISDIR(mode) else 0)
+            if mode & need == need:
+                continue
+            problem = f"{path} is not readable by other users (mode {stat.filemode(mode)})"
+        unreadable += 1
+        if unreadable <= 5:
+            errors.append(problem)
     if unreadable > 5:
         errors.append(f"... and {unreadable - 5} more paths under {base} other users cannot read")
     return errors
