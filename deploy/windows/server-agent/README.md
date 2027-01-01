@@ -60,7 +60,9 @@ including predictive disk failure, show as **Failed**. Either opens a storage
 alert. An unreadable device shows **Unknown**. If a provider query fails, that
 group shows **Unknown (collection failed)** and the others still report.
 The report lists up to 16 physical disks, 32 pools and 32 virtual disks, with
-problems first. Only a complete healthy report clears the alert.
+problems first. When a list is longer, the service counts healthy items across
+the whole list. The alert clears only when all three checks succeed and every
+item is healthy, including those not listed.
 
 ## Windows log events
 

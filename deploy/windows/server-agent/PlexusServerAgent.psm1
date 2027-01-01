@@ -272,11 +272,16 @@ function Get-PlexusStorageCheck {
         $items = @(foreach ($row in $rows) { Get-PlexusStorageItem $row $ClassName })
         # Don't let healthy disks crowd a failure out of the bounded report.
         $rank = @{ failed = 0; degraded = 1; unknown = 2; healthy = 3 }
-        return [ordered]@{
+        $check = [ordered]@{
             status = 'ok'
             total  = $rows.Count
             items  = @($items | Sort-Object { $rank[$_.health] }, { $_.name } | Select-Object -First $Limit)
         }
+        if ($rows.Count -gt $Limit) {
+            # Count the full read, including devices omitted from the detail list.
+            $check.healthy_count = $items.Where({ $_.health -eq 'healthy' }).Count
+        }
+        return $check
     } catch {
         Write-PlexusFailure $ClassName $_
         return [ordered]@{ status = 'error' }

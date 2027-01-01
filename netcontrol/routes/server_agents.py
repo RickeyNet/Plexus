@@ -111,6 +111,7 @@ class WindowsStorageRead(BaseModel):
     model_config = _STRICT
     status: Literal["ok"]
     total: Count
+    healthy_count: Count | None = None
     items: list[WindowsStorageItem] = Field(max_length=protocol.MAX_ARRAYS)
 
 
@@ -593,7 +594,15 @@ def _windows_storage(windows: dict | None) -> tuple[str | None, float | None] | 
             known = False
             continue
         items = check["items"]
-        if len(items) != check["total"] or any(item["health"] == "unknown" for item in items):
+        total = check["total"]
+        limit = protocol.MAX_DISKS if key == "physical_disks" else protocol.MAX_ARRAYS
+        # Older reports can vouch only for the items they list. Even with a
+        # full-read count, require the expected detail and honour visible faults.
+        if (
+            len(items) != min(total, limit)
+            or check.get("healthy_count", len(items)) != total
+            or any(item["health"] == "unknown" for item in items)
+        ):
             known = False
         for state in ("degraded", "failed"):
             count = sum(item["health"] == state for item in items)

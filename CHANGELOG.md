@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Storage alerts now clear after repairs on [Windows servers](docs/windows-server-monitoring.md) with more than 16 physical disks, 32 storage pools or 32 virtual disks. Update Plexus first, then the Windows service to 0.7.2 or later so it can confirm that every item is healthy.
 - Fixed: Disk space alerts for [Windows servers](docs/windows-server-monitoring.md) now say “volume” instead of “filesystem” when usage reaches 90%.
 - Security: The Windows server agent now restricts access to a replacement token file from the moment it is created. Only SYSTEM and Administrators have access while the token is written. The service gets read access once the write finishes.
 - Upgrade guidance: Use the [signed Windows server agent package](deploy/windows/server-agent/README.md#update-rotate-or-remove) version 0.7.1 or later for token changes. Existing tokens still work.
