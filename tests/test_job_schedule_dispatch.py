@@ -1037,6 +1037,42 @@ def test_two_servers_queue_one_notice(env, monkeypatch):
     assert len(_queued()) == 1
 
 
+def test_a_full_batch_of_failing_notices_does_not_block_the_next_run(env, monkeypatch):
+    _channels(monkeypatch, HOOK, queue_size=100)
+    schedule_id = _schedule(env, monkeypatch, notify=TO_HOOK)
+    _run(
+        _write(
+            """INSERT INTO job_schedule_runs (schedule_id, due_utc, decided_at, outcome, job_status, closed_at)
+               SELECT ?, t, t, 'started', 'failed', t
+               FROM (SELECT (timestamp '2027-03-01 09:00' + n * interval '1 hour')::text AS t
+                     FROM generate_series(0, 50) AS n) AS starts ORDER BY t""",
+            (schedule_id,),
+        )
+    )
+    ids = [run["id"] for run in _runs(schedule_id)]
+    assert len(ids) == 51
+    settle = db.settle_job_schedule_run_notice
+    failed = []
+
+    async def _fail_oldest(run_id, *args):
+        if run_id in ids[:50]:
+            failed.append(run_id)
+            raise RuntimeError("notice could not be stored")
+        return await settle(run_id, *args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(db, "settle_job_schedule_run_notice", _fail_oldest)
+        assert _run(notices.notify_pass()) == 0
+        assert failed == ids[:50]
+        assert _run(notices.notify_pass()) == 1
+        assert [notice["run_id"] for notice in _queued()] == [ids[50]]
+        assert [run["id"] for run in _runs(schedule_id) if run["notified_at"] is None] == ids[:50]
+
+    # Once storage recovers, the earlier runs get their turn again, exactly once.
+    assert _run(notices.notify_pass()) == 50
+    assert sorted(notice["run_id"] for notice in _queued()) == ids
+
+
 def test_a_server_that_stops_before_the_notice_is_stored_leaves_it_for_the_next_pass(env, monkeypatch):
     import routes.db.job_schedules as schedules_db
 

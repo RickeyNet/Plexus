@@ -706,9 +706,10 @@ async def latest_job_schedule_runs(schedule_ids: Iterable[int]) -> dict[int, dic
         await db.close()
 
 
-async def list_job_schedule_runs_to_notify(limit: int = 50) -> list[dict]:
-    """The runs that are over and whose notice is not settled, oldest
-    first, at most ``limit``: each with its schedule's ``schedule_name``,
+async def list_job_schedule_runs_to_notify(limit: int = 50, *, after_id: int = 0) -> list[dict]:
+    """The runs after ``after_id`` that are over and whose notice is not
+    settled, oldest first, at most ``limit``. Each includes the highest run
+    id at query time (``sweep_end_id``) and its schedule's ``schedule_name``,
     ``saved_job_name``, ``time_zone``, ``notify_channel_ids`` (a list) and
     ``notify_on_success``, and its job's ``live_status`` (``None``: no job,
     or retention removed it), ``job_started_at`` and ``hosts_failed``. For
@@ -721,13 +722,14 @@ async def list_job_schedule_runs_to_notify(limit: int = 50) -> list[dict]:
             f"""SELECT r.*, js.name AS schedule_name, js.saved_job_name, js.time_zone,
                       js.notify_channel_ids, js.notify_on_success, js.target_kind, js.workflow_name,
                       j.status AS live_status, j.started_at AS job_started_at, j.hosts_failed,
-                      wr.state AS run_state, wr.reason AS run_reason
+                      wr.state AS run_state, wr.reason AS run_reason,
+                      (SELECT MAX(id) FROM job_schedule_runs) AS sweep_end_id
                FROM job_schedule_runs r
                JOIN job_schedules js ON js.id = r.schedule_id
                {_RUN_JOINS}
-               WHERE r.notified_at IS NULL AND r.closed_at IS NOT NULL
+               WHERE r.notified_at IS NULL AND r.closed_at IS NOT NULL AND r.id > ?
                ORDER BY r.id LIMIT ?""",  # nosec B608 - fixed text
-            (max(1, int(limit)),),
+            (int(after_id), max(1, int(limit))),
         )
         runs = rows_to_list(await cursor.fetchall())
     finally:

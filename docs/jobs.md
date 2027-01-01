@@ -1352,9 +1352,10 @@ full link. For a start that made no job, the link goes to the saved jobs.
   error text, and each name is masked like a log line.
 - **Once, and retried.** The notice is stored for each channel when the run
   is over, in one step with the mark that it was stored. Two servers, or a
-  restart in the middle, store it once. The channel then sends it with its
-  own retries, as it does an alert. It can take up to 15 seconds after the
-  job ends.
+  restart in the middle, store it once. Plexus checks up to 50 runs every
+  15 seconds. If it cannot store some notices, it works through the other
+  waiting runs before retrying them. The channel then sends each stored
+  notice with its own retries, as it does an alert.
 - **The channels as they are when the run ends.** A changed choice applies
   to the runs that end after it. A run that was over before a channel was
   chosen is not told later. An edit that leaves `notify_channel_ids` or

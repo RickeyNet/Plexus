@@ -13,7 +13,7 @@ closed the runs whose job ended:
   names of the devices that failed and a link to the job.
 * ``db.settle_job_schedule_run_notice`` marks the run and stores the notice
   in the notification outbox for every chosen channel in one transaction.
-  A server that stops before the commit has stored nothing and the next
+  A server that stops before the commit has stored nothing and a later
   pass (on either server) does it; after the commit the run is never looked
   at again, so the notice is stored once. From there the channel's sender
   delivers and retries it like an alert's notice
@@ -56,6 +56,9 @@ __all__ = ["EVENT", "RESULT_TEXT", "build_notice", "notify_pass", "run_result"]
 EVENT = "job_schedule"
 # How many runs one pass settles; the rest wait for the next.
 BATCH = 50
+# (Last id attempted, last id when the sweep began). Only a local hint:
+# on restart either server can start over; notified_at guards the outbox.
+_sweep = (0, 0)
 # How many failed devices a notice names; the rest are counted.
 MAX_DEVICES = 20
 _NAME_MAX = 120
@@ -245,18 +248,34 @@ async def notify_pass() -> int:
     """Settle the notice of every run that is over (at most ``BATCH``):
     queue it for the channels its schedule names, or mark the run as owing
     none. Returns how many notices were queued (one per channel). A run
-    that fails is logged and left for the next pass; the others are still
+    that fails is logged and left for a later pass; the others are still
     settled."""
-    runs = await db.list_job_schedule_runs_to_notify(BATCH)
+    global _sweep
+    after_id, end_id = _sweep
+    runs = await db.list_job_schedule_runs_to_notify(BATCH, after_id=after_id)
+    if not runs and after_id:
+        # Another server may have settled the rest of this sweep.
+        _sweep = (0, 0)
+        after_id, end_id = _sweep
+        runs = await db.list_job_schedule_runs_to_notify(BATCH)
     if not runs:
         return 0
     base_url = await load_base_url()
     queued = 0
+    failed = False
     for run in runs:
         try:
             queued += await _settle(run, base_url)
         except Exception:
-            LOGGER.exception(
-                "job schedule run %s: its notice could not be queued; trying again next pass", run.get("id")
-            )
+            failed = True
+            LOGGER.exception("job schedule run %s: its notice could not be queued; will retry", run.get("id"))
+
+    # Walk past failures by id, not by offset: successful rows disappear.
+    # Keep the original end so even a steady stream of new runs allows retries.
+    last_id = runs[-1]["id"]
+    end_id = end_id or runs[-1]["sweep_end_id"]
+    if (failed or after_id) and len(runs) == BATCH and last_id < end_id:
+        _sweep = (last_id, end_id)
+    else:
+        _sweep = (0, 0)
     return queued
