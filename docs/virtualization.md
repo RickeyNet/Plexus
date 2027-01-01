@@ -744,6 +744,13 @@ shows the addresses of more than one host or that already has a link to
 another device: that port is an uplink. An address two hosts report places
 neither.
 
+If a switch reports **more than 20 MAC address entries on one port** in a
+single poll, Plexus treats that port as an uplink even when every address
+belongs to a virtual machine on the same host. Plexus saves the entries in
+the MAC address table but skips them in the location history. Those
+sightings alone produce no **Not certain** link. A link from an earlier
+poll can still appear, and CDP or LLDP can still confirm the connection.
+
 What is not shown: which network a virtual machine is on, port groups and
 their VLANs, and the physical adapters of a Hyper-V server. Plexus does not
 ask a vSphere host which switch it hears on its adapters, so only the
