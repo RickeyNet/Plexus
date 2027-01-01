@@ -1914,11 +1914,14 @@ def test_a_due_schedule_starts_one_workflow_run_as_its_creator_and_waits_for_the
     assert _states(run_id) == {"first": "queued", "second": "waiting"}
     first = _job_row(_job_id(run_id, "first"))
     assert first["launched_by"] == OWNER and first["credential_id"] == env["cred"] and first["dry_run"] == 1
-    # A restart after the commit starts nothing twice.
+    # Startup on another server must also spare a job linked through the workflow.
+    assert _run(db.start_job(first["id"]))
+    _run(jobs_module.reap_and_resume_jobs())
+    assert _job_row(first["id"])["status"] == "running"
     assert _dispatch() == [] and len(_workflow_runs()) == 1
 
     # The first step's job ends, but the run has not: the next start is passed over.
-    _end(int(first["id"]), "success", hosts_ok=2)
+    _end(int(first["id"]), "success", started=False, hosts_ok=2)
     _pass()
     _at(monkeypatch, "2027-03-01T10:00:10")
     (skipped,) = _dispatch()

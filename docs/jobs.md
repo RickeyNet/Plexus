@@ -930,7 +930,7 @@ run is isolated and name the environment.
 | Cancel | **Cancel** stops the playbook and removes its container. A device session is cut where it is, so a device may be left half changed. |
 | Time limit | A run is stopped after 60 minutes. The job fails and says so. |
 | Memory | A run may use 1 GiB. A run that needs more is stopped and the job says so. |
-| A run that dies | When the container, the runner service or the server stops during a run, the job fails with a line naming the cause. Nothing is retried: check the devices, then run the task again. A workflow holds at that step. |
+| A run that dies | When the container or runner service stops and Plexus receives the failure, the job fails with a line naming the cause. A workflow holds at that step. Nothing is retried. If the server itself stops, a [scheduled run](#schedules) can stay **Running**. Check the devices before starting another run. |
 | Clean-up | The run's files live in memory inside its container and go with it. If Docker stops responding, the playbook may keep running until the service can remove its container. The service retries automatically and checks for leftovers on restart. |
 | `localhost` tasks | A task that runs on `localhost` runs inside the run's container, not on the Plexus server. |
 
@@ -1142,8 +1142,9 @@ days** or **Last 30 days**.
 - **After a live job.** When a live job ends as `success` or `partial`, Plexus waits 15 seconds and
   re-polls the inventory hosts by SNMP if SNMP discovery is on for their
   group.
-- **Server restart.** A job that was running when the server stopped is
-  marked `failed` at the next start. It is not run again.
+- **Server restart.** At startup, Plexus marks running local jobs `failed`
+  unless they belong to an open [schedule run](#schedules). It does not
+  retry them.
 - **List size.** The list shows the 100 newest jobs. **Load older jobs**
   adds 100 more, up to 200. Search and filters cover only the loaded jobs.
 - **Other users' jobs.** Everyone with the `jobs` feature sees all jobs in
@@ -1290,7 +1291,10 @@ check is made again for that start, as the creator is then.
   considered. The older ones are listed with it as one missed range.
 - **Busy.** While the job of the last run awaits approval, is queued or
   runs, the next start is **Skipped**. So is a start that fell before that
-  job ended. Nothing is caught up later.
+  job ended. Nothing is caught up later. Starting another server leaves a
+  running scheduled job or workflow step alone. If the original server
+  crashed without reporting a result, the job can stay **Running**. Check
+  that work on the devices has stopped before cancelling it.
 - **Approval.** A task that needs approval gets a job that waits in
   **Approvals**, one for each start. An approval covers that job only.
 - **Start deadline.** A scheduled job must start within one hour of its

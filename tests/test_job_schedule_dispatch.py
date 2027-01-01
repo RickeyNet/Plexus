@@ -283,6 +283,34 @@ def test_a_restart_after_the_commit_starts_nothing_twice(env, monkeypatch):
     assert len(_runs(schedule_id)) == 1
 
 
+def test_a_joining_server_keeps_a_running_job_and_skips_the_next_start(env, monkeypatch):
+    from netcontrol.routes import jobs as jobs_module
+
+    schedule_id = _schedule(env, monkeypatch)
+    _clock(monkeypatch, "2027-03-01T09:00:05")
+    (first,) = _pass()
+    assert _run(db.start_job(first["job_id"]))
+
+    # A manual launch of the same saved job is still subject to restart cleanup.
+    manual_id = _run(db.create_job(env["echo"], env["group"], saved_job_id=_stored(schedule_id)["saved_job_id"]))
+    assert _run(db.start_job(manual_id))
+
+    # The joining server has no local task for either job.
+    _clock(monkeypatch, "2027-03-01T09:30:00")
+    _run(jobs_module.reap_and_resume_jobs())
+    scheduled, manual = _jobs()
+    assert scheduled["id"] == first["job_id"] and scheduled["status"] == "running"
+    assert scheduled["finished_at"] is None
+    assert (manual["id"], manual["status"], manual["end_reason"]) == (manual_id, "failed", "interrupted")
+
+    _clock(monkeypatch, "2027-03-01T10:00:05")
+    (second,) = _pass()
+    assert (second["outcome"], second["reason"], second["job_id"]) == ("skipped", "previous_run_active", None)
+    assert _stored(schedule_id)["active_run_id"] == first["run_id"]
+    assert _runs(schedule_id)[0]["closed_at"] is None
+    assert len(_jobs()) == 2
+
+
 # ── Late and missed ──────────────────────────────────────────────────────────
 
 

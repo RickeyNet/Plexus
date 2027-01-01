@@ -1113,8 +1113,8 @@ async def _process_job_queue():
 async def reap_and_resume_jobs() -> None:
     """Boot-time job-queue reconciliation. Call once from the app lifespan.
 
-    1. Fail any job orphaned in 'running' by a prior crash - otherwise it
-       counts against the concurrency gate forever and wedges the queue.
+    1. Reconcile remote jobs separately and fail leftover local jobs outside
+       open schedule runs. Another server may still be running a schedule.
     2. Prime the queue so 'queued' jobs left from before the restart drain
        (the processor is otherwise only kicked reactively by API actions).
     """
@@ -1149,9 +1149,8 @@ async def drain_running_jobs(grace_seconds: float | None = None) -> None:
 
     Gives a firmware push / config deploy a brief grace window to complete
     rather than being severed mid-device-write when the event loop tears
-    down. Jobs still running after the window are left as-is; the next-boot
-    reaper (reap_and_resume_jobs) reconciles them. We do NOT cancel them -
-    cancelling mid-write is worse than a clean process exit + restart reap.
+    down. Leave unfinished local jobs as-is rather than cancel mid-write.
+    Startup keeps open schedule runs busy even if the runner never reports.
     """
     global _shutting_down
     _shutting_down = True  # stop the done-callback from launching new jobs

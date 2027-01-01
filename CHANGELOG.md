@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Starting another server no longer marks jobs in an active [schedule run](docs/jobs.md#schedules) as failed, including steps of a scheduled workflow. Before, the next scheduled job could start while the first was still changing devices.
 - Fixed: Pausing, editing or deleting a [job schedule](docs/jobs.md#schedules) now cancels jobs it created that are queued or waiting for approval. Before, they could still start within the hour.
 - Fixed: Disabling an account now pauses its [job schedules](docs/jobs.md#schedules) immediately. Deleting the account archives them. Before, schedules could stay enabled until the next start.
 - Fixed: Previewing or saving a [one-time job schedule](docs/jobs.md#schedules) dated January 1, 0001 now asks for a future date. Before, some time zones caused a server error.

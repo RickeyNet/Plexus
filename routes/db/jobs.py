@@ -750,13 +750,14 @@ async def get_running_job_count() -> int:
 
 
 async def reap_orphaned_running_jobs() -> list[int]:
-    """Mark jobs left in 'running' by a crashed/restarted process as 'failed'.
+    """Fail interrupted local jobs at startup, except those of open schedule runs.
 
-    A job only leaves 'running' when its in-process asyncio task calls
-    finish_job. If the process died mid-run, the row stays 'running' forever
-    and keeps counting against the concurrency gate (get_running_job_count),
-    which can permanently wedge the queue after a restart. Called once at
-    startup. Re-queuing is deliberately avoided: an interrupted config/
+    Startup is not evidence that another server's runner stopped. Failing
+    a scheduled job would free its schedule for an overlapping start. Keep
+    the hold even after a crash with no reported result. A workflow schedule
+    links to the run rather than directly to each step's job.
+
+    Re-queuing is deliberately avoided: an interrupted config/
     firmware push must not silently re-execute - the operator re-runs it.
     ``end_reason`` says ``interrupted``, so a workflow run holds at that step
     instead of following its failure link.
@@ -765,15 +766,18 @@ async def reap_orphaned_running_jobs() -> list[int]:
     """
     db = await _dbcore.get_db()
     try:
-        cursor = await db.execute("SELECT id FROM jobs WHERE status = 'running' AND remote_plan IS NULL")
+        cursor = await db.execute(
+            """UPDATE jobs SET status = 'failed', finished_at = ?, end_reason = ?
+               WHERE status = 'running' AND remote_plan IS NULL
+                 AND NOT EXISTS (
+                     SELECT 1 FROM job_schedule_runs r
+                     WHERE r.closed_at IS NULL
+                       AND (r.job_id = jobs.id OR r.workflow_run_id = jobs.workflow_run_id))
+               RETURNING id""",
+            (datetime.now(UTC).isoformat(), JOB_END_INTERRUPTED),
+        )
         ids = [row[0] for row in await cursor.fetchall()]
-        if ids:
-            await db.execute(
-                """UPDATE jobs SET status = 'failed', finished_at = ?, end_reason = ?
-                   WHERE status = 'running' AND remote_plan IS NULL""",
-                (datetime.now(UTC).isoformat(), JOB_END_INTERRUPTED),
-            )
-            await db.commit()
+        await db.commit()
         return ids
     finally:
         await db.close()
