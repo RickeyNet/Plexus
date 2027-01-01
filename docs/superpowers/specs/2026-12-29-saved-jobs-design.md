@@ -266,7 +266,7 @@ names the field. An edit clears it.
 
 | Gone or changed | What the saved job does |
 |---|---|
-| Task deleted | `playbook_id` becomes null. When a task with the stored `playbook_filename` exists (a built-in Python task comes back the next time the task list loads), the saved job is linked to it again on the next read. Otherwise: "Its task *name* was deleted", no launch until an editor picks a task. |
+| Task deleted | `playbook_id` becomes null. The next read restores the link only if both the stored `playbook_name` and `playbook_filename` are present and match a task. Otherwise: "Its task *name* was deleted", no launch until an editor picks a task. |
 | Task inputs changed | Checked at launch against the schema as it is now. Stored inputs the schema no longer has are dropped; a missing required input or a value that no longer fits is a problem, with the usual message per field. When that input is one the launcher may change, the launcher can fill it in and launch. |
 | Instruction set deleted | `template_id` becomes null. The saved job is never run without the instruction set it had: "Its instruction set *name* was deleted". A variant of the same name for another vendor does not count. |
 | Instruction set edited | No problem. The launch uses the new text. The launch dialog shows when the instruction set last changed. |

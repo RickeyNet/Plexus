@@ -875,6 +875,30 @@ def test_missing_task(env):
     assert _launch(owner, sid, version=2).status_code == 201
 
 
+def test_deleted_task_is_not_replaced_by_another_task_on_the_same_file(env):
+    owner = env["owner"]
+    filename = _SavedJobOnce.filename
+    _delete_task(filename)  # Remove the task seeded for this class.
+    first = _run(db.create_playbook("sj-review", filename, input_schema=SCHEMA, approval_required=True))
+    _run(db.create_playbook("sj-other", filename, input_schema=SCHEMA))
+    sid = _new(owner, env, playbook_id=first, credential_id=env["owner_cred"])
+    _run(db.delete_playbook(first))
+
+    # Workflow validation resolves missing tasks without writing the link.
+    assert _run(db.get_saved_job(sid, resolve_playbook=True))["playbook_id"] is None
+    one = owner.get(f"{API}/{sid}").json()
+    assert one["playbook_id"] is None
+    assert one["problems"] == [{"field": "playbook_id", "message": "Its task 'sj-review' was deleted"}]
+    assert owner.get(API).json()[0]["problems"] == one["problems"]
+    refused = _launch(owner, sid)
+    assert refused.status_code == 409 and refused.json()["detail"]["field"] == "playbook_id"
+
+    # The original can still come back even though the other task has a lower id.
+    restored = _run(db.create_playbook("sj-review", filename, input_schema=SCHEMA, approval_required=True))
+    assert _run(db.get_saved_job(sid, resolve_playbook=True))["playbook_id"] == restored
+    assert owner.get(f"{API}/{sid}").json()["playbook_id"] == restored
+
+
 def test_a_task_that_comes_back_is_linked_again(env):
     owner = env["owner"]
     once = _run(db.create_playbook("sj-once", _SavedJobOnce.filename, input_schema=SCHEMA))

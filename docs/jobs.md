@@ -429,6 +429,8 @@ name, description, task, owner and target group.
 the reason under it: its task, its Ansible environment, its instruction set or its target group was
 deleted, some of its hosts no longer exist, or a stored input no longer fits
 the task's inputs. Its owner or an admin repairs it with **Edit**.
+If a deleted task returns, Plexus reconnects it automatically only when
+both the task name and the file name match what the job saved.
 
 A user limited to some inventory groups sees a saved job only when they may
 read every target stored on it. A saved job on a dynamic group is the

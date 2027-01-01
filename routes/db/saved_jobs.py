@@ -164,17 +164,16 @@ async def _attach_access_groups(db, rows: list[dict]) -> None:
 
 
 async def relink_saved_job_playbooks() -> int:
-    """Give each saved job whose task was deleted the task that now has its
-    stored file name (a built-in task comes back when the task list is
-    loaded again). Returns how many were linked; their version is kept,
-    since nothing a user saved has changed."""
+    """Restore a missing task only when both its unique name and file match.
+    Several tasks can use the same file with different rules. Returns how
+    many were linked, keeping their saved versions."""
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(
-            """UPDATE saved_jobs SET playbook_id =
-                   (SELECT MIN(p.id) FROM playbooks p WHERE p.filename = saved_jobs.playbook_filename)
-               WHERE playbook_id IS NULL AND playbook_filename <> ''
-                 AND EXISTS (SELECT 1 FROM playbooks p WHERE p.filename = saved_jobs.playbook_filename)"""
+            """UPDATE saved_jobs AS s SET playbook_id = p.id
+               FROM playbooks AS p
+               WHERE s.playbook_id IS NULL AND s.playbook_name <> '' AND s.playbook_filename <> ''
+                 AND p.name = s.playbook_name AND p.filename = s.playbook_filename"""
         )
         await db.commit()
         return cursor.rowcount or 0
@@ -187,7 +186,7 @@ async def get_saved_job(
 ) -> dict | None:
     """One saved job with ``access_group_ids`` and, for user ``viewer_id``,
     ``my_credential_id`` / ``my_credential_name``; ``None`` when unknown.
-    ``resolve_playbook`` applies the filename fallback of
+    ``resolve_playbook`` applies the name and filename match of
     ``relink_saved_job_playbooks`` to this result only, without writing.
     Access is the caller's to check."""
     db = await _dbcore.get_db(read_only=True)
@@ -195,9 +194,10 @@ async def get_saved_job(
         cursor = await db.execute(f"{_SELECT} WHERE s.id = ?", (int(viewer_id or 0), int(saved_job_id)))  # nosec B608 - fixed text
         row = _decode(row_to_dict(await cursor.fetchone()))
         if row is not None:
-            if resolve_playbook and row.get("playbook_id") is None and row.get("playbook_filename"):
+            if resolve_playbook and row["playbook_id"] is None and row["playbook_name"] and row["playbook_filename"]:
                 cursor = await db.execute(
-                    "SELECT MIN(id) AS id FROM playbooks WHERE filename = ?", (row["playbook_filename"],)
+                    "SELECT id FROM playbooks WHERE name = ? AND filename = ?",
+                    (row["playbook_name"], row["playbook_filename"]),
                 )
                 row["playbook_id"] = (row_to_dict(await cursor.fetchone()) or {}).get("id")
             await _attach_access_groups(db, [row])
