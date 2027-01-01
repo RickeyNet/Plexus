@@ -1,0 +1,148 @@
+# APC NetBotz Rack Monitor (the modular environmental manager of APC's
+# PowerNet-MIB): what the monitoring poll reads from one. Format:
+# netcontrol/device_definitions/__init__.py. Every number is from the
+# PowerNet-MIB file APC publishes. A sensor the unit itself holds in
+# warning or critical raises the temperature alert; temperature, humidity
+# and the door, leak and other contact inputs are readings.
+
+schema: 1
+key: apc_netbotz
+revision: 1
+title: APC NetBotz Rack Monitor
+vendor: APC
+device_type: apc_netbotz
+os: netbotz
+
+match:
+  # PowerNet-MIB gives the environmental monitors their own sysObjectID
+  # branch (monitors). One that also answers the size of the modular
+  # manager's sensor table is read here.
+  sys_object_id: ["1.3.6.1.4.1.318.1.3.8"]
+  answers: ["1.3.6.1.4.1.318.1.1.10.4.2.2.0"]    # memSensorsStatusTableSize
+
+identity:
+  name:
+    - oid: "1.3.6.1.2.1.1.5.0"                   # sysName
+  model:
+    - oid: "1.3.6.1.4.1.318.1.1.10.3.1.2.0"      # emsIdentProductNumber
+      prefer: true
+  serial:
+    - oid: "1.3.6.1.4.1.318.1.1.10.3.1.6.0"      # emsIdentSerialNumber
+      prefer: true
+  version:
+    - oid: "1.3.6.1.4.1.318.1.1.10.3.1.3.0"      # emsIdentFirmwareRev
+      prefer: true
+
+# The MIB has no processor or memory object for the unit: none is asked.
+cpu:
+  oid: ""
+memory:
+  used: ""
+  free: ""
+  total: ""
+uptime:
+  oid: "1.3.6.1.2.1.1.3"                         # sysUpTime
+
+health:
+  - table: sensors
+    kinds: [temperature]
+    name_oid: "1.3.6.1.4.1.318.1.1.10.4.2.3.1.3"   # memSensorsStatusSensorName
+    state_oid: "1.3.6.1.4.1.318.1.1.10.4.2.3.1.8"  # memSensorsAlarmStatus
+    states:
+      1: [normal, ok]
+      2: [warning, down]
+      3: [critical, down]
+    severities:
+      2: warning
+      3: critical
+
+readings:
+  - metric_name: netbotz_temperature_scale
+    label: Temperature scale
+    oid: "1.3.6.1.4.1.318.1.1.10.4.2.1.0"        # memSensorsStatusSysTempUnits
+    type: enum
+    enum: {1: Celsius, 2: Fahrenheit}
+  - metric_name: netbotz_temperature
+    label: Sensor temperature (highest)
+    oid: "1.3.6.1.4.1.318.1.1.10.4.2.3.1.5"      # memSensorsTemperature
+    label_oid: "1.3.6.1.4.1.318.1.1.10.4.2.3.1.3"
+    table: true
+    type: gauge
+  - metric_name: netbotz_humidity
+    label: Sensor humidity (highest)
+    oid: "1.3.6.1.4.1.318.1.1.10.4.2.3.1.6"      # memSensorsHumidity
+    label_oid: "1.3.6.1.4.1.318.1.1.10.4.2.3.1.3"
+    table: true
+    type: gauge
+  - metric_name: netbotz_sensor_link
+    label: Sensor connection
+    oid: "1.3.6.1.4.1.318.1.1.10.4.2.3.1.7"      # memSensorsCommStatus
+    label_oid: "1.3.6.1.4.1.318.1.1.10.4.2.3.1.3"
+    table: true
+    type: enum
+    enum: {1: not installed, 2: connected, 3: lost}
+  # Dry contact inputs: a door switch, a leak rope, a smoke detector.
+  - metric_name: netbotz_input_state
+    label: Contact input state
+    oid: "1.3.6.1.4.1.318.1.1.10.4.3.2.1.5"      # memInputsStatusCurrentState
+    label_oid: "1.3.6.1.4.1.318.1.1.10.4.3.2.1.3"  # memInputsStatusInputName
+    table: true
+    type: enum
+    enum: {1: closed, 2: open, 3: disabled, 4: not applicable}
+  - metric_name: netbotz_input_alarm
+    label: Contact input alarm (worst)
+    oid: "1.3.6.1.4.1.318.1.1.10.4.3.2.1.7"      # memInputsStatusAlarmStatus
+    label_oid: "1.3.6.1.4.1.318.1.1.10.4.3.2.1.3"
+    table: true
+    type: enum
+    enum: {1: normal, 2: warning, 3: critical}
+
+notes: |
+  APC PowerNet-MIB (powernet462.mib, version 4.6.2), Schneider Electric
+  document APC_POWERNETMIB_EN:
+  https://download.schneider-electric.com/files?p_Doc_Ref=APC_POWERNETMIB_EN
+  SNMPv2-MIB::sysDescr 1.3.6.1.2.1.1.1
+  SNMPv2-MIB::sysObjectID 1.3.6.1.2.1.1.2
+  SNMPv2-MIB::sysUpTime 1.3.6.1.2.1.1.3
+  SNMPv2-MIB::sysName 1.3.6.1.2.1.1.5
+  IF-MIB::ifAdminStatus 1.3.6.1.2.1.2.2.1.7
+  IF-MIB::ifOperStatus 1.3.6.1.2.1.2.2.1.8
+  PowerNet-MIB::monitors 1.3.6.1.4.1.318.1.3.8
+  PowerNet-MIB::emsIdentProductNumber 1.3.6.1.4.1.318.1.1.10.3.1.2
+  PowerNet-MIB::emsIdentFirmwareRev 1.3.6.1.4.1.318.1.1.10.3.1.3
+  PowerNet-MIB::emsIdentSerialNumber 1.3.6.1.4.1.318.1.1.10.3.1.6
+  PowerNet-MIB::memSensorsStatusSysTempUnits 1.3.6.1.4.1.318.1.1.10.4.2.1
+  PowerNet-MIB::memSensorsStatusTableSize 1.3.6.1.4.1.318.1.1.10.4.2.2
+  PowerNet-MIB::memSensorsStatusSensorName 1.3.6.1.4.1.318.1.1.10.4.2.3.1.3
+  PowerNet-MIB::memSensorsTemperature 1.3.6.1.4.1.318.1.1.10.4.2.3.1.5
+  PowerNet-MIB::memSensorsHumidity 1.3.6.1.4.1.318.1.1.10.4.2.3.1.6
+  PowerNet-MIB::memSensorsCommStatus 1.3.6.1.4.1.318.1.1.10.4.2.3.1.7
+  PowerNet-MIB::memSensorsAlarmStatus 1.3.6.1.4.1.318.1.1.10.4.2.3.1.8
+  PowerNet-MIB::memInputsStatusInputName 1.3.6.1.4.1.318.1.1.10.4.3.2.1.3
+  PowerNet-MIB::memInputsStatusCurrentState 1.3.6.1.4.1.318.1.1.10.4.3.2.1.5
+  PowerNet-MIB::memInputsStatusAlarmStatus 1.3.6.1.4.1.318.1.1.10.4.3.2.1.7
+
+  Indexes: module number, then the sensor or input number on it. The
+  sysObjectID branch holds environmental(1), environmentalMgtSystem(2),
+  emu2(3), mem(4) and rackMonitor(5). memSensorsAlarmStatus and
+  memInputsStatusAlarmStatus: memNormal(1), memWarning(2), memCritical(3).
+  memSensorsCommStatus: notInstalled(1), commsOK(2), commsLost(3).
+  memInputsStatusCurrentState: inputClosedHighMEM(1), inputOpenLowMEM(2),
+  inputDisabled(3), inputStateNotApplicable(4, an analog input). The
+  temperature is in whole degrees of the scale memSensorsStatusSysTempUnits
+  names, celsius(1) or fahrenheit(2): it is not converted. The MIB gives
+  the humidity no unit.
+  A sensor's alarm status is one value for its temperature and humidity:
+  either raises the temperature alert, at the unit's own severity. The
+  thresholds are the unit's. A contact input in alarm (an open door,
+  water) and a lost sensor are readings and raise no alert of their own;
+  an alert rule on the reading can.
+  Gaps: the MIB does not say which module number is the unit itself, so
+  the model, serial number and firmware of the module table
+  (memModulesStatusTable) are not read. They come from the emsIdent
+  objects, which the MIB does not tie to a product: a unit that does not
+  answer them has none. Outputs, outlets, beacons, wireless sensors,
+  rack access and the analog value of an input are not read. The older
+  Environmental Management System and Environmental Monitoring Unit,
+  which answer only their own tables, and the NetBotz appliances with
+  their own MIB are not recognised. No traps handled.

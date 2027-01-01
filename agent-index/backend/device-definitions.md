@@ -50,6 +50,24 @@ holds it whole under `nas`. A key the source has no object for is None or
 empty there, so it raises and clears nothing. `qnap_nas.yaml` has no reader:
 its maker's MIB was not reviewed. A storage type whose page shows the NAS
 card goes in `NAS_TYPES` of the frontend `src/lib/deviceTypes.ts`.
+`ruckus_smartzone.yaml`, `extreme_wireless.yaml` and `ubiquiti_unifi_ap.yaml`
+give the type and identity of a wireless controller or access point; its
+access points are read by `netcontrol/wireless_health.py` (one
+`VendorTables` per maker, chosen by device type in `TYPE_VENDORS`) into the
+wireless views and alerts, and tested in `tests/test_wireless_health.py`
+with invented rows, not in the walk: an AP table indexed by a MAC address
+has more index parts than a walk allows. A table whose rows are indexed by
+a text (the SmartZone node table, by serial number) cannot be an identity
+source: state it as a gap.
+`printer.yaml` is matched by one `answers` instance of the standard
+Printer MIB (device 1 of its table), which is also in `_IDENTITY_OIDS`.
+Its supplies, trays and alerts are table readings only, so a low supply
+raises nothing; the tables are indexed by the device and a row number
+(`_INDEX_ARCS`). `apc_netbotz.yaml` declares the sensors' alarm state as
+a temperature table with the device's severities and reads doors and
+leak inputs as readings: no check kind exists for a contact input.
+`geist_watchdog.yaml` has no reading: its maker's MIB was not reviewed.
+None of the three has a category (no printer or sensor category exists).
 
 1. Add `netcontrol/device_definitions/<key>.yaml`. Use schema 1, a unique key
    matching the filename, revision 1 (increase on edits), title, vendor, device
@@ -87,3 +105,10 @@ card goes in `NAS_TYPES` of the frontend `src/lib/deviceTypes.ts`.
    A refused file, missing or orphan walk, uncited object, unapproved text
    or different result fails the suite. Update the vendor guide and
    [coverage matrix](../../docs/vendor-monitoring-coverage.md) for new coverage.
+5. Run `python tools/device_definitions_guide.py` after adding or changing a
+   YAML file. It rewrites the list of makes in the
+   [user guide](../../docs/device-definitions.md) from the files; never edit
+   that section by hand. CI runs it with `--check` and fails when a file
+   does not load or the list differs. A new health kind gets its words in
+   `KIND_LABELS` there; a new reader keyed by device type, a row in
+   `TYPE_READERS`.

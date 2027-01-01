@@ -4,10 +4,14 @@ Two sources feed one store (``routes.db.wireless``) and one set of rules:
 
 * **Controller hosts over SNMP**, read by the monitoring poll on its own
   cadence (``collect_in_poll``): Cisco AireOS WLCs and Catalyst 9800
-  (AIRESPACE-WIRELESS-MIB, CISCO-LWAPP-AP-MIB) and ArubaOS mobility
-  controllers (WLSX-WLAN-MIB). The APs a controller manages are not
+  (AIRESPACE-WIRELESS-MIB, CISCO-LWAPP-AP-MIB), ArubaOS mobility
+  controllers (WLSX-WLAN-MIB), Ruckus SmartZone controllers
+  (RUCKUS-CTRL-MIB) and Extreme wireless controllers
+  (HIPATH-WIRELESS-HWC-MIB). The APs a controller manages are not
   inventory hosts; each is a ``wireless_aps`` row under the controller
-  (``scope_ref`` ``host:<id>``).
+  (``scope_ref`` ``host:<id>``). A Ubiquiti UniFi access point
+  (UBNT-UniFi-MIB) is an inventory host that has no controller to be read
+  from: it is read as the one AP of itself.
 * **Meraki MR access points**, from the organization-wide wireless reads of
   the Meraki collection (``record_meraki_snapshot``; the snapshot section
   is built by ``integrations.meraki.wireless``), under ``meraki:<source>``.
@@ -72,6 +76,39 @@ Sources, checked against the MIB texts (see docs/monitoring.md
     wlanAPRadioUtilization (percent) .7 wlanAPRadioNumAssociatedClients.
     The table has no status column: a radio on channel 0 is on no channel,
     so it reads off
+  RUCKUS-CTRL-MIB (RUCKUS SmartZone SNMP Reference Guide, 7.2.0)
+  ruckusCtrlApTable 1.3.6.1.4.1.25053.1.8.1.1.1.2.1.1, indexed by ApMac
+    as a string: its length, "always 6", then the six octets. .28
+    ruckusCtrlApName .30 ruckusCtrlApStatus ("No Such Instance: Offline
+    AP/Not Connected AP, 1: Online AP") .31 ruckusCtrlApModel .32
+    ruckusCtrlApSerialNumber .34 ruckusCtrlApLocation .65
+    ruckusCtrlApNumAssocClients
+  ruckusCtrlApRadioTable .2.3.1, indexed by ApMac and RadioIndex ("0:
+    2.4G 1: 5G 2: 6G"): .10 ruckusCtrlApRadioChannel .41
+    ruckusCtrlApRadioStatsNumAssocClients. The airtime objects (.29 to
+    .32) have no unit in the guide: no utilization is read
+  HIPATH-WIRELESS-HWC-MIB (Extreme Networks MIB package) apTable
+    1.3.6.1.4.1.4329.15.3.5.1.2.1, indexed by apIndex: .2 apName .4
+    apSerialNumber .22 apState active(1) inactive(2) .30 apLocation
+  apStatsTable .5.2.2.1, by apIndex: .16 .17 .18 .19 .20 .24
+    apTotalStationsA, B, G, N50, N24, AC (clients "currently associated"
+    by connection mode; their sum is the AP's clients)
+  apRadioTable .5.1.3.1, by apIndex and ifIndex: .1 apRadioFrequency
+    freq50GHz(1) freq24GHz(2) .2 apRadioNumber (from 1 within the AP)
+  apRadioStatusTable .5.2.4.1, by ifIndex: .1 apRadioStatusChannel (the
+    lowest 20 MHz channel the radio operates on)
+  apPerformanceReportByRadioTable .5.2.5.1, by apIndex and apRadioIndex:
+    .5 apPerfRadioCurrentChannelUtilization ("in %"). The MIB does not say
+    that apRadioIndex is apRadioNumber; both number the radios of an AP
+    from 1, and they are joined on that
+  UBNT-UniFi-MIB unifiApSystemModel 1.3.6.1.4.1.41112.1.6.3.3
+  unifiRadioTable .6.1.1.1, by unifiRadioIndex: .3 unifiRadioRadio
+  unifiVapTable .6.1.2.1, by unifiVapIndex: .4 unifiVapChannel .8
+    unifiVapNumStations .9 unifiVapRadio .22 unifiVapUp (TruthValue).
+    Every description in the module is empty: a BSS is put under the radio
+    whose unifiRadioRadio text its unifiVapRadio equals, and the channel
+    use objects (unifiRadioCuTotal and its like) have no unit and are not
+    read as a utilization
 """
 
 from __future__ import annotations
@@ -117,6 +154,9 @@ UNKNOWN = "unknown"
 VENDOR_CISCO = "cisco"
 VENDOR_ARUBA = "aruba"
 VENDOR_MERAKI = "meraki"
+VENDOR_RUCKUS = "ruckus"
+VENDOR_EXTREME = "extreme"
+VENDOR_UBIQUITI = "ubiquiti"
 SOURCE_SNMP = "snmp"
 SOURCE_MERAKI = "meraki"
 
@@ -147,8 +187,28 @@ SUMMARY_NAMES = 5
 
 # Device types asked for the controller tables, besides any host whose
 # category is "wlc" and any host that answered them before.
-CONTROLLER_TYPES = frozenset({"cisco_wlc", "cisco_wlc_ssh", "cisco_xe", "aruba_os"})
+CONTROLLER_TYPES = frozenset(
+    {
+        "cisco_wlc",
+        "cisco_wlc_ssh",
+        "cisco_xe",
+        "aruba_os",
+        "ruckus_smartzone",
+        "extreme_wireless",
+        "ubiquiti_unifi_ap",
+    }
+)
 WLC_CATEGORY = "wlc"
+# The device types read with one vendor's tables alone (device definitions
+# ``ruckus_smartzone``, ``extreme_wireless`` and ``ubiquiti_unifi_ap``). Any
+# other candidate is asked the Cisco table, then the Aruba one, as before.
+TYPE_VENDORS = {
+    "ruckus_smartzone": VENDOR_RUCKUS,
+    "extreme_wireless": VENDOR_EXTREME,
+    "ubiquiti_unifi_ap": VENDOR_UBIQUITI,
+}
+# The key of the one AP a UniFi access point is of itself.
+SELF_AP_KEY = "self"
 
 # ── OIDs ─────────────────────────────────────────────────────────────────────
 
@@ -179,6 +239,38 @@ ARUBA_RADIO_CHANNEL = f"{ARUBA_RADIO}.3"
 ARUBA_RADIO_UTIL = f"{ARUBA_RADIO}.6"
 ARUBA_RADIO_CLIENTS = f"{ARUBA_RADIO}.7"
 
+RUCKUS_AP = "1.3.6.1.4.1.25053.1.8.1.1.1.2.1.1"
+RUCKUS_AP_NAME = f"{RUCKUS_AP}.28"
+RUCKUS_AP_STATUS = f"{RUCKUS_AP}.30"
+RUCKUS_AP_MODEL = f"{RUCKUS_AP}.31"
+RUCKUS_AP_SERIAL = f"{RUCKUS_AP}.32"
+RUCKUS_AP_LOCATION = f"{RUCKUS_AP}.34"
+RUCKUS_AP_CLIENTS = f"{RUCKUS_AP}.65"
+RUCKUS_RADIO = "1.3.6.1.4.1.25053.1.8.1.1.1.2.3.1"
+RUCKUS_RADIO_CHANNEL = f"{RUCKUS_RADIO}.10"
+RUCKUS_RADIO_CLIENTS = f"{RUCKUS_RADIO}.41"
+
+EXTREME_AP = "1.3.6.1.4.1.4329.15.3.5.1.2.1"
+EXTREME_AP_NAME = f"{EXTREME_AP}.2"
+EXTREME_AP_SERIAL = f"{EXTREME_AP}.4"
+EXTREME_AP_STATE = f"{EXTREME_AP}.22"
+EXTREME_AP_LOCATION = f"{EXTREME_AP}.30"
+EXTREME_STATS = "1.3.6.1.4.1.4329.15.3.5.2.2.1"
+# apTotalStationsA, B, G, N50, N24 and AC.
+EXTREME_STATIONS = tuple(f"{EXTREME_STATS}.{column}" for column in (16, 17, 18, 19, 20, 24))
+EXTREME_RADIO_FREQUENCY = "1.3.6.1.4.1.4329.15.3.5.1.3.1.1"
+EXTREME_RADIO_NUMBER = "1.3.6.1.4.1.4329.15.3.5.1.3.1.2"
+EXTREME_RADIO_CHANNEL = "1.3.6.1.4.1.4329.15.3.5.2.4.1.1"
+EXTREME_RADIO_UTIL = "1.3.6.1.4.1.4329.15.3.5.2.5.1.5"
+
+UNIFI_MODEL = "1.3.6.1.4.1.41112.1.6.3.3"
+UNIFI_RADIO_RADIO = "1.3.6.1.4.1.41112.1.6.1.1.1.3"
+UNIFI_VAP = "1.3.6.1.4.1.41112.1.6.1.2.1"
+UNIFI_VAP_CHANNEL = f"{UNIFI_VAP}.4"
+UNIFI_VAP_STATIONS = f"{UNIFI_VAP}.8"
+UNIFI_VAP_RADIO = f"{UNIFI_VAP}.9"
+UNIFI_VAP_UP = f"{UNIFI_VAP}.22"
+
 CISCO_OPER = {1: (UP, "associated"), 2: (DOWN, "disassociating"), 3: (JOINING, "downloading")}
 CISCO_ADMIN_DISABLE = 2
 CISCO_RADIO_OPER = {1: False, 2: True}
@@ -186,6 +278,12 @@ CISCO_BANDS = {1: "2.4 GHz", 2: "5 GHz", 6: "6 GHz", 7: "2.4/5 GHz"}
 ARUBA_STATUS = {1: (UP, "up"), 2: (DOWN, "down")}
 # dot11ag (4) is either of two bands: the channel tells which.
 ARUBA_BANDS = {1: "5 GHz", 2: "2.4 GHz", 3: "2.4 GHz", 6: "6 GHz"}
+RUCKUS_ONLINE = 1
+# ruckusCtrlApRadioIndex, the last part of a radio row's index.
+RUCKUS_BANDS = {"0": "2.4 GHz", "1": "5 GHz", "2": "6 GHz"}
+EXTREME_STATE = {1: (UP, "active"), 2: (DOWN, "inactive")}
+EXTREME_BANDS = {1: "5 GHz", 2: "2.4 GHz"}
+TRUTH_FALSE = 2
 
 WalkTable = Callable[..., Awaitable[tuple[dict, bool]]]
 
@@ -434,6 +532,184 @@ def parse_aruba(columns: dict[str, dict[str, Any] | None]) -> list[ApRead]:
     return aps
 
 
+def ruckus_mac(index: str) -> str:
+    """The MAC of a RUCKUS-CTRL-MIB AP index: the string's length ("always
+    6"), then its six octets; "" for any other index."""
+    length, _, rest = index.partition(".")
+    return mac_of_index(rest) if length == "6" else ""
+
+
+def parse_ruckus(columns: dict[str, dict[str, Any] | None]) -> list[ApRead]:
+    """The APs of the walked SmartZone columns, like ``parse_cisco``. An AP
+    whose status is 1 is online; the guide gives an offline AP no status
+    instance, so a listed AP without one is down. A controller that answers
+    no status at all says nothing: its APs read unknown, never all down."""
+
+    def col(oid: str) -> dict[str, Any]:
+        return columns.get(oid) or {}
+
+    channels, radio_clients = col(RUCKUS_RADIO_CHANNEL), col(RUCKUS_RADIO_CLIENTS)
+    radios: dict[str, list[dict[str, Any]]] = {}
+    for index in sorted(set(channels) | set(radio_clients), key=oid_sort_key):
+        ap_index, _, slot = index.rpartition(".")
+        channel = _leading_int(channels.get(index)) or None
+        radios.setdefault(ap_index, []).append(
+            {
+                "slot": slot,
+                "band": RUCKUS_BANDS.get(slot) or band_of_channel(channel),
+                "channel": channel,
+                "utilization": None,
+                "clients": snmp_int(radio_clients.get(index)),
+                "enabled": None,
+            }
+        )
+    statuses = col(RUCKUS_AP_STATUS)
+    aps: list[ApRead] = []
+    for index in sorted(col(RUCKUS_AP_NAME), key=oid_sort_key):
+        mac = ruckus_mac(index)
+        if not mac:
+            continue
+        status = snmp_int(statuses.get(index))
+        if status == RUCKUS_ONLINE:
+            state, raw = UP, "online"
+        elif not statuses:
+            state, raw = UNKNOWN, "unknown"
+        elif status is None:
+            state, raw = DOWN, "offline"
+        else:
+            state, raw = UNKNOWN, f"state {status}"
+        ap_radios = radios.get(index, [])
+        clients = snmp_int(col(RUCKUS_AP_CLIENTS).get(index))
+        aps.append(
+            ApRead(
+                key=mac_key(mac),
+                name=sh.text(col(RUCKUS_AP_NAME).get(index)) or mac,
+                state=state,
+                raw_status=raw,
+                mac=mac,
+                model=sh.text(col(RUCKUS_AP_MODEL).get(index)),
+                serial=sh.text(col(RUCKUS_AP_SERIAL).get(index)),
+                location=sh.text(col(RUCKUS_AP_LOCATION).get(index)),
+                clients=(clients if clients is not None else _sum_clients(ap_radios)) if state == UP else None,
+                radios=ap_radios if state == UP else [],
+                utilization_read=False,
+            )
+        )
+    return aps
+
+
+def parse_extreme(columns: dict[str, dict[str, Any] | None]) -> list[ApRead]:
+    """The APs of the walked Extreme controller columns. An AP is known by
+    its serial number (its table has no MAC address); one without a serial
+    is left out. Its clients are the sum of the stations of each connection
+    mode. A radio's band is its frequency, its channel the one of its
+    interface row, its utilization the row of its number in the AP."""
+
+    def col(oid: str) -> dict[str, Any]:
+        return columns.get(oid) or {}
+
+    utils = col(EXTREME_RADIO_UTIL)
+    channels = col(EXTREME_RADIO_CHANNEL)
+    frequencies = col(EXTREME_RADIO_FREQUENCY)
+    radios: dict[str, list[dict[str, Any]]] = {}
+    for index, raw_number in col(EXTREME_RADIO_NUMBER).items():
+        ap_index, _, interface = index.partition(".")
+        number = snmp_int(raw_number)
+        if number is None or not interface:
+            continue
+        channel = snmp_int(channels.get(interface)) or None
+        band = EXTREME_BANDS.get(snmp_int(frequencies.get(index)) or -1) or band_of_channel(channel)
+        radios.setdefault(ap_index, []).append(
+            {
+                "slot": str(number),
+                "band": band,
+                "channel": channel,
+                "utilization": _percent(utils.get(f"{ap_index}.{number}")),
+                "clients": None,
+                "enabled": None,
+            }
+        )
+    util_read = columns.get(EXTREME_RADIO_UTIL) is not None
+    aps: list[ApRead] = []
+    for index in sorted(col(EXTREME_AP_NAME), key=oid_sort_key):
+        serial = sh.text(col(EXTREME_AP_SERIAL).get(index)).strip()
+        if not serial:
+            continue
+        status = snmp_int(col(EXTREME_AP_STATE).get(index))
+        state, raw = EXTREME_STATE.get(status or -1, (UNKNOWN, f"state {status}" if status is not None else "unknown"))
+        stations = [snmp_int(col(oid).get(index)) for oid in EXTREME_STATIONS]
+        counted = [count for count in stations if count is not None]
+        ap_radios = sorted(radios.get(index, []), key=lambda radio: int(radio["slot"]))
+        aps.append(
+            ApRead(
+                key=serial.lower(),
+                name=sh.text(col(EXTREME_AP_NAME).get(index)) or serial,
+                state=state,
+                raw_status=raw,
+                serial=serial,
+                location=sh.text(col(EXTREME_AP_LOCATION).get(index)),
+                clients=(sum(counted) if counted else None) if state == UP else None,
+                radios=ap_radios if state == UP else [],
+                utilization_read=util_read,
+            )
+        )
+    return aps
+
+
+def parse_unifi(columns: dict[str, dict[str, Any] | None]) -> list[ApRead]:
+    """A UniFi access point as the one AP of itself: it answered, so it is
+    up (a host that does not answer is the poll's own alert). Its clients
+    are the stations of its BSSs that are not down; each radio holds the
+    BSSs that name it, with their first channel and their stations. The
+    name is left empty: the read gives it the host's."""
+
+    def col(oid: str) -> dict[str, Any]:
+        return columns.get(oid) or {}
+
+    models = col(UNIFI_MODEL)
+    if not models:
+        return []
+    stations, channels, ups = col(UNIFI_VAP_STATIONS), col(UNIFI_VAP_CHANNEL), col(UNIFI_VAP_UP)
+    live = [
+        index
+        for index in sorted(set(stations) | set(channels) | set(col(UNIFI_VAP_RADIO)), key=oid_sort_key)
+        if snmp_int(ups.get(index)) != TRUTH_FALSE
+    ]
+    radios: list[dict[str, Any]] = []
+    for index in sorted(col(UNIFI_RADIO_RADIO), key=oid_sort_key):
+        radio_name = sh.text(col(UNIFI_RADIO_RADIO).get(index))
+        own = [vap for vap in live if radio_name and sh.text(col(UNIFI_VAP_RADIO).get(vap)) == radio_name]
+        channel = next((number for vap in own if (number := snmp_int(channels.get(vap)))), None)
+        counts = [count for vap in own if (count := snmp_int(stations.get(vap))) is not None]
+        radios.append(
+            {
+                "slot": index,
+                "band": band_of_channel(channel),
+                "channel": channel,
+                "utilization": None,
+                "clients": sum(counts) if counts else None,
+                "enabled": None,
+            }
+        )
+    counted = [count for vap in live if (count := snmp_int(stations.get(vap))) is not None]
+    return [
+        ApRead(
+            key=SELF_AP_KEY,
+            name="",
+            state=UP,
+            raw_status="answering",
+            model=sh.text(next(iter(models.values()))),
+            clients=sum(counted) if counted else None,
+            radios=radios,
+            utilization_read=False,
+        )
+    ]
+
+
+def _mac_index_key(index: str) -> str:
+    return mac_key(mac_of_index(index))
+
+
 @dataclass(frozen=True)
 class VendorTables:
     vendor: str
@@ -445,6 +721,10 @@ class VendorTables:
     # Walked when the inventory is due.
     inventory: tuple[str, ...]
     parse: Callable[[dict[str, dict[str, Any] | None]], list[ApRead]]
+    # The AP key of a row index of the name column, to tell that a read
+    # lists an AP not stored yet. None: the index does not give the key, and
+    # the inventory columns are walked at every read.
+    key_of: Callable[[str], str] | None = _mac_index_key
 
 
 CISCO_TABLES = VendorTables(
@@ -463,7 +743,41 @@ ARUBA_TABLES = VendorTables(
     inventory=(ARUBA_AP_MODEL, ARUBA_AP_SERIAL, ARUBA_AP_LOCATION),
     parse=parse_aruba,
 )
-VENDORS = {t.vendor: t for t in (CISCO_TABLES, ARUBA_TABLES)}
+RUCKUS_TABLES = VendorTables(
+    vendor=VENDOR_RUCKUS,
+    name_oid=RUCKUS_AP_NAME,
+    required=(RUCKUS_AP_STATUS,),
+    optional=(RUCKUS_AP_CLIENTS, RUCKUS_RADIO_CHANNEL, RUCKUS_RADIO_CLIENTS),
+    inventory=(RUCKUS_AP_MODEL, RUCKUS_AP_SERIAL, RUCKUS_AP_LOCATION),
+    parse=parse_ruckus,
+    key_of=lambda index: mac_key(ruckus_mac(index)),
+)
+EXTREME_TABLES = VendorTables(
+    vendor=VENDOR_EXTREME,
+    name_oid=EXTREME_AP_NAME,
+    # The serial number is the AP's key: without it nothing is known.
+    required=(EXTREME_AP_STATE, EXTREME_AP_SERIAL),
+    optional=(
+        *EXTREME_STATIONS,
+        EXTREME_RADIO_FREQUENCY,
+        EXTREME_RADIO_NUMBER,
+        EXTREME_RADIO_CHANNEL,
+        EXTREME_RADIO_UTIL,
+    ),
+    inventory=(EXTREME_AP_LOCATION,),
+    parse=parse_extreme,
+    key_of=None,
+)
+UNIFI_TABLES = VendorTables(
+    vendor=VENDOR_UBIQUITI,
+    name_oid=UNIFI_MODEL,
+    required=(),
+    optional=(UNIFI_RADIO_RADIO, UNIFI_VAP_CHANNEL, UNIFI_VAP_STATIONS, UNIFI_VAP_RADIO, UNIFI_VAP_UP),
+    inventory=(),
+    parse=parse_unifi,
+    key_of=None,
+)
+VENDORS = {t.vendor: t for t in (CISCO_TABLES, ARUBA_TABLES, RUCKUS_TABLES, EXTREME_TABLES, UNIFI_TABLES)}
 
 
 async def _walk(walk_table: WalkTable, oid: str) -> dict[str, Any] | None:
@@ -490,13 +804,15 @@ async def read_vendor(
     """One controller read with one vendor's tables: the name column first
     (an empty one ends the read), then the others at the same time. The
     inventory columns are walked when ``inventory`` is due or the read lists
-    an AP not in ``known``."""
+    an AP not in ``known``, and at every read of a vendor whose row index
+    does not give the AP's key."""
     names = await _walk(walk_table, tables.name_oid)
     if names is None:
         return ControllerRead(tables.vendor, None)
     if not names:
         return ControllerRead("", [])
-    new_ap = known is not None and any(mac_key(mac_of_index(i)) not in known for i in names)
+    key_of = tables.key_of
+    new_ap = key_of is None or (known is not None and any(key_of(i) not in known for i in names))
     with_inventory = inventory or new_ap
     oids = (*tables.required, *tables.optional, *(tables.inventory if with_inventory else ()))
     walked = await asyncio.gather(*(_walk(walk_table, oid) for oid in oids))
@@ -864,12 +1180,19 @@ def _inventory_due(stored: dict | None, now: datetime) -> bool:
 
 
 async def read_controller(
-    walk_table: WalkTable, stored: dict | None, *, inventory: bool, known: set[str]
+    walk_table: WalkTable, stored: dict | None, *, inventory: bool, known: set[str], device_type: str = ""
 ) -> ControllerRead:
-    """Read a host with the vendor it answered before, else Cisco then
-    Aruba. ``vendor`` "" with ``aps == []``: it answered neither."""
+    """Read a host with the vendor it answered before, else the one its
+    device type names (``TYPE_VENDORS``), else Cisco then Aruba. ``vendor``
+    "" with ``aps == []``: it answered none of them."""
     first = (stored or {}).get("vendor") or ""
-    order = [VENDORS[first]] if first in VENDORS else [CISCO_TABLES, ARUBA_TABLES]
+    by_type = TYPE_VENDORS.get(device_type.strip().lower(), "")
+    if first in VENDORS:
+        order = [VENDORS[first]]
+    elif by_type:
+        order = [VENDORS[by_type]]
+    else:
+        order = [CISCO_TABLES, ARUBA_TABLES]
     for tables in order:
         found = await read_vendor(tables, walk_table, inventory=inventory, known=known)
         if found.aps is None or found.aps:
@@ -914,7 +1237,11 @@ async def _read_and_store(
     scope = f"host:{host_id}"
     rows = await db.list_wireless_aps(scope)
     found = await read_controller(
-        walk_table, stored, inventory=_inventory_due(stored, now), known={str(r["ap_key"]) for r in rows}
+        walk_table,
+        stored,
+        inventory=_inventory_due(stored, now),
+        known={str(r["ap_key"]) for r in rows},
+        device_type=str(host.get("device_type") or ""),
     )
     if found.aps is None:
         await db.save_wireless_controller(
@@ -929,11 +1256,14 @@ async def _read_and_store(
         await db.save_wireless_controller(
             host_id,
             result=RESULT_NONE,
-            message="The host answered neither AIRESPACE-WIRELESS-MIB nor WLSX-WLAN-MIB.",
+            message="The host answered none of the access point tables it was asked for.",
             attempted_at=now,
         )
         return None
     controller = str(host.get("hostname") or host.get("ip_address") or host_id)
+    for ap in found.aps:
+        # An access point read as the one AP of itself carries the host's name.
+        ap.name = ap.name or controller
     base = {
         "host_id": host_id,
         "org_ref": None,

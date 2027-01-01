@@ -1,0 +1,108 @@
+# Ruckus SmartZone wireless controllers: what the monitoring poll reads
+# from one. Format: netcontrol/device_definitions/__init__.py. Every Ruckus
+# number is from the SNMP reference guide Ruckus publishes for SmartZone;
+# the rest is from standard MIBs. The access points the controller manages
+# are read by netcontrol/wireless_health.py into the wireless views and
+# alerts. The notes list each object and say what the guide does not
+# document.
+
+schema: 1
+key: ruckus_smartzone
+revision: 1
+title: Ruckus SmartZone controller
+vendor: Ruckus
+device_type: ruckus_smartzone
+os: smartzone
+category: wlc
+
+match:
+  # The guide names no sysObjectID and no description text. A device that
+  # answers the controller's own count of access points is one. Discovery
+  # asks for it in its first request (netcontrol/routes/snmp.py
+  # RUCKUS_SMARTZONE_AP_COUNT_OID), so no device gets a request more.
+  answers: ["1.3.6.1.4.1.25053.1.4.1.1.1.15.1.0"]   # ruckusSZSystemStatsNumAP
+
+identity:
+  name:
+    - oid: "1.3.6.1.2.1.1.5.0"                      # sysName
+  serial:
+    - oid: "1.3.6.1.4.1.25053.1.4.1.1.1.15.13.0"    # ruckusSZSystemStatsSerialNumber
+      prefer: true
+
+# No cpu section: the guide gives load averages for the CPU (see the
+# notes), so the standard hrProcessorLoad is asked, as for a type without
+# objects of its own.
+memory:
+  used: ""
+  free: "1.3.6.1.4.1.2021.4.6.0"                    # memAvailReal, kB
+  total: "1.3.6.1.4.1.2021.4.5.0"                   # memTotalReal, kB
+uptime:
+  oid: "1.3.6.1.2.1.1.3"                            # sysUpTime
+health: []
+
+readings:
+  - metric_name: smartzone_aps
+    label: Access points
+    oid: "1.3.6.1.4.1.25053.1.4.1.1.1.15.1.0"       # ruckusSZSystemStatsNumAP
+    type: gauge
+  - metric_name: smartzone_clients
+    label: Associated clients
+    oid: "1.3.6.1.4.1.25053.1.4.1.1.1.15.2.0"       # ruckusSZSystemStatsNumSta
+    type: gauge
+
+notes: |
+  RUCKUS SmartZone (LT-GA) SNMP Reference Guide (SZ144/vSZ-E), 7.2.0:
+  https://docs.ruckusnetworks.com/prod/ruckus-docs/sz-720-snmpmibreference-sz144vsz
+  It gives each object a page with its number. Object OIDs before the
+  instance or row index:
+  SNMPv2-MIB::sysUpTime 1.3.6.1.2.1.1.3
+  SNMPv2-MIB::sysName 1.3.6.1.2.1.1.5
+  IF-MIB::ifAdminStatus 1.3.6.1.2.1.2.2.1.7
+  IF-MIB::ifOperStatus 1.3.6.1.2.1.2.2.1.8
+  UCD-SNMP-MIB::memTotalReal 1.3.6.1.4.1.2021.4.5
+  UCD-SNMP-MIB::memAvailReal 1.3.6.1.4.1.2021.4.6
+  RUCKUS-SZ-SYSTEM-MIB::ruckusSZSystemStatsNumAP 1.3.6.1.4.1.25053.1.4.1.1.1.15.1
+  RUCKUS-SZ-SYSTEM-MIB::ruckusSZSystemStatsNumSta 1.3.6.1.4.1.25053.1.4.1.1.1.15.2
+  RUCKUS-SZ-SYSTEM-MIB::ruckusSZSystemStatsSerialNumber 1.3.6.1.4.1.25053.1.4.1.1.1.15.13
+  Read by netcontrol/wireless_health.py for the wireless views:
+  RUCKUS-CTRL-MIB::ruckusCtrlApName 1.3.6.1.4.1.25053.1.8.1.1.1.2.1.1.28
+  RUCKUS-CTRL-MIB::ruckusCtrlApStatus 1.3.6.1.4.1.25053.1.8.1.1.1.2.1.1.30
+  RUCKUS-CTRL-MIB::ruckusCtrlApModel 1.3.6.1.4.1.25053.1.8.1.1.1.2.1.1.31
+  RUCKUS-CTRL-MIB::ruckusCtrlApSerialNumber 1.3.6.1.4.1.25053.1.8.1.1.1.2.1.1.32
+  RUCKUS-CTRL-MIB::ruckusCtrlApLocation 1.3.6.1.4.1.25053.1.8.1.1.1.2.1.1.34
+  RUCKUS-CTRL-MIB::ruckusCtrlApNumAssocClients 1.3.6.1.4.1.25053.1.8.1.1.1.2.1.1.65
+  RUCKUS-CTRL-MIB::ruckusCtrlApRadioChannel 1.3.6.1.4.1.25053.1.8.1.1.1.2.3.1.10
+  RUCKUS-CTRL-MIB::ruckusCtrlApRadioStatsNumAssocClients 1.3.6.1.4.1.25053.1.8.1.1.1.2.3.1.41
+
+  Memory. The guide: "To get memory information use the OID
+  .1.3.6.1.4.1.2021.4", the memory group of UCD-SNMP-MIB; its total and
+  available real memory (kB) are read. The guide also says these standard
+  figures are the Linux level ones and differ from the web interface.
+  Access points. ruckusCtrlApStatus is "No Such Instance: Offline AP/Not
+  Connected AP, 1: Online AP": a listed AP without a status is down. The
+  AP tables are indexed by the AP's MAC as a string (its length, "always
+  6", then six numbers); a radio by that and its index ("0: 2.4G 1: 5G 2:
+  6G"). The guide cautions that these tables are meant for debugging and
+  recommends its API for periodic monitoring: they are read at the
+  wireless read interval (15 minutes by default), not at every poll, and
+  the read can be turned off in the settings.
+
+  Gaps, stated and not guessed:
+  Model and version. They are columns of ruckusCtrlSystemNodeTable, whose
+  rows are indexed by the node's serial number; a definition reads fixed
+  instances only, so neither is read and Software Versions tracks a
+  version only when one is entered or imported. The node and cluster
+  status of that table is not read for the same reason.
+  CPU. The guide gives the UCD load averages (1.3.6.1.4.1.2021.10.1.3),
+  which are no percentage: not read. The standard hrProcessorLoad is
+  asked; the guide lists the Host Resources MIB as supported and names it
+  for disk information only.
+  Hardware. Fan and temperature state exist as trap objects only
+  (ruckusSZFanStatus, ruckusSZTemperatureStatus): nothing to poll.
+  Channel use. The radio airtime objects (ruckusCtrlApRadioStatsBusyAirtime
+  and its like) have no unit in the guide: no utilization is read.
+  Recognition. No sysObjectID or sysDescr form is documented, so discovery
+  asks every device for ruckusSZSystemStatsNumAP in its first request.
+  ZoneDirector. Its SNMP reference guide (10.2) lists numbers without
+  instances, units or status values: not read, no definition.
+  Not run against a device.

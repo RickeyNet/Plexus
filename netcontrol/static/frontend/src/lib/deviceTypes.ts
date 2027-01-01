@@ -57,6 +57,12 @@ export const DEVICE_TYPES: readonly { value: string; label: string }[] = [
   { value: 'qnap_nas', label: 'QNAP NAS (SNMP only)' },
   { value: 'netapp_ontap', label: 'NetApp ONTAP storage (SNMP only)' },
   { value: 'truenas', label: 'TrueNAS storage (SNMP only)' },
+  { value: 'ruckus_smartzone', label: 'Ruckus SmartZone controller (SNMP only)' },
+  { value: 'extreme_wireless', label: 'Extreme wireless controller (SNMP only)' },
+  { value: 'ubiquiti_unifi_ap', label: 'Ubiquiti UniFi access point (SNMP only)' },
+  { value: 'printer', label: 'Printer (standard Printer MIB, SNMP only)' },
+  { value: 'apc_netbotz', label: 'APC NetBotz Rack Monitor (SNMP only)' },
+  { value: 'geist_watchdog', label: 'Vertiv Geist environmental monitor (SNMP only)' },
   { value: 'cato_socket', label: 'Cato Socket (SNMP only)' },
   // Read over its OPNsense source's API (backup, health) and SNMP; no SSH.
   // A source collection sets it on the inventory host it matches.

@@ -1,7 +1,8 @@
 /**
  * Wireless controllers and access points (docs/monitoring.md#wireless-access-points):
- * the APs of Cisco and Aruba controllers read over SNMP and of Meraki
- * organizations, with their state, clients and channel use, and the client
+ * the APs of Cisco, Aruba, Ruckus and Extreme controllers and UniFi access
+ * points read over SNMP and of Meraki organizations, with their state,
+ * clients and channel use, and the client
  * search over the Meraki wireless clients. Backend
  * endpoints under /api/monitoring/wireless (reads: monitoring; forgetting an
  * AP: monitoring.write). The types mirror those endpoints' JSON.

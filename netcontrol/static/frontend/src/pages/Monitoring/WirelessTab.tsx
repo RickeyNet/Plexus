@@ -28,8 +28,8 @@ import {
   utilizationTone,
 } from './wireless';
 
-// Monitoring -> Devices -> Wireless: the controllers Plexus reads (Cisco and Aruba over
-// SNMP, Meraki organizations) with their totals, and every access point with
+// Monitoring -> Devices -> Wireless: the controllers Plexus reads (Cisco, Aruba, Ruckus
+// and Extreme over SNMP, UniFi access points, Meraki organizations) with their totals, and every access point with
 // its state, why it is down or busy, clients and channel use; a row opens the
 // AP's detail (`?ap=<id>`). The filters live in the URL, so Back from a
 // device page returns to the same list.
@@ -59,7 +59,8 @@ export function WirelessTab() {
   return (
     <div className="stack stack-sm">
       <p className="text-muted" style={{ margin: 0, fontSize: 'var(--text-sm)' }}>
-        Access points of Cisco and Aruba wireless controllers in the inventory, read over SNMP
+        Access points of Cisco, Aruba, Ruckus SmartZone and Extreme wireless controllers and Ubiquiti UniFi access
+        points in the inventory, read over SNMP
         {settings ? ` every ${Math.round(settings.interval_seconds / 60)} minutes` : ''}, and of Meraki organizations at each
         collection. Alerts: an AP that was joined and is down, a radio at {threshold}% channel utilization or more
         {settings ? ` at ${settings.util_consecutive} reads in a row` : ''}
@@ -74,7 +75,7 @@ export function WirelessTab() {
       {controllers.length === 0 ? (
         <EmptyState
           message="No wireless controller yet"
-          description="A host whose category is WLC, a Cisco WLC or Catalyst 9800 (IOS XE) or an ArubaOS controller is asked for its access points by the monitoring poll; Meraki organizations list their MR access points after a collection."
+          description="A host whose category is WLC, a Cisco WLC or Catalyst 9800 (IOS XE), an ArubaOS, Ruckus SmartZone or Extreme controller or a UniFi access point is asked for its access points by the monitoring poll; Meraki organizations list their MR access points after a collection."
         />
       ) : (
         <>

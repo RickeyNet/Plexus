@@ -309,6 +309,14 @@ def _pg_fresh_database():
     from netcontrol import health_checks as _health_checks
 
     _health_checks.forget_all()
+    # Readers with a cadence of their own, also keyed by host id: a sensor
+    # table a host answered empty is skipped for an hour, and a QoS read is
+    # due only some polls. Left alone, "host 1" of an earlier test decides
+    # what the poll of this test's "host 1" walks.
+    from netcontrol import measured_values as _measured_values, qos_health as _qos_health
+
+    _measured_values.forget_all()
+    _qos_health.forget_all()
     # Hardware component reads: hosts marked stale by an event, reads being stored.
     from netcontrol import hardware_components as _hardware_components
 

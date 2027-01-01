@@ -42,6 +42,10 @@ DEVICE_TYPE_CATEGORIES: dict[str, str] = {
     "qnap_nas": "server",
     "netapp_ontap": "server",
     "truenas": "server",
+    # Wireless controllers and a stand-alone access point read over SNMP.
+    "ruckus_smartzone": "wlc",
+    "extreme_wireless": "wlc",
+    "ubiquiti_unifi_ap": "wireless",
 }
 
 

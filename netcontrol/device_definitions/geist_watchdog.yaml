@@ -1,0 +1,64 @@
+# Vertiv Geist environmental monitor (Watchdog 15 and 100, formerly sold
+# under the Geist name): what the monitoring poll reads from one. Format:
+# netcontrol/device_definitions/__init__.py. Vertiv gives its MIB only as
+# a download from the unit itself and inside a firmware archive, so that
+# file was not reviewed: the unit is recognised by its maker's registered
+# enterprise number and read through the standard MIBs. The notes say what
+# is therefore not read.
+
+schema: 1
+key: geist_watchdog
+revision: 1
+title: Vertiv Geist environmental monitor
+vendor: Vertiv
+device_type: geist_watchdog
+os: geist-monitor
+
+match:
+  # No Vertiv or Geist text that could be read names a sysObjectID: any
+  # number under the enterprise registered to Geist (now Vertiv) is one of
+  # its units.
+  sys_object_id: ["1.3.6.1.4.1.21239"]
+
+identity:
+  name:
+    - oid: "1.3.6.1.2.1.1.5.0"                   # sysName
+
+# No processor or memory object is documented openly: none is asked.
+cpu:
+  oid: ""
+memory:
+  used: ""
+  free: ""
+  total: ""
+uptime:
+  oid: "1.3.6.1.2.1.1.3"                         # sysUpTime
+health: []
+
+notes: |
+  Vertiv Geist Watchdog 15 Installer/User Guide (VM1137), "Simple Network
+  Management Protocol (SNMP)": SNMP v1, v2c and v3; the MIB is a download
+  from the unit's own web page (a ZIP with the MIB and a CSV of its OIDs).
+  https://www.vertiv.com/globalassets/products/monitoring-control-and-management/monitoring/vm1137-vertiv-geist-watchdog-15-manual.pdf
+  IANA enterprise number registry: https://www.iana.org/assignments/enterprise-numbers.txt
+  IANA enterprise number 21239, Vertiv: 1.3.6.1.4.1.21239
+  SNMPv2-MIB::sysDescr 1.3.6.1.2.1.1.1
+  SNMPv2-MIB::sysObjectID 1.3.6.1.2.1.1.2
+  SNMPv2-MIB::sysUpTime 1.3.6.1.2.1.1.3
+  SNMPv2-MIB::sysName 1.3.6.1.2.1.1.5
+  IF-MIB::ifAdminStatus 1.3.6.1.2.1.2.2.1.7
+  IF-MIB::ifOperStatus 1.3.6.1.2.1.2.2.1.8
+
+  The registry lists 21239 as "Vertiv (formerly 'Geist Manufacturing,
+  Inc')": a unit sold under either name is this type.
+  Gaps: the guide prints none of the MIB's objects, and Vertiv's download
+  pages could not be read, so nothing of the Geist MIB is assumed. Not
+  read: the model, serial number and firmware version; the internal and
+  remote temperature, humidity, dew point, airflow, water and door
+  sensors and their alarm states; the relay and analog inputs. So a unit
+  is monitored for reachability, uptime and its interface only, and
+  raises none of the sensor alerts yet. Give the MIB archive from a unit
+  (its MIB link) to have its sensors added. A Geist rack power strip
+  answers under the same enterprise number and is taken for this type:
+  set its type by hand. Whether the unit answers IF-MIB is not stated:
+  the interface is read where it does. No traps handled.

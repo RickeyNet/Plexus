@@ -91,6 +91,18 @@ PLATFORMS: dict[str, dict[str, Any]] = {
     "qts": {"label": "QNAP QTS / QuTS hero", "psirt": None},
     "ontap": {"label": "NetApp ONTAP", "psirt": None},
     "truenas": {"label": "TrueNAS", "psirt": None},
+    # Wireless controllers and access points recognised by a device
+    # definition. Ruckus documents the SmartZone version only in a table a
+    # definition cannot address: its entry is for a version a person stores.
+    "smartzone": {"label": "Ruckus SmartZone", "psirt": None},
+    "extreme-wireless": {"label": "Extreme wireless controller", "psirt": None},
+    "unifi-ap": {"label": "Ubiquiti UniFi access point firmware", "psirt": None},
+    # Printers and room sensor units recognised by a device definition. The
+    # standard Printer MIB has no version object and the Geist MIB was not
+    # reviewed: their entries are for a version a person stores.
+    "printer-firmware": {"label": "Printer firmware", "psirt": None},
+    "netbotz": {"label": "APC NetBotz Rack Monitor", "psirt": None},
+    "geist-monitor": {"label": "Vertiv Geist environmental monitor", "psirt": None},
     # An APC Smart-UPS host is two tracked devices: its Network Management
     # Card (the host's own version, the card's AOS firmware) and the UPS
     # behind it (``UPS_FIRMWARE_PLATFORM``, from the poll's PowerNet-MIB read).
@@ -162,6 +174,12 @@ DEVICE_TYPE_PLATFORMS = {
     "qnap_nas": "qts",
     "netapp_ontap": "ontap",
     "truenas": "truenas",
+    "ruckus_smartzone": "smartzone",
+    "extreme_wireless": "extreme-wireless",
+    "ubiquiti_unifi_ap": "unifi-ap",
+    "printer": "printer-firmware",
+    "apc_netbotz": "netbotz",
+    "geist_watchdog": "geist-monitor",
     "apc_ups": "apc-nmc",
     "synology_dsm": "dsm",
 }

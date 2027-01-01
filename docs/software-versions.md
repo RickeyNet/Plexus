@@ -61,6 +61,8 @@ counts. Each source with matching devices also has its own tab.
 | Inventory (UPSs and power strips) | `eaton_ups`, `vertiv_ups`, `raritan_pdu`, `servertech_pdu` hosts with a stored version | The card's version (`upsIdentAgentSoftwareVersion`) for a UPS, `boardFirmwareVersion` of the main controller or `st4SystemFirmwareVersion` for a power strip, at discovery and at every poll. A UPS's own firmware is shown on its page, not tracked. | Eaton UPS network card (`eaton-ups-card`), Vertiv Liebert UPS card (`liebert-ups-card`), Raritan PX (`raritan-px`), Server Technology PRO (`servertech-pro`). See [Device definitions](monitoring.md#device-definitions). |
 | Inventory (server management controllers) | `supermicro_bmc` hosts with a stored version | Discovery joins the BMC's three firmware numbers (`bmcMajorVesion`, `bmcMinorVesion`, `bmcBuildVesion`) with dots: 1, 73 and 6 are `1.73.6`. No version is stored when one of the three is missing. | Supermicro BMC firmware (`supermicro-bmc`). See [Device definitions](monitoring.md#device-definitions). |
 | Inventory (storage systems) | `truenas`, `netapp_ontap` and `qnap_nas` hosts with a stored version | No version is read over SNMP: none of the three makers documents a version object openly. A version stored on the host another way is used as it is. | TrueNAS (`truenas`), NetApp ONTAP (`ontap`), QNAP QTS / QuTS hero (`qts`). See [Device definitions](monitoring.md#device-definitions). |
+| Inventory (wireless controllers and access points) | `ruckus_smartzone`, `extreme_wireless` and `ubiquiti_unifi_ap` hosts with a stored version | Discovery stores an Extreme controller's `sysSoftwareVersion` and a UniFi access point's `unifiApSystemVersion` as the device gives them. No SmartZone version is read: Ruckus documents it in a table a definition cannot address, so a version stored on the host another way is used as it is. | Ruckus SmartZone (`smartzone`), Extreme wireless controller (`extreme-wireless`), Ubiquiti UniFi access point firmware (`unifi-ap`). See [Device definitions](monitoring.md#device-definitions). |
+| Inventory (printers and room sensor units) | `printer`, `apc_netbotz` and `geist_watchdog` hosts with a stored version | Discovery stores an APC NetBotz Rack Monitor's `emsIdentFirmwareRev`. No printer or Geist version is read: the standard Printer MIB has no version object and the Geist MIB was not reviewed, so a version stored on the host another way is used as it is. | Printer firmware (`printer-firmware`), APC NetBotz Rack Monitor (`netbotz`), Vertiv Geist environmental monitor (`geist-monitor`). See [Device definitions](monitoring.md#device-definitions). |
 | Meraki | every device of the latest collection | the device's firmware (`wired-18-107-2` is shown as `18.107.2`) | by product: Meraki MX, MS, MR, MG, MV, MT |
 | Cato | every Socket of the latest collection | the Socket version | Cato Socket |
 | Cisco FMC | every managed device and the FMC of the latest collection | the FTD software version; the FMC version | Cisco Secure Firewall Threat Defense, Management Center |
@@ -954,7 +956,9 @@ After an update, a Meraki source that synced before reads `ok` with an empty
   advisory feeds. Advisories for Meraki, Cato, Juniper, Arista, Fortinet,
   Palo Alto, Aruba, Netgear, Dell, Extreme, HPE Comware, Ruckus, Huawei, Ubiquiti,
   MikroTik, VyOS, Check Point, SonicWall, WatchGuard, Eaton, Vertiv, Raritan,
-  Server Technology, Supermicro, TrueNAS, NetApp, QNAP and APC devices and for
+  Server Technology, Supermicro, TrueNAS, NetApp, QNAP, wireless controller,
+  printer, room sensor unit,
+  UniFi and APC devices and for
   Windows Server on a Hyper-V server have to be entered or
   imported; the version specification grammar is meant to make that quick.
 - Cisco field notices are not synced: Cisco publishes no public field

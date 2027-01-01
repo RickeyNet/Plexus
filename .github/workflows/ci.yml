@@ -286,6 +286,15 @@ jobs:
       - name: Ansible collections cover the mapped device types
         run: python tools/check_ansible_collections.py
 
+      # The list of recognised makes in docs/device-definitions.md is made
+      # from the built-in device definitions (netcontrol/device_definitions/
+      # *.yaml). Fails when a definition does not load, or when the list
+      # differs from what the definitions give (run the tool without --check
+      # to rewrite it). Not gated on the changed files: the guide is one of
+      # its inputs.
+      - name: Device definitions guide lists what the definitions read
+        run: python tools/device_definitions_guide.py --check
+
       - name: Validate Docker Compose profiles and Ubuntu host monitoring override
         if: needs.changes.outputs.backend == 'true'
         env:
