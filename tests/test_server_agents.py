@@ -1,8 +1,10 @@
 """Fleet agent parsers use sample outputs; enrollment and alerts use test PostgreSQL."""
 
+import io
 import json
 import os
 import re
+import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -14,6 +16,8 @@ from netcontrol.routes import server_agents as endpoints
 from pydantic import ValidationError
 from routes.db import server_agents as store
 from starlette.testclient import TestClient
+
+from mcp_helpers import admin_client
 
 
 @pytest.mark.parametrize(
@@ -337,6 +341,36 @@ def health(**overrides):
 WINDOWS_AGENT = Path(__file__).parents[1] / "deploy" / "windows" / "server-agent"
 # The report the Windows agent's own tests (tests/windows_agent, Pester) prove it builds.
 WINDOWS_HEALTH = Path(__file__).parent / "windows_agent" / "health-report.json"
+
+
+def test_windows_installer_ships_only_the_complete_script_set(monkeypatch, request, tmp_path):
+    client = admin_client(monkeypatch, request)
+    url = "/api/admin/server-agents/windows/installer.zip"
+    scripts = {
+        "Install-PlexusServerAgent.ps1",
+        "Uninstall-PlexusServerAgent.ps1",
+        "Send-PlexusReport.ps1",
+        "PlexusServerAgent.psd1",
+        "PlexusServerAgent.psm1",
+    }
+    # Simulate an installation with a local script, then an incomplete upgrade.
+    directory = tmp_path / "deploy" / "windows" / "server-agent"
+    directory.mkdir(parents=True)
+    monkeypatch.setattr(endpoints, "__file__", str(tmp_path / "netcontrol" / "routes" / "server_agents.py"))
+    for name in scripts:
+        (directory / name).write_bytes((WINDOWS_AGENT / name).read_bytes())
+    (directory / "LocalSettings.ps1").write_text("# local only", encoding="utf-8")
+
+    response = client.get(url)
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/zip"
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        assert sorted(archive.namelist()) == sorted(scripts)
+        for name in scripts:
+            assert archive.read(name) == (WINDOWS_AGENT / name).read_bytes()
+
+    (directory / "PlexusServerAgent.psm1").unlink()
+    assert client.get(url).status_code == 503
 
 
 def test_windows_agent_repeats_the_protocol_constants():
@@ -1244,6 +1278,35 @@ DEFENDER_OK = {
 def windows_posture(**overrides):
     report = {**json.loads(WINDOWS_POSTURE.read_text(encoding="utf-8")), **overrides}
     return {key: value for key, value in report.items() if value is not None}
+
+
+@pytest.mark.asyncio
+async def test_agent_list_prefers_health_os_and_falls_back_to_posture(monkeypatch):
+    import netcontrol.app as app_module
+
+    client = agent_client()
+    both, both_token = await enrolled("both-os", "192.0.2.41")
+    posture_only, posture_token = await enrolled("posture-os", "192.0.2.42")
+    legacy, legacy_token = await enrolled("legacy-os", "192.0.2.43")
+    pending, _ = await enrolled("pending-os", "192.0.2.44")
+    health_only, health_token = await enrolled("health-os", "192.0.2.45")
+
+    assert send(client, both_token, windows_health()) == 204
+    # A later posture report must not override either field from health.
+    assert send(client, both_token, posture_report(packages=None)) == 204
+    assert send(client, posture_token, windows_posture(release="2019", packages=None)) == 204
+    assert send(client, legacy_token, posture_report(release=None, packages=None)) == 204
+    assert send(client, health_token, health()) == 204
+
+    monkeypatch.setattr(app_module, "APP_API_TOKEN", "general-test-credential")
+    response = client.get("/api/admin/server-agents", headers={"X-API-Token": "general-test-credential"})
+    assert response.status_code == 200
+    systems = {row["host_id"]: (row["distro"], row["release"]) for row in response.json()["agents"]}
+    assert systems[both] == ("windows", "2022")
+    assert systems[health_only] == ("rocky", "9.9")
+    assert systems[posture_only] == ("windows", "2019")
+    assert systems[legacy] == ("debian", None)
+    assert systems[pending] == (None, None)
 
 
 def profiles(**changes):
