@@ -20,6 +20,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from uvicorn.protocols.http.h11_impl import H11Protocol
 
+from netcontrol import ansible_isolation, job_ansible
 from netcontrol.job_worker import CONTRACT, EVENT_LIMIT, JOB_PATH, LINE_LIMIT, PROGRESS, available
 from netcontrol.routes.outbound_http import PinnedTransport, guard_url
 
@@ -63,10 +64,21 @@ def _transient(exc: Exception) -> bool:
 class _Progress:
     """One in-memory resend window per attempt. The pipe carries masked frames only."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, isolated: bool = False) -> None:
         self.window: deque[str | dict] = deque(maxlen=256)
         self.sequence = self.ack = 0
         self.stopped = False
+        self.isolated = isolated
+        self.signalled = False
+
+    def stop_worker(self, process) -> None:
+        if self.signalled or process.returncode is not None:
+            return
+        self.signalled = True
+        if self.isolated:
+            process.terminate()  # the client asks the broker to remove the container
+        else:
+            process.kill()
 
     async def read(self, pipe: asyncio.StreamReader) -> None:
         while raw := await pipe.readline():
@@ -105,27 +117,42 @@ class _Progress:
             if self.ack < self.sequence:
                 try:
                     await self.flush(exchange, attempt)
-                    if self.stopped and process.returncode is None:
-                        process.kill()
+                    if self.stopped:
+                        self.stop_worker(process)
                 except Exception as exc:
                     if not _transient(exc):
-                        if process.returncode is None:
-                            process.kill()
+                        self.stop_worker(process)
                         return
             if not reader.done() or self.ack < self.sequence:
                 await asyncio.sleep(0.4)
 
 
-async def supervise(attempt: str, exchange: Exchange) -> None:
+async def supervise(attempt: str, exchange: Exchange, environment: dict | None = None, *, preflight: bool = False) -> None:
     """Never retry a claim or start a second process, even after a lost final acknowledgement."""
-    if not await available():
-        return
-    claim = await exchange("claim", attempt)
+    worker_env = {}
+    if environment is not None:
+        runner = await job_ansible.prepare(environment) if await available(ansible=True) else "runner_unavailable"
+        if isinstance(runner, str):
+            await exchange(runner, attempt)
+            return
+        if preflight:
+            await exchange("environment_ready", attempt, environment_digest=environment["digest"])
+            return
+        worker_env["APP_ANSIBLE_BROKER_SOCKET"] = ansible_isolation.broker_socket_path()
+        claim = await exchange("claim", attempt, environment_digest=environment["digest"])
+    else:
+        if not await available():
+            return
+        claim = await exchange("claim", attempt)
     payload = claim.pop("payload", None)
     if not payload or payload["contract"] != CONTRACT:
         return
+    if (environment is not None) != ("playbook" in payload) or payload.pop("environment", None) != environment:
+        return
+    if environment is not None:
+        payload["runner"] = runner
     process = None
-    progress = _Progress()
+    progress = _Progress(isolated=environment is not None)
     tasks: list[asyncio.Task] = []
     deadline = time.monotonic() + 25
     outcome = "unknown"
@@ -153,7 +180,7 @@ async def supervise(attempt: str, exchange: Exchange) -> None:
                 break
             if process is None:
                 process = await asyncio.create_subprocess_exec(
-                    sys.executable, "-B", "-m", "netcontrol.job_worker", env={}, stdin=asyncio.subprocess.PIPE,
+                    sys.executable, "-B", "-m", "netcontrol.job_worker", env=worker_env, stdin=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
                 )
                 if process.stdout is None:
@@ -175,7 +202,10 @@ async def supervise(attempt: str, exchange: Exchange) -> None:
                     code = await asyncio.wait_for(process.wait(), max(0, min(5, deadline - time.monotonic())))
                 except TimeoutError:
                     continue
-            outcome = {0: "success", 1: "failed"}.get(code, "unknown")
+            if environment is not None:
+                outcome = {10: "success", 11: "failed", 13: "runner_refused"}.get(code, "unknown")
+            else:
+                outcome = {0: "success", 1: "failed"}.get(code, "unknown")
             if progress.stopped:
                 break
             # Continue renewing after exit while a disconnected channel
@@ -185,8 +215,11 @@ async def supervise(attempt: str, exchange: Exchange) -> None:
                 break
         if progress.stopped and tasks:
             if process is not None and process.returncode is None:
-                process.kill()
-                await process.wait()
+                progress.stop_worker(process)
+                try:
+                    await asyncio.wait_for(process.wait(), max(0, deadline - time.monotonic() - 1))
+                except TimeoutError:
+                    return  # cleanup below; central must expire an unconfirmed stop
             # A stop ends device work immediately, not the resend window.
             # No more renewals: drain to EOF and the last ack within the
             # existing lease, reserving one second for the stop receipt.
@@ -199,6 +232,12 @@ async def supervise(attempt: str, exchange: Exchange) -> None:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
     while time.monotonic() < deadline:
+        if progress.stopped and environment is not None and process is not None:
+            # A refusal, a confirmed normal exit or an explicit broker stop
+            # receipt (14) is safe. A killed client, timeout or lost broker
+            # connection proves nothing about a separate container.
+            if process.returncode not in (10, 11, 13, 14):
+                return
         try:
             reply = await exchange("cancelled" if progress.stopped else outcome, attempt, sequence=progress.sequence)
             if reply.get("stop") and not progress.stopped:
@@ -272,7 +311,8 @@ async def job_loop(url: str, token: str, certificate: str, ca_pem: str) -> None:
                         return
                     offer = await exchange("pull", "")
                     if running is None and offer.get("attempt"):
-                        running = asyncio.create_task(supervise(offer["attempt"], exchange))
+                        running = asyncio.create_task(supervise(offer["attempt"], exchange, offer.get("environment"),
+                                                                preflight=offer.get("preflight", False)))
                 except httpx.HTTPStatusError as exc:
                     if running and not _transient(exc):
                         running.cancel()

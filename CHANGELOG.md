@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Jobs: admins can [run single-device Ansible plays on assigned pollers](docs/remote-pollers.md#ansible-at-a-site). Every site checks the selected environment before any device starts. If a site cannot run that version, the job shows why.
 - Jobs: [Jobs on remote pollers](docs/remote-pollers.md#running-a-job-at-a-site) show live output with secrets masked. After a brief outage, missing lines arrive in order and the poller receives any cancellation.
 - Jobs: [Template Configurator can run from assigned pollers](docs/remote-pollers.md#running-a-job-at-a-site) after an administrator enables jobs and you confirm the destinations. If a site drops out, the job shows which devices to check before retrying.
 - Jobs: [Offline installs](deploy/DEPLOYMENT.md#offline-ansible-environments) include the Built-in Ansible environment and runner. Host administrators can import other environments from signed files. Plexus refuses unsigned or changed files.

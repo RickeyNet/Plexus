@@ -130,6 +130,29 @@ again after a server address change.
    Before downgrade turn off access, cancel pending jobs and let all
    running attempts settle. An older queue does not understand remote plans.
 
+For [Ansible at a site](../docs/remote-pollers.md#ansible-at-a-site), install
+the current [runner service and image](#isolated-ansible-runs) on each
+destination, including central for a mixed plan. Give the poller account
+access to the runner's Unix socket, never to Docker. Set
+`APP_ANSIBLE_BROKER_SOCKET` in the poller process to the socket path it can
+see (default `/app/state/runner/broker.sock`). Assigned runs always require
+isolation, even with `APP_ANSIBLE_ISOLATION=auto`. Assigned containers run
+without an external network. For SSH, the poller opens connections to the
+confirmed address and port for the key check and the session. The service
+checks the session's peer and forwards only that connection through a
+temporary Unix socket. The service needs write access to `/run` and Docker
+on the same host. If the socket cannot be provided, the run is refused.
+
+**Jobs: Ready** confirms the channel, not an individual image. Install
+Built-in from the same release. For different pins, register the site's
+immutable image under `run_image.<digest>` or use a
+[signed import](#offline-ansible-environments) on a full installation.
+`check_image` alone does not permit runs. All destinations must pass an
+offline check before any device login is released. Each site repeats the
+check before claiming a device and verifies the image ID at launch.
+If the job reports a missing or incompatible environment,
+install or correct it at that site and review a new launch.
+
 `APP_PLAYBOOK_HOST_CONCURRENCY` limits the combined number of offered
 and running devices in one job across all sites and central (default 5).
 For incident response, the central database operator can inspect
@@ -1218,8 +1241,9 @@ starts one container per Ansible run. The app never gets the Docker socket.
   between jobs. A restart interrupts live runs. `image` selects the local
   image, `socket_gid` is the app user's group (1000), and `runs_subnet`
   selects a free bridge subnet instead of Docker's automatic choice when the
-  network is first created. Runs use an open network separate from Compose;
-  there is no target allowlist.
+  network is first created. Ordinary central runs use an open network
+  separate from Compose; there is no target allowlist for those runs.
+  [Assigned-poller jobs](#optional-job-channel) never use this bridge.
 - Limits: `default_time_seconds = 3600`, `max_time_seconds = 86400`,
   `default_memory_mb = 1024`, `max_memory_mb = 2048`, `tmpfs_mb = 256`
   (split equally between `/runner` and `/tmp`), `pids = 512`, `cpus = 2`,

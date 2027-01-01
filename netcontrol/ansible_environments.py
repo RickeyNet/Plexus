@@ -147,13 +147,15 @@ def _compare(pins: dict, output: bytes, *, include_lock: bool = False) -> dict:
     return result
 
 
-async def check_environment(env_id: int, pins: dict, *, include_lock: bool = False) -> dict:
+async def check_environment(env_id: int, pins: dict, *, include_lock: bool = False, for_run: bool = False) -> dict:
     """Publish only validated readings. No fallback to packages in the web server."""
     result: dict = {"ok": False, "error": "The runner could not check this image. Check Docker and the Ansible tools."}
     try:
         async with asyncio.timeout(45):
             # An exact copy can be checked using the shipped image.
-            conn = await runner.RunConnection.check(0 if pins == builtin_pins() else env_id, spec_digest(pins))
+            image_id = 0 if pins == builtin_pins() else env_id
+            probe = runner.RunConnection.check_run if for_run else runner.RunConnection.check
+            conn = await probe(image_id, spec_digest(pins))
             try:
                 output = bytearray()
                 async for kind, payload in conn.frames():
@@ -164,6 +166,8 @@ async def check_environment(env_id: int, pins: dict, *, include_lock: bool = Fal
                         continue
                     message = decode_broker_message(payload)
                     if message.get("type") == "refused":
+                        if for_run and message.get("reason") in ("unknown_environment", "not_built"):
+                            result["missing"] = True
                         result["error"] = {
                             "unknown_environment": "No image is registered for these pins on this server.",
                             "busy": "The runner is busy. Try again.",
@@ -173,6 +177,10 @@ async def check_environment(env_id: int, pins: dict, *, include_lock: bool = Fal
                         environment = message.get("environment")
                         if not isinstance(environment, dict) or environment.get("network") != "none":
                             raise ValueError
+                        if for_run:
+                            if environment.get("site_isolation") is not True:
+                                raise ValueError
+                            result["device_relay"] = environment.get("device_relay") is True
                         server, image = environment["server"], environment["image"]
                         if not isinstance(server, str) or not isinstance(image, str) or len(server) > 255:
                             raise ValueError

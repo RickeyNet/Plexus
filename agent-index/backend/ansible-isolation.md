@@ -15,6 +15,7 @@ docs: `docs/jobs.md` ("Isolated Ansible runs"), `deploy/DEPLOYMENT.md`. Design:
 | `netcontrol/ansible_isolation.py` | `APP_ANSIBLE_ISOLATION` (`auto`, `required`), `APP_ANSIBLE_BROKER_SOCKET`, `hello`, `RunConnection` (one unix-socket connection per run; `cancel` or closing it stops the run) |
 | `netcontrol/ansible_environments.py`, `netcontrol/routes/ansible_environments.py`, `routes/db/ansible_environments.py` | Admin Settings catalogue, release pins, immutable versions and the last check. `RunConnection.check` asks for a fixed offline probe of Built-in or a host-listed content digest. See `docs/ansible-environments.md`. |
 | `netcontrol/routes/jobs.py`, `routes/db/jobs.py` | `plan_launch` selects the environment id from a saved override or the task. `start_ansible_job` snapshots the name and version when claiming the queue entry. Custom selections require isolation; different pins require a checked image approved by the host (`run_image` or signed import). |
+| `netcontrol/remote_jobs.py`, `netcontrol/job_ansible.py` | Assigned-poller plans freeze the playbook hash and environment at confirmation. `prepare` uses `check_run` (offline probe of a locally run-approved image) before claim. `run` rebuilds one allowlisted play, pins the device key and calls `_execute_isolated` with the checked local image ID, never the app fallback. |
 | `deploy/plexus-environment.sh`, `deploy/plexus-environment.py`, `netcontrol/ansible_transfer.py` | Host-only signed transfer. Verify the signature, hashes and config-derived tag before Docker load, then the config and uncompressed layer digests by immutable local id. Engine ids can differ between hosts. The app matches current pins or creates a catalogue row. `approved_image` reads a root-owned local id in `state/runner-status/imports/` by digest unless explicit broker policy applies. Bootstrap skips this policy tree when changing checkout ownership. |
 | `deploy/plexus-runner-broker.py`, `deploy/systemd/plexus-runner-broker.service` | The runner service on the host: one container per run with the flags of `run_command`, output relayed unread, time and output limits, the run stopped when its connection closes, run containers removed at start and stop. Settings: `state/runner-status/broker.conf` (`read_settings`) |
 | `deploy/runner/Dockerfile`, `tools/runner_requirements.py` | The run image: the entries of `requirements-lock.txt` Ansible needs (`ROOTS` and what they pull in) and the collections. Compose service `runner-environment` (profile `environment`, never started) |
@@ -34,6 +35,12 @@ docs: `docs/jobs.md` ("Isolated Ansible runs"), `deploy/DEPLOYMENT.md`. Design:
   For Built-in and exact copies, `_builtin_image_problem` verifies the
   installed pins by immutable image id. `run_checked` binds the launch to
   that id even across a tag change and is refused by an older broker.
+- **Assigned jobs** use `run_site`, always `--network none`. The broker
+  verifies the peer of a passed TCP descriptor before mounting a private
+  single-connection relay. A controller-only run gets no relay. A stop
+  requires the broker's removal confirmation; without it the supervisor
+  lets the lease expire. A failed live play after a configuration step
+  began has an unknown outcome.
 - **Worker output is data.** It comes from a container that runs the playbook
   author's code: read it only through `WorkerStreamReader`, never unpack its
   zip, and take how a run *ended* from the service's `ended` message only.
@@ -52,7 +59,7 @@ docs: `docs/jobs.md` ("Isolated Ansible runs"), `deploy/DEPLOYMENT.md`. Design:
 
 | Issue | Where |
 |-------|-------|
-| No network limit per run (design step 5): a run is off the Plexus network and apart from other runs, but reaches the host and what the host reaches. `hello` reports `firewall: false`, mode `open`. | `deploy/plexus-runner-broker.py` (`ensure_network`) |
+| No network limit for ordinary central runs (design step 5): they can reach the host and what it reaches. `hello` reports `firewall: false`, mode `open`. Assigned jobs bypass this network. | `deploy/plexus-runner-broker.py` (`ensure_network`) |
 | A registry (`--image`) update alone carries neither the run image nor the service. Fresh bootstrap and air-gap installs include both and write `required`. | `deploy/airgap/`, `deploy/upgrade.sh`, `.github/workflows/release.yml` |
 | No custom image builds yet; **Settings** does not show the service status. | `routes/ansible_runner_backend.py` |
 | Against the design's text: the container starts without `--rm` (the service reads its out-of-memory state, then removes it) and without a fixed address. | `deploy/plexus-runner-broker.py` (`run_command`) |

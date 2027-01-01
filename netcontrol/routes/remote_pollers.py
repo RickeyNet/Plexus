@@ -606,11 +606,15 @@ class JobLine(BaseModel):
 class JobMessage(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     contract: str = Field(max_length=100)
-    action: Literal["pull", "claim", "renew", "progress", "success", "failed", "cancelled", "unknown"]
+    action: Literal["pull", "claim", "renew", "progress", "success", "failed", "cancelled", "unknown",
+                    "environment_ready", "environment_missing", "environment_mismatch", "runner_unavailable",
+                    "relay_unavailable", "runner_refused"]
+    environment_digest: str = Field(default="", pattern=r"^([a-f0-9]{64})?$")
     attempt: str = Field(pattern=r"^([a-f0-9]{48})?$")
     free: bool
     sequence: int = Field(default=0, ge=0, le=EVENT_LIMIT)
-    codes: list[Literal["connecting", "connected", "configuring", "saving", "waiting", "gap"] | JobLine] = Field(
+    codes: list[Literal["connecting", "connected", "configuring", "saving", "waiting", "gap",
+                        "ansible_task", "ansible_ok"] | JobLine] = Field(
         default_factory=list, max_length=16)
 
 
@@ -642,10 +646,13 @@ async def poller_jobs(request: Request):
         raise HTTPException(409, "Jobs unavailable. Check the protocol and upgrade the poller.")
     if (bool(msg.codes) != (msg.action == "progress") or (msg.codes and
             (not msg.sequence or msg.sequence + len(msg.codes) > EVENT_LIMIT + 1))
-            or (msg.action in ("pull", "claim", "renew") and msg.sequence)):
+            or ((msg.action in ("pull", "claim", "renew", "environment_ready")
+                 or msg.action in db.JOB_ENVIRONMENT_REFUSALS) and msg.sequence)
+            or (msg.environment_digest and msg.action not in ("claim", "environment_ready"))):
         raise HTTPException(422, "Invalid progress sequence")
     try:
         response = await remote_jobs.exchange(peer, msg.action, msg.attempt, free=msg.free,
+                                              environment_digest=msg.environment_digest,
                                               sequence=msg.sequence, codes=msg.model_dump()["codes"])
     except LookupError:
         await _audit("jobs", "poller.refused", detail=f"poller={peer['id']} action={msg.action}",

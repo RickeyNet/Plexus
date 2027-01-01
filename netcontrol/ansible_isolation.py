@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import socket
 from collections.abc import AsyncIterator
 
 from netcontrol.ansible_stream import (
@@ -56,6 +57,10 @@ class BrokerUnavailable(Exception):
 
 class BrokerClosed(Exception):
     """The connection ended before the service said how the run ended."""
+
+
+class StopConfirmed(asyncio.CancelledError):
+    """The broker confirmed that the isolated container is gone."""
 
 
 class BrokerSilent(Exception):
@@ -145,6 +150,7 @@ class RunConnection:
     def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
         self._reader = reader
         self._writer = writer
+        self._reading: asyncio.Task[tuple[bytes, bytes]] | None = None
 
     @classmethod
     async def open(cls, header: dict, payload: bytes) -> RunConnection:
@@ -155,20 +161,42 @@ class RunConnection:
         return await cls._request({**header, "op": op, "payload_bytes": len(payload)}, payload)
 
     @classmethod
+    async def site(cls, header: dict, payload: bytes, device: socket.socket | None) -> RunConnection:
+        """Older brokers must refuse, never ignore the network restriction."""
+        return await cls._request({**header, "op": "run_site", "payload_bytes": len(payload)}, payload, device)
+
+    @classmethod
     async def check(cls, environment_id: int, digest: str) -> RunConnection:
         """Ask the host to inspect a listed environment, never to run user input."""
         return await cls._request({"op": "check", "environment_id": environment_id, "digest": digest}, b"")
 
     @classmethod
-    async def _request(cls, header: dict, payload: bytes) -> RunConnection:
+    async def check_run(cls, environment_id: int, digest: str) -> RunConnection:
+        """An offline probe restricted to the host's run list. Older brokers refuse it."""
+        return await cls._request({"op": "check_run", "environment_id": environment_id, "digest": digest}, b"")
+
+    @classmethod
+    async def _request(cls, header: dict, payload: bytes, device: socket.socket | None = None) -> RunConnection:
         reader, writer = await _connect()
         try:
             request = {**header, "protocol": PROTOCOL_VERSION}
-            writer.write(json.dumps(request).encode("utf-8") + b"\n")
+            line = json.dumps(request).encode("utf-8") + b"\n"
+            if device is not None:
+                # Send the descriptor with the first byte on this otherwise
+                # unused Unix connection. Never ask the broker to dial out.
+                send_fds = getattr(socket, "send_fds", None)
+                with writer.get_extra_info("socket").dup() as channel:
+                    if not send_fds or send_fds(channel, [line[:1]], [device.fileno()]) != 1:
+                        raise OSError
+                line = line[1:]
+            writer.write(line)
             writer.write(payload)
             await asyncio.wait_for(writer.drain(), IDLE_TIMEOUT_SECONDS)
         except OSError as exc:
             writer.transport.abort()
+            if header["op"] == "run_site":
+                # A failed drain need not mean the broker got no payload.
+                raise BrokerClosed() from exc
             raise BrokerUnavailable(NOT_ANSWERING) from exc
         except BaseException:
             # Don't flush a queued payload after the caller cancelled.
@@ -182,15 +210,21 @@ class RunConnection:
         when the connection ends first, ``BrokerSilent`` when nothing comes
         for ``idle_timeout`` and ``StreamError`` for a frame that is not one."""
         while True:
+            # A stop can interrupt a read after its header. Resume that same
+            # frame when draining for confirmation, never interpret worker
+            # output in the middle of a frame as a broker acknowledgement.
+            if self._reading is None:
+                self._reading = asyncio.create_task(_read_frame(self._reader))
             try:
-                kind, payload = await asyncio.wait_for(_read_frame(self._reader), idle_timeout)
+                kind, payload = await asyncio.wait_for(asyncio.shield(self._reading), idle_timeout)
             except TimeoutError as exc:
                 raise BrokerSilent() from exc
+            self._reading = None
             yield kind, payload
             if kind == FRAME_BROKER and decode_broker_message(payload).get("type") in ("ended", "refused"):
                 return
 
-    async def cancel(self, wait_seconds: float) -> None:
+    async def cancel(self, wait_seconds: float) -> bool:
         """Ask the service to stop the run and give it ``wait_seconds`` to
         say it did. The service finishes the stop alone when that runs out:
         closing the connection has the same effect as ``cancel``."""
@@ -198,10 +232,18 @@ class RunConnection:
             async with asyncio.timeout(wait_seconds):
                 self._writer.write(b"cancel\n")
                 await self._writer.drain()
-                async for _ in self.frames(idle_timeout=wait_seconds):
-                    pass
+                async for kind, payload in self.frames(idle_timeout=wait_seconds):
+                    if kind == FRAME_BROKER:
+                        message = decode_broker_message(payload)
+                        if message.get("type") == "refused" or (
+                                message.get("type") == "ended" and message.get("stopped") is True):
+                            return True
         except BrokerClosed, BrokerSilent, StreamError, OSError, TimeoutError:
             pass
+        return False
 
     async def close(self) -> None:
+        if self._reading is not None:
+            self._reading.cancel()
+            await asyncio.gather(self._reading, return_exceptions=True)
         await _close(self._writer)

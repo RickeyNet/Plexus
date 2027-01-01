@@ -364,6 +364,154 @@ async def test_custom_run_needs_the_checked_image_on_the_run_list(service_factor
     assert offline.end_reason == "not_started"
 
 
+async def test_poller_runs_named_environment_and_cancels_real_playbook(service_factory, monkeypatch, tmp_path):
+    from netcontrol import job_ansible, job_channel, job_worker
+    from netcontrol.ansible_environments import builtin_pins, spec_digest
+
+    client = tmp_path / "docker-client"
+    blocked = tmp_path / "block-removal"
+    write_script(client, """#!/bin/sh
+if [ "$1" = rm ] && [ -f "$(dirname "$0")/block-removal" ]; then exit 1; fi
+exec docker "$@"
+""")
+    service = service_factory(docker=str(client))
+    monkeypatch.setenv("APP_ANSIBLE_ISOLATION", "auto")
+    pins = {**builtin_pins(), "packages": []}
+    selection = {"id": 12, "version": 4, "pins": pins, "digest": spec_digest(pins)}
+    # The installed Built-in image satisfies these requirements too. It must
+    # not be used in place of a missing or check-only site registration.
+    assert await job_ansible.prepare(selection) == "environment_missing"
+    image = _docker("image", "inspect", "--format", "{{.Id}}", _IMAGE).strip()
+    for permission in ("check_image", "run_image"):
+        service.stop()
+        with open(service.conf, "a", encoding="utf-8") as handle:
+            handle.write(f"{permission}.{selection['digest']} = {image}\n")
+        service.start()
+        runner = await job_ansible.prepare(selection)
+        if permission == "check_image":
+            assert runner == "environment_missing"
+    assert runner == {"id": 12, "version": 4, "expected_image": image, "digest": selection["digest"]}
+    payload = {
+        "runner": runner, "job_id": 37, "target": {"ip_address": "192.0.2.21", "device_type": "cisco_ios", "port": 2222},
+        "login": _CREDENTIALS, "dry_run": True,
+        "playbook": job_ansible.device_tasks("""- hosts: plexus_targets
+  gather_facts: false
+  tasks:
+    - name: Poller check
+      ansible.builtin.debug:
+        msg: not-used-by-a-local-run
+"""),
+    }
+    frames = []
+    assert await job_ansible.run(payload, frames.append) == 0
+    assert frames == ["ansible_task", "ansible_ok"]
+    service.wait_until_no_container()
+    changed = {**payload, "runner": {**runner, "expected_image": "sha256:" + "0" * 64}}
+    assert await job_ansible.run(changed, frames.append) == 3
+    assert not service.containers()
+
+    payload["dry_run"] = False
+    payload["playbook"].append({"ansible.builtin.pause": {"seconds": 600}})
+    spawn = asyncio.create_subprocess_exec
+
+    async def controller_only(*args, **kwargs):
+        # This CI host need not have the device worker's no-swap/Landlock
+        # profile. Exercise the real signal handler and pipe in a child,
+        # with no device or preconnected sockets.
+        return await spawn(sys.executable, "-B", "-c",
+                           "import asyncio,json,sys; from netcontrol.job_worker import run_site; "
+                           "sys.exit(asyncio.run(run_site(json.loads(sys.stdin.buffer.readline()))))", **kwargs)
+
+    async def available(*, ansible):
+        return ansible
+
+    monkeypatch.setattr(job_channel, "available", available)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", controller_only)
+    for stop_on, block_removal in (("progress", False), ("renew", False), ("progress", True)):
+        paused = False
+        receipts = []
+
+        async def send(action, attempt, **updates):
+            nonlocal paused
+            if action == "claim":
+                assert updates["environment_digest"] == selection["digest"]
+                return {"payload": {**payload, "contract": job_worker.CONTRACT, "environment": selection}}
+            if action == "renew":
+                return {"lease": 0 if paused and stop_on == "renew" else 30}
+            if action == "progress":
+                if "ansible_ok" in updates["codes"]:
+                    paused = True
+                    container, = service.containers()
+                    assert _docker("inspect", "--format", "{{.HostConfig.NetworkMode}}", container) == "none"
+                    if block_removal:
+                        blocked.touch()
+                return {"ack": updates["sequence"] + len(updates["codes"]) - 1,
+                        "stop": paused and stop_on == "progress"}
+            receipts.append((action, service.containers()))
+            return {}
+
+        try:
+            await asyncio.wait_for(job_channel.supervise("site-attempt", send, selection), 75)
+            assert paused
+            if block_removal:
+                assert not receipts and service.containers()
+            else:
+                assert receipts == [("cancelled", [])]
+        finally:
+            blocked.unlink(missing_ok=True)
+        service.wait_until_no_container()
+
+
+async def test_poller_device_run_has_only_the_confirmed_connection(service_factory):
+    from netcontrol import job_ansible
+    from netcontrol.ansible_environments import builtin_pins, spec_digest
+    from routes.ansible_runner_backend import _execute_isolated
+
+    service = service_factory()
+    pins = builtin_pins()
+    runner = await job_ansible.prepare({"id": 0, "version": 1, "pins": pins, "digest": spec_digest(pins), "device": True})
+    assert isinstance(runner, dict), runner
+    # A fixed test play exercises the same channel as the pinned SSH client.
+    # The broker must refuse a different peer, even on the right machine.
+    play = """\
+- hosts: plexus_targets
+  gather_facts: false
+  tasks:
+    - name: Check the only route to the device
+      ansible.builtin.command:
+        argv:
+          - /usr/local/bin/python3
+          - -c
+          - |
+            import socket
+            assert {name for _, name in socket.if_nameindex()} == {"lo"}
+            with socket.create_connection(("127.0.0.1", 2222), timeout=5) as channel:
+                assert channel.makefile("rb").readline() == b"device ready\\n"
+                channel.sendall(b"received\\n")
+"""
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        address, port = listener.getsockname()
+        with socket.create_connection((address, port)) as device:
+            peer, _ = listener.accept()
+            with peer:
+                async def run(ip, ssh_port):
+                    return await _execute_isolated(
+                        play, [{**_HOSTS[0], "ip_address": ip, "port": ssh_port}], _CREDENTIALS, "plexus_targets",
+                        False, _LOCAL, None, runner, 38, pinned=True, device_socket=device,
+                    )
+
+                for ip, wrong_port in (("192.0.2.21", port), (address, 22)):
+                    assert (await run(ip, wrong_port)).end_reason == "not_started"
+                    assert not service.containers()
+                peer.sendall(b"device ready\n")
+                result = await run(address, port)
+                assert result.status == "success" and result.hosts_ok == 1
+                peer.settimeout(5)
+                with peer.makefile("rb") as stream:
+                    assert stream.readline() == b"received\n"
+                assert not service.containers()
+
+
 async def test_check_reads_the_isolated_image_and_refuses_unlisted_content(service_factory):
     from netcontrol.ansible_environments import builtin_pins, check_environment, spec_digest
 

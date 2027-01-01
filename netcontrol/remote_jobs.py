@@ -1,4 +1,4 @@
-"""Plan interactive Template Configurator jobs and dispatch a single device at a time."""
+"""Plan interactive assigned-poller jobs and dispatch a single device at a time."""
 
 import asyncio
 import hashlib
@@ -13,7 +13,8 @@ from fastapi import HTTPException, Request
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from routes.secret_resolver import LineScrubber, extract_secret_names, resolve_secret_bodies
 
-from netcontrol import authz_cache, job_inputs, job_schedule_guard, job_worker
+from netcontrol import authz_cache, job_ansible, job_inputs, job_schedule_guard, job_worker
+from netcontrol.ansible_environments import spec_digest
 from netcontrol.job_channel import supervise
 from netcontrol.managed_targets import address_confirmed
 from netcontrol.remote_pollers import split_remote_targets
@@ -64,20 +65,36 @@ async def _plan(body, user_id: int, *, ready: bool, release: int | None = None, 
     refusal, user = await job_schedule_guard.owner_refusal(user_id)
     if refusal or not user or not {"jobs", "jobs.write"}.issubset(await _get_user_features(user)):
         raise HTTPException(403, "Job access required")
-    if (not body.credential_id or not body.template_id or body.ad_hoc_ips or body.ansible_environment_id is not None
+    if (not body.credential_id or body.ad_hoc_ips
             or sum(map(bool, (body.host_ids, body.inventory_group_id, body.dynamic_group_id))) != 1):
-        raise HTTPException(422, "Select inventory devices, a template and your own credential.")
+        raise HTTPException(422, "Select inventory devices and your own credential.")
     request = MappedUserRequest(user)
     # Read-only checks while the release transaction holds policy locks.
     # require_credential_access also commits a use audit and can contact a
     # vault, so run it only during preflight and payload preparation.
     checked = await jobs.plan_launch(body, request, credential=ready)
     task = checked.playbook
-    if (task["filename"] != "template_configurator.py" or task.get("type", "python") != "python"
+    environment = None
+    if task.get("type") == "ansible":
+        if checked.ansible_environment_id is None:
+            raise HTTPException(409, "The selected Ansible environment is unavailable.")
+        if body.template_id is not None or body.inputs or body.parameters or checked.parameters:
+            raise HTTPException(422, "Assigned Ansible runs do not accept a template or extra variables.")
+        try:
+            tasks = job_ansible.device_tasks(task["content"])
+        except ValueError:
+            raise HTTPException(422, "Use one literal play for all or plexus_targets with IOS show commands, "
+                                "configuration lines, debug messages or timed pauses. See Remote pollers.") from None
+        environment = await db.remote_job_environment(checked.ansible_environment_id)
+        if not environment:
+            raise HTTPException(409, "The selected Ansible environment is unavailable.")
+        environment["digest"] = spec_digest(environment["pins"])
+        environment["device"] = job_ansible.needs_ssh(tasks)
+    elif (not body.template_id or task["filename"] != "template_configurator.py" or task.get("type", "python") != "python"
             or checked.parameters.get("session_log")
             or any(k not in ("session_log", "relaxed_matching") or not isinstance(v, bool)
                    for k, v in checked.parameters.items())):
-        raise HTTPException(422, "Only Template Configurator without session recording supports assigned pollers.")
+        raise HTTPException(422, "Select Template Configurator with a template and no session recording, or Ansible.")
     ids = sorted(set(checked.target_host_ids))
     if not ids or (body.host_ids and ids != sorted(set(body.host_ids))):
         raise HTTPException(404, "Host not found")
@@ -92,10 +109,10 @@ async def _plan(body, user_id: int, *, ready: bool, release: int | None = None, 
         cred = await require_credential_access(body.credential_id, session=request.state.auth_session)
     if not cred or cred.get("is_service") or cred.get("owner_id") != user_id:
         raise HTTPException(403, "Select a personal credential you own.")
-    tpl = await db.get_template(body.template_id)
-    if not tpl:
+    tpl = await db.get_template(body.template_id) if body.template_id else None
+    if not tpl and not environment:
         raise HTTPException(404, "Template not found")
-    variants = await db.get_template_variants(tpl["name"])
+    variants = await db.get_template_variants(tpl["name"]) if tpl else []
     groups, overrides, _ = await db.get_poller_assignment_rows()
     pins = await db.job_pins(ids)
     uncertain = await db.uncertain_attempts(ids, job_id)
@@ -122,15 +139,17 @@ async def _plan(body, user_id: int, *, ready: bool, release: int | None = None, 
             raise HTTPException(409, "The same device was selected under two inventory records.")
         endpoints.add(endpoint)
         identities.add(pin["fingerprint"])
-        variant = db.resolve_variant_in_memory(tpl, variants, host["device_type"])
-        lines = jobs._template_lines(variant["content"])
-        if not lines or len(lines) > 1000 or len(variant["content"].encode()) > 65536:
-            raise HTTPException(422, "Select a nonempty template up to 1,000 lines and 64 KiB.")
-        names = extract_secret_names(lines)
-        variables = await db.get_secret_variables_by_names(names)
-        refs = sorted(v["id"] for v in variables.values())
-        if len(refs) != len(names):
-            raise HTTPException(403, jobs.SECRET_UNAVAILABLE)
+        refs = []
+        if tpl:
+            variant = db.resolve_variant_in_memory(tpl, variants, host["device_type"])
+            lines = jobs._template_lines(variant["content"])
+            if not lines or len(lines) > 1000 or len(variant["content"].encode()) > 65536:
+                raise HTTPException(422, "Select a nonempty template up to 1,000 lines and 64 KiB.")
+            names = extract_secret_names(lines)
+            variables = await db.get_secret_variables_by_names(names)
+            refs = sorted(v["id"] for v in variables.values())
+            if len(refs) != len(names):
+                raise HTTPException(403, jobs.SECRET_UNAVAILABLE)
         generation, site = 0, "Central"
         if pid:
             if pid not in pollers:
@@ -156,14 +175,16 @@ async def _plan(body, user_id: int, *, ready: bool, release: int | None = None, 
                         "site": site, "secrets": refs,
                         "unknown_job": uncertain.get(hid)})
         if release == hid:
-            commands, values = await resolve_secret_bodies([lines], user=(role, memberships), allowed_ids=set(refs))
             login = device_login(cred)
-            if len(json.dumps(commands).encode()) > 262144:
-                raise HTTPException(422, "The expanded template is too large.")
-            payload = {"target": target, "commands": commands[0], "login": login, "mask": sorted(values),
-                       "dry_run": checked.dry_run,
-                       "relaxed_matching": checked.parameters.get("relaxed_matching", False),
-                       "contract": job_worker.CONTRACT}
+            payload = {"target": target, "login": login, "dry_run": checked.dry_run, "contract": job_worker.CONTRACT}
+            if environment:
+                payload.update(playbook=tasks, job_id=job_id, environment=_requirements(environment))
+            else:
+                commands, values = await resolve_secret_bodies([lines], user=(role, memberships), allowed_ids=set(refs))
+                if len(json.dumps(commands).encode()) > 262144:
+                    raise HTTPException(422, "The expanded template is too large.")
+                payload.update(commands=commands[0], mask=sorted(values),
+                               relaxed_matching=checked.parameters.get("relaxed_matching", False))
             if not login["username"] or not login["password"]:
                 raise HTTPException(422, "The job needs a username and password.")
             try:
@@ -176,14 +197,26 @@ async def _plan(body, user_id: int, *, ready: bool, release: int | None = None, 
            "credential_id": body.credential_id, "template_id": body.template_id, "dry_run": checked.dry_run,
            "launched_by": user["username"], "priority": checked.priority, "depends_on": body.depends_on,
            "host_ids": ids, "parameters": checked.parameters, "approval_required": jobs.playbook_requires_approval(task),
-           "template_sha256": db.template_text_digest(tpl, variants)}
-    return {"user_id": user_id, "contract": job_worker.CONTRACT, "task": task["name"], "template": tpl["name"],
-            "credential": cred["name"], "targets": targets, "job": job}, payload
+           "template_sha256": db.template_text_digest(tpl, variants) if tpl else None}
+    plan = {"user_id": user_id, "contract": job_worker.CONTRACT, "task": task["name"],
+            "template": tpl["name"] if tpl else None, "credential": cred["name"], "targets": targets, "job": job}
+    if environment:
+        job["ansible_environment_id"] = environment["id"]
+        plan.update(environment=environment, override=body.ansible_environment_id,
+                    playbook_sha256=hashlib.sha256(task["content"].encode()).hexdigest())
+    return plan, payload
+
+
+def _requirements(environment: dict) -> dict:
+    """The offer needs only the version and its requirements, not any operator labels."""
+    return {k: environment[k] for k in ("id", "version", "pins", "digest", "device")}
 
 
 def review_plan(plan: dict) -> dict:
     """Only the destinations and labels the operator is asked to confirm."""
+    environment = plan.get("environment")
     return {"task": plan["task"], "template": plan["template"], "credential": plan["credential"],
+            **({"environment": {k: environment[k] for k in ("id", "name", "version")}} if environment else {}),
             "targets": [{k: h[k] for k in ("id", "hostname", "ip_address", "port", "site", "unknown_job")}
                         for h in plan["targets"]]}
 
@@ -221,28 +254,44 @@ async def revalidate(parent: dict, release: int | None = None) -> dict:
 
     plan = json.loads(parent["remote_plan"])
     job = plan["job"]
-    body = JobLaunch(**{k: job[k] for k in ("playbook_id", "host_ids", "credential_id", "template_id",
+    body = JobLaunch(ansible_environment_id=plan.get("override"),
+                     **{k: job[k] for k in ("playbook_id", "host_ids", "credential_id", "template_id",
                                            "priority", "depends_on", "dry_run", "parameters")})
     current, payload = await _plan(body, plan["user_id"], ready=parent["status"] != "running",
                                    release=release, job_id=parent["id"])
-    if current != plan or parent["launched_by"] != job["launched_by"]:
+    if (current != plan or parent["launched_by"] != job["launched_by"]
+            or parent.get("ansible_environment_id") != job.get("ansible_environment_id")):
         raise HTTPException(409, "The approved plan changed. Review the job again.")
     return payload
 
 
 async def exchange(peer: dict, action: str, attempt: str, *, free: bool = False, local_job: int = 0,
-                   sequence: int = 0, codes=()) -> dict:
+                   sequence: int = 0, codes=(), environment_digest: str = "") -> dict:
     from netcontrol.routes.jobs import _JobOutputScrubber, queue_is_draining
 
     if action == "pull":
         offer = await db.remote_job_offer(peer, _epoch, job_worker.CONTRACT, free and not queue_is_draining(),
                                           local_job=local_job)
+        if offer:
+            attempt_row = await db.remote_job_attempt(peer, offer, _epoch)
+            if not attempt_row or attempt_row["state"] not in ("checking", "offered"):
+                return {"attempt": None}
+            if attempt_row["environment"]:
+                return {"attempt": offer, "environment": _requirements(attempt_row["environment"]),
+                        "preflight": attempt_row["state"] == "checking"}
         return {"attempt": offer}
     epoch = _epoch
     row = await db.remote_job_attempt(peer, attempt, epoch)
     if not row:
         raise LookupError
     jid = row["job_id"]
+    if action == "environment_ready" or action in db.JOB_ENVIRONMENT_REFUSALS:
+        if not row["environment"] or await db.remote_job_transition(
+                peer, attempt, epoch, jid, action, environment_digest=environment_digest) is None:
+            raise LookupError
+        return {"lease": 0}
+    if action == "claim" and environment_digest != (row["environment"] or {}).get("digest", ""):
+        raise LookupError
     parent = None
     versions = None
     payload: dict = {}
@@ -315,7 +364,8 @@ async def exchange(peer: dict, action: str, attempt: str, *, free: bool = False,
                         for line in lines]
 
             lease = await db.remote_job_transition(peer, attempt, epoch, jid, action, validate=validate,
-                                                   versions=versions, sequence=sequence, codes=codes, mask=mask)
+                                                   versions=versions, sequence=sequence, codes=codes, mask=mask,
+                                                   environment_digest=environment_digest)
             if lease is not None:
                 if action == "claim":
                     output.values, output.parent = combined, parent_mask
@@ -393,7 +443,8 @@ async def _watch(parent: dict, epoch: int) -> None:
                         worker = None
                     offer = await send("pull", "")
                     if offer["attempt"]:
-                        worker = asyncio.create_task(supervise(offer["attempt"], send))
+                        worker = asyncio.create_task(supervise(offer["attempt"], send, offer.get("environment"),
+                                                               preflight=offer.get("preflight", False)))
             except Exception:
                 LOGGER.warning("Job %d: could not synchronize attempts; retrying", jid)
             await asyncio.sleep(1)

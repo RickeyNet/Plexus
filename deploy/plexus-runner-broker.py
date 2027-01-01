@@ -9,7 +9,9 @@ This service decides the image, every Docker flag, the limits and the
 network. Nothing from a request reaches a shell or a Docker flag.
 
 One connection carries one request. The first line is a JSON header (at most
-64 KiB): ``hello``, ``check``, ``run`` or ``run_checked``. A run's header is followed by the payload
+64 KiB): ``hello``, ``check``, ``check_run``, ``run``, ``run_checked`` or
+``run_site``. Only run_site can pass a connected device descriptor with
+the first byte of the header. A run's header is followed by the payload
 (``payload_bytes`` bytes: the stream the ``ansible-runner worker`` in the
 container reads on its standard input). The answer comes in frames (one kind
 byte, a four-byte length, the payload): ``O`` frames carry the worker's
@@ -28,6 +30,7 @@ The framing is also in netcontrol/ansible_stream.py; change both together.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -40,6 +43,7 @@ import socketserver
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -79,6 +83,30 @@ _NUMBER_SETTINGS = {
 _DEFAULT_IMAGE = "plexus-environment/builtin:local"
 _IMAGE_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/:@-")
 _SUBNET_CHARS = set("0123456789abcdefABCDEF.:/")
+_RELAY_DIR = "/run" if os.geteuid() == 0 else "/tmp"
+
+# A site container has no network. This fixed entrypoint provides one
+# loopback connection to the worker's already connected device socket.
+# No request data enters the command, the mount path or the relay code.
+_SITE = r"""
+import os, select, socket, sys
+listener = socket.socket()
+listener.bind(("127.0.0.1", 2222))
+listener.listen(1)
+if os.fork():
+    listener.close()
+    os.execvp("ansible-runner", ["ansible-runner", *sys.argv[1:]])
+client, _ = listener.accept()
+listener.close()
+device = socket.socket(socket.AF_UNIX)
+device.connect("/run/plexus-device.sock")
+while True:
+    for source in select.select([client, device], [], [])[0]:
+        data = source.recv(65536)
+        if not data:
+            os._exit(0)
+        (device if source is client else client).sendall(data)
+"""
 
 # This command never takes arguments or standard input from the app. Run
 # both CLIs inside the image; the server treats the JSON as untrusted data.
@@ -244,6 +272,7 @@ class Run:
         self.reason = ""
         self.proc: subprocess.Popen | None = None
         self.done = threading.Event()
+        self.stop_relay = threading.Event()
 
     def stop(self, reason: str, grace: int) -> None:
         """Stop the container, once. The first reason given is the one the
@@ -253,6 +282,7 @@ class Run:
             if self.reason:
                 return
             self.reason = reason
+            self.stop_relay.set()
             started = self.proc is not None
         if started:
             threading.Thread(target=self._stop_container, args=(grace,), daemon=True).start()
@@ -378,7 +408,8 @@ class Broker:
             "output_mb": settings["max_output_mb"],
         }
 
-    def run_command(self, name: str, job_id: int, image: str, limits: dict, *, check: bool = False) -> list[str]:
+    def run_command(self, name: str, job_id: int, image: str, limits: dict, *, check: bool = False,
+                    site: bool = False, relay: str = "") -> list[str]:
         """The one way a run container is started. Fixed here: no flag, mount,
         variable or image comes from a request."""
         folder_mb = max(8, limits["tmpfs_mb"] // 2)
@@ -416,18 +447,20 @@ class Broker:
             "--cpus",
             str(limits["cpus"]),
             "--network",
-            "none" if check else self.network,
+            "none" if check or site else self.network,
             # The output can hold a secret before the server has masked it:
             # Docker must not write it to the host's disk.
             "--log-driver",
             "none",
-            "--entrypoint",
         ]
         if check:
-            return command + ["python", image, "-I", "-c", _CHECK]
+            return command + ["--entrypoint", "python", image, "-I", "-c", _CHECK]
+        if site and relay:
+            command += ["--mount", f"type=bind,src={relay},dst=/run/plexus-device.sock,readonly",
+                        "--entrypoint", "python", image, "-I", "-c", _SITE]
+        else:
+            command += ["--entrypoint", "ansible-runner", image]
         return command + [
-            "ansible-runner",
-            image,
             "worker",
             "--private-data-dir",
             "/runner",
@@ -498,9 +531,8 @@ def _say(conn: socket.socket, message: dict) -> bool:
     return _send(conn, FRAME_BROKER, json.dumps(message).encode("utf-8"))
 
 
-def _read_header(conn: socket.socket) -> tuple[dict, bytes]:
+def _read_header(conn: socket.socket, data: bytes) -> tuple[dict, bytes]:
     """The request's first line as a JSON object, and the bytes read past it."""
-    data = b""
     while b"\n" not in data:
         if len(data) > MAX_HEADER_BYTES:
             raise ValueError("header too long")
@@ -567,13 +599,78 @@ def _keep_tail(stream, tail: list[bytes]) -> None:
     tail.append(kept)
 
 
-def handle_run(broker: Broker, conn: socket.socket, header: dict, rest: bytes) -> None:
-    check = header["op"] == "check"
+def _relay(run: Run, listener: socket.socket, device: socket.socket) -> None:
+    """Only byte forwarding; the broker never dials an address supplied by a caller."""
+    try:
+        while not run.stop_relay.is_set():
+            if select.select([listener], [], [], 0.25)[0]:
+                break
+        else:
+            return
+        client, _ = listener.accept()
+        with client:
+            client.settimeout(2)
+            device.settimeout(2)
+            while not run.stop_relay.is_set():
+                for source in select.select([client, device], [], [], 0.25)[0]:
+                    data = source.recv(65536)
+                    if not data or run.stop_relay.is_set():
+                        return
+                    (device if source is client else client).sendall(data)
+    except (OSError, ValueError):
+        return
+
+
+@contextlib.contextmanager
+def _device_socket(run: Run, device: socket.socket | None):
+    if device is None:
+        yield ""
+        return
+    # The installed system service has PrivateTmp, so it uses /run. Only
+    # the socket inode is mounted, never the private (0700) directory.
+    with tempfile.TemporaryDirectory(prefix="plexus-device-", dir=_RELAY_DIR) as folder:
+        with socket.socket(socket.AF_UNIX) as listener:
+            path = os.path.join(folder, "ssh")
+            listener.bind(path)
+            if os.geteuid() == 0:
+                os.chown(path, 1000, 1000)
+                os.chmod(path, 0o600)
+            else:
+                # A standalone non-root broker cannot chown to the image's
+                # uid. On the host only the owner can traverse the directory.
+                os.chmod(path, 0o622)
+            listener.listen(1)
+            thread = threading.Thread(target=_relay, args=(run, listener, device), daemon=True)
+            thread.start()
+            try:
+                yield path
+            finally:
+                run.stop_relay.set()
+                with contextlib.suppress(OSError):
+                    device.shutdown(socket.SHUT_RDWR)
+                thread.join(3)
+
+
+def handle_run(broker: Broker, conn: socket.socket, header: dict, rest: bytes, device: socket.socket | None) -> None:
+    check = header["op"] in ("check", "check_run")
+    site = header["op"] == "run_site"
+    if site:
+        target = header.get("device")
+        if device is None:
+            valid = target is None
+        else:
+            valid = (device.family in (socket.AF_INET, socket.AF_INET6)
+                     and device.getsockopt(socket.SOL_SOCKET, socket.SO_TYPE) == socket.SOCK_STREAM
+                     and device.getsockopt(socket.SOL_SOCKET, socket.SO_PROTOCOL) == socket.IPPROTO_TCP
+                     and list(device.getpeername()[:2]) == target)
+        if not valid:
+            _say(conn, {"type": "refused", "reason": "device_mismatch"})
+            return
     job_id = 0 if check else _whole(header.get("job_id"), 0, 2**53)
     size = 0 if check else _whole(header.get("payload_bytes"), 1, MAX_PAYLOAD_BYTES)
     environment_id = _whole(header.get("environment_id"), 0, 2**31)
     expected_image = header.get("expected_image")
-    needs_image = header["op"] == "run_checked" or (not check and environment_id != BUILTIN_ENVIRONMENT_ID)
+    needs_image = header["op"] in ("run_checked", "run_site") or (not check and environment_id != BUILTIN_ENVIRONMENT_ID)
     if job_id is None or size is None or environment_id is None or (needs_image and not isinstance(expected_image, str)):
         _say(conn, {"type": "refused", "reason": "bad_request", "text": "the runner service did not accept the request"})
         return
@@ -585,7 +682,8 @@ def handle_run(broker: Broker, conn: socket.socket, header: dict, rest: bytes) -
         if isinstance(digest, str):
             # Only root's run list grants execution. A check-only entry never
             # does, and the request's image is a comparison, not a Docker argument.
-            custom_image = approved_image(broker.settings, digest, check=check)
+            # A poller probes only an image this host also permits it to run.
+            custom_image = approved_image(broker.settings, digest, check=header["op"] == "check")
     if environment_id != BUILTIN_ENVIRONMENT_ID and not custom_image:
         _say(conn, {"type": "refused", "reason": "unknown_environment", "text": "no matching image is approved for this environment on this server"})
         return
@@ -596,12 +694,18 @@ def handle_run(broker: Broker, conn: socket.socket, header: dict, rest: bytes) -
         payload = b"" if check else _read_payload(conn, size, rest)
         # The first recv may already have read past the entire payload.
         if len(rest) > size:
-            _say(conn, {"type": "ended", "reason": "cancelled", "exit_code": -1})
+            _say(conn, {"type": "ended", "reason": "cancelled", "exit_code": -1, "stopped": True})
             return
-        _run(
-            broker, conn, run, job_id, payload, header.get("limits"), check=check, custom_image=custom_image,
-            expected_image=expected_image,
-        )
+        with contextlib.ExitStack() as stack:
+            try:
+                relay = stack.enter_context(_device_socket(run, device))
+            except OSError:
+                _say(conn, {"type": "refused", "reason": "no_device_relay"})
+                return
+            _run(
+                broker, conn, run, job_id, payload, header.get("limits"), check=check, custom_image=custom_image,
+                expected_image=expected_image, site=site, relay=relay,
+            )
     finally:
         if run.proc is None:
             broker.release(run)
@@ -616,6 +720,7 @@ def handle_run(broker: Broker, conn: socket.socket, header: dict, rest: bytes) -
 def _run(
     broker: Broker, conn: socket.socket, run: Run, job_id: int, payload: bytes, asked_limits: object,
     *, check: bool = False, custom_image: str | None = None, expected_image: str | None = None,
+    site: bool = False, relay: str = "",
 ) -> None:
     environment: dict | None
     if custom_image:
@@ -630,7 +735,7 @@ def _run(
     if expected_image is not None and environment["image"] != expected_image:
         _say(conn, {"type": "refused", "reason": "image_changed", "text": "the checked runner image changed"})
         return
-    if not check and not broker.ensure_network():
+    if not check and not site and not broker.ensure_network():
         # Never a run on another network than its own.
         _say(conn, {"type": "refused", "reason": "no_network", "text": "the runner could not create the network for runs"})
         return
@@ -638,13 +743,17 @@ def _run(
     if check:
         limits["time_seconds"] = min(30, limits["time_seconds"])
         limits["output_mb"] = 1
-        environment = {**environment, "server": socket.gethostname(), "network": "none"}
-    command = broker.run_command(run.name, job_id, environment["image"], limits, check=check)
+        environment = {**environment, "server": socket.gethostname(), "network": "none",
+                       "site_isolation": True, "device_relay": os.access(_RELAY_DIR, os.W_OK | os.X_OK)}
+    if site:
+        environment = {**environment, "network": "device" if relay else "none"}
+    command = broker.run_command(run.name, job_id, environment["image"], limits,
+                                 check=check, site=site, relay=relay)
 
     with run.lock:
         if run.reason or select.select([conn], [], [], 0)[0]:
             # Cancelled, or the server left, before the start: no container.
-            _say(conn, {"type": "ended", "reason": run.reason or "cancelled", "exit_code": -1})
+            _say(conn, {"type": "ended", "reason": run.reason or "cancelled", "exit_code": -1, "stopped": True})
             return
         try:
             proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -702,6 +811,7 @@ def _run(
     # Inspect before removal for OOM reporting, but remove before acknowledging
     # the end when possible. handle_run retains failed removals for retry.
     if broker.docker("rm", "-f", "-v", run.name)[0] == 0:
+        ended["stopped"] = True
         with run.lock:
             run.proc = None
     else:
@@ -714,8 +824,22 @@ class _Handler(socketserver.BaseRequestHandler):
         broker: Broker = self.server.broker  # type: ignore[attr-defined]
         conn: socket.socket = self.request
         conn.settimeout(30)
+        device = None
         try:
-            header, rest = _read_header(conn)
+            first, fds, flags, _ = socket.recv_fds(conn, 1, 1, socket.MSG_CMSG_CLOEXEC)
+            if len(fds) > 1 or flags & socket.MSG_CTRUNC:
+                for fd in fds:
+                    os.close(fd)
+                return
+            if fds:
+                try:
+                    device = socket.socket(fileno=fds[0])
+                except OSError:
+                    os.close(fds[0])
+                    return
+            header, rest = _read_header(conn, first)
+            if device is not None and header.get("op") != "run_site":
+                return
             if _whole(header.get("protocol"), PROTOCOL_VERSION, PROTOCOL_VERSION) is None:
                 _say(conn, {"type": "refused", "reason": "protocol", "text": "the runner service is another version"})
             elif header.get("op") == "hello":
@@ -737,13 +861,16 @@ class _Handler(socketserver.BaseRequestHandler):
                         "firewall": False,
                     },
                 )
-            elif header.get("op") in ("run", "run_checked", "check"):
-                handle_run(broker, conn, header, rest)
+            elif header.get("op") in ("run", "run_checked", "run_site", "check", "check_run"):
+                handle_run(broker, conn, header, rest, device)
             else:
                 _say(conn, {"type": "refused", "reason": "bad_request", "text": "the runner service did not accept the request"})
         except (OSError, ValueError):
             # A request that is not one, or a server that left: nothing to say.
             pass
+        finally:
+            if device is not None:
+                device.close()
 
 
 class _Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):

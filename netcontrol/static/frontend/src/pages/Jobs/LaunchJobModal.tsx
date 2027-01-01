@@ -19,6 +19,7 @@ import {
 import { useDynamicGroups } from '@/api/dynamicGroups';
 import { useInventoryGroupsFull } from '@/api/inventory';
 
+import { AnsibleEnvironmentField } from './AnsibleEnvironmentField';
 import { HostTargetPicker } from './HostTargetPicker';
 import { JobInputsForm } from './JobInputsForm';
 import {
@@ -45,6 +46,7 @@ export function LaunchJobModal({ isOpen, onClose, onLaunched }: Props) {
   const tplQuery = useTemplates();
   const launchMut = useLaunchJob();
   const [assigned, setAssigned] = useState(false);
+  const [environmentId, setEnvironmentId] = useState<number | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const dynamicGroupsQ = useDynamicGroups(isOpen);
   const auth = useAuthStatus();
@@ -88,6 +90,7 @@ export function LaunchJobModal({ isOpen, onClose, onLaunched }: Props) {
   const [prevPbId, setPrevPbId] = useState(selectedPb?.id);
   if (selectedPb?.id !== prevPbId) {
     setAssigned(false);
+    setEnvironmentId(null);
     setPrevPbId(selectedPb?.id);
     setInputValues(selectedPb ? seedInputValues(inputSchema) : {});
     setInputErrors({});
@@ -95,6 +98,7 @@ export function LaunchJobModal({ isOpen, onClose, onLaunched }: Props) {
 
   function reset() {
     setAssigned(false);
+    setEnvironmentId(null);
     setPlaybookId(''); setCredentialId(''); setTemplateId('');
     setPriority('2'); setDependsOn('');
     setAdHocIps(''); setHostIds(new Set()); setDynamicGroupId('');
@@ -174,6 +178,7 @@ export function LaunchJobModal({ isOpen, onClose, onLaunched }: Props) {
         playbook_id: parseInt(playbookId, 10),
         credential_id: credentialId ? parseInt(credentialId, 10) : undefined,
         template_id: !isAnsible && templateId ? parseInt(templateId, 10) : undefined,
+        ansible_environment_id: assigned && isAnsible ? environmentId ?? undefined : undefined,
         commit,
         priority: parseInt(priority, 10) || 2,
         host_ids: !dynamicGroup && hostIds.size > 0 ? Array.from(hostIds) : undefined,
@@ -259,7 +264,7 @@ export function LaunchJobModal({ isOpen, onClose, onLaunched }: Props) {
       <form id={formId} onSubmit={handleSubmit}>
         <fieldset disabled={previewing} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
         {launchError && <Callout tone="danger">{launchError}</Callout>}
-        {selectedPb?.filename === 'template_configurator.py' && (
+        {(selectedPb?.filename === 'template_configurator.py' || (isAnsible && isAdmin)) && (
           <div className="form-group">
             <label className="form-label" htmlFor={`${formId}-destination`}>Run from</label>
             <select id={`${formId}-destination`} className="form-select" value={assigned ? 'assigned' : 'central'}
@@ -267,8 +272,14 @@ export function LaunchJobModal({ isOpen, onClose, onLaunched }: Props) {
               <option value="central">Central</option>
               <option value="assigned">Use assigned pollers</option>
             </select>
-            {assigned && <div className="form-help">Select your own login and a template. Review the devices and sites before sending.</div>}
+            {assigned && <div className="form-help">{isAnsible
+              ? 'Select your own login. Each device runs a separate play. The site must have the selected environment.'
+              : 'Select your own login and a template. Review the devices and sites before sending.'}</div>}
           </div>
+        )}
+        {assigned && isAdmin && isAnsible && (
+          <AnsibleEnvironmentField value={environmentId} onChange={setEnvironmentId}
+            taskDefault={selectedPb.ansible_environment_id ?? 0} />
         )}
         {selectedPb && !canRun && (
           <Callout tone="warning">You are not allowed to run this task. Ask an admin to add you to its run permissions.</Callout>
@@ -358,7 +369,7 @@ export function LaunchJobModal({ isOpen, onClose, onLaunched }: Props) {
         </div>
 
         <div className="form-group">
-          <label className="form-label" htmlFor={`${formId}-credential`}>Credential (optional)</label>
+          <label className="form-label" htmlFor={`${formId}-credential`}>{assigned ? 'Personal credential' : 'Credential (optional)'}</label>
           <select id={`${formId}-credential`} className="form-select" value={credentialId} onChange={(e) => setCredentialId(e.target.value)} disabled={credsQuery.isError}>
             <option value="">None</option>
             {(credsQuery.data ?? []).map((c) => (

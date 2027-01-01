@@ -14,11 +14,19 @@ from routes.runner import host_concurrency_limit
 __all__ = [
     "set_job_policy", "set_job_pin", "job_pins", "create_remote_job", "take_job_dispatcher",
     "admit_remote_job", "remote_job_offer", "remote_job_attempt", "remote_job_transition",
-    "settle_remote_job", "remote_job_results", "uncertain_attempts", "job_input_versions",
+    "settle_remote_job", "remote_job_results", "uncertain_attempts", "job_input_versions", "remote_job_environment",
+    "JOB_ENVIRONMENT_REFUSALS",
 ]
 
-_OPEN = ("waiting", "offered", "issued")
+_OPEN = ("checking", "waiting", "offered", "issued")
+JOB_ENVIRONMENT_REFUSALS = {
+    "environment_missing": "Not started. No image is installed and approved at this site for the selected Ansible environment.",
+    "environment_mismatch": "Not started. The site's Ansible environment failed the version or dependency check.",
+    "runner_unavailable": "Not started. The site's isolated Ansible runner is unavailable. Check its service and capacity.",
+    "relay_unavailable": "Not started. The site runner cannot restrict SSH to the assigned device.",
+}
 _MESSAGES = {
+    **JOB_ENVIRONMENT_REFUSALS,
     "issued": "Released once to the assigned worker.",
     "success": "Succeeded.",
     "failed": "Device task failed.",
@@ -30,6 +38,9 @@ _MESSAGES = {
     "configuring": "Applying configuration.",
     "saving": "Saving configuration.",
     "waiting": "Waiting for the device.",
+    "ansible_task": "Running an isolated Ansible task.",
+    "ansible_ok": "Ansible task completed.",
+    "runner_refused": "Not started. The site runner refused the isolated Ansible run. Check its image and capacity.",
     "gap": "Output incomplete. Some job output was lost.",
 }
 
@@ -98,6 +109,20 @@ async def uncertain_attempts(host_ids: list[int], exclude: int = 0) -> dict[int,
         await conn.close()
 
 
+async def remote_job_environment(env_id: int) -> dict | None:
+    """Read only the immutable requirements, never a different host's image ID."""
+    conn = await _dbcore.get_db(read_only=True)
+    try:
+        row = await _one(conn, """SELECT e.id,e.name,e.version,v.pins FROM ansible_environments e
+            JOIN ansible_environment_versions v ON v.environment_id=e.id AND v.version=e.version
+            WHERE e.id=?""", (env_id,))
+        if row:
+            row["pins"] = json.loads(row["pins"])
+        return row
+    finally:
+        await conn.close()
+
+
 async def create_remote_job(plan: dict, nonce: str) -> int | None:
     """Consume one confirmation and freeze the deduplicated host list in the same commit."""
     async with _transaction() as conn:
@@ -106,6 +131,9 @@ async def create_remote_job(plan: dict, nonce: str) -> int | None:
             return None
         job_id = await insert_job_row(conn, **plan["job"])
         await conn.execute("UPDATE jobs SET remote_plan=?,remote_nonce=? WHERE id=?", (json.dumps(plan), nonce, job_id))
+        if env := plan.get("environment"):
+            await conn.execute("UPDATE jobs SET ansible_environment_name=?,ansible_environment_version=? WHERE id=?",
+                               (env["name"], env["version"], job_id))
         await conn.executemany(
             "INSERT INTO job_attempts(attempt,job_id,host_id,poller_id,generation,device_key) VALUES(?,?,?,?,?,?)",
             [(secrets.token_hex(24), job_id, h["id"], h["poller"], h["generation"], h["fingerprint"])
@@ -151,8 +179,13 @@ async def admit_remote_job(job_id: int, epoch: int) -> bool:
         )
         if changed.rowcount != 1:
             return False
-        await conn.execute("UPDATE job_attempts SET epoch=?,deadline=? WHERE job_id=? AND state='waiting'",
-                           (epoch, await _now(conn) + 900, job_id))
+        # Probe each destination, including central, before reserving any
+        # execution slot. Even a concurrency limit of one must allow every
+        # site to report readiness without a login leaving central.
+        await conn.execute("""UPDATE job_attempts SET epoch=?,deadline=?,
+            state=CASE WHEN EXISTS (SELECT 1 FROM jobs WHERE id=? AND ansible_environment_id IS NOT NULL)
+                       THEN 'checking' ELSE 'waiting' END
+            WHERE job_id=? AND state='waiting'""", (epoch, await _now(conn) + 900, job_id, job_id))
         return True
 
 
@@ -179,8 +212,10 @@ async def remote_job_offer(peer: dict, epoch: int, contract: str, free: bool, *,
         now = await _now(conn)
         row = await _one(conn, """SELECT a.* FROM job_attempts a JOIN jobs j ON j.id=a.job_id
             WHERE a.poller_id=? AND a.generation=? AND a.epoch=? AND j.status='running' AND j.cancelled_at IS NULL
-            AND (?=0 OR j.id=?) AND a.state IN ('waiting','offered','issued')
-            ORDER BY a.issued_at IS NULL, a.state='waiting' ASC, a.job_id,a.host_id LIMIT 1 FOR UPDATE OF a""",
+            AND (?=0 OR j.id=?) AND a.state IN ('checking','waiting','offered','issued')
+            AND (a.state<>'waiting' OR NOT EXISTS (
+                SELECT 1 FROM job_attempts pending WHERE pending.job_id=a.job_id AND pending.state='checking'))
+            ORDER BY a.issued_at IS NULL, a.state<>'offered', a.job_id,a.host_id LIMIT 1 FOR UPDATE OF a""",
             (pid, peer["job_generation"], epoch, local_job, local_job))
         if not row or row["state"] == "issued" or now >= row["deadline"]:
             return None
@@ -198,8 +233,13 @@ async def remote_job_offer(peer: dict, epoch: int, contract: str, free: bool, *,
 async def remote_job_attempt(peer: dict, attempt: str, epoch: int) -> dict | None:
     conn = await _dbcore.get_db()
     try:
-        return await _one(conn, """SELECT * FROM job_attempts WHERE attempt=? AND poller_id=? AND generation=?
-            AND epoch=?""", (attempt, peer["id"], peer["job_generation"], epoch))
+        row = await _one(conn, """SELECT a.*, CASE WHEN j.ansible_environment_id IS NOT NULL
+            AND a.issued_at IS NULL THEN CAST(j.remote_plan AS JSONB)->>'environment' END AS environment
+            FROM job_attempts a JOIN jobs j ON j.id=a.job_id WHERE a.attempt=? AND a.poller_id=? AND a.generation=?
+            AND a.epoch=?""", (attempt, peer["id"], peer["job_generation"], epoch))
+        if row and row["environment"]:
+            row["environment"] = json.loads(row["environment"])
+        return row
     finally:
         await conn.close()
 
@@ -207,12 +247,13 @@ async def remote_job_attempt(peer: dict, attempt: str, epoch: int) -> dict | Non
 async def _record(conn, row: dict, state: str, receipt: str | None = None) -> None:
     """Only a typed terminal receipt can settle a device, never a log line."""
     await conn.execute("UPDATE job_attempts SET state=?,receipt=? WHERE attempt=?", (state, receipt, row["attempt"]))
-    await _event(conn, row, state)
+    await _event(conn, row, receipt if state == "not_started" and receipt else state)
     row["state"] = state
 
 
 async def _event(conn, row: dict, state: str) -> None:
-    level = "error" if state in ("unknown", "failed", "not_started") else "warning" if state == "gap" else "info"
+    error = state in ("unknown", "failed", "not_started", "runner_refused") or state in JOB_ENVIRONMENT_REFUSALS
+    level = "error" if error else "warning" if state == "gap" else "info"
     await conn.execute("INSERT INTO job_events(job_id,level,host,message) VALUES(?,?,?,?)",
                        (row["job_id"], level, f"Device #{row['host_id']}", _MESSAGES[state]))
 
@@ -239,6 +280,8 @@ async def _lock_plan(conn, plan: dict) -> None:
         templates, playbooks, credentials, secret_variables IN SHARE MODE""")
     await conn.execute("SELECT id FROM hosts WHERE id=ANY(CAST(? AS INTEGER[])) ORDER BY id FOR SHARE",
                        (plan["job"]["host_ids"],))
+    if env := plan.get("environment"):
+        await conn.execute("SELECT id FROM ansible_environments WHERE id=? FOR SHARE", (env["id"],))
     await conn.execute("SELECT id FROM remote_pollers WHERE id=ANY(CAST(? AS INTEGER[])) ORDER BY id FOR SHARE",
                        (sorted({h["poller"] for h in plan["targets"] if h["poller"]}),))
 
@@ -284,7 +327,8 @@ async def _progress(conn, row, sequence, codes, mask) -> int:
 
 
 async def remote_job_transition(peer: dict, attempt: str, epoch: int, job_id: int, action: str, *,
-                                validate=None, versions=None, sequence: int = 0, codes=(), mask=None) -> int | None:
+                                validate=None, versions=None, sequence: int = 0, codes=(), mask=None,
+                                environment_digest: str = "") -> int | None:
     """Commit issue *before* returning. A lost response never makes a second claim possible."""
     async with _transaction() as conn:
         if not await _dispatcher(conn, epoch) or not await _peer(conn, peer):
@@ -299,11 +343,30 @@ async def remote_job_transition(peer: dict, attempt: str, epoch: int, job_id: in
         now = await _now(conn)
         if job["status"] != "running" or now >= row["deadline"]:
             return None
+        if action == "environment_ready":
+            if (row["state"] != "checking" or job["cancelled_at"] or not environment_digest
+                    or json.loads(job["remote_plan"])["environment"]["digest"] != environment_digest):
+                return None
+            await conn.execute("""UPDATE job_attempts SET state='waiting' WHERE job_id=? AND epoch=?
+                AND poller_id=? AND generation=? AND state='checking'""",
+                (job_id, epoch, peer["id"], peer["job_generation"]))
+            return 0
+        if action in JOB_ENVIRONMENT_REFUSALS:
+            if row["state"] not in ("checking", "offered") or job["cancelled_at"] or job["ansible_environment_id"] is None:
+                return None
+            await _record(conn, row, "not_started", action)
+            if not await _one(conn, "SELECT 1 FROM job_attempts WHERE job_id=? AND issued_at IS NOT NULL LIMIT 1",
+                              (job_id,)):
+                await _settle(conn, job, fence=True, finalize=False)
+            return 0
         if action == "claim":
             if (row["state"] != "offered" or job["cancelled_at"] or not validate
                     or job["approval_status"] not in ("approved", "not_required")):
                 return None
             plan = json.loads(job["remote_plan"])
+            if plan.get("environment") and (environment_digest != plan["environment"]["digest"] or await _one(
+                    conn, "SELECT 1 FROM job_attempts WHERE job_id=? AND state='checking' LIMIT 1", (job_id,))):
+                return None
             target = next(h for h in plan["targets"] if h["id"] == row["host_id"])
             await _lock_plan(conn, plan)
             if (target["poller"] != peer["id"] or target["fingerprint"] != row["device_key"]
@@ -326,7 +389,7 @@ async def remote_job_transition(peer: dict, attempt: str, epoch: int, job_id: in
             ack = await _progress(conn, row, sequence, codes, mask)
             # Stop immediately, but still acknowledge buffered pre-stop lines.
             return -(ack + 1) if job["cancelled_at"] else ack
-        if action in ("success", "failed", "unknown", "cancelled"):
+        if action in ("success", "failed", "unknown", "cancelled", "runner_refused"):
             if sequence < row["last_sequence"]:
                 return None
             if sequence > row["last_sequence"] and bool(job["cancelled_at"]) == (action == "cancelled"):
@@ -337,7 +400,7 @@ async def remote_job_transition(peer: dict, attempt: str, epoch: int, job_id: in
                     await _output(conn, row, mask, action)
                 await _record(conn, row, action, action)
                 return 0
-            if mask and action in ("success", "failed", "unknown"):
+            if mask and action in ("success", "failed", "unknown", "runner_refused"):
                 # Cancellation won the parent lock. A worker reconnecting
                 # with a final result must still acknowledge the stop.
                 return -1
@@ -346,6 +409,9 @@ async def remote_job_transition(peer: dict, attempt: str, epoch: int, job_id: in
             until = min(now + 30, row["issued_at"] + 900)
             await conn.execute("UPDATE job_attempts SET deadline=? WHERE attempt=?", (until, attempt))
             return until - now
+        if action == "runner_refused" and job["ansible_environment_id"] is not None:
+            await _record(conn, row, "not_started", action)
+            return 0
         if action in ("success", "failed", "unknown"):
             if mask:
                 await _output(conn, row, mask, action)
@@ -382,7 +448,7 @@ async def _settle(conn, job: dict, *, fence: bool = False, finalize: bool = True
     reason = "interrupted" if counts["unknown"] else ""
     if cancelled:
         status = "cancelled"
-    elif not any(r["issued_at"] for r in rows):
+    elif counts["not_started"] == len(rows) or not any(r["issued_at"] for r in rows):
         status, reason = "failed", "not_started"
     elif reason or not ok:
         status = "failed"
@@ -407,7 +473,7 @@ async def settle_remote_job(job_id: int, epoch: int, *, cancel: str = "", fence:
             return job["status"] if job else None
         if cancel and not job["cancelled_at"]:
             if await _one(conn, """SELECT attempt FROM job_attempts WHERE job_id=?
-                    AND state IN ('waiting','offered','issued') LIMIT 1""", (job_id,)):
+                    AND state IN ('checking','waiting','offered','issued') LIMIT 1""", (job_id,)):
                 job["cancelled_at"] = datetime.now(UTC).isoformat()
                 await conn.execute("UPDATE jobs SET cancelled_at=?,cancelled_by=? WHERE id=?",
                                    (job["cancelled_at"], cancel, job_id))

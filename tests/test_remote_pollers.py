@@ -539,6 +539,195 @@ def test_changed_assignment_invalidates_preview(site_job):
     assert response.status_code == 409
 
 
+def _site_ansible(site_job):
+    from netcontrol.ansible_environments import builtin_pins
+
+    _, ids, call = site_job
+    content = "- hosts: all\n  tasks:\n    - cisco.ios.ios_command:\n        commands: ['show version']\n"
+    task = call(db.create_playbook, "Read version", "read-version.yml", "", [], content, "ansible")
+    env, _ = call(db.save_ansible_environment, "Site image", "", {**builtin_pins(), "packages": []})
+    ids["body"].pop("template_id")
+    ids["body"].update(playbook_id=task, ansible_environment_id=env)
+    return env
+
+
+def test_site_ansible_binds_selection_before_release_and_cancel(site_job):
+    client, ids, call = site_job
+    env = _site_ansible(site_job)
+    reader = user_client(client, "site-reader", features=["jobs", "jobs.write"], write_groups=[ids["north"]])
+    assert reader.post("/api/jobs/remote/preview", json=ids["body"]).status_code == 403
+    peer, jid = _admit_site(site_job)
+    job = client.get(f"/api/jobs/{jid}").json()
+    assert job["ansible_environment_id"] == env and job["ansible_environment_version"] == 1
+    assert json.loads(job["remote_plan"])["environment"] == {"name": "Site image", "id": env, "version": 1}
+
+    async def release():
+        probe = await remote_jobs.exchange(peer, "pull", "", free=True)
+        assert probe["preflight"]
+        await remote_jobs.exchange(peer, "environment_ready", probe["attempt"],
+                                   environment_digest=probe["environment"]["digest"])
+        offer = await remote_jobs.exchange(peer, "pull", "", free=True)
+        assert set(offer) == {"attempt", "environment", "preflight"} and not offer["preflight"]
+        assert "show version" not in json.dumps(offer) and "operator" not in json.dumps(offer)
+        attempt = offer["attempt"]
+        with pytest.raises(LookupError):
+            await remote_jobs.exchange(peer, "claim", attempt, environment_digest="0" * 64)
+        claim = await remote_jobs.exchange(peer, "claim", attempt, environment_digest=offer["environment"]["digest"])
+        assert claim["payload"]["environment"] == offer["environment"]
+        assert claim["payload"]["target"]["port"] == 2222
+        assert claim["payload"]["playbook"] == [{"cisco.ios.ios_command": {"commands": ["show version"]}}]
+        return attempt
+
+    attempt = call(release)
+    assert client.post(f"/api/jobs/{jid}/cancel").json()["status"] == "cancelling"
+    assert call(remote_jobs.exchange, peer, "renew", attempt) == {"lease": 0}
+    call(remote_jobs.exchange, peer, "cancelled", attempt)
+    assert call(db.settle_remote_job, jid, remote_jobs._epoch) == "cancelled"
+
+
+def test_site_ansible_missing_runner_refuses_before_login(site_job, monkeypatch, tmp_path):
+    _, _, call = site_job
+    _site_ansible(site_job)
+    peer, jid = _admit_site(site_job)
+    monkeypatch.setattr(job_channel, "available", AsyncMock(return_value=True))
+    monkeypatch.setenv("APP_ANSIBLE_BROKER_SOCKET", str(tmp_path / "absent.sock"))
+    monkeypatch.setenv("APP_ANSIBLE_ISOLATION", "auto")
+    actions = []
+
+    async def send(action, attempt, **updates):
+        actions.append(action)
+        return await remote_jobs.exchange(peer, action, attempt, free=True, **updates)
+
+    offer = call(send, "pull", "")
+    assert offer["preflight"]
+
+    async def check():
+        await job_channel.supervise(offer["attempt"], send, offer["environment"], preflight=offer["preflight"])
+
+    call(check)
+    assert actions == ["pull", "runner_unavailable"]
+    assert call(db.settle_remote_job, jid, remote_jobs._epoch) == "failed"
+    assert call(db.get_job, jid)["end_reason"] == "not_started"
+    assert all(not row["issued_at"] for row in call(db.remote_job_results, jid))
+    assert any("Ansible runner is unavailable" in e["message"] for e in call(db.get_job_events, jid))
+
+
+@pytest.mark.parametrize("ready_first", [True, False])
+def test_ansible_every_site_must_be_ready_before_release(site_job, monkeypatch, ready_first):
+    _, _, call = site_job
+    monkeypatch.setenv("APP_PLAYBOOK_HOST_CONCURRENCY", "1")
+    _site_ansible(site_job)
+    west = _second_site(site_job)
+    east, jid = _admit_site(site_job)
+
+    async def check():
+        async def pull(peer):
+            return await remote_jobs.exchange(peer, "pull", "", free=True)
+
+        if ready_first:
+            probe = await pull(east)
+            assert probe["preflight"]
+            digest = probe["environment"]["digest"]
+            with pytest.raises(LookupError):
+                await remote_jobs.exchange(east, "environment_ready", probe["attempt"], environment_digest="0" * 64)
+            await remote_jobs.exchange(east, "environment_ready", probe["attempt"], environment_digest=digest)
+            assert (await pull(east))["attempt"] is None
+            assert "payload" not in await remote_jobs.exchange(east, "claim", probe["attempt"], environment_digest=digest)
+        missing = await pull(west)
+        assert missing["preflight"]
+        await remote_jobs.exchange(west, "environment_missing", missing["attempt"])
+        assert (await pull(east))["attempt"] is None
+
+    call(check)
+    assert call(db.settle_remote_job, jid, remote_jobs._epoch) == "failed"
+    assert all(r["state"] == "not_started" and not r["issued_at"] for r in call(db.remote_job_results, jid))
+    assert not call(_site_sql, "SELECT * FROM job_release_audit WHERE job_id=?", jid)
+
+
+@pytest.mark.parametrize(("dry_run", "config_started", "expected"), [(False, True, 2), (True, True, 1), (False, False, 1)])
+async def test_ansible_inconclusive_configuration_failure(monkeypatch, dry_run, config_started, expected):
+    from netcontrol import job_ansible
+    from routes.runner import PlaybookResult
+
+    from routes import ansible_runner_backend
+
+    monkeypatch.setattr(job_ansible, "_known_host", lambda *_: "verified")
+    device = object()
+
+    async def failed(play, *args, task_started, pinned, device_socket):
+        assert pinned and device_socket is device
+        for task in json.loads(play)[0]["tasks"]:
+            if "cisco.ios.ios_config" in task and not config_started:
+                break
+            task_started(task["name"])
+        # Ansible can exit normally with a failed/unreachable device after
+        # sending configuration, without any runner interruption reason.
+        return PlaybookResult(status="failed", hosts_failed=1)
+
+    monkeypatch.setattr(ansible_runner_backend, "_execute_isolated", failed)
+    payload = {"job_id": 4, "playbook": [{"cisco.ios.ios_config": {"lines": ["description example"]}}],
+               "login": {"username": "operator", "password": "example-only"}, "target": {}, "runner": {},
+               "dry_run": dry_run}
+    assert await job_ansible.run(payload, lambda _: None, object(), device) == expected
+
+
+@pytest.mark.parametrize("stop_on", ["progress", "renew"])
+async def test_ansible_missing_stop_receipt_expires_unknown(monkeypatch, stop_on):
+    monkeypatch.setattr(job_channel, "available", AsyncMock(return_value=True))
+    monkeypatch.setattr(job_channel.job_ansible, "prepare", AsyncMock(return_value={"expected_image": "local"}))
+    stopped = asyncio.Event()
+    pipe = asyncio.StreamReader()
+    child = SimpleNamespace(stdout=pipe, stdin=SimpleNamespace(write=lambda _: None), returncode=None)
+    selection = {"digest": "a" * 64}
+    actions = []
+
+    def terminate():
+        child.returncode = 2  # the worker lost its broker while stopping
+        stopped.set()
+        pipe.feed_eof()
+
+    async def wait():
+        if stop_on == "renew" and not stopped.is_set():
+            raise TimeoutError
+        await stopped.wait()
+        return child.returncode
+
+    async def send(action, attempt, **updates):
+        actions.append(action)
+        if action == "claim":
+            return {"payload": {"contract": job_worker.CONTRACT, "environment": selection, "playbook": []}}
+        if action == "progress":
+            return {"ack": 1, "stop": True}
+        return {"lease": 30 if actions.count("renew") == 1 else 0}
+
+    child.terminate, child.wait = terminate, wait
+    if stop_on == "progress":
+        pipe.feed_data(b'"ansible_task"\n')
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(return_value=child))
+    await job_channel.supervise("attempt", send, selection)
+    assert stopped.is_set() and actions == ["claim", "renew", stop_on]
+
+
+@pytest.mark.parametrize("change", ["version", "playbook", "override"])
+def test_site_ansible_preview_freezes_task_and_environment(site_job, change):
+    from netcontrol.ansible_environments import builtin_pins
+
+    client, ids, call = site_job
+    env = _site_ansible(site_job)
+    _pair_site(site_job)
+    preview = client.post("/api/jobs/remote/preview", json=ids["body"]).json()
+    if change == "version":
+        call(db.save_ansible_environment, "Site image", "", builtin_pins(), env, 1)
+    elif change == "playbook":
+        call(_site_sql, "UPDATE playbooks SET content=? WHERE id=?",
+             "- hosts: all\n  tasks:\n    - ansible.builtin.debug: {msg: changed}", ids["body"]["playbook_id"])
+    else:
+        ids["body"]["ansible_environment_id"] = 0
+    response = client.post("/api/jobs/remote/launch",
+                           json={"launch": ids["body"], "confirmation": preview["confirmation"]})
+    assert response.status_code == 409
+
+
 def test_cancel_stops_issued_device_and_withdraws_rest(site_job):
     client, _, call = site_job
     peer, jid = _admit_site(site_job)

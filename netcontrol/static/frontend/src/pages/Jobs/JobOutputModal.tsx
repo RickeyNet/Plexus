@@ -67,11 +67,12 @@ function RemoteRetry({ job, onRetried, writable }: { job: Job; onRetried?: Props
   ).map((a) => a.host_id));
 
   async function review(commit: boolean) {
-    if (!job.playbook_id || !job.credential_id || !job.template_id) return;
+    if (!job.playbook_id || !job.credential_id || (!job.template_id && !plan.environment)) return;
     setReviewing(true);
     try {
       const body: JobLaunchBody = {
         playbook_id: job.playbook_id, credential_id: job.credential_id, template_id: job.template_id,
+        ansible_environment_id: plan.environment?.id,
         host_ids: selected, commit, priority: job.priority, inputs: JSON.parse(job.parameters || '{}'),
       };
       const uncertain = attempts.some((a) => selected.includes(a.host_id) && a.state === 'unknown');
@@ -86,7 +87,7 @@ function RemoteRetry({ job, onRetried, writable }: { job: Job; onRetried?: Props
     }
   }
   const canRetry = isJobRetryable(job.status);
-  const canLaunch = writable && Boolean((canRetry || job.dry_run) && job.playbook_id && job.template_id && job.credential_id);
+  const canLaunch = writable && Boolean((canRetry || job.dry_run) && job.playbook_id && (job.template_id || plan.environment) && job.credential_id);
   return (
     <fieldset disabled={reviewing}>
       <legend>Device outcomes</legend>

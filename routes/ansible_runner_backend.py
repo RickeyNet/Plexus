@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import shutil
+import socket
 import tempfile
 import threading
 import time
@@ -659,7 +660,7 @@ class _LogDeliveryFailed(Exception):
     """Stop the run without sending another line to its broken callback."""
 
 
-async def _read_isolated_run(conn: isolation.RunConnection, results: _HostResults, deliver) -> _IsolatedEnd:
+async def _read_isolated_run(conn: isolation.RunConnection, results: _HostResults, deliver, task_started=None) -> _IsolatedEnd:
     """Read a run to its end, delivering each event as it arrives."""
     end = _IsolatedEnd()
     reader = WorkerStreamReader()
@@ -672,6 +673,10 @@ async def _read_isolated_run(conn: isolation.RunConnection, results: _HostResult
                 continue
             for item, value in reader.feed(payload):
                 if item == "event":
+                    if task_started and value["event"] in (
+                        "playbook_on_task_start", "runner_on_start", "runner_on_failed", "runner_on_unreachable"
+                    ):
+                        task_started(value["event_data"].get("task"))
                     if value["event"] == "playbook_on_stats":
                         end.saw_stats = True
                     results.record(value)
@@ -734,6 +739,10 @@ async def _execute_isolated(
     event_callback,
     environment: dict,
     job_id: int | None,
+    *,
+    pinned: bool = False,
+    device_socket: socket.socket | None = None,
+    task_started=None,
 ) -> PlaybookResult:
     """Run the playbook in a container of ``environment`` through the runner
     service. The same lines, counts and result as a run inside the server;
@@ -764,10 +773,13 @@ async def _execute_isolated(
         settings: dict = {"playbook": "playbook.yml", "inventory": _INVENTORY_FILE, "extravars": extra_vars or {}}
         if dry_run:
             settings["cmdline"] = "--check --diff"
-        payload = build_transmit_stream(
-            {path: content.encode("utf-8") for path, content in _run_file_contents(playbook_content, inventory).items()},
-            settings,
-        )
+        files = _run_file_contents(playbook_content, inventory)
+        if pinned:
+            files["project/ansible.cfg"] = (
+                _ANSIBLE_CFG.replace("host_key_checking = False", "host_key_checking = True")
+                + "\n[paramiko_connection]\nhost_key_auto_add = False\nlook_for_keys = False\n"
+            )
+        payload = build_transmit_stream({path: content.encode("utf-8") for path, content in files.items()}, settings)
 
         await say(
             "info",
@@ -775,10 +787,13 @@ async def _execute_isolated(
         )
         for notice in unsupported_notices(host.get("device_type", "cisco_ios") for host in hosts):
             await say("warn", notice)
+        network = environment.get("network") or "open"
+        if pinned:
+            network = "device" if device_socket is not None else "none"
         await say(
             "info",
             f"Isolated run: environment {environment.get('name') or 'Built-in'} "
-            f"version {environment.get('version')}, network {environment.get('network') or 'open'}.",
+            f"version {environment.get('version')}, network {network}.",
         )
 
         header: dict = {"job_id": job_id or 0, "environment_id": _number(environment.get("id"))}
@@ -786,8 +801,13 @@ async def _execute_isolated(
             header["expected_image"] = environment["expected_image"]
         if "digest" in environment:
             header["digest"] = environment["digest"]
-        conn = await isolation.RunConnection.open(header, payload)
-        end = await _read_isolated_run(conn, results, deliver)
+        if pinned:
+            if device_socket is not None:
+                header["device"] = [hosts[0]["ip_address"], hosts[0]["port"]]
+            conn = await isolation.RunConnection.site(header, payload, device_socket)
+        else:
+            conn = await isolation.RunConnection.open(header, payload)
+        end = await _read_isolated_run(conn, results, deliver, task_started)
 
         if end.message.get("type") == "refused":
             await say("error", f"The playbook was not started: {end.message.get('text') or 'the runner refused it'}.")
@@ -796,6 +816,8 @@ async def _execute_isolated(
             )
 
         ok_names, failed_names, skipped_names = results.names()
+        if pinned and end.message.get("stopped") is not True:
+            end.lost = "The site runner did not confirm container removal."
         if (
             not end.lost
             and end.message.get("reason") == "exited"
@@ -852,7 +874,9 @@ async def _execute_isolated(
     except asyncio.CancelledError:
         # The playbook really stops: the service stops the container.
         if conn is not None:
-            await conn.cancel(_ISOLATED_CANCEL_WAIT_SECONDS)
+            confirmed = await conn.cancel(12 if pinned else _ISOLATED_CANCEL_WAIT_SECONDS)
+            if pinned and confirmed:
+                raise isolation.StopConfirmed from None
         raise
     except _LogDeliveryFailed:
         # Stop immediately, before reporting a failure. Cancellation during
@@ -883,7 +907,7 @@ async def _execute_isolated(
             hosts_failed=len(hosts),
             hosts_skipped=0,
             # Past the hand-over nobody knows how far the playbook got.
-            end_reason=JOB_END_INTERRUPTED if conn is not None else JOB_END_NOT_STARTED,
+            end_reason=JOB_END_INTERRUPTED if pinned or conn is not None else JOB_END_NOT_STARTED,
         )
     finally:
         # Closing the connection stops a run that is still going.

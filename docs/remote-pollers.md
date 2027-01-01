@@ -180,8 +180,9 @@ An administrator must first set up the [job channel](../deploy/DEPLOYMENT.md#opt
    site may receive. The variable's **Usable by** rule still applies.
    Save and confirm. The machine's operator can read credentials and
    commands during a run. Use a limited, site-specific account.
-2. In **Delegator > Jobs**, launch **Template Configurator**. Choose
-   **Use assigned pollers**, a template, your own credential and up to 256
+2. In **Delegator > Jobs**, launch **Template Configurator** with a template
+   or [Ansible](#ansible-at-a-site) with an environment. Choose
+   **Use assigned pollers**, your own credential and up to 256
    confirmed inventory devices. Check the devices, sites and mode. Even a
    dry run signs in. A device override wins over its group's assignment;
    unassigned devices run centrally. Monitoring backups never take jobs.
@@ -197,7 +198,8 @@ An administrator must first set up the [job channel](../deploy/DEPLOYMENT.md#opt
    stream. If the link drops, the poller keeps up to 256 updates in memory
    and sends missing lines in order when it reconnects within its lease.
    **Output incomplete** marks lost or oversized output. **Not started**
-   means no login was issued for that device. **Outcome unknown**
+   means the device task did not start. A **Released once** entry tells
+   you if the site received access to the login. **Outcome unknown**
    means a change may have happened, including when SSH disconnected during
    a push or save.
    Choose **Cancel Job** to withdraw waiting devices and stop running work.
@@ -222,6 +224,44 @@ The interactive API uses `POST /api/jobs/remote/preview` and
 single-use confirmation valid for two minutes. The site uses only
 `POST /api/poller/jobs/v1` for jobs, with both its token and client
 certificate.
+
+### Ansible at a site
+
+Only a signed-in administrator can launch Ansible. Under **Run from**, choose
+**Use assigned pollers**, then keep the task's environment or choose another.
+Check its name and version in the confirmation. Changing the playbook or the
+selected version invalidates the plan. Each device gets its own isolated run
+at the confirmed destination. A dry run uses Ansible check mode.
+
+Use one play for `all` or `plexus_targets`, without fact gathering. For example:
+
+```yaml
+- hosts: plexus_targets
+  gather_facts: false
+  tasks:
+    - name: Read the software version
+      cisco.ios.ios_command:
+        commands: ["show version"]
+```
+
+Supported tasks are `cisco.ios.ios_command` with a list of `show` commands,
+`cisco.ios.ios_config` with `lines`, `ansible.builtin.debug` with a literal
+`msg` and `ansible.builtin.pause` with 1–600 `seconds`. Use literal values,
+no extra inputs, variables, delegation or includes. The limit is 256 tasks
+and 64 KiB. The site sends task progress and outcomes, not command output.
+
+Every destination must verify the selected environment before any site
+receives a login. Each site checks again before claiming a device. An
+isolated run can use only the confirmed device connection. Debug and pause
+plays need no network. **Not started** can mean the image is missing, its
+dependencies differ, the runner is unavailable or it cannot restrict SSH
+to that device. Check the job log and
+[site installation](../deploy/DEPLOYMENT.md#optional-job-channel). Plexus
+never downloads another image or moves the run to a different site.
+
+If a configuration step may have started before a failure, or the site
+cannot confirm that a cancelled run stopped, the device outcome is
+**Unknown**. Inspect the device before retrying.
 
 ## What a remote poll covers
 

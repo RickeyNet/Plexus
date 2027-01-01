@@ -172,6 +172,7 @@ export interface Job {
 
 export interface JobLaunchBody {
   playbook_id: number;
+  ansible_environment_id?: number;
   inventory_group_id?: number;
   credential_id?: number;
   template_id?: number;
@@ -372,13 +373,17 @@ export function useJobQueue() {
 
 export interface RemotePlan {
   task: string;
-  template: string;
+  template: string | null;
+  environment?: { id: number; name: string; version: number };
   credential: string;
   targets: { id: number; hostname: string; ip_address: string; port: number; site: string; unknown_job?: number }[];
 }
 
 export function describeRemotePlan(plan: RemotePlan) {
-  return `${plan.task} · ${plan.template} · Sign in with ${plan.credential}\n` +
+  const selection = plan.environment
+    ? `Ansible environment: ${plan.environment.name} · version ${plan.environment.version}`
+    : plan.template;
+  return `${plan.task} · ${selection} · Sign in with ${plan.credential}\n` +
     plan.targets.map((h) => `${h.site}: #${h.id} ${h.hostname} (${h.ip_address}, port ${h.port})` +
       (h.unknown_job ? ` — outcome unknown for job #${h.unknown_job}` : '')).join('\n');
 }
