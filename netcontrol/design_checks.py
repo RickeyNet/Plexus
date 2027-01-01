@@ -12,6 +12,7 @@ here says how devices are compared with each other.
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from typing import Any
 
@@ -30,7 +31,21 @@ LINK_KINDS: tuple[str, ...] = (
 )
 SHARED_KINDS: tuple[str, ...] = ("gateway_group", "bgp_session")
 SET_KINDS: tuple[str, ...] = ("same_value", "root_in_set", "linked_to")
-KINDS: tuple[str, ...] = (*LINK_KINDS, *SHARED_KINDS, *SET_KINDS)
+# What routing should look like (netcontrol/design_routing.py, which also
+# judges ``bgp_session``).
+ROUTING_KINDS: tuple[str, ...] = ("routing_neighbors", "unique_router_id", "ospf_area", "route_path", "default_route")
+# What redundancy should look like (netcontrol/design_redundancy.py, which
+# also judges ``root_in_set`` and ``linked_to``).
+REDUNDANCY_KINDS: tuple[str, ...] = ("gateway_active", "pair_health", "pair_alike")
+# Which traffic must pass and which must never pass, judged by path trace
+# (netcontrol/design_traffic.py).
+TRAFFIC_KINDS: tuple[str, ...] = ("traffic_allowed", "traffic_denied")
+KINDS: tuple[str, ...] = (*LINK_KINDS, *SHARED_KINDS, *SET_KINDS, *ROUTING_KINDS, *REDUNDANCY_KINDS, *TRAFFIC_KINDS)
+# Kinds with one result per device: one device is enough to be judged.
+DEVICE_KINDS: tuple[str, ...] = ("linked_to", "routing_neighbors", "route_path", "default_route", "pair_health")
+# Kinds whose first selection names an intention (the devices meant to be
+# active, the intended roots): one device is enough there too.
+INTENDED_KINDS: tuple[str, ...] = ("gateway_active", "root_in_set")
 
 # Kinds whose data no collection stores yet: they cannot be chosen. None now.
 NOT_COLLECTED: dict[str, str] = {}
@@ -39,6 +54,11 @@ NOT_COLLECTED: dict[str, str] = {}
 SECOND_SELECTION: dict[str, str] = {
     "linked_to": "the devices to be linked to",
     "root_in_set": "the devices whose spanning tree is read",
+    "routing_neighbors": "the devices to be routing neighbors of",
+    "route_path": "the devices the preferred path goes through",
+    "gateway_active": "the devices meant to be standby",
+    "traffic_allowed": "the devices that hold the networks the traffic goes to",
+    "traffic_denied": "the devices that hold the networks the traffic goes to",
 }
 
 # What a ``same_value`` check can compare.
@@ -49,6 +69,19 @@ SPLIT_KINDS: tuple[str, ...] = ("same_value", "root_in_set")
 PATTERN_MAX = 500
 VLANS_MAX = 200
 MIN_LINKS_MAX = 16
+# The routing protocols a neighbor or a router ID is read from, and how a
+# default route may be asked to be learned ('' for any way).
+PROTOCOLS: tuple[str, ...] = ("ospf", "bgp")
+LEARNED: tuple[str, ...] = ("", "static", "ospf", "bgp")
+# What the two members of a pair can be compared on: the virtual addresses
+# each holds, the VLANs defined, the software version and the model.
+PAIR_COMPARE: tuple[str, ...] = ("gateways", "vlans", "version", "model")
+PAIR_COMPARE_DEFAULT: tuple[str, ...] = ("gateways", "vlans")
+# The traffic a path is traced for ('' for any traffic), and how many networks
+# one side may be narrowed to.
+TRAFFIC_PROTOCOLS: tuple[str, ...] = ("", "tcp", "udp", "icmp")
+TRAFFIC_NETWORKS_MAX = 50
+ZONE_MAX = 100
 
 # The yes-or-no settings of each kind, all off unless sent.
 _OPTIONS: dict[str, tuple[str, ...]] = {
@@ -64,12 +97,30 @@ _OPTIONS: dict[str, tuple[str, ...]] = {
     "same_value": (),
     "root_in_set": (),
     "linked_to": (),
+    "routing_neighbors": (),
+    "unique_router_id": (),
+    "ospf_area": (),
+    "route_path": (),
+    "default_route": (),
+    "gateway_active": (),
+    "pair_health": (),
+    "pair_alike": (),
+    "traffic_allowed": (),
+    "traffic_denied": (),
 }
+_TRAFFIC_SETTINGS = ("protocol", "port", "from_zone", "to_zone", "from_networks", "to_networks")
 # The other settings of each kind.
 _SETTINGS: dict[str, tuple[str, ...]] = {
     "same_value": ("value", "pattern", "split_by"),
     "root_in_set": ("vlans", "split_by"),
     "linked_to": ("min_links",),
+    "routing_neighbors": ("protocol", "min_neighbors"),
+    "unique_router_id": ("protocol",),
+    "route_path": ("network", "backup_via"),
+    "default_route": ("learned",),
+    "pair_alike": ("compare",),
+    "traffic_allowed": _TRAFFIC_SETTINGS,
+    "traffic_denied": _TRAFFIC_SETTINGS,
 }
 
 
@@ -98,6 +149,70 @@ def _config_pattern(raw: object) -> str:
     if getattr(compiled, "groups", None) != 1:
         raise ValueError("pattern: Exactly one capture group is needed: its text is what the devices are compared on")
     return pattern
+
+
+def _protocol(raw: object) -> str:
+    if raw not in PROTOCOLS:
+        raise ValueError("protocol: Choose the routing protocol: " + " or ".join(PROTOCOLS))
+    return str(raw)
+
+
+def clean_network(raw: object) -> str:
+    """The network a path is checked to: a prefix as the route tables spell
+    it; ``default`` is ``0.0.0.0/0``. Raises ``ValueError`` otherwise."""
+    text = str(raw or "").strip().lower() if isinstance(raw, str) else ""
+    if text == "default":
+        return "0.0.0.0/0"
+    try:
+        return str(ipaddress.ip_network(text, strict=False))
+    except ValueError:
+        raise ValueError("network: Type the network as a prefix such as 192.0.2.0/24, or default") from None
+
+
+def _zone(raw: object, name: str) -> str:
+    if raw is None:
+        return ""
+    if not isinstance(raw, str) or len(raw.strip()) > ZONE_MAX:
+        raise ValueError(f"{name}: The name of a zone, at most {ZONE_MAX} characters; empty for every zone")
+    return raw.strip()
+
+
+def _networks(raw: object, name: str) -> list[str]:
+    """Networks as prefixes, each once, in the order sent."""
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or len(raw) > TRAFFIC_NETWORKS_MAX:
+        raise ValueError(f"{name}: A list of at most {TRAFFIC_NETWORKS_MAX} networks; empty for every network")
+    found: list[str] = []
+    for each in raw:
+        try:
+            network = str(ipaddress.ip_network(each.strip() if isinstance(each, str) else "", strict=False))
+        except ValueError:
+            raise ValueError(f"{name}: Type each network as a prefix such as 192.0.2.0/24") from None
+        if network not in found:
+            found.append(network)
+    return found
+
+
+def _traffic_params(raw: dict[str, Any]) -> dict[str, Any]:
+    """The settings of a check of which traffic must or must never pass:
+    the traffic, and what narrows the networks of each side."""
+    protocol = raw.get("protocol") or ""
+    if protocol not in TRAFFIC_PROTOCOLS:
+        raise ValueError("protocol: Choose the traffic: tcp, udp or icmp; empty for any traffic")
+    port = raw.get("port")
+    if port is not None:
+        if protocol not in ("tcp", "udp"):
+            raise ValueError("port: Only tcp and udp traffic has a port")
+        port = _whole_number(port, "port", 1, 65535)
+    return {
+        "protocol": protocol,
+        "port": port,
+        "from_zone": _zone(raw.get("from_zone"), "from_zone"),
+        "to_zone": _zone(raw.get("to_zone"), "to_zone"),
+        "from_networks": _networks(raw.get("from_networks"), "from_networks"),
+        "to_networks": _networks(raw.get("to_networks"), "to_networks"),
+    }
 
 
 def clean_params(kind: str, raw: object) -> dict[str, Any]:
@@ -142,6 +257,34 @@ def clean_params(kind: str, raw: object) -> dict[str, Any]:
         params["vlans"] = sorted({_whole_number(vlan, "vlans", 1, 4094) for vlan in vlans})
     elif kind == "linked_to":
         params["min_links"] = _whole_number(raw.get("min_links", 2), "min_links", 1, MIN_LINKS_MAX)
+    elif kind == "routing_neighbors":
+        params["protocol"] = _protocol(raw.get("protocol", "ospf"))
+        # 0: a neighbor of every device of the second selection.
+        params["min_neighbors"] = _whole_number(raw.get("min_neighbors", 0), "min_neighbors", 0, MIN_LINKS_MAX)
+    elif kind == "unique_router_id":
+        params["protocol"] = _protocol(raw.get("protocol", "ospf"))
+    elif kind == "route_path":
+        params["network"] = clean_network(raw.get("network"))
+        backup = raw.get("backup_via")
+        if backup is not None:
+            try:
+                selection_form(backup)
+            except ValueError as exc:
+                raise ValueError(f"backup_via: {exc}") from exc
+        # The devices the backup path goes through; None: no backup is asked for.
+        params["backup_via"] = backup
+    elif kind == "default_route":
+        learned = raw.get("learned") or ""
+        if learned not in LEARNED:
+            raise ValueError("learned: Choose how the default route is learned: static, ospf or bgp; empty for any way")
+        params["learned"] = learned
+    elif kind == "pair_alike":
+        compare = raw.get("compare", list(PAIR_COMPARE_DEFAULT))
+        if not isinstance(compare, list) or not compare or any(what not in PAIR_COMPARE for what in compare):
+            raise ValueError("compare: A list of what the two members are compared on: " + ", ".join(PAIR_COMPARE))
+        params["compare"] = [what for what in PAIR_COMPARE if what in compare]
+    elif kind in TRAFFIC_KINDS:
+        params.update(_traffic_params(raw))
     return params
 
 

@@ -138,6 +138,9 @@ async def store_route_snapshot(
     route_hash = route_text_hash(routes_text)
     previous = await db.get_latest_route_snapshot(host_id)
     if previous is not None and previous["routes_hash"] == route_hash:
+        # The table is as stored: what reads it (the design checks) takes
+        # this as the time of the reading.
+        await db.confirm_route_snapshot(int(previous["id"]))
         if monitor:
             await route_monitor.process_capture(host_id, routes_text, route_count, previous, False, host=host)
         return False, previous
