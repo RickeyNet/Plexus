@@ -9,10 +9,11 @@ and after it is saved, and grants, changes and ends exceptions.
 
 ``POST .../{id}/run`` evaluates a check that compares the two ends of a link
 (``netcontrol.design_links``), says what routing should look like
-(``netcontrol.design_routing``) or says what redundancy should look like
-(``netcontrol.design_redundancy``) on the stored data, with no session to any
-device, and stores its results in one transaction; ``GET .../{id}/results``
-reads them. The other kinds are not evaluated yet, and nothing runs on a
+(``netcontrol.design_routing``), says what redundancy should look like
+(``netcontrol.design_redundancy``) or says which traffic must pass and which
+must never pass (``netcontrol.design_traffic``, judged by the path trace over
+the whole map) on the stored data, with no session to any device, and stores
+its results in one transaction; ``GET .../{id}/results`` reads them. The other kinds are not evaluated yet, and nothing runs on a
 schedule or raises an alert yet.
 
 Gated where the router is mounted: ``monitoring``, changes
@@ -50,7 +51,13 @@ import routes.database as db
 from fastapi import APIRouter, Body, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from netcontrol import design_checks as dc, design_links as dl, design_redundancy as dn, design_routing as dr
+from netcontrol import (
+    design_checks as dc,
+    design_links as dl,
+    design_redundancy as dn,
+    design_routing as dr,
+    design_traffic as dt,
+)
 from netcontrol.dynamic_groups import (
     DynamicGroupFilterError,
     member_rows,
@@ -206,7 +213,7 @@ def _warnings(kind: str, covered: dict[str, Any]) -> list[str]:
     refusal: the devices may come later."""
     first, second = covered["first"], covered["second"]
     warnings = []
-    if kind in dc.DEVICE_KINDS or kind in dc.INTENDED_KINDS:
+    if kind in dc.DEVICE_KINDS or kind in dc.INTENDED_KINDS or kind in dc.TRAFFIC_KINDS:
         if not first:
             warnings.append(NO_DEVICE.format(what="the devices checked"))
         if kind in dc.SECOND_SELECTION and not second:
@@ -508,7 +515,8 @@ SELECTION_DELETED = "The selection of this check names something since deleted: 
 NO_LINK = "Nothing to compare: no link between the devices of the selection is in the neighbor tables"
 NO_ROUTING = "Nothing to compare: the devices of the selection share no session or network that this check reads"
 NO_REDUNDANCY = "Nothing to compare: the devices of the selection report nothing that this check reads"
-EVALUATED = (*dl.KINDS, *dr.KINDS, *dn.KINDS)
+NO_TRAFFIC = "Nothing to compare: the devices chosen hold no pair of networks that this check traces between"
+EVALUATED = (*dl.KINDS, *dr.KINDS, *dn.KINDS, *dt.KINDS)
 _RESULTS = (dl.FAIL, dl.NOT_READ, dl.EXCEPTED, dl.PASS)
 
 
@@ -523,6 +531,9 @@ def _result_payload(row: dict) -> dict[str, Any]:
         # What an exception for this failure names.
         "difference_key": values.get("difference") or "",
         "ends": values.get("ends") or [],
+        # A traffic check's path: the devices the request and its replies cross.
+        "path": values.get("path") or [],
+        "reply_path": values.get("reply_path") or [],
         "to_confirm": bool(row.get("to_confirm")),
         "checked_at": iso_z(row["checked_at"]),
         "status_since": iso_z(row["status_since"]),
@@ -666,6 +677,45 @@ async def _run_redundancy(
     return await asyncio.to_thread(_evaluate_redundancy, check, selections, readings, now)
 
 
+async def _run_traffic(
+    check: dict, covered: dict[str, Any], hosts: list[dict], now: datetime
+) -> tuple[list[dict], bool]:
+    """The results of a check of which traffic must pass or must never
+    pass: one path trace per pair of networks, over the whole map as the
+    path trace reads it (every group: a check is the installation's), from
+    the stored route tables, configurations and source collections."""
+    # Imported here: the module pulls in the topology and its routes.
+    from netcontrol.routes.meraki_topology import _trace_sources, _tracer_of
+
+    selections = {name: [int(host["id"]) for host in covered[name] or []] for name in ("first", "second")}
+    sources = await _trace_sources()
+    # Any device may be on a path, so the age of every device's readings is read.
+    on_map = sorted(int(host_id) for host_id in sources["host_forwarding"])
+    tables = await db.get_latest_route_snapshot_times_for_hosts(on_map)
+    backups = await db.get_latest_config_backup_times_for_hosts(on_map)
+    data: dict[str, Any] = {
+        "hosts": {int(host["id"]): host for host in hosts},
+        "read_at": {
+            host_id: {"route table": tables.get(host_id), "configuration": backups.get(host_id)} for host_id in on_map
+        },
+    }
+    make_tracer = _tracer_of(sources)
+
+    def evaluate() -> tuple[list[dict[str, Any]], bool]:
+        # Blocking: building the tracer indexes the whole map, and each pair is one walk of it.
+        return dt.evaluate(
+            check["kind"],
+            check["params"],
+            selections,
+            data,
+            make_tracer(),
+            now=now,
+            max_age_hours=int(check["max_age_hours"]),
+        )
+
+    return await asyncio.to_thread(evaluate)
+
+
 @router.post("/{check_id}/run")
 @scoped("refused")
 async def run_check(check_id: int, request: Request) -> dict:
@@ -687,6 +737,8 @@ async def run_check(check_id: int, request: Request) -> dict:
         results, cut = await _run_routing(check, covered, hosts, now)
     elif check["kind"] in dn.KINDS:
         results, cut = await _run_redundancy(check, covered, hosts, now)
+    elif check["kind"] in dt.KINDS:
+        results, cut = await _run_traffic(check, covered, hosts, now)
     else:
         results, cut = await _run_links(check, [int(host["id"]) for host in covered["first"]], hosts, now)
     if await db.store_design_check_results(check["id"], results, revision=check["revision"], now=now) is None:
@@ -699,7 +751,15 @@ async def run_check(check_id: int, request: Request) -> dict:
         correlation_id=_corr_id(request),
     )
     shown = await _results(await _found(check_id), request)
-    nothing = NO_ROUTING if check["kind"] in dr.KINDS else NO_REDUNDANCY if check["kind"] in dn.KINDS else NO_LINK
+    nothing = (
+        NO_ROUTING
+        if check["kind"] in dr.KINDS
+        else NO_REDUNDANCY
+        if check["kind"] in dn.KINDS
+        else NO_TRAFFIC
+        if check["kind"] in dt.KINDS
+        else NO_LINK
+    )
     warnings = [] if results else [nothing]
     return {**shown, "cut_short": cut, "warnings": warnings}
 

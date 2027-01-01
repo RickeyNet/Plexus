@@ -135,6 +135,7 @@ __all__ = [
     "get_config_backup_ids_as_of",
     "get_config_texts_by_ids",
     "get_latest_config_backup_ids_for_hosts",
+    "get_latest_config_backup_times_for_hosts",
     "get_config_backup",
     "get_config_backup_encrypted_text",
     "get_config_backup_downloads",
@@ -2731,6 +2732,31 @@ async def get_latest_config_backup_ids_for_hosts(host_ids: list[int]) -> dict[in
             tuple(wanted),
         )
         return {int(row["host_id"]): int(row["id"]) for row in rows_to_list(await cursor.fetchall())}
+    finally:
+        await db.close()
+
+
+async def get_latest_config_backup_times_for_hosts(host_ids: list[int]) -> dict[int, object]:
+    """``host_id -> when its newest successful backup was last read``: the
+    last read that found it unchanged (``checked_at``), else when it was
+    captured. Without the configuration text. A host with no successful
+    backup is left out."""
+    wanted = sorted({int(h) for h in host_ids})
+    if not wanted:
+        return {}
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        placeholders = ",".join("?" * len(wanted))
+        cursor = await db.execute(
+            f"""SELECT h.id AS host_id, sb.checked_at AS checked_at, sb.captured_at AS captured_at FROM hosts h
+                {_LATEST_SUCCESS_BACKUP_JOIN}
+                WHERE h.id IN ({placeholders})""",  # nosec B608 - placeholders only
+            tuple(wanted),
+        )
+        return {
+            int(row["host_id"]): row["checked_at"] or row["captured_at"]
+            for row in rows_to_list(await cursor.fetchall())
+        }
     finally:
         await db.close()
 

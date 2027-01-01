@@ -37,7 +37,10 @@ ROUTING_KINDS: tuple[str, ...] = ("routing_neighbors", "unique_router_id", "ospf
 # What redundancy should look like (netcontrol/design_redundancy.py, which
 # also judges ``root_in_set`` and ``linked_to``).
 REDUNDANCY_KINDS: tuple[str, ...] = ("gateway_active", "pair_health", "pair_alike")
-KINDS: tuple[str, ...] = (*LINK_KINDS, *SHARED_KINDS, *SET_KINDS, *ROUTING_KINDS, *REDUNDANCY_KINDS)
+# Which traffic must pass and which must never pass, judged by path trace
+# (netcontrol/design_traffic.py).
+TRAFFIC_KINDS: tuple[str, ...] = ("traffic_allowed", "traffic_denied")
+KINDS: tuple[str, ...] = (*LINK_KINDS, *SHARED_KINDS, *SET_KINDS, *ROUTING_KINDS, *REDUNDANCY_KINDS, *TRAFFIC_KINDS)
 # Kinds with one result per device: one device is enough to be judged.
 DEVICE_KINDS: tuple[str, ...] = ("linked_to", "routing_neighbors", "route_path", "default_route", "pair_health")
 # Kinds whose first selection names an intention (the devices meant to be
@@ -54,6 +57,8 @@ SECOND_SELECTION: dict[str, str] = {
     "routing_neighbors": "the devices to be routing neighbors of",
     "route_path": "the devices the preferred path goes through",
     "gateway_active": "the devices meant to be standby",
+    "traffic_allowed": "the devices that hold the networks the traffic goes to",
+    "traffic_denied": "the devices that hold the networks the traffic goes to",
 }
 
 # What a ``same_value`` check can compare.
@@ -72,6 +77,11 @@ LEARNED: tuple[str, ...] = ("", "static", "ospf", "bgp")
 # each holds, the VLANs defined, the software version and the model.
 PAIR_COMPARE: tuple[str, ...] = ("gateways", "vlans", "version", "model")
 PAIR_COMPARE_DEFAULT: tuple[str, ...] = ("gateways", "vlans")
+# The traffic a path is traced for ('' for any traffic), and how many networks
+# one side may be narrowed to.
+TRAFFIC_PROTOCOLS: tuple[str, ...] = ("", "tcp", "udp", "icmp")
+TRAFFIC_NETWORKS_MAX = 50
+ZONE_MAX = 100
 
 # The yes-or-no settings of each kind, all off unless sent.
 _OPTIONS: dict[str, tuple[str, ...]] = {
@@ -95,7 +105,10 @@ _OPTIONS: dict[str, tuple[str, ...]] = {
     "gateway_active": (),
     "pair_health": (),
     "pair_alike": (),
+    "traffic_allowed": (),
+    "traffic_denied": (),
 }
+_TRAFFIC_SETTINGS = ("protocol", "port", "from_zone", "to_zone", "from_networks", "to_networks")
 # The other settings of each kind.
 _SETTINGS: dict[str, tuple[str, ...]] = {
     "same_value": ("value", "pattern", "split_by"),
@@ -106,6 +119,8 @@ _SETTINGS: dict[str, tuple[str, ...]] = {
     "route_path": ("network", "backup_via"),
     "default_route": ("learned",),
     "pair_alike": ("compare",),
+    "traffic_allowed": _TRAFFIC_SETTINGS,
+    "traffic_denied": _TRAFFIC_SETTINGS,
 }
 
 
@@ -152,6 +167,52 @@ def clean_network(raw: object) -> str:
         return str(ipaddress.ip_network(text, strict=False))
     except ValueError:
         raise ValueError("network: Type the network as a prefix such as 192.0.2.0/24, or default") from None
+
+
+def _zone(raw: object, name: str) -> str:
+    if raw is None:
+        return ""
+    if not isinstance(raw, str) or len(raw.strip()) > ZONE_MAX:
+        raise ValueError(f"{name}: The name of a zone, at most {ZONE_MAX} characters; empty for every zone")
+    return raw.strip()
+
+
+def _networks(raw: object, name: str) -> list[str]:
+    """Networks as prefixes, each once, in the order sent."""
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or len(raw) > TRAFFIC_NETWORKS_MAX:
+        raise ValueError(f"{name}: A list of at most {TRAFFIC_NETWORKS_MAX} networks; empty for every network")
+    found: list[str] = []
+    for each in raw:
+        try:
+            network = str(ipaddress.ip_network(each.strip() if isinstance(each, str) else "", strict=False))
+        except ValueError:
+            raise ValueError(f"{name}: Type each network as a prefix such as 192.0.2.0/24") from None
+        if network not in found:
+            found.append(network)
+    return found
+
+
+def _traffic_params(raw: dict[str, Any]) -> dict[str, Any]:
+    """The settings of a check of which traffic must or must never pass:
+    the traffic, and what narrows the networks of each side."""
+    protocol = raw.get("protocol") or ""
+    if protocol not in TRAFFIC_PROTOCOLS:
+        raise ValueError("protocol: Choose the traffic: tcp, udp or icmp; empty for any traffic")
+    port = raw.get("port")
+    if port is not None:
+        if protocol not in ("tcp", "udp"):
+            raise ValueError("port: Only tcp and udp traffic has a port")
+        port = _whole_number(port, "port", 1, 65535)
+    return {
+        "protocol": protocol,
+        "port": port,
+        "from_zone": _zone(raw.get("from_zone"), "from_zone"),
+        "to_zone": _zone(raw.get("to_zone"), "to_zone"),
+        "from_networks": _networks(raw.get("from_networks"), "from_networks"),
+        "to_networks": _networks(raw.get("to_networks"), "to_networks"),
+    }
 
 
 def clean_params(kind: str, raw: object) -> dict[str, Any]:
@@ -222,6 +283,8 @@ def clean_params(kind: str, raw: object) -> dict[str, Any]:
         if not isinstance(compare, list) or not compare or any(what not in PAIR_COMPARE for what in compare):
             raise ValueError("compare: A list of what the two members are compared on: " + ", ".join(PAIR_COMPARE))
         params["compare"] = [what for what in PAIR_COMPARE if what in compare]
+    elif kind in TRAFFIC_KINDS:
+        params.update(_traffic_params(raw))
     return params
 
 

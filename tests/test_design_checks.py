@@ -10,7 +10,13 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 import routes.database as db
-from netcontrol import design_checks as dc, design_redundancy as dn, design_routing as dr, object_scope
+from netcontrol import (
+    design_checks as dc,
+    design_redundancy as dn,
+    design_routing as dr,
+    design_traffic as dt,
+    object_scope,
+)
 from netcontrol.routes import route_capture
 
 from mcp_helpers import CsrfClient, admin_client, user_client
@@ -132,9 +138,18 @@ def test_what_each_kind_refuses(kind, sent, says):
 
 
 def test_every_kind_is_covered_by_the_two_tables_above():
-    groups = (dc.LINK_KINDS, dc.SHARED_KINDS, dc.SET_KINDS, dc.ROUTING_KINDS, dc.REDUNDANCY_KINDS)
-    assert set(dc.KINDS) == {kind for group in groups for kind in group} and len(dc.KINDS) == 20
-    assert set(dc.SECOND_SELECTION) == {"linked_to", "root_in_set", "routing_neighbors", "route_path", "gateway_active"}
+    groups = (dc.LINK_KINDS, dc.SHARED_KINDS, dc.SET_KINDS, dc.ROUTING_KINDS, dc.REDUNDANCY_KINDS, dc.TRAFFIC_KINDS)
+    assert set(dc.KINDS) == {kind for group in groups for kind in group} and len(dc.KINDS) == 22
+    assert set(dc.SECOND_SELECTION) == {
+        "linked_to",
+        "root_in_set",
+        "routing_neighbors",
+        "route_path",
+        "gateway_active",
+        *dc.TRAFFIC_KINDS,
+    }
+    # The kinds judged by path trace have their settings covered in tests/test_design_traffic.py.
+    assert set(dt.KINDS) == set(dc.TRAFFIC_KINDS)
     # Every kind the redundancy module judges can be chosen, and the other way round.
     assert set(dn.KINDS) == {*dc.REDUNDANCY_KINDS, "root_in_set", "linked_to"}
     # Every kind the routing module judges can be chosen, and the other way round.
@@ -1047,3 +1062,41 @@ def test_running_a_check_of_the_intended_spanning_tree_root(admin):
     [taken] = _run(admin, check["id"])["results"]
     assert (taken["result"], taken["difference_key"]) == ("fail", f"root:20:{t['a1']}")
     assert taken["summary"] == "The root of VLAN 20 is dist-01.example.com, which is not in the selection"
+
+
+# ── Running a check of which traffic must pass or must never pass ────────────
+
+
+def test_running_a_traffic_check_with_no_network_collected_is_not_read(admin):
+    t = _tree(admin)
+    body = {
+        "kind": "traffic_denied",
+        "selection": {"groups": [t["a"]]},
+        "params": {"protocol": "tcp", "port": 23, "to_zone": "servers"},
+    }
+    # The devices the traffic goes to are a selection of their own.
+    missing = admin.post(API, json=_body(name="No telnet to the servers", **body))
+    assert missing.status_code == 400 and "second_selection" in missing.text
+    body["second_selection"] = {"groups": [t["b"]]}
+    assert admin.post(f"{API}/preview", json=body).json()["warnings"] == []
+    check = _make(admin, name="No telnet to the servers", **body)
+    assert check["params"] == {
+        "protocol": "tcp",
+        "port": 23,
+        "from_zone": "",
+        "to_zone": "servers",
+        "from_networks": [],
+        "to_networks": [],
+    }
+    assert (check["device_count"], check["second_device_count"]) == (2, 1)
+    assert admin.get(f"{API}/{check['id']}/results").json()["evaluated"] is True
+
+    # No route table and no configuration was collected: which networks the devices hold is not
+    # known, so nothing is traced and every chosen device is not read. Never a pass.
+    ran = _run(admin, check["id"])
+    assert ran["counts"] == {"fail": 0, "not_read": 3, "excepted": 0, "pass": 0}
+    assert ran["warnings"] == [] and ran["cut_short"] is False
+    assert {r["subject_key"] for r in ran["results"]} == {f"device:{t[key]}" for key in ("a1", "a2", "b1")}
+    for result in ran["results"]:
+        assert result["subject_kind"] == "device" and "its networks are not known" in result["summary"]
+        assert result["path"] == [] and result["reply_path"] == []

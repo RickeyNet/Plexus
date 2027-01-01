@@ -5,8 +5,9 @@ every kind, selections, and the API that creates, reads, changes, copies,
 switches off and deletes checks, shows the devices a selection covers, and
 grants, changes and ends exceptions; and running by hand the kinds that
 compare the two ends of a link, the kinds that say what routing should
-look like and the kinds that say what redundancy should look like, with
-their results (see "Built so far", "Routing" and "Redundancy").
+look like, the kinds that say what redundancy should look like and the kinds
+that say which traffic must pass and which must never pass, with their
+results (see "Built so far", "Routing", "Redundancy" and "Traffic").
 Not built: the schedule, alerts, the confirmation round, and the evaluation
 of `link_subnet`, `gateway_group` and `same_value`. The decisions
 below were made by the assistant from the code as it stands and have not
@@ -19,7 +20,8 @@ everything else is proposed.
 links, the readings and the comparison of two link ends),
 `netcontrol/design_routing.py` (pure: the routing kinds, see "Routing"),
 `netcontrol/design_redundancy.py` (pure: the redundancy kinds, see
-"Redundancy"),
+"Redundancy"), `netcontrol/design_traffic.py` (pure: the traffic kinds, see
+"Traffic"),
 `netcontrol/routes/design_checks.py`, `routes/db/design_checks.py`,
 migrations 0273, 0274 and 0280. Where the build settles something this document
 left open:
@@ -29,9 +31,9 @@ left open:
   `link_native_vlan`, `link_port_channel` and `link_ospf` on the stored
   data and replaces the check's results in one transaction; `GET
   .../{id}/results` reads them. Every result holds both ends: device, port,
-  value, when it was read and, for an end not read, why. The routing and
-  the redundancy kinds run the same way ("Routing", "Redundancy"). Any
-  other kind answers 409 to a run.
+  value, when it was read and, for an end not read, why. The routing, the
+  redundancy and the traffic kinds run the same way ("Routing",
+  "Redundancy", "Traffic"). Any other kind answers 409 to a run.
 - **`link_native_vlan`** is a twelfth kind, apart from `link_vlans`, so
   that a platform whose native VLAN is not read still has its allowed
   VLANs compared. It compares two trunks; a link with an access port on
@@ -62,9 +64,11 @@ left open:
   results or exceptions). An exception is changed and ended at
   `.../{id}/exceptions/{exception id}`.
 - **Fields.** `selection` and, for the kinds that have one (`linked_to`,
-  `root_in_set`, `routing_neighbors`, `route_path`, `gateway_active`),
+  `root_in_set`, `routing_neighbors`, `route_path`, `gateway_active`,
+  `traffic_allowed`, `traffic_denied`),
   `second_selection` (the devices to be linked to; the devices whose
-  spanning tree is read; the devices meant to be standby). **One end is enough** is `one_end` in `params`.
+  spanning tree is read; the devices meant to be standby; the devices that
+  hold the networks the traffic goes to). **One end is enough** is `one_end` in `params`.
   **Oldest reading accepted** is `max_age_hours`; the schedule is
   `interval_minutes`.
 - **The preview** shows the devices of each selection and warns when there
@@ -81,6 +85,8 @@ left open:
   subjects no longer covered.
 - **A limited user sees an exception** only when a stored result of its
   subject names devices that are all theirs to read.
+- **`traffic_allowed` and `traffic_denied`** are two more kinds
+  ("Traffic"): they make twenty-two.
 - **Every kind can be saved.** `link_subnet`, `gateway_group` and
   `same_value` are not evaluated yet.
 - **A single named device** is a selection whose only way to match is a
@@ -296,6 +302,73 @@ Where the build settles something:
   the model; gateway priorities and preempt (they differ by design); pairs
   of switches that share no virtual address (a stack, a multi-chassis
   pair): no collection reads their state.
+
+### Traffic
+
+Which traffic must pass and which must never pass, judged by
+`netcontrol/design_traffic.py` with the [path trace](../../path-trace.md)
+over the whole map, on the stored route tables, configurations and source
+collections. A check adds no finding of its own: every verdict is the
+trace's.
+
+| Kind | Passes when | Example | Subject |
+|---|---|---|---|
+| `traffic_allowed` | The traffic passes from every network of the first side to every network of the second side, and its replies come back | "tcp/443 from 192.0.2.0/25 on edge-01 to 198.51.100.0/24 on core-01 does not pass: fw-01 blocks it (ACL inside_in: Rule 9 (deny ip any any) denies it)" | The pair of networks |
+| `traffic_denied` | The traffic never passes from a network of the first side to a network of the second side: a rule blocks it, or no route carries it | "tcp/23 from 192.0.2.128/25 on edge-01 to 198.51.100.0/24 on core-01 passes: edge-01 → fw-01 → core-01; allowed by fw-01 (ACL guest_in)" | The pair of networks |
+
+- **A side** is the networks that the devices of a selection hold on their
+  own interfaces: the selection is the first side, the second selection
+  the second. So a side is chosen by tag, role, group or any other
+  criterion of a selection. `from_zone` and `to_zone` keep the networks on
+  an interface of that zone (the zone or nameif of a firewall; on a
+  platform without zones, the interface's own name), whatever its case;
+  `from_networks` and `to_networks` (at most 50 prefixes each) keep the
+  networks inside a prefix typed, and trace a typed prefix itself where it
+  is inside a network of a device. Both may be given. Networks behind a
+  static route, loopbacks and management interfaces are no network of a
+  side.
+- **The traffic** is `protocol` (`tcp`, `udp`, `icmp`; empty for any
+  traffic) and, for tcp and udp, `port`.
+- **One result per pair of networks**, traced from the whole source network
+  at its device to the whole destination network at its device. Networks of
+  different IP families, or that share an address, are no pair. At most
+  2,000 pairs are traced; beyond that the run says it was cut short.
+- **A result names the path and the device that decides.** Its summary
+  names the devices the request crosses and the device whose rules allow
+  it, or the device that blocks it with the rule set and the rule. `path`
+  and `reply_path` of a result list each device crossed, with the
+  interfaces in and out and what decided there. The source, the
+  destination and every inventory device crossed are the devices of the
+  subject, each with when it was read.
+- **Must never pass is judged on the request alone.** Traffic that arrives
+  is a failure even when its replies are blocked. Must pass needs the
+  replies as well.
+- **Part of the traffic** allowed and part blocked (some addresses of a
+  network, some equal-cost paths) fails both kinds: it does not all pass,
+  and it does not all stay out.
+- **A trace that cannot be decided is *not read*, never a pass**, for both
+  kinds: a rule set that was not collected or not read in full, an end the
+  trace could not place, replies that were not traced, more equal-cost
+  paths than were followed and, for `traffic_denied`, a path that stops at
+  a link that is down now (nothing forbids the traffic; for
+  `traffic_allowed` that is a failure, since it does not pass now).
+- **The age of what a trace rests on.** The route table and the
+  configuration backup of every inventory device on the path (the last
+  read that found each unchanged) and the collection of every other
+  device's source must be within **Oldest reading accepted**. One that is
+  older makes the result *not read*, a failure as much as a pass: a
+  failure here is never decided from part of the readings. A device with
+  neither a route table nor a backup has no age; the trace itself says
+  what is not known there.
+- **A chosen device with no collected network** has a result of its own
+  (*not read*): which networks it holds is not known.
+- **A path over a device that is no inventory device** (one known only from
+  a source) gives a result that an account limited to some inventory
+  groups does not see, since its summary names that device.
+- **Not judged:** traffic from a named user, applications and domains,
+  networks that only a source or a cloud holds (they can be on the path,
+  not an end), and the ports a rule set leaves open when any traffic is
+  asked about.
 
 ## Choosing devices
 
