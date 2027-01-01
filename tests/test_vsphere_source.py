@@ -267,6 +267,36 @@ def test_api_a_test_signs_in_reads_the_names_and_pins_the_vcenter(api, monkeypat
     assert fake.counts["Login"] == logins
 
 
+@pytest.mark.parametrize("change", ["move", "delete"])
+def test_api_validation_does_not_pin_a_moved_or_deleted_source(api, monkeypatch, change):  # noqa: F811
+    fake = _FakeVsphere()
+    opened = _serve(monkeypatch, fake)
+    org = _add(api)
+    assert org["org_id"] == ""
+    new_url = "https://vcenter-2.example.com"
+    check_access = topology.check_vsphere_access
+
+    async def change_after_sign_in(client):
+        # Another operator saves a change while validation reads the old server.
+        assert fake.logins == 1 and opened[0]["base_url"] == sample.VCENTER_URL
+        if change == "move":
+            await db_module.update_meraki_org(org["id"], base_url=new_url)
+        else:
+            assert await db_module.delete_meraki_org(org["id"])
+        return await check_access(client)
+
+    monkeypatch.setattr(topology, "check_vsphere_access", change_after_sign_in)
+    checked = api.post(f"/api/sources/{org['id']}/validate").json()
+    assert checked["ok"] is True
+    assert checked["organizations"][0]["id"] == sample.VCENTER_INSTANCE_UUID
+    if change == "move":
+        stored = _stored(api, org["id"])
+        assert stored["base_url"] == new_url and stored["org_id"] == ""
+    else:
+        sources = api.get("/api/sources").json()["orgs"]
+        assert not any(o["id"] == org["id"] or o["name"] == org["name"] for o in sources)
+
+
 def test_api_a_test_of_an_esxi_host_pins_nothing(api, monkeypatch):  # noqa: F811
     fake = _FakeVsphere("esxi")
     _serve(monkeypatch, fake)
