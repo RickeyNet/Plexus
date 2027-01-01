@@ -322,17 +322,27 @@ describe('building a workflow in the editor', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it('passes a value of the pre-check to the post-check, and an edit keeps the sharing', async () => {
+  it.each([
+    { list: 'ok', outcome: 'finished' },
+    { list: 'failed', outcome: 'failed' },
+  ])('saves and reopens the pre-check output and the devices Change $outcome on', async ({ list, outcome }) => {
     state.workflow = STORED;
     await act(async () => root.render(<WorkflowEditor mode="edit" workflowId={5} onClose={() => {}} />));
     await click(node('s3'));
     await choose(byLabel<HTMLSelectElement>('Expected uplinks'), 'step:s1:uplink_count');
+    const devices = byLabel<HTMLSelectElement>('Devices');
+    expect(devices.value).toBe('');
+    expect(devices.textContent).not.toContain('Rollback');
+    await choose(devices, `${list === 'ok' ? 'failed' : 'ok'}:s2`);
+    await choose(devices, `${list}:s2`);
+    expect(devices.selectedOptions[0].textContent).toBe(`Only those Change ${outcome} on`);
     await submit();
 
     expect(state.update).toHaveBeenCalledTimes(1);
     const { id, body } = state.update.mock.calls[0][0];
     expect(id).toBe(5);
     expect(body.version).toBe(3);
+    expect(body.graph.steps[2].devices).toEqual({ step: 'change', list });
     expect(body.graph.steps[2].inputs).toEqual({
       ...FROM_INPUT,
       expected_uplinks: { from: 'step', step: 'pre_check', output: 'uplink_count' },
@@ -341,6 +351,12 @@ describe('building a workflow in the editor', () => {
     // The groups an admin chose stay, though this user cannot list them.
     expect(body.visibility).toBe('groups');
     expect(body.access_group_ids).toEqual([4]);
+
+    state.workflow = { ...STORED, graph: body.graph, version: 4 };
+    await act(async () => root.render(<WorkflowEditor key="reopened" mode="edit" workflowId={5} onClose={() => {}} />));
+    await click(node('s3'));
+    expect(byLabel<HTMLSelectElement>('Devices').value).toBe(`${list}:s2`);
+    expect(byLabel<HTMLSelectElement>('Expected uplinks').value).toBe('step:s1:uplink_count');
   });
 
   it('adds an approval step between two steps', async () => {

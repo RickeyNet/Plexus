@@ -247,6 +247,49 @@ afterEach(async () => {
 });
 
 describe('the page of a run', () => {
+  it('shows the values a job handed on beside its counts when the job finishes', async () => {
+    await show(<WorkflowRunPage runId={7} />);
+    expect(stepRow('change').textContent).not.toContain('Passed on:');
+    stored = run({
+      state_rev: 5,
+      steps: [
+        CHANGE_RUNS.steps[0],
+        step('change', 'Change', {
+          ...PASSED, job_id: 42, commit: true,
+          outputs: {
+            status: 'success', job_id: 42, hosts_ok: 2, hosts_failed: 0, hosts_skipped: 0,
+            devices_ok: [10, 11], devices_failed: [], uplink_count: 0, changed: false, site: 'Branch',
+          },
+        }),
+        step('verify', 'Post-check', { state: 'queued', job_id: 43 }),
+        step('rollback', 'Rollback', { state: 'skipped' }),
+      ],
+    });
+    await settle(RUN_REFETCH_MS);
+    const row = stepRow('change').textContent;
+    expect(row).toContain('2 finished, 0 failed, 0 skipped');
+    expect(row).toContain('Passed on: changed = no, site = Branch, uplink_count = 0');
+    expect(stepRow('verify').textContent).not.toContain('Passed on:');
+  });
+
+  it('distinguishes an empty device list from a job that did not identify its devices', async () => {
+    const empty = "None of this step's devices is in the list it takes from an earlier step, so it did not run.";
+    const unknown = "This step runs only on devices an earlier step finished or failed on, and that step's job did not say which devices those were.";
+    stored = run({
+      state: 'held',
+      steps: [
+        step('check', 'Pre-check', { ...PASSED, job_id: 41, outputs: { devices_ok: [10, 11], devices_failed: [] } }),
+        step('change', 'Change', { ...PASSED, job_id: 42 }),
+        step('verify', 'Post-check', { state: 'skipped', reason: 'no_devices', reason_text: empty }),
+        step('rollback', 'Rollback', { state: 'blocked', reason: 'devices_unknown', reason_text: unknown }),
+      ],
+    });
+    await show(<WorkflowRunPage runId={7} />);
+    expect(shown()).toMatchObject({ verify: 'Skipped', rollback: 'Held' });
+    expect(stepRow('verify').textContent).toContain(empty);
+    expect(stepRow('rollback').textContent).toContain(unknown);
+  });
+
   it('shows each step as it moves on, without a reload, and stops asking once the run has ended', async () => {
     await show(<WorkflowRunPage runId={7} />);
     expect(shown()).toEqual({ check: 'Passed', change: 'Running', verify: 'Waiting', rollback: 'Waiting' });
