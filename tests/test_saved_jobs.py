@@ -17,9 +17,11 @@ import pytest
 import routes.database as db
 from netcontrol.chatops import dispatcher
 from routes.crypto import encrypt
+from routes.db.change_events import current_actor
 from routes.runner import BasePlaybook, LogEvent, PlaybookResult, register_playbook
 
 from mcp_helpers import admin_client, user_client
+from query_counter import statements_counted
 
 API = "/api/saved-jobs"
 WRITE = ["jobs", "jobs.write"]
@@ -420,6 +422,17 @@ def test_chat_confirmation_does_not_authorize_an_edit(env, chat):
 
 
 # ── Create, read, edit, delete ───────────────────────────────────────────────
+
+
+def test_saved_job_reads_skip_updates_when_tasks_are_linked(env, monkeypatch):
+    owner = env["owner"]
+    sid = _new(owner, env)
+    # Count the owner's requests, excluding unrelated writes by background loops.
+    with statements_counted(monkeypatch, only=lambda _: current_actor.get() == "sj-owner") as statements:
+        assert [row["id"] for row in owner.get(API).json()] == [sid]
+        assert owner.get(f"{API}/{sid}").json()["playbook_id"] == env["echo"]
+    assert any("from saved_jobs" in sql.lower() for sql in statements)
+    assert not [sql for sql in statements if sql.lstrip().upper().startswith("UPDATE")]
 
 
 def test_create_read_edit_delete(env):

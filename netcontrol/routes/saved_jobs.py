@@ -190,7 +190,6 @@ async def _require_saved_job(request: Request, saved_job_id: int, *, edit: bool 
     caller or (scoped caller) a stored target is not readable; 403 on
     ``edit`` for anyone but its owner or an admin."""
     caller = await _caller(request)
-    await db.relink_saved_job_playbooks()
     row = await db.get_saved_job(saved_job_id, viewer_id=caller.user_id)
     if not row or not _may_use(row, caller):
         raise HTTPException(404, _NOT_FOUND)
@@ -198,6 +197,7 @@ async def _require_saved_job(request: Request, saved_job_id: int, *, edit: bool 
         raise HTTPException(404, _NOT_FOUND)
     if edit and not _may_edit(row, caller):
         raise HTTPException(403, _EDIT_REFUSED)
+    await db.relink_saved_job_playbooks([row])
     return row, caller
 
 
@@ -532,13 +532,13 @@ async def list_saved_jobs(request: Request):
     """The saved jobs the caller may see and use."""
     caller = await _caller(request)
     scope = await request_scope(request)
-    await db.relink_saved_job_playbooks()
     rows = await db.list_saved_jobs(
         viewer_id=caller.user_id,
         user_id=None if caller.admin else caller.user_id,
         access_group_ids=caller.access_groups,
         group_ids=None if scope.unrestricted else scope.read_groups,
     )
+    await db.relink_saved_job_playbooks(rows)
     return await _describe(rows, caller)
 
 

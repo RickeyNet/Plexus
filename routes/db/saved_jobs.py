@@ -163,20 +163,40 @@ async def _attach_access_groups(db, rows: list[dict]) -> None:
         by_id[link["saved_job_id"]]["access_group_ids"].append(link["group_id"])
 
 
-async def relink_saved_job_playbooks() -> int:
-    """Restore a missing task only when both its unique name and file match.
-    Several tasks can use the same file with different rules. Returns how
-    many were linked, keeping their saved versions."""
-    db = await _dbcore.get_db()
+async def relink_saved_job_playbooks(rows: list[dict], *, persist: bool = True) -> None:
+    """Resolve missing tasks in the caller's rows, optionally saving the links.
+    Several tasks can use the same file with different rules, so both the
+    unique name and filename must match. Never overwrite a concurrent edit."""
+    missing = [
+        row for row in rows if row["playbook_id"] is None and row["playbook_name"] and row["playbook_filename"]
+    ]
+    if not missing:
+        return
+    db = await _dbcore.get_db(read_only=not persist)
     try:
         cursor = await db.execute(
+            "SELECT id, name, filename FROM playbooks WHERE name = ANY(CAST(? AS text[]))",
+            (list({row["playbook_name"] for row in missing}),),
+        )
+        tasks = {(p["name"], p["filename"]): p["id"] for p in await cursor.fetchall()}
+        restored = []
+        for row in missing:
+            task_id = tasks.get((row["playbook_name"], row["playbook_filename"]))
+            if task_id is not None:
+                row["playbook_id"] = task_id
+                restored.append(row)
+        if not persist or not restored:
+            return
+        await db.execute(
             """UPDATE saved_jobs AS s SET playbook_id = p.id
-               FROM playbooks AS p
-               WHERE s.playbook_id IS NULL AND s.playbook_name <> '' AND s.playbook_filename <> ''
-                 AND p.name = s.playbook_name AND p.filename = s.playbook_filename"""
+               FROM unnest(CAST(? AS integer[]), CAST(? AS integer[]), CAST(? AS integer[]))
+                    AS link(job_id, version, task_id)
+               JOIN playbooks p ON p.id = link.task_id
+               WHERE s.id = link.job_id AND s.version = link.version AND s.playbook_id IS NULL
+                 AND p.name = s.playbook_name AND p.filename = s.playbook_filename""",
+            tuple([row[key] for row in restored] for key in ("id", "version", "playbook_id")),
         )
         await db.commit()
-        return cursor.rowcount or 0
     finally:
         await db.close()
 
@@ -194,12 +214,8 @@ async def get_saved_job(
         cursor = await db.execute(f"{_SELECT} WHERE s.id = ?", (int(viewer_id or 0), int(saved_job_id)))  # nosec B608 - fixed text
         row = _decode(row_to_dict(await cursor.fetchone()))
         if row is not None:
-            if resolve_playbook and row["playbook_id"] is None and row["playbook_name"] and row["playbook_filename"]:
-                cursor = await db.execute(
-                    "SELECT id FROM playbooks WHERE name = ? AND filename = ?",
-                    (row["playbook_name"], row["playbook_filename"]),
-                )
-                row["playbook_id"] = (row_to_dict(await cursor.fetchone()) or {}).get("id")
+            if resolve_playbook:
+                await relink_saved_job_playbooks([row], persist=False)
             await _attach_access_groups(db, [row])
         return row
     finally:
