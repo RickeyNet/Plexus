@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: The Windows service now reads each secondary storage status only for the kind of item that reports it, so a physical disk, storage pool or virtual disk on a [Windows server](docs/windows-server-monitoring.md) is no longer shown as failed or degraded because of a status that belongs to another kind. A storage pool that is incomplete or has unhealthy disks is now shown as failed or degraded.
 - Fixed: Storage alerts now clear after repairs on [Windows servers](docs/windows-server-monitoring.md) with more than 16 physical disks, 32 storage pools or 32 virtual disks. Update Plexus first, then the Windows service to 0.7.2 or later so it can confirm that every item is healthy.
 - Fixed: Disk space alerts for [Windows servers](docs/windows-server-monitoring.md) now say “volume” instead of “filesystem” when usage reaches 90%.
 - Security: The Windows server agent now restricts access to a replacement token file from the moment it is created. Only SYSTEM and Administrators have access while the token is written. The service gets read access once the write finishes.

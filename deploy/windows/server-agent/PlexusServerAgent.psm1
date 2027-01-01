@@ -207,11 +207,33 @@ function Get-PlexusServiceStates {
 }
 
 function ConvertTo-PlexusStorageHealth {
-    param($Health, $Operational)
+    param($Health, $Operational, [string]$ClassName)
     # MSFT_* HealthStatus and OperationalStatus are different enumerations.
     # A predictive failure, failed medium, hardware error or loss of redundancy
     # can be a secondary status even when the first operational status is OK.
     # Compare as strings so null never casts to Healthy (0).
+    # Standard CIM codes, the same for every class: 3 Degraded,
+    # 5 Predictive Failure, 6 Error, 7 Non-Recoverable Error.
+    $failedCodes = @(5, 6, 7)
+    $degradedCodes = @(3)
+    # Codes from 0x8000 up are numbered per class (Microsoft's Storage
+    # provider reference and the Values of storagewmi.mof), so each is read
+    # only for its own class.
+    switch ($ClassName) {
+        'MSFT_PhysicalDisk' {
+            $failedCodes += 53252  # 0xD004 Failed Media
+            $failedCodes += 53272  # 0xD018 Device Hardware Error
+        }
+        'MSFT_StoragePool' {
+            $failedCodes += 32768    # 0x8000 Majority Disks Unhealthy
+            $degradedCodes += 32769  # 0x8001 Minority Disks Unhealthy
+            $failedCodes += 53249    # 0xD001 Incomplete: too few disks present for the pool to work
+        }
+        'MSFT_VirtualDisk' {
+            $degradedCodes += 53251  # 0xD003 Incomplete: too little redundancy left to repair its data
+            $failedCodes += 53284    # 0xD024 No Redundancy
+        }
+    }
     $state = switch ([string]$Health) {
         '0' { 'healthy' }
         '1' { 'degraded' }
@@ -219,8 +241,8 @@ function ConvertTo-PlexusStorageHealth {
         default { 'unknown' }
     }
     foreach ($code in $Operational) {
-        if ($code -in 5, 6, 7, 53252, 53272, 53284) { return 'failed' }
-        if ($code -in 3, 53251) { $state = 'degraded' }
+        if ($code -in $failedCodes) { return 'failed' }
+        if ($code -in $degradedCodes) { $state = 'degraded' }
         # Lost communication, maintenance etc. are not proof of good health.
         if ($code -ne 2 -and $state -eq 'healthy') { $state = 'unknown' }
     }
@@ -247,7 +269,7 @@ function Get-PlexusStorageItem {
         $health, $operational = $null, $null
         if ($fields['HealthStatus']) { $health = $fields['HealthStatus'].Value }
         if ($fields['OperationalStatus']) { $operational = $fields['OperationalStatus'].Value }
-        $item.health = ConvertTo-PlexusStorageHealth $health $operational
+        $item.health = ConvertTo-PlexusStorageHealth $health $operational $ClassName
         if ($ClassName -eq 'MSFT_StoragePool' -and $fields['IsReadOnly'] -and $fields['IsReadOnly'].Value -is [bool]) {
             $item.read_only = $fields['IsReadOnly'].Value
         }

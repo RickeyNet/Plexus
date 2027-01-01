@@ -320,6 +320,39 @@ Describe 'Windows server agent' {
             ConvertTo-PlexusJson $storage | Should -Not -Match 'not-sent'
         }
 
+        It 'reads a vendor operational code only for the kind that documents it' {
+            # 53252 Failed Media (physical disk), 53249 Incomplete (pool),
+            # 53251 Incomplete and 53284 No Redundancy (virtual disk).
+            $global:PlexusTestStorage.MSFT_PhysicalDisk = @(
+                [pscustomobject]@{ FriendlyName = 'A'; HealthStatus = 0; OperationalStatus = @(2, 53252) }
+                [pscustomobject]@{ FriendlyName = 'B'; HealthStatus = 1; OperationalStatus = @(53284) }
+                [pscustomobject]@{ FriendlyName = 'C'; HealthStatus = 0; OperationalStatus = @(2, 53251) }
+            )
+            $global:PlexusTestStorage.MSFT_StoragePool = @(
+                [pscustomobject]@{ FriendlyName = 'A'; HealthStatus = 0; OperationalStatus = @(2, 53249) }
+                [pscustomobject]@{ FriendlyName = 'B'; HealthStatus = 0; OperationalStatus = @(2, 32769) }
+                [pscustomobject]@{ FriendlyName = 'C'; HealthStatus = 1; OperationalStatus = @(53252) }
+            )
+            $global:PlexusTestStorage.MSFT_VirtualDisk = @(
+                [pscustomobject]@{ FriendlyName = 'A'; HealthStatus = 0; OperationalStatus = @(2, 53284) }
+                [pscustomobject]@{ FriendlyName = 'B'; HealthStatus = 0; OperationalStatus = @(2, 53251) }
+                [pscustomobject]@{ FriendlyName = 'C'; HealthStatus = 1; OperationalStatus = @(53272) }
+            )
+            $storage = (New-PlexusHealthReport -Settings $Settings).storage.windows
+            $health = @{}
+            foreach ($kind in 'physical_disks', 'pools', 'virtual_disks') {
+                foreach ($item in $storage[$kind].items) { $health["$kind $($item.name)"] = $item.health }
+                $health["$kind A"] | Should -BeExactly 'failed' -Because "$kind A has its own kind's failure code"
+            }
+            # Another kind's code changes nothing: the health field decides.
+            $health['physical_disks B'] | Should -BeExactly 'degraded'
+            $health['physical_disks C'] | Should -BeExactly 'unknown'
+            $health['pools B'] | Should -BeExactly 'degraded'
+            $health['pools C'] | Should -BeExactly 'degraded'
+            $health['virtual_disks B'] | Should -BeExactly 'degraded'
+            $health['virtual_disks C'] | Should -BeExactly 'degraded'
+        }
+
         It 'distinguishes an inaccessible check from an empty one and keeps the other readings' {
             $global:PlexusTestFail = @('MSFT_StoragePool')
             $global:PlexusTestStorage.MSFT_PhysicalDisk[0].HealthStatus = 2
