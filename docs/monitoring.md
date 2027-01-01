@@ -921,6 +921,28 @@ and no overall health. The definition is checked against an invented walk,
 not a live server. Dell iDRAC, HPE iLO and Lenovo XClarity Controller have
 no definition yet (see the [coverage page](vendor-monitoring-coverage.md)).
 
+Three definitions cover wireless: **Ruckus SmartZone controllers**
+(`ruckus_smartzone`), **Extreme wireless controllers** (`extreme_wireless`)
+and **Ubiquiti UniFi access points** (`ubiquiti_unifi_ap`). Each reads the
+name, the interfaces and the uptime, and feeds the
+[wireless views](#wireless-access-points):
+
+- Ruckus publishes an SNMP reference guide for SmartZone. The poll reads
+  the serial number, the memory, and the counts of access points and
+  clients as readings. The model and version are in a table a definition
+  cannot address, the CPU is given as load averages only, and fan and
+  temperature state exist as traps only: none is read. ZoneDirector has no
+  definition, because its guide gives no instances, units or status values.
+- Extreme Networks publishes a MIB package with the controller's modules.
+  The poll reads the serial number, the version, and the counts of
+  configured and active access points and of clients as readings. No model,
+  CPU, memory or hardware object exists in the modules.
+- Ubiquiti publishes the UniFi MIB module. The poll reads the model, the
+  version and the clients of the access point. The module has no serial
+  number, CPU, memory or temperature object, and its channel use objects
+  have no unit: the total is kept as a reading of unknown unit.
+
+The three are checked against invented walks, not live devices.
 Three definitions cover storage systems: **TrueNAS** (`truenas`), **NetApp
 ONTAP** (`netapp_ontap`) and **QNAP NAS** (`qnap_nas`). Each reads the name
 and the interfaces. What else is read depends on what the maker publishes:
@@ -1834,11 +1856,16 @@ not inventory hosts: each is listed under its controller.
 |---|---|---|
 | Cisco AireOS WLC, Catalyst 9800 (IOS XE) | SNMP, in the poll of the controller host, every **Wireless read interval** (15 minutes by default) | AIRESPACE-WIRELESS-MIB `bsnAPTable`: `bsnAPName`, `bsnAPOperationStatus` (associated / disassociating / downloading), `bsnAPAdminStatus`, and on an inventory read `bsnAPModel`, `bsnAPSerialNumber`, `bsnAPLocation`; `bsnAPIfTable`: `bsnAPIfType` (band), `bsnAPIfPhyChannelNumber`, `bsnAPIfOperStatus` (radio on or off); `bsnAPIfLoadParametersTable`: `bsnAPIfLoadChannelUtilization`, `bsnAPIfLoadNumOfClients` per radio; CISCO-LWAPP-AP-MIB `cLLwappUpTime` (time since the AP joined) |
 | ArubaOS mobility controller | SNMP, the same way | WLSX-WLAN-MIB `wlsxWlanAPTable`: `wlanAPName`, `wlanAPStatus` (up / down), `wlanAPUpTime`, and on an inventory read `wlanAPModelName`, `wlanAPSerialNumber`, `wlanAPLocation`; `wlsxWlanRadioTable`: `wlanAPRadioType` (band), `wlanAPRadioChannel`, `wlanAPRadioUtilization`, `wlanAPRadioNumAssociatedClients` |
+| Ruckus SmartZone controller | SNMP, the same way, for a host whose device type is `ruckus_smartzone` | RUCKUS-CTRL-MIB `ruckusCtrlApTable`: `ruckusCtrlApName`, `ruckusCtrlApStatus` (1: online; the guide gives an offline AP no status), `ruckusCtrlApNumAssocClients`, and on an inventory read `ruckusCtrlApModel`, `ruckusCtrlApSerialNumber`, `ruckusCtrlApLocation`; `ruckusCtrlApRadioTable`: the band from the radio index, `ruckusCtrlApRadioChannel`, `ruckusCtrlApRadioStatsNumAssocClients`. No channel utilization: the guide gives the airtime objects no unit |
+| Extreme wireless controller | SNMP, the same way, for a host whose device type is `extreme_wireless` | HIPATH-WIRELESS-HWC-MIB `apTable`: `apName`, `apSerialNumber` (the AP's key), `apState` (active / inactive), `apLocation`; `apStatsTable`: the stations of each connection mode, summed; `apRadioTable`, `apRadioStatusTable` and `apPerformanceReportByRadioTable`: the band, the channel and the channel utilization (in %) of each radio |
+| Ubiquiti UniFi access point | SNMP, from the access point itself (device type `ubiquiti_unifi_ap`); no UniFi controller is read | UBNT-UniFi-MIB: the access point is listed as the one AP of its own host, up while it answers, with the stations and channel of its BSSs per radio (`unifiVapNumStations`, `unifiVapChannel`, `unifiVapRadio`, `unifiVapUp`). No channel utilization: the module gives its channel use objects no unit |
 | Meraki MR | The Meraki collection, five organization calls and one per network with an RF profile in use (see [Meraki access points](meraki-topology.md#wireless-access-points)) | The device status, the clients online now, the channel utilization of each band over the last hour, the bands set to **Off** on the AP, turned off by its RF profile or down by their radio status |
 
 **Which hosts are asked.** A host whose category is `wlc`, whose device
-type is `cisco_wlc`, `cisco_wlc_ssh`, `cisco_xe` or `aruba_os`, or that
-answered the tables before. The poll walks `bsnAPName` first, then
+type is `cisco_wlc`, `cisco_wlc_ssh`, `cisco_xe`, `aruba_os`,
+`ruckus_smartzone`, `extreme_wireless` or `ubiquiti_unifi_ap`, or that
+answered the tables before. A Ruckus, Extreme or UniFi host is asked for
+its own table only. For any other host the poll walks `bsnAPName` first, then
 `wlanAPName`; a host that answers both empty is not a controller and is
 asked again after 24 hours (an hour for category `wlc`). Model, serial
 and location are walked every 6 hours and when a read lists an AP not
@@ -1942,7 +1969,9 @@ is `dot11ax6ghz`); a controller that does not answer it, or answers
 `dot11ag`, has it told from the channel number, and a 6 GHz channel then
 reads as 2.4 or 5 GHz. The OIDs were
 checked against the MIB texts (AIRESPACE-WIRELESS-MIB,
-CISCO-LWAPP-AP-MIB, WLSX-WLAN-MIB, the radio types of ARUBA-TC;
+CISCO-LWAPP-AP-MIB, WLSX-WLAN-MIB, the radio types of ARUBA-TC,
+HIPATH-WIRELESS-HWC-MIB, UBNT-UniFi-MIB, and for Ruckus the SmartZone
+SNMP reference guide;
 `wlanAPStatus` up(1) / down(2) from the values seen in vendor community
 answers, not the TC text),
 and the Meraki fields against the Dashboard API reference; nothing was

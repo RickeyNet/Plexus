@@ -50,6 +50,15 @@ holds it whole under `nas`. A key the source has no object for is None or
 empty there, so it raises and clears nothing. `qnap_nas.yaml` has no reader:
 its maker's MIB was not reviewed. A storage type whose page shows the NAS
 card goes in `NAS_TYPES` of the frontend `src/lib/deviceTypes.ts`.
+`ruckus_smartzone.yaml`, `extreme_wireless.yaml` and `ubiquiti_unifi_ap.yaml`
+give the type and identity of a wireless controller or access point; its
+access points are read by `netcontrol/wireless_health.py` (one
+`VendorTables` per maker, chosen by device type in `TYPE_VENDORS`) into the
+wireless views and alerts, and tested in `tests/test_wireless_health.py`
+with invented rows, not in the walk: an AP table indexed by a MAC address
+has more index parts than a walk allows. A table whose rows are indexed by
+a text (the SmartZone node table, by serial number) cannot be an identity
+source: state it as a gap.
 
 1. Add `netcontrol/device_definitions/<key>.yaml`. Use schema 1, a unique key
    matching the filename, revision 1 (increase on edits), title, vendor, device

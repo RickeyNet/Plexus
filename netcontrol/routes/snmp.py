@@ -260,6 +260,12 @@ SUPERMICRO_BMC_VERSION_OID = "1.3.6.1.4.1.21317.1.5.1"  # bmcMajorVesion
 # definition matches on (``device_definitions/truenas.yaml``), asked with
 # the identity for the same reason.
 TRUENAS_ARC_SIZE_OID = "1.3.6.1.4.1.50536.1.3.1"  # zfsArcSize
+# A Ruckus SmartZone controller and a Ubiquiti UniFi access point: neither
+# maker documents a sysObjectID, so each is known by the object its
+# definition matches on (``device_definitions/ruckus_smartzone.yaml``,
+# ``ubiquiti_unifi_ap.yaml``), asked with the identity for the same reason.
+RUCKUS_SMARTZONE_AP_COUNT_OID = "1.3.6.1.4.1.25053.1.4.1.1.1.15.1"  # ruckusSZSystemStatsNumAP
+UNIFI_AP_MODEL_OID = "1.3.6.1.4.1.41112.1.6.3.3"  # unifiApSystemModel
 
 
 def parse_apc_nmc_sys_descr(sys_descr: str) -> dict[str, str]:
@@ -621,6 +627,8 @@ _IDENTITY_OIDS = (
     f"{SYNOLOGY_VERSION_OID}.0",
     f"{SUPERMICRO_BMC_VERSION_OID}.0",
     f"{TRUENAS_ARC_SIZE_OID}.0",
+    f"{RUCKUS_SMARTZONE_AP_COUNT_OID}.0",
+    f"{UNIFI_AP_MODEL_OID}.0",
     # sysObjectID: the maker's own number for the kind of device, which the
     # device definitions are matched on (netcontrol.device_recognition).
     device_recognition.SYS_OBJECT_ID_OID,

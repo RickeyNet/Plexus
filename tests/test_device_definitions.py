@@ -965,6 +965,13 @@ _WALK_TEXT = {
     "aggr1",
     "vol1",
     "vol1/.snapshot",
+    # Wireless controllers and access points: an invented model, software
+    # versions in the form each maker prints, and two radio names.
+    "EXAMPLE-AP",
+    "10.41.06",
+    "6.6.55",
+    "radio-a",
+    "radio-b",
 }
 # A maker whose published text names no sysObjectID is matched by its
 # registered enterprise number, cited from the IANA registry in this form.
@@ -1284,6 +1291,57 @@ def test_storage_states_raise_the_nas_alerts():
     assert "nas" not in _walk_fixture(dd.loaded().by_type["qnap_nas"])["expected"]
 
 
+@pytest.mark.parametrize(
+    ("key", "category", "platform", "model", "serial", "version"),
+    [
+        # Ruckus gives the model and version in a table no definition can address.
+        ("ruckus_smartzone", "wlc", "smartzone", "", "EXAMPLE0001", ""),
+        # No Extreme object gives the model; no Ubiquiti object the serial.
+        ("extreme_wireless", "wlc", "extreme-wireless", "", "EXAMPLE0001", "10.41.06"),
+        ("ubiquiti_unifi_ap", "wireless", "unifi-ap", "EXAMPLE-AP", "", "6.6.55"),
+    ],
+)
+async def test_wireless_walk_discovery_and_software(monkeypatch, key, category, platform, model, serial, version):
+    rows = _walk_fixture(dd.loaded().by_type[key])["walk"]
+    _fake_snmp_agent(monkeypatch, rows)
+    device = await snmp._snmp_get("192.0.2.15", 1.0, _V2C)
+    assert device is not None
+    assert (device["device_type"], device["device_category"]) == (key, category)
+    assert device["sys_name"] == "device-1.example.com"
+    assert (device["model"], device["serial_number"], device["software_version"]) == (model, serial, version)
+    assert classify_host(key, model, version) == (platform, version)
+    # A version stored on the host some other way is tracked under the platform.
+    assert classify_host(key, model, "7.1.0") == (platform, "7.1.0")
+
+
+def test_support_file_hides_the_access_points_of_a_wireless_controller():
+    """An access point's name, serial number and location, a network name,
+    and the AP MAC address in the index of the Ruckus access point tables."""
+    ruckus_ap = "1.3.6.1.4.1.25053.1.8.1.1.1.2.1.1"
+    extreme_ap = "1.3.6.1.4.1.4329.15.3.5.1.2.1"
+    mac = "6.0.17.34.51.68.1"  # the length, then 00:11:22:33:44:01
+    rows = {
+        f"{ruckus_ap}.28.{mac}": "lobbyap",
+        f"{ruckus_ap}.32.{mac}": "ZX81QQ4410",
+        f"{ruckus_ap}.34.{mac}": "Hall B",
+        f"{ruckus_ap}.65.{mac}": 12,
+        f"{extreme_ap}.2.3": "atriumap",
+        f"{extreme_ap}.4.3": "ZX81QQ4411AB1234",
+        f"{extreme_ap}.30.3": "Hall C",
+        "1.3.6.1.4.1.41112.1.6.1.2.1.6.1": "examplenet",
+    }
+    walk, replaced = support_file.sanitise(rows, _support_known())
+    text = json.dumps(walk)
+    for private in ("lobbyap", "atriumap", "ZX81QQ", "Hall B", "Hall C", "examplenet", "17.34.51.68"):
+        assert private not in text
+    # The rows keep their columns, under an invented MAC (00:00:5e:00:53:xx).
+    invented = [oid for oid in walk if oid.startswith(f"{ruckus_ap}.28.6.0.0.94.0.83.")]
+    assert len(invented) == 1 and re.fullmatch(r"device-\d+\.example\.com", str(walk[invented[0]]))
+    assert re.fullmatch(r"EXAMPLE\d{4}", str(walk[f"{extreme_ap}.4.3"]))
+    assert re.fullmatch(r"Example location \d+", str(walk[f"{extreme_ap}.30.3"]))
+    assert replaced["serial numbers"] == 2 and replaced["addresses"] >= 1
+
+
 async def test_storage_walk_unknown_health_and_a_table_cut_short():
     rows = dict(_walk_fixture(dd.loaded().by_type["truenas"])["walk"])
     rows["1.3.6.1.4.1.50536.1.1.1.1.3.2"] = "SUSPENDED"
@@ -1422,6 +1480,9 @@ def test_every_builtin_file_loads():
 # The kinds of device Plexus did not read before their definition: a file of
 # these says what is read, so nothing is there to compare it with.
 NEW_KINDS = {
+    "ruckus_smartzone",
+    "extreme_wireless",
+    "ubiquiti_unifi_ap",
     "qnap_nas",
     "netapp_ontap",
     "truenas",
