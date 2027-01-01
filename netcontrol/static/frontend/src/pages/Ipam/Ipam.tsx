@@ -440,7 +440,7 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
         pageKey="ipam"
         guide="IPAM#where-subnets-come-from"
         title="Address Space, Utilization & Conflicts"
-        text="Review subnet holders, duplicate IPs and ranges claimed by multiple sites. With unrestricted inventory access, you can include cloud networks and topology subnets from sources such as Meraki, Cato and Cisco FMC. The Used by column shows F5 BIG-IP for connected subnets of the appliance’s self IPs. Static routes do not count."
+        text="Review subnet holders, duplicate IPs and ranges claimed by multiple sites. With unrestricted inventory access, you can include cloud networks and topology subnets from sources such as Meraki, Cato and Cisco FMC. Cisco Catalyst SD-WAN contributes connected service subnets, not routes to remote sites. The Used by column shows F5 BIG-IP for connected subnets of the appliance’s self IPs. Static routes do not count."
       />
 
       {tabBar}
@@ -986,7 +986,8 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
                 Meraki organization (VLANs, single LANs, switch SVIs), Cato
                 account and Appgate SDP (network ranges) and Cisco FMC,
                 Panorama and OPNsense firewall (interface subnets and VPN
-                address pools) on the Topology page. Static routes and the
+                address pools) on the Topology page. Cisco Catalyst SD-WAN
+                adds service subnets connected to WAN edges. Static routes and the
                 subnets behind a VPN peer are not listed. Overlapping Ranges
                 lists the ranges two sites, or a site and a VPC, both hold,
                 by whether each advertises its range into the VPN; a range

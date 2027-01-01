@@ -194,7 +194,7 @@ never adds or removes an entity (`netcontrol/routes/source_status.py`,
 | Vendor / source | Status read | Calls per read | Notes |
 |---|---|---|---|
 | F5 BIG-IP | No | None | State, service traffic, health and certificate expiry are read on collection. The default inventory import uses source status, not a separate poll. |
-| Cisco Catalyst SD-WAN | No | None | Manager status changes with each collection. Imported hosts use the source and device UUID, with no address-based linking or separate device poll. |
+| Cisco Catalyst SD-WAN | No | None | Availability changes with each collection. The [Manager alarm feed](cisco-sdwan.md#manager-alarms) does not refresh it. Imported hosts use the source and device UUID, with no address-based linking or separate device poll by default. |
 | Cisco Meraki | Yes | `devices/statuses`, `uplinks/statuses`, `appliance/vpn/statuses` (3 organization calls, paginated) | Devices, uplinks, AutoVPN and third-party VPN tunnels. Same paced client as the alert poll. A refused uplink or VPN call is one warning (those keep their state); a refused device status call fails the read. |
 | Cato Networks | Yes | `accountSnapshot` sites query (1 GraphQL call; the reduced queries when the full one is refused, each one warning) | Sites, Sockets, WAN links and IPsec tunnels. |
 | AWS | Yes | Per region: `ec2:DescribeInstanceStatus` (`IncludeAllInstances`), `DescribeVpnConnections`, `DescribeTransitGatewayAttachments`, `DescribeVpcPeeringConnections`, `directconnect:DescribeConnections`, `DescribeVirtualInterfaces` | Instances, VPN connections (with tunnel telemetry), TGW / VGW attachments, VPC peerings, Direct Connect connections and circuits. Needs `ec2:DescribeInstanceStatus` (the discovery does not; the EC2 status alert feed does); an access-denied call is one warning. Not refreshed: managed services, NAT and Direct Connect gateways, gateway associations (discovery only). |
@@ -710,6 +710,7 @@ reads), so down detection needs no per-vendor setup.
 | Inventory hosts of every vendor (Cisco, Juniper, Arista, Fortinet, PAN-OS, HPE Aruba, Netgear, APC, OPNsense, ICMP-only and the rest) | Yes (`host_down`) | Yes, over CDP / LLDP / MAC-inferred links between inventory hosts and the manual "depends on" parents of a host or its group |
 | Meraki | Yes, through the topology availability tracker (`netcontrol/integrations/availability.py`) | Yes: devices behind their link layer neighbors, else the network's primary appliance; uplinks and AutoVPN / third-party tunnels behind their appliance. Not derived: a switch whose uplink is missing from the link layer (behind the appliance instead) |
 | Cato | Yes, as above | Yes: Sockets behind their site, the secondary Socket of an HA pair behind the primary, WAN links and tunnels behind their Socket, a site behind the inventory hosts of its Sockets. Not derived: the hosts a site serves (not collected) |
+| [Cisco Catalyst SD-WAN](cisco-sdwan.md#availability-and-sla) | Yes, through topology availability | Devices behind their tracked site, the site behind its linked inventory hosts, transports behind their edge and tunnels behind their endpoints. A transport color does not identify a physical interface. |
 | AWS, Azure, GCP | Yes, as above | Partial: VPN connections, Direct Connect / ExpressRoute / Interconnect circuits and peerings behind a tracked gateway at their ends. Not derived: resources reachable only through a connection (the snapshot holds no such relation) |
 | OPNsense sources | Yes, as above | Yes: gateways, tunnels, OpenVPN servers, services, certificates and CARP groups behind the firewall; tunnels behind the gateways when every gateway is down. Not derived: which gateway a tunnel leaves through |
 | F5 BIG-IP | Yes, as above | Pool members behind their pool; a pool behind its enabled virtual servers when all are down. |
@@ -752,7 +753,7 @@ discovery reads, and Meraki switches through their source.
 |---|---|---|
 | SNMP-polled inventory hosts (Cisco IOS / IOS XE / NX-OS / ASA / FTD, Juniper, Arista, Fortinet, PAN-OS, HPE Aruba, Netgear, APC, OPNsense, Cato Sockets and the rest) | Yes | Yes |
 | ICMP-only and SSH-only inventory hosts (no interface table) | No (gap) | No (gap) |
-| API-collected entities (Meraki, Cato, FMC, Panorama, Appgate, OPNsense, vSphere, F5 BIG-IP, AWS, Azure, GCP) | No (gap): tracked entities have topology availability and SLA targets instead | No per-interface rules. BIG-IP has an appliance-wide count of down interfaces. |
+| API-collected entities (Meraki, Cato, FMC, Cisco Catalyst SD-WAN, Panorama, Appgate, OPNsense, vSphere, F5 BIG-IP, AWS, Azure, GCP) | No (gap): tracked entities have topology availability and SLA targets instead | No per-interface rules. BIG-IP has an appliance-wide count of down interfaces. SD-WAN transports are logical uplinks, not physical ports. |
 
 Gaps for every vendor: an interface alert is not tied to a neighbor host
 that is down; an interface critical only through its neighbor link raises
@@ -917,6 +918,7 @@ in another (`netcontrol/integrations/pathtrace`, see `docs/path-trace.md`,
 
 | Vendor | Egress address of a flow to the internet | Public address of a resource as a trace destination | Filtering checked against the post-NAT source | Notes |
 |---|---|---|---|---|
+| [Cisco Catalyst SD-WAN](cisco-sdwan.md#topology-map-and-path-trace) | Unknown. Centralized policy can select direct internet NAT through VPN 0 with a static route. | No inbound translation modeled | No | The trace stops at the internet boundary. Even if the request can leave, the reply and overall result are unknown. |
 | F5 BIG-IP | Virtual server automap or a SNAT pool where configured | Virtual address and port to one available pool member | Listener selection, not packet filters or iRule execution | [Path Mode](f5-big-ip.md#topology-map-and-path-trace) uses the collected forwarding view and reverses translations for replies. Route domain 0 only. |
 | Cato Networks | Yes: INTERNET network rules (`policy.wanNetwork`) evaluated at the Cato Cloud; NAT gives the allocated IP (`popLocations.allocatedIpList`, else the allocated IP's name), several candidates checked each; VIA / OPTIMIZED / NONE give an unknown public address (a PoP's shared address is not reported); rules that match only by name are listed | n/a | n/a | Custom category contents are not in the API (reported as not collected); BACKHAUL egress is not traced past the site. |
 | Cisco Meraki | Partial: uplink NAT when the deployment mode is collected | Yes: 1:1 NAT, port forwarding | Yes (inbound rules) | |
@@ -1122,8 +1124,9 @@ Monitoring > Events > Security (IDS) (`GET /api/monitoring/security-events`).
 ## Known gaps, priority order
 
 1. Latency / jitter / loss for more topology entities: OPNsense gateways,
-   Meraki uplinks (no jitter: Meraki reports none), Meraki AutoVPN tunnels
-   and Cato Socket WAN links report measurements today. Still open: Cato
+   Meraki uplinks (no jitter: Meraki reports none), Meraki AutoVPN tunnels,
+   Cisco Catalyst SD-WAN directional tunnels and Cato Socket WAN links
+   report measurements today. Still open: Cato
    IPsec site tunnels (`accountMetrics` traffic is stored; whether Cato
    reports an RTT for them is not known), the second Socket of a Cato HA
    pair (Cato aggregates the pair), Meraki third-party IPsec tunnels (no
@@ -1171,7 +1174,10 @@ Monitoring > Events > Security (IDS) (`GET /api/monitoring/security-events`).
    from the vendors' API references and sample answers; each page lists
    what was not checked against a live organization, account or
    subscription. The [BIG-IP limits](f5-big-ip.md#limits) list the unverified
-   role, release, collection and forwarding assumptions for physical and virtual appliances.
+    role, release, collection and forwarding assumptions for physical and virtual appliances.
+   [Cisco Catalyst SD-WAN](cisco-sdwan.md#what-has-not-been-verified) uses
+   invented Manager responses. Account rights, readings, alarms, forwarding
+   decisions and model mappings have not been verified on a live fabric.
 10. Polled routing and optics gaps: OSPFv3 neighbors, Cisco IPsec
     tunnels on NX-OS and IOS XR (no crypto MIB) and an on-demand crypto
     map tunnel that fails after its traffic had stopped (reads as idle), optics on FortiOS, AOS-CX and Netgear (no light-level table

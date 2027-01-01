@@ -7,6 +7,7 @@ NATs, HA and Classic VPN gateways, VPN tunnels, external VPN gateways,
 Interconnect attachments and Interconnects, and the VM instances that
 forward traffic appear on the same map as the devices Plexus discovers
 itself and any Meraki organizations, Cato accounts, Cisco FMCs,
+[Cisco Catalyst SD-WAN fabrics](cisco-sdwan.md),
 [F5 BIG-IP appliances](f5-big-ip.md), AWS
 accounts and Azure subscriptions. They are covered by the same search box
 and Path Mode, and are included in the HTML export. Load balancers (with

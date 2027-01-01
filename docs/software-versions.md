@@ -28,7 +28,8 @@ network firmware advisories. See [Ubuntu host monitoring](ubuntu-host-monitoring
 
 1. Make sure Plexus knows some versions. An inventory host gets its version
    from SNMP enrichment or an SSH poll (the **Software** column on the
-   Inventory page); a Meraki organization, Cato account, Cisco FMC or F5 BIG-IP
+   Inventory page); a Meraki organization, Cato account, Cisco FMC,
+   [Cisco Catalyst SD-WAN fabric](cisco-sdwan.md#software-versions-and-support) or F5 BIG-IP
    gets it from its topology collection (**Network → Topology → Sources**).
    **Load Sample** on the Topology page is enough to try the page.
 2. Open **Network → Software**. The first visit builds the tracked set from
@@ -39,8 +40,9 @@ network firmware advisories. See [Ubuntu host monitoring](ubuntu-host-monitoring
    Alerts** at once.
 4. Optionally **sync Cisco PSIRT** (admin): enter the client ID and secret
    of a Cisco API Console application under **Settings**, then click **Sync
-   Cisco PSIRT**. Plexus asks Cisco about every Cisco version it tracks and
-   stores the advisories that affect them.
+   Cisco PSIRT**. Plexus asks Cisco about [eligible releases](#cisco-psirt-openvuln).
+   For Catalyst SD-WAN this covers identified IOS XE edges with plain
+   releases only. Enter or import advisories for the other platforms and builds.
 
 ## Export to Excel
 
@@ -880,7 +882,7 @@ imports, require `software.write` and unrestricted inventory access.
 
 | Method | Path | Notes |
 |---|---|---|
-| `GET` | `/api/software/overview` | `summary` (`advisories` counts the whole catalogue, `field_notices` the field notices in it), `platforms` (the spread), `platform_catalog`, `devices`, open `alerts`, `advisories`, `advisories_total` (the catalogue's size before a search), recent `changes`, `settings` (no secrets), `advisory_coverage` (what checks each platform; see [Advisory coverage](#advisory-coverage)). Query `platform` and `source` (`inventory`, `meraki`, `cato`, `fmc`, `probe`) narrow `devices` only. `search` narrows `devices` (name, model, serial, site, organization, version, or the ID, a CVE or a bug ID of an advisory the device has an open alert for), `alerts` (those of the devices found) and `advisories` (those whose ID, title, CVE or bug ID it names, and those with an alert on a device found); see [Bug IDs and search](#bug-ids-and-search). A device of an application probe whose application reports a newer release has `update_available` (that version) |
+| `GET` | `/api/software/overview` | `summary` (`advisories` counts the whole catalogue, `field_notices` the field notices in it), `platforms` (the spread), `platform_catalog`, `devices`, open `alerts`, `advisories`, `advisories_total` (the catalogue's size before a search), recent `changes`, `settings` (no secrets), `advisory_coverage` (what checks each platform; see [Advisory coverage](#advisory-coverage)). Query `platform` and `source` (for example `inventory`, `meraki`, `cato`, `fmc`, `cisco_sdwan`, `probe`) narrow `devices` only. `search` narrows `devices` (name, model, serial, site, organization, version, or the ID, a CVE or a bug ID of an advisory the device has an open alert for), `alerts` (those of the devices found) and `advisories` (those whose ID, title, CVE or bug ID it names, and those with an alert on a device found); see [Bug IDs and search](#bug-ids-and-search). A device of an application probe whose application reports a newer release has `update_available` (that version) |
 | `POST` | `/api/software/refresh` | Rebuild the tracked set and re-match; returns counts and the version changes (`software.write`) |
 | `GET` | `/api/software/history?device_key=` | Every version one device was seen on, with `seen_from` / `seen_until` |
 | `GET` | `/api/software/advisories?kind=&search=` | All advisories and field notices, each with `kind` and `bug_ids`. `kind` (`advisory` or `field-notice`, else 400) keeps one kind; `search` keeps the entries whose ID, title, CVE or bug ID contains it |

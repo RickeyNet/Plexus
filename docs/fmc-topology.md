@@ -10,6 +10,7 @@ deployments, and the remote access VPN side (AnyConnect / Secure Client
 headends, their address pools and the users connected right now). It is all
 read over the FMC REST API, read-only, and drawn on the same map as the
 devices Plexus discovers itself and any Meraki organizations, Cato accounts,
+[Cisco Catalyst SD-WAN fabrics](cisco-sdwan.md),
 Palo Alto Panoramas ([panorama-topology.md](panorama-topology.md)),
 Appgate SDP collectives ([appgate-topology.md](appgate-topology.md)),
 [F5 BIG-IP appliances](f5-big-ip.md), AWS
@@ -369,7 +370,7 @@ An FMC uses the organization endpoints listed in
 
 | Method | Path | Notes for Cisco FMC |
 |---|---|---|
-| `GET` | `/api/sources` | Each entry has `provider` (`meraki`, `cato` or `fmc`); `fmc_default_options` lists the FMC collection options |
+| `GET` | `/api/sources` | Cisco FMC entries have `provider` set to `fmc`; `fmc_default_options` lists the FMC collection options |
 | `POST` | `/api/sources` | `{"name", "provider": "fmc", "base_url": "https://<fmc>", "org_id": "<domain>", "api_key": "<password>", "options": {"username": ..., "verify_tls"?, "device_name_contains"?, "include_all_devices"?, "include_interfaces"?, "include_routing"?, "include_s2s_vpn"?, "include_nat"?, "include_access_policies"?, "include_health"?, "include_sessions"?, "inventory_enrich"?}}` (admin). `api_key` carries the password |
 | `POST` | `/api/sources/{id}/validate` | Signs in to the FMC; `organizations` lists the domains the user can see (admin) |
 | `POST` | `/api/sources/{id}/build` | Start a collection; returns `job_id`. Progress phases: `fmc login`, `fmc devices`, `fmc ha`, `fmc objects`, `fmc vpn policies`, `fmc pools`, `fmc interfaces`, `fmc routing`, `fmc nat`, `fmc access policies`, `fmc s2s vpn`, `fmc health`, `fmc sessions`, `collected` |

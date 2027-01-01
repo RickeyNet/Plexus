@@ -82,9 +82,9 @@ export const AVAILABILITY_VIEWS: MonitoringSubTab<AvailabilityView>[] = [
     feature: 'monitoring',
     note:
       'When the sites, devices, uplinks, tunnels and cloud connections the integrations report were up or down, ' +
-      'from each collection of a Meraki, Cato, FMC, Panorama, Appgate or OPNsense source and each AWS, Azure or ' +
-      'GCP discovery. Meraki, Cato, AWS and Azure states are also refreshed between collections by status reads ' +
-      '(Settings > Monitoring).',
+      'from source collections and cloud discoveries. For Cisco Catalyst SD-WAN, collections update availability ' +
+      'and tunnel quality. Manager alarms arrive separately under Alerts. Meraki, Cato, AWS and Azure states ' +
+      'are also refreshed between collections by status reads (Settings > Monitoring).',
   },
   {
     key: 'sla',

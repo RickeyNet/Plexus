@@ -822,7 +822,9 @@ another could not be decided, or was not followed because there are more than
 8, it is **Check incomplete**. When every path followed is blocked it is
 **Blocked**. The summary says when paths were not followed, and at least how
 many. A port is *allowed* only when every path allows it. Routes over a vendor's own overlay (Meraki AutoVPN, Cato, Appgate) are not equal-cost
-paths: the vendor picks one by its own priorities.
+paths: the vendor picks one by its own priorities. For
+[Cisco Catalyst SD-WAN](cisco-sdwan.md#topology-map-and-path-trace), competing
+installed routes for the same prefix leave the decision unknown.
 
 ### Route-maps (policy-based routing)
 
@@ -2107,8 +2109,8 @@ case.
 | Filter | Query parameter | Keeps |
 |---|---|---|
 | Sources | `sources` | Networks of these sources (organizations, accounts, FMCs...), by id; the inventory devices are `-4` (AWS, Azure and GCP are `-1` to `-3`). Empty: every source. |
-| Providers | `providers` | Networks of these providers: `meraki`, `cato`, `fmc`, `panorama`, `appgate`, `aws`, `azure`, `gcp`, `inventory` (inventory devices). Empty: every provider. |
-| Kinds of network | `kinds` | Networks of these kinds. Default: `vlan,lan,svi,range,subnet,connected` (Meraki VLANs, single LANs, switch SVIs, Cato site ranges, cloud subnets and firewall interfaces: the networks endpoints live in). Also selectable: `static` (static routes), `vpn` (VPN local networks), `peer` (behind a non-Meraki VPN peer), `pool` (remote access VPN pools), `host` (cloud VM addresses), `user` (remote users). `all` selects every kind. |
+| Providers | `providers` | Networks by provider, for example `meraki`, `cato`, `fmc`, `cisco_sdwan`, `panorama`, `appgate`, `opnsense`, `bigip`, `aws`, `azure`, `gcp`, `inventory` (inventory devices). Empty: every provider. |
+| Kinds of network | `kinds` | Networks of these kinds. Default: `vlan,lan,svi,range,subnet,connected` (Meraki VLANs, single LANs, switch SVIs, Cato site ranges, cloud subnets, firewall interfaces and Cisco Catalyst SD-WAN connected service subnets). Also selectable: `static` (static routes), `vpn` (VPN local networks), `peer` (behind a non-Meraki VPN peer), `pool` (remote access VPN pools), `host` (cloud VM addresses), `user` (remote users). `all` selects every kind. |
 | VLANs | `vlans` | Networks whose VLAN id is listed: ids and ranges, `100, 110-120` (0 to 4095). The id is read from the network name: `VLAN <id> ...` for a Meraki VLAN or an SVI, `... (VLAN <id>)` for a Cato range. A network with no VLAN id is left out when this filter is set. |
 | Name contains | `name` | Networks whose name matches a term: `user, data, corp` or `/^VLAN 1\d\d /`. |
 | Exclude | `exclude` | Drops networks whose name matches a term: `voice, guest, printer`. |

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Docs: the [Cisco Catalyst SD-WAN guide](docs/cisco-sdwan.md) explains which permissions to check at each step, how Manager alarms differ from availability alerts and what still needs verification on a live fabric.
 - Monitoring: **Alerts** now shows [Cisco Catalyst SD-WAN alarms](docs/cisco-sdwan.md#manager-alarms), closes them when Manager reports a clear and avoids a second notification for an outage Plexus already reported.
 - Topology: **Path Mode** and the HTML export follow [Cisco Catalyst SD-WAN](docs/cisco-sdwan.md#topology-map-and-path-trace) routes, directional tunnels and centralized policies between sites and out to the internet. The trace explains when missing evidence prevents a decision.
 - Software: **Versions** keeps [Cisco Catalyst SD-WAN](docs/cisco-sdwan.md#software-versions-and-support) build history even for unidentified devices, shows Cisco's support dates for covered releases and checks eligible IOS XE versions without dropping build suffixes.

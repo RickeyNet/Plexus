@@ -12,7 +12,8 @@ table, BGP peers, IPsec tunnel state, HA state and the GlobalProtect users,
 both those connected right now and those who connected earlier and logged
 out. It is all read over the Panorama XML API, read-only,
 and drawn on the same map as the devices Plexus discovers itself and any
-Meraki organizations, Cato accounts, Cisco FMCs, Appgate SDP collectives
+Meraki organizations, Cato accounts, Cisco FMCs,
+[Cisco Catalyst SD-WAN fabrics](cisco-sdwan.md), Appgate SDP collectives
 ([appgate-topology.md](appgate-topology.md)), [F5 BIG-IP appliances](f5-big-ip.md), AWS accounts, Azure
 subscriptions and GCP projects. It is covered by the same search box, Path
 Mode and IPAM page, and is included in the HTML export.
@@ -407,7 +408,7 @@ A Panorama uses the organization endpoints listed in
 
 | Method | Path | Notes for Palo Alto Panorama |
 |---|---|---|
-| `GET` | `/api/sources` | Each entry has `provider` (`meraki`, `cato`, `fmc` or `panorama`); `panorama_default_options` lists the Panorama collection options |
+| `GET` | `/api/sources` | Panorama entries have `provider` set to `panorama`; `panorama_default_options` lists the Panorama collection options |
 | `POST` | `/api/sources` | `{"name", "provider": "panorama", "base_url": "https://<panorama>", "org_id": "<device group or blank>", "api_key": "<API key, or the password of options.username>", "options": {"username"?, "verify_tls"?, "device_name_contains"?, "include_interfaces"?, "include_routing"?, "include_security_policies"?, "include_nat"?, "include_vpn"?, "include_global_protect"?, "include_device_state"?, "inventory_enrich"?}}` (admin). `api_key` is the API key when `options.username` is blank, else that admin's password |
 | `POST` | `/api/sources/{id}/validate` | Signs in to Panorama; `organizations` lists its device groups (admin) |
 | `POST` | `/api/sources/{id}/build` | Start a collection; returns `job_id`. Progress phases: `panorama login`, `panorama devices`, `panorama device groups`, `panorama templates`, `panorama objects`, `panorama policies`, `panorama nat`, `panorama network`, `panorama vpn`, `panorama global protect`, `panorama device state`, `collected` |

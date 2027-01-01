@@ -2,7 +2,8 @@
 
 The Topology page (**Network → Topology**) can include a Cato Networks
 account alongside the devices Plexus discovers itself and any Meraki
-organizations, Cisco FMCs, Palo Alto Panoramas, Appgate SDP collectives
+organizations, Cisco FMCs, [Cisco Catalyst SD-WAN fabrics](cisco-sdwan.md),
+Palo Alto Panoramas, Appgate SDP collectives
 ([appgate-topology.md](appgate-topology.md)), [F5 BIG-IP appliances](f5-big-ip.md)
 and cloud accounts. Cato sites, Sockets, WAN links, the PoPs they connect to and
 the connected remote users appear on the same map, are covered by the same
@@ -895,7 +896,7 @@ A Cato account uses the organization endpoints listed in
 
 | Method | Path | Notes for Cato |
 |---|---|---|
-| `GET` | `/api/sources` | Each entry has `provider` (`meraki` or `cato`); `cato_default_options` lists the Cato collection options |
+| `GET` | `/api/sources` | Cato entries have `provider` set to `cato`; `cato_default_options` lists the Cato collection options |
 | `POST` | `/api/sources` | `{"name", "provider": "cato", "org_id": "<account ID>", "api_key", "base_url"?, "options"?}` (admin). `options.default_user_range` is the default remote user range: IPv4 networks separated by commas or spaces, stored canonical (`10.41.0.0/16, 198.51.100.0/24`); text that names none is refused with `400` (also on `PUT /api/sources/{id}`) |
 | `POST` | `/api/sources/{id}/validate` | Runs one query against the account (admin) |
 | `POST` | `/api/sources/{id}/build` | Start a collection; returns `job_id` |

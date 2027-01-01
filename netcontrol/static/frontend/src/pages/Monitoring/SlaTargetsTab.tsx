@@ -316,7 +316,7 @@ function SlaTargetFormModal({ target, onClose }: { target: SlaTarget | null; onC
                 ))}
               </select>
               <div className="text-muted" style={{ fontSize: '0.8em', marginTop: '0.25rem' }}>
-                Uptime works for everything an integration tracks. Latency, jitter and packet loss need an integration that reports them (OPNsense gateways, Meraki uplinks: loss and latency, Cato WAN links); others show no data.
+                Uptime works for everything an integration tracks. Latency, jitter and packet loss are available when reported for OPNsense gateways, Cato WAN links, Meraki AutoVPN tunnels and Cisco Catalyst SD-WAN tunnels. Meraki uplinks report latency and loss only. Other targets for these metrics show no data.
               </div>
             </div>
           </>
