@@ -546,10 +546,11 @@ Every node reports only itself, and Plexus puts the reports together.
 - **A node that is down** cannot say that it let its machines go. Another
   node of the same cluster that lists the machine and reports that node as
   down takes it over. Only nodes of the same cluster record are believed.
-- **A node that stopped reporting** while the cluster still has it up keeps
-  its machines as last reported. Its agent's readings say the report is
-  stale, and the node that lists the machine now shows how many it is
-  waiting for. Revoke the silent server's agent to let them go.
+- **A server that stops reporting** keeps its machines through a short gap.
+  Once its last Hyper-V report is more than 15 minutes old, another server
+  takes over a machine if it lists it in a complete report no more than
+  15 minutes old. This also applies when the cluster still shows the old
+  server as up or the server stands alone.
 - **A moved machine keeps its record**: the same entry, interfaces and
   comments, in the cluster of the server that runs it now.
 - **Enroll every node.** The machines of a node without an agent are not

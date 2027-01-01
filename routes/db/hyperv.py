@@ -296,21 +296,27 @@ async def sighters(vm_uid: str, except_host: int | None, fresh_seconds: int) -> 
         return [int(row["host_id"]) for row in await cursor.fetchall()]
 
 
-async def released(host_id: int, vm_uid: str) -> bool:
+async def released(host_id: int, vm_uid: str, claimant: int, received_at: str, fresh_seconds: int) -> bool:
     """Whether the server ``host_id`` no longer holds the machine in place:
     its agent is not enrolled any more, or it has read its machines in full
-    and does not list this one. A server that never read its list in full,
-    or whose last word still lists the machine, has not let go."""
+    and does not list this one. A stale holder also yields to a fresh,
+    complete list. Check the exact report being synced, not a replacement
+    that may have arrived since the caller read the machine."""
     async with connection(read_only=True) as db:
         cursor = await db.execute(
-            """SELECT r.complete_at IS NOT NULL AS complete,
-                      EXISTS (SELECT 1 FROM hyperv_sightings s
-                              WHERE s.host_id = r.host_id AND s.vm_uid = ?) AS listed
-               FROM hyperv_reports r WHERE r.host_id = ?""",
-            (vm_uid, int(host_id)),
+            f"""SELECT r.complete_at IS NOT NULL AS complete,
+                       EXISTS (SELECT 1 FROM hyperv_sightings s
+                               WHERE s.host_id = r.host_id AND s.vm_uid = ?) AS listed,
+                       r.received_at < NOW() - {_INTERVAL} AND EXISTS (
+                           SELECT 1 FROM hyperv_reports c
+                           WHERE c.host_id = ? AND c.received_at = CAST(CAST(? AS TEXT) AS TIMESTAMPTZ)
+                             AND c.complete_at = c.received_at AND c.received_at >= NOW() - {_INTERVAL}
+                       ) AS stale_takeover
+                FROM hyperv_reports r WHERE r.host_id = ?""",  # nosec B608 - a constant fragment
+            (vm_uid, fresh_seconds, int(claimant), received_at, fresh_seconds, int(host_id)),
         )
         row = await cursor.fetchone()
-        return row is None or (bool(row["complete"]) and not bool(row["listed"]))
+        return row is None or bool(row["stale_takeover"]) or (bool(row["complete"]) and not bool(row["listed"]))
 
 
 async def record_bindings() -> dict[str, dict[str, int]]:
