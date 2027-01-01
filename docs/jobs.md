@@ -836,6 +836,7 @@ not fetched when a job runs: a play that names one fails.
 | `junipernetworks.junos` | 11.0.0 | Juniper Junos |
 | `vyos.vyos` | 6.2.0 | VyOS |
 | `fortinet.fortios` | 2.6.0 | Fortinet FortiOS |
+| `arubanetworks.aoscx` | 4.4.0 | Aruba AOS-CX over SSH |
 | `dellemc.os10` | 1.1.1 | Dell OS10 |
 
 A build of the image downloads these collections from Ansible Galaxy. When
@@ -861,6 +862,7 @@ type of a host decides the collection and the connection:
 | `juniper_junos` | `junipernetworks.junos` | Over the command line only: see the limits below. The collection has left the Ansible community package; 11.0.0 is its last release there. |
 | `vyos` | `vyos.vyos` | |
 | `fortinet` | `fortinet.fortios` | Over the HTTPS API only: the play must set the connection, see below. |
+| `aruba_aoscx` | `arubanetworks.aoscx` | Over the command line only: see the limits below. |
 | `dell_os10` | `dellemc.os10` | The collection left the Ansible community package long ago; 1.1.1 is its last release there. |
 | `linux` | built in | Plain SSH and the modules built into Ansible. |
 | `linux_ssh` | built in | As `linux`. |
@@ -868,7 +870,6 @@ type of a host decides the collection and the connection:
 | `hp_procurve` | Not supported | As `hp_comware`: `community.network.procurve` does not exist. |
 | `aruba_procurve` | Not supported | As `hp_procurve`. |
 | `aruba_osswitch` | Not supported | As `hp_procurve`. |
-| `aruba_aoscx` | Not supported | The `arubanetworks.aoscx` collection is not in the image: most of its modules need a Python library the image does not include. |
 | `paloalto_panos` | Not supported | The `paloaltonetworks.panos` collection has no SSH plugin for the connection Plexus sets, and its modules need a Python library the image does not include. |
 
 A job with hosts of a device type marked **Not supported** still starts.
@@ -886,6 +887,10 @@ Limits:
 - **Junos:** modules that need NETCONF do not work: the image does not
   include its Python library (`ncclient`). Use the command-line modules, for
   example `ansible.netcommon.cli_command` and `ansible.netcommon.cli_config`.
+- **Aruba AOS-CX:** set up SSH access on the switch first. The image disables
+  the collection's automatic password setup. `arubanetworks.aoscx.aoscx_command`
+  and `arubanetworks.aoscx.aoscx_config` use only the configured `network_cli`
+  connection. The image does not include `pyaoscx` for REST API modules.
 - **FortiOS:** the collection has no SSH plugin, so with the connection
   Plexus sets a task fails with `network os fortinet.fortios.fortios is not
   supported`. Set the HTTPS API connection in the play, which then signs in

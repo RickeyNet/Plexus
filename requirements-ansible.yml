@@ -57,6 +57,11 @@ collections:
   # (docs/jobs.md).
   - name: fortinet.fortios
     version: "2.6.0"
+  # aruba_aoscx. The SSH modules use network_cli without pyaoscx.
+  # On update, review the Dockerfile's removal of initial device setup
+  # and the resulting file digest in tools/check_ansible_collections.py.
+  - name: arubanetworks.aoscx
+    version: "4.4.0"
   # dell_os10. Left the Ansible community package long ago; 1.1.1 is its
   # last release there.
   - name: dellemc.os10
