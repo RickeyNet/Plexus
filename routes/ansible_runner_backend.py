@@ -21,6 +21,7 @@ from netcontrol import ansible_isolation as isolation
 from netcontrol.ansible_device_types import (
     DEVICE_TYPE_MAP,
     ansible_connection,
+    inventory_hosts_by_key,
     map_network_os,
     unsupported_notices,
 )
@@ -127,7 +128,7 @@ def build_inventory(
         group_name: Ansible group name for the hosts
     """
     host_entries = {}
-    for host in hosts:
+    for key, host in inventory_hosts_by_key(hosts).items():
         dt = host.get("device_type", "cisco_ios")
         entry = {
             "ansible_host": host["ip_address"],
@@ -141,11 +142,6 @@ def build_inventory(
             entry["ansible_become_method"] = "enable"
             entry["ansible_become_password"] = credentials["secret"]
 
-        # Use hostname as the inventory key, fall back to IP
-        key = host.get("hostname") or host["ip_address"]
-        # Deduplicate keys if multiple hosts share a hostname
-        if key in host_entries:
-            key = f"{key}_{host['ip_address']}"
         host_entries[key] = entry
 
     return {

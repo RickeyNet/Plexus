@@ -48,6 +48,7 @@ from routes.secret_resolver import (
 import netcontrol.routes.state as state
 from netcontrol import job_inputs, job_schedule_guard, remote_jobs
 from netcontrol.account_rules import API_TOKEN_USER
+from netcontrol.ansible_device_types import inventory_hosts_by_key
 from netcontrol.approvals import ApprovalDecision, decision_audit_detail, require_different_approver
 from netcontrol.dynamic_groups import resolve_group, scope_for_launcher
 from netcontrol.managed_targets import (
@@ -496,24 +497,30 @@ class _JobOutputScrubber:
         await _broadcast_to_job_sockets(self.job_id, event.to_dict())
 
 
-def _device_ids(names: list[str] | None, hosts: list[dict]) -> set[int] | None:
-    """The inventory ids of the hosts a run named: by hostname, by address,
-    or by the ``hostname_address`` key an Ansible inventory gives a repeated
-    hostname. ``None`` when the run did not name its devices."""
-    if names is None:
-        return None
+def _device_ids_by_name(hosts: list[dict], *, python_playbook: bool) -> dict[str, set[int]]:
+    """Python events can share a hostname. An Ansible key names just one host."""
     by_name: dict[str, set[int]] = {}
     for host in hosts:
         if host.get("id") is None:
             continue
-        hostname, address = str(host.get("hostname") or ""), str(host.get("ip_address") or "")
-        for name in (hostname, address, f"{hostname}_{address}"):
-            if name:
-                by_name.setdefault(name, set()).add(int(host["id"]))
-    return {host_id for name in names for host_id in by_name.get(name, ())}
+        address = str(host.get("ip_address") or "")
+        host_id = int(host["id"])
+        if address:
+            by_name.setdefault(address, set()).add(host_id)
+        if python_playbook and (hostname := host.get("hostname")):
+            by_name.setdefault(hostname, set()).add(host_id)
+            by_name.setdefault(f"{hostname}_{address}", set()).add(host_id)
+    if not python_playbook:
+        # Inventory keys take precedence over address aliases.
+        for key, host in inventory_hosts_by_key(hosts).items():
+            if key:
+                by_name[key] = {int(host["id"])} if host.get("id") is not None else set()
+    return by_name
 
 
-def job_outputs(result: PlaybookResult, hosts: list[dict], secret_values: set[str] | None) -> tuple[dict, list[str]]:
+def job_outputs(
+    result: PlaybookResult, hosts: list[dict], secret_values: set[str] | None, *, python_playbook: bool = False
+) -> tuple[dict, list[str]]:
     """What a finished job hands to a workflow (``jobs.outputs_json``) and
     the names of the values left out.
 
@@ -522,8 +529,8 @@ def job_outputs(result: PlaybookResult, hosts: list[dict], secret_values: set[st
     any form the log scrubber knows, is left out whole: a secret is not
     stored, shown or passed on, masked or not. ``devices_ok`` and
     ``devices_failed``: the ids of the devices that finished and that
-    failed, present only when the run named its devices. A name both
-    lists would hold (two hosts share it) counts as failed."""
+    failed, present only when the run named its devices. A device in
+    both lists counts as failed."""
     scrubber = SecretScrubber(secret_values) if secret_values else None
     values: dict = {}
     dropped: list[str] = []
@@ -534,18 +541,25 @@ def job_outputs(result: PlaybookResult, hosts: list[dict], secret_values: set[st
             continue
         values[str(name)] = value
     outputs: dict = {"values": values}
-    ok, failed = _device_ids(result.ok_hosts, hosts), _device_ids(result.failed_hosts, hosts)
-    if ok is not None and failed is not None:
+    if result.ok_hosts is not None and result.failed_hosts is not None:
+        by_name = _device_ids_by_name(hosts, python_playbook=python_playbook)
+        ok = {host_id for name in result.ok_hosts for host_id in by_name.get(name, ())}
+        failed = {host_id for name in result.failed_hosts for host_id in by_name.get(name, ())}
         outputs["devices_ok"] = sorted(ok - failed)
         outputs["devices_failed"] = sorted(failed)
     return outputs, dropped
 
 
 async def _finish_with_outputs(
-    job_id: int, result: PlaybookResult, hosts: list[dict], secret_values: set[str] | None
+    job_id: int,
+    result: PlaybookResult,
+    hosts: list[dict],
+    secret_values: set[str] | None,
+    *,
+    python_playbook: bool = False,
 ) -> str:
     """Store the result and workflow outputs. A recovered job stays failed."""
-    outputs, dropped = job_outputs(result, hosts, secret_values)
+    outputs, dropped = job_outputs(result, hosts, secret_values, python_playbook=python_playbook)
     for name in dropped:
         await db.add_job_event(
             job_id, "warning", f"Output '{name}' was dropped: its value holds a secret, which is never passed on."
@@ -1784,7 +1798,7 @@ async def _run_job(
         await event_writer.close()
         # The device results (counts, status) are the runner's: it reads
         # them from the same events this job stored.
-        final_status = await _finish_with_outputs(job_id, result, hosts, secret_redact_values)
+        final_status = await _finish_with_outputs(job_id, result, hosts, secret_redact_values, python_playbook=True)
         # A partial job changed the devices that finished.
         devices_changed = final_status in (STATUS_SUCCESS, STATUS_PARTIAL)
     except asyncio.CancelledError:

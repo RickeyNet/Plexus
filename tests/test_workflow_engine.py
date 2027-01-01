@@ -1570,10 +1570,24 @@ def test_a_task_hands_on_its_declared_values_and_names_the_devices_it_finished_a
     assert all(type(e) is LogEvent for e in events)
     assert result.ok_hosts == ["we-sw1"] and result.failed_hosts == ["we-sw2"]
 
-    outputs, dropped = jobs_module.job_outputs(result, hosts, {CRED_PASSWORD})
+    outputs, dropped = jobs_module.job_outputs(result, hosts, {CRED_PASSWORD}, python_playbook=True)
     # The device that reported nothing is in neither list.
     assert outputs == {"values": {"new_vlan": 300, "saved": True}, "devices_ok": [11], "devices_failed": [12]}
     assert dropped == ["leaked"]
+
+
+def test_job_outputs_keep_ansible_devices_with_the_same_hostname_separate():
+    hosts = [
+        {"id": 11, "hostname": "we-sw", "ip_address": "192.0.2.71"},
+        {"id": 12, "hostname": "we-sw", "ip_address": "192.0.2.72"},
+    ]
+    result = runner.PlaybookResult(
+        status="failed", hosts_ok=1, hosts_failed=1, ok_hosts=["we-sw_192.0.2.72"], failed_hosts=["we-sw"]
+    )
+
+    outputs, _ = jobs_module.job_outputs(result, hosts, None)
+    assert outputs["devices_ok"] == [12]
+    assert outputs["devices_failed"] == [11]
 
 
 def test_a_task_that_declares_too_much_or_a_built_in_name_has_no_outputs():
