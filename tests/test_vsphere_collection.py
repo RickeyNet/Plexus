@@ -654,12 +654,32 @@ async def test_a_refused_property_is_kept_apart_from_an_unset_one():
     assert refused["nics"] is None
     assert refused["power_state"] == "poweredOn" and refused["product"]["build"] == "24022510"
     assert len(hosts["esx-prod-02.example.com"]["nics"]) == 1
+    assert result["complete_lists"]["virtual_switches"] is False
     assert [s["host"] for s in result["virtual_switches"] if s["kind"] == "standard"] == [
         sample.HOST_B.key,
         sample.HOST_LAB.key,
     ]
     # Nothing was refused elsewhere.
     assert result["sections"]["virtual_machines"]["refused"] == []
+
+
+@pytest.mark.parametrize(
+    ("path", "complete", "standard_hosts"),
+    [
+        ("config.network.vswitch", False, [sample.HOST_B.key, sample.HOST_LAB.key]),
+        ("config.network.pnic", True, [sample.HOST_A.key, sample.HOST_B.key, sample.HOST_LAB.key]),
+    ],
+)
+async def test_switch_list_completeness_when_one_host_refuses_a_property(path, complete, standard_hosts):
+    fake = _FakeVsphere()
+    fake.refused = {(sample.HOST_A.value, path)}
+    result = await _collect(fake)
+
+    assert result["complete_lists"]["hosts"] is True
+    assert result["complete_lists"]["virtual_switches"] is complete
+    switches = result["virtual_switches"]
+    assert [s["host"] for s in switches if s["kind"] == "standard"] == standard_hosts
+    assert [s["ref"] for s in switches if s["kind"] == "distributed"] == [sample.DVS.key]
 
 
 async def test_a_right_refused_for_a_whole_part_fails_only_that_part():
