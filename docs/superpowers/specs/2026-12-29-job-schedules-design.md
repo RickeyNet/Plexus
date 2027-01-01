@@ -232,11 +232,24 @@ normal job draining. An in-memory timer or process lock is not ownership.
    reconciliation after verifying it stopped; mark an interrupted job
    failed, then require explicit review before resuming. Neither a resume
    nor an edit can clear an uncertain hold.
-5. Check the active link and runner token on completion so a late callback
-   cannot release a newer run. Close the occurrence and release the hold
-   atomically on terminal paths, including denial, expiry and preparation
-   failure. A running cancellation requests stop; keep the hold until the
-   runner acknowledges exit, even if job status already says `cancelled`.
+5. **Cancel on either server.** The current task lookup is process-local.
+   Serialize cancellation with start (lock schedule before job). If the job
+   has not started, cancel it and release the hold in one transaction.
+   Otherwise, the server receiving Cancel records a stop request in Postgres
+   on the active occurrence for its runner token. Repeated requests leave
+   the same request in place. The owning server checks it before invoking
+   the runner and on every 15-second heartbeat, even if the job already
+   says `cancelled`. It skips launch or signals its local runner to stop
+   and keeps renewing while waiting for exit.
+6. **Release only on confirmed stop.** A stop signal or a `cancelled` job
+   status cannot prove that device changes have stopped. Keep the schedule
+   busy until the owner confirms exit (or that it never launched), or an
+   admin verifies the stop and records the reconciliation in step 4. A lost
+   heartbeat leaves the request and hold intact. Check the active link and
+   runner token so a late acknowledgement cannot release a newer run.
+   Close the occurrence and release the hold atomically, using the release
+   time, not the cancellation time. Denial, expiry and preparation failure
+   before launch also close the occurrence and release the hold atomically.
    Retention must leave held work intact. The guarantee is one job per
    slot, not exactly-once effects on a device.
 
