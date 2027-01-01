@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 import routes.database as db
-from netcontrol import design_checks as dc, design_routing as dr, object_scope
+from netcontrol import design_checks as dc, design_redundancy as dn, design_routing as dr, object_scope
 from netcontrol.routes import route_capture
 
 from mcp_helpers import CsrfClient, admin_client, user_client
@@ -61,6 +61,10 @@ ALL = {"all": True}
         ),
         ("default_route", {}, {"learned": ""}),
         ("default_route", {"learned": "bgp"}, {"learned": "bgp"}),
+        ("gateway_active", {}, {}),
+        ("pair_health", {}, {}),
+        ("pair_alike", {}, {"compare": ["gateways", "vlans"]}),
+        ("pair_alike", {"compare": ["model", "version", "model"]}, {"compare": ["version", "model"]}),
     ],
 )
 def test_the_settings_of_each_kind(kind, sent, stored):
@@ -114,6 +118,12 @@ def test_the_settings_of_each_kind(kind, sent, stored):
         ("route_path", {"network": "default", "backup_via": {}}, "backup_via: Choose the devices"),
         ("route_path", {"network": "default", "next_hop": "192.0.2.1"}, "not a setting"),
         ("default_route", {"learned": "rip"}, "static, ospf or bgp"),
+        # Which device is active is said by choosing devices, never by a name in the settings.
+        ("gateway_active", {"active": "dist-01"}, "not a setting"),
+        ("pair_health", {"partner": "fw-02"}, "not a setting"),
+        ("pair_alike", {"compare": []}, "compared on"),
+        ("pair_alike", {"compare": ["hostname"]}, "compared on"),
+        ("pair_alike", {"compare": "vlans"}, "compared on"),
     ],
 )
 def test_what_each_kind_refuses(kind, sent, says):
@@ -122,9 +132,11 @@ def test_what_each_kind_refuses(kind, sent, says):
 
 
 def test_every_kind_is_covered_by_the_two_tables_above():
-    groups = (dc.LINK_KINDS, dc.SHARED_KINDS, dc.SET_KINDS, dc.ROUTING_KINDS)
-    assert set(dc.KINDS) == {kind for group in groups for kind in group} and len(dc.KINDS) == 17
-    assert set(dc.SECOND_SELECTION) == {"linked_to", "root_in_set", "routing_neighbors", "route_path"}
+    groups = (dc.LINK_KINDS, dc.SHARED_KINDS, dc.SET_KINDS, dc.ROUTING_KINDS, dc.REDUNDANCY_KINDS)
+    assert set(dc.KINDS) == {kind for group in groups for kind in group} and len(dc.KINDS) == 20
+    assert set(dc.SECOND_SELECTION) == {"linked_to", "root_in_set", "routing_neighbors", "route_path", "gateway_active"}
+    # Every kind the redundancy module judges can be chosen, and the other way round.
+    assert set(dn.KINDS) == {*dc.REDUNDANCY_KINDS, "root_in_set", "linked_to"}
     # Every kind the routing module judges can be chosen, and the other way round.
     assert set(dr.KINDS) == {*dc.ROUTING_KINDS, "bgp_session"}
     needed = {"same_value": {"value": "model"}, "route_path": {"network": "default"}}
@@ -943,3 +955,95 @@ def test_a_router_id_check_with_nothing_collected_is_not_read(admin):
     assert (result["subject_key"], result["subject_kind"]) == ("router_id:ospf", "set")
     assert result["host_ids"] == sorted([t["a1"], t["a2"], t["b1"]])
     assert all("OSPF never collected" in end["reason"] for end in result["ends"])
+
+
+# ── Running a check of what redundancy should look like ──────────────────────
+
+
+async def _neighbor(source: int, target: int, port: str) -> None:
+    """A row of ``source``'s neighbor table that names ``target`` on ``port``."""
+    await pg_execute(
+        """INSERT INTO topology_links
+               (source_host_id, source_ip, source_interface, target_host_id, target_device_name, target_interface)
+           VALUES ($1, '198.51.100.11', $3, $2, $4, 'Te1/1/1')""",
+        source,
+        target,
+        port,
+        f"neighbor-{target}",
+    )
+
+
+async def _root(host_id: int, root: str, *, is_root: bool = False) -> None:
+    """What a device reports as the spanning tree root of VLAN 20."""
+    await pg_execute("DELETE FROM stp_port_states WHERE host_id = $1", host_id)
+    await pg_execute(
+        """INSERT INTO stp_port_states (host_id, vlan_id, bridge_port, interface_name, root_bridge_id, is_root_bridge)
+           VALUES ($1, 20, 1, 'Te1/0/1', $2, $3)""",
+        host_id,
+        root,
+        int(is_root),
+    )
+
+
+def test_running_a_check_of_a_minimum_number_of_links(admin):
+    t = _tree(admin)
+    check = _make(
+        admin,
+        name="Two uplinks",
+        kind="linked_to",
+        params={"min_links": 2},
+        selection={"groups": [t["b"]]},
+        second_selection={"groups": [t["a"]]},
+    )
+    assert admin.get(f"{API}/{check['id']}/results").json()["evaluated"] is True
+    # Neighbors never collected: not read, neither a pass nor a failure.
+    [unread] = _run(admin, check["id"])["results"]
+    assert (unread["result"], unread["subject_key"], unread["subject_kind"]) == (
+        "not_read",
+        f"linked:{t['b1']}",
+        "device",
+    )
+    assert "its neighbors were never collected" in unread["summary"]
+    # One link of the two needed.
+    asyncio.run(_neighbor(t["b1"], t["a1"], "port1"))
+    [short] = _run(admin, check["id"])["results"]
+    assert (short["result"], short["difference_key"]) == ("fail", "links:1of2")
+    assert short["summary"] == (
+        "edge-fw1.example.com has links to 1 of the 2 devices needed (dist-01.example.com only)"
+    )
+    # The second link is reported by the other side.
+    asyncio.run(_neighbor(t["a2"], t["b1"], "Te1/0/9"))
+    ran = _run(admin, check["id"])
+    assert ran["counts"] == {"fail": 0, "not_read": 0, "excepted": 0, "pass": 1} and ran["warnings"] == []
+    assert ran["results"][0]["host_ids"] == sorted([t["a1"], t["a2"], t["b1"]])
+
+
+def test_running_a_check_of_the_intended_spanning_tree_root(admin):
+    t = _tree(admin)
+    # The firewall group stands for the intended root; the two switches are read.
+    body = {"kind": "root_in_set", "selection": {"groups": [t["b"]]}, "second_selection": {"groups": [t["a"]]}}
+    # One intended root is enough: no warning that there is nothing to compare.
+    assert admin.post(f"{API}/preview", json=body).json()["warnings"] == []
+    check = _make(admin, name="Root of every VLAN", **body)
+    # Nothing collected: each device read has a result of its own, not read.
+    ran = _run(admin, check["id"])
+    assert ran["counts"] == {"fail": 0, "not_read": 2, "excepted": 0, "pass": 0}
+    assert {r["subject_key"] for r in ran["results"]} == {f"root:device:{t['a1']}", f"root:device:{t['a2']}"}
+
+    bridge, other = "24596 0000.5e00.5301", "32788 0000.5e00.5307"
+    asyncio.run(_root(t["b1"], bridge, is_root=True))
+    asyncio.run(_root(t["a1"], bridge))
+    # One of the two devices read was not collected yet: still not read.
+    [partly] = _run(admin, check["id"])["results"]
+    assert (partly["result"], partly["subject_key"]) == ("not_read", "root:20")
+    asyncio.run(_root(t["a2"], bridge))
+    [agreed] = _run(admin, check["id"])["results"]
+    assert (agreed["result"], agreed["subject_kind"]) == ("pass", "vlan")
+    assert agreed["summary"] == "The root of VLAN 20 is edge-fw1.example.com"
+    assert agreed["host_ids"] == sorted([t["a1"], t["a2"]])
+
+    # dist-01 takes the root over: a failure that names it.
+    asyncio.run(_root(t["a1"], other, is_root=True))
+    [taken] = _run(admin, check["id"])["results"]
+    assert (taken["result"], taken["difference_key"]) == ("fail", f"root:20:{t['a1']}")
+    assert taken["summary"] == "The root of VLAN 20 is dist-01.example.com, which is not in the selection"

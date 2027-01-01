@@ -76,6 +76,7 @@ __all__ = [
     "upsert_stp_port_state",
     "delete_stp_port_states_for_host",
     "get_stp_port_states",
+    "get_stp_roots_for_hosts",
     "insert_stp_topology_event",
     "get_stp_topology_events",
     "get_stp_topology_events_count",
@@ -1014,6 +1015,29 @@ async def get_stp_port_states(
                 ORDER BY s.collected_at DESC, s.host_id, s.vlan_id, s.bridge_port
                 LIMIT ?""",
             tuple(params),
+        )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def get_stp_roots_for_hosts(host_ids: Iterable[int]) -> list[dict]:
+    """The spanning tree root each of ``host_ids`` reports per VLAN: one row
+    per host, VLAN and root with ``host_id``, ``vlan_id``,
+    ``root_bridge_id``, ``is_root_bridge`` and the newest ``collected_at``.
+    A host whose spanning tree was never read has no row."""
+    wanted = sorted({int(h) for h in host_ids})
+    if not wanted:
+        return []
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        placeholders = ",".join("?" * len(wanted))
+        cursor = await db.execute(
+            f"""SELECT host_id, vlan_id, root_bridge_id, MAX(is_root_bridge) AS is_root_bridge,
+                       MAX(collected_at) AS collected_at
+                FROM stp_port_states WHERE host_id IN ({placeholders})
+                GROUP BY host_id, vlan_id, root_bridge_id""",  # nosec B608 - placeholders only
+            tuple(wanted),
         )
         return rows_to_list(await cursor.fetchall())
     finally:

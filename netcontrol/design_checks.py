@@ -34,9 +34,15 @@ SET_KINDS: tuple[str, ...] = ("same_value", "root_in_set", "linked_to")
 # What routing should look like (netcontrol/design_routing.py, which also
 # judges ``bgp_session``).
 ROUTING_KINDS: tuple[str, ...] = ("routing_neighbors", "unique_router_id", "ospf_area", "route_path", "default_route")
-KINDS: tuple[str, ...] = (*LINK_KINDS, *SHARED_KINDS, *SET_KINDS, *ROUTING_KINDS)
+# What redundancy should look like (netcontrol/design_redundancy.py, which
+# also judges ``root_in_set`` and ``linked_to``).
+REDUNDANCY_KINDS: tuple[str, ...] = ("gateway_active", "pair_health", "pair_alike")
+KINDS: tuple[str, ...] = (*LINK_KINDS, *SHARED_KINDS, *SET_KINDS, *ROUTING_KINDS, *REDUNDANCY_KINDS)
 # Kinds with one result per device: one device is enough to be judged.
-DEVICE_KINDS: tuple[str, ...] = ("linked_to", "routing_neighbors", "route_path", "default_route")
+DEVICE_KINDS: tuple[str, ...] = ("linked_to", "routing_neighbors", "route_path", "default_route", "pair_health")
+# Kinds whose first selection names an intention (the devices meant to be
+# active, the intended roots): one device is enough there too.
+INTENDED_KINDS: tuple[str, ...] = ("gateway_active", "root_in_set")
 
 # Kinds whose data no collection stores yet: they cannot be chosen. None now.
 NOT_COLLECTED: dict[str, str] = {}
@@ -47,6 +53,7 @@ SECOND_SELECTION: dict[str, str] = {
     "root_in_set": "the devices whose spanning tree is read",
     "routing_neighbors": "the devices to be routing neighbors of",
     "route_path": "the devices the preferred path goes through",
+    "gateway_active": "the devices meant to be standby",
 }
 
 # What a ``same_value`` check can compare.
@@ -61,6 +68,10 @@ MIN_LINKS_MAX = 16
 # default route may be asked to be learned ('' for any way).
 PROTOCOLS: tuple[str, ...] = ("ospf", "bgp")
 LEARNED: tuple[str, ...] = ("", "static", "ospf", "bgp")
+# What the two members of a pair can be compared on: the virtual addresses
+# each holds, the VLANs defined, the software version and the model.
+PAIR_COMPARE: tuple[str, ...] = ("gateways", "vlans", "version", "model")
+PAIR_COMPARE_DEFAULT: tuple[str, ...] = ("gateways", "vlans")
 
 # The yes-or-no settings of each kind, all off unless sent.
 _OPTIONS: dict[str, tuple[str, ...]] = {
@@ -81,6 +92,9 @@ _OPTIONS: dict[str, tuple[str, ...]] = {
     "ospf_area": (),
     "route_path": (),
     "default_route": (),
+    "gateway_active": (),
+    "pair_health": (),
+    "pair_alike": (),
 }
 # The other settings of each kind.
 _SETTINGS: dict[str, tuple[str, ...]] = {
@@ -91,6 +105,7 @@ _SETTINGS: dict[str, tuple[str, ...]] = {
     "unique_router_id": ("protocol",),
     "route_path": ("network", "backup_via"),
     "default_route": ("learned",),
+    "pair_alike": ("compare",),
 }
 
 
@@ -202,6 +217,11 @@ def clean_params(kind: str, raw: object) -> dict[str, Any]:
         if learned not in LEARNED:
             raise ValueError("learned: Choose how the default route is learned: static, ospf or bgp; empty for any way")
         params["learned"] = learned
+    elif kind == "pair_alike":
+        compare = raw.get("compare", list(PAIR_COMPARE_DEFAULT))
+        if not isinstance(compare, list) or not compare or any(what not in PAIR_COMPARE for what in compare):
+            raise ValueError("compare: A list of what the two members are compared on: " + ", ".join(PAIR_COMPARE))
+        params["compare"] = [what for what in PAIR_COMPARE if what in compare]
     return params
 
 

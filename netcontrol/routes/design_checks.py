@@ -8,8 +8,9 @@ switches off and deletes checks, shows the devices a selection covers before
 and after it is saved, and grants, changes and ends exceptions.
 
 ``POST .../{id}/run`` evaluates a check that compares the two ends of a link
-(``netcontrol.design_links``) or says what routing should look like
-(``netcontrol.design_routing``) on the stored data, with no session to any
+(``netcontrol.design_links``), says what routing should look like
+(``netcontrol.design_routing``) or says what redundancy should look like
+(``netcontrol.design_redundancy``) on the stored data, with no session to any
 device, and stores its results in one transaction; ``GET .../{id}/results``
 reads them. The other kinds are not evaluated yet, and nothing runs on a
 schedule or raises an alert yet.
@@ -49,7 +50,7 @@ import routes.database as db
 from fastapi import APIRouter, Body, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from netcontrol import design_checks as dc, design_links as dl, design_routing as dr
+from netcontrol import design_checks as dc, design_links as dl, design_redundancy as dn, design_routing as dr
 from netcontrol.dynamic_groups import (
     DynamicGroupFilterError,
     member_rows,
@@ -205,7 +206,7 @@ def _warnings(kind: str, covered: dict[str, Any]) -> list[str]:
     refusal: the devices may come later."""
     first, second = covered["first"], covered["second"]
     warnings = []
-    if kind in dc.DEVICE_KINDS:
+    if kind in dc.DEVICE_KINDS or kind in dc.INTENDED_KINDS:
         if not first:
             warnings.append(NO_DEVICE.format(what="the devices checked"))
         if kind in dc.SECOND_SELECTION and not second:
@@ -214,8 +215,6 @@ def _warnings(kind: str, covered: dict[str, Any]) -> list[str]:
             warnings.append(NO_DEVICE.format(what="the devices of the backup path"))
     elif len(first) < 2:
         warnings.append(NOTHING_TO_COMPARE)
-    if kind == "root_in_set" and not second:
-        warnings.append(NO_DEVICE.format(what=dc.SECOND_SELECTION[kind]))
     return warnings
 
 
@@ -508,7 +507,8 @@ SWITCHED_OFF = "This check is switched off: switch it on to run it"
 SELECTION_DELETED = "The selection of this check names something since deleted: choose the devices again"
 NO_LINK = "Nothing to compare: no link between the devices of the selection is in the neighbor tables"
 NO_ROUTING = "Nothing to compare: the devices of the selection share no session or network that this check reads"
-EVALUATED = (*dl.KINDS, *dr.KINDS)
+NO_REDUNDANCY = "Nothing to compare: the devices of the selection report nothing that this check reads"
+EVALUATED = (*dl.KINDS, *dr.KINDS, *dn.KINDS)
 _RESULTS = (dl.FAIL, dl.NOT_READ, dl.EXCEPTED, dl.PASS)
 
 
@@ -633,6 +633,39 @@ async def _run_routing(
     return await asyncio.to_thread(_evaluate_routing, check, selections, readings, now)
 
 
+def _evaluate_redundancy(
+    check: dict, selections: dict[str, list[int]], readings: dict[str, Any], now: datetime
+) -> tuple[list[dict[str, Any]], bool]:
+    """Blocking: the results of a redundancy check; whether results were
+    left out as beyond the limit."""
+    data = {**readings, "stp": dn.stp_roots(readings["stp_rows"])}
+    results = dn.evaluate(
+        check["kind"], check["params"], selections, data, now=now, max_age_hours=int(check["max_age_hours"])
+    )
+    return results[: dl.MAX_SUBJECTS], len(results) > dl.MAX_SUBJECTS
+
+
+async def _run_redundancy(
+    check: dict, covered: dict[str, Any], hosts: list[dict], now: datetime
+) -> tuple[list[dict], bool]:
+    """The results of a check of what redundancy should look like, from the
+    stored gateway and pair state, spanning tree roots, neighbor tables and
+    VLAN tables."""
+    kind = check["kind"]
+    selections = {name: [int(host["id"]) for host in covered[name] or []] for name in ("first", "second")}
+    involved = sorted({host_id for chosen in selections.values() for host_id in chosen})
+    captures = dn.captures(kind, check["params"])
+    vlans = kind == "pair_alike" and "vlans" in (check["params"].get("compare") or [])
+    readings: dict[str, Any] = {
+        "hosts": {int(host["id"]): host for host in hosts},
+        "states": await db.get_latest_routing_state_for_hosts(involved, captures) if captures else {},
+        "vlans": await db.get_vlan_ids_for_hosts(involved) if vlans else {},
+        "links": await db.get_topology_links() if kind == "linked_to" else [],
+        "stp_rows": await db.get_stp_roots_for_hosts(involved) if kind == "root_in_set" else [],
+    }
+    return await asyncio.to_thread(_evaluate_redundancy, check, selections, readings, now)
+
+
 @router.post("/{check_id}/run")
 @scoped("refused")
 async def run_check(check_id: int, request: Request) -> dict:
@@ -652,6 +685,8 @@ async def run_check(check_id: int, request: Request) -> dict:
     now = datetime.now(UTC)
     if check["kind"] in dr.KINDS:
         results, cut = await _run_routing(check, covered, hosts, now)
+    elif check["kind"] in dn.KINDS:
+        results, cut = await _run_redundancy(check, covered, hosts, now)
     else:
         results, cut = await _run_links(check, [int(host["id"]) for host in covered["first"]], hosts, now)
     if await db.store_design_check_results(check["id"], results, revision=check["revision"], now=now) is None:
@@ -664,7 +699,8 @@ async def run_check(check_id: int, request: Request) -> dict:
         correlation_id=_corr_id(request),
     )
     shown = await _results(await _found(check_id), request)
-    warnings = [] if results else [NO_ROUTING if check["kind"] in dr.KINDS else NO_LINK]
+    nothing = NO_ROUTING if check["kind"] in dr.KINDS else NO_REDUNDANCY if check["kind"] in dn.KINDS else NO_LINK
+    warnings = [] if results else [nothing]
     return {**shown, "cut_short": cut, "warnings": warnings}
 
 

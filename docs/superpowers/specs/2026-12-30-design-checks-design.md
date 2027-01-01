@@ -4,10 +4,11 @@ Status: proposed, partly built. Built: the three tables, the settings of
 every kind, selections, and the API that creates, reads, changes, copies,
 switches off and deletes checks, shows the devices a selection covers, and
 grants, changes and ends exceptions; and running by hand the kinds that
-compare the two ends of a link and the kinds that say what routing should
-look like, with their results (see "Built so far" and "Routing").
+compare the two ends of a link, the kinds that say what routing should
+look like and the kinds that say what redundancy should look like, with
+their results (see "Built so far", "Routing" and "Redundancy").
 Not built: the schedule, alerts, the confirmation round, and the evaluation
-of `link_subnet`, `gateway_group` and the kinds about a set of devices. The decisions
+of `link_subnet`, `gateway_group` and `same_value`. The decisions
 below were made by the assistant from the code as it stands and have not
 been reviewed by the owner. "Today" marks what the code does now;
 everything else is proposed.
@@ -17,6 +18,8 @@ everything else is proposed.
 `netcontrol/design_checks.py`, `netcontrol/design_links.py` (pure: the
 links, the readings and the comparison of two link ends),
 `netcontrol/design_routing.py` (pure: the routing kinds, see "Routing"),
+`netcontrol/design_redundancy.py` (pure: the redundancy kinds, see
+"Redundancy"),
 `netcontrol/routes/design_checks.py`, `routes/db/design_checks.py`,
 migrations 0273, 0274 and 0280. Where the build settles something this document
 left open:
@@ -26,8 +29,9 @@ left open:
   `link_native_vlan`, `link_port_channel` and `link_ospf` on the stored
   data and replaces the check's results in one transaction; `GET
   .../{id}/results` reads them. Every result holds both ends: device, port,
-  value, when it was read and, for an end not read, why. The routing kinds
-  run the same way ("Routing"). Any other kind answers 409 to a run.
+  value, when it was read and, for an end not read, why. The routing and
+  the redundancy kinds run the same way ("Routing", "Redundancy"). Any
+  other kind answers 409 to a run.
 - **`link_native_vlan`** is a twelfth kind, apart from `link_vlans`, so
   that a platform whose native VLAN is not read still has its allowed
   VLANs compared. It compares two trunks; a link with an access port on
@@ -57,9 +61,10 @@ left open:
   covered now) and `POST .../{id}/copy` (a copy, switched off, without
   results or exceptions). An exception is changed and ended at
   `.../{id}/exceptions/{exception id}`.
-- **Fields.** `selection` and, for `linked_to` and `root_in_set`,
+- **Fields.** `selection` and, for the kinds that have one (`linked_to`,
+  `root_in_set`, `routing_neighbors`, `route_path`, `gateway_active`),
   `second_selection` (the devices to be linked to; the devices whose
-  spanning tree is read). **One end is enough** is `one_end` in `params`.
+  spanning tree is read; the devices meant to be standby). **One end is enough** is `one_end` in `params`.
   **Oldest reading accepted** is `max_age_hours`; the schedule is
   `interval_minutes`.
 - **The preview** shows the devices of each selection and warns when there
@@ -76,7 +81,8 @@ left open:
   subjects no longer covered.
 - **A limited user sees an exception** only when a stored result of its
   subject names devices that are all theirs to read.
-- **Every kind can be saved.** Only the six above are evaluated.
+- **Every kind can be saved.** `link_subnet`, `gateway_group` and
+  `same_value` are not evaluated yet.
 - **A single named device** is a selection whose only way to match is a
   search for one whole name (`^name$`).
 
@@ -239,9 +245,61 @@ Where the build settles something:
 - **Not judged:** VRFs other than the global table, IPv6 sessions, the age
   of the interface addresses, and OSPF timers or authentication.
 
+### Redundancy
+
+What redundancy should look like, judged by
+`netcontrol/design_redundancy.py` on the `gateway` and `pair` routing state
+captures, the spanning tree roots (`stp_port_states`), the neighbor tables
+(`topology_links`) and the VLAN tables (`vlan_definitions`). An intention is
+always said by choosing devices, never by a name or a value in the settings.
+
+| Kind | Passes when | Example | Subject |
+|---|---|---|---|
+| `gateway_active` | For each virtual address (HSRP, VRRP) the chosen devices hold: a device of the selection (meant to be active) reads Active or Master, and the devices of the second selection (meant to be standby) that hold it read Standby or Backup | "dist-01 is meant to be active for 192.0.2.254 and reads Standby; dist-02 is meant to be standby for 192.0.2.254 and reads Active" | The virtual address |
+| `root_in_set` | For each VLAN (or the VLANs named), the root that the devices of the second selection report is a device of the selection: the intended root. One check per root states a different root for different VLANs | "The root of VLAN 20 is access-07, which is not in the selection" | The VLAN |
+| `pair_health` | Every device of the selection is one of a pair whose other unit is ready, and every interface the pair watches is up | "fw-01 has no partner: it runs standalone"; "port1 of fw-01b is down" | The device |
+| `pair_alike` | Both members of a pair are configured alike. Two chosen devices that hold one virtual address are a pair, compared on `compare`: `gateways` (the virtual addresses each holds), `vlans` (the VLANs defined), `version`, `model`; the default is the first two. A device that reports a pair of its own is judged on its units being in sync | "192.0.2.126 is held by dist-01 only; VLAN 30 is defined on dist-01 only"; "The units of fw-01's pair are not in sync: fw-01b" | The pair |
+| `linked_to` | Every device of the selection has links to at least `min_links` different devices of the second selection | "access-07 has links to 1 of the 2 devices needed (dist-01 only)" | The device |
+
+Where the build settles something:
+
+- **Read on.** Gateway groups on the platforms of the `gateway` capture
+  (see `gateway_group` above); the pair on Fortinet FortiOS only (the `pair`
+  capture), so `pair_health` is *not read* on every other platform;
+  spanning tree roots wherever the SNMP spanning tree collection reads
+  them.
+- **A reading that is missing never passes.** A failure is decided from
+  part of the readings only when it is certain: a device meant to be
+  standby that reads Active fails whatever an unread device holds. "No
+  device meant to be standby holds the address" is a failure only once
+  every device of that selection was read; a root that is no device read is
+  a failure only once every intended root was read, since an unread one
+  could be it.
+- **A device that could not be read has a result of its own** (*not
+  read*, with the reason) when it is in no other result, for
+  `gateway_active`, `root_in_set` and `pair_alike`: the addresses, VLANs or
+  pair it is part of are not known.
+- **A third device of a gateway group that listens** is accepted as
+  standby while another device reads Standby. An address every switch
+  answers for (a virtual router with no election) is left out of
+  `gateway_active`. A device in both selections is meant to be active.
+- **The root of a VLAN is tied to a device** by the device that says of
+  itself that it is the root with the same bridge identifier. With **Split
+  by**, the devices read are cut by the value and the root must be an
+  intended root with the same value.
+- **Links are counted from either side** and only when seen within the
+  oldest reading accepted. Too few links is a failure only when the
+  device's own neighbor table was read within that time; a device with no
+  row of its own is *not read*, which is also what a device that reports no
+  neighbor at all gives.
+- **Not judged:** the age of the VLAN tables, the software version and
+  the model; gateway priorities and preempt (they differ by design); pairs
+  of switches that share no virtual address (a stack, a multi-chassis
+  pair): no collection reads their state.
+
 ## Choosing devices
 
-A check holds one selection (two for `linked_to` and `root_in_set`). A
+A check holds one selection (two for the kinds named under "Fields"). A
 selection is one of:
 
 | Selection | Stored as | Follows changes |

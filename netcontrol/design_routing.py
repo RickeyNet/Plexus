@@ -61,7 +61,7 @@ _LABEL = {"ospf": "OSPF", "bgp": "BGP"}
 _SETTLED = {"ospf": ("FULL", "2WAY"), "bgp": ("ESTABLISHED",)}
 # How a route table names the protocol a ``learned`` setting asks for.
 _LEARNED = {"static": "a static route", "ospf": "OSPF", "bgp": "BGP"}
-_NAMED_MAX = 5
+_NAMED_MAX = dl.NAMED_MAX
 
 Result = dict[str, Any]
 Difference = tuple[str, str]
@@ -122,16 +122,6 @@ class _Readings(dl.Readings):
         self._owners: dict[str, set[int]] | None = None
         self._router_ids: dict[str, set[int]] = {}
         self._known: set[int] = set()
-
-    def name(self, host_id: int) -> str:
-        return self.device(_device(host_id))
-
-    def names(self, host_ids: Iterable[int]) -> str:
-        """Device names in a sentence; beyond a few, how many more."""
-        found = sorted({self.name(host_id) for host_id in host_ids})
-        if len(found) > _NAMED_MAX:
-            return ", ".join(found[:_NAMED_MAX]) + f" and {len(found) - _NAMED_MAX} more"
-        return found[0] if len(found) == 1 else ", ".join(found[:-1]) + " and " + found[-1] if found else ""
 
     def _index(self) -> dict[str, set[int]]:
         """Address -> the devices that hold it: the collected interface
