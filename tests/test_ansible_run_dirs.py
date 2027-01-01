@@ -258,22 +258,35 @@ async def test_a_run_that_fails_partway_keeps_the_lines_it_had(backend, tmp_path
     assert not backend._ACTIVE_RUN_DIRS
 
 
-async def test_a_run_cut_off_keeps_the_lines_it_had_and_takes_no_later_one(backend, tmp_path, monkeypatch):
+@pytest.mark.parametrize("callback_fails", [False, True], ids=["healthy-log", "first-event-raises"])
+async def test_a_run_cut_off_keeps_the_lines_it_had_and_takes_no_later_one(
+    backend, tmp_path, monkeypatch, callback_fails
+):
     import asyncio
     import threading
 
     monkeypatch.setattr(backend.tempfile, "tempdir", str(tmp_path))
     release = threading.Event()
-    run_ended = threading.Event()
+    cleaned = threading.Event()
+    remove_run_dir = backend.remove_run_dir
+    cancel_requested = None
+    runner_saw_stop: list[bool] = []
+
+    def record_cleanup(path):
+        remove_run_dir(path)
+        cleaned.set()
+
+    monkeypatch.setattr(backend, "remove_run_dir", record_cleanup)
 
     def fake_run(**kwargs):
-        try:
-            kwargs["event_handler"](_ok("u1", "one"))
-            release.wait(_WAIT)
+        nonlocal cancel_requested
+        cancel_requested = kwargs["cancel_callback"]
+        kwargs["event_handler"](_ok("u1", "one"))
+        if release.wait(_WAIT):
+            runner_saw_stop.append(cancel_requested())
             # The job is gone by now: this line belongs to no log.
             kwargs["event_handler"](_ok("u2", "late"))
-        finally:
-            run_ended.set()
+        return types.SimpleNamespace(status="canceled", events=[])
 
     delivered: list[str] = []
     first_delivered = asyncio.Event()
@@ -282,6 +295,8 @@ async def test_a_run_cut_off_keeps_the_lines_it_had_and_takes_no_later_one(backe
         delivered.append(event.message)
         if event.message == "OK: one":
             first_delivered.set()
+            if callback_fails:
+                raise RuntimeError("log unavailable")
 
     monkeypatch.setattr(backend.ansible_runner, "run", fake_run, raising=False)
     task = asyncio.create_task(
@@ -289,17 +304,26 @@ async def test_a_run_cut_off_keeps_the_lines_it_had_and_takes_no_later_one(backe
     )
     try:
         await asyncio.wait_for(first_delivered.wait(), _WAIT)
+        # The first streamed event follows the launch notice. A broken log
+        # should already be asking the runner to stop, before the user does.
+        stop_before_cancel = cancel_requested and cancel_requested()
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-        assert "OK: one" in delivered
+        assert stop_before_cancel is callback_fails
+        assert cancel_requested() is True
+        assert delivered[1:] == ["OK: one"]
+        # The runner has not yet polled the callback or released its files.
+        (run_dir,) = tmp_path.glob(backend.RUN_DIR_PREFIX + "*")
+        assert str(run_dir) in backend._ACTIVE_RUN_DIRS
+        assert (run_dir / "inventory" / "hosts.json").is_file()
     finally:
         release.set()
-        await asyncio.to_thread(run_ended.wait, _WAIT)
-    # Let anything the thread scheduled on the loop run.
-    await asyncio.sleep(0.05)
+        assert await asyncio.to_thread(cleaned.wait, _WAIT)
+    assert runner_saw_stop == [True]
     assert "OK: late" not in delivered
     assert not backend._ACTIVE_RUN_DIRS
+    assert not run_dir.exists()
 
 
 # ── The job log of an Ansible job (database) ─────────────────────────────────

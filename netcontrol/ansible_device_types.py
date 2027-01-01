@@ -73,10 +73,6 @@ UNSUPPORTED_DEVICE_TYPES: dict[str, str] = {
         "the paloaltonetworks.panos collection has no SSH plugin for the connection "
         "Plexus sets, and its modules need a Python library the image does not include."
     ),
-    "aruba_aoscx": (
-        "the arubanetworks.aoscx collection is not in the image: most of its modules "
-        "need a Python library the image does not include."
-    ),
 }
 
 
