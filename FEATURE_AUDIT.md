@@ -327,8 +327,9 @@ Bugs found by reading the code (not run):
 7. `post_check_failures` is counted but never sets the final status.
 8. Re-running a failed deployment captures "pre" again; rollback uses the
    newest, partly changed config.
-9. A restart leaves deployments `executing`, `verifying` or `rolling-back`;
-   they cannot be run, rolled back or deleted (no startup reset found).
+9. A restart can still leave deployments `executing` or `rolling-back`.
+   Fixed for `verifying`: startup marks interrupted verification as
+   `verification_failed` so the deployment can be rolled back.
 10. Fixed: rollback is refused during `post-check`, including when a retry
     reaches that phase while the rollback request is in progress.
 11. Recurring windows are worked out in UTC: they move an hour at daylight

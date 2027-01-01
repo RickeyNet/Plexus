@@ -232,7 +232,9 @@ or `verification_failed`. You can roll back whether verification passed or faile
 
 During `post-check` or `verifying`, Plexus refuses rollback and asks you to
 wait for the check to finish. Verification starts right after a successful
-run and takes a little over 60 seconds.
+run and takes a little over 60 seconds. On startup, Plexus marks interrupted
+checks `verification_failed` so you can roll back. If another server is still
+verifying the deployment, you must wait for it to finish.
 
 Only one rollback runs for a deployment at a time. If two people ask at
 once, one rollback starts and the other request gets "Deployment is already
@@ -256,7 +258,7 @@ back** and **Failed**.
 | `completed` | Green | Every host took the commands. Verification follows. |
 | `verifying` | Blue | Waiting for, or running, the verification checks. |
 | `verified` | Green | Every verification check passed. |
-| `verification_failed` | Red | A drift check failed or a metric shows a concern. |
+| `verification_failed` | Red | A check failed, a metric showed a concern, or a restart interrupted verification. |
 | `failed` | Red | A pre-check failed, at least one host failed, or a rollback failed. |
 | `rolling-back` | Blue | Rollback is running. |
 | `rolled-back` | Amber | Rollback ran on every host without an error. A host that still differs is reported only in the progress window; its rollback checkpoint still shows `passed`. |
