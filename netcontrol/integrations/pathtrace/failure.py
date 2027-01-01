@@ -3302,11 +3302,17 @@ def _result(tracer: FailureTracer, present: dict, after: dict) -> dict[str, Any]
         for side, direction in (("request", request), ("reply", reply)):
             if direction["result"] == NOT_AFFECTED and after[side]["verdict"] != ALLOWED:
                 direction["result"] = _OF_VERDICT[after[side]["verdict"]]
-    worst, summary = request["result"], request["summary"]
+    worst = request["result"]
     if reply is not None and _RANK[reply["result"]] > _RANK[worst]:
-        worst, summary = reply["result"], f"Replies: {reply['summary']}"
-    result["result"], result["label"] = worst, RESULTS[worst]
-    result["summary"] = f"{RESULTS[worst]}. {summary}"
+        worst = reply["result"]
+        if worst == BLOCKED_NEW and present["reply"] == after["reply"]:
+            label, summary = "Replies already blocked", reply["summary"]
+        else:
+            label, summary = RESULTS[worst], f"Replies: {reply['summary']}"
+    else:
+        label, summary = RESULTS[worst], request["summary"]
+    result["result"], result["label"] = worst, label
+    result["summary"] = f"{label}. {summary}"
     if worst == NOT_AFFECTED:
         result["simulated"] = None
     return result
@@ -3387,8 +3393,13 @@ def simulate(
                     "summary": " ".join(dict.fromkeys(d["summary"] for d in directions)),
                 }
         overall = _combined({o["result"] for o in outcomes}, present["verdict"])
-        result["result"], result["label"] = overall, RESULTS[overall]
-        result["summary"] = f"{RESULTS[overall]}. " + " ".join(
+        label = RESULTS[overall]
+        if overall == BLOCKED_NEW:
+            # The outcomes may agree that traffic is blocked but differ on where.
+            labels = {o["label"] for o in outcomes if o["result"] == overall}
+            label = labels.pop() if len(labels) == 1 else "Blocked"
+        result["result"], result["label"] = overall, label
+        result["summary"] = f"{label}. " + " ".join(
             f"{' '.join(o['assumptions'])} {o['summary']}" for o in outcomes
         )
     if pending or max(counts.values()) > MAX_PATHS:
