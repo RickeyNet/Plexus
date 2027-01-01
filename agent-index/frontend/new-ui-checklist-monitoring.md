@@ -96,13 +96,15 @@ The Monitoring and device page rows of [new-ui-checklist.md](new-ui-checklist.md
 #### Configure
 
 - [x] tab: Rules (default), Suppressions, SLA Targets, OID Profiles (each needs `monitoring`), Graphs (needs `graph-templates`)
-- [x] filter: Rules Kind (All kinds, Metric rules, Baseline rules, Running state checks, Syslog rules, Trap rules, Vendor alert feeds)
+- [x] filter: Rules Kind (All kinds, Metric rules, Baseline rules, Running state checks, Design checks, Syslog rules, Trap rules, Vendor alert feeds) — the Design checks choice was not seen with the new interface on
 - [x] action: + New Rule, Edit, Disable or Enable and Delete on a metric rule
 - [x] dialog: Create and Edit Alert Rule (with Test rule over the last hours)
 - [x] action: + New Baseline Rule, Edit, Disable or Enable and Delete
 - [x] dialog: Create and Edit Baseline Rule
 - [x] action: + New Check, Run now, Edit, Disable or Enable and Delete on a running state check; sign-in for a check needs modify access to `jobs`
 - [x] dialog: Create and Edit Running State Check; check results — every device reads "NOT READ: no service credential"; a passing or failing result was not seen
+- [ ] action: + New Check, Suggest Checks, Run now, Edit, Copy, Disable or Enable and Delete on a design check (with modify access to `monitoring` and no inventory group limit)
+- [ ] dialog: Create and Edit Design Check (with the devices covered now); the results of a design check with its History and Exceptions views, Accept this failure and End; Suggested Design Checks with Accept selected, Reject selected and Offer again
 - [x] action: + New Syslog Rule, Edit (not built-in), Disable or Enable and Delete
 - [x] dialog: Create and Edit Syslog Rule (with Test Message)
 - [x] action: Scope on a built-in syslog or trap rule, opens Scope and channels (shown with modify access)

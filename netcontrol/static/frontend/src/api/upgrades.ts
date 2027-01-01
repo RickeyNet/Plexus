@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { ApiError, apiRequest, getCsrfToken } from './client';
 import { invalidateHostFacts } from './inventory';
-import type { StateCapture, StateHostDiff } from './stateCaptures';
+import type { DesignCheckChange, DesignCheckRule, StateCapture, StateHostDiff } from './stateCaptures';
 
 /**
  * Refetches what a campaign websocket event says the server changed.
@@ -330,6 +330,8 @@ export interface UpgradeCampaignOptions {
   skip_health_check?: boolean;
   // Wait for an operator's Commit after the reload and every check pass.
   hold_before_commit?: boolean;
+  // Run the design checks covering each device before and after its reload.
+  design_checks?: DesignCheckRule;
   // In-service upgrade: IOS-XE dual-sup chassis / SVL (install activate issu),
   // NX-OS where the switch's own impact check allows it (non-disruptive).
   issu?: boolean;
@@ -559,6 +561,8 @@ export interface UpgradeDeviceState {
   reasons: string[];
   commit_deadline: string | null;
   override: { by: string; reason: string } | null;
+  /** What the design checks covering the device said before and after (null: not compared). */
+  design_checks?: DesignCheckChange | null;
   /** Config Backups records taken with the two captures (null: none). */
   before_backup_id: number | null;
   after_backup_id: number | null;

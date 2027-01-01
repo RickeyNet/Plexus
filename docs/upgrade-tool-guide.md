@@ -458,6 +458,16 @@ Juniper Junos devices are read on the same areas, except err-disabled ports, whi
 
 For the upgrade, a routing neighbor or an interface that was up must come back, and the routes may fall by 10 percent at most; a lost default route always fails. The MAC and ARP tables are shown but not judged, because a reload clears them. A reading that was not made before Activate is not judged, and an area that was read before and cannot be read after fails the comparison.
 
+#### Design checks around the upgrade
+
+A campaign can also run the [design checks](design-checks.md) that cover each device before Activate and after its reload. Tick **Run design checks before and after** when you create or edit the campaign (`design_checks` in its options). It applies to devices that are in the inventory; a device added by address only is covered by no check.
+
+Plexus reads the device once more on the session it already holds, before the activate commands and again once the state is back after the reload, and runs the checks each time. The device's **State** view lists what newly failed, what failed before too, what is fixed and what was not read, as described in [the deployments guide](deployments.md#design-checks-before-and-after). A check that already failed before the upgrade is not blamed on it.
+
+With **A new design check failure fails the comparison** (`fail_on_new`), a check that newly fails counts like a loss in the state: the device is read again until the settle time is over, and is then held or failed as for any other difference. Without it, what newly fails is shown and logged only. A check that could not be read never fails the comparison. Each read adds up to a few minutes per device, which counts against the time the switch leaves before its auto-abort timer runs out.
+
+Running Verify again later compares with the same run from before the reload; a new Activate replaces it. **Commit** on a held device reads the device and runs the design checks once more: while a check still newly fails, the commit needs a reason, as for any other difference.
+
 ### Step 4. Verify each switch
 
 Click **Verify upgrade** any time after the reload. The tool reconnects to each device and confirms the running version matches the target image. It then reads `show redundancy` and `show module` once and fails the device when:

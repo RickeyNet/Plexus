@@ -3837,6 +3837,7 @@ async def create_deployment(
     description: str = "",
     created_by: str = "",
     state_checks: str = "",
+    design_checks: str = "",
 ) -> int:
     db = await _dbcore.get_db()
     try:
@@ -3844,8 +3845,8 @@ async def create_deployment(
             """INSERT INTO deployments
                (name, description, group_id, credential_id, change_type,
                 proposed_commands, template_id, risk_analysis_id, host_ids,
-                created_by, state_checks, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))""",
+                created_by, state_checks, design_checks, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))""",
             (
                 name,
                 description,
@@ -3858,6 +3859,7 @@ async def create_deployment(
                 host_ids,
                 created_by,
                 state_checks,
+                design_checks,
             ),
         )
         await db.commit()

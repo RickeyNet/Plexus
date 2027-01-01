@@ -744,9 +744,14 @@ def test_running_a_link_check_stores_a_result_with_both_ends(admin):
         "results": [],
     }
 
+    [listed] = admin.get(API).json()
+    assert listed["evaluated"] and listed["counts"] == {"fail": 0, "not_read": 0, "excepted": 0, "pass": 0}
+
     ran = _run(admin, check["id"])
     key = f"link:{t['a1']}:te1/0/1|{t['a2']}:te1/0/2"
     assert ran["counts"] == {"fail": 1, "not_read": 0, "excepted": 0, "pass": 0}
+    # The list counts the results as the results do.
+    assert admin.get(API).json()[0]["counts"] == ran["counts"]
     assert ran["warnings"] == [] and not ran["cut_short"] and ran["last_run_at"]
     [result] = ran["results"]
     assert (result["subject_key"], result["subject_kind"], result["result"]) == (key, "link", "fail")
@@ -850,6 +855,9 @@ def test_a_limited_user_sees_only_results_whose_devices_are_all_theirs(admin):
     assert seen.json()["counts"] == {"fail": 1, "not_read": 0, "excepted": 0, "pass": 0}
     assert [r["host_ids"] for r in seen.json()["results"]] == [[t["a1"], t["a2"]]]
     assert "edge-fw1" not in seen.text
+    # The list counts for them what the results list for them.
+    assert limited.get(API).json()[0]["counts"] == seen.json()["counts"]
+    assert admin.get(API).json()[0]["counts"]["fail"] == 2
     # A run covers devices by a filter, so it is not theirs to start.
     assert limited.post(f"{path}/run").status_code == 403
     assert len(admin.get(f"{path}/results").json()["results"]) == 2

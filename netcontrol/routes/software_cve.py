@@ -343,11 +343,8 @@ async def run_cve_enrichment(job_id: str | None, user: str, evaluate: Evaluate) 
         result = {"status": "failed", "message": message, "counts": {}, "errors": [message]}
     finally:
         _running = False
-    if job_id:
-        if result["status"] == "failed":
-            background_jobs.finish_job(job_id, "failed", error=result["message"], result=result)
-        else:
-            background_jobs.finish_job(job_id, result["status"], result=result)
+    # The outcome is recorded before the job ends: whoever sees the job
+    # finished and reads the settings next must find this run there.
     try:
         await db.set_software_settings(
             {
@@ -360,6 +357,11 @@ async def run_cve_enrichment(job_id: str | None, user: str, evaluate: Evaluate) 
         await _audit("software", "cve_enrichment", user=user, detail=f"status={result['status']} {result['message']}")
     except Exception as exc:  # noqa: BLE001 - recording the outcome must not raise
         LOGGER.warning("software: could not record the CVE enrichment run: %s", type(exc).__name__)
+    if job_id:
+        if result["status"] == "failed":
+            background_jobs.finish_job(job_id, "failed", error=result["message"], result=result)
+        else:
+            background_jobs.finish_job(job_id, result["status"], result=result)
     return result
 
 

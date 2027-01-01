@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiRequest } from './client';
-import type { StateChecks } from './stateCaptures';
+import type { DesignCheckRule, StateChecks } from './stateCaptures';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -104,6 +104,8 @@ export interface DeploymentCreatePayload {
   host_ids?: number[];
   /** The server's defaults when left out. */
   state_checks?: StateChecks;
+  /** Off when left out. */
+  design_checks?: DesignCheckRule;
 }
 
 export interface DeploymentDriftEvent {

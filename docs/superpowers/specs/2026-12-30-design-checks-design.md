@@ -167,6 +167,19 @@ left open:
   `same_value` are not evaluated yet.
 - **A single named device** is a selection whose only way to match is a
   search for one whole name (`^name$`).
+- **The screen.** Kind **Design checks** on **Configure > Rules**
+  (`DesignChecksTab.tsx` with `DesignCheckModal.tsx`,
+  `DesignCheckResultsModal.tsx` and `DesignSuggestionsModal.tsx` in
+  `netcontrol/static/frontend/src/pages/Monitoring/`; pure parts in
+  `designChecks.ts`, hooks in `src/api/designChecks.ts`): the list with the
+  counts of each check (`counts` and `evaluated` in the list answer), the
+  form with the preview of each selection, the results with every device
+  side by side and links to the device page and the map, the history, the
+  exceptions (grant and end; the reason and the end date are changed by the
+  API only) and the suggestions. The selection's criteria are the dynamic
+  group builder (`components/DynamicGroupFilterBuilder.tsx`). An edit sends
+  only the fields changed, so a stored selection the form cannot show in
+  full is not sent back altered. The user guide is `docs/design-checks.md`.
 
 ## Why
 
@@ -802,7 +815,9 @@ chosen, and no later step turns a decided result into another one.
 | 8 | **MTU.** The `mtu` column, read in the device collection per platform, `link_mtu`. | The example; a platform whose MTU is not read is *not read*. |
 | 9 | **The screen and the guide.** Kind **Design checks** on the rules page, the form with its live preview, results side by side, exceptions; the user guide with the table of what each platform is read for, and the per-vendor state in `docs/vendor-monitoring-coverage.md`. | Every result and reason in this document can be reached and read on the screen. |
 
-Until step 9 the checks are API only.
+Until step 9 the checks were API only; the screen and the guide are built
+("Built so far"). The per-vendor state in
+`docs/vendor-monitoring-coverage.md` is not written.
 
 ## Decisions taken without the owner
 

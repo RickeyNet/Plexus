@@ -66,7 +66,7 @@ from netcontrol.endpoint_tracking import has_link
 from netcontrol.integrations.pathtrace.platforms import interface_addresses
 from netcontrol.integrations.pathtrace.route_tables import interface_key
 from netcontrol.interface_rules import normalize_interface_name
-from netcontrol.managed_targets import ADDRESS_AWAITING_CONFIRMATION, may_send_credential
+from netcontrol.managed_targets import ADDRESS_AWAITING_CONFIRMATION, may_send_credential, send_refusal
 from netcontrol.object_scope import ObjectScope, request_scope, require_group, require_host_ids, scoped
 from netcontrol.routes import background_jobs
 from netcontrol.routes.device_config import store_device_config
@@ -300,58 +300,88 @@ def _capture_host(host: dict, credential: dict) -> dict[str, Any]:
     (``None``: not read; ``skipped`` is never set: every type gets commands,
     and it is kept so a caller reads one shape).
     """
-    outcome: dict[str, Any] = {"skipped": False, "routes": None, "config": None, "config_full": "", "errors": []}
-    outcome.update(dict.fromkeys(TABLE_PARTS))
     # The type may be autodetected on connect, so the commands follow the resolved one.
     conn, resolved_type = _open_netmiko_session(host, credential)
-    outcome["device_type"] = resolved_type
     try:
-        route_commands, config_command, full_config_command = _commands(resolved_type)
-        try:
-            text, count = read_route_table(conn, route_commands, _READ_TIMEOUT_SECONDS)
-            if _is_route_table(text):
-                outcome["routes"] = (text, count)
-            else:
-                outcome["errors"].append("Route table not read: the device printed no table")
-        except Exception as exc:  # noqa: BLE001 - the configuration is still read
-            outcome["errors"].append(f"Route table not read ({_error_text(exc)})")
-        try:
-            output = str(conn.send_command(config_command, read_timeout=_READ_TIMEOUT_SECONDS) or "")
-            # The same check as a route table: output, not the error a device prints.
-            if _is_route_table(output):
-                outcome["config"] = output
-            else:
-                outcome["errors"].append("Configuration not read: the device printed no configuration")
-        except Exception as exc:  # noqa: BLE001 - recorded in the collection report
-            outcome["errors"].append(f"Configuration not read ({_error_text(exc)})")
-        if outcome["config"] and full_config_command:
-            # The form Config Backups search reads; the plain one is stored without it.
-            try:
-                output = str(
-                    conn.send_command(full_config_command, read_timeout=_FULL_CONFIG_READ_TIMEOUT_SECONDS) or ""
-                )
-                if _is_route_table(output):
-                    outcome["config_full"] = output
-            except Exception as exc:  # noqa: BLE001 - the plain configuration is stored
-                outcome["errors"].append(f"Configuration with defaults not read ({_error_text(exc)})")
-        driver = _table_driver(resolved_type)
-        _read_part(outcome, "vlans", "VLAN table", lambda: _read_vlans(conn, driver, outcome["config"]))
-        _read_part(outcome, "interfaces", "Port table", lambda: _read_interfaces(conn, driver))
-        _read_part(outcome, "neighbors", "Neighbor table", lambda: _read_neighbors(conn, driver))
-        _read_part(outcome, "macs", "MAC table", lambda: _read_macs(conn, driver))
-        # Last: a read that times out here costs no other part. Bounded, so
-        # one slow device does not hold the session to its limit.
-        try:
-            outcome["routing_state"] = read_routing_state(
-                conn, resolved_type, _READ_TIMEOUT_SECONDS, budget_seconds=_ROUTING_STATE_BUDGET_SECONDS
-            )
-        except Exception as exc:  # noqa: BLE001 - recorded in the collection report
-            outcome["errors"].append(f"Routing state not read ({_error_text(exc)})")
+        return _read_session(conn, resolved_type)
     finally:
         try:
             conn.disconnect()
         except Exception:  # noqa: BLE001 - best-effort teardown
             LOGGER.debug("inventory collection: disconnect failed for %s", host.get("ip_address"))
+
+
+def _read_session(conn: Any, resolved_type: str, *, budget_seconds: float | None = None) -> dict[str, Any]:
+    """Blocking: what ``_capture_host`` reads, on a session the caller holds
+    and keeps (no login, no disconnect). The same shape is returned.
+
+    ``budget_seconds``: for a caller that goes on using the session (an
+    upgrade). A thread cannot be stopped from outside, so the time is
+    bounded here: once it is over, each part not yet begun is left out with
+    an error, and the function returns before the caller sends anything
+    else. The part being read ends by its own read timeout."""
+    outcome: dict[str, Any] = {"skipped": False, "routes": None, "config": None, "config_full": "", "errors": []}
+    outcome.update(dict.fromkeys(TABLE_PARTS))
+    outcome["device_type"] = resolved_type
+    deadline = None if budget_seconds is None else time.monotonic() + budget_seconds
+
+    def late(label: str) -> bool:
+        if deadline is None or time.monotonic() < deadline:
+            return False
+        outcome["errors"].append(f"{label} not read: the time for this read was over")
+        return True
+
+    route_commands, config_command, full_config_command = _commands(resolved_type)
+    try:
+        text, count = read_route_table(conn, route_commands, _READ_TIMEOUT_SECONDS)
+        if _is_route_table(text):
+            outcome["routes"] = (text, count)
+        else:
+            outcome["errors"].append("Route table not read: the device printed no table")
+    except Exception as exc:  # noqa: BLE001 - the configuration is still read
+        outcome["errors"].append(f"Route table not read ({_error_text(exc)})")
+    try:
+        output = (
+            ""
+            if late("Configuration")
+            else str(conn.send_command(config_command, read_timeout=_READ_TIMEOUT_SECONDS) or "")
+        )
+        # The same check as a route table: output, not the error a device prints.
+        if _is_route_table(output):
+            outcome["config"] = output
+        elif deadline is None or time.monotonic() < deadline:
+            outcome["errors"].append("Configuration not read: the device printed no configuration")
+    except Exception as exc:  # noqa: BLE001 - recorded in the collection report
+        outcome["errors"].append(f"Configuration not read ({_error_text(exc)})")
+    if outcome["config"] and full_config_command and not late("Configuration with defaults"):
+        # The form Config Backups search reads; the plain one is stored without it.
+        try:
+            output = str(conn.send_command(full_config_command, read_timeout=_FULL_CONFIG_READ_TIMEOUT_SECONDS) or "")
+            if _is_route_table(output):
+                outcome["config_full"] = output
+        except Exception as exc:  # noqa: BLE001 - the plain configuration is stored
+            outcome["errors"].append(f"Configuration with defaults not read ({_error_text(exc)})")
+    driver = _table_driver(resolved_type)
+    parts: tuple[tuple[str, str, Callable[[], list[dict] | None]], ...] = (
+        ("vlans", "VLAN table", lambda: _read_vlans(conn, driver, outcome["config"])),
+        ("interfaces", "Port table", lambda: _read_interfaces(conn, driver)),
+        ("neighbors", "Neighbor table", lambda: _read_neighbors(conn, driver)),
+        ("macs", "MAC table", lambda: _read_macs(conn, driver)),
+    )
+    for key, label, read in parts:
+        if not late(label):
+            _read_part(outcome, key, label, read)
+    # Last: a read that times out here costs no other part. Bounded, so
+    # one slow device does not hold the session to its limit.
+    if late("Routing state"):
+        return outcome
+    left = _ROUTING_STATE_BUDGET_SECONDS
+    if deadline is not None:
+        left = min(left, max(deadline - time.monotonic(), 0.0))
+    try:
+        outcome["routing_state"] = read_routing_state(conn, resolved_type, _READ_TIMEOUT_SECONDS, budget_seconds=left)
+    except Exception as exc:  # noqa: BLE001 - recorded in the collection report
+        outcome["errors"].append(f"Routing state not read ({_error_text(exc)})")
     return outcome
 
 
@@ -502,6 +532,68 @@ async def _collect_host(host: dict, credential: dict, rename_lock: asyncio.Lock)
         return _host_result("Capture not saved; see the server log")
     errors = outcome.get("errors") or []
     return _host_result("; ".join(errors) or None, stored=stored)
+
+
+async def _after_collection(neighbors: bool) -> None:
+    """What a read outside a collection run owes the map, as a run does once."""
+    if neighbors:
+        try:
+            await db.resolve_topology_target_host_ids()
+        except Exception as exc:  # noqa: BLE001 - the links stay, unresolved
+            LOGGER.warning("inventory collection: target host id resolution failed: %s", redact_value(str(exc)))
+    invalidate_topology_cache()
+
+
+async def collect_for_change(hosts: list[dict], credential: dict, *, deferred: bool = False) -> dict[int, str | None]:
+    """Read and store ``hosts`` once more, around a change (a deployment:
+    ``netcontrol/routes/change_checks.py``), so that what is compared was
+    read at that time. One read-only session per host, as a collection run
+    opens; it records no run. Returns host id -> why it was not read (None:
+    read). ``deferred``: the work runs for the credential's stored owner,
+    and the address rule of ``managed_targets`` is the stricter one. Never
+    raises."""
+    rename_lock = asyncio.Lock()
+    problems: dict[int, str | None] = {}
+    neighbors = False
+
+    async def one(host: dict) -> None:
+        nonlocal neighbors
+        host_id = int(host["id"])
+        if not _collectable(host):
+            problems[host_id] = "This device type has no command line"
+        elif refusal := send_refusal(host, credential, deferred=deferred):
+            problems[host_id] = refusal
+        else:
+            outcome = await _collect_host(host, credential, rename_lock)
+            neighbors = neighbors or bool(outcome["neighbors"])
+            read = any(outcome[part] for part in PARTS)
+            problems[host_id] = None if read else str(outcome["error"] or "Not read")
+
+    await asyncio.gather(*(one(host) for host in hosts))
+    if any(problem is None for problem in problems.values()):
+        await _after_collection(neighbors)
+    return problems
+
+
+async def collect_on_session(host: dict, conn: Any, device_type: str) -> str | None:
+    """Read and store ``host`` (its inventory row, whole: what is stored
+    may rename it) once more on the session ``conn`` the caller holds and
+    keeps (an upgrade, around its reload). Returns why it was not read
+    (None: read). Never raises.
+
+    It returns only when the thread that reads has left the session: the
+    caller sends its own commands on it next. So there is no timeout around
+    the thread; the read bounds itself (``_read_session``)."""
+    try:
+        outcome = await asyncio.to_thread(_read_session, conn, device_type, budget_seconds=_SSH_TIMEOUT_SECONDS)
+        stored = await _store_host(host, outcome, asyncio.Lock())
+    except Exception as exc:  # noqa: BLE001 - a failed read must not stop the upgrade
+        LOGGER.warning("inventory collection: read on session failed for %s: %s", _host_label(host), type(exc).__name__)
+        return "Not read; see the server log"
+    if not any(stored.values()):
+        return "; ".join(outcome.get("errors") or []) or "Not read"
+    await _after_collection(bool(stored.get("neighbors")))
+    return None
 
 
 def _scope_text(group_id: int | None, host_ids: list[int] | None) -> str:

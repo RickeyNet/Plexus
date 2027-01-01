@@ -5,6 +5,7 @@ import { useUpgradeDeviceState, type UpgradeDeviceState } from '@/api/upgrades';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 import { formatBackendDateTime } from '@/lib/datetime';
+import { DesignChecksChange } from '@/pages/StateCaptures/DesignChecksChange';
 import { differenceSummary } from '@/pages/StateCaptures/stateCaptures';
 import { StateHostDiffs } from '@/pages/StateCaptures/StateHostDiffs';
 
@@ -14,6 +15,7 @@ export function UpgradeStateSection({ campaignId, deviceId }: { campaignId: numb
   const state = query.data;
   return (
     <div>
+      {state?.design_checks && <DesignChecksChange result={state.design_checks} waiting="" />}
       <h4 style={{ margin: '0 0 0.5rem' }}>State Before and After</h4>
       {query.isError && !state ? (
         <QueryError what="the state of the device" query={query} />
