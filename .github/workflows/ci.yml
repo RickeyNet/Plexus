@@ -488,8 +488,9 @@ jobs:
 
   # The Windows server agent (deploy/windows/server-agent) is written for
   # Windows PowerShell 5.1, the version Windows Server ships, so its tests run
-  # under that (shell: powershell), not PowerShell 7. Every reader is mocked:
-  # nothing on the runner is read, installed as a task, or sent.
+  # under that (shell: powershell), not PowerShell 7. Pester mocks the readers.
+  # The lifecycle step installs, restarts, updates and removes the real service
+  # on the runner and receives its reports over HTTPS on localhost.
   windows-agent:
     needs: changes
     if: needs.changes.outputs.backend == 'true'

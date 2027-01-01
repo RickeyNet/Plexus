@@ -272,11 +272,16 @@ function Get-PlexusStorageCheck {
         $items = @(foreach ($row in $rows) { Get-PlexusStorageItem $row $ClassName })
         # Don't let healthy disks crowd a failure out of the bounded report.
         $rank = @{ failed = 0; degraded = 1; unknown = 2; healthy = 3 }
-        return [ordered]@{
+        $check = [ordered]@{
             status = 'ok'
             total  = $rows.Count
             items  = @($items | Sort-Object { $rank[$_.health] }, { $_.name } | Select-Object -First $Limit)
         }
+        if ($rows.Count -gt $Limit) {
+            # Count the full read, including devices omitted from the detail list.
+            $check.healthy_count = $items.Where({ $_.health -eq 'healthy' }).Count
+        }
+        return $check
     } catch {
         Write-PlexusFailure $ClassName $_
         return [ordered]@{ status = 'error' }
@@ -1271,8 +1276,7 @@ function Assert-PlexusFileProtected {
     }
 }
 
-function Protect-PlexusAgentFile {
-    param([Parameter(Mandatory)][string]$Path)
+function New-PlexusPrivateFileSecurity {
     $security = New-Object System.Security.AccessControl.FileSecurity
     $security.SetOwner((New-Object System.Security.Principal.SecurityIdentifier $script:AdministratorsSid))
     $security.SetAccessRuleProtection($true, $false)
@@ -1281,6 +1285,12 @@ function Protect-PlexusAgentFile {
         $rule = New-Object System.Security.AccessControl.FileSystemAccessRule $account, 'FullControl', 'Allow'
         $security.AddAccessRule($rule)
     }
+    return $security
+}
+
+function Protect-PlexusAgentFile {
+    param([Parameter(Mandatory)][string]$Path)
+    $security = New-PlexusPrivateFileSecurity
     $reader = [System.Security.Principal.SecurityIdentifier]::new($script:ServiceSid)
     $security.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($reader, 'Read', 'Allow'))
     [System.IO.File]::SetAccessControl($Path, $security)
@@ -1378,6 +1388,14 @@ function Read-PlexusTokenInput {
     }
 }
 
+function New-PlexusTokenStream {
+    param([Parameter(Mandatory)][string]$Path)
+    # Supply the protected ACL at creation, even when the parent grants broader access.
+    return [IO.FileStream]::new($Path, [IO.FileMode]::CreateNew,
+        [Security.AccessControl.FileSystemRights]'Write, ReadPermissions', [IO.FileShare]::None,
+        4096, [IO.FileOptions]::None, (New-PlexusPrivateFileSecurity))
+}
+
 function Set-PlexusServerAgentToken {
     # Written whole under another name, then swapped in: a run during a rotation
     # reads the old token or the new one, never half of one.
@@ -1391,11 +1409,15 @@ function Set-PlexusServerAgentToken {
     $pending = $target + '.' + [guid]::NewGuid().ToString('N') + '.new'
     $scope = [System.Security.Cryptography.DataProtectionScope]::LocalMachine
     $bytes = [System.Security.Cryptography.ProtectedData]::Protect([System.Text.Encoding]::UTF8.GetBytes($token), $null, $scope)
+    $stream = New-PlexusTokenStream -Path $pending
     try {
-        $stream = [IO.File]::Open($pending, 'CreateNew', 'Write', 'None')
-        $stream.Dispose()
+        try {
+            $stream.Write($bytes, 0, $bytes.Length)
+        } finally {
+            $stream.Dispose()
+        }
+        # Grant the service read access only once the token is complete.
         Protect-PlexusAgentFile -Path $pending
-        [System.IO.File]::WriteAllBytes($pending, $bytes)
         if (Test-Path -LiteralPath $target -PathType Leaf) {
             Assert-PlexusFileProtected -Path $target
             [System.IO.File]::Replace($pending, $target, [NullString]::Value)
