@@ -2,6 +2,8 @@
 
 import time
 
+from .normalize import observations
+
 MANAGER_URL = "https://manager.example.com"
 
 
@@ -48,3 +50,12 @@ def sample_data() -> dict:
              "local-color": "biz-internet", "color": "mpls", "proto": "ipsec", "state": "down", "lastupdated": stamp},
         ],
     }
+
+
+def build_sample_raw() -> dict:
+    """Use the same inventory and state joins as a live collection, without a session."""
+    data = sample_data()
+    raw = {key: value["data"] if isinstance(value, dict) else value for key, value in data.items()}
+    raw.update(address=MANAGER_URL, inventory_complete=True, complete=True, parts={}, stats={})
+    raw["observations"] = observations(raw)
+    return raw

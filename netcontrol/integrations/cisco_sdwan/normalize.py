@@ -3,13 +3,20 @@
 from __future__ import annotations
 
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
+from datetime import UTC, datetime
+from urllib.parse import quote
 
+from netcontrol.integrations.meraki.normalize import SCHEMA_VERSION, _layout, kv_section
+
+from . import source
 from .client import BUCKETS
 
 _CONTROLLERS = {"vmanage": "sdwan-manager", "vsmart": "sdwan-controller", "vbond": "sdwan-validator"}
 _EDGE_MODELS = {"vedge-c8000v": "ios-xe", "vedge-cloud": "sdwan-vedge"}
 _SITE_STATES = {"siteup": "up", "sitepartial": "degraded", "sitedown": "down"}
+_NODE_STATUS = {"up": "online", "down": "offline", "degraded": "alerting", "unknown": "unknown"}
+_EDGE_STATUS = {"up": "reachable", "down": "unreachable", "degraded": "degraded", "unknown": "unknown"}
 
 
 def _word(value: object) -> str:
@@ -122,6 +129,12 @@ def observations(raw: dict) -> dict:
                 if row and row.get("site-id"):
                     members[row["site-id"]].add(uid)
 
+    # A system IP is a fabric identifier, not proof of a unique management
+    # address. Never offer either claimant of a disputed IP for import.
+    for device in devices.values():
+        if device["system-ip"] and len(owners[device["system-ip"]]) != 1:
+            device["system-ip"] = None
+
     by_ip = {
         device["system-ip"]: uid for uid, device in devices.items()
         if device["system-ip"] and len(owners[device["system-ip"]]) == 1
@@ -166,3 +179,72 @@ def observations(raw: dict) -> dict:
         tunnels[key] = {"local": local, "peer": peer, "local-color": row["local-color"],
                         "color": row["color"], "proto": row["proto"], "state": state}
     return {"devices": devices, "sites": sites, "transports": transports, "tunnels": list(tunnels.values())}
+
+
+def build_snapshot(raw: dict, inventory=None) -> dict:
+    """Publish only projected observations. System IPs are local to this fabric."""
+    source.require_inventory(raw)
+    seen = raw["observations"]
+    controllers, edges, live = _inventory(raw)
+    nodes: dict[str, dict] = {}
+    counts: Counter[str] = Counter()
+    links: list[dict] = []
+    for uid, device in sorted(seen["devices"].items()):
+        detail = controllers.get(uid) or edges.get(uid) or {}
+        current = live.get(uid, {})
+        site = device["site-id"] or "__unassigned"
+        counts[site] += 1
+        key = f"d:{uid}"
+        section = kv_section("Cisco Catalyst SD-WAN", [
+            ("Role", device["role"]), ("UUID", uid), ("System IP", device["system-ip"]),
+            ("Version", device["version"]), ("Version source", device["version_source"]),
+            ("Access", "Authentication failed" if device["access_warning"] else ""),
+        ])
+        nodes[key] = {
+            "id": key, "site": site, "kind": "appliance", "status": _NODE_STATUS[device["state"]],
+            "label": str(current.get("host-name") or detail.get("host-name") or uid),
+            # Never advertise this fabric-local identifier as a management or VPN address.
+            "system_ip": device["system-ip"] or "",
+            "model": str(current.get("device-model") or detail.get("deviceModel") or ""),
+            "platform": device["platform"], "sections": [section] if section else [],
+        }
+    sites = [
+        {"id": site, "name": "Unassigned" if site == "__unassigned" else f"Site {site}", "device_count": count,
+         "status": _NODE_STATUS[seen["sites"].get(site, "unknown")], "tags": [], "vpn_mode": "", "sections": []}
+        for site, count in counts.items()
+    ]
+    for transport in seen["transports"]:
+        parent = f"d:{transport['local']}"
+        color = transport["color"]
+        stub = f"wan:{quote(transport['local'], safe='')}:{quote(color, safe='')}"
+        nodes[stub] = {
+            "id": stub, "site": nodes[parent]["site"], "parent": parent, "kind": "wan", "label": color,
+            "status": _NODE_STATUS[transport["state"]], "sections": [],
+        }
+        links.append({
+            "id": f"e{len(links)}", "kind": "uplink", "a": stub, "b": parent, "label": color,
+            "b_port": color, "detail": transport["basis"], "status": _EDGE_STATUS[transport["state"]], "sections": [],
+        })
+    for tunnel in seen["tunnels"]:
+        links.append({
+            "id": f"e{len(links)}", "kind": "vpn", "a": f"d:{tunnel['local']}", "b": f"d:{tunnel['peer']}",
+            "a_port": tunnel["local-color"], "b_port": tunnel["color"],
+            "label": f"{tunnel['local-color']} → {tunnel['color']} ({tunnel['proto']})",
+            "status": _EDGE_STATUS[tunnel["state"]], "sections": [],
+        })
+    _layout(sites, nodes, links)
+    warnings = [
+        {"scope": "Manager", "path": name, "status": None, "message": source.read_message(name, part["reason"])}
+        for name, part in raw["parts"].items() if not part["complete"]
+    ]
+    return {
+        "schema": SCHEMA_VERSION, "provider": source.PROVIDER, "generated_at": datetime.now(UTC).isoformat(),
+        "org": {"name": raw.get("name") or "Cisco Catalyst SD-WAN", "id": "", "url": raw["address"]},
+        "summary": {
+            "sites": len(sites), "devices": len(seen["devices"]), "devices_by_kind": {"appliance": len(seen["devices"])},
+            "devices_by_status": dict(Counter(_NODE_STATUS[d["state"]] for d in seen["devices"].values())),
+            "transports": len(seen["transports"]), "tunnels": len(seen["tunnels"]), "complete": raw["complete"],
+        },
+        "collection": {"sources": ["Cisco Catalyst SD-WAN API"], "stats": raw["stats"], "errors": warnings},
+        "sites": sites, "nodes": list(nodes.values()), "edges": links,
+    }

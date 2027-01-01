@@ -29,7 +29,7 @@ export function stepState(step: SetupStep, current: SetupStep): 'done' | 'curren
 }
 
 /**
- * The heading over a failed check of a source. A vSphere or BIG-IP test says which of
+ * The heading over a failed check of a source. A vSphere, SD-WAN or BIG-IP test says which of
  * three things failed (`reason`), and each needs another fix: the password on
  * the source, the certificate, or the account's role on the server.
  */
@@ -48,7 +48,7 @@ export function checkFailureTitle(check: { reason?: string } | null | undefined)
 export function defaultSelection(devices: readonly ImportableDevice[], max: number): Set<string> {
   return new Set(
     devices
-      .filter((d) => !d.existing)
+      .filter((d) => !d.existing && canImportDevice(d))
       .slice(0, Math.max(0, max))
       .map((d) => d.key),
   );
@@ -56,6 +56,7 @@ export function defaultSelection(devices: readonly ImportableDevice[], max: numb
 
 /** Existing Sockets need an explicit choice to switch from source monitoring to Full. */
 export function canImportDevice(device: ImportableDevice): boolean {
+  if (device.conflict) return false;
   return !device.existing ||
     (device.device_type === 'cato_socket' && device.existing.effective_monitoring_mode === 'source');
 }
@@ -166,6 +167,7 @@ export function collectedText(provider: string, summary: CollectedCounts): strin
   if (provider === 'vsphere')
     return `${plural(summary.hosts ?? 0, 'host')}, ${plural(summary.virtual_machines ?? 0, 'virtual machine')}`;
   if (provider === 'bigip') return plural(summary.devices ?? 0, 'BIG-IP device');
+  if (provider === 'cisco_sdwan') return plural(summary.devices ?? 0, 'SD-WAN device');
   return `${summary.sites ?? 0} sites, ${summary.devices ?? 0} devices`;
 }
 

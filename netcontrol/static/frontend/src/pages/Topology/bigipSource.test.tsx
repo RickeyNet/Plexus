@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-/** Exercise the BIG-IP source dialogs with real API hooks and local responses. */
+/** Exercise password-based device sources with real API hooks and local responses. */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -16,17 +16,29 @@ vi.mock('@/components/Modal', () => ({
   Modal: ({ children, footer }: { children: ReactNode; footer: ReactNode }) => <div>{children}{footer}</div>,
 }));
 
+const providers = [
+  {
+    provider: 'bigip', label: 'F5 BIG-IP', prefix: 'bigip', devices: '2 BIG-IP devices',
+    base_url: 'https://bigip-a.example.com', options: { username: 'reader', login_provider: 'tmos', ca_pem: '' },
+    login: 'Check the BIG-IP login provider.', rights: 'Check the BIG-IP partition access.',
+  },
+  {
+    provider: 'cisco_sdwan', label: 'Cisco Catalyst SD-WAN', prefix: 'sdwan', devices: '2 SD-WAN devices',
+    base_url: 'https://manager.example.com', options: { username: 'reader', ca_pem: '' },
+    login: 'Check the local Manager account and password.', rights: 'Check Controller read permission.',
+  },
+];
+let source: (typeof providers)[number];
 const org = {
-  id: 7, name: 'East pair', provider: 'bigip', base_url: 'https://bigip-a.example.com',
-  options: { username: 'reader', login_provider: 'tmos', ca_pem: '' },
+  id: 7, name: 'East pair',
   org_id: '', has_api_key: true, auto_collect: true, collect_interval_seconds: 900,
 };
 const row = {
-  id: 7, key: 'org:7', name: org.name, type: 'bigip', can_collect: true, enabled: true,
+  id: 7, key: 'org:7', name: org.name, can_collect: true, enabled: true,
   collecting: false, status: 'success', snapshot_id: 42, warning_count: 0,
 };
 const device = {
-  key: 'd:east', name: 'bigip-a.example.com', ip: '192.0.2.11', device_type: 'icmp_only',
+  key: 'd:east', name: 'east.example.com', ip: '192.0.2.11', device_type: 'icmp_only',
   capabilities: { config_backup: false, snmp_polling: false },
 };
 const confirm = vi.fn(async () => true);
@@ -38,19 +50,22 @@ let requests: { route: string; body: unknown }[];
 let failure: { reason: string; message: string } | null;
 let saved: boolean;
 let demo: boolean;
+let changedAccess: boolean;
 let chassisId: string;
 
 function reply(route: string) {
+  const { provider, base_url, options } = source;
+  const record = { ...org, provider, base_url, options, org_id: chassisId, has_api_key: !demo };
   switch (route) {
     case 'GET /api/auth/status': return { role: 'admin', authenticated: true };
-    case 'GET /api/topology/sources': return { sources: saved ? [{ ...row, demo, can_collect: !demo }] : [] };
-    case 'GET /api/sources': return { orgs: saved ? [{ ...org, org_id: chassisId, has_api_key: !demo }] : [] };
+    case 'GET /api/topology/sources': return { sources: saved ? [{ ...row, type: provider, demo, can_collect: !demo }] : [] };
+    case 'GET /api/sources': return { orgs: saved ? [record] : [] };
     case 'GET /api/sources/schedule': return { config: { enabled: true, interval_seconds: 3600 } };
     case 'GET /api/sources/snapshots': return { snapshots: [] };
     case 'POST /api/sources':
     case 'PUT /api/sources/7':
       saved = true;
-      return { org: { ...org, org_id: chassisId } };
+      return { org: record };
     case 'DELETE /api/sources/7':
       saved = false;
       return { ok: true };
@@ -60,16 +75,26 @@ function reply(route: string) {
     case 'GET /api/sources/builds/first':
       return { status: 'completed', result: { summary: { devices: 2 }, warning_count: 0, snapshot_id: 42 } };
     case 'GET /api/sources/7/importable-devices':
+      if (changedAccess) return {
+        provider, devices: [], snapshot_id: null, reason: 'Manager access changed. Choose Collect Now before importing devices.',
+      };
       return {
-        devices: [device, { ...device, key: 'd:west', name: 'bigip-b.example.com', ip: '192.0.2.12', existing: { host_id: 8 } }],
-        provider: 'bigip', suggested_group_name: 'East pair', max_devices: 500,
+        devices: [
+          device,
+          { ...device, key: 'd:west', name: 'west.example.com', ip: '192.0.2.12', existing: { host_id: 8 } },
+          ...(provider === 'cisco_sdwan' ? [{
+            ...device, key: 'd:north', name: 'north.example.com', ip: '192.0.2.13',
+            conflict: 'Another inventory host uses this system IP. No link was made.',
+          }] : []),
+        ],
+        provider, suggested_group_name: 'East pair', max_devices: 500,
       };
     case 'POST /api/sources/7/import-devices':
       return {
         counts: { added: 1, skipped: 0, errors: 0 }, errors: [], group: { name: 'East pair', created: true },
         snmp_profile: { status: 'none' }, backup_policy: { status: 'none' }, monitoring_enabled: true,
       };
-    case 'POST /api/sources/sample?provider=bigip':
+    case `POST /api/sources/sample?provider=${provider}`:
       saved = true;
       demo = true;
       return { ok: true, org_ref: 7 };
@@ -81,6 +106,7 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   saved = false;
   demo = false;
+  changedAccess = false;
   chassisId = '';
   failure = null;
   requests = [];
@@ -91,6 +117,7 @@ beforeEach(() => {
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
     requests.push({ route, body });
     if (route === 'PUT /api/sources/7' && typeof body.org_id === 'string') chassisId = body.org_id;
+    if (route === 'PUT /api/sources/7' && source.provider === 'cisco_sdwan' && body.api_key) changedAccess = true;
     return new Response(JSON.stringify(reply(route)), { headers: { 'content-type': 'application/json' } });
   });
   host = document.createElement('div');
@@ -135,7 +162,7 @@ async function click(text: string) {
 }
 
 function field(key: string) {
-  return host.querySelector<HTMLInputElement>(`#bigip-${key}`)!;
+  return host.querySelector<HTMLInputElement>(`#${source.prefix}-${key}`)!;
 }
 
 async function enter(key: string, value: string) {
@@ -150,30 +177,37 @@ const sent = (route: string) => requests.find((r) => r.route === route);
 async function add() {
   await open();
   await click('Add Source');
-  await click('F5 BIG-IP');
-  expect(button('Add F5 BIG-IP')?.disabled).toBe(true);
+  await click(source.label);
+  expect(button(`Add ${source.label}`)?.disabled).toBe(true);
   await enter('name', org.name);
-  await enter('base-url', org.base_url);
+  await enter('base-url', source.base_url);
   await enter('username', 'reader');
   expect(field('secret').type).toBe('password');
-  await enter('secret', 'sample password');
+  await enter('secret', ' sample password ');
   await enter('collect-interval-minutes', '15');
-  await click('Add F5 BIG-IP');
+  await click(`Add ${source.label}`);
 }
 
-describe('BIG-IP in Map Sources', () => {
+describe.each(providers)('$label in Map Sources', (config) => {
+  beforeEach(() => { source = config; });
+
   it('adds, checks, schedules and collects, then imports only the selected new appliance on request', async () => {
     await add();
     await until(() => !!button('Import 1 device'));
     expect(sent('POST /api/sources')?.body).toMatchObject({
-      provider: 'bigip', name: org.name, base_url: org.base_url, options: org.options,
-      api_key: 'sample password', auto_collect: true, collect_interval_seconds: 900,
+      provider: config.provider, name: org.name, base_url: config.base_url, options: config.options,
+      api_key: ' sample password ', auto_collect: true, collect_interval_seconds: 900,
     });
     expect(sent('POST /api/sources/7/validate')).toBeDefined();
     expect(sent('POST /api/sources/7/build')).toBeDefined();
-    expect(host.textContent).toContain('2 BIG-IP devices');
+    expect(host.textContent).toContain(config.devices);
     expect(host.textContent).toContain('Scheduled collection is on');
     expect(host.textContent).toContain('Use source status');
+    if (config.provider === 'cisco_sdwan') {
+      await click('Select all new');
+      expect(host.textContent).toContain('Another inventory host uses this system IP');
+      expect(host.querySelector('[aria-label="Import north.example.com"]')).toMatchObject({ disabled: true, checked: false });
+    }
     expect(host.textContent).not.toContain('Plexus pings them');
     expect(sent('POST /api/sources/7/import-devices')).toBeUndefined();
     await click('Import 1 device');
@@ -184,9 +218,9 @@ describe('BIG-IP in Map Sources', () => {
   });
 
   it.each([
-    ['password', 'The user name or password was refused', 'Check the BIG-IP login provider.'],
+    ['password', 'The user name or password was refused', config.login],
     ['certificate', 'The server certificate is not trusted', 'Supply the issuing CA certificate.'],
-    ['permission', 'The account cannot read the inventory', 'Check the BIG-IP partition access.'],
+    ['permission', 'The account cannot read the inventory', config.rights],
   ])('shows the %s fix and lets the user correct the saved source', async (reason, title, message) => {
     failure = { reason, message };
     await add();
@@ -202,7 +236,33 @@ describe('BIG-IP in Map Sources', () => {
     expect(sent('POST /api/sources/7/build')).toBeUndefined();
   });
 
-  it('keeps a chassis ID recorded while Edit was open, but sends an intentional clear', async () => {
+  it('collects a saved source on demand without starting another login check or import', async () => {
+    saved = true;
+    await open();
+    await click('Collect Now');
+    await until(() => !!sent('GET /api/sources/builds/first'));
+    expect(sent('POST /api/sources/7/build')).toBeDefined();
+    expect(sent('POST /api/sources/7/validate')).toBeUndefined();
+    expect(sent('POST /api/sources/7/import-devices')).toBeUndefined();
+  });
+
+  if (config.provider === 'cisco_sdwan') it('drops the old picker after a login edit and asks for a fresh collection', async () => {
+    saved = true;
+    const key = ['meraki', 'importable-devices', org.id];
+    client.setQueryData(key, reply('GET /api/sources/7/importable-devices'));
+    await open();
+    await click('Edit');
+    await enter('secret', 'replacement');
+    await click('Save');
+    await until(() => !button('Save'));
+    expect(client.getQueryData(key)).toBeUndefined();
+    await click('Import Devices');
+    await until(() => !!host.textContent?.includes('Choose Collect Now before importing devices'));
+    expect(host.textContent).not.toContain(device.name);
+    expect(button('Import 1 device')).toBeUndefined();
+  });
+
+  if (config.provider === 'bigip') it('keeps a chassis ID recorded while Edit was open, but sends an intentional clear', async () => {
     saved = true;
     await open();
     await click('Edit');
@@ -235,7 +295,7 @@ describe('BIG-IP in Map Sources', () => {
     await enter('collect-interval-minutes', '30');
     await click('Save');
     await until(() => !button('Save'));
-    expect(sent('PUT /api/sources/7')?.body).toMatchObject({ collect_interval_seconds: 1800, options: org.options });
+    expect(sent('PUT /api/sources/7')?.body).toMatchObject({ collect_interval_seconds: 1800, options: config.options });
     expect(sent('PUT /api/sources/7')?.body).not.toHaveProperty('api_key');
     confirm.mockResolvedValueOnce(false);
     await click('Delete');
@@ -248,9 +308,9 @@ describe('BIG-IP in Map Sources', () => {
   it('loads and reloads a sample without credentials and can import its devices', async () => {
     await open();
     await click('Load Sample');
-    await click('F5 BIG-IP');
+    await click(config.label);
     await click('Reload Sample');
-    expect(requests.filter((r) => r.route === 'POST /api/sources/sample?provider=bigip')).toHaveLength(2);
+    expect(requests.filter((r) => r.route === `POST /api/sources/sample?provider=${config.provider}`)).toHaveLength(2);
     expect(button('Test Login')?.disabled).toBe(true);
     expect(sent('POST /api/sources/7/validate')).toBeUndefined();
     await click('Import Devices');

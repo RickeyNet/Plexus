@@ -502,7 +502,7 @@ export function describeNextCollection(
  * has nothing on the map, and deleting it changes nothing on the server.
  */
 export function deleteSourceMessage(source: { name: string; type: string }): string {
-  if (source.type === "bigip")
+  if (source.type === "bigip" || source.type === "cisco_sdwan")
     return `Delete "${source.name}"?\n\nIts stored password and collection history are deleted. Devices already imported into inventory stay there.`;
   if (source.type === "vsphere")
     return `Delete "${source.name}"?\n\nIts stored password and collection history are deleted. Nothing changes on the vCenter or ESXi host.`;
@@ -522,6 +522,7 @@ export function sourceTypeLabel(type: string): string {
   if (type === "opnsense") return "OPNsense";
   if (type === "vsphere") return "VMware vSphere";
   if (type === "bigip") return "F5 BIG-IP";
+  if (type === "cisco_sdwan") return "Cisco Catalyst SD-WAN";
   return type === "cato" ? "Cato" : "Meraki";
 }
 

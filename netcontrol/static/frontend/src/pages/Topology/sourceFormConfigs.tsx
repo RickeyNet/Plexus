@@ -21,6 +21,7 @@ import {
 import {
   appgateForm,
   bigipForm,
+  sdwanForm,
   catoForm,
   fmcForm,
   merakiForm,
@@ -451,6 +452,44 @@ const CA_FIELD: SourceField = {
   help: 'Only when the server certificate is signed by your own CA: paste that CA certificate in PEM form. Plexus always checks the certificate; the check cannot be turned off. Saving another certificate needs the password again.',
 };
 
+const SDWAN: SourceFormConfig = {
+  noun: 'Cisco Catalyst SD-WAN',
+  addLabel: 'Add Cisco Catalyst SD-WAN',
+  idPrefix: 'sdwan',
+  ...sdwanForm,
+  blocks: [
+    {
+      kind: 'note',
+      content: (
+        <>
+          Use a local read-only account on single-tenant Manager 20.18.1. Plexus checks the server certificate
+          and stores the password encrypted.{' '}
+          <GuideLink guide="Cisco-Catalyst-SD-WAN#where-it-connects-and-what-you-need" newTab>
+            Account and permissions (new tab)
+          </GuideLink>
+        </>
+      ),
+    },
+    { kind: 'fields', fields: [{ ...NAME_FIELD, placeholder: 'East fabric' }] },
+    {
+      kind: 'fields',
+      fields: [{
+        name: 'base_url', label: 'Manager address', type: 'url', required: true,
+        placeholder: 'https://manager.example.com',
+        help: 'HTTPS host and optional port. Enter the password again if you change the address or CA certificate.',
+      }],
+    },
+    {
+      kind: 'fields', columns: 2,
+      fields: [
+        { name: 'username', label: 'Username', required: true, autoComplete: 'off' },
+        { name: 'secret', label: 'Password', type: 'password', required: 'create' },
+      ],
+    },
+    { kind: 'fields', fields: [CA_FIELD] },
+  ],
+};
+
 const BIGIP: SourceFormConfig = {
   noun: 'F5 BIG-IP',
   addLabel: 'Add F5 BIG-IP',
@@ -617,6 +656,7 @@ export const SOURCE_FORM_CONFIGS: Record<CloudProvider, SourceFormConfig> = {
   opnsense: withSchedule(OPNSENSE),
   vsphere: withSchedule(VSPHERE),
   bigip: withSchedule(BIGIP),
+  cisco_sdwan: withSchedule(SDWAN),
 };
 
 /** Every field of a form, for the required-field check. */

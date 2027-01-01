@@ -211,6 +211,7 @@ A new file under `docs/` must be added to `PAGES` in
 - [docs/panorama-topology.md](docs/panorama-topology.md) - Palo Alto Panorama in the topology map
 - [docs/appgate-topology.md](docs/appgate-topology.md) - Appgate SDP in the topology map
 - [docs/opnsense-topology.md](docs/opnsense-topology.md) - OPNsense firewalls in the topology map
+- [docs/cisco-sdwan.md](docs/cisco-sdwan.md) - Cisco Catalyst SD-WAN Manager setup, scheduled collection and device import
 - [docs/f5-big-ip.md](docs/f5-big-ip.md) - F5 BIG-IP account setup, monitoring, backups and paths through virtual servers
 - [docs/meraki-topology.md](docs/meraki-topology.md) - Meraki in the topology map
 - [docs/aruba-switches.md](docs/aruba-switches.md) - HPE Aruba AOS-CX, AOS-Switch / HP ProCurve and Instant On switches

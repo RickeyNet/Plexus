@@ -248,6 +248,7 @@ export function providerLabel(provider?: string | null): string {
   if (provider === 'opnsense') return 'OPNsense';
   if (provider === 'vsphere') return 'VMware vSphere';
   if (provider === 'bigip') return 'F5 BIG-IP';
+  if (provider === 'cisco_sdwan') return 'Cisco Catalyst SD-WAN';
   return provider === 'cato' ? 'Cato' : 'Meraki';
 }
 
@@ -331,6 +332,7 @@ export function providerSourceName(provider?: string | null): string {
   if (provider === 'opnsense') return 'OPNsense API';
   if (provider === 'vsphere') return 'VMware vSphere API';
   if (provider === 'bigip') return 'F5 BIG-IP API';
+  if (provider === 'cisco_sdwan') return 'Cisco Catalyst SD-WAN API';
   return provider === 'cato' ? 'Cato API' : 'Meraki Dashboard';
 }
 
@@ -362,6 +364,7 @@ export function providerScopeName(provider?: string | null): string {
   if (provider === 'opnsense') return 'OPNsense firewall';
   if (provider === 'vsphere') return 'vCenter or ESXi host';
   if (provider === 'bigip') return 'F5 BIG-IP appliance';
+  if (provider === 'cisco_sdwan') return 'Cisco Catalyst SD-WAN Manager';
   return provider === 'cato' ? 'Cato account' : 'Meraki organization';
 }
 

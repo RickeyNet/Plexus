@@ -70,7 +70,7 @@ export function SourceFormModal({ provider, existing, defaultOptions, onClose }:
         return;
       }
       setCreated(result.org);
-      if (provider === 'bigip') {
+      if (provider === 'bigip' || provider === 'cisco_sdwan') {
         setValues(config.fromRecord(result.org, defaultOptions));
         setRevealed(new Set());
       }

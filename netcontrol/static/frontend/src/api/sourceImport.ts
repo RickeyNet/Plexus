@@ -28,7 +28,7 @@ export interface ImportableDevice {
   /** The device's node id in the snapshot: what an import names it by. */
   key: string;
   name: string;
-  /** Management address (one device per address). */
+  /** Management address, or a fabric-local system IP for SD-WAN. */
   ip: string;
   model: string;
   serial: string;
@@ -40,6 +40,8 @@ export interface ImportableDevice {
   device_type: string;
   capabilities: DeviceCapabilities;
   existing: ExistingHost | null;
+  /** An address or name is taken, but the inventory host is a different device. */
+  conflict?: string;
 }
 
 /** GET `/api/sources/{org_ref}/importable-devices`. */

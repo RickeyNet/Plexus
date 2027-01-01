@@ -46,6 +46,8 @@ features.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
+from itertools import batched
 from typing import Any
 
 import routes.database as db
@@ -54,7 +56,12 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import netcontrol.routes.state as state
 from netcontrol import monitored_hosts, monitoring_mode
-from netcontrol.integrations.inventory_import import CATO_SOCKET_DEVICE_TYPE, PROVIDER_NOTES, importable_devices
+from netcontrol.integrations.inventory_import import (
+    CATO_SOCKET_DEVICE_TYPE,
+    PROVIDER_NOTES,
+    SDWAN_CONFLICT,
+    importable_devices,
+)
 from netcontrol.integrations.provider_keys import provider_key
 from netcontrol.routes import meraki_topology
 from netcontrol.routes.config_backups import ConfigBackupPolicyCreate, create_backup_policy
@@ -109,7 +116,24 @@ async def _candidates(org_ref: int) -> tuple[dict, dict | None, dict[str, Any]]:
     org = await meraki_topology._get_org_or_404(org_ref)
     latest = await meraki_topology.latest_snapshot_of(org_ref)
     meta, snapshot = latest if latest else (None, None)
-    found = importable_devices(snapshot, meraki_topology._provider_of(org), await _inventory_hosts())
+    provider = meraki_topology._provider_of(org)
+    hosts = await _inventory_hosts()
+    if provider == meraki_topology.PROVIDER_SDWAN and snapshot:
+        # Re-read after loading the snapshot and hosts: a successful edit in
+        # another session invalidates both the picker and a stale POST.
+        org = await meraki_topology._get_org_or_404(org_ref)
+        revision = (snapshot.get("collection") or {}).get("access_revision", 0)
+        if revision != org["options"].get("_access_revision", 0):
+            return org, None, {
+                "devices": [],
+                "reason": "Manager access changed. Choose Collect Now before importing devices.",
+            }
+    aliases: list[dict] = []
+    if provider != meraki_topology.PROVIDER_SDWAN and snapshot:
+        fabric_ids = (h["id"] for h in hosts if h.get("source_provider") == meraki_topology.PROVIDER_SDWAN)
+        for batch in batched(fabric_ids, BULK_ADD_MAX_HOSTS):
+            aliases.extend(await db.get_ip_aliases_for_hosts(list(batch)))
+    found = importable_devices(snapshot, provider, hosts, org_ref=org_ref, aliases=aliases)
     return org, meta, found
 
 
@@ -166,6 +190,9 @@ async def import_devices_api(org_ref: int, body: ImportDevicesRequest, request: 
         listed = ", ".join(unknown[:5]) + (f" and {len(unknown) - 5} more" if len(unknown) > 5 else "")
         raise HTTPException(400, f"Not devices of the latest collection of this source: {listed}")
     selected = [by_key[k] for k in keys]
+    for device in selected:
+        if device.get("conflict"):
+            raise HTTPException(409, f"{device['name']} ({device['ip']}): {device['conflict']}")
 
     new_name = _group_name(body.new_group_name)
     if (body.group_id is None) == (not new_name):
@@ -229,11 +256,29 @@ async def import_devices_api(org_ref: int, body: ImportDevicesRequest, request: 
     type_by_ip = {d["ip"]: d["device_type"] for d in selected}
     added_ids = [int(a["id"]) for a in result["added"] if a.get("id") is not None]
     links = {int(a["id"]): key_by_ip.get(str(a.get("ip_address") or "")) for a in result["added"] if a.get("id")}
-    # A device already in the inventory (by address, serial or name).
-    for row in already + result.get("skipped", []):
-        if row.get("host_id") is not None:
-            links.setdefault(int(row["host_id"]), row.get("key") or key_by_ip.get(str(row.get("ip_address") or "")))
-    linked = await _link_hosts(provider, org_ref, links, set(added_ids))
+    # Recheck ownership after bulk add: an alias or a concurrent import can
+    # reveal a collision the picker never saw. Only exact Manager matches
+    # (already) are safe skips for an incoming SD-WAN device.
+    fabric = provider == meraki_topology.PROVIDER_SDWAN
+    skipped = already if fabric else []
+    matches = result["skipped"] if fabric else already + result["skipped"]
+    host_ids = set(added_ids) | {int(row["host_id"]) for row in matches if row.get("host_id") is not None}
+    current_hosts = await _monitoring_hosts_by_id(host_ids)
+    for row in matches:
+        host_id = row.get("host_id")
+        if fabric or current_hosts.get(host_id, {}).get("source_provider") == meraki_topology.PROVIDER_SDWAN:
+            result["errors"].append(
+                {
+                    "hostname": row["hostname"],
+                    "ip_address": row["ip_address"],
+                    "error": "Inventory address or name conflict. No link was made." if fabric else SDWAN_CONFLICT,
+                }
+            )
+            continue
+        skipped.append(row)
+        if host_id is not None:
+            links.setdefault(int(host_id), row.get("key") or key_by_ip.get(str(row.get("ip_address") or "")))
+    linked = await _link_hosts(provider, org_ref, links, set(added_ids), current_hosts)
     # A Cato Socket is polled over SNMP (mode full); the other added hosts are monitored from their source.
     socket_ids = [
         int(a["id"])
@@ -300,7 +345,6 @@ async def import_devices_api(org_ref: int, body: ImportDevicesRequest, request: 
             "retention_days": policy.get("retention_days"),
         }
 
-    skipped = already + result.get("skipped", [])
     await _audit(
         "meraki_topology",
         "import_devices",
@@ -331,6 +375,10 @@ async def import_devices_api(org_ref: int, body: ImportDevicesRequest, request: 
     }
 
 
+async def _monitoring_hosts_by_id(host_ids: Iterable[int]) -> dict[int, dict]:
+    return {int(h["host_id"]): h for h in await db.get_monitoring_mode_hosts(host_ids=host_ids)}
+
+
 async def _mark_cato_sockets(host_ids: list[int]) -> list[dict]:
     """Give each of these hosts the Cato Socket device type when it has
     another, and mode ``full`` when its effective mode is ``source`` (its own
@@ -342,12 +390,12 @@ async def _mark_cato_sockets(host_ids: list[int]) -> list[dict]:
     (``previous_monitoring_mode``)."""
     if not host_ids:
         return []
-    current = {int(h["host_id"]): h for h in await db.get_monitoring_mode_hosts(host_ids=host_ids)}
+    current = await _monitoring_hosts_by_id(host_ids)
     changed: list[dict] = []
     polled_ids: list[int] = []
     for host_id in host_ids:
         host = current.get(host_id)
-        if host is None:
+        if host is None or host.get("source_provider") == meraki_topology.PROVIDER_SDWAN:
             continue
         mode = monitored_hosts.describe(host)["effective_monitoring_mode"]
         retype = host.get("device_type") != CATO_SOCKET_DEVICE_TYPE
@@ -373,13 +421,16 @@ async def _mark_cato_sockets(host_ids: list[int]) -> list[dict]:
     return changed
 
 
-async def _link_hosts(provider: str, org_ref: int, links: dict[int, str | None], added: set[int]) -> int:
+async def _link_hosts(
+    provider: str, org_ref: int, links: dict[int, str | None], added: set[int], current: dict[int, dict] | None = None
+) -> int:
     """Record the source device of each host (``links``: host id -> node
     id). An added host always gets its link; a host already in the
     inventory only when it has none. Returns how many were written."""
     if not links:
         return 0
-    current = {int(h["host_id"]): h for h in await db.get_monitoring_mode_hosts(host_ids=links)}
+    if current is None:
+        current = await _monitoring_hosts_by_id(links)
     written = 0
     for host_id, device_id in links.items():
         host = current.get(host_id)

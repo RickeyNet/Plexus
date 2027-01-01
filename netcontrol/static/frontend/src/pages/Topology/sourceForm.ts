@@ -2,6 +2,7 @@ import type {
   AppgateBuildOptions,
   BigIpBuildOptions,
   CatoBuildOptions,
+  CertificateLoginOptions,
   CloudProvider,
   FmcBuildOptions,
   MerakiBuildOptions,
@@ -102,7 +103,7 @@ function recordPayload(
   body.collect_interval_seconds = Math.max(0, Math.round(Number(values.collect_interval_minutes) || 0)) * 60;
   body.status_interval_seconds = statusInterval(text(values, 'status_interval_seconds'));
   const secret = text(values, 'secret');
-  if (secret.trim()) body.api_key = provider === 'bigip' ? secret : secret.trim();
+  if (secret.trim()) body.api_key = provider === 'bigip' || provider === 'cisco_sdwan' ? secret : secret.trim();
   return body;
 }
 
@@ -225,6 +226,11 @@ export const vsphereForm = {
   toPayload: (values: SourceFormValues) => recordPayload(values, 'vsphere', loginOptions(values)),
 };
 
+export const sdwanForm = {
+  ...certificateLogin,
+  toPayload: (values: SourceFormValues) => recordPayload(values, 'cisco_sdwan', loginOptions(values)),
+};
+
 export const bigipForm = {
   ...certificateLogin,
   toPayload: (values: SourceFormValues) =>
@@ -285,6 +291,7 @@ export interface SourceDefaults {
   opnsense_default_options?: OpnsenseBuildOptions;
   vsphere_default_options?: VsphereBuildOptions;
   bigip_default_options?: BigIpBuildOptions;
+  cisco_sdwan_default_options?: CertificateLoginOptions;
 }
 
 /** The server's default build options for a provider, or the built-in fallback until they load. */
@@ -306,5 +313,7 @@ export function defaultOptionsFor(provider: CloudProvider, data: SourceDefaults 
       return data?.vsphere_default_options ?? FALLBACK_VSPHERE_OPTIONS;
     case 'bigip':
       return data?.bigip_default_options ?? { username: '', ca_pem: '', login_provider: 'tmos' };
+    case 'cisco_sdwan':
+      return data?.cisco_sdwan_default_options ?? { username: '', ca_pem: '' };
   }
 }

@@ -85,7 +85,7 @@ VSPHERE_PROVIDER = "vsphere"
 # The snapshot key that holds a vSphere collection (``vsphere.source.INVENTORY_KEY``).
 _VSPHERE_INVENTORY_KEY = "inventory"
 # Sites carry a status of their own (not one derived from their devices).
-_SITE_PROVIDERS = ("cato", "appgate")
+_SITE_PROVIDERS = ("cato", "appgate", "cisco_sdwan")
 
 # The shared node vocabulary (``_STATUS_RANK``). A dormant Meraki device has
 # not checked in for a week: it is down, not unknown.
@@ -396,7 +396,8 @@ def clean_entity_types(provider: str, snapshot: dict | None) -> frozenset[str]:
       longer enrolled or has no role any more, and a machine the sync has
       counted gone, are absent from it.
     """
-    if not snapshot:
+    # A narrower Manager account can silently omit devices or paths.
+    if not snapshot or _text(provider).lower() == "cisco_sdwan":
         return frozenset()
     if _text(provider).lower() == HYPERV_PROVIDER:
         return frozenset(ENTITY_TYPES) if isinstance(snapshot.get(_HYPERV_INVENTORY_KEY), dict) else frozenset()

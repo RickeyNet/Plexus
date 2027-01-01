@@ -21,6 +21,8 @@ class Manager:
 
     def __init__(self):
         self.data = sample_data()
+        self.username = "observer"
+        self.password = "invented & value"
         self.calls = []
         self.logins = 0
         self.overrides = {}
@@ -39,7 +41,7 @@ class Manager:
             assert request.method == "POST" and not query
             assert "cookie" not in request.headers and "x-xsrf-token" not in request.headers
             assert request.headers["content-type"] == "application/x-www-form-urlencoded"
-            assert parse_qs(request.content.decode()) == {"j_username": ["observer"], "j_password": ["invented & value"]}
+            assert parse_qs(request.content.decode()) == {"j_username": [self.username], "j_password": [self.password]}
         else:
             assert request.headers["cookie"] == f"JSESSIONID=session-{self.logins}"
             assert not request.content

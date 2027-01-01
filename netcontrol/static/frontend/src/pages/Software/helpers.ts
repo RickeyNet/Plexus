@@ -30,6 +30,8 @@ export function sourceLabel(source: string | null | undefined): string {
       return 'VMware vSphere';
     case 'bigip':
       return 'F5 BIG-IP';
+    case 'cisco_sdwan':
+      return 'Cisco Catalyst SD-WAN';
     case 'hyperv':
       return 'Microsoft Hyper-V';
     case 'manual':

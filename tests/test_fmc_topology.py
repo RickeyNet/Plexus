@@ -1478,7 +1478,7 @@ def test_api_fmc_crud_keeps_the_password_write_only(api):
     unknown = api.post("/api/sources", json={"name": "X", "provider": "fortinet"})
     assert (
         unknown.status_code == 400
-        and "Provider must be meraki, cato, fmc, panorama, appgate, opnsense, vsphere or bigip" in unknown.text
+        and "Provider must be meraki, cato, fmc, panorama, appgate, opnsense, vsphere, bigip or cisco_sdwan" in unknown.text
     )
 
     updated = api.put(f"/api/sources/{org['id']}", json={"options": {"username": "ro", "include_sessions": False}})

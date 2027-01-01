@@ -1,7 +1,4 @@
-"""Collect Manager inventory, site buckets, TLOCs and directed BFD sessions.
-
-Status: unwired - collection only, pending source registration and fabric qualification.
-"""
+"""Collect Manager inventory, site buckets, TLOCs and directed BFD sessions."""
 
 from __future__ import annotations
 
@@ -150,6 +147,12 @@ async def _collect(
             if name == BUCKETS[0]:
                 raw["managers"] = manager_ids(raw)
                 if binding is not None:
+                    # Don't disguise a refused inventory read as a changed Manager.
+                    for required in _INVENTORY:
+                        if not parts[required]["complete"]:
+                            raise CiscoSdwanApiError(
+                                "Inventory read failed", parts[required]["reason"], stop=True, read=required
+                            )
                     _check_binding(raw, binding)
             raw[name] = None
             part: dict[str, Any] = {"complete": False, "items": 0, "pages": 0, "reason": "not_tried"}

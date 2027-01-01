@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Topology: **Sources** now lets you add, test, edit, schedule and remove [Cisco Catalyst SD-WAN Manager](docs/cisco-sdwan.md), load a sample and import selected controllers and WAN edges. Login failures distinguish a rejected password, an untrusted certificate and missing read permissions.
 - Topology: the initial [Cisco Catalyst SD-WAN Manager collector](docs/cisco-sdwan.md) reads controllers, WAN edges, sites, transports and tunnels. It is not yet available in **Sources**.
 - Docs: open the [F5 BIG-IP guide](docs/f5-big-ip.md) from the source form to check account permissions, interpret alerts and trace a connection through a virtual server. The guide lists what has not been verified on a live appliance.
 - Configuration: search and compare [F5 BIG-IP backups](docs/f5-big-ip.md#configuration-backups) and check them for drift. Plexus uses the read-only source login and masks secrets for readers. Restore and revert are unavailable.

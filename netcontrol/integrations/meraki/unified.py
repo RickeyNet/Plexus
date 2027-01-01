@@ -92,6 +92,7 @@ _SOURCE_NAME = {
     "appgate": "Appgate SDP API",
     "opnsense": "OPNsense API",
     "bigip": "F5 BIG-IP API",
+    "cisco_sdwan": "Cisco Catalyst SD-WAN API",
 }
 
 
@@ -191,6 +192,8 @@ def virtual_appliance_pairs(snapshots: list[tuple[int, dict]]) -> dict[tuple[int
     public: dict[str, tuple[int, str]] = {}
     private: dict[str, list[dict[str, Any]]] = {}
     for org_ref, snapshot in snapshots:
+        if snapshot.get("provider") == "cisco_sdwan":
+            continue  # Older snapshots put the system IP in the address field.
         nodes = {n["id"]: n for n in snapshot.get("nodes") or []}
 
         def is_device(node: dict | None) -> bool:
@@ -442,7 +445,7 @@ def merge_meraki_into_graph(
                 continue
 
             target: dict | None = None
-            host_id = (node.get("inventory") or {}).get("host_id")
+            host_id = None if provider == "cisco_sdwan" else (node.get("inventory") or {}).get("host_id")
             if host_id is not None:
                 target = host_node(int(host_id))
             if target is None and match_host is not None:
@@ -459,7 +462,7 @@ def merge_meraki_into_graph(
             graph_id = collapse(target, ref, x, y) if target is not None else new_node(ref, node, provider, x, y)
             id_map[node["id"]] = graph_id
 
-            if node["kind"] in ("external", "wan"):
+            if provider == "cisco_sdwan" or node["kind"] in ("external", "wan"):
                 continue  # a WAN stub's address belongs to the device behind it
             if target is None and discovered is not None:
                 absorb(graph_id, discovered(node))

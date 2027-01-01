@@ -56,11 +56,12 @@ def _manager_lease(origin: str):
 class CiscoSdwanApiError(RuntimeError):
     """Only locally authored messages; never include a response, request or cursor."""
 
-    def __init__(self, detail: str, kind: str = "invalid", *, stop: bool = False):
+    def __init__(self, detail: str, kind: str = "invalid", *, stop: bool = False, read: str = ""):
         super().__init__(detail)
         self.detail = detail
         self.kind = kind
         self.stop = stop
+        self.read = read
 
 
 def _rate_delay(attempt: int, response: httpx.Response) -> float:
@@ -83,6 +84,13 @@ def _json(response: httpx.Response) -> Any:
         raise CiscoSdwanApiError("Manager did not return JSON") from None
 
 
+def validate_base_url(address: str) -> str:
+    try:
+        return str(httpx.URL(validate_https_host(address, MANAGER))).rstrip("/")
+    except httpx.InvalidURL:
+        raise ValueError("Invalid Manager address") from None
+
+
 class CiscoSdwanClient:
     """The caller selects a dataset, never a method, URL or arbitrary query."""
 
@@ -90,7 +98,7 @@ class CiscoSdwanClient:
         self, base_url: str, username: str, password: str, *, ca_pem: str = "",
         transport: httpx.MockTransport | None = None,
     ) -> None:
-        self.base_url = str(httpx.URL(validate_https_host(base_url, MANAGER))).rstrip("/")
+        self.base_url = validate_base_url(base_url)
         if not username.strip() or not password:
             raise ValueError("Manager username and password are required")
         self._credentials = {"j_username": username, "j_password": password}
@@ -227,6 +235,8 @@ class CiscoSdwanClient:
                         raise CiscoSdwanApiError("Manager rate limit reached", "rate_limit", stop=True)
                     self.stats["retries"] += 1
                     continue
+                if path == LOGIN and status == 401:
+                    raise CiscoSdwanApiError("Manager sign-in failed", "login", stop=True)
                 if status == 403:
                     raise CiscoSdwanApiError("Manager denied this read", "refused")
                 if status == 401 or (path != LOGIN and status == 200 and response.content.lstrip().startswith(b"<")):

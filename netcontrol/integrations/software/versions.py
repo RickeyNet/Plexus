@@ -63,6 +63,10 @@ PLATFORMS: dict[str, dict[str, Any]] = {
     # publishes both as knowledge articles an automated client cannot read
     # (docs/f5-big-ip.md). Advisories and lifecycle entries are entered.
     "bigip": {"label": "F5 BIG-IP", "psirt": None},
+    "sdwan-manager": {"label": "Cisco Catalyst SD-WAN Manager", "psirt": None},
+    "sdwan-controller": {"label": "Cisco Catalyst SD-WAN Controller", "psirt": None},
+    "sdwan-validator": {"label": "Cisco Catalyst SD-WAN Validator", "psirt": None},
+    "sdwan-vedge": {"label": "Cisco SD-WAN vEdge", "psirt": None},
     "aos-cx": {"label": "Aruba AOS-CX", "psirt": None},
     "aos-switch": {"label": "Aruba AOS-Switch / HP ProCurve", "psirt": None},
     "instant-on": {"label": "Aruba Instant On", "psirt": None},
@@ -484,7 +488,7 @@ def _version_row(node: dict, keys: tuple[str, ...] = VERSION_ROW_KEYS) -> str:
 
 
 # Providers whose snapshot devices report a software version.
-_VERSIONED_PROVIDERS = ("meraki", "cato", "fmc", "panorama", "appgate", "opnsense", "bigip")
+_VERSIONED_PROVIDERS = ("meraki", "cato", "fmc", "panorama", "appgate", "opnsense", "bigip", "cisco_sdwan")
 # Management servers whose own node (kind "cloud") reports a version.
 _MANAGER_PLATFORMS = ("fmc", "panorama")
 
@@ -597,6 +601,9 @@ def snapshot_platform(provider: str, node: dict) -> str:
         return "appgate" if kind == "appliance" else ""
     if provider == "bigip":
         return "bigip" if kind == "appliance" else ""
+    if provider == "cisco_sdwan":
+        platform = str(node.get("platform") or "")
+        return platform if platform in ("sdwan-manager", "sdwan-controller", "sdwan-validator", "sdwan-vedge", "ios-xe") else ""
     if provider == "opnsense":
         # The firewall itself; its OpenVPN servers and gateways carry no version.
         return "opnsense" if kind == "appliance" else ""

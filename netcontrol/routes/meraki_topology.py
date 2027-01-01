@@ -127,6 +127,17 @@ from netcontrol.integrations.cato.collector import (
 )
 from netcontrol.integrations.cato.normalize import build_snapshot as build_cato_snapshot
 from netcontrol.integrations.cato.sample import build_sample_raw as build_cato_sample_raw
+from netcontrol.integrations.cisco_sdwan import (
+    collector as sdwan_collector,
+    sample as sdwan_sample,
+    source as sdwan_source,
+)
+from netcontrol.integrations.cisco_sdwan.client import (
+    CiscoSdwanApiError,
+    CiscoSdwanClient,
+    validate_base_url as validate_sdwan_url,
+)
+from netcontrol.integrations.cisco_sdwan.normalize import build_snapshot as build_sdwan_snapshot
 from netcontrol.integrations.fmc.client import (
     FmcApiError,
     FmcClient,
@@ -306,6 +317,7 @@ SAMPLE_APPGATE_NAME = "Sample Appgate SDP (demo data)"
 SAMPLE_OPNSENSE_NAME = "Sample OPNsense firewall (demo data)"
 SAMPLE_VSPHERE_NAME = "Sample VMware vCenter (demo data)"
 SAMPLE_BIGIP_NAME = "Sample F5 BIG-IP (demo data)"
+SAMPLE_SDWAN_NAME = "Sample Cisco Catalyst SD-WAN (demo data)"
 SAMPLE_AWS_NAME = "Sample AWS Account (demo data)"
 SAMPLE_AZURE_NAME = "Sample Azure Subscription (demo data)"
 SAMPLE_GCP_NAME = "Sample GCP Project (demo data)"
@@ -335,6 +347,7 @@ PROVIDER_OPNSENSE = "opnsense"
 # A VMware vCenter or one ESXi host: its inventory, read and stored, not drawn.
 PROVIDER_VSPHERE = vsphere_source.PROVIDER
 PROVIDER_BIGIP = bigip_source.PROVIDER
+PROVIDER_SDWAN = sdwan_source.PROVIDER
 PROVIDERS = (
     PROVIDER_MERAKI,
     PROVIDER_CATO,
@@ -344,8 +357,9 @@ PROVIDERS = (
     PROVIDER_OPNSENSE,
     PROVIDER_VSPHERE,
     PROVIDER_BIGIP,
+    PROVIDER_SDWAN,
 )
-PROVIDERS_TEXT = "meraki, cato, fmc, panorama, appgate, opnsense, vsphere or bigip"
+PROVIDERS_TEXT = f"{', '.join(PROVIDERS[:-1])} or {PROVIDERS[-1]}"
 SAMPLE_ORG_NAMES = (
     SAMPLE_ORG_NAME,
     SAMPLE_CATO_NAME,
@@ -356,6 +370,7 @@ SAMPLE_ORG_NAMES = (
     SAMPLE_OPNSENSE_NAME,
     SAMPLE_VSPHERE_NAME,
     SAMPLE_BIGIP_NAME,
+    SAMPLE_SDWAN_NAME,
 )
 # Not organization providers: AWS, Azure and GCP accounts are Cloud Visibility accounts.
 PROVIDER_AWS = "aws"
@@ -822,6 +837,11 @@ def _provider_of(org: dict) -> str:
 
 
 def _clean_base_url(raw: str | None, provider: str = PROVIDER_MERAKI) -> str:
+    if provider == PROVIDER_SDWAN:
+        try:
+            return validate_sdwan_url(raw or "")
+        except ValueError:
+            raise HTTPException(400, "Enter the Manager HTTPS address (host and optional port only)") from None
     if provider == PROVIDER_BIGIP:
         try:
             return validate_bigip_base_url(raw or "")
@@ -907,6 +927,8 @@ async def _checked_base_url(raw: str | None, provider: str) -> str:
 
 
 def _options_for(provider: str, raw: object) -> dict[str, Any]:
+    if provider == PROVIDER_SDWAN:
+        return sdwan_source.sanitize_options(raw)
     if provider == PROVIDER_BIGIP:
         return bigip_source.sanitize_options(raw)
     if provider == PROVIDER_CATO:
@@ -944,6 +966,8 @@ def _check_secret(provider: str, secret: str) -> None:
     ``<API key>:<API secret>`` with both halves set."""
     if provider == PROVIDER_BIGIP and not secret.strip():
         raise HTTPException(status_code=400, detail=bigip_source.NO_PASSWORD)
+    if provider == PROVIDER_SDWAN and not secret.strip():
+        raise HTTPException(400, "Enter the Manager password")
     if provider == PROVIDER_OPNSENSE:
         try:
             split_opnsense_credentials(secret)
@@ -960,11 +984,13 @@ def _check_options(provider: str, options: Any) -> None:
     store it empty, which means Cato's default range), or a vSphere CA
     certificate that is not one (it would be stored empty, which means the
     system trust store)."""
-    if provider == PROVIDER_BIGIP:
+    if provider in (PROVIDER_BIGIP, PROVIDER_SDWAN):
         try:
-            cleaned = bigip_source.sanitize_options(options)
+            cleaned = _options_for(provider, options)
         except ValueError:
             raise HTTPException(status_code=400, detail=CA_PEM_INVALID) from None
+        if provider == PROVIDER_SDWAN and not 1 <= len(cleaned["username"]) <= 120:
+            raise HTTPException(400, "Enter the Manager user name (up to 120 characters)")
         if not cleaned["username"]:
             raise HTTPException(status_code=400, detail=bigip_source.NO_USERNAME)
         return
@@ -983,7 +1009,7 @@ def _check_options(provider: str, options: Any) -> None:
 
 def _source_destination(provider: str, base_url: Any, options: Any) -> dict[str, Any]:
     """Where a source's stored key is sent: the address (scheme, host, port)
-    and whether the certificate is verified; for vSphere and BIG-IP also the CA
+    and whether the certificate is verified; for password sources also the CA
     certificate that decides which server is trusted with it."""
     default = {PROVIDER_MERAKI: DEFAULT_BASE_URL, PROVIDER_CATO: CATO_BASE_URL}.get(provider, "")
     cleaned = _options_for(provider, options)
@@ -991,7 +1017,7 @@ def _source_destination(provider: str, base_url: Any, options: Any) -> dict[str,
         "address": url_origin(base_url or default),
         "verify_tls": bool(cleaned.get("verify_tls", True)),
     }
-    if provider in (PROVIDER_VSPHERE, PROVIDER_BIGIP):
+    if provider in (PROVIDER_VSPHERE, PROVIDER_BIGIP, PROVIDER_SDWAN):
         destination["CA certificate"] = str(cleaned.get("ca_pem") or "")
     return destination
 
@@ -1006,7 +1032,7 @@ def _refuse_key_reuse(current: dict, provider: str, updates: dict[str, Any]) -> 
     )
     new["verify_tls"] = compared_tls_verify(old["verify_tls"], new["verify_tls"])
     # What the person typed as the entry's secret.
-    secret = "password" if provider in (PROVIDER_VSPHERE, PROVIDER_BIGIP) else "API key"
+    secret = "password" if provider in (PROVIDER_VSPHERE, PROVIDER_BIGIP, PROVIDER_SDWAN) else "API key"
     try:
         refuse_secret_reuse(
             old,
@@ -1280,6 +1306,7 @@ async def list_meraki_orgs_api(request: Request):
         "opnsense_default_options": dict(OPNSENSE_DEFAULT_OPTIONS),
         "vsphere_default_options": dict(vsphere_source.DEFAULT_OPTIONS),
         "bigip_default_options": dict(bigip_source.DEFAULT_OPTIONS),
+        "cisco_sdwan_default_options": dict(sdwan_source.DEFAULT_OPTIONS),
     }
 
 
@@ -1298,12 +1325,14 @@ async def create_meraki_org_api(body: MerakiOrgCreate, request: Request):
         org_id = org_id or "local"
     if provider == PROVIDER_VSPHERE:
         org_id = _vsphere_instance_id(org_id)
+    if provider == PROVIDER_SDWAN:
+        org_id = ""
     org = await db.create_meraki_org(
         body.name.strip(),
         provider=provider,
         org_id=org_id,
         base_url=await _checked_base_url(body.base_url, provider),
-        api_key=body.api_key if provider == PROVIDER_BIGIP else body.api_key.strip(),
+        api_key=body.api_key if provider in (PROVIDER_BIGIP, PROVIDER_SDWAN) else body.api_key.strip(),
         options=_options_for(provider, body.options),
         auto_collect=body.auto_collect,
         collect_interval_seconds=_clean_collect_interval(body.collect_interval_seconds),
@@ -1384,14 +1413,16 @@ async def update_meraki_org_api(org_ref: int, body: MerakiOrgUpdate, request: Re
             raise HTTPException(status_code=409, detail="Wait for the BIG-IP collection to finish before editing")
     if body.api_key and body.api_key.strip():
         _check_secret(provider, body.api_key)
-        updates["api_key"] = body.api_key if provider == PROVIDER_BIGIP else body.api_key.strip()
+        updates["api_key"] = body.api_key if provider in (PROVIDER_BIGIP, PROVIDER_SDWAN) else body.api_key.strip()
     if body.options is not None:
         options = body.options
-        if provider == PROVIDER_BIGIP:
+        if provider in (PROVIDER_BIGIP, PROVIDER_SDWAN):
             options = {**(current.get("options") or {}), **options}
         _check_options(provider, options)
         updates["options"] = _options_for(provider, options)
     _refuse_key_reuse(current, provider, updates)
+    if provider == PROVIDER_SDWAN:
+        await _prepare_sdwan_edit(current, updates)
     if provider == PROVIDER_VSPHERE:
         if "org_id" in updates:
             updates["org_id"] = _vsphere_instance_id(updates["org_id"])
@@ -1410,7 +1441,7 @@ async def update_meraki_org_api(org_ref: int, body: MerakiOrgUpdate, request: Re
         updates["status_interval_seconds"] = -1 if own is None else _clean_status_interval(own)
     try:
         org = await db.update_meraki_org(
-            org_ref, expected=current if provider == PROVIDER_BIGIP else None, **updates
+            org_ref, expected=current if provider in (PROVIDER_BIGIP, PROVIDER_SDWAN) else None, **updates
         )
     except db.MerakiOrgChanged:
         raise HTTPException(
@@ -1479,6 +1510,8 @@ async def validate_meraki_org_api(org_ref: int):
         return await _validate_vsphere(org, api_key)
     if _provider_of(org) == PROVIDER_BIGIP:
         return await _validate_bigip(org, api_key)
+    if _provider_of(org) == PROVIDER_SDWAN:
+        return await _validate_sdwan(org, api_key)
     try:
         async with MerakiClient(api_key, base_url=org["base_url"] or DEFAULT_BASE_URL, max_retries=1) as client:
             visible = await client.get_all("organizations")
@@ -1680,6 +1713,95 @@ async def _validate_opnsense(org: dict, secret: str) -> dict:
         "message": f"API key OK: {name}{version}",
         "organizations": [{"id": str(org.get("org_id") or "local"), "name": org["name"]}],
     }
+
+
+async def _sdwan_client(org: dict, password: str) -> CiscoSdwanClient:
+    # Source settings and the decrypted password are separate reads.
+    current = await db.get_meraki_org(org["id"])
+    if not current or any(current[k] != org[k] for k in ("base_url", "options", "updated_at")):
+        raise CiscoSdwanApiError("Source changed", "changed")
+    return CiscoSdwanClient(org["base_url"], password=password, **sdwan_source.sanitize_options(org["options"]))
+
+
+async def _prepare_sdwan_edit(current: dict, updates: dict) -> None:
+    """Don't replace working credentials until the same fabric accepts the new ones."""
+    updates.pop("org_id", None)
+    if _is_demo(current):
+        raise HTTPException(400, "Add a separate live Manager source instead of editing the sample")
+    if current["id"] in _running_builds:
+        raise HTTPException(409, "Wait for the Manager collection to finish before editing")
+    old = sdwan_source.sanitize_options(current["options"])
+    options = updates.pop("options", old)
+    address = updates.get("base_url", current["base_url"])
+    if options == old and address == current["base_url"] and "api_key" not in updates:
+        return
+    password = updates.get("api_key") or await db.get_meraki_org_api_key(current["id"])
+    if not password:
+        raise HTTPException(400, "Enter the Manager password again")
+    try:
+        if await db.get_meraki_org(current["id"]) != current:
+            raise CiscoSdwanApiError("Source changed", "changed")
+        client = CiscoSdwanClient(address, password=password, **options)
+        expected = sdwan_source.binding(current["options"])
+        if expected:
+            # Moving the origin requires re-entering the password, and the
+            # tenant and Manager identities still have to match.
+            expected["address"] = client.base_url
+        checked = await sdwan_collector.check_access(client, binding=expected)
+        sdwan_source.require_inventory(checked)
+        updates["options"] = sdwan_source.bound_options(options, expected or checked["binding"])
+        # Commit the revision with the credentials. Older snapshots remain
+        # available as history, never as import authority for a new account.
+        updates["options"]["_access_revision"] = current["options"].get("_access_revision", 0) + 1
+    except CiscoSdwanApiError as exc:
+        raise HTTPException(400, sdwan_source.failure(exc)[1]) from None
+    if current["id"] in _running_builds:
+        raise HTTPException(409, "Wait for the Manager collection to finish before editing")
+
+
+async def _pin_sdwan(org: dict, confirmed: dict) -> None:
+    """Pin the first successful test or scheduled read, even after a restart."""
+    if "_binding" in org["options"]:
+        return
+    try:
+        pinned = await db.update_meraki_org(
+            org["id"], expected=org, options=sdwan_source.bound_options(org["options"], confirmed)
+        )
+    except db.MerakiOrgChanged:
+        raise CiscoSdwanApiError("Source changed", "changed") from None
+    if not pinned:
+        raise CiscoSdwanApiError("Source changed", "changed")
+    org.update(pinned)
+
+
+async def _validate_sdwan(org: dict, password: str) -> dict:
+    try:
+        client = await _sdwan_client(org, password)
+        checked = await sdwan_collector.check_access(client, binding=sdwan_source.binding(org["options"]))
+        sdwan_source.require_inventory(checked)
+        await _pin_sdwan(org, checked["binding"])
+    except CiscoSdwanApiError as exc:
+        reason, message = sdwan_source.failure(exc)
+        return {"ok": False, "reason": reason, "message": message, "organizations": []}
+    notes = [
+        sdwan_source.read_message(name, part["reason"]) if part["reason"] not in ("empty", "partial")
+        else f"{name}: {part['reason']}."
+        for name, part in checked["parts"].items() if part["reason"] != "verified"
+    ]
+    return {
+        "ok": True, "message": " ".join(["Manager inventory access confirmed.", *notes]), "organizations": [],
+    }
+
+
+async def _collect_sdwan(org: dict, password: str, progress) -> dict:
+    client = await _sdwan_client(org, password)
+    raw = await sdwan_collector.collect_cisco_sdwan(
+        client, lambda label: progress({"phase": label}), binding=sdwan_source.binding(org["options"])
+    )
+    sdwan_source.require_inventory(raw)
+    await _pin_sdwan(org, {key: raw[key] for key in ("address", "server", "managers")})
+    raw["name"] = org["name"]
+    return raw
 
 
 async def _bigip_client(org: dict, password: str) -> BigIpClient:
@@ -1964,6 +2086,8 @@ async def _virtualization_source_deleted() -> None:
 
 async def _store_snapshot(org: dict, snapshot: dict, *, user: str, started: float) -> dict:
     duration = round(time.monotonic() - started, 1)
+    if _provider_of(org) == PROVIDER_SDWAN:
+        snapshot["collection"]["access_revision"] = org["options"].get("_access_revision", 0)
     # What each port connects to is remembered on its own, not in the snapshot.
     links = snapshot.pop("port_links", None)
     if links:
@@ -2027,6 +2151,7 @@ _SNAPSHOT_BUILDERS = {
     PROVIDER_OPNSENSE: build_opnsense_snapshot,
     PROVIDER_VSPHERE: vsphere_source.build_snapshot,
     PROVIDER_BIGIP: build_bigip_snapshot,
+    PROVIDER_SDWAN: build_sdwan_snapshot,
     # A capture stored under the legacy key builds the same way.
     "anyconnect": build_fmc_snapshot,
 }
@@ -2075,6 +2200,8 @@ async def _run_build(job_id: str, org: dict, user: str) -> None:
             raw = await _collect_opnsense(org, api_key, options, progress)
         elif provider == PROVIDER_VSPHERE:
             raw = await _collect_vsphere(org, api_key, options, progress)
+        elif provider == PROVIDER_SDWAN:
+            raw = await _collect_sdwan(org, api_key, progress)
         elif provider == PROVIDER_BIGIP:
             async with bigip_backup.source_lock(org_ref):
                 raw = await _collect_bigip(org, api_key, progress)
@@ -2131,6 +2258,8 @@ async def _run_build(job_id: str, org: dict, user: str) -> None:
             await feed_leases(provider, raw, snapshot, org)
 
         progress({"phase": "saving"})
+        if provider == PROVIDER_SDWAN and await db.get_meraki_org(org_ref) != org:
+            raise CiscoSdwanApiError("Source changed", "changed")
         result = await _store_snapshot(org, snapshot, user=user, started=started)
         if provider == PROVIDER_MERAKI:
             result["clients_tracked"] = await _track_clients(org, raw)
@@ -2167,6 +2296,9 @@ async def _run_build(job_id: str, org: dict, user: str) -> None:
         LOGGER.warning("opnsense: build failed for %s: %s", org["name"], redact_value(f"{exc} {exc.detail}"))
         # While the build is still held, so no other collection runs meanwhile.
         await opnsense_reach.failed(org_ref, unreachable=exc.unreachable)
+    except CiscoSdwanApiError as exc:
+        _, error = sdwan_source.failure(exc)
+        LOGGER.warning("cisco_sdwan: build failed for source %s: %s", org_ref, exc.kind)
     except BigIpApiError as exc:
         _, error = bigip_source.failure(exc.kind)
         LOGGER.warning("bigip: build failed for source %s: %s", org_ref, exc.kind)
@@ -2323,6 +2455,22 @@ async def _build_opnsense_sample(user: str) -> dict:
     return {"ok": True, "org_ref": org["id"], **result}
 
 
+async def _build_sdwan_sample(user: str) -> dict:
+    started = time.monotonic()
+    org = await db.get_meraki_org_by_name(SAMPLE_SDWAN_NAME)
+    if not org:
+        org = await db.create_meraki_org(
+            SAMPLE_SDWAN_NAME, provider=PROVIDER_SDWAN, base_url=sdwan_sample.MANAGER_URL,
+            options=sdwan_source.sanitize_options({"username": "observer"}), auto_collect=False, created_by=user,
+        )
+    if not org or _provider_of(org) != PROVIDER_SDWAN or not _is_demo(org):
+        raise HTTPException(409, "A source with the sample Cisco Catalyst SD-WAN name already exists")
+    raw = sdwan_sample.build_sample_raw()
+    raw["name"] = org["name"]
+    result = await _store_snapshot(org, build_sdwan_snapshot(raw), user=user, started=started)
+    return {"ok": True, "org_ref": org["id"], **result}
+
+
 async def _build_bigip_sample(user: str) -> dict:
     started = time.monotonic()
     org = await db.get_meraki_org_by_name(SAMPLE_BIGIP_NAME)
@@ -2425,6 +2573,7 @@ async def build_sample_topology_api(request: Request, provider: str = Query(defa
     ``provider=opnsense`` the demo OPNsense firewall,
     ``provider=vsphere`` the demo VMware vCenter,
     ``provider=bigip`` the demo F5 BIG-IP pair,
+    ``provider=cisco_sdwan`` the demo Manager and WAN edges,
     ``provider=aws`` / ``provider=azure`` / ``provider=gcp`` the demo AWS
     account in Cloud Visibility."""
     await refuse_scoped(request)
@@ -2444,6 +2593,8 @@ async def build_sample_topology_api(request: Request, provider: str = Query(defa
         return await _build_vsphere_sample(user)
     if provider == PROVIDER_BIGIP:
         return await _build_bigip_sample(user)
+    if provider == PROVIDER_SDWAN:
+        return await _build_sdwan_sample(user)
     if provider in _CLOUD_BY_PROVIDER:
         return await _build_cloud_sample(_CLOUD_BY_PROVIDER[provider], user)
     started = time.monotonic()

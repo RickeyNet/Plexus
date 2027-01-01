@@ -1642,8 +1642,9 @@ async def _build_topology(group_id: int | None, links_scope: LinkScope | None = 
         _dup_host_map: dict[int, int] = {}  # duplicate host_id -> canonical host_id
         _hostname_to_canonical: dict[str, int] = {}
         _ip_to_host: dict[str, int] = {}  # IP address -> host_id
+        fabric_hosts = {h["id"] for h in hosts if h.get("source_provider") == "cisco_sdwan"}
         for nid, ndata in nodes_by_id.items():
-            if isinstance(nid, int):
+            if isinstance(nid, int) and nid not in fabric_hosts:
                 norm = ndata["label"].strip().lower().split(".")[0]
                 ext_key_for = f"ext_{norm}"
                 _ext_to_host[ext_key_for] = nid
@@ -1875,7 +1876,10 @@ async def _merge_meraki(
             # (its VPN address is Cato's, not an inventory host's).
             if n["kind"] in ("wan", "vpn_peer", "cloud", "users", "user"):
                 continue
-            host = match(n)
+            if snap.get("provider") == "cisco_sdwan":
+                host = inventory.match_source("cisco_sdwan", org_ref, n["id"])
+            else:
+                host = match(n)
             if host:
                 live_match[(org_ref, n["id"])] = host["id"]
                 wanted.add(host["id"])

@@ -25,6 +25,7 @@ const ORG_DESCRIPTIONS: Record<CloudProvider, string> = {
   opnsense: 'An OPNsense firewall: its interfaces, gateways, VPN tunnels, routes and firmware audit',
   vsphere: 'A VMware vCenter or one ESXi host: its clusters, hosts, virtual machines, datastores and virtual switches',
   bigip: 'F5 BIG-IP appliances and peers, failover, virtual servers, pools, certificates and software versions',
+  cisco_sdwan: 'Cisco Catalyst SD-WAN Manager (vManage): controllers, WAN edges, sites, transports and tunnels',
 };
 
 const CLOUD_DESCRIPTIONS: Record<CloudAccountProvider, string> = {

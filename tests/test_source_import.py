@@ -17,9 +17,12 @@ Covers, over HTTP with no network access:
 
 from __future__ import annotations
 
+import asyncio
+
 import netcontrol.routes.source_import as source_import
 import netcontrol.routes.state as state
 import pytest
+import routes.database as db
 from netcontrol.integrations import inventory_import
 from netcontrol.routes import meraki_topology
 
@@ -81,7 +84,7 @@ def test_a_source_never_collected_lists_nothing_and_cannot_import(api):  # noqa:
     assert refused.status_code == 409
 
 
-@pytest.mark.parametrize("provider", ["meraki", "cato", "fmc", "panorama", "appgate", "opnsense", "bigip"])
+@pytest.mark.parametrize("provider", ["meraki", "cato", "fmc", "panorama", "appgate", "opnsense", "bigip", "cisco_sdwan"])
 def test_every_provider_lists_its_devices_or_says_why_not(api, provider):  # noqa: F811
     found = _importable(api, _sample(api, provider))
     assert found["provider"] == provider and found["snapshot_id"]
@@ -204,10 +207,10 @@ def test_import_creates_one_backup_policy_for_devices_that_can_be_backed_up(api,
     org_ref = _sample(api, "meraki")
     real = source_import.importable_devices
 
-    def with_a_catalyst(snapshot, provider, hosts=None):
+    def with_a_catalyst(snapshot, provider, hosts=None, **kwargs):
         # The bundled sample has no device of a platform Config Backups reads:
         # make its CDP/LLDP neighbor one, as a real IOS-XE switch would be.
-        found = real(snapshot, provider, hosts)
+        found = real(snapshot, provider, hosts, **kwargs)
         for device in found["devices"]:
             if device["key"].startswith("x:"):
                 device["device_type"] = "cisco_xe"
@@ -268,10 +271,13 @@ def _cato_snapshot(*sockets: dict) -> dict:
 
 @pytest.fixture
 def cato_snapshot(monkeypatch):
-    """The latest collection of every source: the test sets the snapshot."""
+    """Use stored collections until the test supplies a Socket snapshot."""
     latest: dict = {"snapshot": None}
+    stored = meraki_topology.latest_snapshot_of
 
     async def latest_of(org_ref):
+        if latest["snapshot"] is None:
+            return await stored(org_ref)
         return {"id": 1, "created_at": "2026-12-21T00:00:00+00:00"}, latest["snapshot"]
 
     monkeypatch.setattr(meraki_topology, "latest_snapshot_of", latest_of)
@@ -280,6 +286,63 @@ def cato_snapshot(monkeypatch):
 
 def _hosts_by_ip(api, group_id: int) -> dict[str, dict]:  # noqa: F811
     return {h["ip_address"]: h for h in api.get(f"/api/inventory/{group_id}").json()["hosts"]}
+
+
+@pytest.fixture
+def sdwan_edge(api):  # noqa: F811
+    manager = _sample(api, "cisco_sdwan")
+    imported = _import(api, manager, device_keys=["d:unit-4"], new_group_name="WAN edges")
+    assert imported.status_code == 200, imported.text
+    group_id = imported.json()["group"]["id"]
+    host = _hosts_by_ip(api, group_id)["192.0.2.4"]
+    assert host["hostname"] == "orchard-4" and host["device_type"] == "icmp_only"
+    assert host["effective_monitoring_mode"] == "source"
+    assert host["source_provider"] == "cisco_sdwan" and host["source_org_ref"] == manager
+    assert host["source_device_id"] == "d:unit-4"
+    return host
+
+
+@pytest.mark.parametrize("match", ["ip", "name", "alias", "snapshot"])
+def test_socket_matching_sdwan_is_a_conflict_in_picker_and_on_submit(api, sdwan_edge, cato_snapshot, match):  # noqa: F811
+    cato = _sample(api, "cato")
+    name = "orchard-4" if match == "name" else "Branch Socket"
+    ip = "192.0.2.4" if match == "ip" else "198.51.100.44"
+    socket = _socket("d:branch", name, ip, "X1500-0004-DDDD")
+    if match == "alias":
+        asyncio.run(db.set_host_ip_aliases(sdwan_edge["id"], sdwan_edge["ip_address"], [ip]))
+    if match == "snapshot":
+        socket["inventory"] = {"host_id": sdwan_edge["id"]}
+    cato_snapshot["snapshot"] = _cato_snapshot(socket)
+
+    listed = _importable(api, cato)["devices"][0]
+    assert listed["existing"] is None and "SD-WAN" in listed["conflict"]
+    group_id = sdwan_edge["group_id"]
+    refused = _import(api, cato, device_keys=[socket["id"]], group_id=group_id)
+    assert refused.status_code == 409 and listed["conflict"] in _message(refused)
+    assert _hosts_by_ip(api, group_id) == {sdwan_edge["ip_address"]: sdwan_edge}
+
+
+def test_socket_bulk_skip_on_new_sdwan_alias_is_an_error_before_updates(api, sdwan_edge, cato_snapshot, monkeypatch):  # noqa: F811
+    cato = _sample(api, "cato")
+    socket = _socket("d:branch", "Branch Socket", "198.51.100.45", "X1500-0005-EEEE")
+    cato_snapshot["snapshot"] = _cato_snapshot(socket)
+    listed = _importable(api, cato)["devices"][0]
+    assert listed["existing"] is None and not listed.get("conflict")
+    bulk_add = source_import._bulk_add
+
+    async def add_after_alias(*args):
+        await db.set_host_ip_aliases(sdwan_edge["id"], sdwan_edge["ip_address"], [socket["ip"]])
+        return await bulk_add(*args)
+
+    monkeypatch.setattr(source_import, "_bulk_add", add_after_alias)
+    group_id = sdwan_edge["group_id"]
+    response = _import(api, cato, device_keys=[socket["id"]], group_id=group_id)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["counts"] == {"added": 0, "skipped": 0, "errors": 1}
+    assert "SD-WAN" in result["errors"][0]["error"]
+    assert result["updated"] == [] and result["polled"] == 0 and result["source_links"]["linked"] == 0
+    assert _hosts_by_ip(api, group_id) == {sdwan_edge["ip_address"]: sdwan_edge}
 
 
 def test_an_ha_pair_imports_as_two_polled_cato_socket_hosts_and_a_second_run_changes_nothing(

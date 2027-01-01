@@ -330,8 +330,11 @@ async def backfill_source_links(org_ref: int | None = None) -> dict[str, int]:
     """Link the hosts with no source link to a device entity of the stored
     collections (``org_ref``: of that source only). Returns ``{"checked",
     "linked"}``: the hosts with no link, and how many were linked."""
+    # A Manager's names and system IPs may recur in unrelated fabrics.
+    # Only an explicit import can establish a link to one of its UUIDs.
     entities = [
-        e for e in await db.list_topology_entity_states(org_ref=org_ref, entity_type="device") if not e.get("missing")
+        e for e in await db.list_topology_entity_states(org_ref=org_ref, entity_type="device")
+        if not e.get("missing") and e.get("provider") != "cisco_sdwan"
     ]
     unlinked = [h for h in await db.get_monitoring_mode_hosts() if not modes.has_source_link(h)]
     linked = 0

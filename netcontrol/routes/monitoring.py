@@ -6634,7 +6634,7 @@ async def undo_alert_bulk_change_endpoint(change_id: int, request: Request):
 
 
 # Topology source types and tracked entity types (query parameter patterns).
-_TOPOLOGY_PROVIDER_RE = r"^(meraki|cato|fmc|panorama|appgate|opnsense|vsphere|bigip|hyperv|aws|azure|gcp)$"
+_TOPOLOGY_PROVIDER_RE = r"^(meraki|cato|fmc|panorama|appgate|opnsense|vsphere|bigip|cisco_sdwan|hyperv|aws|azure|gcp)$"
 _TOPOLOGY_ENTITY_RE = rf"^({'|'.join(TOPOLOGY_ENTITY_TYPES)})$"
 
 
