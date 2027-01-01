@@ -621,3 +621,27 @@ def evaluate(
         else sorted({int(host_id) for host_id in selections.get("backup") or ()}),
     }
     return judge(_Readings(data, now, max_age_hours), chosen, params)
+
+
+def neighbors_of(protocol: str, data: dict[str, Any], *, now: datetime, max_age_hours: int) -> dict[int, set[int]]:
+    """The devices each device holds a settled ``protocol`` neighbor (OSPF)
+    or session (BGP) with now: host id -> host ids, as ``routing_neighbors``
+    reads them. ``data``: as for ``evaluate``. A device whose capture is
+    missing, failed or too old has no entry; one that does not run the
+    protocol has an empty one."""
+    readings = _Readings(data, now, max_age_hours)
+    found: dict[int, set[int]] = {}
+    for host_id in sorted(readings.states):
+        if protocol not in readings.states[host_id]:
+            continue
+        state, _at, _reason = readings.state(_device(host_id), protocol)
+        if state is None:
+            continue
+        found[int(host_id)] = {
+            int(other)
+            for row in _listed(readings, state, protocol)
+            if row["settled"]
+            for other in row["hosts"]
+            if int(other) != int(host_id)
+        }
+    return found

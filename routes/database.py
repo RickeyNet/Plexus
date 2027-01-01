@@ -95,6 +95,7 @@ Tables:
     single_point_states    - what that check last decided for each device, link and circuit, its open
                              alert and who accepted it as known (migration 0269)
     design_check_history   - each stretch of time a design check's subject held one result
+    design_check_suggestions - the suggested design checks someone accepted or rejected (migration 0285)
     design_checks          - checks that compare several devices, with design_check_results (the newest
                              result per subject) and design_check_exceptions (a failure accepted
                              until a date; migration 0273)
@@ -2363,6 +2364,21 @@ CREATE TABLE IF NOT EXISTS design_check_exceptions (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_design_check_exceptions_open
     ON design_check_exceptions (check_id, subject_key, difference_key) WHERE ended_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_design_check_exceptions_check ON design_check_exceptions (check_id, ends_at);
+
+-- 0285: the suggested design checks someone decided on, by the key of what
+-- each asks of which devices (netcontrol/design_suggestions.py): 'rejected',
+-- so that it is not offered again, or 'accepted', with the check it became.
+CREATE TABLE IF NOT EXISTS design_check_suggestions (
+    suggestion_key  TEXT    PRIMARY KEY,
+    decision        TEXT    NOT NULL,
+    check_id        INTEGER REFERENCES design_checks(id) ON DELETE CASCADE,
+    name            TEXT    NOT NULL DEFAULT '',
+    kind            TEXT    NOT NULL DEFAULT '',
+    question_json   TEXT    NOT NULL DEFAULT '{}',
+    decided_by      TEXT    NOT NULL DEFAULT '',
+    decided_at      TIMESTAMPTZ NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_design_check_suggestions_check ON design_check_suggestions (check_id);
 
 -- 0221: endpoint tracking: every MAC address ever seen per place, the watch
 -- list, the new-address rules and the last use of each switch port

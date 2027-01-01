@@ -29,6 +29,13 @@ the results. ``differing_since`` of a result says since when its subject
 differs (``fail`` or ``excepted``); it is kept while the subject is not read,
 so a device that stops answering does not move it, and cleared by a pass.
 
+Suggestions (migration 0285): ``design_check_suggestions`` holds one row per
+suggestion someone decided on, by its key (``netcontrol/design_suggestions.py``):
+rejected, so that it is not offered again, or accepted, with the check it
+became. The key is the primary key, so two users accepting one suggestion
+create one check; the row of an accepted one goes with its check, and the
+suggestion may then be offered again.
+
 Readers for a user take ``group_ids`` (the caller's readable inventory
 groups; ``None``: no limit) and return an exception only when a stored
 result of its subject names devices that are all in those groups.
@@ -46,6 +53,7 @@ from routes.database import rows_to_list
 from routes.db.inventory import group_ids_condition
 
 __all__ = [
+    "accept_design_check_suggestions",
     "claim_design_check",
     "claim_due_design_checks",
     "count_design_checks",
@@ -60,8 +68,13 @@ __all__ = [
     "list_design_check_exceptions",
     "list_design_check_history",
     "list_design_check_results",
+    "list_design_check_suggestions",
+    "offer_design_check_suggestion",
+    "reject_design_check_suggestions",
     "list_design_check_alert_rows",
     "ABSENT_SUMMARY",
+    "ACCEPTED",
+    "REJECTED",
     "list_design_checks",
     "prune_design_check_exceptions",
     "prune_design_check_history",
@@ -708,3 +721,104 @@ async def prune_design_check_exceptions(before: datetime) -> int:
         (before,),
     )
     return len(rows)
+
+
+# ── Suggestions ──────────────────────────────────────────────────────────────
+
+REJECTED, ACCEPTED = "rejected", "accepted"
+
+
+def _suggestion(row: dict) -> dict:
+    row["question"] = json.loads(row.pop("question_json") or "{}")
+    return row
+
+
+async def list_design_check_suggestions(decision: str | None = None) -> list[dict]:
+    """The suggestions someone decided on (of one ``decision`` when given),
+    newest first: the key, the decision, the check an accepted one became,
+    the name and the question it had, who decided and when."""
+    where, params = (" WHERE decision = ?", (decision,)) if decision else ("", ())
+    rows = await _read(
+        f"SELECT * FROM design_check_suggestions{where} ORDER BY decided_at DESC, suggestion_key",  # nosec B608 - fixed clause
+        params,
+    )
+    return [_suggestion(row) for row in rows]
+
+
+async def reject_design_check_suggestions(items: Iterable[dict], rejected_by: str) -> list[str]:
+    """Record each of ``items`` (``key``, ``name``, ``kind``, ``question``)
+    as rejected, in one transaction; the keys newly rejected. One already
+    decided on (rejected, or accepted by someone else meanwhile) is left as
+    it is."""
+    db = await _dbcore.get_db()
+    try:
+        done: list[str] = []
+        for item in items:
+            cursor = await db.execute(
+                """INSERT OR IGNORE INTO design_check_suggestions
+                       (suggestion_key, decision, name, kind, question_json, decided_by)
+                   VALUES (?, ?, ?, ?, ?, ?) RETURNING suggestion_key""",
+                (item["key"], REJECTED, item["name"], item["kind"], json.dumps(item["question"]), rejected_by),
+            )
+            done += [str(row["suggestion_key"]) for row in rows_to_list(await cursor.fetchall())]
+        await db.commit()
+        return done
+    except Exception:
+        await db.rollback()
+        raise
+    finally:
+        await db.close()
+
+
+async def offer_design_check_suggestion(key: str) -> bool:
+    """Forget that the suggestion was rejected, so that it is offered again
+    while the network still shows it; False when it was not rejected."""
+    rows = await _write(
+        "DELETE FROM design_check_suggestions WHERE suggestion_key = ? AND decision = ? RETURNING suggestion_key",
+        (str(key), REJECTED),
+    )
+    return bool(rows)
+
+
+async def accept_design_check_suggestions(
+    items: Iterable[dict], accepted_by: str, *, max_checks: int
+) -> dict[str, int] | None:
+    """Create the check of each of ``items`` (``key``, ``name``, ``kind``,
+    ``question`` and ``fields``, the check to create) in one transaction:
+    every one or none. Returns key -> the id of its new check; a key someone
+    decided on meanwhile (two users accepting one suggestion, or one
+    rejecting it) is left out and creates nothing. None, and nothing is
+    created, when the new checks would pass ``max_checks``."""
+    db = await _dbcore.get_db()
+    try:
+        created: dict[str, int] = {}
+        for item in items:
+            cursor = await db.execute(
+                """INSERT OR IGNORE INTO design_check_suggestions
+                       (suggestion_key, decision, name, kind, question_json, decided_by)
+                   VALUES (?, ?, ?, ?, ?, ?) RETURNING suggestion_key""",
+                (item["key"], ACCEPTED, item["name"], item["kind"], json.dumps(item["question"]), accepted_by),
+            )
+            if not await cursor.fetchall():
+                continue
+            marks = ", ".join("?" for _ in _FIELDS)
+            cursor = await db.execute(
+                f"INSERT INTO design_checks ({_COLUMN_LIST}, created_by, updated_by) VALUES ({marks}, ?, ?) RETURNING id",  # nosec B608 - fixed columns
+                (*_values(item["fields"]), accepted_by, accepted_by),
+            )
+            check_id = int(rows_to_list(await cursor.fetchall())[0]["id"])
+            await db.execute(
+                "UPDATE design_check_suggestions SET check_id = ? WHERE suggestion_key = ?", (check_id, item["key"])
+            )
+            created[str(item["key"])] = check_id
+        cursor = await db.execute("SELECT COUNT(*) AS n FROM design_checks")
+        if created and int(rows_to_list(await cursor.fetchall())[0]["n"]) > int(max_checks):
+            await db.rollback()
+            return None
+        await db.commit()
+        return created
+    except Exception:
+        await db.rollback()
+        raise
+    finally:
+        await db.close()

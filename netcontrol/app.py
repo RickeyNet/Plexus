@@ -76,6 +76,7 @@ from netcontrol.remote_poller_protocol import PATHS as REMOTE_POLLER_PATHS
 from netcontrol.routes import (
     alert_commands,
     design_checks,
+    design_suggestions,
     device_definitions as definition_routes,
     diagnosis,
     global_search,
@@ -3693,6 +3694,12 @@ app.include_router(
 # monitoring, changed with monitoring.write; they send nothing to a device.
 app.include_router(
     design_checks.router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
+)
+# Design checks suggested from the network as it is read now: read with
+# monitoring, accepted and rejected with monitoring.write.
+app.include_router(
+    design_suggestions.router,
     dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
 )
 # Graph Export (PNG/SVG/embed URLs)
