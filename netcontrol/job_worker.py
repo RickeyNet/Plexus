@@ -1,4 +1,4 @@
-"""One disposable Template Configurator worker. Only fixed status bytes and exit codes leave it."""
+"""One disposable Template Configurator worker. Mask output before it enters the pipe."""
 
 import asyncio
 import base64
@@ -16,9 +16,13 @@ import time
 from importlib import metadata
 from pathlib import Path
 
+from routes.secret_resolver import MIN_REDACT_LENGTH, LineScrubber, OutputFrame
+
 JOB_PATH = "/api/poller/jobs/v1"
 DRIVERS = ("cisco_ios", "cisco_xe")
 PROGRESS = ("connecting", "connected", "configuring", "saving", "waiting")
+LINE_LIMIT = 1024
+EVENT_LIMIT = 4096
 
 
 def _contract() -> str:
@@ -27,7 +31,8 @@ def _contract() -> str:
     digest = hashlib.sha256()
     try:
         for path in ("templates/playbooks/template_configurator.py", "templates/playbooks/_common.py",
-                     "templates/playbooks/__init__.py", "routes/runner.py", "netcontrol/job_worker.py",
+                     "templates/playbooks/__init__.py", "routes/runner.py", "routes/secret_resolver.py",
+                     "netcontrol/job_worker.py", "netcontrol/job_channel.py",
                      "netcontrol/drivers/base.py", "netcontrol/drivers/cisco_ios.py", "netcontrol/drivers/cisco_xe.py"):
             digest.update((root / path).read_bytes().replace(b"\r\n", b"\n"))
         for package in ("netmiko", "paramiko"):
@@ -129,7 +134,23 @@ def _connector(target: dict, sock: socket.socket, deadline: list[float]):
     return connect
 
 
-async def execute(payload: dict, sock: socket.socket, deadline: list[float], report=None) -> bool | None:
+def masking_values(payload: dict) -> set[str]:
+    """Only this device's login and the exact substitutions in its commands."""
+    values = {v for v in (*payload["login"].values(), *payload.get("mask", ())) if v}
+    # Line framing strips separators, including those inside multi-line values.
+    values |= {"".join(v.splitlines()) for v in values}
+    if any(len(v) < MIN_REDACT_LENGTH for v in values):
+        raise ValueError("Job secrets too short to mask")
+    return values
+
+
+def _write_frame(frame: str | dict) -> None:
+    data = (json.dumps(frame) + "\n").encode()
+    while data:
+        data = data[os.write(1, data):]
+
+
+async def execute(payload: dict, sock: socket.socket, deadline: list[float], report=None, output=None) -> bool | None:
     """None means an error after the first possible write, including loss during save."""
     target = payload["target"]
     runner = _installed_task()
@@ -138,20 +159,38 @@ async def execute(payload: dict, sock: socket.socket, deadline: list[float], rep
     task = runner()
     task.inputs = task.parameters = {"relaxed_matching": payload["relaxed_matching"]}
     possible_write = False
+    scrubber = LineScrubber(masking_values(payload))
+
+    def emit(frames: list[OutputFrame]) -> None:
+        for frame in frames:
+            if isinstance(frame, str):
+                if report:
+                    report(frame)
+            elif output:
+                level, message = frame
+                output({"level": level, "message": message} if len(message) <= LINE_LIMIT else "gap")
 
     def progress(code: str) -> None:
         nonlocal possible_write
         possible_write |= code in ("configuring", "saving")
-        if report:
-            report(code)
+        emit(scrubber.stage(code))
 
     progress("connecting")
     login = dict(payload["login"], _pinned_connector=_connector(target, sock, deadline), _job_progress=progress)
-    # Consume events only here. Even exception text and split command echoes
-    # cannot enter the supervisor, a resend buffer, logs or job history.
     failed = False
     async for event in task.run([target], login, payload["commands"], payload["dry_run"]):
         failed |= event.level == "error"
+        # Exception details, command previews and arbitrary device transcripts
+        # may contain transformed secrets. Report only the fixed stage for them.
+        if (event.level not in ("info", "success", "warn", "sep")
+                or event.message.startswith(("  ", "[DRY-RUN] Would apply", "Device output:", "Could not pin ",
+                                             "The device answered '", "Traceback"))
+                or "\x00" in event.message):
+            emit(scrubber.finish(complete=False, gap=True))
+            continue
+        for line in event.message.splitlines():
+            emit(scrubber.line(event.level, line))
+    emit(scrubber.finish(complete=not failed))
     return None if failed and possible_write else not failed
 
 
@@ -195,10 +234,7 @@ def _main() -> int:
                 deadline[0] = float(line)
 
         threading.Thread(target=watchdog, daemon=True).start()
-        def report(code: str) -> None:
-            os.write(1, bytes([PROGRESS.index(code)]))
-
-        result = asyncio.run(execute(payload, sock, deadline, report))
+        result = asyncio.run(execute(payload, sock, deadline, _write_frame, _write_frame))
         return 2 if result is None else 0 if result else 1
 
 

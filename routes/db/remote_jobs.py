@@ -1,4 +1,4 @@
-"""Single-release job ledger. No payload, SSH login or agent text is ever persisted."""
+"""Single-release job ledger. Only centrally masked output reaches job history."""
 
 import json
 import secrets
@@ -30,7 +30,7 @@ _MESSAGES = {
     "configuring": "Applying configuration.",
     "saving": "Saving configuration.",
     "waiting": "Waiting for the device.",
-    "gap": "Output incomplete. Some progress updates were lost.",
+    "gap": "Output incomplete. Some job output was lost.",
 }
 
 
@@ -205,7 +205,7 @@ async def remote_job_attempt(peer: dict, attempt: str, epoch: int) -> dict | Non
 
 
 async def _record(conn, row: dict, state: str, receipt: str | None = None) -> None:
-    """Fixed progress codes only: never store a worker-supplied line or parse one as a result."""
+    """Only a typed terminal receipt can settle a device, never a log line."""
     await conn.execute("UPDATE job_attempts SET state=?,receipt=? WHERE attempt=?", (state, receipt, row["attempt"]))
     await _event(conn, row, state)
     row["state"] = state
@@ -253,7 +253,17 @@ async def _release_audit(conn, job, row, target) -> None:
          job.get("approved_by"), job["credential_id"], json.dumps(target["secrets"])))
 
 
-async def _progress(conn, row, sequence, codes) -> int:
+async def _output(conn, row, mask, frame) -> None:
+    for released in mask(frame):
+        if isinstance(released, str):
+            await _event(conn, row, released)
+        else:
+            level, text = released
+            await conn.execute("INSERT INTO job_events(job_id,level,host,message) VALUES(?,?,?,?)",
+                               (row["job_id"], level, f"Device #{row['host_id']}", text))
+
+
+async def _progress(conn, row, sequence, codes, mask) -> int:
     """Ack the contiguous prefix. Only an explicit gap can skip missing numbers."""
     last = row["last_sequence"]
     for number, code in enumerate(codes, sequence):
@@ -261,7 +271,12 @@ async def _progress(conn, row, sequence, codes) -> int:
             continue
         if number != last + 1 and code != "gap":
             break
-        await _event(conn, row, code)
+        if mask:
+            await _output(conn, row, mask, code)
+        elif isinstance(code, dict):
+            raise LookupError
+        if not mask or code == "gap":
+            await _event(conn, row, code)
         last = number
     if last != row["last_sequence"]:
         await conn.execute("UPDATE job_attempts SET last_sequence=? WHERE attempt=?", (last, row["attempt"]))
@@ -269,7 +284,7 @@ async def _progress(conn, row, sequence, codes) -> int:
 
 
 async def remote_job_transition(peer: dict, attempt: str, epoch: int, job_id: int, action: str, *,
-                                validate=None, versions=None, sequence: int = 0, codes=()) -> int | None:
+                                validate=None, versions=None, sequence: int = 0, codes=(), mask=None) -> int | None:
     """Commit issue *before* returning. A lost response never makes a second claim possible."""
     async with _transaction() as conn:
         if not await _dispatcher(conn, epoch) or not await _peer(conn, peer):
@@ -308,22 +323,32 @@ async def remote_job_transition(peer: dict, attempt: str, epoch: int, job_id: in
         if row["state"] != "issued":
             return None
         if action == "progress":
-            return -1 if job["cancelled_at"] else await _progress(conn, row, sequence, codes)
+            ack = await _progress(conn, row, sequence, codes, mask)
+            # Stop immediately, but still acknowledge buffered pre-stop lines.
+            return -(ack + 1) if job["cancelled_at"] else ack
         if action in ("success", "failed", "unknown", "cancelled"):
             if sequence < row["last_sequence"]:
                 return None
             if sequence > row["last_sequence"] and bool(job["cancelled_at"]) == (action == "cancelled"):
-                await _progress(conn, row, sequence, ("gap",))
+                await _progress(conn, row, sequence, ("gap",), mask)
         if job["cancelled_at"]:
             if action == "cancelled":
+                if mask:
+                    await _output(conn, row, mask, action)
                 await _record(conn, row, action, action)
                 return 0
+            if mask and action in ("success", "failed", "unknown"):
+                # Cancellation won the parent lock. A worker reconnecting
+                # with a final result must still acknowledge the stop.
+                return -1
             return None
         if action == "renew":
             until = min(now + 30, row["issued_at"] + 900)
             await conn.execute("UPDATE job_attempts SET deadline=? WHERE attempt=?", (until, attempt))
             return until - now
         if action in ("success", "failed", "unknown"):
+            if mask:
+                await _output(conn, row, mask, action)
             await _record(conn, row, action, action)
             return 0
         return None

@@ -6,11 +6,12 @@ import ipaddress
 import json
 import logging
 import secrets
+from copy import copy
 
 import routes.database as db
 from fastapi import HTTPException, Request
 from itsdangerous import BadSignature, URLSafeTimedSerializer
-from routes.secret_resolver import extract_secret_names, resolve_secret_bodies
+from routes.secret_resolver import LineScrubber, extract_secret_names, resolve_secret_bodies
 
 from netcontrol import authz_cache, job_inputs, job_schedule_guard, job_worker
 from netcontrol.job_channel import supervise
@@ -32,9 +33,25 @@ _local = {"id": 0, "job_generation": 0}
 _epoch = 0
 
 
+class _Output:
+    """Keep the released values, never re-fetch them for a retry after rotation."""
+
+    def __init__(self, jid: int):
+        from netcontrol.routes.jobs import _JobOutputScrubber
+
+        self.lock = asyncio.Lock()
+        self.values: set[str] = set()
+        self.parent = _JobOutputScrubber(jid, None)
+        self.streams: dict[str, LineScrubber] = {}
+
+
+_outputs: dict[int, _Output] = {}
+
+
 async def takeover() -> None:
     global _epoch
     _epoch = await db.take_job_dispatcher()
+    _outputs.clear()
 
 
 def _digest(plan: dict) -> str:
@@ -141,15 +158,18 @@ async def _plan(body, user_id: int, *, ready: bool, release: int | None = None, 
         if release == hid:
             commands, values = await resolve_secret_bodies([lines], user=(role, memberships), allowed_ids=set(refs))
             login = device_login(cred)
-            if not login["username"] or not login["password"] or any(
-                len(v) < 4 for v in (*login.values(), *values) if v
-            ):
-                raise HTTPException(422, "The job needs sign-in and secret values of at least four characters.")
             if len(json.dumps(commands).encode()) > 262144:
                 raise HTTPException(422, "The expanded template is too large.")
-            payload = {"target": target, "commands": commands[0], "login": login, "dry_run": checked.dry_run,
+            payload = {"target": target, "commands": commands[0], "login": login, "mask": sorted(values),
+                       "dry_run": checked.dry_run,
                        "relaxed_matching": checked.parameters.get("relaxed_matching", False),
                        "contract": job_worker.CONTRACT}
+            if not login["username"] or not login["password"]:
+                raise HTTPException(422, "The job needs a username and password.")
+            try:
+                job_worker.masking_values(payload)
+            except ValueError:
+                raise HTTPException(422, "The job needs sign-in and secret values of at least four characters.") from None
     # Freeze the host IDs. Group membership is checked per target, but deleting
     # any one group must not erase the other devices' attempts and leases.
     job = {"playbook_id": task["id"], "inventory_group_id": None,
@@ -212,13 +232,14 @@ async def revalidate(parent: dict, release: int | None = None) -> dict:
 
 async def exchange(peer: dict, action: str, attempt: str, *, free: bool = False, local_job: int = 0,
                    sequence: int = 0, codes=()) -> dict:
-    from netcontrol.routes.jobs import queue_is_draining
+    from netcontrol.routes.jobs import _JobOutputScrubber, queue_is_draining
 
     if action == "pull":
         offer = await db.remote_job_offer(peer, _epoch, job_worker.CONTRACT, free and not queue_is_draining(),
                                           local_job=local_job)
         return {"attempt": offer}
-    row = await db.remote_job_attempt(peer, attempt, _epoch)
+    epoch = _epoch
+    row = await db.remote_job_attempt(peer, attempt, epoch)
     if not row:
         raise LookupError
     jid = row["job_id"]
@@ -240,7 +261,7 @@ async def exchange(peer: dict, action: str, attempt: str, *, free: bool = False,
                     raise ValueError("Central worker unavailable")
             payload = await revalidate(parent, row["host_id"] if action == "claim" else None)
         except Exception:
-            await db.settle_remote_job(jid, _epoch, fence=True)
+            await db.settle_remote_job(jid, epoch, fence=True)
             return {"lease": 0}
     async def validate(locked: dict) -> bool:
         # No external secret resolution here. Nested db reads reuse the
@@ -254,8 +275,54 @@ async def exchange(peer: dict, action: str, attempt: str, *, free: bool = False,
         except HTTPException:
             return False
 
-    lease = await db.remote_job_transition(peer, attempt, _epoch, jid, action, validate=validate,
-                                           versions=versions, sequence=sequence, codes=codes)
+    if epoch != _epoch:
+        raise LookupError
+    if action == "claim" and jid not in _outputs:
+        _outputs[jid] = _Output(jid)
+    output = _outputs.get(jid)
+    if action == "renew":
+        if not output or attempt not in output.streams:
+            return {"lease": 0}
+        lease = await db.remote_job_transition(peer, attempt, epoch, jid, action)
+    elif output is None:
+        # Only a duplicate receipt can outlive the in-memory dispatcher.
+        if row["receipt"] != action:
+            raise LookupError
+        lease = await db.remote_job_transition(peer, attempt, epoch, jid, action, sequence=sequence)
+    else:
+        # Serialize the checkpoint with the DB commit, not the network send.
+        # A failed insert leaves both the sequence and the held prefix unchanged.
+        async with output.lock:
+            stream = copy(output.streams.get(attempt))
+            if action == "claim":
+                values = job_worker.masking_values(payload)
+                stream = LineScrubber(values)
+                combined = output.values | values
+                parent_mask = (_JobOutputScrubber(jid, combined) if combined != output.values else output.parent)
+            elif stream is None and action == "progress":
+                raise LookupError
+
+            def mask(frame):
+                if stream is None:
+                    raise LookupError
+                if isinstance(frame, dict):
+                    lines = stream.line(frame["level"], frame["message"])
+                elif frame in job_worker.PROGRESS:
+                    lines = stream.stage(frame)
+                else:
+                    lines = stream.finish(complete=frame == "success", gap=frame == "gap")
+                return [line if isinstance(line, str) else (line[0], output.parent.scrub_complete(line[1]))
+                        for line in lines]
+
+            lease = await db.remote_job_transition(peer, attempt, epoch, jid, action, validate=validate,
+                                                   versions=versions, sequence=sequence, codes=codes, mask=mask)
+            if lease is not None:
+                if action == "claim":
+                    output.values, output.parent = combined, parent_mask
+                if action in ("claim", "progress") and stream is not None:
+                    output.streams[attempt] = stream
+                elif lease == 0:
+                    output.streams.pop(attempt, None)
     if lease is None:
         if action == "renew":
             return {"lease": 0}
@@ -264,8 +331,10 @@ async def exchange(peer: dict, action: str, attempt: str, *, free: bool = False,
         return {"payload": payload}
     if action == "progress":
         if lease < 0:
-            return {"stop": True}
+            return {"stop": True, "ack": -lease - 1, "next": -lease}
         return {"ack": lease, "next": lease + 1}
+    if lease < 0:
+        return {"stop": True}
     return {"lease": lease}
 
 
@@ -287,7 +356,6 @@ async def start(parent: dict) -> bool:
         await db.settle_remote_job(jid, _epoch, fence=True)
         await jobs._complete_job_stream(jid, "failed")
         return True
-    history = await db.get_job_events(jid, 1)
     try:
         admitted = await db.admit_remote_job(jid, _epoch)
     except ValueError:
@@ -296,11 +364,11 @@ async def start(parent: dict) -> bool:
         return True
     if not await jobs._announce_job_start(jid, admitted):
         return False
-    task = asyncio.create_task(_watch(parent, history[-1]["id"] if history else 0, _epoch))
+    task = asyncio.create_task(_watch(parent, _epoch))
     return await jobs.track_job(jid, task)
 
 
-async def _watch(parent: dict, last: int, epoch: int) -> None:
+async def _watch(parent: dict, epoch: int) -> None:
     """The parent owns one queue slot. Sweep even if the agent never calls again."""
     from netcontrol.routes import jobs
 
@@ -317,10 +385,6 @@ async def _watch(parent: dict, last: int, epoch: int) -> None:
                 status = await db.settle_remote_job(jid, epoch)
                 if not status:
                     return
-                for event in await db.get_job_events(jid):
-                    if event["id"] > last:
-                        await jobs._broadcast_to_job_sockets(jid, event)
-                        last = event["id"]
                 if status not in ("running", "cancelling"):
                     break
                 if local and status == "running" and (not worker or worker.done()):
@@ -342,6 +406,8 @@ async def _watch(parent: dict, last: int, epoch: int) -> None:
                 jobs.supervise_task(asyncio.create_task(jobs._reprobe_hosts_after_job(
                     [h for h, _, _ in central], {}, False)), "job SNMP re-probe")
     finally:
+        if epoch == _epoch:
+            _outputs.pop(jid, None)
         if worker:
             worker.cancel()
             await asyncio.gather(worker, return_exceptions=True)

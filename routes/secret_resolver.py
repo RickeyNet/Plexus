@@ -12,13 +12,12 @@ import base64
 import json
 import logging
 import re
+from bisect import bisect_right
 from collections.abc import Iterable
 from typing import Any
 from urllib.parse import quote, quote_plus
 
 from fastapi import HTTPException
-
-import routes.database as db
 
 # Matches {{secret.variable_name}} - name allows alphanumeric, underscore, hyphen
 _SECRET_RE = re.compile(r"\{\{\s*secret\.([A-Za-z_][A-Za-z0-9_-]*)\s*\}\}")
@@ -161,6 +160,8 @@ async def refused_secret_references(texts: Iterable[str], user: SecretUser, *, n
     if user is None or user[0] == "admin":
         return []
     wanted = referenced_secret_names(texts, names=names)
+    import routes.database as db
+
     rows = await db.get_secret_variables_by_names(wanted)
     return [name for name in sorted(wanted) if name not in rows or not may_use_secret(rows[name], user)]
 
@@ -260,6 +261,8 @@ async def _usable_values(
     exist, that ``user`` may not use, or whose external reference failed."""
     secrets_map: dict[str, str] = {}
     unreadable: list[str] = []
+    import routes.database as db
+
     rows = await db.get_secret_variables_by_names(names)
     for name in names:
         row = rows.get(name)
@@ -329,6 +332,8 @@ async def build_redaction_set(template_commands: list[str], *, user: SecretUser 
     values: set[str] = set()
     failed: list[str] = []
     unreadable: list[str] = []
+    import routes.database as db
+
     rows = await db.get_secret_variables_by_names(names)
     for name in names:
         row = rows.get(name)
@@ -441,6 +446,115 @@ class SecretScrubber:
             if any(len(form) > len(fragment) and form.startswith(fragment) for form in candidates):
                 return start
         return end
+
+
+type OutputFrame = tuple[str, str] | str  # (level, text) or a fixed progress code
+
+
+class LineScrubber(SecretScrubber):
+    """Keep line boundaries and levels even when a match spans several events.
+
+    Only the ambiguous final lines wait. Immutable pending state lets a writer
+    stage a batch on a shallow copy and publish it only after the DB commits.
+    """
+
+    _pending: tuple[OutputFrame, ...] = ()
+    _after_gap = False
+    _gap_mask_end = 0
+
+    def stage(self, code: str) -> list[OutputFrame]:
+        """A stage occupies a position in the stream but contributes no secret text."""
+        if not self._pending:
+            return [code]
+        self._pending = (*self._pending, code)
+        return []
+
+    def _gap_prefix(self, message: str) -> int:
+        """How much of this line could continue a value from missing frames."""
+        lower = message.lower()
+        overlap = 0
+        for group in self._by_first.values():
+            for form in group:
+                if lower in form:
+                    return len(message)
+                for size in range(min(len(lower), len(form)), overlap, -1):
+                    if form.endswith(lower[:size]):
+                        overlap = size
+                        break
+        return overlap
+
+    def line(self, level: str, message: str) -> list[OutputFrame]:
+        if not message:
+            return []
+        if self._after_gap:
+            # Keep the original prefix: another value may start inside it and
+            # finish on a later line. A continuation can also span whole lines.
+            overlap = self._gap_prefix(message)
+            self._gap_mask_end += overlap
+            self._after_gap = overlap == len(message)
+        self._pending = (*self._pending, (level, message))
+        return self._release()
+
+    def finish(self, *, complete: bool, gap: bool = False) -> list[OutputFrame]:
+        self._after_gap = gap
+        return self._release(complete=complete)
+
+    def _release(self, *, complete: bool | None = None) -> list[OutputFrame]:
+        """Check the original suffix *before* replacing even a complete match.
+
+        A whole username may still be the start of a longer password. Retain
+        those lines unchanged until a continuation or end resolves the match.
+        """
+        text = "".join(frame[1] for frame in self._pending if not isinstance(frame, str))
+        ends = []
+        end = 0
+        for frame in self._pending:
+            if not isinstance(frame, str):
+                end += len(frame[1])
+            ends.append(end)
+        spans: list[tuple[int, int]] = []
+        if self._gap_mask_end:
+            spans.append((0, self._gap_mask_end))
+        if self._pattern:
+            # A second value can start *inside* the first. A non-overlapping
+            # finditer would then leave the second value's suffix untouched.
+            match = self._pattern.search(text)
+            while match:
+                left, right = match.span()
+                if spans and left < spans[-1][1]:
+                    spans[-1] = (spans[-1][0], max(right, spans[-1][1]))
+                else:
+                    spans.append((left, right))
+                match = self._pattern.search(text, left + 1)
+        cut = len(text) if complete else self._partial_start(text)
+        if complete is False and cut < len(text):
+            # A gap or abnormal close must mask all ambiguous fragments, even
+            # across several lines, without dropping stages between them.
+            while spans and spans[-1][1] > cut:
+                cut = min(cut, spans.pop()[0])
+            spans.append((cut, len(text)))
+            cut = len(text)
+        count = bisect_right(ends, cut)
+        # Do not release half of a known match that crosses into a held line.
+        for left, right in reversed(spans):
+            if count and left < ends[count - 1] < right:
+                count = bisect_right(ends, left)
+        lines = list(self._pending[:count])
+        self._pending = self._pending[count:]
+        if count:
+            # The leading span, like any known match, is released as a whole.
+            self._gap_mask_end = 0
+        # Replace from the right so offsets to the left stay valid. Keep a
+        # mask on each affected line, including a line wholly inside a match.
+        for left, right in reversed(spans):
+            for i in range(bisect_right(ends, left), min(count, bisect_right(ends, right - 1) + 1)):
+                frame = lines[i]
+                if isinstance(frame, str):
+                    continue
+                start = ends[i - 1] if i else 0
+                kind, value = frame
+                lines[i] = (kind, value[:max(0, left - start)] + REDACTION_MASK + value[right - start:])
+        return lines
 
 
 def redact_values(text: str, secret_values: set[str]) -> str:

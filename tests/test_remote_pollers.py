@@ -699,7 +699,9 @@ def test_site_release_requires_restricted_audit(site_job, monkeypatch):
         with pytest.raises(RuntimeError, match="audit unavailable"):
             call(remote_jobs.exchange, peer, "claim", attempt)
     assert call(db.remote_job_results, jid)[0]["state"] == "offered"
-    assert call(remote_jobs.exchange, peer, "claim", attempt)["payload"]["commands"] == ["description sample-value"]
+    payload = call(remote_jobs.exchange, peer, "claim", attempt)["payload"]
+    assert payload["commands"] == ["description sample-value"]
+    assert payload["mask"] == ["sample-value"]
     audit, = call(_site_sql, "SELECT * FROM job_release_audit WHERE job_id=?", jid)
     assert json.loads(audit["secret_ids"]) == [sid] and audit["credential_id"] == ids["credential"]
     assert "sample-value" not in str(audit)
@@ -714,6 +716,8 @@ def test_site_history_does_not_share_plan_with_reader(site_job):
         assert job["assigned_pollers"] and not {"remote_plan", "remote_nonce", "credential_id"}.intersection(job)
         assert "north login" not in str(job)
     assert reader.get(f"/api/jobs/{jid}").status_code in (403, 404)
+    assert reader.get(f"/api/jobs/{jid}/events").status_code in (403, 404)
+    assert reader.post(f"/api/jobs/{jid}/cancel").status_code in (403, 404)
     detail = client.get(f"/api/jobs/{jid}").json()
     assert "remote_nonce" not in detail
     assert "fingerprint" not in detail["remote_plan"] and "secrets" not in detail["remote_plan"]
@@ -744,17 +748,340 @@ def test_site_progress_replay_missing_range_gap_and_final(site_job):
 async def test_site_progress_window_replays_after_lost_ack():
     updates = job_channel._Progress()
     reader = asyncio.StreamReader()
-    reader.feed_data(bytes([job_worker.PROGRESS.index("waiting")]) * 40)
+    reader.feed_data(b'"waiting"\n' * 264)
     reader.feed_eof()
     await updates.read(reader)
-    send = AsyncMock(side_effect=[httpx.ReadTimeout("lost"), {"ack": 8}, {"ack": 24}, {"ack": 40}])
+    send = AsyncMock(side_effect=[httpx.ReadTimeout("lost"), *({"ack": n} for n in range(8, 265, 16))])
     with pytest.raises(httpx.ReadTimeout):
         await updates.flush(send, "offer")
-    for _ in range(3):
+    for _ in range(17):
         await updates.flush(send, "offer")
     assert send.await_args_list[0] == send.await_args_list[1]
     assert send.await_args_list[0].kwargs == {"sequence": 8, "codes": ["gap"]}
-    assert updates.ack == updates.sequence == 40
+    assert updates.ack == updates.sequence == 264
+
+
+def _line(text):
+    return {"level": "info", "message": text}
+
+
+async def test_site_supervisor_drains_offline_lines_before_finish(monkeypatch):
+    monkeypatch.setattr(job_channel, "available", AsyncMock(return_value=True))
+    pipe = asyncio.StreamReader()
+    child = SimpleNamespace(stdout=pipe, stdin=SimpleNamespace(write=lambda _: None), returncode=None)
+
+    async def finish():
+        pipe.feed_data(b'{"level":"info","message":"Last line."}\n')
+        pipe.feed_eof()
+        child.returncode = 0
+        return 0
+
+    child.wait = finish
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(return_value=child))
+    deliveries = []
+
+    async def exchange(action, attempt, **updates):
+        if action == "claim":
+            return {"payload": {"contract": job_worker.CONTRACT}}
+        if action == "renew":
+            return {"lease": 30}
+        deliveries.append((action, updates))
+        if len(deliveries) == 1:
+            raise httpx.ConnectError("offline")
+        return {"ack": 1}
+
+    await job_channel.supervise("attempt", exchange)
+    batch = ("progress", {"sequence": 1, "codes": [_line("Last line.")]})
+    assert deliveries == [batch, batch, ("success", {"sequence": 1})]
+
+
+async def test_site_worker_masks_split_before_pipe(monkeypatch):
+    from routes.runner import LogEvent
+
+    class Task:
+        async def run(self, *_):
+            yield LogEvent("info", "Signed in as operator; example-")
+            yield LogEvent("info", "only and site-\nvalue!")
+            yield LogEvent("info", "Enable: " + b"enable-value".hex() + ".")
+            yield LogEvent("info", "Device output:\nunsafe transcript")
+            yield LogEvent("info", "  unsafe command")
+            yield LogEvent("error", "unsafe exception")
+
+    monkeypatch.setattr(job_worker, "_installed_task", lambda: Task)
+    monkeypatch.setattr(job_worker, "_connector", lambda *_: None)
+    payload = {"contract": job_worker.CONTRACT, "target": {"device_type": "cisco_ios"}, "relaxed_matching": False,
+               "login": {"username": "operator", "password": "example-only", "secret": "enable-value"},
+               "mask": ["site-value"], "commands": ["description site-value"], "dry_run": True}
+    frames = []
+    assert await job_worker.execute(payload, None, [time.monotonic() + 30], output=frames.append) is False
+    assert frames == [_line("Signed in as ********; ********"), _line("******** and ********"),
+                      _line("********!"), _line("Enable: ********.")]
+
+
+@pytest.mark.parametrize("username", ["operator", "site-operator"])
+async def test_site_worker_holds_overlapping_login_and_stages_before_pipe(monkeypatch, username):
+    from routes.runner import LogEvent
+
+    frames = []
+
+    class Task:
+        async def run(self, targets, login, commands, dry_run):
+            yield LogEvent("info", f"Signed in as {username}")
+            login["_job_progress"]("connected")
+            assert frames == ["connecting"]
+            yield LogEvent("info", "-private!")
+            yield LogEvent("info", "operator-private")
+            yield LogEvent("info", "-extension!")
+            yield LogEvent("info", "Applying template configuration ...")
+            login["_job_progress"]("configuring")
+            yield LogEvent("info", "Ready!")
+            yield LogEvent("info", "Device output:\nfiltered transcript")
+            yield LogEvent("info", f"{username}-pri")
+            login["_job_progress"]("saving")
+            assert frames[-1] == _line("Ready!")
+            yield LogEvent("info", "vate!")
+            yield LogEvent("info", f"User: {username}")
+
+    monkeypatch.setattr(job_worker, "_installed_task", lambda: Task)
+    monkeypatch.setattr(job_worker, "_connector", lambda *_: None)
+    payload = {"contract": job_worker.CONTRACT, "target": {"device_type": "cisco_ios"}, "relaxed_matching": False,
+               "login": {"username": username, "password": "operator-private", "secret": ".private"},
+               "mask": ["private-extension"], "commands": ["description private-extension"], "dry_run": False}
+    assert await job_worker.execute(payload, None, [time.monotonic() + 30], frames.append, frames.append)
+    assert frames == ["connecting", _line("Signed in as ********"), "connected", _line("********!"),
+                      _line("********"), _line("********!"),
+                      _line("Applying template configuration ..."), "configuring", _line("Ready!"),
+                      _line("********"), "saving", _line("********!"), _line("User: ********")]
+
+
+@pytest.mark.parametrize("username", ["operator", "site-operator"])
+def test_site_history_orders_stages_inside_split_password(site_job, username):
+    from routes.crypto import encrypt
+
+    _, ids, call = site_job
+
+    async def credential():
+        admin = await db.get_user_by_username("admin")
+        return await db.create_credential("overlapping login", username, encrypt("operator-private"),
+                                          owner_id=admin["id"])
+
+    ids["body"]["credential_id"] = call(credential)
+    peer, jid = _admit_site(site_job)
+    attempt = call(db.remote_job_offer, peer, remote_jobs._epoch, job_worker.CONTRACT, True)
+    call(remote_jobs.exchange, peer, "claim", attempt)
+
+    async def post(number, *frames):
+        return await remote_jobs.exchange(peer, "progress", attempt, sequence=number, codes=frames)
+
+    assert call(post, 1, _line(f"Login: {username}"), "connected")["ack"] == 2
+    assert len(call(db.get_job_events, jid)) == 1  # Only the release is safe to show yet.
+    for _ in range(2):
+        assert call(post, 2, "connected", _line("-private!"))["ack"] == 3
+    for _ in range(2):
+        assert call(post, 5, "gap", _line(f"{username}-pri"), "configuring")["ack"] == 7
+    assert call(db.get_job_events, jid)[-1]["message"] == "Output incomplete. Some job output was lost."
+    for _ in range(2):
+        assert call(post, 7, "configuring", _line("vate!"), _line(f"User: {username}"), "saving")["ack"] == 10
+    call(_finish_site, peer, attempt, 10)
+    messages = [row["message"] for row in call(db.get_job_events, jid)]
+    assert messages[1:] == ["Login: ********", "SSH connected.", "********!",
+                            "Output incomplete. Some job output was lost.",
+                            "********", "Applying configuration.", "********!",
+                            "User: ********", "Saving configuration.", "Succeeded."]
+
+
+def test_site_output_replays_disconnect_once_and_live(site_job):
+    client, _, call = site_job
+    peer, jid = _admit_site(site_job)
+    attempt = call(db.remote_job_offer, peer, remote_jobs._epoch, job_worker.CONTRACT, True)
+    call(remote_jobs.exchange, peer, "claim", attempt)
+
+    async def reconnect():
+        window = job_channel._Progress()
+
+        async def write(*messages):
+            pipe = asyncio.StreamReader()
+            for text in messages:
+                pipe.feed_data((json.dumps(_line(text)) + "\n").encode())
+            pipe.feed_eof()
+            await window.read(pipe)
+
+        async def send(action, key, **updates):
+            return await remote_jobs.exchange(peer, action, key, **updates)
+
+        async def lost_ack(*args, **kwargs):
+            await send(*args, **kwargs)
+            raise httpx.ReadTimeout("lost response")
+
+        await write("First.")
+        await window.flush(send, attempt)
+        await write("Second.")
+        with pytest.raises(httpx.ConnectError):
+            await window.flush(AsyncMock(side_effect=httpx.ConnectError("offline")), attempt)
+        await write("Third.", "Fourth.")
+        with pytest.raises(httpx.ReadTimeout):
+            await window.flush(lost_ack, attempt)
+        await window.flush(send, attempt)
+        assert window.ack == 4
+
+    with client._c.websocket_connect(f"/ws/jobs/{jid}") as ws:
+        assert "Released" in ws.receive_json()["message"]
+        assert ws.receive_json()["status"] == "running"
+        call(reconnect)
+        expected = ["First.", "Second.", "Third.", "Fourth."]
+        assert [ws.receive_json()["message"] for _ in expected] == expected
+        assert client.post(f"/api/jobs/{jid}/cancel").json()["status"] == "cancelling"
+        assert call(_finish_site, peer, attempt, 4) == {"stop": True}
+
+        async def stopped():
+            await remote_jobs.exchange(peer, "cancelled", attempt, sequence=4)
+
+        call(stopped)
+        assert call(db.settle_remote_job, jid, remote_jobs._epoch) == "cancelled"
+        # Both devices were cancelled, but there is only one parent completion.
+        for _ in range(3):
+            assert "Cancel" in ws.receive_json()["message"]
+        assert ws.receive_json() == {"type": "job_complete", "job_id": jid, "status": "cancelled"}
+    history = client.get(f"/api/jobs/{jid}/events").json()
+    assert [r["message"] for r in history[1:5]] == expected
+
+
+def test_site_split_across_retried_interleaved_batches(site_job, monkeypatch):
+    from routes.db import remote_jobs as ledger
+
+    _, _, call = site_job
+    other = _second_site(site_job)
+    peer, jid = _admit_site(site_job)
+    epoch = remote_jobs._epoch
+    first = call(db.remote_job_offer, peer, epoch, job_worker.CONTRACT, True)
+    second = call(db.remote_job_offer, other, epoch, job_worker.CONTRACT, True)
+    for site, key in ((peer, first), (other, second)):
+        call(remote_jobs.exchange, site, "claim", key)
+
+    async def post(site, key, number, *codes):
+        return await remote_jobs.exchange(site, "progress", key, sequence=number, codes=codes)
+
+    assert call(post, peer, first, 1, _line("One example-"))["ack"] == 1
+    assert call(post, other, second, 1, _line("Two operator."))["ack"] == 1
+    with monkeypatch.context() as patch:
+        patch.setattr(ledger, "_event", AsyncMock(side_effect=RuntimeError("write failed")))
+        with pytest.raises(RuntimeError, match="write failed"):
+            call(post, peer, first, 2, _line("only!"), "saving")
+    assert call(db.remote_job_attempt, peer, first, epoch)["last_sequence"] == 1
+    for _ in range(2):
+        assert call(post, peer, first, 2, _line("only!"), "saving")["ack"] == 3
+    messages = [e["message"] for e in call(db.get_job_events, jid)]
+    assert messages[2:] == ["Two ********.", "One ********", "********!", "Saving configuration."]
+    assert "example-" not in str(messages) and "only!" not in str(messages)
+    assert call(post, peer, first, 4, _line("Before example-"))["ack"] == 4
+    assert call(post, peer, first, 6, "gap", _line("only!"))["ack"] == 7
+    tail = [e["message"] for e in call(db.get_job_events, jid)][len(messages):]
+    assert any("Output incomplete" in text for text in tail)
+    assert "example-" not in str(tail) and "only!" not in str(tail)
+
+
+@pytest.mark.parametrize("offline", [False, True])
+def test_site_cancel_kills_running_worker_after_contact(site_job, monkeypatch, offline):
+    _, _, call = site_job
+    peer, jid = _admit_site(site_job)
+    attempt = call(db.remote_job_offer, peer, remote_jobs._epoch, job_worker.CONTRACT, True)
+    monkeypatch.setattr(job_channel, "available", AsyncMock(return_value=True))
+
+    async def run():
+        child = SimpleNamespace(stdout=asyncio.StreamReader(), stdin=SimpleNamespace(write=lambda _: None),
+                                returncode=None, wait=AsyncMock(side_effect=[TimeoutError, -9]))
+
+        def kill():
+            child.returncode = -9
+            child.stdout.feed_eof()
+
+        child.kill = kill
+        spawn = AsyncMock(return_value=child)
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+        actions = []
+
+        async def send(action, key, **updates):
+            actions.append(action)
+            if actions == ["claim", "renew", "renew"]:
+                assert await remote_jobs.cancel(jid, "admin") == "cancelling"
+                if offline:
+                    raise httpx.ConnectError("offline")
+            if action == "cancelled":
+                assert child.returncode == -9
+            return await remote_jobs.exchange(peer, action, key, **updates)
+
+        await job_channel.supervise(attempt, send)
+        assert actions == ["claim", "renew", "renew", *(["renew"] if offline else []), "cancelled"]
+        spawn.assert_awaited_once()
+
+    call(run)
+    assert call(db.settle_remote_job, jid, remote_jobs._epoch) == "cancelled"
+    assert [r["state"] for r in call(db.remote_job_results, jid)] == ["cancelled", "cancelled"]
+
+
+@pytest.mark.parametrize("stop_on", ["progress", "renew"])
+async def test_site_cancel_drains_full_resend_window(monkeypatch, stop_on):
+    """Six seconds of paced batches exceed one renewal interval, but fit the lease."""
+    monkeypatch.setattr(job_channel, "available", AsyncMock(return_value=True))
+    pipe = asyncio.StreamReader()
+    stopped = asyncio.Event()
+    child = SimpleNamespace(stdout=pipe, stdin=SimpleNamespace(write=lambda _: None), returncode=None)
+    expected = [_line(f"Line {i}.") for i in range(256)]
+    delivered = []
+    receipts = []
+    renewals = 0
+
+    def kill():
+        child.returncode = -9
+        stopped.set()
+        pipe.feed_eof()
+
+    async def wait():
+        if stop_on == "renew" and not stopped.is_set():
+            raise TimeoutError
+        await stopped.wait()
+        return child.returncode
+
+    child.kill, child.wait = kill, wait
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(return_value=child))
+    pipe.feed_data(b"".join((json.dumps(line) + "\n").encode() for line in expected))
+
+    async def send(action, attempt, **updates):
+        nonlocal renewals
+        if action == "claim":
+            return {"payload": {"contract": job_worker.CONTRACT}}
+        if action == "renew":
+            renewals += 1
+            return {"lease": 30 if renewals == 1 else 0}
+        if action == "progress":
+            if delivered:
+                assert stopped.is_set()
+            assert updates["sequence"] == len(delivered) + 1
+            delivered.extend(updates["codes"])
+            return {"ack": len(delivered), "stop": stop_on == "progress"}
+        receipts.append((action, updates["sequence"], len(delivered)))
+        return {}
+
+    await job_channel.supervise("attempt", send)
+    assert stopped.is_set() and delivered == expected
+    assert receipts == [("cancelled", 256, 256)]
+    assert renewals == (1 if stop_on == "progress" else 2)
+
+
+def test_site_offline_cancel_without_ack_expires_unknown(site_job):
+    client, _, call = site_job
+    peer, jid = _admit_site(site_job)
+    epoch = remote_jobs._epoch
+    attempt = call(db.remote_job_offer, peer, epoch, job_worker.CONTRACT, True)
+    call(remote_jobs.exchange, peer, "claim", attempt)
+    for _ in range(2):
+        assert client.post(f"/api/jobs/{jid}/cancel").json()["status"] == "cancelling"
+    call(_site_sql, "UPDATE job_attempts SET deadline=0 WHERE attempt=?", attempt)
+    assert call(db.settle_remote_job, jid, epoch) == "cancelled"
+    assert call(db.get_job, jid)["end_reason"] == "interrupted"
+    assert call(db.remote_job_results, jid)[0]["state"] == "unknown"
+    with pytest.raises(LookupError):
+        call(remote_jobs.exchange, peer, "cancelled", attempt)
 
 
 async def _finish_site(peer, attempt, sequence):

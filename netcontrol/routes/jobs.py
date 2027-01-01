@@ -216,13 +216,6 @@ async def _broadcast_to_job_sockets(job_id: int, payload: dict) -> None:
                 masked_text = json.dumps({**payload, "message": masked})
 
     async def _send(ws: WebSocket) -> WebSocket | None:
-        if getattr(getattr(ws, "state", None), "remote_job", False):
-            try:
-                if not await _still_visible(ws, job_id):
-                    await ws.close(code=1008)
-                    return ws
-            except Exception:
-                return ws
         return None if await _deliver(ws, text if _reads_raw(ws) else masked_text) else ws
 
     results = await asyncio.gather(*(_send(ws) for ws in sockets))
@@ -478,6 +471,14 @@ class _JobOutputScrubber:
             host=event.host,
             timestamp=event.timestamp,
         )
+
+    def scrub_complete(self, message: str) -> str:
+        """Remote lines have already passed a streaming scrubber per attempt.
+
+        Check against all the parent's values without joining unrelated hosts'
+        tails or moving a fragment to another host.
+        """
+        return self._scrubber.scrub(message) if self._scrubber else message
 
     async def flush(self, event_writer: _JobEventWriter) -> None:
         if self._scrubber is None:
@@ -1257,7 +1258,8 @@ async def _prepare_and_start(next_job: dict) -> bool:
     what this returns."""
     job_id = next_job["id"]
     try:
-        await _open_job_backlog(job_id)
+        if not next_job.get("remote_plan"):
+            await _open_job_backlog(job_id)
         return await _start_queued_job(next_job)
     except Exception as exc:
         LOGGER.exception("Queue: job %d could not be started", job_id)
@@ -2348,18 +2350,75 @@ async def update_job_priority_endpoint(job_id: int, body: dict, request: Request
 # ── WebSocket for live job streaming ─────────────────────────────────────────
 
 
-async def _still_visible(ws: WebSocket, job_id: int) -> bool:
-    """A long-running site job must not keep a revoked subscriber."""
+async def _socket_access(ws: WebSocket, job_id: int) -> tuple[dict, bool] | None:
+    """Authorize before accepting and again for each page of a remote stream."""
     session = await verify_ws_session(ws.cookies.get("session"), ws)
     if not session:
-        return False
+        return None
     user = await db.get_user_by_id(session["user_id"])
+    if not user:
+        return None
+    features = await _get_user_features(user)
+    admin = user.get("role") == "admin"
+    if not admin and "jobs" not in features:
+        return None
     job = await db.get_job(job_id)
-    if not user or not job:
-        return False
-    if user["role"] != "admin" and (session["user"] != job["launched_by"] or "jobs" not in await _get_user_features(user)):
-        return False
-    return await job_visible(await ws_scope(session), job, session["user"])
+    if not job or (not admin and job.get("launched_by") != session.get("user")):
+        return None
+    scope = await ws_scope(session)
+    if not await job_visible(scope, job, session.get("user")):
+        return None
+    return job, await _reads_raw_output(admin or RAW_CONFIG_FEATURE in features, scope, job, session.get("user"))
+
+
+async def _remote_stream(ws: WebSocket, job_id: int, job: dict, raw: bool) -> None:
+    """Tail committed events independently of the lease sweeper and other viewers.
+
+    All remote writers hold the parent row lock, so event ids are in commit
+    order for this job. Read status *before* events to drain a terminal job.
+    """
+    cursor = None
+    status = None
+    masker = StreamRedactor()
+    try:
+        while True:
+            limit = _WS_HISTORY_REPLAY_LIMIT if cursor is None else 128
+            rows = await db.get_job_events(job_id, limit, after_id=cursor)
+            replay = cursor is None
+            cursor = cursor or 0
+            async with asyncio.timeout(10):
+                for event in rows:
+                    cursor = event["id"]
+                    host, message = event["host"], event["message"]
+                    if raw:
+                        masker.advance(host, message)
+                    else:
+                        message = masker.mask(host, message)
+                    await ws.send_json({"level": event["level"], "message": message, "host": host,
+                                        "timestamp": event["timestamp"]})
+                caught_up = replay or len(rows) < limit
+                if job["status"] not in _LIVE_JOB_STATUSES:
+                    if caught_up:
+                        await ws.send_json({"type": "job_complete", "job_id": job_id, "status": job["status"]})
+                        await ws.close()
+                        return
+                elif job["status"] != status:
+                    status = job["status"]
+                    await ws.send_json({"type": "job_status", "job_id": job_id, "status": status})
+            if caught_up:
+                try:
+                    await asyncio.wait_for(ws.receive_text(), 1)
+                except TimeoutError:
+                    pass
+            access = await _socket_access(ws, job_id)
+            if access is None:
+                await ws.close(code=1008)
+                return
+            job, raw = access
+    except WebSocketDisconnect:
+        return
+    except TimeoutError:
+        await ws.close(code=1013)
 
 
 @ws_router.websocket("/ws/jobs/{job_id}")
@@ -2376,42 +2435,12 @@ async def websocket_job(websocket: WebSocket, job_id: int):
        ``job_status`` when it starts running
     4. Server sends {"type": "job_complete"} when done
     """
-    token = websocket.cookies.get("session")
-    session = await verify_ws_session(token, websocket)
-    if not session:
+    access = await _socket_access(websocket, job_id)
+    if access is None:
         await websocket.close(code=1008)
         return
-
-    user = await db.get_user_by_id(session["user_id"])
-    if not user:
-        await websocket.close(code=1008)
-        return
-
-    features = await _get_user_features(user)
-    if user.get("role") != "admin" and "jobs" not in features:
-        await websocket.close(code=1008)
-        return
-
-    # Object-level authorization: only the job's owner (or an admin) may
-    # stream its output, which routinely contains device configs/output.
-    job = await db.get_job(job_id)
-    if not job:
-        await websocket.close(code=1008)
-        return
-    # Object-level permissions: a job with a target the caller may not read
-    # answers like an unknown job.
-    scope = await ws_scope(session)
-    if not await job_visible(scope, job, session.get("user")):
-        await websocket.close(code=1008)
-        return
-    if user.get("role") != "admin" and job.get("launched_by") != session.get("user"):
-        await websocket.close(code=1008)
-        return
-    raw = await _reads_raw_output(
-        user.get("role") == "admin" or RAW_CONFIG_FEATURE in features, scope, job, session.get("user")
-    )
+    job, raw = access
     websocket.state.raw_job_output = raw
-    websocket.state.remote_job = bool(job.get("remote_plan"))
 
     def history(rows: list[dict]) -> list[dict]:
         return rows if raw else redact_log_events(rows)
@@ -2430,6 +2459,9 @@ async def websocket_job(websocket: WebSocket, job_id: int):
             )
 
     await websocket.accept()
+    if job.get("remote_plan"):
+        await _remote_stream(websocket, job_id, job, raw)
+        return
 
     # Replay is capped to the most recent lines - a verbose multi-host job
     # can log tens of thousands, and replaying them one frame at a time

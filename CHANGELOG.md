@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Jobs: [Jobs on remote pollers](docs/remote-pollers.md#running-a-job-at-a-site) show live output with secrets masked. After a brief outage, missing lines arrive in order and the poller receives any cancellation.
 - Jobs: [Template Configurator can run from assigned pollers](docs/remote-pollers.md#running-a-job-at-a-site) after an administrator enables jobs and you confirm the destinations. If a site drops out, the job shows which devices to check before retrying.
 - Jobs: [Offline installs](deploy/DEPLOYMENT.md#offline-ansible-environments) include the Built-in Ansible environment and runner. Host administrators can import other environments from signed files. Plexus refuses unsigned or changed files.
 - Jobs: admins can [choose an Ansible environment](docs/jobs.md#choosing-an-ansible-environment) for a task and override it on a saved job. Job history shows the environment and version. Existing tasks keep using **Built-in**.

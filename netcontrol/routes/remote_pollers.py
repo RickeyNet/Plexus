@@ -67,7 +67,7 @@ from netcontrol import (
     remote_pollers,
     synthetic_probes as probe_engine,
 )
-from netcontrol.job_worker import CONTRACT, JOB_PATH
+from netcontrol.job_worker import CONTRACT, EVENT_LIMIT, JOB_PATH, LINE_LIMIT
 from netcontrol.listener_sources import canonical_address
 from netcontrol.managed_targets import split_by_confirmation
 from netcontrol.mcp.auth import extract_bearer, generate_token, hash_token
@@ -597,14 +597,20 @@ async def _authenticate(request: Request) -> dict:
     return row
 
 
+class JobLine(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    level: Literal["info", "success", "warn", "sep"]
+    message: str = Field(min_length=1, max_length=LINE_LIMIT, pattern=r"^[^\x00\r\n]+$")
+
+
 class JobMessage(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     contract: str = Field(max_length=100)
     action: Literal["pull", "claim", "renew", "progress", "success", "failed", "cancelled", "unknown"]
     attempt: str = Field(pattern=r"^([a-f0-9]{48})?$")
     free: bool
-    sequence: int = Field(default=0, ge=0, le=4096)
-    codes: list[Literal["connecting", "connected", "configuring", "saving", "waiting", "gap"]] = Field(
+    sequence: int = Field(default=0, ge=0, le=EVENT_LIMIT)
+    codes: list[Literal["connecting", "connected", "configuring", "saving", "waiting", "gap"] | JobLine] = Field(
         default_factory=list, max_length=16)
 
 
@@ -625,7 +631,7 @@ async def poller_jobs(request: Request):
     _job_rates[peer["id"]] = (second, count)
     if count > 8:
         raise HTTPException(429, "Too many job requests")
-    raw = await read_bounded_body(request, 1024)
+    raw = await read_bounded_body(request, 128 * 1024)
     if raw is None:
         raise HTTPException(413, "Job message too large")
     try:
@@ -635,12 +641,12 @@ async def poller_jobs(request: Request):
     if not CONTRACT or msg.contract != CONTRACT or bool(msg.attempt) == (msg.action == "pull"):
         raise HTTPException(409, "Jobs unavailable. Check the protocol and upgrade the poller.")
     if (bool(msg.codes) != (msg.action == "progress") or (msg.codes and
-            (not msg.sequence or msg.sequence + len(msg.codes) > 4097))
+            (not msg.sequence or msg.sequence + len(msg.codes) > EVENT_LIMIT + 1))
             or (msg.action in ("pull", "claim", "renew") and msg.sequence)):
         raise HTTPException(422, "Invalid progress sequence")
     try:
         response = await remote_jobs.exchange(peer, msg.action, msg.attempt, free=msg.free,
-                                              sequence=msg.sequence, codes=msg.codes)
+                                              sequence=msg.sequence, codes=msg.model_dump()["codes"])
     except LookupError:
         await _audit("jobs", "poller.refused", detail=f"poller={peer['id']} action={msg.action}",
                      correlation_id=_corr_id(request))

@@ -191,13 +191,20 @@ An administrator must first set up the [job channel](../deploy/DEPLOYMENT.md#opt
    approval and queue rules apply. Only IOS and IOS XE devices are
    supported. Session recording, arbitrary addresses, schedules, saved
    job launches and other tasks cannot use this channel.
-4. Open the job for per-device progress and outcomes. The worker reports
-   stages such as connecting, applying and saving without command output.
-   **Output incomplete** means some progress updates were lost. **Not
-   started** means no login was issued for that device. **Outcome unknown**
+4. Open the job to watch each device's task messages and outcome. The
+   poller masks the login and resolved secrets before sending output.
+   Command echoes, session transcripts and exception details stay off the
+   stream. If the link drops, the poller keeps up to 256 updates in memory
+   and sends missing lines in order when it reconnects within its lease.
+   **Output incomplete** marks lost or oversized output. **Not started**
+   means no login was issued for that device. **Outcome unknown**
    means a change may have happened, including when SSH disconnected during
-   a push or save. Cancellation stops further work, not changes already
-   made. A disconnected worker loses permission within 30 seconds.
+   a push or save.
+   Choose **Cancel Job** to withdraw waiting devices and stop running work.
+   **Cancelling** lasts until the workers acknowledge the stop or their
+   leases expire. An offline worker gets the stop when it reconnects.
+   Without acknowledgement within the lease (at most 30 seconds), the
+   device's outcome is unknown. Cancellation does not undo changes.
 5. To **Retry** or **Run Live**, review the outcomes and choose devices.
    Only devices that never started are selected by default. Inspect any
    uncertain devices before confirming. Each run needs a fresh destination

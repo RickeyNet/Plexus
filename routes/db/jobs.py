@@ -425,19 +425,26 @@ async def add_job_events(job_id: int, events: list[tuple[str, str, str]]) -> Non
         await db.close()
 
 
-async def get_job_events(job_id: int, limit: int = 10000) -> list[dict]:
+async def get_job_events(job_id: int, limit: int = 10000, *, after_id: int | None = None) -> list[dict]:
     """Return job events in chronological order, capped to the most recent
     ``limit``. A verbose multi-host job can emit tens of thousands of lines;
     both the REST endpoint and the WebSocket history replay bound the payload
-    so a reconnect can't stream the whole unbounded log.
+    so a reconnect can't stream the whole unbounded log. A live cursor reads
+    the *next* page instead, even if a large batch arrived while sending.
     """
     db = await _dbcore.get_db(read_only=True)
     try:
         safe_limit = max(1, int(limit))
-        cursor = await db.execute(
-            "SELECT * FROM (SELECT * FROM job_events WHERE job_id = ? ORDER BY id DESC LIMIT ?) ORDER BY id ASC",
-            (job_id, safe_limit),
-        )
+        if after_id is None:
+            cursor = await db.execute(
+                "SELECT * FROM (SELECT * FROM job_events WHERE job_id = ? ORDER BY id DESC LIMIT ?) ORDER BY id ASC",
+                (job_id, safe_limit),
+            )
+        else:
+            cursor = await db.execute(
+                "SELECT * FROM job_events WHERE job_id=? AND id>? ORDER BY id LIMIT ?",
+                (job_id, after_id, safe_limit),
+            )
         return rows_to_list(await cursor.fetchall())
     finally:
         await db.close()

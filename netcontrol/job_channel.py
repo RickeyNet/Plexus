@@ -20,7 +20,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from uvicorn.protocols.http.h11_impl import H11Protocol
 
-from netcontrol.job_worker import CONTRACT, JOB_PATH, PROGRESS, available
+from netcontrol.job_worker import CONTRACT, EVENT_LIMIT, JOB_PATH, LINE_LIMIT, PROGRESS, available
 from netcontrol.routes.outbound_http import PinnedTransport, guard_url
 
 LOGGER = logging.getLogger(__name__)
@@ -61,33 +61,42 @@ def _transient(exc: Exception) -> bool:
 
 
 class _Progress:
-    """Retain only numbered status codes, never stdout or device bytes."""
+    """One in-memory resend window per attempt. The pipe carries masked frames only."""
 
     def __init__(self) -> None:
-        self.window: deque[str] = deque(maxlen=32)
+        self.window: deque[str | dict] = deque(maxlen=256)
         self.sequence = self.ack = 0
         self.stopped = False
 
     async def read(self, pipe: asyncio.StreamReader) -> None:
-        while chunk := await pipe.read(32):
-            for byte in chunk:
-                if byte < len(PROGRESS) and self.sequence < 4096:
-                    self.sequence += 1
-                    self.window.append(PROGRESS[byte])
+        while raw := await pipe.readline():
+            if self.sequence == EVENT_LIMIT:
+                continue
+            try:
+                frame = json.loads(raw)
+                if isinstance(frame, dict):
+                    if (set(frame) != {"level", "message"} or frame["level"] not in ("info", "success", "warn", "sep")
+                            or not isinstance(frame["message"], str) or not 0 < len(frame["message"]) <= LINE_LIMIT):
+                        frame = "gap"
+                elif frame not in PROGRESS:
+                    frame = "gap"
+            except ValueError:
+                frame = "gap"
+            self.sequence += 1
+            self.window.append("gap" if self.sequence == EVENT_LIMIT else frame)
 
     async def flush(self, exchange: Exchange, attempt: str) -> None:
         first = self.sequence - len(self.window) + 1
         start = self.ack + 1
+        batch: list[str | dict]
         if start < first:
             start, batch = first - 1, ["gap"]
         else:
             batch = list(self.window)[start - first:start - first + 16]
         reply = await exchange("progress", attempt, sequence=start, codes=batch)
-        if reply.get("stop"):
-            self.stopped = True
-            raise ValueError("Worker stopped")
+        self.stopped |= bool(reply.get("stop"))
         ack = reply["ack"]
-        if type(ack) is not int or not 0 <= ack <= self.sequence:
+        if type(ack) is not int or not self.ack <= ack <= self.sequence:
             raise ValueError("Invalid progress acknowledgement")
         self.ack = ack
 
@@ -96,12 +105,15 @@ class _Progress:
             if self.ack < self.sequence:
                 try:
                     await self.flush(exchange, attempt)
+                    if self.stopped and process.returncode is None:
+                        process.kill()
                 except Exception as exc:
                     if not _transient(exc):
                         if process.returncode is None:
                             process.kill()
                         return
-            await asyncio.sleep(0.4)
+            if not reader.done() or self.ack < self.sequence:
+                await asyncio.sleep(0.4)
 
 
 async def supervise(attempt: str, exchange: Exchange) -> None:
@@ -118,27 +130,26 @@ async def supervise(attempt: str, exchange: Exchange) -> None:
     deadline = time.monotonic() + 25
     outcome = "unknown"
     try:
-        while time.monotonic() < deadline:
+        while not progress.stopped and time.monotonic() < deadline:
             sent = time.monotonic()
             try:
                 async with asyncio.timeout(min(5, deadline - sent)):
                     result = await exchange("renew", attempt)
             except Exception as exc:
+                if progress.stopped:
+                    break
                 if not _transient(exc):
                     return
                 await asyncio.sleep(min(1, max(0, deadline - time.monotonic())))
                 continue
-            if not result.get("lease"):
-                outcome = "cancelled"
+            if progress.stopped or not result.get("lease"):
+                progress.stopped = True
                 break
             now = time.monotonic()
             if now >= deadline:
                 break
             deadline = min(sent + result["lease"] - 2, sent + 28)
             if deadline <= now:
-                break
-            if process is not None and process.returncode is not None:
-                outcome = {0: "success", 1: "failed"}.get(process.returncode, "unknown")
                 break
             if process is None:
                 process = await asyncio.create_subprocess_exec(
@@ -154,19 +165,32 @@ async def supervise(attempt: str, exchange: Exchange) -> None:
                 payload.clear()
             else:
                 line = str(deadline)
-            if process.stdin is None:
-                break
-            process.stdin.write((line + "\n").encode())
-            del line
-            try:
-                code = await asyncio.wait_for(process.wait(), max(0, min(5, deadline - time.monotonic())))
-            except TimeoutError:
-                continue
+            code = process.returncode
+            if code is None:
+                if process.stdin is None:
+                    break
+                process.stdin.write((line + "\n").encode())
+                del line
+                try:
+                    code = await asyncio.wait_for(process.wait(), max(0, min(5, deadline - time.monotonic())))
+                except TimeoutError:
+                    continue
             outcome = {0: "success", 1: "failed"}.get(code, "unknown")
-            break
-        if tasks and outcome != "cancelled":
-            # A slow log channel cannot hold a renewal or a final receipt.
-            await asyncio.wait(tasks, timeout=max(0, min(3, deadline - time.monotonic() - 5)))
+            if progress.stopped:
+                break
+            # Continue renewing after exit while a disconnected channel
+            # drains. Reserve time for a final receipt at the hard limit.
+            _, pending = await asyncio.wait(tasks, timeout=max(0, min(5, deadline - time.monotonic() - 5)))
+            if not pending or deadline - time.monotonic() <= 5 or progress.stopped:
+                break
+        if progress.stopped and tasks:
+            if process is not None and process.returncode is None:
+                process.kill()
+                await process.wait()
+            # A stop ends device work immediately, not the resend window.
+            # No more renewals: drain to EOF and the last ack within the
+            # existing lease, reserving one second for the stop receipt.
+            await asyncio.wait(tasks, timeout=max(0, deadline - time.monotonic() - 1))
     finally:
         if process is not None and process.returncode is None:
             process.kill()
@@ -176,7 +200,10 @@ async def supervise(attempt: str, exchange: Exchange) -> None:
         await asyncio.gather(*tasks, return_exceptions=True)
     while time.monotonic() < deadline:
         try:
-            await exchange("cancelled" if progress.stopped else outcome, attempt, sequence=progress.sequence)
+            reply = await exchange("cancelled" if progress.stopped else outcome, attempt, sequence=progress.sequence)
+            if reply.get("stop") and not progress.stopped:
+                progress.stopped = True
+                continue
             break
         except Exception as exc:
             if not _transient(exc):
